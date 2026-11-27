@@ -865,6 +865,8 @@ export default function App() {
 
       inputPayload.__sourceImage = finalImageStr;
       inputPayload.__sourceVideo = finalVideoStr;
+      inputPayload.__sourceWidth = params?.__sourceWidth;
+      inputPayload.__sourceHeight = params?.__sourceHeight;
 
       const job = await jsonRequest('/api/generation/jobs', {
         logicalModel: resolveModel(generationModel).logicalId, input: compactInput(inputPayload),

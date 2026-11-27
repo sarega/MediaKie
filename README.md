@@ -35,7 +35,7 @@ The tests mock provider calls and do not generate paid media. Existing history a
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.3.0`
+Current version: `2.4.0`
 
 ## What is included
 
@@ -112,6 +112,13 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.4.0 — 2026-11-28
+
+- Expanded the Kie model registry for LTX 2.5 Fast/Pro, Kling 4.0 Flash, Kling Image 4.0 and Long Image, MAGI-2, Seedance 2.5 Flash, Seedream 5.5, GPT Image 2.6 variants, Gemini Omni Flash 1.2, and Kie image/video upscaling.
+- Updated duration, resolution, reference-input and HDR pricing estimates; added image-dimension-based upscaler estimates and reference-image charges.
+- Added 17 November pricing regression cases and updated Kling request validation tests. Stabilized the generation persistence test.
+- Online evaluation release: offline regression tests and production build pass. New provider endpoints, payloads and actual charges still require live account testing; some variable or unverified prices remain unknown. NSFW Moderation is intentionally excluded.
 
 ### 2.3.0 — 2026-11-03
 

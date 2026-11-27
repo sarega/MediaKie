@@ -105,6 +105,12 @@ export const estimateModelCredits = (
   sourceType?: 'image' | 'video',
   sourceVideoDurationSeconds?: number,
 ) => {
+  if (model.id === 'kie/image-upscale') {
+    const width = Number(params.__sourceWidth), height = Number(params.__sourceHeight), factor = Number(params.upscale_factor ?? 2);
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0 || ![1,2,4,8].includes(factor)) return null;
+    const pixels = width * height * factor * factor;
+    return pixels <= 4194304 ? 1.5 : pixels <= 16777216 ? 4 : pixels <= 67108864 ? 12 : null;
+  }
   const estimator = model.creditEstimator;
   if (!estimator) return null;
 
@@ -183,6 +189,11 @@ export const estimateModelCredits = (
     credits = [...text].length / 1000 * estimator.creditsPerThousandCharacters;
   }
   if (credits === null) return null;
+  if (model.id.startsWith('kling-4.0/') && !model.id.includes('/flash-') && params.hdr === true) {
+    const surcharge = ({'1080p':8.5,'4k':14} as Record<string,number>)[resolution];
+    if (!surcharge) return null;
+    credits += surcharge * outputDuration;
+  }
   if (estimator.multiplierByParam) {
     const paramValue = String(params[estimator.multiplierByParam.key] ?? '');
     credits *= estimator.multiplierByParam.values[paramValue] ?? 1;
@@ -198,7 +209,7 @@ export const estimateModelCredits = (
 
   if (estimator.additionalCreditsByQuantity) {
     const value = params[estimator.additionalCreditsByQuantity.key];
-    const quantity = Array.isArray(value) ? value.filter(Boolean).length : Number(value ?? 0);
+    const quantity = (Array.isArray(value) ? value.filter(Boolean).length : Number(value ?? 0)) + ((model.id.startsWith('seedream/5-5-') || model.id === 'kling-4-0/long-image') && estimator.additionalCreditsByQuantity.key === model.imageInputKey && model.imageInputMode === 'array' && (params.__sourceImage || (sourceType === 'image' && !params.__sourceImageCounted)) ? 1 : 0);
     const freeQuantity = estimator.additionalCreditsByQuantity.freeQuantity ?? 0;
     if (Number.isFinite(quantity) && quantity > freeQuantity) {
       credits += (quantity - freeQuantity) * estimator.additionalCreditsByQuantity.unitCredits;
@@ -436,7 +447,8 @@ const minimaxH3ReferenceParams: ModelParamConfig[] = [
 
 const kling40Params: ModelParamConfig[] = [
   { name: 'Duration', key: 'duration', type: 'slider', min: 3, max: 30, step: 1, defaultValue: 5 },
-  { name: 'Resolution', key: 'resolution', type: 'select', options: ['720p', '1080p'].map(value => ({label: value, value})), defaultValue: '720p' },
+  { name: 'Resolution', key: 'resolution', type: 'select', options: ['720p', '1080p','4k'].map(value => ({label: value, value})), defaultValue: '720p' },
+  { name: 'HDR', key: 'hdr', type: 'boolean', defaultValue: false },
   { name: 'Aspect Ratio', key: 'aspect_ratio', type: 'select', options: ['auto', '16:9', '9:16', '1:1', '21:9'].map(value => ({label: value, value})), defaultValue: 'auto' },
 ];
 const kling40KeyframeParams: ModelParamConfig[] = [
@@ -453,8 +465,8 @@ const kling40ReferenceParams: ModelParamConfig[] = [
 ];
 const kling40CreditEstimator: AIModel['creditEstimator'] = {
   label: 'Kie public pricing, verified 2026-11-03; video input bills max(total input, output) + output seconds',
-  creditsPerSecondByResolution: {'720p': 28.5, '1080p': 42.5},
-  creditsPerSecondByResolutionWithVideoInput: {'720p': 17, '1080p': 25.5},
+  creditsPerSecondByResolution: {'720p': 28.5, '1080p': 42.5, '4k':99},
+  creditsPerSecondByResolutionWithVideoInput: {'720p': 17, '1080p': 25.5, '4k':59},
   sourceVideoParamKeys: ['video_urls'], billsSourceVideoDuration: true, minimumSourceDurationIsOutput: true,
 };
 
@@ -1343,7 +1355,57 @@ const elevenTtsParams: ModelParamConfig[] = [
   { name: 'Speed', key: 'speed', type: 'slider', min: 0.7, max: 1.2, step: 0.05, defaultValue: 1 },
 ];
 
+const seedance25FlashParams: ModelParamConfig[] = seedance25Params.map(p => p.key === 'resolution' ? {...p, options: p.options?.filter(o => o.value !== '1080p')} : p.key === 'reference_image_urls' ? {...p, maxFiles:10} : ['reference_video_urls','reference_audio_urls'].includes(p.key) ? {...p,maxFiles:5} : p).filter(p => !['output_format','web_search','nsfw_checker'].includes(p.key));
+const seedance25FlashCreditEstimator: AIModel['creditEstimator'] = {label:'Kie public pricing 2026-11-28',creditsPerSecondByResolution:{'480p':18.5,'720p':41},creditsPerSecondByResolutionWithVideoInput:{'480p':11.5,'720p':25.5},sourceVideoParamKeys:['reference_video_urls'],billsSourceVideoDuration:true};
+const magiBase: ModelParamConfig[] = [
+ {name:'Duration',key:'duration',type:'slider',min:4,max:30,step:1,defaultValue:5},
+ {name:'Resolution',key:'resolution',type:'select',options:[{label:'1080p',value:'1080p'}],defaultValue:'1080p'},
+ {name:'Generate audio',key:'generate_audio',type:'boolean',defaultValue:true},
+ {name:'Seed',key:'seed',type:'number',min:0,max:2147483647,step:1,defaultValue:''},
+];
+const magiRatio: ModelParamConfig = {name:'Aspect ratio',key:'aspect_ratio',type:'select',options:['21:9','16:9','4:3','1:1','3:4','9:16'].map(value=>({label:value,value})),defaultValue:'16:9'};
+const magiFamily = {provider:'Sand AI',familyId:'magi-2',familyName:'MAGI-2'};
+// November 2026 catalog: documented endpoints; unknown prices intentionally omitted.
+const novSelect = (name:string,key:string,values:(string|number)[],defaultValue: string|number=values[0]): ModelParamConfig => ({name,key,type:'select',options:values.map(value=>({label:String(value),value})),defaultValue});
+const novemberModels: AIModel[] = [];
+for (const tier of ['fast','pro']) {
+ const fast=tier==='fast';
+ for(const mode of ['text-to-video','image-to-video'] as const){
+ const image=mode==='image-to-video';
+ novemberModels.push({id:'ltx/2-5-'+tier+'-'+mode,name:'LTX 2.5 '+tier+' '+mode,provider:'LTX',familyId:'ltx-25-'+tier,familyName:'LTX 2.5 '+(fast?'Fast':'Pro'),modeName:mode,category:mode,supportsImageUpload:image,requiresImageInput:image,imageInputKey:image?'image_url':undefined,imageInputMode:'single',params:[novSelect('Resolution','resolution',fast?['720p','1080p','1440p']:['720p','1080p'],'1080p'),novSelect('FPS','fps',[24,25,48,50]),novSelect('Duration','duration',fast?[6,8,10,12,14,16,18,20]:[6,8,10],10),...(!image?[novSelect('Aspect ratio','aspect_ratio',['16:9','9:16'])]:[])],creditEstimator:{creditsPerSecondByResolution:fast?{'720p':10.8,'1080p':15.6,'1440p':22.8}:{'720p':14.4,'1080p':20.4}}});
+ }
+}
+for(const mode of ['text-to-image','image-to-image'] as const){
+ const edit=mode==='image-to-image';
+ novemberModels.push({id:'seedream/5-5-'+mode,name:'Seedream 5.5 '+mode,provider:'Bytedance',familyId:'seedream-55',familyName:'Seedream 5.5',modeName:mode,category:mode,supportsImageUpload:edit,requiresImageInput:edit,imageInputKey:'image_urls',imageInputMode:'array',params:[novSelect('Size','size',['1K','1.5K','2K'],'2K'),novSelect('Aspect ratio','aspect_ratio',['1:1','16:9','9:16','4:3','3:4']),novSelect('Output format','output_format',['png','jpg']),novSelect('Background','background',['auto'])],creditEstimator:{creditsByParam:{key:'size',values:{'1K':3.6,'1.5K':3.6,'2K':6.3}},...(edit?{additionalCreditsByQuantity:{key:'image_urls',unitCredits:1.44}}:{})},description:edit?'Output: 3.6 credits at 1K/1.5K or 6.3 at 2K; plus 1.44 per input image.':''});
+ for(const tier of ['flare','sunburst','economy']){
+ novemberModels.push({id:'gpt-image-2-6/'+tier+'-'+mode,name:'GPT Image 2.6 '+tier+' '+mode,provider:'OpenAI',familyId:'gpt-image-26-'+tier,familyName:'GPT Image 2.6 '+tier,modeName:mode,category:mode,supportsImageUpload:edit,requiresImageInput:edit,imageInputKey:'input_urls',imageInputMode:'array',params:[novSelect('Aspect ratio','aspect_ratio',['auto','1:1','16:9','9:16']),...(tier==='economy'?[]:[novSelect('Resolution','resolution',['1K','2K','4K'])]),novSelect('Background','background',['auto']),novSelect('Output format','output_format',['png'])],creditEstimator:tier==='economy'?{baseCredits:5}:undefined,description:tier==='economy'?'5 credits per 1K image.':'Final cost depends on provider billing; no unverified estimate.'});
+ }
+ novemberModels.push({id:'kling-4-0/image',name:'Kling Image 4.0 '+mode,provider:'Kuaishou',familyId:'kling-image-4',familyName:'Kling Image 4.0',modeName:mode,category:mode,supportsImageUpload:edit,requiresImageInput:edit,imageInputKey:'image_urls',imageInputMode:'array',params:[novSelect('Resolution','resolution',['2k','4k','8k']),novSelect('Mode','mode',['default','series']),novSelect('Aspect ratio','aspect_ratio',['auto','1:1','16:9','9:16']),novSelect('Count','count',[1])]});
+}
+novemberModels.push({id:'kling-4-0/long-image',name:'Kling 4.0 Long Image (Ecommerce)',provider:'Kuaishou',category:'image-to-image',supportsImageUpload:true,requiresImageInput:true,imageInputKey:'image_urls',imageInputMode:'array',params:[novSelect('Skill','skill',['ecommerce']),novSelect('Length','length',['short','medium','long'],'medium'),novSelect('Resolution','resolution',['1k','2k'],'2k')],creditEstimator:{creditsByParamCombo:{keys:['length','resolution'],values:{'short|1k':42.5,'short|2k':51,'medium|1k':84.5,'medium|2k':99,'long|1k':141,'long|2k':155}},additionalCreditsByQuantity:{key:'image_urls',unitCredits:0.5}}});
+for(const mode of ['text-to-video','image-to-video'] as const){
+ const image=mode==='image-to-video';
+ novemberModels.push({id:'kling-4.0/flash-keyframe-to-video',name:'Kling 4.0 Flash '+mode,provider:'Kuaishou',familyId:'kling-4-flash',familyName:'Kling 4.0 Flash',modeName:mode,category:mode,supportsImageUpload:image,requiresImageInput:image,imageInputKey:'first_frame_url',imageInputMode:'single',params:[{name:'Duration',key:'duration',type:'slider',min:3,max:20,step:1,defaultValue:5},novSelect('Resolution','resolution',['720p']),novSelect('Aspect ratio','aspect_ratio',['16:9','auto','9:16'])]});
+}
+novemberModels.push({id:'kling-4.0/flash-reference-to-video',name:'Kling 4.0 Flash Reference',provider:'Kuaishou',familyId:'kling-4-flash',familyName:'Kling 4.0 Flash',modeName:'Reference',category:'image-to-video',supportsImageUpload:true,supportsVideoUpload:true,imageInputKey:'image_urls',imageInputMode:'array',videoInputKey:'video_urls',videoInputMode:'array',params:kling40ReferenceParams.filter(p=>p.key!=='hdr').map(p=>p.key==='duration'?{...p,max:20}:p.key==='resolution'?novSelect('Resolution','resolution',['720p']):p)});
+novemberModels.push({id:'ltx/2-5-fast-audio-to-video',name:'LTX 2.5 Fast Audio to Video',provider:'LTX',familyId:'ltx-25-fast',familyName:'LTX 2.5 Fast',modeName:'Audio to Video',category:'image-to-video',supportsImageUpload:true,imageInputKey:'image_url',imageInputMode:'single',params:[{name:'Audio',key:'audio_url',type:'file',accept:'audio/*',defaultValue:''},novSelect('Resolution','resolution',['720p','1080p','1440p'],'1080p'),novSelect('FPS','fps',[24,25,48,50])],description:'Billed by actual audio/output duration: 10.8 / 15.6 / 22.8 credits per second. Estimate unavailable until audio duration is known.'});
+novemberModels.push({id:'seedream/5-5-layer-decomposition',name:'Seedream 5.5 Layer Decomposition',provider:'Bytedance',familyId:'seedream-55',familyName:'Seedream 5.5',modeName:'Layers',category:'image-to-image',supportsImageUpload:true,requiresImageInput:true,imageInputKey:'image_url',imageInputMode:'single',allowsPromptlessGeneration:true,params:[novSelect('Size','size',['auto','1K','1.5K','2K']),novSelect('Output format','output_format',['png']),{name:'Maximum images',key:'max_images',type:'number',min:2,max:30,step:1,defaultValue:10},{name:'Text recognition',key:'text_recognition',type:'boolean',defaultValue:false}],description:'Input fee plus actual returned layers; final cost varies.'});
+for(const mode of ['text-to-video','image-to-video','video-to-video'] as const){
+ const edit=mode==='video-to-video';
+ novemberModels.push({id:'google/gemini-omni-flash-1-2',name:'Gemini Omni 1.2 Flash '+mode,provider:'Google',familyId:'google-gemini-omni-flash-1-2',familyName:'Gemini Omni 1.2 Flash',modeName:mode,category:mode,supportsImageUpload:true,supportsVideoUpload:edit,requiresVideoInput:edit,imageInputKey:'image_urls',imageInputMode:'array',params:[novSelect('Resolution','resolution',['360p','720p','1080p','4k'],'720p'),novSelect('Aspect ratio','aspect_ratio',['16:9','9:16']),...(!edit?[{name:'Duration',key:'duration',type:'slider' as const,min:3,max:15,step:1,defaultValue:8},{name:'First frame',key:'first_frame_url',type:'file' as const,accept:'image/*',defaultValue:''},{name:'Last frame',key:'last_frame_url',type:'file' as const,accept:'image/*',defaultValue:''}]:[{name:'Video start',key:'video_start',type:'number' as const,min:0,defaultValue:0},{name:'Video end',key:'video_end',type:'number' as const,min:1,defaultValue:10}])],creditEstimator:edit?undefined:{creditsPerSecondByResolution:{'360p':4,'720p':9,'1080p':10,'4k':22}}});
+}
+for(const m of novemberModels){
+ if(m.id.startsWith('kling-4.0/flash-')) m.creditEstimator={creditsPerSecondByResolution:{'720p':17},creditsPerSecondByResolutionWithVideoInput:{'720p':11.3},sourceVideoParamKeys:['video_urls'],billsSourceVideoDuration:true,minimumSourceDurationIsOutput:true};
+}
 export const SUPPORTED_MODELS: AIModel[] = [
+ ...novemberModels,
+ { ...magiFamily,id:'magi-2/text-to-video',name:'MAGI-2 Text to Video',modeName:'Text to Video',category:'text-to-video',params:[...magiBase,magiRatio],creditEstimator:{creditsPerSecond:16}},
+ { ...magiFamily,id:'magi-2/image-to-video',name:'MAGI-2 Image to Video',modeName:'Image to Video',category:'image-to-video',supportsImageUpload:true,requiresImageInput:true,imageInputKey:'first_frame_url',imageInputMode:'single',params:[...magiBase,{name:'Last frame',key:'last_frame_url',type:'file',accept:'image/*',defaultValue:''}]},
+ { ...magiFamily,id:'magi-2/reference-to-video',name:'MAGI-2 Reference',modeName:'Reference to Video',category:'image-to-video',supportsImageUpload:true,supportsVideoUpload:true,imageInputKey:'reference_image_urls',imageInputMode:'array',videoInputKey:'reference_video_urls',videoInputMode:'array',params:[...magiBase,magiRatio,...(['image','video','audio'] as const).map(kind=>({name:'Reference '+kind,key:'reference_'+kind+'_urls',type:'file' as const,accept:kind+'/*',multiple:true,maxFiles:kind==='image'?10:5,defaultValue:[]}))]},
+ {id:'kie/image-upscale',name:'Kie Image Upscaler',provider:'Kie',category:'image-to-image',supportsImageUpload:true,requiresImageInput:true,allowsPromptlessGeneration:true,imageInputKey:'image_url',imageInputMode:'single',params:[{name:'Upscale factor',key:'upscale_factor',type:'select',options:['1','2','4','8'].map(value=>({label:value+'×',value})),defaultValue:'2'}],description:'Price depends on output pixels; maximum 67 MP.'},
+ {id:'video/upscale',name:'Kie Video Upscaler',provider:'Kie',category:'video-to-video',supportsVideoUpload:true,requiresVideoInput:true,allowsPromptlessGeneration:true,videoInputKey:'video_url',videoInputMode:'single',params:[{name:'Resolution',key:'resolution',type:'select',options:['1080P','2K','4K'].map(value=>({label:value,value})),defaultValue:'2K'}],creditEstimator:{sourceVideoDurationOnly:true,creditsPerSecondByResolution:{'1080P':1.5,'2K':3,'4K':6}}},
+
   { id: 'google/gemini-3-8-flash-tts', name: 'Gemini 3.8 Flash TTS', provider: 'Google', category: 'text-to-audio', familyId: 'google-gemini-tts', familyName: 'Gemini TTS', modeName: 'Text to Speech', params: geminiTtsParams, description:'Public price: 70 credits / 1M input tokens + 1260 credits / 1M audio output tokens. Final cost depends on generated audio.' },
   { id: 'elevenlabs/text-to-speech-turbo-2-5', name: 'ElevenLabs Turbo 2.5', provider: 'ElevenLabs', category: 'text-to-audio', familyId: 'elevenlabs-tts', familyName: 'ElevenLabs TTS', modeName: 'Text to Speech', params: elevenTtsParams, description:'Public price: 6 credits / 1000 characters.', creditEstimator:{creditsPerThousandCharacters:6,label:'Kie public pricing: 6 credits / 1000 characters, verified 2026-10-24'} },
   // Image Models
@@ -1419,6 +1481,7 @@ export const SUPPORTED_MODELS: AIModel[] = [
   { id: 'bytedance/seedance-2', name: 'Seedance 2.0', provider: 'Bytedance', category: 'text-to-video', familyId: 'bytedance-seedance-2', familyName: 'Seedance 2.0', modeName: 'Text to Video', params: seedance2Params, creditEstimator: seedance2CreditEstimator },
   { id: 'bytedance/seedance-2-mini', name: 'Seedance 2.0 Mini', provider: 'Bytedance', category: 'text-to-video', familyId: 'bytedance-seedance-2-mini', familyName: 'Seedance 2.0 Mini', modeName: 'Text to Video', supportsVideoUpload: true, videoInputKey: 'reference_video_urls', videoInputMode: 'array', params: seedance2MiniParams, creditEstimator: seedance2MiniCreditEstimator },
   { id: 'bytedance/seedance-2-5', name: 'Seedance 2.5', provider: 'Bytedance', category: 'text-to-video', familyId: 'bytedance-seedance-2-5', familyName: 'Seedance 2.5', modeName: 'Text to Video', supportsImageUpload: true, supportsVideoUpload: true, imageInputKey: 'first_frame_url', imageInputMode: 'single', videoInputKey: 'reference_video_urls', videoInputMode: 'array', params: seedance25Params, creditEstimator: seedance25CreditEstimator },
+  { id: 'bytedance/seedance-2-5-flash', name: 'Seedance 2.5 Flash', provider: 'Bytedance', category: 'text-to-video', familyId: 'bytedance-seedance-2-5-flash', familyName: 'Seedance 2.5 Flash', modeName: 'Text to Video', supportsImageUpload: true, supportsVideoUpload: true, imageInputKey: 'first_frame_url', imageInputMode: 'single', videoInputKey: 'reference_video_urls', videoInputMode: 'array', params: seedance25FlashParams, creditEstimator: seedance25FlashCreditEstimator },
   { id: 'pixverse-v6/text-to-video', name: 'PixVerse V6', provider: 'PixVerse', category: 'text-to-video', familyId: 'pixverse-v6', familyName: 'PixVerse V6', modeName: 'Text to Video', params: pixverseTextParams, creditEstimator: pixverseCreditEstimator },
   { id: 'minimax-h3/text-to-video', name: 'MiniMax H3', provider: 'MiniMax', category: 'text-to-video', familyId: 'minimax-h3', familyName: 'MiniMax H3', modeName: 'Text to Video', params: minimaxH3TextParams, creditEstimator: minimaxH3CreditEstimator },
   { id: 'kling-4.0/keyframe-to-video', name: 'Kling 4.0', provider: 'Kuaishou', category: 'text-to-video', familyId: 'kling-4', familyName: 'Kling 4.0', modeName: 'Text to Video', params: kling40Params, creditEstimator: kling40CreditEstimator },
@@ -1470,6 +1533,7 @@ export const SUPPORTED_MODELS: AIModel[] = [
   { id: 'bytedance/seedance-2', name: 'Seedance 2.0 I2V', provider: 'Bytedance', category: 'image-to-video', familyId: 'bytedance-seedance-2', familyName: 'Seedance 2.0', modeName: 'Image to Video', supportsImageUpload: true, params: seedance2Params, creditEstimator: seedance2CreditEstimator },
   { id: 'bytedance/seedance-2-mini', name: 'Seedance 2.0 Mini I2V', provider: 'Bytedance', category: 'image-to-video', familyId: 'bytedance-seedance-2-mini', familyName: 'Seedance 2.0 Mini', modeName: 'Image to Video', supportsImageUpload: true, supportsVideoUpload: true, imageInputKey: 'first_frame_url', imageInputMode: 'single', videoInputKey: 'reference_video_urls', videoInputMode: 'array', params: seedance2MiniParams, creditEstimator: seedance2MiniCreditEstimator },
   { id: 'bytedance/seedance-2-5', name: 'Seedance 2.5 I2V', provider: 'Bytedance', category: 'image-to-video', familyId: 'bytedance-seedance-2-5', familyName: 'Seedance 2.5', modeName: 'Image to Video', supportsImageUpload: true, supportsVideoUpload: true, requiresImageInput: true, imageInputKey: 'first_frame_url', imageInputMode: 'single', videoInputKey: 'reference_video_urls', videoInputMode: 'array', params: seedance25Params, creditEstimator: seedance25CreditEstimator },
+  { id: 'bytedance/seedance-2-5-flash', name: 'Seedance 2.5 Flash I2V', provider: 'Bytedance', category: 'image-to-video', familyId: 'bytedance-seedance-2-5-flash', familyName: 'Seedance 2.5 Flash', modeName: 'Image to Video', supportsImageUpload: true, supportsVideoUpload: true, requiresImageInput: true, imageInputKey: 'first_frame_url', imageInputMode: 'single', videoInputKey: 'reference_video_urls', videoInputMode: 'array', params: seedance25FlashParams, creditEstimator: seedance25FlashCreditEstimator },
   { id: 'pixverse-v6/image-to-video', name: 'PixVerse V6 I2V', provider: 'PixVerse', category: 'image-to-video', familyId: 'pixverse-v6', familyName: 'PixVerse V6', modeName: 'Image to Video', supportsImageUpload: true, imageInputKey: 'image_urls', imageInputMode: 'array', params: pixverseImageParams, creditEstimator: pixverseCreditEstimator },
   { id: 'pixverse-v6/transition', name: 'PixVerse V6 Transition', provider: 'PixVerse', category: 'image-to-video', familyId: 'pixverse-v6', familyName: 'PixVerse V6', modeName: 'Transition', supportsImageUpload: true, imageInputKey: 'first_frame_image_url', imageInputMode: 'single', params: pixverseTransitionParams, creditEstimator: pixverseCreditEstimator },
   { id: 'pixverse-v6/reference-to-video', name: 'PixVerse V6 Reference', provider: 'PixVerse', category: 'image-to-video', familyId: 'pixverse-v6', familyName: 'PixVerse V6', modeName: 'Reference to Video', supportsImageUpload: true, imageInputKey: 'image_references', imageInputMode: 'array', params: pixverseReferenceParams, creditEstimator: pixverseReferenceCreditEstimator },
@@ -1501,6 +1565,7 @@ export const SUPPORTED_MODELS: AIModel[] = [
   { id: 'wan/3-0-video', name: 'Wan 3.0 Video V2V', provider: 'Wan', category: 'video-to-video', familyId: 'wan-3', familyName: 'Wan 3.0 Video', modeName: 'Video to Video', supportsImageUpload: true, supportsVideoUpload: true, requiresVideoInput: true, imageInputKey: 'first_frame_url', imageInputMode: 'single', videoInputKey: 'reference_video_urls', videoInputMode: 'array', params: wan30Params, creditEstimator: wan30VideoCreditEstimator() },
   { id: 'wan/3-0-video-prime', name: 'Wan 3.0 Video Prime V2V', provider: 'Wan', category: 'video-to-video', familyId: 'wan-3-prime', familyName: 'Wan 3.0 Video Prime', modeName: 'Video to Video', supportsImageUpload: true, supportsVideoUpload: true, requiresVideoInput: true, imageInputKey: 'first_frame_url', imageInputMode: 'single', videoInputKey: 'reference_video_urls', videoInputMode: 'array', params: wan30Params, creditEstimator: wan30VideoCreditEstimator(true) },
   { id: 'bytedance/seedance-2-5', name: 'Seedance 2.5 V2V', provider: 'Bytedance', category: 'video-to-video', familyId: 'bytedance-seedance-2-5', familyName: 'Seedance 2.5', modeName: 'Video to Video', supportsImageUpload: true, supportsVideoUpload: true, requiresVideoInput: true, imageInputKey: 'first_frame_url', imageInputMode: 'single', videoInputKey: 'reference_video_urls', videoInputMode: 'array', params: seedance25Params, creditEstimator: seedance25CreditEstimator },
+  { id: 'bytedance/seedance-2-5-flash', name: 'Seedance 2.5 Flash V2V', provider: 'Bytedance', category: 'video-to-video', familyId: 'bytedance-seedance-2-5-flash', familyName: 'Seedance 2.5 Flash', modeName: 'Video to Video', supportsImageUpload: true, supportsVideoUpload: true, requiresVideoInput: true, imageInputKey: 'first_frame_url', imageInputMode: 'single', videoInputKey: 'reference_video_urls', videoInputMode: 'array', params: seedance25FlashParams, creditEstimator: seedance25FlashCreditEstimator },
   { id: 'pixverse-v6/extend', name: 'PixVerse V6 Extend', provider: 'PixVerse', category: 'video-to-video', familyId: 'pixverse-v6', familyName: 'PixVerse V6', modeName: 'Extend', allowsPromptlessGeneration: true, supportsVideoUpload: true, videoInputKey: 'video_url', videoInputMode: 'single', params: pixverseExtendParams, creditEstimator: pixverseCreditEstimator },
   { id: 'grok-imagine/video-upscale', name: 'Grok Video Upscale', provider: 'xAI', category: 'video-to-video', allowsPromptlessGeneration:true, params:grokUpscaleParams, creditEstimator: grokVideoUpscaleCreditEstimator },
   { id: 'grok-imagine/video-extend', name: 'Grok Video Extend', provider: 'xAI', category: 'video-to-video', params:grokExtendParams, creditEstimator: grokVideoCreditEstimator },

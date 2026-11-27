@@ -54,6 +54,8 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
     const finalVideoStr = inputPayload.__sourceVideo || '';
     delete inputPayload.__sourceImage;
     delete inputPayload.__sourceVideo;
+    delete inputPayload.__sourceWidth;
+    delete inputPayload.__sourceHeight;
     if (selectedModel.id === 'google/gemini-3-8-flash-tts') {
         const text = String(inputPayload.prompt || '').trim();
         if (!text)
@@ -150,12 +152,57 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
             inputPayload.image_url = finalImageStr;
         }
     }
+    if (selectedModel.id.startsWith('ltx/2-5-') && !selectedModel.id.endsWith('audio-to-video')) {
+        const duration = Number(inputPayload.duration), fps = Number(inputPayload.fps);
+        if ((inputPayload.resolution === '1440p' || fps >= 48 || selectedModel.id.includes('-pro-')) && duration > 10) throw new Error('LTX: maximum 10 seconds for this resolution/frame rate');
+        inputPayload.duration = duration;
+        inputPayload.fps = fps;
+    }
+    if (selectedModel.id === 'ltx/2-5-fast-audio-to-video') {
+        if (!inputPayload.audio_url) throw new Error('LTX audio input is required');
+        delete inputPayload.duration;
+        inputPayload.fps=Number(inputPayload.fps);
+    }
+    if (selectedModel.id === 'google/gemini-omni-flash-1-2') {
+        const first=inputPayload.first_frame_url, last=inputPayload.last_frame_url;
+        const images=inputPayload.image_urls || [];
+        if (last && !first) throw new Error('Last frame requires first frame');
+        if (first && (images.length || finalVideoStr)) throw new Error('First frame cannot be combined with references');
+        if (images.length > (finalVideoStr?5:6)) throw new Error('Too many reference images');
+        if (finalVideoStr) {
+            const start=Number(inputPayload.video_start ?? 0), ends=Number(inputPayload.video_end ?? 10);
+            if (ends <= start) throw new Error('Invalid video segment');
+            inputPayload.video_list=[{url:finalVideoStr,start,ends}];
+            delete inputPayload.video_url;
+            delete inputPayload.duration;
+        } else {
+            const duration=Number(inputPayload.duration ?? 8);
+            if (!Number.isInteger(duration)||duration<3||duration>(last?10:15)) throw new Error('Invalid Gemini Omni duration');
+            inputPayload.duration=duration;
+        }
+        delete inputPayload.video_start;delete inputPayload.video_end;
+        if (!first) delete inputPayload.first_frame_url;
+        if (!last) delete inputPayload.last_frame_url;
+    }
+    if (selectedModel.id.startsWith('magi-2/')) {
+        const duration = Number(inputPayload.duration ?? 5);
+        if (!Number.isInteger(duration) || duration < 4 || duration > 30) throw new Error('MAGI-2 duration must be 4–30 seconds');
+        inputPayload.duration = duration;
+        if (selectedModel.id.endsWith('/image-to-video') && !inputPayload.first_frame_url) throw new Error('MAGI-2 requires a first frame');
+        if (selectedModel.id.endsWith('/reference-to-video') && !['reference_image_urls','reference_video_urls','reference_audio_urls'].some(k => inputPayload[k]?.length)) throw new Error('MAGI-2 requires at least one reference');
+        if (inputPayload.seed === '') delete inputPayload.seed;
+    }
+    if (['kie/image-upscale','video/upscale'].includes(selectedModel.id)) {
+        delete inputPayload.prompt;
+        if (!(selectedModel.id === 'kie/image-upscale' ? inputPayload.image_url : inputPayload.video_url)) throw new Error('Upscaler requires source media');
+    }
     if (selectedModel.id.startsWith('kling-4.0/')) {
         const input = inputPayload;
         input.duration = Number(input.duration ?? 5);
         input.resolution = input.resolution ?? '720p';
-        if (!Number.isInteger(input.duration) || input.duration < 3 || input.duration > 30) throw new Error('Kling 4.0 duration must be 3–30 seconds');
-        if (!['720p', '1080p'].includes(input.resolution)) throw new Error('Kling 4.0 resolution must be 720p or 1080p');
+        if (!Number.isInteger(input.duration) || input.duration < 3 || input.duration > (selectedModel.id.includes('/flash-') ? 20 : 30)) throw new Error(selectedModel.id.includes('/flash-') ? 'Kling 4.0 Flash duration must be 3–20 seconds' : 'Kling 4.0 duration must be 3–30 seconds');
+        if (!['720p', '1080p','4k'].includes(input.resolution)) throw new Error('Kling 4.0 resolution must be 720p, 1080p or 4k');
+        if (input.hdr && (input.resolution === '720p' || selectedModel.id.includes('/flash-'))) throw new Error('HDR requires Kling 4.0 1080p or 4k');
         if (typeof input.prompt !== 'string' || !input.prompt.trim() || input.prompt.length > 8000) throw new Error('Kling 4.0 prompt must contain 1–8000 characters');
         if (input.aspect_ratio && !['auto', '16:9', '9:16', '1:1', '21:9'].includes(input.aspect_ratio)) throw new Error('Invalid Kling 4.0 aspect ratio');
         const urls = (key: string, max: number) => {
@@ -163,8 +210,10 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
             if (!Array.isArray(values) || values.length > max || values.some((v: unknown) => typeof v !== 'string' || !/^https?:\/\//.test(v))) throw new Error(`Kling 4.0 ${key} requires up to ${max} public HTTP URLs`);
             return values as string[];
         };
+        if (selectedModel.id.includes('/flash-') && input.resolution !== '720p') throw new Error('Kling Flash supports 720p only');
+        if (selectedModel.id.includes('/flash-keyframe') && (input.last_frame_url || input.keyframe_urls?.length)) throw new Error('Kling Flash supports first frame only');
         const names = new Set<string>();
-        if (selectedModel.id.endsWith('/keyframe-to-video')) {
+        if (selectedModel.id.endsWith('keyframe-to-video')) {
             const middle = urls('keyframe_urls', 8);
             for (const key of ['first_frame_url', 'last_frame_url']) {
                 if (!input[key]) delete input[key];
@@ -187,7 +236,7 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
         for (const mention of input.prompt.matchAll(/@([\p{L}\p{N}_]+)/gu)) {
             if (!names.has(mention[1])) throw new Error(`Kling 4.0 undeclared reference @${mention[1]}`);
         }
-        const allowed = new Set(['prompt', 'duration', 'resolution', 'aspect_ratio', 'callBackUrl', ...(selectedModel.id.endsWith('/keyframe-to-video') ? ['first_frame_url', 'keyframe_urls', 'last_frame_url'] : ['image_urls', 'video_urls', 'keep_original_sound'])]);
+        const allowed = new Set(['prompt', 'duration', 'resolution', 'aspect_ratio', 'hdr', 'callBackUrl', ...(selectedModel.id.endsWith('keyframe-to-video') ? ['first_frame_url', 'keyframe_urls', 'last_frame_url'] : ['image_urls', 'video_urls', 'keep_original_sound'])]);
         for (const key of Object.keys(input)) if (!allowed.has(key)) delete input[key];
         return input;
     }
@@ -208,7 +257,7 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
         inputPayload.image_url = inputPayload.image_url || finalImageStr;
         delete inputPayload.image_urls;
     }
-    if (selectedModel.id === 'bytedance/seedance-2-5') {
+    if (['bytedance/seedance-2-5', 'bytedance/seedance-2-5-flash'].includes(selectedModel.id)) {
         const hasReferences = ['reference_image_urls','reference_video_urls','reference_audio_urls'].some(k => inputPayload[k]?.length);
         if (hasReferences && (inputPayload.first_frame_url || inputPayload.last_frame_url)) throw new Error('Seedance 2.5: first/last frames cannot be combined with multimodal references');
         if (inputPayload.last_frame_url && !inputPayload.first_frame_url) throw new Error('Seedance 2.5 last frame requires a first frame');

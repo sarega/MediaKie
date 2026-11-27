@@ -44,3 +44,23 @@ const eleven=SUPPORTED_MODELS.find(m=>m.id==='elevenlabs/text-to-speech-turbo-2-
 assert.equal(estimateModelCredits(eleven,{prompt:'ก'.repeat(1000)}),6);
 assert.equal(estimateModelCredits(eleven,{prompt:'Hello'}),0.03);
 console.log(`Credit estimates passed, including ${snapshot.cases.length} public-price fixtures (${snapshot.verifiedAt}).`);
+
+ // November pricing regression: arithmetic and missing metadata (not live API verification).
+assert.equal(estimateModelCredits(model('magi-2/text-to-video','text-to-video'),{duration:10}),160);
+assert.equal(estimateModelCredits(model('ltx/2-5-fast-text-to-video','text-to-video'),{duration:10,resolution:'720p'}),108);
+assert.equal(estimateModelCredits(model('ltx/2-5-pro-text-to-video','text-to-video'),{duration:10,resolution:'1080p'}),204);
+assert.equal(estimateModelCredits(model('kling-4.0/keyframe-to-video','text-to-video'),{duration:10,resolution:'4k',hdr:true}),1130);
+assert.equal(estimateModelCredits(model('kling-4.0/reference-to-video','image-to-video'),{duration:10,resolution:'4k'},'video',5),1180);
+assert.equal(estimateModelCredits(model('kling-4.0/keyframe-to-video','text-to-video'),{duration:10,resolution:'720p',hdr:true}),null);
+assert.equal(estimateModelCredits(model('seedream/5-5-image-to-image','image-to-image'),{size:'2K',image_urls:['a','b']},'image'),10.62);
+assert.equal(estimateModelCredits(model('kling-4-0/long-image','image-to-image'),{length:'medium',resolution:'2k'},'image'),99.5);
+assert.equal(estimateModelCredits(model('kie/image-upscale','image-to-image'),{upscale_factor:2,__sourceWidth:1024,__sourceHeight:1024}),1.5);
+assert.equal(estimateModelCredits(model('kie/image-upscale','image-to-image'),{upscale_factor:4,__sourceWidth:1024,__sourceHeight:1024}),4);
+assert.equal(estimateModelCredits(model('kie/image-upscale','image-to-image'),{upscale_factor:8,__sourceWidth:1024,__sourceHeight:1024}),12);
+assert.equal(estimateModelCredits(model('kie/image-upscale','image-to-image'),{upscale_factor:8,__sourceWidth:2048,__sourceHeight:2048}),null);
+assert.equal(estimateModelCredits(model('kie/image-upscale','image-to-image'),{upscale_factor:2}),null);
+assert.equal(estimateModelCredits(model('video/upscale','video-to-video'),{resolution:'4K'},'video',10),60);
+assert.equal(estimateModelCredits(model('video/upscale','video-to-video'),{resolution:'4K'},'video'),null);
+assert.equal(estimateModelCredits(model('gpt-image-2-6/economy-text-to-image','text-to-image'),{}),5);
+assert.equal(estimateModelCredits(model('gpt-image-2-6/flare-text-to-image','text-to-image'),{}),null);
+console.log('November pricing regression: 17 cases passed.');

@@ -83,7 +83,7 @@ export function MediaWorkspace({ projectId, onUseVideoFrame, onUseImage, workflo
   const [isCompilingH3,setIsCompilingH3] = useState(false);
   
   // Base64 files
-  const [fileData, setFileData] = useState<{ type: 'image' | 'video', bgUrl: string, b64: string, duration?: number } | null>(null);
+  const [fileData, setFileData] = useState<{ type: 'image' | 'video', bgUrl: string, b64: string, duration?: number, width?: number, height?: number } | null>(null);
   
   // Custom Parameters
   const [paramValues, setParamValues] = useState<Record<string, any>>({});
@@ -120,6 +120,15 @@ export function MediaWorkspace({ projectId, onUseVideoFrame, onUseImage, workflo
       ? 'video/*'
       : 'image/*';
 
+  useEffect(() => {
+    if (fileData?.type !== 'image') return;
+    const url = fileData.b64;
+    const img = new Image();
+    let active = true;
+    img.onload = () => { if (active) setFileData(current => current?.b64 === url ? {...current,width:img.naturalWidth,height:img.naturalHeight} : current); };
+    img.src = fileData.bgUrl;
+    return () => {active=false;};
+  },[fileData?.b64,fileData?.type]);
   const readVideoDuration = (url: string) => new Promise<number | undefined>((resolve) => {
     const video = document.createElement('video');
     video.preload = 'metadata';
@@ -225,7 +234,7 @@ export function MediaWorkspace({ projectId, onUseVideoFrame, onUseImage, workflo
     const imageB64 = fileData?.type === 'image' ? fileData.b64 : undefined;
     const videoB64 = fileData?.type === 'video' ? fileData.b64 : undefined;
     
-    const common={...paramValues,__policy:policy,__provider:provider,__sourceDuration:fileData?.duration};
+    const common={...paramValues,__policy:policy,__provider:provider,__sourceDuration:fileData?.duration,__sourceWidth:fileData?.width,__sourceHeight:fileData?.height};
     if(!isMiniMaxH3||h3PromptMode==='original'){
       await onGenerate(prompt,imageB64,videoB64,{...common,...(isMiniMaxH3?{__h3PromptMode:'original'}:{})});return;
     }
@@ -587,10 +596,10 @@ export function MediaWorkspace({ projectId, onUseVideoFrame, onUseImage, workflo
   useEffect(()=>{if(remix){setPrompt(remix.prompt);setParamValues(current=>({...current,...remix.settings}));}},[remix]);
   useEffect(()=>{
     let canceled=false;setEstimate(null);
-    const timer=window.setTimeout(()=>{jsonRequest('/api/generation/estimate',{logicalModel:resolveModel(selectedModel).logicalId,input:paramValues,policy,provider,sourceType:fileData?.type,sourceDuration:fileData?.duration})
+    const timer=window.setTimeout(()=>{jsonRequest('/api/generation/estimate',{logicalModel:resolveModel(selectedModel).logicalId,input:{...paramValues,__sourceWidth:fileData?.width,__sourceHeight:fileData?.height},policy,provider,sourceType:fileData?.type,sourceDuration:fileData?.duration})
       .then(value=>{if(!canceled){setEstimate(value);setEstimateError('');}}).catch(error=>{if(!canceled){setEstimate(null);setEstimateError(error.message);}});},200);
     return ()=>{canceled=true;clearTimeout(timer);};
-  },[selectedModel,paramValues,policy,provider,fileData?.type,fileData?.duration,providerRevision]);
+  },[selectedModel,paramValues,policy,provider,fileData?.type,fileData?.duration,fileData?.width,fileData?.height,providerRevision]);
   const estimatedCredits = estimate?.cost.credits;
   const estimatedUsd = estimate?.cost.usd == null ? null : Number(estimate.cost.usd).toFixed(4);
   const canSubmit = Boolean(estimate && (prompt.trim() || fileData || selectedModel.allowsPromptlessGeneration));

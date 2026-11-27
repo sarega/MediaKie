@@ -54,6 +54,7 @@ try {
     assert.equal(submissions, 1, 'Concurrency limit and cancel must prevent a second submission');
     finish = true;
     await waitFor(async () => (await request(`/api/generation/jobs/${first.body.id}`)).body.status === 'completed');
+    await waitFor(async () => { const saved = JSON.parse(await fs.readFile(path.join(directory, 'generation-jobs.json'), 'utf8')); return saved.some((job: any) => job.id === first.body.id && job.status === 'completed' && job.outputs?.[0] === 'https://example.com/result.png'); });
     const disk = JSON.parse(await fs.readFile(path.join(directory, 'generation-jobs.json'), 'utf8'));
     assert.equal(disk[0].outputs[0], 'https://example.com/result.png');
     assert.equal(disk[0].provider, 'higgsfield');
