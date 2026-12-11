@@ -47,7 +47,7 @@ const input=prepare(veo,{prompt:'test',__sourceImage:image,duration:'8',aspectRa
 assert.deepEqual(input.image_urls,[image]);assert.equal(input.generation_type,'FIRST_AND_LAST_FRAMES_2_VIDEO');
 assert.equal(input.aspect_ratio,'Auto');assert.equal(input.duration,8);assert.equal(input.seeds,undefined);assert.equal(input.generationType,undefined);
 assert.throws(()=>prepare(veo,{prompt:'test',generationType:'REFERENCE_2_VIDEO',duration:6,veo_reference_image_urls:[image]}),/8 seconds/);
-assert.throws(()=>prepare(veo,{prompt:'test',model:'veo3',generationType:'REFERENCE_2_VIDEO',duration:8,veo_reference_image_urls:[image]}),/Fast or Lite/);
+assert.throws(()=>prepare(veo,{prompt:'test',model:'veo3',generationType:'REFERENCE_2_VIDEO',duration:8,veo_reference_image_urls:[image]}),/retired.*Select Lite/);
 assert.equal(prepare(model('veo/extend'),{prompt:'continue',taskId:'old-task'}).task_id,'old-task');
 assert.equal(prepare(model('veo/get-4k-video'),{taskId:'old-task'}).task_id,'old-task');
 assert.equal(prepare(model('veo/get-1080p-video'),{taskId:'old-task'}).taskId,'old-task');
@@ -116,3 +116,92 @@ for(const [resolution,normal,withVideo] of [['720p',28.5,17],['1080p',42.5,25.5]
   assert.equal(k4credits(k4ref,{duration:10,resolution},'video',15),25*withVideo);
 }
 console.log('Kling 4.0 request and pricing checks passed.');
+
+// Kie December jobs/createTask fixtures. All submissions and polls use the fake fetch above.
+const house = 'https://example.com/house.png';
+const audio = 'https://example.com/speech.wav';
+const decemberFixtures: {id:string;category?:Parameters<typeof model>[1];settings:Record<string,any>;wire:Record<string,any>}[] = [
+  {id:'nano-banana-3',category:'text-to-image',settings:{prompt:'house',resolution:'8K',background:'opaque'},wire:{prompt:'house',resolution:'8K',background:'opaque'}},
+  {id:'nano-banana-3',category:'image-to-image',settings:{prompt:'house',__sourceImage:house,image_input:[image],background:'transparent'},wire:{prompt:'house',image_input:[house,image],background:'transparent'}},
+  {id:'nano-banana-3-layer-decomposition',settings:{__sourceImage:house,resolution:'2K'},wire:{image_url:house,resolution:'2K'}},
+  {id:'nano-banana-3-upscale',settings:{__sourceImage:house,resolution:'4K',output_format:'png',prompt:'unused'},
+    wire:{image_url:house,resolution:'4K',output_format:'png'}},
+  {id:'nano-banana-3',category:'image-to-image',settings:{__sourceImage:house,prompt:'Edit the window',mask_url:image,output_format:'png'},
+    wire:{image_input:[house],prompt:'Edit the window',mask_url:image,output_format:'png'}},
+  {id:'nano-banana-3',category:'text-to-image',settings:{prompt:'Frame',video_url:video,output_format:'webp'},
+    wire:{prompt:'Frame',video_url:video,output_format:'webp'}},
+  {id:'nano-banana-2-1',category:'image-to-image',settings:{prompt:'house',__sourceImage:house,image_input:[image],output_format:'png'},wire:{prompt:'house',image_input:[house,image],output_format:'png'}},
+  {id:'minimax-h3/text-to-image',settings:{prompt:'house',width:1920,height:1080,resolution:'2K',aspect_ratio:'16:9'},wire:{prompt:'house',width:1920,height:1080}},
+  {id:'minimax-h3/image-edit',settings:{prompt:'house',__sourceImage:house,image_urls:[image],resolution:'4K'},wire:{prompt:'house',image_urls:[house,image],resolution:'4K'}},
+  {id:'qwen3/pro-text-to-image',settings:{prompt:'house',image_size:'16:9',output_format:'png'},wire:{prompt:'house',image_size:'16:9',output_format:'png'}},
+  {id:'pixverse-v6-max/text-to-video',settings:{prompt:'move',duration:15,quality:'1080p',generate_audio_switch:true},wire:{prompt:'move',duration:15,quality:'1080p',generate_audio_switch:true}},
+  {id:'pixverse-v6-max/image-to-video',settings:{prompt:'move',__sourceImage:house,quality:'720p'},wire:{prompt:'move',image_urls:[house],quality:'720p'}},
+  {id:'longcat/avatar-1-6',settings:{__sourceImage:house,audio_url:audio,resolution:'480p',__sourceAudioDuration:5},wire:{image_url:house,audio_url:audio,resolution:'480p'}},
+  {id:'omnihuman-2-0',settings:{__sourceImage:house,audio_url:audio,enable_watermark:true},wire:{image_urls:[house],audio_url:audio,enable_watermark:true}},
+  {id:'happywan/video',settings:{prompt:'move',first_frame_url:house,last_frame_url:image,duration:5,audio:false},
+    wire:{prompt:'move',first_frame_url:house,last_frame_url:image,duration:5,audio:false}},
+  {id:'happywan/video-prime',settings:{reference_video_urls:[video],reference_task_type:'edit',duration:-1,aspect_ratio:'adaptive'},
+    wire:{reference_video_urls:[video],reference_task_type:'edit',duration:-1,aspect_ratio:'adaptive'}},
+  {id:'bytedance/seedance-2-5-draft',settings:{prompt:'',draft_task_id:'37',resolution:'1080p',output_format:'mp4'},wire:{draft_task_id:'37',resolution:'1080p',output_format:'mp4'}},
+  {id:'google/gemini-omni-flash-1-2-extend',settings:{task_id:'task_xxxxxxxx',prompt:'Continue',duration:5,image_urls:[image],__inheritedResolution:'720p'},
+    wire:{task_id:'task_xxxxxxxx',prompt:'Continue',duration:5,image_urls:[image]}},
+  {id:'grok-imagine-image-2-0/segment-map',settings:{image_url:house},wire:{image_url:house}},
+  {id:'grok-imagine-image-2-0/segment-map',settings:{task_id:'task_original'},wire:{task_id:'task_original'}},
+  {id:'grok-imagine-image-2-0/segment-edit',settings:{task_id:'task_original',mask_indexs:0,prompt:'Change the window'},wire:{task_id:'task_original',mask_indexs:[0],prompt:'Change the window'}},
+];
+response={code:200,data:{taskId:'fixture-december'}};
+globalThis.fetch=async (url,options) => {
+  assert.equal(String(url),'https://api.kie.ai/api/v1/jobs/createTask');
+  calls.push({url:String(url),body:JSON.parse(String(options?.body))});
+  return new Response(JSON.stringify(response));
+};
+try {
+  for (const fixture of decemberFixtures) {
+    const registered=model(fixture.id,fixture.category);
+    assert.equal((await adapter.submit(registered.mappings[0],prepareKieInput(registered,fixture.settings))).taskId,'fixture-december');
+    assert.deepEqual(calls.at(-1)?.body,{model:fixture.id,input:fixture.wire},fixture.id);
+  }
+} finally {globalThis.fetch=originalFetch;}
+assert.throws(() => prepare(model('pixverse-v6-max/image-to-video'),{__sourceImage:house,aspect_ratio:'1:1'}),/Unsupported parameter/);
+assert.throws(() => prepare(model('happywan/video'),{first_frame_url:house,reference_video_urls:[video]}),/frames or reference/);
+assert.throws(() => prepare(model('nano-banana-3-layer-decomposition'),{image_url:[house,image]}),/one source image/);
+assert.throws(() => prepare(model('grok-imagine-image-2-0/segment-map'),{image_url:house,task_id:'another'}),/one source/);
+assert.throws(() => prepare(model('veo/extend'),{taskId:'old',prompt:'Continue',model:'fast'}),/retired/);
+assert.deepEqual(prepareKieInput(model('veo/get-1080p-video'),{taskId:'parent',index:1}),{taskId:'parent',index:1});
+assert.deepEqual(prepareKieInput(model('veo/get-4k-video'),{taskId:'parent',index:1}),{task_id:'parent',index:1});
+const segments={resultObject:{segments_count:1,segments:[{index:0,name:'Window',maskUrl:image}]}};
+const mapResult=adapter.normalize({data:{taskId:'map',state:'success',resultJson:JSON.stringify(segments),creditsConsumed:0}});
+assert.deepEqual(mapResult.outputs,[]);
+assert.deepEqual(JSON.parse(mapResult.text!),segments);
+assert.equal(mapResult.finalCost?.credits,0);
+const splitResult=adapter.normalize({data:{taskId:'split',state:'success',resultJson:JSON.stringify({resultUrls:[house,image]}),creditsConsumed:12}});
+assert.deepEqual(splitResult.outputs,[house,image]);
+assert.equal(splitResult.finalCost?.credits,12);
+console.log('December provider contracts, structured masks and decomposition outputs passed.');
+
+const up4k=model('veo/get-4k-video');
+let hdResponse:Record<string,any> = {code:422,msg:'4k is processing. It should be ready in 5-10 minutes.',
+  data:{taskId:'hd-task',resultUrls:null}};
+globalThis.fetch=async (url,options) => {
+  assert.match(String(url),/\/jobs\/(createTask|recordInfo)/);
+  assert.ok(options);
+  return Response.json(hdResponse);
+};
+try {
+  assert.equal((await adapter.submit(up4k.mappings[0],{task_id:'old-task',index:0})).taskId,'hd-task');
+  hdResponse={code:422,msg:'The video has been generated successfully',data:{taskId:'hd-task',resultUrls:[video],imageUrls:[image]}};
+  assert.deepEqual((await adapter.submit(up4k.mappings[0],{task_id:'old-task',index:0})).outputs,[video]);
+  hdResponse={code:200,data:{state:'success',resultJson:JSON.stringify({data:{result_urls:[video],imageUrls:[image]}})}};
+  assert.deepEqual((await adapter.poll({taskId:'hd-task',status:'running',outputs:[]},up4k.mappings[0])).outputs,[video]);
+  await assert.rejects(adapter.submit(veo.mappings[0],{prompt:'old preset',model:'veo3_fast'}),/retired/);
+} finally {globalThis.fetch=originalFetch;}
+const omni12=model('google/gemini-omni-flash-1-2','video-to-video');
+assert.deepEqual(prepareKieInput(omni12,{prompt:'Edit the stage',__sourceVideo:video,resolution:'720p',duration:4}),
+  {prompt:'Edit the stage',resolution:'720p',video_list:[video]});
+console.log('Veo HD result variants and Omni 1.2 edit wire format passed.');
+
+assert.throws(() => prepareKieInput(model('nano-banana-3','image-to-image'),
+  {__sourceImage:house,mask_url:image,video_url:video}),/masks require/);
+assert.throws(() => prepareKieInput(model('nano-banana-3','image-to-image'),
+  {__sourceImage:house,background:'transparent',output_format:'jpeg'}),/transparent background/);
+assert.throws(() => prepareKieInput(model('nano-banana-3-upscale'),{image_url:[house,image]}),/one source image/);

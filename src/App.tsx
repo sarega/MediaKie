@@ -1,9 +1,12 @@
+import {decompositionModelId,veoTierIsRetired} from './models/december';
+import {draftPricing,pricingMediaMetadata,readMediaMetadata} from './models/mediaMetadata';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
 
 import React, { useState, useEffect, useRef } from 'react';
+import {LayerEditor} from './components/LayerEditor';
 import { MediaWorkspace } from './components/MediaWorkspace';
 import {MediaSourcePicker, ImageDestinationDialog, type VideoFrameSource} from './components/MediaSourcePicker';
 import {imageDestination, imageInputRole, type ImageInputRole} from './models/imageInputs';
@@ -732,9 +735,10 @@ export default function App() {
     });
   }, [historyLoaded, loadedProjectId, currentProjectId, logs]);
 
-  const handleGenerate = async (prompt: string, imageBase64?: string, videoBase64?: string, params?: Record<string, any>) => {
+  const handleGenerate = async (prompt: string, imageBase64?: string, videoBase64?: string, params?: Record<string, any>): Promise<void> => {
     const generationModel = params?.__studioModel ? SUPPORTED_MODELS.find(m => m.logicalId === params.__studioModel) : selectedModel;
     if (!generationModel || generationModel.unavailableReason) throw new Error('Selected production model is unavailable');
+    if (veoTierIsRetired(generationModel.id,params?.model)) throw new Error('This Veo tier was retired. Select Lite explicitly before submitting.');
     if (!currentProjectId) {
       alert('Open or create a project before generating media.');
       return;
@@ -744,11 +748,19 @@ export default function App() {
     const fileParamKeys = new Set<string>((generationModel.params || []).filter(param => param.type === 'file').map(param => param.key));
     if (generationModel.supportsImageUpload) fileParamKeys.add(generationModel.imageInputKey || 'image_urls');
     if (generationModel.supportsVideoUpload) fileParamKeys.add(generationModel.videoInputKey || 'video_urls');
+    const metadata = await pricingMediaMetadata(generationModel.id,params || {});
+    params = {...params,...metadata};
+    if (generationModel.id === 'bytedance/seedance-2-5-draft') {
+      const draft = logs.find(log => log.providerTaskId === params?.draft_task_id && log.modelId === 'bytedance/seedance-2-5');
+      params.__draftPricing = await draftPricing(draft);
+    }
+    if (videoBase64 && params.__sourceDuration == null && /omni/.test(generationModel.id))
+      params.__sourceDuration = (await readMediaMetadata(videoBase64,'video'))?.duration;
     const sourceType = params?.__sourceType || (videoBase64 ? 'video' : imageBase64 ? 'image' : undefined);
     const submissionSignature = buildGenerationSignature(generationModel, prompt, imageBase64, videoBase64, params);
     const now = Date.now();
     if (createTaskInFlightRef.current) {
-      if (params?.__studioShotId) throw new Error('Another generation is being submitted. Wait before starting this batch.');
+      if (params?.__studioShotId || params?.__layerRequestId) throw new Error('Another generation is being submitted. Wait before starting this batch.');
       console.warn('Ignored duplicate generate request while a task create request is already in flight.');
       return;
     }
@@ -756,7 +768,7 @@ export default function App() {
       lastSubmissionRef.current?.signature === submissionSignature &&
       now - lastSubmissionRef.current.timestamp < 30_000
     ) {
-      if (params?.__studioShotId) throw new Error('This take was submitted recently. Review its status before generating again.');
+      if (params?.__studioShotId || params?.__layerRequestId) throw new Error('This take was submitted recently. Review its status before generating again.');
       console.warn('Ignored duplicate generate request with the same payload.');
       return;
     }
@@ -768,7 +780,7 @@ export default function App() {
     const h3PromptMode=params?.__h3PromptMode as GenerationLog['h3PromptMode'];
     const originalPrompt=typeof params?.__h3OriginalPrompt==='string'?params.__h3OriginalPrompt:prompt;
     const logEntry: GenerationLog = {
-      id: crypto.randomUUID(),
+      id: params?.__layerRequestId || crypto.randomUUID(),
       timestamp: new Date().toISOString(),
       modelId: generationModel.id,
       modelName: generationModel.name,
@@ -851,7 +863,7 @@ export default function App() {
           : typeof value === 'string' && (value.startsWith('data:') || shouldResolveMediaUrl)
             ? await getPublicUrl(value)
             : value;
-        normalizedParams[key] = arrayUrlParams.has(key) && !Array.isArray(normalizedValue)
+        normalizedParams[key] = arrayUrlParams.has(key) && !(generationModel.id === 'nano-banana-3' && key === 'mask_url') && !Array.isArray(normalizedValue)
           ? [normalizedValue]
           : normalizedValue;
       }
@@ -867,6 +879,10 @@ export default function App() {
       inputPayload.__sourceVideo = finalVideoStr;
       inputPayload.__sourceWidth = params?.__sourceWidth;
       inputPayload.__sourceHeight = params?.__sourceHeight;
+      inputPayload.__sourceAudioDuration = params?.__sourceAudioDuration;
+      inputPayload.__sourceVideoMetadata = params?.__sourceVideoMetadata;
+      inputPayload.__inheritedResolution = params?.__inheritedResolution;
+      inputPayload.__draftPricing = params?.__draftPricing;
 
       const job = await jsonRequest('/api/generation/jobs', {
         logicalModel: resolveModel(generationModel).logicalId, input: compactInput(inputPayload),
@@ -876,8 +892,15 @@ export default function App() {
         sourceType,
         sourceDuration:params?.__sourceDuration,
       });
+      params?.__onJobCreated?.(job.id);
       const taskId = job.id;
-      const taskLog = {...logEntry,taskId,generationJobId:job.id,logicalModel:job.logicalModel,provider:job.provider,normalizedStatus:job.status,settingsSnapshot:{prompt:originalPrompt,...normalizedParams,...(h3PromptMode?{h3PromptMode,h3PairId:params?.__h3PairId,h3Plan:params?.__h3Plan}:{}),...(h3PromptMode==='enhanced'?{enhancedPrompt:prompt}:{})},estimatedCost:job.estimatedCost};
+      const taskLog = {...logEntry,taskId,generationJobId:job.id,logicalModel:job.logicalModel,provider:job.provider,normalizedStatus:job.status,settingsSnapshot:{prompt:originalPrompt,...normalizedParams,
+        ...(generationModel.id === 'bytedance/seedance-2-5' && normalizedParams.draft === true
+          ? {__sourceDuration:params?.__sourceDuration,__draftInputVideo:!!finalVideoStr} : {}),
+        ...(generationModel.id.endsWith('/segment-map') && finalImageStr ? {image_url:finalImageStr} : {}),
+        ...(params?.__inheritedResolution ? {__inheritedResolution:params.__inheritedResolution,
+          __resultDuration:Number(params.__inheritedDuration)+Number(normalizedParams.duration)} : {}),
+        ...(h3PromptMode?{h3PromptMode,h3PairId:params?.__h3PairId,h3Plan:params?.__h3Plan}:{}),...(h3PromptMode==='enhanced'?{enhancedPrompt:prompt}:{})},estimatedCost:job.estimatedCost};
       if (currentProjectIdRef.current === projectId) {
         setLogs((prev) => prev.map((l) => (l.id === logEntry.id ? taskLog : l)));
       } else if (!cancelledLogKeysRef.current.has(logKey(projectId, logEntry.id))) {
@@ -897,7 +920,7 @@ export default function App() {
         durationMs: Date.now() - new Date(log.timestamp).getTime(),
         error: error.message || 'Unable to create generation task',
       }));
-      if (params?.__studioShotId) throw error;
+      if (params?.__studioShotId || params?.__layerRequestId) throw error;
     }
     finally {
       createTaskInFlightRef.current = false;
@@ -1020,7 +1043,7 @@ export default function App() {
       animateImage({mediaUrl: asset.url} as GenerationLog, action === 'reference');
       return;
     }
-    const accepts = (model: AIModel) => !resolveModel(model)?.unavailableReason && model.category !== 'text-to-audio' &&
+    const accepts = (model: AIModel) => model.id!==decompositionModelId && !resolveModel(model)?.unavailableReason && model.category !== 'text-to-audio' &&
       (asset.kind === 'image' && model.supportsImageUpload || asset.kind === 'video' && model.supportsVideoUpload ||
         (model.params || []).some(p => p.type === 'file' && p.accept?.includes(asset.kind)));
     const candidate = accepts(selectedModel) ? selectedModel : SUPPORTED_MODELS.find(accepts);
@@ -1035,7 +1058,7 @@ export default function App() {
     <div className="flex h-screen bg-neutral-950 text-neutral-100 font-sans overflow-hidden">
       <aside className="flex w-20 sm:w-48 shrink-0 flex-col border-r border-neutral-800 bg-neutral-900/60 p-3">
         <div className="px-2 py-5 font-semibold text-violet-300"><span className="sm:hidden">Kai</span><span className="hidden sm:inline">Kai Media Studio</span></div>
-        <nav className="flex flex-col gap-2">{['Home','Image','Video','Audio','Studio','Library','Projects','Settings'].map(item => <button key={item} onClick={() => {
+        <nav className="flex flex-col gap-2">{['Home','Image','Video','Audio','Layers','Studio','Library','Projects','Settings'].map(item => <button key={item} onClick={() => {
           if(item === 'Settings') {setShowSettings(true);return;}
           if(item === 'Image' || item === 'Video' || item === 'Audio')openCreationSection(item.toLowerCase() as StudioSection);else setPage(item);
         }} className={`text-left rounded-xl px-2 sm:px-3 py-3 text-xs sm:text-sm ${page===item ? 'bg-violet-500/15 text-violet-300':'text-neutral-400 hover:bg-neutral-800'}`}>{item}</button>)}</nav>
@@ -1058,7 +1081,7 @@ export default function App() {
       }}/>}
       {/* Main Workspace */}
       <div className="flex-1 flex flex-col min-w-0 bg-neutral-950 relative">
-        {['Home','Library','Projects','Studio'].includes(page) ? <div className="overflow-y-auto flex-1 p-5 sm:p-10">
+        {page==='Layers' ? (currentProjectId && currentProjectId === loadedProjectId ? <LayerEditor key={currentProjectId} projectId={currentProjectId} logs={logs} onGenerate={handleGenerate} isSubmitting={isCreateTaskPending}/> : <p className="p-5">Open a project to use Layers.</p>) : ['Home','Library','Projects','Studio'].includes(page) ? <div className="overflow-y-auto flex-1 p-5 sm:p-10">
           <div className="flex items-center justify-between mb-8"><h1 className="text-2xl font-semibold">{page === 'Home' ? 'What will you create today?' : page}</h1><button className="text-sm text-neutral-400" onClick={()=>openPane('right')}>Activity · {logs.filter(l=>l.status==='generating').length}</button></div>
           {page === 'Home' && <div className="grid sm:grid-cols-3 gap-4 mb-10">{(['Image','Video','Audio'] as const).map(item=><button key={item} className="text-left p-7 rounded-2xl border border-violet-500/20 bg-gradient-to-br from-violet-500/15 to-neutral-900" onClick={()=>openCreationSection(item.toLowerCase() as StudioSection)}><h2 className="text-xl">Create {item}</h2><p className="text-sm text-neutral-400 mt-2">{item==='Image'?'Explore a visual idea, edit or build a reference.':item==='Video'?'Bring a scene or still image to life.':'Turn a script into directed speech.'}</p></button>)}</div>}
           {page === 'Home' && <section className="mb-8"><div className="flex justify-between mb-3"><h2 className="text-neutral-300">Your projects</h2><button className="text-violet-300 text-sm" onClick={()=>setProjectDialog({mode:'create',name:'New project'})}>+ New project</button></div><div className="flex gap-3 flex-wrap">{projects.map(p=><button key={p.id} className={`rounded-lg border px-4 py-3 text-sm ${p.id===currentProjectId?'border-violet-500 text-violet-200':'border-neutral-800'}`} onClick={()=>setCurrentProjectId(p.id)}>{p.name}</button>)}</div></section>}
@@ -1079,6 +1102,14 @@ export default function App() {
           {page==='Home' && <p className="text-xs text-neutral-500 mt-8">{logs.length} generations in this project</p>}
         </div> : page==='Audio' ? <AudioWorkspace model={selectedModel} latestLog={activeLog} isSubmitting={isCreateTaskPending} onGenerate={handleGenerate} onOpenModelPane={()=>openPane('left')} onOpenActivityPane={()=>openPane('right')} onStartNew={()=>setActiveLogId(null)}/> : <MediaWorkspace
           projectId={currentProjectId}
+          projectLogs={logs}
+          onEditSegment={(taskId,index) => {
+            const model = SUPPORTED_MODELS.find(item => item.id === 'grok-imagine-image-2-0/segment-edit');
+            if (!model) return;
+            selectModel(model);
+            setPage('Image');
+            setRemix({id:crypto.randomUUID(),prompt:'',settings:{task_id:taskId,mask_indexs:index}});
+          }}
           onUseVideoFrame={handleGrabVideoFrame}
           onUseImage={url => setTransferImage(url)}
           workflow={workflow}
@@ -1287,7 +1318,7 @@ export default function App() {
       />
 
       {frameGrabber && <MediaSourcePicker projectId={currentProjectId} title="Pick a video frame" initialVideo={frameGrabber} onClose={() => setFrameGrabber(null)} onChoose={url => {setFrameGrabber(null); setTransferImage(url);}}/>}
-      {transferImage && <ImageDestinationDialog url={transferImage} models={SUPPORTED_MODELS} selectedModel={selectedModel} onClose={() => setTransferImage(null)} onChoose={(model, role) => {
+      {transferImage && <ImageDestinationDialog url={transferImage} models={SUPPORTED_MODELS.filter(model => model.id !== decompositionModelId)} selectedModel={selectedModel} onClose={() => setTransferImage(null)} onChoose={(model, role) => {
         const target = imageDestination(model, role);
         if (!target) return;
         selectModel(model, target.workflow); setPage(model.category.includes('video') ? 'Video' : 'Image');

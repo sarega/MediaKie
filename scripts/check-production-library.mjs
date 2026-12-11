@@ -98,7 +98,18 @@ try {
   const removedNew = await remove([data.assets.find(a => a.url === urlC).id]);
   assert.equal(removedNew.status,200); data = removedNew.body;
   data = (await rename(data.assets.find(a => a.id === secondId),data.revision,'Selected result')).body;
+  const layerSource = await request(api+'/layers/image',{url:reference.url});
+  assert.equal(layerSource.status,200);
+  assert.notEqual(layerSource.body.url,reference.url);
+  const layerState = {doc:{id:'test-document',original:layerSource.body.url,originalWidth:1,originalHeight:1,width:1,height:1,
+    layers:[{id:'fixture-layer',name:'Fixture',url:layerSource.body.url,originalUrl:layerSource.body.url,x:0,y:0,width:1,height:1,
+      scale:1,opacity:1,visible:true,revisions:[]}]},undo:[],redo:[],pending:null,candidate:null};
+  assert.equal((await request(api+'/layers',layerState)).status,200);
+  assert.equal((await request(api+'/layers/image',{url:'data:image/png;base64,'+png.toString('base64')})).body.url,layerSource.body.url);
+  assert.notEqual((await request('/api/projects/default/layers')).body?.doc?.id,'test-document');
   await stop(); await start();
+  assert.deepEqual((await request(api+'/layers')).body,layerState,'Layer document survived server restart');
+  assert.deepEqual(Buffer.from(await (await fetch(base+layerSource.body.url)).arrayBuffer()),png,'Source pixels survived restart');
   data = (await request(api + '/production')).body;
   assert.equal(data.assets.find(a => a.id === secondId).name,'Selected result');
 
@@ -138,6 +149,9 @@ try {
   const archive = path.join(directory,'backup.zip');
   await writeFile(archive,Buffer.from(await archiveResponse.arrayBuffer()));
   const listing = (await run('unzip',['-Z1',archive])).stdout;
+  assert.match(listing,/layers\.json/);
+  assert.ok(listing.includes('library/'+layerSource.body.url.split('/').at(-1)));
+  assert.deepEqual(JSON.parse((await run('unzip',['-p',archive,'layers.json'])).stdout),layerState);
   assert.match(listing,/production.json/); assert.match(listing,/history.json/);
   assert.ok(listing.includes(reference.url.split('/').pop())); assert.match(listing,/library\/b.png/);
   const selection = await fetch(base + api + '/assets/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({assetIds:[reference.id,secondId]})});

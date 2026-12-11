@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {mkdtemp,rm,writeFile,access,readFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {setTimeout as delay} from 'node:timers/promises';
+import {build} from 'esbuild';
+
+const directory = await mkdtemp(join(tmpdir(),'mediakie-layer-test-'));
+let chrome;
+try {
+  const candidates = [process.env.CHROME_BIN,'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/chromium','/usr/bin/chromium-browser','/usr/bin/google-chrome'].filter(Boolean);
+  const checks = await Promise.all(candidates.map(path => access(path).then(() => path, () => undefined)));
+  const browser = checks.find(Boolean);
+  assert.ok(browser,'Install Chrome or Chromium or set CHROME_BIN for the canvas regression suite.');
+  const fixtures = [['scripts/check-layer-raster.ts','LAYER_RASTER'],['scripts/check-layer-ui.tsx','LAYER_UI']];
+  const pages = await Promise.all(fixtures.map(async ([entry,marker]) => {
+    const bundle = await build({entryPoints:[entry],bundle:true,write:false,jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'}});
+    const html = join(directory,marker+'.html');
+    await writeFile(html,'<!doctype html><meta charset="utf-8"><body>TEST_PENDING<script>'+bundle.outputFiles[0].text+'</script>');
+    return {url:pathToFileURL(html).href,marker};
+  }));
+  chrome = spawn(browser,['--headless','--disable-gpu','--disable-background-networking','--no-first-run','--no-default-browser-check',
+    '--user-data-dir='+directory,'--remote-debugging-port=0','about:blank'],{stdio:['ignore','ignore','pipe']});
+  let stderr = '';
+  chrome.stderr.on('data',chunk => {stderr = (stderr+chunk).slice(-2000);});
+  let port;
+  for (let attempt=0;attempt<60 && !port;attempt++) {
+    assert.equal(chrome.exitCode ?? chrome.signalCode,null,'Chrome exited during startup. '+stderr);
+    port = (await readFile(join(directory,'DevToolsActivePort'),'utf8').catch(() => '')).split('\n')[0];
+    if (!port) await delay(100);
+  }
+  assert.ok(port,'Chrome debugging port unavailable. '+stderr);
+  for (const page of pages) {
+    const response = await fetch('http://127.0.0.1:'+port+'/json/new?'+encodeURIComponent(page.url),{method:'PUT'});
+    assert.ok(response.ok,'Cannot open local test fixture');
+    const {webSocketDebuggerUrl} = await response.json();
+    const socket = new WebSocket(webSocketDebuggerUrl);
+    try {
+      await new Promise((resolve,reject) => {
+        socket.addEventListener('open',resolve,{once:true});
+        socket.addEventListener('error',reject,{once:true});
+      });
+      const result = await new Promise((resolve,reject) => {
+        const timeout = setTimeout(() => reject(new Error(page.marker+' timed out')),12000);
+        socket.addEventListener('message',event => {
+          const data = JSON.parse(event.data);
+          if (data.id !== 1) return;
+          clearTimeout(timeout);
+          resolve(data.result?.result?.value || data.error || data.result?.exceptionDetails);
+        });
+        socket.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{awaitPromise:true,returnByValue:true,
+          expression:`new Promise(resolve => {
+            const read = () => {
+              const value = document.body?.innerText;
+              if (value?.startsWith('${page.marker}_PASS') || value?.startsWith('${page.marker}_FAIL')) resolve(value);
+              else setTimeout(read,20);
+            };
+            read();
+          })`}}));
+      });
+      assert.equal(result,page.marker+'_PASS');
+    } finally {socket.close();}
+  }
+  console.log('Layer raster and browser workflow passed, including exact job correlation, save/reopen and alpha PNG export.');
+} finally {
+  if (chrome?.exitCode === null && chrome.signalCode === null) {
+    chrome.kill();
+    await Promise.race([new Promise(resolve => chrome.once('exit',resolve)),delay(2000)]);
+  }
+  await rm(directory,{recursive:true,force:true,maxRetries:4});
+}

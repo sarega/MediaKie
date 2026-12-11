@@ -1,3 +1,4 @@
+import {decompositionModelId} from '../models/december';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AIModel, SUPPORTED_MODELS, ModelCategory } from '../types';
 import { cn } from '../lib/utils';
@@ -93,6 +94,7 @@ export function ModelSidebar({
   const displayModels = useMemo(() => {
     if (trimmedSearch) {
       return sortModels(SUPPORTED_MODELS.filter((model) => {
+        if (model.id === decompositionModelId) return false;
         const haystack = [
           model.name,
           model.provider,

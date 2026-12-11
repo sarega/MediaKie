@@ -1,0 +1,52 @@
+import type {GenerationLog} from '../types';
+
+export function readMediaMetadata(url:string, kind:'audio'|'video'): Promise<{duration:number;resolution?:string}|undefined> {
+  return new Promise(resolve => {
+    const media = document.createElement(kind);
+    const finish = (result?:{duration:number;resolution?:string}) => {
+      clearTimeout(timeout);
+      media.onloadedmetadata = media.onerror = null;
+      media.removeAttribute('src');
+      media.load();
+      resolve(result);
+    };
+    const timeout = setTimeout(() => finish(),8000);
+    media.preload = 'metadata';
+    media.onerror = () => finish();
+    media.onloadedmetadata = () => {
+      if (!Number.isFinite(media.duration) || media.duration <= 0) return finish();
+      const edge = media instanceof HTMLVideoElement ? Math.min(media.videoWidth,media.videoHeight) : 0;
+      const resolution = [480,720,1080].includes(edge) ? edge+'P' : undefined;
+      finish({duration:media.duration,resolution});
+    };
+    media.src = url;
+  });
+}
+
+export async function pricingMediaMetadata(id:string, params:Record<string,any>) {
+  const audio = ['longcat/avatar-1-6','omnihuman-2-0'].includes(id) && typeof params.audio_url === 'string' && params.audio_url;
+  const videos = (id.startsWith('happywan/') || id === 'bytedance/seedance-2-5') && Array.isArray(params.reference_video_urls)
+    ? params.reference_video_urls.filter((url:unknown):url is string => typeof url === 'string' && !!url) : [];
+  const [audioMetadata,videoMetadata] = await Promise.all([
+    audio ? readMediaMetadata(audio,'audio') : undefined,
+    Promise.all(videos.map((url:string) => readMediaMetadata(url,'video'))),
+  ]);
+  const validVideos = videoMetadata.length && videoMetadata.every(item => item != null);
+  return {
+    ...(audioMetadata ? {__sourceAudioDuration:audioMetadata.duration} : {}),
+    ...(validVideos ? {__sourceVideoMetadata:videoMetadata,
+      __sourceDuration:videoMetadata.reduce((sum,item) => sum + item!.duration,0)} : {}),
+  };
+}
+
+export async function draftPricing(log:GenerationLog | undefined) {
+  if (!log || log.status !== 'success' || log.settingsSnapshot?.draft !== true) return undefined;
+  const hasVideo = Boolean(log.settingsSnapshot.reference_video_urls?.length || log.settingsSnapshot.__draftInputVideo);
+  const url = log.mediaUrls?.[0] || log.mediaUrl;
+  const actual = url ? await readMediaMetadata(url,'video') : undefined;
+  const outputDuration = actual?.duration ?? Number(log.settingsSnapshot.duration);
+  if (outputDuration <= 0 || !Number.isFinite(outputDuration)) return undefined;
+  const inputDuration = Number(log.settingsSnapshot.__sourceDuration);
+  if (hasVideo && (!Number.isFinite(inputDuration) || inputDuration <= 0)) return undefined;
+  return {hasVideo,outputDuration,...(hasVideo ? {inputDuration} : {})};
+}

@@ -1,3 +1,4 @@
+import {decemberModels, veoTierIsRetired} from '../src/models/december';
 import type { AIModel } from '../src/types';
 const assignModelImageInput = (inputPayload: Record<string, any>, model: AIModel, imageUrl: string) => {
     if (!model.imageInputKey)
@@ -8,7 +9,8 @@ const assignModelImageInput = (inputPayload: Record<string, any>, model: AIModel
     else {
         const existing = inputPayload[model.imageInputKey];
         const existingUrls = Array.isArray(existing) ? existing : existing ? [existing] : [];
-        inputPayload[model.imageInputKey] = [...existingUrls, imageUrl];
+        const primaryFirst = /^(nano-banana-(3|2-1)$|minimax-h3\/image-edit$)/.test(model.id);
+        inputPayload[model.imageInputKey] = primaryFirst ? [imageUrl, ...existingUrls] : [...existingUrls, imageUrl];
     }
     return true;
 };
@@ -25,8 +27,10 @@ const assignModelVideoInput = (inputPayload: Record<string, any>, model: AIModel
     }
     return true;
 };
-const isGeminiOmniVideoModel = (model: AIModel) => model.id === 'gemini-omni-video' || model.familyId === 'google-gemini-omni-flash-1-1';
+const isGeminiOmniVideoModel = (model: AIModel) => model.id === 'gemini-omni-video' || ['google-gemini-omni-flash-1-1','google-gemini-omni-flash-1-2'].includes(model.familyId || '');
 const normalizeVeoPayload = (input: Record<string, any>, category: AIModel['category']) => {
+    input.model = input.model || 'veo3_lite';
+    if (input.model !== 'veo3_lite') throw new Error('Select the supported Veo Lite tier.');
     input.generation_type = input.generation_type || input.generationType || 'TEXT_2_VIDEO';
     const images = (input.generation_type === 'REFERENCE_2_VIDEO' ? [input.veo_reference_image_urls] : [input.veo_start_frame_url, input.veo_end_frame_url]).flatMap(v => Array.isArray(v) ? v : [v]).filter(Boolean);
     input.image_urls = images.length ? images : input.image_urls || input.imageUrls || [];
@@ -40,7 +44,6 @@ const normalizeVeoPayload = (input: Record<string, any>, category: AIModel['cate
     if (![4,6,8].includes(input.duration)) throw new Error('Veo duration must be 4, 6 or 8 seconds');
     if (input.generation_type === 'REFERENCE_2_VIDEO') {
         if (input.duration !== 8) throw new Error('Veo reference mode requires 8 seconds');
-        if (input.model === 'veo3') throw new Error('Veo reference mode requires Fast or Lite');
         if (!input.image_urls.length || input.image_urls.length > 3) throw new Error('Veo reference mode requires 1–3 images');
     } else if (input.generation_type === 'FIRST_AND_LAST_FRAMES_2_VIDEO' && (!input.image_urls.length || input.image_urls.length > 2)) {
         throw new Error('Veo first/last frame mode requires 1–2 images');
@@ -49,7 +52,22 @@ const normalizeVeoPayload = (input: Record<string, any>, category: AIModel['cate
     for (const key of ['imageUrls','generationType','aspectRatio','enableFallback','enableTranslation','seeds','veo_start_frame_url','veo_end_frame_url','veo_reference_image_urls']) delete input[key];
 };
 export function prepareKieInput(selectedModel: AIModel, settings: Record<string, any>) {
+    if (veoTierIsRetired(selectedModel.id, settings.model)) throw new Error('This Veo tier was retired. Select Lite explicitly before submitting.');
     const inputPayload = structuredClone(settings);
+    delete inputPayload.__sourceDuration;
+    delete inputPayload.__sourceAudioDuration;
+    delete inputPayload.__sourceVideoMetadata;
+    delete inputPayload.__inheritedResolution;
+    delete inputPayload.__draftPricing;
+    const sourceAudioDuration = Number(settings.__sourceAudioDuration);
+    const isDecemberModel = decemberModels.some(model => model.id === selectedModel.id && model.category === selectedModel.category);
+    if (isDecemberModel) {
+        const allowed = new Set(['prompt','callBackUrl','__sourceImage','__sourceVideo','__sourceWidth','__sourceHeight',
+            ...(selectedModel.params || []).map(param => param.key),
+            ...(selectedModel.imageInputKey ? [selectedModel.imageInputKey] : [])]);
+        const unsupported = Object.keys(inputPayload).find(key => !allowed.has(key));
+        if (unsupported) throw new Error(`Unsupported parameter: ${unsupported}`);
+    }
     const finalImageStr = inputPayload.__sourceImage || '';
     const finalVideoStr = inputPayload.__sourceVideo || '';
     delete inputPayload.__sourceImage;
@@ -81,6 +99,9 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
         }
         else if (selectedModel.id === 'bytedance/seedance-2') {
             inputPayload.reference_video_urls = [finalVideoStr];
+        }
+        else if (selectedModel.id === 'google/gemini-omni-flash-1-2') {
+            inputPayload.video_list = [finalVideoStr];
         }
         else if (isGeminiOmniVideoModel(selectedModel)) {
             inputPayload.video_list = [{
@@ -162,27 +183,6 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
         if (!inputPayload.audio_url) throw new Error('LTX audio input is required');
         delete inputPayload.duration;
         inputPayload.fps=Number(inputPayload.fps);
-    }
-    if (selectedModel.id === 'google/gemini-omni-flash-1-2') {
-        const first=inputPayload.first_frame_url, last=inputPayload.last_frame_url;
-        const images=inputPayload.image_urls || [];
-        if (last && !first) throw new Error('Last frame requires first frame');
-        if (first && (images.length || finalVideoStr)) throw new Error('First frame cannot be combined with references');
-        if (images.length > (finalVideoStr?5:6)) throw new Error('Too many reference images');
-        if (finalVideoStr) {
-            const start=Number(inputPayload.video_start ?? 0), ends=Number(inputPayload.video_end ?? 10);
-            if (ends <= start) throw new Error('Invalid video segment');
-            inputPayload.video_list=[{url:finalVideoStr,start,ends}];
-            delete inputPayload.video_url;
-            delete inputPayload.duration;
-        } else {
-            const duration=Number(inputPayload.duration ?? 8);
-            if (!Number.isInteger(duration)||duration<3||duration>(last?10:15)) throw new Error('Invalid Gemini Omni duration');
-            inputPayload.duration=duration;
-        }
-        delete inputPayload.video_start;delete inputPayload.video_end;
-        if (!first) delete inputPayload.first_frame_url;
-        if (!last) delete inputPayload.last_frame_url;
     }
     if (selectedModel.id.startsWith('magi-2/')) {
         const duration = Number(inputPayload.duration ?? 5);
@@ -339,7 +339,7 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
     }
     const hasParamVideoInput = Boolean(selectedModel.videoInputKey && (Array.isArray(inputPayload[selectedModel.videoInputKey]) ? inputPayload[selectedModel.videoInputKey].some(Boolean) : inputPayload[selectedModel.videoInputKey]))
         || (selectedModel.params || []).some(p => p.type === 'file' && p.accept?.includes('video') && (Array.isArray(inputPayload[p.key]) ? inputPayload[p.key].some(Boolean) : Boolean(inputPayload[p.key])))
-        || Boolean(inputPayload.video_url || inputPayload.video_urls?.some(Boolean) || inputPayload.video_list?.some((v: any) => v?.url));
+        || Boolean(inputPayload.video_url || inputPayload.video_urls?.some(Boolean) || inputPayload.video_list?.some((v: any) => typeof v === 'string' ? v.trim() : v?.url));
     if (selectedModel.category === 'video-to-video' && selectedModel.supportsVideoUpload && !finalVideoStr && !hasParamVideoInput && !isPixverseExtend && !selectedModel.id.startsWith('grok-imagine/video-')) {
         throw new Error(`${selectedModel.name} requires a source video.`);
     }
@@ -432,6 +432,26 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
         delete inputPayload.video_start;
         delete inputPayload.video_end;
     }
+    if (selectedModel.id === 'google/gemini-omni-flash-1-2') {
+        const {first_frame_url:first,last_frame_url:last,image_urls:images,video_list:videos,character_ids:characters} = inputPayload;
+        if (last && !first) throw new Error('Gemini Omni requires a first frame when using a last frame.');
+        if (first && (images?.length || videos?.length || characters?.length))
+            throw new Error('Gemini Omni frames cannot be combined with reference media or character IDs.');
+        if (images?.length > (videos?.length ? 5 : 6) || characters?.length > 2) throw new Error('Too many Gemini Omni references.');
+        if (videos?.length) {
+            if (!Array.isArray(videos) || videos.length !== 1 || typeof videos[0] !== 'string')
+                throw new Error('Gemini Omni 1.2 video edit requires one video URL.');
+            if (Number(settings.__sourceDuration) > 15) throw new Error('Gemini Omni 1.2 video edit accepts clips up to 15 seconds.');
+            delete inputPayload.duration;
+        } else {
+            const duration = Number(inputPayload.duration ?? 8);
+            if (!Number.isInteger(duration) || duration < 3 || duration > (last ? 10 : 15))
+                throw new Error('Invalid Gemini Omni duration.');
+            inputPayload.duration = duration;
+        }
+        if (!first) delete inputPayload.first_frame_url;
+        if (!last) delete inputPayload.last_frame_url;
+    }
     if (selectedModel.id === 'gemini-omni-character') {
         if (typeof inputPayload.audio_ids === 'string') {
             inputPayload.audio_ids = inputPayload.audio_ids.split(',').map((item: string) => item.trim()).filter(Boolean);
@@ -459,6 +479,80 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
     if (selectedModel.id === 'volcengine-video-to-video-lip-sync' && !inputPayload.audio_url) {
         throw new Error('Volcengine Video-to-Video Lip Sync requires an audio file.');
     }
+    if (isDecemberModel) {
+        const id = selectedModel.id;
+        const limits: Record<string, number> = {'nano-banana-3':14,'nano-banana-2-1':10,'minimax-h3/image-edit':16,
+            'omnihuman-2-0':1,'pixverse-v6-max/image-to-video':1};
+        const images = selectedModel.imageInputKey && inputPayload[selectedModel.imageInputKey];
+        if (images && selectedModel.imageInputMode === 'array' &&
+            (!Array.isArray(images) || images.some(url => typeof url !== 'string' || !url.trim()) || images.length > (limits[id] ?? Infinity)))
+            throw new Error('Invalid number or format of source images.');
+        if (images && selectedModel.imageInputMode === 'single' && typeof images !== 'string') throw new Error('Provide one source image.');
+        if (id === 'nano-banana-3-upscale') delete inputPayload.prompt;
+        if (id === 'nano-banana-3') {
+            if (inputPayload.mask_url &&
+                (typeof inputPayload.mask_url !== 'string' || !inputPayload.image_input?.length ||
+                    inputPayload.image_input.length > 13 || inputPayload.video_url ||
+                    (inputPayload.aspect_ratio && inputPayload.aspect_ratio !== 'auto') ||
+                    (inputPayload.background && inputPayload.background !== 'auto')))
+                throw new Error('Nano Banana 3 masks require a primary image, at most 13 input images, Auto ratio/background, and no reference video.');
+            if (inputPayload.background === 'transparent' && ['jpeg','jpg'].includes(inputPayload.output_format))
+                throw new Error('Choose PNG, WebP or Auto for a transparent background.');
+        }
+        if (id.startsWith('minimax-h3/')) {
+            if (Boolean(inputPayload.width) !== Boolean(inputPayload.height)) throw new Error('Enter both custom dimensions.');
+            if (inputPayload.width && inputPayload.height) {
+                const width = Number(inputPayload.width), height = Number(inputPayload.height);
+                if (!Number.isInteger(width) || !Number.isInteger(height) || width > 8192 || height > 8192 ||
+                    width*height < 655360 || width*height > 20000000 || width/height < 1/3 || width/height > 3)
+                    throw new Error('Custom image dimensions are outside the supported range.');
+
+                delete inputPayload.aspect_ratio;
+                delete inputPayload.resolution;
+            }
+        }
+        if (['omnihuman-2-0','longcat/avatar-1-6'].includes(id)) {
+            if (!inputPayload.audio_url) throw new Error('An audio clip is required.');
+            const [min,max] = id === 'omnihuman-2-0' ? [4,300] : [1,180];
+            if (Number.isFinite(sourceAudioDuration) && (sourceAudioDuration < min || sourceAudioDuration > max))
+                throw new Error(`Audio duration must be ${min}–${max} seconds.`);
+        }
+        if (id.startsWith('happywan/')) {
+            const hasFrames = inputPayload.first_frame_url || inputPayload.last_frame_url;
+            const hasVideos = !!inputPayload.reference_video_urls?.length;
+            const hasReferences = hasVideos || inputPayload.reference_image_urls?.length || inputPayload.reference_audio_urls?.length;
+            if (inputPayload.last_frame_url && !inputPayload.first_frame_url) throw new Error('A last frame requires a first frame.');
+            for (const [key,limit] of [['reference_image_urls',50],['reference_video_urls',10],['reference_audio_urls',10]] as const) {
+                const values = inputPayload[key];
+                if (values && (!Array.isArray(values) || values.length > limit || values.some(url => typeof url !== 'string' || !url.trim())))
+                    throw new Error(`Invalid ${key}`);
+            }
+            if (hasFrames && hasReferences) throw new Error('Use frames or reference media in one task.');
+            if (!hasFrames && !hasReferences && !inputPayload.prompt?.trim()) throw new Error('Enter a prompt or add source media.');
+            if (['edit','extend'].includes(inputPayload.reference_task_type) && (!hasVideos || inputPayload.aspect_ratio !== 'adaptive'))
+                throw new Error('Editing and extending require reference video and adaptive ratio.');
+            if (inputPayload.reference_task_type === 'edit' && Number(inputPayload.duration) !== -1)
+                throw new Error('Video editing requires auto duration.');
+            if (inputPayload.duration != null && Number(inputPayload.duration) !== -1 && Number(inputPayload.duration) < 2)
+                throw new Error('Use auto duration or at least 2 seconds.');
+        }
+        if (id.endsWith('/segment-map')) {
+            if (Boolean(inputPayload.task_id) === Boolean(inputPayload.image_url)) throw new Error('Choose one source image or source task ID.');
+            delete inputPayload.prompt;
+        }
+        if (id.endsWith('/segment-edit')) {
+            const index = Number(inputPayload.mask_indexs);
+            if (!inputPayload.task_id || inputPayload.mask_indexs == null || inputPayload.mask_indexs === '' || !Number.isInteger(index) || index < 0)
+                throw new Error('Choose a source task and a segment.');
+            inputPayload.mask_indexs = [index];
+        }
+        if (id === 'bytedance/seedance-2-5-draft') {
+            if (!inputPayload.draft_task_id) throw new Error('Choose a completed draft task.');
+            delete inputPayload.prompt;
+        }
+        if (id === 'google/gemini-omni-flash-1-2-extend' && !inputPayload.task_id)
+            throw new Error('Choose a completed Gemini Omni 1.2 task.');
+    }
     if (selectedModel.id === 'veo-3.1') {
         normalizeVeoPayload(inputPayload, selectedModel.category);
         if (selectedModel.category === 'image-to-video' && !inputPayload.image_urls?.length) {
@@ -467,6 +561,8 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
     }
     if (selectedModel.id === 'veo/extend') {
         inputPayload.task_id = inputPayload.task_id || inputPayload.taskId;
+        inputPayload.model = inputPayload.model === 'veo3_lite' ? 'lite' : inputPayload.model || 'lite';
+        if (inputPayload.model !== 'lite') throw new Error('Select the supported Veo Lite extension tier.');
         delete inputPayload.taskId;
         if (!inputPayload.task_id) {
             throw new Error('Veo 3.1 Extend requires a source task ID.');
@@ -480,6 +576,8 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
             throw new Error(`${selectedModel.name} requires a completed source task ID.`);
         }
         if (selectedModel.id === 'veo/get-4k-video') {inputPayload.task_id = inputPayload.taskId; delete inputPayload.taskId;}
+        inputPayload.index = Number(inputPayload.index ?? 0);
+        if (!Number.isInteger(inputPayload.index) || inputPayload.index < 0) throw new Error('Invalid video index');
         delete inputPayload.prompt;
     }
     return inputPayload;

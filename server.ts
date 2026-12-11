@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import express from 'express';
 import path from 'path';
 import fs from 'fs/promises';
@@ -403,6 +404,48 @@ async function startServer() {
   };
   installProductionExport(app, {projectId:safeProjectId,libraryDir:getProjectLibraryDir,libraryUrl:libraryUrlFor,resolveFile:resolveLocalLibraryFile,lock:withHistoryWrite,reconcile:productionLibrary.reconcile,write:productionLibrary.write});
 
+  const layerFile = (id: string) => path.join(getProjectDir(id), 'layers.json');
+  for (const method of ['get', 'post'] as const) {
+    app[method]('/api/projects/:projectId/layers', libraryErrors(async (req, res) => {
+      const id = safeProjectId(req.params.projectId);
+      if (!id || !(await readJson(getProjectMetaPath(id), null))) return res.status(404).json({error:'Project not found'});
+      if (method === 'get') return res.json(await readJson(layerFile(id), null));
+      const state = req.body;
+      if (!state || !Array.isArray(state.undo) || !Array.isArray(state.redo) ||
+          state.undo.length > 40 || state.redo.length > 40 || !('doc' in state))
+        return res.status(400).json({error:'Invalid layer project'});
+      await withHistoryWrite(id, async () => {
+        const temporary = layerFile(id) + '.tmp';
+        await fs.writeFile(temporary, JSON.stringify(state));
+        await fs.rename(temporary, layerFile(id));
+      });
+      res.json({ok:true});
+    }));
+  }
+
+  app.post('/api/projects/:projectId/layers/image', libraryErrors(async (req, res) => {
+    const id = safeProjectId(req.params.projectId);
+    if (!id || !(await readJson(getProjectMetaPath(id), null))) return res.status(404).json({error:'Project not found'});
+    const {url} = req.body || {};
+    if (typeof url !== 'string') return res.status(400).json({error:'Image URL is required'});
+    const local = resolveLocalLibraryFile(url, id);
+    let buffer: Buffer;
+    if (local) buffer = await fs.readFile(local);
+    else if (url.startsWith('data:')) buffer = decodeBase64DataUrl(url).buffer;
+    else {
+      const response = await fetchRemoteUrl(url);
+      if (!response.ok) return res.status(422).json({error:'Unable to download image'});
+      buffer = await readResponseBuffer(response);
+    }
+    const ext = buffer.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])) ? 'png'
+      : buffer[0] === 255 && buffer[1] === 216 && buffer[2] === 255 ? 'jpg'
+      : buffer.toString('ascii',0,4) === 'RIFF' && buffer.toString('ascii',8,12) === 'WEBP' ? 'webp' : null;
+    if (!ext) return res.status(422).json({error:'Use a PNG, JPEG, or WebP image'});
+    const filename = 'layers-' + createHash('sha256').update(buffer).digest('hex') + '.' + ext;
+    await fs.writeFile(path.join(getProjectLibraryDir(id), filename), buffer);
+    res.json({url:libraryUrlFor(id, filename),format:ext === 'jpg' ? 'jpeg' : ext});
+  }));
+
   const thumbnailFor = createThumbnailer(path.join(dataDir, 'thumbnails'));
   app.get('/api/media/thumbnail', async (req, res) => {
     const url = typeof req.query.url === 'string' ? req.query.url : '';
@@ -473,7 +516,8 @@ async function startServer() {
     try {
       await withHistoryWrite(projectId, async () => {
         await productionLibrary.reconcile(projectId);
-        await execFileAsync('zip', ['-r', '-q', archivePath, 'project.json', 'history.json', 'production.json', 'library'], {
+        const layers = await fs.stat(layerFile(projectId)).catch(() => null);
+        await execFileAsync('zip', ['-r', '-q', archivePath, 'project.json', 'history.json', 'production.json', 'library', ...(layers ? ['layers.json'] : [])], {
           cwd: getProjectDir(projectId),
         });
       });

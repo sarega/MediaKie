@@ -1,9 +1,12 @@
+import {decemberSources,veoTierIsRetired} from './december';
 import { SUPPORTED_MODELS as KIE_MODELS, estimateModelCredits, type AIModel, type ModelParamConfig } from '../types';
 export type ProviderId = 'kie' | 'higgsfield';
 export type RoutingPolicy = 'auto' | 'manual' | 'lowest-cost' | 'preferred' | 'fastest';
 export interface Cost {
     usd: number | null;
     credits?: number;
+    unitCredits?: number;
+    unknownReason?: 'output-count' | 'source-metadata' | 'variable' | 'unverified';
     kind: 'estimate' | 'final';
     source: string;
 }
@@ -50,7 +53,9 @@ const kieIds: Record<string, string> = {
 export const MODEL_REGISTRY: RegistryModel[] = KIE_MODELS.map(model => {
     const logicalId = `${[model.name, model.modeName].filter(Boolean).join('-').toLowerCase().replace(/[^a-z0-9]+/g, '-')}:${model.category}`;
     const apiId = model.id === 'grok-imagine-image-2-0' ? `grok-imagine-image-2-0/${model.category === 'text-to-image' ? 'text-to-image' : 'image-edit'}` : kieIds[model.id] || model.id;
-    const mappings: Mapping[] = [{ provider: 'kie', modelId: apiId, apiVersion: 'market' }];
+    const document = decemberSources[apiId];
+    const mappings: Mapping[] = [{ provider: 'kie', modelId: apiId, apiVersion: 'market',
+        ...(document ? {source:'https://docs.kie.ai/'+document,verifiedAt:'2026-12-11'} : {}) }];
     if (model.id === 'kling/2-5-turbo-image-to-video-pro')
         mappings.push({ provider: 'higgsfield', modelId: 'kling-video/v2.5-turbo/pro/image-to-video', source: hfSource('kling-video/v2.5-turbo/pro/image-to-video'), verifiedAt: '2026-09-21', parameters: [select('duration', 'Duration', [5, 10]), { key: 'cfg_scale', name: 'CFG', type: 'slider', min: 0, max: 1, step: 0.01, defaultValue: 0.5 }, { key: 'negative_prompt', name: 'Negative prompt', type: 'text', defaultValue: '' }] });
     const unavailableReason = ['kling/2-1-pro', 'kling/2-1-standard'].includes(model.id) && model.category === 'text-to-video'
@@ -89,8 +94,20 @@ export function capabilitiesFor(model: AIModel) {
 }
 export function estimateCost(model: RegistryModel, provider: ProviderId, params: Record<string, any>, sourceType?: 'image' | 'video', sourceDuration?: number): Cost {
     if (provider === 'kie') {
-        const credits = estimateModelCredits(model, { ...defaultsFor(model), ...params }, sourceType, sourceDuration);
-        return { usd: credits == null ? null : credits * 0.005, ...(credits == null ? {} : { credits }), kind: 'estimate', source: 'Existing Kie public pricing metadata; $0.005/credit' };
+        const input = {...defaultsFor(model),...params};
+        const estimator = model.creditEstimator;
+        const credits = estimateModelCredits(model,input,sourceType,sourceDuration);
+        const unitCredits = estimator?.outputImageUnitByResolution?.[input.resolution];
+        const source = estimator?.label || 'Kie public pricing at $0.005 per credit';
+        if (credits != null) return {usd:credits*0.005,credits,kind:'estimate',source};
+        if (unitCredits != null) return {usd:null,unitCredits,unknownReason:'output-count',kind:'estimate',
+            source:`${unitCredits} credits per output image. Total depends on the returned image count.`};
+        if (Number(input.duration) === -1 || /flare|sunburst|gemini-3-8-flash-tts/.test(model.id))
+            return {usd:null,unknownReason:'variable',kind:'estimate',source:'Provider billing depends on generated duration or usage.'};
+        if (estimator?.sourceAudioDurationOnly || estimator?.sourceVideoDurationOnly || estimator?.billsSourceVideoDuration ||
+            model.id === 'kie/image-upscale' || model.id === 'google/gemini-omni-flash-1-2-extend' || model.id.includes('omni'))
+            return {usd:null,unknownReason:'source-metadata',kind:'estimate',source:'Source duration, resolution, or dimensions are required to estimate the price.'};
+        return {usd:null,unknownReason:'unverified',kind:'estimate',source:'Pricing for these settings is unverified.'};
     }
     if (model.logicalId === 'soul-2:text-to-image')
         return { usd: (params.resolution === '1080p' ? 0.0057 : 0.0032) * Number(params.batch_size || 1), kind: 'estimate', source: 'Higgsfield Soul 2 public pricing, 2026-09-21' };
@@ -99,6 +116,8 @@ export function estimateCost(model: RegistryModel, provider: ProviderId, params:
     return { usd: 0.07 * Number(params.duration || 5), kind: 'estimate', source: 'Higgsfield Kling 2.5 Pro public pricing, 2026-09-21' };
 }
 export function validateParameters(model: RegistryModel, input: Record<string, any>) {
+    if (input && veoTierIsRetired(model.id, input.model))
+        throw new Error('This Veo tier was retired. Select Lite explicitly before submitting.');
     if (!input || typeof input !== 'object' || Array.isArray(input))
         throw new Error('Settings must be an object');
     for (const p of model.params || []) {

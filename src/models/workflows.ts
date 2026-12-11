@@ -1,3 +1,4 @@
+import {decompositionModelId} from './december';
 import type {AIModel} from '../types';
 export type Workflow = 'all'|'text-to-image'|'image-to-image'|'image-edit'|'text-to-video'|'image-to-video'|'text-to-speech'|'reference'|'frames'|'video-to-video'|'extend'|'tools';
 export const WORKFLOWS: {id:Workflow;label:string;hint:string;modality:'image'|'video'|'audio'|'all'}[] = [
@@ -24,6 +25,7 @@ export function primaryWorkflow(model:AIModel): Workflow {
  return model.category;
 }
 export function supportsWorkflow(model:AIModel, workflow:Workflow) {
+ if(model.id===decompositionModelId)return false;
  if(workflow==='all')return true;
  const primary=primaryWorkflow(model);
  if(workflow==='reference')return primary==='reference' || model.category.includes('video') && (model.params||[]).some(p=>p.type==='file' && /reference.*image|image.*reference/.test(p.key));

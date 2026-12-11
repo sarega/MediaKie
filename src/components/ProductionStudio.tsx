@@ -1,3 +1,4 @@
+import {decompositionModelId} from '../models/december';
 import React, {useEffect, useRef, useState} from 'react';
 import {emptyStudio, type ProductionLibrary, type ProductionShot, type ProductionStudio as StudioData} from '../models/assets';
 import {MODEL_REGISTRY, defaultsFor, estimateCost} from '../models/registry';
@@ -84,7 +85,7 @@ export function ProductionStudio({projectId,logs,onGenerate}:Props) {
   const orderedShots = studio.scenes.flatMap(scene=>studio.shots.filter(s=>s.sceneId===scene.id));
   const shot = studio.shots.find(s=>s.id===selected);
   const updateShot = (patch:Partial<ProductionShot>) => shot && change({...studio,shots:studio.shots.map(s=>s.id===shot.id?{...s,...patch}:s)});
-  const models = MODEL_REGISTRY.filter(m=>!m.unavailableReason && ['text-to-image','image-to-image','text-to-video','image-to-video','video-to-video'].includes(m.category));
+  const models = MODEL_REGISTRY.filter(m=>m.id!==decompositionModelId && !m.unavailableReason && ['text-to-image','image-to-image','text-to-video','image-to-video','video-to-video'].includes(m.category));
   const model = shot && models.find(m=>m.id===shot.modelId && m.category===shot.category);
   const addScene = () => change({...studio,scenes:[...studio.scenes,{id:crypto.randomUUID(),title:`Scene ${studio.scenes.length+1}`,notes:''}]});
   const addShot = (sceneId:string) => {

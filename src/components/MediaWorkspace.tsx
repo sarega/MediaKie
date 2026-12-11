@@ -1,3 +1,5 @@
+import {draftPricing,pricingMediaMetadata} from '../models/mediaMetadata';
+import {veoTierIsRetired} from '../models/december';
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { AIModel, GenerationLog, ModelParamConfig, estimateModelCredits } from '../types';
 import { AlertCircle, Sparkles, Upload, Download, FolderOpen, Loader2, Settings2, Wallet, Link2, Copy, Search, Check, Film, Scissors, Play, Pause, Trash2, StepBack, StepForward, PanelLeftOpen, PanelRightOpen, PanelBottomClose, PanelBottomOpen } from 'lucide-react';
@@ -18,6 +20,8 @@ interface Props {
   onUseVideoFrame: (url: string, time: number) => void;
   onUseImage: (url: string) => void;
   workflow:Workflow;
+  projectLogs?: GenerationLog[];
+  onEditSegment?: (taskId:string,index:number) => void;
   onWorkflowChange:(workflow:Workflow)=>void;
   onInspect?: () => void;
   onStartNew?: () => void;
@@ -65,7 +69,7 @@ const previewJsonValue = (value: any): any => {
 
 const isLocalLibraryUrl = (url: string) => url.startsWith('/library/') || url.startsWith('/projects/');
 
-export function MediaWorkspace({ projectId, onUseVideoFrame, onUseImage, workflow,onWorkflowChange,onInspect, onStartNew, remix, selectedModel: baseModel, autoplayVideos, onGenerate, isSubmitting, latestLog, sourceAsset, isCompactLayout = false, onOpenModelPane, onOpenActivityPane, onRevealFile }: Props) {
+export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onUseVideoFrame, onUseImage, workflow,onWorkflowChange,onInspect, onStartNew, remix, selectedModel: baseModel, autoplayVideos, onGenerate, isSubmitting, latestLog, sourceAsset, isCompactLayout = false, onOpenModelPane, onOpenActivityPane, onRevealFile }: Props) {
   const [policy,setPolicy] = useState<RoutingPolicy>('auto');
   const [provider,setProvider] = useState('kie');
   const selectedModel = useMemo(()=>({...baseModel,params:parametersFor(baseModel,policy==='manual'?provider as ProviderId:undefined)}),[baseModel,policy,provider]);
@@ -90,6 +94,7 @@ export function MediaWorkspace({ projectId, onUseVideoFrame, onUseImage, workflo
   const [showSettings, setShowSettings] = useState(false);
   const [providerRevision,setProviderRevision] = useState(0);
   const [estimate,setEstimate] = useState<any>(null);
+  const [pricedMedia,setPricedMedia] = useState<{params:Record<string,any>;metadata:Record<string,any>}|null>(null);
   const [estimateError,setEstimateError] = useState('');
   const [settingsView, setSettingsView] = useState<'form' | 'json'>('form');
   const initializedModelRef = useRef('');
@@ -190,7 +195,7 @@ export function MediaWorkspace({ projectId, onUseVideoFrame, onUseImage, workflo
     }
   }, [sourceAsset, selectedModel]);
 
-  const isMiniMaxH3 = selectedModel.familyId === 'minimax-h3' || selectedModel.id.startsWith('minimax-h3/');
+  const isMiniMaxH3 = selectedModel.familyId === 'minimax-h3';
 
   useEffect(()=>{localStorage.setItem('kie_h3_prompt_mode',h3PromptMode);},[h3PromptMode]);
   useEffect(()=>{setH3Compilation(null);setH3Error('');},[prompt,paramValues,fileData,selectedModel.id,h3Creativity]);
@@ -229,12 +234,13 @@ export function MediaWorkspace({ projectId, onUseVideoFrame, onUseImage, workflo
   };
 
   const handleGenerate = async () => {
+    if (veoTierIsRetired(selectedModel.id,paramValues.model)) return;
     if (!prompt.trim() && !fileData && !selectedModel.allowsPromptlessGeneration) return;
     
     const imageB64 = fileData?.type === 'image' ? fileData.b64 : undefined;
     const videoB64 = fileData?.type === 'video' ? fileData.b64 : undefined;
     
-    const common={...paramValues,__policy:policy,__provider:provider,__sourceDuration:fileData?.duration,__sourceWidth:fileData?.width,__sourceHeight:fileData?.height};
+    const common={...paramValues,__policy:policy,__provider:provider,__sourceDuration:fileData?.duration,...(pricedMedia?.params === paramValues ? pricedMedia.metadata : {}),__sourceWidth:fileData?.width,__sourceHeight:fileData?.height};
     if(!isMiniMaxH3||h3PromptMode==='original'){
       await onGenerate(prompt,imageB64,videoB64,{...common,...(isMiniMaxH3?{__h3PromptMode:'original'}:{})});return;
     }
@@ -594,15 +600,40 @@ export function MediaWorkspace({ projectId, onUseVideoFrame, onUseImage, workflo
   useEffect(()=>{const refresh=()=>{jsonRequest('/api/providers').then(config=>{setPolicy(config.policy);setProvider(config.priority[0]);setProviderRevision(value=>value+1);}).catch(()=>{});};refresh();window.addEventListener('studio-providers-changed',refresh);return()=>window.removeEventListener('studio-providers-changed',refresh);},[]);
   useEffect(()=>{const choices=resolveModel(selectedModel).mappings;if(!choices.some(p=>p.provider===provider) && choices[0])setProvider(choices[0].provider);},[selectedModel,provider]);
   useEffect(()=>{if(remix){setPrompt(remix.prompt);setParamValues(current=>({...current,...remix.settings}));}},[remix]);
+  const selectedDraft = selectedModel.id === 'bytedance/seedance-2-5-draft'
+    ? projectLogs.find(log => log.providerTaskId === paramValues.draft_task_id && log.modelId === 'bytedance/seedance-2-5') : undefined;
+  useEffect(() => {
+    let active = true;
+    void Promise.all([pricingMediaMetadata(selectedModel.id,paramValues),draftPricing(selectedDraft)]).then(([metadata,draft]) => {
+      if (draft) Object.assign(metadata,{__draftPricing:draft});
+      if (active) setPricedMedia({params:paramValues,metadata});
+    });
+    return () => {active = false;};
+  },[selectedModel.id,paramValues,selectedDraft]);
+  const taskKey = selectedModel.id === 'bytedance/seedance-2-5-draft' ? 'draft_task_id'
+    : selectedModel.id === 'google/gemini-omni-flash-1-2-extend' || selectedModel.id.includes('/segment-') ? 'task_id' : '';
+  const eligibleTasks = taskKey ? projectLogs.filter(log => {
+    if (log.status !== 'success' || !log.providerTaskId) return false;
+    if (taskKey === 'draft_task_id') return log.modelId === 'bytedance/seedance-2-5' && log.settingsSnapshot?.draft === true &&
+      Date.now() - Date.parse(log.timestamp) < 7*24*60*60*1000;
+    if (selectedModel.id === 'google/gemini-omni-flash-1-2-extend')
+      return (log.modelId === 'google/gemini-omni-flash-1-2' || log.modelId === selectedModel.id) &&
+        ['360p','720p'].includes(log.settingsSnapshot?.resolution || log.settingsSnapshot?.__inheritedResolution) &&
+        Number(log.settingsSnapshot?.__resultDuration ?? log.settingsSnapshot?.duration) > 0 &&
+        Number(log.settingsSnapshot?.__resultDuration ?? log.settingsSnapshot?.duration) <= 15;
+    return log.modelId === 'grok-imagine-image-2-0' && log.logicalModel?.endsWith(':text-to-image') ||
+      selectedModel.id.endsWith('/segment-edit') && log.modelId.endsWith('/segment-map') && Boolean(log.settingsSnapshot?.image_url);
+  }) : [];
+  const retiredVeo = veoTierIsRetired(selectedModel.id,paramValues.model);
   useEffect(()=>{
     let canceled=false;setEstimate(null);
-    const timer=window.setTimeout(()=>{jsonRequest('/api/generation/estimate',{logicalModel:resolveModel(selectedModel).logicalId,input:{...paramValues,__sourceWidth:fileData?.width,__sourceHeight:fileData?.height},policy,provider,sourceType:fileData?.type,sourceDuration:fileData?.duration})
+    const timer=window.setTimeout(()=>{jsonRequest('/api/generation/estimate',{logicalModel:resolveModel(selectedModel).logicalId,input:{...paramValues,...(pricedMedia?.params === paramValues ? pricedMedia.metadata : {}),__sourceWidth:fileData?.width,__sourceHeight:fileData?.height},policy,provider,sourceType:fileData?.type,sourceDuration:fileData?.duration ?? (pricedMedia?.params === paramValues ? pricedMedia.metadata.__sourceDuration : undefined)})
       .then(value=>{if(!canceled){setEstimate(value);setEstimateError('');}}).catch(error=>{if(!canceled){setEstimate(null);setEstimateError(error.message);}});},200);
     return ()=>{canceled=true;clearTimeout(timer);};
-  },[selectedModel,paramValues,policy,provider,fileData?.type,fileData?.duration,fileData?.width,fileData?.height,providerRevision]);
+  },[selectedModel,paramValues,policy,provider,fileData?.type,fileData?.duration,fileData?.width,fileData?.height,providerRevision,pricedMedia]);
   const estimatedCredits = estimate?.cost.credits;
   const estimatedUsd = estimate?.cost.usd == null ? null : Number(estimate.cost.usd).toFixed(4);
-  const canSubmit = Boolean(estimate && (prompt.trim() || fileData || selectedModel.allowsPromptlessGeneration));
+  const canSubmit = !retiredVeo && Boolean(estimate && (prompt.trim() || fileData || selectedModel.allowsPromptlessGeneration));
   const inputJson = JSON.stringify({ prompt, ...previewJsonValue(paramValues) }, null, 2);
   
   const renderOutput = () => {
@@ -677,6 +708,22 @@ export function MediaWorkspace({ projectId, onUseVideoFrame, onUseImage, workflo
     }
 
     if (showTextOutput) {
+      let segments: {index:number;maskUrl:string;name:string}[] = [];
+      if (latestLog.modelId.endsWith('/segment-map')) {
+        try {
+          const value = JSON.parse(latestLog.textResult || '').resultObject?.segments;
+          if (Array.isArray(value)) segments = value.filter(item => Number.isInteger(item?.index) && /^https:\/\//.test(item?.maskUrl));
+        } catch { /* Keep the raw provider result visible. */ }
+      }
+      if (segments.length) return <section className="space-y-3 overflow-auto p-4">
+        <h2 className="font-semibold">Choose a segment to edit</h2>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{segments.map(segment => <button key={segment.index}
+          className="rounded border border-neutral-700 p-2" onClick={() => {
+            const taskId = latestLog.settingsSnapshot?.task_id || latestLog.providerTaskId;
+            if (taskId) onEditSegment?.(taskId,segment.index);
+          }}><img src={segment.maskUrl} alt="" className="aspect-square w-full object-contain"/>
+          <span>{segment.name || 'Segment '+segment.index}</span></button>)}</div>
+      </section>;
       return (
         <div className="flex h-full items-center justify-center p-8">
           <div className="w-full max-w-2xl rounded-lg border border-neutral-800 bg-neutral-950/80 p-5 shadow-2xl">
@@ -1100,6 +1147,7 @@ export function MediaWorkspace({ projectId, onUseVideoFrame, onUseImage, workflo
                         onChange={(e) => setParamValues({...paramValues, [param.key]: e.target.value})}
                         className="w-full bg-neutral-950 border border-neutral-800 rounded-lg p-2 text-sm text-neutral-200 focus:outline-none focus:border-indigo-500 transition-colors cursor-pointer"
                       >
+                        {param.key === 'model' && retiredVeo && <option value={paramValues.model} disabled>Retired Veo tier. Select Lite to continue.</option>}
                         {param.options.map(opt => (
                           <option key={opt.value} value={opt.value}>{opt.label}</option>
                         ))}
@@ -1188,10 +1236,20 @@ export function MediaWorkspace({ projectId, onUseVideoFrame, onUseImage, workflo
                         className="w-full bg-neutral-950 border border-neutral-800 rounded-lg p-2 text-sm text-neutral-200 focus:outline-none focus:border-indigo-500 transition-colors"
                       />
                     )}
+                    {param.type === 'text' && param.key === taskKey && eligibleTasks.length > 0 && <select
+                      aria-label="Prior project task" className="w-full bg-neutral-950 p-2" value={paramValues[taskKey] || ''}
+                      onChange={e => {
+                        const log = eligibleTasks.find(item => item.providerTaskId === e.target.value);
+                        setParamValues({...paramValues,[taskKey]:e.target.value,
+                          ...(selectedModel.id === 'google/gemini-omni-flash-1-2-extend' ?
+                            {__inheritedResolution:log?.settingsSnapshot?.resolution || log?.settingsSnapshot?.__inheritedResolution,
+                              __inheritedDuration:log?.settingsSnapshot?.__resultDuration ?? log?.settingsSnapshot?.duration} : {})});
+                      }}><option value="">Choose a prior task</option>
+                      {eligibleTasks.map(log => <option key={log.id} value={log.providerTaskId}>{log.prompt || log.modelName}</option>)}</select>}
                     {param.type === 'text' && (
                       <textarea
                         value={paramValues[param.key] || ''}
-                        onChange={(e) => setParamValues({...paramValues, [param.key]: e.target.value})}
+                        onChange={(e) => setParamValues({...paramValues, [param.key]: e.target.value,...(param.key === taskKey ? {__inheritedResolution:undefined,__inheritedDuration:undefined} : {})})}
                         className="w-full h-20 resize-none bg-neutral-950 border border-neutral-800 rounded-lg p-2 text-sm text-neutral-200 focus:outline-none focus:border-indigo-500 transition-colors"
                         placeholder="Optional"
                       />

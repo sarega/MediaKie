@@ -4,13 +4,15 @@ Kai Media Studio is a local creative studio for generating images, videos and sp
 
 ## Creative studio update
 
-Navigation is now Home, Image, Video, Audio, Studio, Library, Projects and Settings. Create from a bottom composer with model search and contextual controls; open Parameters or Activity only when needed. The result inspector supports download, remix and compatible image-to-video/reference/edit/frame workflows.
+Navigation is now Home, Image, Video, Audio, Layers, Studio, Library, Projects and Settings. Create from a bottom composer with model search and contextual controls; open Parameters or Activity only when needed. The result inspector supports download, remix and compatible image-to-video/reference/edit/frame workflows.
 
 To animate a saved image: open **Library → Images → Animate → I2V**, choose a model from the filtered browser, describe the movement and Generate. **Use as reference** selects reference-to-video instead. You can also select the workflow in the composer and upload a starting image or first/last frames directly.
 
 Library now stores imported images, videos and audio alongside individual generated outputs. Import media, rename assets, assign character/location/style/storyboard/video/voice/music roles, add tags and filter by type, role or source. Open asset details to reuse media as a compatible generation input. Select assets for ZIP export or deletion; files still used as recorded generation inputs are protected. Recent generations and running jobs remain in Home/Activity.
 
-Project backups include `production.json` and local media. Clearing generation history retains imported assets. Library metadata uses revision checks; if another tab changes it, reload the library before retrying an edit. Video posters use an existing `ffmpeg` installation (`FFMPEG_PATH` may override its location); optional technical metadata uses `ffprobe` (`FFPROBE_PATH` may override its location). No new dependency is required.
+**Layers** imports images from a file, Library or generation history. Compose and export transparent PNGs locally, or explicitly confirm a Nano Banana 3 decomposition or single-layer edit. The editor saves revisions and previews AI replacements before you apply them.
+
+Project backups include `production.json`, the layer document when present, and local media. Clearing generation history retains imported assets. Library metadata uses revision checks; if another tab changes it, reload the library before retrying an edit. Video posters use an existing `ffmpeg` installation (`FFMPEG_PATH` may override its location); optional technical metadata uses `ffprobe` (`FFPROBE_PATH` may override its location). No new dependency is required.
 
 **Studio → Overview / Board / Edit** adds saved scenes and shots, named references, direction fields, model parameters with request JSON, cost-confirmed batch generation, take notes and explicit approvals. Save project edits; unsaved drafts survive navigation in the same browser session. New takes never replace approvals or existing sequence clips. Assets referenced by the Board, take notes or sequence cannot be deleted through Library or Activity.
 
@@ -29,13 +31,13 @@ npm run check:library
 npm run check:production
 ```
 
-The tests mock provider calls and do not generate paid media. Existing history and media remain in place. Back up `data/` before upgrading. New durable jobs/settings use additional JSON files in that directory; no SQL migration is necessary.
+The tests mock provider calls and do not generate paid media. The Layer Editor tests use Chrome or Chromium. Set `CHROME_BIN` if the browser is installed at a custom path. Existing history and media remain in place. Back up `data/` before upgrading. New durable jobs/settings use additional JSON files in that directory; no SQL migration is necessary.
 
 ## Version
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.4.0`
+Current version: `2.5.0`
 
 ## What is included
 
@@ -112,6 +114,13 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.5.0 — 2026-12-11
+
+- Added the project-backed Layer Editor with Nano Banana 3 decomposition, candidate previews for AI layer edits, undo/redo, and local alpha PNG export.
+- Added or expanded HappyWan/Prime, Nano Banana 3 and Upscale, Nano Banana 2.1, MiniMax H3 Image, Qwen3 Pro, Grok segment tools, Seedance 2.5 Finish Draft, LongCat Avatar 1.6, OmniHuman 2.0, PixVerse V6 Max and Gemini Omni 1.2 Extend.
+- Updated per-image, source-duration and output-duration estimates. Veo uses Lite for new requests while keeping legacy history and result retrieval.
+- Verified provider contracts with mocks and Layer Editor rendering, persistence and PNG export in Chrome. Live Kie generation and billing remain unverified. [Model verification and pricing details](docs/mediakie-model-update-and-layer-editor.md)
 
 ### 2.4.0 — 2026-11-28
 

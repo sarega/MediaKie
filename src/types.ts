@@ -1,3 +1,5 @@
+import {decemberModels} from './models/december';
+
 export type AppTheme = 'dark' | 'light';
 
 export type ModelCategory = 'text-to-image' | 'image-to-image' | 'image-edit' | 'text-to-video' | 'image-to-video' | 'video-to-video' | 'text-to-audio' | 'text-to-text';
@@ -42,6 +44,10 @@ export interface AIModel {
     baseCredits?: number;
     creditsPerThousandCharacters?: number;
     sourceVideoDurationOnly?: boolean;
+    sourceAudioDurationOnly?: boolean;
+    inheritsSourceDraft?: boolean;
+    creditsPerInputSecondByResolution?: Record<string, number>;
+    outputImageUnitByResolution?: Record<string, number>;
     creditsByParam?: {
       key: string;
       values: Record<string, number>;
@@ -75,6 +81,7 @@ export interface AIModel {
       key: string;
       unitCredits: number;
       freeQuantity?: number;
+      countPrimaryImage?: boolean;
     };
     sourceVideoParamKeys?: string[];
     billsSourceVideoDuration?: boolean;
@@ -111,10 +118,30 @@ export const estimateModelCredits = (
     const pixels = width * height * factor * factor;
     return pixels <= 4194304 ? 1.5 : pixels <= 16777216 ? 4 : pixels <= 67108864 ? 12 : null;
   }
+  if (model.id === 'minimax-h3/text-to-image' || model.id === 'minimax-h3/image-edit') {
+    if (params.width || params.height) {
+      const width = Number(params.width), height = Number(params.height);
+      const pixels = width * height;
+      if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 ||
+          width > 8192 || height > 8192 || pixels < 655360 || pixels > 20000000 || width/height < 1/3 || width/height > 3) return null;
+      params = {...params,resolution:pixels <= 4500000 ? '2K' : '4K'};
+    }
+  }
   const estimator = model.creditEstimator;
   if (!estimator) return null;
 
-  const hasSourceVideo = sourceType === 'video' || (estimator.sourceVideoParamKeys || []).some((key) => {
+  if (estimator.outputImageUnitByResolution) return null;
+  if (estimator.inheritsSourceDraft) {
+    const inherited = params.__draftPricing;
+    if (!inherited || typeof inherited.hasVideo !== 'boolean' ||
+        !Number.isFinite(inherited.outputDuration) || inherited.outputDuration <= 0) return null;
+    params = {...params,duration:inherited.outputDuration};
+    sourceType = inherited.hasVideo ? 'video' : undefined;
+    sourceVideoDurationSeconds = inherited.inputDuration;
+  }
+  const audioDuration = Number(params.__sourceAudioDuration);
+  if (estimator.sourceAudioDurationOnly && (!Number.isFinite(audioDuration) || audioDuration <= 0)) return null;
+  const hasSourceVideo = Boolean(params.__sourceVideo) || sourceType === 'video' || (estimator.sourceVideoParamKeys || []).some((key) => {
     const value = params[key];
     if (Array.isArray(value)) return value.length > 0 && value.some(Boolean);
     return Boolean(value);
@@ -136,7 +163,9 @@ export const estimateModelCredits = (
 
   if ((estimator.billsSourceVideoDuration && hasSourceVideo || estimator.sourceVideoDurationOnly) && (!Number.isFinite(sourceVideoDurationSeconds) || Number(sourceVideoDurationSeconds) <= 0)) return null;
   if (Number(params.duration) === -1) return null; // Auto duration is only known after generation.
-  const outputDuration = estimator.sourceVideoDurationOnly ? Number(sourceVideoDurationSeconds) : Number(params.duration ?? params.extend_times ?? 1);
+  const omniVideoEdit = hasSourceVideo && (model.id === 'gemini-omni-video' || model.id === 'google/gemini-omni-flash-1-1' || model.id === 'google/gemini-omni-flash-1-2');
+  if (omniVideoEdit && (!Number.isFinite(sourceVideoDurationSeconds) || Number(sourceVideoDurationSeconds) <= 0)) return null;
+  const outputDuration = estimator.sourceAudioDurationOnly ? Math.round(audioDuration * 100) / 100 : (estimator.sourceVideoDurationOnly || omniVideoEdit) ? Number(sourceVideoDurationSeconds) : Number(params.duration ?? params.extend_times ?? 1);
   const billedDuration = outputDuration + (
     hasSourceVideo && estimator.billsSourceVideoDuration && Number.isFinite(sourceVideoDurationSeconds)
       ? Math.max(estimator.minimumSourceDurationIsOutput ? outputDuration : 0, Number(sourceVideoDurationSeconds))
@@ -175,6 +204,17 @@ export const estimateModelCredits = (
     const creditsPerSecond = resolutionRates[resolution];
     if (creditsPerSecond && Number.isFinite(billedDuration) && billedDuration > 0) {
       credits = creditsPerSecond * billedDuration;
+      if (hasSourceVideo && estimator.creditsPerInputSecondByResolution) {
+        const sources = params.__sourceVideoMetadata;
+        if (!Array.isArray(sources) || sources.length !== params.reference_video_urls?.length || !sources.length) return null;
+        let inputCost = 0;
+        for (const source of sources) {
+          const rate = estimator.creditsPerInputSecondByResolution[source?.resolution];
+          if (!rate || !Number.isFinite(source?.duration) || source.duration <= 0) return null;
+          inputCost += rate * source.duration;
+        }
+        credits = creditsPerSecond * outputDuration + inputCost;
+      }
     }
   }
 
@@ -209,7 +249,7 @@ export const estimateModelCredits = (
 
   if (estimator.additionalCreditsByQuantity) {
     const value = params[estimator.additionalCreditsByQuantity.key];
-    const quantity = (Array.isArray(value) ? value.filter(Boolean).length : Number(value ?? 0)) + ((model.id.startsWith('seedream/5-5-') || model.id === 'kling-4-0/long-image') && estimator.additionalCreditsByQuantity.key === model.imageInputKey && model.imageInputMode === 'array' && (params.__sourceImage || (sourceType === 'image' && !params.__sourceImageCounted)) ? 1 : 0);
+    const quantity = (Array.isArray(value) ? value.filter(Boolean).length : Number(value ?? 0)) + ((estimator.additionalCreditsByQuantity.countPrimaryImage || model.id.startsWith('seedream/5-5-') || model.id === 'kling-4-0/long-image') && estimator.additionalCreditsByQuantity.key === model.imageInputKey && model.imageInputMode === 'array' && (params.__sourceImage || (sourceType === 'image' && !params.__sourceImageCounted)) ? 1 : 0);
     const freeQuantity = estimator.additionalCreditsByQuantity.freeQuantity ?? 0;
     if (Number.isFinite(quantity) && quantity > freeQuantity) {
       credits += (quantity - freeQuantity) * estimator.additionalCreditsByQuantity.unitCredits;
@@ -522,13 +562,11 @@ const happyHorseImageToVideoParams: ModelParamConfig[] = [
 ];
 
 const veo31ModelOptions = [
-  { label: 'Veo 3.1 Fast', value: 'veo3_fast' },
-  { label: 'Veo 3.1 Quality', value: 'veo3' },
   { label: 'Veo 3.1 Lite', value: 'veo3_lite' },
 ];
 
 const veo31Params: ModelParamConfig[] = [
-  { name: 'Veo Model', key: 'model', type: 'select', options: veo31ModelOptions, defaultValue: 'veo3_fast' },
+  { name: 'Veo Model', key: 'model', type: 'select', options: veo31ModelOptions, defaultValue: 'veo3_lite' },
   { name: 'Generation Type', key: 'generationType', type: 'select', options: [{ label: 'Text to Video', value: 'TEXT_2_VIDEO' }, { label: 'Image to Video', value: 'FIRST_AND_LAST_FRAMES_2_VIDEO' }, { label: 'Reference to Video', value: 'REFERENCE_2_VIDEO' }], defaultValue: 'TEXT_2_VIDEO' },
   { name: 'Start Frame URL', key: 'veo_start_frame_url', type: 'file', accept: 'image/*', defaultValue: '' },
   { name: 'End Frame URL', key: 'veo_end_frame_url', type: 'file', accept: 'image/*', defaultValue: '' },
@@ -544,13 +582,14 @@ const veo31Params: ModelParamConfig[] = [
 
 const veo31ExtendParams: ModelParamConfig[] = [
   { name: 'Task ID', key: 'taskId', type: 'text', defaultValue: '' },
-  { name: 'Veo Model', key: 'model', type: 'select', options: veo31ModelOptions, defaultValue: 'veo3_fast' },
+  { name: 'Veo Model', key: 'model', type: 'select', options: [{ label: 'Veo 3.1 Lite', value: 'lite' }], defaultValue: 'lite' },
   { name: 'Watermark', key: 'watermark', type: 'text', defaultValue: '' },
   { name: 'Callback URL', key: 'callBackUrl', type: 'text', defaultValue: '' },
-  { name: 'Seed', key: 'seeds', type: 'number', min: 10000, max: 2147483647, step: 1, defaultValue: 10000 }
+  { name: 'Seed', key: 'seeds', type: 'number', min: 10000, max: 99999, step: 1, defaultValue: 10000 }
 ];
 
 const veo31TaskOnlyParams: ModelParamConfig[] = [
+  { name: 'Video index', key: 'index', type: 'number', min: 0, step: 1, defaultValue: 0 },
   { name: 'Task ID', key: 'taskId', type: 'text', defaultValue: '' },
   { name: 'Callback URL', key: 'callBackUrl', type: 'text', defaultValue: '' }
 ];
@@ -880,35 +919,14 @@ const wan30VideoCreditEstimator = (prime = false): AIModel['creditEstimator'] =>
   billsSourceVideoDuration: true,
 });
 
+const geminiOmniRates = {'360p':4,'720p':9,'1080p':10,'4k':22};
 const geminiOmniFlash11CreditEstimator: AIModel['creditEstimator'] = {
-  label: 'Kie pricing',
-  creditsByParamCombo: {
-    keys: ['resolution', 'duration'],
-    values: {
-      '360p|4': 63,
-      '360p|6': 84,
-      '360p|8': 105,
-      '360p|10': 126,
-      '720p|4': 63,
-      '720p|6': 84,
-      '720p|8': 105,
-      '720p|10': 126,
-      '1080p|4': 63,
-      '1080p|6': 84,
-      '1080p|8': 105,
-      '1080p|10': 126,
-      '4k|4': 147,
-      '4k|6': 168,
-      '4k|8': 189,
-      '4k|10': 210,
-    },
-  },
-  creditsByResolutionWithVideoInput: {
-    '360p': 168,
-    '720p': 168,
-    '1080p': 168,
-    '4k': 252,
-  },
+  label:'Kie Omni pricing checked 2026-12-10',
+  creditsPerSecondByResolution:geminiOmniRates,
+  sourceVideoParamKeys:['video_list'],
+};
+const geminiOmniEditEstimator: AIModel['creditEstimator'] = {
+  ...geminiOmniFlash11CreditEstimator,sourceVideoDurationOnly:true,
 };
 
 const klingO3CreditEstimator: AIModel['creditEstimator'] = {
@@ -916,12 +934,12 @@ const klingO3CreditEstimator: AIModel['creditEstimator'] = {
   creditsPerSecondByParamCombo: {
     keys: ['resolution', 'audio'],
     values: {
-      '720p|false': 14,
-      '720p|true': 18,
-      '1080p|false': 18,
-      '1080p|true': 23,
-      '4k|false': 67,
-      '4k|true': 67,
+      '720p|false': 15.1,
+      '720p|true': 20.2,
+      '1080p|false': 20.2,
+      '1080p|true': 25.2,
+      '4k|false': 75.5,
+      '4k|true': 75.5,
     },
   },
 };
@@ -1239,7 +1257,7 @@ const veo31CreditEstimator: AIModel['creditEstimator'] = {
 
 const veo31ExtendCreditEstimator: AIModel['creditEstimator'] = {
   label: 'Kie public pricing, verified 2026-10-24',
-  creditsByParam: {key:'model',values:{veo3_lite:30,veo3_fast:60,veo3:250}},
+  creditsByParam: {key:'model',values:{lite:30,veo3_lite:30,veo3_fast:60,veo3:250}},
 };
 
 const geminiOmniCreditEstimator = geminiOmniFlash11CreditEstimator;
@@ -1393,13 +1411,17 @@ novemberModels.push({id:'ltx/2-5-fast-audio-to-video',name:'LTX 2.5 Fast Audio t
 novemberModels.push({id:'seedream/5-5-layer-decomposition',name:'Seedream 5.5 Layer Decomposition',provider:'Bytedance',familyId:'seedream-55',familyName:'Seedream 5.5',modeName:'Layers',category:'image-to-image',supportsImageUpload:true,requiresImageInput:true,imageInputKey:'image_url',imageInputMode:'single',allowsPromptlessGeneration:true,params:[novSelect('Size','size',['auto','1K','1.5K','2K']),novSelect('Output format','output_format',['png']),{name:'Maximum images',key:'max_images',type:'number',min:2,max:30,step:1,defaultValue:10},{name:'Text recognition',key:'text_recognition',type:'boolean',defaultValue:false}],description:'Input fee plus actual returned layers; final cost varies.'});
 for(const mode of ['text-to-video','image-to-video','video-to-video'] as const){
  const edit=mode==='video-to-video';
- novemberModels.push({id:'google/gemini-omni-flash-1-2',name:'Gemini Omni 1.2 Flash '+mode,provider:'Google',familyId:'google-gemini-omni-flash-1-2',familyName:'Gemini Omni 1.2 Flash',modeName:mode,category:mode,supportsImageUpload:true,supportsVideoUpload:edit,requiresVideoInput:edit,imageInputKey:'image_urls',imageInputMode:'array',params:[novSelect('Resolution','resolution',['360p','720p','1080p','4k'],'720p'),novSelect('Aspect ratio','aspect_ratio',['16:9','9:16']),...(!edit?[{name:'Duration',key:'duration',type:'slider' as const,min:3,max:15,step:1,defaultValue:8},{name:'First frame',key:'first_frame_url',type:'file' as const,accept:'image/*',defaultValue:''},{name:'Last frame',key:'last_frame_url',type:'file' as const,accept:'image/*',defaultValue:''}]:[{name:'Video start',key:'video_start',type:'number' as const,min:0,defaultValue:0},{name:'Video end',key:'video_end',type:'number' as const,min:1,defaultValue:10}])],creditEstimator:edit?undefined:{creditsPerSecondByResolution:{'360p':4,'720p':9,'1080p':10,'4k':22}}});
+ novemberModels.push({id:'google/gemini-omni-flash-1-2',name:'Gemini Omni 1.2 Flash '+mode,provider:'Google',familyId:'google-gemini-omni-flash-1-2',familyName:'Gemini Omni 1.2 Flash',modeName:mode,category:mode,supportsImageUpload:true,supportsVideoUpload:edit,requiresVideoInput:edit,imageInputKey:'image_urls',imageInputMode:'array',params:[
+   {name:'Reference images',key:'image_urls',type:'file',accept:'image/*',multiple:true,maxFiles:mode==='image-to-video'?5:6,defaultValue:[]},
+   {name:'Character IDs',key:'character_ids',type:'text',defaultValue:''},
+   novSelect('Resolution','resolution',['360p','720p','1080p','4k'],'720p'),novSelect('Aspect ratio','aspect_ratio',['16:9','9:16']),...(!edit?[{name:'Duration',key:'duration',type:'slider' as const,min:3,max:15,step:1,defaultValue:8},{name:'First frame',key:'first_frame_url',type:'file' as const,accept:'image/*',defaultValue:''},{name:'Last frame',key:'last_frame_url',type:'file' as const,accept:'image/*',defaultValue:''}]:[])],creditEstimator:edit?geminiOmniEditEstimator:geminiOmniFlash11CreditEstimator,requiresImageInput:mode==='image-to-video'});
 }
 for(const m of novemberModels){
  if(m.id.startsWith('kling-4.0/flash-')) m.creditEstimator={creditsPerSecondByResolution:{'720p':17},creditsPerSecondByResolutionWithVideoInput:{'720p':11.3},sourceVideoParamKeys:['video_urls'],billsSourceVideoDuration:true,minimumSourceDurationIsOutput:true};
 }
 export const SUPPORTED_MODELS: AIModel[] = [
  ...novemberModels,
+ ...decemberModels,
  { ...magiFamily,id:'magi-2/text-to-video',name:'MAGI-2 Text to Video',modeName:'Text to Video',category:'text-to-video',params:[...magiBase,magiRatio],creditEstimator:{creditsPerSecond:16}},
  { ...magiFamily,id:'magi-2/image-to-video',name:'MAGI-2 Image to Video',modeName:'Image to Video',category:'image-to-video',supportsImageUpload:true,requiresImageInput:true,imageInputKey:'first_frame_url',imageInputMode:'single',params:[...magiBase,{name:'Last frame',key:'last_frame_url',type:'file',accept:'image/*',defaultValue:''}]},
  { ...magiFamily,id:'magi-2/reference-to-video',name:'MAGI-2 Reference',modeName:'Reference to Video',category:'image-to-video',supportsImageUpload:true,supportsVideoUpload:true,imageInputKey:'reference_image_urls',imageInputMode:'array',videoInputKey:'reference_video_urls',videoInputMode:'array',params:[...magiBase,magiRatio,...(['image','video','audio'] as const).map(kind=>({name:'Reference '+kind,key:'reference_'+kind+'_urls',type:'file' as const,accept:kind+'/*',multiple:true,maxFiles:kind==='image'?10:5,defaultValue:[]}))]},
@@ -1572,8 +1594,8 @@ export const SUPPORTED_MODELS: AIModel[] = [
   { id: 'topaz/video-upscale', name: 'Topaz Video Upscale', provider: 'Topaz', category: 'video-to-video', supportsVideoUpload: true, videoInputKey: 'video_url', videoInputMode: 'single', params: topazVideoUpscaleParams, creditEstimator:{creditsPerSecondByParam:{key:'upscale_factor',values:{'1':8,'2':8,'4':14}},sourceVideoDurationOnly:true} },
   { id: 'happyhorse/video-edit', name: 'HappyHorse Video Edit', provider: 'HappyHorse', category: 'video-to-video', supportsVideoUpload: true, videoInputKey: 'video_url', videoInputMode: 'single', params:[{name:'Reference Images',key:'reference_image',type:'file',accept:'image/*',multiple:true,maxFiles:5,defaultValue:[]},{name:'Resolution',key:'resolution',type:'select',options:['720p','1080p'].map(value=>({label:value,value})),defaultValue:'1080p'},{name:'Audio',key:'audio_setting',type:'select',options:['auto','origin'].map(value=>({label:value,value})),defaultValue:'auto'}], creditEstimator:{...happyHorse10CreditEstimator,sourceVideoDurationOnly:true} },
   { id: 'kling-3.0/video', name: 'Kling 3.0 V2V', provider: 'Kuaishou', category: 'video-to-video', familyId: 'kling-3', familyName: 'Kling 3.0', modeName: 'Video to Video', supportsVideoUpload: true, params: kling30Params, creditEstimator: kling30CreditEstimator },
-  { id: 'gemini-omni-video', name: 'Gemini Omni V2V', provider: 'Google', category: 'video-to-video', familyId: 'google-gemini-omni', familyName: 'Google Omni', modeName: 'Video to Video', supportsImageUpload: true, supportsVideoUpload: true, imageInputKey: 'image_urls', imageInputMode: 'array', params: geminiOmniVideoParams, creditEstimator: geminiOmniCreditEstimator },
-  { id: 'google/gemini-omni-flash-1-1', name: 'Gemini Omni 1.1 Flash V2V', provider: 'Google', category: 'video-to-video', familyId: 'google-gemini-omni-flash-1-1', familyName: 'Gemini Omni 1.1 Flash', modeName: 'Video to Video', supportsImageUpload: true, supportsVideoUpload: true, requiresVideoInput: true, imageInputKey: 'image_urls', imageInputMode: 'array', params: geminiOmniFlash11Params, creditEstimator: geminiOmniFlash11CreditEstimator },
+  { id: 'gemini-omni-video', name: 'Gemini Omni V2V', provider: 'Google', category: 'video-to-video', familyId: 'google-gemini-omni', familyName: 'Google Omni', modeName: 'Video to Video', supportsImageUpload: true, supportsVideoUpload: true, imageInputKey: 'image_urls', imageInputMode: 'array', params: geminiOmniVideoParams, creditEstimator: geminiOmniEditEstimator },
+  { id: 'google/gemini-omni-flash-1-1', name: 'Gemini Omni 1.1 Flash V2V', provider: 'Google', category: 'video-to-video', familyId: 'google-gemini-omni-flash-1-1', familyName: 'Gemini Omni 1.1 Flash', modeName: 'Video to Video', supportsImageUpload: true, supportsVideoUpload: true, requiresVideoInput: true, imageInputKey: 'image_urls', imageInputMode: 'array', params: geminiOmniFlash11Params, creditEstimator: geminiOmniEditEstimator },
   { id: 'volcengine-video-to-video-lip-sync', name: 'Volcengine Video-to-Video Lip Sync', provider: 'Bytedance', category: 'video-to-video', supportsVideoUpload: true, requiresVideoInput: true, videoInputKey: 'video_url', videoInputMode: 'single', params: volcengineLipSyncParams },
 ];
 
@@ -1583,19 +1605,19 @@ export const KIE_CATALOG: KieCatalogEntry[] = [
   { id: 'kling-4.0/keyframe-to-video', category: 'text-to-video', sourceUrl: 'https://kie.ai/kling-4-0', verifiedAt: '2026-11-03', requiresCreditEstimate: true },
   { id: 'kling-4.0/keyframe-to-video', category: 'image-to-video', sourceUrl: 'https://kie.ai/kling-4-0', verifiedAt: '2026-11-03', requiresCreditEstimate: true },
   { id: 'kling-4.0/reference-to-video', category: 'image-to-video', sourceUrl: 'https://kie.ai/kling-4-0', verifiedAt: '2026-11-03', requiresCreditEstimate: true },
-  { id: 'grok-imagine-image-2-0', category: 'text-to-image', sourceUrl: 'https://kie.ai/grok-imagine-image-2', verifiedAt: '2026-10-24', requiresCreditEstimate: true },
-  { id: 'grok-imagine-image-2-0', category: 'image-to-image', sourceUrl: 'https://kie.ai/grok-imagine-image-2', verifiedAt: '2026-10-24', requiresCreditEstimate: true },
-  { id: 'qwen3/text-to-image', category: 'text-to-image', sourceUrl: 'https://kie.ai/qwen-image-3', verifiedAt: '2026-10-24', requiresCreditEstimate: true },
-  { id: 'qwen3/image-to-image', category: 'image-to-image', sourceUrl: 'https://kie.ai/qwen-image-3', verifiedAt: '2026-10-24', requiresCreditEstimate: true },
-  { id: 'qwen3/pro-image-to-image', category: 'image-to-image', sourceUrl: 'https://kie.ai/qwen-image-3', verifiedAt: '2026-10-24', requiresCreditEstimate: true },
-  { id: 'nano-banana-2-lite', category: 'text-to-image', sourceUrl: 'https://kie.ai/nano-banana-2-lite', verifiedAt: '2026-10-24', requiresCreditEstimate: true },
-  { id: 'nano-banana-2-lite', category: 'image-to-image', sourceUrl: 'https://kie.ai/nano-banana-2-lite', verifiedAt: '2026-10-24', requiresCreditEstimate: true },
-  { id: 'minimax-h3/text-to-video', category: 'text-to-video', sourceUrl: 'https://kie.ai/minimax-h3', verifiedAt: '2026-10-24', requiresCreditEstimate: true },
-  { id: 'minimax-h3/reference-to-video', category: 'image-to-video', sourceUrl: 'https://kie.ai/minimax-h3', verifiedAt: '2026-10-24', requiresCreditEstimate: true },
-  { id: 'wan/3-0-video', category: 'text-to-video', sourceUrl: 'https://kie.ai/wan-3', verifiedAt: '2026-10-24', requiresCreditEstimate: true },
-  { id: 'wan/3-0-video-prime', category: 'text-to-video', sourceUrl: 'https://kie.ai/wan-3', verifiedAt: '2026-10-24', requiresCreditEstimate: true },
-  { id: 'google/gemini-omni-flash-1-1', category: 'text-to-video', sourceUrl: 'https://kie.ai/gemini-omni-flash-1-1', verifiedAt: '2026-10-24', requiresCreditEstimate: true },
-  { id: 'kling-3.0-omni/text-to-video', category: 'text-to-video', sourceUrl: 'https://kie.ai/kling-o3', verifiedAt: '2026-10-24', requiresCreditEstimate: true },
+  { id: 'grok-imagine-image-2-0', category: 'text-to-image', sourceUrl: 'https://kie.ai/grok-imagine-image-2', verifiedAt: '2026-12-11', requiresCreditEstimate: true },
+  { id: 'grok-imagine-image-2-0', category: 'image-to-image', sourceUrl: 'https://kie.ai/grok-imagine-image-2', verifiedAt: '2026-12-11', requiresCreditEstimate: true },
+  { id: 'qwen3/text-to-image', category: 'text-to-image', sourceUrl: 'https://kie.ai/qwen-image-3', verifiedAt: '2026-12-11', requiresCreditEstimate: true },
+  { id: 'qwen3/image-to-image', category: 'image-to-image', sourceUrl: 'https://kie.ai/qwen-image-3', verifiedAt: '2026-12-11', requiresCreditEstimate: true },
+  { id: 'qwen3/pro-image-to-image', category: 'image-to-image', sourceUrl: 'https://kie.ai/qwen-image-3', verifiedAt: '2026-12-11', requiresCreditEstimate: true },
+  { id: 'nano-banana-2-lite', category: 'text-to-image', sourceUrl: 'https://kie.ai/nano-banana-2-lite', verifiedAt: '2026-12-11', requiresCreditEstimate: true },
+  { id: 'nano-banana-2-lite', category: 'image-to-image', sourceUrl: 'https://kie.ai/nano-banana-2-lite', verifiedAt: '2026-12-11', requiresCreditEstimate: true },
+  { id: 'minimax-h3/text-to-video', category: 'text-to-video', sourceUrl: 'https://kie.ai/minimax-h3', verifiedAt: '2026-12-11', requiresCreditEstimate: true },
+  { id: 'minimax-h3/reference-to-video', category: 'image-to-video', sourceUrl: 'https://kie.ai/minimax-h3', verifiedAt: '2026-12-11', requiresCreditEstimate: true },
+  { id: 'wan/3-0-video', category: 'text-to-video', sourceUrl: 'https://kie.ai/wan-3', verifiedAt: '2026-12-11', requiresCreditEstimate: true },
+  { id: 'wan/3-0-video-prime', category: 'text-to-video', sourceUrl: 'https://kie.ai/wan-3', verifiedAt: '2026-12-11', requiresCreditEstimate: true },
+  { id: 'google/gemini-omni-flash-1-1', category: 'text-to-video', sourceUrl: 'https://kie.ai/gemini-omni-1-1-flash', verifiedAt: '2026-12-11', requiresCreditEstimate: true },
+  { id: 'kling-3.0-omni/text-to-video', category: 'text-to-video', sourceUrl: 'https://kie.ai/kling-o3', verifiedAt: '2026-12-11', requiresCreditEstimate: true },
 ];
 
 export interface GenerationLog {
@@ -1607,7 +1629,7 @@ export interface GenerationLog {
   logicalModel?: string;
   settingsSnapshot?: Record<string, any>;
   estimatedCost?: {usd:number|null;credits?:number;kind:string;source:string};
-  finalCost?: {usd:number|null;kind:string;source:string};
+  finalCost?: {usd:number|null;credits?:number;kind:string;source:string};
   h3PromptMode?: 'original' | 'enhanced';
   h3PairId?: string;
   enhancedPrompt?: string;

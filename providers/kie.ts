@@ -1,3 +1,4 @@
+import {veoTierIsRetired} from '../src/models/december';
 import { prepareKieInput } from './kie-input';
 import { MODEL_REGISTRY, estimateCost, type Mapping } from '../src/models/registry';
 import { mediaUrls, ProviderError, responseJson, type Job, type ProviderAdapter } from './types';
@@ -6,7 +7,10 @@ export function kieAdapter(key: () => string): ProviderAdapter {
     const request = async (endpoint: string, body?: any) => {
         if (!key()) throw new ProviderError('Configure Kie credentials in Settings.', 401);
         const data = await responseJson(await fetch(`https://api.kie.ai/api/v1/${endpoint}`, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${key()}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(30000) }));
-        if (data.code !== undefined && data.code !== 200) throw new ProviderError('Kie rejected the request. Check model inputs, credits and account access.', 400);
+        // Kie documents 422 for an already-running or already-generated 4K retrieval.
+        const existing4k = body?.model === 'veo/get-4k-video' && data.code === 422 && data.data?.taskId &&
+            (/4k is processing/i.test(data.msg || '') || mediaUrls(data.data.resultUrls).length > 0);
+        if (!existing4k && data.code !== undefined && data.code !== 200) throw new ProviderError('Kie rejected the request. Check model inputs, credits and account access.', 400);
         return data;
     };
     const adapter: ProviderAdapter = {
@@ -18,18 +22,32 @@ export function kieAdapter(key: () => string): ProviderAdapter {
             const state = legacyVeo(mapping) ? data.successFlag : data.state;
             const status = ['success', 'completed', 'succeeded', 1].includes(state) ? 'completed' : ['fail', 'failed', 'error', 2, 3].includes(state) ? 'failed' : state === 'waiting' || state === 'queued' ? 'queued' : 'running';
             const result = data.resultJson || data.resultUrls || data.response;
+            let outputs = mediaUrls(result);
+            if (mapping?.apiVersion === 'market' && mapping.modelId === 'veo/get-4k-video') {
+                let detail = result;
+                if (typeof detail === 'string') {try {detail = JSON.parse(detail);} catch {detail = null;}}
+                outputs = mediaUrls(Array.isArray(detail) ? detail : detail?.data?.result_urls || detail?.resultUrls || detail?.result_urls);
+            }
             const credits = data.creditsConsumed;
-            return { taskId: data.taskId || '', status, outputs: mediaUrls(result), text: typeof result === 'string' ? result : JSON.stringify(result), error: status === 'failed' ? (data.failMsg || 'Kie generation failed') : undefined,
+            return { taskId: data.taskId || '', status, outputs, text: typeof result === 'string' ? result : JSON.stringify(result), error: status === 'failed' ? (data.failMsg || 'Kie generation failed') : undefined,
                 ...(status === 'completed' && typeof credits === 'number' && Number.isFinite(credits) && credits >= 0 ? {finalCost:{credits,usd:credits*0.005,kind:'final' as const,source:'Kie recordInfo creditsConsumed'}} : {}) };
         },
         submit: async (mapping, input) => {
+            const localId = mapping.modelId === 'veo-3-1' ? 'veo-3.1' : mapping.modelId;
+            if (veoTierIsRetired(localId,input.model))
+                throw new ProviderError('This Veo tier was retired. Select Lite explicitly before submitting.',400);
             const legacy = legacyVeo(mapping);
             const {callBackUrl, ...settings} = input;
             const endpoint = legacy ? `veo/${mapping.modelId.startsWith('veo/') ? mapping.modelId.slice(4) : 'generate'}` : 'jobs/createTask';
             const data = await request(endpoint, legacy ? input : { model: mapping.modelId, input: settings, ...(callBackUrl ? {callBackUrl} : {}) });
             // Some upgrade calls return the completed URL immediately instead of another task.
             const outputs = mediaUrls(data.data?.resultUrl || data.data?.resultUrls);
-            if (!data.data?.taskId && outputs.length) return {taskId: input.taskId || '', status:'completed', outputs};
+            if (outputs.length && (!data.data?.taskId || mapping.modelId === 'veo/get-4k-video')) {
+                const credits = data.data?.creditsConsumed;
+                return {taskId:data.data?.taskId || input.taskId || input.task_id || '',status:'completed',outputs,
+                    ...(typeof credits === 'number' && Number.isFinite(credits) && credits >= 0
+                        ? {finalCost:{credits,usd:credits*0.005,kind:'final' as const,source:'Kie submit creditsConsumed'}} : {})};
+            }
             if (!data.data?.taskId) throw new ProviderError('Kie returned no task ID. Check provider history before retrying.');
             return { taskId: data.data.taskId, status: 'queued', outputs: [] };
         },
