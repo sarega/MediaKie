@@ -2,7 +2,7 @@ import type {Express} from 'express';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import type {ProductionLibrary, ProductionStudio} from '../src/models/assets';
@@ -13,7 +13,7 @@ type Dependencies = {
   resolveFile:(url:string,id:string)=>string|null; lock:<T>(id:string,task:()=>Promise<T>)=>Promise<T>;
   reconcile:(id:string)=>Promise<ProductionLibrary>; write:(id:string,data:ProductionLibrary)=>Promise<void>;
 };
-type ExportJob = {id:string; projectId:string; status:'rendering'|'completed'|'failed'|'canceled'; progress:number; error?:string; url?:string; assetId?:string; controller:AbortController;};
+type ExportJob = {id:string; projectId:string; status:'rendering'|'completed'|'failed'|'canceled'; progress:number; error?:string; url?:string; assetId?:string; previewKey?:string; previewDir?:string; createdAt?:number; controller:AbortController;};
 
 export function installProductionExport(app:Express,d:Dependencies) {
   // ponytail: transient local render queue; persist jobs if resumable long renders become necessary.
@@ -24,10 +24,11 @@ export function installProductionExport(app:Express,d:Dependencies) {
     if(!file || path.dirname(file)!==d.libraryDir(id) || !stat?.isFile() || stat.isSymbolicLink())throw new Error('Export requires regular media files saved in this project Library');
     return file;
   };
-  const snapshot = async (id:string,revision:unknown,temporary:string) => d.lock(id,async()=>{
+  const snapshot = async (id:string,revision:unknown,temporary:string,sequence?:unknown) => d.lock(id,async()=>{
     const data=await d.reconcile(id);
     if(revision!==data.revision)throw Object.assign(new Error('Project changed. Reload before exporting.'),{status:409});
-    const studio=data.studio;if(!studio)throw new Error('Save a sequence first');validateStudio(studio,data.assets);
+    const studio=sequence===undefined?data.studio:{...(data.studio||{brief:'',look:'',defaultReferenceAssetIds:[],scenes:[],shots:[]}),sequence} as ProductionStudio;
+    if(!studio)throw new Error('Save a sequence first');validateStudio(studio,data.assets);
     if(!studio.sequence.clips.length)throw new Error('Add clips before exporting');
     if(studio.sequence.clips.reduce((sum,c)=>sum+c.end-c.start,0)>3600)throw new Error('Local export supports up to 60 minutes');
     const ids=[...new Set([...studio.sequence.clips,...studio.sequence.audio].map(c=>c.assetId))];
@@ -41,10 +42,10 @@ export function installProductionExport(app:Express,d:Dependencies) {
   };
   const render = async (job:ExportJob,saved:Awaited<ReturnType<typeof snapshot>>,temporary:string) => {
     const {studio,assets,files}=saved;const q=studio.sequence;const total=q.clips.reduce((sum,c)=>sum+c.end-c.start,0);
-    const size=q.resolution==='1080p'?1080:720;const [width,height]=q.ratio==='9:16'?[size,Math.round(size*16/9)]:q.ratio==='1:1'?[size,size]:[Math.round(size*16/9),size];
+    const size=job.previewKey?360:q.resolution==='1080p'?1080:720;const [width,height]=q.ratio==='9:16'?[size,Math.round(size*16/9)]:q.ratio==='1:1'?[size,size]:[Math.round(size*16/9),size];
     const even=(n:number)=>Math.round(n/2)*2;
     const ffmpeg=await binary('ffmpeg');const ffprobe=await binary('ffprobe');const options={signal:job.controller.signal,timeout:30*60*1000,maxBuffer:2*1024*1024};
-    const encode=['-c:v','libx264','-preset','veryfast','-crf','20','-pix_fmt','yuv420p','-c:a','aac','-ar','48000','-ac','2'];
+    const encode=['-c:v','libx264','-preset',job.previewKey?'ultrafast':'veryfast','-crf',job.previewKey?'26':'20','-pix_fmt','yuv420p','-c:a','aac','-ar','48000','-ac','2'];
     try{
       for(const [i,c] of q.clips.entries()) {
         const asset=assets.find(a=>a.id===c.assetId)!;const file=files.get(c.assetId)!;const duration=c.end-c.start;
@@ -68,6 +69,13 @@ export function installProductionExport(app:Express,d:Dependencies) {
       job.progress=95;
       const info=JSON.parse((await run(ffprobe,['-v','error','-show_entries','format=duration:stream=codec_type,width,height','-of','json',mixed],options)).stdout);
       if(!info.streams?.some((s:any)=>s.codec_type==='video') || Math.abs(Number(info.format?.duration)-total)>0.25)throw new Error('Rendered output failed duration verification');
+      if(job.previewKey){
+        if(job.controller.signal.aborted)throw new Error('Preview canceled');
+        job.previewDir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-preview-'));
+        await fs.copyFile(mixed,path.join(job.previewDir,'preview.mp4'));
+        job.url=`/api/projects/${job.projectId}/sequence/export/${job.id}/media`;
+        job.status='completed';job.progress=100;return;
+      }
       await d.lock(job.projectId,async()=>{
         if(job.controller.signal.aborted)throw new Error('Export canceled');
         const current=await d.reconcile(job.projectId);const filename=`sequence-${job.id}.mp4`;const destination=path.join(d.libraryDir(job.projectId),filename);
@@ -81,18 +89,30 @@ export function installProductionExport(app:Express,d:Dependencies) {
       });
       job.status='completed';job.progress=100;
     }catch(e:any){job.status=job.controller.signal.aborted?'canceled':'failed';job.error=e.code==='ENOENT'?'FFmpeg / ffprobe unavailable. Install them or configure FFMPEG_PATH and FFPROBE_PATH.':job.status==='canceled'?'Export canceled; no partial output was added.':'Local render failed. Check media decoding and FFmpeg availability; no partial output was added.';}
-    finally{await fs.rm(temporary,{recursive:true,force:true});}
+    finally{await fs.rm(temporary,{recursive:true,force:true});if(job.previewDir&&job.status!=='completed'){await fs.rm(job.previewDir,{recursive:true,force:true});job.previewDir=undefined;}}
   };
-  app.post('/api/projects/:projectId/sequence/export',route(async(req,res,id)=>{
+  app.post(['/api/projects/:projectId/sequence/export','/api/projects/:projectId/sequence/preview'],route(async(req,res,id)=>{
+    const isPreview=req.path.endsWith('/preview');
+    if(isPreview&&!req.body?.sequence)throw new Error('Preview requires a sequence');
+    const previewKey=isPreview?createHash('sha256').update(JSON.stringify([id,req.body.revision,req.body.sequence])).digest('hex'):undefined;
+    for(const [key,value] of jobs){if(value.previewKey && value.status!=='rendering' && Date.now()-(value.createdAt||0)>3600000){jobs.delete(key);if(value.previewDir)await fs.rm(value.previewDir,{recursive:true,force:true});}}
+    const cached=previewKey&&[...jobs.values()].find(j=>j.projectId===id&&j.previewKey===previewKey&&['rendering','completed'].includes(j.status));
+    if(cached){await d.lock(id,async()=>{if((await d.reconcile(id)).revision!==req.body.revision)throw Object.assign(new Error('Project changed. Reload before previewing.'),{status:409});});const {controller,previewDir,...result}=cached;res.json(result);return;}
     if([...jobs.values()].filter(j=>j.status==='rendering').length>=2 || [...jobs.values()].some(j=>j.projectId===id&&j.status==='rendering'))throw Object.assign(new Error('A local render is already running. Wait or cancel it first.'),{status:409});
     const temporary=await fs.mkdtemp(path.join(os.tmpdir(),'studio-render-'));
     if([...jobs.values()].filter(j=>j.status==='rendering').length>=2 || [...jobs.values()].some(j=>j.projectId===id&&j.status==='rendering')){await fs.rm(temporary,{recursive:true,force:true});throw Object.assign(new Error('A render started concurrently. Try again later.'),{status:409});}
-    const job:ExportJob={id:randomUUID(),projectId:id,status:'rendering',progress:0,controller:new AbortController()};jobs.set(job.id,job);
-    if(jobs.size>100)for(const [key,value] of jobs){if(jobs.size<=100)break;if(value.status!=='rendering')jobs.delete(key);}
-    try{const saved=await snapshot(id,req.body?.revision,temporary);res.status(202).json({id:job.id,status:job.status,progress:0});void render(job,saved,temporary);}
+    const job:ExportJob={id:randomUUID(),projectId:id,status:'rendering',progress:0,previewKey,createdAt:Date.now(),controller:new AbortController()};jobs.set(job.id,job);
+    if(jobs.size>100)for(const [key,value] of jobs){if(jobs.size<=100)break;if(value.status!=='rendering'){jobs.delete(key);if(value.previewDir)await fs.rm(value.previewDir,{recursive:true,force:true});}}
+    try{const saved=await snapshot(id,req.body?.revision,temporary,isPreview?req.body.sequence:undefined);res.status(202).json({id:job.id,status:job.status,progress:0});void render(job,saved,temporary);}
     catch(e){jobs.delete(job.id);await fs.rm(temporary,{recursive:true,force:true});throw e;}
   }));
-  app.get('/api/projects/:projectId/sequence/export/:jobId',route(async(req,res,id)=>{const job=jobs.get(req.params.jobId);if(!job||job.projectId!==id)throw Object.assign(new Error('Render not found. After a server restart, export again.'),{status:404});const {controller,...status}=job;res.json(status);}));
+  app.get('/api/projects/:projectId/sequence/export/:jobId',route(async(req,res,id)=>{const job=jobs.get(req.params.jobId);if(!job||job.projectId!==id)throw Object.assign(new Error('Render not found. After a server restart, export again.'),{status:404});const {controller,previewDir,...status}=job;res.json(status);}));
+  app.get('/api/projects/:projectId/sequence/export/:jobId/media',route(async(req,res,id)=>{
+    const job=jobs.get(req.params.jobId);
+    if(!job||job.projectId!==id||job.status!=='completed'||!job.previewDir)throw Object.assign(new Error('Preview unavailable. Build preview again.'),{status:404});
+    if(Date.now()-(job.createdAt||0)>3600000){jobs.delete(job.id);await fs.rm(job.previewDir,{recursive:true,force:true});throw Object.assign(new Error('Preview expired. Build preview again.'),{status:410});}
+    res.setHeader('Cache-Control','private, max-age=3600');res.sendFile(path.join(job.previewDir,'preview.mp4'));
+  }));
   app.post('/api/projects/:projectId/sequence/export/:jobId/cancel',route(async(req,res,id)=>{const job=jobs.get(req.params.jobId);if(!job||job.projectId!==id)throw new Error('Render not found');if(job.status==='rendering')job.controller.abort();res.json({ok:true});}));
   app.post('/api/projects/:projectId/sequence/delivery',route(async(req,res,id)=>{
     const temporary=await fs.mkdtemp(path.join(os.tmpdir(),'studio-delivery-'));const archive=path.join(temporary,'delivery.zip');

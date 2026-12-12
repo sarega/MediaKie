@@ -1,3 +1,4 @@
+import {modelVendor} from '../models/vendors';
 import {decompositionModelId} from '../models/december';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AIModel, SUPPORTED_MODELS, ModelCategory } from '../types';
@@ -41,7 +42,7 @@ const getFamilyName = (model: AIModel) => model.familyName || model.name;
 const getModeName = (model: AIModel) => model.modeName || CATEGORY_NAMES[model.category];
 const getModelLabel = (model: AIModel) => {
   if (model.familyName || model.modeName) return `${getFamilyName(model)} - ${getModeName(model)}`;
-  return `${model.name} - ${model.provider}`;
+  return `${model.name} - ${modelVendor(model)}`;
 };
 
 const sortModels = (models: AIModel[]) => {
@@ -65,7 +66,7 @@ export function ModelSidebar({
 }: Props) {
   const [organizeBy, setOrganizeBy] = useState<'use-case' | 'provider'>('use-case');
   const [activeCategory, setActiveCategory] = useState<ModelCategory>(selectedModel.category);
-  const [activeProvider, setActiveProvider] = useState(selectedModel.provider);
+  const [activeProvider, setActiveProvider] = useState(modelVendor(selectedModel));
   const [searchQuery, setSearchQuery] = useState('');
 
   const groupedByCategory = useMemo(() => {
@@ -77,14 +78,15 @@ export function ModelSidebar({
   }, []);
 
   const providers = useMemo(() => {
-    return Array.from(new Set(SUPPORTED_MODELS.map((model) => model.provider)))
+    return Array.from(new Set(SUPPORTED_MODELS.map(modelVendor)))
       .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
   }, []);
 
   const groupedByProvider = useMemo(() => {
     return SUPPORTED_MODELS.reduce((acc, model) => {
-      if (!acc[model.provider]) acc[model.provider] = [];
-      acc[model.provider].push(model);
+      const vendor = modelVendor(model);
+      if (!acc[vendor]) acc[vendor] = [];
+      acc[vendor].push(model);
       return acc;
     }, {} as Record<string, AIModel[]>);
   }, []);
@@ -98,6 +100,7 @@ export function ModelSidebar({
         const haystack = [
           model.name,
           model.provider,
+          modelVendor(model),
           model.id,
           model.familyName,
           model.modeName,
@@ -115,7 +118,7 @@ export function ModelSidebar({
 
   useEffect(() => {
     setActiveCategory(selectedModel.category);
-    setActiveProvider(selectedModel.provider);
+    setActiveProvider(modelVendor(selectedModel));
   }, [selectedModel]);
 
   const handleCategoryChange = (category: ModelCategory) => {

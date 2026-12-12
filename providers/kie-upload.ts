@@ -1,0 +1,60 @@
+import {randomUUID} from 'node:crypto';
+import {Readable} from 'node:stream';
+import type {Request,Response} from 'express';
+import {happyWanFileType,happyWanMedia,type HappyWanMediaKind} from '../src/models/happywan';
+
+export function happyWanUpload(key:()=>string) {
+  return async (req:Request,res:Response) => {
+    const kind = req.params.kind as HappyWanMediaKind;
+    if (!Object.hasOwn(happyWanMedia,kind)) return res.status(400).json({error:'Unsupported reference type.'});
+    const type = happyWanFileType(kind,req.get('content-type') || '');
+    const {maxMB,mimes} = happyWanMedia[kind];
+    if (!type) return res.status(415).json({error:`Unsupported ${kind} file format.`});
+    const length = Number(req.get('content-length'));
+    if (!Number.isSafeInteger(length) || length < 1) return res.status(411).json({error:'Reference file size is required.'});
+    if (length > maxMB*1024*1024) return res.status(413).json({error:`Reference ${kind} files must be at most ${maxMB} MB.`});
+    const credentials = key();
+    if (!credentials) return res.status(401).json({error:'Configure Kie credentials before uploading.'});
+
+    const ext = Object.entries(mimes).find(([,mime]) => mime === type)?.[0];
+    const boundary = 'mediakie-'+randomUUID();
+    const filename = randomUUID()+'.'+ext;
+    const start = Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="uploadPath"\r\n\r\nkai-media-studio\r\n`+
+      `--${boundary}\r\nContent-Disposition: form-data; name="fileName"\r\n\r\n${filename}\r\n`+
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\nContent-Type: ${type}\r\n\r\n`);
+    const end = Buffer.from(`\r\n--${boundary}--\r\n`);
+    const abort = new AbortController();
+    const onClose = () => abort.abort();
+    res.once('close',onClose);
+    async function* multipart() {
+      yield start;
+      let read = 0;
+      for await (const chunk of req) {
+        read += chunk.length;
+        if (read > length) throw new Error('Reference exceeded its declared size.');
+        yield chunk;
+      }
+      if (read !== length) throw new Error('Reference upload was incomplete.');
+      yield end;
+    }
+    try {
+      const init:RequestInit & {duplex:'half'} = {
+        method:'POST',duplex:'half',redirect:'error',signal:AbortSignal.any([abort.signal,AbortSignal.timeout(300000)]),
+        headers:{Authorization:`Bearer ${credentials}`,'Content-Type':`multipart/form-data; boundary=${boundary}`,
+          'Content-Length':String(start.length+length+end.length)},
+        body:Readable.toWeb(Readable.from(multipart())) as unknown as ReadableStream,
+      };
+      const response = await fetch('https://kieai.redpandaai.co/api/file-stream-upload',init);
+      const payload = await response.json();
+      const url = payload.data?.downloadUrl;
+      if (!response.ok || payload.code !== 200 || typeof url !== 'string' || !url.startsWith('https://'))
+        throw new Error('Upload rejected by Kie.');
+      return res.json({url});
+    } catch {
+      if (!res.destroyed) return res.status(502).json({error:'Kie could not accept this reference file. Check the format, connection, or provider limits.'});
+    } finally {
+      res.off('close',onClose);
+    }
+  };
+}

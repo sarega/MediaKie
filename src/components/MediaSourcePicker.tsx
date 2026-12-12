@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import type {AIModel} from '../types';
-import type {ProductionAsset, ProductionLibrary} from '../models/assets';
+import type {AssetKind, ProductionAsset, ProductionLibrary} from '../models/assets';
 import {IMAGE_INPUT_LABELS, imageDestination, lastFrameTime, type ImageInputRole} from '../models/imageInputs';
 import {MediaThumbnail} from './MediaThumbnail';
 import {resolveModel} from '../models/registry';
@@ -9,8 +9,8 @@ const button = 'rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 te
 const dialogStyle = 'fixed inset-0 m-auto flex max-h-[90dvh] w-[calc(100%-24px)] max-w-3xl flex-col overflow-hidden rounded-xl border border-neutral-700 bg-neutral-950 p-4 text-neutral-100 shadow-2xl backdrop:bg-black/80';
 export type VideoFrameSource = {url: string; time: number};
 
-export function MediaSourcePicker({projectId, title, initialVideo, onChoose, onClose}: {
-  projectId: string | null; title: string; initialVideo?: VideoFrameSource;
+export function MediaSourcePicker({projectId, title, kind = 'image', initialVideo, onChoose, onClose}: {
+  projectId: string | null; title: string; kind?: AssetKind; initialVideo?: VideoFrameSource;
   onChoose: (url: string) => void; onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -19,7 +19,7 @@ export function MediaSourcePicker({projectId, title, initialVideo, onChoose, onC
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
-  const [clip, setClip] = useState(initialVideo);
+  const [clip, setClip] = useState(kind === 'image' ? initialVideo : undefined);
   const [time, setTime] = useState(initialVideo?.time || 0);
   const [duration, setDuration] = useState(0);
   const [ready, setReady] = useState(false);
@@ -30,11 +30,11 @@ export function MediaSourcePicker({projectId, title, initialVideo, onChoose, onC
     if (!projectId) {setLoading(false); return;}
     fetch(`/api/projects/${encodeURIComponent(projectId)}/production`, {signal: controller.signal})
       .then(async response => {const body = await response.json(); if (!response.ok) throw new Error(body.error || 'Unable to load library'); return body as ProductionLibrary;})
-      .then(data => setAssets(data.assets.filter(a => a.kind === 'image' || a.kind === 'video')))
+      .then(data => setAssets(data.assets.filter(asset => asset.kind === kind || kind === 'image' && asset.kind === 'video')))
       .catch(e => {if (!controller.signal.aborted) setError(e.message);})
       .finally(() => {if (!controller.signal.aborted) setLoading(false);});
     return () => controller.abort();
-  }, [projectId]);
+  }, [projectId,kind]);
   const seek = (next: number) => {
     if (!video.current) return;
     video.current.pause();
@@ -65,12 +65,26 @@ export function MediaSourcePicker({projectId, title, initialVideo, onChoose, onC
       <div className="flex items-center gap-3"><input aria-label="Frame time" type="range" min={0} max={lastFrameTime(duration)} step={0.001} value={Math.min(time, lastFrameTime(duration))} onChange={e => seek(Number(e.target.value))} className="min-w-0 flex-1 accent-violet-500"/><span className="text-xs tabular-nums">{time.toFixed(3)} / {duration.toFixed(3)}s</span></div>
       <div className="flex flex-wrap gap-2"><button className={button} disabled={!ready} onClick={() => seek(0)}>Start of clip</button><button className={button} disabled={!ready} onClick={() => seek(lastFrameTime(duration))}>End of clip</button><button className={`${button} ml-auto border-violet-500 text-violet-200`} disabled={!ready || seeking} onClick={capture}>Use this frame</button></div>
     </div> : <div className="min-h-0 overflow-y-auto">
-      <p className="mb-3 text-sm text-neutral-400">Choose an image, or open a video to pick a still. Current project Library.</p>
-      <input aria-label="Search source library" placeholder="Search images and videos…" value={search} onChange={e => setSearch(e.target.value)} className="mb-3 w-full rounded-lg border border-neutral-700 bg-neutral-900 p-2 text-sm"/>
-      {loading ? <p>Loading library…</p> : <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{assets.filter(a => `${a.name} ${a.tags.join(' ')}`.toLowerCase().includes(search.toLowerCase())).map(asset => <button key={asset.id} className="overflow-hidden rounded-lg border border-neutral-700 text-left hover:border-violet-400" aria-label={`${asset.kind === 'video' ? 'Pick frame from' : 'Use image'} ${asset.name}`} onClick={() => {if (asset.kind === 'image') onChoose(asset.url); else {setReady(false); setSeeking(false); setTime(0); setDuration(0); setError(''); setClip({url: asset.url, time: 0});}}}>
-        <MediaThumbnail url={asset.url} type={asset.kind} alt={asset.name} className="aspect-video w-full"/><span className="block truncate p-2 text-xs">{asset.name}</span><span className="block px-2 pb-2 text-xs text-violet-300">{asset.kind === 'video' ? 'Pick a video frame →' : 'Use image →'}</span>
-      </button>)}</div>}
-      {!loading && !assets.length && <p className="text-sm text-neutral-400">No images or videos yet. Import them in Library, or use Upload in the input slot.</p>}
+      <p className="mb-3 text-sm text-neutral-400">{kind === 'image' ? 'Choose an image, or open a video to pick a still.' :
+        kind === 'video' ? 'Choose a whole video from this project.' : 'Choose an audio clip from this project.'}</p>
+      <input aria-label="Search source library" placeholder={kind === 'image' ? 'Search images and videos…' : kind === 'video' ? 'Search videos…' : 'Search audio…'} value={search} onChange={e => setSearch(e.target.value)} className="mb-3 w-full rounded-lg border border-neutral-700 bg-neutral-900 p-2 text-sm"/>
+      {loading ? <p>Loading library…</p> : <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{assets.filter(a => `${a.name} ${a.tags.join(' ')}`.toLowerCase().includes(search.toLowerCase())).map(asset => {
+        const pickFrame = kind === 'image' && asset.kind === 'video';
+        const action = pickFrame ? 'Pick frame from' : 'Use '+asset.kind;
+        return <button key={asset.id} type="button" className="overflow-hidden rounded-lg border border-neutral-700 text-left hover:border-violet-400"
+          aria-label={`${action} ${asset.name}`} onClick={() => {
+            if (!pickFrame) {onChoose(asset.url);return;}
+            setReady(false);setSeeking(false);setTime(0);setDuration(0);setError('');setClip({url:asset.url,time:0});
+          }}>
+          <MediaThumbnail url={asset.url} type={asset.kind} alt={asset.name} className="aspect-video w-full"/>
+          <span className="block truncate p-2 text-xs">{asset.name}</span>
+          <span className="block px-2 pb-2 text-xs text-violet-300">{pickFrame ? 'Pick a video frame →' : `Use ${asset.kind} →`}</span>
+        </button>;
+      })}</div>}
+      {!loading && !assets.length && <p className="text-sm text-neutral-400">
+        {kind === 'image' ? 'No images or videos in this project yet.' :
+          kind === 'video' ? 'No videos in this project yet.' : 'No audio in this project yet.'} Import media in Library or upload files in the input slot.
+      </p>}
     </div>}
   </dialog>;
 }

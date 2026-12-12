@@ -521,7 +521,6 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
             const hasFrames = inputPayload.first_frame_url || inputPayload.last_frame_url;
             const hasVideos = !!inputPayload.reference_video_urls?.length;
             const hasReferences = hasVideos || inputPayload.reference_image_urls?.length || inputPayload.reference_audio_urls?.length;
-            if (inputPayload.last_frame_url && !inputPayload.first_frame_url) throw new Error('A last frame requires a first frame.');
             for (const [key,limit] of [['reference_image_urls',50],['reference_video_urls',10],['reference_audio_urls',10]] as const) {
                 const values = inputPayload[key];
                 if (values && (!Array.isArray(values) || values.length > limit || values.some(url => typeof url !== 'string' || !url.trim())))
@@ -533,8 +532,9 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
                 throw new Error('Editing and extending require reference video and adaptive ratio.');
             if (inputPayload.reference_task_type === 'edit' && Number(inputPayload.duration) !== -1)
                 throw new Error('Video editing requires auto duration.');
-            if (inputPayload.duration != null && Number(inputPayload.duration) !== -1 && Number(inputPayload.duration) < 2)
-                throw new Error('Use auto duration or at least 2 seconds.');
+            if (inputPayload.duration != null && Number(inputPayload.duration) !== -1 &&
+                (!Number.isInteger(Number(inputPayload.duration)) || Number(inputPayload.duration) < 2 || Number(inputPayload.duration) > 45))
+                throw new Error('Use auto duration or a whole number from 2 to 45 seconds.');
         }
         if (id.endsWith('/segment-map')) {
             if (Boolean(inputPayload.task_id) === Boolean(inputPayload.image_url)) throw new Error('Choose one source image or source task ID.');

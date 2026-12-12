@@ -1,3 +1,4 @@
+import {isHappyWan,validateHappyWanDurations} from './happywan';
 import type {GenerationLog} from '../types';
 
 export function readMediaMetadata(url:string, kind:'audio'|'video'): Promise<{duration:number;resolution?:string}|undefined> {
@@ -25,7 +26,7 @@ export function readMediaMetadata(url:string, kind:'audio'|'video'): Promise<{du
 
 export async function pricingMediaMetadata(id:string, params:Record<string,any>) {
   const audio = ['longcat/avatar-1-6','omnihuman-2-0'].includes(id) && typeof params.audio_url === 'string' && params.audio_url;
-  const videos = (id.startsWith('happywan/') || id === 'bytedance/seedance-2-5') && Array.isArray(params.reference_video_urls)
+  const videos = (isHappyWan(id) || id === 'bytedance/seedance-2-5') && Array.isArray(params.reference_video_urls)
     ? params.reference_video_urls.filter((url:unknown):url is string => typeof url === 'string' && !!url) : [];
   const [audioMetadata,videoMetadata] = await Promise.all([
     audio ? readMediaMetadata(audio,'audio') : undefined,
@@ -49,4 +50,15 @@ export async function draftPricing(log:GenerationLog | undefined) {
   const inputDuration = Number(log.settingsSnapshot.__sourceDuration);
   if (hasVideo && (!Number.isFinite(inputDuration) || inputDuration <= 0)) return undefined;
   return {hasVideo,outputDuration,...(hasVideo ? {inputDuration} : {})};
+}
+
+export async function validateHappyWanMedia(params:Record<string,any>, videos?:{duration:number}[]) {
+  const clips = Array.isArray(params.reference_video_urls) ? params.reference_video_urls : [];
+  const audio = Array.isArray(params.reference_audio_urls) ? params.reference_audio_urls : [];
+  const [videoDurations,audioDurations] = await Promise.all([
+    videos?.map(item => item.duration) ?? Promise.all(clips.map(async (url:string) => (await readMediaMetadata(url,'video'))?.duration)),
+    Promise.all(audio.map(async (url:string) => (await readMediaMetadata(url,'audio'))?.duration)),
+  ]);
+  validateHappyWanDurations('video',videoDurations,Number(params.duration));
+  validateHappyWanDurations('audio',audioDurations);
 }

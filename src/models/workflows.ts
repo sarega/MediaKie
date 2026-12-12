@@ -24,10 +24,18 @@ export function primaryWorkflow(model:AIModel): Workflow {
  if(model.category==='text-to-text')return 'tools';
  return model.category;
 }
+export function workflowDefaults(model:AIModel, workflow:Workflow): Record<string,unknown> {
+ if (!model.id.startsWith('happywan/')) return {};
+ if (workflow === 'video-to-video') return {reference_task_type:'edit',aspect_ratio:'adaptive',duration:-1};
+ if (workflow === 'extend') return {reference_task_type:'extend',aspect_ratio:'adaptive'};
+ if (workflow === 'reference') return {reference_task_type:'reference'};
+ return {};
+}
 export function supportsWorkflow(model:AIModel, workflow:Workflow) {
  if(model.id===decompositionModelId)return false;
  if(workflow==='all')return true;
  const primary=primaryWorkflow(model);
+ if(model.id.startsWith('happywan/') && ['image-to-video','video-to-video','extend'].includes(workflow))return true;
  if(workflow==='reference')return primary==='reference' || model.category.includes('video') && (model.params||[]).some(p=>p.type==='file' && /reference.*image|image.*reference/.test(p.key));
  if(workflow==='frames')return primary==='frames' || model.category.includes('video') && (model.params||[]).some(p=>/last_frame|end_frame|tail_image/.test(p.key));
  return primary===workflow;

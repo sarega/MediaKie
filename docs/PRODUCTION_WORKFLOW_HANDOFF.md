@@ -2,7 +2,7 @@
 
 วันที่จัดทำ: 2026-10-06  
 ฐานโค้ดที่สำรวจ: v2.2.0, commit `20885a8`  
-สถานะ: Phase 1–4 implement ใน local แล้ว; หลักฐาน fixture/browser และข้อจำกัดอยู่ในหัวข้อ 12 (2026-10-07); รวมใน release v2.3.0 (2026-11-03)
+สถานะปรับปรุง 2026-12-12: มี Production workflow/assembly แต่ยังไม่ครบ real-time editor ตามภาพแนวคิด การระบุเดิมว่า Phase 1–4 เสร็จทั้งหมดกว้างเกินหลักฐาน ดูหัวข้อ 13 สำหรับ playback/trim ที่แก้ล่าสุดและงานที่ยังขาด; ประวัติ release v2.3.0 อยู่ในหัวข้อ 12
 
 ## 1. เป้าหมาย
 
@@ -362,3 +362,72 @@ Render source snapshot และ destination catalog write ใช้ project loc
 Prompt ที่ใช้ (built-in mode):
 
 > Use case: ui-mockup. Create a polished realistic desktop web-app interface concept for MediaKie production studio, landscape 16:10, designed for a compact 13-inch laptop. Existing visual language: near-black surfaces, purple primary buttons, crisp white and gray typography. Show a practical storyboard workspace, not a marketing landing page. Left compact navigation MediaKie, Create, Library, Projects. Top project title 'Short Film' with tabs 'Overview', 'Board', 'Library', 'Edit'. Main area two scene sections with three cinematic storyboard thumbnail cards each, each showing shot number, duration, status and tiny take counts. Selected shot right inspector with compact tabs 'Direction', 'References', 'Takes', Action Camera Lighting fields, resolution 1080p and duration 6s, visible request JSON toggle and purple Generate button with cost. Bottom compact saved sequence strip with video clips and voice/music tracks; no enormous input preview hiding controls. Thumbnail imagery coherent cinematic forest short-film mood. High fidelity usable UI, restrained spacing, readable short labels, no Runway or Higgsfield logos. This is a design concept, not evidence of completed software.
+
+## 13. Playback / trim remediation — 2026-12-12
+
+### Familiar editor layout follow-up
+
+### Basic editing follow-up — source audition and clip actions
+
+- Click a Library thumbnail/name to audition the original with native playback/seek controls without adding it. Back to timeline or scrubbing the master timeline leaves source audition. Tested actual Ginat source at ~4.98s, timeline still 2 clips.
+- Add and Library drag/drop share duration probing and insertion logic. Drop onto a video clip inserts before it; drop on empty video lane appends. Audio is placed at the master playhead. New clips are selected immediately. Missing/invalid duration reports an error rather than inventing video duration.
+- Timeline toolbar and right-click clip menu expose Copy / Cut / Paste / Remove / Lock / Unlock; right-click menu also exposes Split. Video paste inserts after selection; audio paste uses playhead. Clipboard is internal to this editor/project, not the OS media clipboard.
+- Shortcuts while editing (not inside text/number inputs or Library source audition): Cmd/Ctrl+C/X/V, Delete/Backspace, S to split, Cmd/Ctrl+Z and Shift+Cmd/Ctrl+Z. Undo/redo history remains in-memory, capped at 50 edits. Split supports video and selected audio at the master playhead.
+- Optional `SequenceClip.locked` persists with project/draft metadata and is type-validated. Locked clips cannot be edited, deleted, split or reordered; ripple changes that would shift a locked video clip are rejected with an explanation. Unlock first. Undo/redo can restore an earlier lock state.
+- Remove affects sequence references only, not Library files. Actual Chrome verified 2 → 1 clips via Remove → 2 clips and 20.083s via Undo. User's original sequence was restored; no project save was triggered.
+- Checks: TypeScript, build, isolated Chrome source preview / toolbar and keyboard copy-paste-delete / lock / context menu / Library drop / undo tests passed. Production integration additionally passed source validation, real FFmpeg mixed render, preview range seeking, persistence and delivery fixtures, without paid API calls.
+- Remaining limits: contiguous primary video lane (no arbitrary gaps/overlays), representative posters rather than temporal filmstrip, no waveform or edge-drag trim handles. Trimming still uses inspector start/end controls. Continuous mixed playback still builds a proxy; paused master scrubbing does not.
+- Screenshots: `video-editor-basic-source-preview-2026-12-12.jpg`, `video-editor-basic-actions-2026-12-12.jpg`.
+
+### Layout implementation
+
+- Media bin / viewer / selected-clip inspector occupy the upper row; the timeline spans the full lower row, including beneath the Library. Library and inspector remain collapsible.
+- Timeline uses a time ruler, frame timecode, V1 / A1 lane headers, a draggable vertical master playhead and representative media thumbnails. Thumbnails repeat a cached poster, not time-sampled frames; audio lanes do not show fabricated waveforms.
+- Verified actual Ginat project: dragging across the cut to 15.083s seeks the second source to 5.042s while the first clip remains selected in the inspector. No project content was changed. Screenshot: `video-editor-nle-timeline-2026-12-12.jpg`.
+- TypeScript, production build and isolated Chrome sequence/editor regression checks passed. This is not CapCut feature parity: waveform generation, on-clip trim handles and a realtime mixed playback engine remain separate work.
+
+### สาเหตุและสิ่งที่เปลี่ยน
+
+SequenceEditor รุ่นก่อน remount `<video>` ที่ cut ทุกครั้ง ทำให้ source ใหม่เริ่มโหลดและ seek ตรงรอยต่อ ใช้ timeupdate ขับการเปลี่ยนคลิป และไม่ได้เล่น audio tracks รวมกัน จึงไม่ควรเรียกว่า continuous editor playback
+
+รอบนี้นำ FFmpeg pipeline เดิมมาใช้ทำ **rendered timeline preview** จาก sequence ที่กำลังแก้ ไม่จำเป็นต้อง save ก่อน ได้ MP4 เดียวพร้อมภาพ/เสียง/offset/mute/volume ตาม edit ปัจจุบัน Browser เล่นและ seek ไฟล์เดียว ไม่สลับ video element ที่ทุก cut
+
+- Timeline มีคลิปตามความยาวจริง, audio placement, zoom และ playhead; scrub/seek, ขยับทีละ frame, split at playhead, bounded frame-step trim sliders/numeric inputs, reorder ด้วย drag หรือปุ่ม และ undo/redo (จำกัด 50 edits ระหว่างเปิด editor)
+- เปลี่ยน edit แล้ว preview เก่าถูกซ่อนทันที ไม่แสดงว่า preview ตรงกับ edit ใหม่ Source audition ใช้ดู trim ของแต่ละคลิป ส่วน Play timeline สร้าง/เล่น preview รวมใหม่
+- Follow-up master timeline: playhead ใช้เวลารวมเสมอ การ scrub ก่อน build preview แปลง global time → clip offset → source time รวม trim และเปลี่ยนภาพข้ามคลิปได้ทันที Inspector selection แยกจาก transport; View source เป็นการเปลี่ยนโหมดโดยชัดแจ้ง Render-before-play ยังใช้สำหรับ continuous mixed playback ไม่ใช่ข้อบังคับของ paused scrubbing ตรวจทั้ง 30-clip mapping, rounded cut boundaries และ browser จริง 15.21s → คลิปที่สอง 5.17s
+- `POST /api/projects/:projectId/sequence/preview` รับ `{revision, sequence}` ตรวจ schema และ local assets ภายใต้ project lock เดิม ไม่แก้ production.json/history/asset catalog
+- Proxy ใช้ short edge 360px (16:9 = 640×360), FPS ตาม sequence, H.264/AAC, faststart, preset ultrafast; ใช้ pipeline เดียวกับ export ไม่ใช่การย้าย timestamp เฉย ๆ
+- ใช้ job progress/cancel เดิม; `GET /api/projects/:projectId/sequence/export/:id/media` ส่ง proxy แบบ HTTP range เพื่อ seek ได้ ไม่เปิดเผย filesystem path
+- Cache ตาม project/revision/sequence; สร้างซ้ำแบบเดิม reuse job ได้ อายุรับใช้งาน 1 ชั่วโมง เก็บ preview นอก Library และ cleanup เมื่อหมดอายุ/evict ใน process ปัจจุบัน Server restart ไม่ recover preview jobs; temp leftovers หลัง process crash ยังอาศัย OS cleanup
+- ไม่เพิ่ม npm dependency และไม่ย้ายข้อมูลโปรเจกต์ ไม่เรียก paid generation
+
+### เกณฑ์ตรวจที่ผ่านในรอบนี้
+
+- Typecheck/build และ full npm test ผ่าน รวม provider/API/upload/catalog/credits/production/library/layers และ browser editor regression
+- `npm run check:sequence`: offsets, trim ไม่เกิน source/ไม่เป็นศูนย์, split ที่ playhead คงความยาวรวม, UI undo/redo, scrubbing ไม่ remount player, แก้ edit แล้วไม่มี stale preview และ export ใช้ sequence ล่าสุด
+- FFmpeg fixture: unsaved trim ได้ 1.5 วินาทีจริง, proxy 640px มี audio stream, range request ได้ 206, identical request reuse preview, invalid clip ถูก reject; saved timeline/revision ไม่เปลี่ยนจากการ preview
+- Browser real media: Play timeline ของ red→blue จบใน video element/source เดียว, native decoder readyState 4, ended=true; ยังไม่ใช่ benchmark dropped frames ของงานยาว/หลาย codec/เครื่องช้า
+- มีทั้ง UI-only mocked transport checks และ real FFmpeg/browser playback checks แยกกัน ไม่อ้างว่า mock media test พิสูจน์ perceptual smoothness ทุกกรณี
+
+### การยืม editor ภายนอกที่ตรวจแล้ว
+
+ตรวจแหล่งจริงวันที่ 2026-12-12; **ยังไม่ได้คัดลอก source ภายนอกเข้ามา** ในการแก้รอบนี้
+
+| ตัวเลือก | ข้อเท็จจริงจากต้นทาง | ผลต่อ MediaKie |
+| --- | --- | --- |
+| [OpenCut](https://github.com/OpenCut-app/OpenCut) | MIT; main อยู่ระหว่าง rewrite และชี้ให้ใช้ Classic ก่อน | อย่า pin main โดยคิดว่าเป็น stable embeddable editor |
+| [OpenCut Classic](https://github.com/OpenCut-app/opencut-classic) | MIT, archived; Next app ใช้ media/timeline/state และ dependencies ของตัวเอง | เป็น donor ที่ควรประเมินสำหรับ editor เต็มรูปแบบ แต่ต้อง port project/media state และคง license notices ไม่ใช่ copy UI component เดียว |
+| [Clypra](https://github.com/AIEraDev/Clypra) | MIT, React frontend ผูก Rust/Tauri IPC/native decoder | เหมาะกับ native-host direction มากกว่าเสียบลง Vite browser app โดยตรง |
+| [Remotion](https://www.remotion.dev/docs/terms) | license มีเงื่อนไขสำหรับ embedded player/automation ตามประเภทผู้ใช้ | ต้องเลือกและตรวจ license ให้ชัดก่อนเพิ่ม ไม่สรุปว่าฟรีสำหรับทุก commercial editor |
+
+แหล่ง license/package: [Classic license](https://raw.githubusercontent.com/OpenCut-app/opencut-classic/main/LICENSE), [Classic web dependencies](https://raw.githubusercontent.com/OpenCut-app/opencut-classic/main/apps/web/package.json)
+
+### ยังไม่ครบ handoff — ห้ามรายงานว่าเสร็จแล้ว
+
+1. Playback เป็น **render-before-play**, ไม่ใช่ real-time composition หลังแก้ทุกครั้ง ต้องรอ rebuild proxy หลัง edit โดยใช้ cache เมื่อไม่มีการเปลี่ยนแปลง
+2. ยังไม่มี waveform, dragging trim handles บนขอบคลิป, ripple/roll/slip tools, crossfade/transitions, multi-video overlays หรือ live WebCodecs multi-track engine
+3. Preview เป็น low-resolution proxy ไม่ใช่ full-quality master; source audition ลด volume ผ่าน HTMLMediaElement ได้ถึง unity เท่านั้น เสียง gain >1 ใช้ mixed proxy/export
+4. Undo/redo ยังไม่คงข้ามการปิด editor; Save/draft/backup เดิมยังเป็นหลักฐานการเก็บข้อมูล
+5. UI/browser fixture และคลิปสังเคราะห์ผ่าน ไม่ได้พิสูจน์ทุก codec, long-form performance, Safari หรือทุกเครื่อง; bundle-size warning ยังมี
+
+เป้าหมายรอบถัดไปถ้าจะให้ใกล้ภาพแนวคิดจริง: เลือก WebCodecs/media engine หรือ port editor core ที่ license ชัด แล้วตรวจ cut/seek/trim/audio sync ด้วย real-media performance gates ก่อนเพิ่ม effects ไม่ควรแก้ด้วยการสลับ `<video src>` ต่อไปอีก

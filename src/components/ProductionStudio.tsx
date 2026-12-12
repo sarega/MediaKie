@@ -1,20 +1,21 @@
 import {decompositionModelId} from '../models/december';
 import React, {useEffect, useRef, useState} from 'react';
-import {emptyStudio, type ProductionLibrary, type ProductionShot, type ProductionStudio as StudioData} from '../models/assets';
+import {emptyStudio, type ProductionLibrary, type ProductionAsset, type ProductionShot, type ProductionStudio as StudioData} from '../models/assets';
 import {MODEL_REGISTRY, defaultsFor, estimateCost} from '../models/registry';
 import {shotRequest,batchEstimate} from '../models/production';
 import {jsonRequest} from '../generation/client';
 import type {GenerationLog} from '../types';
+import {SequenceEditor} from './SequenceEditor';
 import {MediaThumbnail} from './MediaThumbnail';
 
 const field = 'w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm';
 const button = 'rounded-lg border border-neutral-700 px-3 py-2 text-sm hover:bg-neutral-800 disabled:opacity-40';
-type Props = {projectId:string; logs:GenerationLog[]; onGenerate:(prompt:string, image?:string, video?:string, params?:Record<string,any>) => Promise<void>};
+type Props = {editOnly?:boolean; projectId:string; logs:GenerationLog[]; onGenerate:(prompt:string, image?:string, video?:string, params?:Record<string,any>) => Promise<void>};
 
-export function ProductionStudio({projectId,logs,onGenerate}:Props) {
+export function ProductionStudio({projectId,logs,onGenerate,editOnly=false}:Props) {
   const [data,setData] = useState<ProductionLibrary>();
   const [studio,setStudio] = useState<StudioData>(emptyStudio);
-  const [tab,setTab] = useState('Board');
+  const [tab,setTab] = useState(editOnly ? 'Edit' : 'Board');
   const [selected,setSelected] = useState('');
   const [checked,setChecked] = useState<string[]>([]);
   const [error,setError] = useState('');
@@ -36,15 +37,35 @@ export function ProductionStudio({projectId,logs,onGenerate}:Props) {
     const token = ++loadCounter.current;
     try {const next = await request('/production'); if(alive.current && token === loadCounter.current){
       let draft:any;try{draft=JSON.parse(sessionStorage.getItem(draftKey)||'null');}catch{}
-      setData(draft?.studio?{...next,revision:draft.revision}:next);setStudio(draft?.studio||next.studio||emptyStudio());setDirty(!!draft?.studio);
-      setError(draft?.studio&&draft.revision!==next.revision?'Restored unsaved draft; project changed. Copy your edits before reloading.':'');setStatus(draft?.studio?'Unsaved draft restored':'');
+      const conflict = draft?.studio && draft.revision!==next.revision &&
+        JSON.stringify(draft.savedStudio)!==JSON.stringify(next.studio ?? null);
+      setData(conflict ? {...next,revision:draft.revision,studio:draft.savedStudio ?? undefined} : next);
+      setStudio(draft?.studio||next.studio||emptyStudio());setDirty(!!draft?.studio);dirtyRef.current=!!draft?.studio;
+      setError(conflict?'Restored unsaved draft; project changed. Copy your edits before reloading.':'');setStatus(draft?.studio?'Unsaved draft restored':'');
     }}
     catch(e:any){if(alive.current && token === loadCounter.current)setError(e.message);}
   };
   useEffect(()=>{alive.current=true;void load();return()=>{alive.current=false;};},[]);
   const logSignature=JSON.stringify(logs.map(l=>[l.id,l.status,l.mediaUrl,l.mediaUrls]));
-  useEffect(()=>{if(!data || running.current)return;const token=++loadCounter.current;void request('/production').then(next=>{if(!alive.current || token!==loadCounter.current)return;if(dirtyRef.current){if(next.revision!==data.revision)setError('Library changed while editing. Save may conflict; copy your edits before reloading.');}else{setData(next);setStudio(next.studio||emptyStudio());}}).catch(e=>{if(alive.current && token===loadCounter.current)setError(e.message);});},[logSignature]);
-  useEffect(()=>{dirtyRef.current=dirty;if(dirty&&data){try{sessionStorage.setItem(draftKey,JSON.stringify({revision:data.revision,studio}));}catch{setError('Browser draft storage unavailable. Save before navigating away.');}}},[dirty,studio,data?.revision]);
+  useEffect(()=>{
+    if(!data || running.current)return;
+    const token=++loadCounter.current;
+    void request('/production').then(next=>{
+      if(!alive.current || token!==loadCounter.current)return;
+      if(!dirtyRef.current){
+        setData(next);setStudio(next.studio||emptyStudio());
+      }else if(JSON.stringify(next.studio)===JSON.stringify(data.studio)){
+        setData(next);
+      }else{
+        setData({...data,assets:next.assets});
+        setError('The saved studio changed while editing. Copy your edits before reloading.');
+      }
+    }).catch(e=>{if(alive.current && token===loadCounter.current)setError(e.message);});
+  },[logSignature]);
+  useEffect(()=>{
+    dirtyRef.current=dirty;
+    if(dirty&&data){try{sessionStorage.setItem(draftKey,JSON.stringify({revision:data.revision,savedStudio:data.studio??null,studio}));}catch{setError('Browser draft storage unavailable. Save before navigating away.');}}
+  },[dirty,studio,data?.revision]);
   useEffect(()=>{try{if(exportJob)sessionStorage.setItem(`mediakie-render:${projectId}`,JSON.stringify(exportJob));}catch{}},[exportJob]);
   useEffect(()=>{
     if(exportJob?.status!=='rendering')return;
@@ -117,11 +138,12 @@ export function ProductionStudio({projectId,logs,onGenerate}:Props) {
   let preview:any;let previewError='';
   if(shot){try{const p=shotRequest(studio,shot,assets);preview={model:p.model.logicalId,input:p.input,sourceDuration:p.sourceDuration,sourceType:p.sourceType};}catch(e:any){previewError=e.message;}}
   const referencePicker = (selectedIds:string[],onChange:(ids:string[])=>void) => <div className="max-h-44 overflow-y-auto space-y-2 rounded-lg border border-neutral-800 p-3">{assets.map(a=><label key={a.id} className="flex gap-2 text-sm"><input type="checkbox" checked={selectedIds.includes(a.id)} onChange={e=>onChange(e.target.checked?[...selectedIds,a.id]:selectedIds.filter(id=>id!==a.id))}/><span>{a.name} <span className="text-neutral-500">{a.kind} · {a.role}</span></span></label>)}{!assets.length&&<p className="text-sm text-neutral-500">Import references in Library first.</p>}</div>;
-  return <section className="flex min-h-0 flex-col gap-4">
-    <header className="flex flex-wrap items-center gap-2"><h2 className="mr-auto text-lg">Production studio</h2><span className="text-xs text-neutral-400" role="status">{status}</span><button className={button} disabled={busy||!data} onClick={()=>void act(save)}>Save project</button><button className={button} disabled={busy} onClick={()=>{if(!dirty||window.confirm('Discard unsaved studio edits and reload?')){sessionStorage.removeItem(draftKey);void load();}}}>Reload</button></header>
-    <nav className="flex gap-2" aria-label="Project workspace">{['Overview','Board','Edit'].map(t=><button key={t} className={`${button} ${tab===t?'bg-violet-500/20 text-violet-200':''}`} onClick={()=>setTab(t)}>{t}</button>)}</nav>
+  const projectActions=<><button className={button} disabled={busy||!data} onClick={()=>void act(save)}>Save project</button><button className={button} disabled={busy} onClick={()=>{if(!dirty||window.confirm('Discard unsaved studio edits and reload?')){sessionStorage.removeItem(draftKey);void load();}}}>Reload</button>{editOnly&&<><button className={button} disabled={busy||!data||!studio.sequence.clips.length||exportJob?.status==='rendering'} onClick={()=>void act(()=>exportSequence())}>Export MP4 + audio</button><button className={button} disabled={busy||!data||!studio.sequence.clips.length} onClick={()=>void act(()=>exportSequence(true))}>Delivery ZIP</button></>}</>;
+  return <section className="flex min-h-0 flex-col gap-2">
+    <header className="flex flex-wrap items-center gap-2"><h2 className="mr-auto text-lg font-semibold">{editOnly ? 'Video Editor' : 'Production studio'}</h2><span className="text-xs text-neutral-400" role="status">{status}</span>{editOnly?<details className="relative" onKeyDown={e=>{if(e.key==='Escape'){e.currentTarget.open=false;e.currentTarget.querySelector('summary')?.focus();}}}><summary className="cursor-pointer rounded border border-neutral-700 px-3 py-1 text-xs">Project ⋯</summary><div className="absolute right-0 top-full z-20 mt-1 grid w-52 gap-1 rounded-lg border border-neutral-700 bg-neutral-900 p-2 shadow-xl">{projectActions}</div></details>:projectActions}</header>
+    {!editOnly && <nav className="flex gap-2" aria-label="Project workspace">{['Overview','Board','Edit'].map(t=><button key={t} className={`${button} ${tab===t?'bg-violet-500/20 text-violet-200':''}`} onClick={()=>setTab(t)}>{t}</button>)}</nav>}
     {error&&<p role="alert" className="rounded-lg border border-red-500/30 p-3 text-sm text-red-300">{error}</p>}
-    {tab==='Edit'&&<div className="flex flex-wrap items-center gap-2"><button className={button} disabled={busy||!data||exportJob?.status==='rendering'} onClick={()=>void act(()=>exportSequence())}>Export MP4 + audio</button><button className={button} disabled={busy||!data} onClick={()=>void act(()=>exportSequence(true))}>Delivery ZIP</button>{exportJob&&<span className="text-sm" role="status">{exportJob.status} · {exportJob.progress}%</span>}{exportJob?.status==='rendering'&&<button className={button} onClick={()=>void act(async()=>{const res=await fetch(`${base}/sequence/export/${exportJob.id}/cancel`,{method:'POST'});if(!res.ok)throw new Error('Cancel failed');})}>Cancel render</button>}{exportJob?.url&&<a href={exportJob.url} download className="text-sm text-violet-300">Download MP4</a>}</div>}
+    {tab==='Edit'&&<div className="flex flex-wrap items-center gap-2">{!editOnly&&<><button className={button} disabled={busy||!data||!studio.sequence.clips.length||exportJob?.status==='rendering'} onClick={()=>void act(()=>exportSequence())}>Export MP4 + audio</button><button className={button} disabled={busy||!data||!studio.sequence.clips.length} onClick={()=>void act(()=>exportSequence(true))}>Delivery ZIP</button></>}{exportJob&&<span className="text-xs" role="status">{exportJob.status} · {exportJob.progress}%</span>}{exportJob?.status==='rendering'&&<button className={button} onClick={()=>void act(async()=>{const res=await fetch(`${base}/sequence/export/${exportJob.id}/cancel`,{method:'POST'});if(!res.ok)throw new Error('Cancel failed');})}>Cancel render</button>}{exportJob?.url&&<a href={exportJob.url} download className="text-sm text-violet-300">Download MP4</a>}</div>}
     {!data?<p>Loading studio…</p>:<fieldset disabled={busy} className="min-w-0 space-y-4">
     {tab==='Overview'&&<><label className="block">Project brief<textarea className={field} rows={4} value={studio.brief} onChange={e=>change({...studio,brief:e.target.value})}/></label><label className="block">Visual direction<textarea className={field} rows={3} value={studio.look} onChange={e=>change({...studio,look:e.target.value})}/></label><h3>Default references</h3>{referencePicker(studio.defaultReferenceAssetIds,ids=>change({...studio,defaultReferenceAssetIds:ids}))}</>}
     {tab==='Board'&&<><div className="flex flex-wrap gap-2"><button className={button} onClick={addScene}>+ Scene</button><button className={button} onClick={()=>void act(()=>generate(checked))}>Generate selected ({checked.length})</button><button className={button} onClick={()=>void act(()=>generate(studio.shots.filter(s=>!s.approvedAssetId&&!logs.some(l=>l.productionShotId===s.id&&['generating','success'].includes(l.status))).map(s=>s.id)))}>Generate missing takes</button></div><div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
@@ -133,8 +155,9 @@ export function ProductionStudio({projectId,logs,onGenerate}:Props) {
     {previewError&&<p className="text-xs text-amber-300">{previewError}</p>}<button className={`${button} w-full bg-violet-600`} disabled={!!previewError} onClick={()=>void act(()=>generate([shot.id]))}>Generate take · {preview?(()=>{const c=estimateCost(model!,model!.mappings[0].provider,preview.input,preview.sourceType,preview.sourceDuration);return c.credits?`${c.credits} cr`:c.usd!==null?`~$${c.usd.toFixed(3)}`:'Price unknown';})():'Unavailable'}</button>
     <details open><summary>Takes</summary><div className="mt-2 space-y-3">{assets.filter(a=>a.generationLogId&&logs.some(l=>l.id===a.generationLogId&&l.productionShotId===shot.id)).map(a=><article key={a.id} className="rounded border border-neutral-700 p-2">{a.kind==='image'?<img alt={a.name} src={a.url} className="max-h-36 w-full object-contain"/>:a.kind==='video'?<video src={a.url} controls className="max-h-40 w-full"/>:<audio src={a.url} controls/>}<p className="text-xs">{a.name}</p><label className="block text-xs">Take notes<textarea className={field} rows={2} value={shot.takeNotes?.[a.id]||""} onChange={e=>updateShot({takeNotes:Object.fromEntries(Object.entries({...shot.takeNotes,[a.id]:String(e.target.value)}).filter(([,v])=>v)) as Record<string,string>})}/></label><details><summary className="text-xs">Prompt / settings</summary><pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(logs.find(l=>l.id===a.generationLogId)?.settingsSnapshot,null,2)}</pre></details><button className={button} onClick={()=>updateShot({approvedAssetId:a.id})}>{shot.approvedAssetId===a.id?'Approved':'Approve take'}</button></article>)}{logs.filter(l=>l.productionShotId===shot.id&&l.status!=='success').map(l=><p className="text-xs" key={l.id}>{l.status}: {l.error||l.modelName}</p>)}<label className="block text-xs">Assign existing library take<select className={field} value={shot.approvedAssetId||''} onChange={e=>updateShot({approvedAssetId:e.target.value||undefined})}><option value="">Not approved</option>{assets.filter(a=>a.kind!=='audio').map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label></div></details><button className={button} onClick={()=>{if(window.confirm('Remove this shot? Takes and saved sequence clips remain in Library.')){change({...studio,shots:studio.shots.filter(s=>s.id!==shot.id)});setSelected('');}}}>Remove shot</button></aside>}
     </div></>}
-    {tab==='Edit'&&<><div className="flex flex-wrap gap-2"><button className={button} onClick={addApproved}>Append approved takes</button><span className="self-center text-sm text-neutral-400">{studio.sequence.clips.reduce((sum,c)=>sum+c.end-c.start,0).toFixed(2)} s · Save before export</span></div><div className="flex flex-wrap gap-3">{(['ratio','resolution','fps'] as const).map(k=><label key={k} className="text-sm capitalize">{k}<select className={field} value={studio.sequence[k]} onChange={e=>change({...studio,sequence:{...studio.sequence,[k]:k==='fps'?Number(e.target.value):e.target.value}})}>{(k==='ratio'?['16:9','9:16','1:1']:k==='resolution'?['720p','1080p']:[24,25,30]).map(v=><option key={v}>{v}</option>)}</select></label>)}</div>{studio.sequence.clips.map(c=>{const a=assets.find(a=>a.id===c.assetId);const patch=(v:any)=>change({...studio,sequence:{...studio.sequence,clips:studio.sequence.clips.map(x=>x.id===c.id?{...x,...v}:x)}});return<article key={c.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-neutral-700 p-3"><>{a&&<MediaThumbnail alt={a.name} url={a.url} type={a.kind} className="h-20 w-28 object-cover"/>}<span className="flex-1 text-sm">{a?.name||'Unavailable asset — remove or reassign this clip'}</span></>{(['start','end','volume'] as const).map(k=><label className="text-xs" key={k}>{k}<input className={`${field} max-w-24`} type="number" min={0} step="0.1" value={c[k]} onChange={e=>patch({[k]:Number(e.target.value)})}/></label>)}<button className={button} onClick={()=>change({...studio,sequence:{...studio.sequence,clips:move(studio.sequence.clips,c.id,-1)}})} aria-label="Move clip up">↑</button><button className={button} onClick={()=>change({...studio,sequence:{...studio.sequence,clips:move(studio.sequence.clips,c.id,1)}})} aria-label="Move clip down">↓</button><button className={button} onClick={()=>{const at=Number(window.prompt('Split at source time (seconds)',String((c.start+c.end)/2)));if(at>c.start&&at<c.end)change({...studio,sequence:{...studio.sequence,clips:studio.sequence.clips.flatMap(x=>x.id===c.id?[{...x,end:at},{...x,id:crypto.randomUUID(),start:at}]:[x])}});}}>Split</button><button className={button} onClick={()=>change({...studio,sequence:{...studio.sequence,clips:studio.sequence.clips.filter(x=>x.id!==c.id)}})}>Remove</button></article>;})}
-    <label className="block text-sm">Add library clip<select className={field} value="" onChange={e=>{const a=assets.find(a=>a.id===e.target.value)!;change({...studio,sequence:{...studio.sequence,clips:[...studio.sequence.clips,{id:crypto.randomUUID(),assetId:a.id,start:0,end:a.metadata.duration||5,volume:1}]}});}}><option value="">Choose image / video…</option>{assets.filter(a=>a.kind!=='audio').map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label><label className="block text-sm">Voice / music<select className={field} value="" onChange={e=>{const a=assets.find(a=>a.id===e.target.value)!;change({...studio,sequence:{...studio.sequence,audio:[...studio.sequence.audio,{id:crypto.randomUUID(),assetId:a.id,start:0,end:a.metadata.duration||5,offset:0,volume:1,muted:false}]}});}}><option value="">Choose audio…</option>{assets.filter(a=>a.kind==='audio').map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>{studio.sequence.audio.map(c=><article key={c.id} className="flex flex-wrap gap-3 rounded-lg border border-neutral-800 p-3"><span className="self-center text-sm">{assets.find(a=>a.id===c.assetId)?.name}</span>{(['start','end','offset','volume'] as const).map(k=><label className="text-xs" key={k}>{k}<input className={`${field} max-w-24`} type="number" min={0} step="0.1" value={c[k]} onChange={e=>change({...studio,sequence:{...studio.sequence,audio:studio.sequence.audio.map(x=>x.id===c.id?{...x,[k]:Number(e.target.value)}:x)}})}/></label>)}<label className="self-center text-xs"><input type="checkbox" checked={c.muted} onChange={e=>change({...studio,sequence:{...studio.sequence,audio:studio.sequence.audio.map(x=>x.id===c.id?{...x,muted:e.target.checked}:x)}})}/> Mute</label><button className={button} onClick={()=>change({...studio,sequence:{...studio.sequence,audio:studio.sequence.audio.filter(x=>x.id!==c.id)}})}>Remove</button></article>)}<p className="text-xs text-neutral-500">Sequence edits are explicit; generating or approving a new take never replaces existing clips.</p></>}
+    {tab==='Edit' && <SequenceEditor projectId={projectId} revision={data.revision} assets={assets} sequence={studio.sequence}
+      onChange={sequence=>change({...studio,sequence})}
+      onAppendApproved={orderedShots.some(s=>s.approvedAssetId) ? addApproved : undefined}/>}
     </fieldset>}
   </section>;
 }

@@ -1,3 +1,4 @@
+import {happyWanUpload} from './providers/kie-upload';
 import {createHash} from 'node:crypto';
 import express from 'express';
 import path from 'path';
@@ -824,6 +825,8 @@ async function startServer() {
       if (!res.headersSent) res.status(response.status).send(response.message);
     }
   });
+
+  app.post('/api/uploads/happywan/:kind',happyWanUpload(providerService.kieKey));
 
   // Upload temp file for APIs that require public URLs
   app.post('/api/upload-temp', async (req, res) => {

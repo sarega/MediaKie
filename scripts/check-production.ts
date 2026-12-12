@@ -27,6 +27,9 @@ const second={...asset,id:'second',url:'/library/second.png'};shot.referenceAsse
 shot.referenceAssetIds=['reference'];shot.approvedAssetId='missing';assert.throws(()=>validateStudio(studio,[asset]));shot.approvedAssetId=asset.id;
 studio.sequence.clips=[{id:'clip',assetId:asset.id,start:3,end:2,volume:1}];assert.throws(()=>validateStudio(studio,[asset]));
 studio.sequence.clips[0].end=4;validateStudio(studio,[asset]);
+studio.sequence.clips[0].locked=true;validateStudio(studio,[asset]);
+assert.throws(()=>validateStudio({...studio,sequence:{...studio.sequence,clips:[{...studio.sequence.clips[0],locked:'yes'}]}} as any,[asset]));
+delete studio.sequence.clips[0].locked;
 const video:ProductionAsset={...asset,id:'video',kind:'video',url:'/library/source.mp4',metadata:{duration:12}};
 for(const id of ['wan/3-0-video','wan/2-6-video-to-video','gemini-omni-video','topaz/video-upscale']) {
   const model=MODEL_REGISTRY.find(m=>m.id===id&&m.category==='video-to-video')!;

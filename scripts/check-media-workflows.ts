@@ -5,17 +5,33 @@ import path from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {MODEL_REGISTRY} from '../src/models/registry';
-import {primaryWorkflow,supportsWorkflow,firstImageParameter} from '../src/models/workflows';
+import {primaryWorkflow,supportsWorkflow,firstImageParameter,workflowDefaults} from '../src/models/workflows';
 import {thumbnailUrl} from '../src/components/MediaThumbnail';
 import {createThumbnailer} from '../providers/thumbnails';
 import {prepareKieInput} from '../providers/kie-input';
 import {favoriteModels,modelKey,rememberSelection,savedSelection,toggleFavoriteModel} from '../src/models/preferences';
+import {modelVendor} from '../src/models/vendors';
 const get=(id:string)=>MODEL_REGISTRY.find(m=>m.id===id)!;
 assert.equal(primaryWorkflow(get('veo/extend')),'extend');
 assert.equal(supportsWorkflow(get('veo/extend'),'text-to-video'),false);
 assert.equal(supportsWorkflow(get('pixverse-v6/transition'),'frames'),true);
 assert.equal(supportsWorkflow(get('minimax-h3/reference-to-video'),'reference'),true);
 assert.equal(supportsWorkflow(get('kling/2-5-turbo-image-to-video-pro'),'image-to-video'),true);
+for (const id of ['wan/3-0-video','happywan/video','happywan/video-prime','happyhorse/image-to-video','happyhorse-1-1/reference-to-video'])
+  assert.equal(modelVendor(get(id)),'Alibaba');
+assert.equal(modelVendor(get('omnihuman-2-0')),'ByteDance');
+assert.equal(modelVendor(get('bytedance/seedance-2-5')),'ByteDance');
+assert.equal(modelVendor(get('veo-3.1')),'Google');
+for (const id of ['happywan/video','happywan/video-prime']) {
+  const model = get(id);
+  for (const workflow of ['text-to-video','image-to-video','reference','frames','video-to-video','extend'] as const)
+    assert.ok(supportsWorkflow(model,workflow),id + ' supports ' + workflow);
+  assert.equal(firstImageParameter(model,'image-to-video')?.key,'first_frame_url');
+  assert.deepEqual(workflowDefaults(model,'video-to-video'),{reference_task_type:'edit',aspect_ratio:'adaptive',duration:-1});
+  const extend = prepareKieInput(model,{prompt:'Continue',...workflowDefaults(model,'extend'),
+    reference_video_urls:['https://example.com/source.mp4']});
+  assert.equal(extend.reference_task_type,'extend');
+}
 const reference=get('minimax-h3/reference-to-video');
 assert.equal(firstImageParameter(reference,'reference')?.key,'reference_image_urls');
 const frames=get('minimax-h3/image-to-video');

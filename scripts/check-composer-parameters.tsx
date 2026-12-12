@@ -1,0 +1,149 @@
+import React, {useState} from 'react';
+import {createRoot} from 'react-dom/client';
+import {MediaWorkspace} from '../src/components/MediaWorkspace';
+import {KieCatalogUpdates} from '../src/ui/drawers/KieCatalogUpdates';
+import type {Workflow} from '../src/models/workflows';
+import {MODEL_REGISTRY} from '../src/models/registry';
+
+const model = MODEL_REGISTRY.find(item => item.id === 'happywan/video')!;
+const grok = MODEL_REGISTRY.find(item => item.id === 'grok-imagine/image-to-video')!;
+const prime = MODEL_REGISTRY.find(item => item.id === 'happywan/video-prime')!;
+const host = document.createElement('div');
+document.body.append(host);
+const root = createRoot(host);
+const mediaLoad = HTMLMediaElement.prototype.load;
+HTMLMediaElement.prototype.load = function () {
+  if (this.getAttribute('src')?.includes('/projects/test/library/')) queueMicrotask(() => this.onerror?.(new Event('error')));
+  return mediaLoad.call(this);
+};
+globalThis.fetch = async (url,init) => {
+  if (String(url).endsWith('/production')) return Response.json({assets:[
+    {id:'generated-video',kind:'video',source:'generated',name:'Generated shot',tags:[],url:'/projects/test/library/generated.mp4'},
+    {id:'imported-audio',kind:'audio',source:'imported',name:'Imported score',tags:[],url:'/projects/test/library/score.wav'},
+    {id:'imported-image',kind:'image',source:'imported',name:'Storyboard',tags:[],url:'/projects/test/library/board.png'},
+  ]});
+  if (String(url).includes('/generation/estimate')) estimateInput = JSON.parse(String(init?.body)).input;
+  return String(url).includes('catalog-updates') ?
+  Response.json({checkedAt:'2026-12-11T00:00:00Z',models:[{id:'test/new-video',title:'New video',tasks:['Text to Video'],pricing:''}],supportedIds:[]}) :
+  Response.json({provider:'kie',cost:{usd:.5,credits:100,source:'Mock estimate'}});
+};
+const capturedFrame = 'data:image/jpeg;base64,ZmFrZQ==';
+let submitted:Record<string,any>|undefined;
+let genericSource: (string|undefined)[] = [];
+let estimateInput:Record<string,any>|undefined;
+let switchFixture: (step:'grok'|'happywan'|'prime')=>void;
+function Fixture() {
+  const [step,setStep] = useState<'grok'|'happywan'|'prime'>();
+  switchFixture = setStep;
+  const [workflow,setWorkflow] = useState<Workflow>('image-to-video');
+  const [remix] = useState(() => ({id:'saved-mixed-happywan',prompt:'Animate the captured frame',settings:{
+    first_frame_url:capturedFrame,last_frame_url:'https://example.com/old-end.png',reference_image_urls:['https://example.com/old.png'],
+    reference_video_urls:['https://example.com/old.mp4'],reference_audio_urls:['https://example.com/old.wav'],
+  }}));
+  const sourceAsset = step === 'grok'
+    ? {id:'grok-source',type:'image' as const,url:'data:image/png;base64,b2xk'}
+    : step ? {id:step,type:'image' as const,url:capturedFrame,parameterKey:'first_frame_url',replaceInputs:true} : undefined;
+  return <MediaWorkspace projectId="test" workflow={workflow} selectedModel={step === 'grok' ? grok : step === 'prime' ? prime : model} creditBalance="48.03" autoplayVideos={false}
+  remix={step ? null : remix} sourceAsset={sourceAsset}
+  isSubmitting={false} onGenerate={async (_prompt,image,video,params) => {submitted=params;genericSource=[image,video];}}
+  onWorkflowChange={setWorkflow} onUseImage={() => {}} onUseVideoFrame={() => {}} onSelectModel={() => true}/>;
+}
+root.render(<Fixture/>);
+
+const findButton = (name:string, scope:ParentNode = host) => Array.from(scope.querySelectorAll('button'))
+  .find(item => item.textContent?.trim() === name);
+async function until(test:()=>unknown, message:string) {
+  for (let i=0; i<70; i++) {
+    if (test()) return;
+    await new Promise(resolve => setTimeout(resolve,20));
+  }
+  throw new Error(message);
+}
+async function run() {
+  await until(() => findButton('Hide inputs & settings'),'Collapse control missing');
+  await until(() => [...host.querySelectorAll('.text-red-300')].some(el => el.textContent === '100 credits') &&
+    host.textContent?.includes('Short by 51.97 Kie credits'),'Estimated credits did not show the shortage in red');
+  const duration = () => host.querySelector<HTMLInputElement>('input[aria-label^="Duration"]');
+  if (!duration() || !host.querySelector('input[aria-label="Upload First frame"]'))
+    throw new Error('Inline input slots missing');
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(duration(),'5');
+  duration()!.dispatchEvent(new Event('input',{bubbles:true}));
+
+  findButton('Hide inputs & settings')!.click();
+  await until(() => !duration() && host.querySelector('[id="composer-input-settings"][hidden]'),'Inputs remained expanded');
+  if (!host.querySelector('textarea') || ![...host.querySelectorAll('button')].some(el=>el.textContent?.includes('Generate'))) throw new Error('Prompt or Generate disappeared');
+
+  findButton('Show inputs & settings')!.click();
+  await until(() => duration()?.value === '5','Reopening lost duration');
+  Array.from(host.querySelectorAll('button')).filter(item => item.textContent?.trim() === 'Advanced parameters').at(-1)!.click();
+  const drawer = () => host.querySelector('[role="dialog"][aria-label="Advanced parameters"]');
+  await until(drawer,'Advanced parameters panel missing');
+  if (!drawer()!.textContent?.includes('Seed') && !drawer()!.textContent?.includes('Return last frame')) throw new Error('Advanced fields missing');
+  if (drawer()!.textContent?.includes('Reference videos') || drawer()!.textContent?.includes('Aspect ratio') ||
+      drawer()!.textContent?.includes('First frame') || drawer()!.textContent?.includes('Duration'))
+    throw new Error('Advanced form omitted extra fields or duplicated quick controls');
+  if (drawer()!.parentElement?.contains(host.querySelector('#media-generation-controls')) !== true)
+    throw new Error('Advanced panel is still nested behind the main preview area');
+  findButton('JSON',drawer()!)!.click();
+  await until(() => drawer()?.querySelector('pre')?.textContent?.includes('"duration": 5'),'Full request JSON lost inline settings');
+  if (drawer()!.querySelector('pre')?.textContent?.includes('reference_image_urls'))
+    throw new Error('Estimate or submission preview included hidden reference media');
+  drawer()!.querySelector<HTMLButtonElement>('[aria-label="Close parameters"]')!.click();
+  await until(() => !drawer(),'Advanced drawer did not close');
+  Array.from(host.querySelectorAll('button')).find(el => el.textContent?.trim().endsWith('Generate'))!.click();
+  await until(() => submitted,'I2V generation did not submit');
+  for (const input of [submitted,estimateInput]) {
+    if (input?.first_frame_url !== capturedFrame || input.reference_task_type !== 'auto' ||
+      ['reference_image_urls','reference_video_urls','reference_audio_urls'].some(key => key in input))
+      throw new Error('I2V estimate or submit leaked previously selected reference media');
+  }
+  findButton('Hide inputs & settings')!.click();
+  await until(() => !duration(),'Composer did not collapse');
+  findButton('Reference media')!.click();
+  await until(() => ['images','videos','audio'].every(kind => host.querySelector(`input[aria-label="Upload Reference ${kind}"]`)),
+    'Reference media shortcut did not reveal the three upload controls');
+  if (host.querySelector('input[aria-label="Upload First frame"]')) throw new Error('Frame picker visible in reference mode');
+  const chooseFromLibrary = async (kind:string, assetLabel:string, expectedLabel:string) => {
+    const chooser = host.querySelector<HTMLButtonElement>(`button[aria-label="Choose Reference ${kind} from Library"]`)!;
+    chooser.click();
+    const picker = () => host.querySelector<HTMLDialogElement>('dialog[open]');
+    await until(() => picker()?.querySelector(`button[aria-label="${assetLabel}"]`),'Library asset picker missing '+assetLabel);
+    if (picker()!.querySelectorAll('button[aria-label^="Use "],button[aria-label^="Pick frame"]').length !== 1)
+      throw new Error('Reference library showed incompatible media');
+    picker()!.querySelector<HTMLButtonElement>(`button[aria-label="${assetLabel}"]`)!.click();
+    await until(() => !picker() && host.textContent?.includes(expectedLabel),'Reference was not attached directly');
+  };
+  await chooseFromLibrary('videos','Use video Generated shot','Video2');
+  await chooseFromLibrary('audio','Use audio Imported score','Audio2');
+  await until(() => estimateInput?.reference_video_urls?.[1] === '/projects/test/library/generated.mp4' &&
+    estimateInput?.reference_audio_urls?.[1] === '/projects/test/library/score.wav','Reference estimate lost Library source URLs');
+  findButton('First / last frame')!.click();
+  await until(() => host.querySelector('img[alt="First frame 1"]'),'Returning to frames lost the captured image');
+  switchFixture('happywan');
+  await until(() => !host.querySelector('img[alt="Last frame 1"]') && estimateInput?.first_frame_url === capturedFrame &&
+    !estimateInput.last_frame_url,'A new first-frame transfer kept the previous end frame');
+  const generate = () => Array.from(host.querySelectorAll('button'))
+    .find(el => !el.disabled && el.textContent?.trim().endsWith('Generate'));
+  for (const target of ['happywan','prime'] as const) {
+    switchFixture('grok');
+    await until(() => host.querySelector('h2')?.textContent?.includes('Grok'),'Grok composer did not open');
+    switchFixture(target);
+    await until(() => host.querySelector('img[alt="First frame 1"]')?.getAttribute('src') === capturedFrame,
+      'Captured Grok frame did not reach HappyWan');
+    submitted = undefined;
+    await until(generate,'HappyWan transfer did not get an estimate');
+    generate()!.click();
+    await until(() => submitted,'HappyWan transfer did not submit');
+    const request = submitted as Record<string,any>|undefined;
+    if (genericSource.some(Boolean) || request?.first_frame_url !== capturedFrame || request.reference_task_type !== 'auto' ||
+        ['image_urls','video_urls','reference_image_urls','reference_video_urls','reference_audio_urls','last_frame_url'].some(key => request[key]))
+      throw new Error('HappyWan transfer submitted media from the previous draft');
+  }
+  root.render(<KieCatalogUpdates/>);
+  await until(() => host.querySelector('summary')?.textContent?.includes('1 not integrated'),'Catalog notification missing');
+  if (!host.textContent?.includes('test/new-video')) throw new Error('Catalog difference missing its exact endpoint ID');
+  root.unmount();
+}
+void run().then(() => {document.body.textContent = 'COMPOSER_PARAMS_PASS';}, error => {
+  document.body.textContent = 'COMPOSER_PARAMS_FAIL '+String(error);
+});

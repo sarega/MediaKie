@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn,execFile} from 'node:child_process';
+import {promisify} from 'node:util';
 import {mkdtemp,rm,writeFile,access,readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -15,9 +16,13 @@ try {
   const checks = await Promise.all(candidates.map(path => access(path).then(() => path, () => undefined)));
   const browser = checks.find(Boolean);
   assert.ok(browser,'Install Chrome or Chromium or set CHROME_BIN for the canvas regression suite.');
-  const fixtures = [['scripts/check-layer-raster.ts','LAYER_RASTER'],['scripts/check-layer-ui.tsx','LAYER_UI']];
+  const media=join(directory,'preview.mp4');
+  const ffmpeg=process.env.FFMPEG_PATH||await access('/opt/homebrew/bin/ffmpeg').then(()=>'/opt/homebrew/bin/ffmpeg',()=>'ffmpeg');
+  await promisify(execFile)(ffmpeg,['-v','error','-f','lavfi','-i','color=red:s=32x32:r=24:d=5','-an','-c:v','libx264','-pix_fmt','yuv420p',media]);
+  const previewURL='data:video/mp4;base64,'+(await readFile(media)).toString('base64');
+  const fixtures = [['scripts/check-layer-raster.ts','LAYER_RASTER'],['scripts/check-layer-ui.tsx','LAYER_UI'],['scripts/check-quick-model-picker.tsx','QUICK_PICKER'],['scripts/check-composer-parameters.tsx','COMPOSER_PARAMS'],['scripts/check-sequence-editor.tsx','SEQUENCE_EDITOR']];
   const pages = await Promise.all(fixtures.map(async ([entry,marker]) => {
-    const bundle = await build({entryPoints:[entry],bundle:true,write:false,jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'}});
+    const bundle = await build({entryPoints:[entry],bundle:true,write:false,jsx:'automatic',define:{'process.env.NODE_ENV':'"production"','import.meta.env':'{}','SEQUENCE_PREVIEW_URL':JSON.stringify(previewURL)}});
     const html = join(directory,marker+'.html');
     await writeFile(html,'<!doctype html><meta charset="utf-8"><body>TEST_PENDING<script>'+bundle.outputFiles[0].text+'</script>');
     return {url:pathToFileURL(html).href,marker};
@@ -43,7 +48,7 @@ try {
         socket.addEventListener('open',resolve,{once:true});
         socket.addEventListener('error',reject,{once:true});
       });
-      const result = await new Promise((resolve,reject) => {
+      const evaluate = () => new Promise((resolve,reject) => {
         const timeout = setTimeout(() => reject(new Error(page.marker+' timed out')),12000);
         socket.addEventListener('message',event => {
           const data = JSON.parse(event.data);
@@ -61,10 +66,16 @@ try {
             read();
           })`}}));
       });
+      let result;
+      for(let attempt=0;attempt<5;attempt++){
+        result=await evaluate();
+        if(result?.code!==-32000)break;
+        await delay(100); // A newly opened file target can still replace its initial execution context.
+      }
       assert.equal(result,page.marker+'_PASS');
     } finally {socket.close();}
   }
-  console.log('Layer raster and browser workflow passed, including exact job correlation, save/reopen and alpha PNG export.');
+  console.log('Browser checks passed for Layer Editor raster/export and AI correlation, quick model selection, composer parameters, and Video Editor.');
 } finally {
   if (chrome?.exitCode === null && chrome.signalCode === null) {
     chrome.kill();

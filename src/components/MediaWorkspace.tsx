@@ -1,25 +1,26 @@
+import {creditShortfall} from '../models/creditBalance';
+import {happyWanFileType,happyWanKind,happyWanMedia,happyWanMediaForWorkflow,happyWanWorkflowInput,isHappyWan} from '../models/happywan';
+import {modelVendor} from '../models/vendors';
 import {draftPricing,pricingMediaMetadata} from '../models/mediaMetadata';
 import {veoTierIsRetired} from '../models/december';
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { AIModel, GenerationLog, ModelParamConfig, estimateModelCredits } from '../types';
-import { AlertCircle, Sparkles, Upload, Download, FolderOpen, Loader2, Settings2, Wallet, Link2, Copy, Search, Check, Film, Scissors, Play, Pause, Trash2, StepBack, StepForward, PanelLeftOpen, PanelRightOpen, PanelBottomClose, PanelBottomOpen } from 'lucide-react';
+import { AlertCircle, Sparkles, Upload, Download, FolderOpen, Loader2, Settings2, Wallet, Link2, Copy, Search, Check, PanelLeftOpen, PanelRightOpen, PanelBottomClose, PanelBottomOpen } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
-import {WORKFLOWS,firstImageParameter,type Workflow} from '../models/workflows';
+import {WORKFLOWS,firstImageParameter,workflowDefaults,type Workflow} from '../models/workflows';
 import { ComposerControls } from '../ui/composer/Controls';
-import { resolveModel, parametersFor, type RoutingPolicy, type ProviderId } from '../models/registry';
+import { compactParams, resolveModel, parametersFor, type RoutingPolicy, type ProviderId } from '../models/registry';
 import { jsonRequest } from '../generation/client';
-import { ClypraEditorHost } from './ClypraEditorHost';
 import {MediaSourcePicker} from './MediaSourcePicker';
 import {appendImageValues} from '../models/imageInputs';
-
-const USE_CLYPRA_EDITOR = import.meta.env.VITE_USE_CLYPRA_EDITOR === 'true';
 
 interface Props {
   projectId: string | null;
   onUseVideoFrame: (url: string, time: number) => void;
   onUseImage: (url: string) => void;
   workflow:Workflow;
+  creditBalance?:number|string|null;
   projectLogs?: GenerationLog[];
   onEditSegment?: (taskId:string,index:number) => void;
   onWorkflowChange:(workflow:Workflow)=>void;
@@ -31,21 +32,13 @@ interface Props {
   onGenerate: (prompt: string, imageBase64?: string, videoBase64?: string, params?: Record<string, any>) => Promise<void>;
   isSubmitting: boolean;
   latestLog?: GenerationLog;
-  sourceAsset?: { id: string; type: 'image' | 'video' | 'audio'; url: string; label?: string; parameterKey?: string } | null;
+  sourceAsset?: { id: string; type: 'image' | 'video' | 'audio'; url: string; label?: string; parameterKey?: string; replaceInputs?: boolean } | null;
   isCompactLayout?: boolean;
   onOpenModelPane?: () => void;
+  onSelectModel: (model:AIModel,workflow:Workflow)=>boolean;
   onOpenActivityPane?: () => void;
   onRevealFile?: (url: string) => void;
 }
-
-type EditorClip = {
-  id: string;
-  url: string;
-  label: string;
-  duration: number;
-  start: number;
-  end: number;
-};
 
 type H3PromptMode = 'original' | 'enhanced' | 'compare';
 type H3Compilation = {id:string;prompt:string;status:string;presentation?:unknown;plan?:{shots?:Array<{n:number;from:number;to:number;what_happens:string;camera:string;sound?:string}>};diagnostics?:Array<{severity:string;message:string}>};
@@ -69,13 +62,17 @@ const previewJsonValue = (value: any): any => {
 
 const isLocalLibraryUrl = (url: string) => url.startsWith('/library/') || url.startsWith('/projects/');
 
-export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onUseVideoFrame, onUseImage, workflow,onWorkflowChange,onInspect, onStartNew, remix, selectedModel: baseModel, autoplayVideos, onGenerate, isSubmitting, latestLog, sourceAsset, isCompactLayout = false, onOpenModelPane, onOpenActivityPane, onRevealFile }: Props) {
+export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onUseVideoFrame, onUseImage, workflow,creditBalance,onWorkflowChange,onInspect, onStartNew, remix, selectedModel: baseModel, autoplayVideos, onGenerate, isSubmitting, latestLog, sourceAsset, isCompactLayout = false, onOpenModelPane, onSelectModel, onOpenActivityPane, onRevealFile }: Props) {
   const [policy,setPolicy] = useState<RoutingPolicy>('auto');
   const [provider,setProvider] = useState('kie');
   const selectedModel = useMemo(()=>({...baseModel,params:parametersFor(baseModel,policy==='manual'?provider as ProviderId:undefined)}),[baseModel,policy,provider]);
-  const [workspaceMode, setWorkspaceMode] = useState<'create' | 'edit'>('create');
   const [showControls, setShowControls] = useState(true);
-  const [imagePicker, setImagePicker] = useState<ModelParamConfig | 'source' | null>(null);
+  const [showInputSettings, setShowInputSettings] = useState(true);
+  const [referenceLinks,setReferenceLinks] = useState<Record<string,string>>({});
+  const [referenceError,setReferenceError] = useState('');
+  const referenceBlobs = useRef(new Set<string>());
+  useEffect(() => () => {for (const url of referenceBlobs.current) URL.revokeObjectURL(url);},[]);
+  const [libraryPicker, setLibraryPicker] = useState<ModelParamConfig | 'source' | null>(null);
   const [prompt, setPrompt] = useState('');
   const [h3PromptMode,setH3PromptMode] = useState<H3PromptMode>(()=>{
     const saved=localStorage.getItem('kie_h3_prompt_mode');
@@ -91,6 +88,13 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   
   // Custom Parameters
   const [paramValues, setParamValues] = useState<Record<string, any>>({});
+  const happyWan = isHappyWan(selectedModel.id);
+  const generationParams = useMemo(() => {
+    if (!happyWan) return paramValues;
+    const keys = new Set(selectedModel.params.map(param => param.key));
+    const modelParams = Object.fromEntries(Object.entries(paramValues).filter(([key]) => keys.has(key)));
+    return happyWanWorkflowInput(modelParams,workflow);
+  },[happyWan,selectedModel.params,paramValues,workflow]);
   const [showSettings, setShowSettings] = useState(false);
   const [providerRevision,setProviderRevision] = useState(0);
   const [estimate,setEstimate] = useState<any>(null);
@@ -100,12 +104,6 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const initializedModelRef = useRef('');
   const [openVoiceParamKey, setOpenVoiceParamKey] = useState<string | null>(null);
   const [voiceSearch, setVoiceSearch] = useState('');
-  const [editorClips, setEditorClips] = useState<EditorClip[]>([]);
-  const [selectedClipId, setSelectedClipId] = useState('');
-  const [isPreviewingTimeline, setIsPreviewingTimeline] = useState(false);
-  const [previewClipIndex, setPreviewClipIndex] = useState(0);
-  const [exportStatus, setExportStatus] = useState('');
-
   useEffect(() => {
     if (!showSettings) return;
     const closeSettingsOnEscape = (event: KeyboardEvent) => {
@@ -115,10 +113,10 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     return () => window.removeEventListener('keydown', closeSettingsOnEscape);
   }, [isCompactLayout, showSettings]);
 
+  const lastAppliedSource = useRef<string | undefined>(undefined);
   useEffect(()=>{if(!sourceAsset)setFileData(null);},[sourceAsset]);
+  useEffect(()=>{setFileData(null);},[selectedModel.id,selectedModel.category]);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const previewVideoRef = useRef<HTMLVideoElement>(null);
-  const exportCanvasRef = useRef<HTMLCanvasElement>(null);
   const uploadAccept = selectedModel.supportsImageUpload && selectedModel.supportsVideoUpload
     ? 'image/*,video/*'
     : selectedModel.supportsVideoUpload
@@ -156,9 +154,10 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
       } catch {
         localStorage.removeItem(storageKey);
       }
+      const initial = workflowDefaults(selectedModel,workflow);
       setParamValues(current => Object.fromEntries((selectedModel.params || []).map((param) => [
         param.key,
-        param.type === 'file' && preserveFiles ? current[param.key] ?? param.defaultValue : param.type !== 'file' && param.key in saved ? saved[param.key] : param.defaultValue,
+        param.type === 'file' && preserveFiles ? current[param.key] ?? param.defaultValue : param.type !== 'file' && param.key in saved ? saved[param.key] : initial[param.key] ?? param.defaultValue,
       ])));
       return;
     }
@@ -167,14 +166,27 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     localStorage.setItem(storageKey, JSON.stringify(Object.fromEntries(
       (selectedModel.params || []).filter((param) => param.type !== 'file').map((param) => [param.key, paramValues[param.key]])
     )));
-  }, [selectedModel, paramValues]);
+  }, [selectedModel, paramValues, workflow, policy, provider]);
 
   useEffect(() => {
     if (!sourceAsset) return;
     setShowControls(true);
     if (sourceAsset.parameterKey) {
       const param = selectedModel.params?.find(p => p.key === sourceAsset.parameterKey && p.type === 'file');
-      if (param) setParamValues(current=>({...current,[param.key]:appendImageValues(param,current[param.key],[sourceAsset.url])}));
+      const replaceInputs = sourceAsset.replaceInputs && lastAppliedSource.current !== sourceAsset.id;
+      lastAppliedSource.current = sourceAsset.id;
+      setFileData(null);
+      setShowInputSettings(true);
+      if (param) setParamValues(current => {
+        const next = {...current};
+        if (replaceInputs) {
+          for (const field of selectedModel.params) {
+            if (field.type === 'file') next[field.key] = field.defaultValue;
+          }
+        }
+        next[param.key] = appendImageValues(param,next[param.key],[sourceAsset.url]);
+        return next;
+      });
       return;
     }
     if (sourceAsset.type === 'audio') return;
@@ -237,10 +249,10 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     if (veoTierIsRetired(selectedModel.id,paramValues.model)) return;
     if (!prompt.trim() && !fileData && !selectedModel.allowsPromptlessGeneration) return;
     
-    const imageB64 = fileData?.type === 'image' ? fileData.b64 : undefined;
-    const videoB64 = fileData?.type === 'video' ? fileData.b64 : undefined;
+    const imageB64 = !happyWan && fileData?.type === 'image' ? fileData.b64 : undefined;
+    const videoB64 = !happyWan && fileData?.type === 'video' ? fileData.b64 : undefined;
     
-    const common={...paramValues,__policy:policy,__provider:provider,__sourceDuration:fileData?.duration,...(pricedMedia?.params === paramValues ? pricedMedia.metadata : {}),__sourceWidth:fileData?.width,__sourceHeight:fileData?.height};
+    const common={...generationParams,__policy:policy,__provider:provider,__sourceDuration:fileData?.duration,...(pricedMedia?.params === generationParams ? pricedMedia.metadata : {}),__sourceWidth:fileData?.width,__sourceHeight:fileData?.height};
     if(!isMiniMaxH3||h3PromptMode==='original'){
       await onGenerate(prompt,imageB64,videoB64,{...common,...(isMiniMaxH3?{__h3PromptMode:'original'}:{})});return;
     }
@@ -323,6 +335,57 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     setParamValues(current => ({...current, [param.key]: appendImageValues(param, current[param.key], values)}));
   };
 
+  async function uploadParamFiles(param:ModelParamConfig, files:File[]) {
+    setReferenceError('');
+    const kind = isHappyWan(selectedModel.id) ? happyWanKind(param.key) : undefined;
+    try {
+      if (!kind) {
+        appendParamFiles(param,await Promise.all(files.map(toBase64)));
+        return;
+      }
+      const {maxMB} = happyWanMedia[kind];
+      if (param.multiple && valuesAsArray(paramValues[param.key]).length+files.length > (param.maxFiles ?? Infinity))
+        throw new Error(`${param.name} can contain at most ${param.maxFiles} files. Remove files or select a smaller batch.`);
+      const blobs = files.map(file => {
+        const format = happyWanFileType(kind,file.type,file.name);
+        if (!format) throw new Error(`${file.name} is not a supported ${kind} format.`);
+        if (!file.size || file.size > maxMB*1024*1024) throw new Error(`${file.name} must be between 1 byte and ${maxMB} MB.`);
+        return file.type === format ? file : file.slice(0,file.size,format);
+      });
+      const urls = blobs.map(blob => {
+        const url = URL.createObjectURL(blob);
+        referenceBlobs.current.add(url);
+        return url;
+      });
+      appendParamFiles(param,urls);
+    } catch (error) {setReferenceError(error instanceof Error ? error.message : String(error));}
+  }
+
+  function addReferenceLinks(param:ModelParamConfig) {
+    setReferenceError('');
+    const urls = (referenceLinks[param.key] || '').split(/\s+/).filter(Boolean);
+    try {
+      for (const item of urls) if (!['http:','https:'].includes(new URL(item).protocol)) throw new Error();
+      const unique = new Set([...valuesAsArray(paramValues[param.key]),...urls]);
+      if (unique.size > (param.maxFiles ?? Infinity)) {
+        setReferenceError(`${param.name} can contain at most ${param.maxFiles} files.`);
+        return;
+      }
+      appendParamFiles(param,urls);
+      setReferenceLinks(current => ({...current,[param.key]:''}));
+    } catch {setReferenceError('Enter public HTTP or HTTPS media URLs, one per line.');}
+  }
+
+  const libraryButton = (param:ModelParamConfig) => {
+    const media = param.accept?.match(/^(image|video|audio)\//)?.[1];
+    if (!media) return null;
+    const label = media === 'image' ? 'Library / Video frame' : 'Choose from Library';
+    return <button type="button" aria-label={`Choose ${param.name} from Library`}
+      className="rounded-lg border border-violet-500/40 px-3 py-2 text-xs text-violet-200 hover:bg-violet-500/10"
+      disabled={!!param.multiple && valuesAsArray(paramValues[param.key]).length >= (param.maxFiles ?? Infinity)}
+      onClick={() => setLibraryPicker(param)}>{label}</button>;
+  };
+
   const removeParamFile = (param: ModelParamConfig, index: number) => {
     setParamValues((current) => {
       if (!param.multiple) return { ...current, [param.key]: '' };
@@ -376,205 +439,6 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     });
   };
 
-  const selectedClip = editorClips.find((clip) => clip.id === selectedClipId) || editorClips[0] || null;
-  const previewClip = isPreviewingTimeline ? editorClips[previewClipIndex] || selectedClip : selectedClip;
-  const timelineDuration = editorClips.reduce((total, clip) => total + Math.max(0, clip.end - clip.start), 0);
-
-  const getVideoDuration = (url: string) => {
-    return new Promise<number>((resolve) => {
-      const video = document.createElement('video');
-      video.preload = 'metadata';
-      video.src = url;
-      video.onloadedmetadata = () => resolve(Number.isFinite(video.duration) ? video.duration : 5);
-      video.onerror = () => resolve(5);
-    });
-  };
-
-  const addEditorClip = async (url: string, label = 'Generated clip') => {
-    const duration = await getVideoDuration(url);
-    const clip: EditorClip = {
-      id: crypto.randomUUID(),
-      url,
-      label,
-      duration,
-      start: 0,
-      end: Math.max(0.1, duration),
-    };
-    setEditorClips((current) => [...current, clip]);
-    setSelectedClipId(clip.id);
-    setWorkspaceMode('edit');
-  };
-
-  const handleEditorDrop = (event: React.DragEvent<HTMLDivElement>) => {
-    const raw = event.dataTransfer.getData('application/x-kie-media');
-    if (!raw) return;
-    event.preventDefault();
-
-    try {
-      const asset = JSON.parse(raw) as { type?: 'image' | 'video'; url?: string; label?: string };
-      if (asset.type !== 'video' || !asset.url) return;
-      addEditorClip(asset.url, asset.label || 'Generated clip');
-    } catch (error) {
-      console.warn('Invalid dropped editor asset.', error);
-    }
-  };
-
-  const updateEditorClip = (clipId: string, patch: Partial<EditorClip>) => {
-    setEditorClips((current) => current.map((clip) => {
-      if (clip.id !== clipId) return clip;
-      const next = { ...clip, ...patch };
-      const safeStart = Math.max(0, Math.min(next.start, next.duration - 0.1));
-      const safeEnd = Math.max(safeStart + 0.1, Math.min(next.end, next.duration));
-      return { ...next, start: safeStart, end: safeEnd };
-    }));
-  };
-
-  const moveEditorClip = (clipId: string, direction: -1 | 1) => {
-    setEditorClips((current) => {
-      const index = current.findIndex((clip) => clip.id === clipId);
-      const nextIndex = index + direction;
-      if (index < 0 || nextIndex < 0 || nextIndex >= current.length) return current;
-      const next = [...current];
-      const [clip] = next.splice(index, 1);
-      next.splice(nextIndex, 0, clip);
-      return next;
-    });
-  };
-
-  const removeEditorClip = (clipId: string) => {
-    setEditorClips((current) => {
-      const next = current.filter((clip) => clip.id !== clipId);
-      if (selectedClipId === clipId) {
-        setSelectedClipId(next[0]?.id || '');
-      }
-      return next;
-    });
-  };
-
-  const splitSelectedClip = () => {
-    if (!selectedClip || selectedClip.end - selectedClip.start < 0.4) return;
-    const midpoint = selectedClip.start + (selectedClip.end - selectedClip.start) / 2;
-    const left: EditorClip = { ...selectedClip, id: crypto.randomUUID(), end: midpoint };
-    const right: EditorClip = { ...selectedClip, id: crypto.randomUUID(), start: midpoint };
-    setEditorClips((current) => current.flatMap((clip) => clip.id === selectedClip.id ? [left, right] : [clip]));
-    setSelectedClipId(right.id);
-  };
-
-  const loadVideoForPlayback = (clip: EditorClip) => {
-    const video = previewVideoRef.current;
-    if (!video) return;
-    video.src = clip.url;
-    video.currentTime = clip.start;
-    video.play().catch((error) => console.warn('Unable to play timeline preview.', error));
-  };
-
-  const startTimelinePreview = () => {
-    if (editorClips.length === 0) return;
-    setPreviewClipIndex(0);
-    setIsPreviewingTimeline(true);
-    loadVideoForPlayback(editorClips[0]);
-  };
-
-  const stopTimelinePreview = () => {
-    setIsPreviewingTimeline(false);
-    previewVideoRef.current?.pause();
-  };
-
-  const handleTimelineTimeUpdate = () => {
-    const video = previewVideoRef.current;
-    const clip = editorClips[previewClipIndex];
-    if (!video || !clip || video.currentTime < clip.end) return;
-    const nextIndex = previewClipIndex + 1;
-    if (nextIndex >= editorClips.length) {
-      stopTimelinePreview();
-      return;
-    }
-    setPreviewClipIndex(nextIndex);
-    loadVideoForPlayback(editorClips[nextIndex]);
-  };
-
-  const exportTimeline = async () => {
-    if (editorClips.length === 0 || !exportCanvasRef.current) return;
-    setExportStatus('Preparing export...');
-
-    const canvas = exportCanvasRef.current;
-    canvas.width = 1280;
-    canvas.height = 720;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const stream = canvas.captureStream(30);
-    const recorder = new MediaRecorder(stream, { mimeType: MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm' });
-    const chunks: Blob[] = [];
-    recorder.ondataavailable = (event) => {
-      if (event.data.size > 0) chunks.push(event.data);
-    };
-
-    const drawClip = (clip: EditorClip) => new Promise<void>((resolve, reject) => {
-      const video = document.createElement('video');
-      video.crossOrigin = 'anonymous';
-      video.muted = true;
-      video.playsInline = true;
-      video.src = clip.url;
-
-      const finish = () => {
-        video.pause();
-        resolve();
-      };
-
-      video.onloadedmetadata = async () => {
-        try {
-          video.currentTime = clip.start;
-          await new Promise<void>((seekResolve) => {
-            video.onseeked = () => seekResolve();
-          });
-          await video.play();
-          const paint = () => {
-            if (video.currentTime >= clip.end || video.ended) {
-              finish();
-              return;
-            }
-            ctx.fillStyle = '#000';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-            const ratio = Math.min(canvas.width / video.videoWidth, canvas.height / video.videoHeight);
-            const width = video.videoWidth * ratio;
-            const height = video.videoHeight * ratio;
-            ctx.drawImage(video, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
-            requestAnimationFrame(paint);
-          };
-          paint();
-        } catch (error) {
-          reject(error);
-        }
-      };
-      video.onerror = () => reject(new Error('Unable to load a timeline clip for export.'));
-    });
-
-    try {
-      recorder.start();
-      for (let index = 0; index < editorClips.length; index += 1) {
-        setExportStatus(`Exporting clip ${index + 1}/${editorClips.length}...`);
-        await drawClip(editorClips[index]);
-      }
-      await new Promise<void>((resolve) => {
-        recorder.onstop = () => resolve();
-        recorder.stop();
-      });
-      const blob = new Blob(chunks, { type: 'video/webm' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `timeline-export-${Date.now()}.webm`;
-      link.click();
-      URL.revokeObjectURL(url);
-      setExportStatus('Export complete.');
-    } catch (error) {
-      console.error(error);
-      setExportStatus('Export failed. Try using local generated clips only.');
-      if (recorder.state !== 'inactive') recorder.stop();
-    }
-  };
-
   const downloadMedia = (url: string, filename: string) => {
     // Determine a basic extension from typical URLs or default to .mp4/.png
     let ext = '';
@@ -604,12 +468,12 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     ? projectLogs.find(log => log.providerTaskId === paramValues.draft_task_id && log.modelId === 'bytedance/seedance-2-5') : undefined;
   useEffect(() => {
     let active = true;
-    void Promise.all([pricingMediaMetadata(selectedModel.id,paramValues),draftPricing(selectedDraft)]).then(([metadata,draft]) => {
+    void Promise.all([pricingMediaMetadata(selectedModel.id,generationParams),draftPricing(selectedDraft)]).then(([metadata,draft]) => {
       if (draft) Object.assign(metadata,{__draftPricing:draft});
-      if (active) setPricedMedia({params:paramValues,metadata});
+      if (active) setPricedMedia({params:generationParams,metadata});
     });
     return () => {active = false;};
-  },[selectedModel.id,paramValues,selectedDraft]);
+  },[selectedModel.id,generationParams,selectedDraft]);
   const taskKey = selectedModel.id === 'bytedance/seedance-2-5-draft' ? 'draft_task_id'
     : selectedModel.id === 'google/gemini-omni-flash-1-2-extend' || selectedModel.id.includes('/segment-') ? 'task_id' : '';
   const eligibleTasks = taskKey ? projectLogs.filter(log => {
@@ -627,14 +491,17 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const retiredVeo = veoTierIsRetired(selectedModel.id,paramValues.model);
   useEffect(()=>{
     let canceled=false;setEstimate(null);
-    const timer=window.setTimeout(()=>{jsonRequest('/api/generation/estimate',{logicalModel:resolveModel(selectedModel).logicalId,input:{...paramValues,...(pricedMedia?.params === paramValues ? pricedMedia.metadata : {}),__sourceWidth:fileData?.width,__sourceHeight:fileData?.height},policy,provider,sourceType:fileData?.type,sourceDuration:fileData?.duration ?? (pricedMedia?.params === paramValues ? pricedMedia.metadata.__sourceDuration : undefined)})
+    const timer=window.setTimeout(()=>{jsonRequest('/api/generation/estimate',{logicalModel:resolveModel(selectedModel).logicalId,input:{...generationParams,...(pricedMedia?.params === generationParams ? pricedMedia.metadata : {}),__sourceWidth:fileData?.width,__sourceHeight:fileData?.height},policy,provider,sourceType:fileData?.type,sourceDuration:fileData?.duration ?? (pricedMedia?.params === generationParams ? pricedMedia.metadata.__sourceDuration : undefined)})
       .then(value=>{if(!canceled){setEstimate(value);setEstimateError('');}}).catch(error=>{if(!canceled){setEstimate(null);setEstimateError(error.message);}});},200);
     return ()=>{canceled=true;clearTimeout(timer);};
-  },[selectedModel,paramValues,policy,provider,fileData?.type,fileData?.duration,fileData?.width,fileData?.height,providerRevision,pricedMedia]);
+  },[selectedModel,generationParams,policy,provider,fileData?.type,fileData?.duration,fileData?.width,fileData?.height,providerRevision,pricedMedia]);
   const estimatedCredits = estimate?.cost.credits;
+  const batchMultiplier = h3PromptMode==='compare' && isMiniMaxH3 ? 2 : 1;
+  const totalCredits = typeof estimatedCredits === 'number' ? Number((estimatedCredits*batchMultiplier).toFixed(6)) : undefined;
+  const shortfall = creditShortfall(estimate?.provider,totalCredits,creditBalance);
   const estimatedUsd = estimate?.cost.usd == null ? null : Number(estimate.cost.usd).toFixed(4);
   const canSubmit = !retiredVeo && Boolean(estimate && (prompt.trim() || fileData || selectedModel.allowsPromptlessGeneration));
-  const inputJson = JSON.stringify({ prompt, ...previewJsonValue(paramValues) }, null, 2);
+  const inputJson = JSON.stringify({ prompt, ...previewJsonValue(generationParams) }, null, 2);
   
   const renderOutput = () => {
     if (isActiveLogGenerating) {
@@ -764,190 +631,21 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     );
   };
 
-  const renderVideoEditor = () => (
-    <div
-      className="flex h-full w-full flex-col bg-neutral-950"
-      onDragOver={(event) => {
-        if (!event.dataTransfer.types.includes('application/x-kie-media')) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = 'copy';
-      }}
-      onDrop={handleEditorDrop}
-    >
-      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_240px]">
-        <div className="flex min-w-0 flex-col">
-          <div className="flex-1 min-h-0 p-6">
-            <div className="relative flex h-full items-center justify-center overflow-hidden rounded-lg border border-neutral-800 bg-black">
-              {editorClips.length > 0 ? (
-                <video
-                  ref={previewVideoRef}
-                  className="h-full w-full object-contain"
-                  controls={!isPreviewingTimeline}
-                  muted
-                  playsInline
-                  onTimeUpdate={handleTimelineTimeUpdate}
-                  src={previewClip?.url}
-                />
-              ) : (
-                <div className="flex flex-col items-center gap-3 text-neutral-500">
-                  <Film className="h-12 w-12 text-neutral-700" />
-                  <p className="text-sm">Drop generated videos here to build a timeline.</p>
-                </div>
-              )}
-              <canvas ref={exportCanvasRef} className="hidden" />
-            </div>
-          </div>
-
-          <div className="border-t border-neutral-800 bg-neutral-900/70 p-4">
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <div>
-                <p className="text-sm font-medium text-neutral-200">Timeline</p>
-                <p className="text-xs text-neutral-500">{editorClips.length} clips · {formatSeconds(timelineDuration)}</p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={isPreviewingTimeline ? stopTimelinePreview : startTimelinePreview}
-                  disabled={editorClips.length === 0}
-                  className="flex h-9 items-center gap-2 rounded-md border border-neutral-700 px-3 text-sm text-neutral-200 hover:bg-neutral-800 disabled:opacity-40"
-                >
-                  {isPreviewingTimeline ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-                  {isPreviewingTimeline ? 'Pause' : 'Play'}
-                </button>
-                <button
-                  onClick={exportTimeline}
-                  disabled={editorClips.length === 0}
-                  className="flex h-9 items-center gap-2 rounded-md bg-indigo-500 px-3 text-sm font-medium text-white hover:bg-indigo-400 disabled:opacity-40"
-                >
-                  <Download className="h-4 w-4" />
-                  Export
-                </button>
-              </div>
-            </div>
-
-            <div className="flex min-h-28 gap-3 overflow-x-auto rounded-lg border border-neutral-800 bg-neutral-950 p-3 custom-scrollbar">
-              {editorClips.length === 0 ? (
-                <div className="grid min-w-full place-items-center rounded-md border border-dashed border-neutral-800 text-sm text-neutral-600">
-                  Drag clips from Activity Log
-                </div>
-              ) : editorClips.map((clip, index) => {
-                const selected = clip.id === selectedClip?.id;
-                const width = Math.max(110, (clip.end - clip.start) * 34);
-                return (
-                  <button
-                    key={clip.id}
-                    onClick={() => {
-                      setSelectedClipId(clip.id);
-                      setPreviewClipIndex(index);
-                      if (previewVideoRef.current) {
-                        previewVideoRef.current.src = clip.url;
-                        previewVideoRef.current.currentTime = clip.start;
-                      }
-                    }}
-                    className={cn(
-                      "relative h-24 shrink-0 overflow-hidden rounded-md border bg-neutral-900 text-left transition-colors",
-                      selected ? "border-indigo-400 ring-2 ring-indigo-500/30" : "border-neutral-800 hover:border-neutral-600"
-                    )}
-                    style={{ width }}
-                  >
-                    <video src={clip.url} className="h-full w-full object-cover opacity-70" muted playsInline />
-                    <div className="absolute inset-x-0 bottom-0 bg-black/70 p-2">
-                      <p className="truncate text-xs font-medium text-white">{index + 1}. {clip.label}</p>
-                      <p className="text-[11px] text-neutral-400">{formatSeconds(clip.end - clip.start)}</p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-            {exportStatus && <p className="mt-2 text-xs text-neutral-500">{exportStatus}</p>}
-          </div>
-        </div>
-
-        <div className="border-l border-neutral-800 bg-neutral-900/50 p-4">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500">Clip Controls</h3>
-          {selectedClip ? (
-            <div className="mt-4 space-y-4">
-              <div>
-                <p className="truncate text-sm font-medium text-neutral-100">{selectedClip.label}</p>
-                <p className="mt-1 text-xs text-neutral-500">Source length {formatSeconds(selectedClip.duration)}</p>
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-xs font-semibold uppercase tracking-wider text-neutral-500">Trim Start</label>
-                <input
-                  type="range"
-                  min={0}
-                  max={selectedClip.duration}
-                  step={0.1}
-                  value={selectedClip.start}
-                  onChange={(event) => {
-                    const nextStart = Number(event.target.value);
-                    updateEditorClip(selectedClip.id, { start: nextStart });
-                    if (previewVideoRef.current) previewVideoRef.current.currentTime = nextStart;
-                  }}
-                  className="w-full accent-indigo-500"
-                />
-                <div className="flex justify-between text-xs text-neutral-500">
-                  <span>{formatSeconds(selectedClip.start)}</span>
-                  <span>{formatSeconds(selectedClip.end)}</span>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-xs font-semibold uppercase tracking-wider text-neutral-500">Trim End</label>
-                <input
-                  type="range"
-                  min={0}
-                  max={selectedClip.duration}
-                  step={0.1}
-                  value={selectedClip.end}
-                  onChange={(event) => updateEditorClip(selectedClip.id, { end: Number(event.target.value) })}
-                  className="w-full accent-indigo-500"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  onClick={() => moveEditorClip(selectedClip.id, -1)}
-                  className="flex h-9 items-center justify-center gap-2 rounded-md border border-neutral-800 text-sm text-neutral-300 hover:bg-neutral-800"
-                >
-                  <StepBack className="h-4 w-4" />
-                  Earlier
-                </button>
-                <button
-                  onClick={() => moveEditorClip(selectedClip.id, 1)}
-                  className="flex h-9 items-center justify-center gap-2 rounded-md border border-neutral-800 text-sm text-neutral-300 hover:bg-neutral-800"
-                >
-                  <StepForward className="h-4 w-4" />
-                  Later
-                </button>
-                <button
-                  onClick={splitSelectedClip}
-                  className="flex h-9 items-center justify-center gap-2 rounded-md border border-neutral-800 text-sm text-neutral-300 hover:bg-neutral-800"
-                >
-                  <Scissors className="h-4 w-4" />
-                  Split
-                </button>
-                <button
-                  onClick={() => removeEditorClip(selectedClip.id)}
-                  className="flex h-9 items-center justify-center gap-2 rounded-md border border-red-500/30 text-sm text-red-300 hover:bg-red-500/10"
-                >
-                  <Trash2 className="h-4 w-4" />
-                  Remove
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="mt-8 rounded-lg border border-dashed border-neutral-800 p-5 text-center text-sm text-neutral-500">
-              Select a clip to trim or cut.
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
+  const usesMediaInput = !['text-to-video','text-to-image'].includes(workflow);
+  const usingHappyWanReferences = happyWan && ['reference','video-to-video','extend'].includes(workflow);
+  const inlineFiles = usesMediaInput ? (selectedModel.params || []).filter(param => {
+    if (param.type !== 'file') return false;
+    if (happyWan) return !!happyWanKind(param.key) && happyWanMediaForWorkflow(param.key,workflow);
+    return param.accept?.includes('image') && (/reference|first_frame|last_frame|start_frame|end_frame|tail_image|keyframe/.test(param.key) ||
+      selectedModel.id === 'kling-4.0/reference-to-video' && param.key === 'image_urls');
+  }) : [];
+  const inlineKeys = new Set([...inlineFiles,...compactParams(selectedModel)].map(param => param.key));
+  const advancedParams = (selectedModel.params || []).filter(param => !inlineKeys.has(param.key) &&
+    (!happyWan || happyWanMediaForWorkflow(param.key,workflow) &&
+      !(param.key === 'reference_task_type' && ['image-to-video','frames'].includes(workflow))));
 
   return (
-    <div className="flex flex-col h-full bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-neutral-900 to-neutral-950">
+    <div className="relative flex flex-col h-full bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-neutral-900 to-neutral-950">
       
       {/* Header */}
       <div className="flex shrink-0 items-center justify-between flex-wrap gap-3 border-b border-neutral-800/50 px-4 py-3 sm:px-6 sm:py-4 z-10">
@@ -976,19 +674,14 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
           )}
           <div className="min-w-0">
           <h2 className="mb-1 max-w-[48vw] text-base sm:text-xl font-semibold tracking-tight text-neutral-100 sm:max-w-none sm:text-2xl">
-            {workspaceMode === 'edit' ? (USE_CLYPRA_EDITOR ? 'Clypra Editor' : 'Video Editor') : selectedModel.name}
+            {selectedModel.name}
           </h2>
           <p className="hidden text-neutral-400 font-mono text-xs sm:block">
-            {workspaceMode === 'edit'
-              ? USE_CLYPRA_EDITOR
-                ? 'Experimental Clypra adapter mount'
-                : 'Assemble, trim, split, and export generated clips'
-              : `Powered by ${selectedModel.provider} • ${selectedModel.category.replace(/-/g, ' ')}`}
+            Model by {modelVendor(selectedModel)} • {selectedModel.category.replace(/-/g, ' ')}
           </p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {workspaceMode === 'create' && (
             <button
               type="button"
               onClick={() => setShowControls(value => !value)}
@@ -999,10 +692,9 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
               {showControls ? <PanelBottomClose className="h-4 w-4" /> : <PanelBottomOpen className="h-4 w-4" />}
               {showControls ? 'Hide controls' : 'Show controls'}
             </button>
-          )}
           {latestLog && <button onClick={() => {setShowControls(true); onStartNew?.();}} className="rounded-lg border border-neutral-800 px-3 py-2 text-sm text-neutral-300 hover:bg-neutral-800">New creation</button>}
           {latestLog?.mediaUrl && <button onClick={onInspect} className="text-sm text-violet-300 px-2">Inspect result</button>}
-          {workspaceMode === 'create' && selectedModel.params && selectedModel.params.length > 0 && (
+          {selectedModel.params && selectedModel.params.length > 0 && (
             <button
               onClick={() => setShowSettings(!showSettings)}
               className={cn(
@@ -1013,40 +705,15 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
               )}
             >
               <Settings2 className="w-4 h-4" />
-              Parameters
+              Advanced parameters
             </button>
           )}
-          <div className="grid grid-cols-2 gap-1 rounded-lg border border-neutral-800 bg-neutral-950 p-1">
-            <button
-              type="button"
-              onClick={() => setWorkspaceMode('create')}
-              className={cn(
-                "rounded-md px-3 py-2 text-xs font-semibold uppercase tracking-wider transition-colors",
-                workspaceMode === 'create' ? "bg-indigo-500 text-white" : "text-neutral-500 hover:text-neutral-200"
-              )}
-            >
-              Create
-            </button>
-            <button
-              type="button"
-              onClick={() => setWorkspaceMode('edit')}
-              className={cn(
-                "rounded-md px-3 py-2 text-xs font-semibold uppercase tracking-wider transition-colors",
-                workspaceMode === 'edit' ? "bg-indigo-500 text-white" : "text-neutral-500 hover:text-neutral-200"
-              )}
-            >
-              Edit
-            </button>
-          </div>
         </div>
       </div>
 
       {/* Main Area */}
       <div className="flex min-h-0 w-full flex-1 overflow-hidden relative">
         
-        {workspaceMode === 'edit' ? (
-          USE_CLYPRA_EDITOR ? <ClypraEditorHost /> : renderVideoEditor()
-        ) : (
           <div className="flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden relative">
             <AnimatePresence mode="wait">
               <motion.div
@@ -1061,17 +728,190 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
               </motion.div>
             </AnimatePresence>
           </div>
-        )}
-        
-        {/* Settings Panel (collapsible from right) */}
+      </div>
+
+      {/* 3. Input Controls Base (Fixed at bottom) */}
+      <div id="media-generation-controls" hidden={!showControls} className="relative z-20 w-full shrink-0 max-h-[60vh] overflow-y-auto px-3 sm:px-4 pb-4 pt-0">
+        <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 rounded-2xl border border-neutral-800/80 bg-neutral-900/90 p-3 shadow-2xl backdrop-blur-xl">
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" aria-expanded={showInputSettings} aria-controls="composer-input-settings"
+              className="rounded-lg border border-neutral-700 px-3 py-1.5 text-xs text-neutral-200"
+              onClick={() => setShowInputSettings(value => !value)}>
+              {showInputSettings ? 'Hide inputs & settings' : 'Show inputs & settings'}
+            </button>
+            {happyWan && ['text-to-video','image-to-video','frames','reference'].includes(workflow) &&
+              <div className="flex flex-wrap gap-1" role="group" aria-label="HappyWan media inputs">
+                {([{label:'First / last frame',mode:'image-to-video',active:workflow==='image-to-video'||workflow==='frames'},
+                  {label:'Reference media',mode:'reference',active:workflow==='reference'}] as const).map(option =>
+                  <button key={option.mode} type="button" aria-pressed={option.active}
+                    className={cn('rounded-lg border px-3 py-1.5 text-xs',option.active
+                      ? 'border-violet-400/60 bg-violet-500/15 text-violet-200' : 'border-neutral-700 text-neutral-300 hover:bg-neutral-800')}
+                    onClick={() => {
+                      if (!option.active) onWorkflowChange(option.mode);
+                      setShowInputSettings(true);
+                    }}>{option.label}</button>)}
+              </div>}
+          </div>
+          {referenceError && <p role="alert" className="text-xs text-red-300">{referenceError}</p>}
+          <div id="composer-input-settings" hidden={!showInputSettings}>
+          <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-3"><label className="text-xs text-neutral-400">Workflow <select aria-label="Generation workflow" value={workflow} onChange={e=>onWorkflowChange(e.target.value as Workflow)} className="ml-2 rounded-lg border border-violet-500/30 bg-neutral-950 px-3 py-2 text-violet-200">{WORKFLOWS.filter(w=>w.id!=='all'&&(w.modality==='all'||w.modality===(selectedModel.category.includes('video')?'video':'image'))).map(w=><option key={w.id} value={w.id}>{w.label}</option>)}</select></label><span className="text-xs text-neutral-500">{WORKFLOWS.find(w=>w.id===workflow)?.hint}</span></div>
+          {isMiniMaxH3 && <div className="rounded-xl border border-violet-500/25 bg-violet-500/5 p-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="flex items-center gap-1.5 text-xs font-medium text-violet-200"><Sparkles className="h-3.5 w-3.5"/>H3 Prompt Director</span>
+              <select aria-label="H3 prompt mode" value={h3PromptMode} onChange={e=>setH3PromptMode(e.target.value as H3PromptMode)} className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-xs">
+                <option value="original">Off · Original prompt</option><option value="enhanced">On · H3 enhanced</option><option value="compare">A/B · Generate both</option>
+              </select>
+              {h3PromptMode!=='original'&&<><label className="text-xs text-neutral-400">Creativity <select aria-label="H3 creativity" value={h3Creativity} onChange={e=>setH3Creativity(e.target.value as typeof h3Creativity)} className="ml-2 rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-xs text-neutral-200"><option value="restrained">Restrained</option><option value="balanced">Balanced</option><option value="bold">Bold</option><option value="extreme">Extreme</option></select></label><button type="button" disabled={isCompilingH3||!prompt.trim()} onClick={()=>void compileH3Prompt().catch(()=>{})} className="rounded-lg border border-violet-500/30 px-3 py-2 text-xs text-violet-200 disabled:opacity-40">{isCompilingH3?'Compiling…':'Preview shot plan'}</button></>}
+              {h3PromptMode==='compare'&&<span className="text-[11px] text-amber-300">Creates 2 videos · estimated {estimatedCredits==null?'2× cost':`${estimatedCredits*2} credits total`}</span>}
+            </div>
+            {h3Error&&<p className="mt-2 text-xs text-red-300">{h3Error} · Start open-h3-ir locally or switch this option off.</p>}
+            {h3Compilation&&<details className="mt-3 rounded-lg border border-neutral-800 bg-neutral-950/70 p-3 text-xs"><summary className="cursor-pointer text-violet-200">Compiled shot plan · {h3Compilation.plan?.shots?.length||0} shots</summary><div className="mt-3 space-y-2 text-neutral-400">{h3Compilation.plan?.shots?.map(shot=><div key={shot.n}><span className="text-neutral-200">{shot.from}s–{shot.to}s</span> · {shot.what_happens}<span className="text-neutral-500"> · {shot.camera}</span></div>)||<p>Context-IR is ready.</p>}<details><summary className="cursor-pointer text-neutral-300">View compiled Context-IR</summary><pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-black p-3 text-[10px]">{h3Compilation.prompt}</pre></details></div></details>}
+          </div>}
+          {inlineFiles.length > 0 && <div className="flex flex-wrap gap-3">
+            {inlineFiles.map(param => <div key={param.key} className="min-w-40 rounded-lg border border-neutral-700 p-2" onDragOver={e => {if (e.dataTransfer.types.includes('application/x-kie-media')) e.preventDefault();}} onDrop={e => applyParamSourceDrop(e, param)}>
+              <p className="mb-2 text-xs font-medium text-neutral-200">{param.name}{happyWan && param.multiple && ` · ${valuesAsArray(paramValues[param.key]).length}/${param.maxFiles}`}</p>
+              <div className="flex flex-wrap gap-2">
+                {libraryButton(param)}
+                <label className="cursor-pointer rounded-lg border border-neutral-700 px-3 py-2 text-xs text-neutral-400 focus-within:ring-2 focus-within:ring-violet-400">Upload<input aria-label={`Upload ${param.name}`} className="sr-only" type="file" accept={param.accept} multiple={param.multiple} onChange={e => {const files=Array.from(e.target.files || []) as File[]; e.target.value=''; void uploadParamFiles(param,files);}}/></label>
+              </div>
+              {usingHappyWanReferences && <details className="mt-2 text-xs text-neutral-300">
+                <summary className="cursor-pointer">Add public URLs</summary>
+                <textarea aria-label={`${param.name} URLs`} placeholder="One URL per line" rows={2}
+                  className="mt-1 w-full rounded border border-neutral-700 bg-neutral-950 p-2"
+                  value={referenceLinks[param.key] || ''} onChange={event => setReferenceLinks(current => ({...current,[param.key]:event.target.value}))}/>
+                <button type="button" className="rounded border border-neutral-700 px-2 py-1" onClick={() => addReferenceLinks(param)}>Add links</button>
+              </details>}
+              <div className="mt-2 flex flex-wrap gap-2">{valuesAsArray(paramValues[param.key]).map((url,index) => <div key={index} className="flex items-center gap-1">{param.accept?.includes('image') && <img src={String(url)} alt={`${param.name} ${index+1}`} className="h-14 w-20 rounded object-cover"/>}
+                {usingHappyWanReferences && <span className="rounded bg-neutral-800 px-1.5 py-1 text-xs">{param.key === 'reference_video_urls'?'Video':param.key === 'reference_audio_urls'?'Audio':'Image'}{index+1}</span>}<button type="button" onClick={() => removeParamFile(param,index)} aria-label={`Remove ${param.name} ${index+1}`} className="p-1 text-neutral-400 hover:text-white">×</button></div>)}</div>
+            </div>)}
+          </div>}
+
+          </div>
+          </div>
+
+          <div className="flex min-w-0 flex-1 flex-col gap-3 lg:flex-row lg:items-end">
+            {showInputSettings && usesMediaInput && (selectedModel.supportsImageUpload || selectedModel.supportsVideoUpload) && (!firstImageParameter(selectedModel,workflow) || selectedModel.supportsVideoUpload && !selectedModel.supportsImageUpload) && (
+              <div
+                className="flex shrink-0 flex-wrap gap-2 rounded-xl"
+                onDragOver={(e) => {
+                  if (e.dataTransfer.types.includes('application/x-kie-media')) {
+                    e.preventDefault();
+                  }
+                }}
+                onDrop={handleSourceDrop}
+              >
+                {fileData && (
+                  <div className="relative group h-16 w-20 overflow-hidden rounded-xl border border-neutral-700 bg-neutral-800">
+                    {fileData.type === 'video' ? (
+                       <video src={fileData.bgUrl} className="w-full h-full object-cover" />
+                    ) : (
+                       <img src={fileData.bgUrl} alt="Upload" className="w-full h-full object-cover" />
+                    )}
+                    <button
+                      onClick={() => setFileData(null)}
+                      className="absolute inset-0 bg-black/60 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity text-xs font-semibold text-white"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
+
+                <button
+                  onClick={() => fileInputRef.current?.click()}
+                  className="group flex h-16 w-20 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-neutral-700 text-neutral-400 transition-all hover:border-neutral-500 hover:bg-neutral-800"
+                >
+                  <Upload className="w-5 h-5 group-hover:-translate-y-1 transition-transform" />
+                  <span className="text-xs font-medium text-center leading-tight">{['image-to-video','frames'].includes(workflow)?'Add starting image':workflow==='reference'?'Add reference':selectedModel.supportsVideoUpload&&!selectedModel.supportsImageUpload?'Add video':'Add image'}</span>
+                </button>
+                {selectedModel.supportsImageUpload && <button type="button" className="rounded-xl border border-violet-500/40 px-3 py-2 text-xs text-violet-200" onClick={() => setLibraryPicker('source')}>Library / Video frame</button>}
+                <input
+                  type="file"
+                  ref={fileInputRef}
+                  className="hidden"
+                  accept={uploadAccept}
+                  onChange={handleFileDrop}
+                />
+              </div>
+            )}
+
+            <div className="flex min-w-0 flex-1 flex-col sm:flex-row items-stretch sm:items-end gap-3">
+            <div className="w-full flex-1 min-h-[60px] relative rounded-xl border border-neutral-700/50 bg-neutral-950 flex focus-within:ring-2 ring-indigo-500/50 focus-within:border-indigo-500/50 transition-all">
+              <textarea
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                placeholder={`Describe what you want to create with ${selectedModel.name}...`}
+                className="w-full min-h-[60px] max-h-48 resize-none bg-transparent p-4 text-sm text-neutral-100 placeholder:text-neutral-600 focus:outline-none"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                     e.preventDefault();
+                     handleGenerate();
+                  }
+                }}
+              />
+            </div>
+
+            <button
+              onClick={handleGenerate}
+              disabled={isSubmitting || isCompilingH3 || !canSubmit}
+              className={cn(
+                "flex h-12 sm:h-14 shrink-0 justify-center items-center gap-2 rounded-xl px-4 sm:px-6 font-medium shadow-lg transition-all",
+                isSubmitting
+                  ? "bg-indigo-500/50 text-white cursor-not-allowed"
+                  : shortfall !== null ? "border border-red-400/60 bg-neutral-900 text-white hover:bg-neutral-800" : "bg-indigo-500 hover:bg-indigo-400 text-white"
+              )}
+            >
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Submitting...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-4 h-4" />
+                  {totalCredits != null && <span className={shortfall !== null?'font-semibold text-red-300':undefined}>{totalCredits} cr</span>}
+                  {h3PromptMode==='compare'&&isMiniMaxH3?'Generate A/B':'Generate'}
+                </>
+              )}
+            </button>
+            </div>
+          </div>
+          <ComposerControls showQuickParameters={showInputSettings} model={selectedModel} workflow={workflow} onSelectModel={onSelectModel} values={paramValues} onChange={(key,value)=>setParamValues(current=>({...current,[key]:value}))} onModels={()=>onOpenModelPane?.()} onMore={()=>setShowSettings(true)} policy={policy} onPolicy={setPolicy} provider={provider} onProvider={setProvider}/>
+          {shortfall !== null && <p role="status" className="text-right text-xs font-medium text-red-300">
+            Short by {shortfall} Kie credits. Top up or adjust the generation settings.
+          </p>}
+          {estimate && estimatedUsd !== null ? (
+            <div className="flex items-center justify-end gap-2 text-xs text-neutral-400">
+              <Wallet className="w-3.5 h-3.5 text-emerald-400" />
+              <span>
+                Estimated · {estimate.provider}: <span className="font-semibold text-neutral-200">${(Number(estimatedUsd)*batchMultiplier).toFixed(4)}</span>{totalCredits != null && <> · <span className={shortfall !== null?'font-semibold text-red-300':'font-semibold text-neutral-200'}>{totalCredits} credits</span></>}
+                <span> · Final cost reported separately</span>
+                {fileData?.type === 'video' && fileData.duration && selectedModel.creditEstimator?.billsSourceVideoDuration && (
+                  <span> (includes {formatSeconds(fileData.duration)} source)</span>
+                )}
+              </span>
+              {selectedModel.creditEstimator?.label && (
+                <span className="text-neutral-600">({selectedModel.creditEstimator.label})</span>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-center justify-end gap-2 text-xs text-amber-400/80">
+              <Wallet className="w-3.5 h-3.5" />
+              <span>{estimateError || estimate?.cost.source || 'Checking estimated cost…'}</span>
+            </div>
+          )}
+        </div>
+      </div>
+      {/* Advanced settings overlay spans the workspace. */}
         <AnimatePresence>
-          {workspaceMode === 'create' && showSettings && selectedModel.params && (
+          {showSettings && selectedModel.params && (
             <>
               {(
                 <button
                   type="button"
                   onClick={() => setShowSettings(false)}
-                  className="absolute inset-0 z-10 bg-black/50"
+                  className="absolute inset-0 z-30 bg-black/50"
                   aria-label="Close model parameters"
                 />
               )}
@@ -1079,16 +919,18 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                 initial={{ width: 0, opacity: 0 }}
                 animate={{ width: isCompactLayout ? 'min(88vw, 360px)' : 300, opacity: 1 }}
                 exit={{ width: 0, opacity: 0 }}
+                role="dialog"
+                aria-label="Advanced parameters"
                 className={cn(
                   'flex h-full min-h-0 flex-col overflow-hidden border-l border-neutral-800/80 bg-neutral-900/90 backdrop-blur',
-                  'absolute inset-y-0 right-0 z-30 shadow-2xl'
+                  'absolute inset-y-0 right-0 z-40 shadow-2xl'
                 )}
               >
               <div
                 className={cn('flex h-full min-h-0 flex-col p-4', isCompactLayout ? 'w-full' : 'w-[300px]')}
               >
                 <div className="mb-4 flex shrink-0 items-center justify-between gap-3">
-                  <button onClick={()=>setShowSettings(false)} aria-label="Close parameters" className="text-xs text-neutral-400">✕ Parameters</button>
+                  <button onClick={()=>setShowSettings(false)} aria-label="Close parameters" className="text-xs text-neutral-400">✕ Advanced parameters</button>
                   <div className="grid grid-cols-2 gap-1 rounded-md border border-neutral-800 bg-neutral-950 p-1">
                     <button
                       type="button"
@@ -1131,7 +973,8 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                   </div>
                 ) : (
                   <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1 custom-scrollbar">
-                {selectedModel.params.map((param) => (
+                {advancedParams.length === 0 && <p className="text-sm text-neutral-400">This model’s settings are in the composer. Use JSON to inspect the current input.</p>}
+                {advancedParams.map((param) => (
                   <div key={param.key} className="space-y-2">
                     <label className="text-sm font-medium text-neutral-300 block">
                       {param.name}
@@ -1339,15 +1182,14 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                             input.multiple = Boolean(param.multiple);
                             input.onchange = async (e: any) => {
                               const files = Array.from(e.target.files || []) as File[];
-                              const encodedFiles = await Promise.all(files.map(toBase64));
-                              appendParamFiles(param, encodedFiles);
+                              await uploadParamFiles(param,files);
                             };
                             input.click();
                           }}
                         >
                           {param.multiple ? 'Upload files' : 'Upload file'}
                         </button>
-                        {param.accept?.includes('image') && <button type="button" className="rounded-md border border-violet-500/40 px-3 py-1.5 text-sm text-violet-200" onClick={() => setImagePicker(param)}>Library / Video frame</button>}
+                        {libraryButton(param)}
                         {valuesAsArray(paramValues[param.key]).length > 0 && (
                           <div className="flex items-center gap-1">
                             <span className="text-xs text-green-400 truncate w-20">
@@ -1372,150 +1214,12 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
             </>
           )}
         </AnimatePresence>
-
-      </div>
-
-      {/* 3. Input Controls Base (Fixed at bottom) */}
-      {workspaceMode === 'create' && <div id="media-generation-controls" hidden={!showControls} className="relative z-20 w-full shrink-0 max-h-[60vh] overflow-y-auto px-3 sm:px-4 pb-4 pt-0">
-        <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 rounded-2xl border border-neutral-800/80 bg-neutral-900/90 p-3 shadow-2xl backdrop-blur-xl">
-          
-          <div className="flex flex-wrap items-center gap-3"><label className="text-xs text-neutral-400">Workflow <select aria-label="Generation workflow" value={workflow} onChange={e=>onWorkflowChange(e.target.value as Workflow)} className="ml-2 rounded-lg border border-violet-500/30 bg-neutral-950 px-3 py-2 text-violet-200">{WORKFLOWS.filter(w=>w.id!=='all'&&(w.modality==='all'||w.modality===(selectedModel.category.includes('video')?'video':'image'))).map(w=><option key={w.id} value={w.id}>{w.label}</option>)}</select></label><span className="text-xs text-neutral-500">{WORKFLOWS.find(w=>w.id===workflow)?.hint}</span></div>
-          {isMiniMaxH3 && <div className="rounded-xl border border-violet-500/25 bg-violet-500/5 p-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="flex items-center gap-1.5 text-xs font-medium text-violet-200"><Sparkles className="h-3.5 w-3.5"/>H3 Prompt Director</span>
-              <select aria-label="H3 prompt mode" value={h3PromptMode} onChange={e=>setH3PromptMode(e.target.value as H3PromptMode)} className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-xs">
-                <option value="original">Off · Original prompt</option><option value="enhanced">On · H3 enhanced</option><option value="compare">A/B · Generate both</option>
-              </select>
-              {h3PromptMode!=='original'&&<><label className="text-xs text-neutral-400">Creativity <select aria-label="H3 creativity" value={h3Creativity} onChange={e=>setH3Creativity(e.target.value as typeof h3Creativity)} className="ml-2 rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-xs text-neutral-200"><option value="restrained">Restrained</option><option value="balanced">Balanced</option><option value="bold">Bold</option><option value="extreme">Extreme</option></select></label><button type="button" disabled={isCompilingH3||!prompt.trim()} onClick={()=>void compileH3Prompt().catch(()=>{})} className="rounded-lg border border-violet-500/30 px-3 py-2 text-xs text-violet-200 disabled:opacity-40">{isCompilingH3?'Compiling…':'Preview shot plan'}</button></>}
-              {h3PromptMode==='compare'&&<span className="text-[11px] text-amber-300">Creates 2 videos · estimated {estimatedCredits==null?'2× cost':`${estimatedCredits*2} credits total`}</span>}
-            </div>
-            {h3Error&&<p className="mt-2 text-xs text-red-300">{h3Error} · Start open-h3-ir locally or switch this option off.</p>}
-            {h3Compilation&&<details className="mt-3 rounded-lg border border-neutral-800 bg-neutral-950/70 p-3 text-xs"><summary className="cursor-pointer text-violet-200">Compiled shot plan · {h3Compilation.plan?.shots?.length||0} shots</summary><div className="mt-3 space-y-2 text-neutral-400">{h3Compilation.plan?.shots?.map(shot=><div key={shot.n}><span className="text-neutral-200">{shot.from}s–{shot.to}s</span> · {shot.what_happens}<span className="text-neutral-500"> · {shot.camera}</span></div>)||<p>Context-IR is ready.</p>}<details><summary className="cursor-pointer text-neutral-300">View compiled Context-IR</summary><pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-black p-3 text-[10px]">{h3Compilation.prompt}</pre></details></div></details>}
-          </div>}
-          {!['text-to-video','text-to-image'].includes(workflow) && <div className="flex flex-wrap gap-3">
-            {(selectedModel.params || []).filter(p => p.type === 'file' && p.accept?.includes('image') && (/reference|first_frame|last_frame|start_frame|end_frame|tail_image|keyframe/.test(p.key) || selectedModel.id === 'kling-4.0/reference-to-video' && p.key === 'image_urls')).map(param => <div key={param.key} className="min-w-40 rounded-lg border border-neutral-700 p-2" onDragOver={e => {if (e.dataTransfer.types.includes('application/x-kie-media')) e.preventDefault();}} onDrop={e => applyParamSourceDrop(e, param)}>
-              <p className="mb-2 text-xs font-medium text-neutral-200">{param.name}</p>
-              <div className="flex flex-wrap gap-2">
-                <button type="button" aria-label={`Choose ${param.name} from Library or video`} className="rounded-lg border border-violet-500/40 px-3 py-2 text-xs text-violet-200 hover:bg-violet-500/10" disabled={!!param.multiple && valuesAsArray(paramValues[param.key]).length >= (param.maxFiles ?? Infinity)} onClick={() => setImagePicker(param)}>Library / Video frame</button>
-                <label className="cursor-pointer rounded-lg border border-neutral-700 px-3 py-2 text-xs text-neutral-400 focus-within:ring-2 focus-within:ring-violet-400">Upload<input aria-label={`Upload ${param.name}`} className="sr-only" type="file" accept={param.accept} multiple={param.multiple} onChange={async e => {const files=Array.from(e.target.files || []); appendParamFiles(param, await Promise.all(files.map(toBase64))); e.target.value='';}}/></label>
-              </div>
-              <div className="mt-2 flex flex-wrap gap-2">{valuesAsArray(paramValues[param.key]).map((url,index) => <div key={index} className="flex items-center gap-1"><img src={String(url)} alt={`${param.name} ${index+1}`} className="h-14 w-20 rounded object-cover"/><button type="button" onClick={() => removeParamFile(param,index)} aria-label={`Remove ${param.name} ${index+1}`} className="p-1 text-neutral-400 hover:text-white">×</button></div>)}</div>
-            </div>)}
-          </div>}
-
-          <div className="flex min-w-0 flex-1 flex-col gap-3 lg:flex-row lg:items-end">
-            {!['text-to-video','text-to-image'].includes(workflow) && (selectedModel.supportsImageUpload || selectedModel.supportsVideoUpload) && (!firstImageParameter(selectedModel,workflow) || selectedModel.supportsVideoUpload && !selectedModel.supportsImageUpload) && (
-              <div
-                className="flex shrink-0 flex-wrap gap-2 rounded-xl"
-                onDragOver={(e) => {
-                  if (e.dataTransfer.types.includes('application/x-kie-media')) {
-                    e.preventDefault();
-                  }
-                }}
-                onDrop={handleSourceDrop}
-              >
-                {fileData && (
-                  <div className="relative group h-16 w-20 overflow-hidden rounded-xl border border-neutral-700 bg-neutral-800">
-                    {fileData.type === 'video' ? (
-                       <video src={fileData.bgUrl} className="w-full h-full object-cover" />
-                    ) : (
-                       <img src={fileData.bgUrl} alt="Upload" className="w-full h-full object-cover" />
-                    )}
-                    <button
-                      onClick={() => setFileData(null)}
-                      className="absolute inset-0 bg-black/60 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity text-xs font-semibold text-white"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                )}
-
-                <button
-                  onClick={() => fileInputRef.current?.click()}
-                  className="group flex h-16 w-20 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-neutral-700 text-neutral-400 transition-all hover:border-neutral-500 hover:bg-neutral-800"
-                >
-                  <Upload className="w-5 h-5 group-hover:-translate-y-1 transition-transform" />
-                  <span className="text-xs font-medium text-center leading-tight">{['image-to-video','frames'].includes(workflow)?'Add starting image':workflow==='reference'?'Add reference':selectedModel.supportsVideoUpload&&!selectedModel.supportsImageUpload?'Add video':'Add image'}</span>
-                </button>
-                {selectedModel.supportsImageUpload && <button type="button" className="rounded-xl border border-violet-500/40 px-3 py-2 text-xs text-violet-200" onClick={() => setImagePicker('source')}>Library / Video frame</button>}
-                <input
-                  type="file"
-                  ref={fileInputRef}
-                  className="hidden"
-                  accept={uploadAccept}
-                  onChange={handleFileDrop}
-                />
-              </div>
-            )}
-
-            <div className="flex min-w-0 flex-1 flex-col sm:flex-row items-stretch sm:items-end gap-3">
-            <div className="w-full flex-1 min-h-[60px] relative rounded-xl border border-neutral-700/50 bg-neutral-950 flex focus-within:ring-2 ring-indigo-500/50 focus-within:border-indigo-500/50 transition-all">
-              <textarea
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                placeholder={`Describe what you want to create with ${selectedModel.name}...`}
-                className="w-full min-h-[60px] max-h-48 resize-none bg-transparent p-4 text-sm text-neutral-100 placeholder:text-neutral-600 focus:outline-none"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                     e.preventDefault();
-                     handleGenerate();
-                  }
-                }}
-              />
-            </div>
-            
-            <button
-              onClick={handleGenerate}
-              disabled={isSubmitting || isCompilingH3 || !canSubmit}
-              className={cn(
-                "flex h-12 sm:h-14 shrink-0 justify-center items-center gap-2 rounded-xl px-4 sm:px-6 font-medium shadow-lg transition-all",
-                isSubmitting
-                  ? "bg-indigo-500/50 text-white cursor-not-allowed" 
-                  : "bg-indigo-500 hover:bg-indigo-400 text-white"
-              )}
-            >
-              {isSubmitting ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  Submitting...
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-4 h-4" />
-                  {estimatedCredits ? `${h3PromptMode==='compare'&&isMiniMaxH3?estimatedCredits*2:estimatedCredits} cr ` : ''}
-                  {h3PromptMode==='compare'&&isMiniMaxH3?'Generate A/B':'Generate'}
-                </>
-              )}
-            </button>
-            </div>
-          </div>
-          <ComposerControls model={selectedModel} values={paramValues} onChange={(key,value)=>setParamValues(current=>({...current,[key]:value}))} onModels={()=>onOpenModelPane?.()} onMore={()=>setShowSettings(true)} policy={policy} onPolicy={setPolicy} provider={provider} onProvider={setProvider}/>
-          {estimate && estimatedUsd !== null ? (
-            <div className="flex items-center justify-end gap-2 text-xs text-neutral-400">
-              <Wallet className="w-3.5 h-3.5 text-emerald-400" />
-              <span>
-                Estimated · {estimate.provider}: <span className="font-semibold text-neutral-200">${estimatedUsd}{estimatedCredits != null ? ` · ${estimatedCredits} credits` : ''}</span>
-                <span> · Final cost reported separately</span>
-                {fileData?.type === 'video' && fileData.duration && selectedModel.creditEstimator?.billsSourceVideoDuration && (
-                  <span> (includes {formatSeconds(fileData.duration)} source)</span>
-                )}
-              </span>
-              {selectedModel.creditEstimator?.label && (
-                <span className="text-neutral-600">({selectedModel.creditEstimator.label})</span>
-              )}
-            </div>
-          ) : (
-            <div className="flex items-center justify-end gap-2 text-xs text-amber-400/80">
-              <Wallet className="w-3.5 h-3.5" />
-              <span>{estimateError || estimate?.cost.source || 'Checking estimated cost…'}</span>
-            </div>
-          )}
-        </div>
-      </div>}
-      {imagePicker && <MediaSourcePicker projectId={projectId} title={`Choose ${imagePicker === 'source' ? (['image-to-video','frames'].includes(workflow) ? 'First frame' : 'Reference image') : imagePicker.name}`} onClose={() => setImagePicker(null)} onChoose={url => {
-        if (imagePicker === 'source') applySourceUrl('image', url);
-        else appendParamFiles(imagePicker, [url]);
-        setShowControls(true); setImagePicker(null);
+      {libraryPicker && <MediaSourcePicker projectId={projectId}
+        kind={libraryPicker === 'source' ? 'image' : libraryPicker.accept?.startsWith('video/') ? 'video' :
+          libraryPicker.accept?.startsWith('audio/') ? 'audio' : 'image'} title={`Choose ${libraryPicker === 'source' ? (['image-to-video','frames'].includes(workflow) ? 'First frame' : 'Reference image') : libraryPicker.name}`} onClose={() => setLibraryPicker(null)} onChoose={url => {
+        if (libraryPicker === 'source') applySourceUrl('image', url);
+        else appendParamFiles(libraryPicker, [url]);
+        setShowControls(true); setLibraryPicker(null);
       }}/>}
     </div>
   );

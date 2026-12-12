@@ -16,7 +16,7 @@ const base = `http://127.0.0.1:${port}`;
 let server;
 let ffmpegOverride;
 const start = async () => {
-  server = spawn(process.execPath, [path.join(root, 'dist/server.cjs')], {cwd: directory, env: {...process.env, FFMPEG_PATH:ffmpegOverride||process.env.FFMPEG_PATH||'',NODE_ENV:'production', HOST:'127.0.0.1', PORT:String(port), KIE_API_KEY:'', HF_CREDENTIALS:'', HF_API_KEY_ID:'', HF_API_KEY_SECRET:''}, stdio:['ignore','pipe','pipe']});
+  server = spawn(process.execPath, [path.join(root, 'dist/server.cjs')], {cwd: directory, env: {...process.env, TMPDIR:directory,TMP:directory,TEMP:directory,FFMPEG_PATH:ffmpegOverride||process.env.FFMPEG_PATH||'',NODE_ENV:'production', HOST:'127.0.0.1', PORT:String(port), KIE_API_KEY:'', HF_CREDENTIALS:'', HF_API_KEY_ID:'', HF_API_KEY_SECRET:''}, stdio:['ignore','pipe','pipe']});
   await new Promise((resolve, reject) => {
     let output = '';
     const timeout = setTimeout(() => reject(new Error(`Server startup failed: ${output}`)), 10000);
@@ -212,6 +212,23 @@ try {
     const rms=async at=>{const {stdout}=await run('/opt/homebrew/bin/ffmpeg',['-v','error','-ss',String(at),'-i',output,'-t','0.15','-vn','-af','bandpass=f=880:t=h:w=80','-ac','1','-ar','48000','-f','f32le','pipe:1'],{encoding:'buffer'});let energy=0;for(let i=0;i+4<=stdout.length;i+=4)energy+=stdout.readFloatLE(i)**2;return Math.sqrt(energy/(stdout.length/4));};
     assert.ok(await rms(0.75)>await rms(0.15)*3,'Voice track begins after configured 0.5 second offset');
     data=(await request(api+'/production')).body;assert.ok(data.assets.some(a=>a.id===rendered.assetId));
+    const draftSequence=structuredClone(studio.sequence);draftSequence.clips[0].start=0.25;draftSequence.clips[0].end=0.75;
+    const proxy=await request(api+'/sequence/preview',{revision:data.revision,sequence:draftSequence});assert.equal(proxy.status,202);
+    let preview;
+    for(let i=0;i<300;i++){preview=(await request(api+`/sequence/export/${proxy.body.id}`)).body;if(preview.status!=='rendering')break;await new Promise(r=>setTimeout(r,100));}
+    assert.equal(preview.status,'completed',JSON.stringify(preview));assert.equal(preview.assetId,undefined);
+    assert.equal(preview.previewDir,undefined,'Never disclose a server filesystem path');
+    const proxyFile=path.join(directory,'preview.mp4');await writeFile(proxyFile,Buffer.from(await(await fetch(base+preview.url)).arrayBuffer()));
+    const proxyInfo=JSON.parse((await run('/opt/homebrew/bin/ffprobe',['-v','error','-show_streams','-show_format','-of','json',proxyFile])).stdout);
+    assert.ok(Math.abs(Number(proxyInfo.format.duration)-1.5)<0.1,'Preview applies unsaved trims');
+    assert.equal(proxyInfo.streams.find(s=>s.codec_type==='video').width,640);assert.ok(proxyInfo.streams.some(s=>s.codec_type==='audio'));
+    const ranged=await fetch(base+preview.url,{headers:{Range:'bytes=0-63'}});assert.equal(ranged.status,206,'Preview supports browser seeking/range requests');
+    assert.equal((await request(api+'/sequence/preview',{revision:data.revision,sequence:draftSequence})).body.id,proxy.body.id,'Reuse identical preview');
+    const afterPreview=(await request(api+'/production')).body;
+    assert.equal(afterPreview.revision,data.revision,'Preview does not mutate saved project or Library');
+    assert.deepEqual(afterPreview.studio.sequence,studio.sequence,'Draft preview never overwrites saved timeline');
+    assert.equal((await request(api+'/sequence/preview',{revision:data.revision,sequence:{...draftSequence,clips:[{...draftSequence.clips[0],start:-1}]}})).status,400);
+    console.log('Draft preview: frame trims, mixed audio, 640px proxy, HTTP range seek, cache reuse and no catalog mutations passed.');
     const delivery=await fetch(base+api+'/sequence/delivery',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:data.revision})});assert.equal(delivery.status,200);
     const deliveryFile=path.join(directory,'delivery.zip');await writeFile(deliveryFile,Buffer.from(await delivery.arrayBuffer()));
     const manifest=JSON.parse((await run('unzip',['-p',deliveryFile,'manifest.json'])).stdout);assert.equal(manifest.files.length,3);assert.equal(manifest.studio.sequence.audio[0].offset,0.5);

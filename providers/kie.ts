@@ -3,7 +3,7 @@ import { prepareKieInput } from './kie-input';
 import { MODEL_REGISTRY, estimateCost, type Mapping } from '../src/models/registry';
 import { mediaUrls, ProviderError, responseJson, type Job, type ProviderAdapter } from './types';
 const legacyVeo = (mapping?: Mapping) => mapping?.apiVersion !== 'market' && (mapping?.modelId === 'veo-3.1' || mapping?.modelId.startsWith('veo/'));
-export function kieAdapter(key: () => string): ProviderAdapter {
+export function kieAdapter(key: () => string) {
     const request = async (endpoint: string, body?: any) => {
         if (!key()) throw new ProviderError('Configure Kie credentials in Settings.', 401);
         const data = await responseJson(await fetch(`https://api.kie.ai/api/v1/${endpoint}`, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${key()}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(30000) }));
@@ -67,5 +67,10 @@ export function kieAdapter(key: () => string): ProviderAdapter {
         },
         health: async () => { await request('chat/credit'); return { state: 'connected', message: 'Kie credentials verified' }; },
     };
-    return adapter;
+    return { ...adapter, liveCatalog: async () => {
+        const payload = await request('models');
+        if (!Array.isArray(payload.data?.models) || !payload.data.models.length)
+            throw new ProviderError('Kie did not return a usable model catalog.',502);
+        return payload.data.models as unknown[];
+    }};
 }

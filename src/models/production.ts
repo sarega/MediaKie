@@ -15,6 +15,7 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
   for (const [clips, audio] of [[q.clips,false],[q.audio,true]] as const) {
     if (new Set(clips.map(c => c.id)).size !== clips.length) fail();
     for (const c of clips) {
+      if(c?.locked!==undefined&&typeof c.locked!=='boolean')fail();
       const asset = assets.find(a => a.id === c.assetId);
       if (!c || !text(c.id,100) || !c.id || !asset || (audio ? asset.kind !== 'audio' : !['image','video'].includes(asset.kind)) || !Number.isFinite(c.start) || !Number.isFinite(c.end) || c.start < 0 || c.end <= c.start || c.end > 3600 || !Number.isFinite(c.volume) || c.volume < 0 || c.volume > 2) fail();
       if (asset?.metadata.duration && c.end > asset.metadata.duration + 0.05) fail();

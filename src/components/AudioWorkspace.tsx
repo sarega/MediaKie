@@ -1,9 +1,10 @@
 import React, {useEffect, useState} from 'react';
 import {Download, Loader2, Mic2, PanelLeftOpen, PanelRightOpen, Sparkles} from 'lucide-react';
-import type {AIModel, GenerationLog} from '../types';
+import {estimateModelCredits,type AIModel,type GenerationLog} from '../types';
+import {creditShortfall} from '../models/creditBalance';
 
-export function AudioWorkspace({model, latestLog, isSubmitting, onGenerate, onOpenModelPane, onOpenActivityPane, onStartNew}:{
-  model:AIModel; latestLog?:GenerationLog; isSubmitting:boolean;
+export function AudioWorkspace({model, creditBalance, latestLog, isSubmitting, onGenerate, onOpenModelPane, onOpenActivityPane, onStartNew}:{
+  model:AIModel; creditBalance?:number|string|null; latestLog?:GenerationLog; isSubmitting:boolean;
   onGenerate:(text:string, image?:string, video?:string, params?:Record<string,any>)=>void;
   onOpenModelPane:()=>void; onOpenActivityPane:()=>void; onStartNew:()=>void;
 }) {
@@ -18,6 +19,8 @@ export function AudioWorkspace({model, latestLog, isSubmitting, onGenerate, onOp
   const isGemini=model.id.startsWith('google/gemini');
   const voiceParam=model.params?.find(p=>p.key===(isGemini?'voice_name':'voice'));
   useEffect(()=>{setVoice(String(voiceParam?.defaultValue||''));},[model.id]);
+  const estimated = estimateModelCredits(model,{prompt:text.trim()});
+  const shortfall = creditShortfall('kie',estimated,creditBalance);
   const generating=latestLog?.status==='generating';
   const create=()=>{if(text.trim())onGenerate(text,undefined,undefined,isGemini?{voice_name:voice,style:style.trim(),temperature,__policy:'manual',__provider:'kie'}:{voice,stability,similarity_boost:similarity,style:elevenStyle,speed,__policy:'manual',__provider:'kie'});};
   return <div className="flex min-h-0 flex-1 flex-col">
@@ -41,8 +44,9 @@ export function AudioWorkspace({model, latestLog, isSubmitting, onGenerate, onOp
         </div>
         <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
           <div className="flex flex-wrap gap-5">{isGemini?<Range label="Creativity" value={temperature} min={0} max={2} step={.1} onChange={setTemperature}/>:<><Range label="Stability" value={stability} onChange={setStability}/><Range label="Similarity" value={similarity} onChange={setSimilarity}/><Range label="Style" value={elevenStyle} onChange={setElevenStyle}/><Range label="Speed" value={speed} min={.7} max={1.2} step={.05} onChange={setSpeed}/></>}</div>
-          <button onClick={create} disabled={!text.trim()||isSubmitting} className="flex items-center gap-2 rounded-xl bg-violet-500 px-6 py-3 font-medium text-white disabled:opacity-40"><Sparkles className="h-4 w-4"/>{isSubmitting?'Submitting…':'Generate speech'}</button>
+          <button onClick={create} disabled={!text.trim()||isSubmitting} className="flex items-center gap-2 rounded-xl bg-violet-500 px-6 py-3 font-medium text-white disabled:opacity-40"><Sparkles className="h-4 w-4"/>{isSubmitting?'Submitting…':<>{estimated != null && <span className={shortfall !== null?'font-semibold text-red-950':undefined}>{estimated} cr</span>}Generate speech</>}</button>
         </div>
+        {shortfall !== null && <p role="status" className="mt-2 text-right text-xs font-medium text-red-300">Short by {shortfall} Kie credits. Top up or shorten the text.</p>}
       </div>}
     </main>
   </div>;

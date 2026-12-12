@@ -1,3 +1,4 @@
+import {kieCatalogModels,type KieCatalogCheck} from '../src/models/kieCatalog';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Express } from 'express';
@@ -88,6 +89,30 @@ export async function installProviders(app: Express, dataDir: string, assertPubl
     app.post('/api/providers/:provider/check', safe(async (req: any, res: any) => { if (!enabled().includes(req.params.provider))
         throw new Error('Configure this provider first'); res.json(await adapters[req.params.provider as ProviderId].health()); }));
     app.get('/api/models', (_req, res) => res.json({ models: MODEL_REGISTRY }));
+    let catalogAccount = '';
+    let catalogCache: KieCatalogCheck | undefined;
+    let catalogRequest: Promise<KieCatalogCheck> | undefined;
+    app.get('/api/providers/kie/catalog-updates', safe(async (req: any, res: any) => {
+        const account = kieKey();
+        if (!account) throw new ProviderError('Configure a Kie API key to check the live catalog.',401);
+        if (catalogAccount !== account) {
+            catalogAccount = account;
+            catalogCache = undefined;
+            catalogRequest = undefined;
+        }
+        if (catalogCache && req.query.refresh !== '1' && Date.now()-Date.parse(catalogCache.checkedAt) < 300000)
+            return res.json(catalogCache);
+        catalogRequest ??= adapters.kie.liveCatalog().then(rows => {
+            const models = kieCatalogModels(rows);
+            if (!models.length) throw new ProviderError('Kie returned no recognized media models.',502);
+            const supportedIds = [...new Set(MODEL_REGISTRY.filter(model => !model.unavailableReason)
+                .flatMap(model => model.mappings.filter(mapping => mapping.provider === 'kie').map(mapping => mapping.modelId)))];
+            const result = {checkedAt:new Date().toISOString(),models,supportedIds};
+            if (account === catalogAccount) catalogCache = result;
+            return result;
+        }).finally(() => {if (account === catalogAccount) catalogRequest = undefined;});
+        return res.json(await catalogRequest);
+    }));
     function choose(body: any) {
         const model = findModel(body.logicalModel);
         if (!model)

@@ -1,5 +1,6 @@
+import {happyWanFileType,happyWanKind,isHappyWan} from './models/happywan';
 import {decompositionModelId,veoTierIsRetired} from './models/december';
-import {draftPricing,pricingMediaMetadata,readMediaMetadata} from './models/mediaMetadata';
+import {draftPricing,pricingMediaMetadata,readMediaMetadata,validateHappyWanMedia} from './models/mediaMetadata';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -30,7 +31,7 @@ import { pollKieTask } from './lib/kieTaskPolling';
 import { Download, Edit3, FolderOpen, PanelRightClose, Plus, Trash2, Wallet, X } from 'lucide-react';
 
 const arrayUrlParams = new Set(['image_urls', 'input_urls', 'image_input', 'mask_url', 'image_references', 'reference_image_urls', 'reference_video_urls', 'reference_audio_urls', 'video_urls', 'keyframe_urls']);
-type SourceAsset = { id: string; type: 'image' | 'video' | 'audio'; url: string; label?: string; parameterKey?: string; imageRole?: ImageInputRole };
+type SourceAsset = { id: string; type: 'image' | 'video' | 'audio'; url: string; label?: string; parameterKey?: string; imageRole?: ImageInputRole; replaceInputs?: boolean };
 type PaneSide = 'left' | 'right';
 
 const logKey = (projectId: string, id: string) => `${projectId}:${id}`;
@@ -805,11 +806,35 @@ export default function App() {
     try {
       const headers = getKieHeaders();
       const routing = {policy:params?.__policy || 'auto',provider:params?.__provider};
+      const happyWan = isHappyWan(generationModel.id);
+      if (happyWan) {
+        const wire = params || {};
+        const references = wire.reference_image_urls?.length || wire.reference_video_urls?.length || wire.reference_audio_urls?.length;
+        if (references && (wire.first_frame_url || wire.last_frame_url))
+          throw new Error('Use first/last frames or reference media in one task.');
+        await validateHappyWanMedia(params,params.__sourceVideoMetadata);
+      }
       const selection = await jsonRequest('/api/generation/estimate',{logicalModel:resolveModel(generationModel).logicalId,input:{prompt:prompt.trim(),...params},sourceType,sourceDuration:params?.__sourceDuration,...routing});
 
       // Helper to upload base64 to our server which proxies to tmpfiles for a public URL
-      const getPublicUrl = async (dataUrl: string) => {
+      const getPublicUrl = async (dataUrl: string, paramKey?:string) => {
         if (!dataUrl) return dataUrl;
+        const kind = happyWan && paramKey ? happyWanKind(paramKey) : undefined;
+        if (kind && /^(blob:|data:|\/library\/|\/projects\/)/.test(dataUrl)) {
+          const source = await fetch(dataUrl);
+          if (!source.ok) throw new Error('Unable to read reference media.');
+          const file = await source.blob();
+          const type = happyWanFileType(kind,file.type,new URL(dataUrl,window.location.href).pathname);
+          if (!type) throw new Error(`Unsupported reference ${kind} format.`);
+          const response = await fetch('/api/uploads/happywan/'+kind,{method:'POST',headers:{'Content-Type':type},body:file});
+          if (response.status !== 404) {
+            const result = await response.json();
+            if (!response.ok || !result.url) throw new Error(result.error || 'Reference upload failed.');
+            return result.url as string;
+          }
+          // An older local server can still upload a captured frame through its Base64 route.
+          if (file.size > 30*1024*1024) throw new Error('Restart MediaKie to enable large reference uploads.');
+        }
         let uploadDataUrl = dataUrl;
 
         if (!uploadDataUrl.startsWith('data:') && (uploadDataUrl.startsWith('/library/') || uploadDataUrl.startsWith('/projects/') || uploadDataUrl.startsWith('blob:'))) {
@@ -858,10 +883,16 @@ export default function App() {
       for (const [key, value] of Object.entries(params || {})) {
         if (key.startsWith('__') || value === '' || value === null || value === undefined) continue;
         const shouldResolveMediaUrl = fileParamKeys.has(key);
+        const resolve = (item:unknown) => typeof item === 'string' ? getPublicUrl(item,key) : item;
+        let batch:unknown[] | undefined;
+        if (happyWan && shouldResolveMediaUrl && Array.isArray(value)) {
+          batch = [];
+          for (let start=0; start<value.length; start+=3) batch.push(...await Promise.all(value.slice(start,start+3).map(resolve)));
+        }
         const normalizedValue = shouldResolveMediaUrl && Array.isArray(value)
-          ? await Promise.all(value.map((item) => typeof item === 'string' ? getPublicUrl(item) : item))
+          ? batch ?? await Promise.all(value.map(resolve))
           : typeof value === 'string' && (value.startsWith('data:') || shouldResolveMediaUrl)
-            ? await getPublicUrl(value)
+            ? await getPublicUrl(value,key)
             : value;
         normalizedParams[key] = arrayUrlParams.has(key) && !(generationModel.id === 'nano-banana-3' && key === 'mask_url') && !Array.isArray(normalizedValue)
           ? [normalizedValue]
@@ -1018,14 +1049,15 @@ export default function App() {
 
   const chooseWorkflow = (next:Workflow, openBrowser = false) => {
     const candidates=SUPPORTED_MODELS.filter(m=>supportsWorkflow(m,next)&&!m.unavailableReason&&(next!=='tools'||m.category.includes('video')===selectedModel.category.includes('video')));
-    const candidate=candidates.find(m=>m.familyId&&m.familyId===selectedModel.familyId)||candidates.find(m=>m.provider===selectedModel.provider)||candidates[0];
+    const currentHappyWan = isHappyWan(selectedModel.id) ? candidates.find(m=>modelKey(m)===modelKey(selectedModel)) : undefined;
+    const candidate=currentHappyWan||candidates.find(m=>m.familyId&&m.familyId===selectedModel.familyId)||candidates.find(m=>m.provider===selectedModel.provider)||candidates[0];
     setWorkflow(next);
     if(candidate){selectModel(candidate,next);setPage(candidate.category==='text-to-audio'?'Audio':candidate.category.includes('video')?'Video':'Image');}
     if(next==='text-to-video'||next==='text-to-image')setSourceAsset(null);
-    else if(candidate&&sourceAsset?.type==='image') {
+    else if(candidate&&!currentHappyWan&&sourceAsset?.type==='image') {
       const role = next === 'reference' ? 'reference' : sourceAsset.imageRole === 'last' || imageInputRole(sourceAsset.parameterKey || '') === 'last' ? 'last' : 'first';
       const target = imageDestination(candidate, role);
-      setSourceAsset(target ? {...sourceAsset, id:crypto.randomUUID(), parameterKey:target.param?.key, imageRole:role} : null);
+      setSourceAsset(target ? {...sourceAsset, id:crypto.randomUUID(), parameterKey:target.param?.key, imageRole:role, replaceInputs:false} : null);
     }
     if(openBrowser)openPane('left');
   };
@@ -1054,11 +1086,26 @@ export default function App() {
       parameterKey: asset.kind === 'audio' || !(asset.kind === 'image' ? candidate.supportsImageUpload : candidate.supportsVideoUpload) ? parameter?.key : undefined});
     setInspected(null);
   };
+  const chooseModelFromPicker = (model:AIModel,nextWorkflow:Workflow) => {
+    const role = sourceAsset?.imageRole || (sourceAsset?.parameterKey ? imageInputRole(sourceAsset.parameterKey) : undefined);
+    const target = role ? imageDestination(model, role) : undefined;
+    if (sourceAsset?.type === 'image' && role && !target) {
+      alert(`This model does not accept the selected ${role === 'last' ? 'end frame' : role + ' image'}. Choose a compatible model or start a new creation.`);
+      return false;
+    }
+    selectModel(model,target?.workflow || nextWorkflow);
+    setPage(model.category === 'text-to-audio' ? 'Audio' : model.category.includes('video') ? 'Video' : 'Image');
+    if (sourceAsset?.type === 'image') {
+      setSourceAsset({...sourceAsset,id:crypto.randomUUID(),parameterKey:target?.param?.key || (!role ? firstImageParameter(model,nextWorkflow)?.key : undefined),replaceInputs:false});
+    }
+    closePane('left');
+    return true;
+  };
   return (
     <div className="flex h-screen bg-neutral-950 text-neutral-100 font-sans overflow-hidden">
       <aside className="flex w-20 sm:w-48 shrink-0 flex-col border-r border-neutral-800 bg-neutral-900/60 p-3">
         <div className="px-2 py-5 font-semibold text-violet-300"><span className="sm:hidden">Kai</span><span className="hidden sm:inline">Kai Media Studio</span></div>
-        <nav className="flex flex-col gap-2">{['Home','Image','Video','Audio','Layers','Studio','Library','Projects','Settings'].map(item => <button key={item} onClick={() => {
+        <nav className="flex flex-col gap-2">{['Home','Image','Video','Video Editor','Audio','Layers','Studio','Library','Projects','Settings'].map(item => <button key={item} onClick={() => {
           if(item === 'Settings') {setShowSettings(true);return;}
           if(item === 'Image' || item === 'Video' || item === 'Audio')openCreationSection(item.toLowerCase() as StudioSection);else setPage(item);
         }} className={`text-left rounded-xl px-2 sm:px-3 py-3 text-xs sm:text-sm ${page===item ? 'bg-violet-500/15 text-violet-300':'text-neutral-400 hover:bg-neutral-800'}`}>{item}</button>)}</nav>
@@ -1071,17 +1118,14 @@ export default function App() {
           <div className="hidden p-2 text-xs text-neutral-500 sm:block">{currentProject?.name || 'Creative workspace'}</div>
         </div>
       </aside>
-      {leftPaneOpen && <ModelBrowser modality={page === 'Image' ? 'image' : page === 'Video' ? 'video' : page === 'Audio' ? 'audio' : undefined} initialWorkflow={workflow} hasReference={!!sourceAsset} onClose={()=>closePane('left')} onSelect={(model,nextWorkflow)=>{
-        const role = sourceAsset?.imageRole || (sourceAsset?.parameterKey ? imageInputRole(sourceAsset.parameterKey) : undefined);
-        const target = role ? imageDestination(model, role) : undefined;
-        if (sourceAsset?.type === 'image' && role && !target) {alert(`This model does not accept the selected ${role === 'last' ? 'end frame' : role + ' image'}. Choose a compatible model or start a new creation.`); return;}
-        selectModel(model, target?.workflow || nextWorkflow);setPage(model.category==='text-to-audio'?'Audio':model.category.includes('video')?'Video':'Image');
-        if(sourceAsset?.type==='image')setSourceAsset({...sourceAsset,id:crypto.randomUUID(),parameterKey:target?.param?.key || (!role ? firstImageParameter(model,nextWorkflow)?.key : undefined)});
-        closePane('left');
-      }}/>}
+      {leftPaneOpen && <ModelBrowser modality={page === 'Image' ? 'image' : page === 'Video' ? 'video' : page === 'Audio' ? 'audio' : undefined} initialWorkflow={workflow} hasReference={!!sourceAsset} onClose={()=>closePane('left')} onSelect={chooseModelFromPicker}/>}
       {/* Main Workspace */}
       <div className="flex-1 flex flex-col min-w-0 bg-neutral-950 relative">
-        {page==='Layers' ? (currentProjectId && currentProjectId === loadedProjectId ? <LayerEditor key={currentProjectId} projectId={currentProjectId} logs={logs} onGenerate={handleGenerate} isSubmitting={isCreateTaskPending}/> : <p className="p-5">Open a project to use Layers.</p>) : ['Home','Library','Projects','Studio'].includes(page) ? <div className="overflow-y-auto flex-1 p-5 sm:p-10">
+        {page === 'Video Editor' ? (
+          currentProjectId && loadedProjectId === currentProjectId && historyLoaded
+            ? <div key={currentProjectId} className="flex-1 overflow-y-auto p-3"><ProductionStudio projectId={currentProjectId} logs={logs} onGenerate={handleGenerate} editOnly/></div>
+            : <p className="p-5">{currentProjectId ? 'Loading project…' : 'Open a project to use Video Editor.'}</p>
+        ) : page==='Layers' ? (currentProjectId && currentProjectId === loadedProjectId ? <LayerEditor key={currentProjectId} projectId={currentProjectId} logs={logs} onGenerate={handleGenerate} isSubmitting={isCreateTaskPending}/> : <p className="p-5">Open a project to use Layers.</p>) : ['Home','Library','Projects','Studio'].includes(page) ? <div className="overflow-y-auto flex-1 p-5 sm:p-10">
           <div className="flex items-center justify-between mb-8"><h1 className="text-2xl font-semibold">{page === 'Home' ? 'What will you create today?' : page}</h1><button className="text-sm text-neutral-400" onClick={()=>openPane('right')}>Activity · {logs.filter(l=>l.status==='generating').length}</button></div>
           {page === 'Home' && <div className="grid sm:grid-cols-3 gap-4 mb-10">{(['Image','Video','Audio'] as const).map(item=><button key={item} className="text-left p-7 rounded-2xl border border-violet-500/20 bg-gradient-to-br from-violet-500/15 to-neutral-900" onClick={()=>openCreationSection(item.toLowerCase() as StudioSection)}><h2 className="text-xl">Create {item}</h2><p className="text-sm text-neutral-400 mt-2">{item==='Image'?'Explore a visual idea, edit or build a reference.':item==='Video'?'Bring a scene or still image to life.':'Turn a script into directed speech.'}</p></button>)}</div>}
           {page === 'Home' && <section className="mb-8"><div className="flex justify-between mb-3"><h2 className="text-neutral-300">Your projects</h2><button className="text-violet-300 text-sm" onClick={()=>setProjectDialog({mode:'create',name:'New project'})}>+ New project</button></div><div className="flex gap-3 flex-wrap">{projects.map(p=><button key={p.id} className={`rounded-lg border px-4 py-3 text-sm ${p.id===currentProjectId?'border-violet-500 text-violet-200':'border-neutral-800'}`} onClick={()=>setCurrentProjectId(p.id)}>{p.name}</button>)}</div></section>}
@@ -1100,7 +1144,7 @@ export default function App() {
           }}/></div> : <p className="text-neutral-500">{currentProjectId ? 'Loading project…' : 'Open a project to use its library.'}</p>}</>}
           {page === 'Home' && <><h2 className="mb-4 text-neutral-300">Recent generations</h2><LibraryGallery logs={logs} onInspect={log=>{setActiveLogId(log.id);setInspected(log);}} onAnimate={log=>animateImage(log)} onReference={log=>animateImage(log,true)} onDelete={handleDeleteLogs} onExport={handleExportLogs}/></>}
           {page==='Home' && <p className="text-xs text-neutral-500 mt-8">{logs.length} generations in this project</p>}
-        </div> : page==='Audio' ? <AudioWorkspace model={selectedModel} latestLog={activeLog} isSubmitting={isCreateTaskPending} onGenerate={handleGenerate} onOpenModelPane={()=>openPane('left')} onOpenActivityPane={()=>openPane('right')} onStartNew={()=>setActiveLogId(null)}/> : <MediaWorkspace
+        </div> : page==='Audio' ? <AudioWorkspace creditBalance={credits} model={selectedModel} latestLog={activeLog} isSubmitting={isCreateTaskPending} onGenerate={handleGenerate} onOpenModelPane={()=>openPane('left')} onOpenActivityPane={()=>openPane('right')} onStartNew={()=>setActiveLogId(null)}/> : <MediaWorkspace
           projectId={currentProjectId}
           projectLogs={logs}
           onEditSegment={(taskId,index) => {
@@ -1113,6 +1157,7 @@ export default function App() {
           onUseVideoFrame={handleGrabVideoFrame}
           onUseImage={url => setTransferImage(url)}
           workflow={workflow}
+          creditBalance={credits}
           onWorkflowChange={chooseWorkflow}
           selectedModel={selectedModel} 
           autoplayVideos={autoplayVideos}
@@ -1122,6 +1167,7 @@ export default function App() {
           sourceAsset={sourceAsset}
           isCompactLayout={isCompactLayout}
           onOpenModelPane={() => openPane('left')}
+          onSelectModel={chooseModelFromPicker}
           onOpenActivityPane={() => openPane('right')}
           onRevealFile={handleRevealFile}
           remix={remix}
@@ -1322,7 +1368,9 @@ export default function App() {
         const target = imageDestination(model, role);
         if (!target) return;
         selectModel(model, target.workflow); setPage(model.category.includes('video') ? 'Video' : 'Image');
-        setSourceAsset({id: crypto.randomUUID(), type: 'image', url: transferImage, parameterKey: target.param?.key, imageRole: role, label: role});
+        setSourceAsset({id: crypto.randomUUID(), type: 'image', url: transferImage, parameterKey: target.param?.key, imageRole: role, label: role,
+          replaceInputs: isHappyWan(model.id) && role === 'first'});
+        setRemix(null);
         setTransferImage(null); setInspected(null); setRightPaneOpen(false);
       }}/>}
     </div>

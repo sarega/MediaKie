@@ -37,7 +37,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.5.0`
+Current version: `2.6.0`
 
 ## What is included
 
@@ -114,6 +114,13 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.6.0 — 2026-12-12
+
+- Dedicated Video Editor with Library source preview and drag-and-drop, clip inspector, and a full-width timeline with thumbnails and a draggable master playhead.
+- Clip-edge trim, split, copy/cut/paste, removal without deleting Library originals, position locks, and undo/redo.
+- Continuous mixed-audio proxy playback and timeline scrubbing across clip boundaries.
+- Kie catalog and quick model selection updates, balance display, and HappyWan source/frame handoff fixes.
 
 ### 2.5.0 — 2026-12-11
 
