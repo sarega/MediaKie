@@ -37,7 +37,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.7.0`
+Current version: `2.7.1`
 
 ## What is included
 
@@ -114,6 +114,11 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.7.1 — 2026-12-12
+
+- Video Editor autosaves to the project after 1.5 seconds without edits. The status distinguishes a saved project from a retained browser draft.
+- Project Library defaults to newest first, with oldest and filename sort options, searchable filenames, and creation dates.
 
 ### 2.7.0 — 2026-12-12
 

@@ -21,6 +21,8 @@ const button = 'rounded-lg border border-neutral-700 px-2 py-1.5 text-xs hover:b
 export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAppendApproved}:Props) {
   const [libraryOpen,setLibraryOpen]=useState(()=>{try{return localStorage.getItem('mediakie-editor-library-collapsed')!=='1';}catch{return true;}});
   const [query,setQuery] = useState('');
+  const [sort,setSort]=useState('newest');
+  const filename=(asset:ProductionAsset)=>asset.url.split(/[?#]/)[0].split('/').at(-1)||asset.name;
   const [kind,setKind] = useState<AssetKind|'all'>('all');
   const [previewId,setPreviewId] = useState('');
   const [libraryPreview,setLibraryPreview]=useState<ProductionAsset|null>(null);
@@ -73,7 +75,8 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
     <dt>Duration</dt><dd>{source.duration!=null?`${source.duration.toFixed(2)} s`:'—'}</dd>
   </dl>;
   const matches = assets.filter(asset=>(kind==='all'||asset.kind===kind) &&
-    [asset.name,asset.kind,asset.source,...asset.tags].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+    [asset.name,filename(asset),asset.kind,asset.source,...asset.tags].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+    .sort((a,b)=>sort==='filename'?filename(a).localeCompare(filename(b),undefined,{numeric:true}):sort==='oldest'?a.createdAt.localeCompare(b.createdAt):b.createdAt.localeCompare(a.createdAt));
   const duration = sequence.clips.reduce((sum,clip)=>sum+clip.end-clip.start,0);
   const canvasWidth=Math.max(760,duration*zoom+120);
   const ruler=timelineRuler(canvasWidth/zoom,zoom);
@@ -316,6 +319,7 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
       <h3 className="mb-3 font-medium">Project Library</h3>
       <div className="mb-3 flex flex-wrap gap-2">
         <input className={`${field} min-w-28 flex-1`} aria-label="Search project library" placeholder="Search library" value={query} onChange={event=>setQuery(event.target.value)}/>
+        <select className={field} aria-label="Sort Project Library" value={sort} onChange={e=>setSort(e.target.value)}><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="filename">Filename A–Z</option></select>
         <select className={field} aria-label="Filter library media" value={kind} onChange={event=>setKind(event.target.value as typeof kind)}>
           <option value="all">All media</option><option value="video">Video</option><option value="image">Images</option><option value="audio">Audio</option>
         </select>
@@ -326,6 +330,8 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
           <MediaThumbnail alt="" url={asset.url} type={asset.kind} className="h-12 w-16 shrink-0 rounded object-cover"/>
           <div className="min-w-0 flex-1">
             <p className="line-clamp-2 break-words text-xs" title={asset.name}>{asset.name}</p>
+            <p className="truncate text-xs text-neutral-400" title={filename(asset)}>{filename(asset)}</p>
+            {asset.createdAt&&<time className="text-[11px] text-neutral-400" dateTime={asset.createdAt}>{new Date(asset.createdAt).toLocaleString()}</time>}
           </div>
           </button><div className="grid shrink-0 gap-1"><button type="button" className={button} title="Add to timeline" aria-label={`Add ${asset.name} to timeline`} onClick={()=>void addAt(asset)}>＋</button><RevealInFinder compact url={asset.url} projectId={projectId} className={button}/></div>
         </li>)}

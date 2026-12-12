@@ -24,6 +24,7 @@ export function ProductionStudio({projectId,logs,onGenerate,editOnly=false}:Prop
   const [status,setStatus] = useState('');
   const [exportJob,setExportJob] = useState<any>(()=>{try{return JSON.parse(sessionStorage.getItem(`mediakie-render:${projectId}`)||'null');}catch{return null;}});
   const dirtyRef = useRef(false);
+  const editCounter=useRef(0);
   const alive = useRef(true);
   const running = useRef(false);
   const loadCounter = useRef(0);
@@ -41,7 +42,7 @@ export function ProductionStudio({projectId,logs,onGenerate,editOnly=false}:Prop
         JSON.stringify(draft.savedStudio)!==JSON.stringify(next.studio ?? null);
       setData(conflict ? {...next,revision:draft.revision,studio:draft.savedStudio ?? undefined} : next);
       setStudio(draft?.studio||next.studio||emptyStudio());setDirty(!!draft?.studio);dirtyRef.current=!!draft?.studio;
-      setError(conflict?'Restored unsaved draft; project changed. Copy your edits before reloading.':'');setStatus(draft?.studio?'Unsaved draft restored':'');
+      setError(conflict?'Restored unsaved draft; project changed. Copy your edits before reloading.':'');setStatus(draft?.studio?'Unsaved draft restored':next.studio?'Saved project loaded':'');
     }}
     catch(e:any){if(alive.current && token === loadCounter.current)setError(e.message);}
   };
@@ -85,16 +86,27 @@ export function ProductionStudio({projectId,logs,onGenerate,editOnly=false}:Prop
     timer=setTimeout(poll,1000);return()=>{active=false;clearTimeout(timer);};
   },[exportJob?.id,exportJob?.status]);
   useEffect(()=>{const handler=(e:BeforeUnloadEvent)=>{if(dirty){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',handler);return()=>window.removeEventListener('beforeunload',handler);},[dirty]);
-  const change = (next:StudioData) => {dirtyRef.current=true;setStudio(next);setDirty(true);setStatus('Unsaved changes');};
+  const change = (next:StudioData) => {++editCounter.current;dirtyRef.current=true;setStudio(next);setDirty(true);setStatus('Unsaved changes');};
   const save = async () => {
     if(!data)throw new Error('Load a project first');
+    const edit=editCounter.current;
+    setStatus('Saving…');
     const next = await request('/studio',{revision:data.revision,studio});
-    if(alive.current){setData(next);setDirty(false);dirtyRef.current=false;sessionStorage.removeItem(draftKey);setStatus('Saved');} return next as ProductionLibrary;
+    if(alive.current){
+      setData(next);
+      if(edit===editCounter.current){setDirty(false);dirtyRef.current=false;try{sessionStorage.removeItem(draftKey);}catch{}setStatus('Saved to project');}
+    }
+    return next as ProductionLibrary;
   };
   const act = async (task:()=>Promise<unknown>) => {
     if(running.current)return;running.current=true;++loadCounter.current;setBusy(true);setError('');
-    try{await task();}catch(e:any){if(alive.current)setError(e.message);}finally{running.current=false;if(alive.current)setBusy(false);}
+    try{await task();}catch(e:any){if(alive.current){setError(e.message);if(dirtyRef.current)setStatus('Not saved · draft retained');}}finally{running.current=false;if(alive.current)setBusy(false);}
   };
+  useEffect(()=>{
+    if(!editOnly||!dirty||!data||error)return;
+    const timer=setTimeout(()=>void act(save),1500);
+    return()=>clearTimeout(timer);
+  },[editOnly,dirty,studio,data?.revision,error]);
   const exportSequence = async (delivery=false,profile='standard') => {
     const saved=await save();
     const response=await fetch(base+(delivery?'/sequence/delivery':'/sequence/export'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:saved.revision,profile})});

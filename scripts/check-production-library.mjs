@@ -200,6 +200,10 @@ try {
     studio.sequence.clips=[{id:'clip1',assetId:video.id,start:0,end:1,volume:0.5,shotId:'shot-0'},{id:'clip2',assetId:blue.id,start:1,end:2,volume:0.5,shotId:'shot-1'}];
     studio.sequence.audio=[{id:'audio1',assetId:audio.id,start:0,end:1,offset:0.5,volume:0.25,muted:false}];
     data=(await studioSave()).body;assert.equal((await remove([video.id])).status,409,'Saved sequence protects source media');
+    const savedTimeline=structuredClone(data.studio.sequence);
+    await stop();await start();
+    data=(await request(api+'/production')).body;
+    assert.deepEqual(data.studio.sequence,savedTimeline,'Timeline saved through the autosave API survives server restart');
     const render=await request(api+'/sequence/export',{revision:data.revision});assert.equal(render.status,202);
     let rendered;
     for(let i=0;i<300;i++){rendered=(await request(api+`/sequence/export/${render.body.id}`)).body;if(rendered.status!=='rendering')break;await new Promise(r=>setTimeout(r,100));}

@@ -157,6 +157,12 @@ async function run() {
   data = {...data,revision:data.revision+1};
   show();
   await until(()=>host.querySelector('[data-testid="timeline-clip"]')?.textContent?.includes('Imported B'),'Editor did not restore its draft');
+  await until(()=>host.textContent?.includes('Saved to project'),'Autosave did not persist the restored draft');
+  if(sessionStorage.getItem('mediakie-studio-draft:sequence-test'))throw new Error('Saved draft was not cleared');
+  root.render(<p>Another workspace</p>);
+  await until(()=>!host.querySelector('[data-testid="timeline-clip"]'),'Editor did not unmount after autosave');
+  show();
+  await until(()=>host.textContent?.includes('Saved project loaded')&&host.querySelectorAll('[data-testid="timeline-clip"]').length===2,'Saved timeline did not reopen without a browser draft');
   host.querySelector<HTMLElement>('header summary')!.click();
   await click('Export MP4 + audio');
   await until(()=>host.querySelector('a[download]')?.getAttribute('href')==='/library/output.mp4','Export did not offer an optional copy');
