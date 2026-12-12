@@ -240,7 +240,22 @@ try {
     for(let i=0;i<100;i++){const j=(await request(api+`/sequence/export/${missing.body.id}`)).body;if(j.status!=='rendering'){assert.equal(j.status,'failed');assert.match(j.error,/unavailable/);break;}await new Promise(r=>setTimeout(r,50));}
     assert.equal((await request(api+'/production')).body.assets.length,data.assets.length,'No partial output after failed render');
     ffmpegOverride=undefined;await stop();await start();assert.equal((await request(api+`/sequence/export/${missing.body.id}`)).status,404,'Render tracking explicitly does not survive restart');
-    console.log('Studio: 2 scenes / 8 shots, restart, approvals, deletion guards, saved edits, real MP4/audio render, delivery manifest and cancellation passed.');
+    for(const [profile,extension,videoCodec,audioCodec] of [['high','mp4','h264','aac'],['prores-lt','mov','prores','pcm_s24le']]){
+      const {revision}=(await request(api+'/production')).body;
+      const start=await request(api+'/sequence/export',{revision,profile});assert.equal(start.status,202);
+      let outputJob;
+      for(let i=0;i<300;i++){outputJob=(await request(api+`/sequence/export/${start.body.id}`)).body;if(outputJob.status!=='rendering')break;await new Promise(r=>setTimeout(r,100));}
+      assert.equal(outputJob.status,'completed',JSON.stringify(outputJob));
+      assert.ok(outputJob.url.endsWith('.'+extension));
+      const file=path.join(directory,`quality-${profile}.${extension}`);
+      const media=await fetch(base+outputJob.url);assert.equal(media.status,200);
+      await writeFile(file,Buffer.from(await media.arrayBuffer()));
+      const {stdout}=await run('/opt/homebrew/bin/ffprobe',['-v','error','-show_entries','stream=codec_name,profile','-of','json',file]);
+      const streams=JSON.parse(stdout).streams;
+      assert.ok(streams.some(s=>s.codec_name===videoCodec&&(profile!=='prores-lt'||s.profile==='LT')));
+      assert.ok(streams.some(s=>s.codec_name===audioCodec));
+    }
+    console.log('Studio: standard MP4, high quality MP4 and ProRes LT render checks passed.');
   }catch(e){if(e.code==='ENOENT')console.log('Studio render skipped: FFmpeg unavailable');else throw e;}
 
   const before = await readFile(libraryFile,'utf8');

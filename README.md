@@ -37,7 +37,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.6.0`
+Current version: `2.7.0`
 
 ## What is included
 
@@ -114,6 +114,13 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.7.0 — 2026-12-12
+
+- Timeline play/pause controls with Space, and clipboard insertion at the playhead.
+- Resizable Project Library, selection highlighting, compact actions, Finder reveal, and source resolution, FPS, format, and duration. Output FPS is displayed separately.
+- Auto Match Previous Clip defaults on with a per-clip override; matched scale is applied in rendered preview and export.
+- Export adds High Quality H.264 MP4 and ProRes LT MOV. Completed exports show Reveal in Finder; downloading a copy is optional. Local rendering requires FFmpeg and ffprobe.
 
 ### 2.6.0 — 2026-12-12
 

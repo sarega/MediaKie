@@ -13,7 +13,7 @@ export interface ProductionAsset {
   generationLogId?: string;
   outputIndex?: number;
   sequenceManifestUrl?: string;
-  metadata: {mimeType?: string; bytes?: number; width?: number; height?: number; duration?: number};
+  metadata: {mimeType?: string; bytes?: number; width?: number; height?: number; duration?: number; fps?: number; codec?: string};
 }
 export interface ProductionLibrary {
   schemaVersion: 1;
@@ -28,7 +28,7 @@ export interface ProductionShot {
   modelId: string; category: string; settings: Record<string, unknown>;
   inheritReferences?: boolean; takeNotes?: Record<string,string>;
 }
-export interface SequenceClip {id: string; assetId: string; start: number; end: number; volume: number; shotId?: string; locked?: boolean;}
+export interface SequenceClip {id: string; assetId: string; start: number; end: number; volume: number; shotId?: string; locked?: boolean; matchPrevious?: boolean;}
 export interface SequenceAudio extends SequenceClip {offset: number; muted: boolean;}
 export interface ProductionStudio {
   brief: string; look: string; defaultReferenceAssetIds: string[];

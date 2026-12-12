@@ -42,3 +42,11 @@ const upscale=MODEL_REGISTRY.find(m=>m.id==='pixverse-v6/extend')!;
 assert.doesNotThrow(()=>shotRequest(emptyStudio(),{...shot,action:'',camera:'',lighting:'',dialogue:'',modelId:upscale.id,category:upscale.category,settings:defaultsFor(upscale),referenceAssetIds:[video.id]},[video]),'Promptless video tools should accept a reference without shot action');
 assert.throws(()=>shotRequest(studio,{...shot,referenceAssetIds:['missing']},[asset]),/reference.*unavailable/i);
 console.log('Production directions, default/reference compatibility, H3 resolution costs and sequence validation passed.');
+import {matchPreviousScale,matchSize} from '../providers/sequence-match';
+const sample=(scale:number)=>Buffer.from(Array.from({length:matchSize**2},(_,i)=>{
+  const x=(i%matchSize-matchSize/2)/scale,y=(Math.floor(i/matchSize)-matchSize/2)/scale;
+  return Math.round(127+60*Math.sin(x*0.43)+60*Math.cos(y*0.37));
+}));
+assert.equal(matchPreviousScale(sample(1),sample(1)),1);
+assert.ok(Math.abs(matchPreviousScale(sample(1),sample(1.01))-0.99)<=0.0025);
+assert.equal(matchPreviousScale(sample(1),Buffer.alloc(matchSize**2)),1);

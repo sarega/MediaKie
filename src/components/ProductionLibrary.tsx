@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Download, Upload, X, Trash2} from 'lucide-react';
 import {ASSET_ROLES, type ProductionAsset, type ProductionLibrary as LibraryData} from '../models/assets';
+import {RevealInFinder} from './RevealInFinder';
 import type {GenerationLog} from '../types';
 import {MediaThumbnail} from './MediaThumbnail';
 
@@ -142,6 +143,7 @@ export function ProductionLibrary({projectId, logs, onUse, onUseVideoFrame, onHi
         <input type="checkbox" checked={selected.includes(asset.id)} onChange={() => toggle(asset.id)} disabled={busy} aria-label={`Select ${asset.name}`} className="absolute left-3 top-3 z-10 h-5 w-5 accent-violet-500"/>
         <button onClick={() => open(asset)} className="block w-full text-left" aria-label={`Open ${asset.name}`}><MediaThumbnail url={asset.url} type={asset.kind} alt={asset.name}/><div className="p-3"><p className="truncate text-sm">{asset.name}</p><p className="mt-1 text-xs text-neutral-500">{asset.role} · {asset.source}</p><p className="mt-1 truncate text-xs text-neutral-400">{asset.tags.join(' · ')}</p></div></button>
         {(asset.kind === 'image' || asset.kind === 'video') && <div className="border-t border-neutral-800 p-2"><button className="w-full rounded bg-violet-500/15 py-2 text-xs text-violet-200" onClick={() => onUse(asset, 'send')}>{asset.kind === 'video' ? 'Use video frame…' : 'Send image to model…'}</button></div>}
+        <RevealInFinder url={asset.url} projectId={projectId} className="m-2 rounded border border-neutral-700 px-2 py-1 text-xs hover:bg-neutral-800"/>
       </article>)}</div>}
     {detail && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-6" role="dialog" aria-modal="true" aria-label="Asset details" onKeyDown={e => {
       if(e.key === 'Escape' && !busy) setDetail(null);

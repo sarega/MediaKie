@@ -29,7 +29,7 @@ globalThis.fetch = async (url,init)=>{
     return Response.json({id:'test-render',status:'rendering',progress:0});
   }
   if(path.endsWith('/sequence/preview')){previewRequests++;return Response.json({id:'preview-render',status:'completed',progress:100,url:SEQUENCE_PREVIEW_URL});}
-  if(path.endsWith('/export/test-render'))return Response.json({id:'test-render',status:'completed',progress:100,url:'/output.mp4'});
+  if(path.endsWith('/export/test-render'))return Response.json({id:'test-render',status:'completed',progress:100,url:'/library/output.mp4'});
   return new Response(null,{status:404});
 };
 
@@ -65,6 +65,8 @@ async function run() {
   await until(()=>host.querySelector('aside'),'Library did not reopen');
   await click('Preview Generated A');
   await until(()=>host.querySelector('[data-testid="library-source-preview"] video[controls]'),'Library source preview is not independently playable');
+  if(!host.querySelector('[aria-label="Source details"]')?.textContent?.includes('Source FPS'))throw new Error('Source metadata panel is missing');
+  if(!host.textContent?.includes('MP4 output · 720p · 24 fps'))throw new Error('Export FPS is not visible');
   if(host.querySelector('[data-testid="timeline-clip"]'))throw new Error('Previewing a Library asset added it to the timeline');
   await click('Back to timeline');
   await click('Add Generated A to timeline');
@@ -98,7 +100,7 @@ async function run() {
   await scrub(1);
   await until(()=>host.querySelector('[data-testid="timeline-scrub-preview"]')?.getAttribute('data-asset-id')==='blue','Scrub did not return to first clip');
   if(previewRequests>0||host.querySelector<HTMLInputElement>('[aria-label="Timeline playhead"]')?.max!=='5')throw new Error('Scrub requires a render or uses a clip duration instead of total duration');
-  await click('Play timeline');
+  host.querySelector('[aria-label="Video editing workspace"]')!.dispatchEvent(new KeyboardEvent('keydown',{key:' ',bubbles:true,cancelable:true}));
   await until(()=>host.querySelector('[data-testid="sequence-player"]'),'Continuous preview player did not mount');
   const player=host.querySelector<HTMLVideoElement>('[data-testid="sequence-player"]')!;
   host.querySelectorAll<HTMLButtonElement>('[data-testid="timeline-clip"]')[1].click();
@@ -115,6 +117,7 @@ async function run() {
   if(host.querySelector('[data-testid="sequence-player"]'))throw new Error('Stale preview survived an edit');
   await click('Undo');
   await until(()=>host.querySelectorAll('[data-testid="timeline-clip"]').length===2,'Undo split did not restore clips');
+  await scrub(0);
   host.querySelectorAll<HTMLButtonElement>('[data-testid="timeline-clip"]')[0].click();
   await click('Copy clip');await click('Paste clip');
   await until(()=>host.querySelectorAll('[data-testid="timeline-clip"]').length===3,'Copy/paste did not duplicate the clip');
@@ -156,7 +159,8 @@ async function run() {
   await until(()=>host.querySelector('[data-testid="timeline-clip"]')?.textContent?.includes('Imported B'),'Editor did not restore its draft');
   host.querySelector<HTMLElement>('header summary')!.click();
   await click('Export MP4 + audio');
-  await until(()=>host.querySelector('a[download]')?.getAttribute('href')==='/output.mp4','Export did not show download');
+  await until(()=>host.querySelector('a[download]')?.getAttribute('href')==='/library/output.mp4','Export did not offer an optional copy');
+  if(!host.textContent?.includes('MP4 saved to Project Library')||!button('Reveal in Finder'))throw new Error('Export did not expose the saved file');
   if(renderRevision!==data.revision||data.studio?.sequence.clips.map(clip=>clip.assetId).join(',')!=='blue,red'||
       data.studio.sequence.audio[0]?.assetId!=='music')throw new Error('Rendered a stale sequence or lost audio');
   root.unmount();

@@ -2,6 +2,7 @@ import React, {useEffect,useState,useRef} from 'react';
 import type {AssetKind, ProductionAsset, ProductionStudio, SequenceClip} from '../models/assets';
 import {MediaThumbnail,thumbnailUrl} from './MediaThumbnail';
 import {readMediaMetadata} from '../models/mediaMetadata';
+import {RevealInFinder} from './RevealInFinder';
 import {sequenceLayout,sequenceFrameAt,trimClip,splitSequence,timelineTimecode,timelineRuler,preservesLockedClips} from '../models/sequence';
 
 type Sequence = ProductionStudio['sequence'];
@@ -23,6 +24,8 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
   const [kind,setKind] = useState<AssetKind|'all'>('all');
   const [previewId,setPreviewId] = useState('');
   const [libraryPreview,setLibraryPreview]=useState<ProductionAsset|null>(null);
+  const [libraryWidth,setLibraryWidth]=useState(300);
+  const [probed,setProbed]=useState<{id:string;data:ProductionAsset['metadata']}|null>(null);
   const [clipboard,setClipboard]=useState<SequenceClip|null>(null);
   const [contextMenu,setContextMenu]=useState<{x:number;y:number}|null>(null);
   const [editNotice,setEditNotice]=useState('');
@@ -31,6 +34,7 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
   const [previewJob,setPreviewJob] = useState<any>(null);
   const [previewError,setPreviewError] = useState('');
   const [preparing,setPreparing] = useState(false);
+  const [playing,setPlaying]=useState(false);
   const [previewMode,setPreviewMode] = useState<'source'|'timeline'>('timeline');
   const [zoom,setZoom] = useState(()=>Math.max(10,Math.min(600,600/Math.max(1,sequence.clips.reduce((sum,c)=>sum+c.end-c.start,0)))));
   const player=useRef<HTMLVideoElement>(null);
@@ -53,6 +57,21 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
   const allClips = [...sequence.clips,...sequence.audio];
   const selected = allClips.find(clip=>clip.id===previewId) ?? sequence.clips[0] ?? sequence.audio[0];
   const preview = assets.find(asset=>asset.id===selected?.assetId);
+  const inspected=libraryPreview||preview;
+  useEffect(()=>{
+    if(!inspected||inspected.kind==='image'||inspected.metadata.fps)return;
+    const controller=new AbortController();
+    void fetch(`/api/projects/${encodeURIComponent(projectId)}/production/assets/${encodeURIComponent(inspected.id)}/metadata`,{signal:controller.signal})
+      .then(async response=>{if(response.ok&&!controller.signal.aborted)setProbed({id:inspected.id,data:await response.json()});}).catch(()=>{});
+    return ()=>controller.abort();
+  },[projectId,inspected?.id,inspected?.metadata.fps]);
+  const source=inspected?{...inspected.metadata,...(probed?.id===inspected.id?probed.data:{})}:null;
+  const sourceDetails=inspected&&source&&<dl className="grid grid-cols-2 gap-1 text-xs text-neutral-300">
+    <dt>Resolution</dt><dd>{source.width&&source.height?`${source.width} × ${source.height}`:'—'}</dd>
+    <dt>Source FPS</dt><dd>{source.fps?`${Number(source.fps.toFixed(3))} avg`:'—'}</dd>
+    <dt>Format</dt><dd>{[source.mimeType?.split('/').at(-1)||inspected.url.split('?')[0].match(/\.([a-z0-9]+)$/i)?.[1],source.codec].filter(Boolean).join(' · ')||'—'}</dd>
+    <dt>Duration</dt><dd>{source.duration!=null?`${source.duration.toFixed(2)} s`:'—'}</dd>
+  </dl>;
   const matches = assets.filter(asset=>(kind==='all'||asset.kind===kind) &&
     [asset.name,asset.kind,asset.source,...asset.tags].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   const duration = sequence.clips.reduce((sum,clip)=>sum+clip.end-clip.start,0);
@@ -112,6 +131,7 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
     if(player.current&&previewJob?.status==='completed')player.current.currentTime=next;
   };
   const playTimeline=async()=>{
+    if(preparing||!sequence.clips.length)return;
     setLibraryPreview(null);
     setPreviewMode('timeline');setPreviewError('');
     if(previewJob?.status==='completed'&&player.current){
@@ -119,6 +139,7 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
       if(player.current.ended)player.current.currentTime=0;
       try{await player.current.play();}catch(e:any){setPreviewError(e.message);}return;
     }
+    if(readyPreview){autoplay.current=true;return;}
     const token=++generation.current;const controller=new AbortController();request.current=controller;
     setPreparing(true);autoplay.current=true;
     const base=`/api/projects/${encodeURIComponent(projectId)}/sequence`;
@@ -162,13 +183,21 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
     commit({...sequence,audio:sequence.audio.flatMap(c=>c.id===audio.id?[{...c,end:at},{...c,id:crypto.randomUUID(),start:at,offset:c.offset+at-c.start}]:[c])});
   };
   const remove=()=>{if(selected&&!selected.locked)commit({...sequence,clips:sequence.clips.filter(c=>c.id!==selected.id),audio:sequence.audio.filter(c=>c.id!==selected.id)});setContextMenu(null);};
-  const copy=()=>{if(selected){setClipboard(structuredClone(selected));setEditNotice('Clip copied. Paste inserts after the selected video clip; audio pastes at the playhead.');}setContextMenu(null);};
+  const copy=()=>{if(selected){setClipboard(structuredClone(selected));setEditNotice('Clip copied. Paste inserts at the playhead.');}setContextMenu(null);};
   const paste=()=>{
     if(!clipboard||!assets.some(a=>a.id===clipboard.assetId))return;
     const clip={...clipboard,id:crypto.randomUUID(),locked:false};
     let pasted=false;
     if('offset' in clipboard)pasted=commit({...sequence,audio:[...sequence.audio,{...clip,offset:playhead,muted:Boolean((clipboard as any).muted)}]});
-    else{const clips=[...sequence.clips];clips.splice(selectedIndex>=0?selectedIndex+1:clips.length,0,clip);pasted=commit({...sequence,clips});}
+    else{
+      const layout=sequenceLayout(sequence.clips);
+      const boundary=layout.findIndex(c=>Math.abs(c.offset-playhead)<1e-6);
+      const inside=layout.findIndex(c=>playhead>c.offset&&playhead<c.offset+c.duration-1e-6);
+      const clips=inside>=0&&boundary<0?splitSequence(sequence.clips,playhead,sequence.fps):[...sequence.clips];
+      if(clips===sequence.clips){setEditNotice('Paste at a clip boundary, or unlock the clip before inserting inside it.');setContextMenu(null);return;}
+      clips.splice(boundary>=0?boundary:inside>=0?inside+1:clips.length,0,clip);
+      pasted=commit({...sequence,clips});
+    }
     if(pasted){setPreviewId(clip.id);setInspectorOpen(true);setLibraryPreview(null);}
     setContextMenu(null);
   };
@@ -231,7 +260,9 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
   };
   const inspector=selected&&<aside aria-label="Clip inspector" className="max-h-[34vh] min-w-0 space-y-3 overflow-y-auto rounded-lg border border-neutral-800 bg-neutral-900/60 p-3">
     <div className="flex items-center justify-between gap-2"><h3 className="truncate text-sm font-medium">{preview?.name||'Clip details'}</h3><button className="text-neutral-400" aria-label="Close clip inspector" onClick={()=>setInspectorOpen(false)}>×</button></div>
+    {sourceDetails}
     <div className="flex flex-wrap gap-2">{trimFields(selected)}</div>
+    {selectedIndex>0&&preview?.kind==='video'&&<label className="block text-xs"><input type="checkbox" className="mr-2" disabled={selected.locked} checked={selected.matchPrevious!==false} onChange={e=>patch(selected,{matchPrevious:e.target.checked})}/>Auto Match Previous Clip <span className="block text-neutral-400">Applies to Play Timeline and Export when the cut frames match.</span></label>}
     {(['start','end'] as const).map(edge=><label key={edge} className="block text-xs">Trim {edge}<input aria-label={`Trim ${edge} of ${preview?.name||'clip'}`} className="mt-1 w-full accent-violet-500" type="range" step={1/sequence.fps}
       min={edge==='start'?0:selected.start+1/sequence.fps} max={edge==='start'?selected.end-1/sequence.fps:preview?.metadata.duration||selected.end} value={selected[edge]}
       onChange={event=>patch(selected,trimClip(selected,edge,Number(event.target.value),preview?.metadata.duration||selected.end,sequence.fps))}/></label>)}
@@ -241,19 +272,22 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
     </div>
   </aside>;
   return <div tabIndex={0} aria-label="Video editing workspace" onKeyDown={e=>{
-    if((e.target as HTMLElement).closest('input,textarea,select,[contenteditable="true"]')||libraryPreview)return;
+    const target=e.target as HTMLElement;
+    if(e.key===' '&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&!target.closest('input:not([type="range"]),textarea,select,[contenteditable],summary,video,audio')){
+      e.preventDefault();if(!e.repeat)void playTimeline();return;
+    }
+    if(target.closest('input:not([aria-label="Timeline playhead"]),textarea,select,[contenteditable],video,audio')||libraryPreview)return;
     if(e.key==='Escape'){setContextMenu(null);return;}
     const mod=e.metaKey||e.ctrlKey;
     if(mod&&['c','x','v','z'].includes(e.key.toLowerCase())){e.preventDefault();if(e.key.toLowerCase()==='c')copy();else if(e.key.toLowerCase()==='x'){if(!selected?.locked){copy();remove();}}else if(e.key.toLowerCase()==='v')paste();else undo(e.shiftKey);}
     else if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();remove();}
     else if(e.key.toLowerCase()==='s'&&!mod){e.preventDefault();split();}
-  }} className={`grid items-start gap-2 outline-none ${libraryOpen?'lg:grid-cols-[240px_minmax(0,1fr)]':'grid-cols-1'}`}>
+  }} style={{'--library-width':`${libraryWidth}px`} as React.CSSProperties} className={`grid items-start gap-2 outline-none ${libraryOpen?'lg:grid-cols-[var(--library-width)_minmax(0,1fr)]':'grid-cols-1'}`}>
     <div className="col-span-full flex flex-wrap items-center gap-2 text-xs">
       <button type="button" className={button} aria-expanded={libraryOpen} aria-controls={`sequence-library-${projectId}`} onClick={()=>{
         const next=!libraryOpen;setLibraryOpen(next);try{localStorage.setItem('mediakie-editor-library-collapsed',next?'0':'1');}catch{}
       }}>{libraryOpen?'Hide Project Library':'Show Project Library'}</button>
       <button className={button} aria-expanded={inspectorOpen} onClick={()=>setInspectorOpen(v=>!v)}>Details</button>
-      <button className={button} disabled={!sequence.clips.length||preparing} onClick={()=>void playTimeline()}>Play timeline</button>
       <button className={button} disabled={!history.current.past.length} onClick={()=>undo()}>Undo</button>
       <button className={button} disabled={!history.current.future.length} onClick={()=>undo(true)}>Redo</button>
       <button className={button} aria-label="Previous frame" onClick={()=>{player.current?.pause();seek(playhead-1/sequence.fps);}}>−1</button>
@@ -273,7 +307,12 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
       </div></details>
       {preparing&&<button className={button} onClick={()=>{++generation.current;request.current?.abort();if(pendingJob.current)void fetch(`/api/projects/${encodeURIComponent(projectId)}/sequence/export/${pendingJob.current}/cancel`,{method:'POST'}).catch(()=>{});pendingJob.current='';setPreparing(false);setPreviewJob(null);}}>Cancel preview</button>}
     </div>
-    {libraryOpen&&<aside id={`sequence-library-${projectId}`} className="rounded-xl border border-neutral-800 bg-neutral-900/50 p-3 lg:sticky lg:top-0">
+    {libraryOpen&&<aside id={`sequence-library-${projectId}`} className="relative min-w-0 rounded-xl border border-neutral-800 bg-neutral-900/50 p-3">
+      <div role="separator" aria-label="Resize Project Library" aria-orientation="vertical" aria-valuemin={220} aria-valuemax={460} aria-valuenow={libraryWidth} tabIndex={0}
+        className="absolute -right-1.5 inset-y-0 z-10 hidden w-3 cursor-col-resize touch-none hover:bg-violet-500/40 focus-visible:bg-violet-500/40 lg:block"
+        onPointerDown={e=>e.currentTarget.setPointerCapture(e.pointerId)}
+        onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))setLibraryWidth(Math.max(220,Math.min(460,e.clientX-e.currentTarget.parentElement!.getBoundingClientRect().left)));}}
+        onKeyDown={e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();setLibraryWidth(w=>Math.max(220,Math.min(460,w+(e.key==='ArrowRight'?16:-16))));}}}/>
       <h3 className="mb-3 font-medium">Project Library</h3>
       <div className="mb-3 flex flex-wrap gap-2">
         <input className={`${field} min-w-28 flex-1`} aria-label="Search project library" placeholder="Search library" value={query} onChange={event=>setQuery(event.target.value)}/>
@@ -282,24 +321,24 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
         </select>
       </div>
       <ul className="max-h-[28vh] space-y-2 overflow-y-auto pr-1">
-        {matches.map(asset=><li key={asset.id} draggable onDragStart={e=>e.dataTransfer.setData('application/x-mediakie-asset',asset.id)} className="flex min-w-0 items-center gap-2 rounded-lg bg-neutral-950 p-2">
+        {matches.map(asset=><li key={asset.id} draggable onDragStart={e=>e.dataTransfer.setData('application/x-mediakie-asset',asset.id)} className={`flex min-w-0 items-center gap-2 rounded-lg border p-1.5 ${libraryPreview?.id===asset.id?'border-violet-400 bg-violet-950':'border-transparent bg-neutral-950'}`}>
           <button type="button" aria-label={`Preview ${asset.name}`} className="flex min-w-0 flex-1 items-center gap-2 text-left" onClick={()=>{player.current?.pause();scrubPlayer.current?.pause();setLibraryPreview(asset);setPreviewError('');}}>
           <MediaThumbnail alt="" url={asset.url} type={asset.kind} className="h-12 w-16 shrink-0 rounded object-cover"/>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm" title={asset.name}>{asset.name}</p>
-            <p className="text-xs capitalize text-neutral-400">{asset.kind} · {asset.source}</p>
+            <p className="line-clamp-2 break-words text-xs" title={asset.name}>{asset.name}</p>
           </div>
-          </button><button type="button" className={button} aria-label={`Add ${asset.name} to timeline`} onClick={()=>void addAt(asset)}>Add</button>
+          </button><div className="grid shrink-0 gap-1"><button type="button" className={button} title="Add to timeline" aria-label={`Add ${asset.name} to timeline`} onClick={()=>void addAt(asset)}>＋</button><RevealInFinder compact url={asset.url} projectId={projectId} className={button}/></div>
         </li>)}
       </ul>
       {!matches.length&&<p className="p-2 text-sm text-neutral-400">{assets.length?'No matching media.':'Import or generate media in this project to start editing.'}</p>}
     </aside>}
 
     <section className="min-w-0 space-y-2">
-      <div className={`grid items-start gap-2 ${inspectorOpen&&selected?'md:grid-cols-[minmax(0,1fr)_260px]':''}`}>
+      <div className={`grid items-start gap-2 ${libraryPreview||(inspectorOpen&&selected)?'md:grid-cols-[minmax(0,1fr)_minmax(170px,240px)]':''}`}>
       <div className="flex min-h-32 items-center justify-center overflow-hidden rounded-xl border border-neutral-800 bg-black">
         {libraryPreview?<div className="w-full" data-testid="library-source-preview"><div className="flex items-center justify-between gap-2 bg-neutral-900 px-2 py-1 text-xs"><span className="truncate">Source · {libraryPreview.name}</span><button className={button} onClick={()=>{setLibraryPreview(null);setPreviewMode('timeline');}}>Back to timeline</button></div>{libraryPreview.kind==='image'?<img src={libraryPreview.url} alt={libraryPreview.name} className="h-[26vh] max-h-56 w-full object-contain"/>:libraryPreview.kind==='audio'?<audio key={libraryPreview.id} src={libraryPreview.url} controls className="w-full"/>:<video key={libraryPreview.id} src={libraryPreview.url} controls playsInline preload="metadata" className="h-[26vh] max-h-56 w-full object-contain" onError={()=>setPreviewError('Cannot play this source. Check that the media file is available.')}/>}</div>:previewMode==='timeline' ? previewJob?.status==='completed'&&previewJob.signature===signature?<video ref={player} data-testid="sequence-player" className="h-[30vh] max-h-64 w-full object-contain" controls playsInline preload="auto" src={previewJob.url}
           onLoadedMetadata={event=>{event.currentTarget.currentTime=autoplay.current&&playhead>=duration-1/sequence.fps?0:Math.min(playhead,Math.max(0,event.currentTarget.duration-1/sequence.fps));if(autoplay.current){autoplay.current=false;void event.currentTarget.play().catch(()=>setPreviewError('Press Play on the preview to start playback.'));}}}
+          onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)} onEnded={()=>setPlaying(false)}
           onTimeUpdate={event=>setPlayhead(Math.min(duration,event.currentTarget.currentTime))}
           onError={()=>{setPreviewJob(null);setPreviewError('Preview could not be decoded. Rebuild preview or check FFmpeg.');}}/>
           :timelineAsset&&timelineFrame?<div className="relative w-full" data-testid="timeline-scrub-preview" data-asset-id={timelineAsset.id} data-source-time={timelineFrame.sourceTime}>
@@ -322,13 +361,19 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
                 }}/>
         ) : <p className="p-4 text-sm text-neutral-400">Add a clip from the Library to preview it here.</p>}
       </div>
-      {inspectorOpen&&inspector}
+      {libraryPreview?<aside aria-label="Source details" className="space-y-2 rounded-lg border border-neutral-800 p-3"><h3 className="text-sm font-medium">{libraryPreview.name}</h3>{sourceDetails}</aside>:inspectorOpen&&inspector}
       </div>
       {previewError&&<p role="alert" className="text-sm text-red-300">{previewError}</p>}
     </section>
     <section aria-label="Visual timeline" className="col-span-full min-w-0 overflow-hidden rounded-lg border border-neutral-700 bg-neutral-900">
       <header className="flex flex-wrap items-center gap-3 border-b border-neutral-700 px-3 py-2 text-xs">
+        <button type="button" className={`${button} size-9 bg-violet-700 text-lg leading-none text-white hover:bg-violet-600`}
+          aria-label={playing&&!libraryPreview&&previewMode==='timeline'&&readyPreview?'Pause timeline':'Play timeline'}
+          aria-keyshortcuts="Space" title="Play / Pause (Space)" disabled={!sequence.clips.length||preparing} onClick={()=>void playTimeline()}>
+          <span aria-hidden>{preparing?'…':playing&&!libraryPreview&&previewMode==='timeline'&&readyPreview?'⏸':'▶'}</span>
+        </button>
         <h3 className="font-medium">Timeline</h3>
+        <span className="text-neutral-300" title="Export uses the project frame rate, not each source frame rate">MP4 output · {sequence.resolution} · {sequence.fps} fps · {sequence.ratio}</span>
         {editTools}
         <output aria-label="Playhead time" className="font-mono text-violet-200">{timelineTimecode(playhead,sequence.fps)} / {timelineTimecode(duration,sequence.fps)}<span className="sr-only"> · {playhead.toFixed(3)} s</span></output>
         <span className="mr-auto text-neutral-500">{sequence.clips.length} clips</span>

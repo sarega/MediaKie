@@ -90,11 +90,16 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     const result: ProductionAsset['metadata'] = {bytes: stat.size, ...(mimeType ? {mimeType} : {})};
     try {
       const binary = process.env.FFPROBE_PATH || (await fs.access('/opt/homebrew/bin/ffprobe').then(() => '/opt/homebrew/bin/ffprobe').catch(() => 'ffprobe'));
-      const {stdout} = await run(binary, ['-v','error','-protocol_whitelist','file,pipe','-show_entries','stream=codec_type,width,height:format=duration','-of','json',file], {timeout: 10000, maxBuffer: 128 * 1024});
+      const {stdout} = await run(binary, ['-v','error','-protocol_whitelist','file,pipe','-show_entries','stream=codec_type,codec_name,width,height,avg_frame_rate:format=duration','-of','json',file], {timeout: 10000, maxBuffer: 128 * 1024});
       const info = JSON.parse(stdout);
       const video = info.streams?.find((s: any) => s.codec_type === 'video');
       if (Number.isFinite(video?.width)) result.width = video.width;
       if (Number.isFinite(video?.height)) result.height = video.height;
+      const [frames,seconds]=String(video?.avg_frame_rate||'').split('/').map(Number);
+      const fps=frames/seconds;
+      if(Number.isFinite(fps)&&fps>0)result.fps=fps;
+      const codec=video?.codec_name||info.streams?.find((s:any)=>s.codec_type==='audio')?.codec_name;
+      if(typeof codec==='string')result.codec=codec;
       if (Number.isFinite(Number(info.format?.duration))) result.duration = Number(info.format.duration);
     } catch {} // Metadata is optional; original media remains usable without ffprobe.
     return result;
@@ -165,6 +170,12 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       await handler(req, res, id);
     } catch (error: any) {res.status(error.status || 500).json({error: error.status ? error.message : 'Unable to update production library. Original metadata retained.'});}
   };
+  app.get('/api/projects/:projectId/production/assets/:assetId/metadata',route(async(req,res,id)=>{
+    const asset=(await read(id)).assets.find(a=>a.id===req.params.assetId);
+    const file=asset&&localFile(asset.url,id);
+    if(!asset||!file)throw new LibraryError('Local asset not found',404);
+    res.json(await metadata(file,asset.metadata.mimeType));
+  }));
   app.get('/api/projects/:projectId/production', route(async (_req, res, id) => {
     res.json(await d.lock(id, () => reconcile(id)));
   }));
