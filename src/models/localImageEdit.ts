@@ -2,7 +2,7 @@ import type {AIModel} from '../types';
 export type Point = {x:number;y:number};
 export type Box = [number,number,number,number];
 export type Stroke = {tool:'brush'|'eraser'|'rectangle'|'lasso';points:Point[];size:number};
-export type EditMethod = 'white-mask'|'black-mask'|'box'|'markup'|'guided'|'segments';
+export type EditMethod = 'white-mask'|'black-mask'|'box'|'markup'|'coordinates'|'segments';
 export const editMethods=(model:AIModel):EditMethod[]=>{
  if(model.id==='grok-imagine-image-2-0/segment-edit')return ['segments'];
  if(!['image-edit','image-to-image'].includes(model.category))return [];
@@ -10,10 +10,15 @@ export const editMethods=(model:AIModel):EditMethod[]=>{
  if(['nano-banana-3','qwen2-1/image-to-image'].includes(model.id))return ['white-mask'];
  if(/^gpt-image-2-6\/(flare|sunburst)-image-to-image$/.test(model.id))return ['white-mask','markup'];
  if(['ideogram/v3-edit','ideogram/character-edit'].includes(model.id))return ['black-mask'];
- if(/^seedream\/5-(pro|lite|5)-image-to-image$/.test(model.id)||model.id==='qwen3/image-to-image')return ['guided'];
+ if(/^seedream\/5-(pro|flash|5)-image-to-image$/.test(model.id))return ['coordinates'];
  return [];
 };
-export const methodLabel:Record<EditMethod,string>={'white-mask':'Native mask','black-mask':'Native mask','box':'Native bounding boxes','markup':'Native PNG markup','guided':'Experimental visual guidance','segments':'Smart object selection'};
+export const methodLabel:Record<EditMethod,string>={'white-mask':'Native mask','black-mask':'Native mask','box':'Native bounding boxes','markup':'Native PNG markup','coordinates':'Coordinate-based editing (verify result)','segments':'Smart object selection'};
+export function selectionTools(method:EditMethod):Stroke['tool'][] {
+ if(method==='segments')return [];
+ if(method==='box'||method==='coordinates')return ['rectangle'];
+ return ['brush','eraser','rectangle','lasso'];
+}
 export function rect(a:Point,b:Point,w:number,h:number):Box{
  return [Math.max(0,Math.floor(Math.min(a.x,b.x))),Math.max(0,Math.floor(Math.min(a.y,b.y))),Math.min(w,Math.ceil(Math.max(a.x,b.x))),Math.min(h,Math.ceil(Math.max(a.y,b.y)))];
 }
@@ -45,16 +50,50 @@ export function maskPng(selection:HTMLCanvasElement,white:boolean){
  i.drawImage(selection,0,0);i.globalCompositeOperation='source-in';i.fillStyle=white?'#fff':'#000';i.fillRect(0,0,c.width,c.height);
  ctx.drawImage(ink,0,0);return c.toDataURL('image/png');
 }
-export function boxPayload(strokes:Stroke[],selection:HTMLCanvasElement):Box[]{
- const b=selectionBounds(selection);if(!b)return [];
- if(strokes.length<=2&&strokes.every(s=>s.tool==='rectangle'))return strokes.map(s=>rect(s.points[0],s.points.at(-1)!,selection.width,selection.height)).filter(r=>r[2]>r[0]&&r[3]>r[1]);
- return [b];
+export function exactBoxes(strokes:Stroke[],dims:SourceDimensions,limit=Infinity):Box[]{
+ if(strokes.some(s=>s.tool!=='rectangle'))throw new Error('This model requires rectangular selections. Clear the old selection and draw a box.');
+ const boxes=strokes.map(s=>rect(s.points[0],s.points.at(-1)!,dims.w,dims.h)).filter(r=>r[2]>r[0]&&r[3]>r[1]);
+ if(!boxes.length)throw new Error('Draw a rectangle before generating.');
+ if(boxes.length>limit)throw new Error('This model supports at most '+limit+' boxes per image.');
+ return boxes;
 }
-export function editInput(model:AIModel,method:EditMethod,source:string,selection:string|Box[],resolution:string){
+export function boxPayload(strokes:Stroke[],selection:HTMLCanvasElement):Box[]{
+ return exactBoxes(strokes,{w:selection.width,h:selection.height},2);
+}
+export function coordinateTags(boxes:Box[],dims:SourceDimensions):string {
+ if(!Number.isFinite(dims.w)||!Number.isFinite(dims.h)||dims.w<=0||dims.h<=0||!boxes.length)throw new Error('Source dimensions and rectangle selection are required.');
+ const normal=(n:number,extent:number)=>Math.max(0,Math.min(999,Math.round(n/extent*999)));
+ return boxes.map(([x0,y0,x1,y1])=>{
+  const b=[normal(x0,dims.w),normal(y0,dims.h),normal(x1,dims.w),normal(y1,dims.h)];
+  if(b[0]>=b[2]||b[1]>=b[3])throw new Error('Selection is too small for normalized coordinates. Draw a larger rectangle.');
+  return '<bbox>'+b.join(' ')+'</bbox>';
+ }).join(' ');
+}
+export type SourceDimensions={w:number;h:number};
+export type EditAspect={value?:string;label:string;unsupported?:boolean};
+export function editAspect(model:AIModel,method:EditMethod,dims:SourceDimensions):EditAspect {
+ const options=model.params?.find(p=>p.key==='aspect_ratio')?.options;
+ if(method==='box'||method==='segments'||!options?.length||model.id==='qwen2-1/image-to-image')return {label:'Source / provider controlled'};
+ if(!(dims.w>0&&dims.h>0))return {label:'Load a source image'};
+ const ratio=dims.w/dims.h;
+ const numeric=options.map(o=>String(o.value)).filter(v=>/^\d+:\d+$/.test(v)).map(v=>{const [w,h]=v.split(':').map(Number);return {v,d:Math.abs(Math.log(ratio/(w/h)))};}).sort((a,b)=>a.d-b.d);
+ const exact=numeric[0];
+ const hasAuto=options.some(o=>o.value==='auto');
+ // Some mask/markup APIs use automatic geometry. Never force their ratio to a fixed preset.
+ if(hasAuto&&(method==='markup'||method==='white-mask'||method==='black-mask'))return {value:'auto',label:'Auto — preserve source'};
+ if(exact&&exact.d<=.005)return {value:exact.v,label:exact.v+' — matches source'};
+ if(hasAuto)return {value:'auto',label:'Auto — preserve source'};
+ return {label:'Source ratio not supported by this model',unsupported:true};
+}
+export function sameImageAspect(a:SourceDimensions,b:SourceDimensions){
+ return a.w>0&&a.h>0&&b.w>0&&b.h>0&&Math.abs(Math.log((a.w/a.h)/(b.w/b.h)))<=.005;
+}
+export function editInput(model:AIModel,method:EditMethod,source:string,selection:string|Box[],resolution:string,dims?:SourceDimensions){
  const defaults=Object.fromEntries((model.params||[]).filter(p=>p.type!=='file'&&p.defaultValue!==undefined&&p.defaultValue!=='').map(p=>[p.key,p.defaultValue]));
  const key=model.imageInputKey||'image_urls';
  const params:Record<string,any>={...defaults,[key]:model.imageInputMode==='single'?source:[source]};
  if(model.params?.some(p=>p.key==='resolution'))params.resolution=resolution;
+ if(model.params?.some(p=>p.key==='size'))params.size=resolution;
  if(method==='box'){params.bbox_list=[selection];params.n=1;params.enable_sequential=false;delete params.thinking_mode;delete params.aspect_ratio;}
  else if(method==='markup'){params.markup=selection;params.aspect_ratio='auto';params.background='auto';params.output_format='png';}
  else if(method==='white-mask'||method==='black-mask'){
@@ -62,12 +101,24 @@ export function editInput(model:AIModel,method:EditMethod,source:string,selectio
   if(model.id==='ideogram/character-edit')params.reference_image_urls=[source];
   if(model.id==='nano-banana-3'||model.id.startsWith('gpt-image-2-6/')){params.aspect_ratio='auto';params.background='auto';params.output_format='png';}
   if(model.id==='qwen2-1/image-to-image'){params.background='opaque';params.output_format='png';delete params.aspect_ratio;}
- }else if(method==='guided'){params[key]=[source,selection];}
+ }else if(method==='coordinates'){
+  if(!Array.isArray(selection)||!dims)throw new Error('Coordinate editing requires source dimensions and boxes.');
+  coordinateTags(selection,dims);
+ }
+ if(dims){
+  const aspect=editAspect(model,method,dims);
+  if(aspect.unsupported)throw new Error('Source aspect ratio is not supported by this model. No request was sent.');
+  if(aspect.value!==undefined)params.aspect_ratio=aspect.value;
+  else delete params.aspect_ratio;
+ }
  return params;
+}
+export function coordinateEditPrompt(prompt:string,boxes:Box[],dims:SourceDimensions){
+ return 'Edit the selected region '+coordinateTags(boxes,dims)+': '+prompt.trim();
 }
 export function compositeSelection(source:HTMLImageElement,result:HTMLImageElement,selection:HTMLCanvasElement){
  const w=source.naturalWidth,h=source.naturalHeight;
- if(Math.abs(result.naturalWidth/result.naturalHeight-w/h)>0.005)throw new Error('Result aspect ratio differs from the source. Use raw result or choose a matching ratio; no automatic stretching.');
+ if(!sameImageAspect({w,h},{w:result.naturalWidth,h:result.naturalHeight}))throw new Error('Result aspect ratio differs from the source. Use raw result or choose a matching ratio; no automatic stretching.');
  const out=makeCanvas(w,h),ctx=out.getContext('2d')!,patch=makeCanvas(w,h),pc=patch.getContext('2d')!;
  ctx.drawImage(source,0,0);pc.drawImage(result,0,0,w,h);pc.globalCompositeOperation='destination-in';pc.drawImage(selection,0,0);ctx.drawImage(patch,0,0);
  return out.toDataURL('image/png');

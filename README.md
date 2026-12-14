@@ -10,7 +10,7 @@ To animate a saved image: open **Library → Images → Animate → I2V**, choos
 
 Library now stores imported images, videos and audio alongside individual generated outputs. Import media, rename assets, assign character/location/style/storyboard/video/voice/music roles, add tags and filter by type, role or source. Open asset details to reuse media as a compatible generation input. Select assets for ZIP export or deletion; files still used as recorded generation inputs are protected. Recent generations and running jobs remain in Home/Activity.
 
-**Image Editor** opens an image from Finder, drag and drop, the project Library, or a generation result via **Edit selected area**. Paint with Brush/Eraser or use rectangle/lasso selection, undo/redo, and zoom. Choose a compatible model and generate an edit; export a mask or compare the result with the original. Preserve Outside Selection composites the candidate locally when its aspect ratio matches the source. Selection tools are shared, while adapters encode the native mask, bounding box, markup, or segment parameters required by each model. Seedream and Qwen3 visual guidance are experimental, not native mask editing. Editor sessions are currently transient; export the mask or result before leaving the workspace.
+**Image Editor** opens an image from Finder, drag and drop, the project Library, or a generation result via **Edit selected area**. Paint with Brush/Eraser or use rectangle/lasso selection, undo/redo, and zoom. Choose a compatible model and generate an edit; export a mask or compare the result with the original. Preserve Outside Selection composites the candidate locally when its aspect ratio matches the source. Selection tools are restricted to each model’s capabilities. Seedream 5.5 / 5 Pro use rectangular selections and normalized coordinate tags in the prompt with one source image; this is not native mask editing and still requires live verification through Kie. Wan uses native rectangular bounding boxes. Native mask models retain brush and lasso tools. Qwen3 and Seedream Lite remain available in the regular image composer, not the local edit workspace. Source aspect ratio is matched automatically; unsupported ratios block submission and mismatched provider outputs block compositing. Editor sessions are currently transient; export the mask or result before leaving the workspace.
 
 **Layers** imports images from a file, Library or generation history. Compose and export transparent PNGs locally, or explicitly confirm a Nano Banana 3 decomposition or single-layer edit. The editor saves revisions and previews AI replacements before you apply them.
 
@@ -39,7 +39,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.8.0`
+Current version: `2.8.1`
 
 ## What is included
 
@@ -116,6 +116,13 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.8.1 — 2026-12-14
+
+- Fix Image Editor requests inheriting the model’s default square aspect ratio instead of the source image. Show the selected output ratio before submission and warn when the provider returns a different ratio.
+- Restrict selection tools by model capability. Wan uses up to two exact rectangular bounding boxes; Seedream 5.5 / 5 Pro use normalized coordinate tags in the prompt and a single original image instead of a duplicated marked reference. Coordinate-based editing remains experimental through Kie and requires explicit acknowledgement.
+- Remove unverified Qwen3 and Seedream Lite local-edit routes from Image Editor without removing them from ordinary image generation. Clear incompatible selections when switching models.
+- Expose supported output size/resolution controls and add portrait/landscape aspect, coordinate and browser regression tests. No paid provider generation has been performed to verify visual edit accuracy.
 
 ### 2.8.0 — 2026-12-14
 

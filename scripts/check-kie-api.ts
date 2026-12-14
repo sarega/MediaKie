@@ -227,3 +227,26 @@ assert.throws(() => prepareKieInput(model('nano-banana-3-upscale'),{image_url:[h
  assert.deepEqual(prepareKieInput(m,{prompt:'Local edit',task_id:'source-task',mask_indexs:[0,2]}).mask_indexs,[0,2]);
  console.log('Local image edit API adapters passed.');
 }
+
+{
+ const {editInput,editAspect,sameImageAspect,coordinateEditPrompt,coordinateTags,editMethods}=await import('../src/models/localImageEdit');
+ const m=model('seedream/5-5-image-to-image','image-to-image');
+ const dimensions=[{w:768,h:1024,ratio:'3:4'},{w:1920,h:1080,ratio:'16:9'},{w:1024,h:1024,ratio:'1:1'},{w:1024,h:768,ratio:'4:3'},{w:1080,h:1920,ratio:'9:16'}];
+ for(const {w,h,ratio} of dimensions){
+  const input=editInput(m,'coordinates',image,[[10,20,100,200]],'2K',{w,h});
+  assert.equal(input.aspect_ratio,ratio);assert.deepEqual(input.image_urls,[image]);assert.equal(input.mask_url,undefined);
+  assert.equal(prepareKieInput(m,{prompt:'Recolor a vase',...input}).aspect_ratio,ratio);
+ }
+ assert.equal(editAspect(m,'coordinates',{w:1000,h:1370}).unsupported,true);
+ assert.throws(()=>editInput(m,'coordinates',image,[[10,20,100,200]],'2K',{w:1000,h:1370}),/not supported/);
+ assert.equal(sameImageAspect({w:768,h:1024},{w:1536,h:2048}),true);
+ assert.equal(sameImageAspect({w:768,h:1024},{w:1024,h:1024}),false);
+ const tags=coordinateTags([[0,0,300,400],[30,40,150,200]],{w:300,h:400});
+ assert.equal(tags,'<bbox>0 0 999 999</bbox> <bbox>100 100 500 500</bbox>');
+ const instruction=coordinateEditPrompt('Recolor a vase',[[30,40,150,200]],{w:300,h:400});
+ assert.ok(instruction.includes('<bbox>100 100 500 500</bbox>'));
+ assert.equal(prepareKieInput(m,{prompt:instruction,...editInput(m,'coordinates',image,[[30,40,150,200]],'1.5K',{w:300,h:400})}).prompt,instruction);
+ assert.deepEqual(editMethods(m),['coordinates']);
+ assert.deepEqual(editMethods(model('qwen3/image-to-image')),[]);
+ console.log('Image editor source aspect ratio and unsupported geometry safeguards passed.');
+}
