@@ -39,6 +39,7 @@ export function validateHappyWanDurations(kind:'audio'|'video',durations:(number
 
 export function happyWanMediaForWorkflow(key:string,workflow:Workflow) {
   if (!happyWanKind(key)) return true;
+  if (workflow === 'text-to-video') return false;
   if (workflow === 'image-to-video' || workflow === 'frames') return !key.startsWith('reference_');
   if (workflow === 'reference' || workflow === 'video-to-video' || workflow === 'extend') return key.startsWith('reference_');
   return true;
@@ -46,6 +47,26 @@ export function happyWanMediaForWorkflow(key:string,workflow:Workflow) {
 
 export function happyWanWorkflowInput(params:Record<string,any>,workflow:Workflow) {
   const input = Object.fromEntries(Object.entries(params).filter(([key]) => happyWanMediaForWorkflow(key,workflow)));
-  if (workflow === 'image-to-video' || workflow === 'frames') input.reference_task_type = 'auto';
+  if (workflow === 'text-to-video' || workflow === 'image-to-video' || workflow === 'frames') input.reference_task_type = 'auto';
+  return input;
+}
+
+// Old drafts can contain uppercase labels or image-only formats from a different model.
+// Normalize legacy labels; reject unsupported explicit API values rather than silently changing MOV.
+export function happyWanOutputFormat(value:unknown): 'mp4'|'mov'|undefined {
+  if (value == null || value === '') return undefined;
+  if (typeof value !== 'string') throw new Error('HappyWan output format must be MP4 or MOV.');
+  const format = value.trim().toLowerCase();
+  if (format === 'mp4' || format === 'mov') return format;
+  throw new Error('HappyWan output format must be MP4 or MOV.');
+}
+export function restoreHappyWanFormat(value:unknown): 'mp4'|'mov' {
+  try {return happyWanOutputFormat(value) || 'mp4';} catch {return 'mp4';}
+}
+export function normalizeHappyWanInput(params:Record<string,any>) {
+  const input={...params};
+  const format=happyWanOutputFormat(input.output_format);
+  if (format) input.output_format=format; else delete input.output_format;
+  if (typeof input.duration==='string' && input.duration.trim() && Number.isFinite(Number(input.duration))) input.duration=Number(input.duration);
   return input;
 }

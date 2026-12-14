@@ -205,3 +205,25 @@ assert.throws(() => prepareKieInput(model('nano-banana-3','image-to-image'),
 assert.throws(() => prepareKieInput(model('nano-banana-3','image-to-image'),
   {__sourceImage:house,background:'transparent',output_format:'jpeg'}),/transparent background/);
 assert.throws(() => prepareKieInput(model('nano-banana-3-upscale'),{image_url:[house,image]}),/one source image/);
+
+// Local editor adapters use the documented provider-specific wire format.
+{
+ const {editInput}=await import('../src/models/localImageEdit');
+ const {MODEL_REGISTRY}=await import('../src/models/registry');
+ const source='https://example.com/source.png',mask='https://example.com/mask.png';
+ for(const id of ['wan/2-7-image','wan/2-7-image-pro']){
+  const m=MODEL_REGISTRY.find(m=>m.id===id&&m.category==='image-edit')!;
+  const input=editInput(m,'box',source,[[10,20,100,200]],'2K');
+  const wire=prepareKieInput(m,{prompt:'Local edit',...input});
+  assert.deepEqual(wire.bbox_list,[[[10,20,100,200]]]);assert.deepEqual(wire.input_urls,[source]);
+  assert.throws(()=>prepareKieInput(m,{prompt:'Local edit',...input,bbox_list:[[[0,0,1,1],[0,0,2,2],[0,0,3,3]]]}),/two valid/);
+ }
+ for(const id of ['nano-banana-3','qwen2-1/image-to-image','gpt-image-2-6/flare-image-to-image','gpt-image-2-6/sunburst-image-to-image','ideogram/v3-edit','ideogram/character-edit']){
+  const m=MODEL_REGISTRY.find(m=>m.id===id&&['image-to-image','image-edit'].includes(m.category))!;
+  const input=editInput(m,id.startsWith('ideogram')?'black-mask':'white-mask',source,mask,'1K');
+  assert.equal(prepareKieInput(m,{prompt:'Local edit',...input}).mask_url,mask);
+ }
+ const m=MODEL_REGISTRY.find(m=>m.id==='grok-imagine-image-2-0/segment-edit')!;
+ assert.deepEqual(prepareKieInput(m,{prompt:'Local edit',task_id:'source-task',mask_indexs:[0,2]}).mask_indexs,[0,2]);
+ console.log('Local image edit API adapters passed.');
+}

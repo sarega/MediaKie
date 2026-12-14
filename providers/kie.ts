@@ -10,7 +10,12 @@ export function kieAdapter(key: () => string) {
         // Kie documents 422 for an already-running or already-generated 4K retrieval.
         const existing4k = body?.model === 'veo/get-4k-video' && data.code === 422 && data.data?.taskId &&
             (/4k is processing/i.test(data.msg || '') || mediaUrls(data.data.resultUrls).length > 0);
-        if (!existing4k && data.code !== undefined && data.code !== 200) throw new ProviderError('Kie rejected the request. Check model inputs, credits and account access.', 400);
+        if (!existing4k && data.code !== undefined && data.code !== 200) {
+            const detail=body?.model?.startsWith('happywan/') && /invalid output format/i.test(String(data.msg || ''))
+                ? 'Kie rejected HappyWan output format. Try MP4 (provider default); MOV may be unavailable for this request.'
+                : 'Kie rejected the request. Check model inputs, credits and account access.';
+            throw new ProviderError(detail, 400);
+        }
         return data;
     };
     const adapter: ProviderAdapter = {

@@ -1,4 +1,5 @@
 import {kieCatalogModels,type KieCatalogCheck} from '../src/models/kieCatalog';
+import {isHappyWan,normalizeHappyWanInput} from '../src/models/happywan';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Express } from 'express';
@@ -122,6 +123,7 @@ export async function installProviders(app: Express, dataDir: string, assertPubl
             throw new Error('Settings must be an object');
         if (body.sourceDuration !== undefined && (typeof body.sourceDuration !== 'number' || !Number.isFinite(body.sourceDuration) || body.sourceDuration < 0))
             throw new Error('Invalid source duration');
+        if (isHappyWan(model.id)) body.input=normalizeHappyWanInput(body.input);
         const requestedPolicy = body.policy || config.policy;
         if (!['auto', 'manual', 'lowest-cost', 'preferred', 'fastest'].includes(requestedPolicy))
             throw new Error('Invalid routing policy');

@@ -17,6 +17,7 @@ export function QuickModelPicker({model,workflow,onSelect,onBrowse}:{
   const active = useRef<HTMLButtonElement>(null);
   const id = useId();
   const [position,setPosition] = useState<React.CSSProperties|null>(null);
+  const [allModels,setAllModels] = useState(false);
 
   const locate = () => {
     const rect = button.current!.getBoundingClientRect();
@@ -57,7 +58,7 @@ export function QuickModelPicker({model,workflow,onSelect,onBrowse}:{
   const favorites = position ? favoriteModels(localStorage) : new Set<string>();
   const groups = new Map<string,AIModel[]>();
   if (position) {
-    const options = MODEL_REGISTRY.filter(item => !item.unavailableReason && sectionForModel(item) === sectionForModel(model) && supportsWorkflow(item,'all'))
+    const options = MODEL_REGISTRY.filter(item => !item.unavailableReason && sectionForModel(item) === sectionForModel(model) && supportsWorkflow(item,allModels?'all':workflow))
       .sort((a,b) => modelVendor(a).localeCompare(modelVendor(b)) ||
         Number(supportsWorkflow(b,workflow))-Number(supportsWorkflow(a,workflow)) ||
         (a.familyName || a.name).localeCompare(b.familyName || b.name) || a.name.localeCompare(b.name));
@@ -74,7 +75,7 @@ export function QuickModelPicker({model,workflow,onSelect,onBrowse}:{
 
   return <>
     <button type="button" ref={button} aria-label={`Choose model: ${model.name}`} aria-haspopup="dialog" aria-expanded={!!position}
-      aria-controls={position ? id : undefined} onClick={() => setPosition(position ? null : locate())}
+      aria-controls={position ? id : undefined} onClick={() => {setAllModels(false);setPosition(position ? null : locate());}}
       className="flex max-w-full items-center gap-2 rounded-lg border border-violet-500/30 bg-violet-500/15 px-3 py-2 text-violet-200">
       <span className="truncate">{model.name}</span><ChevronDown className="h-3.5 w-3.5 shrink-0"/>
     </button>
@@ -99,6 +100,10 @@ export function QuickModelPicker({model,workflow,onSelect,onBrowse}:{
             items[index]?.focus();
           }
         }}>
+        <div className="flex shrink-0 gap-2 border-b border-neutral-800 p-2 text-xs">
+          <button type="button" aria-pressed={!allModels} className={allModels?'text-neutral-400':'text-violet-200'} onClick={()=>setAllModels(false)}>{WORKFLOWS.find(w=>w.id===workflow)?.label||'Current workflow'}</button>
+          <button type="button" aria-pressed={allModels} className={allModels?'text-violet-200':'text-neutral-400'} onClick={()=>setAllModels(true)}>All models</button>
+        </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5">
           {Array.from(groups,([vendor,options]) => <section key={vendor} aria-label={vendor}>
             <h3 className="sticky top-0 bg-neutral-950 px-2 py-1.5 text-xs font-semibold text-neutral-400">{vendor}</h3>

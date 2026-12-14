@@ -4,11 +4,13 @@ Kai Media Studio is a local creative studio for generating images, videos and sp
 
 ## Creative studio update
 
-Navigation is now Home, Image, Video, Audio, Layers, Studio, Library, Projects and Settings. Create from a bottom composer with model search and contextual controls; open Parameters or Activity only when needed. The result inspector supports download, remix and compatible image-to-video/reference/edit/frame workflows.
+Navigation includes Home, Image, Image Editor, Video, Video Editor, Audio, Layers, Studio, Library, Projects and Settings. Create from a bottom composer with model search and contextual controls; open Parameters or Activity only when needed. The result inspector supports download, remix and compatible image-to-video/reference/edit/frame workflows.
 
 To animate a saved image: open **Library → Images → Animate → I2V**, choose a model from the filtered browser, describe the movement and Generate. **Use as reference** selects reference-to-video instead. You can also select the workflow in the composer and upload a starting image or first/last frames directly.
 
 Library now stores imported images, videos and audio alongside individual generated outputs. Import media, rename assets, assign character/location/style/storyboard/video/voice/music roles, add tags and filter by type, role or source. Open asset details to reuse media as a compatible generation input. Select assets for ZIP export or deletion; files still used as recorded generation inputs are protected. Recent generations and running jobs remain in Home/Activity.
+
+**Image Editor** opens an image from Finder, drag and drop, the project Library, or a generation result via **Edit selected area**. Paint with Brush/Eraser or use rectangle/lasso selection, undo/redo, and zoom. Choose a compatible model and generate an edit; export a mask or compare the result with the original. Preserve Outside Selection composites the candidate locally when its aspect ratio matches the source. Selection tools are shared, while adapters encode the native mask, bounding box, markup, or segment parameters required by each model. Seedream and Qwen3 visual guidance are experimental, not native mask editing. Editor sessions are currently transient; export the mask or result before leaving the workspace.
 
 **Layers** imports images from a file, Library or generation history. Compose and export transparent PNGs locally, or explicitly confirm a Nano Banana 3 decomposition or single-layer edit. The editor saves revisions and previews AI replacements before you apply them.
 
@@ -37,7 +39,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.7.1`
+Current version: `2.8.0`
 
 ## What is included
 
@@ -114,6 +116,17 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.8.0 — 2026-12-14
+
+- Add the Image Editor workspace with Finder/Library import, brush, eraser, rectangle, lasso, undo/redo, zoom, mask export, result comparison and local selection compositing. Open it from the navigation, Library, or generated images.
+- Add model-specific local edit adapters for Wan 2.7 / Pro bounding boxes, Qwen Image 2.1 and Nano Banana 3 masks, GPT Image 2.6 Flare/Sunburst masks and markup, Ideogram masks and character reference, and Grok multi-segment editing. Seedream and Qwen3 visual guidance are explicitly experimental.
+- Register Qwen Image 2.1 and Wan edit variants; validate local edit payloads and preserve scalar mask URLs where required.
+- Add ordered multi-reference inputs with incremental Finder and Library selection, drag and drop, removal, reordering, and model-specific reference limits.
+- Isolate new creation drafts from previous parameters and Remix state; restore compatible settings only when explicitly remixing. Filter the quick model picker by workflow, with an explicit All models option.
+- Normalize HappyWan / Prime output format and duration, omit the default MP4 override, and use 720P / 10 seconds as the new initial settings. Improve provider error reporting and isolate frame/reference inputs.
+- Add regression coverage for image editor raster and wire payloads, multi-reference inputs, fresh drafts, model filtering, and HappyWan format recovery. Tests use mocked provider requests, not paid generations.
+- Known limitations: image editor sessions are not persisted; feather/invert selection and Layer Editor integration are pending. Live provider output accuracy has not been verified by paid generation.
 
 ### 2.7.1 — 2026-12-12
 

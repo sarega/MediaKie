@@ -9,7 +9,7 @@ type Props = {
   projectId: string;
   logs: GenerationLog[];
   onUseVideoFrame?: (url: string, time: number) => void;
-  onUse: (asset: ProductionAsset, action: 'animate' | 'reference' | 'input' | 'send') => void;
+  onUse: (asset: ProductionAsset, action: 'animate' | 'reference' | 'input' | 'send' | 'edit') => void;
   onHistoryChanged: (logs: GenerationLog[], changedIds: string[]) => void;
 };
 const MAX_BYTES = 250 * 1024 * 1024;
@@ -171,6 +171,7 @@ export function ProductionLibrary({projectId, logs, onUse, onUseVideoFrame, onHi
               if (detail.kind === 'video' && onUseVideoFrame) onUseVideoFrame(detail.url, video?.currentTime || 0); else onUse(detail, 'send');
               setDetail(null);
             }}>{detail.kind === 'video' ? 'Use video frame…' : 'Send image to model…'}</button>}
+            {detail.kind==='image'&&<button type="button" disabled={busy} className="rounded-lg bg-violet-500/20 px-3 py-2 text-sm" onClick={()=>{onUse(detail,'edit');setDetail(null);}}>Edit selected area…</button>}
             <button type="button" disabled={busy} onClick={() => {onUse(detail, 'input'); setDetail(null);}} className="rounded-lg bg-neutral-800 px-3 py-2 text-sm">Use as input</button>
             <a className="rounded-lg bg-neutral-800 px-3 py-2 text-sm" href={`/api/download?url=${encodeURIComponent(detail.url)}&filename=${encodeURIComponent(detail.name.includes('.') ? detail.name : `${detail.name}.${detail.url.split('?')[0].split('.').pop() || detail.kind}`)}`}>Download</a>
             <button type="button" disabled={busy} onClick={() => exportSelected([detail.id])} className="rounded-lg bg-neutral-800 px-3 py-2 text-sm">Export ZIP</button>

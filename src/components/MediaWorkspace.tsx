@@ -1,5 +1,5 @@
 import {creditShortfall} from '../models/creditBalance';
-import {happyWanFileType,happyWanKind,happyWanMedia,happyWanMediaForWorkflow,happyWanWorkflowInput,isHappyWan} from '../models/happywan';
+import {happyWanFileType,happyWanKind,happyWanMedia,happyWanMediaForWorkflow,happyWanWorkflowInput,isHappyWan,restoreHappyWanFormat} from '../models/happywan';
 import {modelVendor} from '../models/vendors';
 import {draftPricing,pricingMediaMetadata} from '../models/mediaMetadata';
 import {veoTierIsRetired} from '../models/december';
@@ -8,17 +8,19 @@ import { AIModel, GenerationLog, ModelParamConfig, estimateModelCredits } from '
 import { AlertCircle, Sparkles, Upload, Download, FolderOpen, Loader2, Settings2, Wallet, Link2, Copy, Search, Check, PanelLeftOpen, PanelRightOpen, PanelBottomClose, PanelBottomOpen } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
-import {WORKFLOWS,firstImageParameter,workflowDefaults,type Workflow} from '../models/workflows';
+import {WORKFLOWS,firstImageParameter,supportsWorkflow,type Workflow} from '../models/workflows';
 import { ComposerControls } from '../ui/composer/Controls';
-import { compactParams, resolveModel, parametersFor, type RoutingPolicy, type ProviderId } from '../models/registry';
+import { MODEL_REGISTRY, compactParams, resolveModel, parametersFor, type RoutingPolicy, type ProviderId } from '../models/registry';
 import { jsonRequest } from '../generation/client';
 import {MediaSourcePicker} from './MediaSourcePicker';
 import {appendImageValues} from '../models/imageInputs';
+import {freshDraft,remixDraft} from '../models/creationDraft';
 
 interface Props {
   projectId: string | null;
   onUseVideoFrame: (url: string, time: number) => void;
   onUseImage: (url: string) => void;
+  onEditImage?: (url:string)=>void;
   workflow:Workflow;
   creditBalance?:number|string|null;
   projectLogs?: GenerationLog[];
@@ -27,6 +29,7 @@ interface Props {
   onInspect?: () => void;
   onStartNew?: () => void;
   remix?: {id:string;prompt:string;settings:Record<string,any>} | null;
+  onRemixApplied?: (id:string)=>void;
   selectedModel: AIModel;
   autoplayVideos: boolean;
   onGenerate: (prompt: string, imageBase64?: string, videoBase64?: string, params?: Record<string, any>) => Promise<void>;
@@ -62,7 +65,7 @@ const previewJsonValue = (value: any): any => {
 
 const isLocalLibraryUrl = (url: string) => url.startsWith('/library/') || url.startsWith('/projects/');
 
-export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onUseVideoFrame, onUseImage, workflow,creditBalance,onWorkflowChange,onInspect, onStartNew, remix, selectedModel: baseModel, autoplayVideos, onGenerate, isSubmitting, latestLog, sourceAsset, isCompactLayout = false, onOpenModelPane, onSelectModel, onOpenActivityPane, onRevealFile }: Props) {
+export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onUseVideoFrame, onUseImage, onEditImage, workflow,creditBalance,onWorkflowChange,onInspect, onStartNew, remix, onRemixApplied, selectedModel: baseModel, autoplayVideos, onGenerate, isSubmitting, latestLog, sourceAsset, isCompactLayout = false, onOpenModelPane, onSelectModel, onOpenActivityPane, onRevealFile }: Props) {
   const [policy,setPolicy] = useState<RoutingPolicy>('auto');
   const [provider,setProvider] = useState('kie');
   const selectedModel = useMemo(()=>({...baseModel,params:parametersFor(baseModel,policy==='manual'?provider as ProviderId:undefined)}),[baseModel,policy,provider]);
@@ -74,10 +77,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   useEffect(() => () => {for (const url of referenceBlobs.current) URL.revokeObjectURL(url);},[]);
   const [libraryPicker, setLibraryPicker] = useState<ModelParamConfig | 'source' | null>(null);
   const [prompt, setPrompt] = useState('');
-  const [h3PromptMode,setH3PromptMode] = useState<H3PromptMode>(()=>{
-    const saved=localStorage.getItem('kie_h3_prompt_mode');
-    return saved==='enhanced'||saved==='compare'?saved:'original';
-  });
+  const [h3PromptMode,setH3PromptMode] = useState<H3PromptMode>('original');
   const [h3Creativity,setH3Creativity] = useState<'restrained'|'balanced'|'bold'|'extreme'>('balanced');
   const [h3Compilation,setH3Compilation] = useState<H3Compilation|null>(null);
   const [h3Error,setH3Error] = useState('');
@@ -87,14 +87,15 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const [fileData, setFileData] = useState<{ type: 'image' | 'video', bgUrl: string, b64: string, duration?: number, width?: number, height?: number } | null>(null);
   
   // Custom Parameters
-  const [paramValues, setParamValues] = useState<Record<string, any>>({});
+  const [paramValues, setParamValues] = useState<Record<string, any>>(()=>freshDraft(selectedModel,workflow));
   const happyWan = isHappyWan(selectedModel.id);
+  const displayedParams = useMemo(()=>happyWan ? {...paramValues,output_format:restoreHappyWanFormat(paramValues.output_format)} : paramValues,[happyWan,paramValues]);
   const generationParams = useMemo(() => {
     if (!happyWan) return paramValues;
     const keys = new Set(selectedModel.params.map(param => param.key));
-    const modelParams = Object.fromEntries(Object.entries(paramValues).filter(([key]) => keys.has(key)));
+    const modelParams = Object.fromEntries(Object.entries(displayedParams).filter(([key]) => keys.has(key)));
     return happyWanWorkflowInput(modelParams,workflow);
-  },[happyWan,selectedModel.params,paramValues,workflow]);
+  },[happyWan,selectedModel.params,paramValues,displayedParams,workflow]);
   const [showSettings, setShowSettings] = useState(false);
   const [providerRevision,setProviderRevision] = useState(0);
   const [estimate,setEstimate] = useState<any>(null);
@@ -114,8 +115,12 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   }, [isCompactLayout, showSettings]);
 
   const lastAppliedSource = useRef<string | undefined>(undefined);
+  const unifiedImageParam = selectedModel.params.find(p=>p.type==='file' && p.multiple && p.accept?.includes('image') && p.key===selectedModel.imageInputKey && (['image-to-image','image-edit'].includes(selectedModel.category) || workflow==='reference'));
+  const activeModelKey = useRef('');
+  activeModelKey.current = selectedModel.category+':'+selectedModel.id+':'+workflow+':'+projectId;
   useEffect(()=>{if(!sourceAsset)setFileData(null);},[sourceAsset]);
   useEffect(()=>{setFileData(null);},[selectedModel.id,selectedModel.category]);
+  useEffect(()=>{if(workflow==='text-to-video'||workflow==='text-to-image')setFileData(null);},[workflow]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const uploadAccept = selectedModel.supportsImageUpload && selectedModel.supportsVideoUpload
     ? 'image/*,video/*'
@@ -141,40 +146,31 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   });
 
   useEffect(() => {
-    const inputModelKey = `${selectedModel.category}:${selectedModel.id}:${policy==='manual'?provider:'auto'}`;
-    const modelKey = `${inputModelKey}:${workflow}`;
-    const storageKey = `kie_model_params:${modelKey}`;
-
-    if (initializedModelRef.current !== modelKey) {
-      const preserveFiles = initializedModelRef.current.startsWith(`${inputModelKey}:`);
-      initializedModelRef.current = modelKey;
-      let saved: Record<string, any> = {};
-      try {
-        saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
-      } catch {
-        localStorage.removeItem(storageKey);
+    const inputModelKey = selectedModel.category+':'+selectedModel.id+':'+(policy==='manual'?provider:'auto');
+    const modelKey = inputModelKey+':'+workflow;
+    if (initializedModelRef.current === modelKey) return;
+    const sameModel = initializedModelRef.current.startsWith(inputModelKey+':');
+    initializedModelRef.current = modelKey;
+    setParamValues(current => {
+      const next=freshDraft(selectedModel,workflow);
+      // HappyWan's frame and reference modes can be toggled within the same draft.
+      // Hidden media are retained for intentional mode toggles, never submitted in the wrong mode.
+      if (sameModel) for (const param of selectedModel.params||[]) {
+        if(param.type==='file' && happyWan)next[param.key]=current[param.key]??next[param.key];
+        else if(current[param.key]!==undefined && param.key!=='reference_task_type' && !(['video-to-video','extend'].includes(workflow)&&['aspect_ratio','duration'].includes(param.key)))next[param.key]=current[param.key];
       }
-      const initial = workflowDefaults(selectedModel,workflow);
-      setParamValues(current => Object.fromEntries((selectedModel.params || []).map((param) => [
-        param.key,
-        param.type === 'file' && preserveFiles ? current[param.key] ?? param.defaultValue : param.type !== 'file' && param.key in saved ? saved[param.key] : initial[param.key] ?? param.defaultValue,
-      ])));
-      return;
-    }
-    if ((selectedModel.params || []).some((param) => !(param.key in paramValues))) return;
-
-    localStorage.setItem(storageKey, JSON.stringify(Object.fromEntries(
-      (selectedModel.params || []).filter((param) => param.type !== 'file').map((param) => [param.key, paramValues[param.key]])
-    )));
-  }, [selectedModel, paramValues, workflow, policy, provider]);
+      return next;
+    });
+    setReferenceError('');setReferenceLinks({});setLibraryPicker(null);
+  }, [selectedModel,workflow,policy,provider]);
 
   useEffect(() => {
-    if (!sourceAsset) return;
+    if (!sourceAsset || lastAppliedSource.current===sourceAsset.id) return;
+    const replaceInputs=sourceAsset.replaceInputs;
+    lastAppliedSource.current=sourceAsset.id;
     setShowControls(true);
-    if (sourceAsset.parameterKey) {
-      const param = selectedModel.params?.find(p => p.key === sourceAsset.parameterKey && p.type === 'file');
-      const replaceInputs = sourceAsset.replaceInputs && lastAppliedSource.current !== sourceAsset.id;
-      lastAppliedSource.current = sourceAsset.id;
+    if (sourceAsset.parameterKey || sourceAsset.type==='image' && unifiedImageParam) {
+      const param = sourceAsset.parameterKey ? selectedModel.params?.find(p => p.key === sourceAsset.parameterKey && p.type === 'file') : unifiedImageParam;
       setFileData(null);
       setShowInputSettings(true);
       if (param) setParamValues(current => {
@@ -183,6 +179,11 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
           for (const field of selectedModel.params) {
             if (field.type === 'file') next[field.key] = field.defaultValue;
           }
+        }
+        const existing = Array.isArray(next[param.key]) ? next[param.key] : next[param.key] ? [next[param.key]] : [];
+        if (param.multiple && new Set([...existing,sourceAsset.url]).size > (param.maxFiles ?? Infinity)) {
+          setReferenceError(param.name+' is full. Remove an image first.');
+          return current;
         }
         next[param.key] = appendImageValues(param,next[param.key],[sourceAsset.url]);
         return next;
@@ -209,7 +210,6 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
 
   const isMiniMaxH3 = selectedModel.familyId === 'minimax-h3';
 
-  useEffect(()=>{localStorage.setItem('kie_h3_prompt_mode',h3PromptMode);},[h3PromptMode]);
   useEffect(()=>{setH3Compilation(null);setH3Error('');},[prompt,paramValues,fileData,selectedModel.id,h3Creativity]);
 
   const asDataUrl = async (value:string) => {
@@ -246,13 +246,14 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   };
 
   const handleGenerate = async () => {
+    if (!canSubmit) return;
     if (veoTierIsRetired(selectedModel.id,paramValues.model)) return;
     if (!prompt.trim() && !fileData && !selectedModel.allowsPromptlessGeneration) return;
     
     const imageB64 = !happyWan && fileData?.type === 'image' ? fileData.b64 : undefined;
     const videoB64 = !happyWan && fileData?.type === 'video' ? fileData.b64 : undefined;
     
-    const common={...generationParams,__policy:policy,__provider:provider,__sourceDuration:fileData?.duration,...(pricedMedia?.params === generationParams ? pricedMedia.metadata : {}),__sourceWidth:fileData?.width,__sourceHeight:fileData?.height};
+    const common={...generationParams,__workflow:workflow,__policy:policy,__provider:provider,__sourceDuration:fileData?.duration,...(pricedMedia?.params === generationParams ? pricedMedia.metadata : {}),__sourceWidth:fileData?.width,__sourceHeight:fileData?.height};
     if(!isMiniMaxH3||h3PromptMode==='original'){
       await onGenerate(prompt,imageB64,videoB64,{...common,...(isMiniMaxH3?{__h3PromptMode:'original'}:{})});return;
     }
@@ -273,8 +274,11 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   };
 
   const handleFileDrop = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const files = Array.from(e.target.files || []) as File[];
+    e.target.value='';
+    const file = files[0];
     if (!file) return;
+    if (unifiedImageParam && file.type.startsWith('image/')) {await uploadParamFiles(unifiedImageParam,files);return;}
 
     try {
       const b64 = await toBase64(file);
@@ -295,6 +299,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const applySourceUrl = (type: 'image' | 'video', url: string) => {
     const isSupported = type === 'image' ? selectedModel.supportsImageUpload : selectedModel.supportsVideoUpload;
     if (!isSupported) return;
+    if (type==='image' && unifiedImageParam) {appendParamFiles(unifiedImageParam,[url]);return;}
     setFileData({ type, bgUrl: url, b64: url });
     if (type === 'video') {
       void readVideoDuration(url).then((duration) => {
@@ -332,15 +337,27 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
 
   const appendParamFiles = (param: ModelParamConfig, values: string[]) => {
     if (values.length === 0) return;
-    setParamValues(current => ({...current, [param.key]: appendImageValues(param, current[param.key], values)}));
+    setReferenceError('');
+    setParamValues(current => {
+      if (param.multiple && new Set([...valuesAsArray(current[param.key]),...values]).size > (param.maxFiles ?? Infinity)) {
+        setReferenceError(param.name+' can contain at most '+param.maxFiles+' files. Remove files or select a smaller batch.');
+        return current;
+      }
+      return {...current, [param.key]: appendImageValues(param, current[param.key], values)};
+    });
   };
 
   async function uploadParamFiles(param:ModelParamConfig, files:File[]) {
     setReferenceError('');
+    const modelKey = activeModelKey.current;
     const kind = isHappyWan(selectedModel.id) ? happyWanKind(param.key) : undefined;
     try {
+      if (param.accept?.includes('image') && files.some(file=>!file.type.startsWith('image/'))) throw new Error('Choose image files only.');
+      if (!param.multiple && files.length>1) throw new Error('This input accepts one file.');
+      if (param.multiple && valuesAsArray(paramValues[param.key]).length+files.length > (param.maxFiles ?? Infinity)) throw new Error(param.name+' can contain at most '+param.maxFiles+' files.');
       if (!kind) {
-        appendParamFiles(param,await Promise.all(files.map(toBase64)));
+        const urls=await Promise.all(files.map(toBase64));
+        if (activeModelKey.current===modelKey) appendParamFiles(param,urls);
         return;
       }
       const {maxMB} = happyWanMedia[kind];
@@ -396,6 +413,8 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   };
 
   const applyParamSourceDrop = (event: React.DragEvent<HTMLDivElement>, param: ModelParamConfig) => {
+    const files=Array.from(event.dataTransfer.files || []) as File[];
+    if (files.length) {event.preventDefault();event.stopPropagation();void uploadParamFiles(param,files);return;}
     const raw = event.dataTransfer.getData('application/x-kie-media');
     if (!raw) return;
 
@@ -407,6 +426,16 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     } catch (error) {
       console.warn('Invalid dropped parameter source asset.', error);
     }
+  };
+
+  const moveParamFile = (param:ModelParamConfig,index:number,offset:number) => {
+    setParamValues(current=>{
+      const list=[...valuesAsArray(current[param.key])];
+      const target=index+offset;
+      if(target<0||target>=list.length)return current;
+      [list[index],list[target]]=[list[target],list[index]];
+      return {...current,[param.key]:list};
+    });
   };
 
   const getParamPreviewKind = (accept: string | undefined, value: unknown) => {
@@ -463,7 +492,17 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const showTextOutput = !isActiveLogGenerating && latestLog?.status === 'success' && latestLog.textResult;
   useEffect(()=>{const refresh=()=>{jsonRequest('/api/providers').then(config=>{setPolicy(config.policy);setProvider(config.priority[0]);setProviderRevision(value=>value+1);}).catch(()=>{});};refresh();window.addEventListener('studio-providers-changed',refresh);return()=>window.removeEventListener('studio-providers-changed',refresh);},[]);
   useEffect(()=>{const choices=resolveModel(selectedModel).mappings;if(!choices.some(p=>p.provider===provider) && choices[0])setProvider(choices[0].provider);},[selectedModel,provider]);
-  useEffect(()=>{if(remix){setPrompt(remix.prompt);setParamValues(current=>({...current,...remix.settings}));}},[remix]);
+  const appliedRemix=useRef<string|undefined>(undefined);
+  useEffect(()=>{
+    if(!remix||appliedRemix.current===remix.id)return;
+    appliedRemix.current=remix.id;
+    setPrompt(remix.prompt);
+    setFileData(null);
+    setReferenceError('');setReferenceLinks({});
+    setParamValues(remixDraft(selectedModel,workflow,remix.settings));
+    onRemixApplied?.(remix.id);
+  },[remix,selectedModel,workflow,onRemixApplied]);
+
   const selectedDraft = selectedModel.id === 'bytedance/seedance-2-5-draft'
     ? projectLogs.find(log => log.providerTaskId === paramValues.draft_task_id && log.modelId === 'bytedance/seedance-2-5') : undefined;
   useEffect(() => {
@@ -500,7 +539,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const totalCredits = typeof estimatedCredits === 'number' ? Number((estimatedCredits*batchMultiplier).toFixed(6)) : undefined;
   const shortfall = creditShortfall(estimate?.provider,totalCredits,creditBalance);
   const estimatedUsd = estimate?.cost.usd == null ? null : Number(estimate.cost.usd).toFixed(4);
-  const canSubmit = !retiredVeo && Boolean(estimate && (prompt.trim() || fileData || selectedModel.allowsPromptlessGeneration));
+  const canSubmit = initializedModelRef.current===selectedModel.category+':'+selectedModel.id+':'+(policy==='manual'?provider:'auto')+':'+workflow && !retiredVeo && Boolean(estimate && (prompt.trim() || fileData || selectedModel.allowsPromptlessGeneration));
   const inputJson = JSON.stringify({ prompt, ...previewJsonValue(generationParams) }, null, 2);
   
   const renderOutput = () => {
@@ -636,7 +675,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const inlineFiles = usesMediaInput ? (selectedModel.params || []).filter(param => {
     if (param.type !== 'file') return false;
     if (happyWan) return !!happyWanKind(param.key) && happyWanMediaForWorkflow(param.key,workflow);
-    return param.accept?.includes('image') && (/reference|first_frame|last_frame|start_frame|end_frame|tail_image|keyframe/.test(param.key) ||
+    return param.accept?.includes('image') && (param.multiple || /reference|first_frame|last_frame|start_frame|end_frame|tail_image|keyframe/.test(param.key) ||
       selectedModel.id === 'kling-4.0/reference-to-video' && param.key === 'image_urls');
   }) : [];
   const inlineKeys = new Set([...inlineFiles,...compactParams(selectedModel)].map(param => param.key));
@@ -692,7 +731,8 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
               {showControls ? <PanelBottomClose className="h-4 w-4" /> : <PanelBottomOpen className="h-4 w-4" />}
               {showControls ? 'Hide controls' : 'Show controls'}
             </button>
-          {latestLog && <button onClick={() => {setShowControls(true); onStartNew?.();}} className="rounded-lg border border-neutral-800 px-3 py-2 text-sm text-neutral-300 hover:bg-neutral-800">New creation</button>}
+          {onStartNew && <button type="button" onClick={() => {setShowControls(true); onStartNew();}} className="rounded-lg border border-neutral-800 px-3 py-2 text-sm text-neutral-300 hover:bg-neutral-800">New creation</button>}
+          {latestLog?.type==='image'&&latestLog.mediaUrl&&onEditImage&&<button type="button" className="rounded-lg border border-violet-500/30 px-3 py-2 text-sm text-violet-200" onClick={()=>onEditImage(latestLog.mediaUrl!)}>Edit selected area</button>}
           {latestLog?.mediaUrl && <button onClick={onInspect} className="text-sm text-violet-300 px-2">Inspect result</button>}
           {selectedModel.params && selectedModel.params.length > 0 && (
             <button
@@ -756,7 +796,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
           {referenceError && <p role="alert" className="text-xs text-red-300">{referenceError}</p>}
           <div id="composer-input-settings" hidden={!showInputSettings}>
           <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-3"><label className="text-xs text-neutral-400">Workflow <select aria-label="Generation workflow" value={workflow} onChange={e=>onWorkflowChange(e.target.value as Workflow)} className="ml-2 rounded-lg border border-violet-500/30 bg-neutral-950 px-3 py-2 text-violet-200">{WORKFLOWS.filter(w=>w.id!=='all'&&(w.modality==='all'||w.modality===(selectedModel.category.includes('video')?'video':'image'))).map(w=><option key={w.id} value={w.id}>{w.label}</option>)}</select></label><span className="text-xs text-neutral-500">{WORKFLOWS.find(w=>w.id===workflow)?.hint}</span></div>
+          <div className="flex flex-wrap items-center gap-3"><label className="text-xs text-neutral-400">Workflow <select aria-label="Generation workflow" value={workflow} onChange={e=>onWorkflowChange(e.target.value as Workflow)} className="ml-2 rounded-lg border border-violet-500/30 bg-neutral-950 px-3 py-2 text-violet-200">{WORKFLOWS.filter(w=>w.id!=='all'&&(w.modality==='all'||w.modality===(selectedModel.category.includes('video')?'video':'image'))&&MODEL_REGISTRY.some(m=>!m.unavailableReason&&m.category.includes('video')===selectedModel.category.includes('video')&&supportsWorkflow(m,w.id))).map(w=><option key={w.id} value={w.id}>{w.label}</option>)}</select></label><span className="text-xs text-neutral-500">{WORKFLOWS.find(w=>w.id===workflow)?.hint}</span></div>
           {isMiniMaxH3 && <div className="rounded-xl border border-violet-500/25 bg-violet-500/5 p-3">
             <div className="flex flex-wrap items-center gap-3">
               <span className="flex items-center gap-1.5 text-xs font-medium text-violet-200"><Sparkles className="h-3.5 w-3.5"/>H3 Prompt Director</span>
@@ -770,11 +810,11 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
             {h3Compilation&&<details className="mt-3 rounded-lg border border-neutral-800 bg-neutral-950/70 p-3 text-xs"><summary className="cursor-pointer text-violet-200">Compiled shot plan · {h3Compilation.plan?.shots?.length||0} shots</summary><div className="mt-3 space-y-2 text-neutral-400">{h3Compilation.plan?.shots?.map(shot=><div key={shot.n}><span className="text-neutral-200">{shot.from}s–{shot.to}s</span> · {shot.what_happens}<span className="text-neutral-500"> · {shot.camera}</span></div>)||<p>Context-IR is ready.</p>}<details><summary className="cursor-pointer text-neutral-300">View compiled Context-IR</summary><pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-black p-3 text-[10px]">{h3Compilation.prompt}</pre></details></div></details>}
           </div>}
           {inlineFiles.length > 0 && <div className="flex flex-wrap gap-3">
-            {inlineFiles.map(param => <div key={param.key} className="min-w-40 rounded-lg border border-neutral-700 p-2" onDragOver={e => {if (e.dataTransfer.types.includes('application/x-kie-media')) e.preventDefault();}} onDrop={e => applyParamSourceDrop(e, param)}>
-              <p className="mb-2 text-xs font-medium text-neutral-200">{param.name}{happyWan && param.multiple && ` · ${valuesAsArray(paramValues[param.key]).length}/${param.maxFiles}`}</p>
+            {inlineFiles.map(param => <div key={param.key} className="min-w-40 rounded-lg border border-neutral-700 p-2" onDragOver={e => {if (e.dataTransfer.types.includes('application/x-kie-media') || e.dataTransfer.types.includes('Files')) e.preventDefault();}} onDrop={e => applyParamSourceDrop(e, param)}>
+              <p className="mb-2 text-xs font-medium text-neutral-200">{param.name}{param.multiple && ` · ${valuesAsArray(paramValues[param.key]).length}/${param.maxFiles}`}</p>
               <div className="flex flex-wrap gap-2">
                 {libraryButton(param)}
-                <label className="cursor-pointer rounded-lg border border-neutral-700 px-3 py-2 text-xs text-neutral-400 focus-within:ring-2 focus-within:ring-violet-400">Upload<input aria-label={`Upload ${param.name}`} className="sr-only" type="file" accept={param.accept} multiple={param.multiple} onChange={e => {const files=Array.from(e.target.files || []) as File[]; e.target.value=''; void uploadParamFiles(param,files);}}/></label>
+                <label className="cursor-pointer rounded-lg border border-neutral-700 px-3 py-2 text-xs text-neutral-400 focus-within:ring-2 focus-within:ring-violet-400">Add from Finder<input aria-label={`Upload ${param.name}`} className="sr-only" type="file" accept={param.accept} multiple={param.multiple} onChange={e => {const files=Array.from(e.target.files || []) as File[]; e.target.value=''; void uploadParamFiles(param,files);}}/></label>
               </div>
               {usingHappyWanReferences && <details className="mt-2 text-xs text-neutral-300">
                 <summary className="cursor-pointer">Add public URLs</summary>
@@ -784,6 +824,8 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                 <button type="button" className="rounded border border-neutral-700 px-2 py-1" onClick={() => addReferenceLinks(param)}>Add links</button>
               </details>}
               <div className="mt-2 flex flex-wrap gap-2">{valuesAsArray(paramValues[param.key]).map((url,index) => <div key={index} className="flex items-center gap-1">{param.accept?.includes('image') && <img src={String(url)} alt={`${param.name} ${index+1}`} className="h-14 w-20 rounded object-cover"/>}
+                {param.multiple && <span className="text-[10px] text-neutral-400">#{index+1}</span>}
+                {param.multiple && <div className="flex flex-col"><button type="button" disabled={index===0} onClick={()=>moveParamFile(param,index,-1)} aria-label={'Move '+param.name+' '+(index+1)+' earlier'} className="text-xs disabled:opacity-30">←</button><button type="button" disabled={index===valuesAsArray(paramValues[param.key]).length-1} onClick={()=>moveParamFile(param,index,1)} aria-label={'Move '+param.name+' '+(index+1)+' later'} className="text-xs disabled:opacity-30">→</button></div>}
                 {usingHappyWanReferences && <span className="rounded bg-neutral-800 px-1.5 py-1 text-xs">{param.key === 'reference_video_urls'?'Video':param.key === 'reference_audio_urls'?'Audio':'Image'}{index+1}</span>}<button type="button" onClick={() => removeParamFile(param,index)} aria-label={`Remove ${param.name} ${index+1}`} className="p-1 text-neutral-400 hover:text-white">×</button></div>)}</div>
             </div>)}
           </div>}
@@ -877,7 +919,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
             </button>
             </div>
           </div>
-          <ComposerControls showQuickParameters={showInputSettings} model={selectedModel} workflow={workflow} onSelectModel={onSelectModel} values={paramValues} onChange={(key,value)=>setParamValues(current=>({...current,[key]:value}))} onModels={()=>onOpenModelPane?.()} onMore={()=>setShowSettings(true)} policy={policy} onPolicy={setPolicy} provider={provider} onProvider={setProvider}/>
+          <ComposerControls showQuickParameters={showInputSettings} model={selectedModel} workflow={workflow} onSelectModel={onSelectModel} values={displayedParams} onChange={(key,value)=>setParamValues(current=>({...current,[key]:value}))} onModels={()=>onOpenModelPane?.()} onMore={()=>setShowSettings(true)} policy={policy} onPolicy={setPolicy} provider={provider} onProvider={setProvider}/>
           {shortfall !== null && <p role="status" className="text-right text-xs font-medium text-red-300">
             Short by {shortfall} Kie credits. Top up or adjust the generation settings.
           </p>}
@@ -986,7 +1028,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                     )}
                     {param.type === 'select' && param.options && (
                       <select
-                        value={paramValues[param.key] || ''}
+                        value={displayedParams[param.key] ?? param.defaultValue ?? ''}
                         onChange={(e) => setParamValues({...paramValues, [param.key]: e.target.value})}
                         className="w-full bg-neutral-950 border border-neutral-800 rounded-lg p-2 text-sm text-neutral-200 focus:outline-none focus:border-indigo-500 transition-colors cursor-pointer"
                       >
@@ -1130,7 +1172,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                       <div
                         className="rounded-lg border border-dashed border-neutral-800 bg-neutral-950/50 p-2 transition-colors hover:border-neutral-700"
                         onDragOver={(event) => {
-                          if (!event.dataTransfer.types.includes('application/x-kie-media')) return;
+                          if (!event.dataTransfer.types.includes('application/x-kie-media') && !event.dataTransfer.types.includes('Files')) return;
                           event.preventDefault();
                           event.dataTransfer.dropEffect = 'copy';
                         }}
@@ -1216,7 +1258,12 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
         </AnimatePresence>
       {libraryPicker && <MediaSourcePicker projectId={projectId}
         kind={libraryPicker === 'source' ? 'image' : libraryPicker.accept?.startsWith('video/') ? 'video' :
-          libraryPicker.accept?.startsWith('audio/') ? 'audio' : 'image'} title={`Choose ${libraryPicker === 'source' ? (['image-to-video','frames'].includes(workflow) ? 'First frame' : 'Reference image') : libraryPicker.name}`} onClose={() => setLibraryPicker(null)} onChoose={url => {
+          libraryPicker.accept?.startsWith('audio/') ? 'audio' : 'image'} title={`Choose ${libraryPicker === 'source' ? (['image-to-video','frames'].includes(workflow) ? 'First frame' : 'Reference image') : libraryPicker.name}`} onClose={() => setLibraryPicker(null)}
+        multiple={libraryPicker!=='source' && !!libraryPicker.multiple}
+        maxSelection={libraryPicker==='source' ? 1 : Math.max(0,(libraryPicker.maxFiles ?? Infinity)-valuesAsArray(paramValues[libraryPicker.key]).length)}
+        excludedUrls={libraryPicker==='source' ? [] : valuesAsArray(paramValues[libraryPicker.key]).map(String)}
+        onChooseMany={urls=>{if(libraryPicker!=='source')appendParamFiles(libraryPicker,urls);setShowControls(true);setLibraryPicker(null);}}
+        onChoose={url => {
         if (libraryPicker === 'source') applySourceUrl('image', url);
         else appendParamFiles(libraryPicker, [url]);
         setShowControls(true); setLibraryPicker(null);

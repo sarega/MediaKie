@@ -1,4 +1,5 @@
 import {decemberModels, veoTierIsRetired} from '../src/models/december';
+import {normalizeHappyWanInput} from '../src/models/happywan';
 import type { AIModel } from '../src/types';
 const assignModelImageInput = (inputPayload: Record<string, any>, model: AIModel, imageUrl: string) => {
     if (!model.imageInputKey)
@@ -326,6 +327,21 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
     if (selectedModel.id === 'minimax-h3/reference-to-video' && !inputPayload.reference_image_urls?.length && !inputPayload.reference_video_urls?.length) {
         throw new Error('MiniMax H3 Reference to Video requires an image or video reference.');
     }
+    if (['qwen2-1/image-to-image','gpt-image-2-6/flare-image-to-image','gpt-image-2-6/sunburst-image-to-image'].includes(selectedModel.id) && (inputPayload.mask_url||inputPayload.markup) && !inputPayload[selectedModel.imageInputKey!]?.length) throw new Error('A source image is required for local editing.');
+    if (['wan/2-7-image','wan/2-7-image-pro'].includes(selectedModel.id) && inputPayload.bbox_list !== undefined) {
+        const boxes = inputPayload.bbox_list;
+        if (!Array.isArray(inputPayload.input_urls) || !Array.isArray(boxes) || boxes.length!==inputPayload.input_urls.length ||
+          boxes.some((group:any)=>!Array.isArray(group)||group.length>2||group.some((b:any)=>!Array.isArray(b)||b.length!==4||b.some((n:any)=>!Number.isInteger(n)||n<0)||b[2]<=b[0]||b[3]<=b[1])))
+          throw new Error('Wan: provide at most two valid pixel boxes per source image.');
+    }
+    if (['ideogram/v3-edit','ideogram/character-edit'].includes(selectedModel.id) && (typeof inputPayload.mask_url!=='string'||!inputPayload.mask_url)) throw new Error('Ideogram requires a mask image.');
+    if (selectedModel.id==='ideogram/character-edit' && (!Array.isArray(inputPayload.reference_image_urls)||inputPayload.reference_image_urls.length!==1)) throw new Error('Ideogram Character Edit requires one character reference.');
+    if (selectedModel.id==='qwen2-1/image-to-image' && inputPayload.mask_url &&
+        (typeof inputPayload.mask_url!=='string'||inputPayload.image_urls?.length!==1||inputPayload.background==='transparent'))
+        throw new Error('Qwen 2.1 local editing requires one source image, a scalar mask URL and opaque background.');
+    if (/^gpt-image-2-6\/(flare|sunburst)-image-to-image$/.test(selectedModel.id) &&
+        (inputPayload.mask_url && inputPayload.markup || inputPayload.mask_url && ['gif','svg'].includes(inputPayload.output_format)))
+        throw new Error('Choose mask or markup, not both. Mask does not support GIF or SVG.');
     const hasParamImageInput = (selectedModel.params || []).some(p => p.type === 'file' && p.accept?.includes('image') && (Array.isArray(inputPayload[p.key]) ? inputPayload[p.key].length > 0 : Boolean(inputPayload[p.key]))) || Boolean(selectedModel.imageInputKey && inputPayload[selectedModel.imageInputKey])
         || Boolean(inputPayload.image_urls?.length)
         || Boolean(inputPayload.image_url)
@@ -518,6 +534,9 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
                 throw new Error(`Audio duration must be ${min}–${max} seconds.`);
         }
         if (id.startsWith('happywan/')) {
+            Object.assign(inputPayload,normalizeHappyWanInput(inputPayload));
+            // MP4 is the documented provider default. Avoid sending an unnecessary override.
+            if (!inputPayload.output_format || inputPayload.output_format === 'mp4') delete inputPayload.output_format;
             const hasFrames = inputPayload.first_frame_url || inputPayload.last_frame_url;
             const hasVideos = !!inputPayload.reference_video_urls?.length;
             const hasReferences = hasVideos || inputPayload.reference_image_urls?.length || inputPayload.reference_audio_urls?.length;
@@ -541,10 +560,11 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
             delete inputPayload.prompt;
         }
         if (id.endsWith('/segment-edit')) {
-            const index = Number(inputPayload.mask_indexs);
-            if (!inputPayload.task_id || inputPayload.mask_indexs == null || inputPayload.mask_indexs === '' || !Number.isInteger(index) || index < 0)
-                throw new Error('Choose a source task and a segment.');
-            inputPayload.mask_indexs = [index];
+            const raw=inputPayload.mask_indexs;
+            const indexes=Array.isArray(raw)?raw:raw==null||raw===''?[]:[Number(raw)];
+            if (!inputPayload.task_id || !indexes.length || indexes.some(index=>!Number.isInteger(index)||index<0||index>65535))
+                throw new Error('Choose a source task and at least one segment.');
+            inputPayload.mask_indexs = [...new Set(indexes)];
         }
         if (id === 'bytedance/seedance-2-5-draft') {
             if (!inputPayload.draft_task_id) throw new Error('Choose a completed draft task.');
@@ -579,6 +599,13 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
         inputPayload.index = Number(inputPayload.index ?? 0);
         if (!Number.isInteger(inputPayload.index) || inputPayload.index < 0) throw new Error('Invalid video index');
         delete inputPayload.prompt;
+    }
+    // Validate the final ordered reference list, including legacy primary image inputs.
+    for (const param of selectedModel.params || []) {
+        if (param.type !== 'file' || !param.multiple || !param.accept?.includes('image') || param.maxFiles == null) continue;
+        const values = inputPayload[param.key];
+        if (Array.isArray(values) && values.length > param.maxFiles)
+            throw new Error(param.name + ' accepts at most ' + param.maxFiles + ' images.');
     }
     return inputPayload;
 }

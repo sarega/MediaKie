@@ -1,0 +1,52 @@
+import type {AIModel, ModelParamConfig} from '../types';
+import {workflowDefaults,primaryWorkflow,supportsWorkflow,type Workflow} from './workflows';
+import {isHappyWan,restoreHappyWanFormat} from './happywan';
+
+export function freshDraft(model:AIModel,workflow:Workflow) {
+  const overrides=workflowDefaults(model,workflow);
+  return Object.fromEntries((model.params||[]).map(p=>[p.key,structuredClone(overrides[p.key] ?? p.defaultValue)]));
+}
+function restoreValue(p:ModelParamConfig,value:unknown) {
+  if(value===undefined || value===null) return undefined;
+  if(p.type==='file') {
+    if(p.multiple) {
+      const items=Array.isArray(value)?value:typeof value==='string'&&value?[value]:[];
+      if(items.some(v=>typeof v!=='string'||!v.trim())||items.length>(p.maxFiles??Infinity))return undefined;
+      return [...new Set(items)];
+    }
+    return typeof value==='string'?value:undefined;
+  }
+  if(p.options) {
+    if(p.multiple) return Array.isArray(value)&&value.length<=(p.maxItems??Infinity)&&value.every(v=>p.options!.some(o=>String(o.value)===String(v)))?value:undefined;
+    return p.options.find(o=>String(o.value)===String(value))?.value;
+  }
+  if(p.type==='boolean')return typeof value==='boolean'?value:undefined;
+  if(p.type==='number'||p.type==='slider') {
+    if(value==='')return '';
+    const number=Number(value);
+    return Number.isFinite(number)&&number>=(p.min??-Infinity)&&number<=(p.max??Infinity)?number:undefined;
+  }
+  return typeof value==='string'?value:undefined;
+}
+export function remixDraft(model:AIModel,workflow:Workflow,settings:Record<string,unknown>) {
+  const draft=freshDraft(model,workflow);
+  for(const p of model.params||[]) {
+    const raw=settings[p.key];
+    const value=isHappyWan(model.id)&&p.key==='output_format'?restoreHappyWanFormat(raw):restoreValue(p,raw);
+    if(value!==undefined)draft[p.key]=value;
+  }
+  return draft;
+}
+export function remixWorkflow(model:AIModel,settings:Record<string,any>):Workflow {
+  const saved=settings.__workflow;
+  if(typeof saved==='string'&&supportsWorkflow(model,saved as Workflow)&&saved!=='all')return saved as Workflow;
+  if(isHappyWan(model.id)) {
+    const mode=settings.reference_task_type;
+    if(mode==='edit')return 'video-to-video';
+    if(mode==='extend')return 'extend';
+    if(mode==='reference'||['reference_image_urls','reference_video_urls','reference_audio_urls'].some(k=>settings[k]?.length))return 'reference';
+    if(settings.last_frame_url)return 'frames';
+    if(settings.first_frame_url)return 'image-to-video';
+  }
+  return primaryWorkflow(model);
+}

@@ -85,3 +85,44 @@ console.log('First/end/reference routing, reference limits, replacement and end-
 assert.equal(imageDestination(get('minimax-h3/reference-to-video'), 'first'), null, 'Reference-only models cannot anchor a first frame');
 assert.equal(imageDestination(get('happyhorse/reference-to-video'), 'reference')?.workflow, 'reference', 'Reference models with generic image inputs remain available');
 assert.equal(imageDestination(get('happyhorse/video-edit'), 'reference')?.workflow, 'video-to-video', 'A reference must not hide the required source-video workflow');
+
+// Mixed Finder / Library inputs use the same ordered reference list.
+for (const [id,limit] of [
+ ['bytedance/seedream-v4-edit',10], ['seedream/4.5-edit',14],
+ ['seedream/5-pro-image-to-image',10], ['seedream/5-5-image-to-image',10],
+ ['nano-banana-pro',8], ['nano-banana-3',14], ['minimax-h3/image-edit',16],
+ ['qwen3/image-to-image',3], ['gpt-image/1.5-image-to-image',16],
+ ['gpt-image-2-6/flare-image-to-image',16], ['gpt-image-2-6/sunburst-image-to-image',16],
+] as const) {
+ const model=MODEL_REGISTRY.find(m=>m.id===id && ['image-to-image','image-edit'].includes(m.category))!;
+ const slot=firstImageParameter(model,model.category as 'image-to-image'|'image-edit')!;
+ assert.equal(slot.key,model.imageInputKey,id);assert.equal(slot.maxFiles,limit,id);
+ const urls=['https://example.com/finder-a.png','https://example.com/library-b.png','https://example.com/finder-c.png'];
+ const first=appendImageValues(slot,[],[urls[0]]);
+ const mixed=appendImageValues(slot,first,urls.slice(1));
+ assert.deepEqual(mixed,urls,id);
+ assert.deepEqual(prepareKieInput(model,{prompt:'Combine these references', [slot.key]:mixed})[slot.key],urls,id);
+ assert.throws(()=>prepareKieInput(model,{prompt:'Combine these references',[slot.key]:Array.from({length:limit+1},(_,i)=>'https://example.com/'+i+'.png')}),id);
+}
+console.log('Ordered mixed reference inputs and provider maximums passed.');
+
+const {freshDraft,remixDraft,remixWorkflow}=await import('../src/models/creationDraft');
+for(const id of ['happywan/video','happywan/video-prime']){
+ const model=get(id);
+ const old={output_format:'png',first_frame_url:'https://example.com/old.png',reference_image_urls:['old'],duration:'10',unknown_field:'leftover',__workflow:'image-to-video'};
+ const restored=remixDraft(model,'image-to-video',old);
+ assert.equal(restored.output_format,'mp4');
+ assert.equal(restored.duration,10);
+ assert.equal(restored.unknown_field,undefined);
+ assert.equal(remixWorkflow(model,old),'image-to-video');
+ const next=freshDraft(model,'text-to-video');
+ assert.equal(next.first_frame_url,'');
+ assert.deepEqual(next.reference_image_urls,[]);
+ assert.equal(next.duration,10);
+ const {happyWanWorkflowInput}=await import('../src/models/happywan');
+ const blank=happyWanWorkflowInput(restored,'text-to-video');
+ assert.equal(blank.first_frame_url,undefined);
+ assert.equal(blank.reference_image_urls,undefined);
+ assert.equal(blank.reference_task_type,'auto');
+}
+console.log('Fresh drafts, sanitized remix, and blank HappyWan text workflow isolation passed.');

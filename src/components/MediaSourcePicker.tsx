@@ -9,9 +9,10 @@ const button = 'rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 te
 const dialogStyle = 'fixed inset-0 m-auto flex max-h-[90dvh] w-[calc(100%-24px)] max-w-3xl flex-col overflow-hidden rounded-xl border border-neutral-700 bg-neutral-950 p-4 text-neutral-100 shadow-2xl backdrop:bg-black/80';
 export type VideoFrameSource = {url: string; time: number};
 
-export function MediaSourcePicker({projectId, title, kind = 'image', initialVideo, onChoose, onClose}: {
+export function MediaSourcePicker({projectId, title, kind = 'image', initialVideo, onChoose, onClose, multiple=false, maxSelection=Infinity, excludedUrls=[], onChooseMany}: {
   projectId: string | null; title: string; kind?: AssetKind; initialVideo?: VideoFrameSource;
   onChoose: (url: string) => void; onClose: () => void;
+  multiple?:boolean; maxSelection?:number; excludedUrls?:string[]; onChooseMany?:(urls:string[])=>void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const video = useRef<HTMLVideoElement>(null);
@@ -19,6 +20,14 @@ export function MediaSourcePicker({projectId, title, kind = 'image', initialVide
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  const [selected, setSelected] = useState<string[]>([]);
+  const toggle = (url:string) => {
+    if (excludedUrls.includes(url)) return;
+    if (selected.includes(url)) {setSelected(current=>current.filter(v=>v!==url));return;}
+    if (selected.length>=maxSelection) {setError('Reference limit reached. Deselect an item or add the selected files.');return;}
+    setError('');
+    setSelected(current=>[...current,url]);
+  };
   const [clip, setClip] = useState(kind === 'image' ? initialVideo : undefined);
   const [time, setTime] = useState(initialVideo?.time || 0);
   const [duration, setDuration] = useState(0);
@@ -50,7 +59,8 @@ export function MediaSourcePicker({projectId, title, kind = 'image', initialVide
       const context = canvas.getContext('2d');
       if (!context || !canvas.width || !canvas.height) throw new Error('This video frame is not ready. Try another position.');
       context.drawImage(source, 0, 0);
-      onChoose(canvas.toDataURL('image/png'));
+      const url=canvas.toDataURL('image/png');
+      if(multiple){toggle(url);setClip(undefined);}else onChoose(url);
     } catch {setError('Unable to read this frame. For remote videos, download and import the clip into Library first.');}
   };
   return <dialog ref={dialog} className={dialogStyle} aria-label={title} onCancel={e => {e.preventDefault(); onClose();}}>
@@ -65,26 +75,33 @@ export function MediaSourcePicker({projectId, title, kind = 'image', initialVide
       <div className="flex items-center gap-3"><input aria-label="Frame time" type="range" min={0} max={lastFrameTime(duration)} step={0.001} value={Math.min(time, lastFrameTime(duration))} onChange={e => seek(Number(e.target.value))} className="min-w-0 flex-1 accent-violet-500"/><span className="text-xs tabular-nums">{time.toFixed(3)} / {duration.toFixed(3)}s</span></div>
       <div className="flex flex-wrap gap-2"><button className={button} disabled={!ready} onClick={() => seek(0)}>Start of clip</button><button className={button} disabled={!ready} onClick={() => seek(lastFrameTime(duration))}>End of clip</button><button className={`${button} ml-auto border-violet-500 text-violet-200`} disabled={!ready || seeking} onClick={capture}>Use this frame</button></div>
     </div> : <div className="min-h-0 overflow-y-auto">
-      <p className="mb-3 text-sm text-neutral-400">{kind === 'image' ? 'Choose an image, or open a video to pick a still.' :
+      <p className="mb-3 text-sm text-neutral-400">{kind === 'image' ? (multiple?'Select multiple images, search freely, or capture video frames.':'Choose an image, or open a video to pick a still.') :
         kind === 'video' ? 'Choose a whole video from this project.' : 'Choose an audio clip from this project.'}</p>
       <input aria-label="Search source library" placeholder={kind === 'image' ? 'Search images and videos…' : kind === 'video' ? 'Search videos…' : 'Search audio…'} value={search} onChange={e => setSearch(e.target.value)} className="mb-3 w-full rounded-lg border border-neutral-700 bg-neutral-900 p-2 text-sm"/>
       {loading ? <p>Loading library…</p> : <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{assets.filter(a => `${a.name} ${a.tags.join(' ')}`.toLowerCase().includes(search.toLowerCase())).map(asset => {
         const pickFrame = kind === 'image' && asset.kind === 'video';
         const action = pickFrame ? 'Pick frame from' : 'Use '+asset.kind;
-        return <button key={asset.id} type="button" className="overflow-hidden rounded-lg border border-neutral-700 text-left hover:border-violet-400"
+        const alreadyAdded=multiple && excludedUrls.includes(asset.url);
+        const picked=multiple && selected.includes(asset.url);
+        return <button key={asset.id} type="button" disabled={alreadyAdded} aria-pressed={multiple && !pickFrame ? picked : undefined} className={'overflow-hidden rounded-lg border text-left hover:border-violet-400 disabled:opacity-40 '+(picked?'border-violet-400 bg-violet-500/20':'border-neutral-700')}
           aria-label={`${action} ${asset.name}`} onClick={() => {
-            if (!pickFrame) {onChoose(asset.url);return;}
+            if (!pickFrame) {if(multiple)toggle(asset.url);else onChoose(asset.url);return;}
             setReady(false);setSeeking(false);setTime(0);setDuration(0);setError('');setClip({url:asset.url,time:0});
           }}>
           <MediaThumbnail url={asset.url} type={asset.kind} alt={asset.name} className="aspect-video w-full"/>
           <span className="block truncate p-2 text-xs">{asset.name}</span>
-          <span className="block px-2 pb-2 text-xs text-violet-300">{pickFrame ? 'Pick a video frame →' : `Use ${asset.kind} →`}</span>
+          <span className="block px-2 pb-2 text-xs text-violet-300">{pickFrame ? 'Pick a video frame →' : alreadyAdded?'Already added':picked?'Selected #'+(selected.indexOf(asset.url)+1):multiple?'Select':'Use '+asset.kind+' →'}</span>
         </button>;
       })}</div>}
       {!loading && !assets.length && <p className="text-sm text-neutral-400">
         {kind === 'image' ? 'No images or videos in this project yet.' :
           kind === 'video' ? 'No videos in this project yet.' : 'No audio in this project yet.'} Import media in Library or upload files in the input slot.
       </p>}
+    </div>}
+    {multiple && <div className="mt-3 flex shrink-0 items-center gap-3 border-t border-neutral-800 pt-3">
+      <span className="text-sm text-neutral-300">{selected.length} selected{Number.isFinite(maxSelection)?' / '+maxSelection+' available':''}</span>
+      <button className={button} onClick={()=>setSelected([])} disabled={!selected.length}>Clear selection</button>
+      <button className={button+' ml-auto border-violet-500 text-violet-200'} disabled={!selected.length} onClick={()=>onChooseMany?.(selected)}>Add {selected.length} selected</button>
     </div>}
   </dialog>;
 }

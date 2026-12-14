@@ -36,17 +36,19 @@ function Fixture() {
   const [step,setStep] = useState<'grok'|'happywan'|'prime'>();
   switchFixture = setStep;
   const [workflow,setWorkflow] = useState<Workflow>('image-to-video');
-  const [remix] = useState(() => ({id:'saved-mixed-happywan',prompt:'Animate the captured frame',settings:{
+  const [creation,setCreation]=useState(0);
+  const [remix,setRemix] = useState(() => ({id:'saved-mixed-happywan',prompt:'Animate the captured frame',settings:{
     first_frame_url:capturedFrame,last_frame_url:'https://example.com/old-end.png',reference_image_urls:['https://example.com/old.png'],
     reference_video_urls:['https://example.com/old.mp4'],reference_audio_urls:['https://example.com/old.wav'],
   }}));
   const sourceAsset = step === 'grok'
     ? {id:'grok-source',type:'image' as const,url:'data:image/png;base64,b2xk'}
     : step ? {id:step,type:'image' as const,url:capturedFrame,parameterKey:'first_frame_url',replaceInputs:true} : undefined;
-  return <MediaWorkspace projectId="test" workflow={workflow} selectedModel={step === 'grok' ? grok : step === 'prime' ? prime : model} creditBalance="48.03" autoplayVideos={false}
-  remix={step ? null : remix} sourceAsset={sourceAsset}
+  return <div key={creation}><MediaWorkspace projectId="test" workflow={workflow} selectedModel={step === 'grok' ? grok : step === 'prime' ? prime : model} creditBalance="48.03" autoplayVideos={false}
+  remix={creation||step ? null : remix} sourceAsset={creation?undefined:sourceAsset}
+  onStartNew={()=>{setCreation(c=>c+1);setStep(undefined);setWorkflow("text-to-video");}}
   isSubmitting={false} onGenerate={async (_prompt,image,video,params) => {submitted=params;genericSource=[image,video];}}
-  onWorkflowChange={setWorkflow} onUseImage={() => {}} onUseVideoFrame={() => {}} onSelectModel={() => true}/>;
+  onWorkflowChange={setWorkflow} onUseImage={() => {}} onUseVideoFrame={() => {}} onSelectModel={() => true}/></div>;
 }
 root.render(<Fixture/>);
 
@@ -111,6 +113,8 @@ async function run() {
     if (picker()!.querySelectorAll('button[aria-label^="Use "],button[aria-label^="Pick frame"]').length !== 1)
       throw new Error('Reference library showed incompatible media');
     picker()!.querySelector<HTMLButtonElement>(`button[aria-label="${assetLabel}"]`)!.click();
+    await until(()=>Array.from(picker()?.querySelectorAll('button')||[]).some(b=>b.textContent==='Add 1 selected'),'Multi-select confirmation missing');
+    Array.from(picker()!.querySelectorAll('button')).find(b=>b.textContent==='Add 1 selected')!.click();
     await until(() => !picker() && host.textContent?.includes(expectedLabel),'Reference was not attached directly');
   };
   await chooseFromLibrary('videos','Use video Generated shot','Video2');
@@ -139,6 +143,15 @@ async function run() {
         ['image_urls','video_urls','reference_image_urls','reference_video_urls','reference_audio_urls','last_frame_url'].some(key => request[key]))
       throw new Error('HappyWan transfer submitted media from the previous draft');
   }
+  findButton('New creation')!.click();
+  await until(()=>host.querySelector('textarea')?.value==='' && !host.querySelector('img[alt="First frame 1"]') &&
+    estimateInput?.first_frame_url===undefined && estimateInput?.reference_image_urls===undefined &&
+    estimateInput?.output_format==='mp4' && estimateInput?.duration===10,'New creation retained old draft inputs or settings');
+  // Reopen I2V after New: no old source should be restored.
+  const selector=host.querySelector<HTMLSelectElement>('select[aria-label="Generation workflow"]')!;
+  selector.value='image-to-video';selector.dispatchEvent(new Event('change',{bubbles:true}));
+  await until(()=>host.querySelector('input[aria-label="Upload First frame"]'),'I2V did not reopen after New');
+  if(host.querySelector('img[alt="First frame 1"]'))throw new Error('New creation resurrected old frame');
   root.render(<KieCatalogUpdates/>);
   await until(() => host.querySelector('summary')?.textContent?.includes('1 not integrated'),'Catalog notification missing');
   if (!host.textContent?.includes('test/new-video')) throw new Error('Catalog difference missing its exact endpoint ID');

@@ -35,6 +35,9 @@ async function run() {
   await until(() => picker()?.querySelector('[aria-label="Google"]'),'Google group missing');
   if (find('HappyWan')) throw new Error('Video model leaked into image picker');
   if (picker()!.getBoundingClientRect().bottom > trigger().getBoundingClientRect().top) throw new Error('Picker did not open above trigger');
+  if (find('Nano Banana 3 Edit')) throw new Error('Image-to-image model leaked into text-to-image workflow');
+  (find('All models') as HTMLButtonElement).click();
+  await until(()=>find('Nano Banana 3 Edit'),'All-models mode did not show edit models');
   (find('Nano Banana 3 Edit') as HTMLButtonElement).click();
   await until(() => selection?.id === 'nano-banana-3' && selection.workflow === 'image-to-image' && !picker(),
     'One click did not switch to the edit model and close the list');

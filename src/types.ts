@@ -1483,7 +1483,7 @@ export const SUPPORTED_MODELS: AIModel[] = [
   { id: 'recraft/remove-background', name: 'Recraft Remove BG', provider: 'Recraft', category: 'image-edit', supportsImageUpload: true, imageInputKey: 'image', imageInputMode: 'single', params: [], creditEstimator: fixedCredits(1) },
   { id: 'recraft/crisp-upscale', name: 'Recraft Crisp Upscale', provider: 'Recraft', category: 'image-edit', supportsImageUpload: true, imageInputKey: 'image', imageInputMode: 'single', params: [], creditEstimator: fixedCredits(0.5) },
   { id: 'ideogram/v3-edit', name: 'Ideogram V3 Edit', provider: 'Ideogram', category: 'image-edit', supportsImageUpload: true, imageInputKey: 'image_url', imageInputMode: 'single', params: ideogramEditParams, creditEstimator: ideogramV3CreditEstimator },
-  { id: 'ideogram/character-edit', name: 'Ideogram Character Edit', provider: 'Ideogram', category: 'image-edit', supportsImageUpload: true, imageInputKey: 'image_url', imageInputMode: 'single', params: ideogramEditParams, creditEstimator: ideogramCharacterCreditEstimator },
+  { id: 'ideogram/character-edit', name: 'Ideogram Character Edit', provider: 'Ideogram', category: 'image-edit', supportsImageUpload: true, imageInputKey: 'image_url', imageInputMode: 'single', params: [...ideogramEditParams.map(p=>p.key==='style'?{...p,options:[{label:'Auto',value:'AUTO'},{label:'Realistic',value:'REALISTIC'},{label:'Fiction',value:'FICTION'}]}:p),{name:'Character reference',key:'reference_image_urls',type:'file',accept:'image/*',multiple:true,maxFiles:1,defaultValue:[]}], creditEstimator: ideogramCharacterCreditEstimator },
   { id: 'ideogram/character-remix', name: 'Ideogram Character Remix', provider: 'Ideogram', category: 'image-edit', supportsImageUpload: true, imageInputKey: 'image_url', imageInputMode: 'single', params: ideogramEditParams, creditEstimator: ideogramCharacterCreditEstimator },
   
   // Video Models (Text to Video)
@@ -1599,9 +1599,48 @@ export const SUPPORTED_MODELS: AIModel[] = [
   { id: 'volcengine-video-to-video-lip-sync', name: 'Volcengine Video-to-Video Lip Sync', provider: 'Bytedance', category: 'video-to-video', supportsVideoUpload: true, requiresVideoInput: true, videoInputKey: 'video_url', videoInputMode: 'single', params: volcengineLipSyncParams },
 ];
 
+// Kie documents local inpainting and original-pixel bounding boxes.
+SUPPORTED_MODELS.push(...['wan/2-7-image','wan/2-7-image-pro'].map((id):AIModel=>{
+  const base=SUPPORTED_MODELS.find(m=>m.id===id&&m.category==='text-to-image')!;
+  return {...base,name:base.name+' Edit',category:'image-edit',supportsImageUpload:true,requiresImageInput:true,imageInputKey:'input_urls',imageInputMode:'array',params:wanImageParams.filter(p=>p.key!=='thinking_mode')};
+}));
+SUPPORTED_MODELS.push({id:'qwen2-1/image-to-image',name:'Qwen Image 2.1 Edit',provider:'Alibaba',category:'image-edit',supportsImageUpload:true,requiresImageInput:true,imageInputKey:'image_urls',imageInputMode:'array',
+  params:[novSelect('Resolution','resolution',['1K','2K']),novSelect('Aspect ratio','aspect_ratio',['auto','1:1','4:3','3:4','3:2','2:3','16:9','9:16','21:9','9:21']),novSelect('Background','background',['opaque','transparent']),novSelect('Output format','output_format',['png','jpeg','webp']),{name:'Edit mask',key:'mask_url',type:'file',accept:'image/png',defaultValue:''}],
+  creditEstimator:{creditsByParam:{key:'resolution',values:{'1K':4,'2K':8}}}});
+for(const model of SUPPORTED_MODELS) if(/^gpt-image-2-6\/(flare|sunburst)-image-to-image$/.test(model.id)) {
+  model.params=[...(model.params||[]),{name:'Edit mask (external)',key:'mask_url',type:'file',accept:'image/png',defaultValue:''},{name:'Markup overlay',key:'markup',type:'file',accept:'image/png',defaultValue:''}];
+}
+
+// One ordered reference slot for image editing models whose API accepts image arrays.
+const referenceImageLimits: Record<string, number> = {
+  'bytedance/seedream-v4-edit': 10, 'seedream/4.5-edit': 14,
+  'seedream/5-pro-image-to-image': 10, 'seedream/5-5-image-to-image': 10,
+  'wan/2-7-image':9,'wan/2-7-image-pro':9,'qwen2-1/image-to-image':10,
+  'nano-banana-pro': 8, 'nano-banana-3': 14, 'nano-banana-2-1': 10,
+  'minimax-h3/image-edit': 16, 'qwen3/image-to-image': 3,
+  'gpt-image/1.5-image-to-image': 16,
+  'gpt-image-2-6/economy-image-to-image': 16, 'gpt-image-2-6/flare-image-to-image': 16,
+  'gpt-image-2-6/sunburst-image-to-image': 16,
+};
+for (const model of SUPPORTED_MODELS) {
+  const maxFiles = referenceImageLimits[model.id];
+  if (!maxFiles || !['image-to-image','image-edit'].includes(model.category)) continue;
+  const key = model.imageInputKey || 'image_urls';
+  const existing = model.params?.find(p => p.key === key);
+  const reference: ModelParamConfig = {...existing, name:'Reference Images', key, type:'file',
+    accept:'image/*', multiple:true, maxFiles, defaultValue:[]};
+  model.params = [reference, ...(model.params || []).filter(p => p.key !== key)];
+  model.imageInputKey = key;
+  model.imageInputMode = 'array';
+  model.supportsImageUpload = true;
+}
+
 // This is the small, reviewed frontier of the Kie catalog. Add an entry here
 // whenever a model is added or re-priced, then run `npm run check:catalog`.
 export const KIE_CATALOG: KieCatalogEntry[] = [
+  {id:'wan/2-7-image',category:'image-edit',sourceUrl:'https://kie.ai/wan-2-7-image',verifiedAt:'2026-12-14',requiresCreditEstimate:true},
+  {id:'wan/2-7-image-pro',category:'image-edit',sourceUrl:'https://kie.ai/wan-2-7-image',verifiedAt:'2026-12-14',requiresCreditEstimate:true},
+  {id:'qwen2-1/image-to-image',category:'image-edit',sourceUrl:'https://kie.ai/qwen-image-2.1',verifiedAt:'2026-12-14',requiresCreditEstimate:true},
   { id: 'kling-4.0/keyframe-to-video', category: 'text-to-video', sourceUrl: 'https://kie.ai/kling-4-0', verifiedAt: '2026-11-03', requiresCreditEstimate: true },
   { id: 'kling-4.0/keyframe-to-video', category: 'image-to-video', sourceUrl: 'https://kie.ai/kling-4-0', verifiedAt: '2026-11-03', requiresCreditEstimate: true },
   { id: 'kling-4.0/reference-to-video', category: 'image-to-video', sourceUrl: 'https://kie.ai/kling-4-0', verifiedAt: '2026-11-03', requiresCreditEstimate: true },

@@ -6,7 +6,7 @@ import express from 'express';
 import {happyWanUpload} from '../providers/kie-upload';
 import {MODEL_REGISTRY} from '../src/models/registry';
 import {prepareKieInput} from '../providers/kie-input';
-import {happyWanWorkflowInput,validateHappyWanDurations} from '../src/models/happywan';
+import {happyWanWorkflowInput,validateHappyWanDurations,restoreHappyWanFormat,normalizeHappyWanInput} from '../src/models/happywan';
 
 const clips = (name:string,count:number,ext:string) => Array.from({length:count},(_,i) => `https://example.com/${name}-${i}.${ext}`);
 const references = {prompt:'Use Image1, Video1 and Audio1',reference_task_type:'reference',
@@ -88,3 +88,16 @@ try {
   await new Promise<void>(resolve => server.close(() => resolve()));
 }
 console.log('HappyWan upload and validation passed, including a 100 MB binary stream and 50/10/10 references.');
+
+for (const id of ['happywan/video','happywan/video-prime']) {
+ const model=MODEL_REGISTRY.find(m=>m.id===id)!;
+ const base={prompt:'Animate',first_frame_url:'https://example.com/start.png',duration:'10'};
+ assert.equal(restoreHappyWanFormat(' PNG '),'mp4');
+ assert.equal(restoreHappyWanFormat(' MOV '),'mov');
+ assert.equal(normalizeHappyWanInput({...base,output_format:' MP4 '}).output_format,'mp4');
+ assert.equal(prepareKieInput(model,{...base,output_format:'mp4'}).output_format,undefined);
+ assert.equal(prepareKieInput(model,{...base,output_format:' MOV '}).output_format,'mov');
+ assert.equal(prepareKieInput(model,{...base,output_format:'mp4'}).duration,10);
+ assert.throws(()=>prepareKieInput(model,{...base,output_format:'png'}),/MP4 or MOV/);
+}
+console.log('HappyWan saved format recovery, MP4 default wire payload, explicit MOV and integer duration passed.');

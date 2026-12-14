@@ -70,7 +70,7 @@ MODEL_REGISTRY.push({ id: 'soul-cinema-unverified', logicalId: 'soul-cinema:text
 export const findModel = (logicalId: string) => MODEL_REGISTRY.find(m => m.logicalId === logicalId);
 export const resolveModel = (model: AIModel) => MODEL_REGISTRY.find(m => m.id === model.id && m.category === model.category)!;
 export const defaultsFor = (model: AIModel) => Object.fromEntries((model.params || []).map(p => [p.key, p.defaultValue]));
-export const compactParams = (model: AIModel) => (model.params || []).filter(p => /^(aspect_ratio|resolution|quality|duration|sound|audio|generate_audio|enable_audio|num_images|num_outputs|batch_size)$/.test(p.key));
+export const compactParams = (model: AIModel) => (model.params || []).filter(p => /^(aspect_ratio|resolution|quality|duration|sound|audio|generate_audio|enable_audio|num_images|num_outputs|batch_size)$/.test(p.key) || model.id.startsWith('happywan/') && p.key==='output_format');
 export function parametersFor(model: AIModel, provider?: ProviderId): ModelParamConfig[] {
     const registered = resolveModel(model);
     if (!registered)
@@ -128,6 +128,10 @@ export function validateParameters(model: RegistryModel, input: Record<string, a
             const values = p.multiple ? value : [value];
             if (!Array.isArray(values) || p.maxItems != null && values.length > p.maxItems || values.some(v => !p.options!.some(o => String(o.value) === String(v))))
                 throw new Error(`Invalid ${p.name}`);
+        }
+        if (model.id.endsWith('/segment-edit') && p.key==='mask_indexs' && Array.isArray(value)) {
+            if (!value.length||value.some(v=>!Number.isInteger(v)||v<0||v>65535)) throw new Error('Invalid segment indexes');
+            continue;
         }
         if (['number', 'slider'].includes(p.type) && (!Number.isFinite(Number(value)) || (p.min != null && Number(value) < p.min) || (p.max != null && Number(value) > p.max)))
             throw new Error(`Invalid ${p.name}`);
