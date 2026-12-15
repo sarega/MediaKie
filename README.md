@@ -39,7 +39,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.8.4`
+Current version: `2.9.0`
 
 ## What is included
 
@@ -116,6 +116,14 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.9.0 — 2026-12-15
+
+- Add Settings → Model Manager with grouped installed models, individual workflow toggles, search, company/type/status filters and bulk enable/disable controls. All existing model mappings are enabled by default. Preferences persist per local server in `data/model-manager.json` and do not delete model definitions, projects, history, favorites or existing jobs.
+- Apply model availability to creation model pickers, frame transfers, workflow defaults, Image Editor, Studio and Layer Editor AI actions. Block new estimates and submissions for disabled logical model IDs in the generation backend. Existing drafts retain their disabled model label until an enabled model is selected; existing queued/running jobs continue.
+- Keep the live Kie catalog inside Model Manager → Catalog & updates, show the missing endpoint count on Settings, refresh discovery periodically while the app is open, and retain added/changed catalog entries until reviewed.
+- Select missing or changed endpoints and prepare a copyable integration request for ChatGPT/Codex. No LLM API key, paid agent call or automatic code execution is added. Actual model integration still requires implementation, documentation review and tests.
+- Add regression coverage for persisted preferences across restart, disabled submission rejection, browser picker filtering, re-enable, and integration request generation.
 
 ### 2.8.4 — 2026-12-15
 

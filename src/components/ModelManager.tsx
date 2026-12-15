@@ -1,0 +1,59 @@
+import React,{useEffect,useState} from 'react';
+import {MODEL_REGISTRY,type RegistryModel} from '../models/registry';
+import {modelVendor} from '../models/vendors';
+import {sectionForModel} from '../models/preferences';
+import {useModelManager,refreshModelManager,changeModelAvailability,type ModelChange} from '../models/modelManager';
+import {KieCatalogUpdates} from '../ui/drawers/KieCatalogUpdates';
+const button='rounded-lg border border-neutral-700 px-3 py-2 text-xs disabled:opacity-40';
+export function ModelManager(){
+ const state=useModelManager();
+ const [view,setView]=useState<'installed'|'updates'>('installed');
+ const [query,setQuery]=useState(''),[modality,setModality]=useState('all'),[status,setStatus]=useState('all'),[vendor,setVendor]=useState('all');
+ const [busy,setBusy]=useState(false),[error,setError]=useState('');
+ useEffect(()=>{void refreshModelManager();},[]);
+ const disabled=new Set(state.disabledIds);
+ const available=MODEL_REGISTRY.filter(m=>!m.unavailableReason&&m.mappings.length);
+ const vendors=[...new Set(MODEL_REGISTRY.map(modelVendor))].sort();
+ const filtered=MODEL_REGISTRY.filter(m=>(modality==='all'||sectionForModel(m)===modality)&&(vendor==='all'||modelVendor(m)===vendor)&&
+ (status==='all'||(status==='unavailable'?!!m.unavailableReason:!m.unavailableReason&&(status==='disabled'?disabled.has(m.logicalId):!disabled.has(m.logicalId))))&&
+ [m.name,m.familyName,m.id,m.logicalId,modelVendor(m),m.category,...m.mappings.map(p=>p.modelId)].join(' ').toLowerCase().includes(query.toLowerCase().trim()));
+ const groups=new Map<string,RegistryModel[]>();
+ for(const m of filtered){const key=modelVendor(m)+' / '+(m.familyName||m.name);const g=groups.get(key)||[];g.push(m);groups.set(key,g);}
+ async function apply(changes:ModelChange[]){
+   if(!changes.length||busy||!state.loaded)return;
+   setBusy(true);setError('');
+   try{await changeModelAvailability(changes);}catch(e:any){setError(e.message);}finally{setBusy(false);}
+ }
+ const changeGroup=(models:RegistryModel[],enabled:boolean)=>void apply(models.filter(m=>!m.unavailableReason&&m.mappings.length).map(m=>({logicalId:m.logicalId,enabled})));
+ const locked=busy||!state.loaded;
+ return <section aria-label="Model Manager" className="space-y-4 text-sm">
+   <div className="flex flex-wrap gap-2" role="group" aria-label="Model Manager sections">
+     <button className={button+(view==='installed'?' bg-violet-500/20 text-violet-200':'')} aria-pressed={view==='installed'} onClick={()=>setView('installed')}>Installed models</button>
+     <button className={button+(view==='updates'?' bg-violet-500/20 text-violet-200':'')} aria-pressed={view==='updates'} onClick={()=>setView('updates')}>Catalog & updates</button>
+   </div>
+   {view==='updates'?<KieCatalogUpdates/>:<>
+   <div><h3 className="font-semibold text-lg">Manage available models</h3><p className="text-xs text-neutral-400 mt-1">Turn off unused models to hide them from creation menus and block new submissions. Existing jobs, projects, favorites and history are kept. Settings apply to this local MediaKie server.</p></div>
+   <div className="grid grid-cols-3 gap-2">{[['Enabled',available.filter(m=>!disabled.has(m.logicalId)).length],['Disabled',available.filter(m=>disabled.has(m.logicalId)).length],['Unavailable',MODEL_REGISTRY.length-available.length]].map(([label,count])=><div key={label} className="rounded-lg border border-neutral-800 p-3"><p className="text-xs text-neutral-400">{label}</p><p className="text-xl font-semibold tabular-nums">{state.loaded?count:'—'}</p></div>)}</div>
+   {(error||state.error)&&<p role="alert" className="text-red-300 text-xs">{error||state.error} <button className={button} onClick={()=>void refreshModelManager()}>Retry</button></p>}
+   <div className="flex flex-wrap gap-2">
+    <input aria-label="Search installed models" placeholder="Search model or endpoint…" className="flex-1 min-w-40 rounded-lg bg-neutral-950 border border-neutral-700 p-2" value={query} onChange={e=>setQuery(e.target.value)}/>
+    <select aria-label="Model modality" className="rounded bg-neutral-950 p-2" value={modality} onChange={e=>setModality(e.target.value)}>{['all','image','video','audio'].map(v=><option key={v} value={v}>{v==='all'?'All types':v}</option>)}</select>
+    <select aria-label="Model company" className="rounded bg-neutral-950 p-2" value={vendor} onChange={e=>setVendor(e.target.value)}><option value="all">All companies</option>{vendors.map(v=><option key={v}>{v}</option>)}</select>
+    <select aria-label="Model availability" className="rounded bg-neutral-950 p-2" value={status} onChange={e=>setStatus(e.target.value)}>{['all','enabled','disabled','unavailable'].map(v=><option key={v} value={v}>{v}</option>)}</select>
+   </div>
+   <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-neutral-400 mr-auto">{filtered.length} workflow entries · {groups.size} groups</span><button className={button} disabled={locked||!filtered.length} onClick={()=>changeGroup(filtered,true)}>Enable filtered</button><button className={button} disabled={locked||!filtered.length} onClick={()=>{if(window.confirm('Disable all matching model entries? Existing jobs and history will be kept.'))changeGroup(filtered,false);}}>Disable filtered</button></div>
+   {busy&&<p role="status" className="text-xs text-neutral-400">Saving model preferences…</p>}
+   <div className="space-y-2">{[...groups].sort(([a],[b])=>a.localeCompare(b)).map(([group,models])=>{
+    const supported=models.filter(m=>!m.unavailableReason&&m.mappings.length),count=supported.filter(m=>!disabled.has(m.logicalId)).length;
+    return <details key={group} open={query.trim()?true:undefined} className="rounded-lg border border-neutral-800">
+      <summary className="cursor-pointer p-3"><span className="font-medium">{group}</span><span className="ml-2 text-xs text-neutral-400">{count}/{supported.length} enabled</span></summary>
+      <div className="flex flex-wrap gap-2 px-3 pb-2"><button className={button} disabled={locked||!supported.length||count===supported.length} onClick={()=>changeGroup(models,true)}>Enable group</button><button className={button} disabled={locked||!count} onClick={()=>changeGroup(models,false)}>Disable group</button></div>
+      <div className="divide-y divide-neutral-800">{models.map(m=><div key={m.logicalId} className="flex items-start justify-between gap-3 p-3"><div className="min-w-0"><p>{m.name}</p><p className="text-xs text-neutral-400">{m.category} · {m.mappings.map(p=>p.provider).join(' / ')}</p><p className="text-[11px] break-all text-neutral-500">{m.mappings.map(p=>p.modelId).join(' · ')}</p>{m.unavailableReason&&<p className="text-xs text-amber-300">{m.unavailableReason}</p>}</div>
+      {!m.unavailableReason&&m.mappings.length>0?<label className="flex shrink-0 items-center gap-2 text-xs"><input type="checkbox" aria-label={'Enable '+m.logicalId} checked={!disabled.has(m.logicalId)} disabled={locked} onChange={e=>void apply([{logicalId:m.logicalId,enabled:e.target.checked}])}/>{disabled.has(m.logicalId)?'Off':'On'}</label>:<span className="text-xs text-neutral-500">Unavailable</span>}</div>)}</div>
+    </details>;
+   })}</div>
+   {!filtered.length&&<p className="text-neutral-400">No matching models.</p>}
+   <p className="text-xs text-neutral-500">Each workflow entry can be controlled independently. A group toggle applies to the entries visible under the current filters. No extra AI account or API key is required.</p>
+   </>}
+ </section>;
+}

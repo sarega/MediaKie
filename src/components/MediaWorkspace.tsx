@@ -1,4 +1,5 @@
 import {isWan30,wan30MediaForWorkflow,wan30WorkflowInput} from '../models/wan30';
+import {useModelManager,modelIsEnabled,enabledModels} from '../models/modelManager';
 import {creditShortfall} from '../models/creditBalance';
 import {happyWanFileType,happyWanKind,happyWanMedia,happyWanMediaForWorkflow,happyWanWorkflowInput,isHappyWan,restoreHappyWanFormat} from '../models/happywan';
 import {modelVendor} from '../models/vendors';
@@ -67,6 +68,7 @@ const previewJsonValue = (value: any): any => {
 const isLocalLibraryUrl = (url: string) => url.startsWith('/library/') || url.startsWith('/projects/');
 
 export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onUseVideoFrame, onUseImage, onEditImage, workflow,creditBalance,onWorkflowChange,onInspect, onStartNew, remix, onRemixApplied, selectedModel: baseModel, autoplayVideos, onGenerate, isSubmitting, latestLog, sourceAsset, isCompactLayout = false, onOpenModelPane, onSelectModel, onOpenActivityPane, onRevealFile }: Props) {
+  const {disabledIds}=useModelManager();
   const [policy,setPolicy] = useState<RoutingPolicy>('auto');
   const [provider,setProvider] = useState('kie');
   const selectedModel = useMemo(()=>({...baseModel,params:parametersFor(baseModel,policy==='manual'?provider as ProviderId:undefined)}),[baseModel,policy,provider]);
@@ -545,7 +547,8 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const shortfall = creditShortfall(estimate?.provider,totalCredits,creditBalance);
   const estimatedUsd = estimate?.cost.usd == null ? null : Number(estimate.cost.usd).toFixed(4);
   const wan30InputReady = !wan30 || (workflow==='frames' ? Boolean(generationParams.first_frame_url&&generationParams.last_frame_url) : workflow==='image-to-video' ? Boolean(generationParams.first_frame_url) : workflow==='reference' ? Boolean(generationParams.reference_image_urls?.length||generationParams.reference_video_urls?.length||generationParams.reference_audio_urls?.length) : workflow==='video-to-video' ? Boolean(generationParams.reference_video_urls?.length) : true);
-  const canSubmit = wan30InputReady && initializedModelRef.current===selectedModel.category+':'+selectedModel.id+':'+(policy==='manual'?provider:'auto')+':'+workflow && !retiredVeo && Boolean(estimate && (prompt.trim() || fileData || selectedModel.allowsPromptlessGeneration));
+  const modelEnabled=modelIsEnabled(selectedModel,disabledIds);
+  const canSubmit = modelEnabled && wan30InputReady && initializedModelRef.current===selectedModel.category+':'+selectedModel.id+':'+(policy==='manual'?provider:'auto')+':'+workflow && !retiredVeo && Boolean(estimate && (prompt.trim() || fileData || selectedModel.allowsPromptlessGeneration));
   const inputJson = JSON.stringify({ prompt, ...previewJsonValue(generationParams) }, null, 2);
   
   const renderOutput = () => {
@@ -800,10 +803,11 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                     }}>{option.label}</button>)}
               </div>}
           </div>
+          {!modelEnabled&&<p role="alert" className="text-xs text-amber-300">This model is disabled. Choose an enabled model or open Settings → Model Manager.</p>}
           {referenceError && <p role="alert" className="text-xs text-red-300">{referenceError}</p>}
           <div id="composer-input-settings" hidden={!showInputSettings}>
           <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-3"><label className="text-xs text-neutral-400">Workflow <select aria-label="Generation workflow" value={workflow} onChange={e=>onWorkflowChange(e.target.value as Workflow)} className="ml-2 rounded-lg border border-violet-500/30 bg-neutral-950 px-3 py-2 text-violet-200">{WORKFLOWS.filter(w=>w.id!=='all'&&(w.modality==='all'||w.modality===(selectedModel.category.includes('video')?'video':'image'))&&MODEL_REGISTRY.some(m=>!m.unavailableReason&&m.category.includes('video')===selectedModel.category.includes('video')&&supportsWorkflow(m,w.id))).map(w=><option key={w.id} value={w.id}>{w.label}</option>)}</select></label><span className="text-xs text-neutral-500">{WORKFLOWS.find(w=>w.id===workflow)?.hint}</span></div>
+          <div className="flex flex-wrap items-center gap-3"><label className="text-xs text-neutral-400">Workflow <select aria-label="Generation workflow" value={workflow} onChange={e=>onWorkflowChange(e.target.value as Workflow)} className="ml-2 rounded-lg border border-violet-500/30 bg-neutral-950 px-3 py-2 text-violet-200">{WORKFLOWS.filter(w=>w.id!=='all'&&(w.modality==='all'||w.modality===(selectedModel.category.includes('video')?'video':'image'))&&enabledModels(disabledIds).some(m=>m.category.includes('video')===selectedModel.category.includes('video')&&supportsWorkflow(m,w.id))).map(w=><option key={w.id} value={w.id}>{w.label}</option>)}</select></label><span className="text-xs text-neutral-500">{WORKFLOWS.find(w=>w.id===workflow)?.hint}</span></div>
           {isMiniMaxH3 && <div className="rounded-xl border border-violet-500/25 bg-violet-500/5 p-3">
             <div className="flex flex-wrap items-center gap-3">
               <span className="flex items-center gap-1.5 text-xs font-medium text-violet-200"><Sparkles className="h-3.5 w-3.5"/>H3 Prompt Director</span>

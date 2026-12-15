@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { AppTheme } from '../types';
 import { jsonRequest } from '../generation/client';
-import { KieCatalogUpdates } from '../ui/drawers/KieCatalogUpdates';
+import { ModelManager } from './ModelManager';
 interface Props {
     isOpen: boolean;
     autoplayVideos: boolean;
@@ -65,9 +65,9 @@ export function SettingsModal({ isOpen, autoplayVideos, theme, onClose, onSaveSe
         onClose(); }}><div className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl border border-neutral-700 bg-neutral-900 p-6">
  <div className="flex justify-between mb-5"><h2 className="text-xl font-semibold">Settings</h2><button autoFocus onClick={onClose} aria-label="Close settings">✕</button></div>
  <div className="mb-4 flex shrink-0 gap-2 border-b border-neutral-800 pb-3" role="group" aria-label="Settings sections">
- {([{id:'general',label:'General & Providers'},{id:'models',label:'Model Updates'}] as const).map(t=><button key={t.id} type="button" aria-pressed={tab===t.id} onClick={()=>setTab(t.id)} className={'rounded-lg px-4 py-2 text-sm '+(tab===t.id?'bg-violet-500/20 text-violet-200':'text-neutral-400 hover:bg-neutral-800')}>{t.label}</button>)}
+ {([{id:'general',label:'General & Providers'},{id:'models',label:'Model Manager'}] as const).map(t=><button key={t.id} type="button" aria-pressed={tab===t.id} onClick={()=>setTab(t.id)} className={'rounded-lg px-4 py-2 text-sm '+(tab===t.id?'bg-violet-500/20 text-violet-200':'text-neutral-400 hover:bg-neutral-800')}>{t.label}</button>)}
  </div>
- <div className="min-h-0 overflow-y-auto space-y-6 pr-1">{tab==='models'?<KieCatalogUpdates/>:<>{error && <p role="alert" className="text-red-300">{error}</p>}{!config ? <p className="text-neutral-400">Loading provider settings…</p> : <>
+ <div className="min-h-0 overflow-y-auto space-y-6 pr-1">{tab==='models'?<ModelManager/>:<>{error && <p role="alert" className="text-red-300">{error}</p>}{!config ? <p className="text-neutral-400">Loading provider settings…</p> : <>
  <section><h3 className="font-semibold mb-3">Providers</h3><p className="text-xs text-neutral-500 mb-4">Secrets are stored on this computer’s server, never returned to the browser. Leave fields empty to retain existing credentials.</p>
  {(['kie', 'higgsfield'] as const).map(id => <div key={id} className="rounded-xl border border-neutral-800 p-4 mb-3"><div className="flex justify-between"><h4>{id === 'kie' ? 'Kie.ai' : 'Higgsfield'}</h4><span className="text-xs text-neutral-400">{config.providers.find((p: any) => p.id === id)?.configured ? 'Credentials configured' : 'Not configured'}</span></div>
  {id === 'kie' ? <label className="block mt-3 text-xs text-neutral-400">API key<input type="password" autoComplete="new-password" className={field} value={kie} onChange={e => setKie(e.target.value)}/></label> : <div className="grid sm:grid-cols-2 gap-3 mt-3"><label className="text-xs text-neutral-400">Key ID<input type="password" autoComplete="new-password" className={field} value={hfId} onChange={e => setHfId(e.target.value)}/></label><label className="text-xs text-neutral-400">Key secret<input type="password" autoComplete="new-password" className={field} value={hfSecret} onChange={e => setHfSecret(e.target.value)}/></label></div>}

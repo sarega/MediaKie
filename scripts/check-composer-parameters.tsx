@@ -1,6 +1,7 @@
 import React, {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {MediaWorkspace} from '../src/components/MediaWorkspace';
+import {QuickModelPicker} from '../src/ui/composer/QuickModelPicker';
 import {SettingsModal} from '../src/components/SettingsModal';
 import type {Workflow} from '../src/models/workflows';
 import {MODEL_REGISTRY} from '../src/models/registry';
@@ -24,6 +25,7 @@ globalThis.fetch = async (url,init) => {
     {id:'imported-audio',kind:'audio',source:'imported',name:'Imported score',tags:[],url:'/projects/test/library/score.wav'},
     {id:'imported-image',kind:'image',source:'imported',name:'Storyboard',tags:[],url:'/projects/test/library/board.png'},
   ]});
+  if(String(url).endsWith('/api/model-manager')){if(init?.method==='POST'){for(const c of JSON.parse(String(init.body)).changes){managerDisabled=managerDisabled.filter(id=>id!==c.logicalId);if(!c.enabled)managerDisabled.push(c.logicalId);}}return Response.json({disabledIds:managerDisabled});}
   if(String(url).endsWith('/api/providers'))return Response.json({providers:[{id:'kie',configured:true}],limits:{kie:3,higgsfield:2},policy:'auto',priority:['kie','higgsfield'],maxConcurrent:3,spendCap:null});
   if(String(url).includes('catalog-updates'))catalogChecks++;
   if (String(url).includes('/generation/estimate')) estimateInput = JSON.parse(String(init?.body)).input;
@@ -33,6 +35,7 @@ globalThis.fetch = async (url,init) => {
 };
 const capturedFrame = 'data:image/jpeg;base64,ZmFrZQ==';
 let catalogChecks=0;
+let managerDisabled:string[]=[];
 let submitted:Record<string,any>|undefined;
 let genericSource: (string|undefined)[] = [];
 let estimateInput:Record<string,any>|undefined;
@@ -167,8 +170,29 @@ async function run() {
   await until(()=>host.querySelector('input[aria-label="Upload First frame"]'),'I2V did not reopen after New');
   if(host.querySelector('img[alt="First frame 1"]'))throw new Error('New creation resurrected old frame');
   root.render(<SettingsModal isOpen autoplayVideos={false} theme="dark" onClose={()=>{}} onSaveSettings={()=>{}}/>);
-  await until(()=>findButton('Model Updates'),'Model Updates tab missing from Settings');
-  findButton('Model Updates')!.click();
+  await until(()=>findButton('Model Manager'),'Model Manager tab missing from Settings');
+  findButton('Model Manager')!.click();
+  await until(()=>host.querySelector('input[aria-label="Search installed models"]'),'Installed model manager missing');
+  const modelSearch=host.querySelector<HTMLInputElement>('input[aria-label="Search installed models"]')!;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(modelSearch,model.logicalId);modelSearch.dispatchEvent(new Event('input',{bubbles:true}));
+  const toggle=()=>host.querySelector<HTMLInputElement>('input[aria-label="Enable '+model.logicalId+'"]');
+  await until(()=>toggle()&&!toggle()!.disabled,'Installed model toggle unavailable');
+  toggle()!.click();await until(()=>managerDisabled.includes(model.logicalId)&&toggle()?.checked===false,'Disabled model preference not saved');
+  root.render(<QuickModelPicker model={prime} workflow="image-to-video" onSelect={()=>true} onBrowse={()=>{}}/>);
+  await until(()=>host.querySelector('button[aria-label^="Choose model:"]'),'Quick picker did not open');
+  host.querySelector<HTMLButtonElement>('button[aria-label^="Choose model:"]')!.click();
+  const picker=()=>document.querySelector('[aria-label="Quick model picker"]');
+  await until(()=>picker()?.textContent?.includes(prime.name),'Enabled model missing from picker');
+  if([...picker()!.querySelectorAll('button')].some(b=>b.querySelector('span')?.textContent===model.name))throw new Error('Disabled model still listed in Quick Model Picker');
+  root.render(<SettingsModal isOpen autoplayVideos={false} theme="dark" onClose={()=>{}} onSaveSettings={()=>{}}/>);
+  await until(()=>findButton('Model Manager'),'Settings not reopened');
+  findButton('Model Manager')!.click();
+  await until(()=>host.querySelector('input[aria-label="Search installed models"]'),'Manager not reopened');
+  const searchAgain=host.querySelector<HTMLInputElement>('input[aria-label="Search installed models"]')!;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(searchAgain,model.logicalId);searchAgain.dispatchEvent(new Event('input',{bubbles:true}));
+  await until(()=>toggle()?.checked===false&&!toggle()!.disabled,'Disabled preference lost on reopening manager');
+  toggle()!.click();await until(()=>!managerDisabled.includes(model.logicalId)&&toggle()?.checked===true,'Model re-enable not saved');
+  findButton('Catalog & updates')!.click();
   await until(()=>host.textContent?.includes('test/new-video'),'Missing model not listed in Settings');
   if(host.querySelector('input[type=password]'))throw new Error('Credentials form obscured model report');
   const filterBtn=(label:string)=>Array.from(host.querySelectorAll('button')).find(b=>b.textContent?.startsWith(label));
@@ -179,6 +203,9 @@ async function run() {
   const search=host.querySelector<HTMLInputElement>('input[aria-label="Search catalog updates"]')!;
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(search,'new-video');search.dispatchEvent(new Event('input',{bubbles:true}));
   await until(()=>host.textContent?.includes('test/new-video')&&!host.textContent?.includes('test/known-video'),'Model update search failed');
+  host.querySelector<HTMLInputElement>('input[aria-label="Select test/new-video for integration"]')!.click();
+  findButton('Prepare integration request')!.click();
+  await until(()=>host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Integration request"]')?.value.includes('test/new-video'),'Integration request missing endpoint');
   const before=catalogChecks;findButton('Check now')!.click();
   await until(()=>catalogChecks>before,'Manual catalog refresh failed');
   findButton('General & Providers')!.click();

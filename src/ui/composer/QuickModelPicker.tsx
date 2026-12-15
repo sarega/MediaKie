@@ -1,7 +1,7 @@
 import React, {useEffect,useId,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {Check,ChevronDown,SlidersHorizontal} from 'lucide-react';
-import {MODEL_REGISTRY} from '../../models/registry';
+import {useModelManager,enabledModels} from '../../models/modelManager';
 import {favoriteModels,modelKey,sectionForModel} from '../../models/preferences';
 import {modelVendor} from '../../models/vendors';
 import {primaryWorkflow,supportsWorkflow,WORKFLOWS,type Workflow} from '../../models/workflows';
@@ -12,6 +12,7 @@ export function QuickModelPicker({model,workflow,onSelect,onBrowse}:{
   onSelect:(model:AIModel,workflow:Workflow)=>boolean;
   onBrowse:()=>void;
 }) {
+  const {disabledIds}=useModelManager();
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const active = useRef<HTMLButtonElement>(null);
@@ -58,7 +59,7 @@ export function QuickModelPicker({model,workflow,onSelect,onBrowse}:{
   const favorites = position ? favoriteModels(localStorage) : new Set<string>();
   const groups = new Map<string,AIModel[]>();
   if (position) {
-    const options = MODEL_REGISTRY.filter(item => !item.unavailableReason && sectionForModel(item) === sectionForModel(model) && supportsWorkflow(item,allModels?'all':workflow))
+    const options = enabledModels(disabledIds).filter(item => !item.unavailableReason && sectionForModel(item) === sectionForModel(model) && supportsWorkflow(item,allModels?'all':workflow))
       .sort((a,b) => modelVendor(a).localeCompare(modelVendor(b)) ||
         Number(supportsWorkflow(b,workflow))-Number(supportsWorkflow(a,workflow)) ||
         (a.familyName || a.name).localeCompare(b.familyName || b.name) || a.name.localeCompare(b.name));
@@ -77,7 +78,7 @@ export function QuickModelPicker({model,workflow,onSelect,onBrowse}:{
     <button type="button" ref={button} aria-label={`Choose model: ${model.name}`} aria-haspopup="dialog" aria-expanded={!!position}
       aria-controls={position ? id : undefined} onClick={() => {setAllModels(false);setPosition(position ? null : locate());}}
       className="flex max-w-full items-center gap-2 rounded-lg border border-violet-500/30 bg-violet-500/15 px-3 py-2 text-violet-200">
-      <span className="truncate">{model.name}</span><ChevronDown className="h-3.5 w-3.5 shrink-0"/>
+      <span className="truncate">{model.name}{enabledModels(disabledIds).some(m=>modelKey(m)===modelKey(model))?'':' (disabled)'}</span><ChevronDown className="h-3.5 w-3.5 shrink-0"/>
     </button>
     {position && createPortal(
       <div id={id} ref={panel} role="dialog" aria-label="Quick model picker" style={position}
@@ -105,6 +106,7 @@ export function QuickModelPicker({model,workflow,onSelect,onBrowse}:{
           <button type="button" aria-pressed={allModels} className={allModels?'text-violet-200':'text-neutral-400'} onClick={()=>setAllModels(true)}>All models</button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5">
+          {!groups.size&&<p className="p-3 text-xs text-neutral-400">No enabled models for this workflow. Check Settings → Model Manager.</p>}
           {Array.from(groups,([vendor,options]) => <section key={vendor} aria-label={vendor}>
             <h3 className="sticky top-0 bg-neutral-950 px-2 py-1.5 text-xs font-semibold text-neutral-400">{vendor}</h3>
             {options.map(item => {

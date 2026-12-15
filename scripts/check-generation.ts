@@ -72,6 +72,14 @@ try {
     const create = { logicalModel: 'soul-2:text-to-image', projectId: 'default',productionShotId:'shot-1', sourceMediaUrls: ['/library/fixture.png'], input: { prompt: 'fixture', resolution: '720p', batch_size: 1 } };
     assert.equal((await request('/api/generation/jobs', {...create,productionShotId:'/invalid'})).status,400);
     assert.equal((await request('/api/generation/jobs', {...create, sourceMediaUrls: ['/etc/passwd']})).status, 400);
+    assert.equal((await request('/api/model-manager')).status,200);
+    assert.equal((await request('/api/model-manager',{changes:[{logicalId:'nonexistent',enabled:false}]})).status,400);
+    const disabled=await request('/api/model-manager',{changes:[{logicalId:create.logicalModel,enabled:false}]});
+    assert.deepEqual(disabled.body.disabledIds,[create.logicalModel]);
+    assert.match((await request('/api/generation/estimate',create)).body.error,/disabled/);
+    assert.match((await request('/api/generation/jobs',create)).body.error,/disabled/);
+    assert.equal(submissions,0);
+    assert.deepEqual((await request('/api/model-manager',{changes:[{logicalId:create.logicalModel,enabled:true}]})).body.disabledIds,[]);
     const first = await request('/api/generation/jobs', create);
     assert.equal(first.status, 202);
     await waitFor(async () => submissions === 1);
@@ -100,6 +108,8 @@ try {
     assert.match((await request('/api/generation/jobs', unknown)).body.error, /unknown pricing/);
     assert.equal((await request('/api/generation/jobs', { ...create, input: { prompt: 'fixture', batch_size: 3 } })).status, 400);
     assert.equal((await fs.stat(path.join(directory, 'providers.json'))).mode & 0o777, 0o600);
+    await request('/api/model-manager',{changes:[{logicalId:create.logicalModel,enabled:false}]});
+    assert.deepEqual(JSON.parse(await fs.readFile(path.join(directory,'model-manager.json'),'utf8')).disabledIds,[create.logicalModel]);
     service.close();
     // Restart in isolation with an interrupted submission: never automatically submit it again.
     disk[0].status = 'submitting';
@@ -108,6 +118,8 @@ try {
     const restartApp = express();
     service = await installProviders(restartApp, directory, async (url) => new URL(url));
     assert.equal(submissions, 1);
+    const restartServer=restartApp.listen(0,'127.0.0.1');
+    try{await new Promise<void>(resolve=>restartServer.once('listening',resolve));const port=(restartServer.address() as {port:number}).port;const persisted=await (await nativeFetch('http://127.0.0.1:'+port+'/api/model-manager')).json();assert.deepEqual(persisted.disabledIds,[create.logicalModel]);}finally{await new Promise<void>(resolve=>restartServer.close(()=>resolve()));}
     assert.deepEqual(service.inputReferences()[0].sourceMediaUrls, create.sourceMediaUrls, 'Local reference links must survive queue recovery');
     console.log('Generation service: durable jobs, connection redaction, queue limits, cancellation, spend caps and restart recovery passed.');
 }

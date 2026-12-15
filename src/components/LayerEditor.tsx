@@ -2,6 +2,7 @@ import React, {useEffect,useRef,useState} from 'react';
 import {MediaSourcePicker} from './MediaSourcePicker';
 import {jsonRequest} from '../generation/client';
 import {banana3Rates,decompositionModelId} from '../models/december';
+import {useModelManager,modelIsEnabled} from '../models/modelManager';
 import {MODEL_REGISTRY} from '../models/registry';
 import type {GenerationLog} from '../types';
 import {applyCandidate,composeDecomposition,drawLayers,moveLayer,newLayer,patchLayer,
@@ -61,6 +62,8 @@ type Props = {
 };
 
 export function LayerEditor({projectId,logs,onGenerate,isSubmitting}:Props) {
+  const {disabledIds}=useModelManager();
+  const allowed=(id:string)=>MODEL_REGISTRY.some(m=>m.id===id&&m.category==='image-to-image'&&modelIsEnabled(m,disabledIds));
   const [state,setState] = useState<LayerProject>(empty);
   const latest = useRef(empty);
   const [ready,setReady] = useState(false);
@@ -215,7 +218,7 @@ export function LayerEditor({projectId,logs,onGenerate,isSubmitting}:Props) {
     if (kind === 'edit' && (!layer || !prompt.trim())) return;
     const model = MODEL_REGISTRY.find(model => model.category === 'image-to-image' &&
       model.id === (kind === 'split'?decompositionModelId:'nano-banana-3'));
-    if (!model) return;
+    if (!model||!modelIsEnabled(model,disabledIds)) {setError('Enable this AI model in Settings → Model Manager.');return;}
     const summary = kind === 'split' ? `${unit} credits per returned image, including the background. Total unknown.`
       : `Estimated ${unit} credits to edit ${layer!.name}.`;
     if (!window.confirm(summary+' Submit to Kie?')) return;
@@ -283,7 +286,7 @@ export function LayerEditor({projectId,logs,onGenerate,isSubmitting}:Props) {
       </select>
       <label className="text-sm">AI resolution <select className={field} value={resolution} onChange={e => setResolution(e.target.value)}>
         {Object.keys(banana3Rates).map(value => <option key={value}>{value}</option>)}</select></label>
-      <button className={button} disabled={!doc||busy||!!pending||isSubmitting} onClick={() => void run('split')}>AI Decompose</button>
+      <button className={button} disabled={!allowed(decompositionModelId)||!doc||busy||!!pending||isSubmitting} title={!allowed(decompositionModelId)?'Enable in Settings → Model Manager':undefined} onClick={() => void run('split')}>AI Decompose</button>
       <button className={button} disabled={!allowLocalEdits||!undo.length} onClick={() => {
         if (doc) void save({...state,doc:undo.at(-1)!,undo:undo.slice(0,-1),redo:[...redo,doc]});
       }}>Undo</button>
@@ -349,7 +352,7 @@ export function LayerEditor({projectId,logs,onGenerate,isSubmitting}:Props) {
           <div className="flex gap-2"><button className={button} onClick={() => commit(moveLayer(doc,layer.id,1))}>Move up</button>
             <button className={button} onClick={() => commit(moveLayer(doc,layer.id,-1))}>Move down</button></div>
           <textarea aria-label="AI edit instructions" className={`${field} w-full`} placeholder="Describe the change to this layer" value={prompt} onChange={e => setPrompt(e.target.value)}/>
-          <button className={button} disabled={!!pending||isSubmitting||!prompt.trim()} onClick={() => void run('edit')}>AI Edit Selected Layer · {unit} credits</button>
+          <button className={button} disabled={!allowed('nano-banana-3')||!!pending||isSubmitting||!prompt.trim()} title={!allowed('nano-banana-3')?'Enable in Settings → Model Manager':undefined} onClick={() => void run('edit')}>AI Edit Selected Layer · {unit} credits</button>
         </fieldset>}
         {candidate && <section className="space-y-2 rounded border border-neutral-600 p-2">
           <h2 className="font-medium">Review AI candidate</h2>

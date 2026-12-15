@@ -89,7 +89,26 @@ export async function installProviders(app: Express, dataDir: string, assertPubl
     }));
     app.post('/api/providers/:provider/check', safe(async (req: any, res: any) => { if (!enabled().includes(req.params.provider))
         throw new Error('Configure this provider first'); res.json(await adapters[req.params.provider as ProviderId].health()); }));
-    app.get('/api/models', (_req, res) => res.json({ models: MODEL_REGISTRY }));
+    const knownModelIds = new Set(MODEL_REGISTRY.filter(m=>!m.unavailableReason&&m.mappings.length).map(m=>m.logicalId));
+    const savedModelManager = await read('model-manager.json', {disabledIds:[]});
+    let disabledModelIds = new Set<string>(Array.isArray(savedModelManager.disabledIds) ? savedModelManager.disabledIds.filter((id:unknown)=>typeof id==='string') : []);
+    let managerWrites = Promise.resolve();
+    app.get('/api/model-manager', (_req,res)=>res.json({disabledIds:[...disabledModelIds]}));
+    app.post('/api/model-manager', safe(async (req:any,res:any)=>{
+        const changes=req.body?.changes;
+        if(!Array.isArray(changes)||!changes.length||changes.length>1000||changes.some((c:any)=>!c||!knownModelIds.has(c.logicalId)||typeof c.enabled!=='boolean'))
+            throw new Error('Invalid model preference change');
+        const operation=managerWrites.then(async()=>{
+            const next=new Set(disabledModelIds);
+            for(const change of changes)change.enabled?next.delete(change.logicalId):next.add(change.logicalId);
+            await write('model-manager.json',{disabledIds:[...next]});
+            disabledModelIds=next;
+        });
+        managerWrites=operation.catch(()=>{});
+        await operation;
+        res.json({disabledIds:[...disabledModelIds]});
+    }));
+    app.get('/api/models', (_req, res) => res.json({ models: MODEL_REGISTRY,disabledIds:[...disabledModelIds] }));
     let catalogAccount = '';
     let catalogCache: KieCatalogCheck | undefined;
     let catalogRequest: Promise<KieCatalogCheck> | undefined;
@@ -119,6 +138,7 @@ export async function installProviders(app: Express, dataDir: string, assertPubl
         if (!model)
             throw new Error('Unknown logical model');
         if (model.unavailableReason) throw new Error(model.unavailableReason);
+        if (disabledModelIds.has(model.logicalId)) throw new Error('This model is disabled in Settings → Model Manager. Enable it before generating.');
         if (!body.input || typeof body.input !== 'object' || Array.isArray(body.input))
             throw new Error('Settings must be an object');
         if (body.sourceDuration !== undefined && (typeof body.sourceDuration !== 'number' || !Number.isFinite(body.sourceDuration) || body.sourceDuration < 0))

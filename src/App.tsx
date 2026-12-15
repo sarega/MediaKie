@@ -16,6 +16,7 @@ import { AudioWorkspace } from './components/AudioWorkspace';
 import { ActivityLog } from './components/ActivityLog';
 import { SettingsModal } from './components/SettingsModal';
 import { GenerationLog, AIModel, Project } from './types';
+import {useModelManager,enabledModels,modelIsEnabled} from './models/modelManager';
 import { MODEL_REGISTRY as SUPPORTED_MODELS, resolveModel } from './models/registry';
 import { isStaleGeneration, jsonRequest, pollGeneration } from './generation/client';
 import {LibraryGallery} from './components/LibraryGallery';
@@ -148,6 +149,8 @@ const getSavedModel = () => {
 };
 
 export default function App() {
+  const {disabledIds}=useModelManager();
+  const availableModels=enabledModels(disabledIds);
   const [workflow,setWorkflow]=useState<Workflow>(()=>primaryWorkflow(getSavedModel()));
   const [page, setPage] = useState('Home');
   const [creationId,setCreationId]=useState(0);
@@ -160,6 +163,19 @@ export default function App() {
   const [logs, setLogs] = useState<GenerationLog[]>([]);
   const [activeLogId, setActiveLogId] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [catalogPending,setCatalogPending]=useState<number|null>(null);
+  useEffect(()=>{
+    let active=true;
+    const check=()=>{void jsonRequest('/api/providers/kie/catalog-updates').then(data=>{
+      if(active&&Array.isArray(data?.models)&&Array.isArray(data?.supportedIds)){
+        const mapped=new Set(data.supportedIds);
+        setCatalogPending(data.models.filter((m:any)=>!mapped.has(m.id)).length);
+      }
+    }).catch(()=>{});};
+    check();const interval=window.setInterval(check,10*60*1000);
+    window.addEventListener('studio-providers-changed',check);
+    return()=>{active=false;clearInterval(interval);window.removeEventListener('studio-providers-changed',check);};
+  },[]);
   const [autoplayVideos, setAutoplayVideos] = useState(() => localStorage.getItem('kie_autoplay_videos') === 'true');
   const [theme, setTheme] = useState<AppTheme>(() => localStorage.getItem('kie_theme') === 'light' ? 'light' : 'dark');
   const [projectDialog, setProjectDialog] = useState<{ mode: 'create' | 'rename'; name: string; projectId?: string } | null>(null);
@@ -195,7 +211,7 @@ export default function App() {
   const findSavedSelection = (projectId:string,section:StudioSection) => {
     const saved=savedSelection(localStorage,projectId,section);
     if(!saved)return null;
-    const model=SUPPORTED_MODELS.find(item=>modelKey(item)===saved.modelKey&&!item.unavailableReason);
+    const model=availableModels.find(item=>modelKey(item)===saved.modelKey);
     return model&&sectionForModel(model)===section&&supportsWorkflow(model,saved.workflow)?{model,workflow:saved.workflow}:null;
   };
   const resetCreation = () => {
@@ -211,10 +227,11 @@ export default function App() {
   };
   const openCreationSection = (section:StudioSection, blank=false) => {
     const saved=currentProjectId?findSavedSelection(currentProjectId,section):null;
-    const fallback=SUPPORTED_MODELS.find(model=>sectionForModel(model)===section&&!model.unavailableReason);
+    const fallback=availableModels.find(model=>sectionForModel(model)===section);
     const blankWorkflow:Workflow=section==='video'?'text-to-video':section==='image'?'text-to-image':'text-to-speech';
-    const blankModel=saved&&supportsWorkflow(saved.model,blankWorkflow)?saved.model:SUPPORTED_MODELS.find(m=>!m.unavailableReason&&sectionForModel(m)===section&&supportsWorkflow(m,blankWorkflow));
+    const blankModel=saved&&supportsWorkflow(saved.model,blankWorkflow)?saved.model:availableModels.find(m=>sectionForModel(m)===section&&supportsWorkflow(m,blankWorkflow));
     const choice=blank&&blankModel?{model:blankModel,workflow:blankWorkflow}:saved||fallback&&{model:fallback,workflow:primaryWorkflow(fallback)};
+    if(!choice){alert('No enabled '+section+' models. Enable one in Settings → Model Manager.');setShowSettings(true);return;}
     resetCreation();
     setPage(section[0].toUpperCase()+section.slice(1));
     if(choice)selectModel(choice.model,choice.workflow);
@@ -755,6 +772,7 @@ export default function App() {
   const handleGenerate = async (prompt: string, imageBase64?: string, videoBase64?: string, params?: Record<string, any>): Promise<void> => {
     const generationModel = params?.__studioModel ? SUPPORTED_MODELS.find(m => m.logicalId === params.__studioModel) : selectedModel;
     if (!generationModel || generationModel.unavailableReason) throw new Error('Selected production model is unavailable');
+    if(!modelIsEnabled(generationModel,disabledIds)){const message='Model disabled. Enable it in Settings → Model Manager.';if(params?.__studioModel)throw new Error(message);alert(message);return;}
     if (veoTierIsRetired(generationModel.id,params?.model)) throw new Error('This Veo tier was retired. Select Lite explicitly before submitting.');
     if (!currentProjectId) {
       alert('Open or create a project before generating media.');
@@ -1064,7 +1082,7 @@ export default function App() {
   };
 
   const chooseWorkflow = (next:Workflow, openBrowser = false) => {
-    const candidates=SUPPORTED_MODELS.filter(m=>supportsWorkflow(m,next)&&!m.unavailableReason&&(next!=='tools'||m.category.includes('video')===selectedModel.category.includes('video')));
+    const candidates=availableModels.filter(m=>supportsWorkflow(m,next)&&!m.unavailableReason&&(next!=='tools'||m.category.includes('video')===selectedModel.category.includes('video')));
     const currentCompatible = candidates.find(m=>modelKey(m)===modelKey(selectedModel));
     const candidate=currentCompatible||candidates.find(m=>m.familyId&&m.familyId===selectedModel.familyId)||candidates.find(m=>m.provider===selectedModel.provider)||candidates[0];
     if(!candidate)return;
@@ -1079,7 +1097,7 @@ export default function App() {
   };
   const animateImage = (log:GenerationLog, asReference=false) => {
     const next:Workflow=asReference?'reference':'image-to-video';
-    const candidate=SUPPORTED_MODELS.find(m=>supportsWorkflow(m,next)&&!m.unavailableReason&&(m.supportsImageUpload||firstImageParameter(m,next)));
+    const candidate=availableModels.find(m=>supportsWorkflow(m,next)&&!m.unavailableReason&&(m.supportsImageUpload||firstImageParameter(m,next)));
     if(!candidate || !log.mediaUrl)return;
     resetCreation();selectModel(candidate,next);setPage('Video');
     setSourceAsset({id:crypto.randomUUID(),type:'image',url:log.mediaUrl,label:asReference?'Reference image':'Starting image',parameterKey:firstImageParameter(candidate,next)?.key});
@@ -1092,10 +1110,10 @@ export default function App() {
       animateImage({mediaUrl: asset.url} as GenerationLog, action === 'reference');
       return;
     }
-    const accepts = (model: AIModel) => model.id!==decompositionModelId && !resolveModel(model)?.unavailableReason && model.category !== 'text-to-audio' &&
+    const accepts = (model: AIModel) => modelIsEnabled(model,disabledIds) && model.id!==decompositionModelId && !resolveModel(model)?.unavailableReason && model.category !== 'text-to-audio' &&
       (asset.kind === 'image' && model.supportsImageUpload || asset.kind === 'video' && model.supportsVideoUpload ||
         (model.params || []).some(p => p.type === 'file' && p.accept?.includes(asset.kind)));
-    const candidate = accepts(selectedModel) ? selectedModel : SUPPORTED_MODELS.find(accepts);
+    const candidate = accepts(selectedModel) ? selectedModel : availableModels.find(accepts);
     if (!candidate) {alert(`No enabled model accepts ${asset.kind} inputs.`); return;}
     const parameter = candidate.params?.find(p => p.type === 'file' && p.accept?.includes(asset.kind));
     resetCreation();selectModel(candidate); setPage(candidate.category.includes('video') ? 'Video' : 'Image');
@@ -1104,7 +1122,7 @@ export default function App() {
     setInspected(null);
   };
   const chooseModelFromPicker = (model:AIModel,nextWorkflow:Workflow) => {
-    if(!supportsWorkflow(model,nextWorkflow))return false;
+    if(!modelIsEnabled(model,disabledIds)||!supportsWorkflow(model,nextWorkflow))return false;
     const changed=modelKey(model)!==modelKey(selectedModel)||nextWorkflow!==workflow;
     if(changed){
       const role=sourceAsset?.imageRole || (sourceAsset?.parameterKey ? imageInputRole(sourceAsset.parameterKey) : undefined);
@@ -1127,7 +1145,7 @@ export default function App() {
           if(item==='Image Editor'){openImageEditor();return;}
           if(item === 'Settings') {setShowSettings(true);return;}
           if(item === 'Image' || item === 'Video' || item === 'Audio')openCreationSection(item.toLowerCase() as StudioSection);else {if(item==='Home')resetCreation();setPage(item);}
-        }} className={`text-left rounded-xl px-2 sm:px-3 py-3 text-xs sm:text-sm ${page===item ? 'bg-violet-500/15 text-violet-300':'text-neutral-400 hover:bg-neutral-800'}`}>{item}</button>)}</nav>
+        }} className={`text-left rounded-xl px-2 sm:px-3 py-3 text-xs sm:text-sm ${page===item ? 'bg-violet-500/15 text-violet-300':'text-neutral-400 hover:bg-neutral-800'}`}>{item}{item==='Settings'&&catalogPending!==null&&catalogPending>0&&<span title={catalogPending+' Kie endpoints not integrated'} className="ml-1 inline-block rounded bg-amber-500/15 px-1 text-[10px] text-amber-300">{catalogPending}</span>}</button>)}</nav>
         <div className="mt-auto space-y-2">
           <button type="button" onClick={fetchCredits} title={creditError || 'Refresh Kie credit balance'} aria-label="Refresh Kie credit balance" className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-xs text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200">
             <Wallet className="h-4 w-4 shrink-0 text-violet-300"/>
@@ -1167,7 +1185,7 @@ export default function App() {
           projectId={currentProjectId}
           projectLogs={logs}
           onEditSegment={(taskId,index) => {
-            const model = SUPPORTED_MODELS.find(item => item.id === 'grok-imagine-image-2-0/segment-edit');
+            const model = availableModels.find(item => item.id === 'grok-imagine-image-2-0/segment-edit');
             if (!model) return;
             resetCreation();selectModel(model);
             setPage('Image');
@@ -1394,7 +1412,7 @@ export default function App() {
       />
 
       {frameGrabber && <MediaSourcePicker projectId={currentProjectId} title="Pick a video frame" initialVideo={frameGrabber} onClose={() => setFrameGrabber(null)} onChoose={url => {setFrameGrabber(null); setTransferImage(url);}}/>}
-      {transferImage && <ImageDestinationDialog url={transferImage} models={SUPPORTED_MODELS.filter(model => model.id !== decompositionModelId)} selectedModel={selectedModel} onClose={() => setTransferImage(null)} onChoose={(model, role) => {
+      {transferImage && <ImageDestinationDialog url={transferImage} models={availableModels.filter(model => model.id !== decompositionModelId)} selectedModel={selectedModel} onClose={() => setTransferImage(null)} onChoose={(model, role) => {
         const target = imageDestination(model, role);
         if (!target) return;
         if(modelKey(model)!==modelKey(selectedModel)||target.workflow!==workflow)resetCreation();
