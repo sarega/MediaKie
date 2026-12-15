@@ -290,6 +290,43 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
         if (inputPayload.loop_url && [inputPayload.first_frame_url,inputPayload.last_frame_url].some(url=>url && url !== inputPayload.loop_url)) throw new Error('Grok loop frame cannot be combined with a different first or last frame');
     }
     if (selectedModel.id.startsWith('gpt-image-2-') && inputPayload.background && inputPayload.background !== 'auto' && (inputPayload.resolution || '1K') !== '1K') throw new Error('GPT Image 2 background control requires 1K resolution');
+    if(selectedModel.id.startsWith('pixverse-v7/')){
+        const mode=selectedModel.id.split('/')[1];
+        const duration=Number(inputPayload.duration ?? 5),quality=String(inputPayload.quality??'720p').toLowerCase();
+        if(!Number.isInteger(duration)||duration<3||duration>60)throw new Error('PixVerse V7 duration must be a whole number from 3 to 60.');
+        if(!['480p','720p','1080p','2k'].includes(quality))throw new Error('Invalid PixVerse V7 quality.');
+        if(inputPayload.generate_audio_switch!==undefined&&typeof inputPayload.generate_audio_switch!=='boolean')throw new Error('Invalid PixVerse V7 audio setting.');
+        inputPayload.duration=duration;inputPayload.quality=quality;inputPayload.generate_audio_switch=inputPayload.generate_audio_switch??true;
+        const prompt=String(inputPayload.prompt??'').trim();
+        if(prompt.length>20000||(!prompt&&mode!=='image-to-video'))throw new Error('PixVerse V7 requires a prompt of at most 20,000 characters.');
+        if(prompt)inputPayload.prompt=prompt;else delete inputPayload.prompt;
+        const urlOk=(v:unknown)=>typeof v==='string'&&/^https?:\/\//i.test(v);
+        if(mode==='image-to-video'){
+            if(!Array.isArray(inputPayload.image_urls)||inputPayload.image_urls.length!==1||!urlOk(inputPayload.image_urls[0]))throw new Error('PixVerse V7 I2V requires exactly one uploaded image URL.');
+            delete inputPayload.aspect_ratio;
+        }else{
+            const ratios=['16:9','4:3','3:2','21:9','1:1','9:16','3:4','2:3',...(mode==='reference-to-video'?['auto']:[])];
+            inputPayload.aspect_ratio=inputPayload.aspect_ratio||'16:9';
+            if(!ratios.includes(inputPayload.aspect_ratio))throw new Error('Invalid PixVerse V7 aspect ratio.');
+        }
+        if(mode==='reference-to-video'){
+            for(const [kind,max,prefix] of [['image',30,'Image'],['video',5,'Video'],['audio',5,'Audio']] as const){
+                const key='reference_'+kind+'_urls',values=inputPayload[key]??[];
+                if(!Array.isArray(values)||values.length>max||values.some(v=>!urlOk(v)))throw new Error('Invalid PixVerse V7 '+kind+' reference list.');
+                if(values.length)inputPayload[kind+'_references']=values.map((v,i)=>({[kind+'_url']:v,ref_name:prefix+(i+1)}));
+                delete inputPayload[key];
+            }
+            if(!inputPayload.image_references?.length&&!inputPayload.video_references?.length)throw new Error('PixVerse V7 Fusion needs at least one image or video reference.');
+            const videos=inputPayload.video_references||[];
+            if(videos.length){
+                const metadata=settings.__sourceVideoMetadata;
+                if(!Array.isArray(metadata)||metadata.length!==videos.length||metadata.some(v=>!Number.isFinite(v?.duration)||v.duration<3||v.duration>30)||metadata.reduce((n,v)=>n+v.duration,0)>30.001)
+                    throw new Error('PixVerse V7 reference videos must be 3–30 seconds each and total at most 30 seconds. Readable duration metadata is required.');
+            }
+        }
+        const allowed=new Set(['prompt','duration','quality','generate_audio_switch','callBackUrl',...(mode==='image-to-video'?['image_urls']:['aspect_ratio']),...(mode==='reference-to-video'?['image_references','video_references','audio_references']:[])]);
+        for(const key of Object.keys(inputPayload))if(!allowed.has(key))throw new Error('Unsupported PixVerse V7 parameter: '+key);
+    }
     const isPixverseExtend = selectedModel.id === 'pixverse-v6/extend';
     if (selectedModel.id === 'pixverse-v6/image-to-video' && inputPayload.template_id) {
         delete inputPayload.duration;

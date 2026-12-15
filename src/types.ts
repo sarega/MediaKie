@@ -168,7 +168,7 @@ export const estimateModelCredits = (
   const outputDuration = estimator.sourceAudioDurationOnly ? Math.round(audioDuration * 100) / 100 : (estimator.sourceVideoDurationOnly || omniVideoEdit) ? Number(sourceVideoDurationSeconds) : Number(params.duration ?? params.extend_times ?? 1);
   const billedDuration = outputDuration + (
     hasSourceVideo && estimator.billsSourceVideoDuration && Number.isFinite(sourceVideoDurationSeconds)
-      ? Math.max(estimator.minimumSourceDurationIsOutput ? outputDuration : 0, Number(sourceVideoDurationSeconds))
+      ? Math.max(estimator.minimumSourceDurationIsOutput ? outputDuration : 0, model.id==='pixverse-v7/reference-to-video' ? Math.ceil(Number(sourceVideoDurationSeconds)) : Number(sourceVideoDurationSeconds))
       : 0
   );
 
@@ -1640,6 +1640,7 @@ for (const model of SUPPORTED_MODELS) {
 // This is the small, reviewed frontier of the Kie catalog. Add an entry here
 // whenever a model is added or re-priced, then run `npm run check:catalog`.
 export const KIE_CATALOG: KieCatalogEntry[] = [
+  ...(['text-to-video','image-to-video','reference-to-video'] as const).map(mode=>({id:'pixverse-v7/'+mode,category:mode==='text-to-video'?'text-to-video' as const:'image-to-video' as const,sourceUrl:'https://kie.ai/pixverse-v7',verifiedAt:'2026-12-15',requiresCreditEstimate:true})),
   {id:'wan/2-7-image',category:'image-edit',sourceUrl:'https://kie.ai/wan-2-7-image',verifiedAt:'2026-12-14',requiresCreditEstimate:true},
   {id:'wan/2-7-image-pro',category:'image-edit',sourceUrl:'https://kie.ai/wan-2-7-image',verifiedAt:'2026-12-14',requiresCreditEstimate:true},
   {id:'qwen2-1/image-to-image',category:'image-edit',sourceUrl:'https://kie.ai/qwen-image-2.1',verifiedAt:'2026-12-14',requiresCreditEstimate:true},

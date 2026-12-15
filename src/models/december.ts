@@ -19,7 +19,23 @@ const bananaRatio = ratio([...standardRatios,'1:4','4:1','1:8','8:1']);
 const banana3Resolution = resolution(Object.keys(banana3Rates));
 const seed = number('Seed','seed',0,2147483647);
 
+const pixverse7Rates={'480p':7.2,'720p':14.2,'1080p':28.4,'2k':53.4};
+const pixverse7Ratios=['16:9','4:3','3:2','21:9','1:1','9:16','3:4','2:3'];
+const pixverse7Common=[select('Quality','quality',Object.keys(pixverse7Rates),'720p'),number('Duration','duration',3,60,5),toggle('Generate audio','generate_audio_switch',true)];
+const pixverse7Models:AIModel[]=(['text-to-video','image-to-video','reference-to-video'] as const).map(mode=>{
+ const ref=mode==='reference-to-video',i2v=mode==='image-to-video';
+ return {id:'pixverse-v7/'+mode,name:'PixVerse V7 '+(ref?'Fusion':i2v?'I2V':'T2V'),provider:'PixVerse',familyId:'pixverse-v7',familyName:'PixVerse V7',category:mode==='text-to-video'?'text-to-video':'image-to-video',
+  ...(i2v?{...image('image_urls'),allowsPromptlessGeneration:true}:ref?{supportsImageUpload:true,imageInputKey:'reference_image_urls',imageInputMode:'array',supportsVideoUpload:true,videoInputKey:'reference_video_urls',videoInputMode:'array'}:{}),
+  params:[...pixverse7Common,...(i2v?[file('First frame','image_urls','image',1)]:[ratio(ref?['16:9',...pixverse7Ratios.slice(1),'auto']:pixverse7Ratios)]),
+   ...(ref?[
+    {...file('Reference images','reference_image_urls','image',30),description:'Use @Image1, @Image2, etc. followed by a space in the prompt.'},
+    {...file('Reference videos','reference_video_urls','video',5),description:'Use @Video1, etc. 3–30 s each, max 30 s combined.'},
+    {...file('Reference audio','reference_audio_urls','audio',5),description:'Use @Audio1, etc. 3–30 s each, max 30 s combined.'}]:[])],
+  creditEstimator:{label:'Kie PixVerse V7 public pricing 2026-12-15',creditsPerSecondByParam:{key:'quality',values:pixverse7Rates},...(ref?{sourceVideoParamKeys:['reference_video_urls'],billsSourceVideoDuration:true}:{})},
+  description:i2v?'One source image; output keeps its aspect ratio.':ref?'Named image, video and audio references. Video reference time is billable.':'3–60 second video with optional synchronized audio.'};
+});
 export const decemberModels: AIModel[] = [
+  ...pixverse7Models,
   ...['nano-banana-3','nano-banana-2-1'].flatMap((id): AIModel[] => {
     const latest = id === 'nano-banana-3';
     const familyName = latest ? 'Nano Banana 3' : 'Nano Banana 2.1';
@@ -115,6 +131,9 @@ export const veoTierIsRetired = (id: string, tier: unknown) =>
   id === 'veo/extend' && ['fast','quality','veo3','veo3_fast'].includes(String(tier));
 
 export const decemberSources: Record<string,string> = {
+  'pixverse-v7/text-to-video':'market/pixverse/v7-text-to-video',
+  'pixverse-v7/image-to-video':'market/pixverse/v7-image-to-video',
+  'pixverse-v7/reference-to-video':'market/pixverse/v7-reference-to-video',
   'nano-banana-3':'market/google/nano-banana-3',
   'nano-banana-3-upscale':'market/google/nano-banana-3-upscale',
   'nano-banana-3-layer-decomposition':'market/google/nano-banana-3-layer-decomposition',

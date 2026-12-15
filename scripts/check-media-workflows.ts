@@ -141,3 +141,13 @@ console.log('Fresh drafts, sanitized remix, and blank HappyWan text workflow iso
  }
  console.log('Wan 3.0 captured frame destinations and workflow isolation passed.');
 }
+
+{
+ const i=MODEL_REGISTRY.find(m=>m.id==='pixverse-v7/image-to-video')!,r=MODEL_REGISTRY.find(m=>m.id==='pixverse-v7/reference-to-video')!;
+ assert.equal(imageDestination(i,'first')?.param?.key,'image_urls');
+ assert.equal(firstImageParameter(i,'image-to-video')?.key,'image_urls');
+ assert.equal(imageDestination(r,'reference')?.param?.key,'reference_image_urls');
+ assert.equal(imageDestination(r,'first'),null);
+ assert.equal(supportsWorkflow(r,'image-to-video'),false);
+ assert.equal(supportsWorkflow(r,'reference'),true);
+}

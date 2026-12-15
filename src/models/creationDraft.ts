@@ -32,7 +32,10 @@ export function remixDraft(model:AIModel,workflow:Workflow,settings:Record<strin
   const draft=freshDraft(model,workflow);
   for(const p of model.params||[]) {
     const raw=['wan/3-0-video','wan/3-0-video-prime'].includes(model.id)&&p.key==='resolution'&&typeof settings[p.key]==='string'?String(settings[p.key]).trim().toLowerCase():settings[p.key];
-    const value=isHappyWan(model.id)&&p.key==='output_format'?restoreHappyWanFormat(raw):restoreValue(p,raw);
+    const refKind=model.id==='pixverse-v7/reference-to-video'?p.key.match(/^reference_(image|video|audio)_urls$/)?.[1]:undefined;
+    const wireRefs=refKind&&settings[refKind+'_references'];
+    const restored=refKind&&raw===undefined&&Array.isArray(wireRefs)?wireRefs.map(v=>v?.[refKind+'_url']):raw;
+    const value=isHappyWan(model.id)&&p.key==='output_format'?restoreHappyWanFormat(restored):restoreValue(p,restored);
     if(value!==undefined)draft[p.key]=value;
   }
   return draft;

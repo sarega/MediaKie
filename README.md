@@ -39,7 +39,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.9.1`
+Current version: `2.9.2`
 
 ## What is included
 
@@ -116,6 +116,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.9.2 — 2026-12-15
+
+- Restore compact yellow, single-line catalog update lists in Model Manager and the catalog browser. Keep integration selection buttons and existing model availability switches.
+- Integrate PixVerse V7 Text-to-Video, Image-to-Video and Fusion endpoints with 3–60 second duration, 480p/720p/1080p/2k quality, optional native audio, endpoint-specific aspect ratio handling, and current Kie rates of 7.2/14.2/28.4/53.4 credits per second.
+- Route captured frames into the single I2V source slot and replace old frames when transferring a new one. Fusion accepts named image, video and audio references (30/5/5); validate media formats, known reference durations and limits, use streaming file uploads, and bill reference video time rounded up once. Add API contract, pricing and browser regression coverage. No paid live generation performed.
 
 ### 2.9.1 — 2026-12-15
 

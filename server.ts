@@ -827,6 +827,7 @@ async function startServer() {
   });
 
   app.post('/api/uploads/happywan/:kind',happyWanUpload(providerService.kieKey));
+  app.post('/api/uploads/pixverse7/:kind',happyWanUpload(providerService.kieKey,'pixverse7'));
 
   // Upload temp file for APIs that require public URLs
   app.post('/api/upload-temp', async (req, res) => {

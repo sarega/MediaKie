@@ -1,3 +1,4 @@
+import {isPixverse7,pixverse7Kind,pixverse7Media,pixverse7FileType} from '../models/pixverse7';
 import {ToggleSwitch} from '../ui/ToggleSwitch';
 import {isWan30,wan30MediaForWorkflow,wan30WorkflowInput} from '../models/wan30';
 import {useModelManager,modelIsEnabled,enabledModels} from '../models/modelManager';
@@ -121,7 +122,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   }, [isCompactLayout, showSettings]);
 
   const lastAppliedSource = useRef<string | undefined>(undefined);
-  const unifiedImageParam = selectedModel.params.find(p=>p.type==='file' && p.multiple && p.accept?.includes('image') && p.key===selectedModel.imageInputKey && (['image-to-image','image-edit'].includes(selectedModel.category) || workflow==='reference'));
+  const unifiedImageParam = selectedModel.params.find(p=>p.type==='file' && p.multiple && p.accept?.includes('image') && p.key===selectedModel.imageInputKey && (['image-to-image','image-edit'].includes(selectedModel.category) || workflow==='reference'||selectedModel.id==='pixverse-v7/image-to-video'));
   const activeModelKey = useRef('');
   activeModelKey.current = selectedModel.category+':'+selectedModel.id+':'+workflow+':'+projectId;
   const wanFirstParam = wan30 && ['image-to-video','frames'].includes(workflow) ? selectedModel.params.find(p=>p.key==='first_frame_url') : undefined;
@@ -176,13 +177,14 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     const replaceInputs=sourceAsset.replaceInputs;
     lastAppliedSource.current=sourceAsset.id;
     setShowControls(true);
-    if (sourceAsset.parameterKey || sourceAsset.type==='image' && (wanFirstParam||unifiedImageParam)) {
-      const param = sourceAsset.parameterKey ? selectedModel.params?.find(p => p.key === sourceAsset.parameterKey && p.type === 'file') : wanFirstParam||unifiedImageParam;
+    const pv7VideoParam=selectedModel.id==='pixverse-v7/reference-to-video'&&sourceAsset.type==='video'?selectedModel.params.find(p=>p.key==='reference_video_urls'):undefined;
+    if (sourceAsset.parameterKey || pv7VideoParam || sourceAsset.type==='image' && (wanFirstParam||unifiedImageParam)) {
+      const param = sourceAsset.parameterKey ? selectedModel.params?.find(p => p.key === sourceAsset.parameterKey && p.type === 'file') : pv7VideoParam||wanFirstParam||unifiedImageParam;
       setFileData(null);
       setShowInputSettings(true);
       if (param) setParamValues(current => {
         const next = {...current};
-        if (replaceInputs || wan30 && param.key==='first_frame_url') {
+        if (replaceInputs || wan30 && param.key==='first_frame_url' || selectedModel.id==='pixverse-v7/image-to-video'&&param.key==='image_urls') {
           for (const field of selectedModel.params) {
             if (field.type === 'file') next[field.key] = field.defaultValue;
           }
@@ -308,6 +310,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     const isSupported = type === 'image' ? selectedModel.supportsImageUpload : selectedModel.supportsVideoUpload;
     if (!isSupported) return;
     if (type==='image' && (wanFirstParam||unifiedImageParam)) {appendParamFiles((wanFirstParam||unifiedImageParam)!,[url]);return;}
+    if(type==='video'&&selectedModel.id==='pixverse-v7/reference-to-video'){const p=selectedModel.params.find(p=>p.key==='reference_video_urls');if(p)appendParamFiles(p,[url]);return;}
     setFileData({ type, bgUrl: url, b64: url });
     if (type === 'video') {
       void readVideoDuration(url).then((duration) => {
@@ -347,6 +350,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     if (values.length === 0) return;
     setReferenceError('');
     setParamValues(current => {
+      if(selectedModel.id==='pixverse-v7/image-to-video'&&param.key==='image_urls'&&values.length===1)return {...current,[param.key]:values};
       if (param.multiple && new Set([...valuesAsArray(current[param.key]),...values]).size > (param.maxFiles ?? Infinity)) {
         setReferenceError(param.name+' can contain at most '+param.maxFiles+' files. Remove files or select a smaller batch.');
         return current;
@@ -358,21 +362,22 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   async function uploadParamFiles(param:ModelParamConfig, files:File[]) {
     setReferenceError('');
     const modelKey = activeModelKey.current;
-    const kind = isHappyWan(selectedModel.id) ? happyWanKind(param.key) : undefined;
+    const pv7=isPixverse7(selectedModel.id);
+    const kind = pv7?pixverse7Kind(param.key):isHappyWan(selectedModel.id) ? happyWanKind(param.key) : undefined;
     try {
       if (param.accept?.includes('image') && files.some(file=>!file.type.startsWith('image/'))) throw new Error('Choose image files only.');
       if (!param.multiple && files.length>1) throw new Error('This input accepts one file.');
-      if (param.multiple && valuesAsArray(paramValues[param.key]).length+files.length > (param.maxFiles ?? Infinity)) throw new Error(param.name+' can contain at most '+param.maxFiles+' files.');
+      if (param.multiple && (selectedModel.id==='pixverse-v7/image-to-video'?0:valuesAsArray(paramValues[param.key]).length)+files.length > (param.maxFiles ?? Infinity)) throw new Error(param.name+' can contain at most '+param.maxFiles+' files.');
       if (!kind) {
         const urls=await Promise.all(files.map(toBase64));
         if (activeModelKey.current===modelKey) appendParamFiles(param,urls);
         return;
       }
-      const {maxMB} = happyWanMedia[kind];
-      if (param.multiple && valuesAsArray(paramValues[param.key]).length+files.length > (param.maxFiles ?? Infinity))
+      const maxMB=pv7?(kind==='image'&&selectedModel.id.endsWith('/reference-to-video')?10:pixverse7Media[kind].maxMB):happyWanMedia[kind].maxMB;
+      if (param.multiple && (selectedModel.id==='pixverse-v7/image-to-video'?0:valuesAsArray(paramValues[param.key]).length)+files.length > (param.maxFiles ?? Infinity))
         throw new Error(`${param.name} can contain at most ${param.maxFiles} files. Remove files or select a smaller batch.`);
       const blobs = files.map(file => {
-        const format = happyWanFileType(kind,file.type,file.name);
+        const format = pv7?pixverse7FileType(kind,file.type,file.name):happyWanFileType(kind,file.type,file.name);
         if (!format) throw new Error(`${file.name} is not a supported ${kind} format.`);
         if (!file.size || file.size > maxMB*1024*1024) throw new Error(`${file.name} must be between 1 byte and ${maxMB} MB.`);
         return file.type === format ? file : file.slice(0,file.size,format);
@@ -407,7 +412,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     const label = media === 'image' ? 'Library / Video frame' : 'Choose from Library';
     return <button type="button" aria-label={`Choose ${param.name} from Library`}
       className="rounded-lg border border-violet-500/40 px-3 py-2 text-xs text-violet-200 hover:bg-violet-500/10"
-      disabled={!!param.multiple && valuesAsArray(paramValues[param.key]).length >= (param.maxFiles ?? Infinity)}
+      disabled={selectedModel.id!=='pixverse-v7/image-to-video'&&!!param.multiple && valuesAsArray(paramValues[param.key]).length >= (param.maxFiles ?? Infinity)}
       onClick={() => setLibraryPicker(param)}>{label}</button>;
   };
 
@@ -549,7 +554,8 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const estimatedUsd = estimate?.cost.usd == null ? null : Number(estimate.cost.usd).toFixed(4);
   const wan30InputReady = !wan30 || (workflow==='frames' ? Boolean(generationParams.first_frame_url&&generationParams.last_frame_url) : workflow==='image-to-video' ? Boolean(generationParams.first_frame_url) : workflow==='reference' ? Boolean(generationParams.reference_image_urls?.length||generationParams.reference_video_urls?.length||generationParams.reference_audio_urls?.length) : workflow==='video-to-video' ? Boolean(generationParams.reference_video_urls?.length) : true);
   const modelEnabled=modelIsEnabled(selectedModel,disabledIds);
-  const canSubmit = modelEnabled && wan30InputReady && initializedModelRef.current===selectedModel.category+':'+selectedModel.id+':'+(policy==='manual'?provider:'auto')+':'+workflow && !retiredVeo && Boolean(estimate && (prompt.trim() || fileData || selectedModel.allowsPromptlessGeneration));
+  const pixverse7Ready=selectedModel.id==='pixverse-v7/image-to-video'?Boolean(generationParams.image_urls?.length===1||fileData?.type==='image'):selectedModel.id==='pixverse-v7/reference-to-video'?Boolean((generationParams.reference_image_urls?.length||generationParams.reference_video_urls?.length)&&prompt.trim()&&(!generationParams.reference_video_urls?.length||pricedMedia?.params===generationParams&&pricedMedia.metadata.__sourceDuration)):true;
+  const canSubmit = modelEnabled && pixverse7Ready && wan30InputReady && initializedModelRef.current===selectedModel.category+':'+selectedModel.id+':'+(policy==='manual'?provider:'auto')+':'+workflow && !retiredVeo && Boolean(estimate && (prompt.trim() || fileData || selectedModel.allowsPromptlessGeneration));
   const inputJson = JSON.stringify({ prompt, ...previewJsonValue(generationParams) }, null, 2);
   
   const renderOutput = () => {
@@ -681,11 +687,13 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   };
 
   const usesMediaInput = !['text-to-video','text-to-image'].includes(workflow);
+  const pixverse7Reference=selectedModel.id==='pixverse-v7/reference-to-video';
   const usingHappyWanReferences = happyWan && ['reference','video-to-video','extend'].includes(workflow);
   const inlineFiles = usesMediaInput ? (selectedModel.params || []).filter(param => {
     if (param.type !== 'file') return false;
     if (happyWan) return !!happyWanKind(param.key) && happyWanMediaForWorkflow(param.key,workflow);
     if (wan30) return wan30MediaForWorkflow(param.key,workflow);
+    if (pixverse7Reference)return /^reference_(image|video|audio)_urls$/.test(param.key);
     return param.accept?.includes('image') && (param.multiple || /reference|first_frame|last_frame|start_frame|end_frame|tail_image|keyframe/.test(param.key) ||
       selectedModel.id === 'kling-4.0/reference-to-video' && param.key === 'image_urls');
   }) : [];
@@ -821,6 +829,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
             {h3Error&&<p className="mt-2 text-xs text-red-300">{h3Error} · Start open-h3-ir locally or switch this option off.</p>}
             {h3Compilation&&<details className="mt-3 rounded-lg border border-neutral-800 bg-neutral-950/70 p-3 text-xs"><summary className="cursor-pointer text-violet-200">Compiled shot plan · {h3Compilation.plan?.shots?.length||0} shots</summary><div className="mt-3 space-y-2 text-neutral-400">{h3Compilation.plan?.shots?.map(shot=><div key={shot.n}><span className="text-neutral-200">{shot.from}s–{shot.to}s</span> · {shot.what_happens}<span className="text-neutral-500"> · {shot.camera}</span></div>)||<p>Context-IR is ready.</p>}<details><summary className="cursor-pointer text-neutral-300">View compiled Context-IR</summary><pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-black p-3 text-[10px]">{h3Compilation.prompt}</pre></details></div></details>}
           </div>}
+          {pixverse7Reference&&<p className="text-xs text-neutral-400">Refer to assets by the displayed @Image1, @Video1 or @Audio1 names followed by a space. Reference video seconds are also billed.</p>}
           {inlineFiles.length > 0 && <div className="flex flex-wrap gap-3">
             {inlineFiles.map(param => <div key={param.key} className="min-w-40 rounded-lg border border-neutral-700 p-2" onDragOver={e => {if (e.dataTransfer.types.includes('application/x-kie-media') || e.dataTransfer.types.includes('Files')) e.preventDefault();}} onDrop={e => applyParamSourceDrop(e, param)}>
               <p className="mb-2 text-xs font-medium text-neutral-200">{param.name}{param.multiple && ` · ${valuesAsArray(paramValues[param.key]).length}/${param.maxFiles}`}</p>
@@ -838,7 +847,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
               <div className="mt-2 flex flex-wrap gap-2">{valuesAsArray(paramValues[param.key]).map((url,index) => <div key={index} className="flex items-center gap-1">{param.accept?.includes('image') && <img src={String(url)} alt={`${param.name} ${index+1}`} className="h-14 w-20 rounded object-cover"/>}
                 {param.multiple && <span className="text-[10px] text-neutral-400">#{index+1}</span>}
                 {param.multiple && <div className="flex flex-col"><button type="button" disabled={index===0} onClick={()=>moveParamFile(param,index,-1)} aria-label={'Move '+param.name+' '+(index+1)+' earlier'} className="text-xs disabled:opacity-30">←</button><button type="button" disabled={index===valuesAsArray(paramValues[param.key]).length-1} onClick={()=>moveParamFile(param,index,1)} aria-label={'Move '+param.name+' '+(index+1)+' later'} className="text-xs disabled:opacity-30">→</button></div>}
-                {usingHappyWanReferences && <span className="rounded bg-neutral-800 px-1.5 py-1 text-xs">{param.key === 'reference_video_urls'?'Video':param.key === 'reference_audio_urls'?'Audio':'Image'}{index+1}</span>}<button type="button" onClick={() => removeParamFile(param,index)} aria-label={`Remove ${param.name} ${index+1}`} className="p-1 text-neutral-400 hover:text-white">×</button></div>)}</div>
+                {(usingHappyWanReferences||pixverse7Reference) && <span className="rounded bg-neutral-800 px-1.5 py-1 text-xs">{pixverse7Reference?'@':''}{param.key === 'reference_video_urls'?'Video':param.key === 'reference_audio_urls'?'Audio':'Image'}{index+1}</span>}<button type="button" onClick={() => removeParamFile(param,index)} aria-label={`Remove ${param.name} ${index+1}`} className="p-1 text-neutral-400 hover:text-white">×</button></div>)}</div>
             </div>)}
           </div>}
 
@@ -846,7 +855,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
           </div>
 
           <div className="flex min-w-0 flex-1 flex-col gap-3 lg:flex-row lg:items-end">
-            {!wan30 && showInputSettings && usesMediaInput && (selectedModel.supportsImageUpload || selectedModel.supportsVideoUpload) && (!firstImageParameter(selectedModel,workflow) || selectedModel.supportsVideoUpload && !selectedModel.supportsImageUpload) && (
+            {!wan30 && !isPixverse7(selectedModel.id) && showInputSettings && usesMediaInput && (selectedModel.supportsImageUpload || selectedModel.supportsVideoUpload) && (!firstImageParameter(selectedModel,workflow) || selectedModel.supportsVideoUpload && !selectedModel.supportsImageUpload) && (
               <div
                 className="flex shrink-0 flex-wrap gap-2 rounded-xl"
                 onDragOver={(e) => {
@@ -1263,9 +1272,9 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
       {libraryPicker && <MediaSourcePicker projectId={projectId}
         kind={libraryPicker === 'source' ? 'image' : libraryPicker.accept?.startsWith('video/') ? 'video' :
           libraryPicker.accept?.startsWith('audio/') ? 'audio' : 'image'} title={`Choose ${libraryPicker === 'source' ? (['image-to-video','frames'].includes(workflow) ? 'First frame' : 'Reference image') : libraryPicker.name}`} onClose={() => setLibraryPicker(null)}
-        multiple={libraryPicker!=='source' && !!libraryPicker.multiple}
-        maxSelection={libraryPicker==='source' ? 1 : Math.max(0,(libraryPicker.maxFiles ?? Infinity)-valuesAsArray(paramValues[libraryPicker.key]).length)}
-        excludedUrls={libraryPicker==='source' ? [] : valuesAsArray(paramValues[libraryPicker.key]).map(String)}
+        multiple={selectedModel.id!=='pixverse-v7/image-to-video'&&libraryPicker!=='source' && !!libraryPicker.multiple}
+        maxSelection={libraryPicker==='source'||selectedModel.id==='pixverse-v7/image-to-video' ? 1 : Math.max(0,(libraryPicker.maxFiles ?? Infinity)-valuesAsArray(paramValues[libraryPicker.key]).length)}
+        excludedUrls={libraryPicker==='source'||selectedModel.id==='pixverse-v7/image-to-video' ? [] : valuesAsArray(paramValues[libraryPicker.key]).map(String)}
         onChooseMany={urls=>{if(libraryPicker!=='source')appendParamFiles(libraryPicker,urls);setShowControls(true);setLibraryPicker(null);}}
         onChoose={url => {
         if (libraryPicker === 'source') applySourceUrl('image', url);

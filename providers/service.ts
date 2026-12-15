@@ -152,7 +152,15 @@ export async function installProviders(app: Express, dataDir: string, assertPubl
         validateParameters({ ...model, params: parametersFor(model, mapping.provider) }, body.input);
         if (mapping.provider === 'higgsfield' && mapping.modelId.startsWith('kling-video/') && (body.input.image_urls?.length > 1 || body.input.tail_image_url || body.input.aspect_ratio))
             throw new Error('Higgsfield Kling uses one input image and its aspect ratio; explicit ratio and last frame are unsupported');
-        const estimate = adapters[mapping.provider].estimate(model, body.input, body.sourceType, body.sourceDuration);
+        let sourceDuration=body.sourceDuration;
+        if(model.id==='pixverse-v7/reference-to-video'&&body.input.reference_video_urls?.length){
+            const clips=body.input.__sourceVideoMetadata;
+            if(Array.isArray(clips)&&clips.length===body.input.reference_video_urls.length&&clips.every(c=>Number.isFinite(c?.duration)&&c.duration>=3&&c.duration<=30)){
+                sourceDuration=clips.reduce((sum,c)=>sum+c.duration,0);
+                if(sourceDuration>30.001)throw new Error('PixVerse V7 reference videos total at most 30 seconds.');
+            }else sourceDuration=undefined;
+        }
+        const estimate = adapters[mapping.provider].estimate(model, body.input, body.sourceType, sourceDuration);
         return { model, mapping, estimate };
     }
     app.post('/api/generation/estimate', safe(async (req: any, res: any) => { const { mapping, estimate } = choose(req.body); res.json({ provider: mapping.provider, cost: estimate, policy: req.body.policy || config.policy }); }));

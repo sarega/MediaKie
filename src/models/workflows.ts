@@ -43,5 +43,5 @@ export function supportsWorkflow(model:AIModel, workflow:Workflow) {
 export function firstImageParameter(model:AIModel, workflow:Workflow) {
  const imageParams=(model.params||[]).filter(p=>p.type==='file' && p.accept?.includes('image'));
  if(workflow==='reference')return imageParams.find(p=>/reference/.test(p.key)) || (primaryWorkflow(model)==='reference' ? imageParams[0] : undefined);
- return imageParams.find(p=>/first_frame|start_frame/.test(p.key)) || (['image-to-image','image-edit'].includes(model.category) ? imageParams.find(p=>p.multiple && p.key===model.imageInputKey) : undefined) || (!model.supportsImageUpload ? imageParams.find(p=>!/last_frame|end_frame|mask/.test(p.key)) : undefined);
+ return (model.id==='pixverse-v7/image-to-video'?imageParams.find(p=>p.key==='image_urls'):undefined) || imageParams.find(p=>/first_frame|start_frame/.test(p.key)) || (['image-to-image','image-edit'].includes(model.category) ? imageParams.find(p=>p.multiple && p.key===model.imageInputKey) : undefined) || (!model.supportsImageUpload ? imageParams.find(p=>!/last_frame|end_frame|mask/.test(p.key)) : undefined);
 }

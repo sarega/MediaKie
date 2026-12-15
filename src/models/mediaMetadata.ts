@@ -26,7 +26,7 @@ export function readMediaMetadata(url:string, kind:'audio'|'video'): Promise<{du
 
 export async function pricingMediaMetadata(id:string, params:Record<string,any>) {
   const audio = ['longcat/avatar-1-6','omnihuman-2-0'].includes(id) && typeof params.audio_url === 'string' && params.audio_url;
-  const videos = (isHappyWan(id) || id === 'bytedance/seedance-2-5') && Array.isArray(params.reference_video_urls)
+  const videos = (isHappyWan(id) || id === 'bytedance/seedance-2-5' || id==='pixverse-v7/reference-to-video') && Array.isArray(params.reference_video_urls)
     ? params.reference_video_urls.filter((url:unknown):url is string => typeof url === 'string' && !!url) : [];
   const [audioMetadata,videoMetadata] = await Promise.all([
     audio ? readMediaMetadata(audio,'audio') : undefined,
@@ -61,4 +61,14 @@ export async function validateHappyWanMedia(params:Record<string,any>, videos?:{
   ]);
   validateHappyWanDurations('video',videoDurations,Number(params.duration));
   validateHappyWanDurations('audio',audioDurations);
+}
+
+export async function validatePixverse7Media(params:Record<string,any>){
+ for(const kind of ['video','audio'] as const){
+  const urls=params['reference_'+kind+'_urls']||[];
+  if(!urls.length)continue;
+  const entries=kind==='video'&&params.__sourceVideoMetadata?.length===urls.length?params.__sourceVideoMetadata:await Promise.all(urls.map((url:string)=>readMediaMetadata(url,kind)));
+  if(entries.some((v:any)=>!Number.isFinite(v?.duration)||v.duration<3||v.duration>30)||entries.reduce((n:number,v:any)=>n+v.duration,0)>30.001)
+   throw new Error('PixVerse V7 reference '+kind+' must be 3–30 seconds each, at most 30 seconds total, with readable metadata.');
+ }
 }

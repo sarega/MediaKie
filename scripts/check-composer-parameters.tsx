@@ -11,6 +11,9 @@ const grok = MODEL_REGISTRY.find(item => item.id === 'grok-imagine/image-to-vide
 const prime = MODEL_REGISTRY.find(item => item.id === 'happywan/video-prime')!;
 const wan=MODEL_REGISTRY.find(m=>m.id==='wan/3-0-video'&&m.category==='image-to-video')!;
 const wanPrime=MODEL_REGISTRY.find(m=>m.id==='wan/3-0-video-prime'&&m.category==='image-to-video')!;
+const pv7=MODEL_REGISTRY.find(m=>m.id==='pixverse-v7/image-to-video')!;
+const fusion=MODEL_REGISTRY.find(m=>m.id==='pixverse-v7/reference-to-video')!;
+const nextFrame='data:image/jpeg;base64,bmV3';
 const host = document.createElement('div');
 document.body.append(host);
 const root = createRoot(host);
@@ -39,9 +42,9 @@ let managerDisabled:string[]=[];
 let submitted:Record<string,any>|undefined;
 let genericSource: (string|undefined)[] = [];
 let estimateInput:Record<string,any>|undefined;
-let switchFixture: (step:'grok'|'happywan'|'prime'|'wan'|'wan-prime'|'wan-implicit')=>void;
+let switchFixture: (step:'grok'|'happywan'|'prime'|'wan'|'wan-prime'|'wan-implicit'|'pv7'|'pv7-next'|'pv7-fusion')=>void;
 function Fixture() {
-  const [step,setStep] = useState<'grok'|'happywan'|'prime'|'wan'|'wan-prime'|'wan-implicit'>();
+  const [step,setStep] = useState<'grok'|'happywan'|'prime'|'wan'|'wan-prime'|'wan-implicit'|'pv7'|'pv7-next'|'pv7-fusion'>();
   switchFixture = setStep;
   const [workflow,setWorkflow] = useState<Workflow>('image-to-video');
   const [creation,setCreation]=useState(0);
@@ -51,8 +54,8 @@ function Fixture() {
   }}));
   const sourceAsset = step === 'grok'
     ? {id:'grok-source',type:'image' as const,url:'data:image/png;base64,b2xk'}
-    : step ? {id:step,type:'image' as const,url:capturedFrame,parameterKey:step==='wan-implicit'?undefined:'first_frame_url',replaceInputs:true} : undefined;
-  return <div key={creation}><MediaWorkspace projectId="test" workflow={workflow} selectedModel={step === 'grok' ? grok : step === 'prime' ? prime : step==='wan-prime'?wanPrime:step==='wan'||step==='wan-implicit'?wan:model} creditBalance="48.03" autoplayVideos={false}
+    : step ? {id:step,type:'image' as const,url:step==='pv7-next'?nextFrame:capturedFrame,parameterKey:step==='wan-implicit'?undefined:step==='pv7'||step==='pv7-next'?'image_urls':step==='pv7-fusion'?'reference_image_urls':'first_frame_url',replaceInputs:true} : undefined;
+  return <div key={creation}><MediaWorkspace projectId="test" workflow={step==='pv7-fusion'?'reference':workflow} selectedModel={step === 'grok' ? grok : step === 'prime' ? prime : step==='wan-prime'?wanPrime:step==='wan'||step==='wan-implicit'?wan:step==='pv7'||step==='pv7-next'?pv7:step==='pv7-fusion'?fusion:model} creditBalance="48.03" autoplayVideos={false}
   remix={creation||step ? null : remix} sourceAsset={creation?undefined:sourceAsset}
   onStartNew={()=>{setCreation(c=>c+1);setStep(undefined);setWorkflow("text-to-video");}}
   isSubmitting={false} onGenerate={async (_prompt,image,video,params) => {submitted=params;genericSource=[image,video];}}
@@ -159,6 +162,13 @@ async function run() {
     submitted=undefined;await until(()=>estimateInput?.first_frame_url===capturedFrame&&generate(),'Wan estimate missing captured frame');generate()!.click();await until(()=>submitted,'Wan did not submit');
     if(genericSource.some(Boolean)||submitted?.first_frame_url!==capturedFrame||submitted?.reference_image_urls)throw new Error('Wan frame not submitted as named first frame');
   }
+  switchFixture('grok');await until(()=>host.querySelector('h2')?.textContent?.includes('Grok'),'Grok composer did not open');
+  switchFixture('pv7');await until(()=>host.querySelector('img[alt="First frame 1"]')?.getAttribute('src')===capturedFrame,'PixVerse V7 captured first frame not visible');
+  switchFixture('pv7-next');await until(()=>host.querySelector('img[alt="First frame 1"]')?.getAttribute('src')===nextFrame,'PixVerse V7 first frame did not replace');
+  submitted=undefined;await until(()=>estimateInput?.image_urls?.[0]===nextFrame&&generate(),'PixVerse V7 estimate missing source');generate()!.click();await until(()=>submitted,'PixVerse V7 submission missing');
+  if(submitted?.image_urls?.length!==1||submitted.image_urls[0]!==nextFrame||genericSource.some(Boolean)||submitted.aspect_ratio!==undefined)throw new Error('PixVerse V7 I2V incorrect frame or ratio');
+  switchFixture('pv7-fusion');await until(()=>['images','videos','audio'].every(kind=>host.querySelector('input[aria-label="Upload Reference '+kind+'"]')),'Fusion reference slots not visible');
+  await until(()=>host.textContent?.includes('@Image1'),'Fusion reference names not visible');
   switchFixture('happywan');await until(()=>host.querySelector('h2')?.textContent?.includes('HappyWan'),'HappyWan composer did not return');
   findButton('New creation')!.click();
   await until(()=>host.querySelector('textarea')?.value==='' && !host.querySelector('img[alt="First frame 1"]') &&
@@ -173,6 +183,7 @@ async function run() {
   await until(()=>findButton('Model Manager'),'Model Manager tab missing from Settings');
   findButton('Model Manager')!.click();
   await until(()=>host.querySelector('input[aria-label="Search installed models"]'),'Installed model manager missing');
+  await until(()=>host.textContent?.includes('Catalog updates')&&host.textContent?.includes('test/new-video'),'Compact catalog summary missing');
   const modelSearch=host.querySelector<HTMLInputElement>('input[aria-label="Search installed models"]')!;
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(modelSearch,model.logicalId);modelSearch.dispatchEvent(new Event('input',{bubbles:true}));
   const toggle=()=>host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Enable '+model.logicalId+'"]');

@@ -97,3 +97,9 @@ assert.equal(cost('bytedance/seedance-2-5-draft',{resolution:'4k',__draftPricing
 assert.equal(cost('bytedance/seedance-2-5-draft',{resolution:'4k',__draftPricing:{hasVideo:true,outputDuration:5}}),null);
 
 assert.equal(cost('nano-banana-3-upscale',{resolution:'8K'}),18);
+
+assert.equal(cost('pixverse-v7/text-to-video',{quality:'480p',duration:10,generate_audio_switch:true}),72);
+assert.equal(cost('pixverse-v7/text-to-video',{quality:'480p',duration:10,generate_audio_switch:false}),72);
+assert.equal(cost('pixverse-v7/image-to-video',{quality:'2k',duration:60}),3204);
+assert.equal(cost('pixverse-v7/reference-to-video',{quality:'720p',duration:10,reference_video_urls:['v','v2']},7.3),255.6);
+assert.equal(cost('pixverse-v7/reference-to-video',{quality:'720p',duration:10,reference_video_urls:['v']}),null);

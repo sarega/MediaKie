@@ -19,7 +19,7 @@ export function imageDestination(model: AIModel, role: ImageInputRole): {param?:
     return model.category === 'image-to-image' && model.supportsImageUpload ? {workflow: 'image-to-image'} : null;
   }
   if (primaryWorkflow(model) === 'reference') return null;
-  const param = images.find(p => imageInputRole(p.key) === 'first');
+  const param = images.find(p => imageInputRole(p.key) === 'first') || (model.id==='pixverse-v7/image-to-video'?images.find(p=>p.key==='image_urls'):undefined);
   if (param) return {param, workflow: primaryWorkflow(model) === 'frames' ? 'frames' : 'image-to-video'};
   return model.category === 'image-to-video' && model.supportsImageUpload ? {workflow: 'image-to-video'} : null;
 }

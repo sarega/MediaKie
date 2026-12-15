@@ -1,14 +1,15 @@
+import {pixverse7Media,pixverse7FileType} from '../src/models/pixverse7';
 import {randomUUID} from 'node:crypto';
 import {Readable} from 'node:stream';
 import type {Request,Response} from 'express';
 import {happyWanFileType,happyWanMedia,type HappyWanMediaKind} from '../src/models/happywan';
 
-export function happyWanUpload(key:()=>string) {
+export function happyWanUpload(key:()=>string, profile:'happywan'|'pixverse7'='happywan') {
   return async (req:Request,res:Response) => {
     const kind = req.params.kind as HappyWanMediaKind;
     if (!Object.hasOwn(happyWanMedia,kind)) return res.status(400).json({error:'Unsupported reference type.'});
-    const type = happyWanFileType(kind,req.get('content-type') || '');
-    const {maxMB,mimes} = happyWanMedia[kind];
+    const type = profile==='pixverse7'?pixverse7FileType(kind,req.get('content-type')||''):happyWanFileType(kind,req.get('content-type') || '');
+    const {maxMB,mimes} = profile==='pixverse7'?pixverse7Media[kind]:happyWanMedia[kind];
     if (!type) return res.status(415).json({error:`Unsupported ${kind} file format.`});
     const length = Number(req.get('content-length'));
     if (!Number.isSafeInteger(length) || length < 1) return res.status(411).json({error:'Reference file size is required.'});

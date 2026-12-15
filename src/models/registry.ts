@@ -55,7 +55,7 @@ export const MODEL_REGISTRY: RegistryModel[] = KIE_MODELS.map(model => {
     const apiId = model.id === 'grok-imagine-image-2-0' ? `grok-imagine-image-2-0/${model.category === 'text-to-image' ? 'text-to-image' : 'image-edit'}` : kieIds[model.id] || model.id;
     const document = decemberSources[apiId];
     const mappings: Mapping[] = [{ provider: 'kie', modelId: apiId, apiVersion: 'market',
-        ...(document ? {source:'https://docs.kie.ai/'+document,verifiedAt:'2026-12-11'} : {}) }];
+        ...(document ? {source:'https://docs.kie.ai/'+document,verifiedAt:apiId.startsWith('pixverse-v7/')?'2026-12-15':'2026-12-11'} : {}) }];
     if (model.id === 'kling/2-5-turbo-image-to-video-pro')
         mappings.push({ provider: 'higgsfield', modelId: 'kling-video/v2.5-turbo/pro/image-to-video', source: hfSource('kling-video/v2.5-turbo/pro/image-to-video'), verifiedAt: '2026-09-21', parameters: [select('duration', 'Duration', [5, 10]), { key: 'cfg_scale', name: 'CFG', type: 'slider', min: 0, max: 1, step: 0.01, defaultValue: 0.5 }, { key: 'negative_prompt', name: 'Negative prompt', type: 'text', defaultValue: '' }] });
     const unavailableReason = ['kling/2-1-pro', 'kling/2-1-standard'].includes(model.id) && model.category === 'text-to-video'

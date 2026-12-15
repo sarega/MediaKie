@@ -286,3 +286,18 @@ console.log('Wan 3.0 / Prime first-frame payload, resolution casing and media co
    assert.equal((await adapter.submit(m.mappings[0],input)).taskId,'wan30-fixture');
  }finally{globalThis.fetch=orig;}
 }
+
+{
+ const t=model('pixverse-v7/text-to-video'),i=model('pixverse-v7/image-to-video'),r=model('pixverse-v7/reference-to-video');
+ const text=prepareKieInput(t,{prompt:'Ocean waves',duration:60,quality:'2k',aspect_ratio:'21:9',generate_audio_switch:false});
+ assert.deepEqual(text,{prompt:'Ocean waves',duration:60,quality:'2k',aspect_ratio:'21:9',generate_audio_switch:false});
+ const frame=prepareKieInput(i,{image_urls:[image],duration:3,quality:'480p'});
+ assert.deepEqual(frame.image_urls,[image]);assert.equal(frame.aspect_ratio,undefined);assert.equal(frame.prompt,undefined);
+ assert.throws(()=>prepareKieInput(i,{image_urls:[image,image]}),/exactly one/);
+ assert.throws(()=>prepareKieInput(t,{prompt:'Ocean',duration:61}),/3 to 60/);
+ const ref=prepareKieInput(r,{prompt:'@Image1 follows @Video1 with @Audio1 ',reference_image_urls:[image],reference_video_urls:['https://example.com/v.mp4'],reference_audio_urls:['https://example.com/a.m4a'],__sourceVideoMetadata:[{duration:4.2}],quality:'720p',duration:10,aspect_ratio:'auto'});
+ assert.deepEqual(ref.image_references,[{image_url:image,ref_name:'Image1'}]);assert.deepEqual(ref.video_references,[{video_url:'https://example.com/v.mp4',ref_name:'Video1'}]);assert.deepEqual(ref.audio_references,[{audio_url:'https://example.com/a.m4a',ref_name:'Audio1'}]);assert.equal(ref.reference_video_urls,undefined);
+ assert.throws(()=>prepareKieInput(r,{prompt:'Ocean',reference_audio_urls:['https://example.com/a.wav']}),/at least one/);
+ assert.throws(()=>prepareKieInput(r,{prompt:'Ocean',reference_video_urls:['https://example.com/v.mp4']}),/duration metadata/);
+ console.log('PixVerse V7 distinct endpoints, named references and input constraints passed.');
+}
