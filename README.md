@@ -39,7 +39,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.9.0`
+Current version: `2.9.1`
 
 ## What is included
 
@@ -116,6 +116,11 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.9.1 — 2026-12-15
+
+- Replace small native checkboxes across the MediaKie interface with shared, larger ON/OFF toggle switches for boolean settings and clearly labeled Select/Selected buttons for multi-selection. Includes Model Manager, Settings, quick and advanced generation controls, Image and Layer Editors, Video Editor, Studio, Library and catalog integration selection.
+- Preserve existing values, disabled states, keyboard accessibility and generation behavior. Add explicit UI control guidance for future development in AGENTS.md and update browser regression tests.
 
 ### 2.9.0 — 2026-12-15
 

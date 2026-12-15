@@ -114,7 +114,7 @@ async function run() {
   formRoot = createRoot(host);
   render();
   await until('Project reopened',() => pixel(2,2) === '255,255,0,255');
-  const background = host.querySelector<HTMLInputElement>('input[aria-label="Show Background"]')!;
+  const background = host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Show Background"]')!;
   background.click();
   await until('Transparent canvas',() => pixel(0,0) === '0,0,0,0');
   click('Export PNG');

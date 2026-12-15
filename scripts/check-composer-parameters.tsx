@@ -175,9 +175,11 @@ async function run() {
   await until(()=>host.querySelector('input[aria-label="Search installed models"]'),'Installed model manager missing');
   const modelSearch=host.querySelector<HTMLInputElement>('input[aria-label="Search installed models"]')!;
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(modelSearch,model.logicalId);modelSearch.dispatchEvent(new Event('input',{bubbles:true}));
-  const toggle=()=>host.querySelector<HTMLInputElement>('input[aria-label="Enable '+model.logicalId+'"]');
+  const toggle=()=>host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Enable '+model.logicalId+'"]');
   await until(()=>toggle()&&!toggle()!.disabled,'Installed model toggle unavailable');
-  toggle()!.click();await until(()=>managerDisabled.includes(model.logicalId)&&toggle()?.checked===false,'Disabled model preference not saved');
+  if(toggle()?.textContent?.trim()!=='ON'||host.querySelector('input[type=checkbox]'))throw new Error('Model manager must show clear ON/OFF switches, not checkboxes');
+  toggle()!.click();await until(()=>managerDisabled.includes(model.logicalId)&&toggle()?.getAttribute('aria-checked')==='false','Disabled model preference not saved');
+  if(toggle()?.textContent?.trim()!=='OFF')throw new Error('Switch OFF label missing');
   root.render(<QuickModelPicker model={prime} workflow="image-to-video" onSelect={()=>true} onBrowse={()=>{}}/>);
   await until(()=>host.querySelector('button[aria-label^="Choose model:"]'),'Quick picker did not open');
   host.querySelector<HTMLButtonElement>('button[aria-label^="Choose model:"]')!.click();
@@ -190,8 +192,8 @@ async function run() {
   await until(()=>host.querySelector('input[aria-label="Search installed models"]'),'Manager not reopened');
   const searchAgain=host.querySelector<HTMLInputElement>('input[aria-label="Search installed models"]')!;
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(searchAgain,model.logicalId);searchAgain.dispatchEvent(new Event('input',{bubbles:true}));
-  await until(()=>toggle()?.checked===false&&!toggle()!.disabled,'Disabled preference lost on reopening manager');
-  toggle()!.click();await until(()=>!managerDisabled.includes(model.logicalId)&&toggle()?.checked===true,'Model re-enable not saved');
+  await until(()=>toggle()?.getAttribute('aria-checked')==='false'&&!toggle()!.disabled,'Disabled preference lost on reopening manager');
+  toggle()!.click();await until(()=>!managerDisabled.includes(model.logicalId)&&toggle()?.getAttribute('aria-checked')==='true','Model re-enable not saved');
   findButton('Catalog & updates')!.click();
   await until(()=>host.textContent?.includes('test/new-video'),'Missing model not listed in Settings');
   if(host.querySelector('input[type=password]'))throw new Error('Credentials form obscured model report');
@@ -203,7 +205,8 @@ async function run() {
   const search=host.querySelector<HTMLInputElement>('input[aria-label="Search catalog updates"]')!;
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(search,'new-video');search.dispatchEvent(new Event('input',{bubbles:true}));
   await until(()=>host.textContent?.includes('test/new-video')&&!host.textContent?.includes('test/known-video'),'Model update search failed');
-  host.querySelector<HTMLInputElement>('input[aria-label="Select test/new-video for integration"]')!.click();
+  host.querySelector<HTMLButtonElement>('button[aria-label="Select test/new-video for integration"]')!.click();
+  await until(()=>host.querySelector('button[aria-label="Select test/new-video for integration"]')?.getAttribute('aria-pressed')==='true'&&!findButton('Prepare integration request')?.disabled,'Selection did not activate integration request');
   findButton('Prepare integration request')!.click();
   await until(()=>host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Integration request"]')?.value.includes('test/new-video'),'Integration request missing endpoint');
   const before=catalogChecks;findButton('Check now')!.click();

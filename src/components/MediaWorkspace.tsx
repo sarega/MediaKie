@@ -1,3 +1,4 @@
+import {ToggleSwitch} from '../ui/ToggleSwitch';
 import {isWan30,wan30MediaForWorkflow,wan30WorkflowInput} from '../models/wan30';
 import {useModelManager,modelIsEnabled,enabledModels} from '../models/modelManager';
 import {creditShortfall} from '../models/creditBalance';
@@ -1169,15 +1170,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                       </div>
                     )}
                     {param.type === 'boolean' && (
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={paramValues[param.key] ?? false}
-                          onChange={(e) => setParamValues({...paramValues, [param.key]: e.target.checked})}
-                          className="w-4 h-4 rounded border-neutral-700 bg-neutral-900 text-indigo-500 focus:ring-indigo-500"
-                        />
-                        <span className="text-sm text-neutral-300">Enable</span>
-                      </label>
+                      <ToggleSwitch label={param.name} checked={Boolean(paramValues[param.key] ?? false)} onChange={next=>setParamValues(current=>({...current,[param.key]:next}))}/>
                     )}
                     {param.type === 'file' && (
                       <div

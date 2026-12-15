@@ -1,3 +1,4 @@
+import {SelectionToggle} from '../ui/ToggleSwitch';
 import React, {useEffect, useRef, useState} from 'react';
 import {Download, Upload, X, Trash2} from 'lucide-react';
 import {ASSET_ROLES, type ProductionAsset, type ProductionLibrary as LibraryData} from '../models/assets';
@@ -140,7 +141,7 @@ export function ProductionLibrary({projectId, logs, onUse, onUseVideoFrame, onHi
     </div>}
     {!data ? <p className="p-10 text-center text-neutral-500">{error ? 'Library could not be loaded.' : 'Loading library…'}</p> : !matches.length ? <p className="rounded-xl border border-dashed border-neutral-800 p-10 text-center text-neutral-500">{data.assets.length ? 'No assets match these filters.' : 'Import references or generate media to begin.'}</p> :
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{matches.map(asset => <article key={asset.id} className={`relative overflow-hidden rounded-xl border bg-neutral-900 ${selected.includes(asset.id) ? 'border-violet-400' : 'border-neutral-800'}`}>
-        <input type="checkbox" checked={selected.includes(asset.id)} onChange={() => toggle(asset.id)} disabled={busy} aria-label={`Select ${asset.name}`} className="absolute left-3 top-3 z-10 h-5 w-5 accent-violet-500"/>
+        <SelectionToggle checked={selected.includes(asset.id)} onChange={()=>toggle(asset.id)} disabled={busy} label={`Select ${asset.name}`} className="absolute left-3 top-3 z-10"/>
         <button onClick={() => open(asset)} className="block w-full text-left" aria-label={`Open ${asset.name}`}><MediaThumbnail url={asset.url} type={asset.kind} alt={asset.name}/><div className="p-3"><p className="truncate text-sm">{asset.name}</p><p className="mt-1 text-xs text-neutral-500">{asset.role} · {asset.source}</p><p className="mt-1 truncate text-xs text-neutral-400">{asset.tags.join(' · ')}</p></div></button>
         {(asset.kind === 'image' || asset.kind === 'video') && <div className="border-t border-neutral-800 p-2"><button className="w-full rounded bg-violet-500/15 py-2 text-xs text-violet-200" onClick={() => onUse(asset, 'send')}>{asset.kind === 'video' ? 'Use video frame…' : 'Send image to model…'}</button></div>}
         <RevealInFinder url={asset.url} projectId={projectId} className="m-2 rounded border border-neutral-700 px-2 py-1 text-xs hover:bg-neutral-800"/>

@@ -1,3 +1,4 @@
+import {SelectionToggle} from '../ToggleSwitch';
 import React, {useEffect,useState} from 'react';
 import {jsonRequest} from '../../generation/client';
 import {compareKieCatalog,type KieCatalogCheck,type KieCatalogModel} from '../../models/kieCatalog';
@@ -107,7 +108,7 @@ export function KieCatalogUpdates() {
     <div className="flex items-center justify-between"><h4 className="font-semibold">{active.label}</h4>{filter==='changed'&&!!result?.changed.length&&<button type="button" className="text-xs text-violet-300" onClick={()=>{try{localStorage.removeItem(changesKey);}catch{}setResult(old=>old?{...old,changed:[]}:old);}}>Mark changes reviewed</button>}<span className="text-xs text-neutral-400">{rows.length} endpoints</span></div>
     <div className="divide-y divide-neutral-800 rounded-lg border border-neutral-800">
       {rows.map(m=><article key={m.id} className="p-3 space-y-1">
-        <div className="flex flex-wrap items-start justify-between gap-2"><h5 className="font-medium">{eligible(m)&&<input className="mr-2" type="checkbox" aria-label={'Select '+m.id+' for integration'} checked={selected.includes(m.id)} onChange={e=>setSelected(old=>e.target.checked?[...new Set([...old,m.id])]:old.filter(id=>id!==m.id))}/>}{m.title}</h5><span className={'text-xs '+(integratedIds.has(m.id)?'text-green-400':'text-amber-300')}>{integratedIds.has(m.id)?'Integrated':'Not integrated'}</span></div>
+        <div className="flex flex-wrap items-start justify-between gap-2"><h5 className="font-medium">{eligible(m)&&<SelectionToggle className="mr-2" label={'Select '+m.id+' for integration'} checked={selected.includes(m.id)} onChange={next=>setSelected(old=>next?[...new Set([...old,m.id])]:old.filter(id=>id!==m.id))}/>}{m.title}</h5><span className={'text-xs '+(integratedIds.has(m.id)?'text-green-400':'text-amber-300')}>{integratedIds.has(m.id)?'Integrated':'Not integrated'}</span></div>
         <code className="block break-all text-xs text-neutral-400">{m.id}</code>
         <p className="text-xs text-neutral-400">{m.tasks.join(' · ')}</p>
         {m.pricing&&<p className="text-xs text-neutral-300 break-words">{m.pricing}</p>}

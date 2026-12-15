@@ -52,7 +52,7 @@ async function run(){
  model.value=MODEL_REGISTRY.find(m=>m.id==='seedream/5-5-image-to-image')!.logicalId;model.dispatchEvent(new Event('change',{bubbles:true}));
  await until(()=>host.textContent?.includes('3:4 — matches source'),'Source aspect ratio not shown');
  assert(btn('Generate selected edit')?.disabled,'Experimental selection must require acknowledgement');
- host.querySelector<HTMLInputElement>('input[type=checkbox]')!.click();
+ host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Accept coordinate editing limitations"]')!.click();
  await until(()=>!btn('Generate selected edit')?.disabled,'Experimental acknowledgement failed');
  sent=undefined;btn('Generate selected edit')!.click();await until(()=>sent?.aspect_ratio==='3:4','Portrait aspect ratio was not sent to Seedream');
  assert(sent!.image_urls.length===1&&!sent!.mask_url,'Coordinate adapter must send one source and no fake mask');

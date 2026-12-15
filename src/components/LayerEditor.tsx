@@ -1,3 +1,4 @@
+import {ToggleSwitch} from '../ui/ToggleSwitch';
 import React, {useEffect,useRef,useState} from 'react';
 import {MediaSourcePicker} from './MediaSourcePicker';
 import {jsonRequest} from '../generation/client';
@@ -339,8 +340,7 @@ export function LayerEditor({projectId,logs,onGenerate,isSubmitting}:Props) {
       </div>
       <aside className="space-y-3">
         {[...doc.layers].reverse().map(item => <div key={item.id} className={`flex items-center gap-2 rounded border p-2 ${selected===item.id?'border-violet-400':'border-neutral-700'}`}>
-          <input type="checkbox" aria-label={`Show ${item.name}`} checked={item.visible} disabled={!allowLocalEdits}
-            onChange={e => commit(patchLayer(doc,item.id,{visible:e.target.checked}))}/>
+          <ToggleSwitch label={`Show ${item.name}`} checked={item.visible} disabled={!allowLocalEdits} onChange={visible=>commit(patchLayer(doc,item.id,{visible}))}/>
           <button className="flex-1 truncate text-left" aria-pressed={selected===item.id} onClick={() => setSelected(item.id)}>{item.name || 'Untitled layer'}</button>
         </div>)}
         {layer && <fieldset className="space-y-2" disabled={!allowLocalEdits}>
@@ -370,7 +370,7 @@ export function LayerEditor({projectId,logs,onGenerate,isSubmitting}:Props) {
           {editable.filter(key => key !== 'opacity').map(key => <label className="flex justify-between text-sm" key={key}>{key}
             <input type="number" className={`${field} w-24`} step={key === 'scale'?.05:1} min={key === 'scale'?.01:undefined}
               value={candidate[key]} onChange={e => {if (Number.isFinite(e.target.valueAsNumber) && e.target.validity.valid) updateCandidate({[key]:e.target.valueAsNumber});}}/></label>)}
-          <label className="block text-sm"><input type="checkbox" checked={preview} onChange={e => setPreview(e.target.checked)}/> Preview in composition</label>
+          <div className="flex items-center gap-2 text-sm"><ToggleSwitch label="Preview in composition" checked={preview} onChange={setPreview}/> Preview in composition</div>
           <div className="flex flex-wrap gap-2">
             <button className={button} disabled={!!pending} onClick={() => {
               const updated = applyCandidate(doc,candidate,true);

@@ -1,3 +1,4 @@
+import {ToggleSwitch} from '../ui/ToggleSwitch';
 import React, {useEffect,useState,useRef} from 'react';
 import type {AssetKind, ProductionAsset, ProductionStudio, SequenceClip} from '../models/assets';
 import {MediaThumbnail,thumbnailUrl} from './MediaThumbnail';
@@ -265,11 +266,11 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
     <div className="flex items-center justify-between gap-2"><h3 className="truncate text-sm font-medium">{preview?.name||'Clip details'}</h3><button className="text-neutral-400" aria-label="Close clip inspector" onClick={()=>setInspectorOpen(false)}>×</button></div>
     {sourceDetails}
     <div className="flex flex-wrap gap-2">{trimFields(selected)}</div>
-    {selectedIndex>0&&preview?.kind==='video'&&<label className="block text-xs"><input type="checkbox" className="mr-2" disabled={selected.locked} checked={selected.matchPrevious!==false} onChange={e=>patch(selected,{matchPrevious:e.target.checked})}/>Auto Match Previous Clip <span className="block text-neutral-400">Applies to Play Timeline and Export when the cut frames match.</span></label>}
+    {selectedIndex>0&&preview?.kind==='video'&&<div className="text-xs"><div className="flex items-center gap-2"><ToggleSwitch label="Auto Match Previous Clip" disabled={selected.locked} checked={selected.matchPrevious!==false} onChange={matchPrevious=>patch(selected,{matchPrevious})}/>Auto Match Previous Clip</div><span className="block text-neutral-400">Applies to Play Timeline and Export when the cut frames match.</span></div>}
     {(['start','end'] as const).map(edge=><label key={edge} className="block text-xs">Trim {edge}<input aria-label={`Trim ${edge} of ${preview?.name||'clip'}`} className="mt-1 w-full accent-violet-500" type="range" step={1/sequence.fps}
       min={edge==='start'?0:selected.start+1/sequence.fps} max={edge==='start'?selected.end-1/sequence.fps:preview?.metadata.duration||selected.end} value={selected[edge]}
       onChange={event=>patch(selected,trimClip(selected,edge,Number(event.target.value),preview?.metadata.duration||selected.end,sequence.fps))}/></label>)}
-    {selectedAudio&&<><label className="block text-xs">Offset<input className={`${field} ml-2 w-24`} type="number" min={0} value={selectedAudio.offset} onChange={e=>commit({...sequence,audio:sequence.audio.map(c=>c.id===selected.id?{...c,offset:Math.max(0,Number(e.target.value))}:c)})}/></label><label className="text-xs"><input type="checkbox" checked={selectedAudio.muted} onChange={e=>commit({...sequence,audio:sequence.audio.map(c=>c.id===selected.id?{...c,muted:e.target.checked}:c)})}/> Mute</label></>}
+    {selectedAudio&&<><label className="block text-xs">Offset<input className={`${field} ml-2 w-24`} type="number" min={0} value={selectedAudio.offset} onChange={e=>commit({...sequence,audio:sequence.audio.map(c=>c.id===selected.id?{...c,offset:Math.max(0,Number(e.target.value))}:c)})}/></label><div className="flex items-center gap-2 text-xs"><ToggleSwitch label="Mute" checked={!!selectedAudio.muted} onChange={muted=>commit({...sequence,audio:sequence.audio.map(c=>c.id===selected.id?{...c,muted}:c)})}/> Mute</div></>}
     <div className="flex flex-wrap gap-2">{selectedIndex>=0&&<><button className={button} disabled={selectedIndex===0} onClick={()=>move(selectedIndex,-1)} aria-label="Move clip up">↑</button><button className={button} disabled={selectedIndex===sequence.clips.length-1} onClick={()=>move(selectedIndex,1)} aria-label="Move clip down">↓</button><button className={button} onClick={()=>seek(sequenceLayout(sequence.clips)[selectedIndex].offset)}>Go to start</button></>}
       <button className={button} disabled={selected.locked} onClick={remove}>Remove</button>
     </div>

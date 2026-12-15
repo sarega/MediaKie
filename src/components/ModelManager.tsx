@@ -1,3 +1,4 @@
+import {ToggleSwitch} from '../ui/ToggleSwitch';
 import React,{useEffect,useState} from 'react';
 import {MODEL_REGISTRY,type RegistryModel} from '../models/registry';
 import {modelVendor} from '../models/vendors';
@@ -49,7 +50,7 @@ export function ModelManager(){
       <summary className="cursor-pointer p-3"><span className="font-medium">{group}</span><span className="ml-2 text-xs text-neutral-400">{count}/{supported.length} enabled</span></summary>
       <div className="flex flex-wrap gap-2 px-3 pb-2"><button className={button} disabled={locked||!supported.length||count===supported.length} onClick={()=>changeGroup(models,true)}>Enable group</button><button className={button} disabled={locked||!count} onClick={()=>changeGroup(models,false)}>Disable group</button></div>
       <div className="divide-y divide-neutral-800">{models.map(m=><div key={m.logicalId} className="flex items-start justify-between gap-3 p-3"><div className="min-w-0"><p>{m.name}</p><p className="text-xs text-neutral-400">{m.category} · {m.mappings.map(p=>p.provider).join(' / ')}</p><p className="text-[11px] break-all text-neutral-500">{m.mappings.map(p=>p.modelId).join(' · ')}</p>{m.unavailableReason&&<p className="text-xs text-amber-300">{m.unavailableReason}</p>}</div>
-      {!m.unavailableReason&&m.mappings.length>0?<label className="flex shrink-0 items-center gap-2 text-xs"><input type="checkbox" aria-label={'Enable '+m.logicalId} checked={!disabled.has(m.logicalId)} disabled={locked} onChange={e=>void apply([{logicalId:m.logicalId,enabled:e.target.checked}])}/>{disabled.has(m.logicalId)?'Off':'On'}</label>:<span className="text-xs text-neutral-500">Unavailable</span>}</div>)}</div>
+      {!m.unavailableReason&&m.mappings.length>0?<ToggleSwitch label={'Enable '+m.logicalId} checked={!disabled.has(m.logicalId)} disabled={locked} onChange={enabled=>void apply([{logicalId:m.logicalId,enabled}])}/>:<span className="text-xs text-neutral-500">Unavailable</span>}</div>)}</div>
     </details>;
    })}</div>
    {!filtered.length&&<p className="text-neutral-400">No matching models.</p>}
