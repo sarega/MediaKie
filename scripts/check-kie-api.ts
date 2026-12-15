@@ -250,3 +250,39 @@ assert.throws(() => prepareKieInput(model('nano-banana-3-upscale'),{image_url:[h
  assert.deepEqual(editMethods(model('qwen3/image-to-image')),[]);
  console.log('Image editor source aspect ratio and unsupported geometry safeguards passed.');
 }
+
+
+// Wan 3.0 request regression: actual I2V failure used lowercase 480p.
+for(const id of ['wan/3-0-video','wan/3-0-video-prime']){
+ const m=model(id,'image-to-video');
+ for(const r of ['480p','720p','1080p','480P']){
+  const wire=prepareKieInput(m,{prompt:'A kite moves in the breeze',resolution:r,duration:10,aspect_ratio:'16:9',seed:0,__sourceImage:image});
+  assert.equal(wire.first_frame_url,image);assert.equal(wire.resolution,r.toUpperCase());assert.equal(wire.duration,10);assert.equal(wire.audio,true);assert.equal(wire.image_url,undefined);
+ }
+ const first=prepareKieInput(m,{prompt:'Clouds move',first_frame_url:image,resolution:'720p',duration:'5',audio:false});
+ assert.equal(first.aspect_ratio,'adaptive');assert.equal(first.audio,false);assert.equal(first.duration,5);
+ assert.throws(()=>prepareKieInput(m,{first_frame_url:image,reference_image_urls:[image]}),/cannot be combined/);
+ assert.throws(()=>prepareKieInput(m,{last_frame_url:image}),/requires a first frame/);
+ assert.throws(()=>prepareKieInput(m,{first_frame_url:image,duration:1}),/2–30/);
+ assert.throws(()=>prepareKieInput(m,{first_frame_url:image,__sourceWidth:100,__sourceHeight:100}),/240–8000/);
+ assert.equal(prepareKieInput(m,{first_frame_url:image,duration:-1}).duration,-1);
+}
+console.log('Wan 3.0 / Prime first-frame payload, resolution casing and media constraints passed.');
+
+{
+ const m=model('wan/3-0-video','image-to-video');
+ const adapter=kieAdapter(()=> 'fixture');
+ await assert.rejects(adapter.submit(m.mappings[0],{first_frame_url:'/library/local.png',resolution:'480P'}),/uploaded before submitting/);
+ const orig=globalThis.fetch;
+ try {
+   globalThis.fetch=async (_url,init)=>{
+      const body=JSON.parse(String(init?.body));
+      assert.equal(body.model,'wan/3-0-video');
+      assert.equal(body.input.first_frame_url,image);
+      assert.equal(body.input.resolution,'480P');
+      return new Response(JSON.stringify({code:200,data:{taskId:'wan30-fixture'}}),{status:200});
+   };
+   const input=prepareKieInput(m,{prompt:'A kite moves',resolution:'480p',duration:10,__sourceImage:image});
+   assert.equal((await adapter.submit(m.mappings[0],input)).taskId,'wan30-fixture');
+ }finally{globalThis.fetch=orig;}
+}

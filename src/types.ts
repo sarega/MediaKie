@@ -775,8 +775,9 @@ const wan30Params: ModelParamConfig[] = [
   { name: 'Reference Videos', key: 'reference_video_urls', type: 'file', accept: 'video/*', multiple: true, maxFiles: 5, defaultValue: [] },
   { name: 'Reference Audio', key: 'reference_audio_urls', type: 'file', accept: 'audio/*', multiple: true, maxFiles: 5, defaultValue: [] },
   { name: 'Resolution', key: 'resolution', type: 'select', options: [{ label: '480p', value: '480p' }, { label: '720p', value: '720p' }, { label: '1080p', value: '1080p' }], defaultValue: '720p' },
-  { name: 'Aspect Ratio', key: 'aspect_ratio', type: 'select', options: [{ label: 'Adaptive', value: 'adaptive' }, ...aspectRatioOptions, { label: '4:3', value: '4:3' }, { label: '3:4', value: '3:4' }], defaultValue: '16:9' },
-  { name: 'Duration', key: 'duration', type: 'slider', min: 1, max: 30, step: 1, defaultValue: 5 },
+  { name: 'Aspect Ratio', key: 'aspect_ratio', type: 'select', options: [{ label: 'Adaptive', value: 'adaptive' }, ...['16:9','4:3','1:1','3:4','9:16'].map(value=>({label:value,value}))], defaultValue: 'adaptive' },
+  { name: 'Duration', key: 'duration', type: 'number', min: -1, max: 30, step: 1, defaultValue: 5, description:'2–30 seconds, or -1 for automatic duration. Input video plus output cannot exceed 30 seconds.' },
+  { name: 'Generate Audio', key: 'audio', type: 'boolean', defaultValue: true },
   { name: 'Seed', key: 'seed', type: 'number', min: 0, max: 2147483647, step: 1, defaultValue: 0 },
 ];
 

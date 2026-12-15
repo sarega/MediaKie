@@ -368,6 +368,46 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
         delete inputPayload.nsfw_checker;
     }
     if (selectedModel.id === 'grok-imagine/text-to-video' && inputPayload.duration !== undefined) inputPayload.duration = Number(inputPayload.duration);
+    if (['wan/3-0-video','wan/3-0-video-prime'].includes(selectedModel.id)) {
+        // Internal UI/credit estimator retains lowercase resolution; Kie wire enum requires uppercase P.
+        const resolution=String(inputPayload.resolution ?? '1080P').trim().toUpperCase();
+        if(!['480P','720P','1080P'].includes(resolution))throw new Error('Wan 3.0 requires 480P, 720P or 1080P.');
+        inputPayload.resolution=resolution;
+        inputPayload.aspect_ratio=inputPayload.aspect_ratio || 'adaptive';
+        if(!['adaptive','16:9','4:3','1:1','3:4','9:16'].includes(inputPayload.aspect_ratio))throw new Error('Invalid Wan 3.0 aspect ratio.');
+        const duration=Number(inputPayload.duration ?? 5);
+        if(!Number.isInteger(duration)||(duration!==-1&&(duration<2||duration>30)))throw new Error('Wan 3.0 duration must be 2–30 seconds or -1 (auto).');
+        inputPayload.duration=duration;
+        inputPayload.audio=inputPayload.audio ?? true;
+        if(typeof inputPayload.audio!=='boolean')throw new Error('Wan 3.0 audio must be a boolean.');
+        const isUrl=(v:unknown)=>typeof v==='string'&&(/^(https?:\/\/)/i.test(v)||/^\/(?:library\/|projects\/[a-zA-Z0-9_-]+\/library\/)/.test(v));
+        for(const key of ['first_frame_url','last_frame_url']){
+            if(!inputPayload[key])delete inputPayload[key];
+            else if(!isUrl(inputPayload[key]))throw new Error('Wan 3.0 '+key+' requires one public image URL.');
+        }
+        const limits:Record<string,number>={reference_image_urls:10,reference_video_urls:5,reference_audio_urls:5,reference_file_urls:1,reference_link_urls:1};
+        for(const [key,limit] of Object.entries(limits)){
+            const urls=inputPayload[key];
+            if(urls==null||urls===''||(Array.isArray(urls)&&!urls.length)){delete inputPayload[key];continue;}
+            if(!Array.isArray(urls)||urls.length>limit||urls.some(v=>!isUrl(v)))throw new Error('Wan 3.0 '+key+' requires up to '+limit+' public URLs.');
+        }
+        if(inputPayload.last_frame_url&&!inputPayload.first_frame_url)throw new Error('Wan 3.0 requires a first frame when a last frame is supplied.');
+        if(inputPayload.first_frame_url&&Object.keys(limits).some(k=>inputPayload[k]?.length))throw new Error('Wan 3.0 first/last frames cannot be combined with reference media. Choose one input mode.');
+        if(inputPayload.reference_file_urls&&inputPayload.reference_link_urls)throw new Error('Wan 3.0 cannot combine file and link inputs.');
+        if(inputPayload.reference_video_urls&&duration!==-1){
+            const sourceSeconds=Number(settings.__sourceDuration);
+            if(Number.isFinite(sourceSeconds)&&sourceSeconds>0&&(sourceSeconds>15||sourceSeconds+duration>30))throw new Error('Wan 3.0 reference video duration must be at most 15 seconds and combined input/output at most 30 seconds.');
+        }
+        if(inputPayload.first_frame_url){
+            const w=Number(settings.__sourceWidth),h=Number(settings.__sourceHeight);
+            if(w>0&&h>0&&(Math.min(w,h)<240||Math.max(w,h)>8000||Math.max(w/h,h/w)>8))throw new Error('Wan 3.0 image must be 240–8000 px per side with aspect ratio no wider than 8:1.');
+        }
+        if(inputPayload.seed!==undefined&&inputPayload.seed!==''){
+            const seed=Number(inputPayload.seed);
+            if(!Number.isInteger(seed)||seed<0||seed>2147483647)throw new Error('Invalid Wan 3.0 seed.');
+            inputPayload.seed=seed;
+        }else delete inputPayload.seed;
+    }
     if (selectedModel.id === 'wan/2-7-video-edit') {
         if (inputPayload.duration !== undefined) inputPayload.duration = Number(inputPayload.duration);
         inputPayload.video_url = inputPayload.video_url || inputPayload.video_urls?.[0] || finalVideoStr;

@@ -39,7 +39,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.8.1`
+Current version: `2.8.2`
 
 ## What is included
 
@@ -116,6 +116,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.8.2 — 2026-12-15
+
+- Fix Wan 3.0 / Prime video requests: retain lowercase resolution internally for pricing and legacy settings, but send the documented uppercase `480P`, `720P`, `1080P` enum to Kie. Preserve first-frame URL routing.
+- Add audio control, adaptive aspect ratio by default, supported ratio choices, and duration and media compatibility validation. Reject incompatible frame/reference combinations before submission; check uploaded media URL shape and known frame dimensions.
+- Improve classified Wan 3.0 submission errors without recording raw provider messages. Add mocked I2V wire-payload tests; no paid generation verified yet.
 
 ### 2.8.1 — 2026-12-14
 

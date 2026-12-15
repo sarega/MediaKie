@@ -124,6 +124,7 @@ export async function installProviders(app: Express, dataDir: string, assertPubl
         if (body.sourceDuration !== undefined && (typeof body.sourceDuration !== 'number' || !Number.isFinite(body.sourceDuration) || body.sourceDuration < 0))
             throw new Error('Invalid source duration');
         if (isHappyWan(model.id)) body.input=normalizeHappyWanInput(body.input);
+        if (['wan/3-0-video','wan/3-0-video-prime'].includes(model.id) && typeof body.input.resolution==='string') body.input={...body.input,resolution:body.input.resolution.trim().toLowerCase()};
         const requestedPolicy = body.policy || config.policy;
         if (!['auto', 'manual', 'lowest-cost', 'preferred', 'fastest'].includes(requestedPolicy))
             throw new Error('Invalid routing policy');

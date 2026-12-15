@@ -13,7 +13,13 @@ export function kieAdapter(key: () => string) {
         if (!existing4k && data.code !== undefined && data.code !== 200) {
             const detail=body?.model?.startsWith('happywan/') && /invalid output format/i.test(String(data.msg || ''))
                 ? 'Kie rejected HappyWan output format. Try MP4 (provider default); MOV may be unavailable for this request.'
-                : 'Kie rejected the request. Check model inputs, credits and account access.';
+                : /^wan\/3-0-video(?:-prime)?$/.test(String(body?.model || ''))
+                    ? 'Kie rejected Wan 3.0 (code '+(Number.isInteger(data.code)?data.code:'unknown')+'). '+(
+                        /resolution/i.test(String(data.msg||''))?'Check output resolution (480P / 720P / 1080P).':
+                        /(?:first.frame|last.frame|reference|image|url)/i.test(String(data.msg||''))?'Check frame/reference compatibility, public image URL and image format/size.':
+                        /duration/i.test(String(data.msg||''))?'Check video duration.':
+                        data.code===402?'Check available credits.':data.code===401?'Check API credentials.':'Check model access and provider history.')
+                    : 'Kie rejected the request. Check model inputs, credits and account access.';
             throw new ProviderError(detail, 400);
         }
         return data;
@@ -43,6 +49,13 @@ export function kieAdapter(key: () => string) {
                 throw new ProviderError('This Veo tier was retired. Select Lite explicitly before submitting.',400);
             const legacy = legacyVeo(mapping);
             const {callBackUrl, ...settings} = input;
+            if(/^wan\/3-0-video(?:-prime)?$/.test(mapping.modelId)){
+                const mediaKeys=['first_frame_url','last_frame_url','reference_image_urls','reference_video_urls','reference_audio_urls','reference_file_urls','reference_link_urls'];
+                for(const key of mediaKeys)if(settings[key]!==undefined){
+                    const urls=Array.isArray(settings[key])?settings[key]:[settings[key]];
+                    if(urls.some(v=>typeof v!=='string'||!/^https?:\/\//i.test(v)))throw new ProviderError('Wan 3.0 media must be uploaded before submitting.',400);
+                }
+            }
             const endpoint = legacy ? `veo/${mapping.modelId.startsWith('veo/') ? mapping.modelId.slice(4) : 'generate'}` : 'jobs/createTask';
             const data = await request(endpoint, legacy ? input : { model: mapping.modelId, input: settings, ...(callBackUrl ? {callBackUrl} : {}) });
             // Some upgrade calls return the completed URL immediately instead of another task.

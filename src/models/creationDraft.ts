@@ -31,7 +31,7 @@ function restoreValue(p:ModelParamConfig,value:unknown) {
 export function remixDraft(model:AIModel,workflow:Workflow,settings:Record<string,unknown>) {
   const draft=freshDraft(model,workflow);
   for(const p of model.params||[]) {
-    const raw=settings[p.key];
+    const raw=['wan/3-0-video','wan/3-0-video-prime'].includes(model.id)&&p.key==='resolution'&&typeof settings[p.key]==='string'?String(settings[p.key]).trim().toLowerCase():settings[p.key];
     const value=isHappyWan(model.id)&&p.key==='output_format'?restoreHappyWanFormat(raw):restoreValue(p,raw);
     if(value!==undefined)draft[p.key]=value;
   }
