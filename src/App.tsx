@@ -1400,7 +1400,8 @@ export default function App() {
         if(modelKey(model)!==modelKey(selectedModel)||target.workflow!==workflow)resetCreation();
         selectModel(model, target.workflow); setPage(model.category.includes('video') ? 'Video' : 'Image');
         setSourceAsset({id: crypto.randomUUID(), type: 'image', url: transferImage, parameterKey: target.param?.key, imageRole: role, label: role,
-          replaceInputs: isHappyWan(model.id) && role === 'first'});
+          replaceInputs: (isHappyWan(model.id)||model.id==='wan/3-0-video'||model.id==='wan/3-0-video-prime') && role === 'first'});
+        setActiveLogId(null);
         setRemix(null);
         setTransferImage(null); setInspected(null); setRightPaneOpen(false);
       }}/>}

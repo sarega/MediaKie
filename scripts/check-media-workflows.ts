@@ -126,3 +126,18 @@ for(const id of ['happywan/video','happywan/video-prime']){
  assert.equal(blank.reference_task_type,'auto');
 }
 console.log('Fresh drafts, sanitized remix, and blank HappyWan text workflow isolation passed.');
+
+{
+ const {wan30WorkflowInput}=await import('../src/models/wan30');
+ for(const id of ['wan/3-0-video','wan/3-0-video-prime']){
+  const m=MODEL_REGISTRY.find(m=>m.id===id&&m.category==='image-to-video')!;
+  assert.equal(imageDestination(m,'first')?.param?.key,'first_frame_url');
+  assert.equal(firstImageParameter(m,'image-to-video')?.key,'first_frame_url');
+  assert.equal(imageDestination(m,'last')?.param?.key,'last_frame_url');
+  const p=wan30WorkflowInput({first_frame_url:'https://example.com/first.png',reference_image_urls:['https://example.com/reference.png'],duration:5},'image-to-video');
+  assert.equal(p.first_frame_url,'https://example.com/first.png');assert.equal(p.reference_image_urls,undefined);
+  assert.equal(wan30WorkflowInput(p,'text-to-video').first_frame_url,undefined);
+  assert.equal(prepareKieInput(m,{...p,prompt:'A leaf moves'}).first_frame_url,p.first_frame_url);
+ }
+ console.log('Wan 3.0 captured frame destinations and workflow isolation passed.');
+}

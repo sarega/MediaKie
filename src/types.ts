@@ -770,6 +770,7 @@ const geminiOmniFlash11Params: ModelParamConfig[] = geminiOmniVideoParams.map((p
 ));
 
 const wan30Params: ModelParamConfig[] = [
+  { name: 'First frame', key: 'first_frame_url', type: 'file', accept: 'image/*', defaultValue: '' },
   { name: 'Last Frame', key: 'last_frame_url', type: 'file', accept: 'image/*', defaultValue: '' },
   { name: 'Reference Images', key: 'reference_image_urls', type: 'file', accept: 'image/*', multiple: true, maxFiles: 10, defaultValue: [] },
   { name: 'Reference Videos', key: 'reference_video_urls', type: 'file', accept: 'video/*', multiple: true, maxFiles: 5, defaultValue: [] },

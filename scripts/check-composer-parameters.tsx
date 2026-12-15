@@ -8,6 +8,8 @@ import {MODEL_REGISTRY} from '../src/models/registry';
 const model = MODEL_REGISTRY.find(item => item.id === 'happywan/video')!;
 const grok = MODEL_REGISTRY.find(item => item.id === 'grok-imagine/image-to-video')!;
 const prime = MODEL_REGISTRY.find(item => item.id === 'happywan/video-prime')!;
+const wan=MODEL_REGISTRY.find(m=>m.id==='wan/3-0-video'&&m.category==='image-to-video')!;
+const wanPrime=MODEL_REGISTRY.find(m=>m.id==='wan/3-0-video-prime'&&m.category==='image-to-video')!;
 const host = document.createElement('div');
 document.body.append(host);
 const root = createRoot(host);
@@ -31,9 +33,9 @@ const capturedFrame = 'data:image/jpeg;base64,ZmFrZQ==';
 let submitted:Record<string,any>|undefined;
 let genericSource: (string|undefined)[] = [];
 let estimateInput:Record<string,any>|undefined;
-let switchFixture: (step:'grok'|'happywan'|'prime')=>void;
+let switchFixture: (step:'grok'|'happywan'|'prime'|'wan'|'wan-prime'|'wan-implicit')=>void;
 function Fixture() {
-  const [step,setStep] = useState<'grok'|'happywan'|'prime'>();
+  const [step,setStep] = useState<'grok'|'happywan'|'prime'|'wan'|'wan-prime'|'wan-implicit'>();
   switchFixture = setStep;
   const [workflow,setWorkflow] = useState<Workflow>('image-to-video');
   const [creation,setCreation]=useState(0);
@@ -43,8 +45,8 @@ function Fixture() {
   }}));
   const sourceAsset = step === 'grok'
     ? {id:'grok-source',type:'image' as const,url:'data:image/png;base64,b2xk'}
-    : step ? {id:step,type:'image' as const,url:capturedFrame,parameterKey:'first_frame_url',replaceInputs:true} : undefined;
-  return <div key={creation}><MediaWorkspace projectId="test" workflow={workflow} selectedModel={step === 'grok' ? grok : step === 'prime' ? prime : model} creditBalance="48.03" autoplayVideos={false}
+    : step ? {id:step,type:'image' as const,url:capturedFrame,parameterKey:step==='wan-implicit'?undefined:'first_frame_url',replaceInputs:true} : undefined;
+  return <div key={creation}><MediaWorkspace projectId="test" workflow={workflow} selectedModel={step === 'grok' ? grok : step === 'prime' ? prime : step==='wan-prime'?wanPrime:step==='wan'||step==='wan-implicit'?wan:model} creditBalance="48.03" autoplayVideos={false}
   remix={creation||step ? null : remix} sourceAsset={creation?undefined:sourceAsset}
   onStartNew={()=>{setCreation(c=>c+1);setStep(undefined);setWorkflow("text-to-video");}}
   isSubmitting={false} onGenerate={async (_prompt,image,video,params) => {submitted=params;genericSource=[image,video];}}
@@ -143,6 +145,15 @@ async function run() {
         ['image_urls','video_urls','reference_image_urls','reference_video_urls','reference_audio_urls','last_frame_url'].some(key => request[key]))
       throw new Error('HappyWan transfer submitted media from the previous draft');
   }
+  for(const target of ['wan','wan-prime','wan-implicit'] as const){
+    switchFixture('grok');await until(()=>host.querySelector('h2')?.textContent?.includes('Grok'),'Grok composer did not open');
+    switchFixture(target);
+    await until(()=>host.querySelector('img[alt="First frame 1"]')?.getAttribute('src')===capturedFrame,'Captured frame did not appear in Wan first-frame slot');
+    if(host.querySelector('img[alt="Upload"]')||host.querySelector('input[aria-label="Upload Reference Images"]'))throw new Error('Wan first frame leaked into generic input/reference mode');
+    submitted=undefined;await until(()=>estimateInput?.first_frame_url===capturedFrame&&generate(),'Wan estimate missing captured frame');generate()!.click();await until(()=>submitted,'Wan did not submit');
+    if(genericSource.some(Boolean)||submitted?.first_frame_url!==capturedFrame||submitted?.reference_image_urls)throw new Error('Wan frame not submitted as named first frame');
+  }
+  switchFixture('happywan');await until(()=>host.querySelector('h2')?.textContent?.includes('HappyWan'),'HappyWan composer did not return');
   findButton('New creation')!.click();
   await until(()=>host.querySelector('textarea')?.value==='' && !host.querySelector('img[alt="First frame 1"]') &&
     estimateInput?.first_frame_url===undefined && estimateInput?.reference_image_urls===undefined &&

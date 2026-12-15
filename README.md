@@ -39,7 +39,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.8.2`
+Current version: `2.8.3`
 
 ## What is included
 
@@ -116,6 +116,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.8.3 — 2026-12-15
+
+- Add the missing named First frame input to Wan 3.0 and Prime. Captured video frames, Finder uploads and compatible Library transfers now populate `first_frame_url` in the composer rather than the generic source slot.
+- Separate frame, reference and text workflows; exclude hidden media from estimates and generation, and require the appropriate media before submission. A new captured first-frame transfer clears stale inputs and the previously displayed result.
+- Add regression tests for explicit and implicit captured-frame transfers, both Wan variants, visible first-frame previews and submitted settings. Provider generation remains mocked.
 
 ### 2.8.2 — 2026-12-15
 

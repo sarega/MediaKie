@@ -1,3 +1,4 @@
+import {isWan30,wan30MediaForWorkflow,wan30WorkflowInput} from '../models/wan30';
 import {creditShortfall} from '../models/creditBalance';
 import {happyWanFileType,happyWanKind,happyWanMedia,happyWanMediaForWorkflow,happyWanWorkflowInput,isHappyWan,restoreHappyWanFormat} from '../models/happywan';
 import {modelVendor} from '../models/vendors';
@@ -89,13 +90,15 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   // Custom Parameters
   const [paramValues, setParamValues] = useState<Record<string, any>>(()=>freshDraft(selectedModel,workflow));
   const happyWan = isHappyWan(selectedModel.id);
+  const wan30 = isWan30(selectedModel.id);
   const displayedParams = useMemo(()=>happyWan ? {...paramValues,output_format:restoreHappyWanFormat(paramValues.output_format)} : paramValues,[happyWan,paramValues]);
   const generationParams = useMemo(() => {
+    if (wan30) return wan30WorkflowInput(paramValues,workflow);
     if (!happyWan) return paramValues;
     const keys = new Set(selectedModel.params.map(param => param.key));
     const modelParams = Object.fromEntries(Object.entries(displayedParams).filter(([key]) => keys.has(key)));
     return happyWanWorkflowInput(modelParams,workflow);
-  },[happyWan,selectedModel.params,paramValues,displayedParams,workflow]);
+  },[happyWan,wan30,selectedModel.params,paramValues,displayedParams,workflow]);
   const [showSettings, setShowSettings] = useState(false);
   const [providerRevision,setProviderRevision] = useState(0);
   const [estimate,setEstimate] = useState<any>(null);
@@ -118,6 +121,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const unifiedImageParam = selectedModel.params.find(p=>p.type==='file' && p.multiple && p.accept?.includes('image') && p.key===selectedModel.imageInputKey && (['image-to-image','image-edit'].includes(selectedModel.category) || workflow==='reference'));
   const activeModelKey = useRef('');
   activeModelKey.current = selectedModel.category+':'+selectedModel.id+':'+workflow+':'+projectId;
+  const wanFirstParam = wan30 && ['image-to-video','frames'].includes(workflow) ? selectedModel.params.find(p=>p.key==='first_frame_url') : undefined;
   useEffect(()=>{if(!sourceAsset)setFileData(null);},[sourceAsset]);
   useEffect(()=>{setFileData(null);},[selectedModel.id,selectedModel.category]);
   useEffect(()=>{if(workflow==='text-to-video'||workflow==='text-to-image')setFileData(null);},[workflow]);
@@ -169,13 +173,13 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     const replaceInputs=sourceAsset.replaceInputs;
     lastAppliedSource.current=sourceAsset.id;
     setShowControls(true);
-    if (sourceAsset.parameterKey || sourceAsset.type==='image' && unifiedImageParam) {
-      const param = sourceAsset.parameterKey ? selectedModel.params?.find(p => p.key === sourceAsset.parameterKey && p.type === 'file') : unifiedImageParam;
+    if (sourceAsset.parameterKey || sourceAsset.type==='image' && (wanFirstParam||unifiedImageParam)) {
+      const param = sourceAsset.parameterKey ? selectedModel.params?.find(p => p.key === sourceAsset.parameterKey && p.type === 'file') : wanFirstParam||unifiedImageParam;
       setFileData(null);
       setShowInputSettings(true);
       if (param) setParamValues(current => {
         const next = {...current};
-        if (replaceInputs) {
+        if (replaceInputs || wan30 && param.key==='first_frame_url') {
           for (const field of selectedModel.params) {
             if (field.type === 'file') next[field.key] = field.defaultValue;
           }
@@ -191,6 +195,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
       return;
     }
     if (sourceAsset.type === 'audio') return;
+    if(wan30 && sourceAsset.type==='image') {setReferenceError('Choose First frame or Reference image for Wan 3.0.');return;}
     const isSupported = sourceAsset.type === 'image'
       ? selectedModel.supportsImageUpload
       : selectedModel.supportsVideoUpload;
@@ -278,7 +283,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     e.target.value='';
     const file = files[0];
     if (!file) return;
-    if (unifiedImageParam && file.type.startsWith('image/')) {await uploadParamFiles(unifiedImageParam,files);return;}
+    if ((wanFirstParam||unifiedImageParam) && file.type.startsWith('image/')) {await uploadParamFiles((wanFirstParam||unifiedImageParam)!,files);return;}
 
     try {
       const b64 = await toBase64(file);
@@ -299,7 +304,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const applySourceUrl = (type: 'image' | 'video', url: string) => {
     const isSupported = type === 'image' ? selectedModel.supportsImageUpload : selectedModel.supportsVideoUpload;
     if (!isSupported) return;
-    if (type==='image' && unifiedImageParam) {appendParamFiles(unifiedImageParam,[url]);return;}
+    if (type==='image' && (wanFirstParam||unifiedImageParam)) {appendParamFiles((wanFirstParam||unifiedImageParam)!,[url]);return;}
     setFileData({ type, bgUrl: url, b64: url });
     if (type === 'video') {
       void readVideoDuration(url).then((duration) => {
@@ -539,7 +544,8 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const totalCredits = typeof estimatedCredits === 'number' ? Number((estimatedCredits*batchMultiplier).toFixed(6)) : undefined;
   const shortfall = creditShortfall(estimate?.provider,totalCredits,creditBalance);
   const estimatedUsd = estimate?.cost.usd == null ? null : Number(estimate.cost.usd).toFixed(4);
-  const canSubmit = initializedModelRef.current===selectedModel.category+':'+selectedModel.id+':'+(policy==='manual'?provider:'auto')+':'+workflow && !retiredVeo && Boolean(estimate && (prompt.trim() || fileData || selectedModel.allowsPromptlessGeneration));
+  const wan30InputReady = !wan30 || (workflow==='frames' ? Boolean(generationParams.first_frame_url&&generationParams.last_frame_url) : workflow==='image-to-video' ? Boolean(generationParams.first_frame_url) : workflow==='reference' ? Boolean(generationParams.reference_image_urls?.length||generationParams.reference_video_urls?.length||generationParams.reference_audio_urls?.length) : workflow==='video-to-video' ? Boolean(generationParams.reference_video_urls?.length) : true);
+  const canSubmit = wan30InputReady && initializedModelRef.current===selectedModel.category+':'+selectedModel.id+':'+(policy==='manual'?provider:'auto')+':'+workflow && !retiredVeo && Boolean(estimate && (prompt.trim() || fileData || selectedModel.allowsPromptlessGeneration));
   const inputJson = JSON.stringify({ prompt, ...previewJsonValue(generationParams) }, null, 2);
   
   const renderOutput = () => {
@@ -675,11 +681,12 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const inlineFiles = usesMediaInput ? (selectedModel.params || []).filter(param => {
     if (param.type !== 'file') return false;
     if (happyWan) return !!happyWanKind(param.key) && happyWanMediaForWorkflow(param.key,workflow);
+    if (wan30) return wan30MediaForWorkflow(param.key,workflow);
     return param.accept?.includes('image') && (param.multiple || /reference|first_frame|last_frame|start_frame|end_frame|tail_image|keyframe/.test(param.key) ||
       selectedModel.id === 'kling-4.0/reference-to-video' && param.key === 'image_urls');
   }) : [];
   const inlineKeys = new Set([...inlineFiles,...compactParams(selectedModel)].map(param => param.key));
-  const advancedParams = (selectedModel.params || []).filter(param => !inlineKeys.has(param.key) &&
+  const advancedParams = (selectedModel.params || []).filter(param => !inlineKeys.has(param.key) && (!wan30||wan30MediaForWorkflow(param.key,workflow)) &&
     (!happyWan || happyWanMediaForWorkflow(param.key,workflow) &&
       !(param.key === 'reference_task_type' && ['image-to-video','frames'].includes(workflow))));
 
@@ -834,7 +841,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
           </div>
 
           <div className="flex min-w-0 flex-1 flex-col gap-3 lg:flex-row lg:items-end">
-            {showInputSettings && usesMediaInput && (selectedModel.supportsImageUpload || selectedModel.supportsVideoUpload) && (!firstImageParameter(selectedModel,workflow) || selectedModel.supportsVideoUpload && !selectedModel.supportsImageUpload) && (
+            {!wan30 && showInputSettings && usesMediaInput && (selectedModel.supportsImageUpload || selectedModel.supportsVideoUpload) && (!firstImageParameter(selectedModel,workflow) || selectedModel.supportsVideoUpload && !selectedModel.supportsImageUpload) && (
               <div
                 className="flex shrink-0 flex-wrap gap-2 rounded-xl"
                 onDragOver={(e) => {
