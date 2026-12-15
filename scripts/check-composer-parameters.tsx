@@ -1,7 +1,7 @@
 import React, {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {MediaWorkspace} from '../src/components/MediaWorkspace';
-import {KieCatalogUpdates} from '../src/ui/drawers/KieCatalogUpdates';
+import {SettingsModal} from '../src/components/SettingsModal';
 import type {Workflow} from '../src/models/workflows';
 import {MODEL_REGISTRY} from '../src/models/registry';
 
@@ -24,12 +24,15 @@ globalThis.fetch = async (url,init) => {
     {id:'imported-audio',kind:'audio',source:'imported',name:'Imported score',tags:[],url:'/projects/test/library/score.wav'},
     {id:'imported-image',kind:'image',source:'imported',name:'Storyboard',tags:[],url:'/projects/test/library/board.png'},
   ]});
+  if(String(url).endsWith('/api/providers'))return Response.json({providers:[{id:'kie',configured:true}],limits:{kie:3,higgsfield:2},policy:'auto',priority:['kie','higgsfield'],maxConcurrent:3,spendCap:null});
+  if(String(url).includes('catalog-updates'))catalogChecks++;
   if (String(url).includes('/generation/estimate')) estimateInput = JSON.parse(String(init?.body)).input;
   return String(url).includes('catalog-updates') ?
-  Response.json({checkedAt:'2026-12-11T00:00:00Z',models:[{id:'test/new-video',title:'New video',tasks:['Text to Video'],pricing:''}],supportedIds:[]}) :
+  Response.json({checkedAt:'2026-12-11T00:00:00Z',models:[{id:'test/new-video',title:'New video',tasks:['Text to Video'],pricing:''},{id:'test/known-video',title:'Known video',tasks:['Image to Video'],pricing:'8 credits'}],supportedIds:['test/known-video']}) :
   Response.json({provider:'kie',cost:{usd:.5,credits:100,source:'Mock estimate'}});
 };
 const capturedFrame = 'data:image/jpeg;base64,ZmFrZQ==';
+let catalogChecks=0;
 let submitted:Record<string,any>|undefined;
 let genericSource: (string|undefined)[] = [];
 let estimateInput:Record<string,any>|undefined;
@@ -163,9 +166,23 @@ async function run() {
   selector.value='image-to-video';selector.dispatchEvent(new Event('change',{bubbles:true}));
   await until(()=>host.querySelector('input[aria-label="Upload First frame"]'),'I2V did not reopen after New');
   if(host.querySelector('img[alt="First frame 1"]'))throw new Error('New creation resurrected old frame');
-  root.render(<KieCatalogUpdates/>);
-  await until(() => host.querySelector('summary')?.textContent?.includes('1 not integrated'),'Catalog notification missing');
-  if (!host.textContent?.includes('test/new-video')) throw new Error('Catalog difference missing its exact endpoint ID');
+  root.render(<SettingsModal isOpen autoplayVideos={false} theme="dark" onClose={()=>{}} onSaveSettings={()=>{}}/>);
+  await until(()=>findButton('Model Updates'),'Model Updates tab missing from Settings');
+  findButton('Model Updates')!.click();
+  await until(()=>host.textContent?.includes('test/new-video'),'Missing model not listed in Settings');
+  if(host.querySelector('input[type=password]'))throw new Error('Credentials form obscured model report');
+  const filterBtn=(label:string)=>Array.from(host.querySelectorAll('button')).find(b=>b.textContent?.startsWith(label));
+  filterBtn('Integrated')!.click();
+  await until(()=>host.textContent?.includes('test/known-video')&&!host.textContent?.includes('test/new-video'),'Integrated list filter failed');
+  filterBtn('Live catalog')!.click();
+  await until(()=>host.textContent?.includes('test/new-video')&&host.textContent?.includes('test/known-video'),'Full catalog filter failed');
+  const search=host.querySelector<HTMLInputElement>('input[aria-label="Search catalog updates"]')!;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(search,'new-video');search.dispatchEvent(new Event('input',{bubbles:true}));
+  await until(()=>host.textContent?.includes('test/new-video')&&!host.textContent?.includes('test/known-video'),'Model update search failed');
+  const before=catalogChecks;findButton('Check now')!.click();
+  await until(()=>catalogChecks>before,'Manual catalog refresh failed');
+  findButton('General & Providers')!.click();
+  await until(()=>host.querySelector('input[type=password]'),'Provider settings not accessible');
   root.unmount();
 }
 void run().then(() => {document.body.textContent = 'COMPOSER_PARAMS_PASS';}, error => {

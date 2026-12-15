@@ -39,7 +39,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.8.3`
+Current version: `2.8.4`
 
 ## What is included
 
@@ -116,6 +116,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.8.4 — 2026-12-15
+
+- Move Kie catalog reporting from the model chooser into a dedicated Settings → Model Updates tab, with a clear pointer in the model chooser.
+- Show searchable integrated, not-integrated, added/changed, unlisted and full live catalog views, endpoint counts, pricing descriptions, last check time, manual refresh and copyable filtered reports. Integrated endpoints remain visible even if the live catalog is unavailable.
+- Add browser regression coverage for the Settings tab, catalog filters, search, refresh and provider settings navigation. Catalog discovery is read-only; discovered endpoints still require implementation and validation before use.
 
 ### 2.8.3 — 2026-12-15
 
