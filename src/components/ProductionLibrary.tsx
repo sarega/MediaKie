@@ -1,3 +1,4 @@
+import {sortLibrary,librarySortOptions,type LibrarySort} from '../models/librarySort';
 import {SelectionToggle} from '../ui/ToggleSwitch';
 import React, {useEffect, useRef, useState} from 'react';
 import {Download, Upload, X, Trash2} from 'lucide-react';
@@ -9,6 +10,7 @@ import {MediaThumbnail} from './MediaThumbnail';
 type Props = {
   projectId: string;
   logs: GenerationLog[];
+  onRemix?: (log: GenerationLog) => void;
   onUseVideoFrame?: (url: string, time: number) => void;
   onUse: (asset: ProductionAsset, action: 'animate' | 'reference' | 'input' | 'send' | 'edit') => void;
   onHistoryChanged: (logs: GenerationLog[], changedIds: string[]) => void;
@@ -16,11 +18,12 @@ type Props = {
 const MAX_BYTES = 250 * 1024 * 1024;
 const inputStyle = 'w-full rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-sm';
 
-export function ProductionLibrary({projectId, logs, onUse, onUseVideoFrame, onHistoryChanged}: Props) {
+export function ProductionLibrary({projectId, logs, onRemix, onUse, onUseVideoFrame, onHistoryChanged}: Props) {
   const [data, setData] = useState<LibraryData | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState('');
+  const [sort,setSort]=useState<LibrarySort>('newest');
   const [kind, setKind] = useState('all');
   const [role, setRole] = useState('all');
   const [source, setSource] = useState('all');
@@ -114,10 +117,11 @@ export function ProductionLibrary({projectId, logs, onUse, onUseVideoFrame, onHi
     const ok = await mutate(() => request(`/assets/${encodeURIComponent(detail.id)}`, {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({revision:data.revision, name, role:editRole, tags:tags.split(',').map(t => t.trim()).filter(Boolean)})}));
     if (ok) setDetail(null);
   };
-  const matches = data?.assets.filter(asset =>
+  const logsById=new Map(logs.map(log=>[log.id,log]));
+  const matches = sortLibrary<ProductionAsset>(data?.assets.filter(asset =>
     (kind === 'all' || asset.kind === kind) && (role === 'all' || asset.role === role) && (source === 'all' || asset.source === source) &&
     `${asset.name} ${asset.tags.join(' ')} ${logs.find(l => l.id === asset.generationLogId)?.prompt || ''}`.toLowerCase().includes(search.toLowerCase())
-  ) || [];
+  ) || [], sort, asset=>({date:logsById.get(asset.generationLogId||'')?.timestamp||asset.createdAt,model:logsById.get(asset.generationLogId||'')?.modelName,type:asset.kind}));
   const toggle = (id: string) => setSelected(ids => ids.includes(id) ? ids.filter(a => a !== id) : [...ids, id]);
   const technical = (asset: ProductionAsset) => [asset.metadata.mimeType, asset.metadata.bytes != null ? `${(asset.metadata.bytes / 1024 / 1024).toFixed(2)} MB` : null, asset.metadata.width && asset.metadata.height ? `${asset.metadata.width} × ${asset.metadata.height}` : null, asset.metadata.duration != null ? `${asset.metadata.duration.toFixed(2)} s` : null].filter(Boolean).join(' · ');
 
@@ -126,6 +130,7 @@ export function ProductionLibrary({projectId, logs, onUse, onUseVideoFrame, onHi
       <input ref={fileInput} type="file" multiple accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.webm,.mp3,.wav,.ogg,.flac,.m4a" className="hidden" onChange={e => void importFiles(e.target.files)}/>
       <button disabled={busy || !data} onClick={() => fileInput.current?.click()} className="flex items-center gap-2 rounded-lg bg-violet-500 px-3 py-2 text-sm disabled:opacity-40"><Upload size={16}/>{busy ? 'Saving…' : 'Import media'}</button>
       <input aria-label="Search production library" placeholder="Search name, tag or prompt…" value={search} onChange={e => setSearch(e.target.value)} className={`${inputStyle} min-w-40 flex-1`}/>
+      <select aria-label="Sort library" value={sort} onChange={e=>setSort(e.target.value as LibrarySort)} className="rounded-lg bg-neutral-900 p-2 text-sm">{librarySortOptions.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>
       <select aria-label="Filter media type" className="rounded-lg bg-neutral-900 p-2 text-sm" value={kind} onChange={e => setKind(e.target.value)}>{['all','image','video','audio'].map(v => <option key={v} value={v}>{v === 'all' ? 'All media' : v}</option>)}</select>
       <select aria-label="Filter asset role" className="rounded-lg bg-neutral-900 p-2 text-sm" value={role} onChange={e => setRole(e.target.value)}><option value="all">All roles</option>{ASSET_ROLES.map(v => <option key={v}>{v}</option>)}</select>
       <select aria-label="Filter asset source" className="rounded-lg bg-neutral-900 p-2 text-sm" value={source} onChange={e => setSource(e.target.value)}>{['all','imported','generated'].map(v => <option key={v} value={v}>{v === 'all' ? 'All sources' : v}</option>)}</select>
@@ -142,8 +147,9 @@ export function ProductionLibrary({projectId, logs, onUse, onUseVideoFrame, onHi
     {!data ? <p className="p-10 text-center text-neutral-500">{error ? 'Library could not be loaded.' : 'Loading library…'}</p> : !matches.length ? <p className="rounded-xl border border-dashed border-neutral-800 p-10 text-center text-neutral-500">{data.assets.length ? 'No assets match these filters.' : 'Import references or generate media to begin.'}</p> :
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{matches.map(asset => <article key={asset.id} className={`relative overflow-hidden rounded-xl border bg-neutral-900 ${selected.includes(asset.id) ? 'border-violet-400' : 'border-neutral-800'}`}>
         <SelectionToggle checked={selected.includes(asset.id)} onChange={()=>toggle(asset.id)} disabled={busy} label={`Select ${asset.name}`} className="absolute left-3 top-3 z-10"/>
-        <button onClick={() => open(asset)} className="block w-full text-left" aria-label={`Open ${asset.name}`}><MediaThumbnail url={asset.url} type={asset.kind} alt={asset.name}/><div className="p-3"><p className="truncate text-sm">{asset.name}</p><p className="mt-1 text-xs text-neutral-500">{asset.role} · {asset.source}</p><p className="mt-1 truncate text-xs text-neutral-400">{asset.tags.join(' · ')}</p></div></button>
+        <button onClick={() => open(asset)} className="block w-full text-left" aria-label={`Open ${asset.name}`}><MediaThumbnail url={asset.url} type={asset.kind} alt={asset.name}/><div className="p-3"><p className="truncate text-sm">{asset.name}</p><p className="mt-1 text-xs text-neutral-500">{asset.role} · {asset.source} · {new Date(logsById.get(asset.generationLogId||'')?.timestamp||asset.createdAt).toLocaleString()}</p><p className="mt-1 truncate text-xs text-neutral-400">{asset.tags.join(' · ')}</p></div></button>
         {(asset.kind === 'image' || asset.kind === 'video') && <div className="border-t border-neutral-800 p-2"><button className="w-full rounded bg-violet-500/15 py-2 text-xs text-violet-200" onClick={() => onUse(asset, 'send')}>{asset.kind === 'video' ? 'Use video frame…' : 'Send image to model…'}</button></div>}
+        {onRemix&&asset.generationLogId&&logsById.has(asset.generationLogId)&&<button onClick={()=>onRemix(logsById.get(asset.generationLogId!)!)} className="m-2 rounded bg-violet-500/20 px-3 py-2 text-xs text-violet-200">Remix / Regenerate</button>}
         <RevealInFinder url={asset.url} projectId={projectId} className="m-2 rounded border border-neutral-700 px-2 py-1 text-xs hover:bg-neutral-800"/>
       </article>)}</div>}
     {detail && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-6" role="dialog" aria-modal="true" aria-label="Asset details" onKeyDown={e => {
@@ -173,6 +179,7 @@ export function ProductionLibrary({projectId, logs, onUse, onUseVideoFrame, onHi
               setDetail(null);
             }}>{detail.kind === 'video' ? 'Use video frame…' : 'Send image to model…'}</button>}
             {detail.kind==='image'&&<button type="button" disabled={busy} className="rounded-lg bg-violet-500/20 px-3 py-2 text-sm" onClick={()=>{onUse(detail,'edit');setDetail(null);}}>Edit selected area…</button>}
+            {onRemix&&detail.generationLogId&&logsById.has(detail.generationLogId)&&<button type="button" disabled={busy} onClick={()=>{onRemix(logsById.get(detail.generationLogId!)!);setDetail(null);}} className="rounded-lg bg-violet-500/20 px-3 py-2 text-sm text-violet-200">Remix / Regenerate</button>}
             <button type="button" disabled={busy} onClick={() => {onUse(detail, 'input'); setDetail(null);}} className="rounded-lg bg-neutral-800 px-3 py-2 text-sm">Use as input</button>
             <a className="rounded-lg bg-neutral-800 px-3 py-2 text-sm" href={`/api/download?url=${encodeURIComponent(detail.url)}&filename=${encodeURIComponent(detail.name.includes('.') ? detail.name : `${detail.name}.${detail.url.split('?')[0].split('.').pop() || detail.kind}`)}`}>Download</a>
             <button type="button" disabled={busy} onClick={() => exportSelected([detail.id])} className="rounded-lg bg-neutral-800 px-3 py-2 text-sm">Export ZIP</button>

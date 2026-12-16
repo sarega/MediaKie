@@ -1,3 +1,4 @@
+import {useWorkspaceText} from '../models/workspaceDraft';
 import {isPixverse7,pixverse7Kind,pixverse7Media,pixverse7FileType} from '../models/pixverse7';
 import {ToggleSwitch} from '../ui/ToggleSwitch';
 import {isWan30,wan30MediaForWorkflow,wan30WorkflowInput} from '../models/wan30';
@@ -9,7 +10,7 @@ import {draftPricing,pricingMediaMetadata} from '../models/mediaMetadata';
 import {veoTierIsRetired} from '../models/december';
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { AIModel, GenerationLog, ModelParamConfig, estimateModelCredits } from '../types';
-import { AlertCircle, Sparkles, Upload, Download, FolderOpen, Loader2, Settings2, Wallet, Link2, Copy, Search, Check, PanelLeftOpen, PanelRightOpen, PanelBottomClose, PanelBottomOpen } from 'lucide-react';
+import { AlertCircle, Sparkles, Upload, Download, FolderOpen, Loader2, Wallet, Link2, Copy, Search, Check, PanelLeftOpen, PanelRightOpen, PanelBottomClose, PanelBottomOpen, Maximize2 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import {WORKFLOWS,firstImageParameter,supportsWorkflow,type Workflow} from '../models/workflows';
@@ -17,6 +18,7 @@ import { ComposerControls } from '../ui/composer/Controls';
 import { MODEL_REGISTRY, compactParams, resolveModel, parametersFor, type RoutingPolicy, type ProviderId } from '../models/registry';
 import { jsonRequest } from '../generation/client';
 import {MediaSourcePicker} from './MediaSourcePicker';
+import {MediaThumbnail} from './MediaThumbnail';
 import {appendImageValues} from '../models/imageInputs';
 import {freshDraft,remixDraft} from '../models/creationDraft';
 
@@ -32,6 +34,8 @@ interface Props {
   onWorkflowChange:(workflow:Workflow)=>void;
   onInspect?: () => void;
   onStartNew?: () => void;
+  visible?: boolean;
+  workspaceKey?: string;
   remix?: {id:string;prompt:string;settings:Record<string,any>} | null;
   onRemixApplied?: (id:string)=>void;
   selectedModel: AIModel;
@@ -69,19 +73,32 @@ const previewJsonValue = (value: any): any => {
 
 const isLocalLibraryUrl = (url: string) => url.startsWith('/library/') || url.startsWith('/projects/');
 
-export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onUseVideoFrame, onUseImage, onEditImage, workflow,creditBalance,onWorkflowChange,onInspect, onStartNew, remix, onRemixApplied, selectedModel: baseModel, autoplayVideos, onGenerate, isSubmitting, latestLog, sourceAsset, isCompactLayout = false, onOpenModelPane, onSelectModel, onOpenActivityPane, onRevealFile }: Props) {
+export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onUseVideoFrame, onUseImage, onEditImage, workflow,creditBalance,onWorkflowChange,onInspect, onStartNew, remix, onRemixApplied, selectedModel: baseModel, autoplayVideos, onGenerate, isSubmitting, latestLog, sourceAsset, isCompactLayout = false, onOpenModelPane, onSelectModel, onOpenActivityPane, onRevealFile, visible = true, workspaceKey = '' }: Props) {
   const {disabledIds}=useModelManager();
+  const controlsId='media-generation-controls'+(workspaceKey?'-'+workspaceKey:'');
+  const inputSettingsId='composer-input-settings'+(workspaceKey?'-'+workspaceKey:'');
   const [policy,setPolicy] = useState<RoutingPolicy>('auto');
   const [provider,setProvider] = useState('kie');
   const selectedModel = useMemo(()=>({...baseModel,params:parametersFor(baseModel,policy==='manual'?provider as ProviderId:undefined)}),[baseModel,policy,provider]);
   const [showControls, setShowControls] = useState(true);
+  const splitRef=useRef<HTMLDivElement>(null);
+  const inputPanelRef=useRef<HTMLElement>(null);
+  const [inputWidth,setInputWidth]=useState<number|undefined>(()=>{
+    try{const width=Number(localStorage.getItem('mediakie:input-width'));return width>=300&&width<=620?width:undefined;}catch{return undefined;}
+  });
+  const resizeInput=(next:number)=>{
+    const width=Math.round(Math.max(300,Math.min(620,(splitRef.current?.clientWidth||1200)*.52,next)));
+    setInputWidth(width);
+    try{localStorage.setItem('mediakie:input-width',String(width));}catch{}
+  };
+
   const [showInputSettings, setShowInputSettings] = useState(true);
   const [referenceLinks,setReferenceLinks] = useState<Record<string,string>>({});
   const [referenceError,setReferenceError] = useState('');
   const referenceBlobs = useRef(new Set<string>());
   useEffect(() => () => {for (const url of referenceBlobs.current) URL.revokeObjectURL(url);},[]);
   const [libraryPicker, setLibraryPicker] = useState<ModelParamConfig | 'source' | null>(null);
-  const [prompt, setPrompt] = useState('');
+  const [prompt, setPrompt] = useWorkspaceText(workspaceKey?projectId:null,workspaceKey);
   const [h3PromptMode,setH3PromptMode] = useState<H3PromptMode>('original');
   const [h3Creativity,setH3Creativity] = useState<'restrained'|'balanced'|'bold'|'extreme'>('balanced');
   const [h3Compilation,setH3Compilation] = useState<H3Compilation|null>(null);
@@ -113,13 +130,13 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const [openVoiceParamKey, setOpenVoiceParamKey] = useState<string | null>(null);
   const [voiceSearch, setVoiceSearch] = useState('');
   useEffect(() => {
-    if (!showSettings) return;
+    if (!showSettings || !visible) return;
     const closeSettingsOnEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setShowSettings(false);
     };
     window.addEventListener('keydown', closeSettingsOnEscape);
     return () => window.removeEventListener('keydown', closeSettingsOnEscape);
-  }, [isCompactLayout, showSettings]);
+  }, [isCompactLayout, showSettings, visible]);
 
   const lastAppliedSource = useRef<string | undefined>(undefined);
   const unifiedImageParam = selectedModel.params.find(p=>p.type==='file' && p.multiple && p.accept?.includes('image') && p.key===selectedModel.imageInputKey && (['image-to-image','image-edit'].includes(selectedModel.category) || workflow==='reference'||selectedModel.id==='pixverse-v7/image-to-video'));
@@ -503,16 +520,30 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const isActiveLogGenerating = latestLog?.status === 'generating';
   const showFileOutput = !isActiveLogGenerating && latestLog?.status === 'success' && latestLog.mediaUrl;
   const showTextOutput = !isActiveLogGenerating && latestLog?.status === 'success' && latestLog.textResult;
-  useEffect(()=>{const refresh=()=>{jsonRequest('/api/providers').then(config=>{setPolicy(config.policy);setProvider(config.priority[0]);setProviderRevision(value=>value+1);}).catch(()=>{});};refresh();window.addEventListener('studio-providers-changed',refresh);return()=>window.removeEventListener('studio-providers-changed',refresh);},[]);
+  useEffect(()=>{const refresh=()=>{jsonRequest('/api/providers').then(config=>{if(!appliedRemix.current){setPolicy(config.policy);setProvider(config.priority[0]);}setProviderRevision(value=>value+1);}).catch(()=>{});};refresh();window.addEventListener('studio-providers-changed',refresh);return()=>window.removeEventListener('studio-providers-changed',refresh);},[]);
   useEffect(()=>{const choices=resolveModel(selectedModel).mappings;if(!choices.some(p=>p.provider===provider) && choices[0])setProvider(choices[0].provider);},[selectedModel,provider]);
   const appliedRemix=useRef<string|undefined>(undefined);
+  const [legacyRemix,setLegacyRemix]=useState(false);
   useEffect(()=>{
     if(!remix||appliedRemix.current===remix.id)return;
     appliedRemix.current=remix.id;
     setPrompt(remix.prompt);
-    setFileData(null);
-    setReferenceError('');setReferenceLinks({});
-    setParamValues(remixDraft(selectedModel,workflow,remix.settings));
+    const settings=remix.settings;
+    setLegacyRemix(!settings.__recipeVersion && !!latestLog);
+    if(settings.__recipeVersion)setShowControls(true);
+    const restoredProvider = resolveModel(baseModel).mappings.find(m=>m.provider===settings.__provider)?.provider;
+    const restoredPolicy = restoredProvider && settings.__policy==='manual' ? 'manual' : policy;
+    const restoreModel = {...baseModel,params:parametersFor(baseModel,restoredPolicy==='manual'?(restoredProvider||provider) as ProviderId:undefined)};
+    if(restoredProvider){setProvider(restoredProvider);setPolicy(restoredPolicy);}
+    initializedModelRef.current=selectedModel.category+':'+selectedModel.id+':'+(restoredPolicy==='manual'?(restoredProvider||provider):'auto')+':'+workflow;
+    const url=settings.__sourceVideo || settings.__sourceImage;
+    if(typeof url==='string' && url){
+      const type=settings.__sourceVideo?'video':'image';
+      setFileData({type,bgUrl:url,b64:url,duration:settings.__sourceDuration,width:settings.__sourceWidth,height:settings.__sourceHeight});
+      if(type==='video')void readVideoDuration(url).then(duration=>setFileData(current=>current?.b64===url?{...current,duration:duration??current.duration}:current));
+    }else setFileData(null);
+    setReferenceError('');setReferenceLinks({});setShowInputSettings(true);
+    setParamValues(remixDraft(restoreModel,workflow,settings));
     onRemixApplied?.(remix.id);
   },[remix,selectedModel,workflow,onRemixApplied]);
 
@@ -573,14 +604,14 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
       const urls = latestLog.mediaUrls && latestLog.mediaUrls.length > 0 ? latestLog.mediaUrls : [latestLog.mediaUrl!];
       
       return (
-        <div className="relative w-full h-full overflow-y-auto custom-scrollbar p-3 sm:p-4">
+        <div className="relative w-full h-full overflow-y-auto custom-scrollbar p-2 sm:p-3">
           <div className={`grid gap-6 items-center justify-center ${urls.length > 1 ? 'min-h-full grid-cols-1 md:grid-cols-2 lg:grid-cols-3' : 'h-full min-h-0 grid-cols-1 grid-rows-1'}`}>
             {urls.map((url, idx) => (
-              <div key={idx} className={cn('relative group/item flex flex-col items-center justify-center', urls.length === 1 && 'h-full min-h-0')}>
+              <div key={idx} className={cn('relative group/item flex flex-col items-center justify-center gap-2', urls.length === 1 && 'h-full min-h-0')}>
                 {latestLog.type === 'video' ? (
                   <video 
                     src={url} 
-                    className={cn('max-w-full rounded-lg shadow-2xl ring-1 ring-white/10 object-contain', urls.length === 1 ? 'h-full w-full min-h-0 max-h-full' : 'max-h-[70vh]')}
+                    className={cn('max-w-full rounded-lg shadow-2xl ring-1 ring-white/10 object-contain', urls.length === 1 ? 'flex-1 w-full min-h-0 max-h-full' : 'max-h-[65vh]')}
                     controls 
                     autoPlay={autoplayVideos}
                     loop 
@@ -589,11 +620,11 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                   <img 
                     src={url} 
                     alt="Generated Result" 
-                    className={cn('max-w-full rounded-lg shadow-2xl ring-1 ring-white/10 object-contain', urls.length === 1 ? 'min-h-0 max-h-full' : 'max-h-[70vh]')}
+                    className={cn('max-w-full rounded-lg shadow-2xl ring-1 ring-white/10 object-contain', urls.length === 1 ? 'flex-1 min-h-0 max-h-full w-full' : 'max-h-[65vh]')}
                   />
                 )}
                 
-                <div className="absolute top-4 right-4 flex flex-wrap justify-end gap-2">
+                <div className="order-first flex w-full shrink-0 flex-wrap items-center justify-end gap-1.5">
                   <button type="button" className="rounded-lg border border-violet-400/40 bg-neutral-900/90 px-3 py-2 text-xs text-violet-200 shadow" onClick={event => {
                     if (latestLog.type === 'video') {
                       const video = event.currentTarget.parentElement?.parentElement?.querySelector('video');
@@ -605,7 +636,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                     <button
                       type="button"
                       onClick={() => onRevealFile(url)}
-                      className="flex items-center gap-2 rounded-full border border-white/10 bg-neutral-900/90 p-3 text-white shadow backdrop-blur transition-colors hover:bg-neutral-800"
+                      className="flex items-center gap-2 rounded-lg border border-white/10 bg-neutral-900/90 p-2 text-white shadow backdrop-blur transition-colors hover:bg-neutral-800"
                       title="Reveal file in Finder"
                       aria-label="Reveal file in Finder"
                     >
@@ -615,11 +646,11 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                   <button
                     type="button"
                     onClick={() => downloadMedia(url, `generated-${latestLog.type}-${Date.now()}-${idx}`)}
-                    className="flex items-center gap-2 rounded-full border border-white/10 bg-neutral-900/90 p-3 text-white shadow backdrop-blur transition-colors hover:bg-neutral-800"
+                    className="flex items-center gap-2 rounded-lg border border-white/10 bg-neutral-900/90 p-2 text-white shadow backdrop-blur transition-colors hover:bg-neutral-800"
                     title="Download"
                     aria-label="Download"
                   >
-                    <Download className="w-4 h-4" />
+                    <Download className="w-4 h-4" />{urls.length===1&&<span className="text-xs">Download</span>}
                   </button>
                 </div>
               </div>
@@ -706,7 +737,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     <div className="relative flex flex-col h-full bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-neutral-900 to-neutral-950">
       
       {/* Header */}
-      <div className="flex shrink-0 items-center justify-between flex-wrap gap-3 border-b border-neutral-800/50 px-4 py-3 sm:px-6 sm:py-4 z-10">
+      <div className="flex shrink-0 items-center justify-between flex-wrap gap-2 border-b border-neutral-800/50 px-3 py-2 z-10">
         <div className="flex min-w-0 items-start gap-2">
           {(
             <div className="flex shrink-0 items-center gap-1">
@@ -731,12 +762,9 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
             </div>
           )}
           <div className="min-w-0">
-          <h2 className="mb-1 max-w-[48vw] text-base sm:text-xl font-semibold tracking-tight text-neutral-100 sm:max-w-none sm:text-2xl">
-            {selectedModel.name}
+          <h2 className="max-w-[48vw] truncate text-sm sm:text-base font-semibold tracking-tight text-neutral-100 sm:max-w-none">
+            {showControls?(selectedModel.category.includes('video')?'Video workspace':'Image workspace'):selectedModel.name}
           </h2>
-          <p className="hidden text-neutral-400 font-mono text-xs sm:block">
-            Model by {modelVendor(selectedModel)} • {selectedModel.category.replace(/-/g, ' ')}
-          </p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -744,57 +772,41 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
               type="button"
               onClick={() => setShowControls(value => !value)}
               aria-expanded={showControls}
-              aria-controls="media-generation-controls"
+              aria-controls={controlsId}
               className="flex items-center gap-2 rounded-lg border border-neutral-700 px-3 py-2 text-sm text-neutral-200 hover:bg-neutral-800"
             >
               {showControls ? <PanelBottomClose className="h-4 w-4" /> : <PanelBottomOpen className="h-4 w-4" />}
-              {showControls ? 'Hide controls' : 'Show controls'}
+              {showControls ? 'Hide inputs' : 'Show inputs'}
             </button>
           {onStartNew && <button type="button" onClick={() => {setShowControls(true); onStartNew();}} className="rounded-lg border border-neutral-800 px-3 py-2 text-sm text-neutral-300 hover:bg-neutral-800">New creation</button>}
-          {latestLog?.type==='image'&&latestLog.mediaUrl&&onEditImage&&<button type="button" className="rounded-lg border border-violet-500/30 px-3 py-2 text-sm text-violet-200" onClick={()=>onEditImage(latestLog.mediaUrl!)}>Edit selected area</button>}
-          {latestLog?.mediaUrl && <button onClick={onInspect} className="text-sm text-violet-300 px-2">Inspect result</button>}
-          {selectedModel.params && selectedModel.params.length > 0 && (
-            <button
-              onClick={() => setShowSettings(!showSettings)}
-              className={cn(
-                "hidden sm:flex items-center gap-2 px-3 py-1.5 rounded text-sm transition-colors border",
-                showSettings
-                  ? "bg-neutral-800 text-neutral-100 border-neutral-700"
-                  : "bg-transparent text-neutral-400 border-transparent hover:bg-neutral-800/50 hover:text-neutral-200"
-              )}
-            >
-              <Settings2 className="w-4 h-4" />
-              Advanced parameters
-            </button>
-          )}
+
         </div>
       </div>
 
-      {/* Main Area */}
-      <div className="flex min-h-0 w-full flex-1 overflow-hidden relative">
-        
-          <div className="flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden relative">
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={isActiveLogGenerating ? 'generating' : (showFileOutput ? 'output' : 'empty')}
-                initial={{ opacity: 0, scale: 0.98 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.2 }}
-                className="absolute inset-0 w-full h-full backdrop-blur-3xl"
-              >
-                {renderOutput()}
-              </motion.div>
-            </AnimatePresence>
-          </div>
-      </div>
-
-      {/* 3. Input Controls Base (Fixed at bottom) */}
-      <div id="media-generation-controls" hidden={!showControls} className="relative z-20 w-full shrink-0 max-h-[60vh] overflow-y-auto px-3 sm:px-4 pb-4 pt-0">
-        <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 rounded-2xl border border-neutral-800/80 bg-neutral-900/90 p-3 shadow-2xl backdrop-blur-xl">
-
+      <div ref={splitRef} className="flex min-h-0 flex-1 flex-col overflow-hidden min-[850px]:flex-row" data-testid="generation-split">
+        <aside ref={inputPanelRef} aria-label="Generation input" style={{'--input-width':inputWidth?inputWidth+'px':'35%'} as React.CSSProperties} id={controlsId} hidden={!showControls} className={cn("relative z-10 flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden border-t border-neutral-800 bg-neutral-900/65 min-[850px]:order-first min-[850px]:border-r min-[850px]:border-t-0",showControls?"max-h-[56%] w-full min-[850px]:max-h-none min-[850px]:w-[clamp(300px,var(--input-width),min(52%,620px))]":"!hidden")}>
+          <div className="flex min-h-11 shrink-0 items-center justify-between border-b border-neutral-800 px-3 py-2"><h3 className="text-sm font-semibold text-neutral-200">Create</h3><span className="text-xs text-neutral-400">{selectedModel.provider || modelVendor(selectedModel)}</span></div>
+          <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-3 custom-scrollbar" data-testid="generation-input-scroll">
+            <div className="flex flex-col gap-3">
+          <ComposerControls part="model" visible={visible} showQuickParameters={showInputSettings} model={selectedModel} workflow={workflow} onSelectModel={onSelectModel} values={displayedParams} onChange={(key,value)=>setParamValues(current=>({...current,[key]:value}))} onModels={()=>onOpenModelPane?.()} onMore={()=>setShowSettings(true)} policy={policy} onPolicy={setPolicy} provider={provider} onProvider={setProvider}/>
+              <label htmlFor={controlsId+'-prompt'} className="text-xs font-medium text-neutral-300">Prompt</label>
+            <div className="w-full min-h-[100px] relative rounded-xl border border-neutral-700/50 bg-neutral-950 flex focus-within:ring-2 ring-indigo-500/50 focus-within:border-indigo-500/50 transition-all">
+              <textarea
+                id={controlsId+'-prompt'} aria-label="Prompt"
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                placeholder={`Describe what you want to create with ${selectedModel.name}...`}
+                className="w-full min-h-[100px] max-h-64 resize-y bg-transparent p-3 text-sm text-neutral-100 placeholder:text-neutral-600 focus:outline-none"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                     e.preventDefault();
+                     handleGenerate();
+                  }
+                }}
+              />
+            </div>
           <div className="flex flex-wrap items-center gap-2">
-            <button type="button" aria-expanded={showInputSettings} aria-controls="composer-input-settings"
+            <button type="button" aria-expanded={showInputSettings} aria-controls={inputSettingsId}
               className="rounded-lg border border-neutral-700 px-3 py-1.5 text-xs text-neutral-200"
               onClick={() => setShowInputSettings(value => !value)}>
               {showInputSettings ? 'Hide inputs & settings' : 'Show inputs & settings'}
@@ -814,9 +826,9 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
           </div>
           {!modelEnabled&&<p role="alert" className="text-xs text-amber-300">This model is disabled. Choose an enabled model or open Settings → Model Manager.</p>}
           {referenceError && <p role="alert" className="text-xs text-red-300">{referenceError}</p>}
-          <div id="composer-input-settings" hidden={!showInputSettings}>
+          <div id={inputSettingsId} hidden={!showInputSettings}>
           <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-3"><label className="text-xs text-neutral-400">Workflow <select aria-label="Generation workflow" value={workflow} onChange={e=>onWorkflowChange(e.target.value as Workflow)} className="ml-2 rounded-lg border border-violet-500/30 bg-neutral-950 px-3 py-2 text-violet-200">{WORKFLOWS.filter(w=>w.id!=='all'&&(w.modality==='all'||w.modality===(selectedModel.category.includes('video')?'video':'image'))&&enabledModels(disabledIds).some(m=>m.category.includes('video')===selectedModel.category.includes('video')&&supportsWorkflow(m,w.id))).map(w=><option key={w.id} value={w.id}>{w.label}</option>)}</select></label><span className="text-xs text-neutral-500">{WORKFLOWS.find(w=>w.id===workflow)?.hint}</span></div>
+          <div className="flex flex-col gap-1"><label className="flex items-center justify-between gap-2 text-xs text-neutral-400">Workflow <select aria-label="Generation workflow" value={workflow} onChange={e=>onWorkflowChange(e.target.value as Workflow)} className="min-w-0 rounded-lg border border-violet-500/30 bg-neutral-950 px-2 py-2 text-violet-200">{WORKFLOWS.filter(w=>w.id!=='all'&&(w.modality==='all'||w.modality===(selectedModel.category.includes('video')?'video':'image'))&&enabledModels(disabledIds).some(m=>m.category.includes('video')===selectedModel.category.includes('video')&&supportsWorkflow(m,w.id))).map(w=><option key={w.id} value={w.id}>{w.label}</option>)}</select></label><span className="text-xs text-neutral-500">{WORKFLOWS.find(w=>w.id===workflow)?.hint}</span></div>
           {isMiniMaxH3 && <div className="rounded-xl border border-violet-500/25 bg-violet-500/5 p-3">
             <div className="flex flex-wrap items-center gap-3">
               <span className="flex items-center gap-1.5 text-xs font-medium text-violet-200"><Sparkles className="h-3.5 w-3.5"/>H3 Prompt Director</span>
@@ -831,7 +843,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
           </div>}
           {pixverse7Reference&&<p className="text-xs text-neutral-400">Refer to assets by the displayed @Image1, @Video1 or @Audio1 names followed by a space. Reference video seconds are also billed.</p>}
           {inlineFiles.length > 0 && <div className="flex flex-wrap gap-3">
-            {inlineFiles.map(param => <div key={param.key} className="min-w-40 rounded-lg border border-neutral-700 p-2" onDragOver={e => {if (e.dataTransfer.types.includes('application/x-kie-media') || e.dataTransfer.types.includes('Files')) e.preventDefault();}} onDrop={e => applyParamSourceDrop(e, param)}>
+            {inlineFiles.map(param => <div key={param.key} className="min-w-0 flex-1 basis-[145px] rounded-lg border border-neutral-700 p-2" onDragOver={e => {if (e.dataTransfer.types.includes('application/x-kie-media') || e.dataTransfer.types.includes('Files')) e.preventDefault();}} onDrop={e => applyParamSourceDrop(e, param)}>
               <p className="mb-2 text-xs font-medium text-neutral-200">{param.name}{param.multiple && ` · ${valuesAsArray(paramValues[param.key]).length}/${param.maxFiles}`}</p>
               <div className="flex flex-wrap gap-2">
                 {libraryButton(param)}
@@ -844,7 +856,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                   value={referenceLinks[param.key] || ''} onChange={event => setReferenceLinks(current => ({...current,[param.key]:event.target.value}))}/>
                 <button type="button" className="rounded border border-neutral-700 px-2 py-1" onClick={() => addReferenceLinks(param)}>Add links</button>
               </details>}
-              <div className="mt-2 flex flex-wrap gap-2">{valuesAsArray(paramValues[param.key]).map((url,index) => <div key={index} className="flex items-center gap-1">{param.accept?.includes('image') && <img src={String(url)} alt={`${param.name} ${index+1}`} className="h-14 w-20 rounded object-cover"/>}
+              <div className="mt-2 flex flex-wrap gap-2">{valuesAsArray(paramValues[param.key]).map((url,index) => <div key={index} className="flex items-center gap-1">{param.accept?.includes('image') && <img src={String(url)} alt={`${param.name} ${index+1}`} className="h-14 w-20 rounded object-cover"/>}{param.accept?.includes('video')&&<MediaThumbnail url={String(url)} type="video" alt={param.name+' '+(index+1)} className="h-14 w-20 rounded"/>}
                 {param.multiple && <span className="text-[10px] text-neutral-400">#{index+1}</span>}
                 {param.multiple && <div className="flex flex-col"><button type="button" disabled={index===0} onClick={()=>moveParamFile(param,index,-1)} aria-label={'Move '+param.name+' '+(index+1)+' earlier'} className="text-xs disabled:opacity-30">←</button><button type="button" disabled={index===valuesAsArray(paramValues[param.key]).length-1} onClick={()=>moveParamFile(param,index,1)} aria-label={'Move '+param.name+' '+(index+1)+' later'} className="text-xs disabled:opacity-30">→</button></div>}
                 {(usingHappyWanReferences||pixverse7Reference) && <span className="rounded bg-neutral-800 px-1.5 py-1 text-xs">{pixverse7Reference?'@':''}{param.key === 'reference_video_urls'?'Video':param.key === 'reference_audio_urls'?'Audio':'Image'}{index+1}</span>}<button type="button" onClick={() => removeParamFile(param,index)} aria-label={`Remove ${param.name} ${index+1}`} className="p-1 text-neutral-400 hover:text-white">×</button></div>)}</div>
@@ -854,7 +866,6 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
           </div>
           </div>
 
-          <div className="flex min-w-0 flex-1 flex-col gap-3 lg:flex-row lg:items-end">
             {!wan30 && !isPixverse7(selectedModel.id) && showInputSettings && usesMediaInput && (selectedModel.supportsImageUpload || selectedModel.supportsVideoUpload) && (!firstImageParameter(selectedModel,workflow) || selectedModel.supportsVideoUpload && !selectedModel.supportsImageUpload) && (
               <div
                 className="flex shrink-0 flex-wrap gap-2 rounded-xl"
@@ -898,101 +909,9 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                 />
               </div>
             )}
-
-            <div className="flex min-w-0 flex-1 flex-col sm:flex-row items-stretch sm:items-end gap-3">
-            <div className="w-full flex-1 min-h-[60px] relative rounded-xl border border-neutral-700/50 bg-neutral-950 flex focus-within:ring-2 ring-indigo-500/50 focus-within:border-indigo-500/50 transition-all">
-              <textarea
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                placeholder={`Describe what you want to create with ${selectedModel.name}...`}
-                className="w-full min-h-[60px] max-h-48 resize-none bg-transparent p-4 text-sm text-neutral-100 placeholder:text-neutral-600 focus:outline-none"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                     e.preventDefault();
-                     handleGenerate();
-                  }
-                }}
-              />
-            </div>
-
-            <button
-              onClick={handleGenerate}
-              disabled={isSubmitting || isCompilingH3 || !canSubmit}
-              className={cn(
-                "flex h-12 sm:h-14 shrink-0 justify-center items-center gap-2 rounded-xl px-4 sm:px-6 font-medium shadow-lg transition-all",
-                isSubmitting
-                  ? "bg-indigo-500/50 text-white cursor-not-allowed"
-                  : shortfall !== null ? "border border-red-400/60 bg-neutral-900 text-white hover:bg-neutral-800" : "bg-indigo-500 hover:bg-indigo-400 text-white"
-              )}
-            >
-              {isSubmitting ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  Submitting...
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-4 h-4" />
-                  {totalCredits != null && <span className={shortfall !== null?'font-semibold text-red-300':undefined}>{totalCredits} cr</span>}
-                  {h3PromptMode==='compare'&&isMiniMaxH3?'Generate A/B':'Generate'}
-                </>
-              )}
-            </button>
-            </div>
-          </div>
-          <ComposerControls showQuickParameters={showInputSettings} model={selectedModel} workflow={workflow} onSelectModel={onSelectModel} values={displayedParams} onChange={(key,value)=>setParamValues(current=>({...current,[key]:value}))} onModels={()=>onOpenModelPane?.()} onMore={()=>setShowSettings(true)} policy={policy} onPolicy={setPolicy} provider={provider} onProvider={setProvider}/>
-          {shortfall !== null && <p role="status" className="text-right text-xs font-medium text-red-300">
-            Short by {shortfall} Kie credits. Top up or adjust the generation settings.
-          </p>}
-          {estimate && estimatedUsd !== null ? (
-            <div className="flex items-center justify-end gap-2 text-xs text-neutral-400">
-              <Wallet className="w-3.5 h-3.5 text-emerald-400" />
-              <span>
-                Estimated · {estimate.provider}: <span className="font-semibold text-neutral-200">${(Number(estimatedUsd)*batchMultiplier).toFixed(4)}</span>{totalCredits != null && <> · <span className={shortfall !== null?'font-semibold text-red-300':'font-semibold text-neutral-200'}>{totalCredits} credits</span></>}
-                <span> · Final cost reported separately</span>
-                {fileData?.type === 'video' && fileData.duration && selectedModel.creditEstimator?.billsSourceVideoDuration && (
-                  <span> (includes {formatSeconds(fileData.duration)} source)</span>
-                )}
-              </span>
-              {selectedModel.creditEstimator?.label && (
-                <span className="text-neutral-600">({selectedModel.creditEstimator.label})</span>
-              )}
-            </div>
-          ) : (
-            <div className="flex items-center justify-end gap-2 text-xs text-amber-400/80">
-              <Wallet className="w-3.5 h-3.5" />
-              <span>{estimateError || estimate?.cost.source || 'Checking estimated cost…'}</span>
-            </div>
-          )}
-        </div>
-      </div>
-      {/* Advanced settings overlay spans the workspace. */}
-        <AnimatePresence>
-          {showSettings && selectedModel.params && (
-            <>
-              {(
-                <button
-                  type="button"
-                  onClick={() => setShowSettings(false)}
-                  className="absolute inset-0 z-30 bg-black/50"
-                  aria-label="Close model parameters"
-                />
-              )}
-              <motion.div
-                initial={{ width: 0, opacity: 0 }}
-                animate={{ width: isCompactLayout ? 'min(88vw, 360px)' : 300, opacity: 1 }}
-                exit={{ width: 0, opacity: 0 }}
-                role="dialog"
-                aria-label="Advanced parameters"
-                className={cn(
-                  'flex h-full min-h-0 flex-col overflow-hidden border-l border-neutral-800/80 bg-neutral-900/90 backdrop-blur',
-                  'absolute inset-y-0 right-0 z-40 shadow-2xl'
-                )}
-              >
-              <div
-                className={cn('flex h-full min-h-0 flex-col p-4', isCompactLayout ? 'w-full' : 'w-[300px]')}
-              >
-                <div className="mb-4 flex shrink-0 items-center justify-between gap-3">
+          <ComposerControls part="parameters" visible={visible} showQuickParameters={showInputSettings} model={selectedModel} workflow={workflow} onSelectModel={onSelectModel} values={displayedParams} onChange={(key,value)=>setParamValues(current=>({...current,[key]:value}))} onModels={()=>onOpenModelPane?.()} onMore={()=>setShowSettings(true)} policy={policy} onPolicy={setPolicy} provider={provider} onProvider={setProvider}/>
+              {showSettings && selectedModel.params && <section role="region" aria-label="Advanced parameters" className="min-w-0 rounded-lg border border-neutral-700 bg-neutral-950/50 p-3">
+                <div className="mb-3 flex shrink-0 items-center justify-between gap-3">
                   <button onClick={()=>setShowSettings(false)} aria-label="Close parameters" className="text-xs text-neutral-400">✕ Advanced parameters</button>
                   <div className="grid grid-cols-2 gap-1 rounded-md border border-neutral-800 bg-neutral-950 p-1">
                     <button
@@ -1264,11 +1183,88 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                 ))}
                   </div>
                 )}
-              </div>
+
+              </section>}
+            </div>
+          </div>
+          <div className="relative shrink-0 space-y-2 border-t border-neutral-800 bg-neutral-900 px-3 py-2.5">
+          {shortfall !== null && <p role="status" className="text-left text-xs font-medium text-red-300">
+            Short by {shortfall} Kie credits. Top up or adjust the generation settings.
+          </p>}
+          {estimate && estimatedUsd !== null ? (
+            <div className="flex items-start justify-start gap-2 text-xs text-neutral-400">
+              <Wallet className="w-3.5 h-3.5 text-emerald-400" />
+              <span>
+                Estimated · {estimate.provider}: <span className="font-semibold text-neutral-200">${(Number(estimatedUsd)*batchMultiplier).toFixed(4)}</span>{totalCredits != null && <> · <span className={shortfall !== null?'font-semibold text-red-300':'font-semibold text-neutral-200'}>{totalCredits} credits</span></>}
+                <span> · Final cost reported separately</span>
+                {fileData?.type === 'video' && fileData.duration && selectedModel.creditEstimator?.billsSourceVideoDuration && (
+                  <span> (includes {formatSeconds(fileData.duration)} source)</span>
+                )}
+              </span>
+              {selectedModel.creditEstimator?.label && (
+                <span className="text-neutral-600">({selectedModel.creditEstimator.label})</span>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-start justify-start gap-2 text-xs text-amber-400/80">
+              <Wallet className="w-3.5 h-3.5" />
+              <span>{estimateError || estimate?.cost.source || 'Checking estimated cost…'}</span>
+            </div>
+          )}            <button
+              onClick={handleGenerate}
+              disabled={isSubmitting || isCompilingH3 || !canSubmit}
+              className={cn(
+                "flex h-11 w-full shrink-0 justify-center items-center gap-2 rounded-lg px-3 font-medium shadow-lg transition-all",
+                isSubmitting
+                  ? "bg-indigo-500/50 text-white cursor-not-allowed"
+                  : shortfall !== null ? "border border-red-400/60 bg-neutral-900 text-white hover:bg-neutral-800" : "bg-indigo-500 hover:bg-indigo-400 text-white"
+              )}
+            >
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Submitting...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-4 h-4" />
+                  {totalCredits != null && <span className={shortfall !== null?'font-semibold text-red-300':undefined}>{totalCredits} cr</span>}
+                  {h3PromptMode==='compare'&&isMiniMaxH3?'Generate A/B':'Generate'}
+                </>
+              )}
+            </button>
+          </div>
+        </aside>
+        {showControls&&<div role="separator" tabIndex={0} aria-label="Resize input panel" aria-orientation="vertical" aria-valuemin={300} aria-valuemax={620} aria-valuenow={inputWidth??380} aria-valuetext={inputWidth?inputWidth+' pixels':'Automatic width'}
+          className="order-2 hidden w-1.5 shrink-0 cursor-col-resize touch-none bg-neutral-800/60 transition-colors hover:bg-violet-500 focus-visible:bg-violet-500 focus-visible:outline-none min-[850px]:block"
+          onPointerDown={event=>{if(event.button!==0)return;event.currentTarget.setPointerCapture(event.pointerId);}}
+          onPointerMove={event=>{if(event.currentTarget.hasPointerCapture(event.pointerId)&&splitRef.current)resizeInput(event.clientX-splitRef.current.getBoundingClientRect().left);}}
+          onPointerUp={event=>{if(event.currentTarget.hasPointerCapture(event.pointerId))event.currentTarget.releasePointerCapture(event.pointerId);}}
+          onKeyDown={event=>{if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();resizeInput((inputPanelRef.current?.clientWidth||380)+(event.key==='ArrowRight'?24:-24));}}}/>}
+        <section aria-label="Output preview" className="order-first flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden min-[850px]:order-last bg-neutral-950">
+          <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-neutral-800 px-3 py-2">
+            <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-neutral-200">Preview</h3>{legacyRemix&&<span className="text-xs text-amber-300" title="Older results may contain expired links or missing references. Review inputs before generating.">Legacy recipe</span>}<span role="status" className="text-xs text-neutral-400">{isActiveLogGenerating?'Generating…':latestLog?.status==='failed'?'Failed':showFileOutput||showTextOutput?'Ready':'Idle'}</span></div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {latestLog?.type==='image'&&latestLog.mediaUrl&&onEditImage&&<button type="button" className="rounded-lg border border-violet-500/30 px-2 py-1.5 text-xs text-violet-200" onClick={()=>onEditImage(latestLog.mediaUrl!)}>Edit image</button>}
+              {latestLog?.mediaUrl && <button type="button" onClick={onInspect} className="flex items-center gap-1 rounded-lg border border-neutral-700 px-2 py-1.5 text-xs text-neutral-200" title="Open full-size result"><Maximize2 className="h-3.5 w-3.5"/>Inspect</button>}
+            </div>
+          </div>
+          <div className="flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden relative">
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={isActiveLogGenerating ? 'generating' : (showFileOutput ? 'output' : 'empty')}
+                initial={{ opacity: 0, scale: 0.98 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.2 }}
+                className="absolute inset-0 w-full h-full backdrop-blur-3xl"
+              >
+                {renderOutput()}
               </motion.div>
-            </>
-          )}
-        </AnimatePresence>
+            </AnimatePresence>
+          </div>
+        </section>
+      </div>
       {libraryPicker && <MediaSourcePicker projectId={projectId}
         kind={libraryPicker === 'source' ? 'image' : libraryPicker.accept?.startsWith('video/') ? 'video' :
           libraryPicker.accept?.startsWith('audio/') ? 'audio' : 'image'} title={`Choose ${libraryPicker === 'source' ? (['image-to-video','frames'].includes(workflow) ? 'First frame' : 'Reference image') : libraryPicker.name}`} onClose={() => setLibraryPicker(null)}

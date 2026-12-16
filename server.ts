@@ -657,6 +657,20 @@ async function startServer() {
     res.json({ logs: nextLogs });
   }));
 
+  app.post('/api/projects/:projectId/generation-reference-url', libraryErrors(async (req,res)=>{
+    const id=safeProjectId(req.params.projectId);
+    if(!id||!(await readJson(getProjectMetaPath(id),null)))return res.status(404).json({error:'Project not found'});
+    const {url,type}=req.body||{};
+    if(typeof url!=='string')return res.status(400).json({error:'Reference URL is required'});
+    const response=await fetchRemoteUrl(url);
+    if(!response.ok)return res.status(422).json({error:'Unable to archive remote reference'});
+    const mime=response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()||'';
+    const extension=new URL(url).pathname.split('.').pop()?.toLowerCase()||getExtensionFromUrl(url,type);
+    const fallback:Record<string,string>={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',gif:'image/gif',bmp:'image/bmp',tif:'image/tiff',tiff:'image/tiff',heic:'image/heic',heif:'image/heif',mp4:'video/mp4',mov:'video/quicktime',webm:'video/webm',mp3:'audio/mpeg',wav:'audio/wav',ogg:'audio/ogg',flac:'audio/flac',aac:'audio/aac',m4a:'audio/mp4'};
+    const buffer=await readResponseBuffer(response);
+    res.json({url:await productionLibrary.archiveReference(id,buffer,/^(image|video|audio)\//.test(mime)?mime:fallback[extension]||'')});
+  }));
+
   app.post('/api/projects/:projectId/library/save-url', async (req, res) => {
     try {
       const projectId = safeProjectId(req.params.projectId);

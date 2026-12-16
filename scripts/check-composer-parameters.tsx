@@ -89,14 +89,22 @@ async function run() {
   findButton('Show inputs & settings')!.click();
   await until(() => duration()?.value === '5','Reopening lost duration');
   Array.from(host.querySelectorAll('button')).filter(item => item.textContent?.trim() === 'Advanced parameters').at(-1)!.click();
-  const drawer = () => host.querySelector('[role="dialog"][aria-label="Advanced parameters"]');
+  const drawer = () => host.querySelector('[role="region"][aria-label="Advanced parameters"]');
   await until(drawer,'Advanced parameters panel missing');
   if (!drawer()!.textContent?.includes('Seed') && !drawer()!.textContent?.includes('Return last frame')) throw new Error('Advanced fields missing');
   if (drawer()!.textContent?.includes('Reference videos') || drawer()!.textContent?.includes('Aspect ratio') ||
       drawer()!.textContent?.includes('First frame') || drawer()!.textContent?.includes('Duration'))
     throw new Error('Advanced form omitted extra fields or duplicated quick controls');
-  if (drawer()!.parentElement?.contains(host.querySelector('#media-generation-controls')) !== true)
-    throw new Error('Advanced panel is still nested behind the main preview area');
+  const inputPanel=host.querySelector('[aria-label="Generation input"]');
+  const preview=host.querySelector('[aria-label="Output preview"]');
+  if(!inputPanel?.contains(drawer()) || preview?.contains(drawer()) || !preview)
+    throw new Error('Advanced parameters must remain inside the input panel, separate from preview');
+  const scrollArea=inputPanel.querySelector('[data-testid="generation-input-scroll"]');
+  const footerGenerate=Array.from(inputPanel.querySelectorAll('button')).find(el=>el.textContent?.trim().endsWith('Generate'));
+  if(!scrollArea?.contains(inputPanel.querySelector('textarea[aria-label="Prompt"]')) || !footerGenerate || scrollArea.contains(footerGenerate))
+    throw new Error('Prompt must scroll inside input panel and Generate must stay outside its scroll area');
+  if(!host.querySelector('[role="separator"][aria-label="Resize input panel"]'))
+    throw new Error('Resizable split separator missing');
   findButton('JSON',drawer()!)!.click();
   await until(() => drawer()?.querySelector('pre')?.textContent?.includes('"duration": 5'),'Full request JSON lost inline settings');
   if (drawer()!.querySelector('pre')?.textContent?.includes('reference_image_urls'))

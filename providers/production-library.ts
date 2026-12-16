@@ -198,6 +198,34 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       await write(id, next); return next;
     }));
   }));
+  // Store composer sources without duplicating them in the visible asset catalog.
+  const archiveFormats = {...formats,
+    'image/bmp':{kind:'image',ext:'bmp'}, 'image/tiff':{kind:'image',ext:'tiff'},
+    'image/heic':{kind:'image',ext:'heic'}, 'image/heif':{kind:'image',ext:'heif'},
+    'audio/aac':{kind:'audio',ext:'aac'},
+  };
+  const archiveReference = async (id:string, buffer:Buffer, mime:string) => {
+    mime=({'image/jpg':'image/jpeg','image/x-ms-bmp':'image/bmp','image/heic-sequence':'image/heic','image/heif-sequence':'image/heif','audio/x-m4a':'audio/mp4','audio/wave':'audio/wav','audio/vnd.wave':'audio/wav'} as Record<string,string>)[mime]||mime;
+    const format=archiveFormats[mime];
+    const valid=Buffer.isBuffer(buffer)&&(
+      mime==='image/bmp'?buffer.toString('ascii',0,2)==='BM':
+      mime==='image/tiff'?['49492a00','4d4d002a'].includes(buffer.subarray(0,4).toString('hex')):
+      mime==='image/heic'||mime==='image/heif'?buffer.toString('ascii',4,8)==='ftyp':
+      mime==='audio/aac'?buffer[0]===255&&(buffer[1]&0xf6)===0xf0:
+      validMedia(buffer,mime));
+    if(!format||!valid||!buffer.length||buffer.length>MAX_IMPORT_BYTES)
+      throw new LibraryError('Unable to archive reference: unsupported or invalid media.');
+    const filename='reference-'+createHash('sha256').update(buffer).digest('hex')+'.'+format.ext;
+    await fs.writeFile(path.join(d.libraryDir(id),filename),buffer,{flag:'wx'}).catch(error=>{if(error.code!=='EEXIST')throw error;});
+    return d.libraryUrl(id,filename);
+  };
+  app.post('/api/projects/:projectId/generation-reference', express.raw({type:['image/*','video/*','audio/*'],limit:MAX_IMPORT_BYTES}), route(async(req,res,id)=>{
+    res.json({url:await archiveReference(id,req.body,req.headers['content-type']?.split(';')[0].trim().toLowerCase()||'')});
+  }));
+  app.use('/api/projects/:projectId/generation-reference', (error: any, _req: Request, res: Response, next: (error?: unknown) => void) => {
+    if (error?.type === 'entity.too.large') return res.status(413).json({error:'Reference exceeds the 250 MB archive limit'});
+    next(error);
+  });
   app.post('/api/projects/:projectId/assets/import', (req, res, next) => {
     if (Number(req.headers['content-length']) > MAX_IMPORT_BYTES) return res.status(413).json({error:'Media exceeds the 250 MB import limit'});
     next();
@@ -280,5 +308,5 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       res.download(archive, 'selected-assets.zip', () => {void fs.rm(temporary, {recursive: true, force: true});});
     } catch (error) {await fs.rm(temporary, {recursive: true, force: true}); throw error;}
   }));
-  return {read, write, reconcile, removeHistoryAssets, protectedUrls};
+  return {read, write, reconcile, removeHistoryAssets, protectedUrls, archiveReference};
 }

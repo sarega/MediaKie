@@ -4,13 +4,13 @@ Kai Media Studio is a local creative studio for generating images, videos and sp
 
 ## Creative studio update
 
-Navigation includes Home, Image, Image Editor, Video, Video Editor, Audio, Layers, Studio, Library, Projects and Settings. Create from a bottom composer with model search and contextual controls; open Parameters or Activity only when needed. The result inspector supports download, remix and compatible image-to-video/reference/edit/frame workflows.
+Navigation includes Home, Image, Image Editor, Video, Video Editor, Audio, Layers, Studio, Library, Projects and Settings. Create in a compact side-by-side workspace: model search, prompt, inputs and contextual parameters on the left, output preview on the right. Resize or hide the input panel, and open Activity from any page. The layout stacks on narrow screens. The result inspector supports download, remix and compatible image-to-video/reference/edit/frame workflows.
 
 To animate a saved image: open **Library → Images → Animate → I2V**, choose a model from the filtered browser, describe the movement and Generate. **Use as reference** selects reference-to-video instead. You can also select the workflow in the composer and upload a starting image or first/last frames directly.
 
 Library now stores imported images, videos and audio alongside individual generated outputs. Import media, rename assets, assign character/location/style/storyboard/video/voice/music roles, add tags and filter by type, role or source. Open asset details to reuse media as a compatible generation input. Select assets for ZIP export or deletion; files still used as recorded generation inputs are protected. Recent generations and running jobs remain in Home/Activity.
 
-**Image Editor** opens an image from Finder, drag and drop, the project Library, or a generation result via **Edit selected area**. Paint with Brush/Eraser or use rectangle/lasso selection, undo/redo, and zoom. Choose a compatible model and generate an edit; export a mask or compare the result with the original. Preserve Outside Selection composites the candidate locally when its aspect ratio matches the source. Selection tools are restricted to each model’s capabilities. Seedream 5.5 / 5 Pro use rectangular selections and normalized coordinate tags in the prompt with one source image; this is not native mask editing and still requires live verification through Kie. Wan uses native rectangular bounding boxes. Native mask models retain brush and lasso tools. Qwen3 and Seedream Lite remain available in the regular image composer, not the local edit workspace. Source aspect ratio is matched automatically; unsupported ratios block submission and mismatched provider outputs block compositing. Editor sessions are currently transient; export the mask or result before leaving the workspace.
+**Image Editor** opens an image from Finder, drag and drop, the project Library, or a generation result via **Edit selected area**. Paint with Brush/Eraser or use rectangle/lasso selection, undo/redo, and zoom. Choose a compatible model and generate an edit; export a mask or compare the result with the original. Preserve Outside Selection composites the candidate locally when its aspect ratio matches the source. Selection tools are restricted to each model’s capabilities. Seedream 5.5 / 5 Pro use rectangular selections and normalized coordinate tags in the prompt with one source image; this is not native mask editing and still requires live verification through Kie. Wan uses native rectangular bounding boxes. Native mask models retain brush and lasso tools. Qwen3 and Seedream Lite remain available in the regular image composer, not the local edit workspace. Source aspect ratio is matched automatically; unsupported ratios block submission and mismatched provider outputs block compositing. Editor state is retained when switching workspaces within the current project. Prompt text is backed up in browser session storage; export masks or results before reloading or closing the browser.
 
 **Layers** imports images from a file, Library or generation history. Compose and export transparent PNGs locally, or explicitly confirm a Nano Banana 3 decomposition or single-layer edit. The editor saves revisions and previews AI replacements before you apply them.
 
@@ -39,7 +39,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.9.2`
+Current version: `2.10.1`
 
 ## What is included
 
@@ -116,6 +116,21 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.10.1 — 2026-12-16
+
+- Archive submitted generation recipes before creating a paid task, including prompt, model, workflow, provider, parameter values and original media in their respective input slots. Save temporary/local-upload and remote references in project storage, deduplicated by content; retain existing project-library links.
+- Add Remix / Regenerate to Home, Project Library and the result inspector. Restore the previous result in the composer alongside the original inputs; do not submit a new task until Generate is clicked. Rehydrate the last submitted recipe on workspace reload. Older history is recoverable only to the extent its inputs were retained.
+- Sort Home and Project Library by creation date (newest by default), oldest first, model or media type, with newest first inside groups. Show creation dates and keep Activity in newest-first order.
+- Add recipe/slot restoration, deduplication, date sorting and reference archive route regression checks.
+
+### 2.10.0 — 2026-12-16
+
+- Rework Image, Video and Audio creation into a compact side-by-side layout for laptop screens, with a narrower navigation rail, independent input scrolling, inline advanced settings and a dedicated output preview. Keep Generate and cost estimates visible below the Image/Video input scroll area; add a resizable input panel, a hide-inputs action and visible result download controls.
+- Preserve separate Image, Video, Audio and editor workspaces during navigation. Browser Back/Forward returns to the previous workspace rather than resetting its composer. New creation explicitly clears the relevant draft; Activity can reopen active workspaces or inspect other results without discarding the current draft.
+- Retain prompt text and the active creation job ID in browser session storage, isolated by project and workspace. Keep unsaved media selections and editor canvas state while switching views; those are not guaranteed to survive a full reload. Background generation and status polling continue while other workspaces are open.
+- Add navigation/draft isolation and composer split-layout regression coverage. Strengthen mocked Wan 3.0 / Prime wire-payload checks for exact multiline prompts and first-frame URLs together.
+- TypeScript, production build, workspace-state and Kie API checks passed; no paid generation performed. Browser UI regression execution remains unverified because headless Chrome failed to start in the development environment.
 
 ### 2.9.2 — 2026-12-15
 

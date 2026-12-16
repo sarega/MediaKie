@@ -1,3 +1,4 @@
+import {useWorkspaceText} from '../models/workspaceDraft';
 import {ToggleSwitch} from '../ui/ToggleSwitch';
 import React,{useEffect,useRef,useState} from 'react';
 import {MediaSourcePicker} from './MediaSourcePicker';
@@ -14,7 +15,7 @@ const fileUrl=(f:File)=>new Promise<string>((resolve,reject)=>{const r=new FileR
 function download(url:string,name:string){const a=document.createElement('a');a.href=url;a.download=name;a.click();}
 type Segment={index:number;maskUrl:string;name?:string};
 function parseSegments(raw:string):Segment[]{try{let v=JSON.parse(raw);if(typeof v==='string')v=JSON.parse(v);const a=v.resultObject?.segments||v.segments||v.data?.resultObject?.segments||[];return a.filter((x:any)=>Number.isInteger(x.index)&&typeof x.maskUrl==='string'&&/^https?:\/\//.test(x.maskUrl));}catch{return [];}}
-export function ImageEditor({projectId,logs,onGenerate,isSubmitting,initialSource}:{projectId:string;logs:GenerationLog[];onGenerate:(p:string,i?:string,v?:string,params?:Record<string,any>)=>Promise<void>;isSubmitting:boolean;initialSource?:string|null}){
+export function ImageEditor({projectId,logs,onGenerate,isSubmitting,initialSource,preserveDraft=false}:{preserveDraft?:boolean;projectId:string;logs:GenerationLog[];onGenerate:(p:string,i?:string,v?:string,params?:Record<string,any>)=>Promise<void>;isSubmitting:boolean;initialSource?:string|null}){
  const {disabledIds}=useModelManager();
  const [characterRef,setCharacterRef]=useState<string|null>(null);
  const [source,setSource]=useState<string|null>(null),[dims,setDims]=useState({w:0,h:0}),[modelId,setModelId]=useState((models.find(m=>m.id==='qwen2-1/image-to-image'&&modelIsEnabled(m,disabledIds))||models.find(m=>modelIsEnabled(m,disabledIds))||models[0]).logicalId);
@@ -23,7 +24,8 @@ export function ImageEditor({projectId,logs,onGenerate,isSubmitting,initialSourc
  const modelEnabled=modelIsEnabled(model,disabledIds);
  const segmentMapEnabled=MODEL_REGISTRY.some(m=>m.id==='grok-imagine-image-2-0/segment-map'&&modelIsEnabled(m,disabledIds));
  const [method,setMethod]=useState<EditMethod>(methods[0]),[resolution,setResolution]=useState(String(model.params?.find(p=>p.key==='resolution'||p.key==='size')?.defaultValue||'1K'));
- const [tool,setTool]=useState<Stroke['tool']>(selectionTools(method)[0]||'brush'),[size,setSize]=useState(64),[zoom,setZoom]=useState(1),[prompt,setPrompt]=useState('');
+ const [tool,setTool]=useState<Stroke['tool']>(selectionTools(method)[0]||'brush'),[size,setSize]=useState(64),[zoom,setZoom]=useState(1);
+ const [prompt,setPrompt]=useWorkspaceText(preserveDraft?projectId:null,'image-editor');
  const [strokes,setStrokes]=useState<Stroke[]>([]),[redo,setRedo]=useState<Stroke[]>([]),[draft,setDraft]=useState<Stroke|null>(null);
  const [library,setLibrary]=useState<'source'|'character'|false>(false),[error,setError]=useState(''),[busy,setBusy]=useState(false),[requestId,setRequestId]=useState(''),[mapId,setMapId]=useState('');
  const [selectedSegments,setSelectedSegments]=useState<number[]>([]),[compare,setCompare]=useState(false),[composite,setComposite]=useState<string|null>(null);

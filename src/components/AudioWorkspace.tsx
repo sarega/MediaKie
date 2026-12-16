@@ -1,17 +1,18 @@
+import {useWorkspaceText} from '../models/workspaceDraft';
 import {useModelManager,modelIsEnabled} from '../models/modelManager';
 import React, {useEffect, useState} from 'react';
 import {Download, Loader2, Mic2, PanelLeftOpen, PanelRightOpen, Sparkles} from 'lucide-react';
 import {estimateModelCredits,type AIModel,type GenerationLog} from '../types';
 import {creditShortfall} from '../models/creditBalance';
 
-export function AudioWorkspace({model, creditBalance, latestLog, isSubmitting, onGenerate, onOpenModelPane, onOpenActivityPane, onStartNew}:{
-  model:AIModel; creditBalance?:number|string|null; latestLog?:GenerationLog; isSubmitting:boolean;
+export function AudioWorkspace({remix,projectId,model, creditBalance, latestLog, isSubmitting, onGenerate, onOpenModelPane, onOpenActivityPane, onStartNew}:{
+  remix?:{id:string;prompt:string;settings:Record<string,any>}|null; projectId?:string|null; model:AIModel; creditBalance?:number|string|null; latestLog?:GenerationLog; isSubmitting:boolean;
   onGenerate:(text:string, image?:string, video?:string, params?:Record<string,any>)=>void;
   onOpenModelPane:()=>void; onOpenActivityPane:()=>void; onStartNew:()=>void;
 }) {
   const {disabledIds}=useModelManager();
   const modelEnabled=modelIsEnabled(model,disabledIds);
-  const [text,setText]=useState('');
+  const [text,setText]=useWorkspaceText(projectId,'audio');
   const [style,setStyle]=useState('Warm, natural and clear.');
   const [voice,setVoice]=useState('Zephyr');
   const [temperature,setTemperature]=useState(1);
@@ -22,6 +23,17 @@ export function AudioWorkspace({model, creditBalance, latestLog, isSubmitting, o
   const isGemini=model.id.startsWith('google/gemini');
   const voiceParam=model.params?.find(p=>p.key===(isGemini?'voice_name':'voice'));
   useEffect(()=>{setVoice(String(voiceParam?.defaultValue||''));},[model.id]);
+  useEffect(()=>{
+    if(!remix)return;
+    const s=remix.settings;setText(remix.prompt);
+    if(typeof s.voice_name==='string'||typeof s.voice==='string')setVoice(s.voice_name||s.voice);
+    if(typeof s.style==='string')setStyle(s.style);
+    if(typeof s.style==='number')setElevenStyle(s.style);
+    if(typeof s.temperature==='number')setTemperature(s.temperature);
+    if(typeof s.stability==='number')setStability(s.stability);
+    if(typeof s.similarity_boost==='number')setSimilarity(s.similarity_boost);
+    if(typeof s.speed==='number')setSpeed(s.speed);
+  },[remix?.id]);
   const estimated = estimateModelCredits(model,{prompt:text.trim()});
   const shortfall = creditShortfall('kie',estimated,creditBalance);
   const generating=latestLog?.status==='generating';
@@ -32,15 +44,15 @@ export function AudioWorkspace({model, creditBalance, latestLog, isSubmitting, o
       <button onClick={onOpenActivityPane} className="flex items-center gap-2 text-sm text-neutral-400"><PanelRightOpen className="h-4 w-4"/> Activity</button>
     </header>
     {!modelEnabled&&<p className="px-4 py-2 text-xs text-amber-300">This model is disabled. Choose an enabled model or open Settings → Model Manager.</p>}
-    <main className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4 sm:p-8">
-      <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col justify-center">
+    <main className="flex min-h-0 flex-1 flex-col overflow-hidden min-[850px]:flex-row">
+      <div aria-label="Audio preview" className="order-first flex min-h-0 min-w-0 flex-1 flex-col justify-center overflow-y-auto p-3 min-[850px]:order-last min-[850px]:p-6">
         {model.description&&<p className="mb-4 text-xs text-neutral-500">{model.description}</p>}
         {generating ? <div className="flex min-h-56 flex-col items-center justify-center gap-3 rounded-2xl border border-neutral-800 bg-neutral-900/50"><Loader2 className="h-8 w-8 animate-spin text-violet-400"/><p>Creating your voice…</p><p className="text-xs text-neutral-500">Using {latestLog.modelName}</p></div>
         : latestLog?.status==='success'&&latestLog.mediaUrl ? <div className="rounded-2xl border border-violet-500/30 bg-gradient-to-br from-violet-500/10 to-neutral-900 p-6 sm:p-10"><div className="mb-6 flex items-center gap-3"><div className="rounded-full bg-violet-500/20 p-3"><Mic2 className="h-6 w-6 text-violet-300"/></div><div><h2 className="font-medium">Speech ready</h2><p className="text-xs text-neutral-500">{latestLog.modelName}</p></div></div><audio controls className="w-full" src={latestLog.mediaUrl}/><div className="mt-6 flex gap-3"><button onClick={onStartNew} className="rounded-lg border border-neutral-700 px-4 py-2 text-sm">New speech</button><a href={`/api/download?url=${encodeURIComponent(latestLog.mediaUrl)}&filename=${latestLog.id}.mp3`} className="flex items-center gap-2 rounded-lg bg-violet-500 px-4 py-2 text-sm text-white"><Download className="h-4 w-4"/>Download</a></div></div>
         : latestLog?.status==='failed' ? <div className="rounded-2xl border border-red-500/30 bg-red-500/5 p-8 text-center"><p>Speech generation failed</p><p className="mt-2 text-sm text-neutral-500">{latestLog.error}</p><button onClick={onStartNew} className="mt-5 rounded-lg border border-neutral-700 px-4 py-2 text-sm">Try again</button></div>
         : <div className="py-12 text-center"><div className="mx-auto mb-4 w-fit rounded-full bg-violet-500/15 p-4"><Mic2 className="h-8 w-8 text-violet-300"/></div><h2 className="text-xl font-medium">Turn writing into a voice</h2><p className="mt-2 text-sm text-neutral-500">Write the script and direct how it should sound.</p></div>}
       </div>
-      {!generating&&<div className="mx-auto mt-5 w-full max-w-4xl rounded-2xl border border-neutral-800 bg-neutral-900 p-4 shadow-2xl">
+      <div aria-label="Audio input" className="min-h-0 w-full shrink-0 overflow-y-auto border-t border-neutral-800 bg-neutral-900/65 p-3 min-[850px]:order-first min-[850px]:w-[clamp(300px,35%,440px)] min-[850px]:border-r min-[850px]:border-t-0 max-h-[56%] min-[850px]:max-h-none">
         <label className="text-xs font-medium text-neutral-300">Text to speak<textarea value={text} onChange={e=>setText(e.target.value)} rows={5} placeholder="Write what you want the voice to say…" className="mt-2 w-full resize-y rounded-xl border border-neutral-700 bg-neutral-950 p-4 text-sm outline-none focus:border-violet-500"/></label>
         <div className={`mt-4 grid gap-3 ${isGemini?'sm:grid-cols-[1fr_2fr]':'sm:grid-cols-2'}`}>
           <label className="text-xs text-neutral-400">Voice<select value={voice} onChange={e=>setVoice(e.target.value)} className="mt-2 w-full rounded-lg border border-neutral-700 bg-neutral-950 p-3 text-sm text-neutral-100">{voiceParam?.options?.map(option=><option key={String(option.value)} value={option.value}>{option.label}</option>)}</select></label>
@@ -48,10 +60,10 @@ export function AudioWorkspace({model, creditBalance, latestLog, isSubmitting, o
         </div>
         <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
           <div className="flex flex-wrap gap-5">{isGemini?<Range label="Creativity" value={temperature} min={0} max={2} step={.1} onChange={setTemperature}/>:<><Range label="Stability" value={stability} onChange={setStability}/><Range label="Similarity" value={similarity} onChange={setSimilarity}/><Range label="Style" value={elevenStyle} onChange={setElevenStyle}/><Range label="Speed" value={speed} min={.7} max={1.2} step={.05} onChange={setSpeed}/></>}</div>
-          <button onClick={create} disabled={!modelEnabled||!text.trim()||isSubmitting} className="flex items-center gap-2 rounded-xl bg-violet-500 px-6 py-3 font-medium text-white disabled:opacity-40"><Sparkles className="h-4 w-4"/>{isSubmitting?'Submitting…':<>{estimated != null && <span className={shortfall !== null?'font-semibold text-red-950':undefined}>{estimated} cr</span>}Generate speech</>}</button>
+          <button onClick={create} disabled={!modelEnabled||!text.trim()||isSubmitting||generating} className="flex items-center gap-2 rounded-xl bg-violet-500 px-6 py-3 font-medium text-white disabled:opacity-40"><Sparkles className="h-4 w-4"/>{generating?'Generating…':isSubmitting?'Submitting…':<>{estimated != null && <span className={shortfall !== null?'font-semibold text-red-950':undefined}>{estimated} cr</span>}Generate speech</>}</button>
         </div>
         {shortfall !== null && <p role="status" className="mt-2 text-right text-xs font-medium text-red-300">Short by {shortfall} Kie credits. Top up or shorten the text.</p>}
-      </div>}
+      </div>
     </main>
   </div>;
 }

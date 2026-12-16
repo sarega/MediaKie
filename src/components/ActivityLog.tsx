@@ -1,3 +1,4 @@
+import {sortLibrary} from '../models/librarySort';
 import React, { useEffect, useRef, useState } from 'react';
 import {MediaThumbnail} from './MediaThumbnail';
 import { GenerationLog } from '../types';
@@ -58,7 +59,7 @@ export function ActivityLog({onCancelLog, logs, activeLogId, autoplayVideos, onS
 
   return (
     <div className="flex flex-col divide-y divide-neutral-800/50">
-      {logs.slice(0, visibleCount).map((log) => {
+      {sortLibrary(logs,'newest',log=>({date:log.timestamp,type:log.type})).slice(0, visibleCount).map((log) => {
         const isSourceMedia = log.type === 'image' || log.type === 'video';
 
         return (

@@ -19,6 +19,7 @@ export function ProductionStudio({projectId,logs,onGenerate,editOnly=false}:Prop
   const [data,setData] = useState<ProductionLibrary>();
   const [studio,setStudio] = useState<StudioData>(emptyStudio);
   const [tab,setTab] = useState(editOnly ? 'Edit' : 'Board');
+  useEffect(()=>{if(editOnly)setTab('Edit');},[editOnly]);
   const [selected,setSelected] = useState('');
   const [checked,setChecked] = useState<string[]>([]);
   const [error,setError] = useState('');

@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import {archiveGenerationSettings,legacyGenerationSettings} from '../src/models/generationRecipe';
+import {MODEL_REGISTRY} from '../src/models/registry';
+import {remixDraft,remixWorkflow} from '../src/models/creationDraft';
+import {sortLibrary} from '../src/models/librarySort';
+import {localMediaUrls} from '../src/models/assets';
+import type {GenerationLog} from '../src/types';
+
+const model=MODEL_REGISTRY.find(m=>m.id==='happywan/video')!;
+assert.ok(model);
+const local='/projects/test/library/already.png';
+let calls:string[]=[];
+const archive=async(url:string,kind?:string)=>{calls.push(url);return '/projects/test/library/'+calls.length+'.'+(kind==='video'?'mp4':kind==='audio'?'wav':'png');};
+const recipe=await archiveGenerationSettings(model,{first_frame_url:'blob:frame',last_frame_url:local,duration:8,output_format:'mp4',__policy:'manual',__provider:'kie',__onJobCreated:()=>{}},'exact\nmultiline prompt',undefined,undefined,'frames',archive);
+assert.equal(recipe.prompt,'exact\nmultiline prompt');
+assert.equal(recipe.first_frame_url,'/projects/test/library/1.png');
+assert.equal(recipe.last_frame_url,local);
+assert.equal(recipe.duration,8);
+assert.equal(recipe.__onJobCreated,undefined);
+assert.deepEqual(calls,['blob:frame']);
+assert.equal(remixWorkflow(model,recipe),'frames');
+const restored=remixDraft(model,'frames',JSON.parse(JSON.stringify(recipe)));
+assert.equal(restored.first_frame_url,recipe.first_frame_url);
+assert.equal(restored.last_frame_url,local);
+const refs=await archiveGenerationSettings(model,{reference_image_urls:['blob:image',local,'blob:image'],reference_video_urls:['https://example.test/video.mp4'],reference_audio_urls:['blob:audio']},'refs',undefined,undefined,'reference',archive);
+assert.deepEqual(refs.reference_image_urls,['/projects/test/library/2.png',local,'/projects/test/library/2.png']);
+assert.equal(refs.reference_video_urls[0],'/projects/test/library/3.mp4');
+assert.equal(refs.reference_audio_urls[0],'/projects/test/library/4.wav');
+assert.equal(localMediaUrls(refs).length,5);
+const generic=await archiveGenerationSettings(model,{},'generic','blob:generic','blob:video','image-to-video',archive);
+assert.equal(generic.__sourceImage,'/projects/test/library/5.png');
+assert.equal(generic.__sourceVideo,'/projects/test/library/6.mp4');
+assert.deepEqual(legacyGenerationSettings({settingsSnapshot:recipe} as GenerationLog,model),recipe);
+const items=[{date:'2026-12-11',type:'video',model:'B'},{date:'2026-12-16',type:'image',model:'A'},{date:'2026-12-15',type:'video',model:'A'}];
+assert.deepEqual(sortLibrary(items,'newest',x=>x),[items[1],items[2],items[0]]);
+assert.deepEqual(sortLibrary(items,'oldest',x=>x),items.slice().sort((a,b)=>a.date.localeCompare(b.date)));
+assert.deepEqual(sortLibrary(items,'model',x=>x),[items[1],items[2],items[0]]);
+assert.deepEqual(sortLibrary(items,'type',x=>x),[items[1],items[2],items[0]]);
+console.log('Generation recipe, durable source slots, reference archive deduplication and Library sort passed.');
+
+const {installProductionLibrary}=await import('../providers/production-library');
+const fs=await import('node:fs/promises');
+const path=await import('node:path');
+const dir=await fs.mkdtemp('/tmp/mediakie-recipe-');
+try {
+  const app={get(){},post(){},patch(){},put(){},delete(){},use(){}} as any;
+  const library=installProductionLibrary(app,{projectDir:()=>dir,libraryDir:()=>dir,libraryUrl:(_id,name)=>'/projects/test/library/'+name} as any);
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==','base64');
+  const one=await library.archiveReference('test',png,'image/png');
+  const two=await library.archiveReference('test',png,'image/png');
+  assert.equal(one,two);
+  assert.deepEqual(await fs.readFile(path.join(dir,path.basename(one))),png);
+  assert.equal((await fs.readdir(dir)).length,1);
+  await assert.rejects(library.archiveReference('test',Buffer.from('invalid'),'image/png'));
+  console.log('Real archived reference bytes and content deduplication verified.');
+}finally{await fs.rm(dir,{recursive:true,force:true});}

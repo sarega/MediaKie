@@ -1,3 +1,4 @@
+import {useWorkspaceText} from '../models/workspaceDraft';
 import {ToggleSwitch} from '../ui/ToggleSwitch';
 import React, {useEffect,useRef,useState} from 'react';
 import {MediaSourcePicker} from './MediaSourcePicker';
@@ -56,13 +57,14 @@ const editable = ['x','y','scale','opacity'] as const;
 
 type Props = {
   key?:string;
+  preserveDraft?:boolean;
   projectId: string;
   logs: GenerationLog[];
   onGenerate: (prompt:string,image?:string,video?:string,params?:Record<string,any>) => Promise<void>;
   isSubmitting: boolean;
 };
 
-export function LayerEditor({projectId,logs,onGenerate,isSubmitting}:Props) {
+export function LayerEditor({projectId,logs,onGenerate,isSubmitting,preserveDraft=false}:Props) {
   const {disabledIds}=useModelManager();
   const allowed=(id:string)=>MODEL_REGISTRY.some(m=>m.id===id&&m.category==='image-to-image'&&modelIsEnabled(m,disabledIds));
   const [state,setState] = useState<LayerProject>(empty);
@@ -72,7 +74,7 @@ export function LayerEditor({projectId,logs,onGenerate,isSubmitting}:Props) {
   const [error,setError] = useState('');
   const [saveError,setSaveError] = useState('');
   const [selected,setSelected] = useState('');
-  const [prompt,setPrompt] = useState('');
+  const [prompt,setPrompt] = useWorkspaceText(preserveDraft?projectId:null,'layers');
   const [resolution,setResolution] = useState('1K');
   const [library,setLibrary] = useState(false);
   const [zoom,setZoom] = useState(1);

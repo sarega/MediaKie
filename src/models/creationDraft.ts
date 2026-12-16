@@ -38,6 +38,7 @@ export function remixDraft(model:AIModel,workflow:Workflow,settings:Record<strin
     const value=isHappyWan(model.id)&&p.key==='output_format'?restoreHappyWanFormat(restored):restoreValue(p,restored);
     if(value!==undefined)draft[p.key]=value;
   }
+  for(const key of ['__inheritedResolution','__inheritedDuration'])if(settings[key]!==undefined)draft[key]=settings[key];
   return draft;
 }
 export function remixWorkflow(model:AIModel,settings:Record<string,any>):Workflow {

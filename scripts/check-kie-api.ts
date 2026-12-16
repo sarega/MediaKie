@@ -269,23 +269,30 @@ for(const id of ['wan/3-0-video','wan/3-0-video-prime']){
 }
 console.log('Wan 3.0 / Prime first-frame payload, resolution casing and media constraints passed.');
 
-{
- const m=model('wan/3-0-video','image-to-video');
+for(const id of ['wan/3-0-video','wan/3-0-video-prime']){
+ const m=model(id,'image-to-video');
  const adapter=kieAdapter(()=> 'fixture');
+ const prompt='Camera remains fixed.\nThe kite moves left, then right. Keep the background unchanged.';
  await assert.rejects(adapter.submit(m.mappings[0],{first_frame_url:'/library/local.png',resolution:'480P'}),/uploaded before submitting/);
  const orig=globalThis.fetch;
  try {
-   globalThis.fetch=async (_url,init)=>{
+   globalThis.fetch=async (url,init)=>{
+      assert.equal(String(url),'https://api.kie.ai/api/v1/jobs/createTask');
       const body=JSON.parse(String(init?.body));
-      assert.equal(body.model,'wan/3-0-video');
+      assert.equal(body.model,id);
+      assert.equal(body.input.prompt,prompt);
       assert.equal(body.input.first_frame_url,image);
       assert.equal(body.input.resolution,'480P');
+      assert.equal(body.input.reference_image_urls,undefined);
       return new Response(JSON.stringify({code:200,data:{taskId:'wan30-fixture'}}),{status:200});
    };
-   const input=prepareKieInput(m,{prompt:'A kite moves',resolution:'480p',duration:10,__sourceImage:image});
-   assert.equal((await adapter.submit(m.mappings[0],input)).taskId,'wan30-fixture');
+   for(const frame of [{__sourceImage:image},{first_frame_url:image}]){
+     const input=prepareKieInput(m,{prompt,resolution:'480p',duration:10,...frame});
+     assert.equal((await adapter.submit(m.mappings[0],input)).taskId,'wan30-fixture');
+   }
  }finally{globalThis.fetch=orig;}
 }
+console.log('Wan 3.0 / Prime exact multiline prompt and first frame in the outgoing JSON passed.');
 
 {
  const t=model('pixverse-v7/text-to-video'),i=model('pixverse-v7/image-to-video'),r=model('pixverse-v7/reference-to-video');

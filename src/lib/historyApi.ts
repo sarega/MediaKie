@@ -9,7 +9,7 @@ export const createHistoryApi = () => {
     queue = queued.catch(() => {});
     return queued;
   };
-  const url = (path: string) => new URL(path, window.location.origin).toString();
+  const url = (path: string) => new URL(path, window.location.href).toString();
 
   const saveLog = (projectId: string, log: GenerationLog) => enqueue(async () => {
     const response = await fetch(url(`/api/projects/${encodeURIComponent(projectId)}/history/${encodeURIComponent(log.id)}`), {

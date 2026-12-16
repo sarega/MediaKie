@@ -41,6 +41,17 @@ try {
   const libraryFile = path.join(directory, 'data','projects',project.id,'production.json');
   let data = (await request(api + '/production')).body;
   assert.equal(data.schemaVersion, 1); assert.equal(data.revision, 0); assert.deepEqual(data.assets, []);
+  const archiveInput = async (buffer,mime='image/png')=>{
+    const response=await fetch(base+api+'/generation-reference',{method:'POST',headers:{'Content-Type':mime},body:buffer});
+    return {status:response.status,body:await response.json()};
+  };
+  assert.equal((await archiveInput(Buffer.from('invalid'))).status,400);
+  const archived=await archiveInput(png);
+  assert.equal(archived.status,200);
+  assert.equal((await archiveInput(png)).body.url,archived.body.url);
+  assert.deepEqual(Buffer.from(await (await fetch(base+archived.body.url)).arrayBuffer()),png);
+  assert.deepEqual((await request(api+'/production')).body.assets,[],'Archived reference does not clutter visible results');
+  assert.equal((await request(api+'/generation-reference-url',{url:'http://127.0.0.1/private.png',type:'image'})).status,500);
   const importMedia = async (buffer, mime, revision = data.revision, name = 'reference.png') => {
     const response = await fetch(base + api + '/assets/import', {method:'POST', headers:{'Content-Type':mime, 'X-File-Name':encodeURIComponent(name),'X-Library-Revision':String(revision)}, body:buffer});
     return {status:response.status, body:await response.json()};
