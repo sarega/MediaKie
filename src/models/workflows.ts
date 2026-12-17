@@ -1,7 +1,7 @@
 import {decompositionModelId} from './december';
 import type {AIModel} from '../types';
 export type Workflow = 'all'|'text-to-image'|'image-to-image'|'image-edit'|'text-to-video'|'image-to-video'|'text-to-speech'|'reference'|'frames'|'video-to-video'|'extend'|'tools'|'image-to-3d'|'mesh-to-texture';
-export const WORKFLOWS: {id:Workflow;label:string;hint:string;modality:'image'|'video'|'audio'|'all'}[] = [
+export const WORKFLOWS: {id:Workflow;label:string;hint:string;modality:'image'|'video'|'audio'|'3d'|'all'}[] = [
  {id:'all',label:'All workflows',hint:'Browse every workflow',modality:'all'},
  {id:'text-to-image',label:'Text → Image',hint:'Describe the image you want to create.',modality:'image'},
  {id:'image-to-image',label:'Image → Image',hint:'Add an image to transform or use as a visual reference.',modality:'image'},
@@ -13,8 +13,8 @@ export const WORKFLOWS: {id:Workflow;label:string;hint:string;modality:'image'|'
  {id:'frames',label:'First + Last Frame',hint:'Add a starting frame and an ending frame to guide the transition.',modality:'video'},
  {id:'video-to-video',label:'Video → Video',hint:'Add a source clip to transform.',modality:'video'},
  {id:'extend',label:'Extend video',hint:'Continue an existing clip or provider task.',modality:'video'},
- {id:'image-to-3d',label:'Image → 3D',hint:'Supply a front image and optional additional views.',modality:'image'},
- {id:'mesh-to-texture',label:'Mesh → Texture',hint:'Supply an untextured GLB and photos of the same object.',modality:'image'},
+ {id:'image-to-3d',label:'Image → 3D',hint:'Supply a front image and optional additional views.',modality:'3d'},
+ {id:'mesh-to-texture',label:'Mesh → Texture',hint:'Supply an untextured GLB and photos of the same object.',modality:'3d'},
  {id:'tools',label:'Upscale / Tools',hint:'Utilities such as upscaling and background removal.',modality:'all'},
 ];
 export function primaryWorkflow(model:AIModel): Workflow {

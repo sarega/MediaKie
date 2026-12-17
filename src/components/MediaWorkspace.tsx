@@ -1,4 +1,5 @@
 import {useWorkspaceText} from '../models/workspaceDraft';
+import {sectionForModel} from '../models/preferences';
 import {isSeed3d,isKling45,seed3dMeshId} from '../models/dec17';
 import {isPixverse7,pixverse7Kind,pixverse7Media,pixverse7FileType} from '../models/pixverse7';
 import {ToggleSwitch} from '../ui/ToggleSwitch';
@@ -789,7 +790,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
           )}
           <div className="min-w-0">
           <h2 className="max-w-[48vw] truncate text-sm sm:text-base font-semibold tracking-tight text-neutral-100 sm:max-w-none">
-            {showControls?(selectedModel.category.includes('video')?'Video workspace':'Image workspace'):selectedModel.name}
+            {showControls?(isSeed3d(selectedModel.id)?'3D workspace':selectedModel.category.includes('video')?'Video workspace':'Image workspace'):selectedModel.name}
           </h2>
           </div>
         </div>
@@ -814,6 +815,9 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
           <div className="flex min-h-11 shrink-0 items-center justify-between border-b border-neutral-800 px-3 py-2"><h3 className="text-sm font-semibold text-neutral-200">Create</h3><span className="text-xs text-neutral-400">{selectedModel.provider || modelVendor(selectedModel)}</span></div>
           <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-3 custom-scrollbar" data-testid="generation-input-scroll">
             <div className="flex flex-col gap-3">
+          {isSeed3d(selectedModel.id)&&<div role="group" aria-label="3D workflows" className="grid grid-cols-2 gap-2">
+            {WORKFLOWS.filter(w=>w.modality==='3d').map(w=><button key={w.id} type="button" aria-pressed={workflow===w.id} disabled={!enabledModels(disabledIds).some(m=>supportsWorkflow(m,w.id))} onClick={()=>{onWorkflowChange(w.id);setShowInputSettings(true);}} className={cn('rounded-xl border px-3 py-3 text-left text-sm disabled:opacity-40',workflow===w.id?'border-violet-400/60 bg-violet-500/15 text-violet-200':'border-neutral-700 text-neutral-300 hover:bg-neutral-800')}>{w.label}</button>)}
+          </div>}
           <ComposerControls part="model" visible={visible} showQuickParameters={showInputSettings} model={selectedModel} workflow={workflow} onSelectModel={onSelectModel} values={displayedParams} onChange={(key,value)=>setParamValues(current=>({...current,[key]:value}))} onModels={()=>onOpenModelPane?.()} onMore={()=>setShowSettings(true)} policy={policy} onPolicy={setPolicy} provider={provider} onProvider={setProvider}/>
               {!isSeed3d(selectedModel.id)&&<><label htmlFor={controlsId+'-prompt'} className="text-xs font-medium text-neutral-300">Prompt</label>
             <div className="w-full min-h-[100px] relative rounded-xl border border-neutral-700/50 bg-neutral-950 flex focus-within:ring-2 ring-indigo-500/50 focus-within:border-indigo-500/50 transition-all">
@@ -854,7 +858,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
           {referenceError && <p role="alert" className="text-xs text-red-300">{referenceError}</p>}
           <div id={inputSettingsId} hidden={!showInputSettings}>
           <div className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1"><label className="flex items-center justify-between gap-2 text-xs text-neutral-400">Workflow <select aria-label="Generation workflow" value={workflow} onChange={e=>onWorkflowChange(e.target.value as Workflow)} className="min-w-0 rounded-lg border border-violet-500/30 bg-neutral-950 px-2 py-2 text-violet-200">{WORKFLOWS.filter(w=>w.id!=='all'&&(w.modality==='all'||w.modality===(selectedModel.category.includes('video')?'video':'image'))&&enabledModels(disabledIds).some(m=>m.category.includes('video')===selectedModel.category.includes('video')&&supportsWorkflow(m,w.id))).map(w=><option key={w.id} value={w.id}>{w.label}</option>)}</select></label><span className="text-xs text-neutral-500">{WORKFLOWS.find(w=>w.id===workflow)?.hint}</span></div>
+          <div className="flex flex-col gap-1">{!isSeed3d(selectedModel.id)&&<label className="flex items-center justify-between gap-2 text-xs text-neutral-400">Workflow <select aria-label="Generation workflow" value={workflow} onChange={e=>onWorkflowChange(e.target.value as Workflow)} className="min-w-0 rounded-lg border border-violet-500/30 bg-neutral-950 px-2 py-2 text-violet-200">{WORKFLOWS.filter(w=>w.id!=='all'&&(w.modality==='all'||w.modality===sectionForModel(selectedModel))&&enabledModels(disabledIds).some(m=>sectionForModel(m)===sectionForModel(selectedModel)&&supportsWorkflow(m,w.id))).map(w=><option key={w.id} value={w.id}>{w.label}</option>)}</select></label>}<span className="text-xs text-neutral-500">{WORKFLOWS.find(w=>w.id===workflow)?.hint}</span></div>
           {isMiniMaxH3 && <div className="rounded-xl border border-violet-500/25 bg-violet-500/5 p-3">
             <div className="flex flex-wrap items-center gap-3">
               <span className="flex items-center gap-1.5 text-xs font-medium text-violet-200"><Sparkles className="h-3.5 w-3.5"/>H3 Prompt Director</span>
@@ -1255,7 +1259,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                 <>
                   <Sparkles className="w-4 h-4" />
                   {totalCredits != null && <span className={shortfall !== null?'font-semibold text-red-300':undefined}>{totalCredits} cr</span>}
-                  {h3PromptMode==='compare'&&isMiniMaxH3?'Generate A/B':'Generate'}
+                  {h3PromptMode==='compare'&&isMiniMaxH3?'Generate A/B':isSeed3d(selectedModel.id)?'Generate 3D':'Generate'}
                 </>
               )}
             </button>

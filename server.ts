@@ -1,3 +1,5 @@
+import {appVersion} from './src/models/appVersion';
+import {MODEL_REGISTRY} from './src/models/registry';
 import {happyWanUpload} from './providers/kie-upload';
 import {createHash} from 'node:crypto';
 import express from 'express';
@@ -265,6 +267,10 @@ async function startServer() {
     if (origin && origin !== `http://${req.headers.host}` && origin !== `https://${req.headers.host}`) return res.status(403).json({error:'Cross-origin requests are not allowed'});
     if (req.headers['sec-fetch-site'] === 'cross-site') return res.status(403).json({error:'Cross-site requests are not allowed'});
     next();
+  });
+  app.get('/api/app-version', (_req, res) => {
+    const kieEndpointIds = [...new Set(MODEL_REGISTRY.filter(m=>!m.unavailableReason).flatMap(m=>m.mappings.filter(p=>p.provider==='kie').map(p=>p.modelId)))].sort();
+    res.set('Cache-Control', 'no-store').json({version:appVersion,kieEndpointIds});
   });
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ limit: '1mb', extended: false }));

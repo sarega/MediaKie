@@ -1,3 +1,4 @@
+import {appVersion} from '../src/models/appVersion';
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import App from '../src/App';
@@ -10,7 +11,7 @@ const imageModel=MODEL_REGISTRY.find(m=>m.category==='text-to-image'&&!m.unavail
 const videoModel=MODEL_REGISTRY.find(m=>m.id==='wan/3-0-video'&&m.category==='text-to-video')!;
 rememberSelection(localStorage,projectId,'image',{modelKey:modelKey(imageModel),workflow:'text-to-image'});
 rememberSelection(localStorage,projectId,'video',{modelKey:modelKey(videoModel),workflow:'text-to-video'});
-let submitted:any,completed=false;
+let submitted:any,completed=false,serverVersion=appVersion;
 let releaseSubmission:()=>void=()=>{};
 const holdSubmission=new Promise<void>(resolve=>{releaseSubmission=resolve;});
 const imageUrl='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ZkAAAAASUVORK5CYII=';
@@ -19,6 +20,7 @@ globalThis.fetch=async (url,init)=>{
  if(path.endsWith('/api/projects'))return Response.json({projects:[{id:projectId,name:'Workspace regression',updatedAt:new Date().toISOString()}],defaultProjectId:projectId});
  if(path.endsWith('/history'))return Response.json({logs:[]});
  if(path.endsWith('/api/model-manager'))return Response.json({disabledIds:[]});
+ if(path.endsWith('/api/app-version'))return Response.json({version:serverVersion});
  if(path.endsWith('/api/providers'))return Response.json({providers:[{id:'kie',configured:true}],policy:'auto',priority:['kie'],limits:{kie:3,higgsfield:2},maxConcurrent:3,spendCap:null});
  if(path.includes('/catalog-updates'))return Response.json({models:[],supportedIds:[]});
  if(path.includes('/chat/credit'))return Response.json({code:200,data:10000});
@@ -91,5 +93,28 @@ const check=(condition:unknown,message:string)=>{if(!condition)throw Error(messa
  await navigate('Image');Array.from(panel('Image')!.querySelectorAll('button')).find(b=>b.textContent==='New creation')!.click();
  await wait(()=>prompt('Image')?.value==='','Explicit new creation should clear only Image');
  await navigate('Video');check(prompt('Video')?.value==='Video draft — distinct text','New Image reset another workspace');
+
+ await navigate('Home');check(host.textContent?.includes('Create 3D'),'Home lacks 3D creation entry');
+ await navigate('3D');
+ const workflowButton=(label:string)=>Array.from(panel('3D')!.querySelectorAll<HTMLButtonElement>('[aria-label="3D workflows"] button')).find(b=>b.textContent===label);
+ await wait(()=>workflowButton('Image → 3D'),'3D workflow missing');
+ check(panel('3D')?.textContent?.includes('3D workspace'),'Wrong 3D workspace title');
+ await wait(()=>panel('3D')?.querySelector('[aria-label="Upload Front view (required)"]'),'Missing required front view input');
+ workflowButton('Mesh → Texture')!.click();
+ await wait(()=>panel('3D')?.querySelector('[aria-label="Upload Untextured GLB (required)"]'),'Mesh upload input missing');
+ check(workflowButton('Mesh → Texture')?.getAttribute('aria-pressed')==='true','Mesh workflow not selected');
+ await navigate('Image');
+ check(!Array.from(panel('Image')!.querySelectorAll('select[aria-label="Generation workflow"] option')).some(o=>o.textContent?.includes('3D')),'3D options leaked into Image');
+ await navigate('3D');check(workflowButton('Mesh → Texture')?.getAttribute('aria-pressed')==='true','3D selection lost on navigation');
+ const versionButton=host.querySelector<HTMLButtonElement>('button[aria-label="Application version"]');
+ check(versionButton?.textContent==='v'+appVersion,'Missing sidebar app version');
+ versionButton!.click();
+ const versionPanel=()=>host.querySelector('[aria-label="Settings"] [aria-label="Application version"]');
+ await wait(()=>versionPanel()?.textContent?.includes('App and server versions match.'),'Matching version indicator missing');
+ check(versionPanel()?.textContent?.includes('App version v'+appVersion),'Settings frontend version missing');
+ host.querySelector<HTMLButtonElement>('button[aria-label="Close settings"]')!.click();
+ await wait(()=>!versionPanel(),'Settings did not close');
+ serverVersion='0.0.0';versionButton!.click();
+ await wait(()=>versionPanel()?.textContent?.includes('Version mismatch.'),'Version mismatch warning missing');
  document.body.innerText='WORKSPACE_NAV_PASS';
 })().catch(e=>document.body.innerText='WORKSPACE_NAV_FAIL '+(e?.stack||e));

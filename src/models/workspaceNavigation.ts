@@ -1,10 +1,10 @@
 import {useEffect,useRef,useState} from 'react';
 import type {StudioSection} from './preferences';
 
-export const workspacePages=['Home','Image','Image Editor','Video','Video Editor','Audio','Layers','Studio','Library','Projects'] as const;
+export const workspacePages=['Home','Image','Image Editor','Video','Video Editor','Audio','3D','Layers','Studio','Library','Projects'] as const;
 export type WorkspacePage=typeof workspacePages[number];
-export const creationSection=(page:string):StudioSection|undefined=>page==='Image'?'image':page==='Video'?'video':page==='Audio'?'audio':undefined;
-export const workspacePage=(section:StudioSection):WorkspacePage=>section==='image'?'Image':section==='video'?'Video':'Audio';
+export const creationSection=(page:string):StudioSection|undefined=>page==='Image'?'image':page==='Video'?'video':page==='Audio'?'audio':page==='3D'?'3d':undefined;
+export const workspacePage=(section:StudioSection):WorkspacePage=>section==='image'?'Image':section==='video'?'Video':section==='3d'?'3D':'Audio';
 export const pageFromHash=(hash:string):WorkspacePage=>{
  try{const page=decodeURIComponent(hash.replace(/^#workspace=/,''));return workspacePages.includes(page as WorkspacePage)?page as WorkspacePage:'Home';}catch{return 'Home';}
 };

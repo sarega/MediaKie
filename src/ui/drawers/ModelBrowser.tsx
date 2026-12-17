@@ -4,19 +4,19 @@ import {Star} from 'lucide-react';
 import {MODEL_REGISTRY,defaultsFor,estimateCost,type RegistryModel} from '../../models/registry';
 import {WORKFLOWS,primaryWorkflow,supportsWorkflow,type Workflow} from '../../models/workflows';
 import {modelVendor} from '../../models/vendors';
-import {favoriteModels,modelKey,toggleFavoriteModel} from '../../models/preferences';
+import {favoriteModels,modelKey,toggleFavoriteModel,sectionForModel} from '../../models/preferences';
 export function ModelBrowser({onSelect,onClose,modality,initialWorkflow='all',hasReference=false}:{onSelect:(model:RegistryModel,workflow:Workflow)=>void;onClose:()=>void;modality?:string;initialWorkflow?:Workflow;hasReference?:boolean}) {
  const [query,setQuery]=useState('');
  const [provider,setProvider]=useState('all');
  const [vendor,setVendor]=useState('all');
- const [workflow,setWorkflow]=useState<Workflow>(initialWorkflow);
+ const [workflow,setWorkflow]=useState<Workflow>(modality==='3d'?'all':initialWorkflow);
  const [favorites,setFavorites]=useState(()=>favoriteModels(localStorage));
  const [favoritesOnly,setFavoritesOnly]=useState(false);
  const choices=WORKFLOWS.filter(w=>w.modality==='all'||!modality||w.modality===modality);
  const {disabledIds}=useModelManager();
- const inModality=enabledModels(disabledIds).filter(m=>!modality||(modality==='video'?m.category.includes('video'):modality==='audio'?m.category==='text-to-audio':!m.category.includes('video')&&m.category!=='text-to-audio'));
+ const inModality=enabledModels(disabledIds).filter(m=>!modality||sectionForModel(m)===modality);
  const vendors=[...new Set(inModality.filter(m=>supportsWorkflow(m,'all')).map(modelVendor))].sort();
- const models=inModality.filter(m=>(!favoritesOnly||favorites.has(modelKey(m)))&&supportsWorkflow(m,workflow)&&(provider==='all'||m.mappings.some(p=>p.provider===provider))&&(vendor==='all'||modelVendor(m)===vendor)&&`${m.name} ${m.familyName} ${m.provider} ${modelVendor(m)} ${m.category} ${WORKFLOWS.find(w=>w.id===primaryWorkflow(m))?.label} ${m.mappings.map(p=>p.provider).join(' ')}`.toLowerCase().includes(query.toLowerCase())).sort((a,b)=>modelVendor(a).localeCompare(modelVendor(b))||Number(favorites.has(modelKey(b)))-Number(favorites.has(modelKey(a)))||(a.familyName||a.name).localeCompare(b.familyName||b.name));
+ const models=inModality.filter(m=>(!favoritesOnly||favorites.has(modelKey(m)))&&supportsWorkflow(m,workflow)&&(provider==='all'||m.mappings.some(p=>p.provider===provider))&&(vendor==='all'||modelVendor(m)===vendor)&&`${m.name} ${m.id} ${m.familyName} ${m.provider} ${modelVendor(m)} ${m.category} ${WORKFLOWS.find(w=>w.id===primaryWorkflow(m))?.label} ${m.mappings.map(p=>p.provider+' '+p.modelId).join(' ')}`.toLowerCase().includes(query.toLowerCase())).sort((a,b)=>modelVendor(a).localeCompare(modelVendor(b))||Number(favorites.has(modelKey(b)))-Number(favorites.has(modelKey(a)))||(a.familyName||a.name).localeCompare(b.familyName||b.name));
  return <div className="fixed inset-0 z-50 bg-black/70 p-3 sm:p-10 flex items-center justify-center" role="dialog" aria-modal="true" aria-label="Choose a model" onKeyDown={e=>{if(e.key==='Escape')onClose();}}>
   <div className="w-full max-w-5xl max-h-[90vh] flex flex-col rounded-2xl bg-neutral-900 border border-neutral-700 shadow-2xl p-4 sm:p-5">
    <div className="flex justify-between gap-4 mb-4"><div><h2 className="text-xl font-semibold">Choose a workflow and model</h2><p className="text-neutral-400 text-sm mt-1">{hasReference?'Your image is attached. Choose a compatible model to continue.':'Filter by what you want to create, then choose a model.'}</p></div><button onClick={onClose} aria-label="Close model browser">✕</button></div>

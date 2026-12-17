@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { access, cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -64,6 +64,11 @@ try {
   await started;
   assert.match(startupOutput, /127\.0\.0\.1/);
 
+  const release = await request('/api/app-version');
+  assert.equal(release.response.status, 200);
+  assert.equal(release.response.headers.get('cache-control'),'no-store');
+  assert.equal(release.body.version,JSON.parse(await readFile(path.join(repoDir,'package.json'),'utf8')).version);
+  for(const id of ['ai-music-api/speech','bytedance/seed3d-3-0-image-to-3d','bytedance/seed3d-3-0-mesh-to-texture','happywan/video-prime','kling-4.5-preview/image-to-video','kling-4.5-preview/text-to-video','pixverse-v7/image-to-video','pixverse-v7/reference-to-video','pixverse-v7/text-to-video'])assert.ok(release.body.kieEndpointIds.includes(id),id+' missing from running server');
   const homepage = await request('/');
   assert.equal(homepage.response.status, 200);
   const assetPath = homepage.body.match(/src="([^"]+\.js)"/)?.[1];

@@ -1,10 +1,10 @@
 # Kai Media Studio
 
-Kai Media Studio is a local creative studio for generating images, videos and speech through Kie.ai and Higgsfield, with provider routing and a shared model registry.
+Kai Media Studio is a local creative studio for generating images, videos, speech and 3D models through Kie.ai and Higgsfield, with provider routing and a shared model registry.
 
 ## Creative studio update
 
-Navigation includes Home, Image, Image Editor, Video, Video Editor, Audio, Layers, Studio, Library, Projects and Settings. Create in a compact side-by-side workspace: model search, prompt, inputs and contextual parameters on the left, output preview on the right. Resize or hide the input panel, and open Activity from any page. The layout stacks on narrow screens. The result inspector supports download, remix and compatible image-to-video/reference/edit/frame workflows.
+Navigation includes Home, Image, Image Editor, Video, Video Editor, Audio, 3D, Layers, Studio, Library, Projects and Settings. Create in a compact side-by-side workspace: model search, prompt, inputs and contextual parameters on the left, output preview on the right. Resize or hide the input panel, and open Activity from any page. The layout stacks on narrow screens. The result inspector supports download, remix and compatible image-to-video/reference/edit/frame workflows.
 
 To animate a saved image: open **Library → Images → Animate → I2V**, choose a model from the filtered browser, describe the movement and Generate. **Use as reference** selects reference-to-video instead. You can also select the workflow in the composer and upload a starting image or first/last frames directly.
 
@@ -39,7 +39,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.11.1`
+Current version: `2.11.2`
 
 ## What is included
 
@@ -118,6 +118,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.11.2 — 2026-12-17
+
+- Add a dedicated 3D workspace with Image to 3D and Mesh to Texture, separate model filtering, saved preferences and archive-result restoration.
+- Display the actual frontend version in the sidebar and Settings, with the responding server version and mismatch warning.
+- Keep both Seed3D endpoints and all other 2.11.0 integrations; 3D results remain downloadable archives rather than a rigged avatar or live viewer.
 
 ### 2.11.1 — 2026-12-17
 

@@ -46,7 +46,7 @@ export function ModelManager(){
    {(error||state.error)&&<p role="alert" className="text-red-300 text-xs">{error||state.error} <button className={button} onClick={()=>void refreshModelManager()}>Retry</button></p>}
    <div className="flex flex-wrap gap-2">
     <input aria-label="Search installed models" placeholder="Search model or endpoint…" className="flex-1 min-w-40 rounded-lg bg-neutral-950 border border-neutral-700 p-2" value={query} onChange={e=>setQuery(e.target.value)}/>
-    <select aria-label="Model modality" className="rounded bg-neutral-950 p-2" value={modality} onChange={e=>setModality(e.target.value)}>{['all','image','video','audio'].map(v=><option key={v} value={v}>{v==='all'?'All types':v}</option>)}</select>
+    <select aria-label="Model modality" className="rounded bg-neutral-950 p-2" value={modality} onChange={e=>setModality(e.target.value)}>{['all','image','video','audio','3d'].map(v=><option key={v} value={v}>{v==='all'?'All types':v==='3d'?'3D':v}</option>)}</select>
     <select aria-label="Model company" className="rounded bg-neutral-950 p-2" value={vendor} onChange={e=>setVendor(e.target.value)}><option value="all">All companies</option>{vendors.map(v=><option key={v}>{v}</option>)}</select>
     <select aria-label="Model availability" className="rounded bg-neutral-950 p-2" value={status} onChange={e=>setStatus(e.target.value)}>{['all','enabled','disabled','unavailable'].map(v=><option key={v} value={v}>{v}</option>)}</select>
    </div>

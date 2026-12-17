@@ -1,3 +1,4 @@
+import {appVersion} from './models/appVersion';
 import {isPixverse7,pixverse7Kind,pixverse7FileType,pixverse7Media} from './models/pixverse7';
 import {validatePixverse7Media} from './models/mediaMetadata';
 import {happyWanFileType,happyWanKind,isHappyWan} from './models/happywan';
@@ -42,7 +43,7 @@ import { Download, Edit3, FolderOpen, PanelRightClose, Plus, Trash2, Wallet, X }
 const arrayUrlParams = new Set(['image_urls', 'input_urls', 'image_input', 'mask_url', 'image_references', 'reference_image_urls', 'reference_video_urls', 'reference_audio_urls', 'video_urls', 'keyframe_urls']);
 type SourceAsset = { id: string; type: 'image' | 'video' | 'audio'; url: string; label?: string; parameterKey?: string; imageRole?: ImageInputRole; replaceInputs?: boolean };
 type CreationState={model:AIModel;workflow:Workflow;revision:number;remix:{id:string;prompt:string;settings:Record<string,any>}|null;source:SourceAsset|null;activeLogId:string|null};
-const creationSections:StudioSection[]=['image','video','audio'];
+const creationSections:StudioSection[]=['image','video','audio','3d'];
 const newCreation=(model:AIModel):CreationState=>({model,workflow:primaryWorkflow(model),revision:0,remix:null,source:null,activeLogId:null});
 type PaneSide = 'left' | 'right';
 
@@ -436,10 +437,11 @@ export default function App() {
         persistedLogSignaturesRef.current = new Map((Array.isArray(data.logs)?data.logs:[]).map((log: GenerationLog) => [log.id, JSON.stringify(log)]));
         setLogs(serverLogs);
         setCreations(current=>Object.fromEntries(creationSections.map(area=>{
-          const draft=current[area];
+          const legacyArchive=serverLogs.find(l=>l.id===current.image.activeLogId&&l.type==='archive');
+          const draft=area==='image'&&legacyArchive?{...current.image,activeLogId:null}:area==='3d'&&legacyArchive&&!current['3d'].activeLogId?{...current['3d'],activeLogId:legacyArchive.id}:current[area];
           const log=serverLogs.find(l=>l.id===draft.activeLogId);
           const model=log&&modelForGeneration(log);
-          if(!log||!model||!log.settingsSnapshot?.__recipeVersion)return [area,draft];
+          if(!log||!model||sectionForModel(model)!==area||!log.settingsSnapshot?.__recipeVersion)return [area,draft];
           const settings=legacyGenerationSettings(log,model);
           return [area,{...draft,model,workflow:remixWorkflow(model,settings),remix:{id:crypto.randomUUID(),prompt:readWorkspaceDraft(projectId,area,'text')||log.enhancedPrompt||log.prompt,settings}}];
         })) as Record<StudioSection,CreationState>);
@@ -573,7 +575,7 @@ export default function App() {
 
   const useAsSource = (asset: { type: 'image' | 'video'; url: string; label?: string }) => {
     if (asset.type === 'image') {setTransferImage(asset.url); setRightPaneOpen(false); return;}
-    setPage(asset.type==='video'?'Video':selectedModel.category.includes('video')?'Video':'Image');
+    setPage(asset.type==='video'?'Video':workspacePage(sectionForModel(selectedModel)));
     setSourceAsset({ ...asset, id: crypto.randomUUID() });
     setRightPaneOpen(false);
   };
@@ -1181,11 +1183,11 @@ export default function App() {
   };
 
   const chooseWorkflow = (next:Workflow, openBrowser = false) => {
-    const candidates=availableModels.filter(m=>supportsWorkflow(m,next)&&!m.unavailableReason&&(next!=='tools'||m.category.includes('video')===selectedModel.category.includes('video')));
+    const candidates=availableModels.filter(m=>supportsWorkflow(m,next)&&!m.unavailableReason&&(next!=='tools'||sectionForModel(m)===sectionForModel(selectedModel)));
     const currentCompatible = candidates.find(m=>modelKey(m)===modelKey(selectedModel));
     const candidate=currentCompatible||candidates.find(m=>m.familyId&&m.familyId===selectedModel.familyId)||candidates.find(m=>m.provider===selectedModel.provider)||candidates[0];
     if(!candidate)return;
-    if(candidate){selectModel(candidate,next);setPage(candidate.category==='text-to-audio'?'Audio':candidate.category.includes('video')?'Video':'Image');}
+    if(candidate){selectModel(candidate,next);setPage(workspacePage(sectionForModel(candidate)));}
     if(next==='text-to-video'||next==='text-to-image')setSourceAsset(null);
     else if(candidate&&!currentCompatible&&sourceAsset?.type==='image') {
       const role = next === 'reference' ? 'reference' : sourceAsset.imageRole === 'last' || imageInputRole(sourceAsset.parameterKey || '') === 'last' ? 'last' : 'first';
@@ -1216,7 +1218,7 @@ export default function App() {
     const candidate = accepts(selectedModel) ? selectedModel : availableModels.find(accepts);
     if (!candidate) {alert(`No enabled model accepts ${asset.kind} inputs.`); return;}
     const parameter = candidate.params?.find(p => p.type === 'file' && p.accept?.includes(asset.kind));
-    resetCreation(sectionForModel(candidate));selectModel(candidate); setPage(candidate.category.includes('video') ? 'Video' : 'Image');
+    resetCreation(sectionForModel(candidate));selectModel(candidate); setPage(workspacePage(sectionForModel(candidate)));
     setSourceAsset({id:crypto.randomUUID(), type:asset.kind, url:asset.url, label:asset.name,
       parameterKey: asset.kind === 'audio' || !(asset.kind === 'image' ? candidate.supportsImageUpload : candidate.supportsVideoUpload) ? parameter?.key : undefined});
     setInspected(null);
@@ -1227,11 +1229,11 @@ export default function App() {
     if(changed){
       const role=sourceAsset?.imageRole || (sourceAsset?.parameterKey ? imageInputRole(sourceAsset.parameterKey) : undefined);
       const target=role ? imageDestination(model,role) : undefined;
-      const canTransfer=sourceAsset?.type==='image' && (target ? target.workflow===nextWorkflow : !role && ['image-to-image','image-edit','image-to-video','reference','frames'].includes(nextWorkflow) && !!(firstImageParameter(model,nextWorkflow)||model.supportsImageUpload));
+      const canTransfer=sourceAsset?.type==='image' && (target ? target.workflow===nextWorkflow : !role && ['image-to-image','image-edit','image-to-video','reference','frames','image-to-3d','mesh-to-texture'].includes(nextWorkflow) && !!(firstImageParameter(model,nextWorkflow)||model.supportsImageUpload));
       updateCreation(sectionForModel(model),current=>({...current,activeLogId:null,source:canTransfer&&sourceAsset?{...sourceAsset,id:crypto.randomUUID(),parameterKey:target?.param?.key||firstImageParameter(model,nextWorkflow)?.key,replaceInputs:false}:null}));
     }
     selectModel(model,nextWorkflow);
-    setPage(model.category === 'text-to-audio' ? 'Audio' : model.category.includes('video') ? 'Video' : 'Image');
+    setPage(workspacePage(sectionForModel(model)));
     closePane('left');
     return true;
   };
@@ -1240,12 +1242,13 @@ export default function App() {
     <div className="flex h-screen bg-neutral-950 text-neutral-100 font-sans overflow-hidden">
       <aside className="flex w-[72px] sm:w-[116px] xl:w-[132px] shrink-0 flex-col border-r border-neutral-800 bg-neutral-900/60 p-1.5 sm:p-2">
         <div className="px-1.5 py-3 text-sm font-semibold text-violet-300"><span className="sm:hidden">Kai</span><span className="hidden sm:inline">Kai Media Studio</span></div>
-        <nav aria-label="Workspaces" className="flex flex-col gap-1 overflow-y-auto min-h-0">{['Home','Image','Image Editor','Video','Video Editor','Audio','Layers','Studio','Library','Projects','Settings'].map(item => <button key={item} onClick={() => {
+        <nav aria-label="Workspaces" className="flex flex-col gap-1 overflow-y-auto min-h-0">{['Home','Image','Image Editor','Video','Video Editor','Audio','3D','Layers','Studio','Library','Projects','Settings'].map(item => <button key={item} onClick={() => {
           if(item==='Image Editor'){openImageEditor();return;}
           if(item === 'Settings') {setShowSettings(true);return;}
-          if(item === 'Image' || item === 'Video' || item === 'Audio')openCreationSection(item.toLowerCase() as StudioSection);else setPage(item as WorkspacePage);
+          if(item === 'Image' || item === 'Video' || item === 'Audio' || item === '3D')openCreationSection(item.toLowerCase() as StudioSection);else setPage(item as WorkspacePage);
         }} aria-current={page===item?'page':undefined} className={`flex items-center justify-between gap-1 text-left rounded-lg px-2 py-2.5 text-xs ${page===item ? 'bg-violet-500/15 text-violet-300':'text-neutral-400 hover:bg-neutral-800'}`}><span>{item}</span>{item!=='Home'&&item!=='Library'&&item!=='Projects'&&item!=='Settings'&&visited.has(item as WorkspacePage)&&<span title={runningWorkspace(item)?'Generating':'Workspace open'} className={`h-2 w-2 shrink-0 rounded-full ${runningWorkspace(item)?'bg-amber-400 animate-pulse':'bg-emerald-400/80'}`}/>} {item==='Settings'&&catalogPending!==null&&catalogPending>0&&<span title={catalogPending+' Kie endpoints not integrated'} className="ml-1 inline-block rounded bg-amber-500/15 px-1 text-[10px] text-amber-300">{catalogPending}</span>}</button>)}</nav>
         <div className="mt-auto space-y-2 pt-2">
+          <button type="button" aria-label="Application version" title="Version and server status" onClick={()=>setShowSettings(true)} className="w-full rounded-lg px-2 py-1 text-left text-xs text-neutral-400 hover:bg-neutral-800">v{appVersion}</button>
           <button type="button" onClick={()=>openPane('right')} className="flex w-full items-center justify-between gap-1 rounded-lg px-2 py-2 text-left text-xs text-neutral-300 hover:bg-neutral-800">Activity {hasGeneratingLogs&&<span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-amber-300">{logs.filter(l=>l.status==='generating').length}</span>}</button>
           <button type="button" onClick={fetchCredits} title={creditError || 'Refresh Kie credit balance'} aria-label="Refresh Kie credit balance" className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-xs text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200">
             <Wallet className="h-4 w-4 shrink-0 text-violet-300"/>
@@ -1255,7 +1258,7 @@ export default function App() {
           <div className="hidden p-2 text-xs text-neutral-500 sm:block">{currentProject?.name || 'Creative workspace'}</div>
         </div>
       </aside>
-      {leftPaneOpen && <ModelBrowser modality={page === 'Image' ? 'image' : page === 'Video' ? 'video' : page === 'Audio' ? 'audio' : undefined} initialWorkflow={workflow} hasReference={!!sourceAsset} onClose={()=>closePane('left')} onSelect={chooseModelFromPicker}/>}
+      {leftPaneOpen && <ModelBrowser modality={creationSection(page)} initialWorkflow={workflow} hasReference={!!sourceAsset} onClose={()=>closePane('left')} onSelect={chooseModelFromPicker}/>}
       {/* Main Workspace */}
       <div className="flex-1 flex flex-col min-w-0 bg-neutral-950 relative">
         {visited.has('Image Editor') && currentProjectId&&loadedProjectId===currentProjectId && <WorkspacePanel key={currentProjectId+':'+imageEditorRevision} name="Image Editor" active={page==='Image Editor'}><ImageEditor preserveDraft projectId={currentProjectId} logs={logs} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,undefined,undefined,'Image Editor')} isSubmitting={isCreateTaskPending} initialSource={editImage}/></WorkspacePanel>}
@@ -1264,7 +1267,7 @@ export default function App() {
         {['Image Editor','Video Editor','Layers','Studio'].includes(page)&&(!currentProjectId||loadedProjectId!==currentProjectId||((page==='Studio'||page==='Video Editor')&&!historyLoaded))&&<p className="p-5">{currentProjectId?'Loading project…':'Open a project to use this editor.'}</p>}
         {['Home','Library','Projects'].includes(page) && <div className="overflow-y-auto flex-1 p-5 sm:p-10">
           <div className="flex items-center justify-between mb-8"><h1 className="text-2xl font-semibold">{page === 'Home' ? 'What will you create today?' : page}</h1><button className="text-sm text-neutral-400" onClick={()=>openPane('right')}>Activity · {logs.filter(l=>l.status==='generating').length}</button></div>
-          {page === 'Home' && <div className="grid sm:grid-cols-3 gap-4 mb-10">{(['Image','Video','Audio'] as const).map(item=><button key={item} className="text-left p-7 rounded-2xl border border-violet-500/20 bg-gradient-to-br from-violet-500/15 to-neutral-900" onClick={()=>openCreationSection(item.toLowerCase() as StudioSection)}><h2 className="text-xl">{visited.has(item)?'Resume':'Create'} {item}</h2><p className="text-sm text-neutral-400 mt-2">{item==='Image'?'Explore a visual idea, edit or build a reference.':item==='Video'?'Bring a scene or still image to life.':'Turn a script into directed speech.'}</p></button>)}</div>}
+          {page === 'Home' && <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-10">{(['Image','Video','Audio','3D'] as const).map(item=><button key={item} className="text-left p-7 rounded-2xl border border-violet-500/20 bg-gradient-to-br from-violet-500/15 to-neutral-900" onClick={()=>openCreationSection(item.toLowerCase() as StudioSection)}><h2 className="text-xl">{visited.has(item)?'Resume':'Create'} {item}</h2><p className="text-sm text-neutral-400 mt-2">{item==='Image'?'Explore a visual idea, edit or build a reference.':item==='Video'?'Bring a scene or still image to life.':item==='3D'?'Generate a 3D model from photos or texture a GLB mesh.':'Turn a script into directed speech.'}</p></button>)}</div>}
           {page === 'Home' && <section className="mb-8"><div className="flex justify-between mb-3"><h2 className="text-neutral-300">Your projects</h2><button className="text-violet-300 text-sm" onClick={()=>setProjectDialog({mode:'create',name:'New project'})}>+ New project</button></div><div className="flex gap-3 flex-wrap">{projects.map(p=><button key={p.id} className={`rounded-lg border px-4 py-3 text-sm ${p.id===currentProjectId?'border-violet-500 text-violet-200':'border-neutral-800'}`} onClick={()=>setCurrentProjectId(p.id)}>{p.name}</button>)}</div></section>}
           {page === 'Projects' && <section><div className="flex items-center justify-between gap-4 mb-5"><div><h2 className="text-lg text-neutral-200">Project backups</h2><p className="text-sm text-neutral-500 mt-1">Export before clearing to keep the project history and original media together.</p></div><button className="rounded-lg bg-violet-500 px-4 py-2 text-sm font-medium text-white hover:bg-violet-400" onClick={()=>setProjectDialog({mode:'create',name:'New project'})}>+ New project</button></div><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{projects.map(project=><article key={project.id} className={`rounded-xl border p-5 ${project.id===currentProjectId?'border-violet-500/70 bg-violet-500/5':'border-neutral-800 bg-neutral-900'}`}><div className="mb-5"><h3 className="font-medium text-neutral-100">{project.name}</h3><p className="mt-1 text-xs text-neutral-500">Updated {new Date(project.updatedAt).toLocaleString()}</p>{project.id===currentProjectId&&<span className="mt-3 inline-block rounded-full bg-violet-500/15 px-2 py-1 text-xs text-violet-300">Open now</span>}</div><div className="grid grid-cols-2 gap-2"><button className="rounded-lg border border-neutral-700 px-3 py-2 text-sm hover:bg-neutral-800" onClick={()=>setCurrentProjectId(project.id)}>Open</button><button className="rounded-lg border border-neutral-700 px-3 py-2 text-sm hover:bg-neutral-800" onClick={()=>setProjectDialog({mode:'rename',name:project.name,projectId:project.id})}><Edit3 className="mr-2 inline h-3.5 w-3.5"/>Rename</button><button className="rounded-lg bg-violet-500/15 px-3 py-2 text-sm text-violet-200 hover:bg-violet-500/25" onClick={()=>handleExportProject(project)}><Download className="mr-2 inline h-3.5 w-3.5"/>Export backup</button><button className="rounded-lg border border-red-500/30 px-3 py-2 text-sm text-red-300 hover:bg-red-500/10" onClick={()=>handleClearProject(project)}><Trash2 className="mr-2 inline h-3.5 w-3.5"/>Clear</button></div></article>)}</div></section>}
           {page === 'Library' && <><h2 className="mb-4 text-neutral-300">Project library</h2>{currentProjectId && loadedProjectId === currentProjectId && historyLoaded ? <div key={currentProjectId}><ProductionLibrary onRemix={restoreGeneration} projectId={currentProjectId} logs={logs} onUse={useProductionAsset} onUseVideoFrame={handleGrabVideoFrame} onHistoryChanged={(serverLogs, changedIds) => {
@@ -1516,7 +1519,7 @@ export default function App() {
         const target = imageDestination(model, role);
         if (!target) return;
         if(modelKey(model)!==modelKey(selectedModel)||target.workflow!==workflow)resetCreation(sectionForModel(model));
-        selectModel(model, target.workflow); setPage(model.category.includes('video') ? 'Video' : 'Image');
+        selectModel(model, target.workflow); setPage(workspacePage(sectionForModel(model)));
         setSourceAsset({id: crypto.randomUUID(), type: 'image', url: transferImage, parameterKey: target.param?.key, imageRole: role, label: role,
           replaceInputs: (isHappyWan(model.id)||model.id==='wan/3-0-video'||model.id==='wan/3-0-video-prime') && role === 'first'});
         updateCreation(sectionForModel(model),current=>({...current,activeLogId:null,remix:null}));

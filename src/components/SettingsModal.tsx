@@ -1,3 +1,4 @@
+import {appVersion} from '../models/appVersion';
 import {ToggleSwitch} from '../ui/ToggleSwitch';
 import React, { useEffect, useState } from 'react';
 import type { AppTheme } from '../types';
@@ -11,6 +12,20 @@ interface Props {
     onSaveSettings: (autoplay: boolean, theme: AppTheme) => void;
 }
 export function SettingsModal({ isOpen, autoplayVideos, theme, onClose, onSaveSettings }: Props) {
+    const [serverVersion,setServerVersion]=useState<string|null>(null);
+    const [versionStatus,setVersionStatus]=useState<'checking'|'ready'|'unavailable'>('checking');
+    useEffect(()=>{
+        if(!isOpen)return;
+        const controller=new AbortController();
+        setServerVersion(null);setVersionStatus('checking');
+        fetch('/api/app-version',{cache:'no-store',signal:controller.signal}).then(async response=>{
+            if(!response.ok)throw new Error('Unavailable');
+            const data=await response.json();
+            if(typeof data.version!=='string'||!data.version)throw new Error('Unavailable');
+            if(!controller.signal.aborted){setServerVersion(data.version);setVersionStatus('ready');}
+        }).catch(()=>{if(!controller.signal.aborted)setVersionStatus('unavailable');});
+        return ()=>controller.abort();
+    },[isOpen]);
     const [tab,setTab]=useState<'general'|'models'>('general');
     const [config, setConfig] = useState<any>(null);
     const [kie, setKie] = useState('');
@@ -65,6 +80,10 @@ export function SettingsModal({ isOpen, autoplayVideos, theme, onClose, onSaveSe
     return <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70" role="dialog" aria-modal="true" aria-label="Settings" onKeyDown={e => { if (e.key === 'Escape')
         onClose(); }}><div className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl border border-neutral-700 bg-neutral-900 p-6">
  <div className="flex justify-between mb-5"><h2 className="text-xl font-semibold">Settings</h2><button autoFocus onClick={onClose} aria-label="Close settings">✕</button></div>
+ <section aria-label="Application version" className="mb-4 shrink-0 rounded-xl border border-neutral-700 bg-neutral-950/60 px-4 py-3 text-sm">
+ <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-semibold text-neutral-200">App version v{appVersion}</span><span className="text-neutral-400">Server version {versionStatus==='checking'?'Checking…':serverVersion?'v'+serverVersion:'Unavailable'}</span></div>
+ <p role="status" className={'mt-1 text-xs '+(versionStatus==='ready'&&serverVersion===appVersion?'text-emerald-300':'text-amber-300')}>{versionStatus==='checking'?'Checking running server…':versionStatus==='unavailable'?'Could not verify server version. The server may need updating.':serverVersion===appVersion?'App and server versions match.':'Version mismatch. Refresh the app or restart the updated server.'}</p>
+ </section>
  <div className="mb-4 flex shrink-0 gap-2 border-b border-neutral-800 pb-3" role="group" aria-label="Settings sections">
  {([{id:'general',label:'General & Providers'},{id:'models',label:'Model Manager'}] as const).map(t=><button key={t.id} type="button" aria-pressed={tab===t.id} onClick={()=>setTab(t.id)} className={'rounded-lg px-4 py-2 text-sm '+(tab===t.id?'bg-violet-500/20 text-violet-200':'text-neutral-400 hover:bg-neutral-800')}>{t.label}</button>)}
  </div>
