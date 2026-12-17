@@ -3,6 +3,8 @@ import {useModelManager,modelIsEnabled} from '../models/modelManager';
 import React, {useEffect, useState} from 'react';
 import {Download, Loader2, Mic2, PanelLeftOpen, PanelRightOpen, Sparkles} from 'lucide-react';
 import {estimateModelCredits,type AIModel,type GenerationLog} from '../types';
+import {speechId,speechVersions} from '../models/dec17';
+import {ToggleSwitch} from '../ui/ToggleSwitch';
 import {creditShortfall} from '../models/creditBalance';
 
 export function AudioWorkspace({remix,projectId,model, creditBalance, latestLog, isSubmitting, onGenerate, onOpenModelPane, onOpenActivityPane, onStartNew}:{
@@ -21,11 +23,20 @@ export function AudioWorkspace({remix,projectId,model, creditBalance, latestLog,
   const [elevenStyle,setElevenStyle]=useState(0);
   const [speed,setSpeed]=useState(1);
   const isGemini=model.id.startsWith('google/gemini');
+  const isSpeech=model.id===speechId;
+  const [customMode,setCustomMode]=useState(false);
+  const [speechVersion,setSpeechVersion]=useState('V6_MINI');
+  const [tone,setTone]=useState('');
+  const [variety,setVariety]=useState('');
+  const [gender,setGender]=useState('');
+  const [background,setBackground]=useState(false);
+  const speechValid=text.trim().length>0&&text.trim().length<=(customMode?5000:3000)&&(!customMode||tone.trim().length<=1000);
   const voiceParam=model.params?.find(p=>p.key===(isGemini?'voice_name':'voice'));
   useEffect(()=>{setVoice(String(voiceParam?.defaultValue||''));},[model.id]);
   useEffect(()=>{
     if(!remix)return;
     const s=remix.settings;setText(remix.prompt);
+    if(isSpeech){setCustomMode(s.customMode===true);setSpeechVersion(speechVersions.includes(s.model)?s.model:'V6_MINI');setTone(typeof s.tone==='string'?s.tone:'');setVariety(s.variety==null?'':String(s.variety));setGender(['f','m'].includes(s.vocalGender)?s.vocalGender:'');setBackground(s.backgroundMusic===true);}
     if(typeof s.voice_name==='string'||typeof s.voice==='string')setVoice(s.voice_name||s.voice);
     if(typeof s.style==='string')setStyle(s.style);
     if(typeof s.style==='number')setElevenStyle(s.style);
@@ -37,7 +48,7 @@ export function AudioWorkspace({remix,projectId,model, creditBalance, latestLog,
   const estimated = estimateModelCredits(model,{prompt:text.trim()});
   const shortfall = creditShortfall('kie',estimated,creditBalance);
   const generating=latestLog?.status==='generating';
-  const create=()=>{if(modelEnabled&&text.trim())onGenerate(text,undefined,undefined,isGemini?{voice_name:voice,style:style.trim(),temperature,__policy:'manual',__provider:'kie'}:{voice,stability,similarity_boost:similarity,style:elevenStyle,speed,__policy:'manual',__provider:'kie'});};
+  const create=()=>{if(modelEnabled&&text.trim()&&(!isSpeech||speechValid))onGenerate(text,undefined,undefined,isSpeech?{customMode,model:speechVersion,...(customMode?{tone:tone.trim(),...(variety!==''?{variety:Number(variety)}:{}),...(gender?{vocalGender:gender}:{}),backgroundMusic:background}:{}),__policy:'manual',__provider:'kie'}:isGemini?{voice_name:voice,style:style.trim(),temperature,__policy:'manual',__provider:'kie'}:{voice,stability,similarity_boost:similarity,style:elevenStyle,speed,__policy:'manual',__provider:'kie'});};
   return <div className="flex min-h-0 flex-1 flex-col">
     <header className="flex items-center justify-between border-b border-neutral-800 px-4 py-3 sm:px-6">
       <div className="flex items-center gap-3"><button onClick={onOpenModelPane} aria-label="Open model pane"><PanelLeftOpen className="h-4 w-4"/></button><div><h1 className="font-semibold">{model.name}</h1><p className="text-xs text-neutral-500">Powered by {model.provider} · text to speech</p></div></div>
@@ -48,19 +59,27 @@ export function AudioWorkspace({remix,projectId,model, creditBalance, latestLog,
       <div aria-label="Audio preview" className="order-first flex min-h-0 min-w-0 flex-1 flex-col justify-center overflow-y-auto p-3 min-[850px]:order-last min-[850px]:p-6">
         {model.description&&<p className="mb-4 text-xs text-neutral-500">{model.description}</p>}
         {generating ? <div className="flex min-h-56 flex-col items-center justify-center gap-3 rounded-2xl border border-neutral-800 bg-neutral-900/50"><Loader2 className="h-8 w-8 animate-spin text-violet-400"/><p>Creating your voice…</p><p className="text-xs text-neutral-500">Using {latestLog.modelName}</p></div>
-        : latestLog?.status==='success'&&latestLog.mediaUrl ? <div className="rounded-2xl border border-violet-500/30 bg-gradient-to-br from-violet-500/10 to-neutral-900 p-6 sm:p-10"><div className="mb-6 flex items-center gap-3"><div className="rounded-full bg-violet-500/20 p-3"><Mic2 className="h-6 w-6 text-violet-300"/></div><div><h2 className="font-medium">Speech ready</h2><p className="text-xs text-neutral-500">{latestLog.modelName}</p></div></div><audio controls className="w-full" src={latestLog.mediaUrl}/><div className="mt-6 flex gap-3"><button onClick={onStartNew} className="rounded-lg border border-neutral-700 px-4 py-2 text-sm">New speech</button><a href={`/api/download?url=${encodeURIComponent(latestLog.mediaUrl)}&filename=${latestLog.id}.mp3`} className="flex items-center gap-2 rounded-lg bg-violet-500 px-4 py-2 text-sm text-white"><Download className="h-4 w-4"/>Download</a></div></div>
+        : latestLog?.status==='success'&&latestLog.mediaUrl ? <div className="rounded-2xl border border-violet-500/30 bg-gradient-to-br from-violet-500/10 to-neutral-900 p-6 sm:p-10"><div className="mb-6 flex items-center gap-3"><div className="rounded-full bg-violet-500/20 p-3"><Mic2 className="h-6 w-6 text-violet-300"/></div><div><h2 className="font-medium">Speech ready</h2><p className="text-xs text-neutral-500">{latestLog.modelName}</p></div></div>{(latestLog.mediaUrls?.length?latestLog.mediaUrls:[latestLog.mediaUrl]).map((url,index)=><div key={url} className="mb-3"><audio controls className="w-full" src={url}/>{latestLog.mediaUrls?.length>1&&<a className="text-xs text-violet-200" href={`/api/download?url=${encodeURIComponent(url)}&filename=${latestLog.id}-${index+1}.mp3`}>Download take {index+1}</a>}</div>)}<div className="mt-6 flex gap-3"><button onClick={onStartNew} className="rounded-lg border border-neutral-700 px-4 py-2 text-sm">New speech</button><a href={`/api/download?url=${encodeURIComponent(latestLog.mediaUrl)}&filename=${latestLog.id}.mp3`} className="flex items-center gap-2 rounded-lg bg-violet-500 px-4 py-2 text-sm text-white"><Download className="h-4 w-4"/>Download</a></div></div>
         : latestLog?.status==='failed' ? <div className="rounded-2xl border border-red-500/30 bg-red-500/5 p-8 text-center"><p>Speech generation failed</p><p className="mt-2 text-sm text-neutral-500">{latestLog.error}</p><button onClick={onStartNew} className="mt-5 rounded-lg border border-neutral-700 px-4 py-2 text-sm">Try again</button></div>
         : <div className="py-12 text-center"><div className="mx-auto mb-4 w-fit rounded-full bg-violet-500/15 p-4"><Mic2 className="h-8 w-8 text-violet-300"/></div><h2 className="text-xl font-medium">Turn writing into a voice</h2><p className="mt-2 text-sm text-neutral-500">Write the script and direct how it should sound.</p></div>}
       </div>
       <div aria-label="Audio input" className="min-h-0 w-full shrink-0 overflow-y-auto border-t border-neutral-800 bg-neutral-900/65 p-3 min-[850px]:order-first min-[850px]:w-[clamp(300px,35%,440px)] min-[850px]:border-r min-[850px]:border-t-0 max-h-[56%] min-[850px]:max-h-none">
-        <label className="text-xs font-medium text-neutral-300">Text to speak<textarea value={text} onChange={e=>setText(e.target.value)} rows={5} placeholder="Write what you want the voice to say…" className="mt-2 w-full resize-y rounded-xl border border-neutral-700 bg-neutral-950 p-4 text-sm outline-none focus:border-violet-500"/></label>
-        <div className={`mt-4 grid gap-3 ${isGemini?'sm:grid-cols-[1fr_2fr]':'sm:grid-cols-2'}`}>
+        <label className="text-xs font-medium text-neutral-300">{isSpeech?(customMode?'Script to speak':'Scene / idea prompt'):'Text to speak'}<textarea aria-label="Speech prompt" maxLength={isSpeech?(customMode?5000:3000):undefined} value={text} onChange={e=>setText(e.target.value)} rows={5} placeholder={isSpeech&&!customMode?'Describe the scene; the model writes the script…':'Write what you want the voice to say…'} className="mt-2 w-full resize-y rounded-xl border border-neutral-700 bg-neutral-950 p-4 text-sm outline-none focus:border-violet-500"/></label>
+        {isSpeech?<div className="mt-4 space-y-3">
+          <div className="flex items-center justify-between gap-2"><span className="text-xs text-neutral-300">Advanced script mode</span><ToggleSwitch label="Advanced script mode" checked={customMode} onChange={setCustomMode}/></div>
+          <label className="block text-xs text-neutral-400">Model<select value={speechVersion} onChange={e=>setSpeechVersion(e.target.value)} className="mt-2 w-full rounded-lg border border-neutral-700 bg-neutral-950 p-2 text-sm">{speechVersions.map(v=><option key={v}>{v}</option>)}</select></label>
+          {customMode&&<><label className="block text-xs text-neutral-400">Tone / style<textarea rows={2} maxLength={1000} value={tone} onChange={e=>setTone(e.target.value)} className="mt-2 w-full rounded-lg border border-neutral-700 bg-neutral-950 p-2 text-sm"/></label>
+          <label className="block text-xs text-neutral-400">Variety<select value={variety} onChange={e=>setVariety(e.target.value)} className="mt-2 w-full rounded-lg border border-neutral-700 bg-neutral-950 p-2 text-sm"><option value="">Provider default</option>{[0,1,2,3,4].map(v=><option key={v} value={v}>{v}</option>)}</select></label>
+          <label className="block text-xs text-neutral-400">Vocal gender<select value={gender} onChange={e=>setGender(e.target.value)} className="mt-2 w-full rounded-lg border border-neutral-700 bg-neutral-950 p-2 text-sm"><option value="">Provider default</option><option value="f">Female</option><option value="m">Male</option></select></label>
+          <ToggleSwitch label="Background music" checked={background} onChange={setBackground}/></>}
+          <p className="text-xs text-neutral-500">{text.length}/{customMode?5000:3000} characters · 12 credits per request</p>
+        </div>:<div className={`mt-4 grid gap-3 ${isGemini?'sm:grid-cols-[1fr_2fr]':'sm:grid-cols-2'}`}>
           <label className="text-xs text-neutral-400">Voice<select value={voice} onChange={e=>setVoice(e.target.value)} className="mt-2 w-full rounded-lg border border-neutral-700 bg-neutral-950 p-3 text-sm text-neutral-100">{voiceParam?.options?.map(option=><option key={String(option.value)} value={option.value}>{option.label}</option>)}</select></label>
           {isGemini&&<label className="text-xs text-neutral-400">Speaking style<input value={style} onChange={e=>setStyle(e.target.value)} placeholder="Calm, intimate, slow, with gentle pauses…" className="mt-2 w-full rounded-lg border border-neutral-700 bg-neutral-950 p-3 text-sm text-neutral-100"/></label>}
-        </div>
+        </div>}
         <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
-          <div className="flex flex-wrap gap-5">{isGemini?<Range label="Creativity" value={temperature} min={0} max={2} step={.1} onChange={setTemperature}/>:<><Range label="Stability" value={stability} onChange={setStability}/><Range label="Similarity" value={similarity} onChange={setSimilarity}/><Range label="Style" value={elevenStyle} onChange={setElevenStyle}/><Range label="Speed" value={speed} min={.7} max={1.2} step={.05} onChange={setSpeed}/></>}</div>
-          <button onClick={create} disabled={!modelEnabled||!text.trim()||isSubmitting||generating} className="flex items-center gap-2 rounded-xl bg-violet-500 px-6 py-3 font-medium text-white disabled:opacity-40"><Sparkles className="h-4 w-4"/>{generating?'Generating…':isSubmitting?'Submitting…':<>{estimated != null && <span className={shortfall !== null?'font-semibold text-red-950':undefined}>{estimated} cr</span>}Generate speech</>}</button>
+          <div className="flex flex-wrap gap-5">{isSpeech?null:isGemini?<Range label="Creativity" value={temperature} min={0} max={2} step={.1} onChange={setTemperature}/>:<><Range label="Stability" value={stability} onChange={setStability}/><Range label="Similarity" value={similarity} onChange={setSimilarity}/><Range label="Style" value={elevenStyle} onChange={setElevenStyle}/><Range label="Speed" value={speed} min={.7} max={1.2} step={.05} onChange={setSpeed}/></>}</div>
+          <button onClick={create} disabled={!modelEnabled||!text.trim()||isSubmitting||generating||isSpeech&&!speechValid} className="flex items-center gap-2 rounded-xl bg-violet-500 px-6 py-3 font-medium text-white disabled:opacity-40"><Sparkles className="h-4 w-4"/>{generating?'Generating…':isSubmitting?'Submitting…':<>{estimated != null && <span className={shortfall !== null?'font-semibold text-red-950':undefined}>{estimated} cr</span>}Generate speech</>}</button>
         </div>
         {shortfall !== null && <p role="status" className="mt-2 text-right text-xs font-medium text-red-300">Short by {shortfall} Kie credits. Top up or shorten the text.</p>}
       </div>

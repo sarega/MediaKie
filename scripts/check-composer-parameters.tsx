@@ -111,7 +111,9 @@ async function run() {
     throw new Error('Estimate or submission preview included hidden reference media');
   drawer()!.querySelector<HTMLButtonElement>('[aria-label="Close parameters"]')!.click();
   await until(() => !drawer(),'Advanced drawer did not close');
-  Array.from(host.querySelectorAll('button')).find(el => el.textContent?.trim().endsWith('Generate'))!.click();
+  const readyI2V=()=>Array.from(host.querySelectorAll('button')).find(el => !el.disabled && el.textContent?.trim().endsWith('Generate'));
+  await until(()=>readyI2V()&&estimateInput?.duration===5,'Updated I2V estimate did not become ready');
+  readyI2V()!.click();
   await until(() => submitted,'I2V generation did not submit');
   for (const input of [submitted,estimateInput]) {
     if (input?.first_frame_url !== capturedFrame || input.reference_task_type !== 'auto' ||
@@ -149,7 +151,7 @@ async function run() {
     .find(el => !el.disabled && el.textContent?.trim().endsWith('Generate'));
   for (const target of ['happywan','prime'] as const) {
     switchFixture('grok');
-    await until(() => host.querySelector('h2')?.textContent?.includes('Grok'),'Grok composer did not open');
+    await until(() => host.querySelector('button[aria-label="Choose model: Grok Imagine I2V"]'),'Grok composer did not open');
     switchFixture(target);
     await until(() => host.querySelector('img[alt="First frame 1"]')?.getAttribute('src') === capturedFrame,
       'Captured Grok frame did not reach HappyWan');
@@ -163,21 +165,21 @@ async function run() {
       throw new Error('HappyWan transfer submitted media from the previous draft');
   }
   for(const target of ['wan','wan-prime','wan-implicit'] as const){
-    switchFixture('grok');await until(()=>host.querySelector('h2')?.textContent?.includes('Grok'),'Grok composer did not open');
+    switchFixture('grok');await until(()=>host.querySelector('button[aria-label="Choose model: Grok Imagine I2V"]'),'Grok composer did not open');
     switchFixture(target);
     await until(()=>host.querySelector('img[alt="First frame 1"]')?.getAttribute('src')===capturedFrame,'Captured frame did not appear in Wan first-frame slot');
     if(host.querySelector('img[alt="Upload"]')||host.querySelector('input[aria-label="Upload Reference Images"]'))throw new Error('Wan first frame leaked into generic input/reference mode');
     submitted=undefined;await until(()=>estimateInput?.first_frame_url===capturedFrame&&generate(),'Wan estimate missing captured frame');generate()!.click();await until(()=>submitted,'Wan did not submit');
     if(genericSource.some(Boolean)||submitted?.first_frame_url!==capturedFrame||submitted?.reference_image_urls)throw new Error('Wan frame not submitted as named first frame');
   }
-  switchFixture('grok');await until(()=>host.querySelector('h2')?.textContent?.includes('Grok'),'Grok composer did not open');
+  switchFixture('grok');await until(()=>host.querySelector('button[aria-label="Choose model: Grok Imagine I2V"]'),'Grok composer did not open');
   switchFixture('pv7');await until(()=>host.querySelector('img[alt="First frame 1"]')?.getAttribute('src')===capturedFrame,'PixVerse V7 captured first frame not visible');
   switchFixture('pv7-next');await until(()=>host.querySelector('img[alt="First frame 1"]')?.getAttribute('src')===nextFrame,'PixVerse V7 first frame did not replace');
   submitted=undefined;await until(()=>estimateInput?.image_urls?.[0]===nextFrame&&generate(),'PixVerse V7 estimate missing source');generate()!.click();await until(()=>submitted,'PixVerse V7 submission missing');
   if(submitted?.image_urls?.length!==1||submitted.image_urls[0]!==nextFrame||genericSource.some(Boolean)||submitted.aspect_ratio!==undefined)throw new Error('PixVerse V7 I2V incorrect frame or ratio');
   switchFixture('pv7-fusion');await until(()=>['images','videos','audio'].every(kind=>host.querySelector('input[aria-label="Upload Reference '+kind+'"]')),'Fusion reference slots not visible');
   await until(()=>host.textContent?.includes('@Image1'),'Fusion reference names not visible');
-  switchFixture('happywan');await until(()=>host.querySelector('h2')?.textContent?.includes('HappyWan'),'HappyWan composer did not return');
+  switchFixture('happywan');await until(()=>host.querySelector('button[aria-label="Choose model: HappyWan"]'),'HappyWan composer did not return');
   findButton('New creation')!.click();
   await until(()=>host.querySelector('textarea')?.value==='' && !host.querySelector('img[alt="First frame 1"]') &&
     estimateInput?.first_frame_url===undefined && estimateInput?.reference_image_urls===undefined &&

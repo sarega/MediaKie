@@ -1,4 +1,5 @@
 import {useWorkspaceText} from '../models/workspaceDraft';
+import {isSeed3d,isKling45,seed3dMeshId} from '../models/dec17';
 import {isPixverse7,pixverse7Kind,pixverse7Media,pixverse7FileType} from '../models/pixverse7';
 import {ToggleSwitch} from '../ui/ToggleSwitch';
 import {isWan30,wan30MediaForWorkflow,wan30WorkflowInput} from '../models/wan30';
@@ -115,6 +116,12 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const displayedParams = useMemo(()=>happyWan ? {...paramValues,output_format:restoreHappyWanFormat(paramValues.output_format)} : paramValues,[happyWan,paramValues]);
   const generationParams = useMemo(() => {
     if (wan30) return wan30WorkflowInput(paramValues,workflow);
+    if(isSeed3d(selectedModel.id)){
+      const next={...paramValues};
+      if(next.texture===false)delete next.texture_resolution;
+      if(!['high','xhigh','ultra'].includes(next.geometry_quality))delete next.geometry_detail;
+      return next;
+    }
     if (!happyWan) return paramValues;
     const keys = new Set(selectedModel.params.map(param => param.key));
     const modelParams = Object.fromEntries(Object.entries(displayedParams).filter(([key]) => keys.has(key)));
@@ -282,7 +289,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     
     const common={...generationParams,__workflow:workflow,__policy:policy,__provider:provider,__sourceDuration:fileData?.duration,...(pricedMedia?.params === generationParams ? pricedMedia.metadata : {}),__sourceWidth:fileData?.width,__sourceHeight:fileData?.height};
     if(!isMiniMaxH3||h3PromptMode==='original'){
-      await onGenerate(prompt,imageB64,videoB64,{...common,...(isMiniMaxH3?{__h3PromptMode:'original'}:{})});return;
+      await onGenerate(isSeed3d(selectedModel.id)?'':prompt,imageB64,videoB64,{...common,...(isMiniMaxH3?{__h3PromptMode:'original'}:{})});return;
     }
     try{
       const compiled=await compileH3Prompt();
@@ -385,6 +392,17 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
       if (param.accept?.includes('image') && files.some(file=>!file.type.startsWith('image/'))) throw new Error('Choose image files only.');
       if (!param.multiple && files.length>1) throw new Error('This input accepts one file.');
       if (param.multiple && (selectedModel.id==='pixverse-v7/image-to-video'?0:valuesAsArray(paramValues[param.key]).length)+files.length > (param.maxFiles ?? Infinity)) throw new Error(param.name+' can contain at most '+param.maxFiles+' files.');
+      if(isSeed3d(selectedModel.id)||isKling45(selectedModel.id)){
+        const mesh=param.key==='mesh_url';
+        const blobs=await Promise.all(files.map(async f=>{
+          if(!f.size||f.size>(isKling45(selectedModel.id)?30:250)*1024*1024)throw new Error('File exceeds the supported upload size.');
+          if(mesh){const head=new Uint8Array(await f.slice(0,12).arrayBuffer());if(f.name.toLowerCase().endsWith('.glb')===false||head.length!==12||String.fromCharCode(...head.slice(0,4))!=='glTF')throw new Error('Choose a direct GLB file, not a ZIP.');return f.slice(0,f.size,'model/gltf-binary');}
+          if(!['image/jpeg','image/png',...(isSeed3d(selectedModel.id)?['image/webp']:[])].includes(f.type))throw new Error('Choose a JPEG or PNG'+(isSeed3d(selectedModel.id)?' or WebP':'')+' image.');
+          if(isKling45(selectedModel.id)){const bmp=await createImageBitmap(f);const w=bmp.width,h=bmp.height;bmp.close();if(w<300||h<300||w/h<.4||w/h>2.5)throw new Error('Kling frame dimensions must be at least 300 px and ratio 2:5–5:2.');}
+          return f;
+        }));
+        const urls=blobs.map(b=>{const u=URL.createObjectURL(b);referenceBlobs.current.add(u);return u;});if(activeModelKey.current===modelKey)appendParamFiles(param,urls);return;
+      }
       if (!kind) {
         const urls=await Promise.all(files.map(toBase64));
         if (activeModelKey.current===modelKey) appendParamFiles(param,urls);
@@ -393,18 +411,22 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
       const maxMB=pv7?(kind==='image'&&selectedModel.id.endsWith('/reference-to-video')?10:pixverse7Media[kind].maxMB):happyWanMedia[kind].maxMB;
       if (param.multiple && (selectedModel.id==='pixverse-v7/image-to-video'?0:valuesAsArray(paramValues[param.key]).length)+files.length > (param.maxFiles ?? Infinity))
         throw new Error(`${param.name} can contain at most ${param.maxFiles} files. Remove files or select a smaller batch.`);
-      const blobs = files.map(file => {
+      const blobs = await Promise.all(files.map(async file => {
         const format = pv7?pixverse7FileType(kind,file.type,file.name):happyWanFileType(kind,file.type,file.name);
         if (!format) throw new Error(`${file.name} is not a supported ${kind} format.`);
         if (!file.size || file.size > maxMB*1024*1024) throw new Error(`${file.name} must be between 1 byte and ${maxMB} MB.`);
+        if(pv7&&kind==='image'){
+          const bmp=await createImageBitmap(file);const limit=selectedModel.id.endsWith('/reference-to-video')?4096:10000;
+          const tooLarge=bmp.width>limit||bmp.height>limit;bmp.close();if(tooLarge)throw new Error('PixVerse V7 image sides must not exceed '+limit+' px.');
+        }
         return file.type === format ? file : file.slice(0,file.size,format);
-      });
+      }));
       const urls = blobs.map(blob => {
         const url = URL.createObjectURL(blob);
         referenceBlobs.current.add(url);
         return url;
       });
-      appendParamFiles(param,urls);
+      if(activeModelKey.current===modelKey)appendParamFiles(param,urls);
     } catch (error) {setReferenceError(error instanceof Error ? error.message : String(error));}
   }
 
@@ -501,7 +523,8 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const downloadMedia = (url: string, filename: string) => {
     // Determine a basic extension from typical URLs or default to .mp4/.png
     let ext = '';
-    if (url.includes('.mp4')) ext = '.mp4';
+    if (latestLog?.type==='archive') ext='.zip';
+    else if (url.includes('.mp4')) ext = '.mp4';
     else if (url.includes('.webm')) ext = '.webm';
     else if (url.includes('.png')) ext = '.png';
     else if (url.includes('.jpg')) ext = '.jpg';
@@ -586,7 +609,8 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const wan30InputReady = !wan30 || (workflow==='frames' ? Boolean(generationParams.first_frame_url&&generationParams.last_frame_url) : workflow==='image-to-video' ? Boolean(generationParams.first_frame_url) : workflow==='reference' ? Boolean(generationParams.reference_image_urls?.length||generationParams.reference_video_urls?.length||generationParams.reference_audio_urls?.length) : workflow==='video-to-video' ? Boolean(generationParams.reference_video_urls?.length) : true);
   const modelEnabled=modelIsEnabled(selectedModel,disabledIds);
   const pixverse7Ready=selectedModel.id==='pixverse-v7/image-to-video'?Boolean(generationParams.image_urls?.length===1||fileData?.type==='image'):selectedModel.id==='pixverse-v7/reference-to-video'?Boolean((generationParams.reference_image_urls?.length||generationParams.reference_video_urls?.length)&&prompt.trim()&&(!generationParams.reference_video_urls?.length||pricedMedia?.params===generationParams&&pricedMedia.metadata.__sourceDuration)):true;
-  const canSubmit = modelEnabled && pixverse7Ready && wan30InputReady && initializedModelRef.current===selectedModel.category+':'+selectedModel.id+':'+(policy==='manual'?provider:'auto')+':'+workflow && !retiredVeo && Boolean(estimate && (prompt.trim() || fileData || selectedModel.allowsPromptlessGeneration));
+  const reviewedReady=isSeed3d(selectedModel.id)?Boolean(generationParams.front_image_url&&(selectedModel.id!==seed3dMeshId||generationParams.mesh_url)):isKling45(selectedModel.id)&&selectedModel.category==='image-to-video'?Boolean(generationParams.first_frame_url):true;
+  const canSubmit = modelEnabled && reviewedReady && pixverse7Ready && wan30InputReady && initializedModelRef.current===selectedModel.category+':'+selectedModel.id+':'+(policy==='manual'?provider:'auto')+':'+workflow && !retiredVeo && Boolean(estimate && (prompt.trim() || fileData || selectedModel.allowsPromptlessGeneration));
   const inputJson = JSON.stringify({ prompt, ...previewJsonValue(generationParams) }, null, 2);
   
   const renderOutput = () => {
@@ -608,7 +632,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
           <div className={`grid gap-6 items-center justify-center ${urls.length > 1 ? 'min-h-full grid-cols-1 md:grid-cols-2 lg:grid-cols-3' : 'h-full min-h-0 grid-cols-1 grid-rows-1'}`}>
             {urls.map((url, idx) => (
               <div key={idx} className={cn('relative group/item flex flex-col items-center justify-center gap-2', urls.length === 1 && 'h-full min-h-0')}>
-                {latestLog.type === 'video' ? (
+                {latestLog.type==='archive'?<div className="rounded-xl border border-neutral-700 bg-neutral-900 p-8 text-center"><p className="text-lg">3D model archive</p><p className="mt-2 text-sm text-neutral-400">Download the ZIP and extract the model. No 3D preview or rigging is included.</p></div>:latestLog.type === 'video' ? (
                   <video 
                     src={url} 
                     className={cn('max-w-full rounded-lg shadow-2xl ring-1 ring-white/10 object-contain', urls.length === 1 ? 'flex-1 w-full min-h-0 max-h-full' : 'max-h-[65vh]')}
@@ -625,13 +649,14 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                 )}
                 
                 <div className="order-first flex w-full shrink-0 flex-wrap items-center justify-end gap-1.5">
-                  <button type="button" className="rounded-lg border border-violet-400/40 bg-neutral-900/90 px-3 py-2 text-xs text-violet-200 shadow" onClick={event => {
+                  {latestLog.type!=='archive'&&<button type="button" className="rounded-lg border border-violet-400/40 bg-neutral-900/90 px-3 py-2 text-xs text-violet-200 shadow" onClick={event => {
                     if (latestLog.type === 'video') {
                       const video = event.currentTarget.parentElement?.parentElement?.querySelector('video');
                       video?.pause();
                       onUseVideoFrame(url, video?.currentTime || 0);
                     } else onUseImage(url);
-                  }}>{latestLog.type === 'video' ? 'Use video frame…' : 'Send image…'}</button>
+                  }}>{latestLog.type === 'video' ? 'Use video frame…' : 'Send image…'}</button>}
+                  {latestLog.lastFrameUrl&&<a className="rounded-lg border border-neutral-700 px-2 py-2 text-xs" href={`/api/download?url=${encodeURIComponent(latestLog.lastFrameUrl)}&filename=last-frame.jpg`}>Download last frame</a>}
                   {onRevealFile && isLocalLibraryUrl(url) && (
                     <button
                       type="button"
@@ -722,6 +747,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const usingHappyWanReferences = happyWan && ['reference','video-to-video','extend'].includes(workflow);
   const inlineFiles = usesMediaInput ? (selectedModel.params || []).filter(param => {
     if (param.type !== 'file') return false;
+    if(isSeed3d(selectedModel.id)||isKling45(selectedModel.id))return true;
     if (happyWan) return !!happyWanKind(param.key) && happyWanMediaForWorkflow(param.key,workflow);
     if (wan30) return wan30MediaForWorkflow(param.key,workflow);
     if (pixverse7Reference)return /^reference_(image|video|audio)_urls$/.test(param.key);
@@ -789,7 +815,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
           <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-3 custom-scrollbar" data-testid="generation-input-scroll">
             <div className="flex flex-col gap-3">
           <ComposerControls part="model" visible={visible} showQuickParameters={showInputSettings} model={selectedModel} workflow={workflow} onSelectModel={onSelectModel} values={displayedParams} onChange={(key,value)=>setParamValues(current=>({...current,[key]:value}))} onModels={()=>onOpenModelPane?.()} onMore={()=>setShowSettings(true)} policy={policy} onPolicy={setPolicy} provider={provider} onProvider={setProvider}/>
-              <label htmlFor={controlsId+'-prompt'} className="text-xs font-medium text-neutral-300">Prompt</label>
+              {!isSeed3d(selectedModel.id)&&<><label htmlFor={controlsId+'-prompt'} className="text-xs font-medium text-neutral-300">Prompt</label>
             <div className="w-full min-h-[100px] relative rounded-xl border border-neutral-700/50 bg-neutral-950 flex focus-within:ring-2 ring-indigo-500/50 focus-within:border-indigo-500/50 transition-all">
               <textarea
                 id={controlsId+'-prompt'} aria-label="Prompt"
@@ -804,7 +830,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                   }
                 }}
               />
-            </div>
+            </div></>}
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" aria-expanded={showInputSettings} aria-controls={inputSettingsId}
               className="rounded-lg border border-neutral-700 px-3 py-1.5 text-xs text-neutral-200"
@@ -849,14 +875,14 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                 {libraryButton(param)}
                 <label className="cursor-pointer rounded-lg border border-neutral-700 px-3 py-2 text-xs text-neutral-400 focus-within:ring-2 focus-within:ring-violet-400">Add from Finder<input aria-label={`Upload ${param.name}`} className="sr-only" type="file" accept={param.accept} multiple={param.multiple} onChange={e => {const files=Array.from(e.target.files || []) as File[]; e.target.value=''; void uploadParamFiles(param,files);}}/></label>
               </div>
-              {usingHappyWanReferences && <details className="mt-2 text-xs text-neutral-300">
+              {(usingHappyWanReferences||isSeed3d(selectedModel.id)||isKling45(selectedModel.id)||pixverse7Reference) && <details className="mt-2 text-xs text-neutral-300">
                 <summary className="cursor-pointer">Add public URLs</summary>
                 <textarea aria-label={`${param.name} URLs`} placeholder="One URL per line" rows={2}
                   className="mt-1 w-full rounded border border-neutral-700 bg-neutral-950 p-2"
                   value={referenceLinks[param.key] || ''} onChange={event => setReferenceLinks(current => ({...current,[param.key]:event.target.value}))}/>
                 <button type="button" className="rounded border border-neutral-700 px-2 py-1" onClick={() => addReferenceLinks(param)}>Add links</button>
               </details>}
-              <div className="mt-2 flex flex-wrap gap-2">{valuesAsArray(paramValues[param.key]).map((url,index) => <div key={index} className="flex items-center gap-1">{param.accept?.includes('image') && <img src={String(url)} alt={`${param.name} ${index+1}`} className="h-14 w-20 rounded object-cover"/>}{param.accept?.includes('video')&&<MediaThumbnail url={String(url)} type="video" alt={param.name+' '+(index+1)} className="h-14 w-20 rounded"/>}
+              <div className="mt-2 flex flex-wrap gap-2">{valuesAsArray(paramValues[param.key]).map((url,index) => <div key={index} className="flex items-center gap-1">{param.key==='mesh_url'&&<span className="text-xs text-green-300">GLB attached</span>}{param.accept?.includes('image') && <img src={String(url)} alt={`${param.name} ${index+1}`} className="h-14 w-20 rounded object-cover"/>}{param.accept?.includes('video')&&<MediaThumbnail url={String(url)} type="video" alt={param.name+' '+(index+1)} className="h-14 w-20 rounded"/>}
                 {param.multiple && <span className="text-[10px] text-neutral-400">#{index+1}</span>}
                 {param.multiple && <div className="flex flex-col"><button type="button" disabled={index===0} onClick={()=>moveParamFile(param,index,-1)} aria-label={'Move '+param.name+' '+(index+1)+' earlier'} className="text-xs disabled:opacity-30">←</button><button type="button" disabled={index===valuesAsArray(paramValues[param.key]).length-1} onClick={()=>moveParamFile(param,index,1)} aria-label={'Move '+param.name+' '+(index+1)+' later'} className="text-xs disabled:opacity-30">→</button></div>}
                 {(usingHappyWanReferences||pixverse7Reference) && <span className="rounded bg-neutral-800 px-1.5 py-1 text-xs">{pixverse7Reference?'@':''}{param.key === 'reference_video_urls'?'Video':param.key === 'reference_audio_urls'?'Audio':'Image'}{index+1}</span>}<button type="button" onClick={() => removeParamFile(param,index)} aria-label={`Remove ${param.name} ${index+1}`} className="p-1 text-neutral-400 hover:text-white">×</button></div>)}</div>
@@ -866,7 +892,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
           </div>
           </div>
 
-            {!wan30 && !isPixverse7(selectedModel.id) && showInputSettings && usesMediaInput && (selectedModel.supportsImageUpload || selectedModel.supportsVideoUpload) && (!firstImageParameter(selectedModel,workflow) || selectedModel.supportsVideoUpload && !selectedModel.supportsImageUpload) && (
+            {!wan30 && !isPixverse7(selectedModel.id) && !isSeed3d(selectedModel.id)&&!isKling45(selectedModel.id)&& showInputSettings && usesMediaInput && (selectedModel.supportsImageUpload || selectedModel.supportsVideoUpload) && (!firstImageParameter(selectedModel,workflow) || selectedModel.supportsVideoUpload && !selectedModel.supportsImageUpload) && (
               <div
                 className="flex shrink-0 flex-wrap gap-2 rounded-xl"
                 onDragOver={(e) => {
@@ -1057,7 +1083,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                         max={param.max}
                         step={param.step}
                         value={paramValues[param.key] ?? ''}
-                        onChange={(e) => setParamValues({...paramValues, [param.key]: parseFloat(e.target.value)})}
+                        onChange={(e) => setParamValues({...paramValues, [param.key]: e.target.value===''?'':parseFloat(e.target.value)})}
                         className="w-full bg-neutral-950 border border-neutral-800 rounded-lg p-2 text-sm text-neutral-200 focus:outline-none focus:border-indigo-500 transition-colors"
                       />
                     )}
@@ -1092,7 +1118,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                           max={param.max}
                           step={param.step}
                           value={paramValues[param.key] ?? param.defaultValue}
-                          onChange={(e) => setParamValues({...paramValues, [param.key]: parseFloat(e.target.value)})}
+                          onChange={(e) => setParamValues({...paramValues, [param.key]: e.target.value===''?'':parseFloat(e.target.value)})}
                           className="w-full accent-indigo-500"
                         />
                       </div>

@@ -158,7 +158,7 @@ export function ActivityLog({onCancelLog, logs, activeLogId, autoplayVideos, onS
                     }}
                     className="relative rounded-md overflow-hidden bg-neutral-900 border border-neutral-800 flex-1 min-w-[45%] group/media"
                   >
-                     <MediaPreview url={url} type={log.type === 'video' ? 'video' : 'image'} alt={log.prompt} autoplay={autoplayVideos} />
+                     {log.type==='archive'?<div className="p-5 text-center text-xs text-violet-200">3D model · ZIP</div>:log.type==='audio'?<audio controls src={url} className="w-full"/>:<MediaPreview url={url} type={log.type === 'video' ? 'video' : 'image'} alt={log.prompt} autoplay={autoplayVideos} />}
                     <div className="absolute inset-x-1 bottom-1 flex justify-center gap-1 opacity-0 transition-opacity group-hover/media:opacity-100 group-focus-within/media:opacity-100">
                       {isSourceMedia && (
                         <button

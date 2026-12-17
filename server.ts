@@ -163,6 +163,7 @@ const getExtensionFromContentType = (contentType: string | null, fallbackType?: 
   if (contentType?.includes('audio/aac')) return 'aac';
   if (contentType?.includes('audio/ogg')) return 'ogg';
   if (contentType?.includes('audio/mp4')) return 'm4a';
+  if (fallbackType === 'archive') return 'zip';
   if (fallbackType === 'audio') return 'mp3';
   return fallbackType === 'video' ? 'mp4' : 'png';
 };
@@ -175,6 +176,7 @@ const getExtensionFromUrl = (url: string, fallbackType?: string) => {
       return ext === 'jpeg' ? 'jpg' : ext;
     }
   } catch {}
+  if (fallbackType === 'archive') return 'zip';
   if (fallbackType === 'audio') return 'mp3';
   return fallbackType === 'video' ? 'mp4' : 'png';
 };
@@ -666,9 +668,9 @@ async function startServer() {
     if(!response.ok)return res.status(422).json({error:'Unable to archive remote reference'});
     const mime=response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()||'';
     const extension=new URL(url).pathname.split('.').pop()?.toLowerCase()||getExtensionFromUrl(url,type);
-    const fallback:Record<string,string>={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',gif:'image/gif',bmp:'image/bmp',tif:'image/tiff',tiff:'image/tiff',heic:'image/heic',heif:'image/heif',mp4:'video/mp4',mov:'video/quicktime',webm:'video/webm',mp3:'audio/mpeg',wav:'audio/wav',ogg:'audio/ogg',flac:'audio/flac',aac:'audio/aac',m4a:'audio/mp4'};
+    const fallback:Record<string,string>={glb:'model/gltf-binary',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',gif:'image/gif',bmp:'image/bmp',tif:'image/tiff',tiff:'image/tiff',heic:'image/heic',heif:'image/heif',mp4:'video/mp4',mov:'video/quicktime',webm:'video/webm',mp3:'audio/mpeg',wav:'audio/wav',ogg:'audio/ogg',flac:'audio/flac',aac:'audio/aac',m4a:'audio/mp4'};
     const buffer=await readResponseBuffer(response);
-    res.json({url:await productionLibrary.archiveReference(id,buffer,/^(image|video|audio)\//.test(mime)?mime:fallback[extension]||'')});
+    res.json({url:await productionLibrary.archiveReference(id,buffer,type==='mesh'?'model/gltf-binary':/^(image|video|audio)\//.test(mime)?mime:fallback[extension]||'')});
   }));
 
   app.post('/api/projects/:projectId/library/save-url', async (req, res) => {
@@ -692,9 +694,10 @@ async function startServer() {
 
       const contentType = response.headers.get('content-type');
       const urlExt = getExtensionFromUrl(url, type);
-      const ext = urlExt || getExtensionFromContentType(contentType, type);
+      const ext = type==='archive'?'zip':urlExt || getExtensionFromContentType(contentType, type);
       const filename = `${Date.now()}-${crypto.randomUUID()}.${ext}`;
       const buffer = await readResponseBuffer(response);
+      if(type==='archive'&&(buffer.length<4||buffer.subarray(0,4).toString('hex')!=='504b0304'))return res.status(422).json({error:'Seed3D did not return a valid ZIP archive.'});
       await fs.writeFile(path.join(getProjectLibraryDir(projectId), filename), buffer);
 
       res.json({ url: libraryUrlFor(projectId, filename) });
@@ -744,9 +747,10 @@ async function startServer() {
 
       const contentType = response.headers.get('content-type');
       const urlExt = getExtensionFromUrl(url, type);
-      const ext = urlExt || getExtensionFromContentType(contentType, type);
+      const ext = type==='archive'?'zip':urlExt || getExtensionFromContentType(contentType, type);
       const filename = `${Date.now()}-${crypto.randomUUID()}.${ext}`;
       const buffer = await readResponseBuffer(response);
+      if(type==='archive'&&(buffer.length<4||buffer.subarray(0,4).toString('hex')!=='504b0304'))return res.status(422).json({error:'Seed3D did not return a valid ZIP archive.'});
       await fs.writeFile(path.join(getProjectLibraryDir(defaultProjectId), filename), buffer);
 
       res.json({ url: `/library/${filename}` });
@@ -842,6 +846,8 @@ async function startServer() {
 
   app.post('/api/uploads/happywan/:kind',happyWanUpload(providerService.kieKey));
   app.post('/api/uploads/pixverse7/:kind',happyWanUpload(providerService.kieKey,'pixverse7'));
+  app.post('/api/uploads/seed3d/:kind',happyWanUpload(providerService.kieKey,'seed3d'));
+  app.post('/api/uploads/kling45/:kind',happyWanUpload(providerService.kieKey,'kling45'));
 
   // Upload temp file for APIs that require public URLs
   app.post('/api/upload-temp', async (req, res) => {

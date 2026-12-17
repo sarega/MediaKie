@@ -34,13 +34,20 @@ export function kieAdapter(key: () => string) {
             const status = ['success', 'completed', 'succeeded', 1].includes(state) ? 'completed' : ['fail', 'failed', 'error', 2, 3].includes(state) ? 'failed' : state === 'waiting' || state === 'queued' ? 'queued' : 'running';
             const result = data.resultJson || data.resultUrls || data.response;
             let outputs = mediaUrls(result);
+            let lastFrameUrl:string|undefined;
+            if(mapping?.modelId==='ai-music-api/speech'){
+                const raw=data.response ?? result;let detail=raw;if(typeof raw==='string'){try{detail=JSON.parse(raw);}catch{detail=null;}}
+                const tracks=detail?.data??detail?.response?.data;
+                if(Array.isArray(tracks))outputs=[...new Set<string>(tracks.map(t=>t?.audio_url||t?.stream_audio_url).filter(v=>typeof v==='string'&&/^https?:\/\//i.test(v)))];
+            }
+            if(mapping?.modelId.startsWith('happywan/')){let detail=result;if(typeof detail==='string'){try{detail=JSON.parse(detail);}catch{detail=null;}}const value=detail?.lastFrameUrl;if(typeof value==='string'&&/^https?:\/\//i.test(value))lastFrameUrl=value;}
             if (mapping?.apiVersion === 'market' && mapping.modelId === 'veo/get-4k-video') {
                 let detail = result;
                 if (typeof detail === 'string') {try {detail = JSON.parse(detail);} catch {detail = null;}}
                 outputs = mediaUrls(Array.isArray(detail) ? detail : detail?.data?.result_urls || detail?.resultUrls || detail?.result_urls);
             }
             const credits = data.creditsConsumed;
-            return { taskId: data.taskId || '', status, outputs, text: typeof result === 'string' ? result : JSON.stringify(result), error: status === 'failed' ? (data.failMsg || 'Kie generation failed') : undefined,
+            return { taskId: data.taskId || '', status, outputs, ...(lastFrameUrl?{lastFrameUrl}:{}), text: typeof result === 'string' ? result : JSON.stringify(result), error: status === 'failed' ? (data.failMsg || 'Kie generation failed') : undefined,
                 ...(status === 'completed' && typeof credits === 'number' && Number.isFinite(credits) && credits >= 0 ? {finalCost:{credits,usd:credits*0.005,kind:'final' as const,source:'Kie recordInfo creditsConsumed'}} : {}) };
         },
         submit: async (mapping, input) => {

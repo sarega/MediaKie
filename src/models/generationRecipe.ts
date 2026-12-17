@@ -20,7 +20,7 @@ export async function archiveGenerationSettings(
   const internal = new Set(['__policy','__provider','__sourceDuration','__sourceWidth','__sourceHeight','__sourceAudioDuration','__sourceVideoMetadata','__inheritedResolution','__inheritedDuration']);
   for (const [key, value] of Object.entries(params)) {
     if ((key.startsWith('__') && !internal.has(key)) || value === undefined || typeof value === 'function') continue;
-    const kind = key.includes('video') ? 'video' : key.includes('audio') ? 'audio' : 'image';
+    const kind = key==='mesh_url'?'mesh':key.includes('video') ? 'video' : key.includes('audio') ? 'audio' : 'image';
     const media = fileKeys.has(key);
     settings[key] = media && Array.isArray(value) ? await Promise.all(value.map(v => typeof v === 'string' ? save(v, kind) : v))
       : media && typeof value === 'string' ? await save(value, kind) : value;

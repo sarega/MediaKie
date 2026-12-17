@@ -1,10 +1,10 @@
 import {isHappyWan,validateHappyWanDurations} from './happywan';
 import type {GenerationLog} from '../types';
 
-export function readMediaMetadata(url:string, kind:'audio'|'video'): Promise<{duration:number;resolution?:string}|undefined> {
+export function readMediaMetadata(url:string, kind:'audio'|'video'): Promise<{duration:number;resolution?:string;width?:number;height?:number}|undefined> {
   return new Promise(resolve => {
     const media = document.createElement(kind);
-    const finish = (result?:{duration:number;resolution?:string}) => {
+    const finish = (result?:{duration:number;resolution?:string;width?:number;height?:number}) => {
       clearTimeout(timeout);
       media.onloadedmetadata = media.onerror = null;
       media.removeAttribute('src');
@@ -17,8 +17,8 @@ export function readMediaMetadata(url:string, kind:'audio'|'video'): Promise<{du
     media.onloadedmetadata = () => {
       if (!Number.isFinite(media.duration) || media.duration <= 0) return finish();
       const edge = media instanceof HTMLVideoElement ? Math.min(media.videoWidth,media.videoHeight) : 0;
-      const resolution = [480,720,1080].includes(edge) ? edge+'P' : undefined;
-      finish({duration:media.duration,resolution});
+      const resolution = [480,720,1080].includes(edge) ? edge+'P' : edge===2160?'4K':undefined;
+      finish({duration:media.duration,resolution,...(media instanceof HTMLVideoElement?{width:media.videoWidth,height:media.videoHeight}:{})});
     };
     media.src = url;
   });
@@ -68,6 +68,7 @@ export async function validatePixverse7Media(params:Record<string,any>){
   const urls=params['reference_'+kind+'_urls']||[];
   if(!urls.length)continue;
   const entries=kind==='video'&&params.__sourceVideoMetadata?.length===urls.length?params.__sourceVideoMetadata:await Promise.all(urls.map((url:string)=>readMediaMetadata(url,kind)));
+  if(kind==='video'&&entries.some((v:any)=>v?.width>1920||v?.height>1920))throw new Error('PixVerse V7 reference video sides must not exceed 1920 px.');
   if(entries.some((v:any)=>!Number.isFinite(v?.duration)||v.duration<3||v.duration>30)||entries.reduce((n:number,v:any)=>n+v.duration,0)>30.001)
    throw new Error('PixVerse V7 reference '+kind+' must be 3–30 seconds each, at most 30 seconds total, with readable metadata.');
  }

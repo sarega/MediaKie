@@ -43,7 +43,7 @@ const wait=async(predicate:()=>unknown,message:string)=>{
  throw Error(message);
 };
 const panel=(name:string)=>host.querySelector<HTMLElement>(`[data-workspace="${name}"]:not([hidden])`);
-const prompt=(name:string)=>panel(name)?.querySelector<HTMLTextAreaElement>('textarea[placeholder^="Describe what you"], textarea[aria-label="Edit prompt"], textarea[placeholder^="Write what"]');
+const prompt=(name:string)=>panel(name)?.querySelector<HTMLTextAreaElement>('textarea[placeholder^="Describe what you"], textarea[aria-label="Edit prompt"], textarea[aria-label="Speech prompt"], textarea[placeholder^="Write what"]');
 const navigate=async(name:string)=>{
  const button=Array.from(host.querySelectorAll<HTMLButtonElement>('nav[aria-label="Workspaces"] button')).find(b=>b.textContent?.trim()===name);
  if(!button)throw Error('Missing navigation: '+name);button.click();

@@ -39,7 +39,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.10.1`
+Current version: `2.11.0`
 
 ## What is included
 
@@ -116,6 +116,13 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.11.0 — 2026-12-17
+
+- Verified nine Kie endpoints against their published schemas and pricing; added Speech, Seed3D 3.0 (image-to-3D and mesh-to-texture), and Kling 4.5 Preview I2V/T2V.
+- Updated HappyWan Prime 4K/HDR and PixVerse V7 reference validation and cost estimates while preserving existing model identities.
+- Added 3D ZIP output and direct GLB mesh input, Speech script/scene controls, and mocked API regression coverage. Paid generation was not performed.
+- API details and billing limitations: [Kie December 17 integration](docs/KIE_2026_12_17.md).
 
 ### 2.10.1 — 2026-12-16
 

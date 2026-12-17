@@ -4,12 +4,16 @@ import {Readable} from 'node:stream';
 import type {Request,Response} from 'express';
 import {happyWanFileType,happyWanMedia,type HappyWanMediaKind} from '../src/models/happywan';
 
-export function happyWanUpload(key:()=>string, profile:'happywan'|'pixverse7'='happywan') {
+export function happyWanUpload(key:()=>string, profile:'happywan'|'pixverse7'|'seed3d'|'kling45'='happywan') {
   return async (req:Request,res:Response) => {
     const kind = req.params.kind as HappyWanMediaKind;
-    if (!Object.hasOwn(happyWanMedia,kind)) return res.status(400).json({error:'Unsupported reference type.'});
-    const type = profile==='pixverse7'?pixverse7FileType(kind,req.get('content-type')||''):happyWanFileType(kind,req.get('content-type') || '');
-    const {maxMB,mimes} = profile==='pixverse7'?pixverse7Media[kind]:happyWanMedia[kind];
+    const additional=profile==='seed3d'||profile==='kling45';
+    if (!Object.hasOwn(happyWanMedia,kind)&&!(profile==='seed3d'&&req.params.kind==='mesh')) return res.status(400).json({error:'Unsupported reference type.'});
+    if(additional&&kind!=='image'&&!(profile==='seed3d'&&req.params.kind==='mesh'))return res.status(400).json({error:'Unsupported reference type.'});
+    const mimes:Record<string,string>=additional?(req.params.kind==='mesh'?{glb:'model/gltf-binary'}:profile==='kling45'?{jpg:'image/jpeg',png:'image/png'}:{jpg:'image/jpeg',png:'image/png',webp:'image/webp'}):(profile==='pixverse7'?pixverse7Media[kind]:happyWanMedia[kind]).mimes;
+    const maxMB=additional?(profile==='kling45'?30:250):(profile==='pixverse7'?pixverse7Media[kind]:happyWanMedia[kind]).maxMB;
+    const provided=req.get('content-type')||'';
+    const type=additional?(Object.values(mimes).includes(provided)?provided:undefined):profile==='pixverse7'?pixverse7FileType(kind,provided):happyWanFileType(kind,provided);
     if (!type) return res.status(415).json({error:`Unsupported ${kind} file format.`});
     const length = Number(req.get('content-length'));
     if (!Number.isSafeInteger(length) || length < 1) return res.status(411).json({error:'Reference file size is required.'});

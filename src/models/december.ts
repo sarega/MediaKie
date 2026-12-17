@@ -1,4 +1,5 @@
 import type {AIModel, ModelParamConfig} from '../types';
+import {dec17Sources} from './dec17';
 
 const select = (name: string, key: string, values: string[], defaultValue = values[0]): ModelParamConfig =>
   ({name, key, type:'select', options:values.map(value => ({label:value,value})), defaultValue});
@@ -31,7 +32,7 @@ const pixverse7Models:AIModel[]=(['text-to-video','image-to-video','reference-to
     {...file('Reference images','reference_image_urls','image',30),description:'Use @Image1, @Image2, etc. followed by a space in the prompt.'},
     {...file('Reference videos','reference_video_urls','video',5),description:'Use @Video1, etc. 3–30 s each, max 30 s combined.'},
     {...file('Reference audio','reference_audio_urls','audio',5),description:'Use @Audio1, etc. 3–30 s each, max 30 s combined.'}]:[])],
-  creditEstimator:{label:'Kie PixVerse V7 public pricing 2026-12-15',creditsPerSecondByParam:{key:'quality',values:pixverse7Rates},...(ref?{sourceVideoParamKeys:['reference_video_urls'],billsSourceVideoDuration:true}:{})},
+  creditEstimator:{label:'Kie PixVerse V7 public pricing 2026-12-17',creditsPerSecondByParam:{key:'quality',values:pixverse7Rates},...(ref?{sourceVideoParamKeys:['reference_video_urls'],billsSourceVideoDuration:true}:{})},
   description:i2v?'One source image; output keeps its aspect ratio.':ref?'Named image, video and audio references. Video reference time is billable.':'3–60 second video with optional synchronized audio.'};
 });
 export const decemberModels: AIModel[] = [
@@ -112,12 +113,14 @@ export const decemberModels: AIModel[] = [
         file('First frame','first_frame_url','image'),file('Last frame','last_frame_url','image'),
         file('Reference images','reference_image_urls','image',50),file('Reference videos','reference_video_urls','video',10),
         file('Reference audio','reference_audio_urls','audio',10),
-        resolution(['480P','720P','1080P'],'720P'),ratio(['adaptive','21:9','16:9','4:3','1:1','3:4','9:16']),
+        resolution(prime?['480P','720P','1080P','4K']:['480P','720P','1080P'],'720P'),
+        ...(prime?[select('Dynamic range (HDR requires 4K)','dynamic_range',['sdr','hdr'])]:[]),
+        ratio(['adaptive','21:9','16:9','4:3','1:1','3:4','9:16',...(prime?['UHD','DCI']:[])]),
         number('Duration (−1 for auto)','duration',-1,45,10),toggle('Generate audio','audio',true),
         select('Output format','output_format',['mp4','mov']),toggle('Return last frame','return_last_frame')],
-      creditEstimator:{creditsPerSecondByResolution:prime?{'480P':13.6,'720P':28,'1080P':56}:{'480P':10,'720P':20,'1080P':40},
+      creditEstimator:{creditsPerSecondByResolution:prime?{'480P':13.6,'720P':28,'1080P':56,'4K':102}:{'480P':10,'720P':20,'1080P':40},
         billsSourceVideoDuration:true,sourceVideoParamKeys:['reference_video_urls'],
-        ...(prime?{creditsPerInputSecondByResolution:{'480P':8.16,'720P':16.8,'1080P':33.6}}:{})}};
+        ...(prime?{creditsPerInputSecondByResolution:{'480P':8.16,'720P':16.8,'1080P':33.6,'4K':62}}:{})}};
   }),
   {id:'grok-imagine-image-2-0/segment-map',name:'Grok Imagine 2.0 Segment Map',provider:'xAI',
     category:'text-to-text',creditEstimator:{baseCredits:0},allowsPromptlessGeneration:true,supportsImageUpload:true,imageInputKey:'image_url',imageInputMode:'single',
@@ -131,6 +134,7 @@ export const veoTierIsRetired = (id: string, tier: unknown) =>
   id === 'veo/extend' && ['fast','quality','veo3','veo3_fast'].includes(String(tier));
 
 export const decemberSources: Record<string,string> = {
+  ...dec17Sources,
   'pixverse-v7/text-to-video':'market/pixverse/v7-text-to-video',
   'pixverse-v7/image-to-video':'market/pixverse/v7-image-to-video',
   'pixverse-v7/reference-to-video':'market/pixverse/v7-reference-to-video',

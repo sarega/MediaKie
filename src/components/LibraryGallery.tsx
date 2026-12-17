@@ -42,7 +42,7 @@ export function LibraryGallery({logs, onRemix, onInspect, onAnimate, onReference
 
   return <section>
     <div className="mb-4 flex flex-wrap items-center gap-3">
-      <div className="flex gap-1 rounded-lg bg-neutral-900 p-1">{[['all', 'All'], ['image', 'Images'], ['video', 'Videos'], ['audio', 'Audio']].map(([id, label]) =>
+      <div className="flex gap-1 rounded-lg bg-neutral-900 p-1">{[['all', 'All'], ['image', 'Images'], ['video', 'Videos'], ['audio', 'Audio'], ['archive','3D models']].map(([id, label]) =>
         <button key={id} aria-pressed={type === id} onClick={() => setType(id)} className={`rounded px-3 py-2 text-sm ${type === id ? 'bg-violet-500/20 text-violet-200' : 'text-neutral-400'}`}>{label}</button>
       )}</div>
       <select aria-label="Filter generation status" value={status} onChange={(event) => setStatus(event.target.value)} className="rounded-lg bg-neutral-900 p-2 text-sm"><option value="all">All statuses</option><option value="success">Completed</option><option value="generating">Generating / queued</option><option value="failed">Failed / canceled</option></select>

@@ -82,7 +82,7 @@ assert.equal(cost('minimax-h3/image-edit',{width:1920}),null);
 assert.equal(cost('qwen3/pro-text-to-image',{resolution:'2K'}),12);
 assert.equal(cost('pixverse-v6-max/text-to-video',{quality:'1080p',duration:15,generate_audio_switch:true}),336);
 assert.equal(cost('happywan/video',{resolution:'720P',duration:4,reference_video_urls:['v']},3),140);
-assert.equal(cost('happywan/video-prime',{resolution:'720P',duration:4,reference_video_urls:['v'],__sourceVideoMetadata:[{duration:3,resolution:'1080P'}]},3),212.8);
+assert.equal(cost('happywan/video-prime',{resolution:'720P',duration:4,reference_video_urls:['v'],__sourceVideoMetadata:[{duration:3,resolution:'1080P'}]},3),162.4); // Kie specifies input rate by OUTPUT resolution, not source resolution.
 assert.equal(cost('happywan/video-prime',{resolution:'720P',duration:4,reference_video_urls:['v']},3),null);
 assert.equal(cost('happywan/video',{duration:-1}),null);
 assert.equal(cost('longcat/avatar-1-6',{resolution:'480p',__sourceAudioDuration:3.144}),18.84);

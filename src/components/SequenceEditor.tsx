@@ -206,6 +206,7 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
     setContextMenu(null);
   };
   const addAt=async(asset:ProductionAsset,beforeId?:string)=>{
+    if(asset.kind==='archive'){setEditNotice('3D archives are not timeline clips.');return;}
     const token=generation.current;
     const duration=asset.kind==='image'?5:asset.metadata.duration??(await readMediaMetadata(asset.url,asset.kind))?.duration;
     if(token!==generation.current)return;

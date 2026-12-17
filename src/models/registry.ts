@@ -1,3 +1,4 @@
+import {dec17Sources,isKling45,isSeed3d} from './dec17';
 import {decemberSources,veoTierIsRetired} from './december';
 import { SUPPORTED_MODELS as KIE_MODELS, estimateModelCredits, type AIModel, type ModelParamConfig } from '../types';
 export type ProviderId = 'kie' | 'higgsfield';
@@ -55,7 +56,7 @@ export const MODEL_REGISTRY: RegistryModel[] = KIE_MODELS.map(model => {
     const apiId = model.id === 'grok-imagine-image-2-0' ? `grok-imagine-image-2-0/${model.category === 'text-to-image' ? 'text-to-image' : 'image-edit'}` : kieIds[model.id] || model.id;
     const document = decemberSources[apiId];
     const mappings: Mapping[] = [{ provider: 'kie', modelId: apiId, apiVersion: 'market',
-        ...(document ? {source:'https://docs.kie.ai/'+document,verifiedAt:apiId.startsWith('pixverse-v7/')?'2026-12-15':'2026-12-11'} : {}) }];
+        ...(document ? {source:'https://docs.kie.ai/'+document,verifiedAt:(apiId.startsWith('pixverse-v7/')||apiId==='happywan/video-prime'||dec17Sources[apiId])?'2026-12-17':'2026-12-11'} : {}) }];
     if (model.id === 'kling/2-5-turbo-image-to-video-pro')
         mappings.push({ provider: 'higgsfield', modelId: 'kling-video/v2.5-turbo/pro/image-to-video', source: hfSource('kling-video/v2.5-turbo/pro/image-to-video'), verifiedAt: '2026-09-21', parameters: [select('duration', 'Duration', [5, 10]), { key: 'cfg_scale', name: 'CFG', type: 'slider', min: 0, max: 1, step: 0.01, defaultValue: 0.5 }, { key: 'negative_prompt', name: 'Negative prompt', type: 'text', defaultValue: '' }] });
     const unavailableReason = ['kling/2-1-pro', 'kling/2-1-standard'].includes(model.id) && model.category === 'text-to-video'
@@ -70,7 +71,7 @@ MODEL_REGISTRY.push({ id: 'soul-cinema-unverified', logicalId: 'soul-cinema:text
 export const findModel = (logicalId: string) => MODEL_REGISTRY.find(m => m.logicalId === logicalId);
 export const resolveModel = (model: AIModel) => MODEL_REGISTRY.find(m => m.id === model.id && m.category === model.category)!;
 export const defaultsFor = (model: AIModel) => Object.fromEntries((model.params || []).map(p => [p.key, p.defaultValue]));
-export const compactParams = (model: AIModel) => (model.params || []).filter(p => /^(aspect_ratio|resolution|quality|duration|sound|audio|generate_audio|enable_audio|num_images|num_outputs|batch_size)$/.test(p.key) || model.id.startsWith('happywan/') && p.key==='output_format');
+export const compactParams = (model: AIModel) => (model.params || []).filter(p => /^(aspect_ratio|resolution|quality|duration|sound|audio|generate_audio|enable_audio|num_images|num_outputs|batch_size)$/.test(p.key) || model.id.startsWith('happywan/') && ['output_format','dynamic_range'].includes(p.key) || isSeed3d(model.id) && ['geometry_quality','texture','texture_resolution','file_format','preserve_uv','face_count','geometry_detail'].includes(p.key));
 export function parametersFor(model: AIModel, provider?: ProviderId): ModelParamConfig[] {
     const registered = resolveModel(model);
     if (!registered)
@@ -83,7 +84,7 @@ export function capabilitiesFor(model: AIModel) {
     const parameters = model.params || [];
     const matching = (pattern: RegExp) => parameters.filter(p => pattern.test(p.key));
     return {
-        modality: model.category.includes('video') ? 'video' : model.category === 'text-to-audio' ? 'audio' : model.category === 'text-to-text' ? 'text' : 'image',
+        modality: model.category.includes('video') ? 'video' : model.category === 'text-to-audio' ? 'audio' : model.category === 'text-to-text' ? 'text' : model.category==='image-to-3d'?'3d':'image',
         workflow: model.category, inputs: ['text', ...(model.supportsImageUpload ? ['image'] : []), ...(model.supportsVideoUpload ? ['video'] : [])],
         parameters, imageInputKey: model.imageInputKey, videoInputKey: model.videoInputKey,
         referenceImages: matching(/reference.*image|image.*reference/), firstFrame: matching(/first_frame|start_frame/), lastFrame: matching(/last_frame|end_frame|tail_image/),
@@ -95,6 +96,9 @@ export function capabilitiesFor(model: AIModel) {
 export function estimateCost(model: RegistryModel, provider: ProviderId, params: Record<string, any>, sourceType?: 'image' | 'video', sourceDuration?: number): Cost {
     if (provider === 'kie') {
         const input = {...defaultsFor(model),...params};
+        if(isKling45(model.id)&&params.duration===undefined)delete input.duration;
+        if(model.id==='happywan/video-prime'){if(params.duration===undefined)input.duration=-1;if(params.resolution===undefined)input.resolution='1080P';}
+        if(model.id.startsWith('pixverse-v7/')){if(params.duration===undefined)input.duration=10;if(params.quality===undefined)input.quality='1080p';}
         const estimator = model.creditEstimator;
         const credits = estimateModelCredits(model,input,sourceType,sourceDuration);
         const unitCredits = estimator?.outputImageUnitByResolution?.[input.resolution];
@@ -102,7 +106,7 @@ export function estimateCost(model: RegistryModel, provider: ProviderId, params:
         if (credits != null) return {usd:credits*0.005,credits,kind:'estimate',source};
         if (unitCredits != null) return {usd:null,unitCredits,unknownReason:'output-count',kind:'estimate',
             source:`${unitCredits} credits per output image. Total depends on the returned image count.`};
-        if (Number(input.duration) === -1 || /flare|sunburst|gemini-3-8-flash-tts/.test(model.id))
+        if (isKling45(model.id) && (input.duration==null||input.duration==='') || Number(input.duration) === -1 || /flare|sunburst|gemini-3-8-flash-tts/.test(model.id))
             return {usd:null,unknownReason:'variable',kind:'estimate',source:'Provider billing depends on generated duration or usage.'};
         if (estimator?.sourceAudioDurationOnly || estimator?.sourceVideoDurationOnly || estimator?.billsSourceVideoDuration ||
             model.id === 'kie/image-upscale' || model.id === 'google/gemini-omni-flash-1-2-extend' || model.id.includes('omni'))

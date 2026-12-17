@@ -26,6 +26,7 @@ import {ProductionLibrary} from './components/ProductionLibrary';
 import {ProductionStudio} from './components/ProductionStudio';
 import type {ProductionAsset} from './models/assets';
 import {localMediaUrls} from './models/assets';
+import {isSeed3d,isKling45} from './models/dec17';
 import {archiveGenerationSettings,legacyGenerationSettings} from './models/generationRecipe';
 import {remixWorkflow} from './models/creationDraft';
 import {WORKFLOWS,primaryWorkflow,supportsWorkflow,firstImageParameter,type Workflow} from './models/workflows';
@@ -224,6 +225,8 @@ export default function App() {
   const persistedLogSignaturesRef = useRef(new Map<string, string>());
   const currentProjectIdRef = useRef<string | null>(null);
   const activePollsRef = useRef(new Set<string>());
+  // React may run an effect with the previous generating log after a poll settles.
+  const settledPollsRef = useRef(new Set<string>());
   const cancelledLogKeysRef = useRef(new Set<string>());
   const createTaskInFlightRef = useRef(false);
   const lastSubmissionRef = useRef<{ signature: string; timestamp: number } | null>(null);
@@ -427,7 +430,7 @@ export default function App() {
           const index=serverLogs.findIndex(l=>l.generationJobId===job.id || l.id===job.historyId);
           if (index>=0 && serverLogs[index].generationJobId) continue;
           const model=SUPPORTED_MODELS.find(m=>m.logicalId===job.logicalModel);
-          const recovered: GenerationLog={id:job.historyId || job.id,generationJobId:job.id,taskId:job.id,providerTaskId:job.taskId,logicalModel:job.logicalModel,normalizedStatus:job.status,modelId:model?.id || job.logicalModel,modelName:model?.name || job.logicalModel,provider:job.provider,prompt:job.prompt,settingsSnapshot:job.settings,sourceMediaUrls:job.sourceMediaUrls,productionShotId:job.productionShotId,estimatedCost:job.estimatedCost,finalCost:job.finalCost,timestamp:job.createdAt,type:model?.category.includes('video')?'video':model?.category==='text-to-audio'?'audio':model?.category==='text-to-text'?'text':'image',status:['failed','canceled','unknown'].includes(job.status)?'failed':'generating',error:job.error};
+          const recovered: GenerationLog={id:job.historyId || job.id,generationJobId:job.id,taskId:job.id,providerTaskId:job.taskId,logicalModel:job.logicalModel,normalizedStatus:job.status,modelId:model?.id || job.logicalModel,modelName:model?.name || job.logicalModel,provider:job.provider,prompt:job.prompt,settingsSnapshot:job.settings,sourceMediaUrls:job.sourceMediaUrls,productionShotId:job.productionShotId,estimatedCost:job.estimatedCost,finalCost:job.finalCost,timestamp:job.createdAt,type:model?.category.includes('video')?'video':model?.category==='text-to-audio'?'audio':model?.category==='text-to-text'?'text':model?.category==='image-to-3d'?'archive':'image',status:['failed','canceled','unknown'].includes(job.status)?'failed':'generating',error:job.error};
           if(index>=0)serverLogs[index]={...recovered,...(serverLogs[index].settingsSnapshot?{settingsSnapshot:serverLogs[index].settingsSnapshot,prompt:serverLogs[index].prompt,sourceMediaUrls:serverLogs[index].sourceMediaUrls}: {})};else serverLogs.unshift(recovered);
         }
         persistedLogSignaturesRef.current = new Map((Array.isArray(data.logs)?data.logs:[]).map((log: GenerationLog) => [log.id, JSON.stringify(log)]));
@@ -519,7 +522,7 @@ export default function App() {
     }));
   }, [historyLoaded, loadedProjectId, currentProjectId]);
 
-  const saveGeneratedMedia = async (url: string, type: 'image' | 'video' | 'audio', projectId = currentProjectId) => {
+  const saveGeneratedMedia = async (url: string, type: GenerationLog['type'], projectId = currentProjectId) => {
     try {
       const endpoint = projectId
         ? projectApiUrl(`/api/projects/${encodeURIComponent(projectId)}/library/save-url`)
@@ -688,12 +691,12 @@ export default function App() {
     logId: string,
     taskId: string,
     modelId: string,
-    type: 'image' | 'video' | 'audio' | 'text',
+    type: GenerationLog['type'],
     projectId: string,
     initialLog: GenerationLog,
   ) => {
     const pollKey = logKey(projectId, logId);
-    if (activePollsRef.current.has(pollKey)) return;
+    if (activePollsRef.current.has(pollKey) || settledPollsRef.current.has(pollKey)) return;
     activePollsRef.current.add(pollKey);
 
     try {
@@ -767,7 +770,7 @@ export default function App() {
 
       if (cancelledLogKeysRef.current.has(pollKey)) return;
       fetchCredits();
-      const localMediaUrls = await Promise.all(mediaUrls.map((url) => saveGeneratedMedia(url, type === 'video' ? 'video' : type === 'audio' ? 'audio' : 'image', projectId)));
+      const localMediaUrls = await Promise.all(mediaUrls.map((url) => saveGeneratedMedia(url, type, projectId)));
       if (cancelledLogKeysRef.current.has(pollKey)) return;
 
       updateLogForProject(projectId, logId, initialLog, (log) => ({
@@ -777,6 +780,7 @@ export default function App() {
         durationMs: Date.now() - new Date(log.timestamp).getTime(),
         mediaUrl: localMediaUrls[0],
         mediaUrls: localMediaUrls,
+        ...(pollResult.taskData?.lastFrameUrl?{lastFrameUrl:pollResult.taskData.lastFrameUrl}:{}),
         pollingState: undefined,
         error: undefined,
       }));
@@ -790,6 +794,7 @@ export default function App() {
         error: error.message || 'Generation task failed',
       }));
     } finally {
+      settledPollsRef.current.add(pollKey);
       activePollsRef.current.delete(pollKey);
     }
   };
@@ -797,6 +802,7 @@ export default function App() {
   const resumeTask = (logId: string) => {
     const log = logs.find((item) => item.id === logId);
     if (!currentProjectId || !log?.taskId || (log.status !== 'generating' && log.pollingState !== 'timed-out')) return;
+    settledPollsRef.current.delete(logKey(currentProjectId,log.id));
     void pollTaskResult(log.id, log.taskId, log.modelId, log.type, currentProjectId, log);
   };
 
@@ -875,7 +881,7 @@ export default function App() {
       type: generationModel.category === 'text-to-text'
         ? 'text'
         : generationModel.category === 'text-to-audio' ? 'audio'
-        : generationModel.category.includes('video') ? 'video' : 'image',
+        : generationModel.category.includes('video') ? 'video' : generationModel.category==='image-to-3d'?'archive':'image',
     };
 
     const initialLog=logEntry;
@@ -917,6 +923,14 @@ export default function App() {
       // Helper to upload base64 to our server which proxies to tmpfiles for a public URL
       const getPublicUrl = async (dataUrl: string, paramKey?:string) => {
         if (!dataUrl) return dataUrl;
+        const specialized=isSeed3d(generationModel.id)||isKling45(generationModel.id);
+        const specialKind=specialized&&paramKey?(paramKey==='mesh_url'?'mesh':'image'):undefined;
+        if(specialKind&&/^(blob:|data:|\/library\/|\/projects\/)/.test(dataUrl)){
+          const result=await fetch(dataUrl);if(!result.ok)throw new Error('Unable to read reference.');
+          const blob=await result.blob();const type=specialKind==='mesh'?'model/gltf-binary':blob.type;
+          const response=await fetch('/api/uploads/'+(isSeed3d(generationModel.id)?'seed3d':'kling45')+'/'+specialKind,{method:'POST',headers:{'Content-Type':type},body:blob});
+          const payload=await response.json();if(!response.ok||!payload.url)throw new Error(payload.error||'Reference upload failed');return payload.url;
+        }
         const kind = pv7&&paramKey?pixverse7Kind(paramKey):happyWan && paramKey ? happyWanKind(paramKey) : undefined;
         if (kind && /^(blob:|data:|\/library\/|\/projects\/)/.test(dataUrl)) {
           const source = await fetch(dataUrl);
@@ -1061,6 +1075,7 @@ export default function App() {
   const modelForGeneration = (log:GenerationLog) => {
     const snapshot=log.settingsSnapshot||{};
     const model=SUPPORTED_MODELS.find(m=>m.logicalId===log.logicalModel)
+      || (log.type==='archive'?SUPPORTED_MODELS.find(m=>m.id===log.modelId&&m.category==='image-to-3d'):undefined)
       ||SUPPORTED_MODELS.find(m=>m.id===log.modelId&&sectionForModel(m)===log.type&&
         (m.category.startsWith('image-to-')||m.category==='image-edit')&&Boolean(snapshot.image_urls?.length||snapshot.input_urls?.length||snapshot.image_input?.length||snapshot.image_url||snapshot.first_frame_url||snapshot.__sourceImage))
       ||SUPPORTED_MODELS.find(m=>m.id===log.modelId&&sectionForModel(m)===log.type);
@@ -1188,6 +1203,7 @@ export default function App() {
     setInspected(null);setLeftPaneOpen(true);
   };
   const useProductionAsset = (asset: ProductionAsset, action: 'animate' | 'reference' | 'input' | 'send' | 'edit') => {
+    if(asset.kind==='archive'){alert('Download and extract the ZIP first. Use a GLB in Mesh to Texture.');return;}
     if (action==='edit' && asset.kind==='image'){openImageEditor(asset.url);return;}
     if (action === 'send') {if (asset.kind === 'video') handleGrabVideoFrame(asset.url); else if (asset.kind === 'image') setTransferImage(asset.url); return;}
     if (asset.kind === 'image' && action !== 'input') {
@@ -1472,10 +1488,10 @@ export default function App() {
 
       {inspected && <div className="fixed inset-0 z-50 bg-black/90 flex flex-col p-5" role="dialog" aria-modal="true" aria-label="Result inspector" onKeyDown={e=>{if(e.key==='Escape')setInspected(null);}}>
         <div className="flex justify-between items-center mb-3"><h2>{inspected.modelName}</h2><button autoFocus onClick={()=>setInspected(null)} aria-label="Close result inspector">✕ Close</button></div>
-        <div className="min-h-0 flex-1 flex justify-center items-center">{inspected.mediaUrl ? inspected.type==='video'?<video ref={inspectorVideoRef} controls src={inspected.mediaUrl} className="max-h-full max-w-full"/>:inspected.type==='audio'?<audio controls src={inspected.mediaUrl} className="w-full max-w-2xl"/>:<img src={inspected.mediaUrl} alt={inspected.prompt} className="max-h-full max-w-full object-contain"/>:<p>{inspected.error || 'Generation in progress'}</p>}</div>
+        <div className="min-h-0 flex-1 flex justify-center items-center">{inspected.mediaUrl ? inspected.type==='video'?<video ref={inspectorVideoRef} controls src={inspected.mediaUrl} className="max-h-full max-w-full"/>:inspected.type==='audio'?<audio controls src={inspected.mediaUrl} className="w-full max-w-2xl"/>:inspected.type==='archive'?<div className="rounded-xl border border-neutral-700 p-8 text-center">3D model ZIP · Download and extract to use the model.</div>:<img src={inspected.mediaUrl} alt={inspected.prompt} className="max-h-full max-w-full object-contain"/>:<p>{inspected.error || 'Generation in progress'}</p>}</div>
         <p className="text-sm text-neutral-400 my-3">{inspected.prompt}</p>
         <div className="flex gap-3 flex-wrap text-sm">
-          {inspected.mediaUrl && <a className="px-3 py-2 rounded bg-neutral-800" href={`/api/download?url=${encodeURIComponent(inspected.mediaUrl)}&filename=${inspected.id}.${inspected.type==='video'?'mp4':inspected.type==='audio'?'mp3':'png'}`}>Download</a>}
+          {inspected.mediaUrl && <a className="px-3 py-2 rounded bg-neutral-800" href={`/api/download?url=${encodeURIComponent(inspected.mediaUrl)}&filename=${inspected.id}.${inspected.type==='video'?'mp4':inspected.type==='audio'?'mp3':inspected.type==='archive'?'zip':'png'}`}>Download</a>}
           {inspected.type!=='text'&&<button className="px-3 py-2 rounded bg-violet-500/20 text-violet-200" onClick={()=>restoreGeneration(inspected)}>Remix / Regenerate</button>}
           {!inspected.settingsSnapshot?.__recipeVersion&&<span className="self-center text-xs text-amber-300">Older generation: original references may be incomplete.</span>}
           {inspected.mediaUrl && inspected.type === 'video' && <button className="rounded bg-violet-500/20 px-3 py-2 text-violet-200" onClick={() => {inspectorVideoRef.current?.pause(); handleGrabVideoFrame(inspected.mediaUrl!, inspectorVideoRef.current?.currentTime || 0);}}>Use video frame…</button>}

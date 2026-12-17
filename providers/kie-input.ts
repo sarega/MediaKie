@@ -1,3 +1,4 @@
+import {prepareDec17} from './kie-dec17';
 import {decemberModels, veoTierIsRetired} from '../src/models/december';
 import {normalizeHappyWanInput} from '../src/models/happywan';
 import type { AIModel } from '../src/types';
@@ -54,6 +55,8 @@ const normalizeVeoPayload = (input: Record<string, any>, category: AIModel['cate
 };
 export function prepareKieInput(selectedModel: AIModel, settings: Record<string, any>) {
     if (veoTierIsRetired(selectedModel.id, settings.model)) throw new Error('This Veo tier was retired. Select Lite explicitly before submitting.');
+    const reviewed=prepareDec17(selectedModel,settings);
+    if(reviewed)return reviewed;
     const inputPayload = structuredClone(settings);
     delete inputPayload.__sourceDuration;
     delete inputPayload.__sourceAudioDuration;
@@ -292,7 +295,7 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
     if (selectedModel.id.startsWith('gpt-image-2-') && inputPayload.background && inputPayload.background !== 'auto' && (inputPayload.resolution || '1K') !== '1K') throw new Error('GPT Image 2 background control requires 1K resolution');
     if(selectedModel.id.startsWith('pixverse-v7/')){
         const mode=selectedModel.id.split('/')[1];
-        const duration=Number(inputPayload.duration ?? 5),quality=String(inputPayload.quality??'720p').toLowerCase();
+        const duration=Number(inputPayload.duration ?? 10),quality=String(inputPayload.quality??'1080p').toLowerCase();
         if(!Number.isInteger(duration)||duration<3||duration>60)throw new Error('PixVerse V7 duration must be a whole number from 3 to 60.');
         if(!['480p','720p','1080p','2k'].includes(quality))throw new Error('Invalid PixVerse V7 quality.');
         if(inputPayload.generate_audio_switch!==undefined&&typeof inputPayload.generate_audio_switch!=='boolean')throw new Error('Invalid PixVerse V7 audio setting.');
@@ -313,10 +316,16 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
             for(const [kind,max,prefix] of [['image',30,'Image'],['video',5,'Video'],['audio',5,'Audio']] as const){
                 const key='reference_'+kind+'_urls',values=inputPayload[key]??[];
                 if(!Array.isArray(values)||values.length>max||values.some(v=>!urlOk(v)))throw new Error('Invalid PixVerse V7 '+kind+' reference list.');
-                if(values.length)inputPayload[kind+'_references']=values.map((v,i)=>({[kind+'_url']:v,ref_name:prefix+(i+1)}));
+                if(values.length){if(inputPayload[kind+'_references']?.length)throw new Error('Choose one reference representation.');inputPayload[kind+'_references']=values.map((v,i)=>({[kind+'_url']:v,ref_name:prefix+(i+1)}));}
                 delete inputPayload[key];
             }
             if(!inputPayload.image_references?.length&&!inputPayload.video_references?.length)throw new Error('PixVerse V7 Fusion needs at least one image or video reference.');
+            const names=new Set<string>();
+            for(const [kind,max] of [['image',30],['video',5],['audio',5]] as const){
+                const refs=inputPayload[kind+'_references']||[];
+                if(!Array.isArray(refs)||refs.length>max||refs.some(r=>!r||!urlOk(r[kind+'_url'])||Object.keys(r).some(k=>![kind+'_url','ref_name'].includes(k))))throw new Error('Invalid PixVerse V7 '+kind+' references.');
+                for(const r of refs){if(r.ref_name!==undefined){if(typeof r.ref_name!=='string'||!r.ref_name.trim()||names.has(r.ref_name))throw new Error('PixVerse V7 reference names must be unique.');names.add(r.ref_name);}}
+            }
             const videos=inputPayload.video_references||[];
             if(videos.length){
                 const metadata=settings.__sourceVideoMetadata;
@@ -616,6 +625,16 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
             if (!inputPayload.output_format || inputPayload.output_format === 'mp4') delete inputPayload.output_format;
             const hasFrames = inputPayload.first_frame_url || inputPayload.last_frame_url;
             const hasVideos = !!inputPayload.reference_video_urls?.length;
+            if(typeof inputPayload.prompt==='string'&&inputPayload.prompt.length>20000)throw new Error('HappyWan prompt exceeds 20,000 characters.');
+            if(id==='happywan/video-prime'){
+                const res=inputPayload.resolution??'1080P',range=inputPayload.dynamic_range??'sdr',ratio=inputPayload.aspect_ratio??'adaptive';
+                if(!['480P','720P','1080P','4K'].includes(res)||!['sdr','hdr'].includes(range))throw new Error('Invalid HappyWan Prime resolution or dynamic range.');
+                if(range==='hdr'&&res!=='4K')throw new Error('HappyWan HDR requires 4K.');
+                if(res==='4K'&&inputPayload.output_format==='mov')throw new Error('HappyWan 4K requires MP4.');
+                if(!['adaptive','21:9','16:9','4:3','1:1','3:4','9:16','UHD','DCI'].includes(ratio)||['UHD','DCI'].includes(ratio)&&(res!=='4K'||hasFrames))throw new Error('UHD/DCI require 4K and no start/end frame.');
+                // Keep documented defaults omitted unless the caller supplied them.
+                if(inputPayload.dynamic_range!==undefined)inputPayload.dynamic_range=range;
+            }
             const hasReferences = hasVideos || inputPayload.reference_image_urls?.length || inputPayload.reference_audio_urls?.length;
             for (const [key,limit] of [['reference_image_urls',50],['reference_video_urls',10],['reference_audio_urls',10]] as const) {
                 const values = inputPayload[key];
@@ -623,6 +642,7 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
                     throw new Error(`Invalid ${key}`);
             }
             if (hasFrames && hasReferences) throw new Error('Use frames or reference media in one task.');
+            if(hasVideos&&Array.isArray(settings.__sourceVideoMetadata)){const list=settings.__sourceVideoMetadata;if(list.length!==inputPayload.reference_video_urls.length||list.some(v=>!Number.isFinite(v?.duration)||v.duration<2||v.duration>45)||list.reduce((n,v)=>n+v.duration,0)>45||Number(inputPayload.duration)>0&&list.reduce((n,v)=>n+v.duration,0)+Number(inputPayload.duration)>90)throw new Error('Invalid HappyWan reference video durations.');}
             if (!hasFrames && !hasReferences && !inputPayload.prompt?.trim()) throw new Error('Enter a prompt or add source media.');
             if (['edit','extend'].includes(inputPayload.reference_task_type) && (!hasVideos || inputPayload.aspect_ratio !== 'adaptive'))
                 throw new Error('Editing and extending require reference video and adaptive ratio.');

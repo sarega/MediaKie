@@ -8,6 +8,7 @@ export interface ProviderResult {
     error?: string;
     statusUrl?: string;
     cancelUrl?: string;
+    lastFrameUrl?: string;
     finalCost?: Cost;
 }
 export interface Job extends ProviderResult {

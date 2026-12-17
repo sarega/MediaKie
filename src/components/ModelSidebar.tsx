@@ -23,6 +23,7 @@ const CATEGORY_NAMES: Record<ModelCategory, string> = {
   'image-to-video': 'Image to Video',
   'video-to-video': 'Video to Video',
   'text-to-audio': 'Text to Speech',
+  'image-to-3d': 'Image to 3D',
   'text-to-text': 'Omni Tools'
 };
 
@@ -34,6 +35,7 @@ const CATEGORY_ICONS: Record<ModelCategory, React.ElementType> = {
   'image-to-video': Video,
   'video-to-video': Video,
   'text-to-audio': Volume2,
+  'image-to-3d': Images,
   'text-to-text': FileText
 };
 

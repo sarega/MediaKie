@@ -65,7 +65,7 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     let data: ProductionLibrary;
     try {data = JSON.parse(raw);} catch {throw new LibraryError('Production library is unreadable. Original file retained; restore a backup before editing.', 500);}
     if (data.schemaVersion !== 1 || !Number.isSafeInteger(data.revision) || data.revision < 0 || !Array.isArray(data.assets) ||
-      data.assets.some(a => !a || typeof a.id !== 'string' || typeof a.name !== 'string' || typeof a.url !== 'string' || !['image','video','audio'].includes(a.kind) || !['imported','generated'].includes(a.source) || !ASSET_ROLES.includes(a.role) || !Array.isArray(a.tags) || a.tags.some(t => typeof t !== 'string') || !a.metadata || typeof a.metadata !== 'object') ||
+      data.assets.some(a => !a || typeof a.id !== 'string' || typeof a.name !== 'string' || typeof a.url !== 'string' || !['image','video','audio','archive'].includes(a.kind) || !['imported','generated'].includes(a.source) || !ASSET_ROLES.includes(a.role) || !Array.isArray(a.tags) || a.tags.some(t => typeof t !== 'string') || !a.metadata || typeof a.metadata !== 'object') ||
       new Set(data.assets.map(a => a.id)).size !== data.assets.length) {
       throw new LibraryError('Unsupported or invalid production library. Original file retained.', 500);
     }
@@ -110,7 +110,7 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     const byId = new Map(current.assets.map(a => [a.id, a]));
     let changed = false;
     for (const log of await d.readHistory(id)) {
-      if (log.status !== 'success' || !['image','video','audio'].includes(log.type) || typeof log.id !== 'string') continue;
+      if (log.status !== 'success' || !['image','video','audio','archive'].includes(log.type) || typeof log.id !== 'string') continue;
       for (const [index, url] of urlsFromLog(log).entries()) {
         const matching = current.assets.find(a => a.generationLogId === log.id && a.url === url);
         let outputIndex = index;
@@ -203,11 +203,13 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     'image/bmp':{kind:'image',ext:'bmp'}, 'image/tiff':{kind:'image',ext:'tiff'},
     'image/heic':{kind:'image',ext:'heic'}, 'image/heif':{kind:'image',ext:'heif'},
     'audio/aac':{kind:'audio',ext:'aac'},
+    'model/gltf-binary':{kind:'archive',ext:'glb'},
   };
   const archiveReference = async (id:string, buffer:Buffer, mime:string) => {
     mime=({'image/jpg':'image/jpeg','image/x-ms-bmp':'image/bmp','image/heic-sequence':'image/heic','image/heif-sequence':'image/heif','audio/x-m4a':'audio/mp4','audio/wave':'audio/wav','audio/vnd.wave':'audio/wav'} as Record<string,string>)[mime]||mime;
     const format=archiveFormats[mime];
     const valid=Buffer.isBuffer(buffer)&&(
+      mime==='model/gltf-binary'?buffer.length>=12&&buffer.toString('ascii',0,4)==='glTF'&&buffer.readUInt32LE(4)===2&&buffer.readUInt32LE(8)===buffer.length:
       mime==='image/bmp'?buffer.toString('ascii',0,2)==='BM':
       mime==='image/tiff'?['49492a00','4d4d002a'].includes(buffer.subarray(0,4).toString('hex')):
       mime==='image/heic'||mime==='image/heif'?buffer.toString('ascii',4,8)==='ftyp':
@@ -219,7 +221,7 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     await fs.writeFile(path.join(d.libraryDir(id),filename),buffer,{flag:'wx'}).catch(error=>{if(error.code!=='EEXIST')throw error;});
     return d.libraryUrl(id,filename);
   };
-  app.post('/api/projects/:projectId/generation-reference', express.raw({type:['image/*','video/*','audio/*'],limit:MAX_IMPORT_BYTES}), route(async(req,res,id)=>{
+  app.post('/api/projects/:projectId/generation-reference', express.raw({type:['image/*','video/*','audio/*','model/gltf-binary'],limit:MAX_IMPORT_BYTES}), route(async(req,res,id)=>{
     res.json({url:await archiveReference(id,req.body,req.headers['content-type']?.split(';')[0].trim().toLowerCase()||'')});
   }));
   app.use('/api/projects/:projectId/generation-reference', (error: any, _req: Request, res: Response, next: (error?: unknown) => void) => {

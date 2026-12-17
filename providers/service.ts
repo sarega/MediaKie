@@ -172,7 +172,7 @@ export async function installProviders(app: Express, dataDir: string, assertPubl
         }
         const { model, mapping, estimate } = choose(req.body);
         const input = req.body.input;
-        if (!model.allowsPromptlessGeneration && !String(input.prompt || '').trim() && !model.id.startsWith('veo/get-'))
+        if (!model.allowsPromptlessGeneration && !String(input.prompt || (model.id==='ai-music-api/speech'?input.script:'') || '').trim() && !model.id.startsWith('veo/get-'))
             throw new Error('Prompt is required');
         if (!/^[a-zA-Z0-9_-]+$/.test(req.body.projectId || ''))
             throw new Error('Project is required');

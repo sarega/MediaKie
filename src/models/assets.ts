@@ -1,6 +1,6 @@
 export const ASSET_ROLES = ['character', 'location', 'style', 'storyboard', 'video', 'voice', 'music', 'other'] as const;
 export type AssetRole = typeof ASSET_ROLES[number];
-export type AssetKind = 'image' | 'video' | 'audio';
+export type AssetKind = 'image' | 'video' | 'audio' | 'archive';
 export interface ProductionAsset {
   id: string;
   name: string;
