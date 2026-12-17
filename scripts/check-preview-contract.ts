@@ -1,0 +1,25 @@
+import assert from 'node:assert/strict';
+import {emptyStudio} from '../src/models/assets';
+import {previewRecipeSignature,sequencePreviewProtocol,previewContractError,previewDurationMatches,previewRestartMessage} from '../src/models/sequencePreview';
+import {sequenceDuration} from '../src/models/sequence';
+
+const clip={id:'clip',assetId:'asset',start:0,end:10,volume:1};
+const normal={...emptyStudio().sequence,clips:[clip]};
+const slow={...normal,clips:[{...clip,speed:0.5}]};
+const fast={...normal,clips:[{...clip,speed:2}]};
+assert.notEqual(previewRecipeSignature(slow),previewRecipeSignature(normal));
+assert.notEqual(previewRecipeSignature(fast),previewRecipeSignature(slow));
+const duration=sequenceDuration(slow.clips,slow.fps);
+assert.equal(duration,20);
+const job={status:'completed',url:'/preview.mp4',recipeSignature:previewRecipeSignature(slow),previewProtocol:sequencePreviewProtocol,renderedDuration:20};
+assert.equal(previewContractError(job,slow,duration),null);
+assert.equal(previewContractError({...job,previewProtocol:undefined},slow,duration),previewRestartMessage);
+assert.equal(previewContractError({...job,previewProtocol:sequencePreviewProtocol-1},slow,duration),previewRestartMessage);
+assert.ok(previewContractError({...job,recipeSignature:previewRecipeSignature(normal)},slow,duration));
+assert.ok(previewContractError({...job,renderedDuration:10},slow,duration));
+assert.ok(previewContractError({...job,renderedDuration:NaN},slow,duration));
+assert.equal(previewContractError({...job,status:'rendering',url:undefined,renderedDuration:undefined},slow,duration),null);
+assert.equal(previewDurationMatches(20.021,20,24),true,'Allow small AAC/container padding');
+assert.equal(previewDurationMatches(10,20,24),false);
+assert.equal(previewDurationMatches('20',20,24),false);
+console.log('Preview protocol, retimed recipe identity, duration verification and stale-server rejection passed.');

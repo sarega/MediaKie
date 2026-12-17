@@ -1,27 +1,64 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 const run=promisify(execFile);
+const ffmpeg=async()=>process.env.FFMPEG_PATH || (await fs.access('/opt/homebrew/bin/ffmpeg').then(()=>'/opt/homebrew/bin/ffmpeg').catch(()=>'ffmpeg'));
+async function videoKey(source:string,mode:string) {
+ const stat=await fs.stat(source);
+ if(!stat.isFile() || !/\.(mp4|mov|webm)$/i.test(source))throw new Error('Unsupported local video');
+ return createHash('sha256').update(`${source}:${stat.size}:${stat.mtimeMs}${mode==='poster'?'':':'+mode}`).digest('hex');
+}
+
+// Separate poster and timestamp caches. Bound concurrent ffmpeg work on laptop CPUs.
 export function createThumbnailer(cacheDirectory:string) {
  const pending=new Map<string,Promise<string>>();
  let queue=Promise.resolve();
- return async (source:string) => {
-  const stat=await fs.stat(source);
-  if(!stat.isFile() || !/\.(mp4|mov|webm)$/i.test(source))throw new Error('Unsupported local video');
-  const key=createHash('sha256').update(`${source}:${stat.size}:${stat.mtimeMs}`).digest('hex');
+ return async (source:string,time?:number) => {
+  if(time!==undefined&&(!Number.isFinite(time)||time<0||time>3600))throw new Error('Invalid frame time');
+  const stamp=time===undefined?undefined:Math.round(time*1e6)/1e6;
+  const key=await videoKey(source,stamp===undefined?'poster':`frame-v1:${stamp}`);
   const target=path.join(cacheDirectory,`${key}.jpg`);
   if(pending.has(key))return pending.get(key)!;
   try {await fs.access(target);return target;} catch {}
+  if(pending.has(key))return pending.get(key)!;
+  if(pending.size>=128)throw new Error('Frame preview queue busy');
   const operation=queue.then(async()=>{
    await fs.mkdir(cacheDirectory,{recursive:true});
-   const binary=process.env.FFMPEG_PATH || (await fs.access('/opt/homebrew/bin/ffmpeg').then(()=>'/opt/homebrew/bin/ffmpeg').catch(()=>'ffmpeg'));
-   // Read only a resolved local file. Never pass a remote URL to ffmpeg.
-   await run(binary,['-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file,pipe','-ss','0.1','-i',source,'-frames:v','1','-vf','thumbnail=30,scale=480:-2','-q:v','4','-y',target],{timeout:20000,maxBuffer:512*1024});
-   await fs.access(target);return target;
+   const binary=await ffmpeg();
+   // Exact timestamp seek (no representative-frame filter). Subtract a few microseconds
+   // to avoid skipping a frame at rounded fractional timestamps.
+   const ss=stamp===undefined?'0.1':Math.max(0,stamp-0.00001).toFixed(6);
+   const filter=stamp===undefined?'thumbnail=30,scale=480:-2':'scale=192:-2';
+   const temporary=path.join(cacheDirectory,`${key}-${randomUUID()}.jpg`);
+   try{
+    await run(binary,['-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file,pipe','-threads','1','-ss',ss,'-i',source,'-frames:v','1','-filter_threads','1','-vf',filter,'-q:v','4','-y',temporary],{timeout:20000,maxBuffer:512*1024});
+    await fs.rename(temporary,target);return target;
+   }finally{await fs.unlink(temporary).catch(()=>{});}
   });
   queue=operation.then(()=>{},()=>{});pending.set(key,operation);
-  try{return await operation;}catch(error){await fs.unlink(target).catch(()=>{});throw error;}finally{pending.delete(key);}
+  try{return await operation;}finally{pending.delete(key);}
+ };
+}
+
+export function createSceneAnalyzer(cacheDirectory:string) {
+ const pending=new Map<string,Promise<number[]>>();
+ let queue=Promise.resolve();
+ return async(source:string):Promise<number[]>=>{
+  const key=await videoKey(source,'scene-v1-0.30');
+  const target=path.join(cacheDirectory,key+'.json');
+  if(pending.has(key))return pending.get(key)!;
+  try{const result=JSON.parse(await fs.readFile(target,'utf8'));if(Array.isArray(result))return result;}catch{}
+  if(pending.has(key))return pending.get(key)!;
+  if(pending.size>=16)throw new Error('Scene analysis queue busy');
+  const operation=queue.then(async()=>{
+   await fs.mkdir(cacheDirectory,{recursive:true});
+   const {stderr}=await run(await ffmpeg(),['-nostdin','-hide_banner','-loglevel','info','-protocol_whitelist','file,pipe','-threads','1','-i',source,'-map','0:v:0','-an','-sn','-dn','-filter_threads','1','-vf',"scale=320:-2,select='gt(scene,0.30)',showinfo",'-f','null','-'],{timeout:120000,maxBuffer:8*1024*1024});
+   const cuts=[...new Set([...stderr.matchAll(/pts_time:([\d.eE+-]+)/g)].map(match=>Number(match[1])).filter(time=>Number.isFinite(time)&&time>0&&time<=3600))].sort((a,b)=>a-b);
+   await fs.writeFile(target,JSON.stringify(cuts));return cuts;
+  });
+  queue=operation.then(()=>{},()=>{});pending.set(key,operation);
+  try{return await operation;}finally{pending.delete(key);}
  };
 }

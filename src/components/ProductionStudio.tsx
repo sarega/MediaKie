@@ -12,9 +12,9 @@ import {MediaThumbnail} from './MediaThumbnail';
 
 const field = 'w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm';
 const button = 'rounded-lg border border-neutral-700 px-3 py-2 text-sm hover:bg-neutral-800 disabled:opacity-40';
-type Props = {editOnly?:boolean; projectId:string; logs:GenerationLog[]; onGenerate:(prompt:string, image?:string, video?:string, params?:Record<string,any>) => Promise<void>};
+type Props = {active?:boolean;editOnly?:boolean; projectId:string; logs:GenerationLog[]; onGenerate:(prompt:string, image?:string, video?:string, params?:Record<string,any>) => Promise<void>};
 
-export function ProductionStudio({projectId,logs,onGenerate,editOnly=false}:Props) {
+export function ProductionStudio({projectId,logs,onGenerate,editOnly=false,active=true}:Props) {
   const {disabledIds}=useModelManager();
   const [data,setData] = useState<ProductionLibrary>();
   const [studio,setStudio] = useState<StudioData>(emptyStudio);
@@ -174,7 +174,7 @@ export function ProductionStudio({projectId,logs,onGenerate,editOnly=false}:Prop
     {previewError&&<p className="text-xs text-amber-300">{previewError}</p>}<button className={`${button} w-full bg-violet-600`} disabled={!!previewError} onClick={()=>void act(()=>generate([shot.id]))}>Generate take · {preview?(()=>{const c=estimateCost(model!,model!.mappings[0].provider,preview.input,preview.sourceType,preview.sourceDuration);return c.credits?`${c.credits} cr`:c.usd!==null?`~$${c.usd.toFixed(3)}`:'Price unknown';})():'Unavailable'}</button>
     <details open><summary>Takes</summary><div className="mt-2 space-y-3">{assets.filter(a=>a.generationLogId&&logs.some(l=>l.id===a.generationLogId&&l.productionShotId===shot.id)).map(a=><article key={a.id} className="rounded border border-neutral-700 p-2">{a.kind==='image'?<img alt={a.name} src={a.url} className="max-h-36 w-full object-contain"/>:a.kind==='video'?<video src={a.url} controls className="max-h-40 w-full"/>:<audio src={a.url} controls/>}<p className="text-xs">{a.name}</p><label className="block text-xs">Take notes<textarea className={field} rows={2} value={shot.takeNotes?.[a.id]||""} onChange={e=>updateShot({takeNotes:Object.fromEntries(Object.entries({...shot.takeNotes,[a.id]:String(e.target.value)}).filter(([,v])=>v)) as Record<string,string>})}/></label><details><summary className="text-xs">Prompt / settings</summary><pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(logs.find(l=>l.id===a.generationLogId)?.settingsSnapshot,null,2)}</pre></details><button className={button} onClick={()=>updateShot({approvedAssetId:a.id})}>{shot.approvedAssetId===a.id?'Approved':'Approve take'}</button></article>)}{logs.filter(l=>l.productionShotId===shot.id&&l.status!=='success').map(l=><p className="text-xs" key={l.id}>{l.status}: {l.error||l.modelName}</p>)}<label className="block text-xs">Assign existing library take<select className={field} value={shot.approvedAssetId||''} onChange={e=>updateShot({approvedAssetId:e.target.value||undefined})}><option value="">Not approved</option>{assets.filter(a=>a.kind!=='audio').map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label></div></details><button className={button} onClick={()=>{if(window.confirm('Remove this shot? Takes and saved sequence clips remain in Library.')){change({...studio,shots:studio.shots.filter(s=>s.id!==shot.id)});setSelected('');}}}>Remove shot</button></aside>}
     </div></>}
-    {tab==='Edit' && <SequenceEditor projectId={projectId} revision={data.revision} assets={assets} sequence={studio.sequence}
+    {tab==='Edit' && <SequenceEditor shortcutsActive={active&&!busy} exporting={exportJob?.status==='rendering'} projectId={projectId} revision={data.revision} assets={assets} sequence={studio.sequence}
       onChange={sequence=>change({...studio,sequence})}
       onAppendApproved={orderedShots.some(s=>s.approvedAssetId) ? addApproved : undefined}/>}
     </fieldset>}

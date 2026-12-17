@@ -39,7 +39,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.11.0`
+Current version: `2.11.1`
 
 ## What is included
 
@@ -81,6 +81,8 @@ Current version: `2.11.0`
    npm run dev
    ```
 
+   Development mode watches backend source changes as well as the frontend. If an older server is already running, stop it with Ctrl+C and start it again once.
+
 5. Open the local app:
 
    ```text
@@ -117,12 +119,74 @@ npm run check:improvements
 
 ## Update log
 
+### 2.11.1 — 2026-12-17
+
+- Merge all pending Video Editor and Studio Edit changes (local development revisions 2.10.2–2.10.10) with the verified Kie API integrations from 2.11.0; retain the full development history below.
+- Add zoom-aware filmstrips, frame stepping and scene-cut suggestions, background previews and reusable clip proxies, isolated clip thumbnails, keyboard shortcuts, resizable panels, clip speed/volume and flip controls.
+- Keep retimed timeline playback in sync with the renderer; verify backend preview protocol, media duration and effect settings before playback. Development backend now watches source changes.
+- Preserve existing Kie endpoints, model preferences, history and project data. Extend the sequence and browser regression coverage.
+
 ### 2.11.0 — 2026-12-17
 
 - Verified nine Kie endpoints against their published schemas and pricing; added Speech, Seed3D 3.0 (image-to-3D and mesh-to-texture), and Kling 4.5 Preview I2V/T2V.
 - Updated HappyWan Prime 4K/HDR and PixVerse V7 reference validation and cost estimates while preserving existing model identities.
 - Added 3D ZIP output and direct GLB mesh input, Speech script/scene controls, and mocked API regression coverage. Paid generation was not performed.
 - API details and billing limitations: [Kie December 17 integration](docs/KIE_2026_12_17.md).
+
+### 2.10.10 — 2026-12-16
+
+- Prevent an outdated local backend from playing a normal-speed preview against a retimed timeline. Check renderer protocol before rendering; verify the exact speed/effects recipe, FFmpeg video duration and browser media duration before accepting playback. Ignore stale player events and keep rendered timeline playback at 1× (the file itself is retimed).
+- Distinguish original-source playback from timeline playback, and return to timeline preview after clip effect edits. Keep mismatch/restart errors visible instead of silently playing outdated media.
+- Run the development server in watch mode so backend source changes restart Node as well as Vite frontend updates. Existing dev server processes need a one-time manual restart. Add stale renderer contract and FFmpeg duration regressions.
+
+### 2.10.9 — 2026-12-16
+
+- Center the Speed slider at 1×. Slow (0.10×–1×) and Fast (1×–8×) each get half the drag distance, with a separate linear mapping in each half and a marked normal-speed midpoint. Retain the actual numeric playback rate and 0.01× precision, exact entry, and keyboard stepping. Volume remains linear.
+- Verify the midpoint and every 0.01× speed across the whole range round-trips through the new slider position.
+
+### 2.10.8 — 2026-12-16
+
+- Replace clip speed presets with a continuous linear slider (0.10×–8×, 0.01 steps) and exact numeric entry. Show a live duration estimate while dragging; update timeline and background preview on release as one undoable edit.
+- Replace the volume stepper with a continuous linear slider (0–200%, 1% steps) and numeric entry for video and audio clips. Normal-speed/volume reset buttons and locked-clip protection are retained. Stored speed and linear gain remain numeric parameters suitable for future automation; keyframe automation is not implemented yet.
+- Expand renderer validation for the new speed range and test fractional speeds, extreme rates, exact timeline frame counts and rendered audio gain/mute.
+
+### 2.10.7 — 2026-12-16
+
+- Make Video Editor and Studio Edit panels resizable: drag the Library and Clip Inspector dividers horizontally, and the divider above Timeline vertically to transfer height between the preview area and timeline tracks. Preview media fills available space without fixed viewport-height caps.
+- Keep useful minimum panel sizes, responsive stacking on narrow displays, independently scrollable Library/Inspector and synchronized timeline tracks. Persist panel preferences locally; double-click a divider or use Reset layout to restore defaults. Arrow keys, Home and End also resize focused dividers.
+- Panel resizing is independent of sequence history and preview render identity. Add layout sizing and persistence validation and editor interaction regression checks.
+
+### 2.10.6 — 2026-12-16
+
+- Add per-clip Speed (0.25× to 4×), horizontal/vertical flip and reset in Clip Inspector. Keep edits non-destructive, saved with the project and undoable; show speed/orientation in the timeline. Both flips together rotate 180 degrees.
+- Make clip duration, frame ruler/scrub mapping, trimming, splitting, scene markers, ripple edits and cached preview frames account for clip speed. Align video clip durations to project FPS; apply flips and retiming in FFmpeg previews and exports, using pitch-preserving audio tempo filters for embedded audio. Separate audio tracks remain unchanged.
+- Add regression coverage for speed-aware timeline mapping, exact output frame counts, asymmetric image flips, source trim, audio duration and cache invalidation. Slow motion uses repeated/sampled source frames, not optical-flow interpolation.
+
+### 2.10.5 — 2026-12-16
+
+- Enable Video Editor and Studio Edit keyboard shortcuts across the active workspace, including focused toolbar controls, preview and sliders. Keep text editing, select menus, trim/splitter arrow keys and modal dialogs independent; disable shortcuts when navigating to another workspace.
+- Space toggles timeline playback, Cmd/Ctrl+Z undoes, Cmd/Ctrl+Shift+Z or Ctrl+Y redoes, S or Cmd/Ctrl+B splits, Cmd/Ctrl+X/C/V cuts/copies/pastes, Delete/Backspace removes, and arrow keys step one frame. Prevent held keys from repeating destructive operations.
+- Add a compact shortcut reference and tooltip labels, with Mac/Windows bindings and non-Latin keyboard fallback.
+
+### 2.10.4 — 2026-12-16
+
+- Prevent timeline thumbnails from crossing clip boundaries. Extract frames from the individual rendered clip proxy, including fit and match transforms; fall back to that clip's original source, never the mixed timeline.
+- Normalize concatenated video timestamps independently of AAC audio encoder priming, preventing a half-frame shift at hard cuts in the preview and export.
+- Add a real FFmpeg regression at a fractional 24-fps cut (241 frames per clip), verifying the first frame of the next clip and isolated proxy frame requests.
+
+### 2.10.3 — 2026-12-16
+
+- Prepare timeline playback in the background by default after edits settle; show readiness/progress, queue Play during rendering, and offer a visible ON/OFF switch. Reject stale previews, cancel superseded renders, and prioritize final exports.
+- Reuse low-resolution clip proxies based on source file identity, trim, volume, matching scale and preview parameters. Cache completed timeline previews across saves, lock changes and undo without mutating the project. Bound the proxy cache and completed-preview cache; limit preview encoding threads.
+- Fix repeated timeline posters on older running servers by using a dedicated timestamped frame route, with a sequential browser-decoder fallback. When mixed playback is ready, use frames from the actual rendered preview at timeline time; when paused, refresh the thumbnail under the playhead to its current frame.
+- Real FFmpeg regression covers clip-cache hits, save/undo reuse, source invalidation, export priority, frame extraction from the mixed preview and timestamped source frames. Browser integration tests added; headless Chrome startup is blocked in the development environment. No paid API calls.
+
+### 2.10.2 — 2026-12-16
+
+- Replace repeated video posters in Video Editor / Studio Edit with timestamped source filmstrips. Sample density follows zoom, trimmed source time, and the visible viewport. Cache local FFmpeg frames independently of Library posters.
+- Add logarithmic zoom and a dedicated 1-frame zoom, frame-based ruler ticks at deep zoom, click-to-seek frame thumbnails, and left/right frame stepping. Preserve existing trim, split, undo and clip locking.
+- Add local FFmpeg scene-cut analysis with suggested cut markers, previous/next cut navigation and click-to-seek. Markers follow trimmed/spliced clips and do not automatically modify the timeline. Hard-cut detection is heuristic.
+- Add timeline frame mapping, adjacent-frame extraction, scene detection, cache and editor interaction regressions. No paid API calls.
 
 ### 2.10.1 — 2026-12-16
 

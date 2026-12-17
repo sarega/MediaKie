@@ -1,5 +1,6 @@
 import {type ProductionStudio, type ProductionAsset, studioAssetIds} from './assets';
 import {MODEL_REGISTRY, defaultsFor, validateParameters, estimateCost, type ProviderId, type Cost} from './registry';
+import {clipSpeedRange,clipVolumeRange,validClipParameter} from './clipControls';
 import {prepareKieInput} from '../../providers/kie-input';
 
 export function validateStudio(value: unknown, assets: ProductionAsset[]): asserts value is ProductionStudio {
@@ -17,8 +18,11 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
     for (const c of clips) {
       if(c?.locked!==undefined&&typeof c.locked!=='boolean')fail();
       if(c?.matchPrevious!==undefined&&typeof c.matchPrevious!=='boolean')fail();
+      if(c?.speed!==undefined&&(!validClipParameter(c.speed,clipSpeedRange)||audio))fail();
+      if(c?.flipX!==undefined&&(typeof c.flipX!=='boolean'||audio))fail();
+      if(c?.flipY!==undefined&&(typeof c.flipY!=='boolean'||audio))fail();
       const asset = assets.find(a => a.id === c.assetId);
-      if (!c || !text(c.id,100) || !c.id || !asset || (audio ? asset.kind !== 'audio' : !['image','video'].includes(asset.kind)) || !Number.isFinite(c.start) || !Number.isFinite(c.end) || c.start < 0 || c.end <= c.start || c.end > 3600 || !Number.isFinite(c.volume) || c.volume < 0 || c.volume > 2) fail();
+      if (!c || !text(c.id,100) || !c.id || !asset || (audio ? asset.kind !== 'audio' : !['image','video'].includes(asset.kind)) || !Number.isFinite(c.start) || !Number.isFinite(c.end) || c.start < 0 || c.end <= c.start || c.end > 3600 || !validClipParameter(c.volume,clipVolumeRange)) fail();
       if (asset?.metadata.duration && c.end > asset.metadata.duration + 0.05) fail();
       if (audio && (!Number.isFinite((c as any).offset) || (c as any).offset < 0 || (c as any).offset > 3600 || typeof (c as any).muted !== 'boolean')) fail();
     }

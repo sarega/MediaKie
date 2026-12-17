@@ -1,22 +1,26 @@
 import React from 'react';
+import {previewRecipeSignature,sequencePreviewProtocol} from '../src/models/sequencePreview';
+import {sequenceDuration} from '../src/models/sequence';
+import {centeredSliderPosition,clipSpeedRange} from '../src/models/clipControls';
 import {createRoot} from 'react-dom/client';
 import {ProductionStudio} from '../src/components/ProductionStudio';
 import {emptyStudio,type ProductionLibrary} from '../src/models/assets';
 declare const SEQUENCE_PREVIEW_URL:string;
-HTMLMediaElement.prototype.play=async()=>{}; // Transport UI checks use a valid fixture without advancing its clock.
+let playCalls=0;HTMLMediaElement.prototype.play=async()=>{playCalls++;}; // Transport UI checks use a valid fixture without advancing its clock.
 
 const host = document.createElement('div');
 document.body.append(host);
 const root = createRoot(host);
 let data:ProductionLibrary = {schemaVersion:1,revision:1,studio:emptyStudio(),assets:[
-  {id:'red',name:'Generated A',kind:'video',role:'video',source:'generated',tags:[],createdAt:'',url:'/red.mp4',metadata:{duration:2}},
-  {id:'blue',name:'Imported B',kind:'video',role:'video',source:'imported',tags:[],createdAt:'',url:'/blue.mp4',metadata:{duration:3}},
+  {id:'red',name:'Generated A',kind:'video',role:'video',source:'generated',tags:[],createdAt:'',url:'/library/red.mp4',metadata:{duration:2}},
+  {id:'blue',name:'Imported B',kind:'video',role:'video',source:'imported',tags:[],createdAt:'',url:'/library/blue.mp4',metadata:{duration:3}},
   {id:'music',name:'Music',kind:'audio',role:'music',source:'imported',tags:[],createdAt:'',url:'/music.wav',metadata:{duration:2}},
 ]};
 let renderRevision:number|undefined;
-let previewRequests=0;
+let previewRequests=0;let capabilityRequests=0;let legacyBackend=false;
 globalThis.fetch = async (url,init)=>{
   const path = String(url);
+  if(path.startsWith('/api/media/scenes?'))return Response.json({cuts:[1.5]});
   if(path.endsWith('/production'))return Response.json(data);
   if(path.endsWith('/studio')){
     const request = JSON.parse(String(init?.body));
@@ -28,13 +32,14 @@ globalThis.fetch = async (url,init)=>{
     renderRevision = JSON.parse(String(init?.body)).revision;
     return Response.json({id:'test-render',status:'rendering',progress:0});
   }
-  if(path.endsWith('/sequence/preview')){previewRequests++;return Response.json({id:'preview-render',status:'completed',progress:100,url:SEQUENCE_PREVIEW_URL});}
+  if(path.endsWith('/sequence/preview-capabilities')){capabilityRequests++;return legacyBackend?new Response('<html>old server</html>'):Response.json({previewProtocol:sequencePreviewProtocol});}
+  if(path.endsWith('/sequence/preview')){previewRequests++;const sequence=JSON.parse(String(init?.body)).sequence;return Response.json({id:'preview-render-'+previewRequests,status:'completed',progress:100,url:SEQUENCE_PREVIEW_URL,previewProtocol:sequencePreviewProtocol,recipeSignature:previewRecipeSignature(sequence),renderedDuration:sequenceDuration(sequence.clips,sequence.fps)});}
   if(path.endsWith('/export/test-render'))return Response.json({id:'test-render',status:'completed',progress:100,url:'/library/output.mp4'});
   return new Response(null,{status:404});
 };
 
-function show() {
-  root.render(<ProductionStudio editOnly projectId="sequence-test" logs={[]} onGenerate={async()=>{throw new Error('Unexpected generation');}}/>);
+function show(active=true) {
+  root.render(<ProductionStudio active={active} editOnly projectId="sequence-test" logs={[]} onGenerate={async()=>{throw new Error('Unexpected generation');}}/>);
 }
 const button = (label:string) => [...host.querySelectorAll('button')].find(item=>!item.matches(':disabled') &&
   (item.getAttribute('aria-label')===label||item.textContent?.trim()===label));
@@ -45,11 +50,18 @@ async function until(test:()=>unknown,message:string) {
   }
   throw new Error(message);
 }
+function shortcut(key:string,options:KeyboardEventInit={},target:EventTarget=document.body){
+  const event=new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...options});
+  target.dispatchEvent(event);
+  return event.defaultPrevented;
+}
 async function click(label:string) {
   await until(()=>button(label),'Missing action '+label);
   button(label)!.click();
 }
 async function run() {
+  localStorage.setItem('mediakie-background-preview','0');
+  localStorage.removeItem('mediakie-editor-panel-layout-v1');
   show();
   await until(()=>host.querySelector('h2')?.textContent==='Video Editor','Dedicated editor did not open');
   if (button('Generate selected (0)')||host.querySelector('nav'))throw new Error('Editor includes generation controls');
@@ -94,35 +106,133 @@ async function run() {
     range.dispatchEvent(new Event('input',{bubbles:true}));range.dispatchEvent(new Event('change',{bubbles:true}));
     await until(()=>host.querySelector('output')?.textContent?.includes(` · ${time.toFixed(3)} s`),'Global playhead did not seek');
   };
+  const changeRange=(range:HTMLInputElement,value:string)=>{
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(range,value);
+    range.dispatchEvent(new Event('input',{bubbles:true}));range.dispatchEvent(new Event('change',{bubbles:true}));
+  };
+  const dragRange=async(label:string,values:string[])=>{
+    const slider=host.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;
+    if(slider.type!=='range')throw new Error(label+' is not a slider');
+    const isSpeed=label==='Clip speed';
+    slider.setPointerCapture=()=>{}; // Synthetic pointer in the test has no native capture.
+    slider.dispatchEvent(new PointerEvent('pointerdown',{pointerId:1,button:0,bubbles:true}));
+    for(const value of values){
+      changeRange(slider,isSpeed?centeredSliderPosition(Number(value),clipSpeedRange).toFixed(2):value);
+      await until(()=>slider.getAttribute('aria-valuetext')===(isSpeed?value+'×':String(Number(value)*100)+'%'),'Slider did not display draft '+value);
+    }
+    return ()=>slider.dispatchEvent(new PointerEvent('pointerup',{pointerId:1,button:0,bubbles:true}));
+  };
+  if(Number(host.querySelector<HTMLInputElement>('[aria-label="Clip speed"]')?.value)!==50)throw new Error('Normal speed must be centered');
+  const releaseSpeed=await dragRange('Clip speed',['0.5','0.75','1.37','1.72','2']);
+  if(host.querySelector<HTMLInputElement>('[aria-label="Timeline playhead"]')?.max!=='5')throw new Error('Speed drag committed before release');
+  releaseSpeed();
+  await until(()=>host.querySelector<HTMLInputElement>('[aria-label="Timeline playhead"]')?.max==='3.5','Speed did not shorten timeline');
+  await click('Undo');
+  await until(()=>host.querySelector<HTMLInputElement>('[aria-label="Timeline playhead"]')?.max==='5','One undo did not reverse the full speed drag');
+  await click('Redo');
+  await until(()=>host.querySelector<HTMLInputElement>('[aria-label="Timeline playhead"]')?.max==='3.5','One redo did not restore speed drag');
+  const releaseVolume=await dragRange('Clip volume',['0.72','0.37']);
+  releaseVolume();
+  await until(()=>host.querySelector<HTMLInputElement>('[aria-label="Clip volume value"]')?.value==='37','Volume slider did not display percent');
+  await click('Undo');
+  await until(()=>host.querySelector<HTMLInputElement>('[aria-label="Clip volume value"]')?.value==='100','Undo did not restore volume');
+  await scrub(0.5);
+  await until(()=>host.querySelector('[data-testid="timeline-scrub-preview"]')?.getAttribute('data-source-time')==='1','Scrub did not remap source time at 2x');
+  await click('Flip horizontal');await click('Flip vertical');
+  await until(()=>host.querySelector<HTMLVideoElement>('[data-testid="timeline-scrub-preview"] video')?.style.transform==='scale(-1, -1)','Scrub did not reflect both flips');
+  await click('Reset clip effects');
+  await until(()=>host.querySelector<HTMLInputElement>('[aria-label="Timeline playhead"]')?.max==='5','Reset did not restore duration');
+  await until(()=>host.querySelector<HTMLVideoElement>('[data-testid="timeline-scrub-preview"] video')?.style.transform==='scale(1, 1)','Reset did not restore orientation');
   await scrub(4);
   await until(()=>host.querySelector('[data-testid="timeline-scrub-preview"]')?.getAttribute('data-asset-id')==='red','Scrub did not cross into second clip before rendering');
   if(host.querySelector('[data-testid="timeline-scrub-preview"]')?.getAttribute('data-source-time')!=='1'||host.querySelector('[aria-label="Clip inspector"] h3')?.textContent!=='Imported B')throw new Error('Global scrub depends on inspector selection');
   await scrub(1);
   await until(()=>host.querySelector('[data-testid="timeline-scrub-preview"]')?.getAttribute('data-asset-id')==='blue','Scrub did not return to first clip');
   if(previewRequests>0||host.querySelector<HTMLInputElement>('[aria-label="Timeline playhead"]')?.max!=='5')throw new Error('Scrub requires a render or uses a clip duration instead of total duration');
-  host.querySelector('[aria-label="Video editing workspace"]')!.dispatchEvent(new KeyboardEvent('keydown',{key:' ',bubbles:true,cancelable:true}));
-  await until(()=>host.querySelector('[data-testid="sequence-player"]'),'Continuous preview player did not mount');
+  await click('1 frame');
+  await until(()=>button('1 frame')?.getAttribute('aria-pressed')==='true','Frame zoom did not activate');
+  await until(()=>host.querySelectorAll('[data-testid="timeline-filmstrip"] [data-frame-time]').length>1,'Filmstrip did not display frames');
+  const frames=[...host.querySelectorAll<HTMLElement>('[data-testid="timeline-filmstrip"] [data-frame-time]')];
+  const distinct=new Set(frames.map(frame=>frame.dataset.frameEndpoint));
+  if(distinct.size<2||!frames.every(frame=>frame.dataset.frameEndpoint?.includes('&time=')))throw new Error('Filmstrip repeated a source poster instead of timestamped frames');
+  const sameClip=[...host.querySelectorAll<HTMLElement>('[data-testid="timeline-clip"]:first-of-type [data-frame-time]')];
+  if(sameClip.length>1&&Math.abs(Number(sameClip[1].dataset.sourceTime)-Number(sameClip[0].dataset.sourceTime)-1/24)>1e-6)throw new Error('Frame zoom does not advance in project frames');
+  await click('Analyze cuts');
+  await until(()=>host.textContent?.includes('2 possible cuts'),'Detected cuts were not mapped onto the timeline');
+  await click('Next detected cut');
+  await until(()=>host.querySelector('output')?.textContent?.includes('1.500 s'),'Cut navigation did not seek to the detected frame');
+  await click('Fit');await scrub(1);
+  legacyBackend=true;await click('Play timeline');
+  await until(()=>host.textContent?.includes('running Preview server is out of date'),'Outdated renderer was not detected').catch(e=>{throw Error(e.message+'; capability requests='+capabilityRequests+'; preview requests='+previewRequests+'; alert='+host.querySelector('[role=alert]')?.textContent+'; play button='+button('Play timeline')?.textContent);});
+  if(Number(previewRequests)!==0||host.querySelector('[data-testid="sequence-player"]'))throw new Error('Outdated backend was allowed to render or play');
+  legacyBackend=false;
+  await click('Background preview');
+  await until(()=>host.querySelector('[data-testid="sequence-player"]'),'Background preview did not mount before Play');
+  if(previewRequests!==1||playCalls!==0)throw new Error('Background preview did not render silently exactly once');
+  if(!shortcut(' '))throw new Error('Global Space was not handled outside the editor DOM');
+  await until(()=>playCalls===1,'Cached preview did not play');
   const player=host.querySelector<HTMLVideoElement>('[data-testid="sequence-player"]')!;
+  if(!shortcut(' ',{},button('Details')!)||!shortcut(' ',{},player)||!shortcut(' ',{},host.querySelector('[aria-label="Timeline zoom"]')!))throw new Error('Space was ignored after focusing a toolbar, video or slider');
+  await until(()=>playCalls===4,'Space did not toggle the timeline from different controls');
+  shortcut(' ',{repeat:true});if(Number(playCalls)!==4)throw new Error('Holding Space toggles repeatedly');
+  const search=host.querySelector<HTMLInputElement>('[aria-label="Search project library"]')!;
+  if(shortcut(' ',{},search)||shortcut('z',{metaKey:true},search)||shortcut('Backspace',{},search))throw new Error('Shortcuts intercepted text editing');
+  const modal=document.createElement('div');modal.setAttribute('role','dialog');modal.setAttribute('aria-modal','true');document.body.append(modal);
+  if(shortcut(' ')||shortcut('Delete'))throw new Error('Shortcuts leaked into modal');
+  modal.remove();
+  show(false);await new Promise(r=>setTimeout(r,50));
+  if(shortcut(' ')||shortcut('Delete')||Number(playCalls)!==4)throw new Error('Hidden retained workspace captured shortcuts');
+  show();await new Promise(r=>setTimeout(r,50));
   host.querySelectorAll<HTMLButtonElement>('[data-testid="timeline-clip"]')[1].click();
   await until(()=>host.querySelector('[aria-label="Clip inspector"] h3')?.textContent==='Generated A','Inspector did not select the second clip');
   if(host.querySelector('[data-testid="sequence-player"]')!==player||previewRequests!==1)throw new Error('Inspecting a clip replaced the timeline player');
   await click('Details');await until(()=>!host.querySelector('[aria-label="Clip inspector"]'),'Inspector did not close');
   await click('Details');await until(()=>host.querySelector('[aria-label="Clip inspector"]'),'Inspector did not reopen');
   if(host.querySelector('[data-testid="sequence-player"]')!==player||previewRequests!==1)throw new Error('Toggling Details replaced the timeline player');
+  // Resizing changes only the view, not sequence data or the ready player.
+  const resize=async(label:string,key:string)=>{
+    const divider=host.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+    if(!divider)return; // Horizontal dividers are intentionally absent on narrow screens.
+    const old=Number(divider.getAttribute('aria-valuenow'));
+    const min=Number(divider.getAttribute('aria-valuemin')),max=Number(divider.getAttribute('aria-valuemax'));
+    if(max-min<1)return;
+    const expected=key==='Home'?min:max;
+    if(old===expected)return;
+    shortcut(key,{},divider);
+    await until(()=>Math.abs(Number(divider.getAttribute('aria-valuenow'))-expected)<=1,'Panel resize keyboard action failed: '+label);
+    if(host.querySelector('[data-testid="sequence-player"]')!==player||previewRequests!==1)throw new Error('Panel resizing replaced or re-rendered the player');
+  };
+  await resize('Resize Project Library','Home');
+  await resize('Resize Clip Inspector','End');
+  await resize('Resize Preview and Timeline','End');
+  await until(()=>Boolean(localStorage.getItem('mediakie-editor-panel-layout-v1')),'Panel preferences not saved');
+  await click('Reset layout');
+
   if(host.querySelectorAll('[aria-label="Clip inspector"]').length!==1||host.querySelector('ol'))throw new Error('Clip details are still stacked below the timeline');
   await scrub(1);
   if(host.querySelector('[data-testid="sequence-player"]')!==player||previewRequests!==1)throw new Error('Scrubbing remounted the player or re-rendered preview');
-  await click('Split at playhead');
+  shortcut('b',{metaKey:true});
   await until(()=>host.querySelectorAll('[data-testid="timeline-clip"]').length===3,'Split did not use playhead');
   if(host.querySelector('[data-testid="sequence-player"]'))throw new Error('Stale preview survived an edit');
-  await click('Undo');
-  await until(()=>host.querySelectorAll('[data-testid="timeline-clip"]').length===2,'Undo split did not restore clips');
+  await until(()=>previewRequests===2&&host.querySelector('[data-testid="sequence-player"]'),'Editing did not trigger a fresh background preview');
+  await click('Background preview');
+  shortcut('z',{metaKey:true});
+  await until(()=>host.querySelectorAll('[data-testid="timeline-clip"]').length===2,'Global Cmd+Z did not undo split');
+  shortcut('z',{metaKey:true,shiftKey:true});
+  await until(()=>host.querySelectorAll('[data-testid="timeline-clip"]').length===3,'Global Cmd+Shift+Z did not redo split');
+  shortcut('z',{ctrlKey:true});
+  await until(()=>host.querySelectorAll('[data-testid="timeline-clip"]').length===2,'Global Ctrl+Z did not undo split');
+  shortcut('y',{ctrlKey:true});
+  await until(()=>host.querySelectorAll('[data-testid="timeline-clip"]').length===3,'Global Ctrl+Y did not redo split');
+  shortcut('z',{metaKey:true});await until(()=>host.querySelectorAll('[data-testid="timeline-clip"]').length===2,'Undo did not restore original timeline');
   await scrub(0);
   host.querySelectorAll<HTMLButtonElement>('[data-testid="timeline-clip"]')[0].click();
-  await click('Copy clip');await click('Paste clip');
+  shortcut('c',{metaKey:true});await until(()=>host.textContent?.includes('Clip copied.'),'Global Cmd+C did not copy');shortcut('v',{metaKey:true});
   await until(()=>host.querySelectorAll('[data-testid="timeline-clip"]').length===3,'Copy/paste did not duplicate the clip');
   await click('Undo');
   await until(()=>host.querySelectorAll('[data-testid="timeline-clip"]').length===2,'Undo paste failed');
+  shortcut('x',{metaKey:true});await until(()=>host.querySelectorAll('[data-testid="timeline-clip"]').length===1,'Global Cmd+X did not cut');
+  shortcut('z',{metaKey:true});await until(()=>host.querySelectorAll('[data-testid="timeline-clip"]').length===2,'Undo cut failed');
   await click('Lock clip');
   await until(()=>Boolean(button('Unlock clip')),'Clip did not lock');
   if(button('Remove clip'))throw new Error('Locked clip can be removed');

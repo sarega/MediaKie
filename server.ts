@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import os from 'node:os';
 import { createServer as createViteServer } from 'vite';
 import dotenv from 'dotenv';
-import {createThumbnailer} from './providers/thumbnails';
+import {createThumbnailer,createSceneAnalyzer} from './providers/thumbnails';
 import { installProviders } from './providers/service';
 import {installH3Enhancer} from './providers/h3-ir';
 import {installProductionLibrary} from './providers/production-library';
@@ -450,13 +450,37 @@ async function startServer() {
   }));
 
   const thumbnailFor = createThumbnailer(path.join(dataDir, 'thumbnails'));
+  const analyzeScenes = createSceneAnalyzer(path.join(dataDir, 'scene-analysis'));
   app.get('/api/media/thumbnail', async (req, res) => {
     const url = typeof req.query.url === 'string' ? req.query.url : '';
     const projectId = url.match(/^\/projects\/([^/]+)\/library\//)?.[1] || defaultProjectId;
     const source = resolveLocalLibraryFile(url, projectId);
     if (!source) return res.status(400).json({error:'A local library video is required'});
-    try { const thumbnail=await thumbnailFor(source);res.setHeader('Cache-Control','private, max-age=86400');res.sendFile(thumbnail); }
+    const time=req.query.time===undefined?undefined:typeof req.query.time==='string'&&req.query.time.trim()?Number(req.query.time):NaN;
+    if(time!==undefined&&(!Number.isFinite(time)||time<0||time>3600))return res.status(400).json({error:'Invalid frame timestamp'});
+    try { const thumbnail=await thumbnailFor(source,time);if(time===undefined)res.setHeader('Cache-Control','private, max-age=86400');else res.setHeader('Cache-Control','private, no-cache');res.sendFile(thumbnail); }
     catch {res.status(404).json({error:'Preview unavailable; open the original video'});}
+  });
+
+  // A distinct endpoint prevents older poster-only servers/browser caches from
+  // silently serving the first frame as every timestamped timeline image.
+  app.get('/api/media/frame',async(req,res)=>{
+    const url=typeof req.query.url==='string'?req.query.url:'';
+    const projectId=url.match(/^\/projects\/([^/]+)\/library\//)?.[1]||defaultProjectId;
+    const source=resolveLocalLibraryFile(url,projectId);
+    const time=typeof req.query.time==='string'&&req.query.time.trim()?Number(req.query.time):NaN;
+    if(!source||!Number.isFinite(time)||time<0||time>3600)return res.status(400).json({error:'A local video and valid frame time are required'});
+    try{res.setHeader('Cache-Control','private, no-cache');res.sendFile(await thumbnailFor(source,time));}
+    catch{res.status(404).json({error:'Frame preview unavailable'});}
+  });
+
+  app.get('/api/media/scenes', async (req,res)=>{
+    const url=typeof req.query.url==='string'?req.query.url:'';
+    const projectId=url.match(/^\/projects\/([^/]+)\/library\//)?.[1]||defaultProjectId;
+    const source=resolveLocalLibraryFile(url,projectId);
+    if(!source)return res.status(400).json({error:'A local library video is required'});
+    try{res.json({cuts:await analyzeScenes(source)});}
+    catch{res.status(422).json({error:'Scene analysis unavailable. Check the local video and FFmpeg.'});}
   });
 
   app.post('/api/reveal-file', async (req, res) => {

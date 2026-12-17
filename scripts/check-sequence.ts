@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {sequenceLayout,sequenceFrameAt,splitSequence,trimClip,timelineTimecode,timelineRuler,preservesLockedClips} from '../src/models/sequence';
+import {clipDuration,clipSourceTime,timelineFilmstrip,sequenceSceneMarkers,sequenceLayout,sequenceFrameAt,splitSequence,trimClip,timelineTimecode,timelineRuler,preservesLockedClips} from '../src/models/sequence';
 assert.equal(timelineTimecode(61.5,24),'01:01:12');
 assert.equal(timelineTimecode(-1,24),'00:00:00');
 assert.equal(timelineTimecode(120),'02:00');
@@ -30,3 +30,22 @@ assert.deepEqual(split.map(c=>[c.assetId,c.start,c.end]),[['red',1,3],['blue',0,
 assert.equal(splitSequence(clips,2,24),clips,'Do not create zero-length clips at a cut');
 assert.equal(sequenceLayout(split).at(-1)!.offset+1,4,'Split preserves total duration');
 console.log('Sequence offsets, bounded frame trims, non-zero splits and duration passed.');
+
+const fast={...clips[0],speed:2,flipX:true,flipY:true};
+const slow={...clips[1],speed:0.5};
+assert.equal(clipDuration(fast,24),1);
+assert.equal(clipDuration(slow,24),4);
+assert.equal(sequenceLayout([fast,slow],24)[1].offset,1);
+assert.equal(sequenceFrameAt([fast,slow],0.5,24)?.sourceTime,2);
+assert.equal(sequenceFrameAt([fast,slow],2,24)?.sourceTime,0.5);
+assert.ok(Math.abs(clipSourceTime(fast,1,24)-(3-2/24))<1e-9);
+assert.equal(clipDuration({...fast,start:0,end:241/24},24),121/24);
+const fastSplit=splitSequence([fast,slow],0.5,24);
+assert.deepEqual(fastSplit.slice(0,2).map(c=>[c.start,c.end,c.speed,c.flipX,c.flipY]),[[1,2,2,true,true],[2,3,2,true,true]]);
+assert.equal(sequenceLayout(fastSplit,24)[2].offset,1);
+assert.equal(trimClip(fast,'end',2.5,4,24).end,2.5);
+assert.equal(preservesLockedClips([fast,{...slow,locked:true}],[{...fast,speed:1},{...slow,locked:true}],24),false);
+assert.equal(timelineFilmstrip(fast,0,1920,24,{left:0,width:640})[1].sourceTime,1+2/24);
+assert.equal(sequenceSceneMarkers([fast,slow],{red:[2],blue:[1]},24)[0].time,0.5);
+assert.equal(sequenceSceneMarkers([fast,slow],{red:[2],blue:[1]},24)[1].time,3);
+console.log('Speed-aware clip duration, split, trim, lock, filmstrip and cut-marker mapping passed.');

@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import {defaultEditorLayout,readEditorLayout,resolveEditorLayout,editorPreviewMin,editorLibraryMin,editorInspectorMin,editorUpperMin,editorTrackMin,editorPanelGap} from '../src/models/editorLayout';
+const layout=(width=1100,height=620,prefs=defaultEditorLayout,library=true,inspector=true)=>resolveEditorLayout(width,height,36,86,prefs,library,inspector);
+const normal=layout();
+assert.equal(normal.stacked,false);
+assert.equal(normal.libraryWidth,280);assert.equal(normal.inspectorWidth,250);
+assert.equal(normal.upperHeight+normal.trackHeight,620-36-86-34);
+const tall=layout(1100,620,{...defaultEditorLayout,upperFraction:0.95});
+assert.ok(tall.upperHeight>normal.upperHeight);assert.equal(tall.trackHeight,editorTrackMin);
+const short=layout(1100,620,{...defaultEditorLayout,upperFraction:0.01});
+assert.equal(short.upperHeight,editorUpperMin);assert.ok(short.trackHeight>normal.trackHeight);
+const biggerInspector=layout(1100,620,{...defaultEditorLayout,inspectorWidth:360});
+assert.equal(biggerInspector.inspectorWidth,360);assert.equal(biggerInspector.libraryWidth,280);
+const biggerLibrary=layout(1100,620,{...defaultEditorLayout,libraryWidth:360});
+assert.equal(biggerLibrary.libraryWidth,360);assert.equal(biggerLibrary.inspectorWidth,250);
+for(const width of [646,680,768,900,1100,1440]){
+ const resolved=layout(width,480,{...defaultEditorLayout,libraryWidth:800,inspectorWidth:800});
+ assert.equal(resolved.stacked,false);
+ assert.ok(resolved.libraryWidth>=editorLibraryMin);assert.ok(resolved.inspectorWidth>=editorInspectorMin);
+ assert.ok(width-resolved.libraryWidth-resolved.inspectorWidth-2*editorPanelGap>=editorPreviewMin-1);
+ assert.ok(resolved.upperHeight>=editorUpperMin);assert.ok(resolved.trackHeight>=editorTrackMin);
+}
+assert.equal(layout(645).stacked,true);
+assert.equal(layout(510,620,defaultEditorLayout,false,true).stacked,false);
+assert.equal(layout(480,620,defaultEditorLayout,false,false).stacked,false);
+assert.equal(layout(320).stacked,true);
+const narrowHeight=layout(1000,240);
+assert.equal(narrowHeight.upperHeight,editorUpperMin);assert.equal(narrowHeight.trackHeight,editorTrackMin);
+assert.equal(layout(1100,620,defaultEditorLayout,false,false).libraryWidth,0);
+assert.equal(layout(1100,620,defaultEditorLayout,false,false).inspectorWidth,0);
+assert.deepEqual(readEditorLayout(JSON.parse(JSON.stringify(defaultEditorLayout))),defaultEditorLayout);
+assert.deepEqual(readEditorLayout({libraryWidth:NaN,inspectorWidth:'big',upperFraction:null}),defaultEditorLayout);
+assert.deepEqual(readEditorLayout({libraryWidth:-1,inspectorWidth:99999,upperFraction:2}),{libraryWidth:180,inspectorWidth:800,upperFraction:1});
+console.log('Editor panel sizing: MacBook-sized viewport, bounded preview and side panels, vertical space transfer, narrow layout and saved preference validation passed.');
