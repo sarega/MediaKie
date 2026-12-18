@@ -1,3 +1,4 @@
+import {isSeed3d} from '../src/models/dec17';
 import {veoTierIsRetired} from '../src/models/december';
 import { prepareKieInput } from './kie-input';
 import { MODEL_REGISTRY, estimateCost, type Mapping } from '../src/models/registry';
@@ -11,7 +12,7 @@ export function kieAdapter(key: () => string) {
         const existing4k = body?.model === 'veo/get-4k-video' && data.code === 422 && data.data?.taskId &&
             (/4k is processing/i.test(data.msg || '') || mediaUrls(data.data.resultUrls).length > 0);
         if (!existing4k && data.code !== undefined && data.code !== 200) {
-            const detail=body?.model?.startsWith('happywan/') && /invalid output format/i.test(String(data.msg || ''))
+            const detail=isSeed3d(String(body?.model||''))?('Kie rejected Seed3D (code '+(Number.isInteger(data.code)?data.code:'unknown')+'). '+String(data.msg||'Check front image, format, credentials and available credits.').replace(/https?:\/\/\S+/g,'[URL]').slice(0,220)):body?.model?.startsWith('happywan/') && /invalid output format/i.test(String(data.msg || ''))
                 ? 'Kie rejected HappyWan output format. Try MP4 (provider default); MOV may be unavailable for this request.'
                 : /^wan\/3-0-video(?:-prime)?$/.test(String(body?.model || ''))
                     ? 'Kie rejected Wan 3.0 (code '+(Number.isInteger(data.code)?data.code:'unknown')+'). '+(
@@ -79,6 +80,9 @@ export function kieAdapter(key: () => string) {
         poll: async (job, mapping) => {
             const payload = await request(`${legacyVeo(mapping) ? 'veo/record-info' : 'jobs/recordInfo'}?taskId=${encodeURIComponent(job.taskId)}`);
             const result = adapter.normalize(payload, mapping);
+            if(isSeed3d(mapping.modelId)&&result.status==='completed'&&!result.outputs.length){
+                result.status='running';result.error='Kie reports success but has not returned a ZIP URL. Checking task details again.';
+            }
             if (mapping.apiVersion === 'market' && mapping.modelId === 'veo-3-1' && result.status === 'completed') {
                 let data = payload.data?.resultJson || payload.data?.response;
                 if (typeof data === 'string') {try {data = JSON.parse(data);} catch {data = null;}}

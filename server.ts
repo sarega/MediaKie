@@ -13,6 +13,7 @@ import os from 'node:os';
 import { createServer as createViteServer } from 'vite';
 import dotenv from 'dotenv';
 import {createThumbnailer,createSceneAnalyzer} from './providers/thumbnails';
+import {saveSeedArchive,seedJobLog,readSeedGlb} from './providers/seed3d-archive';
 import { installProviders } from './providers/service';
 import {installH3Enhancer} from './providers/h3-ir';
 import {installProductionLibrary} from './providers/production-library';
@@ -84,13 +85,13 @@ const assertPublicRemoteUrl = async (rawUrl: string) => {
   return parsed;
 };
 
-const fetchRemoteUrl = async (rawUrl: string) => {
+const fetchRemoteUrl = async (rawUrl: string, timeoutMs=REMOTE_FETCH_TIMEOUT_MS) => {
   let nextUrl = rawUrl;
   for (let redirect = 0; redirect <= MAX_REMOTE_REDIRECTS; redirect += 1) {
     const safeUrl = await assertPublicRemoteUrl(nextUrl);
     const response = await fetch(safeUrl, {
       redirect: 'manual',
-      signal: AbortSignal.timeout(REMOTE_FETCH_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
       headers: { 'User-Agent': 'kai-media-studio/1.0', Accept: '*/*' },
     });
 
@@ -274,7 +275,6 @@ async function startServer() {
   });
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ limit: '1mb', extended: false }));
-  const providerService = await installProviders(app, dataDir, assertPublicRemoteUrl); // Support large base64/image payloads
   installH3Enhancer(app);
   app.use('/library', express.static(getProjectLibraryDir(defaultProjectId)));
   app.use('/projects/:projectId/library', (req, res, next) => {
@@ -345,6 +345,11 @@ async function startServer() {
   };
 
   const resolveLibraryFile = (mediaUrl: string, projectId = defaultProjectId) => {
+    if (mediaUrl.startsWith('/shared-library/')) {
+      const name=mediaUrl.slice('/shared-library/'.length);
+      if(!/^shared_[a-f0-9]{64}\.[a-z0-9]{1,10}$/.test(name))return null;
+      return path.join(dataDir,'shared-library','media',name);
+    }
     if (mediaUrl.startsWith('/projects/')) {
       const match = mediaUrl.match(/^\/projects\/([^/]+)\/library\/([^/?#]+)/);
       if (!match) return null;
@@ -376,6 +381,34 @@ async function startServer() {
     return projectId === defaultProjectId ? `/library/${filename}` : `/projects/${projectId}/library/${filename}`;
   };
 
+  const providerService = await installProviders(app,dataDir,assertPublicRemoteUrl,{
+    archive:async job=>saveSeedArchive(job,getProjectLibraryDir(job.projectId),name=>libraryUrlFor(job.projectId,name),async url=>{
+      const response=await fetchRemoteUrl(url,180000);if(!response.ok)throw Error('Unable to fetch Seed3D archive');return readResponseBuffer(response);
+    }),
+    sync:async job=>{
+      if(!safeProjectId(job.projectId)||!(await readJson(getProjectMetaPath(job.projectId),null)))return;
+      await withHistoryWrite(job.projectId,async()=>{
+        if(job.hidden)return;
+        const logs=await readHistory(job.projectId);const id=job.historyId||job.id;
+        const previous=logs.find((log:any)=>log.id===id);const next=seedJobLog(job,previous);
+        if(JSON.stringify(previous)===JSON.stringify(next))return;
+        await writeHistoryFile(job.projectId,[next,...logs.filter((log:any)=>log.id!==id)]);
+      });
+    },
+  });
+  app.get('/api/seed3d/preview',async(req,res)=>{
+    const url=req.query.url;
+    if(typeof url!=='string'||!/^\/(?:library\/[^/?#]+|projects\/[a-zA-Z0-9_-]+\/library\/[^/?#]+|shared-library\/shared_[a-f0-9]{64}\.zip)$/.test(url)||!url.endsWith('.zip'))return res.status(400).json({error:'Select a locally saved Seed3D ZIP.'});
+    const file=resolveLocalLibraryFile(url);
+    if(!file)return res.status(404).json({error:'Archive not found.'});
+    try{
+      const data=await readSeedGlb(file);
+      res.set('Content-Type','model/gltf-binary');res.set('Cache-Control','no-store');
+      if(req.query.download==='1')res.attachment('model.glb');
+      res.send(data);
+    }catch(error:any){res.status(422).json({error:error.message?.includes('GLB')?error.message:'Unable to read model.glb. Download the original ZIP.'});}
+  });
+
   const mediaUrlsFromLog = (log: any) => {
     const urls = Array.isArray(log?.mediaUrls) ? log.mediaUrls : [log?.mediaUrl].filter(Boolean);
     return urls.filter((url: unknown): url is string => typeof url === 'string');
@@ -399,7 +432,7 @@ async function startServer() {
   };
 
   const productionLibrary = installProductionLibrary(app, {
-    projectDir: getProjectDir, libraryDir: getProjectLibraryDir, libraryUrl: libraryUrlFor,
+    projectDir: getProjectDir, sharedDir: path.join(dataDir,'shared-library'), listProjects, libraryDir: getProjectLibraryDir, libraryUrl: libraryUrlFor,
     projectId: safeProjectId, readHistory, writeHistoryFile, lock: withHistoryWrite,
     resolveFile: resolveLocalLibraryFile, hideJobs: (id, ids) => ids.length ? providerService.hideProjectJobs(id, ids) : Promise.resolve(),
     inputReferences: async () => {
@@ -632,9 +665,11 @@ async function startServer() {
     await withHistoryWrite(projectId, async () => {
       const logs = await readHistory(projectId);
       const index = logs.findIndex((item: any) => item?.id === logId);
+      const seedJob=providerService.seedJobForHistory(projectId,logId);
+      const authoritative=seedJob?seedJobLog(seedJob,log):log;
       const nextLogs = index === -1
-        ? [log, ...logs]
-        : logs.map((item: any, itemIndex: number) => itemIndex === index ? log : item);
+        ? [authoritative, ...logs]
+        : logs.map((item: any, itemIndex: number) => itemIndex === index ? authoritative : item);
       await writeHistoryFile(projectId, nextLogs);
     });
 
@@ -802,11 +837,11 @@ async function startServer() {
       const filename = safeDownloadFilename(req.query.filename);
       res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
 
-      if (targetUrl.startsWith('/library/') || targetUrl.startsWith('/projects/')) {
+      if (targetUrl.startsWith('/library/') || targetUrl.startsWith('/projects/') || targetUrl.startsWith('/shared-library/')) {
         const filePath = resolveLibraryFile(targetUrl, defaultProjectId);
         if (!filePath) return res.status(404).send('File not found');
         const ext = path.extname(filePath).replace('.', '').toLowerCase();
-        const contentType = ext === 'mp4'
+        const contentType = ext === 'zip' ? 'application/zip' : ext === 'glb' ? 'model/gltf-binary' : ext === 'mp4'
           ? 'video/mp4'
           : ext === 'webm'
             ? 'video/webm'

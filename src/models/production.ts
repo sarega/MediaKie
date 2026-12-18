@@ -1,4 +1,4 @@
-import {type ProductionStudio, type ProductionAsset, studioAssetIds} from './assets';
+import {type ProductionStudio, type ProductionAsset, SHEET_KINDS, studioAssetIds} from './assets';
 import {MODEL_REGISTRY, defaultsFor, validateParameters, estimateCost, type ProviderId, type Cost} from './registry';
 import {clipSpeedRange,clipVolumeRange,validClipParameter} from './clipControls';
 import {prepareKieInput} from '../../providers/kie-input';
@@ -11,7 +11,13 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
   if (!s || !text(s.brief) || !text(s.look) || !ids(s.defaultReferenceAssetIds) || !Array.isArray(s.scenes) || s.scenes.length > 100 || !Array.isArray(s.shots) || s.shots.length > 1000) fail();
   if (s.scenes.some(c => !c || !text(c.id,100) || !c.id || !text(c.title,200) || !text(c.notes)) || new Set(s.scenes.map(c => c.id)).size !== s.scenes.length) fail();
   if (s.shots.some(c => !c || !text(c.id,100) || !c.id || !s.scenes.some(scene => scene.id === c.sceneId) || !text(c.title,200) || ![c.action,c.camera,c.lighting,c.dialogue].every(v => text(v)) || !Number.isFinite(c.duration) || c.duration <= 0 || c.duration > 300 || !ids(c.referenceAssetIds) || !text(c.modelId,200) || !text(c.category,100) || !c.settings || typeof c.settings !== 'object' || Array.isArray(c.settings) || JSON.stringify(c.settings).length > 100000) || new Set(s.shots.map(c => c.id)).size !== s.shots.length) fail();
-  const q = s.sequence;
+  if(s.referenceSheets!==undefined&&(!Array.isArray(s.referenceSheets)||s.referenceSheets.length>200||s.referenceSheets.some(sheet=>!sheet||!text(sheet.id,100)||!sheet.id||!text(sheet.name,200)||!sheet.name.trim()||!SHEET_KINDS.includes(sheet.kind)||!text(sheet.notes)||!ids(sheet.assetIds)||new Set(sheet.assetIds).size!==sheet.assetIds.length||sheet.assetIds.some(id=>assets.find(a=>a.id===id)?.kind!=='image'))||new Set(s.referenceSheets.map(sheet=>sheet.id)).size!==s.referenceSheets.length))fail();
+  const validSheetIds=(value:unknown)=>ids(value)&&(value as string[]).every(id=>s.referenceSheets?.some(sheet=>sheet.id===id));
+  if(s.defaultReferenceSheetIds!==undefined&&!validSheetIds(s.defaultReferenceSheetIds))fail();
+  if(s.shots.some(shot=>shot.referenceSheetIds!==undefined&&!validSheetIds(shot.referenceSheetIds)))fail();
+  if (s.activeSequence !== undefined && (!s.activeSequence || !text(s.activeSequence.id,100) || !s.activeSequence.id || !text(s.activeSequence.name,200) || !s.activeSequence.name.trim())) fail();
+  if (s.savedSequences !== undefined && (!s.activeSequence || !Array.isArray(s.savedSequences) || s.savedSequences.length > 99 || s.savedSequences.some(v=>!v || !text(v.id,100) || !v.id || !text(v.name,200) || !v.name.trim()) || new Set([s.activeSequence?.id,...s.savedSequences.map(v=>v.id)]).size!==s.savedSequences.length+1)) fail();
+  for (const q of [s.sequence,...(s.savedSequences||[]).map(v=>v.sequence)]) {
   if (!q || !['16:9','9:16','1:1'].includes(q.ratio) || !['720p','1080p'].includes(q.resolution) || ![24,25,30].includes(q.fps) || !Array.isArray(q.clips) || !Array.isArray(q.audio) || q.clips.length > 500 || q.audio.length > 100) fail();
   for (const [clips, audio] of [[q.clips,false],[q.audio,true]] as const) {
     if (new Set(clips.map(c => c.id)).size !== clips.length) fail();
@@ -27,21 +33,26 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
       if (audio && (!Number.isFinite((c as any).offset) || (c as any).offset < 0 || (c as any).offset > 3600 || typeof (c as any).muted !== 'boolean')) fail();
     }
   }
+  }
   if (studioAssetIds(s).some(id => !assets.some(a => a.id === id))) fail();
   if (s.shots.some(shot => shot.storyboardAssetId && assets.find(a => a.id === shot.storyboardAssetId)?.kind !== 'image')) fail();
   if (s.shots.some(shot => shot.approvedAssetId && assets.find(a => a.id === shot.approvedAssetId)?.kind === 'audio')) fail();
   if (s.shots.some(shot => shot.inheritReferences!==undefined&&typeof shot.inheritReferences!=='boolean' || shot.takeNotes && (typeof shot.takeNotes!=='object'||Array.isArray(shot.takeNotes)||Object.keys(shot.takeNotes).length>1000||Object.entries(shot.takeNotes).some(([id,note])=>!assets.some(a=>a.id===id)||!text(note,2000))))) fail();
 }
 
+export function selectedReferenceSheets(studio:ProductionStudio,shot:ProductionStudio['shots'][number]){
+  const ids=new Set([...(shot.inheritReferences===false?[]:studio.defaultReferenceSheetIds||[]),...(shot.referenceSheetIds||[])]);
+  return (studio.referenceSheets||[]).filter(sheet=>ids.has(sheet.id));
+}
 export function directionPrompt(studio: ProductionStudio, shot: ProductionStudio['shots'][number]) {
-  return [studio.look && `Visual style: ${studio.look}`, shot.action, shot.camera && `Camera: ${shot.camera}`, shot.lighting && `Lighting: ${shot.lighting}`, shot.dialogue && `Dialogue: ${shot.dialogue}`].filter(Boolean).join('\n');
+  return [studio.look && `Visual style: ${studio.look}`, shot.action, shot.camera && `Camera: ${shot.camera}`, shot.lighting && `Lighting: ${shot.lighting}`, shot.dialogue && `Dialogue: ${shot.dialogue}`,...selectedReferenceSheets(studio,shot).map(sheet=>`Reference ${sheet.kind}: ${sheet.name}${sheet.notes?' — '+sheet.notes:''}`)].filter(Boolean).join('\n');
 }
 export function shotRequest(studio: ProductionStudio, shot: ProductionStudio['shots'][number], assets: ProductionAsset[]) {
   const model = MODEL_REGISTRY.find(m => m.id === shot.modelId && m.category === shot.category);
   if (!model || model.unavailableReason) throw new Error('Choose an available model');
   const input: Record<string, any> = {...defaultsFor(model), ...shot.settings, prompt:directionPrompt(studio,shot)};
   if (!input.prompt.trim() && !model.allowsPromptlessGeneration) throw new Error('Enter shot action before generating');
-  const refs = [...new Set([...(shot.inheritReferences===false?[]:studio.defaultReferenceAssetIds), ...shot.referenceAssetIds])].map(id => assets.find(a => a.id === id)!);
+  const refs = [...new Set([...(shot.inheritReferences===false?[]:studio.defaultReferenceAssetIds), ...shot.referenceAssetIds,...selectedReferenceSheets(studio,shot).flatMap(sheet=>sheet.assetIds)])].map(id => assets.find(a => a.id === id)!);
   if (refs.some(a => !a) || shot.storyboardAssetId && !assets.some(a => a.id === shot.storyboardAssetId)) throw new Error('A shot reference is unavailable. Reload the Library and reassign it.');
   if (shot.storyboardAssetId && !refs.some(a => a.id === shot.storyboardAssetId)) refs.unshift(assets.find(a => a.id === shot.storyboardAssetId)!);
   for (const kind of ['image','video','audio'] as const) {

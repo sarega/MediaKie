@@ -1,0 +1,105 @@
+import React from 'react';
+import {createRoot} from 'react-dom/client';
+import App from '../src/App';
+import {appVersion} from '../src/models/appVersion';
+import {createLocalId} from '../src/lib/localId';
+import {rememberSelection,modelKey} from '../src/models/preferences';
+import {MODEL_REGISTRY} from '../src/models/registry';
+
+const projectId='mobile-regression';
+localStorage.setItem('kie_current_project_id',projectId);
+const imageModel=MODEL_REGISTRY.find(m=>m.category==='text-to-image'&&!m.unavailableReason)!;
+rememberSelection(localStorage,projectId,'image',{modelKey:modelKey(imageModel),workflow:'text-to-image'});
+Object.defineProperty(crypto,'randomUUID',{value:undefined});
+let submitted:any;
+globalThis.fetch=async (url,init)=>{
+ const path=String(url);
+ if(path.endsWith('/api/projects'))return Response.json({projects:[{id:projectId,name:'Mobile regression',updatedAt:new Date().toISOString()}],defaultProjectId:projectId});
+ if(path.endsWith('/history'))return Response.json({logs:[]});
+ if(path.endsWith('/api/model-manager'))return Response.json({disabledIds:[]});
+ if(path.endsWith('/api/app-version'))return Response.json({version:appVersion});
+ if(path.endsWith('/api/providers'))return Response.json({providers:[{id:'kie',configured:true}],policy:'auto',priority:['kie'],limits:{kie:3,higgsfield:2},maxConcurrent:3,spendCap:null});
+ if(path.includes('/catalog-updates'))return Response.json({models:[],supportedIds:[]});
+ if(path.includes('/chat/credit'))return Response.json({code:200,data:10000});
+ if(path.endsWith('/generation/estimate'))return Response.json({provider:'kie',cost:{usd:.01,credits:2,source:'Mock'}});
+ if(path.endsWith('/generation/jobs')){
+   if(init?.method==='POST'){submitted=JSON.parse(String(init.body));return Response.json({id:'mobile-job',logicalModel:submitted.logicalModel,provider:'kie',status:'queued',estimatedCost:{usd:.01,credits:2}});}
+   return Response.json({jobs:[]});
+ }
+ if(path.endsWith('/generation/jobs/mobile-job'))return Response.json({id:'mobile-job',taskId:'provider-job',status:'running',outputs:[]});
+ if(path.endsWith('/production'))return Response.json({assets:[],revision:'initial'});
+ if(path.endsWith('/layers'))return Response.json({doc:null,undo:[],redo:[],pending:null,candidate:null});
+ return Response.json({ok:true});
+};
+const host=document.querySelector('#root')!;
+createRoot(host).render(<App/>);
+const wait=async(predicate:()=>unknown,message:string)=>{
+ for(let i=0;i<250;i++){if(predicate())return;await new Promise(r=>setTimeout(r,25));}
+ throw Error(message);
+};
+const q=(selector:string)=>document.querySelector<HTMLElement>(selector);
+const btn=(container:Element|null,label:string)=>Array.from(container?.querySelectorAll<HTMLButtonElement>('button')??[]).find(b=>b.textContent?.trim()===label);
+const visible=(e:Element|null|undefined)=>!!e && e.getBoundingClientRect().width>0 && e.getBoundingClientRect().height>0 && getComputedStyle(e).visibility!=='hidden';
+const check=(condition:unknown,message:string)=>{if(!condition)throw Error(message);};
+const shell=()=>q('[data-testid="app-shell"]');
+const nav=()=>q('nav[aria-label="Mobile workspaces"]');
+const panel=(name:string)=>q('[data-workspace="'+name+'"]:not([hidden])');
+const input=()=>panel('Image')?.querySelector<HTMLElement>('[aria-label="Generation input"]')??null;
+const output=()=>panel('Image')?.querySelector<HTMLElement>('[aria-label="Output preview"]')??null;
+const prompt=()=>input()?.querySelector<HTMLTextAreaElement>('textarea[placeholder^="Describe what you"]')??null;
+const tabs=()=>q('[data-workspace="Image"]:not([hidden]) [aria-label="Creation view"]');
+const openMore=async()=>{q('button[aria-label="More workspaces"]')!.click();await wait(()=>q('dialog[aria-label="All workspaces"][open]'),'More did not open');return q('dialog[aria-label="All workspaces"][open]')!;};
+const go=async(name:string)=>{const direct=btn(nav(),name);if(direct)direct.click();else btn(await openMore(),name)!.click();if(name==='Library')await wait(()=>q('[data-testid="collection-page"]')?.textContent?.includes('Library'),'Library unavailable');else await wait(()=>panel(name),'Missing '+name);};
+const geometry=()=>{
+ const r=shell()!.getBoundingClientRect(),n=nav()!.getBoundingClientRect(),i=input()!.getBoundingClientRect(),f=q('[data-workspace="Image"]:not([hidden]) [data-testid="generate-footer"]')!.getBoundingClientRect();
+ check(r.width<=innerWidth+1&&r.height<=innerHeight+1,'Shell overflows viewport');
+ check(n.bottom<=innerHeight+1&&n.height>=52,'Bottom navigation unreachable');
+ check(i.width>=r.width-2&&i.height>0,'Input does not fill mobile pane');
+ check(f.bottom<=n.top+1&&f.height>0,'Generate footer clipped');
+ check(document.documentElement.scrollWidth<=innerWidth+1,'Horizontal document overflow');
+};
+const phase=(name:string)=>{(window as any).__mobilePhase=name;};
+(async()=>{
+ await wait(()=>shell()?.dataset.mobileLayout==='true'&&nav()&&host.textContent?.includes('Mobile regression'),'Mobile shell not ready');
+ check(/^[-a-f0-9]{36}$/.test(createLocalId()),'LAN UUID fallback failed');
+ check(!q('nav[aria-label="Workspaces"]'),'Desktop sidebar still present');
+ const menu=await openMore();
+ for(const label of ['Audio','3D','Image Editor','Video Editor','Studio','Layers','Projects','Settings','Activity'])check(btn(menu,label),'Missing menu item '+label);
+ q('button[aria-label="Close workspace menu"]')!.click();
+ await go('Image');await wait(()=>visible(prompt()),'Image prompt is not visible');
+ check(visible(input())&&!visible(output()),'Create must be full screen');
+ geometry();
+ Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(prompt(),'Mobile draft stays intact');
+ prompt()!.dispatchEvent(new Event('input',{bubbles:true}));
+ btn(tabs(),'Results')!.click();await wait(()=>visible(output())&&!visible(input()),'Results tab did not switch');
+ btn(tabs(),'Create')!.click();await wait(()=>visible(input()),'Create tab did not return');
+ check(prompt()!.value==='Mobile draft stays intact','Draft lost when switching tabs');
+ q('[data-workspace="Image"]:not([hidden]) button[aria-label="Open model pane"]')!.click();
+ await wait(()=>visible(q('[aria-label="Choose a model"]')),'Model browser missing');
+ const browser=q('.model-browser-content')!.getBoundingClientRect();
+ check(browser.width<=innerWidth+1&&browser.height<=innerHeight+1,'Model browser overflows viewport');
+ q('button[aria-label="Close model browser"]')!.click();
+ await go('Video');check(visible(panel('Video')?.querySelector('[aria-label="Generation input"]')),'Video form invisible');
+ await go('3D');await wait(()=>panel('3D')?.textContent?.includes('Image → 3D'),'3D workflow missing');
+ await go('Audio');check(visible(panel('Audio')?.querySelector('[aria-label="Audio input"]'))&&!visible(panel('Audio')?.querySelector('[aria-label="Audio preview"]')),'Audio panes not separated');
+ await go('Library');
+ btn(await openMore(),'Settings')!.click();
+ await wait(()=>q('[aria-label="Settings"] [aria-label="Application version"]'),'Version missing from Settings');
+ check(q('[aria-label="Settings"] [aria-label="Application version"]')!.textContent?.includes('v'+appVersion),'Wrong version in Settings');
+ q('button[aria-label="Close settings"]')!.click();
+ await go('Image');await wait(()=>visible(input()),'Image draft not restored');
+ check(prompt()!.value==='Mobile draft stays intact','Draft lost on navigation');
+ phase('portrait-pass');
+ await wait(()=>innerWidth===320,'Small viewport not applied');geometry();phase('small-pass');
+ await wait(()=>innerWidth===844&&innerHeight===390,'Landscape viewport not applied');check(shell()?.dataset.mobileLayout==='true','Landscape phone layout absent');geometry();phase('landscape-pass');
+ await wait(()=>shell()?.dataset.mobileLayout==='false'&&visible(q('nav[aria-label="Workspaces"]')),'Desktop layout not restored');
+ check(!nav()&&visible(input())&&visible(output()),'Desktop split view changed');
+ check(prompt()!.value==='Mobile draft stays intact','Draft lost across resize');
+ phase('desktop-pass');
+ await wait(()=>shell()?.dataset.mobileLayout==='true'&&visible(input()),'Mobile layout not restored');
+ const generate=()=>Array.from(input()!.querySelectorAll<HTMLButtonElement>('button')).find(b=>/Generate$/.test(b.textContent||'')&&!b.disabled);
+ await wait(generate,'Mock generation button disabled');generate()!.click();
+ await wait(()=>submitted&&visible(output())&&!visible(input()),'Mock generation did not go to Results');
+ check(submitted.input.prompt==='Mobile draft stays intact','Mock generation lost prompt');
+ phase('MOBILE_UI_PASS');
+})().catch(e=>phase('MOBILE_UI_FAIL '+(e?.stack||e)));

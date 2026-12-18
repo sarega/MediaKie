@@ -1,10 +1,11 @@
+import {createLocalId} from '../../lib/localId';
 import { ClypraAsset, ClypraTimelineClip } from './types';
 
 export const createTimelineClipFromAsset = (
   asset: ClypraAsset,
   duration: number,
 ): ClypraTimelineClip => ({
-  id: crypto.randomUUID(),
+  id: createLocalId(),
   assetId: asset.id,
   url: asset.url,
   label: asset.label,

@@ -1,3 +1,4 @@
+import {createLocalId} from '../lib/localId';
 export interface CanvasLayer {
   id: string;
   name: string;
@@ -60,7 +61,7 @@ export interface LayerProject {
 }
 
 export function newLayer(url: string, index: number, width: number, height: number): CanvasLayer {
-  return {id:crypto.randomUUID(), name:index === 0 ? 'Background' : 'Layer '+index,
+  return {id:createLocalId(), name:index === 0 ? 'Background' : 'Layer '+index,
     url,originalUrl:url,x:0,y:0,width,height,scale:1,opacity:1,visible:true,revisions:[]};
 }
 

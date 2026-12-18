@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import {emptyStudio,studioAssetIds,type ProductionAsset,type ProductionShot} from '../src/models/assets';
+import {validateStudio,directionPrompt,selectedReferenceSheets} from '../src/models/production';
+const image:ProductionAsset={id:'img',name:'Hero',kind:'image',role:'character',tags:[],url:'/library/hero.png',source:'imported',createdAt:'',metadata:{}};
+const shot:ProductionShot={id:'shot',sceneId:'scene',title:'Intro',action:'Enter the room',camera:'',lighting:'',dialogue:'',duration:4,referenceAssetIds:[],modelId:'fixture',category:'image-to-video',settings:{}};
+const studio={...emptyStudio(),look:'Cinematic',scenes:[{id:'scene',title:'Scene',notes:''}],shots:[shot],referenceSheets:[{id:'hero',name:'Protagonist',kind:'character' as const,notes:'Front and profile',assetIds:[image.id]}],defaultReferenceSheetIds:['hero']};
+validateStudio(studio,[image]);
+assert.deepEqual(studioAssetIds(studio),[image.id]);
+assert.equal(selectedReferenceSheets(studio,shot).length,1);
+assert.match(directionPrompt(studio,shot),/Protagonist/);
+assert.equal(selectedReferenceSheets(studio,{...shot,inheritReferences:false}).length,0);
+assert.equal(selectedReferenceSheets(studio,{...shot,inheritReferences:false,referenceSheetIds:['hero']}).length,1);
+assert.throws(()=>validateStudio(studio,[]));
+assert.throws(()=>validateStudio({...studio,defaultReferenceSheetIds:['missing']},[image]));
+console.log('Reference sheet validation, inheritance, prompt and media protection passed');

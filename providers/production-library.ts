@@ -7,6 +7,7 @@ import {createHash, randomUUID} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {ASSET_ROLES, localMediaUrls, studioAssetIds, type ProductionAsset, type ProductionLibrary} from '../src/models/assets';
+import {createSharedLibrary,sharedId} from './shared-library';
 import {validateStudio} from '../src/models/production';
 
 const run = promisify(execFile);
@@ -45,6 +46,8 @@ const generatedId = (logId: string, index: number) => `g_${createHash('sha256').
 
 type Dependencies = {
   projectDir: (id: string) => string;
+  sharedDir: string;
+  listProjects: () => Promise<{id:string;name:string}[]>;
   libraryDir: (id: string) => string;
   libraryUrl: (id: string, filename: string) => string;
   projectId: (raw: unknown) => string | null;
@@ -57,6 +60,8 @@ type Dependencies = {
 };
 
 export function installProductionLibrary(app: Express, d: Dependencies) {
+  const shared = createSharedLibrary(d.sharedDir,d.resolveFile);
+  app.use('/shared-library',express.static(shared.mediaDir,{dotfiles:'deny',index:false}));
   const fileFor = (id: string) => path.join(d.projectDir(id), 'production.json');
   const read = async (id: string): Promise<ProductionLibrary> => {
     let raw: string;
@@ -73,6 +78,7 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     return data;
   };
   const write = async (id: string, data: ProductionLibrary) => {
+    await shared.sync(id,data.assets);
     const temporary = `${fileFor(id)}.${randomUUID()}.tmp`;
     try {
       await fs.writeFile(temporary, JSON.stringify(data, null, 2), {mode: 0o600});
@@ -125,7 +131,7 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       }
     }
     if (!changed) {
-      try {await fs.access(fileFor(id));} catch {await write(id, current);}
+      try {await fs.access(fileFor(id)); await shared.sync(id,current.assets);} catch (e:any) {if(e.code!=='ENOENT')throw e;await write(id,current);}
       return current;
     }
     const next = {...current, revision: current.revision + 1, assets: [...byId.values()]};
@@ -146,7 +152,7 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
   };
   // Existing Activity/clear routes remove their generated catalog entries, but retain independently imported files.
   const removeHistoryAssets = async (id: string, removed: any[], remaining: any[]) => {
-    const data = await read(id);
+    const data = await reconcile(id);
     const ids = new Set(removed.map(log => log.id));
     const assets = data.assets.filter(a => a.generationLogId && ids.has(a.generationLogId));
     assertStudioUnused(data, assets);
@@ -170,6 +176,56 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       await handler(req, res, id);
     } catch (error: any) {res.status(error.status || 500).json({error: error.status ? error.message : 'Unable to update production library. Original metadata retained.'});}
   };
+  app.get('/api/shared-library',async(_req,res)=>{
+    try {
+      const projects=await d.listProjects();
+      const warnings:string[]=[];
+      for(const project of projects) {
+        try{await d.lock(project.id,()=>reconcile(project.id));}
+        catch(error:any){warnings.push(project.name+': '+(error.message||'Library unavailable'));}
+      }
+      const names=new Map(projects.map(project=>[project.id,project.name]));
+      const assets=await shared.list();
+      res.json({assets:assets.map(asset=>({...asset,originProjectName:names.get(asset.originProjectId)||asset.originProjectName})),warnings});
+    }catch(error:any){res.status(500).json({error:error.message||'Unable to load shared library'});}
+  });
+  app.patch('/api/shared-library/:assetId',async(req,res)=>{
+    try {
+      const {name,role,tags}=req.body||{};
+      if(typeof name!=='string'||!name.trim()||name.length>200||!ASSET_ROLES.includes(role)||!Array.isArray(tags)||tags.length>30||tags.some(t=>typeof t!=='string'||!t.trim()||t.length>60))throw new LibraryError('Enter a name, valid role and up to 30 tags');
+      const next=await shared.update(req.params.assetId,{name:name.trim(),role,tags:[...new Set<string>(tags.map(t=>t.trim()))]});
+      if(!next)throw new LibraryError('Shared asset not found',404);
+      res.json(next);
+    }catch(error:any){res.status(error.status||500).json({error:error.message||'Unable to update shared asset'});}
+  });
+  app.post('/api/projects/:projectId/assets/attach-shared',route(async(req,res,id)=>{
+    const ids:unknown=req.body?.assetIds;
+    if(!Array.isArray(ids)||!ids.length||ids.length>500||ids.some(v=>typeof v!=='string'))throw new LibraryError('Select 1–500 shared assets');
+    res.json(await d.lock(id,async()=>{
+      const data=await reconcile(id);
+      const additions:ProductionAsset[]=[];
+      const attached:Record<string,string>={};
+      const created:string[]=[];
+      try {
+        for(const globalId of new Set<string>(ids)) {
+          const present=data.assets.find(asset=>sharedId(id,asset)===globalId);
+          if(present){attached[globalId]=present.id;continue;}
+          const master=await shared.read(globalId);
+          const source=master&&shared.localPath(master);
+          if(!master||!source)throw new LibraryError('Shared asset is missing local media',404);
+          const filename='shared-'+randomUUID()+path.extname(source);
+          const target=path.join(d.libraryDir(id),filename);
+          await shared.link(source,target);created.push(target);
+          const {originProjectId,originProjectName,originAssetId,available,catalogOverride,generationLogId,outputIndex,...fields}=master;
+          const asset:ProductionAsset={...fields,id:'a_'+randomUUID(),globalAssetId:globalId,url:d.libraryUrl(id,filename),source:'imported'};
+          attached[globalId]=asset.id;additions.push(asset);
+        }
+        const next=additions.length?{...data,revision:data.revision+1,assets:[...additions,...data.assets]}:data;
+        if(additions.length)await write(id,next);
+        return {...next,attached};
+      }catch(error){for(const file of created)await fs.unlink(file).catch(()=>{});throw error;}
+    }));
+  }));
   app.get('/api/projects/:projectId/production/assets/:assetId/metadata',route(async(req,res,id)=>{
     const asset=(await read(id)).assets.find(a=>a.id===req.params.assetId);
     const file=asset&&localFile(asset.url,id);

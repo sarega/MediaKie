@@ -1,3 +1,4 @@
+import {createLocalId} from '../lib/localId';
 import type {SequenceClip} from './assets';
 
 export function timelineTimecode(time:number,fps?:number) {
@@ -53,7 +54,7 @@ export function splitSequence(clips:SequenceClip[],playhead:number,fps:number) {
   if(!item||item.clip.locked)return clips;
   const at=item.clip.start+Math.round((playhead-item.offset)*fps)/fps*clipSpeed(item.clip);
   if(at<=item.clip.start || at>=item.clip.end)return clips;
-  return clips.flatMap(c=>c.id===item.clip.id?[{...c,end:at},{...c,id:crypto.randomUUID(),start:at}]:[c]);
+  return clips.flatMap(c=>c.id===item.clip.id?[{...c,end:at},{...c,id:createLocalId(),start:at}]:[c]);
 }
 
 // Keep locked clips at the same timeline position, including during ripple edits before them.

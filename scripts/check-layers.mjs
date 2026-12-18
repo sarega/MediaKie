@@ -20,15 +20,17 @@ try {
   const ffmpeg=process.env.FFMPEG_PATH||await access('/opt/homebrew/bin/ffmpeg').then(()=>'/opt/homebrew/bin/ffmpeg',()=>'ffmpeg');
   await promisify(execFile)(ffmpeg,['-v','error','-f','lavfi','-i','color=red:s=32x32:r=24:d=5','-an','-c:v','libx264','-pix_fmt','yuv420p',media]);
   const previewURL='data:video/mp4;base64,'+(await readFile(media)).toString('base64');
-  const fixtures = [['scripts/check-layer-raster.ts','LAYER_RASTER'],['scripts/check-layer-ui.tsx','LAYER_UI'],['scripts/check-quick-model-picker.tsx','QUICK_PICKER'],['scripts/check-composer-parameters.tsx','COMPOSER_PARAMS'],['scripts/check-sequence-editor.tsx','SEQUENCE_EDITOR'],['scripts/check-image-editor.tsx','IMAGE_EDITOR'],['scripts/check-workspace-navigation.tsx','WORKSPACE_NAV']];
-  const pages = await Promise.all(fixtures.map(async ([entry,marker]) => {
+  const fixtures = [['scripts/check-layer-raster.ts','LAYER_RASTER'],['scripts/check-layer-ui.tsx','LAYER_UI'],['scripts/check-quick-model-picker.tsx','QUICK_PICKER'],['scripts/check-composer-parameters.tsx','COMPOSER_PARAMS'],['scripts/check-sequence-editor.tsx','SEQUENCE_EDITOR'],['scripts/check-image-editor.tsx','IMAGE_EDITOR'],['scripts/check-workspace-navigation.tsx','WORKSPACE_NAV'],['scripts/check-shared-library-ui.tsx','SHARED_UI'],['scripts/check-result-remix-ui.tsx','RESULT_REMIX'],['scripts/check-seed3d-ui.tsx','SEED3D_UI']];
+  const selected=process.env.BROWSER_FIXTURE?fixtures.filter(([,marker])=>marker===process.env.BROWSER_FIXTURE):fixtures;
+  assert.ok(selected.length,'Unknown browser fixture');
+  const pages = await Promise.all(selected.map(async ([entry,marker]) => {
     const bundle = await build({entryPoints:[entry],bundle:true,write:false,jsx:'automatic',define:{'process.env.NODE_ENV':'"production"','import.meta.env':'{}','SEQUENCE_PREVIEW_URL':JSON.stringify(previewURL)}});
     const html = join(directory,marker+'.html');
     await writeFile(html,'<!doctype html><meta charset="utf-8"><body>TEST_PENDING<script>'+bundle.outputFiles[0].text+'</script>');
     return {url:pathToFileURL(html).href,marker};
   }));
-  chrome = spawn(browser,['--headless','--disable-gpu','--disable-background-networking','--no-first-run','--no-default-browser-check',
-    '--user-data-dir='+directory,'--remote-debugging-port=0','about:blank'],{stdio:['ignore','ignore','pipe']});
+  chrome = spawn(browser,['--headless','--disable-gpu','--enable-unsafe-swiftshader','--disable-background-networking','--no-first-run','--no-default-browser-check',
+    '--window-size=1280,900','--user-data-dir='+directory,'--remote-debugging-port=0','about:blank'],{stdio:['ignore','ignore','pipe']});
   let stderr = '';
   chrome.stderr.on('data',chunk => {stderr = (stderr+chunk).slice(-2000);});
   let port;
@@ -75,7 +77,7 @@ try {
       assert.equal(result,page.marker+'_PASS');
     } finally {socket.close();}
   }
-  console.log('Browser checks passed for Layer Editor raster/export and AI correlation, quick model selection, composer parameters, and Video Editor.');
+  console.log('Browser checks passed: '+selected.map(([,marker])=>marker).join(', '));
 } finally {
   if (chrome?.exitCode === null && chrome.signalCode === null) {
     chrome.kill();

@@ -1,3 +1,4 @@
+import {createLocalId} from '../lib/localId';
 import React, { useMemo, useRef, useState } from 'react';
 import { Download, Film, Loader2, Play, Plus, Scissors, Trash2 } from 'lucide-react';
 import {
@@ -87,8 +88,8 @@ export function ClypraEditorHost() {
     if (!selectedClip || selectedClip.end - selectedClip.start < 0.4) return;
 
     const midpoint = selectedClip.start + (selectedClip.end - selectedClip.start) / 2;
-    const left = { ...selectedClip, id: crypto.randomUUID(), end: midpoint };
-    const right = { ...selectedClip, id: crypto.randomUUID(), start: midpoint };
+    const left = { ...selectedClip, id: createLocalId(), end: midpoint };
+    const right = { ...selectedClip, id: createLocalId(), start: midpoint };
     setClips((current) => current.flatMap((clip) => clip.id === selectedClip.id ? [left, right] : [clip]));
     setSelectedClipId(right.id);
   };
@@ -249,7 +250,7 @@ export function ClypraEditorHost() {
                 <button
                   type="button"
                   onClick={() => addClipFromAsset({
-                    id: crypto.randomUUID(),
+                    id: createLocalId(),
                     kind: 'video',
                     url: selectedClip.url,
                     label: `${selectedClip.label} copy`,

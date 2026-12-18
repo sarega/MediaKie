@@ -1,3 +1,4 @@
+import {createLocalId} from '../lib/localId';
 import {useWorkspaceText} from '../models/workspaceDraft';
 import {ToggleSwitch} from '../ui/ToggleSwitch';
 import React,{useEffect,useRef,useState} from 'react';
@@ -67,7 +68,7 @@ export function ImageEditor({projectId,logs,onGenerate,isSubmitting,initialSourc
  function undo(){if(!strokes.length)return;setRedo(r=>[...r,strokes.at(-1)!]);setStrokes(s=>s.slice(0,-1));}
  function redoOne(){if(!redo.length)return;setStrokes(s=>[...s,redo.at(-1)!]);setRedo(r=>r.slice(0,-1));}
  function selection(){return paintSelection(makeCanvas(dims.w,dims.h),strokes);}
- async function segmentMap(){if(!segmentMapEnabled||!source||pending||isSubmitting)return;setBusy(true);setError('');const id=crypto.randomUUID();setMapId(id);setSelectedSegments([]);try{const m=MODEL_REGISTRY.find(m=>m.id==='grok-imagine-image-2-0/segment-map')!;await onGenerate('',undefined,undefined,{__studioModel:m.logicalId,__layerRequestId:id,__policy:'manual',__provider:'kie',image_url:source});}catch(e:any){setMapId('');setError(e.message);}finally{setBusy(false);}}
+ async function segmentMap(){if(!segmentMapEnabled||!source||pending||isSubmitting)return;setBusy(true);setError('');const id=createLocalId();setMapId(id);setSelectedSegments([]);try{const m=MODEL_REGISTRY.find(m=>m.id==='grok-imagine-image-2-0/segment-map')!;await onGenerate('',undefined,undefined,{__studioModel:m.logicalId,__layerRequestId:id,__policy:'manual',__provider:'kie',image_url:source});}catch(e:any){setMapId('');setError(e.message);}finally{setBusy(false);}}
  async function generate(){if(!modelEnabled||!source||!prompt.trim()||pending||isSubmitting||aspect.unsupported||(method==='coordinates'&&(!allowCoordinates||!tags)))return;setBusy(true);setError('');setComposite(null);setCompare(false);try{
   let params:Record<string,any>,instruction=prompt.trim();
   if(method==='segments'){if(!mapJob?.providerTaskId||!selectedSegments.length)throw new Error('Analyze objects and select one or more segments first.');params={task_id:mapJob.providerTaskId,mask_indexs:selectedSegments};}
@@ -86,7 +87,7 @@ export function ImageEditor({projectId,logs,onGenerate,isSubmitting,initialSourc
    params=editInput(model,method,source,encoded,resolution,dims);
    if(model.id==='ideogram/character-edit')params.reference_image_urls=[characterRef||source];
   }
-  const id=crypto.randomUUID();submitted.current=strokes;submittedMethod.current=method;setRequestId(id);
+  const id=createLocalId();submitted.current=strokes;submittedMethod.current=method;setRequestId(id);
   await onGenerate(instruction,undefined,undefined,{...params,__studioModel:model.logicalId,__layerRequestId:id,__policy:'manual',__provider:'kie',__workflow:'image-edit'});
  }catch(e:any){setError(e.message);setRequestId('');}finally{setBusy(false);}}
  async function preserve(){if(!result||!baseImage.current)return;try{const image=await load(result);const c=paintSelection(makeCanvas(dims.w,dims.h),submitted.current);setComposite(compositeSelection(baseImage.current,image,c));setCompare(true);}catch(e:any){setError(e.message);}}

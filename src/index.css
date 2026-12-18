@@ -35,3 +35,115 @@ body {
   color: var(--color-neutral-100);
   transition: background-color 160ms ease, color 160ms ease;
 }
+
+/* Phone shell: viewport-safe fixed navigation, with only the active editor
+   panel scrolling. Desktop uses the existing resizable split panes. */
+.mobile-app {
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+.mobile-topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: calc(8px + env(safe-area-inset-top, 0px)) 12px 8px;
+  border-bottom: 1px solid var(--color-neutral-800);
+  background: var(--color-neutral-900);
+}
+.mobile-bottomnav {
+  padding: 4px 4px calc(4px + env(safe-area-inset-bottom, 0px));
+}
+.mobile-nav-button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  min-height: 52px;
+  border-radius: 10px;
+  color: var(--color-neutral-400);
+  font-size: 11px;
+  line-height: 1.15;
+}
+.mobile-nav-active {
+  color: #c4b5fd;
+  background: rgb(139 92 246 / .14);
+}
+:root[data-theme="light"] .mobile-nav-active { color: #6d28d9; }
+.mobile-icon-button { width: 44px; height: 44px; flex-shrink: 0; }
+.mobile-credit { min-height: 44px; }
+.mobile-menu-sheet {
+  position: fixed;
+  inset: auto 0 0;
+  margin: 0 auto;
+  max-width: 100%;
+  width: 100%;
+  max-height: min(90dvh, 680px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--color-neutral-700);
+  border-radius: 20px 20px 0 0;
+  color: var(--color-neutral-100);
+  background: var(--color-neutral-900);
+  padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+}
+.mobile-menu-sheet::backdrop { background: rgb(0 0 0 / .66); }
+.mobile-panel-tabs [role="group"] > button { min-height: 40px; }
+
+/* Mobile input and overlays use readable controls and avoid the automatic
+   zoom of iOS Safari when focusing a small text input. */
+@media (max-width: 767px), (max-width: 950px) and (max-height: 500px) and (pointer: coarse) {
+  html, body, #root { height: 100%; min-height: 0; overflow: hidden; overscroll-behavior: none; }
+  input:not([type="range"]):not([type="file"]):not([type="checkbox"]), textarea, select { font-size: 16px !important; }
+  select, input, textarea { max-width: 100%; }
+  .mobile-app button, .mobile-menu-sheet button, .model-browser button {
+    touch-action: manipulation;
+  }
+  .mobile-app [aria-label="Generation input"] button:not([aria-label^="Remove"]), .mobile-app [aria-label="Audio input"] button, .mobile-app [data-testid="collection-page"] button,
+  .mobile-app [role="dialog"] button, .mobile-app dialog button, .model-browser button {
+    min-height: 44px;
+  }
+  .mobile-app [data-testid="collection-page"] { padding: 12px; }
+  .mobile-app [data-testid="collection-page"] > div:first-child { margin-bottom: 16px; }
+  .mobile-app [data-testid="collection-page"] article { min-width: 0; overflow-wrap: anywhere; }
+  .mobile-app [data-testid="collection-page"] [aria-label="Search library"] { flex-basis: 100%; min-width: 0; }
+  .mobile-app [data-testid="collection-page"] [aria-label="Filter generation status"], .mobile-app [data-testid="collection-page"] [aria-label="Sort library"] { flex: 1; min-width: 0; }
+  .mobile-app [data-testid="collection-page"] .flex.gap-1.rounded-lg { flex-wrap: wrap; }
+  .mobile-app [data-testid="generation-input-scroll"] { padding: 12px; scroll-padding-bottom: 16px; }
+  .mobile-app [data-testid="generate-footer"] { padding: 8px 12px; max-height: 44%; overflow-y: auto; }
+  .mobile-app [aria-label="Generation input"] label, .mobile-app [aria-label="Generation input"] select { min-width: 0; }
+  .mobile-app [aria-label="Generation input"] [aria-expanded][aria-controls] { min-height: 44px; }
+  .mobile-app [aria-label="Output preview"] button, .mobile-app [aria-label="Output preview"] a { min-height: 40px; }
+  .mobile-app [aria-label="Output preview"] .grid { min-width: 0; }
+  .model-browser { padding: 0 !important; align-items: stretch; }
+  .model-browser-content {
+    width: 100%; max-width: none; height: 100%; max-height: 100dvh;
+    border-radius: 0; border: none; overflow-y: auto;
+    padding: calc(12px + env(safe-area-inset-top, 0px)) 12px calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+  .model-browser-content > [role="group"] { flex-shrink: 0; }
+  .model-browser-content > .grid { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1; min-height: 140px; }
+  .model-browser-content select { min-width: 0; flex: 1 1 40%; }
+  .mobile-app [data-testid="activity-drawer"] {
+    padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px);
+    max-height: 100dvh; min-height: 0; overflow-y: auto;
+  }
+  .mobile-app [role="dialog"][aria-label="Settings"] { padding: 8px; }
+  .mobile-app [role="dialog"][aria-label="Result inspector"] {
+    padding: calc(12px + env(safe-area-inset-top, 0px)) 12px calc(12px + env(safe-area-inset-bottom, 0px));
+    max-height: 100dvh; overflow-y: auto;
+  }
+  .mobile-app [role="dialog"][aria-label="Result inspector"] .inspected-prompt { max-height: 20dvh; overflow-y: auto; overflow-wrap: anywhere; }
+  .mobile-app [role="dialog"][aria-label="Result inspector"] > .flex-1 { min-height: 140px; }
+  .mobile-app [data-workspace="Image Editor"] { overflow-y: auto; }
+  .mobile-app [data-workspace="Image Editor"] > section { height: auto; min-height: 100%; }
+  .mobile-app [data-workspace="Image Editor"] > section > .flex.min-h-0 { flex: none; }
+  .mobile-app [data-workspace="Image Editor"] canvas { max-width: none; }
+  .mobile-app [data-workspace="Image Editor"] [aria-label="Selection canvas"] { touch-action: none; }
+  .mobile-app [data-workspace="Image Editor"] aside { border-left: none; border-top: 1px solid var(--color-neutral-800); overflow-y: visible; }
+  .mobile-app [data-workspace="Image Editor"] select { width: 100%; }
+}

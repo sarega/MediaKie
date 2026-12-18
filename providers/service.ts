@@ -7,8 +7,9 @@ import { MODEL_REGISTRY, findModel, validateParameters, parametersFor, type Prov
 import { kieAdapter } from './kie';
 import { higgsfieldAdapter } from './higgsfield';
 import { routeProvider } from './routing';
+import {isSeedJob} from './seed3d-archive';
 import { ProviderError, responseJson, type Job } from './types';
-export async function installProviders(app: Express, dataDir: string, assertPublicUrl: (url: string) => Promise<URL>) {
+export async function installProviders(app: Express, dataDir: string, assertPublicUrl: (url: string) => Promise<URL>, seedHooks?: {archive:(job:Job)=>Promise<string[]>;sync:(job:Job)=>Promise<void>}) {
     await fs.mkdir(dataDir, { recursive: true });
     const read = async (name: string, fallback: any) => { try {
         return JSON.parse(await fs.readFile(path.join(dataDir, name), 'utf8'));
@@ -37,7 +38,18 @@ export async function installProviders(app: Express, dataDir: string, assertPubl
             job.status = 'unknown';
             job.error = 'Server stopped during submission. Check provider history before retrying; this job will not be submitted twice.';
         }
+    for(const job of jobs)if(isSeedJob(job)&&job.archivePending){job.archiveRetryAt=undefined;}
     const saveJobs = () => write('generation-jobs.json', jobs);
+    const syncSeed = async (job:Job) => {
+        if(!seedHooks || !isSeedJob(job) || job.hidden)return;
+        if(job.status==='completed'&&job.outputs.some(url=>/^https?:/i.test(url))&&(!job.archiveRetryAt||job.archiveRetryAt<=Date.now())){
+            job.archivePending=true;await saveJobs();
+            try{job.outputs=await seedHooks.archive(job);job.archiveError=undefined;job.archiveRetryAt=undefined;}
+            catch{job.archiveError='Kie finished, but MediaKie could not save the ZIP locally. The original link may expire; retry saving or download it now.';job.archiveRetryAt=Date.now()+60000;}
+            job.archivePending=false;await saveJobs();
+        }
+        await seedHooks.sync(job).catch(error=>console.error('Seed3D history sync failed:',error.message));
+    };
     const safe = (handler: any) => async (req: any, res: any) => { try {
         await handler(req, res);
     }
@@ -195,6 +207,7 @@ export async function installProviders(app: Express, dataDir: string, assertPubl
         }
         jobs.push(job);
         await saveJobs();
+        await syncSeed(job);
         res.status(202).json(job);
         void tick();
     }));
@@ -252,7 +265,9 @@ export async function installProviders(app: Express, dataDir: string, assertPubl
                     if (job.status === 'canceled')
                         continue;
                     Object.assign(job, result, { taskId: job.taskId, updatedAt: new Date().toISOString() });
+                    if(seedHooks&&isSeedJob(job)&&job.status==='completed'&&job.outputs.some(url=>/^https?:/i.test(url)))job.archivePending=true;
                     await saveJobs();
+                    await syncSeed(job);
                 }
                 catch (e: any) {
                     job.error = e.message;
@@ -269,7 +284,9 @@ export async function installProviders(app: Express, dataDir: string, assertPubl
                 job.status = 'submitting';
                 await saveJobs();
                 try {
-                    Object.assign(job, await adapters[job.provider].submit(job.mapping, job.settings));
+                    const result=await adapters[job.provider].submit(job.mapping, job.settings);
+                    Object.assign(job,result);
+                    if(seedHooks&&isSeedJob(job)&&result.status==='completed'&&job.outputs.some(url=>/^https?:/i.test(url)))job.archivePending=true;
                 }
                 catch (e: any) {
                     job.status = e instanceof ProviderError && e.status >= 400 && e.status < 500 ? 'failed' : 'unknown';
@@ -277,7 +294,9 @@ export async function installProviders(app: Express, dataDir: string, assertPubl
                 }
                 job.updatedAt = new Date().toISOString();
                 await saveJobs();
+                await syncSeed(job);
             }
+            for(const job of jobs.filter(j=>isSeedJob(j)&&j.status==='completed'&&!j.hidden&&j.outputs.some(url=>/^https?:/i.test(url))&&(!j.archiveRetryAt||j.archiveRetryAt<=Date.now())))await syncSeed(job);
         }
         catch (e) {
             console.error('Unable to persist generation queue', e instanceof Error ? e.message : 'Storage failure');
@@ -289,6 +308,7 @@ export async function installProviders(app: Express, dataDir: string, assertPubl
     const timer = setInterval(() => void tick(), 4000);
     timer.unref();
     void tick();
+    if(seedHooks)for(const job of jobs.filter(j=>isSeedJob(j)&&!j.hidden))void seedHooks.sync(job).catch(error=>console.error('Seed3D history recovery failed:',error.message));
     app.post('/api/providers/higgsfield/upload', safe(async (req: any, res: any) => {
         const match = typeof req.body.dataUrl === 'string' && req.body.dataUrl.match(/^data:([^;]+);base64,([A-Za-z0-9+/=]+)$/);
         if (!match || !['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif', 'audio/wav', 'audio/x-wav', 'video/mp4'].includes(match[1]))
@@ -307,6 +327,7 @@ export async function installProviders(app: Express, dataDir: string, assertPubl
     }));
     return {
         kieKey,
+        seedJobForHistory: (projectId:string,historyId:string) => jobs.find(j=>isSeedJob(j)&&!j.hidden&&j.projectId===projectId&&(j.historyId||j.id)===historyId),
         inputReferences: () => jobs.filter(j => !j.hidden).map(j => ({id:j.historyId || j.id, projectId:j.projectId, modelName:j.logicalModel, sourceMediaUrls:j.sourceMediaUrls})),
         hideProjectJobs: async (projectId: string, historyIds?: string[]) => {
             const selected = historyIds ? new Set(historyIds) : null;

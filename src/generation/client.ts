@@ -21,7 +21,7 @@ export async function pollGeneration(id: string, onTransientError?: (message: st
             continue;
         }
         onUpdate?.(job);
-        if (job.status === 'completed')
+        if (job.status === 'completed' && !job.archivePending)
             return { completed: true, resultData: job.outputs.length ? job.outputs : job.text, taskData: job };
         if (['failed', 'canceled', 'unknown'].includes(job.status))
             throw new Error(job.error || `Generation ${job.status}`);

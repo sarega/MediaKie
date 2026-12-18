@@ -1,3 +1,4 @@
+import {createLocalId} from '../lib/localId';
 import {ClipValueSlider} from './ClipValueSlider';
 import {clipSpeedRange,clipVolumeRange} from '../models/clipControls';
 import {EditorPanelDivider} from './EditorPanelDivider';
@@ -344,13 +345,13 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
     if(audio.locked)return;
     const at=Math.round((audio.start+playhead-audio.offset)*sequence.fps)/sequence.fps;
     if(at<=audio.start||at>=audio.end)return;
-    commit({...sequence,audio:sequence.audio.flatMap(c=>c.id===audio.id?[{...c,end:at},{...c,id:crypto.randomUUID(),start:at,offset:c.offset+at-c.start}]:[c])});
+    commit({...sequence,audio:sequence.audio.flatMap(c=>c.id===audio.id?[{...c,end:at},{...c,id:createLocalId(),start:at,offset:c.offset+at-c.start}]:[c])});
   };
   const remove=()=>{if(selected&&!selected.locked)commit({...sequence,clips:sequence.clips.filter(c=>c.id!==selected.id),audio:sequence.audio.filter(c=>c.id!==selected.id)});setContextMenu(null);};
   const copy=()=>{if(selected){setClipboard(structuredClone(selected));setEditNotice('Clip copied. Paste inserts at the playhead.');}setContextMenu(null);};
   const paste=()=>{
     if(!clipboard||!assets.some(a=>a.id===clipboard.assetId))return;
-    const clip={...clipboard,id:crypto.randomUUID(),locked:false};
+    const clip={...clipboard,id:createLocalId(),locked:false};
     let pasted=false;
     if('offset' in clipboard)pasted=commit({...sequence,audio:[...sequence.audio,{...clip,offset:playhead,muted:Boolean((clipboard as any).muted)}]});
     else{
@@ -371,7 +372,7 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
     const duration=asset.kind==='image'?5:asset.metadata.duration??(await readMediaMetadata(asset.url,asset.kind))?.duration;
     if(token!==generation.current)return;
     if(!duration||!Number.isFinite(duration)){setEditNotice(`Cannot read the duration of ${asset.name}. The clip was not added.`);return;}
-    const clip={id:crypto.randomUUID(),assetId:asset.id,start:0,end:Math.min(duration,3600),volume:1};
+    const clip={id:createLocalId(),assetId:asset.id,start:0,end:Math.min(duration,3600),volume:1};
     let added=false;
     if(asset.kind==='audio')added=commit({...sequence,audio:[...sequence.audio,{...clip,offset:playhead,muted:false}]});
     else{const clips=[...sequence.clips];const at=clips.findIndex(c=>c.id===beforeId);clips.splice(at<0?clips.length:at,0,clip);added=commit({...sequence,clips});}

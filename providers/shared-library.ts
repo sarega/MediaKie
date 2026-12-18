@@ -1,0 +1,93 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {createHash,randomUUID} from 'node:crypto';
+import type {ProductionAsset,SharedAsset} from '../src/models/assets';
+
+// A durable master catalog; project libraries are bins with independent links.
+// Keep originals even if a project clears its history. Media is immutable.
+export const sharedId=(projectId:string,asset:ProductionAsset)=>asset.globalAssetId||'shared_'+createHash('sha256').update(JSON.stringify([projectId,asset.id])).digest('hex');
+export function createSharedLibrary(dir:string,resolve:(url:string,projectId:string)=>string|null) {
+  const indexDir=path.join(dir,'index'), mediaDir=path.join(dir,'media');
+  const ensure=()=>Promise.all([fs.mkdir(indexDir,{recursive:true}),fs.mkdir(mediaDir,{recursive:true})]);
+  const fileFor=(id:string)=>path.join(indexDir,id+'.json');
+  const validId=(id:string)=>/^shared_[a-f0-9]{64}$/.test(id);
+  const queues=new Map<string,Promise<void>>();
+  const lock=async<T>(id:string,task:()=>Promise<T>):Promise<T>=>{
+    const prior=queues.get(id)||Promise.resolve();
+    let release!:()=>void;
+    const pending=new Promise<void>(r=>release=r);
+    const current=prior.catch(()=>{}).then(()=>pending);
+    queues.set(id,current);
+    await prior.catch(()=>{});
+    try{return await task();}finally{release();if(queues.get(id)===current)queues.delete(id);}
+  };
+  const write=async(asset:SharedAsset)=>{
+    const temp=fileFor(asset.id)+'.'+randomUUID()+'.tmp';
+    try{await fs.writeFile(temp,JSON.stringify(asset,null,2),{mode:0o600});await fs.rename(temp,fileFor(asset.id));}
+    finally{await fs.unlink(temp).catch(()=>{});}
+  };
+  const read=async(id:string):Promise<SharedAsset|null>=>{
+    if(!validId(id))return null;
+    try{return JSON.parse(await fs.readFile(fileFor(id),'utf8'));}catch(e:any){if(e.code==='ENOENT')return null;throw e;}
+  };
+  const localPath=(asset:SharedAsset)=>{
+    if(!asset.available||!asset.url.startsWith('/shared-library/'))return null;
+    const name=asset.url.slice('/shared-library/'.length);
+    return name.startsWith(asset.id+'.')&&name===path.basename(name)?path.join(mediaDir,name):null;
+  };
+  const link=async(from:string,to:string)=>{
+    const source=await fs.lstat(from);
+    if(!source.isFile()||source.isSymbolicLink())throw new Error('Expected regular media file');
+    try{await fs.link(from,to);}catch(e:any){
+      if(e.code==='EEXIST'){const target=await fs.lstat(to);if(!target.isFile()||target.isSymbolicLink()||target.size!==source.size)throw new Error('Conflicting shared media file');return;}
+      if(!['EXDEV','EPERM','ENOTSUP','EACCES'].includes(e.code))throw e;
+      await fs.copyFile(from,to,1);
+    }
+  };
+  const synchronized=new Map<string,string>();
+  const sync=async(projectId:string,assets:ProductionAsset[])=>{
+    const fingerprint=createHash('sha256').update(JSON.stringify(assets)).digest('hex');
+    if(synchronized.get(projectId)===fingerprint)return;
+    await ensure();
+    let complete=true;
+    for(const asset of assets) {
+      if(asset.globalAssetId)continue; // already a link to the master
+      const id=sharedId(projectId,asset);
+      await lock(id,async()=>{
+      const previous=await read(id);
+      const file=resolve(asset.url,projectId);
+      const stat=file&&await fs.lstat(file).catch(()=>null);
+      let url=previous?.available?previous.url:asset.url,available=previous?.available||false;
+      if(file&&stat?.isFile()&&!stat.isSymbolicLink()) {
+        const extension=path.extname(file).toLowerCase();
+        if(/^\.[a-z0-9]{1,10}$/.test(extension)) {
+          const filename=id+extension;
+          await link(file,path.join(mediaDir,filename));
+          url='/shared-library/'+filename;available=true;
+        }
+      }
+      if(!available)complete=false;
+      const {sequenceManifestUrl,...fields}=asset;
+      const next:SharedAsset={...fields,id,globalAssetId:id,originAssetId:asset.id,originProjectId:projectId,originProjectName:projectId,url,available,...(previous?.catalogOverride?{catalogOverride:true,name:previous.name,role:previous.role,tags:previous.tags}:{})};
+      if(JSON.stringify(previous)!==JSON.stringify(next))await write(next);
+      });
+    }
+    if(complete)synchronized.set(projectId,fingerprint);else synchronized.delete(projectId);
+  };
+  const list=async()=>{
+    await ensure();
+    const names=(await fs.readdir(indexDir)).filter(name=>/^shared_[a-f0-9]{64}\.json$/.test(name));
+    const assets=await Promise.all(names.map(name=>read(name.slice(0,-5))));
+    const entries=assets.filter((asset):asset is SharedAsset=>!!asset);
+    return (await Promise.all(entries.map(async asset=>{
+      const file=localPath(asset);
+      if(file&&!(await fs.lstat(file).catch(()=>null))?.isFile())return {...asset,available:false};
+      return asset;
+    }))).sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)));
+  };
+  const update=async(id:string,patch:Pick<SharedAsset,'name'|'role'|'tags'>)=>lock(id,async()=>{
+    const asset=await read(id);if(!asset)return null;
+    const next={...asset,...patch,catalogOverride:true};await write(next);return next;
+  });
+  return {sync,list,read,localPath,link,mediaDir,update};
+}

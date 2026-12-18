@@ -1,3 +1,4 @@
+import type {ResultRemixRole} from '../models/resultRemix';
 import {sortLibrary,librarySortOptions,type LibrarySort} from '../models/librarySort';
 import React, {useEffect, useMemo, useState} from 'react';
 import {Check, Download, Trash2, X} from 'lucide-react';
@@ -6,7 +7,8 @@ import {MediaThumbnail} from './MediaThumbnail';
 
 type LibraryGalleryProps = {
   logs: GenerationLog[];
-  onRemix?: (log: GenerationLog) => void;
+  onRemix?: (log: GenerationLog,url:string,role:ResultRemixRole,video?:HTMLVideoElement|null) => void;
+  onRegenerate?: (log:GenerationLog)=>void;
   onInspect: (log: GenerationLog) => void;
   onAnimate: (log: GenerationLog) => void;
   onReference: (log: GenerationLog) => void;
@@ -14,7 +16,7 @@ type LibraryGalleryProps = {
   onExport: (ids: string[]) => void;
 };
 
-export function LibraryGallery({logs, onRemix, onInspect, onAnimate, onReference, onDelete, onExport}: LibraryGalleryProps) {
+export function LibraryGallery({logs, onRemix, onRegenerate, onInspect, onAnimate, onReference, onDelete, onExport}: LibraryGalleryProps) {
   const [type, setType] = useState('all');
   const [status, setStatus] = useState('all');
   const [search, setSearch] = useState('');
@@ -69,7 +71,8 @@ export function LibraryGallery({logs, onRemix, onInspect, onAnimate, onReference
           <button onClick={() => selecting ? toggle(log.id) : onInspect(displayedLog)} className="block w-full text-left hover:bg-neutral-800" aria-label={selecting ? `Toggle ${log.modelName} selection` : `Open ${log.modelName} result`}>
             <MediaThumbnail url={url} type={log.type} status={log.status} alt={log.prompt}/><div className="p-3"><div className="flex items-center gap-2"><p className="min-w-0 flex-1 truncate text-sm">{log.prompt || log.modelName}</p>{log.h3PromptMode&&<span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] ${log.h3PromptMode==='enhanced'?'bg-violet-500/15 text-violet-300':'bg-neutral-800 text-neutral-400'}`}>{log.h3PromptMode==='enhanced'?'H3 Enhanced':'Original'}</span>}</div><p className="mt-1 text-xs text-neutral-500">{log.modelName} · {new Date(log.timestamp).toLocaleString()} · {log.status === 'success' ? 'Completed' : log.normalizedStatus || log.status}</p></div>
           </button>
-          {!selecting && onRemix && log.type!=='text' && <button onClick={()=>onRemix(displayedLog)} className="m-2 rounded bg-violet-500/20 px-3 py-2 text-xs text-violet-200">Remix / Regenerate</button>}
+          {!selecting && onRemix && url && log.status==='success' && (log.type==='image'||log.type==='video') && <button onClick={()=>onRemix(displayedLog,url,log.type==='image'?'image':'first')} className="m-2 rounded bg-violet-600 px-3 py-2 text-xs text-white">{log.type==='image'?'Remix Image':'Remix Video'}</button>}
+          {!selecting && onRegenerate && log.type!=='text' && log.status!=='generating' && <button onClick={()=>onRegenerate(log)} className="m-2 rounded bg-neutral-800 px-3 py-2 text-xs text-neutral-200">Regenerate</button>}
           {!selecting && url && log.type === 'image'  && <div className="flex gap-2 border-t border-neutral-800 p-2"><button onClick={() => onAnimate(displayedLog)} className="flex-1 rounded-lg bg-violet-500/15 py-2 text-xs text-violet-200">Animate → I2V</button><button onClick={() => onReference(displayedLog)} className="flex-1 rounded-lg bg-neutral-800 py-2 text-xs text-neutral-300">Use as reference</button></div>}
         </article>;
       })}</div>}

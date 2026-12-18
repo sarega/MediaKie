@@ -1,3 +1,4 @@
+import {createLocalId} from '../../lib/localId';
 import type React from 'react';
 import { ClypraAsset, ClypraExportRequest, ClypraExportResult, ClypraProjectSnapshot } from './types';
 
@@ -41,7 +42,7 @@ export const createBrowserNativeMediaBridge = (): NativeMediaBridge => ({
       if (asset.type !== 'image' && asset.type !== 'video') return null;
 
       return {
-        id: asset.id || crypto.randomUUID(),
+        id: asset.id || createLocalId(),
         kind: asset.type,
         url: asset.url,
         label: asset.label || 'MediaKie asset',

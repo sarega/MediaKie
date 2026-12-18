@@ -1,5 +1,8 @@
+import {MobilePanelTabs,type MobilePanel} from '../ui/mobile/MobilePanelTabs';
+import type {ResultRemixRole} from '../models/resultRemix';
 import {useWorkspaceText} from '../models/workspaceDraft';
 import {sectionForModel} from '../models/preferences';
+import {Seed3dPreview} from './Seed3dPreview';
 import {isSeed3d,isKling45,seed3dMeshId} from '../models/dec17';
 import {isPixverse7,pixverse7Kind,pixverse7Media,pixverse7FileType} from '../models/pixverse7';
 import {ToggleSwitch} from '../ui/ToggleSwitch';
@@ -28,6 +31,8 @@ interface Props {
   projectId: string | null;
   onUseVideoFrame: (url: string, time: number) => void;
   onUseImage: (url: string) => void;
+  onRemix?: (log:GenerationLog,url:string,role:ResultRemixRole,video?:HTMLVideoElement|null)=>void;
+  onRegenerate?: (log:GenerationLog)=>void;
   onEditImage?: (url:string)=>void;
   workflow:Workflow;
   creditBalance?:number|string|null;
@@ -47,6 +52,7 @@ interface Props {
   latestLog?: GenerationLog;
   sourceAsset?: { id: string; type: 'image' | 'video' | 'audio'; url: string; label?: string; parameterKey?: string; replaceInputs?: boolean } | null;
   isCompactLayout?: boolean;
+  phoneLayout?: boolean;
   onOpenModelPane?: () => void;
   onSelectModel: (model:AIModel,workflow:Workflow)=>boolean;
   onOpenActivityPane?: () => void;
@@ -75,7 +81,7 @@ const previewJsonValue = (value: any): any => {
 
 const isLocalLibraryUrl = (url: string) => url.startsWith('/library/') || url.startsWith('/projects/');
 
-export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onUseVideoFrame, onUseImage, onEditImage, workflow,creditBalance,onWorkflowChange,onInspect, onStartNew, remix, onRemixApplied, selectedModel: baseModel, autoplayVideos, onGenerate, isSubmitting, latestLog, sourceAsset, isCompactLayout = false, onOpenModelPane, onSelectModel, onOpenActivityPane, onRevealFile, visible = true, workspaceKey = '' }: Props) {
+export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onUseVideoFrame, onUseImage, onRemix, onRegenerate, onEditImage, workflow,creditBalance,onWorkflowChange,onInspect, onStartNew, remix, onRemixApplied, selectedModel: baseModel, autoplayVideos, onGenerate, isSubmitting, latestLog, sourceAsset, isCompactLayout = false, phoneLayout=false, onOpenModelPane, onSelectModel, onOpenActivityPane, onRevealFile, visible = true, workspaceKey = '' }: Props) {
   const {disabledIds}=useModelManager();
   const controlsId='media-generation-controls'+(workspaceKey?'-'+workspaceKey:'');
   const inputSettingsId='composer-input-settings'+(workspaceKey?'-'+workspaceKey:'');
@@ -83,6 +89,12 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const [provider,setProvider] = useState('kie');
   const selectedModel = useMemo(()=>({...baseModel,params:parametersFor(baseModel,policy==='manual'?provider as ProviderId:undefined)}),[baseModel,policy,provider]);
   const [showControls, setShowControls] = useState(true);
+  const [mobilePanel,setMobilePanel]=useState<MobilePanel>('create');
+  const outputPanelRef=useRef<HTMLElement>(null);
+  // Once the user submits a new job, show the result/progress tab on phones.
+  // Do not interrupt manual edits when an existing job completes.
+  useEffect(()=>{if(latestLog?.status==='generating'||latestLog?.type==='archive')setMobilePanel('results');},[latestLog?.id]);
+  useEffect(()=>{if(phoneLayout&&mobilePanel==='create')outputPanelRef.current?.querySelectorAll('video,audio').forEach(media=>(media as HTMLMediaElement).pause());},[phoneLayout,mobilePanel]);
   const splitRef=useRef<HTMLDivElement>(null);
   const inputPanelRef=useRef<HTMLElement>(null);
   const [inputWidth,setInputWidth]=useState<number|undefined>(()=>{
@@ -201,7 +213,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     if (!sourceAsset || lastAppliedSource.current===sourceAsset.id) return;
     const replaceInputs=sourceAsset.replaceInputs;
     lastAppliedSource.current=sourceAsset.id;
-    setShowControls(true);
+    setMobilePanel('create');setShowControls(true);
     const pv7VideoParam=selectedModel.id==='pixverse-v7/reference-to-video'&&sourceAsset.type==='video'?selectedModel.params.find(p=>p.key==='reference_video_urls'):undefined;
     if (sourceAsset.parameterKey || pv7VideoParam || sourceAsset.type==='image' && (wanFirstParam||unifiedImageParam)) {
       const param = sourceAsset.parameterKey ? selectedModel.params?.find(p => p.key === sourceAsset.parameterKey && p.type === 'file') : pv7VideoParam||wanFirstParam||unifiedImageParam;
@@ -290,7 +302,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     
     const common={...generationParams,__workflow:workflow,__policy:policy,__provider:provider,__sourceDuration:fileData?.duration,...(pricedMedia?.params === generationParams ? pricedMedia.metadata : {}),__sourceWidth:fileData?.width,__sourceHeight:fileData?.height};
     if(!isMiniMaxH3||h3PromptMode==='original'){
-      await onGenerate(isSeed3d(selectedModel.id)?'':prompt,imageB64,videoB64,{...common,...(isMiniMaxH3?{__h3PromptMode:'original'}:{})});return;
+      try{await onGenerate(isSeed3d(selectedModel.id)?'':prompt,imageB64,videoB64,{...common,...(isMiniMaxH3?{__h3PromptMode:'original'}:{})});}catch(error:any){setReferenceError(error.message||'Generation could not be started.');}return;
     }
     try{
       const compiled=await compileH3Prompt();
@@ -551,7 +563,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   useEffect(()=>{
     if(!remix||appliedRemix.current===remix.id)return;
     appliedRemix.current=remix.id;
-    setPrompt(remix.prompt);
+    setMobilePanel('create');setPrompt(remix.prompt);
     const settings=remix.settings;
     setLegacyRemix(!settings.__recipeVersion && !!latestLog);
     if(settings.__recipeVersion)setShowControls(true);
@@ -619,8 +631,8 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
       return (
         <div className="flex flex-col items-center justify-center h-full text-indigo-400">
           <Loader2 className="w-10 h-10 animate-spin mb-4" />
-          <p className="font-medium">{latestLog?.normalizedStatus==='queued'?'Queued — waiting for an available slot':'Creating your media…'}</p>
-          <p className="text-xs text-neutral-500 mt-2">Using {latestLog?.modelName}</p>
+          <p className="font-medium">{latestLog?.normalizedStatus==='queued'?'Queued — waiting for an available slot':latestLog?.normalizedStatus==='preparing'?'Saving reference…':latestLog?.normalizedStatus==='uploading'?'Uploading reference to Kie…':latestLog?.normalizedStatus==='submitting'?'Submitting task…':latestLog?.normalizedStatus==='saving-archive'?'Saving 3D model ZIP…':'Creating your media…'}</p>
+          <p className="text-xs text-neutral-500 mt-2">Using {latestLog?.modelName}</p>{latestLog?.providerTaskId&&<p className="text-xs break-all text-neutral-500">Kie task: {latestLog.providerTaskId}</p>}
         </div>
       );
     }
@@ -633,12 +645,13 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
           <div className={`grid gap-6 items-center justify-center ${urls.length > 1 ? 'min-h-full grid-cols-1 md:grid-cols-2 lg:grid-cols-3' : 'h-full min-h-0 grid-cols-1 grid-rows-1'}`}>
             {urls.map((url, idx) => (
               <div key={idx} className={cn('relative group/item flex flex-col items-center justify-center gap-2', urls.length === 1 && 'h-full min-h-0')}>
-                {latestLog.type==='archive'?<div className="rounded-xl border border-neutral-700 bg-neutral-900 p-8 text-center"><p className="text-lg">3D model archive</p><p className="mt-2 text-sm text-neutral-400">Download the ZIP and extract the model. No 3D preview or rigging is included.</p></div>:latestLog.type === 'video' ? (
+                {latestLog.type==='archive'?<Seed3dPreview url={url} format={latestLog.settingsSnapshot?.file_format} storageError={latestLog.resultStorageError}/>:latestLog.type === 'video' ? (
                   <video 
                     src={url} 
                     className={cn('max-w-full rounded-lg shadow-2xl ring-1 ring-white/10 object-contain', urls.length === 1 ? 'flex-1 w-full min-h-0 max-h-full' : 'max-h-[65vh]')}
-                    controls 
-                    autoPlay={autoplayVideos}
+                    controls
+                    playsInline
+                    autoPlay={autoplayVideos&&(!phoneLayout||mobilePanel==='results')}
                     loop 
                   />
                 ) : (
@@ -650,6 +663,8 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                 )}
                 
                 <div className="order-first flex w-full shrink-0 flex-wrap items-center justify-end gap-1.5">
+                  {onRemix&&(latestLog.type==='image'||latestLog.type==='video')&&<><button type="button" className="rounded-lg bg-violet-600 px-3 py-2 text-xs text-white" onClick={e=>onRemix(latestLog,url,latestLog.type==='image'?'image':'first',e.currentTarget.parentElement?.parentElement?.querySelector('video'))}>{latestLog.type==='image'?'Remix Image':'Remix Video · Start frame'}</button>{latestLog.type==='video'&&<button type="button" className="rounded-lg bg-violet-500/20 px-3 py-2 text-xs text-violet-200" onClick={e=>onRemix(latestLog,url,'reference',e.currentTarget.parentElement?.parentElement?.querySelector('video'))}>Remix Video · Reference</button>}</>}
+                  {onRegenerate&&<button type="button" className="rounded-lg bg-neutral-800 px-3 py-2 text-xs" onClick={()=>onRegenerate(latestLog)}>Regenerate</button>}
                   {latestLog.type!=='archive'&&<button type="button" className="rounded-lg border border-violet-400/40 bg-neutral-900/90 px-3 py-2 text-xs text-violet-200 shadow" onClick={event => {
                     if (latestLog.type === 'video') {
                       const video = event.currentTarget.parentElement?.parentElement?.querySelector('video');
@@ -761,9 +776,9 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
       !(param.key === 'reference_task_type' && ['image-to-video','frames'].includes(workflow))));
 
   return (
-    <div className="relative flex flex-col h-full bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-neutral-900 to-neutral-950">
+    <div className="relative flex flex-col h-full min-h-0 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-neutral-900 to-neutral-950" data-testid="media-workspace" data-phone={phoneLayout}>
       
-      {/* Header */}
+      {phoneLayout?<MobilePanelTabs panel={mobilePanel} onChange={setMobilePanel} onModels={onOpenModelPane} onNew={onStartNew?()=>{setMobilePanel('create');onStartNew();}:undefined} status={latestLog?.status}/>:(
       <div className="flex shrink-0 items-center justify-between flex-wrap gap-2 border-b border-neutral-800/50 px-3 py-2 z-10">
         <div className="flex min-w-0 items-start gap-2">
           {(
@@ -808,11 +823,11 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
           {onStartNew && <button type="button" onClick={() => {setShowControls(true); onStartNew();}} className="rounded-lg border border-neutral-800 px-3 py-2 text-sm text-neutral-300 hover:bg-neutral-800">New creation</button>}
 
         </div>
-      </div>
+      </div>)}
 
-      <div ref={splitRef} className="flex min-h-0 flex-1 flex-col overflow-hidden min-[850px]:flex-row" data-testid="generation-split">
-        <aside ref={inputPanelRef} aria-label="Generation input" style={{'--input-width':inputWidth?inputWidth+'px':'35%'} as React.CSSProperties} id={controlsId} hidden={!showControls} className={cn("relative z-10 flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden border-t border-neutral-800 bg-neutral-900/65 min-[850px]:order-first min-[850px]:border-r min-[850px]:border-t-0",showControls?"max-h-[56%] w-full min-[850px]:max-h-none min-[850px]:w-[clamp(300px,var(--input-width),min(52%,620px))]":"!hidden")}>
-          <div className="flex min-h-11 shrink-0 items-center justify-between border-b border-neutral-800 px-3 py-2"><h3 className="text-sm font-semibold text-neutral-200">Create</h3><span className="text-xs text-neutral-400">{selectedModel.provider || modelVendor(selectedModel)}</span></div>
+      <div ref={splitRef} className={cn("flex min-h-0 flex-1 flex-col overflow-hidden",!phoneLayout&&"min-[850px]:flex-row")} data-testid="generation-split">
+        <aside ref={inputPanelRef} aria-label="Generation input" style={{'--input-width':inputWidth?inputWidth+'px':'35%'} as React.CSSProperties} id={controlsId} hidden={phoneLayout?mobilePanel!=='create':!showControls} className={cn("relative z-10 flex min-h-0 min-w-0 flex-col overflow-hidden bg-neutral-900/65",phoneLayout?(mobilePanel==='create'?"w-full flex-1":"!hidden"):(showControls?"shrink-0 border-t border-neutral-800 min-[850px]:order-first min-[850px]:border-r min-[850px]:border-t-0 max-h-[56%] w-full min-[850px]:max-h-none min-[850px]:w-[clamp(300px,var(--input-width),min(52%,620px))]":"!hidden"))}>
+          {!phoneLayout&&<div className="flex min-h-11 shrink-0 items-center justify-between border-b border-neutral-800 px-3 py-2"><h3 className="text-sm font-semibold text-neutral-200">Create</h3><span className="text-xs text-neutral-400">{selectedModel.provider || modelVendor(selectedModel)}</span></div>}
           <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-3 custom-scrollbar" data-testid="generation-input-scroll">
             <div className="flex flex-col gap-3">
           {isSeed3d(selectedModel.id)&&<div role="group" aria-label="3D workflows" className="grid grid-cols-2 gap-2">
@@ -1217,7 +1232,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
               </section>}
             </div>
           </div>
-          <div className="relative shrink-0 space-y-2 border-t border-neutral-800 bg-neutral-900 px-3 py-2.5">
+          <div data-testid="generate-footer" className="relative shrink-0 space-y-2 border-t border-neutral-800 bg-neutral-900 px-3 py-2.5">
           {shortfall !== null && <p role="status" className="text-left text-xs font-medium text-red-300">
             Short by {shortfall} Kie credits. Top up or adjust the generation settings.
           </p>}
@@ -1265,13 +1280,13 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
             </button>
           </div>
         </aside>
-        {showControls&&<div role="separator" tabIndex={0} aria-label="Resize input panel" aria-orientation="vertical" aria-valuemin={300} aria-valuemax={620} aria-valuenow={inputWidth??380} aria-valuetext={inputWidth?inputWidth+' pixels':'Automatic width'}
+        {!phoneLayout&&showControls&&<div role="separator" tabIndex={0} aria-label="Resize input panel" aria-orientation="vertical" aria-valuemin={300} aria-valuemax={620} aria-valuenow={inputWidth??380} aria-valuetext={inputWidth?inputWidth+' pixels':'Automatic width'}
           className="order-2 hidden w-1.5 shrink-0 cursor-col-resize touch-none bg-neutral-800/60 transition-colors hover:bg-violet-500 focus-visible:bg-violet-500 focus-visible:outline-none min-[850px]:block"
           onPointerDown={event=>{if(event.button!==0)return;event.currentTarget.setPointerCapture(event.pointerId);}}
           onPointerMove={event=>{if(event.currentTarget.hasPointerCapture(event.pointerId)&&splitRef.current)resizeInput(event.clientX-splitRef.current.getBoundingClientRect().left);}}
           onPointerUp={event=>{if(event.currentTarget.hasPointerCapture(event.pointerId))event.currentTarget.releasePointerCapture(event.pointerId);}}
           onKeyDown={event=>{if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();resizeInput((inputPanelRef.current?.clientWidth||380)+(event.key==='ArrowRight'?24:-24));}}}/>}
-        <section aria-label="Output preview" className="order-first flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden min-[850px]:order-last bg-neutral-950">
+        <section ref={outputPanelRef} aria-label="Output preview" hidden={phoneLayout&&mobilePanel!=='results'} className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-neutral-950",phoneLayout?(mobilePanel==='results'?"w-full":"!hidden"):"order-first min-[850px]:order-last")}>
           <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-neutral-800 px-3 py-2">
             <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-neutral-200">Preview</h3>{legacyRemix&&<span className="text-xs text-amber-300" title="Older results may contain expired links or missing references. Review inputs before generating.">Legacy recipe</span>}<span role="status" className="text-xs text-neutral-400">{isActiveLogGenerating?'Generating…':latestLog?.status==='failed'?'Failed':showFileOutput||showTextOutput?'Ready':'Idle'}</span></div>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -1301,11 +1316,11 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
         multiple={selectedModel.id!=='pixverse-v7/image-to-video'&&libraryPicker!=='source' && !!libraryPicker.multiple}
         maxSelection={libraryPicker==='source'||selectedModel.id==='pixverse-v7/image-to-video' ? 1 : Math.max(0,(libraryPicker.maxFiles ?? Infinity)-valuesAsArray(paramValues[libraryPicker.key]).length)}
         excludedUrls={libraryPicker==='source'||selectedModel.id==='pixverse-v7/image-to-video' ? [] : valuesAsArray(paramValues[libraryPicker.key]).map(String)}
-        onChooseMany={urls=>{if(libraryPicker!=='source')appendParamFiles(libraryPicker,urls);setShowControls(true);setLibraryPicker(null);}}
+        onChooseMany={urls=>{if(libraryPicker!=='source')appendParamFiles(libraryPicker,urls);setMobilePanel('create');setShowControls(true);setLibraryPicker(null);}}
         onChoose={url => {
         if (libraryPicker === 'source') applySourceUrl('image', url);
         else appendParamFiles(libraryPicker, [url]);
-        setShowControls(true); setLibraryPicker(null);
+        setMobilePanel('create');setShowControls(true); setLibraryPicker(null);
       }}/>}
     </div>
   );

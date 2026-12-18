@@ -1,5 +1,5 @@
 import type {AIModel, ModelParamConfig} from '../types';
-import {primaryWorkflow, type Workflow} from './workflows';
+import {firstImageParameter, primaryWorkflow, type Workflow} from './workflows';
 
 export type ImageInputRole = 'first' | 'last' | 'reference';
 export const IMAGE_INPUT_LABELS: Record<ImageInputRole, string> = {first: 'First frame', last: 'End frame', reference: 'Reference image'};
@@ -13,6 +13,7 @@ export function imageDestination(model: AIModel, role: ImageInputRole): {param?:
     return param ? {param, workflow: 'frames'} : null;
   }
   if (role === 'reference') {
+    if(primaryWorkflow(model)==='image-to-image'){const param=firstImageParameter(model,'image-to-image');return param||model.supportsImageUpload?{param,workflow:'image-to-image'}:null;}
     const param = images.find(p => /reference/.test(p.key));
     if (param) return {param, workflow: model.category === 'image-to-video' || model.category === 'text-to-video' ? 'reference' : primaryWorkflow(model)};
     if (primaryWorkflow(model) === 'reference' && model.supportsImageUpload) return {workflow: 'reference'};

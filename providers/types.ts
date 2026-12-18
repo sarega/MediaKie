@@ -13,6 +13,9 @@ export interface ProviderResult {
 }
 export interface Job extends ProviderResult {
     productionShotId?: string;
+    archiveError?: string;
+    archiveRetryAt?: number;
+    archivePending?: boolean;
     sourceMediaUrls?: string[];
     historyId?: string;
     hidden?: boolean;

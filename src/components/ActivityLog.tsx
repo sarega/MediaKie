@@ -110,9 +110,7 @@ export function ActivityLog({onCancelLog, logs, activeLogId, autoplayVideos, onS
 
           <div className="flex items-center gap-2 text-xs text-neutral-500"><span>{log.provider} · {log.normalizedStatus || log.status}</span>{(log.status==='generating'||log.pollingState==='timed-out') && onCancelLog && <button onClick={()=>onCancelLog(log.id)} className="text-violet-300">{log.normalizedStatus==='queued'?'Cancel':'Stop tracking'}</button>}</div>
           {log.estimatedCost && <p className="text-xs text-neutral-500">Estimated: {log.estimatedCost.usd == null ? 'Unverified' : `$${log.estimatedCost.usd.toFixed(4)}`} · Final: {log.finalCost?.usd == null ? 'Not reported' : `$${log.finalCost.usd.toFixed(4)}`}</p>}
-          <div className="text-sm text-neutral-400 line-clamp-2 leading-relaxed">
-            "{log.prompt}"
-          </div>
+          {log.type==='archive'?<div className="text-xs text-neutral-400">3D model · {log.settingsSnapshot?.file_format?.toUpperCase()||'ZIP'}{log.providerTaskId&&<div className="break-all">Kie task: {log.providerTaskId}</div>}{log.resultStorageError&&<p className="text-amber-300">{log.resultStorageError}</p>}</div>:<div className="text-sm text-neutral-400 line-clamp-2 leading-relaxed">"{log.prompt}"</div>}
 
           <div className="text-[11px] text-neutral-500">
             Time: {log.status === 'generating'

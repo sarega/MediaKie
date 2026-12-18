@@ -1,3 +1,5 @@
+import {SharedLibraryPicker} from './SharedLibraryPicker';
+import type {ResultRemixRole} from '../models/resultRemix';
 import {sortLibrary,librarySortOptions,type LibrarySort} from '../models/librarySort';
 import {SelectionToggle} from '../ui/ToggleSwitch';
 import React, {useEffect, useRef, useState} from 'react';
@@ -10,7 +12,8 @@ import {MediaThumbnail} from './MediaThumbnail';
 type Props = {
   projectId: string;
   logs: GenerationLog[];
-  onRemix?: (log: GenerationLog) => void;
+  onRemix?: (log: GenerationLog,url:string,role:ResultRemixRole,video?:HTMLVideoElement|null) => void;
+  onRegenerate?: (log:GenerationLog)=>void;
   onUseVideoFrame?: (url: string, time: number) => void;
   onUse: (asset: ProductionAsset, action: 'animate' | 'reference' | 'input' | 'send' | 'edit') => void;
   onHistoryChanged: (logs: GenerationLog[], changedIds: string[]) => void;
@@ -18,7 +21,8 @@ type Props = {
 const MAX_BYTES = 250 * 1024 * 1024;
 const inputStyle = 'w-full rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-sm';
 
-export function ProductionLibrary({projectId, logs, onRemix, onUse, onUseVideoFrame, onHistoryChanged}: Props) {
+export function ProductionLibrary({projectId, logs, onRemix, onRegenerate, onUse, onUseVideoFrame, onHistoryChanged}: Props) {
+  const [scope,setScope]=useState<'shared'|'project'>('shared');
   const [data, setData] = useState<LibraryData | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -91,7 +95,7 @@ export function ProductionLibrary({projectId, logs, onRemix, onUse, onUseVideoFr
     if (fileInput.current) fileInput.current.value = '';
   };
   const remove = async (ids: string[]) => {
-    if (!data || !ids.length || !window.confirm(`Delete ${ids.length} selected media file(s)? Files still used as generation inputs cannot be deleted. This cannot be undone.`)) return;
+    if (!data || !ids.length || !window.confirm(`Remove ${ids.length} media file(s) from this project? Shared Library originals are retained. Files used in a timeline or generation input cannot be removed.`)) return;
     const ok = await mutate(async () => {
       const next = await request('/assets/delete-many', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({revision:data.revision, assetIds:ids})});
       if (mounted.current) onHistoryChanged(next.logs, data.assets.filter(a => ids.includes(a.id) && a.generationLogId).map(a => a.generationLogId!));
@@ -126,6 +130,9 @@ export function ProductionLibrary({projectId, logs, onRemix, onUse, onUseVideoFr
   const technical = (asset: ProductionAsset) => [asset.metadata.mimeType, asset.metadata.bytes != null ? `${(asset.metadata.bytes / 1024 / 1024).toFixed(2)} MB` : null, asset.metadata.width && asset.metadata.height ? `${asset.metadata.width} × ${asset.metadata.height}` : null, asset.metadata.duration != null ? `${asset.metadata.duration.toFixed(2)} s` : null].filter(Boolean).join(' · ');
 
   return <section aria-label="Production library">
+    <nav aria-label="Library scope" className="mb-4 flex flex-wrap gap-2">{(['shared','project'] as const).map(value=><button key={value} type="button" className={'rounded-lg border px-4 py-2 text-sm '+(scope===value?'border-violet-400 bg-violet-500/20':'border-neutral-700')} aria-pressed={scope===value} onClick={()=>{setScope(value);if(value==='project')void load();}}>{value==='shared'?'All projects':'This project'}</button>)}</nav>
+    {scope==='shared'?<SharedLibraryPicker projectId={projectId} inline onAttached={setData}/>:<>
+
     <div className="mb-4 flex flex-wrap items-center gap-2">
       <input ref={fileInput} type="file" multiple accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.webm,.mp3,.wav,.ogg,.flac,.m4a" className="hidden" onChange={e => void importFiles(e.target.files)}/>
       <button disabled={busy || !data} onClick={() => fileInput.current?.click()} className="flex items-center gap-2 rounded-lg bg-violet-500 px-3 py-2 text-sm disabled:opacity-40"><Upload size={16}/>{busy ? 'Saving…' : 'Import media'}</button>
@@ -149,7 +156,8 @@ export function ProductionLibrary({projectId, logs, onRemix, onUse, onUseVideoFr
         <SelectionToggle checked={selected.includes(asset.id)} onChange={()=>toggle(asset.id)} disabled={busy} label={`Select ${asset.name}`} className="absolute left-3 top-3 z-10"/>
         <button onClick={() => open(asset)} className="block w-full text-left" aria-label={`Open ${asset.name}`}><MediaThumbnail url={asset.url} type={asset.kind} alt={asset.name}/><div className="p-3"><p className="truncate text-sm">{asset.name}</p><p className="mt-1 text-xs text-neutral-500">{asset.role} · {asset.source} · {new Date(logsById.get(asset.generationLogId||'')?.timestamp||asset.createdAt).toLocaleString()}</p><p className="mt-1 truncate text-xs text-neutral-400">{asset.tags.join(' · ')}</p></div></button>
         {(asset.kind === 'image' || asset.kind === 'video') && <div className="border-t border-neutral-800 p-2"><button className="w-full rounded bg-violet-500/15 py-2 text-xs text-violet-200" onClick={() => onUse(asset, 'send')}>{asset.kind === 'video' ? 'Use video frame…' : 'Send image to model…'}</button></div>}
-        {onRemix&&asset.generationLogId&&logsById.has(asset.generationLogId)&&<button onClick={()=>onRemix(logsById.get(asset.generationLogId!)!)} className="m-2 rounded bg-violet-500/20 px-3 py-2 text-xs text-violet-200">Remix / Regenerate</button>}
+        {onRemix&&asset.generationLogId&&logsById.has(asset.generationLogId)&&(asset.kind==='image'||asset.kind==='video')&&<button onClick={()=>onRemix(logsById.get(asset.generationLogId!)!,asset.url,asset.kind==='image'?'image':'first')} className="m-2 rounded bg-violet-600 px-3 py-2 text-xs text-white">{asset.kind==='image'?'Remix Image':'Remix Video'}</button>}
+        {onRegenerate&&asset.generationLogId&&logsById.has(asset.generationLogId)&&<button onClick={()=>onRegenerate(logsById.get(asset.generationLogId!)!)} className="m-2 rounded bg-neutral-800 px-3 py-2 text-xs">Regenerate</button>}
         <RevealInFinder url={asset.url} projectId={projectId} className="m-2 rounded border border-neutral-700 px-2 py-1 text-xs hover:bg-neutral-800"/>
       </article>)}</div>}
     {detail && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-6" role="dialog" aria-modal="true" aria-label="Asset details" onKeyDown={e => {
@@ -179,7 +187,8 @@ export function ProductionLibrary({projectId, logs, onRemix, onUse, onUseVideoFr
               setDetail(null);
             }}>{detail.kind === 'video' ? 'Use video frame…' : 'Send image to model…'}</button>}
             {detail.kind==='image'&&<button type="button" disabled={busy} className="rounded-lg bg-violet-500/20 px-3 py-2 text-sm" onClick={()=>{onUse(detail,'edit');setDetail(null);}}>Edit selected area…</button>}
-            {onRemix&&detail.generationLogId&&logsById.has(detail.generationLogId)&&<button type="button" disabled={busy} onClick={()=>{onRemix(logsById.get(detail.generationLogId!)!);setDetail(null);}} className="rounded-lg bg-violet-500/20 px-3 py-2 text-sm text-violet-200">Remix / Regenerate</button>}
+            {onRemix&&detail.generationLogId&&logsById.has(detail.generationLogId)&&(detail.kind==='image'||detail.kind==='video')&&<><button type="button" disabled={busy} onClick={e=>{onRemix(logsById.get(detail.generationLogId!)!,detail.url,detail.kind==='image'?'image':'first',e.currentTarget.closest('[role="dialog"]')?.querySelector('video'));setDetail(null);}} className="rounded-lg bg-violet-600 px-3 py-2 text-sm text-white">{detail.kind==='image'?'Remix Image':'Remix Video · Start frame'}</button>{detail.kind==='video'&&<button type="button" disabled={busy} onClick={e=>{onRemix(logsById.get(detail.generationLogId!)!,detail.url,'reference',e.currentTarget.closest('[role="dialog"]')?.querySelector('video'));setDetail(null);}} className="rounded-lg bg-violet-500/20 px-3 py-2 text-sm text-violet-200">Remix Video · Reference</button>}</>}
+            {onRegenerate&&detail.generationLogId&&logsById.has(detail.generationLogId)&&<button type="button" disabled={busy} onClick={()=>{onRegenerate(logsById.get(detail.generationLogId!)!);setDetail(null);}} className="rounded-lg bg-neutral-800 px-3 py-2 text-sm">Regenerate</button>}
             <button type="button" disabled={busy} onClick={() => {onUse(detail, 'input'); setDetail(null);}} className="rounded-lg bg-neutral-800 px-3 py-2 text-sm">Use as input</button>
             <a className="rounded-lg bg-neutral-800 px-3 py-2 text-sm" href={`/api/download?url=${encodeURIComponent(detail.url)}&filename=${encodeURIComponent(detail.name.includes('.') ? detail.name : `${detail.name}.${detail.url.split('?')[0].split('.').pop() || detail.kind}`)}`}>Download</a>
             <button type="button" disabled={busy} onClick={() => exportSelected([detail.id])} className="rounded-lg bg-neutral-800 px-3 py-2 text-sm">Export ZIP</button>
@@ -188,5 +197,6 @@ export function ProductionLibrary({projectId, logs, onRemix, onUse, onUseVideoFr
         </form>
       </div>
     </div>}
+    </>}
   </section>;
 }

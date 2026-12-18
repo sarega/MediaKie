@@ -1673,6 +1673,7 @@ export interface GenerationLog {
   sourceMediaUrls?: string[];
   generationJobId?: string;
   providerTaskId?: string;
+  resultStorageError?: string;
   normalizedStatus?: string;
   logicalModel?: string;
   settingsSnapshot?: Record<string, any>;

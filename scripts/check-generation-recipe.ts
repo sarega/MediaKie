@@ -44,7 +44,7 @@ const path=await import('node:path');
 const dir=await fs.mkdtemp('/tmp/mediakie-recipe-');
 try {
   const app={get(){},post(){},patch(){},put(){},delete(){},use(){}} as any;
-  const library=installProductionLibrary(app,{projectDir:()=>dir,libraryDir:()=>dir,libraryUrl:(_id,name)=>'/projects/test/library/'+name} as any);
+  const library=installProductionLibrary(app,{projectDir:()=>dir,sharedDir:path.join(dir,'shared-library'),listProjects:async()=>[],libraryDir:()=>dir,libraryUrl:(_id,name)=>'/projects/test/library/'+name} as any);
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==','base64');
   const one=await library.archiveReference('test',png,'image/png');
   const two=await library.archiveReference('test',png,'image/png');

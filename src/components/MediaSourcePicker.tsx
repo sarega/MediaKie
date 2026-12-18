@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import type {AIModel} from '../types';
-import type {AssetKind, ProductionAsset, ProductionLibrary} from '../models/assets';
+import type {AssetKind, ProductionAsset, ProductionLibrary, SharedLibrary, SharedAsset} from '../models/assets';
 import {IMAGE_INPUT_LABELS, imageDestination, lastFrameTime, type ImageInputRole} from '../models/imageInputs';
 import {MediaThumbnail} from './MediaThumbnail';
 import {resolveModel} from '../models/registry';
@@ -17,6 +17,9 @@ export function MediaSourcePicker({projectId, title, kind = 'image', initialVide
   const dialog = useRef<HTMLDialogElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const [assets, setAssets] = useState<ProductionAsset[]>([]);
+  const [shared,setShared]=useState<SharedAsset[]>([]);
+  const [scope,setScope]=useState<'all'|'project'>('all');
+  const [attaching,setAttaching]=useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -39,11 +42,35 @@ export function MediaSourcePicker({projectId, title, kind = 'image', initialVide
     if (!projectId) {setLoading(false); return;}
     fetch(`/api/projects/${encodeURIComponent(projectId)}/production`, {signal: controller.signal})
       .then(async response => {const body = await response.json(); if (!response.ok) throw new Error(body.error || 'Unable to load library'); return body as ProductionLibrary;})
-      .then(data => setAssets(data.assets.filter(asset => asset.kind === kind || kind === 'image' && asset.kind === 'video')))
+      .then(async data => {
+        const local=data.assets.filter(asset => asset.kind === kind || kind === 'image' && asset.kind === 'video');
+        setAssets(local);
+        try {
+          const response=await fetch('/api/shared-library',{signal:controller.signal});const catalog:SharedLibrary=await response.json();
+          if(!response.ok)throw new Error('Unable to load shared library');
+          if(!controller.signal.aborted)setShared(catalog.assets.filter(asset=>asset.available&&(asset.kind===kind||kind==='image'&&asset.kind==='video')&&!local.some(a=>a.globalAssetId===asset.id||asset.originProjectId===projectId&&asset.originAssetId===a.id)));
+        }catch(error:any){if(!controller.signal.aborted)setError(error.message+'; current project files are still available.');}
+      })
       .catch(e => {if (!controller.signal.aborted) setError(e.message);})
       .finally(() => {if (!controller.signal.aborted) setLoading(false);});
     return () => controller.abort();
   }, [projectId,kind]);
+  const chooseUrls=async(urls:string[])=>{
+    if(attaching||!projectId)return;
+    const masters=shared.filter(a=>urls.includes(a.url));
+    if(!masters.length){if(multiple)onChooseMany?.(urls);else onChoose(urls[0]);return;}
+    setAttaching(true);setError('');
+    try {
+      const res=await fetch('/api/projects/'+encodeURIComponent(projectId)+'/assets/attach-shared',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({assetIds:masters.map(a=>a.id)})});
+      const next=await res.json();
+      if(!res.ok)throw new Error(next.error||'Unable to attach shared media');
+      const mapping=new Map<string,string|undefined>(masters.map(a=>[a.url,next.assets.find((v:ProductionAsset)=>v.id===next.attached[a.id])?.url] as [string,string|undefined]));
+      const chosen=urls.map(url=>mapping.has(url)?mapping.get(url):url);
+      if(chosen.some(v=>!v))throw new Error('Attached media could not be resolved');
+      if(multiple)onChooseMany?.(chosen as string[]);else onChoose(chosen[0]!);
+    }catch(error:any){setError(error.message);}finally{setAttaching(false);}
+  };
+  const choices=scope==='project'?assets:[...assets,...shared];
   const seek = (next: number) => {
     if (!video.current) return;
     video.current.pause();
@@ -76,24 +103,25 @@ export function MediaSourcePicker({projectId, title, kind = 'image', initialVide
       <div className="flex flex-wrap gap-2"><button className={button} disabled={!ready} onClick={() => seek(0)}>Start of clip</button><button className={button} disabled={!ready} onClick={() => seek(lastFrameTime(duration))}>End of clip</button><button className={`${button} ml-auto border-violet-500 text-violet-200`} disabled={!ready || seeking} onClick={capture}>Use this frame</button></div>
     </div> : <div className="min-h-0 overflow-y-auto">
       <p className="mb-3 text-sm text-neutral-400">{kind === 'image' ? (multiple?'Select multiple images, search freely, or capture video frames.':'Choose an image, or open a video to pick a still.') :
-        kind === 'video' ? 'Choose a whole video from this project.' : 'Choose an audio clip from this project.'}</p>
+        kind === 'video' ? 'Choose a whole video across projects.' : 'Choose an audio clip across projects.'}</p>
+      <div className="mb-3 flex gap-2"><button type="button" className={button+(scope==='all'?' border-violet-500':'')} onClick={()=>setScope('all')}>All projects</button><button type="button" className={button+(scope==='project'?' border-violet-500':'')} onClick={()=>setScope('project')}>This project</button></div>
       <input aria-label="Search source library" placeholder={kind === 'image' ? 'Search images and videos…' : kind === 'video' ? 'Search videos…' : 'Search audio…'} value={search} onChange={e => setSearch(e.target.value)} className="mb-3 w-full rounded-lg border border-neutral-700 bg-neutral-900 p-2 text-sm"/>
-      {loading ? <p>Loading library…</p> : <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{assets.filter(a => `${a.name} ${a.tags.join(' ')}`.toLowerCase().includes(search.toLowerCase())).map(asset => {
+      {loading ? <p>Loading library…</p> : <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{choices.filter(a => `${a.name} ${a.tags.join(' ')} ${'originProjectName' in a?a.originProjectName:''}`.toLowerCase().includes(search.toLowerCase())).map(asset => {
         const pickFrame = kind === 'image' && asset.kind === 'video';
         const action = pickFrame ? 'Pick frame from' : 'Use '+asset.kind;
         const alreadyAdded=multiple && excludedUrls.includes(asset.url);
         const picked=multiple && selected.includes(asset.url);
-        return <button key={asset.id} type="button" disabled={alreadyAdded} aria-pressed={multiple && !pickFrame ? picked : undefined} className={'overflow-hidden rounded-lg border text-left hover:border-violet-400 disabled:opacity-40 '+(picked?'border-violet-400 bg-violet-500/20':'border-neutral-700')}
+        return <button key={asset.id} type="button" disabled={alreadyAdded||attaching} aria-pressed={multiple && !pickFrame ? picked : undefined} className={'overflow-hidden rounded-lg border text-left hover:border-violet-400 disabled:opacity-40 '+(picked?'border-violet-400 bg-violet-500/20':'border-neutral-700')}
           aria-label={`${action} ${asset.name}`} onClick={() => {
-            if (!pickFrame) {if(multiple)toggle(asset.url);else onChoose(asset.url);return;}
+            if (!pickFrame) {if(multiple)toggle(asset.url);else void chooseUrls([asset.url]);return;}
             setReady(false);setSeeking(false);setTime(0);setDuration(0);setError('');setClip({url:asset.url,time:0});
           }}>
           <MediaThumbnail url={asset.url} type={asset.kind} alt={asset.name} className="aspect-video w-full"/>
-          <span className="block truncate p-2 text-xs">{asset.name}</span>
+          <span className="block truncate p-2 text-xs">{asset.name}{'originProjectName' in asset?' · '+asset.originProjectName:''}</span>
           <span className="block px-2 pb-2 text-xs text-violet-300">{pickFrame ? 'Pick a video frame →' : alreadyAdded?'Already added':picked?'Selected #'+(selected.indexOf(asset.url)+1):multiple?'Select':'Use '+asset.kind+' →'}</span>
         </button>;
       })}</div>}
-      {!loading && !assets.length && <p className="text-sm text-neutral-400">
+      {!loading && !choices.length && <p className="text-sm text-neutral-400">
         {kind === 'image' ? 'No images or videos in this project yet.' :
           kind === 'video' ? 'No videos in this project yet.' : 'No audio in this project yet.'} Import media in Library or upload files in the input slot.
       </p>}
@@ -101,7 +129,7 @@ export function MediaSourcePicker({projectId, title, kind = 'image', initialVide
     {multiple && <div className="mt-3 flex shrink-0 items-center gap-3 border-t border-neutral-800 pt-3">
       <span className="text-sm text-neutral-300">{selected.length} selected{Number.isFinite(maxSelection)?' / '+maxSelection+' available':''}</span>
       <button className={button} onClick={()=>setSelected([])} disabled={!selected.length}>Clear selection</button>
-      <button className={button+' ml-auto border-violet-500 text-violet-200'} disabled={!selected.length} onClick={()=>onChooseMany?.(selected)}>Add {selected.length} selected</button>
+      <button className={button+' ml-auto border-violet-500 text-violet-200'} disabled={!selected.length||attaching} onClick={()=>void chooseUrls(selected)}>Add {selected.length} selected</button>
     </div>}
   </dialog>;
 }

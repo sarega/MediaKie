@@ -2,6 +2,16 @@
 
 Kai Media Studio is a local creative studio for generating images, videos, speech and 3D models through Kie.ai and Higgsfield, with provider routing and a shared model registry.
 
+## 2.12.0 — Shared Asset Library & multi-edit production
+
+- Library → All projects browses a durable shared catalog of imported and generated media across projects. Search by origin project, media kind, role, name and tag. Preview, label and organize originals; attach them to the active project without regeneration. Finder imports and drag-and-drop are supported.
+- Shared originals are archived under `data/shared-library/` without moving existing project media. Same-volume links preserve bytes without duplicate full-size files; a copy is used only when linking is unavailable. Clearing project history or removing media from a project does not remove the shared original. Missing local media can't be attached until saved locally.
+- Video Editor → New edit creates an independent empty timeline in the current project. Switch and rename edits; existing timelines remain saved and their referenced assets cannot be removed. Export targets the active timeline.
+- Studio → References groups images into character, location, object and style sheets with continuity notes. Use sheets as project defaults or per-shot references; the existing model input validation and manual generation approval still apply. Overview adds editable style starting points.
+- No changes to provider selection or existing generation model preferences. Back up the entire `data/` directory (including the shared pool), rather than relying on a single project ZIP as a global-library backup.
+
+See [Shared Library architecture](docs/SHARED_LIBRARY_ARCHITECTURE.md) for boundaries and follow-up work.
+
 ## Creative studio update
 
 Navigation includes Home, Image, Image Editor, Video, Video Editor, Audio, 3D, Layers, Studio, Library, Projects and Settings. Create in a compact side-by-side workspace: model search, prompt, inputs and contextual parameters on the left, output preview on the right. Resize or hide the input panel, and open Activity from any page. The layout stacks on narrow screens. The result inspector supports download, remix and compatible image-to-video/reference/edit/frame workflows.
@@ -39,7 +49,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.11.2`
+Current version: `2.12.3`
 
 ## What is included
 
@@ -118,6 +128,23 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.12.3 — 2026-12-18
+- Shared Library: access reusable assets across projects, retain project-specific attachments and preserve asset references when other projects change or remove them. Add reference sheets and named Studio sequences.
+- Include the macOS iPhone LAN launcher for trusted private networks.
+- Seed3D: record preparation, upload, submission, provider Task ID and explicit errors in Activity. Upload from archived inputs (including shared assets), preserve the previous recipe, and recover interrupted attempts without submitting twice.
+- The backend persists provider completion and saves the original ZIP independently of the browser, retries failed local saves and restores project history on restart. Archive download remains available when preview is unsupported.
+- Interactive local GLB preview (orbit, zoom, pan, reset) and direct GLB/ZIP downloads; other formats remain downloadable as ZIP. No rigging or VRM conversion. Local archive/preview limit: 250 MB.
+- Mocked queue, restart, archive extraction, upload-to-result and WebGL preview regressions; no paid generation.
+
+### 2.12.2 — 2026-12-18
+
+- Phone browser workspace: safe-area header and bottom navigation, all workspaces under More, full-height Create/Results tabs for image, video, 3D and audio, accessible model chooser and activity. Desktop split panes remain unchanged.
+- Larger touch controls and readable inputs on phones. Local identifiers also work over plain HTTP on the LAN without the secure-origin-only randomUUID API.
+
+### 2.12.1 — 2026-12-18
+
+- Split Remix from Regenerate throughout generation results, Home, Library and Inspector. Remix attaches the selected result to a compatible image-to-image model or captures the current video frame as a start/reference image, without reimporting assets. Regenerate restores the original recipe for review. No automatic submission.
 
 ### 2.11.2 — 2026-12-17
 

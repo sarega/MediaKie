@@ -1,3 +1,4 @@
+import {createLocalId} from '../lib/localId';
 import {useWorkspaceText} from '../models/workspaceDraft';
 import {ToggleSwitch} from '../ui/ToggleSwitch';
 import React, {useEffect,useRef,useState} from 'react';
@@ -146,7 +147,7 @@ export function LayerEditor({projectId,logs,onGenerate,isSubmitting,preserveDraf
       decoded.current.clear();
       if (source) decoded.current.set(original,source);
       const first = newLayer(original,0,width,height);
-      await save({...empty,doc:{id:crypto.randomUUID(),original,width,height,originalWidth:width,originalHeight:height,layers:[first]}});
+      await save({...empty,doc:{id:createLocalId(),original,width,height,originalWidth:width,originalHeight:height,layers:[first]}});
       setSelected(first.id);
       setZoom(1);
       setCompare(false);
@@ -226,7 +227,7 @@ export function LayerEditor({projectId,logs,onGenerate,isSubmitting,preserveDraf
       : `Estimated ${unit} credits to edit ${layer!.name}.`;
     if (!window.confirm(summary+' Submit to Kie?')) return;
     const instruction = kind === 'edit' ? `${prompt.trim()}\nPreserve the subject and its placement unless the edit explicitly requests a change. Preserve transparency around the subject.` : '';
-    const request:LayerRequest = {historyId:crypto.randomUUID(),kind,documentId:doc.id,
+    const request:LayerRequest = {historyId:createLocalId(),kind,documentId:doc.id,
       target:kind === 'edit' && layer ? {...layer,revisions:[]} : undefined,prompt:instruction,unitCredits:unit};
     setError('');
     setBusy(true);

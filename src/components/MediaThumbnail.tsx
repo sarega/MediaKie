@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {Film,ImageOff,Loader2,Volume2} from 'lucide-react';
-export const thumbnailUrl = (url:string,type:string) => type==='video' && (url.startsWith('/library/') || url.startsWith('/projects/')) ? `/api/media/thumbnail?url=${encodeURIComponent(url)}` : null;
+export const thumbnailUrl = (url:string,type:string) => type==='video' && (url.startsWith('/library/') || url.startsWith('/projects/') || url.startsWith('/shared-library/')) ? `/api/media/thumbnail?url=${encodeURIComponent(url)}` : null;
 export function MediaThumbnail({url,type,alt,className='w-full aspect-video',status}:{url?:string;type:string;alt:string;className?:string;status?:string}) {
  const root=useRef<HTMLDivElement>(null);const [visible,setVisible]=useState(false);const [posterFailed,setPosterFailed]=useState(false);const [failed,setFailed]=useState(false);const [ready,setReady]=useState(false);
  useEffect(()=>{setPosterFailed(false);setFailed(false);setReady(false);},[url]);

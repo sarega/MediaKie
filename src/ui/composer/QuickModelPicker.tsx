@@ -1,3 +1,4 @@
+import {phoneLayoutMatches} from '../mobile/layout';
 import React, {useEffect,useId,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {Check,ChevronDown,SlidersHorizontal} from 'lucide-react';
@@ -76,7 +77,7 @@ export function QuickModelPicker({model,workflow,onSelect,onBrowse}:{
 
   return <>
     <button type="button" ref={button} aria-label={`Choose model: ${model.name}`} aria-haspopup="dialog" aria-expanded={!!position}
-      aria-controls={position ? id : undefined} onClick={() => {setAllModels(false);setPosition(position ? null : locate());}}
+      aria-controls={position ? id : undefined} onClick={() => {if(phoneLayoutMatches()){setPosition(null);onBrowse();return;}setAllModels(false);setPosition(position ? null : locate());}}
       className="flex max-w-full items-center gap-2 rounded-lg border border-violet-500/30 bg-violet-500/15 px-3 py-2 text-violet-200">
       <span className="truncate">{model.name}{enabledModels(disabledIds).some(m=>modelKey(m)===modelKey(model))?'':' (disabled)'}</span><ChevronDown className="h-3.5 w-3.5 shrink-0"/>
     </button>
