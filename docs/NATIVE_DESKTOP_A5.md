@@ -1,0 +1,84 @@
+# MediaKie • Phase A.5 — Standalone Desktop และ Native Video Engine
+
+20 ธันวาคม 2026 • แผนที่ตกลงแล้ว • **ยังไม่ได้เริ่ม A.5.0** • A5 หมายถึง A.5 ในเอกสารนี้
+
+## เริ่มเซสชันถัดไปตรงนี้
+
+> เริ่ม A.5.0 ใน MediaKie อ่าน docs/NATIVE_DESKTOP_A5.md และ docs/SHOOTING_PLAN.md ก่อน ตรวจ Git และโค้ดปัจจุบันเทียบ checkpoint 7d6b545 วัดการเล่นหลัง Trim, scrub, zoom และเวลารอ Thumbnail ของระบบเดิมบน Mac เก็บผลที่รันซ้ำได้โดยใช้ข้อมูลทดสอบแยก รักษา Shooting และ Editing เดิมไว้ พัก Phase B จนกว่าจะผ่านการตรวจรับ A.5
+
+| สถานะ | หลักฐานและขอบเขต |
+|---|---|
+| ฐานก่อน Shooting | main ที่ 107dfec เวอร์ชันใน package.json คือ 2.12.3 |
+| จุดคืนงาน Phase A | commit 7d6b545 เก็บ A0–A4 พร้อม [PRD](SHOOTING_PRD.md), [แผน Shooting](SHOOTING_PLAN.md), [ตารางโมเดล](SHOOTING_MODELS.md) ยังไม่ได้ออก release |
+| ใช้งานได้ในต้นแบบ | Video Editor → Shooting, Reference Tracks, การเลือกสื่อตามเวลาและช่วง, Monitor ไกด์, Undo/Redo และการเก็บ shooting v1 แยกตาม Sequence สลับกลับ Editing ได้ |
+| ผลทดสอบก่อนล็อกงาน | TypeScript, build, check:shooting, check:production, check:generation, check:dec17, ชุดตรวจ Sequence/FFmpeg และ Chrome check:layers ผ่านในเครื่อง ใช้ fixture และ mock การทดสอบลากใช้ pointer จำลอง Chrome เคย timeout และผ่านเมื่อรันแยก |
+| สิ่งที่ยังต้องพิสูจน์ | การใช้งานจริงของผู้กำกับกับฉากห้านาที ความลื่นของ UI การซิงก์หลายไกด์ และเวลารอแต่ละส่วน ค่า p95 ประมาณ 0.073 ms ที่เคยวัดเป็นเฉพาะ resolver 40 แทร็ก 1,000 regions 200 seeks |
+| ยังไม่ได้ทำ | Native prototype, standalone build, hardware benchmark, Windows acceptance และการส่ง Reference Track เข้าโมเดลจริง การ Generate แบบเดิมยังเป็นทางเดิม |
+
+เริ่มด้วย git status -sb, git log -3 --oneline, git show --stat 7d6b545 และ npm run check:shooting ตรวจว่าสำเนา repo มี commit นี้ก่อนทำงาน หาก HEAD ใหม่กว่าให้รักษางานต่อจากจุดนั้น ข้อมูลสื่อจริงและโปรเจกต์ไม่ได้อยู่ใน Git
+
+## เหตุผลที่แทรกงานนี้ก่อน B
+
+แม้คลิปสั้น การแก้จุดตัดแล้วต้องรอฟังจังหวะใหม่ และการรอภาพย่อขณะซูมทำให้ผู้กำกับเสียจังหวะเล่าเรื่อง ยิ่งเพิ่ม Guide, Animatic และฉากซ้อน ความล่าช้าจะยิ่งกระทบการตัดสินใจ การตรวจรับจึงวัดเวลาตั้งแต่ผู้ใช้ลงมือจนเห็นภาพหรือได้ยินเสียงถูกตำแหน่ง การเปิดแอปในหน้าต่าง Desktop เป็นเพียงส่วนหนึ่งของงาน
+
+**มติ** ย้ายไป standalone บน macOS และ Windows ทีละส่วน เริ่มพิสูจน์บน Mac รักษา React/TypeScript และรูปแบบโปรเจกต์เดิม วาง Rust เป็นแกนประมวลผลสื่อ ทดลอง Tauri 2 เป็นตัวแอป และคงบริการ Node เดิมไว้ระหว่างย้ายได้ การเลือกวิธีฝังจอภาพและ GPU backend ขั้นสุดท้ายขึ้นกับผล A.5.1
+
+## แผนที่โค้ดสำหรับวัดระบบเดิม
+
+| เส้นทาง | สิ่งที่ทราบจากการอ่านโค้ดที่ checkpoint | คำถามที่ต้องวัด |
+|---|---|---|
+| [SequenceEditor](../src/components/SequenceEditor.tsx), [previewRecipe](../src/models/sequencePreview.ts) | เปลี่ยน signature แล้วล้างความพร้อมของ Preview ถ้าเปิด Background Preview จะตั้งเวลาประมาณ 800 ms กด Play เมื่อยังไม่พร้อมขอ Preview ได้ทันที | เวลารอตั้งแต่กด Play ต่างจากเวลารอ background เท่าไร แยกการรอ job กับการโหลดไฟล์และเฟรมแรก |
+| [Production export](../providers/production-export.ts), [clip cache](../providers/preview-cache.ts) | ใช้ FFmpeg, libx264 ในเส้นทาง Preview มีการใช้คลิปเดิมจาก cache และประกอบผลระดับ Sequence | นับ clip hit/miss ขั้นตอนประกอบ ผสมเสียง เอฟเฟกต์ และเวลาเขียนไฟล์ อย่าสรุปว่าทุกคลิปถูกเข้ารหัสใหม่ |
+| [Filmstrip](../src/models/sequence.ts), [TimelineFrameImage](../src/components/TimelineFrameImage.tsx), [thumbnailer](../providers/thumbnails.ts), [fallback](../src/models/browserFrame.ts) | เลือก tile ตาม zoom และ viewport มี cache ตามเวลา งานที่ไม่พบใน cache เข้าคิวเรียก FFmpeg | แยกเวลา layout, queue, เปิด decoder, seek, decode, JPEG และแสดงผล นับงานเก่าที่หลุด viewport |
+| [ShootingTracks](../src/components/ShootingTracks.tsx), [resolver](../src/models/shooting.ts) | Guide ใช้นาฬิกาหน้าเว็บและ media element แยกจาก Preview งานตัดต่อ | วัด drift และเวลา React render แยกจากเวลา resolver และ decoder |
+| [Project](../providers/production-library.ts), [server](../server.ts), [adapter เดิม](../src/editor/clypra/adapters.ts) | ที่เก็บ data ผูกกับ working directory และมีสัญญา adapter บางส่วน | ตรวจเส้นทางสื่อ การสลับ Sequence และการกู้คืนก่อนเปลี่ยน host อย่าถือว่า adapter เดิมเป็น playback engine ที่พร้อมแล้ว |
+
+## A.5.0 • งานแรกและวิธีวัด
+
+1. บันทึก commit, OS, CPU/GPU, RAM, จอและ refresh rate, โหมดพลังงาน, ที่เก็บสื่อ, browser, Node, FFmpeg build, codec/profile, pixel format, fps, GOP และ resolution ให้ระบุสิ่งที่วัดไม่ได้
+2. ใช้ production build ของระบบเดิมและ data root ชั่วคราวตาม [ตัวอย่างทดสอบ](../scripts/check-production-library.mjs) สร้างสื่อมีเลขเฟรม สีสลับที่จุดตัด และเสียงคลิกตรงเฟรมที่ระบุ ปิดการเรียก provider ไม่ต้องใช้เครดิต กรณีสื่อจริงใช้สำเนาที่อนุญาตและไม่แนบไฟล์ส่วนตัวเข้า Git
+3. สร้างสามงานเทียบกัน 30 วินาทีที่ 1080p สำหรับ Trim เร็ว, ฉากร้านอาหาร 5 นาทีตาม PRD พร้อมตัวละครและเสียงไกด์ และงาน 30 นาทีหลายคลิปสำหรับ cache กับหน่วยความจำ เพิ่ม 4K และไฟล์จากโมเดลจริงเมื่อมี แยกไฟล์ fps แปรผันจาก 24/25/30 fps คงที่
+4. เล่นก่อนแก้ → Trim หัว 12 เฟรม → กด Play ทันที → หยุด → Undo → เล่นซ้ำ ทำอีกชุดโดยรอ background พร้อม แยกกรณีย้ายคลิป เปลี่ยน Gain, Transform, Overlay และแก้เฉพาะ Reference เทียบจำนวนงาน Render และตำแหน่งเฟรมก่อนหลัง
+5. Scrub ไปข้างหน้าและย้อนหลังผ่านจุดตัด 200 ตำแหน่ง ทดสอบ Fit → Zoom ถึงระดับเฟรม → เลื่อน viewport → Zoom กลับ วัดทั้งเวลาจนเห็นภาพแรกและจนภาพใน viewport ตรงครบ นับ dropped frames, long tasks, cache hit, decode ซ้ำ และคำขอถูกยกเลิก
+6. แยก cold และ warm cache โดยสร้าง cache ทดสอบใหม่เท่านั้น เก็บตัวอย่างอย่างน้อย 20 ครั้งต่อการกระทำที่รายงาน p95 พร้อมจำนวนจริงและผลดิบ ใช้นาฬิกา monotonic และ request id ร่วมกันข้าม process เลี่ยงการลบเวลา timestamp ต่างฐาน แยกเวลาหน้าจอจากเวลาภายใน engine
+7. ส่ง script รันซ้ำ, fixture manifest, ผลดิบที่ลบข้อมูลส่วนตัว และสรุปใน docs/benchmarks/A5_BASELINE.md พร้อมคำสั่งทำซ้ำ ตารางคอขวด และการทดลองถัดไป ระบุช่องที่ยังไม่ได้ทดสอบ ไฟล์ผลนี้จะเกิดใน A.5.0
+
+### เป้าหมายทดลองเบื้องต้น
+
+| การกระทำ | ตัวชี้วัดและเป้าหมาย |
+|---|---|
+| Trim แล้ว Play | warm p95 ≤150 ms จากกด Play ถึงแสดงเฟรมที่ถูกต้อง คลิปพื้นฐานต้องไม่รอสร้าง Preview ทั้งเรื่อง |
+| Play และ Pause | warm p95 ≤100 ms ถึงภาพเคลื่อนหรือหยุดจริง แยกจากกรณี Trim |
+| Scrub | p95 ≤100 ms เป้าหมาย 50 ms จากตำแหน่งล่าสุดจนถึงเฟรมถูกต้อง ห้ามภาพจากคำขอเก่ามาทับ |
+| Zoom และ Filmstrip | ใกล้ 60 fps บนจอที่รองรับ วัด frame time และสัดส่วนเฟรมตก ภาพย่อจาก cache พร้อมแสดงเป้าหมาย ≤16 ms ต่อภาพ |
+| Playback | 1080p งานพื้นฐานเล่นทัน fps ต้นฉบับ รายงานเฟรมตกและ drift เสียงกับภาพตลอดการเล่น เป้าหมายคลาดไม่เกินหนึ่งเฟรม 4K แยกตามเครื่องและ codec |
+| ความถูกต้อง | ทดสอบรอยต่อ ±1 เฟรม, gap, speed, การซ้อน, สี และเสียงเทียบผล export อ้างอิง การแก้ Reference อย่างเดียวต้องไม่เพิ่มงาน render ภาพจริง |
+
+ตัวเลขนี้เป็นเป้าหมายก่อนวัด หากพลาดเป้าให้บันทึกสาเหตุกับผลเปรียบเทียบก่อนตัดสินใจเปลี่ยนแนวทาง
+
+## A.5.1–A.5.8 • ลำดับส่งมอบ
+
+| ระยะและเจ้าของ | ผลส่งมอบ | หลักฐานก่อนเดินต่อ |
+|---|---|---|
+| A.5.1 • Rust / Graphics | ทดลอง decode → texture → จอ บน Mac ด้วยคลิปสองตัวและการ Trim ใช้ VideoToolbox + Metal เป็นตัวเลือก เทียบ wgpu กับ native surface และทาง software | ระบุ decoder ที่ใช้จริง จำนวนการ copy เฟรม CPU/GPU, p95 เทียบ A.5.0 และผลสลับไป software ถ้า hardware ใช้ไม่ได้ เลือกวิธีฝังจอก่อนผูกกับ UI |
+| A.5.2 • Desktop / Storage | Tauri 2 shell ใช้ UI เดิม ต้นแบบ Node sidecar สำหรับบริการที่ยังจำเป็น วางโครง build ทั้งสอง OS มีทางเลือกกลับ web | เปิดแบบ standalone จากนอก repo เปิดสำเนาโปรเจกต์เก่าและ Phase A บันทึก เปิดใหม่ สลับ Sequence และปิดแล้วไม่มี process ค้าง |
+| A.5.3 • Media | decoder pool, bounded RAM/GPU cache, prefetch ใกล้หัวอ่าน, ยกเลิก seek เก่า และ proxy fallback | ทดสอบ Long GOP, VFR, fps ต่างกัน และ seek สลับทิศ เฟรมถูกต้อง cache ไม่โตไม่จำกัด |
+| A.5.4 • Timeline | ภาพย่อหลายระดับ poster, 5s, 1s, 0.25s และตรงเฟรมเฉพาะจุด อ่านเป็นชุด ใช้ภาพหยาบก่อนแล้วเติมละเอียด จัดคิวตาม viewport | วัดซูมซ้ำ จำนวนเปิด decoder และงานตกค้าง ห้ามสร้างภาพทุกเฟรมทั้งโปรเจกต์ล่วงหน้า |
+| A.5.5 • Playback / Audio | เล่นจากคำสั่งตัดต่อโดยตรง ใช้ audio clock เมื่อมีเสียง รองรับ trim, split, gap, speed, seek และ guide mute | เทียบรอยต่อกับ FFmpeg และฟัง track จริง วัด drift และ Play หลังแก้บนทั้งสามงาน ไม่ต้องรอไฟล์รวมสำหรับการตัดพื้นฐาน |
+| A.5.6 • Compositor | GPU transform, opacity, color, overlay และ transition ลง Monitor เดียว cache เฉพาะช่วงหนักที่ยังทำ real-time ไม่ได้ | ตรวจสีและตำแหน่งกับภาพอ้างอิง อัปเดตขณะลาก ไม่มี guide รั่วสู่ Final Export ฟีเจอร์ที่ยังไม่รองรับกลับไปใช้ Preview เดิมพร้อมแจ้งผู้ใช้ |
+| A.5.7 • Export / Jobs | งานพื้นหลัง แยก priority จาก playback รักษาทาง FFmpeg เดิม เปรียบเทียบ hardware encode กับ software ใน profile ที่รองรับ | ตรวจความยาว เฟรมต้นท้าย เสียง คุณภาพ cancel/retry และเปิดใหม่ระหว่างงาน ทดสอบ MP4 และ ProRes ที่มีอยู่ |
+| A.5.8 • Desktop QA | แพ็ก macOS และ Windows พร้อม runtime ที่จำเป็น ตรวจการติดตั้ง เปิด ย้ายข้อมูล อัปเกรด และย้อนกลับ | ทดสอบเครื่องจริงทั้งสอง OS รวม Windows ที่ใช้ Direct3D และ fallback รายงานแยกตามอุปกรณ์ ผ่านฉากจริงกับผู้กำกับก่อนกลับ B |
+
+## ข้อตกลงร่วมระหว่างทีม
+
+- ProductionSequence และ shooting v1 เป็นข้อมูลต้นทางเดียว Rust รับ snapshot หรือส่วนที่เปลี่ยนพร้อม revision การแก้ไขและ Undo ยังคุมจาก editor เดิม ใช้ [inFrame,outFrame) และแปลงเวลาสื่อจาก PTS ทดสอบ fixture ร่วมกับ TypeScript
+- แยกคำสั่งควบคุม เช่น open, update, seek, play, pause, thumbnail, cancel และ close จากข้อมูลภาพ ส่งสถานะ เวลา และข้อผิดพลาดผ่าน bridge ใช้ native surface หรือ shared texture สำหรับภาพเต็ม หลีกเลี่ยงการส่งพิกเซลทุกเฟรมผ่าน JSON
+- งาน async ผูก projectId, sequenceId, revision และ requestId ทิ้งผลล้าสมัย ออกแบบ cache แยก source decode, thumbnail, composite และ output ล้างเฉพาะส่วนที่ขึ้นกับข้อมูลที่เปลี่ยน หัวอ่าน การซูม และการยุบแทร็กไม่ควรทำให้ export cache เสีย
+- เปิด engine ใหม่แยกตามความสามารถและสลับกลับของเดิมได้ เมื่อ unsupported ให้บอกเหตุผล เก็บ UI, Library, provider routing, model preferences, history และงานค้างไว้ ไม่ย้าย provider ทั้งระบบพร้อม decoder
+- ก่อนเปิด desktop ครั้งแรก ตรวจ path เดิมของ data/projects และ data/shared-library เลือกหรือคัดลอกทั้งชุดรวมสื่อจริง ตรวจจำนวนไฟล์และการเชื่อมโยง ใช้ที่เก็บที่อยู่ได้หลัง update ป้องกันสอง host เขียนโปรเจกต์เดียวกัน รักษา revision และ draft conflict
+- ซ้อมย้อนกลับด้วยสำเนาแยก เก็บต้นฉบับเดิมและงานหลัง migration คนละชุด production.before-shooting.json มีเพียง metadata ใช้ Project Export และตรวจว่าไฟล์สื่อที่ต้องใช้เปิดได้จริง หยุดย้ายหากสื่อหาย เปิดไม่ได้ หรือตำแหน่งตัดเปลี่ยน
+- จบแต่ละระยะให้บันทึก commit, OS, fixture, คำสั่ง, ค่าก่อนและหลัง, fallback, ปัญหาค้าง และขั้นถัดไปในเอกสารนี้ แยก build สำเร็จออกจากผลการเล่นจริงและการตรวจรับโดยผู้กำกับ
+
+## กลับสู่แผน Shooting
+
+เมื่อผ่าน A.5.8 ให้กลับไป [B1–B4](SHOOTING_PLAN.md) สำหรับ Technical Tracks, Prompt Compiler, Inline Image/Video และ Retake จากนั้น C สำหรับ Fit to Gap และ Animatic/Hybrid Preview แล้ว D Assistant Director, E Scene Collection / Master Timeline, F 3D Previs และ G Hybrid / VFX ตามลำดับ

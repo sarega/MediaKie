@@ -1,5 +1,7 @@
 # Kai Media Studio
 
+Development handoff · [Phase A.5 — Native desktop and video engine](docs/NATIVE_DESKTOP_A5.md) follows the [Shooting Mode prototype](docs/SHOOTING_PLAN.md). Begin with baseline measurements. Phase B is on hold.
+
 Kai Media Studio is a local creative studio for generating images, videos, speech and 3D models through Kie.ai and Higgsfield, with provider routing and a shared model registry.
 
 ## 2.12.0 — Shared Asset Library & multi-edit production

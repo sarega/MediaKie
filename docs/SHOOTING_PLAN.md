@@ -1,6 +1,6 @@
 # แผนพัฒนา Shooting Mode และข้อตกลงระหว่างทีม
 
-20 ธันวาคม 2026 • Phase A มีต้นแบบในเครื่อง รอผู้กำกับตรวจฉากจริง • B และ C รอเริ่ม • [PRD และฉากตรวจรับ](SHOOTING_PRD.md) • [ตาราง API](SHOOTING_MODELS.md)
+20 ธันวาคม 2026 • Phase A ล็อกที่ 7d6b545 รอตรวจฉากจริง • ถัดไป [A.5.0–A.5.8](NATIVE_DESKTOP_A5.md) • พัก B และ C • [PRD และฉากตรวจรับ](SHOOTING_PRD.md) • [ตาราง API](SHOOTING_MODELS.md)
 
 ## ส่งต่องาน Phase A
 
@@ -91,7 +91,8 @@
 | A2 • Context | A1 | S05–08 pure resolver ผ่าน fixture, boundary, การซ้อน, state clear, mute/solo, sheet, missing source และ fps ทั้งสาม |
 | A3 • Timeline UI | A1 | S01–04 เพิ่มแทร็กภาพและวิดีโอบน V1 ว่าง ลากด้วยเมาส์และเพิ่มผ่านแป้นพิมพ์ แบ่ง ย้าย ยืด Lock และ Undo ได้ที่ทุกระดับ zoom |
 | A4 • Integration | A2 + A3 | Active References ตามหัวอ่านและช่วง แสดงภาพย่อ ไกด์เล่นตาม source ได้ เปิดใหม่ครบ ทดสอบฉากห้านาทีกับผู้กำกับก่อนขยายงาน |
-| B1 • Provider | A1 | สร้าง capability matrix และ contract tests ทุก route ที่เลือกได้ เริ่ม HappyWan Prime, Wan 3.0 และภาพนิ่ง ตรวจ Seedance ควบคู่ ส่งผลแบบ mock เท่านั้น |
+| A.5 • Desktop / Media | A4 ต้นแบบ | [วัดระบบเดิม → พิสูจน์ Native Engine → ส่งมอบ macOS และ Windows](NATIVE_DESKTOP_A5.md) เก็บฉากจริงของ Phase A เป็นกรณีตรวจรับ |
+| B1 • Provider | A.5.8 | สร้าง capability matrix และ contract tests ทุก route ที่เลือกได้ เริ่ม HappyWan Prime, Wan 3.0 และภาพนิ่ง ตรวจ Seedance ควบคู่ ส่งผลแบบ mock เท่านั้น |
 | B2 • Compiler | A4 + B1 | S08–09 เพิ่มข้อความและค่าเทคนิค แผนการส่งจริง การแจ้งข้อจำกัด ราคา และ preset ทดสอบ prompt สั้นเปลี่ยนเฉพาะ action |
 | B3 • Jobs / Storage | A1 + B1 | S11–12 เก็บ Snapshot และกู้คืนงาน ยืนยัน delayed, duplicate, failed, unknown, reload, switch Sequence และ Undo โดยไม่มีการส่งซ้ำ |
 | B4 • Integration | B2 + B3 | S10–12 Image → Board → Video → Retake → Use Take → Editing → Open in Shooting ได้ครบในแอปจริงกับ provider จำลอง |
@@ -99,7 +100,7 @@
 | C2 • Playback | A4 + B4 | S14 Animatic และ Hybrid เล่นห้านาทีพร้อมเพลงและบทพูด ไม่มีไกด์รั่วเข้า export |
 | C3 • QA + ผู้กำกับ | C1 + C2 | เปรียบเทียบงานเดิมกับ Shooting ตาม PRD บันทึกจุดสะดุดและต้นทุน เริ่มทดสอบ provider จริงเฉพาะเมื่อกำหนดโมเดล สื่อ และงบแล้ว |
 
-**รอบแรกจบที่ A4** ผู้กำกับตรวจได้โดยลากสื่อจริงและเลื่อนเวลา รอบถัดไปจบ B4 จึงครบการถ่ายซ้ำ รอบ C จึงประเมินงานตัดต่อและจังหวะ ทำ A2/A3 แยกกันได้หลังข้อมูลนิ่ง B1 ทำคู่ขนานได้โดยไม่บล็อกการทดลองจัดแทร็ก
+**ลำดับล่าสุด** A4 → A.5.0–A.5.8 → B1–B4 → C1–C3 เริ่มด้วยการวัดระบบเดิมก่อนเปลี่ยน engine ใช้แผน A.5 สำหรับการส่งต่องาน desktop และกลับมายังเอกสารนี้เมื่อเริ่ม B
 
 ## การทดสอบและการย้อนกลับ
 
