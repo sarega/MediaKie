@@ -308,13 +308,13 @@ async function run() {
   await until(()=>button('Toggle AI Generate panel'),'AI Gen toggle button missing');
   button('Toggle AI Generate panel')!.click();
   await until(()=>host.querySelector('[data-testid="timeline-ai-gen-panel"]'),'AI Gen panel did not open');
-  button('Ref Images')?.click();
+  host.querySelector<HTMLButtonElement>('[data-testid="ai-gen-mode-ref-images"]')!.click();
   await until(()=>host.querySelector('[data-testid="ai-gen-ref-images-box"]'),'Ref Images mode did not open');
-  button('Ref Videos')?.click();
+  host.querySelector<HTMLButtonElement>('[data-testid="ai-gen-mode-ref-videos"]')!.click();
   await until(()=>host.querySelector('[data-testid="ai-gen-ref-videos-box"]'),'Ref Videos mode did not open');
-  button('Mixed')?.click();
+  host.querySelector<HTMLButtonElement>('[data-testid="ai-gen-mode-mixed"]')!.click();
   await until(()=>host.querySelector('[data-testid="ai-gen-ref-images-box"]')&&host.querySelector('[data-testid="ai-gen-ref-videos-box"]'),'Mixed mode should show both image and video references');
-  button('Start Frame')?.click();
+  host.querySelector<HTMLButtonElement>('[data-testid="ai-gen-mode-start-frame"]')!.click();
   await until(()=>host.querySelector('[data-testid="ai-gen-start-frame-box"]'),'Start Frame mode did not reopen');
   const genPrompt=host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Timeline generation prompt"]')!;
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(genPrompt,'Camera slowly orbits around the subject');

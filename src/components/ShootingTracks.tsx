@@ -1,0 +1,804 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createLocalId } from '../lib/localId';
+import type { ProductionAsset, ReferenceSheet } from '../models/assets';
+import { readMediaMetadata } from '../models/mediaMetadata';
+import { findSnapTime, timelineTimecode } from '../models/sequence';
+import {
+  editRegion,
+  indexPlan,
+  referenceRoles,
+  trackColors,
+  validPlan,
+  type Binding,
+  type ReferenceRegion as Region,
+  type ReferenceTrack as Track,
+  type ShootingPlan,
+} from '../models/shooting';
+import { ToggleSwitch } from '../ui/ToggleSwitch';
+
+const button =
+  'min-h-8 rounded-md border border-neutral-700 bg-neutral-800 px-2 text-xs text-neutral-100 hover:bg-neutral-700 disabled:opacity-40';
+const input = 'min-h-8 min-w-0 w-full rounded-md border border-neutral-700 bg-neutral-950 px-2 text-xs text-white';
+const accent =
+  'min-h-8 rounded-md bg-teal-300 px-2 text-xs font-semibold text-neutral-950 hover:bg-teal-200 disabled:opacity-40';
+type Props = {
+  enabled: boolean;
+  plan: ShootingPlan;
+  assets: ProductionAsset[];
+  sheets: ReferenceSheet[];
+  zoom: number;
+  time: number;
+  running: boolean;
+  seek: (seconds: number) => void;
+  save: (plan: ShootingPlan) => void;
+  snap: boolean;
+  targets: (ignore?: string, includeHead?: boolean) => number[];
+  attach: (id: string) => Promise<ProductionAsset | null>;
+};
+
+function Seconds({
+  label,
+  frames,
+  fps,
+  change,
+}: {
+  label: string;
+  frames: number;
+  fps: number;
+  change: (frame: number) => void;
+}) {
+  return (
+    <label className="block min-w-0 text-neutral-400">
+      {label}
+      <input
+        className={input}
+        type="number"
+        min={0}
+        step="any"
+        key={frames + '/' + fps}
+        defaultValue={+(frames / fps).toFixed(5)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur();
+        }}
+        onBlur={(e) => {
+          const n = Math.round(e.target.valueAsNumber * fps);
+          if (Number.isSafeInteger(n) && n >= 0 && n !== frames) change(n);
+          e.target.value = String(+(frames / fps).toFixed(5));
+        }}
+      />
+    </label>
+  );
+}
+
+function Guide({
+  asset,
+  at,
+  running,
+  muted,
+}: {
+  asset: ProductionAsset;
+  at: number;
+  running: boolean;
+  muted: boolean;
+}) {
+  const media = useRef<HTMLVideoElement>(null);
+  const [blocked, setBlocked] = useState(false);
+  const sync = () => {
+    const el = media.current;
+    if (el && el.readyState >= 1 && Math.abs(el.currentTime - at) > (running ? 0.12 : 0.001)) el.currentTime = at;
+  };
+  useEffect(sync, [at, running]);
+  useEffect(() => {
+    const el = media.current;
+    if (!el) return;
+    if (!running) {
+      el.pause();
+      return;
+    }
+    let active = true;
+    el.play()
+      .then(() => {
+        if (active) setBlocked(false);
+      })
+      .catch(() => {
+        if (active) setBlocked(true);
+      });
+    return () => {
+      active = false;
+      el.pause();
+    };
+  }, [running, asset.url]);
+  return (
+    <>
+      <video
+        ref={media}
+        src={asset.url}
+        onLoadedMetadata={sync}
+        playsInline
+        muted={muted}
+        preload="auto"
+        className={asset.kind === 'audio' ? 'hidden' : 'h-full w-full object-contain'}
+        onError={() => setBlocked(true)}
+      />
+      {blocked && (
+        <button
+          className={button}
+          onClick={() =>
+            media.current
+              ?.play()
+              .then(() => setBlocked(false))
+              .catch(() => setBlocked(true))
+          }
+        >
+          Play guide · {asset.name}
+        </button>
+      )}
+    </>
+  );
+}
+
+export function useShootingTracks({
+  enabled,
+  plan,
+  assets,
+  sheets,
+  zoom,
+  time,
+  running,
+  seek,
+  save,
+  snap,
+  targets,
+  attach,
+}: Props) {
+  const { fps, tracks } = plan;
+  const frame = Math.round(time * fps);
+  const [selection, select] = useState({ track: '', region: '' });
+  const [folded, fold] = useState<string[]>([]);
+  const [range, setRange] = useState(5);
+  const [source, setSource] = useState('');
+  const [silent, setSilent] = useState(false);
+  const [error, report] = useState('');
+  const [drag, setDrag] = useState<Region>();
+  const gesture = useRef<{ x: number; scroll: number; edge: 'left' | 'right' | 'move'; draft?: Region }>();
+  const current = tracks.find((t) => t.id === selection.track) ?? tracks[0];
+  const region = current?.regions.find((r) => r.id === selection.region);
+  const byId = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
+  const index = useMemo(() => indexPlan(plan), [plan]);
+  const active = index.resolveAt(enabled ? frame : -1);
+  const [showRange, setShowRange] = useState(false);
+  const segments = useMemo(
+    () =>
+      enabled && showRange
+        ? index.resolveRange(frame, Math.min(plan.durationFrames, frame + Math.round(range * fps)))
+        : [],
+    [enabled, showRange, index, frame, range, fps, plan.durationFrames],
+  );
+  const label = (r: Region) =>
+    r.kind === 'media'
+      ? r.assetIds.map((id) => byId.get(id)?.name ?? 'Missing').join(', ')
+      : r.kind === 'text'
+        ? r.text
+        : r.kind === 'state'
+          ? (r.value ?? 'Clear')
+          : Object.values(r.values).join(' · ');
+  const title = (b: Binding) => b.track.label + ' · ' + label(b.region);
+  const choose = (track: string, region = '') => {
+    select({ track, region });
+    report('');
+  };
+  function update(list: Track[], duration = plan.durationFrames, extra?: ProductionAsset) {
+    const next = { ...plan, tracks: list, durationFrames: duration };
+    if (!validPlan(next, fps, extra ? [...assets, extra] : assets)) {
+      report('Check reference bounds, source duration and track names.');
+      return;
+    }
+    report('');
+    save(next);
+  }
+  function patch(t: Track, changes: Partial<Track>) {
+    if (t.locked && changes.locked !== false) return;
+    const next = { ...t, ...changes };
+    update(
+      tracks.map((x) => (x === t ? next : x)),
+      next.regions.reduce((d, r) => Math.max(d, r.outFrame), plan.durationFrames),
+    );
+  }
+  function replace(t: Track, r: Region) {
+    patch(t, { regions: t.regions.map((x) => (x.id === r.id ? r : x)) });
+  }
+  function add(t?: Track, r?: Region, a?: ProductionAsset, sheet?: ReferenceSheet) {
+    if (t?.locked) return;
+    const role = sheet?.kind ?? a?.role;
+    const next: Track = t ?? {
+      id: createLocalId(),
+      label: (sheet?.name || a?.name || 'Reference ' + (tracks.length + 1)).slice(0, 200),
+      role:
+        role === 'character'
+          ? 'Character'
+          : role === 'location'
+            ? 'Location'
+            : role === 'object'
+              ? 'Object'
+              : role === 'style'
+                ? 'Style'
+                : role === 'storyboard'
+                  ? 'Storyboard'
+                  : a?.kind === 'video'
+                    ? 'Motion'
+                    : a?.kind === 'audio'
+                      ? 'Sound'
+                      : 'Other',
+      color: trackColors[tracks.length % trackColors.length],
+      locked: false,
+      mute: false,
+      solo: false,
+      regions: [],
+    };
+    const track = r ? { ...next, regions: [...next.regions, r] } : next;
+    choose(track.id, r?.id);
+    update(
+      t ? tracks.map((x) => (x === t ? track : x)) : [...tracks, track],
+      Math.max(plan.durationFrames, r?.outFrame ?? 0),
+      a,
+    );
+  }
+  const latest = useRef<ShootingPlan | null>(plan);
+  useEffect(() => {
+    latest.current = plan;
+    return () => {
+      latest.current = null;
+    };
+  }, [plan]);
+  async function place(key: string, start: number, t?: Track) {
+    const sheet = sheets.find((s) => 'sheet:' + s.id === key);
+    const a = key.startsWith('shared:') ? await attach(key.slice(7)) : byId.get(sheet?.assetIds[0] ?? key);
+    if (!a || a.kind === 'archive' || latest.current !== plan) return;
+    const duration =
+      a.kind === 'image' ? undefined : (a.metadata.duration ?? (await readMediaMetadata(a.url, a.kind))?.duration);
+    if (latest.current !== plan) {
+      if (latest.current) report('Plan changed. Add the guide again.');
+      return;
+    }
+    if (a.kind !== 'image' && (!duration || duration * fps < 1)) {
+      report('Unable to determine guide duration.');
+      return;
+    }
+    add(
+      t,
+      {
+        id: createLocalId(),
+        kind: 'media',
+        assetIds: sheet ? [...sheet.assetIds] : [a.id],
+        sheetId: sheet?.id,
+        sourceIn: 0,
+        sourceDuration: duration,
+        usage: a.kind === 'audio' ? 'preview' : 'reference',
+        inFrame: start,
+        outFrame: start + (duration ? Math.floor(duration * fps + 1e-6) : 5 * fps),
+      },
+      a,
+      sheet,
+    );
+  }
+  function drop(t?: Track) {
+    return {
+      onDragOver: (e: React.DragEvent) => {
+        if (!t?.locked) e.preventDefault();
+      },
+      onDrop: (e: React.DragEvent) => {
+        const shared = e.dataTransfer.getData('application/x-mediakie-shared-asset');
+        const key = shared ? 'shared:' + shared : e.dataTransfer.getData('application/x-mediakie-asset');
+        if (!key || t?.locked) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const raw = (e.clientX - e.currentTarget.getBoundingClientRect().left) / zoom;
+        void place(key, Math.round(findSnapTime(raw, targets(undefined, true), zoom, fps, snap).time * fps), t);
+      },
+    };
+  }
+  const remove = () => {
+    if (region) patch(current, { regions: current.regions.filter((x) => x !== region) });
+  };
+  const split = () => {
+    if (!region || frame <= region.inFrame || frame >= region.outFrame) return;
+    const right = { ...editRegion(region, 'left', frame - region.inFrame, fps), id: createLocalId() };
+    patch(current, {
+      regions: current.regions.flatMap((x) => (x === region ? [{ ...region, outFrame: frame }, right] : [x])),
+    });
+    choose(current.id, right.id);
+  };
+  function reorder(delta: number) {
+    const i = tracks.indexOf(current),
+      list = [...tracks];
+    if (!list[i + delta] || current.locked || list[i + delta].locked) return;
+    list.splice(i, 1);
+    list.splice(i + delta, 0, current);
+    update(list);
+  }
+  const height = (t: Track) => (folded.includes(t.id) ? 32 : 56);
+  const actions = {
+    split,
+    remove,
+    count: active.bindings.length,
+    addTrack: () => add(),
+    fromBin: (id: string) => void place(id, frame),
+    canSplit: region && !current.locked && frame > region.inFrame && frame < region.outFrame,
+  };
+  if (!enabled) return { ...actions, labels: null, lanes: null, monitor: null, inspector: null };
+  const labels = (
+    <>
+      {tracks.map((t) => (
+        <div
+          key={t.id}
+          style={{ height: height(t), borderLeft: '3px solid ' + t.color }}
+          className={'flex items-center border-b border-neutral-800 ' + (t === current ? 'bg-teal-900/60' : '')}
+        >
+          <button
+            className="h-full min-w-0 flex-1 truncate px-1 text-left text-xs text-white"
+            title={t.label}
+            onClick={() => choose(t.id)}
+          >
+            {t.label}
+            {height(t) > 32 && (
+              <span className="block truncate text-[10px] text-neutral-400">
+                {t.role} {t.mute ? 'M' : ''} {t.solo ? 'S' : ''} {t.locked ? '🔒' : ''}
+              </span>
+            )}
+          </button>
+          <button
+            aria-label={'Collapse ' + t.label}
+            aria-expanded={height(t) > 32}
+            className="h-full w-7"
+            onClick={() => fold(height(t) > 32 ? [...folded, t.id] : folded.filter((id) => id !== t.id))}
+          >
+            {height(t) > 32 ? '−' : '+'}
+          </button>
+        </div>
+      ))}
+      <button className="h-10 w-full bg-teal-950 text-xs text-teal-200" onClick={() => add()}>
+        + Reference
+      </button>
+    </>
+  );
+  function tile(t: Track, original: Region) {
+    const r = drag?.id === original.id ? drag : original;
+    const a = r.kind === 'media' ? byId.get(r.assetIds[0]) : undefined;
+    const scroll = (el: HTMLElement) => el.closest('[data-testid="timeline-canvas"]')?.parentElement?.scrollLeft ?? 0;
+    const cancel = () => {
+      gesture.current = undefined;
+      setDrag(undefined);
+    };
+    return (
+      <button
+        key={r.id}
+        data-testid="reference-region"
+        aria-label={t.label + ' · ' + label(r)}
+        aria-pressed={region?.id === r.id}
+        style={{
+          left: (r.inFrame * zoom) / fps,
+          width: Math.max(3, ((r.outFrame - r.inFrame) * zoom) / fps),
+          backgroundColor: t.color + '30',
+          borderColor: t.color,
+        }}
+        className={
+          'absolute inset-y-1 touch-none select-none overflow-hidden rounded-md border text-left text-xs text-white ' +
+          (region?.id === r.id ? 'z-10 ring-1 ring-white ' : '') +
+          (t.locked ? '' : 'cursor-grab')
+        }
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            choose(t.id, r.id);
+            seek(r.inFrame / fps);
+          }
+        }}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          e.stopPropagation();
+          choose(t.id, r.id);
+          if (t.locked) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          const edge = (e.target as HTMLElement).dataset.edge;
+          gesture.current = {
+            x: e.clientX,
+            scroll: scroll(e.currentTarget),
+            edge: edge === 'left' || edge === 'right' ? edge : 'move',
+          };
+        }}
+        onPointerMove={(e) => {
+          const g = gesture.current;
+          if (!g || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+          const dx = e.clientX - g.x + scroll(e.currentTarget) - g.scroll;
+          if (Math.abs(dx) < 2) {
+            g.draft = undefined;
+            setDrag(undefined);
+            return;
+          }
+          const anchor = g.edge === 'right' ? original.outFrame : original.inFrame;
+          const snapped = findSnapTime(
+            anchor / fps + dx / zoom,
+            targets(original.id, true),
+            zoom,
+            fps,
+            snap,
+            g.edge === 'move' ? (original.outFrame - original.inFrame) / fps : 0,
+          );
+          g.draft = editRegion(original, g.edge, Math.round(snapped.time * fps) - anchor, fps);
+          setDrag(g.draft);
+        }}
+        onPointerUp={() => {
+          const draft = gesture.current?.draft;
+          cancel();
+          if (draft) replace(t, draft);
+        }}
+        onPointerCancel={cancel}
+        onLostPointerCapture={cancel}
+      >
+        <span className="sticky left-0 inline-flex max-w-full items-center gap-2 truncate px-3">
+          {a?.kind === 'image' && <img draggable={false} src={a.url} className="h-8 w-10 object-cover" alt="" />}
+          {a?.kind === 'video' ? '▶ ' : a?.kind === 'audio' ? '♫ ' : ''}
+          {label(r)}
+        </span>
+        {!t.locked &&
+          ['left', 'right'].map((edge) => (
+            <span
+              key={edge}
+              data-edge={edge}
+              style={{ [edge]: 0 }}
+              className="absolute inset-y-0 w-3 cursor-ew-resize bg-white/20 hover:bg-white/70"
+            />
+          ))}
+      </button>
+    );
+  }
+  const lanes = (
+    <>
+      {tracks.map((t) => (
+        <div
+          key={t.id}
+          {...drop(t)}
+          data-testid="reference-lane"
+          style={{ height: height(t) }}
+          className={
+            'relative border-b border-neutral-800 ' +
+            (t.mute ? 'opacity-50 ' : '') +
+            (t === current ? 'bg-teal-950/25' : '')
+          }
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            choose(t.id);
+            seek((e.clientX - e.currentTarget.getBoundingClientRect().left) / zoom);
+          }}
+        >
+          {t.regions.map((r) => tile(t, r))}
+        </div>
+      ))}
+      <div
+        {...drop()}
+        data-testid="reference-drop"
+        className="h-10 border-y border-dashed border-teal-800 bg-teal-950/30 py-2 text-xs text-teal-300"
+      >
+        <span className="sticky left-3">Drop an image, video or audio guide to create a track</span>
+      </div>
+    </>
+  );
+  const monitor = (
+    <div
+      className="studio-scroll flex h-full w-full flex-wrap content-start justify-center gap-2 overflow-auto bg-neutral-950 p-2"
+      data-testid="shooting-monitor"
+    >
+      {!active.bindings.length && (
+        <div className="self-center text-center text-sm text-neutral-400">
+          No references at {timelineTimecode(time, fps)}
+          <p className="mt-1 text-xs">Drag media from the Library onto + Reference.</p>
+        </div>
+      )}
+      {active.bindings.map((b) => {
+        const r = b.region;
+        if (r.kind !== 'media')
+          return (
+            <p className="self-center text-white" key={r.id}>
+              {title(b)}
+            </p>
+          );
+        return r.assetIds.map((id) => {
+          const a = byId.get(id);
+          return (
+            <div
+              key={r.id + id}
+              className="relative flex min-h-0 min-w-0 items-center justify-center overflow-hidden rounded-lg bg-neutral-900"
+              style={{
+                width: active.bindings.length === 1 && r.assetIds.length === 1 ? '100%' : '46%',
+                height: active.bindings.length > 2 ? '45%' : '94%',
+              }}
+            >
+              {a?.kind === 'image' ? (
+                <img src={a.url} className="h-full w-full object-contain" alt={a.name} />
+              ) : (
+                a && <Guide asset={a} at={b.sourceIn} running={running} muted={silent} />
+              )}
+              <span className="absolute bottom-1 left-1 max-w-full truncate rounded bg-black/80 px-2 py-1 text-xs text-white">
+                {b.track.label} · {a?.name}
+              </span>
+            </div>
+          );
+        });
+      })}
+    </div>
+  );
+  const options = assets.filter((a) => a.kind !== 'archive');
+  const key =
+    options.some((a) => a.id === source) || sheets.some((s) => 'sheet:' + s.id === source)
+      ? source
+      : (options[0]?.id ?? '');
+  const inspector = (
+    <aside
+      data-testid="shooting-inspector"
+      className="studio-scroll h-full space-y-3 overflow-y-auto rounded-xl border border-teal-900 bg-neutral-900 p-3 text-xs text-neutral-200"
+    >
+      <div className="flex flex-wrap items-center justify-between">
+        <strong className="text-teal-200">Active references · {active.bindings.length}</strong>
+        <button className={button} onClick={() => fold(folded.length ? [] : tracks.map((t) => t.id))}>
+          {folded.length ? 'Expand all' : 'Collapse all'}
+        </button>
+      </div>
+      <div data-testid="active-references" className="space-y-1">
+        {active.bindings.map((b) => (
+          <button
+            title={title(b)}
+            className="block min-h-8 w-full truncate rounded bg-neutral-800 px-2 text-left"
+            key={b.region.id}
+            style={{ borderLeft: '3px solid ' + b.track.color }}
+            onClick={() => choose(b.track.id, b.region.id)}
+          >
+            {title(b)}
+          </button>
+        ))}
+      </div>
+      <details onToggle={(e) => setShowRange(e.currentTarget.open)}>
+        <summary className="cursor-pointer text-teal-200">
+          Next {+range.toFixed(3)}s {showRange ? '· ' + segments.length + ' intervals' : ''}
+        </summary>
+        <Seconds label="Range (s)" frames={range * fps} fps={fps} change={(n) => setRange(Math.max(1, n) / fps)} />
+        {segments.map((s) => (
+          <p key={s.start} className="mt-2 break-words">
+            <span className="text-teal-300">
+              {timelineTimecode(s.start / fps, fps)} – {timelineTimecode(s.end / fps, fps)}
+            </span>{' '}
+            {s.bindings.map(title).join(' / ') || 'Empty'}
+          </p>
+        ))}
+      </details>
+      {error && (
+        <p role="alert" className="text-amber-300">
+          {error}
+        </p>
+      )}
+      <select className={input} aria-label="Reference source" value={key} onChange={(e) => setSource(e.target.value)}>
+        {!options.length && <option value="">Import media into Library</option>}
+        {sheets
+          .filter((s) => s.assetIds.length)
+          .map((s) => (
+            <option key={s.id} value={'sheet:' + s.id}>
+              Sheet · {s.name}
+            </option>
+          ))}
+        {options.map((a) => (
+          <option key={a.id} value={a.id}>
+            {a.name}
+          </option>
+        ))}
+      </select>
+      <div className="flex flex-wrap gap-1">
+        <button className={accent} disabled={!key || current?.locked} onClick={() => void place(key, frame, current)}>
+          Add at playhead
+        </button>
+        <button className={button} disabled={!key} onClick={() => void place(key, frame)}>
+          New track
+        </button>
+      </div>
+      {current && (
+        <section key={current.id} className="space-y-2 border-t border-neutral-700 pt-2">
+          <div className="flex items-center justify-between">
+            <strong>Track</strong>
+            Lock
+            <ToggleSwitch
+              label="Lock reference track"
+              checked={current.locked}
+              onChange={(locked) => patch(current, { locked })}
+            />
+          </div>
+          <fieldset disabled={current.locked} className="min-w-0 space-y-2 disabled:opacity-60">
+            {region && (
+              <div className="space-y-2 rounded-lg bg-neutral-950/60 p-2">
+                <p className="truncate text-teal-200">{label(region)}</p>
+                <div className="grid grid-cols-2 gap-1">
+                  <Seconds
+                    label="Start (s)"
+                    frames={region.inFrame}
+                    fps={fps}
+                    change={(n) => replace(current, editRegion(region, 'move', n - region.inFrame, fps))}
+                  />
+                  <Seconds
+                    label="End (s)"
+                    frames={region.outFrame}
+                    fps={fps}
+                    change={(n) => replace(current, editRegion(region, 'right', n - region.outFrame, fps))}
+                  />
+                </div>
+                {region.kind === 'media' && region.sourceDuration !== undefined && (
+                  <p>
+                    Source · {region.sourceIn.toFixed(2)} –{' '}
+                    {(region.sourceIn + (region.outFrame - region.inFrame) / fps).toFixed(2)}s
+                  </p>
+                )}
+                <div className="flex flex-wrap gap-1">
+                  <button
+                    className={button}
+                    disabled={frame <= region.inFrame || frame >= region.outFrame}
+                    onClick={() => replace(current, editRegion(region, 'left', frame - region.inFrame, fps))}
+                  >
+                    Trim start
+                  </button>
+                  <button
+                    className={button}
+                    disabled={frame <= region.inFrame || frame >= region.outFrame}
+                    onClick={() => replace(current, editRegion(region, 'right', frame - region.outFrame, fps))}
+                  >
+                    Trim end
+                  </button>
+                  <button
+                    className={button}
+                    disabled={frame <= region.inFrame || frame >= region.outFrame}
+                    onClick={split}
+                  >
+                    Split
+                  </button>
+                  <button
+                    className={button}
+                    onClick={() =>
+                      add(current, {
+                        ...editRegion(region, 'move', region.outFrame - region.inFrame, fps),
+                        id: createLocalId(),
+                      })
+                    }
+                  >
+                    Duplicate
+                  </button>
+                  <button className={button} onClick={remove}>
+                    Remove
+                  </button>
+                  {region.kind === 'media' && !region.sourceDuration && (
+                    <button
+                      className={button}
+                      onClick={() => replace(current, { ...region, outFrame: plan.durationFrames })}
+                    >
+                      To session end
+                    </button>
+                  )}
+                </div>
+                {region.kind === 'media' && (
+                  <>
+                    <div className="flex items-center justify-between">
+                      Preview only
+                      <ToggleSwitch
+                        label="Preview only"
+                        checked={region.usage === 'preview'}
+                        onChange={(v) => replace(current, { ...region, usage: v ? 'preview' : 'reference' })}
+                      />
+                    </div>
+                    {region.sheetId &&
+                      sheets
+                        .filter((s) => s.id === region.sheetId && s.assetIds.length)
+                        .map((s) => (
+                          <button
+                            className={button}
+                            key={s.id}
+                            onClick={() => replace(current, { ...region, assetIds: [...s.assetIds] })}
+                          >
+                            Refresh from {s.name}
+                          </button>
+                        ))}
+                  </>
+                )}
+              </div>
+            )}
+            <input
+              className={input}
+              aria-label="Track name"
+              key={current.label}
+              maxLength={200}
+              defaultValue={current.label}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur();
+              }}
+              onBlur={(e) => {
+                const label = e.target.value.trim();
+                if (label && label !== current.label) patch(current, { label });
+                else e.target.value = current.label;
+              }}
+            />
+            <select
+              className={input}
+              aria-label="Reference role"
+              value={current.role}
+              onChange={(e) => patch(current, { role: e.target.value as Track['role'] })}
+            >
+              {referenceRoles.map((role) => (
+                <option key={role}>{role}</option>
+              ))}
+            </select>
+            {tracks.some((t) => t !== current && t.role === current.role) && (
+              <button
+                className={button}
+                onClick={() => {
+                  const group = tracks.filter((t) => t.role === current.role).map((t) => t.id);
+                  fold(
+                    group.every((id) => folded.includes(id))
+                      ? folded.filter((id) => !group.includes(id))
+                      : [...new Set([...folded, ...group])],
+                  );
+                }}
+              >
+                Collapse / expand {current.role} tracks
+              </button>
+            )}
+            <div className="flex flex-wrap gap-1">
+              {trackColors.map((color) => (
+                <button
+                  className="h-8 w-8 rounded-full border-[6px] border-neutral-900 aria-pressed:ring-1"
+                  style={{ backgroundColor: color }}
+                  key={color}
+                  aria-label={'Track color ' + color}
+                  aria-pressed={current.color === color}
+                  onClick={() => patch(current, { color })}
+                />
+              ))}
+            </div>
+            <div className="flex items-center justify-between">
+              Mute
+              <ToggleSwitch
+                label="Mute reference"
+                checked={current.mute}
+                onChange={(mute) => patch(current, { mute })}
+              />
+            </div>
+            <div className="flex items-center justify-between">
+              Solo
+              <ToggleSwitch
+                label="Solo reference"
+                checked={current.solo}
+                onChange={(solo) => patch(current, { solo })}
+              />
+            </div>
+            <div className="flex flex-wrap gap-1">
+              <button className={button} onClick={() => reorder(-1)}>
+                Move up
+              </button>
+              <button className={button} onClick={() => reorder(1)}>
+                Move down
+              </button>
+              <button
+                className={button}
+                onClick={() => {
+                  if (!current.regions.length || confirm('Remove this track and its regions? Library media will stay.'))
+                    update(tracks.filter((t) => t !== current));
+                }}
+              >
+                Delete track
+              </button>
+            </div>
+          </fieldset>
+        </section>
+      )}
+      <div className="flex items-center justify-between">
+        Monitor mute
+        <ToggleSwitch label="Monitor mute" checked={silent} onChange={setSilent} />
+      </div>
+      <Seconds label="Session duration (s)" frames={plan.durationFrames} fps={fps} change={(n) => update(tracks, n)} />
+      <Seconds label="Playhead (s)" frames={frame} fps={fps} change={(n) => seek(n / fps)} />
+    </aside>
+  );
+  return { ...actions, labels, lanes, monitor, inspector };
+}

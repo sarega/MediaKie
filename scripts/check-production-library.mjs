@@ -195,10 +195,26 @@ try {
   assert.equal((await request(api+'/history/delete-many',{logIds:['late-take']})).status,409,'Legacy bulk deletion protects approved takes');
   assert.equal((await request(api+'/history',{},'DELETE')).status,409,'Clear history protects approved takes');
   studio.shots[0].approvedAssetId=storyboard.id;data=(await studioSave()).body;
+  const guideId=data.assets.find(a=>a.generationLogId==='late-take').id;
+  studio.sequence.shooting={version:1,fps:24,durationFrames:7200,tracks:[{
+    id:'actor',label:'Character',role:'Character',color:'#2dd4bf',mute:false,solo:false,locked:true,
+    regions:[{id:'guide',kind:'media',assetIds:[guideId],usage:'reference',sourceIn:0,inFrame:0,outFrame:7200}]
+  }]};
+  const priorRevision=data.revision;
+  const guideSave=await studioSave();assert.equal(guideSave.status,200);data=guideSave.body;
+  assert.equal((await remove([guideId])).status,409,'Reference track protects its asset');
+  await stop();await start();data=(await request(api+'/production')).body;
+  assert.deepEqual(data.studio.sequence.shooting,studio.sequence.shooting);
+  const prior=JSON.parse(await readFile(path.join(path.dirname(libraryFile),'production.before-shooting.json'),'utf8'));
+  assert.equal(prior.revision,priorRevision);
+  assert.equal(prior.studio.sequence.shooting,undefined);
   const exportedBackup=await fetch(base+api+'/export');assert.equal(exportedBackup.status,200);
   const backupFile=path.join(directory,'studio-backup.zip');await writeFile(backupFile,Buffer.from(await exportedBackup.arrayBuffer()));
   assert.match((await run('unzip',['-p',backupFile,'production.json'])).stdout,/shot-7/);
 
+  assert.deepEqual(JSON.parse((await run('unzip',['-p',backupFile,'production.json'])).stdout).studio.sequence.shooting,studio.sequence.shooting);
+  delete studio.sequence.shooting;
+  data=(await studioSave()).body;
   try {
     await access('/opt/homebrew/bin/ffmpeg');
     const videoFile=path.join(directory,'render-fixture.mp4');const blueFile=path.join(directory,'blue-fixture.mp4');const audioFile=path.join(directory,'voice-fixture.wav');

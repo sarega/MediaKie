@@ -1,0 +1,241 @@
+import type { ProductionAsset } from './assets';
+
+export const referenceRoles = [
+  'Character',
+  'Location',
+  'Wardrobe',
+  'Appearance',
+  'Object',
+  'Style',
+  'Storyboard',
+  'Composition',
+  'Motion',
+  'Camera',
+  'Lighting',
+  'Dialogue',
+  'Sound',
+  'Story',
+  'Direction',
+  'State',
+  'Other',
+] as const;
+export type ReferenceRole = (typeof referenceRoles)[number];
+export const trackColors = ['#2dd4bf', '#c4b5fd', '#fbbf24', '#7dd3fc', '#fda4af'] as const;
+export type ReferenceRegion = {
+  id: string;
+  inFrame: number;
+  outFrame: number;
+} & (
+  | {
+      kind: 'media';
+      assetIds: string[];
+      sheetId?: string;
+      sourceIn: number;
+      sourceDuration?: number;
+      usage: 'preview' | 'reference';
+    }
+  | { kind: 'text'; text: string }
+  | { kind: 'state'; field: string; value: string | null }
+  | { kind: 'settings'; values: Settings }
+);
+type Settings = Record<string, string | number | boolean>;
+export interface ReferenceTrack {
+  id: string;
+  label: string;
+  role: ReferenceRole;
+  subjectId?: string;
+  color: string;
+  mute: boolean;
+  solo: boolean;
+  locked: boolean;
+  regions: ReferenceRegion[];
+}
+export interface ShootingPlan {
+  version: 1;
+  fps: number;
+  durationFrames: number;
+  tracks: ReferenceTrack[];
+  defaults?: Settings;
+}
+export const emptyPlan = (fps: number): ShootingPlan => ({ version: 1, fps, durationFrames: 300 * fps, tracks: [] });
+export const referenceIds = (plan?: ShootingPlan) =>
+  plan?.tracks.flatMap((t) => t.regions.flatMap((r) => (r.kind === 'media' ? r.assetIds : []))) ?? [];
+
+const validId = (s: unknown): s is string => typeof s === 'string' && !!s.trim() && s.length <= 100;
+const settingsOK = (s: Settings) =>
+  s &&
+  typeof s === 'object' &&
+  !Array.isArray(s) &&
+  Object.entries(s).every(
+    ([k, v]) =>
+      validId(k) && (Number.isFinite(v) || typeof v === 'boolean' || (typeof v === 'string' && v.length <= 1000)),
+  );
+export function validPlan(p: ShootingPlan, fps: number, assets: ProductionAsset[]) {
+  if (
+    !p ||
+    p.version !== 1 ||
+    p.fps !== fps ||
+    !Number.isSafeInteger(p.durationFrames) ||
+    p.durationFrames < 1 ||
+    !Array.isArray(p.tracks) ||
+    (p.defaults !== undefined && !settingsOK(p.defaults))
+  )
+    return false;
+  const seen = new Set<string>();
+  const unique = (id: string) => validId(id) && !seen.has(id) && seen.add(id);
+  const byId = new Map(assets.map((a) => [a.id, a]));
+  return p.tracks.every(
+    (t) =>
+      t &&
+      unique(t.id) &&
+      referenceRoles.includes(t.role) &&
+      typeof t.label === 'string' &&
+      !!t.label.trim() &&
+      t.label.length <= 200 &&
+      (t.subjectId === undefined || validId(t.subjectId)) &&
+      typeof t.color === 'string' &&
+      /^#[\da-f]{6}$/i.test(t.color) &&
+      [t.mute, t.solo, t.locked].every((v) => typeof v === 'boolean') &&
+      Array.isArray(t.regions) &&
+      t.regions.every((r) => {
+        if (
+          !r ||
+          !unique(r.id) ||
+          !Number.isSafeInteger(r.inFrame) ||
+          r.inFrame < 0 ||
+          !Number.isSafeInteger(r.outFrame) ||
+          r.outFrame <= r.inFrame ||
+          r.outFrame > p.durationFrames
+        )
+          return false;
+        if (r.kind === 'text') return typeof r.text === 'string' && r.text.length <= 10000;
+        if (r.kind === 'settings') return !!settingsOK(r.values);
+        if (r.kind === 'state')
+          return validId(r.field) && (r.value === null || (typeof r.value === 'string' && r.value.length <= 1000));
+        if (
+          r.kind !== 'media' ||
+          !Array.isArray(r.assetIds) ||
+          !r.assetIds.length ||
+          new Set(r.assetIds).size !== r.assetIds.length ||
+          !['preview', 'reference'].includes(r.usage) ||
+          !Number.isFinite(r.sourceIn) ||
+          r.sourceIn < 0 ||
+          (r.sheetId !== undefined && !validId(r.sheetId))
+        )
+          return false;
+        return r.assetIds.every((id) => {
+          const a = byId.get(id);
+          if (!a || a.kind === 'archive') return false;
+          if (a.kind === 'image') return r.sourceIn === 0 && r.sourceDuration === undefined;
+          const d = r.sourceDuration;
+          return (
+            !r.sheetId &&
+            r.assetIds.length === 1 &&
+            d !== undefined &&
+            Number.isFinite(d) &&
+            d > 0 &&
+            (!a.metadata.duration || d <= a.metadata.duration + 0.001) &&
+            r.sourceIn + (r.outFrame - r.inFrame) / fps <= d + 1e-6
+          );
+        });
+      }),
+  );
+}
+
+export function editRegion(
+  r: ReferenceRegion,
+  edge: 'move' | 'left' | 'right',
+  delta: number,
+  fps: number,
+): ReferenceRegion {
+  const timed = r.kind === 'media' && r.sourceDuration !== undefined;
+  if (edge === 'move') {
+    const shift = Math.max(-r.inFrame, delta);
+    return { ...r, inFrame: r.inFrame + shift, outFrame: r.outFrame + shift };
+  }
+  if (edge === 'left') {
+    const shift = Math.min(
+      r.outFrame - r.inFrame - 1,
+      Math.max(-r.inFrame, delta, timed ? -Math.floor(r.sourceIn * fps + 1e-6) : -Infinity),
+    );
+    const inFrame = r.inFrame + shift;
+    return timed ? { ...r, inFrame, sourceIn: Math.max(0, r.sourceIn + shift / fps) } : { ...r, inFrame };
+  }
+  const max = timed ? r.inFrame + Math.floor((r.sourceDuration! - r.sourceIn) * fps + 1e-6) : Infinity;
+  return { ...r, outFrame: Math.min(max, Math.max(r.inFrame + 1, r.outFrame + delta)) };
+}
+
+export function convertPlan(p: ShootingPlan, fps: number): ShootingPlan {
+  const convert = (v: number) => Math.round((v * fps) / p.fps);
+  return {
+    ...p,
+    fps,
+    durationFrames: convert(p.durationFrames),
+    tracks: p.tracks.map((t) => ({
+      ...t,
+      regions: t.regions.map((r) => ({
+        ...r,
+        inFrame: convert(r.inFrame),
+        outFrame: convert(r.outFrame),
+      })),
+    })),
+  };
+}
+
+export type Binding = { track: ReferenceTrack; region: ReferenceRegion; sourceIn: number; sourceOut: number };
+type ContextOptions = { project?: Settings; override?: Settings };
+export function indexPlan(plan: ShootingPlan) {
+  const solo = plan.tracks.some((t) => t.solo);
+  // State events end at the next change of the same field, including explicit clears.
+  const entries = plan.tracks
+    .filter((t) => !t.mute && (!solo || t.solo))
+    .flatMap((track) => {
+      const states = new Map<string, number>();
+      return [...track.regions]
+        .sort((a, b) => b.inFrame - a.inFrame || b.id.localeCompare(a.id))
+        .map((region) => {
+          let end = region.outFrame;
+          if (region.kind === 'state') {
+            end = states.get(region.field) ?? plan.durationFrames;
+            states.set(region.field, region.inFrame);
+          }
+          return { track, region, end };
+        })
+        .reverse();
+    });
+  const edges = [...new Set(entries.flatMap((e) => [e.region.inFrame, e.end]))].sort((a, b) => a - b);
+  function segment(start: number, end: number, opts: ContextOptions) {
+    const bindings: Binding[] = [],
+      conflicts = new Set<string>();
+    const fields = new Map<string, Settings[string]>();
+    for (const e of entries) {
+      const { region: r, track } = e;
+      if (start < r.inFrame || start >= e.end) continue;
+      if (r.kind === 'state' && r.value === null) continue;
+      const values = r.kind === 'settings' ? r.values : r.kind === 'state' ? { [r.field]: r.value! } : {};
+      for (const [field, value] of Object.entries(values)) {
+        const k = track.subjectId ? track.subjectId + '.' + field : field;
+        if (fields.has(k) && fields.get(k) !== value) conflicts.add(k);
+        fields.set(k, value);
+      }
+      const at = (f: number) =>
+        r.kind === 'media' && r.sourceDuration !== undefined ? r.sourceIn + (f - r.inFrame) / plan.fps : 0;
+      bindings.push({ track, region: r, sourceIn: at(start), sourceOut: at(end) });
+    }
+    return {
+      start,
+      end,
+      bindings,
+      conflicts: [...conflicts],
+      settings: { ...opts.project, ...plan.defaults, ...Object.fromEntries(fields), ...opts.override },
+    };
+  }
+  return {
+    resolveAt: (frame: number, opts: ContextOptions = {}) => segment(frame, frame + 1, opts),
+    resolveRange: (start: number, end: number, opts: ContextOptions = {}) => {
+      if (end <= start) return [];
+      const points = [start, ...edges.filter((f) => f > start && f < end), end];
+      return points.slice(1).map((f, i) => segment(points[i], f, opts));
+    },
+  };
+}
