@@ -8,6 +8,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {ASSET_ROLES, localMediaUrls, studioAssetIds, type ProductionAsset, type ProductionLibrary} from '../src/models/assets';
 import {createSharedLibrary,sharedId} from './shared-library';
+import {extractAudioFromVideo} from './media-audio';
 import {validateStudio} from '../src/models/production';
 
 const run = promisify(execFile);
@@ -295,13 +296,25 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     try {name = decodeURIComponent(String(req.headers['x-file-name'] || 'Imported media'));}
     catch {throw new LibraryError('Invalid file name encoding');}
     if (!name.trim() || name.length > 200) throw new LibraryError('File name must contain 1–200 characters');
+    const rawTagsHeader = req.headers['x-asset-tags'];
+    let parsedTags: string[] = [];
+    if (typeof rawTagsHeader === 'string' && rawTagsHeader.trim()) {
+      try {
+        const decoded = decodeURIComponent(rawTagsHeader.trim());
+        const list = decoded.startsWith('[') ? JSON.parse(decoded) : decoded.split(',');
+        if (Array.isArray(list)) {
+          parsedTags = [...new Set(list.filter((t): t is string => typeof t === 'string').map(t => t.trim().slice(0, 40)).filter(Boolean))].slice(0, 8);
+        }
+      } catch { /* ignore malformed optional tag header */ }
+    }
     res.json(await d.lock(id, async () => {
       const data = await reconcile(id); assertRevision(data, Number(req.headers['x-library-revision']));
       const filename = `${randomUUID()}.${format.ext}`;
       const file = path.join(d.libraryDir(id), filename);
       try {
         await fs.writeFile(file, req.body, {flag: 'wx'});
-        const asset: ProductionAsset = {id: `a_${randomUUID()}`, name, kind: format.kind, role: format.kind === 'video' ? 'video' : 'other', tags: [], url: d.libraryUrl(id, filename), source: 'imported', createdAt: new Date().toISOString(), metadata: await metadata(file, mime)};
+        const defaultRole = format.kind === 'video' ? 'video' : format.kind === 'audio' ? 'music' : 'other';
+        const asset: ProductionAsset = {id: `a_${randomUUID()}`, name, kind: format.kind, role: defaultRole, tags: parsedTags, url: d.libraryUrl(id, filename), source: 'imported', createdAt: new Date().toISOString(), metadata: await metadata(file, mime)};
         const next = {...data, revision: data.revision + 1, assets: [asset, ...data.assets]};
         await write(id, next); return next;
       } catch (error) {await fs.unlink(file).catch(() => {}); throw error;}
@@ -311,6 +324,40 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     if (error?.type === 'entity.too.large') return res.status(413).json({error:'Media exceeds the 250 MB import limit'});
     next(error);
   });
+  app.post('/api/projects/:projectId/assets/:assetId/extract-audio', route(async (req, res, id) => {
+    const assetId = String(req.params.assetId || '').trim();
+    if (!assetId) throw new LibraryError('Asset ID required');
+    res.json(await d.lock(id, async () => {
+      const data = await reconcile(id); assertRevision(data, req.body?.revision);
+      const asset = data.assets.find(a => a.id === assetId);
+      if (!asset) throw new LibraryError('Asset not found', 404);
+      if (asset.kind !== 'video') throw new LibraryError('Audio extraction requires a video asset');
+      const sourceFile = localFile(asset.url, id);
+      if (!sourceFile || !(await fs.lstat(sourceFile).catch(() => null))?.isFile()) throw new LibraryError('Source video file is not available locally');
+      const outName = `${randomUUID()}.m4a`;
+      const outFile = path.join(d.libraryDir(id), outName);
+      try {
+        await extractAudioFromVideo(sourceFile, outFile);
+        const extracted: ProductionAsset = {
+          id: `a_${randomUUID()}`,
+          name: `${asset.name} (Audio)`.slice(0, 200),
+          kind: 'audio',
+          role: 'voice',
+          tags: ['extracted-audio'],
+          url: d.libraryUrl(id, outName),
+          source: 'imported',
+          createdAt: new Date().toISOString(),
+          metadata: await metadata(outFile, 'audio/mp4'),
+        };
+        const next = {...data, revision: data.revision + 1, assets: [extracted, ...data.assets]};
+        await write(id, next);
+        return {...next, extractedAssetId: extracted.id};
+      } catch (error: any) {
+        await fs.unlink(outFile).catch(() => {});
+        throw new LibraryError(error?.message || 'Unable to extract audio', /no audio|does not have an audio/i.test(error?.message || '') ? 422 : 400);
+      }
+    }));
+  }));
   app.post('/api/projects/:projectId/assets/delete-many', route(async (req, res, id) => {
     const ids = req.body?.assetIds;
     if (!Array.isArray(ids) || !ids.length || ids.length > 500 || ids.some(a => typeof a !== 'string')) throw new LibraryError('Select 1–500 assets');

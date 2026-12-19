@@ -1,97 +1,599 @@
-import React,{useEffect,useState,useRef} from 'react';
-import {ASSET_ROLES,type ProductionLibrary,type SharedLibrary,type SharedAsset} from '../models/assets';
-import {MediaThumbnail} from './MediaThumbnail';
-import {SelectionToggle} from '../ui/ToggleSwitch';
+import React, { useEffect, useState, useRef } from 'react';
+import { Check, Maximize2, Plus, RefreshCw, Search, Upload } from 'lucide-react';
+import {
+  ASSET_ROLES,
+  type ProductionLibrary,
+  type SharedLibrary,
+  type SharedAsset,
+} from '../models/assets';
+import { MediaThumbnail } from './MediaThumbnail';
+import { SelectionToggle } from '../ui/ToggleSwitch';
+import { AssetPreviewModal } from './AssetPreviewModal';
 
-export function SharedLibraryPicker({projectId,onAttached,onClose,inline=false}:{projectId:string;onAttached?:(data:ProductionLibrary)=>void;onClose?:()=>void;inline?:boolean}) {
-  const [data,setData]=useState<SharedLibrary>();
-  const [query,setQuery]=useState('');
-  const [kind,setKind]=useState('all');
-  const [role,setRole]=useState('all');
-  const [origin,setOrigin]=useState('all');
-  const [selected,setSelected]=useState<string[]>([]);
-  const [busy,setBusy]=useState(false);
-  const [error,setError]=useState('');
-  const [status,setStatus]=useState('');
-  const dialog=useRef<HTMLDialogElement>(null);
-  const files=useRef<HTMLInputElement>(null);
-  const [detail,setDetail]=useState<SharedAsset|null>(null);
-  const [name,setName]=useState('');
-  const [editRole,setEditRole]=useState<SharedAsset['role']>('other');
-  const [tags,setTags]=useState('');
-  const open=(asset:SharedAsset)=>{setDetail(asset);setName(asset.name);setEditRole(asset.role);setTags(asset.tags.join(', '));};
-  const request=async(url:string,options?:RequestInit)=>{
-    const res=await fetch(url,options);const json=await res.json();
-    if(!res.ok)throw new Error(json.error||'Shared Library request failed');return json;
+type GridDensity = 'large' | 'medium' | 'compact';
+
+const KIND_FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'image', label: 'Images' },
+  { id: 'video', label: 'Video' },
+  { id: 'audio', label: 'Audio' },
+  { id: 'archive', label: '3D' },
+] as const;
+
+const GRID_CLASSES: Record<GridDensity, string> = {
+  large: 'grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3',
+  medium: 'grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4',
+  compact: 'grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5',
+};
+
+export function SharedLibraryPicker({
+  projectId,
+  onAttached,
+  onClose,
+  inline = false,
+  density = 'medium',
+  attachedIds,
+}: {
+  projectId: string;
+  onAttached?: (data: ProductionLibrary) => void;
+  onClose?: () => void;
+  inline?: boolean;
+  density?: GridDensity;
+  attachedIds?: string[];
+}) {
+  const [data, setData] = useState<SharedLibrary>();
+  const [localAttachedIds, setLocalAttachedIds] = useState<Set<string>>(
+    () => new Set(attachedIds || []),
+  );
+  const [query, setQuery] = useState('');
+  const [kind, setKind] = useState('all');
+  const [role, setRole] = useState('all');
+  const [origin, setOrigin] = useState('all');
+  const [selected, setSelected] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [status, setStatus] = useState('');
+  const [dragActive, setDragActive] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const files = useRef<HTMLInputElement>(null);
+  const [detail, setDetail] = useState<SharedAsset | null>(null);
+  const [name, setName] = useState('');
+  const [editRole, setEditRole] = useState<SharedAsset['role']>('other');
+  const [tags, setTags] = useState('');
+
+  useEffect(() => {
+    if (attachedIds) setLocalAttachedIds(new Set(attachedIds));
+  }, [attachedIds?.join(',')]);
+
+  const open = (asset: SharedAsset) => {
+    setDetail(asset);
+    setName(asset.name);
+    setEditRole(asset.role);
+    setTags(asset.tags.join(', '));
   };
-  const load=async()=>{setBusy(true);setError('');try{setData(await request('/api/shared-library'));}catch(error:any){setError(error.message);}finally{setBusy(false);}};
-  useEffect(()=>{if(!inline)dialog.current?.showModal();void load();},[]);
-  const attach=async(ids:string[])=>{
-    if(!ids.length)return;
-    setBusy(true);setError('');setStatus('');
-    try{
-      const next=await request('/api/projects/'+encodeURIComponent(projectId)+'/assets/attach-shared',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({assetIds:ids})});
-      setSelected([]);setStatus(ids.length+' asset(s) available in this project.');
+
+  const request = async (url: string, options?: RequestInit) => {
+    const res = await fetch(url, options);
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || 'Shared Library request failed');
+    return json;
+  };
+
+  const load = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const shared = await request('/api/shared-library');
+      setData(shared);
+      if (!attachedIds) {
+        fetch(`/api/projects/${encodeURIComponent(projectId)}/production`)
+          .then((res) => (res.ok ? res.json() : null))
+          .then((prod: ProductionLibrary | null) => {
+            if (prod?.assets) {
+              setLocalAttachedIds(
+                new Set(prod.assets.map((a) => a.globalAssetId || a.id).filter(Boolean)),
+              );
+            }
+          })
+          .catch(() => {});
+      }
+    } catch (error: any) {
+      setError(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!inline) dialog.current?.showModal();
+    void load();
+  }, []);
+
+  const attach = async (ids: string[]) => {
+    if (!ids.length) return;
+    setBusy(true);
+    setError('');
+    setStatus('');
+    try {
+      const next: ProductionLibrary = await request(
+        '/api/projects/' + encodeURIComponent(projectId) + '/assets/attach-shared',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ assetIds: ids }),
+        },
+      );
+      setSelected([]);
+      setLocalAttachedIds((current) => {
+        const merged = new Set(current);
+        ids.forEach((id) => merged.add(id));
+        return merged;
+      });
+      setStatus(ids.length + ' asset(s) available in this project.');
       onAttached?.(next);
-    }catch(error:any){setError(error.message);}finally{setBusy(false);}
+    } catch (error: any) {
+      setError(error.message);
+    } finally {
+      setBusy(false);
+    }
   };
-  const importFiles=async(input:FileList|null)=>{
-    if(!input||busy)return;
-    setBusy(true);setError('');setStatus('');
-    try{
-      const base='/api/projects/'+encodeURIComponent(projectId);
-      let current=await request(base+'/production');
-      for(const file of Array.from(input)){
-        if(!file.size||file.size>250*1024*1024)throw new Error(file.name+': file must be between 1 byte and 250 MB');
-        const formats:Record<string,string>={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',gif:'image/gif',mp4:'video/mp4',mov:'video/quicktime',webm:'video/webm',mp3:'audio/mpeg',wav:'audio/wav',ogg:'audio/ogg',flac:'audio/flac',m4a:'audio/mp4'};
-        const mime=formats[file.name.split('.').pop()?.toLowerCase()||'']||file.type;
-        current=await request(base+'/assets/import',{method:'POST',headers:{'Content-Type':mime,'X-File-Name':encodeURIComponent(file.name),'X-Library-Revision':String(current.revision)},body:file});
+
+  const importFiles = async (input: FileList | null) => {
+    if (!input || busy) return;
+    setBusy(true);
+    setError('');
+    setStatus('');
+    try {
+      const base = '/api/projects/' + encodeURIComponent(projectId);
+      let current = await request(base + '/production');
+      for (const file of Array.from(input)) {
+        if (!file.size || file.size > 250 * 1024 * 1024)
+          throw new Error(file.name + ': file must be between 1 byte and 250 MB');
+        const formats: Record<string, string> = {
+          png: 'image/png',
+          jpg: 'image/jpeg',
+          jpeg: 'image/jpeg',
+          webp: 'image/webp',
+          gif: 'image/gif',
+          mp4: 'video/mp4',
+          mov: 'video/quicktime',
+          webm: 'video/webm',
+          mp3: 'audio/mpeg',
+          wav: 'audio/wav',
+          ogg: 'audio/ogg',
+          flac: 'audio/flac',
+          m4a: 'audio/mp4',
+        };
+        const mime = formats[file.name.split('.').pop()?.toLowerCase() || ''] || file.type;
+        current = await request(base + '/assets/import', {
+          method: 'POST',
+          headers: {
+            'Content-Type': mime,
+            'X-File-Name': encodeURIComponent(file.name),
+            'X-Library-Revision': String(current.revision),
+          },
+          body: file,
+        });
         onAttached?.(current);
       }
-      setData(await request('/api/shared-library'));setStatus('Imported media into project and Shared Library');
-    }catch(error:any){setError(error.message);}finally{setBusy(false);if(files.current)files.current.value='';}
+      setData(await request('/api/shared-library'));
+      setStatus('Imported media into project and Shared Library');
+    } catch (error: any) {
+      setError(error.message);
+    } finally {
+      setBusy(false);
+      if (files.current) files.current.value = '';
+    }
   };
-  const saveDetail=async()=>{
-    if(!detail||busy)return;
-    setBusy(true);setError('');
-    try{
-      const next:SharedAsset=await request('/api/shared-library/'+detail.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,role:editRole,tags:tags.split(',').map(t=>t.trim()).filter(Boolean)})});
-      setData(current=>current?{...current,assets:current.assets.map(a=>a.id===next.id?{...next,originProjectName:a.originProjectName}:a)}:current);
-      setDetail(null);setStatus('Shared asset details saved');
-    }catch(error:any){setError(error.message);}finally{setBusy(false);}
+
+  const saveDetail = async (event?: React.FormEvent) => {
+    event?.preventDefault();
+    if (!detail || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const next: SharedAsset = await request('/api/shared-library/' + detail.id, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name,
+          role: editRole,
+          tags: tags
+            .split(',')
+            .map((t) => t.trim())
+            .filter(Boolean),
+        }),
+      });
+      setData((current) =>
+        current
+          ? {
+              ...current,
+              assets: current.assets.map((a) =>
+                a.id === next.id ? { ...next, originProjectName: a.originProjectName } : a,
+              ),
+            }
+          : current,
+      );
+      setDetail(null);
+      setStatus('Shared asset details saved');
+    } catch (error: any) {
+      setError(error.message);
+    } finally {
+      setBusy(false);
+    }
   };
-  const projects=[...new Map((data?.assets||[]).map(a=>[a.originProjectId,a.originProjectName]))];
-  const matches=(data?.assets||[]).filter(a=>(kind==='all'||a.kind===kind)&&(role==='all'||a.role===role)&&(origin==='all'||a.originProjectId===origin)&&[a.name,a.role,a.originProjectName,...a.tags].join(' ').toLowerCase().includes(query.toLowerCase()));
-  const button='rounded-lg border border-neutral-700 px-3 py-2 text-sm hover:bg-neutral-800 disabled:opacity-40';
-  const content=<div className="space-y-3" onDragOver={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault();}} onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault();void importFiles(e.dataTransfer.files);}}}>
-    <header className="flex items-center gap-2"><h2 className="mr-auto text-lg font-semibold">Shared Asset Library</h2><input ref={files} type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/quicktime,video/webm,audio/mpeg,audio/wav,audio/ogg,audio/flac,audio/mp4" className="hidden" onChange={e=>void importFiles(e.target.files)}/><button disabled={busy} className={button} onClick={()=>files.current?.click()}>Import from Finder</button><button disabled={busy} className={button} onClick={()=>void load()}>Refresh</button>{onClose&&<button className={button} disabled={busy} onClick={onClose}>Close</button>}</header>
-    <p className="text-xs text-neutral-400">Browse every project. Add assets to this project's working bin without modifying the original media. Drop files from Finder here to import.</p>
-    <div className="flex flex-wrap gap-2">
-      <input className="min-w-40 flex-1 rounded bg-neutral-900 p-2 text-sm" aria-label="Search shared assets" placeholder="Search name, role, tag or project…" value={query} onChange={e=>setQuery(e.target.value)}/>
-      <select aria-label="Filter source project" className="rounded bg-neutral-900 p-2 text-sm" value={origin} onChange={e=>setOrigin(e.target.value)}><option value="all">All projects</option>{projects.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select>
-      <select aria-label="Filter shared media type" className="rounded bg-neutral-900 p-2 text-sm" value={kind} onChange={e=>setKind(e.target.value)}>{['all','image','video','audio','archive'].map(v=><option key={v} value={v}>{v==='all'?'All media':v}</option>)}</select>
-      <select aria-label="Filter shared asset role" className="rounded bg-neutral-900 p-2 text-sm" value={role} onChange={e=>setRole(e.target.value)}><option value="all">All roles</option>{ASSET_ROLES.map(v=><option key={v}>{v}</option>)}</select>
+
+  const projects = [
+    ...new Map((data?.assets || []).map((a) => [a.originProjectId, a.originProjectName])),
+  ];
+  const matches = (data?.assets || []).filter(
+    (a) =>
+      (kind === 'all' || a.kind === kind) &&
+      (role === 'all' || a.role === role) &&
+      (origin === 'all' || a.originProjectId === origin) &&
+      [a.name, a.role, a.originProjectName, ...a.tags]
+        .join(' ')
+        .toLowerCase()
+        .includes(query.toLowerCase()),
+  );
+
+  const button =
+    'inline-flex items-center gap-1.5 rounded-lg border border-neutral-700/80 bg-neutral-900 px-3 py-1.5 text-xs font-medium text-neutral-200 hover:bg-neutral-800 disabled:opacity-40';
+  const selectStyle =
+    'rounded-lg border border-neutral-700/80 bg-neutral-900/90 px-2.5 py-2 text-xs text-neutral-200 focus:border-violet-500 focus:outline-none';
+
+  const technical = (asset: SharedAsset) =>
+    [
+      asset.metadata?.mimeType,
+      asset.metadata?.bytes != null ? `${(asset.metadata.bytes / 1024 / 1024).toFixed(2)} MB` : null,
+      asset.metadata?.width && asset.metadata?.height
+        ? `${asset.metadata.width} × ${asset.metadata.height}`
+        : null,
+      asset.metadata?.duration != null ? `${asset.metadata.duration.toFixed(2)} s` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+  const content = (
+    <div
+      className={`space-y-4 rounded-2xl transition-colors ${
+        dragActive ? 'bg-violet-500/5 ring-2 ring-violet-500/60 p-2 -m-2' : ''
+      }`}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          setDragActive(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragActive(false);
+      }}
+      onDrop={(e) => {
+        setDragActive(false);
+        if (e.dataTransfer.files.length) {
+          e.preventDefault();
+          void importFiles(e.dataTransfer.files);
+        }
+      }}
+    >
+      <header className="flex flex-wrap items-center gap-2">
+        <div className="mr-auto">
+          <h2 className="text-base font-semibold text-neutral-100">Shared Asset Library</h2>
+          <p className="text-xs text-neutral-400">
+            Browse every project. Add assets to this project&apos;s working bin without modifying original media.
+          </p>
+        </div>
+        <input
+          ref={files}
+          type="file"
+          multiple
+          accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/quicktime,video/webm,audio/mpeg,audio/wav,audio/ogg,audio/flac,audio/mp4"
+          className="hidden"
+          onChange={(e) => void importFiles(e.target.files)}
+        />
+        <button
+          type="button"
+          disabled={busy}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-40"
+          onClick={() => files.current?.click()}
+        >
+          <Upload size={14} />
+          Import from Finder
+        </button>
+        <button type="button" disabled={busy} className={button} onClick={() => void load()}>
+          <RefreshCw size={13} />
+          Refresh
+        </button>
+        {onClose && (
+          <button type="button" className={button} disabled={busy} onClick={onClose}>
+            Close
+          </button>
+        )}
+      </header>
+
+      {/* Filter Bar */}
+      <div className="flex flex-col gap-2.5 rounded-xl border border-neutral-800/80 bg-neutral-900/50 p-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-44 flex-1">
+            <Search
+              size={14}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500"
+            />
+            <input
+              className="w-full rounded-lg border border-neutral-700/80 bg-neutral-900/90 py-2 pl-9 pr-3 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-violet-500 focus:outline-none"
+              aria-label="Search shared assets"
+              placeholder="Search name, role, tag or project…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+          <select
+            aria-label="Filter source project"
+            className={selectStyle}
+            value={origin}
+            onChange={(e) => setOrigin(e.target.value)}
+          >
+            <option value="all">All projects</option>
+            {projects.map(([id, projectName]) => (
+              <option key={id} value={id}>
+                {projectName}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter shared asset role"
+            className={selectStyle}
+            value={role}
+            onChange={(e) => setRole(e.target.value)}
+          >
+            <option value="all">All roles</option>
+            {ASSET_ROLES.map((v) => (
+              <option key={v} value={v}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div role="group" aria-label="Filter shared media type" className="flex flex-wrap items-center gap-1.5">
+            {KIND_FILTERS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={kind === item.id}
+                onClick={() => setKind(item.id)}
+                className={`rounded-lg px-3 py-1 text-xs font-medium transition-colors ${
+                  kind === item.id
+                    ? 'border border-violet-500/40 bg-violet-500/20 text-violet-200'
+                    : 'border border-neutral-800 bg-neutral-950/60 text-neutral-400 hover:text-neutral-200'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-neutral-400">
+              {matches.length} assets · {selected.length} selected
+            </span>
+            <button
+              type="button"
+              className={button}
+              disabled={busy}
+              onClick={() =>
+                setSelected(
+                  matches
+                    .filter((a) => a.available)
+                    .slice(0, 500)
+                    .map((a) => a.id),
+                )
+              }
+            >
+              Select visible
+            </button>
+            <button
+              type="button"
+              className={button}
+              disabled={busy || !selected.length}
+              onClick={() => setSelected([])}
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-40"
+              disabled={busy || !selected.length || selected.length > 500}
+              onClick={() => void attach(selected)}
+            >
+              Add to project ({selected.length})
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {data?.warnings?.length ? (
+        <p role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
+          {data.warnings.join(' · ')}
+        </p>
+      ) : null}
+      {error && (
+        <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">
+          {error}
+        </p>
+      )}
+      {status && (
+        <p role="status" className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-200">
+          {status}
+        </p>
+      )}
+
+      {!data ? (
+        <p className="p-10 text-center text-sm text-neutral-400">
+          {busy ? 'Indexing asset library…' : 'No library data'}
+        </p>
+      ) : !matches.length ? (
+        <p className="rounded-2xl border border-dashed border-neutral-800 p-10 text-center text-sm text-neutral-400">
+          No matching assets.
+        </p>
+      ) : (
+        <div className={`grid ${inline ? GRID_CLASSES[density] : 'grid-cols-2 gap-3 md:grid-cols-3'}`}>
+          {matches.map((a) => {
+            const isSelected = selected.includes(a.id);
+            const inProject =
+              localAttachedIds.has(a.id) ||
+              (a.globalAssetId ? localAttachedIds.has(a.globalAssetId) : false) ||
+              a.originProjectId === projectId;
+            return (
+              <article
+                key={a.id}
+                className={`group relative flex flex-col overflow-hidden rounded-xl border bg-neutral-900/80 transition-all hover:border-neutral-600 ${
+                  isSelected ? 'border-violet-400 ring-1 ring-violet-400/50' : 'border-neutral-800'
+                }`}
+              >
+                <div className="relative">
+                  <SelectionToggle
+                    className="absolute left-2.5 top-2.5 z-10 shadow-md"
+                    label={'Select ' + a.name}
+                    checked={isSelected}
+                    disabled={busy || !a.available}
+                    onChange={(next) =>
+                      setSelected((s) => (next ? [...s, a.id] : s.filter((id) => id !== a.id)))
+                    }
+                  />
+                  {inProject && (
+                    <span className="pointer-events-none absolute right-2.5 top-2.5 z-10 inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-950/85 px-2 py-0.5 text-[10px] font-medium text-emerald-200 backdrop-blur-sm">
+                      <Check size={10} />
+                      In project
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="block w-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-400"
+                    aria-label={'Preview ' + a.name}
+                    onClick={() => open(a)}
+                  >
+                    <MediaThumbnail
+                      url={a.url}
+                      type={a.kind}
+                      alt={a.name}
+                      duration={a.metadata?.duration}
+                      className="aspect-video w-full"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute bottom-2 right-2 flex items-center gap-1 rounded-md bg-black/70 px-2 py-1 text-[11px] font-medium text-white opacity-0 backdrop-blur-sm transition-opacity group-hover:opacity-100"
+                    >
+                      <Maximize2 size={11} />
+                      Preview
+                    </span>
+                  </button>
+                </div>
+
+                <div className="flex flex-1 flex-col gap-2 p-3 text-xs">
+                  <button type="button" className="text-left" onClick={() => open(a)}>
+                    <p className="truncate text-sm font-medium text-neutral-100" title={a.name}>
+                      {a.name}
+                    </p>
+                    <p className="mt-0.5 truncate text-neutral-400">
+                      {a.originProjectName} · {a.role}
+                    </p>
+                  </button>
+
+                  {a.tags.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {a.tags.slice(0, 3).map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded-md bg-neutral-800/90 px-1.5 py-0.5 text-[11px] text-neutral-300"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    className="mt-auto inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-violet-500/20 px-2.5 py-2 text-xs font-medium text-violet-200 hover:bg-violet-500/30 disabled:opacity-40"
+                    disabled={!a.available || busy}
+                    onClick={() => void attach([a.id])}
+                  >
+                    {a.available ? (
+                      <>
+                        <Plus size={13} />
+                        Add to project
+                      </>
+                    ) : (
+                      'Source not saved locally'
+                    )}
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {detail && (
+        <AssetPreviewModal
+          asset={detail}
+          assets={matches}
+          onSelectAsset={(next) => open(next as SharedAsset)}
+          onClose={() => setDetail(null)}
+          busy={busy}
+          error={error}
+          onReload={() => void load()}
+          originLabel={detail.originProjectName}
+          technicalText={technical(detail)}
+          name={name}
+          onNameChange={setName}
+          role={editRole}
+          onRoleChange={setEditRole}
+          tags={tags}
+          onTagsChange={setTags}
+          saveLabel="Save shared details"
+          onSave={(event) => void saveDetail(event)}
+          renderActions={() => (
+            <>
+              <button
+                type="button"
+                disabled={!detail.available || busy}
+                onClick={() => void attach([detail.id])}
+                className="rounded-lg bg-violet-600 px-3 py-2 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-40"
+              >
+                {detail.available ? 'Add to project' : 'Source not saved locally'}
+              </button>
+              <a
+                className="rounded-lg bg-neutral-800 px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-700"
+                href={`/api/download?url=${encodeURIComponent(detail.url)}&filename=${encodeURIComponent(
+                  detail.name.includes('.')
+                    ? detail.name
+                    : `${detail.name}.${detail.url.split('?')[0].split('.').pop() || detail.kind}`,
+                )}`}
+              >
+                Download
+              </a>
+            </>
+          )}
+        />
+      )}
     </div>
-    <div className="flex flex-wrap items-center gap-2"><span className="mr-auto text-xs text-neutral-400">{matches.length} assets · {selected.length} selected</span><button className={button} disabled={busy} onClick={()=>setSelected(matches.filter(a=>a.available).slice(0,500).map(a=>a.id))}>Select visible</button><button className={button} disabled={busy||!selected.length} onClick={()=>setSelected([])}>Clear</button><button className={button+' bg-violet-600'} disabled={busy||!selected.length||selected.length>500} onClick={()=>void attach(selected)}>Add to project ({selected.length})</button></div>
-    {data?.warnings?.length? <p role="alert" className="text-sm text-amber-300">{data.warnings.join(' · ')}</p>:null}
-    {error&&<p role="alert" className="text-sm text-red-300">{error}</p>}
-    {status&&<p role="status" className="text-sm text-emerald-300">{status}</p>}
-    {detail&&<div className="rounded-lg border border-neutral-700 p-3 space-y-2">
-      <div className="flex gap-2 items-center"><strong className="mr-auto">Asset details · {detail.originProjectName}</strong><button className={button} disabled={busy} onClick={()=>setDetail(null)}>Close details</button></div>
-      {detail.kind==='image'?<img src={detail.url} alt={detail.name} className="mx-auto max-h-56 object-contain"/>:detail.kind==='video'?<video src={detail.url} controls className="mx-auto max-h-56"/>:detail.kind==='audio'?<audio src={detail.url} controls/>:null}
-      <label className="block text-xs">Name<input className="block w-full rounded bg-neutral-900 p-2" value={name} onChange={e=>setName(e.target.value)}/></label>
-      <label className="block text-xs">Asset role<select className="block w-full rounded bg-neutral-900 p-2" value={editRole} onChange={e=>setEditRole(e.target.value as SharedAsset['role'])}>{ASSET_ROLES.map(v=><option key={v}>{v}</option>)}</select></label>
-      <label className="block text-xs">Tags<input className="block w-full rounded bg-neutral-900 p-2" value={tags} onChange={e=>setTags(e.target.value)}/></label>
-      <button className={button+' bg-violet-600'} disabled={busy||!name.trim()} onClick={()=>void saveDetail()}>Save shared details</button>
-    </div>}
-    {!data?<p className="text-sm text-neutral-400">{busy?'Indexing asset library…':'No library data'}</p>:!matches.length?<p className="text-neutral-400">No matching assets.</p>:
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">{matches.map(a=><article key={a.id} className={'relative rounded-lg border overflow-hidden '+(selected.includes(a.id)?'border-violet-400':'border-neutral-800')}>
-        <SelectionToggle className="absolute left-2 top-2 z-10" label={'Select '+a.name} checked={selected.includes(a.id)} disabled={busy||!a.available} onChange={next=>setSelected(s=>next?[...s,a.id]:s.filter(id=>id!==a.id))}/>
-        <button className="block w-full" aria-label={'Preview '+a.name} onClick={()=>open(a)}><MediaThumbnail url={a.url} type={a.kind} alt={a.name} className="aspect-video w-full"/></button>
-        <div className="space-y-1 p-2 text-xs"><p className="truncate text-sm font-medium" title={a.name}>{a.name}</p><p className="truncate text-neutral-400">{a.originProjectName} · {a.role}</p><p className="truncate text-neutral-500">{a.tags.join(' · ')}</p>
-        <button className="w-full rounded bg-violet-500/20 px-2 py-2 text-violet-200 disabled:opacity-40" disabled={!a.available||busy} onClick={()=>void attach([a.id])}>{a.available?'Add to project':'Source not saved locally'}</button></div>
-      </article>)}</div>}
-  </div>;
-  if(inline)return content;
-  return <dialog ref={dialog} className="fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%-24px)] max-w-5xl overflow-auto rounded-xl border border-neutral-700 bg-neutral-950 p-4 text-neutral-100 backdrop:bg-black/80" onCancel={e=>{e.preventDefault();if(!busy)onClose?.();}} aria-label="Shared Asset Library">{content}</dialog>;
+  );
+
+  if (inline) return content;
+  return (
+    <dialog
+      ref={dialog}
+      className="fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%-24px)] max-w-5xl overflow-auto rounded-2xl border border-neutral-700 bg-neutral-950 p-4 text-neutral-100 shadow-2xl backdrop:bg-black/80 sm:p-5"
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!busy && !detail) onClose?.();
+      }}
+      aria-label="Shared Asset Library"
+    >
+      {content}
+    </dialog>
+  );
 }

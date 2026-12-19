@@ -1,6 +1,8 @@
 import {createLocalId} from '../lib/localId';
 import {ClipValueSlider} from './ClipValueSlider';
-import {clipSpeedRange,clipVolumeRange} from '../models/clipControls';
+import {clipBlurRange,clipColorBipolarRange,clipColorPositiveRange,clipFadeRange,clipHueRange,clipPanRange,clipScaleRange,clipSpeedRange,clipVolumeRange} from '../models/clipControls';
+import {COLOR_PRESETS,clipColorCssFilter,clipVignetteCss,hasClipColor} from '../models/colorPresets';
+import {AudioWaveform} from './AudioWaveform';
 import {EditorPanelDivider} from './EditorPanelDivider';
 import {defaultEditorLayout,editorLayoutKey,editorLibraryMin,editorInspectorMin,editorUpperMin,readEditorLayout,resolveEditorLayout} from '../models/editorLayout';
 import {editorShortcut,editorShortcutHelp} from '../models/editorShortcuts';
@@ -8,11 +10,55 @@ import {TimelineFrameImage} from './TimelineFrameImage';
 import {previewRecipe,previewContractError,previewDurationMatches,previewRestartMessage,sequencePreviewProtocol} from '../models/sequencePreview';
 import {ToggleSwitch} from '../ui/ToggleSwitch';
 import React, {useEffect,useState,useRef,useLayoutEffect} from 'react';
-import type {AssetKind, ProductionAsset, ProductionStudio, SequenceClip} from '../models/assets';
+import {createPortal} from 'react-dom';
+import {AUDIO_EQ_PRESETS, CLIP_MOTIONS, CLIP_TRANSITIONS, MARKER_COLORS, TITLE_STYLES, type AssetKind, type AudioEqPreset, type ClipColor, type ClipMotionType, type ClipTransitionType, type MarkerColor, type ProductionAsset, type ProductionLibrary, type ProductionStudio, type SequenceAudio, type SequenceClip, type SequenceOverlay, type SequenceTitle, type SharedAsset, type TimelineMarker, type TitleStyle} from '../models/assets';
 import {MediaThumbnail} from './MediaThumbnail';
 import {readMediaMetadata} from '../models/mediaMetadata';
 import {RevealInFinder} from './RevealInFinder';
-import {clipDuration,clipSpeed,clipSourceTime,clipFlipTransform,sequenceDuration,sequenceLayout,sequenceFrameAt,trimClip,splitSequence,timelineTimecode,timelineRuler,preservesLockedClips,timelineFilmstrip,sequenceSceneMarkers} from '../models/sequence';
+import type {GenerationLog} from '../types';
+import {TimelineGeneratePanel} from './TimelineGeneratePanel';
+import {activeTitlesAt,audioTrackCountFor,audioTrackIndex,clipDuration,clipMotionTransformAt,clipOpacityAt,clipSpeed,clipSourceTime,clipFlipTransform,clipTransformAt,computeMultiMoveMinDelta,expandLinkedSelection,exportTitlesToSrt,findSnapTime,insertClipAtPlayhead,insertClipIntoGap,isTrackAudible,linkClips,moveSelectedClips,moveV1ClipOffset,overlayFrameAt,overlayFramesAt,overlayTrackCountFor,overlayTrackIndex,removeTransformKeyframeAt,selectClipsFromTime,sequenceDuration,sequenceGaps,sequenceLayout,sequenceFrameAt,sequenceTransitionAt,timelineTotalDuration,trimClip,splitSequence,timelineTimecode,timelineRuler,preservesLockedClips,timelineFilmstrip,sequenceSceneMarkers,underlayTrackCountFor,unlinkClips,upsertTransformKeyframe,videoTrackKey,type TimelineGap} from '../models/sequence';
+import type {TimelineGenJob} from '../models/timelineGenerate';
+import {
+  ArrowRightFromLine,
+  Check,
+  ClipboardPaste,
+  Copy,
+  Download,
+  Film,
+  Flag,
+  FolderOpen,
+  Keyboard,
+  Layers,
+  LayoutGrid,
+  Link2,
+  List,
+  Lock,
+  Magnet,
+  MoreHorizontal,
+  Move,
+  Music,
+  Palette,
+  PanelLeft,
+  PanelRight,
+  Pause,
+  Play,
+  Plus,
+  Redo2,
+  RotateCcw,
+  Scissors,
+  Search,
+  Sliders,
+  Sparkles,
+  Trash2,
+  Type,
+  Undo2,
+  Unlink,
+  Unlock,
+  Upload,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 
 type Sequence = ProductionStudio['sequence'];
 type Props = {
@@ -21,24 +67,51 @@ type Props = {
   assets: ProductionAsset[];
   sequence: Sequence;
   onChange: (sequence:Sequence) => void;
+  onAssetsChanged?: (library: ProductionLibrary) => void;
   onAppendApproved?: () => void;
   exporting?:boolean;
   shortcutsActive?:boolean;
+  headerSlot?: HTMLElement | null;
+  onFlushSave?: () => Promise<ProductionLibrary | undefined>;
+  onHistoryChanged?: (logs: GenerationLog[], changedIds: string[]) => void;
+  logs?: GenerationLog[];
+  onGenerate?: (prompt:string, image?:string, video?:string, params?:Record<string,any>) => Promise<void>;
 };
 
-const field = 'rounded-lg border border-neutral-700 bg-neutral-950 px-2 py-2 text-sm';
-const button = 'rounded-lg border border-neutral-700 px-2 py-1.5 text-xs hover:bg-neutral-800 disabled:opacity-40';
+const field = 'rounded-lg border border-neutral-700/80 bg-neutral-950 px-2 py-1.5 text-xs text-neutral-100 focus:border-violet-500 focus:outline-none';
+const button = 'inline-flex items-center justify-center gap-1 rounded-lg border border-neutral-700/80 bg-neutral-900/90 px-2 py-1.5 text-xs text-neutral-200 hover:bg-neutral-800 disabled:opacity-40';
+const iconBtn = 'inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-300 hover:bg-neutral-800 hover:text-white disabled:opacity-35';
 
-export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAppendApproved,exporting=false,shortcutsActive=true}:Props) {
+export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAssetsChanged,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive=true,headerSlot,logs=[],onGenerate}:Props) {
   const [libraryOpen,setLibraryOpen]=useState(()=>{try{return localStorage.getItem('mediakie-editor-library-collapsed')!=='1';}catch{return true;}});
+  const [outputOpen,setOutputOpen]=useState(false);
+  const [moreOpen,setMoreOpen]=useState(false);
+  const headerControlsRef=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    if(!outputOpen&&!moreOpen)return;
+    const onPointerDown=(e:PointerEvent)=>{if(!headerControlsRef.current?.contains(e.target as Node)){setOutputOpen(false);setMoreOpen(false);}};
+    const onKeyDown=(e:KeyboardEvent)=>{if(e.key==='Escape'){setOutputOpen(false);setMoreOpen(false);}};
+    window.addEventListener('pointerdown',onPointerDown);
+    window.addEventListener('keydown',onKeyDown);
+    return()=>{window.removeEventListener('pointerdown',onPointerDown);window.removeEventListener('keydown',onKeyDown);};
+  },[outputOpen,moreOpen]);
+  const [binScope,setBinScope]=useState<'project'|'shared'>('project');
+  const [binView,setBinView]=useState<'grid'|'list'>(()=>{try{return localStorage.getItem('mediakie-editor-bin-view')==='list'?'list':'grid';}catch{return 'grid';}});
+  const [sharedAssets,setSharedAssets]=useState<SharedAsset[]>([]);
+  const [sharedLoading,setSharedLoading]=useState(false);
+  const [sharedError,setSharedError]=useState('');
+  const [binBusy,setBinBusy]=useState(false);
+  const binUploadRef=useRef<HTMLInputElement>(null);
+  const binFolderRef=useRef<HTMLInputElement>(null);
   const [query,setQuery] = useState('');
+  const [sourceFilter,setSourceFilter]=useState('all');
   const [sort,setSort]=useState('newest');
   const filename=(asset:ProductionAsset)=>asset.url.split(/[?#]/)[0].split('/').at(-1)||asset.name;
   const [kind,setKind] = useState<AssetKind|'all'>('all');
   const [previewId,setPreviewId] = useState('');
   const [libraryPreview,setLibraryPreview]=useState<ProductionAsset|null>(null);
   const [panelPrefs,setPanelPrefs]=useState(()=>{try{return readEditorLayout(JSON.parse(localStorage.getItem(editorLayoutKey)||'null'));}catch{return defaultEditorLayout;}});
-  const [layoutMetrics,setLayoutMetrics]=useState(()=>({width:Math.max(320,window.innerWidth-180),height:Math.max(360,window.innerHeight-100),toolbar:36,timelineHeader:96}));
+  const [layoutMetrics,setLayoutMetrics]=useState(()=>({width:Math.max(320,window.innerWidth-180),height:Math.max(360,window.innerHeight-100),toolbar:0,timelineHeader:44}));
   const editorRoot=useRef<HTMLDivElement>(null);
   const editorToolbar=useRef<HTMLDivElement>(null);
   const timelineHeader=useRef<HTMLElement>(null);
@@ -49,20 +122,24 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
     const measure=()=>{
       const rect=root.getBoundingClientRect();if(rect.width<=0)return;
       const panel=workspace?.matches('[data-workspace]')?workspace:null;
-      const bottom=panel?panel.getBoundingClientRect().bottom-panel.scrollTop-12:window.innerHeight-12;
-      const next={width:Math.round(rect.width),height:Math.max(0,Math.round(bottom-rect.top)),toolbar:editorToolbar.current?.offsetHeight||36,timelineHeader:timelineHeader.current?.offsetHeight||96};
+      const bottom=panel?panel.getBoundingClientRect().bottom-panel.scrollTop-10:window.innerHeight-10;
+      const next={width:Math.round(rect.width),height:Math.max(0,Math.round(bottom-rect.top)),toolbar:editorToolbar.current?.offsetHeight||0,timelineHeader:timelineHeader.current?.offsetHeight||44};
       setLayoutMetrics(old=>old.width===next.width&&old.height===next.height&&old.toolbar===next.toolbar&&old.timelineHeader===next.timelineHeader?old:next);
     };
     const observer=new ResizeObserver(measure);
     for(const el of [root,workspace,editorToolbar.current,timelineHeader.current])if(el)observer.observe(el);
     window.addEventListener('resize',measure);measure();
     return()=>{observer.disconnect();window.removeEventListener('resize',measure);};
-  },[]);
+  },[Boolean(headerSlot)]);
   const [probed,setProbed]=useState<{id:string;data:ProductionAsset['metadata']}|null>(null);
   const [clipboard,setClipboard]=useState<SequenceClip|null>(null);
   const [contextMenu,setContextMenu]=useState<{x:number;y:number}|null>(null);
   const [editNotice,setEditNotice]=useState('');
   const [inspectorOpen,setInspectorOpen]=useState(true);
+  const [rightPanelMode,setRightPanelMode]=useState<'inspector'|'ai-gen'>('inspector');
+  const [aiGenJobs,setAiGenJobs]=useState<TimelineGenJob[]>([]);
+  const [inspectorTab,setInspectorTab]=useState<'edit'|'color'>('edit');
+  const [bypassColorPreview,setBypassColorPreview]=useState(false);
   const [playhead,setPlayhead] = useState(0);
   const [settledPlayhead,setSettledPlayhead]=useState(0);
   const [previewJob,setPreviewJob] = useState<any>(null);
@@ -81,12 +158,156 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
   const scrubTarget=useRef(0);
   const timelineCanvas=useRef<HTMLDivElement>(null);
   const timelineScroll=useRef<HTMLDivElement>(null);
+  const rulerScroll=useRef<HTMLDivElement>(null);
   const [viewport,setViewport]=useState({left:0,width:800});
   const zoomScroll=useRef<number|null>(null);
   const [sceneResults,setSceneResults]=useState<Record<string,{url:string;cuts:number[]}>>({});
   const [sceneStatus,setSceneStatus]=useState('');
   const [analyzing,setAnalyzing]=useState(false);
   const sceneRequest=useRef<AbortController|null>(null);
+
+  const loadSharedCatalog = async () => {
+    setSharedLoading(true);
+    setSharedError('');
+    try {
+      const response = await fetch('/api/shared-library');
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || 'Unable to load Shared Library');
+      setSharedAssets(Array.isArray(body.assets) ? body.assets : []);
+    } catch (error: any) {
+      setSharedError(error.message || 'Unable to load Shared Library');
+    } finally {
+      setSharedLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (binScope === 'shared' && sharedAssets.length === 0 && !sharedLoading) {
+      void loadSharedCatalog();
+    }
+  }, [binScope]);
+
+  const attachSharedAsset = async (shared: SharedAsset): Promise<ProductionAsset | null> => {
+    const existing = assets.find(
+      (a) => a.globalAssetId === shared.id || (shared.originProjectId === projectId && a.id === shared.originAssetId),
+    );
+    if (existing) return existing;
+    setBinBusy(true);
+    setEditNotice('');
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/assets/attach-shared`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({assetIds: [shared.id]}),
+      });
+      const next: ProductionLibrary & {attached?: Record<string, string>; error?: string} = await res.json();
+      if (!res.ok) throw new Error(next.error || 'Unable to attach shared asset');
+      onAssetsChanged?.(next);
+      const attachedId = next.attached?.[shared.id];
+      const attached = next.assets.find((a) => a.id === attachedId) || next.assets.find((a) => a.globalAssetId === shared.id) || null;
+      if (attached) setEditNotice(`Added "${attached.name}" from ${shared.originProjectName} to project.`);
+      return attached;
+    } catch (error: any) {
+      setEditNotice(error.message || 'Unable to attach shared asset');
+      return null;
+    } finally {
+      setBinBusy(false);
+    }
+  };
+
+  const importFilesToBin = async (input: FileList | null) => {
+    if (!input || !input.length || binBusy) return;
+    setBinBusy(true);
+    setEditNotice('');
+    try {
+      const base = `/api/projects/${encodeURIComponent(projectId)}`;
+      const prodRes = await fetch(base + '/production');
+      let current: ProductionLibrary = await prodRes.json();
+      if (!prodRes.ok) throw new Error((current as any).error || 'Unable to read project library');
+      const formats: Record<string, string> = {
+        png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif',
+        mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm',
+        mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', flac: 'audio/flac', m4a: 'audio/mp4',
+      };
+      const files = Array.from(input);
+      let imported = 0, skipped = 0;
+      for (const file of files) {
+        if (file.name.startsWith('.')) { skipped++; continue; }
+        const ext = file.name.split('.').pop()?.toLowerCase() || '';
+        const mime = formats[ext] || (formats[Object.keys(formats).find(k => formats[k] === file.type) || ''] ? file.type : '');
+        if (!mime) { skipped++; continue; }
+        const relPath = (file as unknown as { webkitRelativePath?: string }).webkitRelativePath || '';
+        const folderName = relPath.includes('/') ? relPath.split('/')[0].trim() : '';
+        const headers: Record<string, string> = {
+          'Content-Type': mime,
+          'X-File-Name': encodeURIComponent(file.name),
+          'X-Library-Revision': String(current.revision),
+        };
+        if (folderName) headers['X-Asset-Tags'] = encodeURIComponent(JSON.stringify([`folder:${folderName}`]));
+        const res = await fetch(base + '/assets/import', {
+          method: 'POST',
+          headers,
+          body: file,
+        });
+        const next = await res.json();
+        if (!res.ok) throw new Error(next.error || 'Import failed');
+        current = next;
+        onAssetsChanged?.(current);
+        imported++;
+      }
+      setEditNotice(imported ? `Imported ${imported} file(s) into Project Bin.${skipped ? ` (${skipped} unsupported skipped)` : ''}` : 'No supported media files found (use PNG/JPG/WebP/GIF, MP4/MOV/WebM, MP3/WAV/M4A/OGG/FLAC).');
+    } catch (error: any) {
+      setEditNotice(error.message || 'Unable to import media');
+    } finally {
+      setBinBusy(false);
+      if (binUploadRef.current) binUploadRef.current.value = '';
+      if (binFolderRef.current) binFolderRef.current.value = '';
+    }
+  };
+
+  const timelineAssetIds = new Set([
+    ...sequence.clips.map(c => c.assetId),
+    ...(sequence.overlays || []).map(c => c.assetId),
+    ...sequence.audio.map(c => c.assetId),
+  ]);
+
+  const removeProjectAsset = async (asset: ProductionAsset) => {
+    if (binBusy) return;
+    if (timelineAssetIds.has(asset.id)) {
+      setEditNotice(`Cannot remove "${asset.name}" while it is used on the timeline. Remove its clip(s) from the timeline first.`);
+      return;
+    }
+    if (!window.confirm(`Remove "${asset.name}" from this project? Shared Library originals are kept. Files used in a saved sequence or Board cannot be removed.`)) {
+      return;
+    }
+    setBinBusy(true);
+    setEditNotice('');
+    try {
+      const saved = await onFlushSave?.();
+      const activeRevision = saved?.revision ?? revision;
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/assets/delete-many`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ revision: activeRevision, assetIds: [asset.id] }),
+      });
+      const next = await res.json();
+      if (!res.ok) throw new Error(next.error || 'Unable to remove asset from project');
+      onAssetsChanged?.({ schemaVersion: next.schemaVersion, revision: next.revision, assets: next.assets, studio: next.studio });
+      if (Array.isArray(next.logs) && asset.generationLogId) {
+        onHistoryChanged?.(next.logs, [asset.generationLogId]);
+      }
+      if (libraryPreview?.id === asset.id) {
+        setLibraryPreview(null);
+        setPreviewMode('timeline');
+      }
+      setEditNotice(`Removed "${asset.name}" from project.`);
+    } catch (error: any) {
+      setEditNotice(error?.message || 'Unable to remove asset from project');
+    } finally {
+      setBinBusy(false);
+    }
+  };
+
   useEffect(()=>{
     const element=timelineScroll.current;if(!element)return;
     const update=()=>{if(element.clientWidth>0)setViewport({left:element.scrollLeft,width:element.clientWidth});};
@@ -96,6 +317,7 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
   useLayoutEffect(()=>{
     if(zoomScroll.current===null||!timelineScroll.current)return;
     const element=timelineScroll.current;element.scrollLeft=zoomScroll.current;zoomScroll.current=null;
+    if(rulerScroll.current)rulerScroll.current.scrollLeft=element.scrollLeft;
     setViewport({left:element.scrollLeft,width:element.clientWidth||800});
   },[zoom]);
   useEffect(()=>{setSceneResults({});setSceneStatus('');setAnalyzing(false);return()=>sceneRequest.current?.abort();},[projectId]);
@@ -115,14 +337,16 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
   const recordedSequence=useRef('');
   useEffect(()=>{setClipboard(null);setLibraryPreview(null);setContextMenu(null);history.current={past:[],future:[]};},[projectId]);
   const signature=JSON.stringify(sequence);
-  const inputIds=new Set([...sequence.clips,...sequence.audio].map(c=>c.assetId));
+  const inputIds=new Set([...sequence.clips,...(sequence.overlays||[]),...sequence.audio].map(c=>c.assetId));
   const previewSignature=JSON.stringify([previewRecipe(sequence),assets.filter(a=>inputIds.has(a.id)).map(a=>[a.id,a.url,a.metadata.bytes]).sort((a,b)=>String(a[0]).localeCompare(String(b[0])))]);
   const previewInput=useRef({projectId,revision,sequence,signature:previewSignature});
   previewInput.current={projectId,revision,sequence,signature:previewSignature};
-  const allClips = [...sequence.clips,...sequence.audio];
-  const selected = allClips.find(clip=>clip.id===previewId) ?? sequence.clips[0] ?? sequence.audio[0];
+  const allClips = [...sequence.clips,...(sequence.overlays||[]),...sequence.audio];
+  const [selectedTitleId,setSelectedTitleId]=useState<string|null>(null);
+  const selectedTitle=(sequence.titles||[]).find(t=>t.id===selectedTitleId)??null;
+  const selected = selectedTitle ? undefined : (allClips.find(clip=>clip.id===previewId) ?? sequence.clips[0] ?? sequence.audio[0]);
   const preview = assets.find(asset=>asset.id===selected?.assetId);
-  const showInspector=Boolean(libraryPreview||(inspectorOpen&&selected));
+  const showInspector=Boolean(libraryPreview||(inspectorOpen&&(rightPanelMode==='ai-gen'||selected||selectedTitle)));
   const panelLayout=resolveEditorLayout(layoutMetrics.width,layoutMetrics.height,layoutMetrics.toolbar,layoutMetrics.timelineHeader,panelPrefs,libraryOpen,showInspector);
   const resizePanel=(key:keyof typeof panelPrefs,value:number)=>setPanelPrefs(current=>readEditorLayout({...current,[key]:value}));
   const resetPanel=(key:keyof typeof panelPrefs)=>resizePanel(key,defaultEditorLayout[key]);
@@ -136,16 +360,51 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
     return ()=>controller.abort();
   },[projectId,inspected?.id,inspected?.metadata.fps]);
   const source=inspected?{...inspected.metadata,...(probed?.id===inspected.id?probed.data:{})}:null;
-  const sourceDetails=inspected&&source&&<dl className="grid grid-cols-2 gap-1 text-xs text-neutral-300">
-    <dt>Resolution</dt><dd>{source.width&&source.height?`${source.width} × ${source.height}`:'—'}</dd>
-    <dt>Source FPS</dt><dd>{source.fps?`${Number(source.fps.toFixed(3))} avg`:'—'}</dd>
-    <dt>Format</dt><dd>{[source.mimeType?.split('/').at(-1)||inspected.url.split('?')[0].match(/\.([a-z0-9]+)$/i)?.[1],source.codec].filter(Boolean).join(' · ')||'—'}</dd>
-    <dt>Duration</dt><dd>{source.duration!=null?`${source.duration.toFixed(2)} s`:'—'}</dd>
+  const sourceDetails=inspected&&source&&<dl className="grid grid-cols-2 gap-x-2 gap-y-1 text-xs text-neutral-300">
+    <dt className="text-neutral-500">Resolution</dt><dd className="text-right font-mono">{source.width&&source.height?`${source.width} × ${source.height}`:'—'}</dd>
+    <dt className="text-neutral-500">Source FPS</dt><dd className="text-right font-mono">{source.fps?`${Number(source.fps.toFixed(3))} avg`:'—'}</dd>
+    <dt className="text-neutral-500">Format</dt><dd className="text-right">{[source.mimeType?.split('/').at(-1)||inspected.url.split('?')[0].match(/\.([a-z0-9]+)$/i)?.[1],source.codec].filter(Boolean).join(' · ')||'—'}</dd>
+    <dt className="text-neutral-500">Duration</dt><dd className="text-right font-mono">{source.duration!=null?`${source.duration.toFixed(2)} s`:'—'}</dd>
   </dl>;
+  const attachedGlobalIds = new Set(assets.map(a=>a.globalAssetId||a.id));
+  const folderTags=[...new Set(assets.flatMap(a=>a.tags.filter(t=>t.startsWith('folder:'))))].sort();
   const matches = assets.filter(asset=>(kind==='all'||asset.kind===kind) &&
+    (sourceFilter==='all'||(sourceFilter==='generated'&&asset.source==='generated')||(sourceFilter==='imported'&&asset.source==='imported')||(sourceFilter.startsWith('folder:')&&asset.tags.includes(sourceFilter))) &&
     [asset.name,filename(asset),asset.kind,asset.source,...asset.tags].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
     .sort((a,b)=>sort==='filename'?filename(a).localeCompare(filename(b),undefined,{numeric:true}):sort==='oldest'?a.createdAt.localeCompare(b.createdAt):b.createdAt.localeCompare(a.createdAt));
-  const duration = sequenceDuration(sequence.clips,sequence.fps);
+  const sharedMatches = sharedAssets.filter(asset=>asset.available && (kind==='all'||asset.kind===kind) &&
+    [asset.name,filename(asset),asset.kind,asset.originProjectName,...asset.tags].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+    .sort((a,b)=>sort==='filename'?filename(a).localeCompare(filename(b),undefined,{numeric:true}):sort==='oldest'?a.createdAt.localeCompare(b.createdAt):b.createdAt.localeCompare(a.createdAt));
+  const duration = timelineTotalDuration(sequence);
+  const trackCount = audioTrackCountFor(sequence);
+  const overlayTracks = overlayTrackCountFor(sequence);
+  const underlayTracks = underlayTrackCountFor(sequence);
+  const v1Gaps = sequenceGaps(sequence.clips, sequence.fps);
+  const markers = [...(sequence.markers || [])].sort((a, b) => a.time - b.time);
+  const [activeMarkerId, setActiveMarkerId] = useState<string | null>(null);
+  const [mvToolBusy, setMvToolBusy] = useState('');
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [snapGuideTime, setSnapGuideTime] = useState<number | null>(null);
+  const [selectedGapId, setSelectedGapId] = useState<string | null>(null);
+  const selectedGap: TimelineGap | null = selectedGapId ? v1Gaps.find(g => g.id === selectedGapId) || null : null;
+  const [canvasEditMode, setCanvasEditMode] = useState(false);
+  const [transformDraft, setTransformDraft] = useState<{ id: string; scale: number; x: number; y: number; snapX?: boolean; snapY?: boolean } | null>(null);
+  const canvasDrag = useRef<{ mode: 'move' | 'scale'; id: string; startX: number; startY: number; origScale: number; origX: number; origY: number; cx: number; cy: number; startDist: number; w: number; h: number; moved: boolean } | null>(null);
+  const transformStageRef = useRef<HTMLDivElement>(null);
+  const [audioDrag, setAudioDrag] = useState<{ id: string; offset: number; track: number } | null>(null);
+  const audioDragStart = useRef<{ id: string; clientX: number; clientY: number; origOffset: number; origTrack: number; moved: boolean } | null>(null);
+  const [overlayDrag, setOverlayDrag] = useState<{ id: string; offset: number; track: number } | null>(null);
+  const overlayDragStart = useRef<{ id: string; clientX: number; clientY: number; origOffset: number; origTrack: number; moved: boolean } | null>(null);
+  const [v1Drag, setV1Drag] = useState<{ id: string; offset: number } | null>(null);
+  const v1DragStart = useRef<{ id: string; clientX: number; origOffset: number; minOffset: number; moved: boolean } | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [multiDrag, setMultiDrag] = useState<{ ids: Set<string>; delta: number } | null>(null);
+  const multiDragStart = useRef<{ anchorId: string; anchorOrigOffset: number; anchorSpan: number; clientX: number; ids: Set<string>; minDelta: number; moved: boolean } | null>(null);
+  const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const marqueeStart = useRef<{ x: number; y: number; additive: boolean; baseIds: string[]; moved: boolean } | null>(null);
+  const [titleDrag, setTitleDrag] = useState<{ id: string; offset: number; duration: number } | null>(null);
+  const titleDragStart = useRef<{ id: string; mode: 'move' | 'start' | 'end'; clientX: number; origOffset: number; origDuration: number; moved: boolean } | null>(null);
+  const audioLanesRef = useRef<HTMLDivElement>(null);
   const canvasWidth=Math.max(760,duration*zoom+120);
   const ruler=timelineRuler(canvasWidth/zoom,zoom,sequence.fps,viewport);
   const maxZoom=sequence.fps*80;
@@ -155,7 +414,6 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
     const element=timelineScroll.current;
     if(element){
       const position=playhead*zoom-element.scrollLeft;
-      // Keep the playhead visible, rather than zooming to the start of a long timeline.
       const anchor=position>=0&&position<element.clientWidth?position:element.clientWidth/2;
       zoomScroll.current=Math.max(0,playhead*next-anchor);
     }
@@ -183,14 +441,41 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
       setSceneStatus(failed?`Analyzed ${completed-failed}/${completed} videos · ${failed} unavailable`:'Analysis complete');
     }finally{if(!controller.signal.aborted)setAnalyzing(false);}
   };
+  const snapTargetsFor=(excludeIds?:string|Set<string>,includePlayhead=false)=>{
+    const excluded=typeof excludeIds==='string'?new Set([excludeIds]):excludeIds;
+    const targets=[0,duration,...markers.map(m=>m.time),...sceneMarkers.map(m=>m.time)];
+    if(includePlayhead)targets.push(playhead);
+    for(const item of sequenceLayout(sequence.clips,sequence.fps)){
+      if(!excluded?.has(item.clip.id))targets.push(item.offset,item.offset+item.duration);
+    }
+    for(const ov of (sequence.overlays||[])){
+      if(!excluded?.has(ov.id)){const d=clipDuration(ov,sequence.fps);targets.push(ov.offset,ov.offset+d);}
+    }
+    for(const a of sequence.audio){
+      if(!excluded?.has(a.id))targets.push(a.offset,a.offset+(a.end-a.start));
+    }
+    for(const t of (sequence.titles||[])){
+      if(!excluded?.has(t.id))targets.push(t.offset,t.offset+t.duration);
+    }
+    return targets;
+  };
   const dragPlayhead=(event:React.PointerEvent<HTMLElement>)=>{
     if(!timelineCanvas.current)return;
     player.current?.pause();
-    const time=(event.clientX-timelineCanvas.current.getBoundingClientRect().left)/zoom;
-    seek(Math.round(time*sequence.fps)/sequence.fps);
+    const raw=(event.clientX-timelineCanvas.current.getBoundingClientRect().left)/zoom;
+    const snapped=findSnapTime(raw,snapTargetsFor(undefined,false),zoom,sequence.fps,snapEnabled);
+    setSnapGuideTime(snapped.snappedTo);
+    seek(snapped.time);
   };
   const timelineFrame=sequenceFrameAt(sequence.clips,playhead,sequence.fps);
   const timelineAsset=assets.find(a=>a.id===timelineFrame?.clip.assetId);
+  const timelineTransition=sequenceTransitionAt(sequence.clips,playhead,sequence.fps);
+  const overlayFrames=overlayFramesAt(sequence.overlays,playhead,sequence.fps);
+  const underlayFrames=overlayFrames.filter(f=>f.track<0);
+  const topOverlayFrames=overlayFrames.filter(f=>f.track>=0);
+  const overlayFrame=overlayFrameAt(sequence.overlays,playhead,sequence.fps);
+  const overlayAsset=assets.find(a=>a.id===overlayFrame?.clip.assetId);
+  const activeTitles=activeTitlesAt(sequence.titles,playhead);
   const readyPreview=previewJob?.status==='completed'&&previewJob.signature===previewSignature&&!previewContractError(previewJob,sequence,duration);
   scrubTarget.current=timelineFrame?.sourceTime||0;
   useEffect(()=>{
@@ -217,8 +502,7 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
   },[previewSignature,projectId]);
   useEffect(()=>{
     if(exporting){cancelPreview();return;}
-    if(!backgroundPreview||!sequence.clips.length||readyKey.current===previewSignature)return;
-    // Wait until edits settle, then render without requiring a Play click.
+    if(!backgroundPreview||(!sequence.clips.length&&!sequence.audio.length&&!(sequence.overlays?.length)&&!(sequence.titles?.length))||readyKey.current===previewSignature)return;
     previewTimer.current=setTimeout(()=>{previewTimer.current=null;void startPreview();},800);
     return()=>{if(previewTimer.current!==null)clearTimeout(previewTimer.current);previewTimer.current=null;};
   },[backgroundPreview,previewSignature,projectId,exporting]);
@@ -234,12 +518,51 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
 
   const commit=(next:Sequence)=>{
     if(JSON.stringify(next)===signature)return false;
-    if(!preservesLockedClips(sequence.clips,next.clips,sequence.fps,next.fps)||sequence.audio.some(c=>c.locked&&!next.audio.some(n=>n.id===c.id&&JSON.stringify({...n,locked:false})===JSON.stringify({...c,locked:false})))){setEditNotice('Unlock the affected clip first. This edit would change or move a locked clip.');return false;}
+    const lockedOverlayBlocked=(sequence.overlays||[]).some(c=>c.locked&&!(next.overlays||[]).some(n=>n.id===c.id&&JSON.stringify({...n,locked:false})===JSON.stringify({...c,locked:false})));
+    if(!preservesLockedClips(sequence.clips,next.clips,sequence.fps,next.fps)||sequence.audio.some(c=>c.locked&&!next.audio.some(n=>n.id===c.id&&JSON.stringify({...n,locked:false})===JSON.stringify({...c,locked:false})))||lockedOverlayBlocked){setEditNotice('Unlock the affected clip first. This edit would change or move a locked clip.');return false;}
     setEditNotice('');
     history.current.past=[...history.current.past.slice(-49),structuredClone(sequence)];history.current.future=[];
     recordedSequence.current=JSON.stringify(next);
     setHistoryVersion(v=>v+1);onChange(next);return true;
   };
+  useEffect(()=>{
+    const pendingJobs=aiGenJobs.filter(j=>j.status==='generating');
+    if(!pendingJobs.length||!logs.length)return;
+    let workingSeq=sequence;
+    let insertedAny=false;
+    let lastInsertedId='';
+    let lastNotice='';
+    const updates=new Map<string,Partial<TimelineGenJob>>();
+    for(const job of pendingJobs){
+      const log=logs.find(l=>l.id===job.requestId);
+      if(!log||log.status==='generating')continue;
+      if(log.status==='failed'){updates.set(job.requestId,{status:'failed',error:log.error||'Generation failed'});continue;}
+      const asset=assets.find(a=>a.generationLogId===job.requestId||(log.mediaUrl&&a.url===log.mediaUrl));
+      if(!asset)continue;
+      if(job.autoInsert){
+        const {sequence:nextSeq,insertedId}=job.mode==='fill-gap'&&job.targetTrack==='V1'&&job.gapStart!==undefined
+          ?insertClipIntoGap(workingSeq,asset,job.gapStart,job.gapEnd)
+          :insertClipAtPlayhead(workingSeq,asset,job.anchorTime,job.targetTrack);
+        workingSeq=nextSeq;insertedAny=true;lastInsertedId=insertedId;
+        lastNotice=job.mode==='fill-gap'?`Filled gap on ${job.targetTrack} at ${timelineTimecode(job.anchorTime,sequence.fps)}`:`Inserted generated clip on ${job.targetTrack} at ${timelineTimecode(job.anchorTime,sequence.fps)}`;
+        updates.set(job.requestId,{status:'inserted',assetId:asset.id,error:undefined});
+      }else{
+        updates.set(job.requestId,{status:'ready',assetId:asset.id,error:undefined});
+      }
+    }
+    if(!updates.size)return;
+    if(insertedAny){
+      if(commit(workingSeq)){
+        if(lastInsertedId)select(lastInsertedId);
+        if(lastNotice)setEditNotice(lastNotice);
+      }else{
+        for(const [reqId,patch] of updates){
+          if(patch.status==='inserted')updates.set(reqId,{status:'ready',assetId:patch.assetId,error:'Locked clip blocked V1 insert — unlock or insert on V2.'});
+        }
+      }
+    }
+    setAiGenJobs(old=>old.map(j=>updates.has(j.requestId)?{...j,...updates.get(j.requestId)!}:j));
+  },[aiGenJobs,logs,assets,sequence]);
   const undo=(redo=false)=>{
     const from=redo?history.current.future:history.current.past;
     const to=redo?history.current.past:history.current.future;
@@ -251,14 +574,17 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
     const next=Math.max(0,Math.min(duration,Math.round(time*sequence.fps)/sequence.fps));
     if(reveal&&timelineScroll.current){
       const element=timelineScroll.current,position=next*zoom;
-      if(position<element.scrollLeft||position>element.scrollLeft+element.clientWidth-16)element.scrollLeft=Math.max(0,position-element.clientWidth/2);
+      if(position<element.scrollLeft||position>element.scrollLeft+element.clientWidth-16){
+        element.scrollLeft=Math.max(0,position-element.clientWidth/2);
+        if(rulerScroll.current)rulerScroll.current.scrollLeft=element.scrollLeft;
+      }
     }setPlayhead(next);setPreviewMode('timeline');
     if(player.current&&readyPreview)player.current.currentTime=next;
   };
   const startPreview=async()=>{
     const input=previewInput.current;
     const key=input.signature;
-    if(exporting||!input.sequence.clips.length||activePreview.current===key||(readyKey.current===key&&readyPreview))return;
+    if(exporting||(!input.sequence.clips.length&&!input.sequence.audio.length&&!(input.sequence.overlays?.length)&&!(input.sequence.titles?.length))||activePreview.current===key||(readyKey.current===key&&readyPreview))return;
     if(previewTimer.current!==null)clearTimeout(previewTimer.current);previewTimer.current=null;
     const token=++previewEpoch.current;const controller=new AbortController();request.current=controller;
     activePreview.current=key;setPreparing(true);setPreviewError('');
@@ -266,15 +592,11 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
     const current=()=>token===previewEpoch.current&&previewInput.current.projectId===input.projectId&&previewInput.current.signature===key;
     const json=async(url:string,init?:RequestInit)=>{const res=await fetch(url,init);const data=await res.json();if(!res.ok)throw Object.assign(new Error(data.error||'Preview failed'),{status:res.status});return data;};
     try{
-      // Vite can hot-reload the UI while an old Node/FFmpeg backend remains running.
-      // Refuse stale backends before reserving a render, rather than silently playing 1x.
       const capability=await fetch(base+'/preview-capabilities',{cache:'no-store',signal:controller.signal});
       const capabilities=await capability.json().catch(()=>null);
       if(!current())return;
       if(!capability.ok||capabilities?.previewProtocol!==sequencePreviewProtocol)throw new Error(previewRestartMessage);
       let job:any;
-      // Keep the create response readable even if an edit supersedes it, so the
-      // newly reserved server job can be canceled rather than left running.
       for(let attempt=0;attempt<20&&current();attempt++){
         try{job=await json(base+'/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:previewInput.current.revision,sequence:input.sequence})});break;}
         catch(e:any){if(e.status!==409||attempt===19)throw e;await new Promise(resolve=>setTimeout(resolve,500));}
@@ -284,7 +606,7 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
         return;
       }
       while(current()){
-        const contractError=previewContractError(job,input.sequence,sequenceDuration(input.sequence.clips,input.sequence.fps));
+        const contractError=previewContractError(job,input.sequence,timelineTotalDuration(input.sequence));
         if(contractError){if(job?.status==='rendering')cancelJob(job.id,input.projectId);throw new Error(contractError);}
         if(job?.status==='completed'){pendingJob.current='';readyKey.current=key;setPreviewJob({...job,signature:key});return;}
         if(job?.status!=='rendering')throw new Error(job?.error||'Preview did not complete');
@@ -297,8 +619,8 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
     finally{if(current()){pendingJob.current='';activePreview.current='';setPreparing(false);}}
   };
   const playTimeline=async()=>{
-    if(!sequence.clips.length||(exporting&&!readyPreview))return;
-    setLibraryPreview(null);setPreviewMode('timeline');setPreviewError('');
+    if((!sequence.clips.length&&!sequence.audio.length&&!(sequence.overlays?.length)&&!(sequence.titles?.length))||(exporting&&!readyPreview))return;
+    setCanvasEditMode(false);setLibraryPreview(null);setPreviewMode('timeline');setPreviewError('');
     if(readyPreview&&player.current){
       if(!player.current.paused){player.current.pause();return;}
       if(player.current.ended)player.current.currentTime=0;
@@ -316,21 +638,309 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
     if(!next&&!autoplay.current&&activePreview.current){cancelPreview();setPreviewJob(null);}
   };
 
-  const select = (id:string) => {
-    setContextMenu(null);setLibraryPreview(null);setPreviewMode('timeline');
-    setPreviewId(id);setInspectorOpen(true);
+  const allTimelineIds = new Set([
+    ...sequence.clips.map(c => c.id),
+    ...(sequence.overlays || []).map(o => o.id),
+    ...sequence.audio.map(a => a.id),
+    ...(sequence.titles || []).map(t => t.id),
+  ]);
+  const validSelectedIds = selectedIds.filter(id => allTimelineIds.has(id));
+  const activeSelectedSet = new Set<string>(
+    validSelectedIds.length
+      ? validSelectedIds
+      : selected
+        ? expandLinkedSelection(sequence, [selected.id])
+        : selectedTitleId
+          ? expandLinkedSelection(sequence, [selectedTitleId])
+          : [],
+  );
+  const selectedHasLinked = [...sequence.clips, ...(sequence.overlays || []), ...sequence.audio, ...(sequence.titles || [])]
+    .some(item => activeSelectedSet.has(item.id) && Boolean(item.groupId));
+
+  const itemTimeBounds = (id: string): { start: number; end: number } | null => {
+    const v1 = sequenceLayout(sequence.clips, sequence.fps).find(i => i.clip.id === id);
+    if (v1) return { start: v1.offset, end: v1.offset + v1.duration };
+    const ov = (sequence.overlays || []).find(o => o.id === id);
+    if (ov) return { start: ov.offset, end: ov.offset + clipDuration(ov, sequence.fps) };
+    const au = sequence.audio.find(a => a.id === id);
+    if (au) return { start: au.offset, end: au.offset + Math.max(0.01, au.end - au.start) };
+    const ti = (sequence.titles || []).find(t => t.id === id);
+    if (ti) return { start: ti.offset, end: ti.offset + ti.duration };
+    return null;
   };
 
-  const patch = (clip:SequenceClip,changes:Partial<SequenceClip>) => {
+  const select = (id:string, event?: { metaKey?: boolean; ctrlKey?: boolean; shiftKey?: boolean }) => {
+    setContextMenu(null);setLibraryPreview(null);setPreviewMode('timeline');
+    setSelectedTitleId(null);setPreviewId(id);setInspectorOpen(true);
+    const group = expandLinkedSelection(sequence, [id]);
+    if (event?.metaKey || event?.ctrlKey) {
+      const current = new Set(activeSelectedSet);
+      const already = group.every(gid => current.has(gid));
+      if (already && current.size > group.length) {
+        for (const gid of group) current.delete(gid);
+      } else {
+        for (const gid of group) current.add(gid);
+      }
+      setSelectedIds([...current]);
+    } else if (event?.shiftKey && (selected?.id || selectedTitleId)) {
+      const anchorId = selected?.id || selectedTitleId!;
+      const a = itemTimeBounds(anchorId), b = itemTimeBounds(id);
+      if (a && b) {
+        const minT = Math.min(a.start, b.start) - 0.5 / sequence.fps;
+        const maxT = Math.max(a.end, b.end) + 0.5 / sequence.fps;
+        const ranged: string[] = [];
+        for (const item of sequenceLayout(sequence.clips, sequence.fps)) {
+          if (item.offset + item.duration >= minT && item.offset <= maxT) ranged.push(item.clip.id);
+        }
+        for (const ov of (sequence.overlays || [])) {
+          const d = clipDuration(ov, sequence.fps);
+          if (ov.offset + d >= minT && ov.offset <= maxT) ranged.push(ov.id);
+        }
+        for (const au of sequence.audio) {
+          if (au.offset + (au.end - au.start) >= minT && au.offset <= maxT) ranged.push(au.id);
+        }
+        for (const ti of (sequence.titles || [])) {
+          if (ti.offset + ti.duration >= minT && ti.offset <= maxT) ranged.push(ti.id);
+        }
+        setSelectedIds(expandLinkedSelection(sequence, ranged));
+      } else {
+        setSelectedIds(expandLinkedSelection(sequence, [...activeSelectedSet, ...group]));
+      }
+    } else {
+      setSelectedIds(group);
+    }
+  };
+  const selectTitle = (id: string, event?: { metaKey?: boolean; ctrlKey?: boolean; shiftKey?: boolean }) => {
+    setContextMenu(null);setLibraryPreview(null);setPreviewMode('timeline');
+    setSelectedTitleId(id);setInspectorOpen(true);
+    const group = expandLinkedSelection(sequence, [id]);
+    if (event?.metaKey || event?.ctrlKey) {
+      const current = new Set(activeSelectedSet);
+      const already = group.every(gid => current.has(gid));
+      if (already && current.size > group.length) { for (const gid of group) current.delete(gid); }
+      else { for (const gid of group) current.add(gid); }
+      setSelectedIds([...current]);
+    } else {
+      setSelectedIds(group);
+    }
+  };
+  const selectForwardFromPlayhead = () => {
+    const ids = selectClipsFromTime(sequence, playhead);
+    if (!ids.length) { setEditNotice('No clips at or after the playhead.'); return; }
+    setSelectedIds(ids);
+    const firstClip = ids.find(id => !sequence.titles?.some(t => t.id === id));
+    if (firstClip) { setPreviewId(firstClip); setSelectedTitleId(null); }
+    setEditNotice(`Selected ${ids.length} clip${ids.length > 1 ? 's' : ''} from ${timelineTimecode(playhead, sequence.fps)} forward — drag any selected clip to move all together.`);
+  };
+  const linkSelected = () => {
+    if (activeSelectedSet.size < 2) return;
+    const next = linkClips(sequence, activeSelectedSet);
+    if (commit(next)) {
+      setSelectedIds(expandLinkedSelection(next, activeSelectedSet));
+      setEditNotice(`Linked ${activeSelectedSet.size} clips together — they will now move in sync.`);
+    }
+    setContextMenu(null);
+  };
+  const unlinkSelected = () => {
+    if (!selectedHasLinked) return;
+    const next = unlinkClips(sequence, activeSelectedSet);
+    if (commit(next)) {
+      setEditNotice('Unlinked selected clips.');
+    }
+    setContextMenu(null);
+  };
+  const tryStartMultiDrag = (clipId: string, origOffset: number, span: number, clientX: number): boolean => {
+    const dragIds = activeSelectedSet.has(clipId) && activeSelectedSet.size > 1
+      ? new Set(expandLinkedSelection(sequence, activeSelectedSet))
+      : new Set(expandLinkedSelection(sequence, [clipId]));
+    if (dragIds.size <= 1) return false;
+    const anyLocked = [...sequence.clips, ...(sequence.overlays || []), ...sequence.audio, ...(sequence.titles || [])]
+      .some(item => dragIds.has(item.id) && item.locked);
+    if (anyLocked) {
+      setEditNotice('Unlock locked clips in this selection before moving them.');
+      return true;
+    }
+    multiDragStart.current = {
+      anchorId: clipId,
+      anchorOrigOffset: origOffset,
+      anchorSpan: span,
+      clientX,
+      ids: dragIds,
+      minDelta: computeMultiMoveMinDelta(sequence, dragIds),
+      moved: false,
+    };
+    return true;
+  };
+  const updateMultiDrag = (clientX: number): boolean => {
+    const d = multiDragStart.current;
+    if (!d) return false;
+    const dx = clientX - d.clientX;
+    if (!d.moved && Math.abs(dx) < 4) return true;
+    d.moved = true;
+    const rawTarget = d.anchorOrigOffset + dx / zoom;
+    const snapped = findSnapTime(rawTarget, snapTargetsFor(d.ids, true), zoom, sequence.fps, snapEnabled, d.anchorSpan);
+    const delta = Math.max(d.minDelta, Math.round((snapped.time - d.anchorOrigOffset) * sequence.fps) / sequence.fps);
+    setSnapGuideTime(delta > d.minDelta + 1e-6 ? snapped.snappedTo : null);
+    setMultiDrag({ ids: d.ids, delta });
+    return true;
+  };
+  const finishMultiDrag = (): boolean => {
+    const d = multiDragStart.current;
+    if (!d) return false;
+    const finalDrag = multiDrag;
+    multiDragStart.current = null;
+    setMultiDrag(null);
+    setSnapGuideTime(null);
+    if (d.moved && finalDrag && Math.abs(finalDrag.delta) >= 0.5 / sequence.fps) {
+      const next = moveSelectedClips(sequence, d.ids, finalDrag.delta);
+      if (next !== sequence) commit(next);
+      return true;
+    }
+    return d.moved;
+  };
+  const addTitleAt = (time = playhead) => {
+    const start = Math.max(0, Math.round(time * sequence.fps) / sequence.fps);
+    const title: SequenceTitle = {
+      id: createLocalId(),
+      text: `Title ${(sequence.titles?.length ?? 0) + 1}`,
+      offset: start,
+      duration: 3,
+      style: 'lyric-pill',
+      fontSize: 36,
+      color: '#ffffff',
+      bgColor: '#000000',
+      bgOpacity: 0.65,
+      x: 0,
+      y: 0,
+      fadeIn: 0.2,
+      fadeOut: 0.2,
+    };
+    if (commit({ ...sequence, titles: [...(sequence.titles || []), title] })) {
+      selectTitle(title.id);
+    }
+  };
+  const patchTitle = (id: string, changes: Partial<SequenceTitle>) => {
+    commit({
+      ...sequence,
+      titles: (sequence.titles || []).map((t) => (t.id === id ? { ...t, ...changes } : t)),
+    });
+  };
+  const removeTitle = (id: string) => {
+    commit({ ...sequence, titles: (sequence.titles || []).filter((t) => t.id !== id) });
+    if (selectedTitleId === id) setSelectedTitleId(null);
+  };
+  const downloadSrt = () => {
+    const srt = exportTitlesToSrt(sequence.titles);
+    if (!srt) return;
+    const blob = new Blob([srt], { type: 'application/x-subrip;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `subtitles-${projectId}.srt`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setEditNotice('Exported subtitles (.SRT).');
+  };
+
+  const patch = (clip:SequenceClip,changes:Partial<SequenceClip>&{opacity?:number;offset?:number;track?:number;eqPreset?:AudioEqPreset}) => {
     const changed=commit({
       ...sequence,
       clips:sequence.clips.map(item=>item.id===clip.id?{...item,...changes}:item),
+      overlays:(sequence.overlays||[]).map(item=>item.id===clip.id?{...item,...changes}:item),
       audio:sequence.audio.map(item=>item.id===clip.id?{...item,...changes}:item),
     });
-    if(changed&&('speed' in changes||'volume' in changes||'flipX' in changes||'flipY' in changes)){
+    if(changed&&('speed' in changes||'volume' in changes||'flipX' in changes||'flipY' in changes||'scale' in changes||'x' in changes||'y' in changes||'fadeIn' in changes||'fadeOut' in changes||'muted' in changes||'transitionIn' in changes||'opacity' in changes||'color' in changes||'motion' in changes||'keyframes' in changes||'eqPreset' in changes)){
       setLibraryPreview(null);setPreviewMode('timeline');
     }
     return changed;
+  };
+  const clipTimingAtPlayhead=(clip:SequenceClip)=>{
+    const ov=(sequence.overlays||[]).find(o=>o.id===clip.id);
+    if(ov){
+      const dur=clipDuration(ov,sequence.fps);
+      return {offset:ov.offset,duration:dur,relTime:Math.max(0,Math.min(dur,playhead-ov.offset))};
+    }
+    const item=sequenceLayout(sequence.clips,sequence.fps).find(l=>l.clip.id===clip.id);
+    const dur=item?.duration??clipDuration(clip,sequence.fps);
+    const offset=item?.offset??0;
+    return {offset,duration:dur,relTime:Math.max(0,Math.min(dur,playhead-offset))};
+  };
+  const commitClipTransform=(clip:SequenceClip,next:{scale:number;x:number;y:number})=>{
+    const scale=Math.max(clipScaleRange.min,Math.min(clipScaleRange.max,Math.round(next.scale*100)/100));
+    const x=Math.max(clipPanRange.min,Math.min(clipPanRange.max,Math.round(next.x*10)/10));
+    const y=Math.max(clipPanRange.min,Math.min(clipPanRange.max,Math.round(next.y*10)/10));
+    if(clip.keyframes?.length){
+      const {relTime}=clipTimingAtPlayhead(clip);
+      patch(clip,{keyframes:upsertTransformKeyframe(clip.keyframes,{time:relTime,scale,x,y},sequence.fps)});
+    }else{
+      patch(clip,{scale,x,y});
+    }
+  };
+  const toggleKeyframeAtPlayhead=(clip:SequenceClip)=>{
+    const {relTime,duration:dur}=clipTimingAtPlayhead(clip);
+    const onKf=clip.keyframes?.some(k=>Math.abs(k.time-relTime)<=0.5/sequence.fps);
+    if(onKf){
+      patch(clip,{keyframes:removeTransformKeyframeAt(clip.keyframes,relTime,sequence.fps)});
+      return;
+    }
+    const cur=clipTransformAt(clip,relTime,dur);
+    let nextKfs=clip.keyframes;
+    if(!nextKfs?.length&&relTime>1/sequence.fps){
+      nextKfs=upsertTransformKeyframe(undefined,{time:0,scale:clip.scale??1,x:clip.x??0,y:clip.y??0},sequence.fps);
+    }
+    patch(clip,{keyframes:upsertTransformKeyframe(nextKfs,{time:relTime,...cur},sequence.fps)});
+  };
+  const resetClipTransform=(clip:SequenceClip,clearAll=false)=>{
+    if(clearAll||!clip.keyframes?.length){
+      patch(clip,{scale:1,x:0,y:0,keyframes:undefined});
+    }else{
+      const {relTime}=clipTimingAtPlayhead(clip);
+      patch(clip,{keyframes:upsertTransformKeyframe(clip.keyframes,{time:relTime,scale:1,x:0,y:0},sequence.fps)});
+    }
+  };
+  const applyColorPatch = (clip: SequenceClip, changes: Partial<ClipColor>) => {
+    const merged: ClipColor = { ...(clip.color || {}), ...changes };
+    if (!('preset' in changes) && merged.preset) merged.preset = undefined;
+    patch(clip, { color: hasClipColor(merged) ? merged : undefined });
+  };
+  const applyColorToAllV1 = (sourceColor?: ClipColor) => {
+    const nextColor = sourceColor && hasClipColor(sourceColor) ? structuredClone(sourceColor) : undefined;
+    const nextClips = sequence.clips.map((c) => (c.locked ? c : { ...c, color: nextColor }));
+    if (commit({ ...sequence, clips: nextClips })) {
+      setEditNotice(nextColor ? 'Applied color grade to all unlocked V1 clips.' : 'Cleared color grade on all unlocked V1 clips.');
+    }
+  };
+  const toggleTrackState = (trackKey: string, key: 'muted' | 'solo') => {
+    const current = sequence.trackStates?.[trackKey] || {};
+    const nextState = { ...current, [key]: !current[key] };
+    commit({ ...sequence, trackStates: { ...(sequence.trackStates || {}), [trackKey]: nextState } });
+  };
+  const addMarkerAt = (time = playhead) => {
+    const snapped = Math.max(0, Math.round(time * sequence.fps) / sequence.fps);
+    const existing = markers.find((m) => Math.abs(m.time - snapped) < 1 / sequence.fps);
+    if (existing) {
+      setActiveMarkerId(existing.id);
+      return;
+    }
+    const marker: TimelineMarker = {
+      id: createLocalId(),
+      time: snapped,
+      label: `Marker ${markers.length + 1}`,
+      color: 'amber',
+    };
+    if (commit({ ...sequence, markers: [...(sequence.markers || []), marker] })) {
+      setActiveMarkerId(marker.id);
+    }
+  };
+  const updateMarker = (id: string, changes: Partial<TimelineMarker>) => {
+    commit({
+      ...sequence,
+      markers: (sequence.markers || []).map((m) => (m.id === id ? { ...m, ...changes } : m)),
+    });
+  };
+  const removeMarker = (id: string) => {
+    commit({ ...sequence, markers: (sequence.markers || []).filter((m) => m.id !== id) });
+    if (activeMarkerId === id) setActiveMarkerId(null);
   };
   const move = (index:number,offset:number) => {
     const clips = [...sequence.clips];
@@ -341,32 +951,84 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
   };
   const split = () => {
     const audio=sequence.audio.find(c=>c.id===selected?.id);
-    if(!audio){commit({...sequence,clips:splitSequence(sequence.clips,playhead,sequence.fps)});return;}
-    if(audio.locked)return;
-    const at=Math.round((audio.start+playhead-audio.offset)*sequence.fps)/sequence.fps;
-    if(at<=audio.start||at>=audio.end)return;
-    commit({...sequence,audio:sequence.audio.flatMap(c=>c.id===audio.id?[{...c,end:at},{...c,id:createLocalId(),start:at,offset:c.offset+at-c.start}]:[c])});
+    if(audio){
+      if(audio.locked)return;
+      const at=Math.round((audio.start+playhead-audio.offset)*sequence.fps)/sequence.fps;
+      if(at<=audio.start||at>=audio.end)return;
+      commit({...sequence,audio:sequence.audio.flatMap(c=>c.id===audio.id?[{...c,end:at,fadeOut:undefined},{...c,id:createLocalId(),start:at,offset:c.offset+at-c.start,fadeIn:undefined}]:[c])});
+      return;
+    }
+    const overlay=(sequence.overlays||[]).find(c=>c.id===selected?.id);
+    if(overlay){
+      if(overlay.locked)return;
+      const at=Math.round((overlay.start+(playhead-overlay.offset)*clipSpeed(overlay))*sequence.fps)/sequence.fps;
+      if(at<=overlay.start||at>=overlay.end)return;
+      const leftDur=Math.round(((at-overlay.start)/clipSpeed(overlay))*sequence.fps)/sequence.fps;
+      commit({...sequence,overlays:(sequence.overlays||[]).flatMap(c=>c.id===overlay.id?[{...c,end:at,fadeOut:undefined},{...c,id:createLocalId(),start:at,offset:c.offset+leftDur,fadeIn:undefined}]:[c])});
+      return;
+    }
+    commit({...sequence,clips:splitSequence(sequence.clips,playhead,sequence.fps)});
   };
-  const remove=()=>{if(selected&&!selected.locked)commit({...sequence,clips:sequence.clips.filter(c=>c.id!==selected.id),audio:sequence.audio.filter(c=>c.id!==selected.id)});setContextMenu(null);};
+  const remove=()=>{
+    if(activeSelectedSet.size>1){
+      const lockedSet=new Set([...sequence.clips,...(sequence.overlays||[]),...sequence.audio,...(sequence.titles||[])].filter(c=>c.locked).map(c=>c.id));
+      const toRemove=new Set([...activeSelectedSet].filter(id=>!lockedSet.has(id)));
+      if(toRemove.size){
+        commit({
+          ...sequence,
+          clips:sequence.clips.filter(c=>!toRemove.has(c.id)),
+          overlays:(sequence.overlays||[]).filter(c=>!toRemove.has(c.id)),
+          audio:sequence.audio.filter(c=>!toRemove.has(c.id)),
+          titles:(sequence.titles||[]).filter(c=>!toRemove.has(c.id)),
+        });
+        setSelectedIds([]);
+      }
+      setContextMenu(null);
+      return;
+    }
+    if(selected&&!selected.locked){
+      commit({...sequence,clips:sequence.clips.filter(c=>c.id!==selected.id),overlays:(sequence.overlays||[]).filter(c=>c.id!==selected.id),audio:sequence.audio.filter(c=>c.id!==selected.id)});
+      setSelectedIds([]);
+    }
+    setContextMenu(null);
+  };
   const copy=()=>{if(selected){setClipboard(structuredClone(selected));setEditNotice('Clip copied. Paste inserts at the playhead.');}setContextMenu(null);};
   const paste=()=>{
     if(!clipboard||!assets.some(a=>a.id===clipboard.assetId))return;
     const clip={...clipboard,id:createLocalId(),locked:false};
+    const clipAsset=assets.find(a=>a.id===clipboard.assetId);
     let pasted=false;
-    if('offset' in clipboard)pasted=commit({...sequence,audio:[...sequence.audio,{...clip,offset:playhead,muted:Boolean((clipboard as any).muted)}]});
-    else{
+    if(clipAsset?.kind==='audio'||('muted' in clipboard&&'offset' in clipboard&&!('opacity' in clipboard)&&!sequence.overlays?.some(o=>o.id===clipboard.id))){
+      pasted=commit({...sequence,audio:[...sequence.audio,{...clip,offset:playhead,muted:Boolean((clipboard as any).muted)}]});
+    }else if('offset' in clipboard){
+      pasted=commit({...sequence,overlays:[...(sequence.overlays||[]),{...(clip as SequenceOverlay),offset:playhead}]});
+    }else{
       const layout=sequenceLayout(sequence.clips,sequence.fps);
       const boundary=layout.findIndex(c=>Math.abs(c.offset-playhead)<1e-6);
       const inside=layout.findIndex(c=>playhead>c.offset&&playhead<c.offset+c.duration-1e-6);
       const clips=inside>=0&&boundary<0?splitSequence(sequence.clips,playhead,sequence.fps):[...sequence.clips];
       if(clips===sequence.clips){setEditNotice('Paste at a clip boundary, or unlock the clip before inserting inside it.');setContextMenu(null);return;}
-      clips.splice(boundary>=0?boundary:inside>=0?inside+1:clips.length,0,clip);
+      clips.splice(boundary>=0?boundary:inside>=0?inside+1:clips.length,0,{...clip,transitionIn:undefined});
       pasted=commit({...sequence,clips});
     }
     if(pasted){setPreviewId(clip.id);setInspectorOpen(true);setLibraryPreview(null);}
     setContextMenu(null);
   };
-  const addAt=async(asset:ProductionAsset,beforeId?:string)=>{
+  const addOverlayAt=async(asset:ProductionAsset,offset=playhead,track=0)=>{
+    if(asset.kind!=='video'&&asset.kind!=='image'){setEditNotice('Video tracks only accept video or image assets.');return;}
+    const token=generation.current;
+    const dur=asset.kind==='image'?5:asset.metadata.duration??(await readMediaMetadata(asset.url,asset.kind))?.duration;
+    if(token!==generation.current)return;
+    if(!dur||!Number.isFinite(dur)){setEditNotice(`Cannot read the duration of ${asset.name}. The clip was not added.`);return;}
+    const ov:SequenceOverlay={id:createLocalId(),assetId:asset.id,start:0,end:Math.min(dur,3600),volume:1,offset:Math.max(0,Math.round(offset*sequence.fps)/sequence.fps),opacity:1,track};
+    const nextSeq:Sequence={
+      ...sequence,
+      overlays:[...(sequence.overlays||[]),ov],
+      ...(track>=0?{overlayTrackCount:Math.max(overlayTracks,track+1)}:{underlayTrackCount:Math.max(underlayTracks,-track)}),
+    };
+    if(commit(nextSeq)){setPreviewId(ov.id);setInspectorOpen(true);setLibraryPreview(null);setPreviewMode('timeline');}
+  };
+  const addAt=async(asset:ProductionAsset,beforeId?:string,audioTrack=0,audioOffset?:number)=>{
     if(asset.kind==='archive'){setEditNotice('3D archives are not timeline clips.');return;}
     const token=generation.current;
     const duration=asset.kind==='image'?5:asset.metadata.duration??(await readMediaMetadata(asset.url,asset.kind))?.duration;
@@ -374,32 +1036,147 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
     if(!duration||!Number.isFinite(duration)){setEditNotice(`Cannot read the duration of ${asset.name}. The clip was not added.`);return;}
     const clip={id:createLocalId(),assetId:asset.id,start:0,end:Math.min(duration,3600),volume:1};
     let added=false;
-    if(asset.kind==='audio')added=commit({...sequence,audio:[...sequence.audio,{...clip,offset:playhead,muted:false}]});
+    if(asset.kind==='audio')added=commit({...sequence,audio:[...sequence.audio,{...clip,offset:audioOffset??playhead,muted:false,track:audioTrack}]});
     else{const clips=[...sequence.clips];const at=clips.findIndex(c=>c.id===beforeId);clips.splice(at<0?clips.length:at,0,clip);added=commit({...sequence,clips});}
     if(added){setPreviewId(clip.id);setInspectorOpen(true);setLibraryPreview(null);setPreviewMode('timeline');}
   };
-  const drop=(event:React.DragEvent,beforeId?:string)=>{
+  const addSharedAt=async(shared:SharedAsset,beforeId?:string,audioTrack=0,audioOffset?:number,toOverlay=false,overlayTrack=0)=>{
+    if(shared.kind==='archive'){setEditNotice('3D archives are not timeline clips.');return;}
+    const attached = await attachSharedAsset(shared);
+    if(attached){
+      if(toOverlay) await addOverlayAt(attached, audioOffset??playhead, overlayTrack);
+      else await addAt(attached, beforeId, audioTrack, audioOffset);
+    }
+  };
+  const drop=(event:React.DragEvent,beforeId?:string,audioTrack=0,toOverlay=false,overlayTrack=0)=>{
     event.preventDefault();event.stopPropagation();
+    const dropOffset = timelineCanvas.current ? Math.max(0, Math.round(((event.clientX - timelineCanvas.current.getBoundingClientRect().left) / zoom) * sequence.fps) / sequence.fps) : playhead;
+    const sharedId=event.dataTransfer.getData('application/x-mediakie-shared-asset');
+    if(sharedId){
+      const shared=sharedAssets.find(a=>a.id===sharedId);
+      if(shared)void addSharedAt(shared,beforeId,audioTrack,shared.kind==='audio'||toOverlay?dropOffset:undefined,toOverlay,overlayTrack);
+      return;
+    }
     const asset=assets.find(a=>a.id===event.dataTransfer.getData('application/x-mediakie-asset'));
-    if(asset){void addAt(asset,beforeId);return;}
+    if(asset){
+      if(toOverlay)void addOverlayAt(asset,dropOffset,overlayTrack);
+      else void addAt(asset,beforeId,audioTrack,asset.kind==='audio'?dropOffset:undefined);
+      return;
+    }
+    if(toOverlay)return;
     const id=event.dataTransfer.getData('application/x-mediakie-clip');const source=sequence.clips.find(c=>c.id===id);
     if(!source||source.locked||id===beforeId)return;
     const clips=sequence.clips.filter(c=>c.id!==id);const at=clips.findIndex(c=>c.id===beforeId);clips.splice(at<0?clips.length:at,0,source);commit({...sequence,clips});
   };
-  const editTools=<>
-    <button className={button} disabled={!selected} aria-keyshortcuts="Meta+C Control+C" title="Copy clip (⌘/Ctrl+C)" onClick={copy}>Copy clip</button>
-    <button className={button} disabled={!selected||selected.locked} aria-keyshortcuts="Meta+X Control+X" title="Cut clip (⌘/Ctrl+X)" onClick={()=>{copy();remove();}}>Cut clip</button>
-    <button className={button} disabled={!clipboard} aria-keyshortcuts="Meta+V Control+V" title="Paste clip (⌘/Ctrl+V)" onClick={paste}>Paste clip</button>
-    <button className={button} disabled={!selected||selected.locked} aria-keyshortcuts="Delete Backspace" title="Remove clip (Delete / Backspace)" onClick={remove}>Remove clip</button>
-    <button className={button} disabled={!selected} onClick={()=>{if(selected)patch(selected,{locked:!selected.locked});setContextMenu(null);}}>{selected?.locked?'Unlock clip':'Lock clip'}</button>
+  const extractAudioForClip=async(clip:SequenceClip,asset:ProductionAsset)=>{
+    if(mvToolBusy||asset.kind!=='video')return;
+    setMvToolBusy('Extracting audio…');setEditNotice('');
+    try{
+      const res=await fetch(`/api/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(asset.id)}/extract-audio`,{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision}),
+      });
+      const next=await res.json();
+      if(!res.ok)throw new Error(next.error||'Audio extraction failed');
+      onAssetsChanged?.(next);
+      const extractedId=next.extractedAssetId;
+      const targetTrack=sequence.audio.some(a=>audioTrackIndex(a)===0)?1:0;
+      const ov=(sequence.overlays||[]).find(o=>o.id===clip.id);
+      const v1Item=sequenceLayout(sequence.clips,sequence.fps).find(l=>l.clip.id===clip.id);
+      const clipOffset=ov?ov.offset:v1Item?.offset??0;
+      const newAudio:SequenceAudio={id:createLocalId(),assetId:extractedId,start:clip.start,end:clip.end,offset:clipOffset,volume:clip.volume,muted:false,track:targetTrack};
+      if(commit({
+        ...sequence,
+        audioTrackCount:Math.max(trackCount,targetTrack+1),
+        audio:[...sequence.audio,newAudio],
+        clips:sequence.clips.map(c=>c.id===clip.id?{...c,muted:true}:c),
+        overlays:(sequence.overlays||[]).map(o=>o.id===clip.id?{...o,muted:true}:o),
+      })){
+        select(newAudio.id);
+      }
+      setEditNotice(`Extracted audio to Track A${targetTrack+1} and muted source clip — drag it freely on the timeline.`);
+    }catch(error:any){setEditNotice(error?.message||'Unable to extract audio');}
+    finally{setMvToolBusy('');}
+  };
+  const syncClipToMaster=async(clip:SequenceClip,asset:ProductionAsset)=>{
+    const master=sequence.audio.find(a=>audioTrackIndex(a)===0)??sequence.audio[0];
+    const masterAsset=master?assets.find(a=>a.id===master.assetId):undefined;
+    if(mvToolBusy||!master||!masterAsset||asset.kind!=='video')return;
+    setMvToolBusy('Syncing audio to master…');setEditNotice('');
+    try{
+      const res=await fetch('/api/media/sync-audio',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({referenceUrl:masterAsset.url,clipUrl:asset.url,refStart:master.start,refDuration:master.end-master.start,clipStart:clip.start,clipDuration:clip.end-clip.start}),
+      });
+      const body=await res.json();
+      if(!res.ok)throw new Error(body.error||'Sync failed');
+      const rawOffset=Math.round((master.offset+Number(body.offsetSeconds))*sequence.fps)/sequence.fps;
+      let finalOffset=rawOffset, finalStart=clip.start;
+      if(rawOffset<0){
+        finalStart=Math.min(clip.end-1/sequence.fps,clip.start+(-rawOffset)*clipSpeed(clip));
+        finalOffset=0;
+      }
+      const existingOverlay=(sequence.overlays||[]).find(o=>o.id===clip.id);
+      if(existingOverlay){
+        commit({...sequence,overlays:(sequence.overlays||[]).map(o=>o.id===clip.id?{...o,offset:finalOffset,start:finalStart,muted:true}:o)});
+      }else{
+        const promoted:SequenceOverlay={...clip,id:createLocalId(),transitionIn:undefined,locked:false,offset:finalOffset,start:finalStart,muted:true,opacity:1};
+        commit({...sequence,overlays:[...(sequence.overlays||[]),promoted]});
+        setPreviewId(promoted.id);
+      }
+      setEditNotice(`Synced clip on V2 at ${timelineTimecode(finalOffset,sequence.fps)} (${Math.round((body.confidence||0)*100)}% match) and muted clip audio.`);
+    }catch(error:any){setEditNotice(error?.message||'Unable to sync clip audio');}
+    finally{setMvToolBusy('');}
+  };
+  const detectBeatsForAudio=async(audioClip:SequenceAudio,asset:ProductionAsset)=>{
+    if(mvToolBusy)return;
+    setMvToolBusy('Detecting beats…');setEditNotice('');
+    try{
+      const res=await fetch('/api/media/beats?url='+encodeURIComponent(asset.url));
+      const body=await res.json();
+      if(!res.ok)throw new Error(body.error||'Beat detection failed');
+      const beats:number[]=Array.isArray(body.beats)?body.beats:[];
+      const existing=sequence.markers||[];
+      const added:TimelineMarker[]=[];
+      for(const beat of beats){
+        if(beat<audioClip.start-1e-4||beat>audioClip.end+1e-4)continue;
+        const timelineTime=Math.max(0,Math.round((audioClip.offset+(beat-audioClip.start))*sequence.fps)/sequence.fps);
+        if(existing.some(m=>Math.abs(m.time-timelineTime)<0.15)||added.some(m=>Math.abs(m.time-timelineTime)<0.15))continue;
+        added.push({id:createLocalId(),time:timelineTime,label:`Beat ${existing.length+added.length+1}`,color:'sky'});
+      }
+      if(!added.length){setEditNotice(`Detected ${body.bpm||'—'} BPM (markers already cover these beats).`);return;}
+      commit({...sequence,markers:[...existing,...added]});
+      setEditNotice(`Added ${added.length} beat markers (~${body.bpm||'—'} BPM).`);
+    }catch(error:any){setEditNotice(error?.message||'Unable to detect beats');}
+    finally{setMvToolBusy('');}
+  };
+
+  const editTools=(iconOnly = false)=> <>
+    <button type="button" className={iconOnly?iconBtn:button} disabled={!selected} aria-label="Copy clip" aria-keyshortcuts="Meta+C Control+C" title="Copy clip (⌘/Ctrl+C)" onClick={copy}>
+      <Copy size={13}/>{!iconOnly && <span>Copy clip</span>}
+    </button>
+    <button type="button" className={iconOnly?iconBtn:button} disabled={!selected||selected.locked} aria-label="Cut clip" aria-keyshortcuts="Meta+X Control+X" title="Cut clip (⌘/Ctrl+X)" onClick={()=>{copy();remove();}}>
+      <Scissors size={13} className="opacity-80"/>{!iconOnly && <span>Cut clip</span>}
+    </button>
+    <button type="button" className={iconOnly?iconBtn:button} disabled={!clipboard} aria-label="Paste clip" aria-keyshortcuts="Meta+V Control+V" title="Paste clip (⌘/Ctrl+V)" onClick={paste}>
+      <ClipboardPaste size={13}/>{!iconOnly && <span>Paste clip</span>}
+    </button>
+    <button type="button" className={iconOnly?iconBtn:button} disabled={!selected} aria-label={selected?.locked?'Unlock clip':'Lock clip'} title={selected?.locked?'Unlock clip':'Lock clip'} onClick={()=>{if(selected)patch(selected,{locked:!selected.locked});setContextMenu(null);}}>
+      {selected?.locked?<Unlock size={13}/>:<Lock size={13}/>}{!iconOnly && <span>{selected?.locked?'Unlock clip':'Lock clip'}</span>}
+    </button>
+    <button type="button" className={`${iconOnly?iconBtn:button} hover:text-red-300`} disabled={!selected||selected.locked} aria-label="Remove clip" aria-keyshortcuts="Delete Backspace" title="Remove clip (Delete / Backspace)" onClick={remove}>
+      <Trash2 size={13}/>{!iconOnly && <span>Remove clip</span>}
+    </button>
   </>;
+
   const trimFields = (clip:SequenceClip) => (['start','end'] as const).map(key=>
-    <label className="text-xs capitalize" key={key}>{key}<input className={`${field} mt-1 block w-16`}
+    <label className="text-[11px] capitalize text-neutral-400" key={key}>{key}<input className={`${field} mt-1 block w-full font-mono`}
       type="number" disabled={clip.locked} min={0} step="any" value={clip[key]}
       onChange={event=>{if(event.target.value==='')return;const value=Number(event.target.value);patch(clip,trimClip(clip,key,value,assets.find(a=>a.id===clip.assetId)?.metadata.duration||3600,sequence.fps));}}/></label>);
 
   const selectedIndex=sequence.clips.findIndex(c=>c.id===selected?.id);
+  const selectedOverlay=(sequence.overlays||[]).find(c=>c.id===selected?.id);
   const selectedAudio=sequence.audio.find(c=>c.id===selected?.id);
+  const isVisualClip=selectedIndex>=0||Boolean(selectedOverlay);
   const trimHandles=(clip:SequenceClip,left:number,width:number,sourceDuration:number)=>{
     if(clip.id!==selected?.id||clip.locked||width<16)return null;
     return (['start','end'] as const).map(edge=>{
@@ -408,13 +1185,18 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
       const apply=(delta:number)=>{
         const next=trimClip(clip,edge,clip[edge]+delta*clipSpeed(clip),sourceDuration,sequence.fps);
         const audio=sequence.audio.find(c=>c.id===clip.id);
+        const ov=(sequence.overlays||[]).find(c=>c.id===clip.id);
         if(audio&&edge==='start'){
           const start=Math.max(0,audio.start-audio.offset,next.start);
           commit({...sequence,audio:sequence.audio.map(c=>c.id===audio.id?{...c,start,offset:audio.offset+start-audio.start}:c)});
+        }else if(ov&&edge==='start'){
+          const start=Math.max(0,ov.start-ov.offset*clipSpeed(ov),next.start);
+          const dTimeline=Math.round(((start-ov.start)/clipSpeed(ov))*sequence.fps)/sequence.fps;
+          commit({...sequence,overlays:(sequence.overlays||[]).map(c=>c.id===ov.id?{...c,start,offset:Math.max(0,ov.offset+dTimeline)}:c)});
         }else patch(clip,next);
       };
       return <button key={edge} type="button" aria-label={`Drag trim ${edge} (arrow keys adjust one frame)`}
-        className="absolute inset-y-2 z-[21] w-2 cursor-ew-resize touch-none rounded bg-white/70 hover:bg-white focus-visible:bg-white"
+        className="absolute inset-y-2 z-[21] w-2 cursor-ew-resize touch-none rounded bg-white/80 hover:bg-white focus-visible:bg-white"
         style={{left:boundary-(edge==='end'?8:0)}}
         onPointerDown={e=>{if(e.button!==0)return;e.currentTarget.setPointerCapture(e.pointerId);trimDrag.current={x:e.clientX,scroll:scroll()};setTrimGuide(boundary);}}
         onPointerMove={e=>{const drag=trimDrag.current;if(!drag||!e.currentTarget.hasPointerCapture(e.pointerId))return;const next=trimClip(clip,edge,clip[edge]+(e.clientX-drag.x+scroll()-drag.scroll)/zoom*clipSpeed(clip),sourceDuration,sequence.fps);setTrimGuide(boundary+(next[edge]-clip[edge])/clipSpeed(clip)*zoom);}}
@@ -424,50 +1206,376 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
       />;
     });
   };
-  const inspector=selected&&<aside aria-label="Clip inspector" className="h-full min-h-0 min-w-0 space-y-3 overflow-y-auto rounded-lg border border-neutral-800 bg-neutral-900/60 p-3">
-    <div className="flex items-center justify-between gap-2"><h3 className="truncate text-sm font-medium">{preview?.name||'Clip details'}</h3><button className="text-neutral-400" aria-label="Close clip inspector" onClick={()=>setInspectorOpen(false)}>×</button></div>
-    {selectedIndex>=0&&<div className="space-y-2 border-t border-neutral-700 pt-2">
-      <div className="flex items-center justify-between gap-2"><h4 className="text-xs font-medium">Clip Effects</h4><button className={button} disabled={selected.locked||(!selected.flipX&&!selected.flipY&&clipSpeed(selected)===1)} aria-label="Reset clip effects" onClick={()=>patch(selected,{speed:1,flipX:false,flipY:false})}>Reset</button></div>
+
+  const hasClipEffects = Boolean(
+    selected && (
+      selected.flipX ||
+      selected.flipY ||
+      clipSpeed(selected) !== 1 ||
+      (selected.scale ?? 1) !== 1 ||
+      (selected.x ?? 0) !== 0 ||
+      (selected.y ?? 0) !== 0 ||
+      (selected.fadeIn ?? 0) > 0 ||
+      (selected.fadeOut ?? 0) > 0 ||
+      Boolean(selected.motion && selected.motion !== 'none') ||
+      Boolean(selected.keyframes?.length)
+    )
+  );
+  const fadeFields = (clip: SequenceClip) => (
+    <div className="grid grid-cols-2 gap-2">
+      <label className="text-[11px] text-neutral-400">
+        Fade in (s)
+        <input
+          aria-label="Fade in"
+          className={`${field} mt-1 block w-full font-mono`}
+          type="number"
+          disabled={clip.locked}
+          min={clipFadeRange.min}
+          max={clipFadeRange.max}
+          step={0.1}
+          value={clip.fadeIn ?? 0}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            if (Number.isFinite(v)) patch(clip, { fadeIn: Math.max(clipFadeRange.min, Math.min(clipFadeRange.max, v)) });
+          }}
+        />
+      </label>
+      <label className="text-[11px] text-neutral-400">
+        Fade out (s)
+        <input
+          aria-label="Fade out"
+          className={`${field} mt-1 block w-full font-mono`}
+          type="number"
+          disabled={clip.locked}
+          min={clipFadeRange.min}
+          max={clipFadeRange.max}
+          step={0.1}
+          value={clip.fadeOut ?? 0}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            if (Number.isFinite(v)) patch(clip, { fadeOut: Math.max(clipFadeRange.min, Math.min(clipFadeRange.max, v)) });
+          }}
+        />
+      </label>
+    </div>
+  );
+
+  const inspector=selected&&<aside aria-label="Clip inspector" className="studio-scroll h-full min-h-0 min-w-0 space-y-2.5 overflow-y-auto rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3">
+    <div className="flex items-center justify-between gap-2 border-b border-neutral-800 pb-2">
+      <h3 className="truncate text-sm font-semibold text-neutral-100">{preview?.name||'Clip details'}</h3>
+      <button type="button" className="rounded p-1 text-neutral-400 hover:bg-neutral-800 hover:text-white" aria-label="Close clip inspector" onClick={()=>setInspectorOpen(false)}>×</button>
+    </div>
+    {isVisualClip&&<div role="group" aria-label="Inspector section" className="grid grid-cols-2 rounded-lg border border-neutral-800 bg-neutral-950/80 p-0.5 text-[11px]">
+      <button type="button" aria-pressed={inspectorTab==='edit'} onClick={()=>setInspectorTab('edit')} className={`rounded-md py-1 font-medium transition-colors ${inspectorTab==='edit'?'bg-violet-600 text-white':'text-neutral-400 hover:text-neutral-200'}`}>Edit</button>
+      <button type="button" aria-pressed={inspectorTab==='color'} onClick={()=>setInspectorTab('color')} className={`inline-flex items-center justify-center gap-1 rounded-md py-1 font-medium transition-colors ${inspectorTab==='color'?'bg-violet-600 text-white':'text-neutral-400 hover:text-neutral-200'}`}>
+        <Palette size={11}/>Color{hasClipColor(selected.color)&&<span className="h-1.5 w-1.5 rounded-full bg-amber-300" aria-label="Has color grade"/>}
+      </button>
+    </div>}
+    {isVisualClip&&inspectorTab==='color'?<div data-testid="color-inspector" className="space-y-3">
+      <div className="space-y-2 rounded-lg border border-neutral-800/80 bg-neutral-950/50 p-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <h4 className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">Look Presets</h4>
+          <button type="button" className={button} disabled={selected.locked||!hasClipColor(selected.color)} aria-label="Reset color" onClick={()=>patch(selected,{color:undefined})}>Reset color</button>
+        </div>
+        <div className="flex items-center justify-between gap-2 border-b border-neutral-800/80 pb-2 text-xs">
+          <span className="text-neutral-300">Compare original</span>
+          <ToggleSwitch label="Compare original" checked={bypassColorPreview} onChange={setBypassColorPreview}/>
+        </div>
+        <div className="grid grid-cols-2 gap-1.5">
+          {COLOR_PRESETS.map(preset=>{
+            const active=(selected.color?.preset||'natural')===preset.id&&(!preset.values.preset||hasClipColor(selected.color));
+            return <button key={preset.id} type="button" disabled={selected.locked} onClick={()=>patch(selected,{color:hasClipColor(preset.values)?{...preset.values}:undefined})}
+              className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 text-left text-[11px] transition-colors ${active?'border-violet-400 bg-violet-500/20 text-violet-100':'border-neutral-800 bg-neutral-900/70 text-neutral-300 hover:border-neutral-600'}`}>
+              <span className="h-4 w-4 shrink-0 rounded border border-white/20" style={{background:preset.swatch}}/>
+              <span className="truncate font-medium">{preset.name}</span>
+            </button>;
+          })}
+        </div>
+      </div>
+      <div className="space-y-2 rounded-lg border border-neutral-800/80 bg-neutral-950/50 p-2.5">
+        <h4 className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">Tone & Color</h4>
+        {([
+          ['exposure','Exposure',clipColorBipolarRange,''],
+          ['contrast','Contrast',clipColorBipolarRange,''],
+          ['saturation','Saturation',clipColorBipolarRange,''],
+          ['temperature','Temperature',clipColorBipolarRange,''],
+          ['tint','Tint',clipColorBipolarRange,''],
+          ['hue','Hue',clipHueRange,'°'],
+        ] as const).map(([key,label,range,unit])=>{
+          const val=selected.color?.[key]??0;
+          return <label key={key} className="block text-[11px] text-neutral-300">
+            <span className="flex justify-between"><span>{label}</span><span className="font-mono text-violet-200">{val>0&&range.min<0?`+${val}`:val}{unit}</span></span>
+            <input aria-label={label} className="mt-0.5 w-full accent-violet-500" type="range" disabled={selected.locked} min={range.min} max={range.max} step={range.step} value={val} onDoubleClick={()=>{if(!selected.locked)applyColorPatch(selected,{[key]:0});}} onChange={e=>applyColorPatch(selected,{[key]:Number(e.target.value)})}/>
+          </label>;
+        })}
+      </div>
+      <div className="space-y-2 rounded-lg border border-neutral-800/80 bg-neutral-950/50 p-2.5">
+        <h4 className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">Visual FX</h4>
+        {([
+          ['vignette','Vignette',clipColorPositiveRange,''],
+          ['sharpen','Sharpen',clipColorPositiveRange,''],
+          ['blur','Blur',clipBlurRange,'px'],
+          ['grain','Film Grain',clipColorPositiveRange,''],
+        ] as const).map(([key,label,range,unit])=>{
+          const val=selected.color?.[key]??0;
+          return <label key={key} className="block text-[11px] text-neutral-300">
+            <span className="flex justify-between"><span>{label}</span><span className="font-mono text-violet-200">{val}{unit}</span></span>
+            <input aria-label={label} className="mt-0.5 w-full accent-violet-500" type="range" disabled={selected.locked} min={range.min} max={range.max} step={range.step} value={val} onDoubleClick={()=>{if(!selected.locked)applyColorPatch(selected,{[key]:0});}} onChange={e=>applyColorPatch(selected,{[key]:Number(e.target.value)})}/>
+          </label>;
+        })}
+      </div>
+      {sequence.clips.length>1&&<button type="button" className={`${button} w-full justify-center`} aria-label="Apply color to all clips" onClick={()=>applyColorToAllV1(selected.color)}>Apply grade to all V1 clips</button>}
+    </div>:<>
+    {isVisualClip&&<div className="space-y-2.5 rounded-lg border border-neutral-800/80 bg-neutral-950/50 p-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <h4 className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">Clip Effects</h4>
+        <button type="button" className={button} disabled={selected.locked||!hasClipEffects} aria-label="Reset clip effects" onClick={()=>patch(selected,{speed:1,flipX:false,flipY:false,scale:1,x:0,y:0,fadeIn:0,fadeOut:0,motion:undefined,keyframes:undefined})}>Reset</button>
+      </div>
       {preview?.kind==='video'?<ClipValueSlider key={selected.id+'-speed'} label="Clip speed" value={clipSpeed(selected)} range={clipSpeedRange} centerNormal unit="×" disabled={selected.locked} onCommit={speed=>patch(selected,{speed})} detail={speed=>`Timeline duration · ${clipDuration({...selected,speed},sequence.fps).toFixed(2)} s`}/>:<p className="text-xs text-neutral-400">Timeline duration · {clipDuration(selected,sequence.fps).toFixed(2)} s</p>}
-      <div className="flex flex-wrap gap-2">
-        <button className={`${button} ${selected.flipX?'border-violet-400 bg-violet-500/20 text-violet-100':''}`} aria-label="Flip horizontal" aria-pressed={!!selected.flipX} disabled={selected.locked} onClick={()=>patch(selected,{flipX:!selected.flipX})}>↔ Flip H</button>
-        <button className={`${button} ${selected.flipY?'border-violet-400 bg-violet-500/20 text-violet-100':''}`} aria-label="Flip vertical" aria-pressed={!!selected.flipY} disabled={selected.locked} onClick={()=>patch(selected,{flipY:!selected.flipY})}>↕ Flip V</button>
+      <div className="grid grid-cols-2 gap-1.5">
+        <button type="button" className={`${button} ${selected.flipX?'border-violet-400 bg-violet-500/20 text-violet-100':''}`} aria-label="Flip horizontal" aria-pressed={!!selected.flipX} disabled={selected.locked} onClick={()=>patch(selected,{flipX:!selected.flipX})}>↔ Flip H</button>
+        <button type="button" className={`${button} ${selected.flipY?'border-violet-400 bg-violet-500/20 text-violet-100':''}`} aria-label="Flip vertical" aria-pressed={!!selected.flipY} disabled={selected.locked} onClick={()=>patch(selected,{flipY:!selected.flipY})}>↕ Flip V</button>
+      </div>
+      <div className="space-y-2 border-t border-neutral-800/80 pt-2">
+        {(()=>{
+          const timing=clipTimingAtPlayhead(selected);
+          const curTransform=transformDraft?.id===selected.id?transformDraft:clipTransformAt(selected,timing.relTime,timing.duration);
+          const kfs=selected.keyframes?[...selected.keyframes].sort((a,b)=>a.time-b.time):[];
+          const hasKfHere=kfs.some(k=>Math.abs(k.time-timing.relTime)<=0.5/sequence.fps);
+          const prevKf=[...kfs].reverse().find(k=>k.time<timing.relTime-0.5/sequence.fps);
+          const nextKf=kfs.find(k=>k.time>timing.relTime+0.5/sequence.fps);
+          return <>
+            <div className="flex items-center justify-between gap-1 text-xs">
+              <span className="font-medium text-neutral-300">Scale · <span className="font-mono text-violet-200">{Math.round(curTransform.scale*100)}%</span></span>
+              <div className="flex gap-1">
+                <button type="button" className={`rounded border px-1.5 py-0.5 text-[10px] ${canvasEditMode?'border-violet-400 bg-violet-500/25 text-violet-100':'border-neutral-700/80 text-neutral-300 hover:bg-neutral-800'}`} onClick={()=>{setCanvasEditMode(v=>!v);seek(timing.offset+timing.relTime);}} title="Drag & resize directly on monitor canvas"><Move size={10} className="inline mr-0.5"/>Canvas</button>
+                <button type="button" className="rounded border border-neutral-700/80 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:bg-neutral-800" disabled={selected.locked} onClick={()=>commitClipTransform(selected,{scale:1,x:0,y:0})}>Fit</button>
+                <button type="button" className="rounded border border-neutral-700/80 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:bg-neutral-800" disabled={selected.locked} onClick={()=>commitClipTransform(selected,{scale:1.35,x:curTransform.x,y:curTransform.y})}>Fill</button>
+              </div>
+            </div>
+            <input aria-label="Clip scale" className="w-full accent-violet-500" type="range" disabled={selected.locked} min={clipScaleRange.min} max={clipScaleRange.max} step={clipScaleRange.step} value={curTransform.scale} onChange={e=>commitClipTransform(selected,{scale:Number(e.target.value),x:curTransform.x,y:curTransform.y})}/>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="text-[11px] text-neutral-400">Pan X (%)<input aria-label="Position X" className={`${field} mt-1 block w-full font-mono`} type="number" disabled={selected.locked} min={clipPanRange.min} max={clipPanRange.max} step={1} value={curTransform.x} onChange={e=>{const v=Number(e.target.value);if(Number.isFinite(v))commitClipTransform(selected,{scale:curTransform.scale,x:v,y:curTransform.y});}}/></label>
+              <label className="text-[11px] text-neutral-400">Pan Y (%)<input aria-label="Position Y" className={`${field} mt-1 block w-full font-mono`} type="number" disabled={selected.locked} min={clipPanRange.min} max={clipPanRange.max} step={1} value={curTransform.y} onChange={e=>{const v=Number(e.target.value);if(Number.isFinite(v))commitClipTransform(selected,{scale:curTransform.scale,x:curTransform.x,y:v});}}/></label>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-1 rounded-md border border-neutral-800/80 bg-neutral-900/60 px-2 py-1.5 text-[11px]">
+              <button type="button" disabled={selected.locked} onClick={()=>toggleKeyframeAtPlayhead(selected)} aria-label="Toggle transform keyframe" aria-pressed={hasKfHere}
+                className={`rounded px-1.5 py-0.5 font-medium ${hasKfHere?'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/60':'bg-neutral-800 text-neutral-300 hover:text-white'}`}>
+                ◆ {hasKfHere?'Keyframe Set':'Add Keyframe'} {kfs.length?`(${kfs.length})`:''}
+              </button>
+              <div className="flex items-center gap-1">
+                {kfs.length>0&&<>
+                  <button type="button" className="rounded bg-neutral-800 px-1.5 py-0.5 text-[10px] text-neutral-300 disabled:opacity-35 hover:text-white" disabled={!prevKf} onClick={()=>{if(prevKf)seek(timing.offset+prevKf.time,true);}}>‹ ◆</button>
+                  <button type="button" className="rounded bg-neutral-800 px-1.5 py-0.5 text-[10px] text-neutral-300 disabled:opacity-35 hover:text-white" disabled={!nextKf} onClick={()=>{if(nextKf)seek(timing.offset+nextKf.time,true);}}>◆ ›</button>
+                  <button type="button" className="rounded px-1.5 py-0.5 text-[10px] text-rose-300 hover:bg-rose-500/15" disabled={selected.locked} onClick={()=>resetClipTransform(selected,true)}>Clear KFs</button>
+                </>}
+              </div>
+            </div>
+          </>;
+        })()}
+        {fadeFields(selected)}
+        <div className="border-t border-neutral-800/80 pt-2">
+          <label className="block text-[11px] text-neutral-400">
+            Camera motion
+            <select aria-label="Camera motion" className={`${field} mt-1 block w-full`} disabled={selected.locked} value={selected.motion||'none'} onChange={e=>patch(selected,{motion:e.target.value==='none'?undefined:(e.target.value as ClipMotionType)})}>
+              <option value="none">None (Static)</option>
+              <option value="zoom-in">Zoom In (Ken Burns)</option>
+              <option value="zoom-out">Zoom Out</option>
+              <option value="pan-left">Pan Left</option>
+              <option value="pan-right">Pan Right</option>
+            </select>
+          </label>
+        </div>
+        {selectedOverlay&&<div className="space-y-2 border-t border-neutral-800/80 pt-2">
+          <div className="grid grid-cols-2 gap-2">
+            <label className="text-[11px] text-neutral-400">Offset (s)<input aria-label="Overlay offset" className={`${field} mt-1 block w-full font-mono`} type="number" disabled={selectedOverlay.locked} min={0} step={0.1} value={selectedOverlay.offset} onChange={e=>{const v=Number(e.target.value);if(Number.isFinite(v))patch(selectedOverlay,{offset:Math.max(0,v)});}}/></label>
+            <label className="text-[11px] text-neutral-400">Video track
+              <select aria-label="Video track" className={`${field} mt-1 block w-full`} disabled={selectedOverlay.locked} value={overlayTrackIndex(selectedOverlay)} onChange={e=>{
+                const tr=Number(e.target.value);
+                commit({
+                  ...sequence,
+                  overlays:(sequence.overlays||[]).map(o=>o.id===selectedOverlay.id?{...o,track:tr}:o),
+                  ...(tr>=0?{overlayTrackCount:Math.max(overlayTracks,tr+1)}:{underlayTrackCount:Math.max(underlayTracks,-tr)}),
+                });
+              }}>
+                {Array.from({length:overlayTracks},(_,i)=>overlayTracks-1-i).map(t=><option key={t} value={t}>{videoTrackKey(t)}{t===0?' (B-Roll)':''} (Above V1)</option>)}
+                {Array.from({length:underlayTracks},(_,i)=>-(i+1)).map(t=><option key={t} value={t}>{videoTrackKey(t)} (Below V1)</option>)}
+              </select>
+            </label>
+          </div>
+          <label className="block text-[11px] text-neutral-400">Opacity · {Math.round((selectedOverlay.opacity??1)*100)}%<input aria-label="Overlay opacity" className="mt-1 w-full accent-indigo-500" type="range" disabled={selectedOverlay.locked} min={0} max={1} step={0.05} value={selectedOverlay.opacity??1} onChange={e=>patch(selectedOverlay,{opacity:Number(e.target.value)})}/></label>
+          <button type="button" className={button} disabled={selectedOverlay.locked} onClick={()=>{
+            const {offset:_o,opacity:_op,track:_t,...asV1}=selectedOverlay;
+            commit({...sequence,overlays:(sequence.overlays||[]).filter(o=>o.id!==selectedOverlay.id),clips:[...sequence.clips,asV1]});
+          }}><Layers size={12}/>Move to V1</button>
+        </div>}
+        {selectedIndex>0&&<div className="space-y-2 border-t border-neutral-800/80 pt-2">
+          <div className="flex items-center justify-between text-[11px] text-neutral-300">
+            <span className="font-medium">Transition In</span>
+            <span className="font-mono text-neutral-500">{selected.transitionIn?`${selected.transitionIn.duration.toFixed(1)}s`:'Cut'}</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <select aria-label="Transition type" className={field} disabled={selected.locked} value={selected.transitionIn?.type||'none'} onChange={e=>{
+              const val=e.target.value as ClipTransitionType;
+              patch(selected,{transitionIn:val==='none'?undefined:{type:val,duration:selected.transitionIn?.duration??0.5}});
+            }}>
+              <option value="none">Cut (None)</option>
+              <option value="crossfade">Crossfade</option>
+              <option value="fadeblack">Dip to Black</option>
+              <option value="wipeleft">Wipe Left</option>
+            </select>
+            <input aria-label="Transition duration" className={`${field} font-mono`} type="number" disabled={selected.locked||!selected.transitionIn} min={0.1} max={3} step={0.1} value={selected.transitionIn?.duration??0.5} onChange={e=>{
+              const v=Number(e.target.value);
+              if(selected.transitionIn&&Number.isFinite(v))patch(selected,{transitionIn:{...selected.transitionIn,duration:Math.max(0.1,Math.min(3,v))}});
+            }}/>
+          </div>
+        </div>}
+        {selectedIndex>=0&&<div className="flex flex-wrap gap-1.5 pt-1">
+          <button type="button" className={button} disabled={selected.locked} onClick={()=>{
+            const layoutItem=sequenceLayout(sequence.clips,sequence.fps)[selectedIndex];
+            const {transitionIn:_tr,offset:_of,...rest}=selected;
+            const ov:SequenceOverlay={...rest,offset:layoutItem?.offset??playhead,opacity:1,track:0};
+            commit({...sequence,clips:sequence.clips.filter(c=>c.id!==selected.id),overlays:[...(sequence.overlays||[]),ov]});
+          }}><Layers size={12}/>Move to V2</button>
+          <button type="button" className={button} disabled={selected.locked} onClick={()=>{
+            const layoutItem=sequenceLayout(sequence.clips,sequence.fps)[selectedIndex];
+            const {transitionIn:_tr,offset:_of,...rest}=selected;
+            const ov:SequenceOverlay={...rest,offset:layoutItem?.offset??playhead,opacity:1,track:-1};
+            commit({...sequence,underlayTrackCount:Math.max(underlayTracks,1),clips:sequence.clips.filter(c=>c.id!==selected.id),overlays:[...(sequence.overlays||[]),ov]});
+          }}><Layers size={12}/>Move Below (B1)</button>
+          {selected.offset!==undefined&&<button type="button" className={button} disabled={selected.locked} onClick={()=>patch(selected,{offset:undefined})}>Close gap</button>}
+        </div>}
       </div>
     </div>}
-    {preview?.kind!=='image'&&<ClipValueSlider key={selected.id+'-volume'} label="Clip volume" value={selected.volume} range={clipVolumeRange} displayScale={100} unit="%" disabled={selected.locked} onCommit={volume=>patch(selected,{volume})}/>}
-    {sourceDetails}
-    <div className="flex flex-wrap gap-2">{trimFields(selected)}</div>
-    {selectedIndex>0&&preview?.kind==='video'&&<div className="text-xs"><div className="flex items-center gap-2"><ToggleSwitch label="Auto Match Previous Clip" disabled={selected.locked} checked={selected.matchPrevious!==false} onChange={matchPrevious=>patch(selected,{matchPrevious})}/>Auto Match Previous Clip</div><span className="block text-neutral-400">Applies to Play Timeline and Export when the cut frames match.</span></div>}
-    {(['start','end'] as const).map(edge=><label key={edge} className="block text-xs">Trim {edge}<input aria-label={`Trim ${edge} of ${preview?.name||'clip'}`} className="mt-1 w-full accent-violet-500" disabled={selected.locked} type="range" step={clipSpeed(selected)/sequence.fps}
-      min={edge==='start'?0:selected.start+clipSpeed(selected)/sequence.fps} max={edge==='start'?Math.max(0,selected.end-clipSpeed(selected)/sequence.fps):preview?.metadata.duration||selected.end} value={selected[edge]}
-      onChange={event=>patch(selected,trimClip(selected,edge,Number(event.target.value),preview?.metadata.duration||selected.end,sequence.fps))}/></label>)}
-    {selectedAudio&&<><label className="block text-xs">Offset<input className={`${field} ml-2 w-24`} type="number" min={0} value={selectedAudio.offset} onChange={e=>commit({...sequence,audio:sequence.audio.map(c=>c.id===selected.id?{...c,offset:Math.max(0,Number(e.target.value))}:c)})}/></label><div className="flex items-center gap-2 text-xs"><ToggleSwitch label="Mute" checked={!!selectedAudio.muted} onChange={muted=>commit({...sequence,audio:sequence.audio.map(c=>c.id===selected.id?{...c,muted}:c)})}/> Mute</div></>}
-    <div className="flex flex-wrap gap-2">{selectedIndex>=0&&<><button className={button} disabled={selectedIndex===0} onClick={()=>move(selectedIndex,-1)} aria-label="Move clip up">↑</button><button className={button} disabled={selectedIndex===sequence.clips.length-1} onClick={()=>move(selectedIndex,1)} aria-label="Move clip down">↓</button><button className={button} onClick={()=>seek(sequenceLayout(sequence.clips,sequence.fps)[selectedIndex].offset)}>Go to start</button></>}
-      <button className={button} disabled={selected.locked} onClick={remove}>Remove</button>
+    {(preview?.kind!=='image')&&<div className="space-y-2 rounded-lg border border-neutral-800/80 bg-neutral-950/50 p-2.5">
+      <h4 className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">Audio</h4>
+      <ClipValueSlider key={selected.id+'-volume'} label="Clip volume" value={selected.volume} range={clipVolumeRange} displayScale={100} unit="%" disabled={selected.locked} onCommit={volume=>patch(selected,{volume})}/>
+      {isVisualClip&&<div className="space-y-2 pt-1">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="text-neutral-300">Mute clip</span>
+          <ToggleSwitch label="Mute clip" disabled={selected.locked} checked={!!selected.muted} onChange={muted=>patch(selected,{muted})}/>
+        </div>
+        {preview?.kind==='video'&&<div className="grid grid-cols-1 gap-1.5 border-t border-neutral-800/80 pt-2">
+          <button type="button" className={button} disabled={Boolean(mvToolBusy)||selected.locked} aria-label="Extract audio" onClick={()=>void extractAudioForClip(selected,preview)}>
+            <Music size={12}/>{mvToolBusy==='Extracting audio…'?'Extracting…':'Extract audio to Audio track'}
+          </button>
+          <button type="button" className={button} disabled={Boolean(mvToolBusy)||!sequence.audio.length||selected.locked} aria-label="Sync clip to master audio" title={sequence.audio.length?'Align clip to A1 Music using audio correlation':'Add master music to A1 first'} onClick={()=>void syncClipToMaster(selected,preview)}>
+            <Sparkles size={12}/>{mvToolBusy==='Syncing audio to master…'?'Syncing…':'Sync to A1 Music (B-Roll)'}
+          </button>
+        </div>}
+      </div>}
+      {selectedAudio&&<>
+        <div className="grid grid-cols-2 gap-2 pt-1">
+          <label className="text-[11px] text-neutral-400">Offset (s)<input className={`${field} mt-1 block w-full font-mono`} type="number" min={0} step={0.1} value={selectedAudio.offset} onChange={e=>commit({...sequence,audio:sequence.audio.map(c=>c.id===selected.id?{...c,offset:Math.max(0,Number(e.target.value))}:c)})}/></label>
+          <label className="text-[11px] text-neutral-400">Track<select aria-label="Audio track" className={`${field} mt-1 block w-full`} value={audioTrackIndex(selectedAudio)} onChange={e=>commit({...sequence,audio:sequence.audio.map(c=>c.id===selected.id?{...c,track:Number(e.target.value)}:c)})}>{Array.from({length:trackCount},(_,i)=><option key={i} value={i}>A{i+1}{i===0?' (Master)':''}</option>)}</select></label>
+        </div>
+        <label className="block text-[11px] text-neutral-400">
+          Audio EQ
+          <select aria-label="Audio EQ" className={`${field} mt-1 block w-full`} value={selectedAudio.eqPreset||'flat'} onChange={e=>commit({...sequence,audio:sequence.audio.map(c=>c.id===selected.id?{...c,eqPreset:e.target.value as AudioEqPreset}:c)})}>
+            <option value="flat">Flat (Original)</option>
+            <option value="voice">Voice Clarity</option>
+            <option value="bass">Warm Bass</option>
+            <option value="radio">Radio / Lo-Fi</option>
+          </select>
+        </label>
+        {fadeFields(selectedAudio)}
+        <div className="flex items-center justify-between gap-2 pt-1 text-xs"><span>Mute</span><ToggleSwitch label="Mute" checked={!!selectedAudio.muted} onChange={muted=>commit({...sequence,audio:sequence.audio.map(c=>c.id===selected.id?{...c,muted}:c)})}/></div>
+        {preview&&<button type="button" className={`${button} w-full justify-center`} disabled={Boolean(mvToolBusy)} aria-label="Detect beats" onClick={()=>void detectBeatsForAudio(selectedAudio,preview)}>
+          <Flag size={12}/>{mvToolBusy==='Detecting beats…'?'Detecting beats…':'Detect beats → Markers'}
+        </button>}
+      </>}
+    </div>}
+    <div className="space-y-2 rounded-lg border border-neutral-800/80 bg-neutral-950/50 p-2.5">
+      <h4 className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">Trim & Timing</h4>
+      <div className="grid grid-cols-2 gap-2">{trimFields(selected)}</div>
+      {(['start','end'] as const).map(edge=><label key={edge} className="block text-xs text-neutral-300">Trim {edge}<input aria-label={`Trim ${edge} of ${preview?.name||'clip'}`} className="mt-1 w-full accent-violet-500" disabled={selected.locked} type="range" step={clipSpeed(selected)/sequence.fps}
+        min={edge==='start'?0:selected.start+clipSpeed(selected)/sequence.fps} max={edge==='start'?Math.max(0,selected.end-clipSpeed(selected)/sequence.fps):preview?.metadata.duration||selected.end} value={selected[edge]}
+        onChange={event=>patch(selected,trimClip(selected,edge,Number(event.target.value),preview?.metadata.duration||selected.end,sequence.fps))}/></label>)}
+      {selectedIndex>0&&preview?.kind==='video'&&<div className="border-t border-neutral-800/80 pt-2 text-xs"><div className="flex items-center justify-between gap-2"><span className="text-neutral-300">Auto Match Previous Clip</span><ToggleSwitch label="Auto Match Previous Clip" disabled={selected.locked} checked={selected.matchPrevious!==false} onChange={matchPrevious=>patch(selected,{matchPrevious})}/></div><span className="mt-1 block text-[11px] text-neutral-500">Applies to Play Timeline and Export when cut frames match.</span></div>}
+    </div>
+    <div className="rounded-lg border border-neutral-800/80 bg-neutral-950/50 p-2.5">{sourceDetails}</div>
+    <div className="flex flex-wrap gap-1.5">{selectedIndex>=0&&<><button type="button" className={button} disabled={selectedIndex===0} onClick={()=>move(selectedIndex,-1)} aria-label="Move clip up">↑</button><button type="button" className={button} disabled={selectedIndex===sequence.clips.length-1} onClick={()=>move(selectedIndex,1)} aria-label="Move clip down">↓</button><button type="button" className={button} onClick={()=>seek(sequenceLayout(sequence.clips,sequence.fps)[selectedIndex].offset)}>Go to start</button></>}
+      <button type="button" className={`${button} ml-auto border-red-500/30 text-red-300 hover:bg-red-500/15`} disabled={selected.locked} onClick={remove}>Remove</button>
+    </div>
+    </>}
+  </aside>;
+  const titleInspector=selectedTitle&&<aside aria-label="Clip inspector" data-testid="title-inspector" className="studio-scroll h-full min-h-0 min-w-0 space-y-2.5 overflow-y-auto rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3">
+    <div className="flex items-center justify-between gap-2 border-b border-neutral-800 pb-2">
+      <h3 className="flex items-center gap-1.5 truncate text-sm font-semibold text-amber-200"><Type size={14}/>Title &amp; Lyrics</h3>
+      <button type="button" className="rounded p-1 text-neutral-400 hover:bg-neutral-800 hover:text-white" aria-label="Close clip inspector" onClick={()=>setInspectorOpen(false)}>×</button>
+    </div>
+    <div className="space-y-2.5 rounded-lg border border-neutral-800/80 bg-neutral-950/50 p-2.5">
+      <label className="block text-[11px] text-neutral-400">
+        Text (Thai / English)
+        <textarea aria-label="Title text" rows={2} className={`${field} mt-1 block w-full text-xs`} disabled={selectedTitle.locked} value={selectedTitle.text} onChange={e=>{if(e.target.value.trim())patchTitle(selectedTitle.id,{text:e.target.value});}}/>
+      </label>
+      <div>
+        <span className="text-[11px] text-neutral-400">Style</span>
+        <div className="mt-1 grid grid-cols-2 gap-1.5">
+          {TITLE_STYLES.map(style=><button key={style} type="button" disabled={selectedTitle.locked} onClick={()=>patchTitle(selectedTitle.id,{style})}
+            className={`rounded-md border px-2 py-1 text-[11px] font-medium capitalize ${selectedTitle.style===style?'border-amber-400 bg-amber-500/20 text-amber-100':'border-neutral-800 bg-neutral-900/70 text-neutral-300 hover:border-neutral-600'}`}>{style.replace('-',' ')}</button>)}
+        </div>
+      </div>
+      <div className="grid grid-cols-3 gap-1.5">
+        <label className="text-[11px] text-neutral-400">Offset<input aria-label="Title offset" className={`${field} mt-1 block w-full font-mono`} type="number" disabled={selectedTitle.locked} min={0} step={0.1} value={selectedTitle.offset} onChange={e=>{const v=Number(e.target.value);if(Number.isFinite(v))patchTitle(selectedTitle.id,{offset:Math.max(0,v)});}}/></label>
+        <label className="text-[11px] text-neutral-400">Dur (s)<input aria-label="Title duration" className={`${field} mt-1 block w-full font-mono`} type="number" disabled={selectedTitle.locked} min={0.1} max={600} step={0.1} value={selectedTitle.duration} onChange={e=>{const v=Number(e.target.value);if(Number.isFinite(v))patchTitle(selectedTitle.id,{duration:Math.max(0.1,Math.min(600,v))});}}/></label>
+        <label className="text-[11px] text-neutral-400">Size<input aria-label="Title font size" className={`${field} mt-1 block w-full font-mono`} type="number" disabled={selectedTitle.locked} min={16} max={120} step={2} value={selectedTitle.fontSize??36} onChange={e=>{const v=Number(e.target.value);if(Number.isFinite(v))patchTitle(selectedTitle.id,{fontSize:Math.max(16,Math.min(120,v))});}}/></label>
+      </div>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] text-neutral-400">Color</span>
+        <div className="flex items-center gap-1.5">
+          {['#ffffff','#fde047','#38bdf8','#f472b6','#a78bfa'].map(hex=><button key={hex} type="button" aria-label={`Title color ${hex}`} disabled={selectedTitle.locked} onClick={()=>patchTitle(selectedTitle.id,{color:hex})}
+            className={`h-5 w-5 rounded-full border ${(selectedTitle.color||'#ffffff').toLowerCase()===hex?'border-white ring-2 ring-amber-400':'border-neutral-600'}`} style={{backgroundColor:hex}}/>)}
+        </div>
+      </div>
+      <label className="block text-[11px] text-neutral-300">
+        <span className="flex justify-between"><span>Backdrop opacity</span><span className="font-mono text-amber-200">{Math.round((selectedTitle.bgOpacity??0.65)*100)}%</span></span>
+        <input aria-label="Title background opacity" className="mt-0.5 w-full accent-amber-400" type="range" disabled={selectedTitle.locked} min={0} max={1} step={0.05} value={selectedTitle.bgOpacity??0.65} onChange={e=>patchTitle(selectedTitle.id,{bgOpacity:Number(e.target.value)})}/>
+      </label>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="text-[11px] text-neutral-400">X (%)<input aria-label="Title X" className={`${field} mt-1 block w-full font-mono`} type="number" disabled={selectedTitle.locked} min={-50} max={50} step={1} value={selectedTitle.x??0} onChange={e=>{const v=Number(e.target.value);if(Number.isFinite(v))patchTitle(selectedTitle.id,{x:Math.max(-50,Math.min(50,v))});}}/></label>
+        <label className="text-[11px] text-neutral-400">Y (%)<input aria-label="Title Y" className={`${field} mt-1 block w-full font-mono`} type="number" disabled={selectedTitle.locked} min={-50} max={50} step={1} value={selectedTitle.y??0} onChange={e=>{const v=Number(e.target.value);if(Number.isFinite(v))patchTitle(selectedTitle.id,{y:Math.max(-50,Math.min(50,v))});}}/></label>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="text-[11px] text-neutral-400">Fade in (s)<input aria-label="Title fade in" className={`${field} mt-1 block w-full font-mono`} type="number" disabled={selectedTitle.locked} min={0} max={5} step={0.1} value={selectedTitle.fadeIn??0} onChange={e=>{const v=Number(e.target.value);if(Number.isFinite(v))patchTitle(selectedTitle.id,{fadeIn:Math.max(0,Math.min(5,v))});}}/></label>
+        <label className="text-[11px] text-neutral-400">Fade out (s)<input aria-label="Title fade out" className={`${field} mt-1 block w-full font-mono`} type="number" disabled={selectedTitle.locked} min={0} max={5} step={0.1} value={selectedTitle.fadeOut??0} onChange={e=>{const v=Number(e.target.value);if(Number.isFinite(v))patchTitle(selectedTitle.id,{fadeOut:Math.max(0,Math.min(5,v))});}}/></label>
+      </div>
+    </div>
+    <div className="flex flex-wrap gap-1.5">
+      <button type="button" className={button} onClick={downloadSrt}><Download size={12}/>Export .SRT</button>
+      <button type="button" className={button} onClick={()=>{
+        const copyT:SequenceTitle={...selectedTitle,id:createLocalId(),locked:false,offset:selectedTitle.offset+selectedTitle.duration};
+        if(commit({...sequence,titles:[...(sequence.titles||[]),copyT]}))selectTitle(copyT.id);
+      }}><Copy size={12}/>Duplicate</button>
+      <button type="button" className={`${button} ml-auto border-red-500/30 text-red-300 hover:bg-red-500/15`} disabled={selectedTitle.locked} onClick={()=>removeTitle(selectedTitle.id)}>Remove</button>
     </div>
   </aside>;
-  // The parent keeps visited workspaces mounted. Register only while Edit is active.
-  // Capture before native button/video shortcuts, but preserve real text input and
-  // arrow-key controls such as trim handles, ranges and the library splitter.
+
   useLayoutEffect(()=>{
     shortcutHandler.current=(event)=>{
       const target=event.target instanceof Element?event.target:document.activeElement;
       if(!shortcutsActive||event.defaultPrevented||event.isComposing||event.key==='Process'||event.keyCode===229||
         Array.from(document.querySelectorAll('[aria-modal="true"], dialog[open]')).some(dialog=>!dialog.closest('[hidden]')&&dialog.getClientRects().length>0)||
         target?.closest('textarea,select,input:not([type="range"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]),[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="combobox"],[role="dialog"]'))return;
-      if(event.key==='Escape'){setContextMenu(null);return;}
+      if(event.key==='Escape'){setContextMenu(null);setCanvasEditMode(false);setSelectedIds([]);return;}
+      if((event.metaKey||event.ctrlKey)&&!event.altKey&&event.key.toLowerCase()==='g'){
+        event.preventDefault();event.stopPropagation();
+        if(event.shiftKey)unlinkSelected();
+        else linkSelected();
+        return;
+      }
       const command=editorShortcut(event);
       if(!command)return;
       const stepping=command==='previousFrame'||command==='nextFrame';
       if(stepping&&target?.closest('input[type="range"]:not([aria-label="Timeline playhead"]),[role="slider"],[role="separator"],[aria-label^="Drag trim "]'))return;
       event.preventDefault();event.stopPropagation();
-      // A held key must not repeatedly split, delete, paste or toggle playback.
       if(event.repeat&&!stepping)return;
       switch(command){
         case 'play':void playTimeline();break;
         case 'undo':undo();break;
         case 'redo':undo(true);break;
         case 'split':split();break;
+        case 'marker':addMarkerAt(playhead);break;
         case 'copy':copy();break;
         case 'cut':if(selected&&!selected.locked){copy();remove();}break;
         case 'paste':paste();break;
@@ -483,67 +1591,257 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
     window.addEventListener('keydown',handle,true);
     return()=>window.removeEventListener('keydown',handle,true);
   },[shortcutsActive]);
-  return <div ref={editorRoot} tabIndex={0} aria-label="Video editing workspace" className="flex min-w-0 flex-col gap-2 outline-none">
-    <div ref={editorToolbar} className="flex shrink-0 flex-wrap items-center gap-2 text-xs">
-      <button type="button" className={button} aria-expanded={libraryOpen} aria-controls={`sequence-library-${projectId}`} onClick={()=>{
-        const next=!libraryOpen;setLibraryOpen(next);try{localStorage.setItem('mediakie-editor-library-collapsed',next?'0':'1');}catch{}
-      }}>{libraryOpen?'Hide Project Library':'Show Project Library'}</button>
-      <button className={button} aria-expanded={inspectorOpen} onClick={()=>setInspectorOpen(v=>!v)}>Details</button>
-      <button className={button} disabled={!history.current.past.length} aria-keyshortcuts="Meta+Z Control+Z" title="Undo (⌘/Ctrl+Z)" onClick={()=>undo()}>Undo</button>
-      <button className={button} disabled={!history.current.future.length} aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z Control+Y Meta+Y" title="Redo (⌘/Ctrl+Shift+Z or Ctrl+Y)" onClick={()=>undo(true)}>Redo</button>
-      <button className={button} aria-label="Previous frame" aria-keyshortcuts="ArrowLeft" title="Previous frame (←)" onClick={()=>{player.current?.pause();seek(playhead-1/sequence.fps,true);}}>−1</button>
-      <button className={button} aria-label="Next frame" aria-keyshortcuts="ArrowRight" title="Next frame (→)" onClick={()=>{player.current?.pause();seek(playhead+1/sequence.fps,true);}}>+1</button>
-      <button className={button} disabled={!sequence.clips.length} aria-keyshortcuts="S Meta+B Control+B" title="Split at playhead (S or ⌘/Ctrl+B)" onClick={split}>Split at playhead</button>
-      <button className={button} onClick={()=>{player.current?.pause();setLibraryPreview(null);setPreviewMode(previewMode==='source'?'timeline':'source');}}>{previewMode==='source'?'Back to timeline':'View source'}</button>
-      <details className="relative" onKeyDown={e=>{if(e.key==='Escape'){e.currentTarget.open=false;e.currentTarget.querySelector('summary')?.focus();}}}>
-        <summary className={`${button} cursor-pointer`} title="Video Editor keyboard shortcuts">Shortcuts</summary>
-        <dl className="absolute left-0 top-full z-30 mt-1 grid w-72 grid-cols-[1fr_auto] gap-x-3 gap-y-2 rounded-lg border border-neutral-700 bg-neutral-900 p-3 shadow-xl">
-          {editorShortcutHelp.map(([keys,action])=><React.Fragment key={action}><dt className="text-neutral-300">{action}</dt><dd className="text-right font-mono text-violet-200">{keys}</dd></React.Fragment>)}
-        </dl>
-      </details>
-      <details className="relative" onKeyDown={e=>{if(e.key==='Escape'){e.currentTarget.open=false;e.currentTarget.querySelector('summary')?.focus();}}}><summary className={`${button} cursor-pointer`}>Output</summary><div className="absolute right-0 top-full z-20 mt-1 grid w-64 gap-3 rounded-lg border border-neutral-700 bg-neutral-900 p-3 shadow-xl">
-        <label className="text-sm">Aspect ratio <select className={field} value={sequence.ratio} onChange={e=>commit({...sequence,ratio:e.target.value as Sequence['ratio']})}>
-          {['16:9','9:16','1:1'].map(value=><option key={value}>{value}</option>)}
-        </select></label>
-        <label className="text-sm">Resolution <select className={field} value={sequence.resolution} onChange={e=>commit({...sequence,resolution:e.target.value as Sequence['resolution']})}>
-          {['720p','1080p'].map(value=><option key={value}>{value}</option>)}
-        </select></label>
-        <label className="text-sm">FPS <select className={field} value={sequence.fps} onChange={e=>commit({...sequence,fps:Number(e.target.value) as Sequence['fps']})}>
-          {[24,25,30].map(value=><option key={value}>{value}</option>)}
-        </select></label>
-      </div></details>
-      <button className={button} title="Restore default panel sizes" onClick={()=>setPanelPrefs(defaultEditorLayout)}>Reset layout</button>
-      {preparing&&<button className={button} onClick={()=>{cancelPreview();setPreviewJob(null);}}>Cancel preview</button>}
-    </div>
-    <div data-testid="editor-top-panels" className={panelLayout.stacked?'flex min-w-0 flex-col gap-2':'flex min-w-0 items-stretch'} style={panelLayout.stacked?undefined:{height:panelLayout.upperHeight}}>
-    {libraryOpen&&<aside id={`sequence-library-${projectId}`} data-testid="editor-library-panel" className="flex min-h-0 min-w-0 shrink-0 flex-col overflow-y-auto rounded-xl border border-neutral-800 bg-neutral-900/50 p-3" style={panelLayout.stacked?{maxHeight:240}:{width:panelLayout.libraryWidth}}>
-      <h3 className="mb-3 font-medium">Project Library</h3>
-      <div className="mb-2 flex shrink-0 flex-wrap gap-1">
-        <input className={`${field} min-w-0 flex-1 basis-full`} aria-label="Search project library" placeholder="Search library" value={query} onChange={event=>setQuery(event.target.value)}/>
-        <select className={`${field} min-w-0 max-w-full flex-1`} aria-label="Sort Project Library" value={sort} onChange={e=>setSort(e.target.value)}><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="filename">Filename A–Z</option></select>
-        <select className={`${field} min-w-0 max-w-full flex-1`} aria-label="Filter library media" value={kind} onChange={event=>setKind(event.target.value as typeof kind)}>
-          <option value="all">All media</option><option value="video">Video</option><option value="image">Images</option><option value="audio">Audio</option>
-        </select>
-      </div>
-      <ul className="min-h-16 flex-1 space-y-2 overflow-y-auto pr-1">
-        {matches.map(asset=><li key={asset.id} draggable onDragStart={e=>e.dataTransfer.setData('application/x-mediakie-asset',asset.id)} className={`flex min-w-0 items-center gap-2 rounded-lg border p-1.5 ${libraryPreview?.id===asset.id?'border-violet-400 bg-violet-950':'border-transparent bg-neutral-950'}`}>
-          <button type="button" aria-label={`Preview ${asset.name}`} className="flex min-w-0 flex-1 items-center gap-2 text-left" onClick={()=>{player.current?.pause();scrubPlayer.current?.pause();setLibraryPreview(asset);setPreviewError('');}}>
-          <MediaThumbnail alt="" url={asset.url} type={asset.kind} className="h-12 w-16 shrink-0 rounded object-cover"/>
-          <div className="min-w-0 flex-1">
-            <p className="line-clamp-2 break-words text-xs" title={asset.name}>{asset.name}</p>
-            <p className="truncate text-xs text-neutral-400" title={filename(asset)}>{filename(asset)}</p>
-            {asset.createdAt&&<time className="text-[11px] text-neutral-400" dateTime={asset.createdAt}>{new Date(asset.createdAt).toLocaleString()}</time>}
+
+  const isPlayingTimeline = playing && !libraryPreview && previewMode === 'timeline' && readyPreview;
+
+  const headerControls = (
+    <div ref={headerControlsRef} className="flex items-center gap-1 text-xs">
+      <div className="relative">
+        <button
+          type="button"
+          aria-expanded={outputOpen}
+          title="Output format (Aspect ratio, Resolution, FPS)"
+          onClick={() => { setOutputOpen(v => !v); setMoreOpen(false); }}
+          className={`${button} h-7 px-2`}
+        >
+          <Sliders size={12} className="text-violet-300" />
+          <span className="sr-only">Output · MP4 output · </span>
+          <span className="font-mono text-[11px]">{sequence.resolution} · {sequence.fps} fps · {sequence.ratio}</span>
+        </button>
+        <div className={outputOpen ? 'absolute right-0 top-full z-40 mt-1.5 grid w-72 gap-2.5 rounded-xl border border-neutral-700 bg-neutral-900 p-3 shadow-2xl' : 'hidden'}>
+          <label className="text-xs text-neutral-300">Aspect ratio <select className={`${field} mt-1 w-full`} value={sequence.ratio} onChange={e=>commit({...sequence,ratio:e.target.value as Sequence['ratio']})}>
+            {['16:9','9:16','1:1'].map(value=><option key={value}>{value}</option>)}
+          </select></label>
+          <label className="text-xs text-neutral-300">Resolution <select className={`${field} mt-1 w-full`} value={sequence.resolution} onChange={e=>commit({...sequence,resolution:e.target.value as Sequence['resolution']})}>
+            {['720p','1080p'].map(value=><option key={value}>{value}</option>)}
+          </select></label>
+          <label className="text-xs text-neutral-300">FPS <select className={`${field} mt-1 w-full`} value={sequence.fps} onChange={e=>commit({...sequence,fps:Number(e.target.value) as Sequence['fps']})}>
+            {[24,25,30].map(value=><option key={value}>{value}</option>)}
+          </select></label>
+          <div className="space-y-2 border-t border-neutral-800 pt-2">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="text-neutral-300">Auto-duck music (A1)</span>
+              <ToggleSwitch label="Auto-duck music" checked={!!sequence.audioMix?.duckMusicUnderVoice} onChange={v=>commit({...sequence,audioMix:{...(sequence.audioMix||{}),duckMusicUnderVoice:v}})}/>
+            </div>
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="text-neutral-300">Master loudness (-14 LUFS)</span>
+              <ToggleSwitch label="Master loudness" checked={!!sequence.audioMix?.normalizeLoudness} onChange={v=>commit({...sequence,audioMix:{...(sequence.audioMix||{}),normalizeLoudness:v}})}/>
+            </div>
+            <button type="button" className={`${button} w-full justify-center`} disabled={!(sequence.titles?.length)} aria-label="Export SRT captions" onClick={()=>{downloadSrt();setOutputOpen(false);}}>
+              <Download size={12}/>Export .SRT captions ({sequence.titles?.length??0})
+            </button>
           </div>
-          </button><div className="grid shrink-0 gap-1"><button type="button" className={button} title="Add to timeline" aria-label={`Add ${asset.name} to timeline`} onClick={()=>void addAt(asset)}>＋</button><RevealInFinder compact url={asset.url} projectId={projectId} className={button}/></div>
-        </li>)}
-      </ul>
-      {!matches.length&&<p className="p-2 text-sm text-neutral-400">{assets.length?'No matching media.':'Import or generate media in this project to start editing.'}</p>}
+        </div>
+      </div>
+
+      <button
+        type="button"
+        className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border transition-colors ${libraryOpen ? 'border-violet-500/40 bg-violet-500/15 text-violet-200' : 'border-neutral-700/80 bg-neutral-900/80 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100'}`}
+        aria-label={libraryOpen ? 'Hide Project Library' : 'Show Project Library'}
+        title={libraryOpen ? 'Hide Project Library' : 'Show Project Library'}
+        aria-expanded={libraryOpen}
+        aria-controls={`sequence-library-${projectId}`}
+        onClick={() => {
+          const next = !libraryOpen;
+          setLibraryOpen(next);
+          try { localStorage.setItem('mediakie-editor-library-collapsed', next ? '0' : '1'); } catch {}
+        }}
+      >
+        <PanelLeft size={14} />
+      </button>
+
+      <button
+        type="button"
+        data-testid="toggle-ai-gen-panel"
+        aria-label="Toggle AI Generate panel"
+        aria-pressed={inspectorOpen && rightPanelMode === 'ai-gen'}
+        title="Generate AI video at playhead"
+        onClick={() => {
+          if (inspectorOpen && rightPanelMode === 'ai-gen') setRightPanelMode('inspector');
+          else { setInspectorOpen(true); setRightPanelMode('ai-gen'); }
+        }}
+        className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-xs font-medium transition-colors ${inspectorOpen && rightPanelMode === 'ai-gen' ? 'border-violet-400 bg-violet-600 text-white' : 'border-neutral-700/80 bg-neutral-900/80 text-violet-200 hover:bg-neutral-800'}`}
+      >
+        <Sparkles size={13} />
+        <span className="hidden xl:inline">AI Gen</span>
+        {aiGenJobs.some(j => j.status === 'generating') && (
+          <span className="rounded-full bg-amber-400 px-1 text-[10px] font-bold text-neutral-950">
+            {aiGenJobs.filter(j => j.status === 'generating').length}
+          </span>
+        )}
+      </button>
+
+      <button
+        type="button"
+        className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border transition-colors ${inspectorOpen && rightPanelMode === 'inspector' && (selected || selectedTitle) ? 'border-violet-500/40 bg-violet-500/15 text-violet-200' : 'border-neutral-700/80 bg-neutral-900/80 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100'}`}
+        aria-label="Details"
+        title="Clip details inspector"
+        aria-expanded={inspectorOpen && rightPanelMode === 'inspector'}
+        onClick={() => {
+          if (rightPanelMode === 'ai-gen') { setRightPanelMode('inspector'); setInspectorOpen(true); }
+          else setInspectorOpen(v => !v);
+        }}
+      >
+        <PanelRight size={14} />
+      </button>
+
+      <div className="relative">
+        <button
+          type="button"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-neutral-700/80 bg-neutral-900/80 text-neutral-300 hover:bg-neutral-800 hover:text-white"
+          aria-label="Editor options"
+          title="Shortcuts & Reset layout"
+          aria-expanded={moreOpen}
+          onClick={() => { setMoreOpen(v => !v); setOutputOpen(false); }}
+        >
+          <MoreHorizontal size={14} />
+        </button>
+        <div className={moreOpen ? 'absolute right-0 top-full z-40 mt-1.5 w-72 space-y-2.5 rounded-xl border border-neutral-700 bg-neutral-900 p-3 shadow-2xl' : 'hidden'}>
+          <div className="flex items-center justify-between border-b border-neutral-800 pb-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-200"><Keyboard size={13} className="text-violet-300"/>Shortcuts</span>
+            <button type="button" className={button} title="Restore default panel sizes" onClick={() => { setPanelPrefs(defaultEditorLayout); setMoreOpen(false); }}>
+              <RotateCcw size={12} />Reset layout
+            </button>
+          </div>
+          <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1.5 text-[11px]">
+            {editorShortcutHelp.map(([keys, action]) => (
+              <React.Fragment key={action}>
+                <dt className="text-neutral-300">{action}</dt>
+                <dd className="text-right font-mono text-violet-200">{keys}</dd>
+              </React.Fragment>
+            ))}
+          </dl>
+        </div>
+      </div>
+    </div>
+  );
+
+  return <div ref={editorRoot} tabIndex={0} aria-label="Video editing workspace" className="flex min-h-0 flex-1 min-w-0 flex-col gap-2 outline-none">
+    {headerSlot ? createPortal(headerControls, headerSlot) : (
+      <div ref={editorToolbar} className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 rounded-lg border border-neutral-800/80 bg-neutral-900/50 px-2 py-1 text-xs">
+        {headerControls}
+      </div>
+    )}
+
+    {/* Upper 3-Pane NLE Studio: Media Bin | Preview + Transport | Inspector */}
+    <div data-testid="editor-top-panels" className={panelLayout.stacked?'flex min-w-0 flex-col gap-2':'flex min-w-0 items-stretch'} style={panelLayout.stacked?undefined:{height:panelLayout.upperHeight}}>
+    {libraryOpen&&<aside id={`sequence-library-${projectId}`} data-testid="editor-library-panel"
+      onDragOver={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault();}}
+      onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault();void importFilesToBin(e.dataTransfer.files);}}}
+      className="flex min-h-0 min-w-0 shrink-0 flex-col gap-2 overflow-hidden rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-2.5" style={panelLayout.stacked?{maxHeight:260}:{width:panelLayout.libraryWidth}}>
+      <div className="flex items-center justify-between gap-1.5">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-300">Project Library</h3>
+        <div className="flex items-center gap-1">
+          <input ref={binUploadRef} type="file" multiple accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.webm,.mp3,.wav,.ogg,.flac,.m4a" className="hidden" onChange={e=>void importFilesToBin(e.target.files)}/>
+          <input ref={binFolderRef} type="file" multiple {...({webkitdirectory:'',directory:''} as React.InputHTMLAttributes<HTMLInputElement>)} className="hidden" onChange={e=>void importFilesToBin(e.target.files)}/>
+          <button type="button" disabled={binBusy} title="Import files from Finder" onClick={()=>binUploadRef.current?.click()} className="inline-flex items-center gap-1 rounded-md bg-violet-600/20 px-2 py-1 text-[11px] font-medium text-violet-200 hover:bg-violet-600/35 disabled:opacity-40"><Upload size={11}/>Import</button>
+          <button type="button" disabled={binBusy} aria-label="Import folder" title="Import external folder of media" onClick={()=>binFolderRef.current?.click()} className="inline-flex items-center gap-1 rounded-md border border-neutral-700/80 bg-neutral-800/70 px-1.5 py-1 text-[11px] font-medium text-neutral-200 hover:bg-neutral-800 disabled:opacity-40"><FolderOpen size={11}/></button>
+          <button type="button" title={binView==='grid'?'Switch to list view':'Switch to grid view'} aria-label="Toggle bin view" onClick={()=>{const next=binView==='grid'?'list':'grid';setBinView(next);try{localStorage.setItem('mediakie-editor-bin-view',next);}catch{}}} className={iconBtn}>
+            {binView==='grid'?<List size={13}/>:<LayoutGrid size={13}/>}
+          </button>
+        </div>
+      </div>
+
+      {/* 2-Scope Switcher: Project vs Shared (NO <nav> tag inside editOnly) */}
+      <div role="group" aria-label="Library scope in bin" className="grid grid-cols-2 rounded-lg border border-neutral-800 bg-neutral-950/80 p-0.5 text-[11px]">
+        <button type="button" aria-pressed={binScope==='project'} onClick={()=>setBinScope('project')} className={`rounded-md py-1 font-medium transition-colors ${binScope==='project'?'bg-violet-600 text-white':'text-neutral-400 hover:text-neutral-200'}`}>Project ({assets.length})</button>
+        <button type="button" aria-pressed={binScope==='shared'} onClick={()=>setBinScope('shared')} className={`rounded-md py-1 font-medium transition-colors ${binScope==='shared'?'bg-violet-600 text-white':'text-neutral-400 hover:text-neutral-200'}`}>Shared</button>
+      </div>
+
+      <div className="flex shrink-0 flex-wrap gap-1">
+        <div className="relative min-w-0 flex-1 basis-full">
+          <Search size={12} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-neutral-500"/>
+          <input className={`${field} w-full pl-7`} aria-label="Search project library" placeholder="Search media…" value={query} onChange={event=>setQuery(event.target.value)}/>
+        </div>
+        <select className={`${field} min-w-0 max-w-full flex-1`} aria-label="Sort Project Library" value={sort} onChange={e=>setSort(e.target.value)}><option value="newest">Newest</option><option value="oldest">Oldest</option><option value="filename">Name A–Z</option></select>
+        <select className={`${field} min-w-0 max-w-full flex-1`} aria-label="Filter library media" value={kind} onChange={event=>setKind(event.target.value as typeof kind)}>
+          <option value="all">All</option><option value="video">Video</option><option value="image">Image</option><option value="audio">Audio</option>
+        </select>
+        {binScope==='project'&&<select className={`${field} min-w-0 max-w-full flex-1`} aria-label="Filter library source" value={sourceFilter} onChange={e=>setSourceFilter(e.target.value)}>
+          <option value="all">All sources</option>
+          <option value="generated">Generated</option>
+          <option value="imported">Imported</option>
+          {folderTags.map(tag=><option key={tag} value={tag}>{tag.replace(/^folder:/,'📁 ')}</option>)}
+        </select>}
+      </div>
+
+      {binScope==='project' ? (
+        <div className="studio-scroll min-h-16 flex-1 overflow-y-auto pr-0.5">
+        <ul className={binView==='grid'?'grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] content-start gap-2':'space-y-1.5'}>
+          {matches.map(asset=>{
+            const isPreviewing = libraryPreview?.id===asset.id;
+            const inTimeline = timelineAssetIds.has(asset.id);
+            if (binView==='grid') {
+              return <li key={asset.id} draggable onDragStart={e=>e.dataTransfer.setData('application/x-mediakie-asset',asset.id)} className={`group relative flex min-w-0 flex-col overflow-hidden rounded-lg border bg-neutral-950/90 transition-colors ${isPreviewing?'border-violet-400 ring-1 ring-violet-400/50':'border-neutral-800 hover:border-neutral-600'}`}>
+                <button type="button" aria-label={`Preview ${asset.name}`} className="relative block w-full text-left" onClick={()=>{player.current?.pause();scrubPlayer.current?.pause();setLibraryPreview(asset);setPreviewError('');}}>
+                  <MediaThumbnail alt="" url={asset.url} type={asset.kind} duration={asset.metadata.duration} className="aspect-video w-full"/>
+                  {inTimeline&&<span data-testid="bin-in-timeline-badge" className="pointer-events-none absolute left-1 top-1 rounded bg-emerald-950/90 px-1 py-0.5 text-[9px] font-medium text-emerald-300 ring-1 ring-emerald-500/40">In timeline</span>}
+                </button>
+                <div className="flex items-center gap-1 p-1.5">
+                  <p className="min-w-0 flex-1 truncate text-[11px] text-neutral-200" title={asset.name}>{asset.name}</p>
+                  <button type="button" className="grid h-6 w-6 shrink-0 place-items-center rounded bg-violet-600/25 text-violet-200 hover:bg-violet-600 hover:text-white" title="Add to timeline" aria-label={`Add ${asset.name} to timeline`} onClick={()=>void addAt(asset)}><Plus size={12}/></button>
+                  <RevealInFinder compact url={asset.url} projectId={projectId} className="grid h-6 w-6 shrink-0 place-items-center rounded border border-neutral-800 text-[11px] text-neutral-400 hover:bg-neutral-800 hover:text-white"/>
+                  <button type="button" data-testid="bin-remove-asset" disabled={binBusy||inTimeline} title={inTimeline?'Used in timeline — remove from timeline first':'Remove from project'} aria-label={`Remove ${asset.name} from project`} onClick={()=>void removeProjectAsset(asset)} className="grid h-6 w-6 shrink-0 place-items-center rounded border border-neutral-800 text-neutral-400 hover:border-red-500/40 hover:bg-red-500/15 hover:text-red-300 disabled:opacity-30"><Trash2 size={11}/></button>
+                </div>
+              </li>;
+            }
+            return <li key={asset.id} draggable onDragStart={e=>e.dataTransfer.setData('application/x-mediakie-asset',asset.id)} className={`flex min-w-0 items-center gap-2 rounded-lg border p-1.5 ${isPreviewing?'border-violet-400 bg-violet-950/40':'border-neutral-800/80 bg-neutral-950/70 hover:border-neutral-700'}`}>
+              <button type="button" aria-label={`Preview ${asset.name}`} className="flex min-w-0 flex-1 items-center gap-2 text-left" onClick={()=>{player.current?.pause();scrubPlayer.current?.pause();setLibraryPreview(asset);setPreviewError('');}}>
+                <MediaThumbnail alt="" url={asset.url} type={asset.kind} duration={asset.metadata.duration} className="h-11 w-16 shrink-0 rounded object-cover"/>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-medium text-neutral-100" title={asset.name}>{asset.name}</p>
+                  <p className="flex items-center gap-1 truncate text-[10px] text-neutral-400" title={filename(asset)}><span>{asset.kind}{asset.metadata.duration?` · ${asset.metadata.duration.toFixed(1)}s`:''}</span>{inTimeline&&<span data-testid="bin-in-timeline-badge" className="rounded bg-emerald-500/15 px-1 text-[9px] text-emerald-300">In timeline</span>}</p>
+                </div>
+              </button>
+              <div className="flex shrink-0 items-center gap-1">
+                <button type="button" className={iconBtn} title="Add to timeline" aria-label={`Add ${asset.name} to timeline`} onClick={()=>void addAt(asset)}><Plus size={13}/></button>
+                <RevealInFinder compact url={asset.url} projectId={projectId} className={iconBtn}/>
+                <button type="button" data-testid="bin-remove-asset" disabled={binBusy||inTimeline} title={inTimeline?'Used in timeline — remove from timeline first':'Remove from project'} aria-label={`Remove ${asset.name} from project`} onClick={()=>void removeProjectAsset(asset)} className={`${iconBtn} hover:text-red-300`}><Trash2 size={12}/></button>
+              </div>
+            </li>;
+          })}
+          {!matches.length&&<li className="col-span-full p-3 text-center text-xs text-neutral-400">{assets.length?'No matching media.':'Import or generate media to start editing.'}</li>}
+        </ul>
+        </div>
+      ) : (
+        <div className="flex min-h-16 flex-1 flex-col overflow-hidden">
+          {sharedError && <p className="mb-1 text-[11px] text-red-300">{sharedError}</p>}
+          {sharedLoading ? (
+            <p className="p-3 text-center text-xs text-neutral-400">Loading Shared Library…</p>
+          ) : (
+            <div className="studio-scroll min-h-0 flex-1 overflow-y-auto pr-0.5">
+            <ul className={binView==='grid'?'grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] content-start gap-2':'space-y-1.5'}>
+              {sharedMatches.map(asset=>{
+                const inProj = attachedGlobalIds.has(asset.id) || asset.originProjectId===projectId;
+                return <li key={asset.id} draggable onDragStart={e=>e.dataTransfer.setData('application/x-mediakie-shared-asset',asset.id)} className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-neutral-800 bg-neutral-950/90 hover:border-neutral-600">
+                  <button type="button" aria-label={`Preview ${asset.name}`} className="relative block w-full text-left" onClick={()=>{player.current?.pause();scrubPlayer.current?.pause();setLibraryPreview(asset);setPreviewError('');}}>
+                    <MediaThumbnail alt="" url={asset.url} type={asset.kind} duration={asset.metadata?.duration} className="aspect-video w-full"/>
+                    {inProj&&<span className="absolute right-1 top-1 rounded bg-emerald-950/85 px-1 py-0.5 text-[9px] text-emerald-200"><Check size={9} className="inline"/> In</span>}
+                  </button>
+                  <div className="flex items-center gap-1 p-1.5">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[11px] text-neutral-200" title={asset.name}>{asset.name}</p>
+                      <p className="truncate text-[10px] text-neutral-500">{asset.originProjectName}</p>
+                    </div>
+                    <button type="button" disabled={binBusy} className="grid h-6 w-6 shrink-0 place-items-center rounded bg-violet-600/25 text-violet-200 hover:bg-violet-600 hover:text-white disabled:opacity-40" title="Attach & add to timeline" aria-label={`Add ${asset.name} to timeline`} onClick={()=>void addSharedAt(asset)}><Plus size={12}/></button>
+                  </div>
+                </li>;
+              })}
+              {!sharedMatches.length&&<li className="col-span-full p-3 text-center text-xs text-neutral-400">No matching shared assets.</li>}
+            </ul>
+            </div>
+          )}
+        </div>
+      )}
     </aside>}
 
     {libraryOpen&&!panelLayout.stacked&&<EditorPanelDivider label="Resize Project Library" orientation="vertical" value={panelLayout.libraryWidth} min={editorLibraryMin} max={panelLayout.maxLibrary} onChange={value=>{setPanelPrefs(current=>readEditorLayout({...current,libraryWidth:value,inspectorWidth:panelLayout.inspectorWidth||current.inspectorWidth}));}} onReset={()=>resetPanel('libraryWidth')}/>}
-    <section data-testid="editor-preview-panel" className="flex min-h-0 min-w-0 flex-1 flex-col gap-1" style={panelLayout.stacked?{height:panelLayout.upperHeight,flex:'none'}:undefined}>
-      <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-neutral-800 bg-black">
-        {libraryPreview?<div className="flex h-full min-h-0 w-full flex-col" data-testid="library-source-preview"><div className="flex items-center justify-between gap-2 bg-neutral-900 px-2 py-1 text-xs"><span className="truncate">Source · {libraryPreview.name}</span><button className={button} onClick={()=>{setLibraryPreview(null);setPreviewMode('timeline');}}>Back to timeline</button></div>{libraryPreview.kind==='image'?<img src={libraryPreview.url} alt={libraryPreview.name} className="min-h-0 w-full flex-1 object-contain"/>:libraryPreview.kind==='audio'?<audio key={libraryPreview.id} src={libraryPreview.url} controls className="w-full"/>:<video key={libraryPreview.id} src={libraryPreview.url} controls playsInline preload="metadata" className="min-h-0 w-full flex-1 object-contain" onError={()=>setPreviewError('Cannot play this source. Check that the media file is available.')}/>}</div>:previewMode==='timeline' ? readyPreview?<video key={previewJob.id} ref={player} data-testid="sequence-player" className="h-full min-h-0 w-full object-contain" controls playsInline preload="auto" src={previewJob.url}
+
+    {/* Center Monitor + Transport Bar */}
+    <section data-testid="editor-preview-panel" className="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5" style={panelLayout.stacked?{height:panelLayout.upperHeight,flex:'none'}:undefined}>
+      <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-neutral-800/90 bg-black">
+        {libraryPreview?<div className="flex h-full min-h-0 w-full flex-col" data-testid="library-source-preview"><div className="flex items-center justify-between gap-2 bg-neutral-900 px-3 py-1.5 text-xs"><span className="truncate font-medium">Source · {libraryPreview.name}</span><button type="button" className={button} onClick={()=>{setLibraryPreview(null);setPreviewMode('timeline');}}>Back to timeline</button></div>{libraryPreview.kind==='image'?<img src={libraryPreview.url} alt={libraryPreview.name} className="min-h-0 w-full flex-1 object-contain"/>:libraryPreview.kind==='audio'?<audio key={libraryPreview.id} src={libraryPreview.url} controls className="m-auto w-full max-w-md"/>:<video key={libraryPreview.id} src={libraryPreview.url} controls playsInline preload="metadata" className="min-h-0 w-full flex-1 object-contain" onError={()=>setPreviewError('Cannot play this source. Check that the media file is available.')}/>}</div>:previewMode==='timeline' ? (readyPreview&&!canvasEditMode)?<div className="relative h-full min-h-0 w-full">
+          <video key={previewJob.id} ref={player} data-testid="sequence-player" className="h-full min-h-0 w-full object-contain" controls playsInline preload="auto" src={previewJob.url}
           onLoadedMetadata={event=>{const media=event.currentTarget;
             if(player.current!==media||previewInput.current.signature!==previewSignature){media.pause();return;}
             if(!previewDurationMatches(media.duration,duration,sequence.fps)){rejectPlayback(media,'Preview file duration differs from the timeline. Restart MediaKie and rebuild the preview.');return;}
@@ -553,12 +1851,198 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
           onPause={()=>setPlaying(false)} onEnded={()=>setPlaying(false)}
           onTimeUpdate={event=>{if(player.current===event.currentTarget&&previewInput.current.signature===previewSignature&&previewDurationMatches(event.currentTarget.duration,duration,sequence.fps))setPlayhead(Math.min(duration,event.currentTarget.currentTime));}}
           onError={()=>{readyKey.current='';setPreviewJob(null);autoplay.current=false;setWaitingToPlay(false);setPreviewError('Preview could not be decoded. Press Play to rebuild preview.');}}/>
-          :timelineAsset&&timelineFrame?<div className="relative h-full min-h-0 w-full" data-testid="timeline-scrub-preview" data-asset-id={timelineAsset.id} data-source-time={timelineFrame.sourceTime}>
-            {timelineAsset.kind==='image'?<img src={timelineAsset.url} alt={timelineAsset.name} style={{transform:clipFlipTransform(timelineFrame.clip)}} className="h-full min-h-0 w-full object-contain"/>:<video ref={scrubPlayer} key={timelineAsset.url} src={timelineAsset.url} style={{transform:clipFlipTransform(timelineFrame.clip)}} muted playsInline preload="auto" className="h-full min-h-0 w-full object-contain"
-              onLoadedMetadata={e=>{e.currentTarget.currentTime=scrubTarget.current;}}
-              onError={()=>setPreviewError(current=>current||'Source cannot be decoded for scrubbing. Play timeline builds a converted preview.')}/>}
-            <div className="absolute bottom-1 left-2 rounded bg-black/70 px-2 py-1 text-xs text-neutral-300">{preparing?`Background preview · ${previewJob?.progress||0}%`:`Timeline · ${playhead.toFixed(2)} / ${duration.toFixed(2)} s · ${timelineAsset.name}`}</div>
-          </div>:<p className="p-6 text-sm text-neutral-400">Add clips to start editing the timeline.</p>
+          {!playing&&(timelineFrame||overlayFrame)&&<>
+            <div className="absolute inset-x-0 top-0 bottom-12 cursor-grab" title="Click to drag & resize directly on canvas" onClick={()=>{const tgt=overlayFrame?.clip||timelineFrame?.clip;if(tgt)select(tgt.id);setCanvasEditMode(true);}}/>
+            <button type="button" aria-label="Edit on canvas" onClick={()=>{const tgt=overlayFrame?.clip||timelineFrame?.clip;if(tgt)select(tgt.id);setCanvasEditMode(true);}} className="absolute right-2 top-2 z-10 inline-flex items-center gap-1 rounded-md border border-neutral-700/80 bg-black/75 px-2 py-1 text-[11px] font-medium text-neutral-200 backdrop-blur-sm hover:border-violet-400 hover:text-white"><Move size={11}/>Transform</button>
+          </>}
+        </div>
+          :(timelineAsset&&timelineFrame)||(overlayAsset&&overlayFrame)?(()=>{
+            const baseFrame=timelineFrame;
+            const baseAsset=timelineAsset;
+            const baseRelTime=baseFrame?Math.max(0,playhead-baseFrame.offset):0;
+            const baseAnimated=baseFrame?clipTransformAt(baseFrame.clip,baseRelTime,baseFrame.duration):{scale:1,x:0,y:0};
+            const baseResolved=baseFrame?(transformDraft?.id===baseFrame.clip.id?{...baseFrame.clip,scale:transformDraft.scale,x:transformDraft.x,y:transformDraft.y}:baseFrame.clip.keyframes?.length||(baseFrame.clip.motion&&baseFrame.clip.motion!=='none')?{...baseFrame.clip,...baseAnimated}:baseFrame.clip):undefined;
+            const inAsset=timelineTransition?assets.find(a=>a.id===timelineTransition.incoming.assetId):undefined;
+            const outOpacity=baseFrame?clipOpacityAt(baseFrame.clip,baseRelTime,baseFrame.duration):1;
+            const transOutMult=timelineTransition?(timelineTransition.type==='crossfade'?1-timelineTransition.progress:timelineTransition.type==='fadeblack'?Math.max(0,1-timelineTransition.progress*2):1):1;
+            const baseColorFilter=bypassColorPreview?undefined:clipColorCssFilter(baseResolved?.color);
+            const mediaStyle:React.CSSProperties|undefined=baseResolved?{
+              transform:clipFlipTransform(baseResolved),
+              opacity:outOpacity*transOutMult,
+              ...(baseColorFilter?{filter:baseColorFilter}:{}),
+            }:undefined;
+            const transInOpacity=timelineTransition?(timelineTransition.type==='crossfade'?timelineTransition.progress:timelineTransition.type==='fadeblack'?Math.max(0,(timelineTransition.progress-0.5)*2):1):0;
+            const transInClipPath=timelineTransition?.type==='wipeleft'?`inset(0 0 0 ${Math.round((1-timelineTransition.progress)*100)}%)`:undefined;
+            const transInFilter=bypassColorPreview||!timelineTransition?undefined:clipColorCssFilter(timelineTransition.incoming.color);
+            const panTargetClip=overlayFrame?.clip ?? baseFrame?.clip;
+            const panTiming=panTargetClip?clipTimingAtPlayhead(panTargetClip):{offset:0,duration:1,relTime:0};
+            const activeOvRel=overlayFrame?Math.max(0,playhead-overlayFrame.offset):0;
+            const ovAnimated=overlayFrame?clipTransformAt(overlayFrame.clip,activeOvRel,overlayFrame.duration):{scale:1,x:0,y:0};
+            const ovResolved=overlayFrame?(transformDraft?.id===overlayFrame.clip.id?{...overlayFrame.clip,scale:transformDraft.scale,x:transformDraft.x,y:transformDraft.y}:overlayFrame.clip.keyframes?.length||(overlayFrame.clip.motion&&overlayFrame.clip.motion!=='none')?{...overlayFrame.clip,...ovAnimated}:overlayFrame.clip):undefined;
+            const ovOpacity=overlayFrame&&ovResolved?(overlayFrame.clip.opacity??1)*clipOpacityAt(overlayFrame.clip,activeOvRel,overlayFrame.duration):1;
+            const ovColorFilter=bypassColorPreview?undefined:clipColorCssFilter(ovResolved?.color);
+            const vignetteCss=bypassColorPreview?undefined:clipVignetteCss(panTargetClip?.color);
+            const targetCurT=panTargetClip?(transformDraft?.id===panTargetClip.id?transformDraft:clipTransformAt(panTargetClip,panTiming.relTime,panTiming.duration)):{scale:1,x:0,y:0};
+            const targetKfs=panTargetClip?.keyframes?[...panTargetClip.keyframes].sort((a,b)=>a.time-b.time):[];
+            const hasKfAtPlayhead=targetKfs.some(k=>Math.abs(k.time-panTiming.relTime)<=0.5/sequence.fps);
+            const prevTargetKf=[...targetKfs].reverse().find(k=>k.time<panTiming.relTime-0.5/sequence.fps);
+            const nextTargetKf=targetKfs.find(k=>k.time>panTiming.relTime+0.5/sequence.fps);
+            const [rw,rh]=sequence.ratio==='9:16'?[9,16]:sequence.ratio==='1:1'?[1,1]:[16,9];
+            return <div
+              className="relative flex h-full min-h-0 w-full items-center justify-center overflow-hidden bg-neutral-950"
+              style={{containerType:'size'}}
+              data-testid="timeline-scrub-preview" data-asset-id={baseAsset?.id||overlayAsset?.id} data-source-time={baseFrame?.sourceTime??overlayFrame?.sourceTime}
+            >
+              <div ref={transformStageRef}
+                className={`relative overflow-hidden bg-black ${panTargetClip?.locked?'':'cursor-grab active:cursor-grabbing'} ${canvasEditMode?'ring-1 ring-violet-500/60':''}`}
+                style={{width:`min(100cqw, calc(100cqh * ${rw} / ${rh}))`,height:`min(100cqh, calc(100cqw * ${rh} / ${rw}))`}}
+                onWheel={e=>{
+                  if(!canvasEditMode||!panTargetClip||panTargetClip.locked)return;
+                  e.preventDefault();
+                  const nextScale=Math.max(clipScaleRange.min,Math.min(clipScaleRange.max,targetCurT.scale+(e.deltaY<0?0.05:-0.05)));
+                  commitClipTransform(panTargetClip,{scale:nextScale,x:targetCurT.x,y:targetCurT.y});
+                }}
+                onPointerDown={e=>{
+                  if(e.button!==0||!panTargetClip||panTargetClip.locked||(e.target as HTMLElement).closest('[data-canvas-ui]'))return;
+                  const rect=e.currentTarget.getBoundingClientRect();
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  canvasDrag.current={mode:'move',id:panTargetClip.id,startX:e.clientX,startY:e.clientY,origScale:targetCurT.scale,origX:targetCurT.x,origY:targetCurT.y,cx:0,cy:0,startDist:1,w:Math.max(1,rect.width),h:Math.max(1,rect.height),moved:false};
+                }}
+                onPointerMove={e=>{
+                  const d=canvasDrag.current;if(!d||!panTargetClip||d.id!==panTargetClip.id||!e.currentTarget.hasPointerCapture(e.pointerId))return;
+                  if(d.mode==='move'){
+                    const dx=e.clientX-d.startX,dy=e.clientY-d.startY;
+                    if(!d.moved&&Math.abs(dx)<3&&Math.abs(dy)<3)return;
+                    d.moved=true;
+                    let nx=Math.max(clipPanRange.min,Math.min(clipPanRange.max,d.origX+(dx/d.w)*100));
+                    let ny=Math.max(clipPanRange.min,Math.min(clipPanRange.max,d.origY+(dy/d.h)*100));
+                    const snapX=Math.abs(nx)<2.2, snapY=Math.abs(ny)<2.2;
+                    if(snapX)nx=0;if(snapY)ny=0;
+                    setTransformDraft({id:d.id,scale:d.origScale,x:Math.round(nx*10)/10,y:Math.round(ny*10)/10,snapX,snapY});
+                  }else{
+                    const curDist=Math.hypot(e.clientX-d.cx,e.clientY-d.cy);
+                    const nextScale=Math.max(clipScaleRange.min,Math.min(clipScaleRange.max,d.origScale*(curDist/Math.max(8,d.startDist))));
+                    d.moved=true;
+                    setTransformDraft({id:d.id,scale:Math.round(nextScale*100)/100,x:d.origX,y:d.origY});
+                  }
+                }}
+                onPointerUp={e=>{
+                  const d=canvasDrag.current;if(!d||!panTargetClip||d.id!==panTargetClip.id)return;
+                  canvasDrag.current=null;
+                  if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);
+                  if(d.moved&&transformDraft?.id===d.id){
+                    commitClipTransform(panTargetClip,{scale:transformDraft.scale,x:transformDraft.x,y:transformDraft.y});
+                  }else if(!d.moved&&panTargetClip){
+                    select(panTargetClip.id);
+                    if(!canvasEditMode)setCanvasEditMode(true);
+                  }
+                  setTransformDraft(null);
+                }}
+                onLostPointerCapture={()=>{canvasDrag.current=null;setTransformDraft(null);}}
+              >
+                {underlayFrames.map(uf=>{
+                  const ua=assets.find(a=>a.id===uf.clip.assetId);if(!ua)return null;
+                  const uRel=Math.max(0,playhead-uf.offset);
+                  const uAnim=clipTransformAt(uf.clip,uRel,uf.duration);
+                  const uRes=transformDraft?.id===uf.clip.id?{...uf.clip,scale:transformDraft.scale,x:transformDraft.x,y:transformDraft.y}:uf.clip.keyframes?.length||(uf.clip.motion&&uf.clip.motion!=='none')?{...uf.clip,...uAnim}:uf.clip;
+                  const uOp=(uf.clip.opacity??1)*clipOpacityAt(uf.clip,uRel,uf.duration);
+                  const uCol=bypassColorPreview?undefined:clipColorCssFilter(uRes.color);
+                  return <div key={'under-'+uf.clip.id} className="pointer-events-none absolute inset-0" data-testid="timeline-underlay-scrub" style={{opacity:uOp}}>
+                    {ua.kind==='image'?<img src={ua.url} alt={ua.name} draggable={false} style={{transform:clipFlipTransform(uRes),...(uCol?{filter:uCol}:{})}} className="h-full w-full select-none object-contain"/>:<video key={'un-'+ua.url} src={ua.url} muted playsInline preload="metadata" style={{transform:clipFlipTransform(uRes),...(uCol?{filter:uCol}:{})}} onLoadedMetadata={e=>{e.currentTarget.currentTime=uf.sourceTime;}} className="h-full w-full object-contain"/>}
+                  </div>;
+                })}
+                {baseAsset&&baseFrame&&(baseAsset.kind==='image'?<img src={baseAsset.url} alt={baseAsset.name} draggable={false} style={mediaStyle} className="relative h-full min-h-0 w-full select-none object-contain"/>:<video ref={scrubPlayer} key={baseAsset.url} src={baseAsset.url} style={mediaStyle} muted playsInline preload="auto" className="relative h-full min-h-0 w-full object-contain"
+                  onLoadedMetadata={e=>{e.currentTarget.currentTime=scrubTarget.current;}}
+                  onError={()=>setPreviewError(current=>current||'Source cannot be decoded for scrubbing. Play timeline builds a converted preview.')}/>)}
+                {timelineTransition&&inAsset&&<div className="pointer-events-none absolute inset-0" style={{opacity:transInOpacity,clipPath:transInClipPath}}>
+                  {inAsset.kind==='image'?<img src={inAsset.url} alt={inAsset.name} style={{transform:clipFlipTransform(timelineTransition.incoming),...(transInFilter?{filter:transInFilter}:{})}} className="h-full w-full object-contain"/>:<video key={'in-'+inAsset.url} src={inAsset.url} muted playsInline preload="metadata" style={{transform:clipFlipTransform(timelineTransition.incoming),...(transInFilter?{filter:transInFilter}:{})}} onLoadedMetadata={e=>{e.currentTarget.currentTime=timelineTransition.incomingSourceTime;}} className="h-full w-full object-contain"/>}
+                </div>}
+                {topOverlayFrames.map(of=>{
+                  const oa=assets.find(a=>a.id===of.clip.assetId);if(!oa)return null;
+                  const oRel=Math.max(0,playhead-of.offset);
+                  const oAnim=clipTransformAt(of.clip,oRel,of.duration);
+                  const oRes=transformDraft?.id===of.clip.id?{...of.clip,scale:transformDraft.scale,x:transformDraft.x,y:transformDraft.y}:of.clip.keyframes?.length||(of.clip.motion&&of.clip.motion!=='none')?{...of.clip,...oAnim}:of.clip;
+                  const oOp=(of.clip.opacity??1)*clipOpacityAt(of.clip,oRel,of.duration);
+                  const oCol=bypassColorPreview?undefined:clipColorCssFilter(oRes.color);
+                  return <div key={'over-'+of.clip.id} className="pointer-events-none absolute inset-0" data-testid="timeline-overlay-scrub" style={{opacity:oOp}}>
+                    {oa.kind==='image'?<img src={oa.url} alt={oa.name} draggable={false} style={{transform:clipFlipTransform(oRes),...(oCol?{filter:oCol}:{})}} className="h-full w-full select-none object-contain"/>:<video key={'ov-'+oa.url} src={oa.url} muted playsInline preload="metadata" style={{transform:clipFlipTransform(oRes),...(oCol?{filter:oCol}:{})}} onLoadedMetadata={e=>{e.currentTarget.currentTime=of.sourceTime;}} className="h-full w-full object-contain"/>}
+                  </div>;
+                })}
+                {vignetteCss&&<div className="pointer-events-none absolute inset-0" style={{background:vignetteCss}}/>}
+                {transformDraft?.snapX&&<div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-1/2 z-20 w-px bg-violet-400/90 shadow-[0_0_6px_rgba(167,139,250,0.9)]"/>}
+                {transformDraft?.snapY&&<div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 z-20 h-px bg-violet-400/90 shadow-[0_0_6px_rgba(167,139,250,0.9)]"/>}
+                {(canvasEditMode||transformDraft?.id===panTargetClip?.id)&&panTargetClip&&!panTargetClip.locked&&<div
+                  data-testid="canvas-transform-box"
+                  className="pointer-events-none absolute z-20 border-2 border-violet-400/90 shadow-[0_0_0_1px_rgba(0,0,0,0.65)]"
+                  style={{
+                    left:`${50+targetCurT.x-targetCurT.scale*50}%`,
+                    top:`${50+targetCurT.y-targetCurT.scale*50}%`,
+                    width:`${targetCurT.scale*100}%`,
+                    height:`${targetCurT.scale*100}%`,
+                  }}>
+                  {([
+                    ['nw','-left-1.5 -top-1.5 cursor-nwse-resize'],
+                    ['ne','-right-1.5 -top-1.5 cursor-nesw-resize'],
+                    ['sw','-left-1.5 -bottom-1.5 cursor-nesw-resize'],
+                    ['se','-right-1.5 -bottom-1.5 cursor-nwse-resize'],
+                  ] as const).map(([corner,cls])=><button key={corner} type="button" data-canvas-ui="1" data-testid={`canvas-handle-${corner}`} aria-label={`Resize corner ${corner}`}
+                    className={`pointer-events-auto absolute h-3.5 w-3.5 rounded-sm border border-violet-950 bg-white shadow ${cls}`}
+                    onPointerDown={e=>{
+                      e.stopPropagation();
+                      const stage=transformStageRef.current;if(!stage)return;
+                      const r=stage.getBoundingClientRect();
+                      const cx=r.left+r.width*(0.5+targetCurT.x/100);
+                      const cy=r.top+r.height*(0.5+targetCurT.y/100);
+                      const startDist=Math.hypot(e.clientX-cx,e.clientY-cy);
+                      stage.setPointerCapture(e.pointerId);
+                      canvasDrag.current={mode:'scale',id:panTargetClip.id,startX:e.clientX,startY:e.clientY,origScale:targetCurT.scale,origX:targetCurT.x,origY:targetCurT.y,cx,cy,startDist,w:r.width,h:r.height,moved:false};
+                    }}/>)}
+                </div>}
+                {activeTitles.map(({title:t,opacity})=>{
+                  const posClass=t.style==='lower-third'?'bottom-[10%] left-[7%] text-left':t.style==='lyric-pill'?'bottom-[8%] inset-x-[8%] flex justify-center text-center':'inset-x-[8%] top-1/2 -translate-y-1/2 flex justify-center text-center';
+                  const boxBg=t.style==='minimal'?'transparent':`${t.bgColor||'#000000'}${Math.round((t.bgOpacity??0.65)*255).toString(16).padStart(2,'0')}`;
+                  return <div key={t.id} data-testid="timeline-title-overlay" className={`pointer-events-none absolute z-20 ${posClass}`} style={{opacity,transform:`translate(${t.x??0}%, ${t.y??0}%)`}}>
+                    <div className={`inline-block whitespace-pre-wrap font-semibold leading-snug shadow-lg ${t.style==='lyric-pill'?'rounded-full px-4 py-1.5':t.style==='lower-third'?'rounded-lg border-l-4 border-violet-500 px-3.5 py-2':'rounded-xl px-4 py-2'}`}
+                      style={{color:t.color||'#ffffff',backgroundColor:boxBg,fontSize:`${Math.round((t.fontSize??36)*0.55)}px`,textShadow:'0 1px 4px rgba(0,0,0,0.8)'}}>{t.text}</div>
+                  </div>;
+                })}
+              </div>
+              {canvasEditMode&&panTargetClip&&<div data-canvas-ui="1" data-testid="canvas-transform-hud" className="absolute left-2 right-2 top-2 z-30 flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-neutral-700/80 bg-neutral-950/85 px-2.5 py-1 text-[11px] text-neutral-200 backdrop-blur-sm">
+                <span className="font-mono text-violet-200">Scale {Math.round(targetCurT.scale*100)}% · X {targetCurT.x>=0?'+':''}{targetCurT.x}% · Y {targetCurT.y>=0?'+':''}{targetCurT.y}%</span>
+                <div className="flex items-center gap-1">
+                  <button type="button" onClick={()=>toggleKeyframeAtPlayhead(panTargetClip)} className={`rounded px-1.5 py-0.5 font-medium ${hasKfAtPlayhead?'bg-amber-500/30 text-amber-200 ring-1 ring-amber-400/60':'bg-neutral-800 text-neutral-300 hover:text-white'}`}>◆ Keyframe</button>
+                  {targetKfs.length>0&&<>
+                    <button type="button" disabled={!prevTargetKf} onClick={()=>{if(prevTargetKf)seek(panTiming.offset+prevTargetKf.time,true);}} className="rounded bg-neutral-800 px-1.5 py-0.5 disabled:opacity-35 hover:text-white">‹ ◆</button>
+                    <button type="button" disabled={!nextTargetKf} onClick={()=>{if(nextTargetKf)seek(panTiming.offset+nextTargetKf.time,true);}} className="rounded bg-neutral-800 px-1.5 py-0.5 disabled:opacity-35 hover:text-white">◆ ›</button>
+                  </>}
+                  <button type="button" aria-label="Reset canvas transform" onClick={()=>resetClipTransform(panTargetClip,false)} className="rounded bg-neutral-800 px-1.5 py-0.5 text-neutral-300 hover:bg-neutral-700 hover:text-white">Reset</button>
+                  <button type="button" aria-label="Exit canvas transform" onClick={()=>setCanvasEditMode(false)} className="rounded bg-violet-600 px-2 py-0.5 font-medium text-white hover:bg-violet-500">Done</button>
+                </div>
+              </div>}
+              {!canvasEditMode&&panTargetClip&&!panTargetClip.locked&&<button type="button" data-canvas-ui="1" aria-label="Edit on canvas" onClick={()=>{select(panTargetClip.id);setCanvasEditMode(true);}} className="absolute right-2 top-2 z-20 inline-flex items-center gap-1 rounded-md border border-neutral-700/80 bg-black/75 px-2 py-1 text-[11px] font-medium text-neutral-200 backdrop-blur-sm hover:border-violet-400 hover:text-white"><Move size={11}/>Transform</button>}
+              <div className="pointer-events-none absolute bottom-2 left-2 z-20 rounded-md bg-black/75 px-2.5 py-1 text-[11px] text-neutral-300 backdrop-blur-sm">{preparing?`Background preview · ${previewJob?.progress||0}%`:`Timeline · ${playhead.toFixed(2)} / ${duration.toFixed(2)} s · ${overlayAsset?.name||baseAsset?.name}${bypassColorPreview?' · Original (Before)':''}`}</div>
+            </div>;
+          })()
+          :(()=>{
+            const activeGap=v1Gaps.find(g=>playhead>=g.start-0.5/sequence.fps&&playhead<=g.end+0.5/sequence.fps);
+            if(activeGap){
+              return <div className="relative flex h-full min-h-0 w-full flex-col items-center justify-center gap-2.5 bg-black p-6 text-center text-neutral-300" data-testid="timeline-gap-canvas">
+                <Sparkles className="h-7 w-7 text-violet-400"/>
+                <p className="text-xs font-medium text-neutral-200">Gap · {timelineTimecode(activeGap.start,sequence.fps)} → {timelineTimecode(activeGap.end,sequence.fps)} ({activeGap.duration.toFixed(2)}s)</p>
+                <p className="max-w-xs text-[11px] text-neutral-500">Bridge this space automatically using the last frame of the previous clip and the first frame of the next clip.</p>
+                <button type="button" onClick={()=>{setSelectedGapId(activeGap.id);setInspectorOpen(true);setRightPanelMode('ai-gen');}} className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-500"><Sparkles size={13}/>Fill Gap with AI</button>
+              </div>;
+            }
+            if(sequence.audio.length>0){
+              return <div className="relative flex h-full min-h-0 w-full flex-col items-center justify-center gap-2 bg-black p-6 text-center text-neutral-400" data-testid="timeline-audio-canvas">
+                <Volume2 className="h-8 w-8 text-blue-400/70"/>
+                <p className="text-xs font-medium text-neutral-300">Audio timeline · {playhead.toFixed(2)} / {duration.toFixed(2)} s</p>
+                <p className="text-[11px] text-neutral-500">Add video or image clips on V1 at this time, or preview the audio mix directly.</p>
+                <div className="pointer-events-none absolute bottom-2 left-2 rounded-md bg-black/75 px-2.5 py-1 text-[11px] text-neutral-300 backdrop-blur-sm">{preparing?`Background preview · ${previewJob?.progress||0}%`:`Audio-only segment · ${sequence.audio.length} audio clip${sequence.audio.length>1?'s':''}`}</div>
+              </div>;
+            }
+            return <div className="flex flex-col items-center gap-2 p-6 text-center text-neutral-500"><Film className="h-8 w-8 text-neutral-600"/><p className="text-xs">Add clips from the Library to start editing.</p></div>;
+          })()
         :preview && selected ? (
           preview.kind==='image' ? <img className="h-full min-h-0 w-full object-contain" src={preview.url} alt={preview.name}/>
             : preview.kind==='audio' ? <audio ref={sourcePlayer} key={selected.id} controls src={preview.url}
@@ -571,112 +2055,606 @@ export function SequenceEditor({projectId,revision,assets,sequence,onChange,onAp
                   if(event.currentTarget.currentTime<selected.end)return;
                   event.currentTarget.pause();
                 }}/>
-        ) : <p className="p-4 text-sm text-neutral-400">Add a clip from the Library to preview it here.</p>}
+        ) : <p className="p-4 text-xs text-neutral-400">Add a clip from the Library to preview it here.</p>}
       </div>
-      {previewMode==='source'&&!libraryPreview&&<p className="shrink-0 text-xs text-neutral-400">Original source · timeline effects are not applied here</p>}
-      {previewError&&<p role="alert" className="shrink-0 text-sm text-red-300">{previewError}</p>}
+
+      {/* Dedicated NLE Transport Bar under Monitor */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-800/90 bg-neutral-900/60 px-2.5 py-1.5 text-xs">
+        <div className="flex items-center gap-2">
+          <button type="button" className={`${button} h-7 px-2 ${previewMode==='source'?'border-amber-500/40 bg-amber-500/15 text-amber-200':''}`} onClick={()=>{player.current?.pause();setLibraryPreview(null);setPreviewMode(previewMode==='source'?'timeline':'source');}}>{previewMode==='source'?'Back to timeline':'View source'}</button>
+          {(timelineFrame||overlayFrame)&&previewMode==='timeline'&&!libraryPreview&&<button type="button" aria-label="Transform on canvas" aria-pressed={canvasEditMode} onClick={()=>{const tgt=overlayFrame?.clip||timelineFrame?.clip;if(tgt)select(tgt.id);setCanvasEditMode(v=>!v);}} className={`${button} h-7 px-2 ${canvasEditMode?'border-violet-400 bg-violet-500/25 text-violet-100':''}`} title="Drag, resize and keyframe clip directly on canvas"><Move size={12}/><span className="hidden sm:inline">Transform</span></button>}
+          <output aria-label="Playhead time" className="font-mono text-xs tabular-nums text-violet-200">{timelineTimecode(playhead,sequence.fps)} <span className="text-neutral-500">/</span> {timelineTimecode(duration,sequence.fps)}<span className="sr-only"> · {playhead.toFixed(3)} s</span></output>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button type="button" className={button} aria-label="Previous frame" aria-keyshortcuts="ArrowLeft" title="Previous frame (←)" onClick={()=>{player.current?.pause();seek(playhead-1/sequence.fps,true);}}>−1</button>
+          <button type="button" className="inline-flex h-8 w-10 items-center justify-center rounded-lg bg-violet-600 text-white shadow-sm hover:bg-violet-500 disabled:opacity-40"
+            aria-label={waitingToPlay&&preparing?'Cancel queued playback':isPlayingTimeline?'Pause timeline':'Play timeline'}
+            aria-keyshortcuts="Space" title="Play / Pause (Space)" disabled={(!sequence.clips.length&&!sequence.audio.length&&!(sequence.overlays?.length)&&!(sequence.titles?.length))||(exporting&&!readyPreview)} onClick={()=>void playTimeline()}>
+            {waitingToPlay&&preparing?<span aria-hidden>…</span>:isPlayingTimeline?<Pause size={15}/>:<Play size={15} className="ml-0.5"/>}
+          </button>
+          <button type="button" className={button} aria-label="Next frame" aria-keyshortcuts="ArrowRight" title="Next frame (→)" onClick={()=>{player.current?.pause();seek(playhead+1/sequence.fps,true);}}>+1</button>
+        </div>
+        <div className="flex items-center gap-2">
+          {preparing&&<button type="button" className={button} onClick={()=>{cancelPreview();setPreviewJob(null);}}>Cancel preview</button>}
+          {(sequence.clips.length>0||sequence.audio.length>0||(sequence.overlays?.length??0)>0||(sequence.titles?.length??0)>0)&&<span role="status" className={`text-[11px] ${readyPreview?'text-emerald-300':'text-neutral-400'}`}>{readyPreview?'Preview ready':exporting?'Export has priority':preparing?`Rendering ${previewJob?.progress||0}%${waitingToPlay?' · Play queued':''}`:backgroundPreview?'Preview pending':'Preview on demand'}</span>}
+          <div className="flex items-center gap-1" title="Auto-render preview in background">
+            <ToggleSwitch label="Background preview" checked={backgroundPreview} onChange={toggleBackground}/>
+          </div>
+        </div>
+      </div>
+
+      {previewError&&<p role="alert" className="shrink-0 text-xs text-red-300">{previewError}</p>}
     </section>
-    {showInspector&&!panelLayout.stacked&&<EditorPanelDivider label="Resize Clip Inspector" orientation="vertical" direction={-1} value={panelLayout.inspectorWidth} min={editorInspectorMin} max={panelLayout.maxInspector} onChange={value=>{setPanelPrefs(current=>readEditorLayout({...current,inspectorWidth:value,libraryWidth:panelLayout.libraryWidth||current.libraryWidth}));}} onReset={()=>resetPanel('inspectorWidth')}/>}
+
+    {showInspector&&!panelLayout.stacked&&<EditorPanelDivider label="Resize Clip Inspector" orientation="vertical" direction={-1} value={panelLayout.inspectorWidth} min={editorInspectorMin} max={panelLayout.maxInspector} onChange={value=>{setPanelPrefs(current=>readEditorLayout({...current,inspectorWidth:value,libraryWidth:panelLayout.libraryWidth||current.inspectorWidth}));}} onReset={()=>resetPanel('inspectorWidth')}/>}
     {showInspector&&<div data-testid="editor-inspector-panel" className="min-h-0 min-w-0 shrink-0" style={panelLayout.stacked?{height:Math.min(300,panelLayout.upperHeight)}:{width:panelLayout.inspectorWidth}}>
-      {libraryPreview?<aside aria-label="Source details" className="h-full min-h-0 space-y-2 overflow-y-auto rounded-lg border border-neutral-800 p-3"><h3 className="text-sm font-medium">{libraryPreview.name}</h3>{sourceDetails}</aside>:inspectorOpen&&inspector}
+      {libraryPreview?<aside aria-label="Source details" className="studio-scroll h-full min-h-0 space-y-2.5 overflow-y-auto rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3"><h3 className="truncate text-sm font-semibold text-neutral-100">{libraryPreview.name}</h3>{sourceDetails}<div className="border-t border-neutral-800 pt-2"><button type="button" disabled={binBusy||timelineAssetIds.has(libraryPreview.id)} onClick={()=>void removeProjectAsset(libraryPreview)} className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs font-medium text-red-200 hover:bg-red-500/20 disabled:opacity-40"><Trash2 size={12}/>Remove from project</button>{timelineAssetIds.has(libraryPreview.id)&&<p className="mt-1 text-[11px] text-emerald-300">Used in timeline — remove from timeline first.</p>}</div></aside>:inspectorOpen&&(rightPanelMode==='ai-gen'?<TimelineGeneratePanel projectId={projectId} assets={assets} sequence={sequence} playhead={playhead} selectedGap={selectedGap} onClearGap={()=>setSelectedGapId(null)} jobs={aiGenJobs} canGenerate={Boolean(onGenerate)} onSeek={t=>{player.current?.pause();seek(t,true);}} onDismissJob={id=>setAiGenJobs(old=>old.filter(j=>j.requestId!==id))} onInsertJob={(requestId,targetOverride)=>{const job=aiGenJobs.find(j=>j.requestId===requestId);const asset=job?.assetId?assets.find(a=>a.id===job.assetId):undefined;if(!job||!asset)return;const tgt=targetOverride??job.targetTrack;const {sequence:nextSeq,insertedId}=job.mode==='fill-gap'&&tgt==='V1'&&job.gapStart!==undefined?insertClipIntoGap(sequence,asset,job.gapStart,job.gapEnd):insertClipAtPlayhead(sequence,asset,job.anchorTime,tgt);if(commit(nextSeq)){select(insertedId);setSelectedGapId(null);setEditNotice(`Inserted generated clip on ${tgt} at ${timelineTimecode(job.anchorTime,sequence.fps)}`);setAiGenJobs(old=>old.map(j=>j.requestId===requestId?{...j,status:'inserted',targetTrack:tgt,error:undefined}:j));}}} onSubmitJob={async(job,genPrompt,params)=>{if(!onGenerate)return;setAiGenJobs(old=>[job,...old]);try{await onGenerate(genPrompt,undefined,undefined,params);}catch(e:any){setAiGenJobs(old=>old.map(j=>j.requestId===job.requestId?{...j,status:'failed',error:e?.message||'Generation failed'}:j));}}} onSwitchToInspector={()=>setRightPanelMode('inspector')} onClose={()=>setRightPanelMode('inspector')}/>:(titleInspector||inspector))}
     </div>}
     </div>
-    <EditorPanelDivider label="Resize Preview and Timeline" orientation="horizontal" value={panelLayout.upperHeight} min={editorUpperMin} max={panelLayout.maxUpper} onChange={value=>resizePanel('upperFraction',value/panelLayout.verticalBudget)} onReset={()=>resetPanel('upperFraction')}/>
-    <section aria-label="Visual timeline" className="min-w-0 overflow-hidden rounded-lg border border-neutral-700 bg-neutral-900">
-      <header ref={timelineHeader} className="flex flex-wrap items-center gap-2 border-b border-neutral-700 px-3 py-2 text-xs">
-        <button type="button" className={`${button} size-9 bg-violet-700 text-lg leading-none text-white hover:bg-violet-600`}
-          aria-label={waitingToPlay&&preparing?'Cancel queued playback':playing&&!libraryPreview&&previewMode==='timeline'&&readyPreview?'Pause timeline':'Play timeline'}
-          aria-keyshortcuts="Space" title="Play / Pause (Space)" disabled={!sequence.clips.length||(exporting&&!readyPreview)} onClick={()=>void playTimeline()}>
-          <span aria-hidden>{waitingToPlay&&preparing?'…':playing&&!libraryPreview&&previewMode==='timeline'&&readyPreview?'⏸':'▶'}</span>
-        </button>
-        <h3 className="font-medium">Timeline</h3>
-        <div className="flex items-center gap-1"><ToggleSwitch label="Background preview" checked={backgroundPreview} onChange={toggleBackground}/> <span>Background preview</span></div>
-        {sequence.clips.length>0&&<span role="status" className={readyPreview?'text-emerald-300':'text-neutral-400'}>{readyPreview?'Preview ready':exporting?'Export has priority':preparing?`Rendering ${previewJob?.progress||0}%${waitingToPlay?' · Play queued':''}`:backgroundPreview?'Preview pending':'Preview on demand'}</span>}
-        <span className="text-neutral-300" title="Export uses the project frame rate, not each source frame rate">MP4 output · {sequence.resolution} · {sequence.fps} fps · {sequence.ratio}</span>
-        {editTools}
-        <output aria-label="Playhead time" className="font-mono text-violet-200">{timelineTimecode(playhead,sequence.fps)} / {timelineTimecode(duration,sequence.fps)}<span className="sr-only"> · {playhead.toFixed(3)} s</span></output>
-        <span className="mr-auto text-neutral-500">{sequence.clips.length} clips</span>
-        {onAppendApproved&&<button className={button} onClick={onAppendApproved}>Append approved takes</button>}
-        <button className={button} onClick={()=>{const width=timelineScroll.current?.clientWidth||600;changeZoom(Math.max(10,(width-20)/Math.max(1,duration)));}}>Fit</button>
-        <label className="flex items-center gap-2 text-neutral-400">−<input aria-label="Timeline zoom" aria-valuetext={`${Math.round(zoom)} pixels per second`} className="w-24 accent-violet-400" type="range" min="0" max="100" value={Math.min(100,Math.log(Math.max(10,zoom)/10)/Math.log(maxZoom/10)*100)} onChange={e=>changeZoom(10*Math.pow(maxZoom/10,Number(e.target.value)/100))}/>+</label>
-        <button className={`${button} ${zoom/sequence.fps>=60?'border-violet-400 bg-violet-500/20 text-violet-100':''}`} aria-pressed={zoom/sequence.fps>=60} onClick={()=>changeZoom(maxZoom)}>1 frame</button>
-        <button className={button} disabled={analyzing||!videoSources.length} onClick={()=>void analyzeCuts()}>{analyzing?'Analyzing…':'Analyze cuts'}</button>
-        {sceneStatus&&<span role="status" className="text-neutral-400">{sceneStatus} · {sceneMarkers.length} possible cuts</span>}
-        {sceneMarkers.length>0&&<><button className={button} aria-label="Previous detected cut" disabled={!sceneMarkers.some(m=>m.time<playhead-1/sequence.fps/2)} onClick={()=>{const marker=sceneMarkers.filter(m=>m.time<playhead-1/sequence.fps/2).at(-1);if(marker){player.current?.pause();select(marker.clipId);seek(marker.time,true);}}}>‹ Cut</button><button className={button} aria-label="Next detected cut" disabled={!sceneMarkers.some(m=>m.time>playhead+1/sequence.fps/2)} onClick={()=>{const marker=sceneMarkers.find(m=>m.time>playhead+1/sequence.fps/2);if(marker){player.current?.pause();select(marker.clipId);seek(marker.time,true);}}}>Cut ›</button></>}
 
-      </header>
-      <div data-testid="timeline-track-viewport" className="min-h-0 overflow-y-auto" style={{height:panelLayout.trackHeight}}>
-      <div className="flex min-h-full">
-        <div className="w-24 shrink-0 border-r border-neutral-700 bg-neutral-900 text-xs text-neutral-400">
-          <div className="h-8 border-b border-neutral-800"/>
-          <div className="flex h-24 flex-col justify-center gap-1 border-b border-neutral-800 px-3"><span className="font-mono text-neutral-200">V1</span><span>Video</span></div>
-          {Array.from({length:Math.max(1,sequence.audio.length)},(_,index)=><div key={index} className="flex h-16 flex-col justify-center gap-1 border-b border-neutral-800 px-3"><span className="font-mono text-neutral-200">A{index+1}</span><span>Audio</span></div>)}
+    <EditorPanelDivider label="Resize Preview and Timeline" orientation="horizontal" value={panelLayout.upperHeight} min={editorUpperMin} max={panelLayout.maxUpper} onChange={value=>resizePanel('upperFraction',value/panelLayout.verticalBudget)} onReset={()=>resetPanel('upperFraction')}/>
+
+    {/* Bottom NLE Visual Timeline */}
+    <section aria-label="Visual timeline" className="relative min-w-0 overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/70">
+      <header ref={timelineHeader} className="flex flex-wrap items-center gap-1.5 border-b border-neutral-800 bg-neutral-900 px-2.5 py-1.5 text-xs">
+        <div className="flex items-center gap-0.5">
+          <button type="button" className={iconBtn} disabled={!history.current.past.length} aria-label="Undo" aria-keyshortcuts="Meta+Z Control+Z" title="Undo (⌘/Ctrl+Z)" onClick={()=>undo()}><Undo2 size={14}/></button>
+          <button type="button" className={iconBtn} disabled={!history.current.future.length} aria-label="Redo" aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z Control+Y Meta+Y" title="Redo (⌘/Ctrl+Shift+Z or Ctrl+Y)" onClick={()=>undo(true)}><Redo2 size={14}/></button>
         </div>
-        <div ref={timelineScroll} onScroll={e=>{const element=e.currentTarget;setViewport({left:element.scrollLeft,width:element.clientWidth});}} className="min-w-0 flex-1 overflow-x-auto">
-          <div ref={timelineCanvas} data-testid="timeline-canvas" className="relative min-h-56" style={{width:canvasWidth}}>
-            <div data-testid="timeline-ruler" className="relative h-8 select-none border-b border-neutral-700 bg-neutral-900">
-              {ruler.ticks.map(time=><div key={time} className="pointer-events-none absolute inset-y-0 border-l border-neutral-600" style={{left:time*zoom}}><span className="ml-1 whitespace-nowrap font-mono text-[10px] text-neutral-400">{timelineTimecode(time,ruler.step%1!==0?sequence.fps:undefined)}</span></div>)}
-              <input aria-label="Timeline playhead" className="absolute inset-y-0 left-0 z-10 h-full cursor-crosshair opacity-0" style={{width:Math.max(1,duration*zoom)}} type="range" min={0} max={duration||1} step={1/sequence.fps} value={playhead} onChange={e=>seek(Number(e.target.value))}/>
+        <div className="h-4 w-px bg-neutral-800" aria-hidden="true"/>
+        <button type="button" className={button} disabled={!sequence.clips.length&&!selectedAudio&&!selectedOverlay} aria-label="Split at playhead" aria-keyshortcuts="S Meta+B Control+B" title="Split at playhead (S or ⌘/Ctrl+B)" onClick={split}><Scissors size={13}/><span className="hidden sm:inline">Split</span></button>
+        <button type="button" data-testid="snap-toggle" aria-label="Toggle timeline snap" aria-pressed={snapEnabled} title={snapEnabled?'Snap ON — playhead & clips snap to markers and edges (click to turn OFF for free spacing)':'Snap OFF — drag freely without snapping'} onClick={()=>setSnapEnabled(v=>!v)} className={`${button} ${snapEnabled?'border-cyan-400/70 bg-cyan-500/20 text-cyan-100':'border-neutral-700 text-neutral-400'}`}>
+          <Magnet size={12}/><span className="hidden sm:inline">Snap {snapEnabled?'ON':'OFF'}</span>
+        </button>
+        <button type="button" data-testid="select-forward-btn" className={button} disabled={!sequence.clips.length&&!sequence.audio.length&&!(sequence.overlays?.length)&&!(sequence.titles?.length)} aria-label="Select forward from playhead" title="Select all video & audio clips from playhead forward to move together" onClick={selectForwardFromPlayhead}>
+          <ArrowRightFromLine size={12}/><span className="hidden sm:inline">Select →</span>
+        </button>
+        {activeSelectedSet.size>=2&&<button type="button" data-testid="link-clips-btn" className={`${button} border-violet-400/70 bg-violet-500/20 text-violet-100`} aria-label="Link selected clips" title="Link selected video & audio clips together (⌘/Ctrl+G)" onClick={linkSelected}>
+          <Link2 size={12}/><span className="hidden sm:inline">Link ({activeSelectedSet.size})</span>
+        </button>}
+        {selectedHasLinked&&<button type="button" data-testid="unlink-clips-btn" className={`${button} border-amber-400/60 bg-amber-500/15 text-amber-100`} aria-label="Unlink clips" title="Unlink grouped clips (⌘/Ctrl+Shift+G)" onClick={unlinkSelected}>
+          <Unlink size={12}/><span className="hidden sm:inline">Unlink</span>
+        </button>}
+        {activeSelectedSet.size>=2&&<span className="inline-flex items-center gap-1 rounded-md border border-violet-500/40 bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-200">
+          {activeSelectedSet.size} selected
+          <button type="button" aria-label="Clear multi-selection" onClick={()=>setSelectedIds([])} className="text-violet-300 hover:text-white">×</button>
+        </span>}
+        {selected&&preview?.kind==='video'&&<button type="button" className={button} disabled={Boolean(mvToolBusy)||selected.locked} aria-label="Extract audio from selected clip" title="Extract audio to an independent Audio track" onClick={()=>void extractAudioForClip(selected,preview)}>
+          <Music size={12}/><span className="hidden md:inline">{mvToolBusy==='Extracting audio…'?'Extracting…':'Extract Audio'}</span>
+        </button>}
+        {selected&&preview?.kind!=='image'&&<label className="hidden lg:inline-flex items-center gap-1.5 rounded-lg border border-neutral-800 bg-neutral-950/70 px-2 py-1 text-[11px] text-neutral-300" title="Selected clip volume">
+          <Volume2 size={12} className="text-violet-300"/>
+          <input aria-label="Quick clip volume" type="range" disabled={selected.locked} min={0} max={2} step={0.05} value={selected.volume} onChange={e=>patch(selected,{volume:Number(e.target.value)})} className="w-16 accent-violet-500"/>
+          <span className="w-8 text-right font-mono text-[10px] text-violet-200">{Math.round(selected.volume*100)}%</span>
+        </label>}
+        <div className="flex items-center gap-0.5">{editTools(true)}</div>
+        <div className="h-4 w-px bg-neutral-800" aria-hidden="true"/>
+        <button type="button" className={button} aria-label="Add title" title="Add title / lyric at playhead" onClick={()=>addTitleAt(playhead)}><Type size={12}/><span className="hidden sm:inline">+ Title</span></button>
+        <button type="button" className={`${button} ${inspectorOpen&&rightPanelMode==='ai-gen'?'border-violet-400 bg-violet-500/20 text-violet-100':''}`} aria-label="AI Generate at Playhead" title="Generate AI clip at playhead" onClick={()=>{setInspectorOpen(true);setRightPanelMode(m=>m==='ai-gen'?'inspector':'ai-gen');}}><Sparkles size={12} className="text-violet-300"/><span className="hidden sm:inline">AI Gen</span></button>
+        <button type="button" className={button} aria-label="Add marker" aria-keyshortcuts="M" title="Add marker at playhead (M)" onClick={()=>addMarkerAt(playhead)}><Flag size={12}/><span className="hidden sm:inline">Marker</span></button>
+        {markers.length>0&&<>
+          <button type="button" className={button} aria-label="Previous marker" disabled={!markers.some(m=>m.time<playhead-1/sequence.fps/2)} onClick={()=>{const m=markers.filter(x=>x.time<playhead-1/sequence.fps/2).at(-1);if(m){player.current?.pause();seek(m.time,true);setActiveMarkerId(m.id);}}}>‹ Marker</button>
+          <button type="button" className={button} aria-label="Next marker" disabled={!markers.some(m=>m.time>playhead+1/sequence.fps/2)} onClick={()=>{const m=markers.find(x=>x.time>playhead+1/sequence.fps/2);if(m){player.current?.pause();seek(m.time,true);setActiveMarkerId(m.id);}}}>Marker ›</button>
+        </>}
+        <span className="px-1 text-[11px] text-neutral-400">{sequence.clips.length} clips</span>
+        {onAppendApproved&&<button type="button" className={button} onClick={onAppendApproved}><Sparkles size={12}/>Append approved takes</button>}
+        <button type="button" className={button} disabled={analyzing||!videoSources.length} onClick={()=>void analyzeCuts()}>{analyzing?'Analyzing…':'Analyze cuts'}</button>
+        {sceneStatus&&<span role="status" className="text-[11px] text-neutral-400">{sceneStatus} · {sceneMarkers.length} possible cuts</span>}
+        {sceneMarkers.length>0&&<><button type="button" className={button} aria-label="Previous detected cut" disabled={!sceneMarkers.some(m=>m.time<playhead-1/sequence.fps/2)} onClick={()=>{const marker=sceneMarkers.filter(m=>m.time<playhead-1/sequence.fps/2).at(-1);if(marker){player.current?.pause();select(marker.clipId);seek(marker.time,true);}}}>‹ Cut</button><button type="button" className={button} aria-label="Next detected cut" disabled={!sceneMarkers.some(m=>m.time>playhead+1/sequence.fps/2)} onClick={()=>{const marker=sceneMarkers.find(m=>m.time>playhead+1/sequence.fps/2);if(marker){player.current?.pause();select(marker.clipId);seek(marker.time,true);}}}>Cut ›</button></>}
+        <div className="ml-auto flex items-center gap-1.5">
+          <button type="button" className={button} onClick={()=>{const width=timelineScroll.current?.clientWidth||600;changeZoom(Math.max(10,(width-20)/Math.max(1,duration)));}}>Fit</button>
+          <label className="flex items-center gap-1.5 text-neutral-400">−<input aria-label="Timeline zoom" aria-valuetext={`${Math.round(zoom)} pixels per second`} className="w-20 accent-violet-500" type="range" min="0" max="100" value={Math.min(100,Math.log(Math.max(10,zoom)/10)/Math.log(maxZoom/10)*100)} onChange={e=>changeZoom(10*Math.pow(maxZoom/10,Number(e.target.value)/100))}/>+</label>
+          <button type="button" className={`${button} ${zoom/sequence.fps>=60?'border-violet-400 bg-violet-500/20 text-violet-100':''}`} aria-pressed={zoom/sequence.fps>=60} onClick={()=>changeZoom(maxZoom)}>1 frame</button>
+        </div>
+      </header>
+      {/* Pinned Time Ruler (stays fixed when scrolling tracks vertically) */}
+      <div data-testid="timeline-ruler-bar" className="flex border-b border-neutral-800 bg-neutral-900/95">
+        <div className="flex h-7 w-24 shrink-0 items-center justify-center border-r border-neutral-800 px-2 font-mono text-[10px] tabular-nums text-violet-200 sm:w-28">
+          {timelineTimecode(playhead,sequence.fps)}
+        </div>
+        <div ref={rulerScroll} className="min-w-0 flex-1 overflow-x-hidden">
+          <div data-testid="timeline-ruler" className="relative h-7 select-none bg-neutral-900/80" style={{width:canvasWidth}}
+            onPointerDown={e=>{if(e.button!==0||(e.target as HTMLElement).closest('button'))return;e.currentTarget.setPointerCapture(e.pointerId);dragPlayhead(e);}}
+            onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))dragPlayhead(e);}}
+            onPointerUp={e=>{setSnapGuideTime(null);if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);}}
+            onLostPointerCapture={()=>setSnapGuideTime(null)}>
+            {ruler.ticks.map(time=><div key={time} className="pointer-events-none absolute inset-y-0 border-l border-neutral-700" style={{left:time*zoom}}><span className="ml-1 whitespace-nowrap font-mono text-[10px] text-neutral-400">{timelineTimecode(time,ruler.step%1!==0?sequence.fps:undefined)}</span></div>)}
+            <input aria-label="Timeline playhead" className="pointer-events-none absolute inset-y-0 left-0 z-10 h-full opacity-0" style={{width:Math.max(1,duration*zoom)}} type="range" min={0} max={duration||1} step={1/sequence.fps} value={playhead} onChange={e=>{const raw=Number(e.target.value);const snapped=findSnapTime(raw,snapTargetsFor(undefined,false),zoom,sequence.fps,snapEnabled);seek(snapped.time);}}/>
+            {markers.map(marker=>{
+              const pinColor=marker.color==='rose'?'bg-rose-400':marker.color==='emerald'?'bg-emerald-400':marker.color==='sky'?'bg-sky-400':marker.color==='violet'?'bg-violet-400':'bg-amber-400';
+              return <button key={marker.id} type="button" data-testid="timeline-marker" aria-label={`Marker: ${marker.label} at ${timelineTimecode(marker.time,sequence.fps)}`} title={`${marker.label} (${timelineTimecode(marker.time,sequence.fps)})`}
+                onClick={e=>{e.stopPropagation();player.current?.pause();seek(marker.time);setActiveMarkerId(id=>id===marker.id?null:marker.id);}}
+                className={`absolute top-1 z-20 -translate-x-1/2 p-0.5 ${activeMarkerId===marker.id?'ring-2 ring-white rounded-sm':''}`} style={{left:marker.time*zoom}}>
+                <span className={`block h-2.5 w-2.5 rotate-45 rounded-[2px] border border-neutral-950 ${pinColor}`}/>
+              </button>;
+            })}
+            {snapGuideTime!==null&&<div aria-hidden className="pointer-events-none absolute inset-y-0 z-[22] w-px bg-cyan-300 shadow-[0_0_6px_rgba(34,211,238,0.9)]" style={{left:snapGuideTime*zoom}}/>}
+            <div data-testid="timeline-playhead-handle" className="absolute inset-y-0 z-30 w-3 cursor-ew-resize touch-none" style={{left:playhead*zoom-6}}
+              onPointerDown={e=>{e.preventDefault();e.stopPropagation();e.currentTarget.setPointerCapture(e.pointerId);dragPlayhead(e);}}
+              onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))dragPlayhead(e);}}
+              onPointerUp={e=>{setSnapGuideTime(null);if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);}}
+              onLostPointerCapture={()=>setSnapGuideTime(null)}>
+              <div className="mx-auto h-5 w-3 rounded-b border border-white bg-violet-400 shadow"/>
+              <div className="mx-auto h-2 w-px bg-white"/>
             </div>
-            <div className="relative h-24 border-b border-neutral-800 bg-neutral-950/40" data-testid="video-track" onDragOver={e=>e.preventDefault()} onDrop={e=>drop(e)}>
-              {sequenceLayout(sequence.clips,sequence.fps).map(({clip,offset,duration:span},index)=>{
-                const asset=assets.find(a=>a.id===clip.assetId);
-                const tiles=timelineFilmstrip(clip,offset,zoom,sequence.fps,viewport);
-                return <React.Fragment key={clip.id}><button data-testid="timeline-clip" draggable={!clip.locked}
-                  onDragStart={event=>event.dataTransfer.setData('application/x-mediakie-clip',clip.id)} onDragOver={event=>event.preventDefault()}
-                  onDrop={event=>drop(event,clip.id)}
-                  onContextMenu={e=>{e.preventDefault();select(clip.id);setContextMenu({x:Math.max(8,Math.min(e.clientX,window.innerWidth-230)),y:Math.max(8,Math.min(e.clientY,window.innerHeight-360))});}}
-                  onClick={e=>{select(clip.id);const frame=(e.target as HTMLElement).closest<HTMLElement>('[data-frame-time]');if(frame){player.current?.pause();seek(Number(frame.dataset.frameTime));}}} aria-label={`Select clip ${index+1}: ${asset?.name||'Unavailable media'}`}
-                  aria-current={timelineFrame?.clip.id===clip.id?'time':undefined}
-                  className={`absolute inset-y-2 overflow-hidden rounded border bg-teal-950 text-left ${selected?.id===clip.id?'border-white ring-1 ring-white':'border-teal-700'}`}
-                  style={{left:offset*zoom,width:Math.max(1,span*zoom-2)}}>
-                  <span className="absolute inset-x-0 top-0 z-10 truncate bg-teal-900/95 px-2 py-1 text-[11px] text-teal-50">{clip.locked?'🔒 ':''}{index+1}. {asset?.name||'Unavailable asset'}{clipSpeed(clip)!==1?` · ${clipSpeed(clip)}×`:''}{clip.flipX?' · ↔':''}{clip.flipY?' · ↕':''}</span>
-                  <span className="absolute inset-x-0 bottom-0 top-6 overflow-hidden" data-testid="timeline-filmstrip">
-                    {asset&&tiles.map(tile=>{
-                      const local=asset.url.startsWith('/library/')||asset.url.startsWith('/projects/');
-                      // Sample only this clip, never the joined timeline at a cut.
-                      // A rendered clip proxy preserves preview fit/auto-match.
-                      const mixed=readyPreview&&typeof previewJob.url==='string'&&previewJob.url.endsWith('/media');
-                      const videoUrl=asset.url;
-                      const exact=!playing&&timelineFrame?.clip.id===clip.id&&settledPlayhead>=tile.timelineTime&&settledPlayhead<tile.timelineTime+tile.width/zoom;
-                      const exactTimeline=Math.floor(settledPlayhead*sequence.fps+1e-6)/sequence.fps;
-                      const sampleTimeline=Math.max(offset,Math.min(offset+span-0.000001,exact?Math.max(tile.timelineTime,exactTimeline):tile.timelineTime));
-                      const clipTime=sampleTimeline-offset;
-                      const sampleSource=clipSourceTime(clip,clipTime,sequence.fps);
-                      const time=sampleSource;
-                      const endpoint=mixed?previewJob.url.replace(/\/media$/,'/clip-frame')+'?clip='+index+'&time='+clipTime.toFixed(6):local?`/api/media/frame?url=${encodeURIComponent(asset.url)}&time=${time.toFixed(6)}`:undefined;
-                      return <span key={tile.frame+'-'+tile.sourceTime.toFixed(6)} data-frame-time={sampleTimeline} data-source-time={sampleSource} data-frame-endpoint={endpoint}
-                        title={`Timeline ${timelineTimecode(sampleTimeline,sequence.fps)} · Source ${sampleSource.toFixed(3)} s`} className="absolute inset-y-0 overflow-hidden border-r border-black/60 bg-neutral-800"
-                        style={{left:tile.left,width:tile.width}}>
-                        {asset.kind==='image'?<img src={asset.url} alt="" draggable={false} style={{transform:clipFlipTransform(clip)}} className="absolute inset-0 h-full w-full object-cover"/>:
-                          <TimelineFrameImage key={videoUrl+'-'+time.toFixed(6)+'-'+endpoint} endpoint={endpoint} videoUrl={videoUrl} time={time} transform={clipFlipTransform(clip)} transformedEndpoint={mixed}/>}
-                      </span>;
-                    })}
-                  </span>
-                </button>{trimHandles(clip,offset*zoom,Math.max(1,span*zoom-2),asset?.metadata.duration??Math.max(clip.end,asset?.kind==='image'?5:0))}</React.Fragment>;
+          </div>
+        </div>
+      </div>
+      <div data-testid="timeline-track-viewport" className="studio-scroll min-h-0 overflow-y-auto bg-neutral-950/60" style={{height:Math.max(120,panelLayout.trackHeight-28)}}>
+      <div className="flex min-h-full">
+        <div className="w-24 sm:w-28 shrink-0 border-r border-neutral-800 bg-neutral-900/90 text-[11px] text-neutral-400">
+          <div className="flex h-12 items-center justify-between gap-1 border-b border-neutral-800 px-2">
+            <div><span className="font-mono font-semibold text-amber-300">T1</span> <span className="text-[10px] text-neutral-500">Titles</span></div>
+            <button type="button" aria-label="Add title on T1" title="Add title at playhead" onClick={()=>addTitleAt(playhead)} className="rounded bg-neutral-800 px-1.5 py-0.5 text-[10px] text-amber-200 hover:bg-neutral-700">+</button>
+          </div>
+          <div className="flex h-7 items-center gap-1 border-b border-neutral-800 bg-neutral-900/95 px-1.5">
+            {overlayTracks<4&&<button type="button" data-testid="add-video-track-above" aria-label="Add video track above" title="Add new video track above V1" onClick={()=>commit({...sequence,overlayTrackCount:Math.min(4,overlayTracks+1)})} className="inline-flex flex-1 items-center justify-center gap-0.5 rounded border border-indigo-500/40 bg-indigo-500/10 px-1 py-0.5 text-[9px] font-medium text-indigo-200 hover:bg-indigo-500/20"><Plus size={9}/>Above</button>}
+            {underlayTracks<2&&<button type="button" data-testid="add-video-track-below" aria-label="Add video track below" title="Add new video track below V1" onClick={()=>commit({...sequence,underlayTrackCount:Math.min(2,underlayTracks+1)})} className="inline-flex flex-1 items-center justify-center gap-0.5 rounded border border-emerald-500/40 bg-emerald-500/10 px-1 py-0.5 text-[9px] font-medium text-emerald-200 hover:bg-emerald-500/20"><Plus size={9}/>Below</button>}
+          </div>
+          {Array.from({length:overlayTracks},(_,i)=>overlayTracks-1-i).map(trackIdx=>{
+            const key=videoTrackKey(trackIdx);
+            const st=sequence.trackStates?.[key];
+            return <div key={key} className="flex h-16 flex-col justify-center gap-1 border-b border-neutral-800 px-2">
+              <div className="flex items-center justify-between gap-1">
+                <span className="font-mono font-semibold text-indigo-300">{key}</span>
+                <span className="text-[10px] text-neutral-500">{trackIdx===0?'B-Roll':'Overlay'}</span>
+              </div>
+              <div className="flex items-center gap-1">
+                <button type="button" aria-label={`Mute ${key} track`} aria-pressed={!!st?.muted} onClick={()=>toggleTrackState(key,'muted')} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${st?.muted?'bg-rose-500/30 text-rose-200 ring-1 ring-rose-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>M</button>
+                <button type="button" aria-label={`Solo ${key} track`} aria-pressed={!!st?.solo} onClick={()=>toggleTrackState(key,'solo')} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${st?.solo?'bg-amber-500/30 text-amber-200 ring-1 ring-amber-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>S</button>
+              </div>
+            </div>;
+          })}
+          <div className="flex h-24 flex-col justify-center gap-1 border-b border-neutral-800 px-2">
+            <div className="flex items-center justify-between gap-1">
+              <span className="font-mono font-semibold text-neutral-200">V1</span>
+              <span className="text-[10px] text-neutral-500">Video</span>
+            </div>
+            <div className="flex items-center gap-1">
+              <button type="button" aria-label="Mute V1 track" aria-pressed={!!sequence.trackStates?.['V1']?.muted} onClick={()=>toggleTrackState('V1','muted')} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${sequence.trackStates?.['V1']?.muted?'bg-rose-500/30 text-rose-200 ring-1 ring-rose-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>M</button>
+              <button type="button" aria-label="Solo V1 track" aria-pressed={!!sequence.trackStates?.['V1']?.solo} onClick={()=>toggleTrackState('V1','solo')} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${sequence.trackStates?.['V1']?.solo?'bg-amber-500/30 text-amber-200 ring-1 ring-amber-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>S</button>
+            </div>
+          </div>
+          {Array.from({length:underlayTracks},(_,i)=>-(i+1)).map(trackIdx=>{
+            const key=videoTrackKey(trackIdx);
+            const st=sequence.trackStates?.[key];
+            return <div key={key} className="flex h-16 flex-col justify-center gap-1 border-b border-neutral-800 px-2">
+              <div className="flex items-center justify-between gap-1">
+                <span className="font-mono font-semibold text-emerald-300">{key}</span>
+                <span className="text-[10px] text-neutral-500">Below</span>
+              </div>
+              <div className="flex items-center gap-1">
+                <button type="button" aria-label={`Mute ${key} track`} aria-pressed={!!st?.muted} onClick={()=>toggleTrackState(key,'muted')} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${st?.muted?'bg-rose-500/30 text-rose-200 ring-1 ring-rose-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>M</button>
+                <button type="button" aria-label={`Solo ${key} track`} aria-pressed={!!st?.solo} onClick={()=>toggleTrackState(key,'solo')} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${st?.solo?'bg-amber-500/30 text-amber-200 ring-1 ring-amber-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>S</button>
+              </div>
+            </div>;
+          })}
+          {Array.from({length:trackCount},(_,index)=>{
+            const key=`A${index+1}`;
+            const st=sequence.trackStates?.[key];
+            return <div key={key} className="flex h-16 flex-col justify-center gap-1 border-b border-neutral-800 px-2">
+              <div className="flex items-center justify-between gap-1">
+                <span className="font-mono font-semibold text-neutral-200">{key}</span>
+                <span className="text-[10px] text-neutral-500">{index===0?'Master':'Audio'}</span>
+              </div>
+              <div className="flex items-center gap-1">
+                <button type="button" aria-label={`Mute track ${key}`} aria-pressed={!!st?.muted} onClick={()=>toggleTrackState(key,'muted')} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${st?.muted?'bg-rose-500/30 text-rose-200 ring-1 ring-rose-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>M</button>
+                <button type="button" aria-label={`Solo track ${key}`} aria-pressed={!!st?.solo} onClick={()=>toggleTrackState(key,'solo')} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${st?.solo?'bg-amber-500/30 text-amber-200 ring-1 ring-amber-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>S</button>
+              </div>
+            </div>;
+          })}
+          {trackCount<8&&<div className="flex h-8 items-center border-b border-neutral-800/60 px-2"><button type="button" aria-label="Add audio track" className="inline-flex w-full items-center justify-center gap-1 rounded border border-neutral-700/80 bg-neutral-800/70 px-1.5 py-0.5 text-[10px] font-medium text-neutral-300 hover:border-neutral-600 hover:text-white" onClick={()=>commit({...sequence,audioTrackCount:Math.min(8,trackCount+1)})}><Plus size={10}/>Audio track</button></div>}
+        </div>
+        <div ref={timelineScroll} onScroll={e=>{const element=e.currentTarget;if(rulerScroll.current)rulerScroll.current.scrollLeft=element.scrollLeft;setViewport({left:element.scrollLeft,width:element.clientWidth});}} className="min-w-0 flex-1 overflow-x-auto">
+          <div ref={timelineCanvas} data-testid="timeline-canvas" className="relative min-h-52" style={{width:canvasWidth}}
+            onPointerDown={e=>{
+              if(e.button!==0||(e.target as HTMLElement).closest('button,[data-clip-id],[data-testid="timeline-gap"],[data-testid="timeline-playhead-line"]'))return;
+              const rect=e.currentTarget.getBoundingClientRect();
+              const x=e.clientX-rect.left, y=e.clientY-rect.top;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              marqueeStart.current={x,y,additive:e.metaKey||e.ctrlKey||e.shiftKey,baseIds:[...activeSelectedSet],moved:false};
+            }}
+            onPointerMove={e=>{
+              const m=marqueeStart.current;if(!m||!e.currentTarget.hasPointerCapture(e.pointerId))return;
+              const rect=e.currentTarget.getBoundingClientRect();
+              const x2=e.clientX-rect.left, y2=e.clientY-rect.top;
+              if(!m.moved&&Math.hypot(x2-m.x,y2-m.y)<5)return;
+              m.moved=true;
+              setMarquee({x1:Math.min(m.x,x2),y1:Math.min(m.y,y2),x2:Math.max(m.x,x2),y2:Math.max(m.y,y2)});
+              const boxLeft=rect.left+Math.min(m.x,x2), boxRight=rect.left+Math.max(m.x,x2);
+              const boxTop=rect.top+Math.min(m.y,y2), boxBottom=rect.top+Math.max(m.y,y2);
+              const hits:string[]=m.additive?[...m.baseIds]:[];
+              Array.from(e.currentTarget.querySelectorAll('[data-clip-id]')).forEach(node=>{
+                const el=node as HTMLElement;
+                const r=el.getBoundingClientRect();
+                if(r.right>=boxLeft&&r.left<=boxRight&&r.bottom>=boxTop&&r.top<=boxBottom){
+                  const cid=el.dataset.clipId;if(cid)hits.push(cid);
+                }
+              });
+              setSelectedIds(expandLinkedSelection(sequence,hits));
+            }}
+            onPointerUp={e=>{
+              const m=marqueeStart.current;if(!m)return;
+              marqueeStart.current=null;setMarquee(null);
+              if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);
+              if(!m.moved&&!m.additive){setSelectedIds([]);setSelectedGapId(null);}
+            }}
+            onLostPointerCapture={()=>{marqueeStart.current=null;setMarquee(null);}}>
+            {markers.map(marker=>{
+              const lineColor=marker.color==='rose'?'bg-rose-400/35':marker.color==='emerald'?'bg-emerald-400/35':marker.color==='sky'?'bg-sky-400/35':marker.color==='violet'?'bg-violet-400/35':'bg-amber-400/35';
+              return <div key={'line-'+marker.id} aria-hidden="true" className={`pointer-events-none absolute top-0 bottom-0 z-[12] w-px ${lineColor}`} style={{left:marker.time*zoom}}/>;
+            })}
+            <div className="relative h-12 border-b border-neutral-800 bg-neutral-950/35" data-testid="title-track">
+              {!(sequence.titles||[]).length&&<button type="button" className="flex h-full items-center px-3 text-[11px] text-neutral-600 hover:text-amber-300" onClick={()=>addTitleAt(playhead)}>+ Add title or MV lyric at playhead</button>}
+              {(sequence.titles||[]).map(t=>{
+                const multiDelta=multiDrag?.ids.has(t.id)?multiDrag.delta:0;
+                const displayOffset=Math.max(0,(titleDrag?.id===t.id?titleDrag.offset:t.offset)+multiDelta);
+                const displayDuration=titleDrag?.id===t.id?titleDrag.duration:t.duration;
+                const widthPx=Math.max(18,displayDuration*zoom);
+                const isSelectedTitle=selectedTitleId===t.id||activeSelectedSet.has(t.id);
+                const snapTime=(raw:number)=>{
+                  return findSnapTime(raw,snapTargetsFor(t.id,true),zoom,sequence.fps,snapEnabled,displayDuration).time;
+                };
+                return <React.Fragment key={t.id}>
+                  <button data-testid="timeline-title-clip" data-clip-id={t.id}
+                    onClick={e=>{if(titleDragStart.current?.moved||multiDragStart.current?.moved){e.stopPropagation();return;}selectTitle(t.id,e);seek(t.offset);}}
+                    onPointerDown={e=>{
+                      if(e.button!==0||t.locked)return;
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      if(tryStartMultiDrag(t.id,t.offset,t.duration,e.clientX))return;
+                      titleDragStart.current={id:t.id,mode:'move',clientX:e.clientX,origOffset:t.offset,origDuration:t.duration,moved:false};
+                    }}
+                    onPointerMove={e=>{
+                      if(multiDragStart.current?.anchorId===t.id&&e.currentTarget.hasPointerCapture(e.pointerId)){updateMultiDrag(e.clientX);return;}
+                      const d=titleDragStart.current;if(!d||d.id!==t.id||!e.currentTarget.hasPointerCapture(e.pointerId))return;
+                      const dx=e.clientX-d.clientX;
+                      if(!d.moved&&Math.abs(dx)<4)return;
+                      d.moved=true;
+                      setTitleDrag({id:t.id,offset:snapTime(d.origOffset+dx/zoom),duration:d.origDuration});
+                    }}
+                    onPointerUp={e=>{
+                      if(multiDragStart.current?.anchorId===t.id){
+                        if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);
+                        finishMultiDrag();return;
+                      }
+                      const d=titleDragStart.current;if(!d||d.id!==t.id)return;
+                      const finalDrag=titleDrag?.id===t.id?titleDrag:null;
+                      titleDragStart.current=null;setTitleDrag(null);
+                      if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);
+                      if(d.moved&&finalDrag){patchTitle(t.id,{offset:finalDrag.offset});selectTitle(t.id);}
+                    }}
+                    onLostPointerCapture={()=>{titleDragStart.current=null;setTitleDrag(null);multiDragStart.current=null;setMultiDrag(null);setSnapGuideTime(null);}}
+                    aria-label={`Select title: ${t.text}`}
+                    style={{left:displayOffset*zoom,width:widthPx}}
+                    className={`absolute inset-y-1.5 overflow-hidden rounded-md border bg-amber-950/75 px-2 text-left text-[11px] text-amber-100 touch-none ${isSelectedTitle?'border-white ring-1 ring-white':'border-amber-500/60'} ${t.locked?'':'cursor-grab active:cursor-grabbing'}`}>
+                    <span className="flex items-center gap-1 truncate font-medium">{t.groupId&&<Link2 size={10} className="shrink-0 text-violet-300" aria-label="Linked"/>}<Type size={10} className="shrink-0 text-amber-300"/><span className="truncate">{t.text}</span></span>
+                  </button>
+                  {selectedTitleId===t.id&&!t.locked&&widthPx>=18&&<button type="button" aria-label="Drag trim title end"
+                    className="absolute inset-y-1.5 z-[21] w-2 cursor-ew-resize touch-none rounded bg-amber-200/85 hover:bg-white"
+                    style={{left:displayOffset*zoom+widthPx-6}}
+                    onPointerDown={e=>{if(e.button!==0)return;e.stopPropagation();e.currentTarget.setPointerCapture(e.pointerId);titleDragStart.current={id:t.id,mode:'end',clientX:e.clientX,origOffset:t.offset,origDuration:t.duration,moved:true};}}
+                    onPointerMove={e=>{
+                      const d=titleDragStart.current;if(!d||d.id!==t.id||d.mode!=='end'||!e.currentTarget.hasPointerCapture(e.pointerId))return;
+                      const nextDur=Math.max(0.2,Math.round((d.origDuration+(e.clientX-d.clientX)/zoom)*sequence.fps)/sequence.fps);
+                      setTitleDrag({id:t.id,offset:d.origOffset,duration:nextDur});
+                    }}
+                    onPointerUp={e=>{
+                      const d=titleDragStart.current;if(!d||d.id!==t.id)return;
+                      const finalDrag=titleDrag?.id===t.id?titleDrag:null;
+                      titleDragStart.current=null;setTitleDrag(null);
+                      if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);
+                      if(finalDrag)patchTitle(t.id,{duration:finalDrag.duration});
+                    }}
+                    onLostPointerCapture={()=>{titleDragStart.current=null;setTitleDrag(null);}}
+                  />}
+                </React.Fragment>;
               })}
-              {sceneMarkers.filter(marker=>marker.time*zoom>=viewport.left-12&&marker.time*zoom<=viewport.left+viewport.width+12).map(marker=><button key={marker.clipId+'-'+marker.sourceTime} className="absolute inset-y-0 z-[15] w-3 -translate-x-1/2 group" style={{left:marker.time*zoom}} title={`Possible scene cut · ${timelineTimecode(marker.time,sequence.fps)} (source ${marker.sourceTime.toFixed(3)}s)`} aria-label={`Go to detected cut at ${timelineTimecode(marker.time,sequence.fps)}`} onClick={()=>{player.current?.pause();select(marker.clipId);seek(marker.time);}}><span className="absolute left-1/2 top-0 h-full w-px bg-amber-400 group-hover:w-0.5"/><span className="absolute left-1/2 top-0 h-2.5 w-2.5 -translate-x-1/2 rotate-45 rounded-sm bg-amber-400"/></button>)}
-              {!sequence.clips.length&&<span className="absolute left-4 top-8 text-xs text-neutral-500">Add video or images from Project Library</span>}
             </div>
+            <div className="h-7 border-b border-neutral-800 bg-neutral-950/30"/>
+            {(()=>{
+              const renderOverlayLane=(trackIdx:number)=>{
+                const trackKey=videoTrackKey(trackIdx);
+                const isBelow=trackIdx<0;
+                const clipsOnTrack=(sequence.overlays||[]).filter(ov=>(overlayDrag?.id===ov.id?overlayDrag.track:overlayTrackIndex(ov))===trackIdx);
+                const trackOrder=[...Array.from({length:overlayTracks},(_,i)=>overlayTracks-1-i),...Array.from({length:underlayTracks},(_,i)=>-(i+1))];
+                return <div key={trackKey} className="relative h-16 border-b border-neutral-800 bg-neutral-950/40" data-testid={trackIdx===0?'overlay-track':`video-track-${trackKey}`} onDragOver={e=>e.preventDefault()} onDrop={e=>drop(e,undefined,0,true,trackIdx)}>
+                  {!clipsOnTrack.length&&!aiGenJobs.some(j=>j.status==='generating'&&j.targetTrack===trackKey)&&<span className="pointer-events-none absolute left-3 top-5 text-[11px] text-neutral-600">{isBelow?`Drop background video or image onto ${trackKey} (Below V1)`:`Drop B-Roll video or image onto ${trackKey}`}</span>}
+                  {aiGenJobs.filter(j=>j.status==='generating'&&j.targetTrack===trackKey).map(j=><div key={'ph-'+trackKey+'-'+j.requestId} data-testid="timeline-gen-placeholder" style={{left:j.anchorTime*zoom,width:Math.max(72,j.durationHint*zoom)}} className="pointer-events-none absolute inset-y-2 z-20 flex items-center gap-1 overflow-hidden rounded-md border border-dashed border-violet-400 bg-violet-950/75 px-2 text-[11px] text-violet-200 animate-pulse"><Sparkles size={11} className="shrink-0"/><span className="truncate">Generating… {timelineTimecode(j.anchorTime,sequence.fps)}</span></div>)}
+                  {clipsOnTrack.map(ov=>{
+                    const asset=assets.find(a=>a.id===ov.assetId);
+                    const span=clipDuration(ov,sequence.fps);
+                    const multiDelta=multiDrag?.ids.has(ov.id)?multiDrag.delta:0;
+                    const displayOffset=Math.max(0,(overlayDrag?.id===ov.id?overlayDrag.offset:ov.offset)+multiDelta);
+                    const widthPx=Math.max(1,span*zoom-2);
+                    const isSelectedOv=selected?.id===ov.id||activeSelectedSet.has(ov.id);
+                    return <React.Fragment key={ov.id}>
+                      <button data-testid="timeline-overlay-clip" data-clip-id={ov.id}
+                        onClick={e=>{if(overlayDragStart.current?.moved||multiDragStart.current?.moved){e.stopPropagation();return;}select(ov.id,e);}}
+                        onContextMenu={e=>{e.preventDefault();if(!activeSelectedSet.has(ov.id))select(ov.id);setContextMenu({x:Math.max(8,Math.min(e.clientX,window.innerWidth-250)),y:Math.max(8,Math.min(e.clientY,window.innerHeight-420))});}}
+                        onPointerDown={e=>{
+                          if(e.button!==0||ov.locked)return;
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                          if(tryStartMultiDrag(ov.id,ov.offset,span,e.clientX))return;
+                          overlayDragStart.current={id:ov.id,clientX:e.clientX,clientY:e.clientY,origOffset:ov.offset,origTrack:overlayTrackIndex(ov),moved:false};
+                        }}
+                        onPointerMove={e=>{
+                          if(multiDragStart.current?.anchorId===ov.id&&e.currentTarget.hasPointerCapture(e.pointerId)){updateMultiDrag(e.clientX);return;}
+                          const d=overlayDragStart.current;if(!d||d.id!==ov.id||!e.currentTarget.hasPointerCapture(e.pointerId))return;
+                          const dx=e.clientX-d.clientX, dy=e.clientY-d.clientY;
+                          if(!d.moved&&Math.abs(dx)<4&&Math.abs(dy)<4)return;
+                          d.moved=true;
+                          const snapped=findSnapTime(d.origOffset+dx/zoom,snapTargetsFor(ov.id,true),zoom,sequence.fps,snapEnabled,span);
+                          setSnapGuideTime(snapped.snappedTo);
+                          const origPos=trackOrder.indexOf(d.origTrack);
+                          const nextPos=origPos>=0?Math.max(0,Math.min(trackOrder.length-1,origPos+Math.round(dy/64))):0;
+                          setOverlayDrag({id:ov.id,offset:snapped.time,track:trackOrder[nextPos]??d.origTrack});
+                        }}
+                        onPointerUp={e=>{
+                          if(multiDragStart.current?.anchorId===ov.id){
+                            if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);
+                            finishMultiDrag();return;
+                          }
+                          const d=overlayDragStart.current;if(!d||d.id!==ov.id)return;
+                          const finalDrag=overlayDrag?.id===ov.id?overlayDrag:null;
+                          overlayDragStart.current=null;setOverlayDrag(null);setSnapGuideTime(null);
+                          if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);
+                          if(d.moved&&finalDrag){patch(ov,{offset:finalDrag.offset,track:finalDrag.track});select(ov.id);}
+                        }}
+                        onLostPointerCapture={()=>{overlayDragStart.current=null;setOverlayDrag(null);multiDragStart.current=null;setMultiDrag(null);setSnapGuideTime(null);}}
+                        aria-label={`Select ${trackKey} clip: ${asset?.name||'Unavailable media'}`}
+                        style={{left:displayOffset*zoom,width:widthPx}}
+                        className={`absolute inset-y-2 overflow-hidden rounded-md border px-2 text-left text-xs touch-none ${isBelow?'bg-emerald-950/90 text-emerald-100':'bg-indigo-950/90 text-indigo-100'} ${isSelectedOv?'border-white ring-1 ring-white':isBelow?'border-emerald-500/75':'border-indigo-500/75'} ${ov.locked?'':'cursor-grab active:cursor-grabbing'}`}>
+                        <span className="flex items-center gap-1 truncate font-medium">
+                          {ov.groupId&&<Link2 size={10} className="shrink-0 text-violet-300" aria-label="Linked"/>}{ov.locked?'🔒 ':''}{(ov.muted||!isTrackAudible(trackKey,sequence.trackStates))&&<VolumeX size={11} className="shrink-0 text-amber-300"/>}{hasClipColor(ov.color)&&<Palette size={10} className="shrink-0 text-amber-300" aria-label="Color graded"/>}
+                          <span className="truncate">{asset?.name||trackKey}{(ov.opacity??1)<1?` · ${Math.round((ov.opacity??1)*100)}%`:''}{!ov.muted&&ov.volume!==1?` · 🔊${Math.round(ov.volume*100)}%`:''}</span>
+                        </span>
+                      </button>
+                      {(ov.keyframes||[]).map(kf=><button key={kf.time} type="button" data-testid="clip-keyframe-dot" aria-label={`Jump to ${trackKey} keyframe at ${kf.time.toFixed(2)}s`} title={`Keyframe (${Math.round(kf.scale*100)}%, ${kf.x}%, ${kf.y}%)`}
+                        onClick={e=>{e.stopPropagation();select(ov.id);seek(displayOffset+kf.time,true);setCanvasEditMode(true);}}
+                        style={{left:(displayOffset+kf.time)*zoom-5}}
+                        className="absolute bottom-2 z-[17] h-2.5 w-2.5 rotate-45 rounded-[1px] border border-amber-950 bg-amber-400 hover:scale-125"/>)}
+                      {trimHandles(ov,displayOffset*zoom,widthPx,asset?.metadata.duration??Math.max(ov.end,asset?.kind==='image'?5:0))}
+                    </React.Fragment>;
+                  })}
+                </div>;
+              };
+              const v1Layout=sequenceLayout(sequence.clips,sequence.fps);
+              return <>
+                {Array.from({length:overlayTracks},(_,i)=>overlayTracks-1-i).map(renderOverlayLane)}
+                <div className="relative h-24 border-b border-neutral-800 bg-neutral-950/50" data-testid="video-track" onDragOver={e=>e.preventDefault()} onDrop={e=>drop(e)}>
+                  {v1Gaps.map(gap=>{
+                    const gapWidth=Math.max(8,gap.duration*zoom-2);
+                    const isSelectedGap=selectedGapId===gap.id;
+                    return <div key={gap.id} data-testid="timeline-gap" style={{left:gap.start*zoom+1,width:gapWidth}}
+                      className={`absolute inset-y-2 z-[14] flex flex-col items-center justify-center gap-1 overflow-hidden rounded-md border border-dashed transition ${isSelectedGap?'border-violet-400 bg-violet-500/20 ring-1 ring-violet-400/70':'border-neutral-600/80 bg-neutral-900/50 hover:border-violet-400/70 hover:bg-violet-500/10'}`}
+                      onClick={e=>{e.stopPropagation();setSelectedGapId(gap.id);seek(gap.start);}}
+                    >
+                      <span className="truncate px-1 font-mono text-[10px] text-neutral-300">Gap · {gap.duration.toFixed(1)}s</span>
+                      {gapWidth>=54&&<button type="button" data-testid="gap-fill-ai-btn"
+                        aria-label={`Fill gap of ${gap.duration.toFixed(1)}s with AI`}
+                        onClick={e=>{e.stopPropagation();setSelectedGapId(gap.id);seek(gap.start);setInspectorOpen(true);setRightPanelMode('ai-gen');}}
+                        className="inline-flex items-center gap-1 rounded bg-violet-600 px-1.5 py-0.5 text-[10px] font-semibold text-white shadow hover:bg-violet-500">
+                        <Sparkles size={10}/>Fill Gap
+                      </button>}
+                    </div>;
+                  })}
+                  {v1Layout.map(({clip,offset,duration:span,transitionInDuration},index)=>{
+                    const asset=assets.find(a=>a.id===clip.assetId);
+                    const multiDelta=multiDrag?.ids.has(clip.id)?multiDrag.delta:0;
+                    const displayOffset=Math.max(0,(v1Drag?.id===clip.id?v1Drag.offset:offset)+multiDelta);
+                    const minOffset=index>0?v1Layout[index-1].offset+v1Layout[index-1].duration:0;
+                    const hasGapBefore=index>0&&offset>minOffset+0.5/sequence.fps;
+                    const isSelectedV1=selected?.id===clip.id||activeSelectedSet.has(clip.id);
+                    const tiles=timelineFilmstrip(clip,displayOffset,zoom,sequence.fps,viewport);
+                    return <React.Fragment key={clip.id}>
+                      {index>0&&!hasGapBefore&&<button type="button" data-testid="clip-transition-btn"
+                        title={clip.transitionIn?`Transition: ${clip.transitionIn.type} (${clip.transitionIn.duration}s) — edit in Inspector`:'Add crossfade transition'}
+                        aria-label={clip.transitionIn?`Edit transition before clip ${index+1}`:`Add crossfade before clip ${index+1}`}
+                        onClick={e=>{e.stopPropagation();select(clip.id);if(!clip.transitionIn&&!clip.locked)patch(clip,{transitionIn:{type:'crossfade',duration:0.5}});}}
+                        style={{left:displayOffset*zoom+(transitionInDuration*zoom)/2}}
+                        className={`absolute bottom-1.5 z-[18] -translate-x-1/2 rounded-full border px-1.5 py-0.5 text-[9px] font-semibold shadow ${clip.transitionIn?'border-violet-300/70 bg-violet-600/90 text-white':'border-neutral-700 bg-neutral-900/90 text-neutral-400 opacity-75 hover:border-violet-400 hover:text-white hover:opacity-100'}`}>
+                        {clip.transitionIn?`✦ ${clip.transitionIn.duration.toFixed(1)}s`:'+FX'}
+                      </button>}
+                      <button data-testid="timeline-clip" data-clip-id={clip.id}
+                        onDragOver={event=>event.preventDefault()}
+                        onDrop={event=>drop(event,clip.id)}
+                        onContextMenu={e=>{e.preventDefault();if(!activeSelectedSet.has(clip.id))select(clip.id);setContextMenu({x:Math.max(8,Math.min(e.clientX,window.innerWidth-250)),y:Math.max(8,Math.min(e.clientY,window.innerHeight-420))});}}
+                        onPointerDown={e=>{
+                          if(e.button!==0||clip.locked)return;
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                          if(tryStartMultiDrag(clip.id,offset,span,e.clientX))return;
+                          v1DragStart.current={id:clip.id,clientX:e.clientX,origOffset:offset,minOffset,moved:false};
+                        }}
+                        onPointerMove={e=>{
+                          if(multiDragStart.current?.anchorId===clip.id&&e.currentTarget.hasPointerCapture(e.pointerId)){updateMultiDrag(e.clientX);return;}
+                          const d=v1DragStart.current;if(!d||d.id!==clip.id||!e.currentTarget.hasPointerCapture(e.pointerId))return;
+                          const dx=e.clientX-d.clientX;
+                          if(!d.moved&&Math.abs(dx)<5)return;
+                          d.moved=true;
+                          const rawTarget=Math.max(d.minOffset,d.origOffset+dx/zoom);
+                          const snapped=findSnapTime(rawTarget,snapTargetsFor(clip.id,true),zoom,sequence.fps,snapEnabled,span);
+                          const clamped=Math.max(d.minOffset,snapped.time);
+                          setSnapGuideTime(clamped===snapped.time?snapped.snappedTo:null);
+                          setV1Drag({id:clip.id,offset:clamped});
+                        }}
+                        onPointerUp={e=>{
+                          if(multiDragStart.current?.anchorId===clip.id){
+                            if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);
+                            finishMultiDrag();return;
+                          }
+                          const d=v1DragStart.current;if(!d||d.id!==clip.id)return;
+                          const finalDrag=v1Drag?.id===clip.id?v1Drag:null;
+                          v1DragStart.current=null;setV1Drag(null);setSnapGuideTime(null);
+                          if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);
+                          if(d.moved&&finalDrag){
+                            const nextClips=moveV1ClipOffset(sequence.clips,clip.id,finalDrag.offset,sequence.fps);
+                            if(nextClips!==sequence.clips)commit({...sequence,clips:nextClips});
+                            select(clip.id);
+                          }
+                        }}
+                        onLostPointerCapture={()=>{v1DragStart.current=null;setV1Drag(null);multiDragStart.current=null;setMultiDrag(null);setSnapGuideTime(null);}}
+                        onClick={e=>{if(v1DragStart.current?.moved||multiDragStart.current?.moved){e.stopPropagation();return;}setSelectedGapId(null);select(clip.id,e);const frame=(e.target as HTMLElement).closest<HTMLElement>('[data-frame-time]');if(frame&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey){player.current?.pause();seek(Number(frame.dataset.frameTime));}}} aria-label={`Select clip ${index+1}: ${asset?.name||'Unavailable media'}`}
+                        aria-current={timelineFrame?.clip.id===clip.id?'time':undefined}
+                        className={`absolute inset-y-2 overflow-hidden rounded-md border bg-teal-950 text-left touch-none ${isSelectedV1?'border-white ring-1 ring-white':'border-teal-700/80'} ${clip.locked?'':'cursor-grab active:cursor-grabbing'}`}
+                        style={{left:displayOffset*zoom,width:Math.max(1,span*zoom-2)}}>
+                        <span className="absolute inset-x-0 top-0 z-10 flex items-center gap-1 truncate bg-teal-900/95 px-2 py-0.5 text-[11px] font-medium text-teal-50">{clip.groupId&&<Link2 size={10} className="shrink-0 text-violet-300" aria-label="Linked"/>}{clip.locked?'🔒 ':''}{(clip.muted||!isTrackAudible('V1',sequence.trackStates))&&<VolumeX size={11} className="shrink-0 text-amber-300" aria-label="Muted"/>}{hasClipColor(clip.color)&&<Palette size={10} className="shrink-0 text-amber-300" aria-label="Color graded"/>}<span className="truncate">{index+1}. {asset?.name||'Unavailable asset'}{clipSpeed(clip)!==1?` · ${clipSpeed(clip)}×`:''}{(clip.scale??1)!==1?` · ${Math.round((clip.scale??1)*100)}%`:''}{!clip.muted&&clip.volume!==1?` · 🔊${Math.round(clip.volume*100)}%`:''}{clip.flipX?' · ↔':''}{clip.flipY?' · ↕':''}</span></span>
+                        <span className="absolute inset-x-0 bottom-0 top-5 overflow-hidden" data-testid="timeline-filmstrip">
+                          {asset&&tiles.map(tile=>{
+                            const local=asset.url.startsWith('/library/')||asset.url.startsWith('/projects/');
+                            const mixed=readyPreview&&typeof previewJob.url==='string'&&previewJob.url.endsWith('/media');
+                            const videoUrl=asset.url;
+                            const exact=!playing&&timelineFrame?.clip.id===clip.id&&settledPlayhead>=tile.timelineTime&&settledPlayhead<tile.timelineTime+tile.width/zoom;
+                            const exactTimeline=Math.floor(settledPlayhead*sequence.fps+1e-6)/sequence.fps;
+                            const sampleTimeline=Math.max(displayOffset,Math.min(displayOffset+span-0.000001,exact?Math.max(tile.timelineTime,exactTimeline):tile.timelineTime));
+                            const clipTime=sampleTimeline-displayOffset;
+                            const sampleSource=clipSourceTime(clip,clipTime,sequence.fps);
+                            const time=sampleSource;
+                            const endpoint=mixed?previewJob.url.replace(/\/media$/,'/clip-frame')+'?clip='+index+'&time='+clipTime.toFixed(6):local?`/api/media/frame?url=${encodeURIComponent(asset.url)}&time=${time.toFixed(6)}`:undefined;
+                            return <span key={tile.frame+'-'+tile.sourceTime.toFixed(6)} data-frame-time={sampleTimeline} data-source-time={sampleSource} data-frame-endpoint={endpoint}
+                              title={`Timeline ${timelineTimecode(sampleTimeline,sequence.fps)} · Source ${sampleSource.toFixed(3)} s`} className="absolute inset-y-0 overflow-hidden border-r border-black/60 bg-neutral-800"
+                              style={{left:tile.left,width:tile.width}}>
+                              {asset.kind==='image'?<img src={asset.url} alt="" draggable={false} style={{transform:clipFlipTransform(clip)}} className="absolute inset-0 h-full w-full object-cover"/>:
+                                <TimelineFrameImage key={videoUrl+'-'+time.toFixed(6)+'-'+endpoint} endpoint={endpoint} videoUrl={videoUrl} time={time} transform={clipFlipTransform(clip)} transformedEndpoint={mixed}/>}
+                            </span>;
+                          })}
+                        </span>
+                      </button>
+                      {(clip.keyframes||[]).map(kf=><button key={kf.time} type="button" data-testid="clip-keyframe-dot" aria-label={`Jump to clip ${index+1} keyframe at ${kf.time.toFixed(2)}s`} title={`Keyframe (${Math.round(kf.scale*100)}%, ${kf.x}%, ${kf.y}%)`}
+                        onClick={e=>{e.stopPropagation();select(clip.id);seek(displayOffset+kf.time,true);setCanvasEditMode(true);}}
+                        style={{left:(displayOffset+kf.time)*zoom-5}}
+                        className="absolute bottom-2.5 z-[17] h-2.5 w-2.5 rotate-45 rounded-[1px] border border-amber-950 bg-amber-400 hover:scale-125"/>)}
+                      {trimHandles(clip,displayOffset*zoom,Math.max(1,span*zoom-2),asset?.metadata.duration??Math.max(clip.end,asset?.kind==='image'?5:0))}
+                    </React.Fragment>;
+                  })}
+                  {sceneMarkers.filter(marker=>marker.time*zoom>=viewport.left-12&&marker.time*zoom<=viewport.left+viewport.width+12).map(marker=><button key={marker.clipId+'-'+marker.sourceTime} className="absolute inset-y-0 z-[15] w-3 -translate-x-1/2 group" style={{left:marker.time*zoom}} title={`Possible scene cut · ${timelineTimecode(marker.time,sequence.fps)} (source ${marker.sourceTime.toFixed(3)}s)`} aria-label={`Go to detected cut at ${timelineTimecode(marker.time,sequence.fps)}`} onClick={()=>{player.current?.pause();select(marker.clipId);seek(marker.time);}}><span className="absolute left-1/2 top-0 h-full w-px bg-amber-400 group-hover:w-0.5"/><span className="absolute left-1/2 top-0 h-2.5 w-2.5 -translate-x-1/2 rotate-45 rounded-sm bg-amber-400"/></button>)}
+                  {!sequence.clips.length&&!aiGenJobs.some(j=>j.status==='generating'&&j.targetTrack==='V1')&&<span className="absolute left-4 top-8 text-xs text-neutral-500">Drop video or images here, or click + in Project Library</span>}
+                  {aiGenJobs.filter(j=>j.status==='generating'&&j.targetTrack==='V1').map(j=><div key={'ph-v1-'+j.requestId} data-testid="timeline-gen-placeholder" style={{left:j.anchorTime*zoom,width:Math.max(72,j.durationHint*zoom)}} className="pointer-events-none absolute inset-y-2 z-20 flex items-center gap-1 overflow-hidden rounded-md border border-dashed border-violet-400 bg-violet-950/75 px-2 text-[11px] text-violet-200 animate-pulse"><Sparkles size={11} className="shrink-0"/><span className="truncate">{j.mode==='fill-gap'?'Filling gap…':'Generating…'} {timelineTimecode(j.anchorTime,sequence.fps)}</span></div>)}
+                </div>
+                {Array.from({length:underlayTracks},(_,i)=>-(i+1)).map(renderOverlayLane)}
+              </>;
+            })()}
             {!!sequence.audio.length&&<span className="sr-only">Audio tracks</span>}
-            {sequence.audio.length?sequence.audio.map(clip=><div key={clip.id} className="relative h-16 border-b border-neutral-800 bg-neutral-950/40">
-              <button data-testid="timeline-audio-clip" onClick={()=>select(clip.id)} onContextMenu={e=>{e.preventDefault();select(clip.id);setContextMenu({x:Math.max(8,Math.min(e.clientX,window.innerWidth-230)),y:Math.max(8,Math.min(e.clientY,window.innerHeight-360))});}} aria-label={`Select audio: ${assets.find(a=>a.id===clip.assetId)?.name}`} style={{left:clip.offset*zoom,width:Math.max(1,(clip.end-clip.start)*zoom)}} className={`absolute inset-y-2 overflow-hidden rounded border bg-blue-900/70 px-2 text-left text-xs text-blue-100 ${selected?.id===clip.id?'border-white ring-1 ring-white':'border-blue-600'} ${clip.muted?'opacity-40':''}`}>{clip.locked?'🔒 ':''}{assets.find(a=>a.id===clip.assetId)?.name} {clip.muted?'(muted)':''}</button>
-              {trimHandles(clip,clip.offset*zoom,(clip.end-clip.start)*zoom,assets.find(a=>a.id===clip.assetId)?.metadata.duration??clip.end)}
-            </div>):<div onDragOver={e=>e.preventDefault()} onDrop={e=>drop(e)} className="flex h-16 items-center border-b border-neutral-800 bg-neutral-950/40 px-4"><button className="text-xs text-neutral-500 hover:text-neutral-200" onClick={()=>{setLibraryOpen(true);setKind('audio');}}>+ Add voice or music from Library</button></div>}
+            {Array.from({length:trackCount},(_,trackIdx)=>{
+              const trackKey=`A${trackIdx+1}`;
+              const trackAudible=isTrackAudible(trackKey,sequence.trackStates);
+              const clipsOnTrack=sequence.audio.filter(clip=>(audioDrag?.id===clip.id?audioDrag.track:audioTrackIndex(clip))===trackIdx);
+              const snapAudioOffset=(raw:number,clipLen:number,selfId:string)=>{
+                const snapped=findSnapTime(raw,snapTargetsFor(selfId,true),zoom,sequence.fps,snapEnabled,clipLen);
+                setSnapGuideTime(snapped.snappedTo);
+                return snapped.time;
+              };
+              return <div key={trackKey} data-testid={`audio-track-${trackIdx}`} className="relative h-16 border-b border-neutral-800 bg-neutral-950/50" onDragOver={e=>e.preventDefault()} onDrop={e=>drop(e,undefined,trackIdx)}>
+                {!sequence.audio.length&&trackIdx===0&&<div className="flex h-full items-center px-4"><button type="button" className="text-xs text-neutral-500 hover:text-neutral-200" onClick={()=>{setLibraryOpen(true);setKind('audio');}}>+ Add voice or music from Library</button></div>}
+                {clipsOnTrack.map(clip=>{
+                  const asset=assets.find(a=>a.id===clip.assetId);
+                  const multiDelta=multiDrag?.ids.has(clip.id)?multiDrag.delta:0;
+                  const displayOffset=Math.max(0,(audioDrag?.id===clip.id?audioDrag.offset:clip.offset)+multiDelta);
+                  const clipLen=Math.max(0.01,clip.end-clip.start);
+                  const widthPx=Math.max(1,clipLen*zoom);
+                  const audible=trackAudible&&!clip.muted;
+                  const isSelectedAudio=selected?.id===clip.id||activeSelectedSet.has(clip.id);
+                  return <React.Fragment key={clip.id}>
+                    <button data-testid="timeline-audio-clip" data-clip-id={clip.id}
+                      onClick={e=>{if(audioDragStart.current?.moved||multiDragStart.current?.moved){e.stopPropagation();return;}select(clip.id,e);}}
+                      onContextMenu={e=>{e.preventDefault();if(!activeSelectedSet.has(clip.id))select(clip.id);setContextMenu({x:Math.max(8,Math.min(e.clientX,window.innerWidth-250)),y:Math.max(8,Math.min(e.clientY,window.innerHeight-420))});}}
+                      onPointerDown={e=>{
+                        if(e.button!==0||clip.locked)return;
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        if(tryStartMultiDrag(clip.id,clip.offset,clipLen,e.clientX))return;
+                        audioDragStart.current={id:clip.id,clientX:e.clientX,clientY:e.clientY,origOffset:clip.offset,origTrack:audioTrackIndex(clip),moved:false};
+                      }}
+                      onPointerMove={e=>{
+                        if(multiDragStart.current?.anchorId===clip.id&&e.currentTarget.hasPointerCapture(e.pointerId)){updateMultiDrag(e.clientX);return;}
+                        const d=audioDragStart.current;if(!d||d.id!==clip.id||!e.currentTarget.hasPointerCapture(e.pointerId))return;
+                        const dx=e.clientX-d.clientX,dy=e.clientY-d.clientY;
+                        if(!d.moved&&Math.abs(dx)<4&&Math.abs(dy)<4)return;
+                        d.moved=true;
+                        const nextOffset=snapAudioOffset(d.origOffset+dx/zoom,clipLen,clip.id);
+                        const nextTrack=Math.max(0,Math.min(trackCount-1,d.origTrack+Math.round(dy/64)));
+                        setAudioDrag({id:clip.id,offset:nextOffset,track:nextTrack});
+                      }}
+                      onPointerUp={e=>{
+                        if(multiDragStart.current?.anchorId===clip.id){
+                          if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);
+                          finishMultiDrag();return;
+                        }
+                        const d=audioDragStart.current;if(!d||d.id!==clip.id)return;
+                        const finalDrag=audioDrag?.id===clip.id?audioDrag:null;
+                        audioDragStart.current=null;
+                        setAudioDrag(null);setSnapGuideTime(null);
+                        if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);
+                        if(d.moved&&finalDrag){
+                          commit({...sequence,audio:sequence.audio.map(c=>c.id===clip.id?{...c,offset:finalDrag.offset,track:finalDrag.track}:c)});
+                          select(clip.id);
+                        }
+                      }}
+                      onLostPointerCapture={()=>{audioDragStart.current=null;setAudioDrag(null);multiDragStart.current=null;setMultiDrag(null);setSnapGuideTime(null);}}
+                      aria-label={`Select audio: ${asset?.name}`}
+                      style={{left:displayOffset*zoom,width:widthPx}}
+                      className={`absolute inset-y-2 overflow-hidden rounded-md border bg-blue-950/80 px-2 text-left text-xs text-blue-100 touch-none ${isSelectedAudio?'border-white ring-1 ring-white':'border-blue-600/80'} ${!audible?'opacity-40':''} ${clip.locked?'':'cursor-grab active:cursor-grabbing'}`}>
+                      {asset?.url&&<span className="pointer-events-none absolute inset-0 opacity-75"><AudioWaveform url={asset.url} start={clip.start} end={clip.end} sourceDuration={asset.metadata.duration} muted={!audible}/></span>}
+                      <span className="relative z-10 flex items-center gap-1 truncate drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
+                        {clip.groupId&&<Link2 size={10} className="shrink-0 text-violet-300" aria-label="Linked"/>}{clip.locked?'🔒 ':''}{!trackAudible||clip.muted?<VolumeX size={11} className="shrink-0 text-amber-300"/>:null}
+                        <span className="truncate">{asset?.name}{!clip.muted&&clip.volume!==1?` · 🔊${Math.round(clip.volume*100)}%`:''} {clip.muted?'(muted)':''}</span>
+                      </span>
+                    </button>
+                    {trimHandles(clip,displayOffset*zoom,widthPx,asset?.metadata.duration??clip.end)}
+                  </React.Fragment>;
+                })}
+              </div>;
+            })}
+            {trackCount<8&&<div className="h-8 border-b border-neutral-800/60 bg-neutral-950/30"/>}
             {trimGuide!==null&&<div aria-hidden className="pointer-events-none absolute inset-y-0 z-[22] w-px bg-amber-300" style={{left:trimGuide}}/>}
-            <div data-testid="timeline-playhead-handle" className="absolute inset-y-0 z-20 w-3 cursor-ew-resize touch-none" style={{left:playhead*zoom-6}}
+            {snapGuideTime!==null&&<div aria-hidden data-testid="timeline-snap-guide" className="pointer-events-none absolute inset-y-0 z-[22] w-px bg-cyan-300 shadow-[0_0_6px_rgba(34,211,238,0.9)]" style={{left:snapGuideTime*zoom}}/>}
+            {marquee&&<div aria-hidden data-testid="timeline-marquee" className="pointer-events-none absolute z-30 rounded-sm border border-violet-400 bg-violet-500/20" style={{left:marquee.x1,top:marquee.y1,width:marquee.x2-marquee.x1,height:marquee.y2-marquee.y1}}/>}
+            <div data-testid="timeline-playhead-line" className="absolute inset-y-0 z-20 w-3 cursor-ew-resize touch-none" style={{left:playhead*zoom-6}}
               onPointerDown={e=>{e.preventDefault();e.currentTarget.setPointerCapture(e.pointerId);dragPlayhead(e);}}
               onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))dragPlayhead(e);}}
-              onPointerUp={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);}}>
-              <div className="mx-auto h-6 w-3 rounded-b border border-white bg-neutral-200"/>
-              <div className="mx-auto h-[calc(100%-1.5rem)] w-px bg-white"/>
+              onPointerUp={e=>{setSnapGuideTime(null);if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);}}
+              onLostPointerCapture={()=>setSnapGuideTime(null)}>
+              <div className="mx-auto h-full w-px bg-white"/>
             </div>
           </div>
         </div>
       </div>
       </div>
+      {(()=>{
+        const activeMarker=activeMarkerId?markers.find(m=>m.id===activeMarkerId):null;
+        if(!activeMarker)return null;
+        return <div data-testid="marker-editor" className="absolute right-3 top-11 z-30 flex flex-wrap items-center gap-2 rounded-lg border border-neutral-700 bg-neutral-900/95 px-2.5 py-2 text-xs shadow-2xl backdrop-blur-sm">
+          <Flag size={12} className="text-amber-400"/>
+          <span className="font-mono text-[11px] text-neutral-400">{timelineTimecode(activeMarker.time,sequence.fps)}</span>
+          <input aria-label="Marker label" className="h-7 w-36 rounded border border-neutral-700 bg-neutral-950 px-2 text-xs text-white focus:border-violet-400 focus:outline-none" value={activeMarker.label} onChange={e=>updateMarker(activeMarker.id,{label:e.target.value})}/>
+          <div className="flex items-center gap-1" role="group" aria-label="Marker color">
+            {MARKER_COLORS.map(color=>{
+              const swatch=color==='rose'?'bg-rose-400':color==='emerald'?'bg-emerald-400':color==='sky'?'bg-sky-400':color==='violet'?'bg-violet-400':'bg-amber-400';
+              return <button key={color} type="button" aria-label={`Color ${color}`} aria-pressed={(activeMarker.color||'amber')===color} onClick={()=>updateMarker(activeMarker.id,{color})} className={`h-4 w-4 rounded-full ${swatch} ${(activeMarker.color||'amber')===color?'ring-2 ring-white ring-offset-1 ring-offset-neutral-900':'opacity-65 hover:opacity-100'}`}/>;
+            })}
+          </div>
+          <button type="button" className="rounded px-1.5 py-1 text-[11px] text-rose-300 hover:bg-rose-500/20" aria-label="Delete marker" onClick={()=>removeMarker(activeMarker.id)}>Delete</button>
+          <button type="button" className="rounded px-1.5 py-1 text-[11px] text-neutral-400 hover:bg-neutral-800 hover:text-white" onClick={()=>setActiveMarkerId(null)}>Done</button>
+        </div>;
+      })()}
     </section>
-    {editNotice&&<p role="status" className="col-span-full text-xs text-amber-200">{editNotice}</p>}
-    {contextMenu&&<div role="group" aria-label="Clip actions" className="fixed z-50 grid max-h-[calc(100vh-16px)] w-56 gap-2 overflow-y-auto rounded-lg border border-neutral-600 bg-neutral-900 p-3 shadow-xl" style={{left:contextMenu.x,top:contextMenu.y}}>{editTools}<button className={button} onClick={()=>{split();setContextMenu(null);}}>Split at playhead</button><button className={button} onClick={()=>setContextMenu(null)}>Close menu</button></div>}
+    {editNotice&&<p role="status" className="text-xs text-amber-200">{editNotice}</p>}
+    {contextMenu&&<div role="group" aria-label="Clip actions" className="fixed z-50 grid max-h-[calc(100vh-16px)] w-60 gap-1.5 overflow-y-auto rounded-xl border border-neutral-700 bg-neutral-900 p-2.5 shadow-2xl" style={{left:contextMenu.x,top:contextMenu.y}}>
+      {editTools(false)}
+      <button type="button" className={button} onClick={()=>{split();setContextMenu(null);}}>Split at playhead</button>
+      {activeSelectedSet.size>=2&&<button type="button" className={`${button} border-violet-500/50 text-violet-200`} onClick={linkSelected}><Link2 size={12}/>Link {activeSelectedSet.size} selected clips (⌘/Ctrl+G)</button>}
+      {selectedHasLinked&&<button type="button" className={`${button} border-amber-500/50 text-amber-200`} onClick={unlinkSelected}><Unlink size={12}/>Unlink group (⌘/Ctrl+Shift+G)</button>}
+      {selected&&preview?.kind==='video'&&<button type="button" className={button} disabled={Boolean(mvToolBusy)||selected.locked} onClick={()=>{setContextMenu(null);void extractAudioForClip(selected,preview);}}><Music size={12}/>Extract audio to Audio track</button>}
+      {selected&&preview?.kind!=='image'&&<div className="space-y-1.5 rounded-lg border border-neutral-800 bg-neutral-950/70 p-2">
+        <div className="flex items-center justify-between text-[11px] text-neutral-300">
+          <span className="flex items-center gap-1"><Volume2 size={11} className="text-violet-300"/>Clip Volume</span>
+          <span className="font-mono text-violet-200">{Math.round(selected.volume*100)}%</span>
+        </div>
+        <input aria-label="Context clip volume" type="range" disabled={selected.locked} min={0} max={2} step={0.05} value={selected.volume} onChange={e=>patch(selected,{volume:Number(e.target.value)})} className="w-full accent-violet-500"/>
+        <div className="flex items-center justify-between pt-0.5 text-[11px] text-neutral-300">
+          <span>Mute clip</span>
+          <ToggleSwitch label="Mute clip" disabled={selected.locked} checked={!!selected.muted} onChange={muted=>patch(selected,{muted})}/>
+        </div>
+      </div>}
+      <button type="button" className={button} onClick={()=>setContextMenu(null)}>Close menu</button>
+    </div>}
   </div>;
 }

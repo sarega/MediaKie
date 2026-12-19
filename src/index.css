@@ -36,6 +36,21 @@ body {
   transition: background-color 160ms ease, color 160ms ease;
 }
 
+.studio-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.studio-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.studio-scroll::-webkit-scrollbar-thumb {
+  background: rgb(115 115 115 / 0.35);
+  border-radius: 9999px;
+}
+.studio-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgb(163 163 163 / 0.55);
+}
+
 /* Phone shell: viewport-safe fixed navigation, with only the active editor
    panel scrolling. Desktop uses the existing resizable split panes. */
 .mobile-app {

@@ -11,6 +11,8 @@ assert.equal(match('z',{ctrlKey:true}),'undo');
 assert.equal(match('Z',{ctrlKey:true,shiftKey:true}),'redo');
 assert.equal(match('y',{ctrlKey:true}),'redo');
 assert.equal(match('s'),'split');
+assert.equal(match('m'),'marker');
+assert.equal(match('ท',{code:'KeyM'}),'marker');
 assert.equal(match('b',{metaKey:true}),'split');
 assert.equal(match('b',{ctrlKey:true}),'split');
 for(const [key,command] of [['c','copy'],['v','paste'],['x','cut']] as const){
@@ -25,5 +27,5 @@ assert.equal(match('ArrowLeft'),'previousFrame');
 assert.equal(match('ArrowRight'),'nextFrame');
 for(const [key,opts] of [['z',{altKey:true,metaKey:true}],[' ',{isComposing:true}],[' ',{ctrlKey:true}],['S',{shiftKey:true}],['ArrowLeft',{metaKey:true}],['constructor',{}],['r',{metaKey:true}]] as const)
  assert.equal(match(key,opts),undefined);
-assert.equal(editorShortcutHelp.length,9);
+assert.equal(editorShortcutHelp.length,10);
 console.log('Video Editor shortcut bindings: Mac/Windows, Thai keyboard fallback, native modifiers and IME guards passed.');

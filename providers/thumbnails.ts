@@ -62,3 +62,35 @@ export function createSceneAnalyzer(cacheDirectory:string) {
   try{return await operation;}finally{pending.delete(key);}
  };
 }
+
+// Extract an exact full-resolution lossless PNG frame at `time` (no downscaling).
+export async function extractFullResFramePng(
+  source:string,
+  time:number,
+  flip?:{flipX?:boolean;flipY?:boolean},
+):Promise<{buffer:Buffer;width:number;height:number}> {
+  if(!Number.isFinite(time)||time<0||time>3600)throw new Error('Invalid frame timestamp');
+  const stat=await fs.stat(source);
+  if(!stat.isFile()||!/\.(mp4|mov|webm|mkv|m4v)$/i.test(source))throw new Error('Unsupported local video');
+  const binary=await ffmpeg();
+  const vf=[flip?.flipX?'hflip':'',flip?.flipY?'vflip':''].filter(Boolean).join(',');
+  const vfArgs=vf?['-vf',vf]:[];
+  const execOpts={encoding:'buffer' as const,timeout:20000,maxBuffer:64*1024*1024};
+  const preSeek=Math.max(0,time-1);
+  const postSeek=Math.max(0,time-preSeek);
+  let {stdout}=await run(binary,[
+    '-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file,pipe',
+    '-ss',preSeek.toFixed(6),'-i',source,'-ss',postSeek.toFixed(6),
+    '-frames:v','1',...vfArgs,'-f','image2pipe','-vcodec','png','pipe:1',
+  ],execOpts);
+  if(!stdout||stdout.length<24){
+    ({stdout}=await run(binary,[
+      '-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file,pipe',
+      '-sseof','-0.05','-i',source,'-frames:v','1',...vfArgs,'-f','image2pipe','-vcodec','png','pipe:1',
+    ],execOpts));
+  }
+  if(!stdout||stdout.length<24||stdout[0]!==0x89||stdout[1]!==0x50||stdout[2]!==0x4e||stdout[3]!==0x47){
+    throw new Error('Full-resolution frame extraction failed');
+  }
+  return {buffer:stdout,width:stdout.readUInt32BE(16),height:stdout.readUInt32BE(20)};
+}

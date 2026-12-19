@@ -28,6 +28,12 @@ globalThis.fetch = async (url,init)=>{
     data = {...data,studio:request.studio,revision:data.revision+1};
     return Response.json(data);
   }
+  if(path.endsWith('/assets/delete-many')){
+    const request = JSON.parse(String(init?.body));
+    if(request.revision!==data.revision)return Response.json({error:'Conflict'},{status:409});
+    data = {...data,assets:data.assets.filter(a=>!request.assetIds.includes(a.id)),revision:data.revision+1};
+    return Response.json({...data,logs:[]});
+  }
   if(path.endsWith('/sequence/export')){
     renderRevision = JSON.parse(String(init?.body)).revision;
     return Response.json({id:'test-render',status:'rendering',progress:0});
@@ -279,6 +285,58 @@ async function run() {
   if(!host.textContent?.includes('MP4 saved to Project Library')||!button('Reveal in Finder'))throw new Error('Export did not expose the saved file');
   if(renderRevision!==data.revision||data.studio?.sequence.clips.map(clip=>clip.assetId).join(',')!=='blue,red'||
       data.studio.sequence.audio[0]?.assetId!=='music')throw new Error('Rendered a stale sequence or lost audio');
+
+  // Verify AI Generate at Playhead right panel, modes, placeholder & auto-insert
+  root.render(<p>Preparing AI Gen fixture</p>);
+  await until(()=>!host.querySelector('[data-testid="timeline-clip"]'),'Editor did not unmount for AI Gen fixture');
+  const canvasEl=document.createElement('canvas');canvasEl.width=16;canvasEl.height=16;canvasEl.getContext('2d')!.fillRect(0,0,16,16);
+  const stillUrl=canvasEl.toDataURL('image/png');
+  data={...data,revision:data.revision+1,assets:[...data.assets,{id:'still',name:'Key Still',kind:'image',role:'storyboard',source:'imported',tags:[],createdAt:'',url:stillUrl,metadata:{width:16,height:16}}]};
+  if(data.studio)data.studio.sequence={...data.studio.sequence,clips:[{id:'sc1',assetId:'still',start:0,end:4,volume:1}]};
+  let genLogs:any[]=[];
+  let submittedParams:any;
+  const renderWithGen=(nextLogs:any[])=>{
+    genLogs=nextLogs;
+    root.render(<ProductionStudio active editOnly projectId="sequence-test" logs={genLogs} onGenerate={async(_p,_i,_v,params)=>{
+      submittedParams=params;
+      genLogs=[{id:params!.__layerRequestId,timestamp:new Date().toISOString(),type:'video',modelId:'wan/3-0-video',modelName:'Wan 3.0 Video',provider:'Wan',prompt:_p,status:'generating'}];
+      renderWithGen(genLogs);
+    }}/>);
+  };
+  renderWithGen([]);
+  await until(()=>host.textContent?.includes('Key Still'),'Key Still fixture did not load');
+  await until(()=>button('Toggle AI Generate panel'),'AI Gen toggle button missing');
+  button('Toggle AI Generate panel')!.click();
+  await until(()=>host.querySelector('[data-testid="timeline-ai-gen-panel"]'),'AI Gen panel did not open');
+  button('Ref Images')?.click();
+  await until(()=>host.querySelector('[data-testid="ai-gen-ref-images-box"]'),'Ref Images mode did not open');
+  button('Ref Videos')?.click();
+  await until(()=>host.querySelector('[data-testid="ai-gen-ref-videos-box"]'),'Ref Videos mode did not open');
+  button('Mixed')?.click();
+  await until(()=>host.querySelector('[data-testid="ai-gen-ref-images-box"]')&&host.querySelector('[data-testid="ai-gen-ref-videos-box"]'),'Mixed mode should show both image and video references');
+  button('Start Frame')?.click();
+  await until(()=>host.querySelector('[data-testid="ai-gen-start-frame-box"]'),'Start Frame mode did not reopen');
+  const genPrompt=host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Timeline generation prompt"]')!;
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(genPrompt,'Camera slowly orbits around the subject');
+  genPrompt.dispatchEvent(new Event('input',{bubbles:true}));
+  await until(()=>!host.querySelector<HTMLButtonElement>('[data-testid="timeline-gen-submit"]')?.disabled,'Submit button remained disabled');
+  host.querySelector<HTMLButtonElement>('[data-testid="timeline-gen-submit"]')!.click();
+  await until(()=>submittedParams?.__layerRequestId&&host.querySelector('[data-testid="timeline-gen-placeholder"]'),'Timeline generation placeholder did not appear');
+  data={...data,assets:[...data.assets,{id:'gen-out',name:'AI Next Shot',kind:'video',role:'video',source:'generated',tags:[],createdAt:'',url:'/library/blue.mp4',generationLogId:submittedParams.__layerRequestId,metadata:{duration:3}}]};
+  renderWithGen([{...genLogs[0],status:'success',mediaUrl:'/library/blue.mp4'}]);
+  await until(()=>host.querySelectorAll('[data-testid="timeline-clip"]').length===2&&!host.querySelector('[data-testid="timeline-gen-placeholder"]'),'Generated clip did not auto-insert onto timeline');
+  // Verify Timeline protection + unused project asset removal in Editor bin
+  await until(()=>host.querySelector('[data-testid="bin-in-timeline-badge"]'),'In timeline badge missing in Project bin');
+  if(!host.querySelector<HTMLButtonElement>('button[aria-label="Remove Key Still from project"]')?.disabled){
+    throw new Error('Asset used in timeline must not be removable');
+  }
+  const origConfirm=window.confirm;window.confirm=()=>true;
+  try{
+    const rmBtn=button('Remove Generated A from project');
+    if(!rmBtn)throw new Error('Unused project asset should have enabled Remove button');
+    rmBtn.click();
+    await until(()=>!host.querySelector('button[aria-label="Preview Generated A"]'),'Unused asset was not removed from Project bin');
+  }finally{window.confirm=origConfirm;}
   root.unmount();
 }
 void run().then(()=>{document.body.textContent='SEQUENCE_EDITOR_PASS';},error=>{

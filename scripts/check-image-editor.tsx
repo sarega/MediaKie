@@ -58,6 +58,20 @@ async function run(){
  assert(sent!.image_urls.length===1&&!sent!.mask_url,'Coordinate adapter must send one source and no fake mask');
  assert(sentPrompt.includes('<bbox>')&&sentPrompt.includes('</bbox>'),'Seedream coordinate prompt missing');
  assert(!btn('Brush')&&!btn('Lasso')&&!btn('Eraser'),'Unsupported paint tools displayed for Seedream');
+ const inverted=paintSelection(makeCanvas(300,400),[...strokes,{tool:'invert',points:[],size:0}]);
+ assert((await pixel(inverted.toDataURL(),30,40))[3]===0&&(await pixel(inverted.toDataURL(),0,0))[3]>0,'Invert selection alpha wrong');
+ host.querySelector<HTMLButtonElement>('[data-testid="mode-quick"]')!.click();
+ await until(()=>host.querySelector('[data-testid="quick-tools-panel"]'),'Quick Tools panel did not open');
+ sent=undefined;host.querySelector<HTMLButtonElement>('[data-testid="quick-remove-bg-btn"]')!.click();
+ await until(()=>sent?.image===source,'1-click Remove Background did not submit source image');
+ assert(sentPrompt===''&&sent!.__workflow==='tools','Remove Background should run promptless');
+ host.querySelector<HTMLButtonElement>('[data-testid="mode-whole"]')!.click();
+ await until(()=>host.querySelector('[data-testid="whole-image-panel"]'),'Whole Image panel did not open');
+ btn('transparent')?.click();
+ await until(()=>btn('transparent')?.getAttribute('aria-pressed')==='true','Transparent background toggle failed');
+ sent=undefined;btn('Generate whole-image edit')!.click();
+ await until(()=>sent?.background==='transparent','Whole Image edit did not send transparent background');
+ assert(!sent!.mask_url,'Whole Image edit must not send mask_url');
  root.unmount();
 }
 void run().then(()=>{document.body.textContent='IMAGE_EDITOR_PASS';},e=>{document.body.textContent='IMAGE_EDITOR_FAIL '+String(e);});

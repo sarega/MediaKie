@@ -1,5 +1,5 @@
 import {createLocalId} from '../lib/localId';
-import type {SequenceClip} from './assets';
+import type {ClipTransitionType, ProductionAsset, ProductionSequence, SequenceAudio, SequenceClip, SequenceOverlay, SequenceTitle, TrackState, TransformKeyframe} from './assets';
 
 export function timelineTimecode(time:number,fps?:number) {
   const value=Math.max(0,Number.isFinite(time)?time:0);
@@ -25,21 +25,375 @@ export function clipDuration(clip:SequenceClip,fps=24){
   const span=Math.max(0,clip.end-clip.start);
   return span?Math.max(1,Math.round(span/clipSpeed(clip)*fps+1e-6))/fps:0;
 }
-export const sequenceDuration=(clips:SequenceClip[],fps=24)=>clips.reduce((sum,c)=>sum+clipDuration(c,fps),0);
+export function effectiveTransitionDuration(prev:SequenceClip,next:SequenceClip,fps=24){
+  if(!next.transitionIn||!Number.isFinite(next.transitionIn.duration)||next.transitionIn.duration<=0)return 0;
+  const maxSpan=Math.min(clipDuration(prev,fps),clipDuration(next,fps))*0.45;
+  const quantized=Math.round(Math.min(next.transitionIn.duration,maxSpan)*fps)/fps;
+  return quantized>=1/fps?quantized:0;
+}
+export function sequenceDuration(clips:SequenceClip[],fps=24){
+  const layout=sequenceLayout(clips,fps);
+  const last=layout.at(-1);
+  return last?last.offset+last.duration:0;
+}
+export function timelineTotalDuration(sequence:Pick<ProductionSequence,'clips'|'audio'|'overlays'|'titles'|'fps'>){
+  const video=sequenceDuration(sequence.clips,sequence.fps);
+  const audioEnd=sequence.audio.reduce((max,clip)=>{
+    const span=Math.max(0,clip.end-clip.start);
+    const end=Math.round((clip.offset+span)*sequence.fps)/sequence.fps;
+    return Math.max(max,end);
+  },0);
+  const overlayEnd=(sequence.overlays||[]).reduce((max,ov)=>{
+    const end=Math.round((ov.offset+clipDuration(ov,sequence.fps))*sequence.fps)/sequence.fps;
+    return Math.max(max,end);
+  },0);
+  const titleEnd=(sequence.titles||[]).reduce((max,t)=>{
+    const end=Math.round((t.offset+t.duration)*sequence.fps)/sequence.fps;
+    return Math.max(max,end);
+  },0);
+  return Math.max(video,audioEnd,overlayEnd,titleEnd);
+}
+export function isTrackAudible(trackKey:string,trackStates?:Record<string,TrackState>){
+  if(!trackStates)return true;
+  const anySolo=Object.values(trackStates).some(state=>Boolean(state?.solo));
+  const state=trackStates[trackKey];
+  if(anySolo)return Boolean(state?.solo)&&!state?.muted;
+  return !state?.muted;
+}
+export const audioTrackIndex=(clip:SequenceAudio)=>Math.max(0,Math.min(7,clip.track??0));
+export function audioTrackCountFor(sequence:Pick<ProductionSequence,'audio'|'audioTrackCount'>){
+  return Math.max(1,Math.min(8,Math.max(sequence.audioTrackCount??1,...sequence.audio.map(a=>audioTrackIndex(a)+1))));
+}
+export const overlayTrackIndex=(clip:SequenceOverlay)=>Math.max(-2,Math.min(3,Math.trunc(clip.track??0)));
+export const videoTrackKey=(track:number)=>track>=0?`V${track+2}`:`B${-track}`;
+export function overlayTrackCountFor(sequence:Pick<ProductionSequence,'overlays'|'overlayTrackCount'>){
+  const maxAbove=(sequence.overlays||[]).reduce((m,ov)=>{const t=overlayTrackIndex(ov);return t>=0?Math.max(m,t+1):m;},1);
+  return Math.max(1,Math.min(4,Math.max(sequence.overlayTrackCount??1,maxAbove)));
+}
+export function underlayTrackCountFor(sequence:Pick<ProductionSequence,'overlays'|'underlayTrackCount'>){
+  const maxBelow=(sequence.overlays||[]).reduce((m,ov)=>{const t=overlayTrackIndex(ov);return t<0?Math.max(m,-t):m;},0);
+  return Math.max(0,Math.min(2,Math.max(sequence.underlayTrackCount??0,maxBelow)));
+}
+export function findSnapTime(rawTime:number,targets:number[],zoom:number,fps:number,enabled:boolean,span=0):{time:number;snappedTo:number|null}{
+  const safe=Math.max(0,Number.isFinite(rawTime)?rawTime:0);
+  if(!enabled)return {time:Math.max(0,Math.round(safe*fps)/fps),snappedTo:null};
+  const threshold=Math.max(0.06,10/Math.max(1,zoom));
+  let best=safe, bestDist=threshold, snappedTo:number|null=null;
+  for(const t of targets){
+    if(!Number.isFinite(t))continue;
+    const dStart=Math.abs(safe-t);
+    if(dStart<bestDist){best=t;bestDist=dStart;snappedTo=t;}
+    if(span>0){
+      const dEnd=Math.abs((safe+span)-t);
+      if(dEnd<bestDist){best=Math.max(0,t-span);bestDist=dEnd;snappedTo=t;}
+    }
+  }
+  return {time:Math.max(0,Math.round(best*fps)/fps),snappedTo};
+}
 export function clipSourceTime(clip:SequenceClip,relative:number,fps:number){
   const last=Math.max(0,clipDuration(clip,fps)-1/fps);
   return clip.start+Math.max(0,Math.min(Math.min(relative,last)*clipSpeed(clip),clip.end-clip.start-1e-6));
 }
-export const clipFlipTransform=(clip:SequenceClip)=>`scale(${clip.flipX?-1:1}, ${clip.flipY?-1:1})`;
+export const clipFlipTransform=(clip:SequenceClip)=>{
+  const scale=clip.scale??1,x=clip.x??0,y=clip.y??0;
+  if(scale===1&&x===0&&y===0)return `scale(${clip.flipX?-1:1}, ${clip.flipY?-1:1})`;
+  return `translate(${x}%, ${y}%) scale(${(clip.flipX?-1:1)*scale}, ${(clip.flipY?-1:1)*scale})`;
+};
+export function clipOpacityAt(clip:SequenceClip,relativeTime:number,totalDuration:number){
+  const fi=Math.max(0,clip.fadeIn??0),fo=Math.max(0,clip.fadeOut??0);
+  let alpha=1;
+  if(fi>0&&relativeTime<fi)alpha=Math.min(alpha,Math.max(0,relativeTime/fi));
+  if(fo>0&&totalDuration-relativeTime<fo)alpha=Math.min(alpha,Math.max(0,(totalDuration-relativeTime)/fo));
+  return alpha;
+}
 export function sequenceLayout(clips:SequenceClip[],fps=24) {
-  let offset=0;
-  return clips.map(clip=>{const duration=clipDuration(clip,fps);const item={clip,offset,duration};offset+=duration;return item;});
+  let cursor=0;
+  return clips.map((clip,index)=>{
+    const duration=clipDuration(clip,fps);
+    const rawTransition=index>0?effectiveTransitionDuration(clips[index-1],clip,fps):0;
+    const explicitOffset=clip.offset!==undefined&&Number.isFinite(clip.offset)?Math.max(0,Math.round(clip.offset*fps)/fps):undefined;
+    const hasGap=explicitOffset!==undefined&&explicitOffset>cursor+0.5/fps;
+    const transitionInDuration=hasGap?0:rawTransition;
+    const offset=hasGap?explicitOffset!:Math.max(0,cursor-transitionInDuration);
+    const item={clip,offset,duration,transitionInDuration};
+    cursor=offset+duration;
+    return item;
+  });
+}
+export interface TimelineGap {
+  id: string;
+  start: number;
+  end: number;
+  duration: number;
+  beforeClip: SequenceClip;
+  afterClip: SequenceClip;
+  insertIndex: number;
+}
+export function sequenceGaps(clips:SequenceClip[],fps=24):TimelineGap[] {
+  const layout=sequenceLayout(clips,fps);
+  const gaps:TimelineGap[]=[];
+  for(let i=1;i<layout.length;i++){
+    const prev=layout[i-1], next=layout[i];
+    const prevEnd=prev.offset+prev.duration;
+    const gapDur=next.offset-prevEnd;
+    if(gapDur>=0.5/fps){
+      gaps.push({
+        id:`gap:${prev.clip.id}:${next.clip.id}`,
+        start:Math.round(prevEnd*fps)/fps,
+        end:Math.round(next.offset*fps)/fps,
+        duration:Math.round(gapDur*fps)/fps,
+        beforeClip:prev.clip,
+        afterClip:next.clip,
+        insertIndex:i,
+      });
+    }
+  }
+  return gaps;
+}
+export function moveV1ClipOffset(clips:SequenceClip[],clipId:string,targetOffset:number,fps=24):SequenceClip[] {
+  const idx=clips.findIndex(c=>c.id===clipId);
+  if(idx<0||clips[idx].locked)return clips;
+  const layout=sequenceLayout(clips,fps);
+  const minOffset=idx>0?layout[idx-1].offset+layout[idx-1].duration:0;
+  const newOffset=Math.max(minOffset,Math.round(Math.max(0,targetOffset)*fps)/fps);
+  const oldOffset=layout[idx].offset;
+  if(Math.abs(newOffset-oldOffset)<0.5/fps)return clips;
+  const hasGapBefore=newOffset>minOffset+0.5/fps;
+  const next=clips.map((c,i)=>i===idx?{...c,offset:hasGapBefore?newOffset:undefined,transitionIn:hasGapBefore?undefined:c.transitionIn}:{...c});
+  // Push any trailing clips that would now be overlapped
+  let cursor=newOffset+layout[idx].duration;
+  for(let j=idx+1;j<next.length;j++){
+    const prevLayoutOffset=layout[j].offset;
+    if(prevLayoutOffset<cursor-0.5/fps){
+      // Push right to avoid overlap
+      const pushed=Math.round(cursor*fps)/fps;
+      next[j]={...next[j],offset:j===idx+1&&next[j].offset===undefined?undefined:pushed};
+      cursor=pushed+layout[j].duration;
+    }else if(next[j].offset!==undefined){
+      // Keep explicit offset if no overlap
+      cursor=Math.max(cursor,next[j].offset!)+layout[j].duration;
+    }else{
+      // Was packed right after previous clip
+      cursor=cursor+layout[j].duration;
+    }
+  }
+  return next;
+}
+export function expandLinkedSelection(sequence:Pick<ProductionSequence,'clips'|'overlays'|'audio'|'titles'>,ids:Iterable<string>):string[] {
+  const set=new Set(ids);
+  const allItems:Array<{id:string;groupId?:string}>=[...sequence.clips,...(sequence.overlays||[]),...sequence.audio,...(sequence.titles||[])];
+  const groups=new Set<string>();
+  for(const item of allItems){if(set.has(item.id)&&item.groupId)groups.add(item.groupId);}
+  if(groups.size){for(const item of allItems){if(item.groupId&&groups.has(item.groupId))set.add(item.id);}}
+  return [...set];
+}
+export function selectClipsFromTime(sequence:Pick<ProductionSequence,'clips'|'overlays'|'audio'|'titles'|'fps'>,fromTime:number):string[] {
+  const fps=Math.max(1,sequence.fps||24);
+  const eps=0.5/fps;
+  const ids:string[]=[];
+  for(const item of sequenceLayout(sequence.clips,fps)){if(item.offset>=fromTime-eps)ids.push(item.clip.id);}
+  for(const ov of (sequence.overlays||[])){if(ov.offset>=fromTime-eps)ids.push(ov.id);}
+  for(const a of sequence.audio){if(a.offset>=fromTime-eps)ids.push(a.id);}
+  for(const t of (sequence.titles||[])){if(t.offset>=fromTime-eps)ids.push(t.id);}
+  return expandLinkedSelection(sequence,ids);
+}
+export function linkClips(sequence:ProductionSequence,ids:Iterable<string>):ProductionSequence {
+  const expanded=new Set(expandLinkedSelection(sequence,ids));
+  if(expanded.size<2)return sequence;
+  const groupId=createLocalId();
+  return {
+    ...sequence,
+    clips:sequence.clips.map(c=>expanded.has(c.id)?{...c,groupId}:c),
+    overlays:sequence.overlays?.map(o=>expanded.has(o.id)?{...o,groupId}:o),
+    audio:sequence.audio.map(a=>expanded.has(a.id)?{...a,groupId}:a),
+    titles:sequence.titles?.map(t=>expanded.has(t.id)?{...t,groupId}:t),
+  };
+}
+export function unlinkClips(sequence:ProductionSequence,ids:Iterable<string>):ProductionSequence {
+  const expanded=new Set(expandLinkedSelection(sequence,ids));
+  if(!expanded.size)return sequence;
+  const clear=<T extends {id:string;groupId?:string}>(item:T):T=>{
+    if(!expanded.has(item.id)||!item.groupId)return item;
+    const {groupId:_g,...rest}=item;
+    return rest as T;
+  };
+  return {
+    ...sequence,
+    clips:sequence.clips.map(clear),
+    overlays:sequence.overlays?.map(clear),
+    audio:sequence.audio.map(clear),
+    titles:sequence.titles?.map(clear),
+  };
+}
+export function computeMultiMoveMinDelta(sequence:Pick<ProductionSequence,'clips'|'overlays'|'audio'|'titles'|'fps'>,selectedIds:Set<string>):number {
+  const fps=Math.max(1,sequence.fps||24);
+  let minDelta=-Infinity;
+  const v1Layout=sequenceLayout(sequence.clips,fps);
+  for(let i=0;i<v1Layout.length;i++){
+    const item=v1Layout[i];
+    if(!selectedIds.has(item.clip.id))continue;
+    minDelta=Math.max(minDelta,-item.offset);
+    if(i>0&&!selectedIds.has(v1Layout[i-1].clip.id)){
+      const prevEnd=v1Layout[i-1].offset+v1Layout[i-1].duration;
+      minDelta=Math.max(minDelta,prevEnd-item.offset);
+    }
+  }
+  for(const ov of (sequence.overlays||[])){if(selectedIds.has(ov.id))minDelta=Math.max(minDelta,-ov.offset);}
+  for(const a of sequence.audio){if(selectedIds.has(a.id))minDelta=Math.max(minDelta,-a.offset);}
+  for(const t of (sequence.titles||[])){if(selectedIds.has(t.id))minDelta=Math.max(minDelta,-t.offset);}
+  return Number.isFinite(minDelta)?Math.round(minDelta*fps)/fps:0;
+}
+export function moveSelectedClips(sequence:ProductionSequence,selectedIds:Iterable<string>,rawDelta:number):ProductionSequence {
+  const fps=Math.max(1,sequence.fps||24);
+  const eps=0.5/fps;
+  const set=new Set(expandLinkedSelection(sequence,selectedIds));
+  if(!set.size)return sequence;
+  // Abort if any selected item is locked
+  const anyLocked=[...sequence.clips,...(sequence.overlays||[]),...sequence.audio,...(sequence.titles||[])].some(item=>set.has(item.id)&&item.locked);
+  if(anyLocked)return sequence;
+  const minDelta=computeMultiMoveMinDelta(sequence,set);
+  const delta=Math.max(minDelta,Math.round(rawDelta*fps)/fps);
+  if(Math.abs(delta)<eps)return sequence;
+  const v1Layout=sequenceLayout(sequence.clips,fps);
+  const nextClips=sequence.clips.map(c=>({...c}));
+  let cursor=0;
+  for(let i=0;i<v1Layout.length;i++){
+    const item=v1Layout[i];
+    const isSel=set.has(item.clip.id);
+    const desired=isSel?Math.max(0,Math.round((item.offset+delta)*fps)/fps):item.offset;
+    const actual=Math.max(cursor,desired);
+    const hasGap=actual>cursor+eps;
+    nextClips[i]={
+      ...nextClips[i],
+      offset:hasGap?actual:undefined,
+      transitionIn:hasGap?undefined:nextClips[i].transitionIn,
+    };
+    cursor=actual+item.duration;
+  }
+  const shift=(off:number)=>Math.max(0,Math.round((off+delta)*fps)/fps);
+  return {
+    ...sequence,
+    clips:nextClips,
+    overlays:sequence.overlays?.map(o=>set.has(o.id)?{...o,offset:shift(o.offset)}:o),
+    audio:sequence.audio.map(a=>set.has(a.id)?{...a,offset:shift(a.offset)}:a),
+    titles:sequence.titles?.map(t=>set.has(t.id)?{...t,offset:shift(t.offset)}:t),
+  };
+}
+export function sequenceTransitionAt(clips:SequenceClip[],time:number,fps=24){
+  const layout=sequenceLayout(clips,fps);
+  for(let i=1;i<layout.length;i++){
+    const prev=layout[i-1], next=layout[i];
+    if(next.transitionInDuration>0 && time>=next.offset-1e-6 && time<next.offset+next.transitionInDuration-1e-6){
+      const progress=Math.max(0,Math.min(1,(time-next.offset)/next.transitionInDuration));
+      return {
+        outgoing:prev.clip,
+        incoming:next.clip,
+        type:(next.clip.transitionIn?.type||'crossfade') as Exclude<ClipTransitionType,'none'>,
+        progress,
+        outgoingSourceTime:clipSourceTime(prev.clip,time-prev.offset,fps),
+        incomingSourceTime:clipSourceTime(next.clip,Math.max(0,time-next.offset),fps),
+      };
+    }
+  }
+  return null;
+}
+export function overlayFramesAt(overlays:SequenceOverlay[]|undefined,time:number,fps=24){
+  if(!overlays?.length||!Number.isFinite(time))return [];
+  const active:Array<{clip:SequenceOverlay;offset:number;duration:number;sourceTime:number;track:number}>=[];
+  for(const ov of overlays){
+    const duration=clipDuration(ov,fps);
+    if(duration>0 && time>=ov.offset-1e-6 && time<ov.offset+duration-1e-6){
+      active.push({clip:ov,offset:ov.offset,duration,sourceTime:clipSourceTime(ov,Math.max(0,time-ov.offset),fps),track:overlayTrackIndex(ov)});
+    }
+  }
+  return active.sort((a,b)=>a.track-b.track);
+}
+export function overlayFrameAt(overlays:SequenceOverlay[]|undefined,time:number,fps=24){
+  const active=overlayFramesAt(overlays,time,fps).filter(item=>item.track>=0);
+  if(active.length)return active[active.length-1];
+  const anyActive=overlayFramesAt(overlays,time,fps);
+  return anyActive.length?anyActive[anyActive.length-1]:null;
+}
+export function clipMotionTransformAt(clip:SequenceClip,relativeTime:number,totalDuration:number){
+  const baseScale=clip.scale??1, baseX=clip.x??0, baseY=clip.y??0;
+  if(!clip.motion||clip.motion==='none')return {scale:baseScale,x:baseX,y:baseY};
+  const p=Math.max(0,Math.min(1,relativeTime/Math.max(0.01,totalDuration)));
+  if(clip.motion==='zoom-in')return {scale:baseScale*(1+0.16*p),x:baseX,y:baseY};
+  if(clip.motion==='zoom-out')return {scale:baseScale*(1.16-0.16*p),x:baseX,y:baseY};
+  if(clip.motion==='pan-left')return {scale:baseScale*1.14,x:baseX+(6-12*p),y:baseY};
+  return {scale:baseScale*1.14,x:baseX+(-6+12*p),y:baseY};
+}
+export function clipTransformAt(clip:SequenceClip,relativeTime:number,totalDuration:number){
+  if(!clip.keyframes?.length)return clipMotionTransformAt(clip,relativeTime,totalDuration);
+  const kfs=[...clip.keyframes].sort((a,b)=>a.time-b.time);
+  const t=Math.max(0,Number.isFinite(relativeTime)?relativeTime:0);
+  if(t<=kfs[0].time+1e-6)return {scale:kfs[0].scale,x:kfs[0].x,y:kfs[0].y};
+  const last=kfs[kfs.length-1];
+  if(t>=last.time-1e-6)return {scale:last.scale,x:last.x,y:last.y};
+  for(let i=0;i<kfs.length-1;i++){
+    const a=kfs[i], b=kfs[i+1];
+    if(t>=a.time&&t<=b.time){
+      const span=b.time-a.time;
+      const p=span>1e-6?(t-a.time)/span:0;
+      return {scale:a.scale+(b.scale-a.scale)*p,x:a.x+(b.x-a.x)*p,y:a.y+(b.y-a.y)*p};
+    }
+  }
+  return {scale:last.scale,x:last.x,y:last.y};
+}
+export function upsertTransformKeyframe(keyframes:TransformKeyframe[]|undefined,kf:TransformKeyframe,fps=24):TransformKeyframe[]{
+  const qTime=Math.max(0,Math.round(kf.time*fps)/fps);
+  const normalized:TransformKeyframe={
+    time:qTime,
+    scale:Math.max(0.25,Math.min(3,Math.round(kf.scale*100)/100)),
+    x:Math.max(-100,Math.min(100,Math.round(kf.x*10)/10)),
+    y:Math.max(-100,Math.min(100,Math.round(kf.y*10)/10)),
+  };
+  const filtered=(keyframes||[]).filter(item=>Math.abs(item.time-qTime)>0.5/fps);
+  return [...filtered,normalized].sort((a,b)=>a.time-b.time);
+}
+export function removeTransformKeyframeAt(keyframes:TransformKeyframe[]|undefined,relativeTime:number,fps=24):TransformKeyframe[]|undefined{
+  if(!keyframes?.length)return undefined;
+  const qTime=Math.max(0,Math.round(relativeTime*fps)/fps);
+  const next=keyframes.filter(item=>Math.abs(item.time-qTime)>0.5/fps);
+  return next.length?next:undefined;
+}
+export function activeTitlesAt(titles:SequenceTitle[]|undefined,time:number){
+  if(!titles?.length||!Number.isFinite(time))return [];
+  return titles
+    .filter(t=>time>=t.offset-1e-6&&time<t.offset+t.duration-1e-6)
+    .map(t=>{
+      const rel=Math.max(0,time-t.offset);
+      const fi=Math.max(0,t.fadeIn??0), fo=Math.max(0,t.fadeOut??0);
+      let opacity=1;
+      if(fi>0&&rel<fi)opacity=Math.min(opacity,Math.max(0,rel/fi));
+      if(fo>0&&t.duration-rel<fo)opacity=Math.min(opacity,Math.max(0,(t.duration-rel)/fo));
+      return {title:t,opacity};
+    });
+}
+export function exportTitlesToSrt(titles:SequenceTitle[]|undefined){
+  if(!titles?.length)return '';
+  const fmt=(sec:number)=>{
+    const ms=Math.max(0,Math.round(sec*1000));
+    const h=Math.floor(ms/3600000);
+    const m=Math.floor((ms%3600000)/60000);
+    const s=Math.floor((ms%60000)/1000);
+    return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')},${String(ms%1000).padStart(3,'0')}`;
+  };
+  return [...titles]
+    .sort((a,b)=>a.offset-b.offset)
+    .map((t,i)=>`${i+1}\n${fmt(t.offset)} --> ${fmt(t.offset+t.duration)}\n${t.text.trim()}`)
+    .join('\n\n')+'\n';
 }
 export function sequenceFrameAt(clips:SequenceClip[],time:number,fps:number) {
   const layout=sequenceLayout(clips,fps).filter(item=>item.duration>0);
   const last=layout.at(-1);if(!last)return null;
-  const at=Math.max(0,Math.min(last.offset+last.duration,Number.isFinite(time)?time:0));
-  const item=layout.find(item=>at<item.offset+item.duration-1e-6)||last;
+  const totalEnd=last.offset+last.duration;
+  const raw=Number.isFinite(time)?time:0;
+  if(raw<0)return null;
+  const at=Math.max(0,Math.min(totalEnd,raw));
+  const item=layout.find(x=>at>=x.offset-1e-6&&at<x.offset+x.duration-1e-6)
+    ||(Math.abs(at-totalEnd)<=1e-6?last:undefined);
+  if(!item)return null;
   return {...item,sourceTime:clipSourceTime(item.clip,at-item.offset,fps)};
 }
 export function trimClip(clip:SequenceClip,edge:'start'|'end',value:number,sourceDuration:number,fps:number) {
@@ -54,7 +408,17 @@ export function splitSequence(clips:SequenceClip[],playhead:number,fps:number) {
   if(!item||item.clip.locked)return clips;
   const at=item.clip.start+Math.round((playhead-item.offset)*fps)/fps*clipSpeed(item.clip);
   if(at<=item.clip.start || at>=item.clip.end)return clips;
-  return clips.flatMap(c=>c.id===item.clip.id?[{...c,end:at},{...c,id:createLocalId(),start:at}]:[c]);
+  const splitRel=Math.round((playhead-item.offset)*fps)/fps;
+  return clips.flatMap(c=>{
+    if(c.id!==item.clip.id)return [c];
+    let leftKfs=c.keyframes, rightKfs=c.keyframes;
+    if(c.keyframes?.length){
+      const mid=clipTransformAt(c,splitRel,item.duration);
+      leftKfs=upsertTransformKeyframe(c.keyframes.filter(k=>k.time<splitRel-1e-6),{time:splitRel,...mid},fps);
+      rightKfs=upsertTransformKeyframe(c.keyframes.filter(k=>k.time>splitRel+1e-6).map(k=>({...k,time:Math.max(0,k.time-splitRel)})),{time:0,...mid},fps);
+    }
+    return [{...c,end:at,fadeOut:undefined,keyframes:leftKfs},{...c,id:createLocalId(),start:at,offset:undefined,fadeIn:undefined,transitionIn:undefined,keyframes:rightKfs}];
+  });
 }
 
 // Keep locked clips at the same timeline position, including during ripple edits before them.
@@ -87,4 +451,109 @@ export function sequenceSceneMarkers(clips:SequenceClip[],cuts:Record<string,num
   return sequenceLayout(clips,fps).flatMap(({clip,offset})=>(cuts[clip.assetId]||[])
     .filter(time=>Number.isFinite(time)&&time>clip.start+1e-6&&time<clip.end-1e-6)
     .map(sourceTime=>({clipId:clip.id,sourceTime,time:offset+(sourceTime-clip.start)/clipSpeed(clip)}))).sort((a,b)=>a.time-b.time);
+}
+
+export function insertClipIntoGap(sequence:ProductionSequence,asset:ProductionAsset,gapStart:number,gapEnd?:number):{sequence:ProductionSequence;insertedId:string} {
+  const fps=Math.max(1,sequence.fps||24);
+  const dur=asset.kind==='image'?4:Math.max(0.5,Number(asset.metadata?.duration)||5);
+  const insertedId=createLocalId();
+  const layout=sequenceLayout(sequence.clips,fps);
+  const eps=0.5/fps;
+  const qStart=Math.max(0,Math.round(gapStart*fps)/fps);
+  // Find where qStart sits among V1 clips
+  let insertIdx=layout.findIndex(item=>item.offset>=qStart-eps);
+  if(insertIdx<0)insertIdx=sequence.clips.length;
+  const prevEnd=insertIdx>0?layout[insertIdx-1].offset+layout[insertIdx-1].duration:0;
+  const newClip:SequenceClip={
+    id:insertedId,
+    assetId:asset.id,
+    start:0,
+    end:dur,
+    volume:1,
+    ...(qStart>prevEnd+eps?{offset:qStart}:{}),
+  };
+  const nextClips=[...sequence.clips];
+  nextClips.splice(insertIdx,0,newClip);
+  // Ensure following clip stays at gapEnd if it's still beyond newClip's end, or shifts if newClip is longer
+  const newEnd=Math.round((Math.max(prevEnd,qStart)+dur)*fps)/fps;
+  if(insertIdx+1<nextClips.length){
+    const afterLayout=layout[insertIdx];
+    const desiredAfterOffset=gapEnd!==undefined?Math.max(newEnd,Math.round(gapEnd*fps)/fps):Math.max(newEnd,afterLayout.offset);
+    if(desiredAfterOffset>newEnd+eps){
+      nextClips[insertIdx+1]={...nextClips[insertIdx+1],offset:desiredAfterOffset,transitionIn:undefined};
+    }else{
+      nextClips[insertIdx+1]={...nextClips[insertIdx+1],offset:undefined};
+    }
+    // Cascade any further clips if pushed
+    let cursor=desiredAfterOffset+afterLayout.duration;
+    for(let j=insertIdx+2;j<nextClips.length;j++){
+      const orig=layout[j-1];
+      if(orig.offset<cursor-eps){
+        const pushed=Math.round(cursor*fps)/fps;
+        nextClips[j]={...nextClips[j],offset:nextClips[j].offset!==undefined?pushed:undefined};
+        cursor=pushed+orig.duration;
+      }else{
+        cursor=Math.max(cursor,orig.offset)+orig.duration;
+      }
+    }
+  }
+  return {sequence:{...sequence,clips:nextClips},insertedId};
+}
+
+export function insertClipAtPlayhead(sequence:ProductionSequence,asset:ProductionAsset,anchorTime:number,target:string='V1'):{sequence:ProductionSequence;insertedId:string} {
+  const fps=Math.max(1,sequence.fps||24);
+  const dur=asset.kind==='image'?4:Math.max(0.5,Number(asset.metadata?.duration)||5);
+  const insertedId=createLocalId();
+  if(target!=='V1'){
+    const matchV=/^V(\d+)$/.exec(target);
+    const matchB=/^B(\d+)$/.exec(target);
+    const track=matchV?Math.max(0,Math.min(3,Number(matchV[1])-2)):matchB?-Math.max(1,Math.min(2,Number(matchB[1]))):0;
+    const offset=Math.max(0,Math.round(Math.max(0,anchorTime)*fps)/fps);
+    const overlay:SequenceOverlay={id:insertedId,assetId:asset.id,start:0,end:dur,volume:1,offset,opacity:1,track};
+    return {
+      sequence:{
+        ...sequence,
+        overlays:[...(sequence.overlays||[]),overlay],
+        ...(track>=0?{overlayTrackCount:Math.max(overlayTrackCountFor(sequence),track+1)}:{underlayTrackCount:Math.max(underlayTrackCountFor(sequence),-track)}),
+      },
+      insertedId,
+    };
+  }
+  const newClip:SequenceClip={id:insertedId,assetId:asset.id,start:0,end:dur,volume:1};
+  const layout=sequenceLayout(sequence.clips,fps);
+  const vidDur=sequenceDuration(sequence.clips,fps);
+  const eps=0.5/fps;
+  const clampedTime=Math.max(0,Number.isFinite(anchorTime)?anchorTime:0);
+  // If anchorTime is inside a V1 gap, insert into that gap cleanly
+  const gap=sequenceGaps(sequence.clips,fps).find(g=>clampedTime>=g.start-eps&&clampedTime<=g.end+eps);
+  if(gap){
+    return insertClipIntoGap(sequence,asset,gap.start,gap.end);
+  }
+  let nextClips:SequenceClip[];
+  if(!layout.length||clampedTime>=vidDur-eps){
+    nextClips=[...sequence.clips,newClip];
+  }else if(clampedTime<=eps){
+    nextClips=[newClip,...sequence.clips];
+  }else{
+    const mid=layout.find(item=>clampedTime>item.offset+eps&&clampedTime<item.offset+item.duration-eps);
+    if(mid){
+      if(!mid.clip.locked){
+        const split=splitSequence(sequence.clips,clampedTime,fps);
+        const idx=split.findIndex(c=>c.id===mid.clip.id);
+        nextClips=[...split];
+        nextClips.splice(idx>=0?idx+1:nextClips.length,0,newClip);
+      }else{
+        const idx=sequence.clips.findIndex(c=>c.id===mid.clip.id);
+        nextClips=[...sequence.clips];
+        nextClips.splice(idx>=0?idx+1:nextClips.length,0,newClip);
+      }
+    }else{
+      const nextItem=layout.find(item=>item.offset>=clampedTime-eps);
+      const idx=nextItem?sequence.clips.findIndex(c=>c.id===nextItem.clip.id):-1;
+      nextClips=[...sequence.clips];
+      if(idx>=0)nextClips.splice(idx,0,newClip);
+      else nextClips.push(newClip);
+    }
+  }
+  return {sequence:{...sequence,clips:nextClips},insertedId};
 }

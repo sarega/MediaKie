@@ -12,7 +12,8 @@ import { promisify } from 'node:util';
 import os from 'node:os';
 import { createServer as createViteServer } from 'vite';
 import dotenv from 'dotenv';
-import {createThumbnailer,createSceneAnalyzer} from './providers/thumbnails';
+import {createThumbnailer,createSceneAnalyzer,extractFullResFramePng} from './providers/thumbnails';
+import {detectAudioBeats,syncAudioOffset} from './providers/media-audio';
 import {saveSeedArchive,seedJobLog,readSeedGlb} from './providers/seed3d-archive';
 import { installProviders } from './providers/service';
 import {installH3Enhancer} from './providers/h3-ir';
@@ -513,6 +514,23 @@ async function startServer() {
     catch{res.status(404).json({error:'Frame preview unavailable'});}
   });
 
+  app.post('/api/projects/:projectId/capture-frame', libraryErrors(async (req, res) => {
+    const id = safeProjectId(req.params.projectId);
+    if (!id || !(await readJson(getProjectMetaPath(id), null))) return res.status(404).json({ error: 'Project not found' });
+    const rawUrl = typeof req.body?.url === 'string' ? req.body.url : '';
+    const source = resolveLocalLibraryFile(rawUrl, id);
+    const time = Number(req.body?.time);
+    if (!source || !Number.isFinite(time) || time < 0 || time > 3600) {
+      return res.status(400).json({ error: 'A local library video and valid timestamp (0–3600s) are required' });
+    }
+    const { buffer, width, height } = await extractFullResFramePng(source, time, {
+      flipX: Boolean(req.body?.flipX),
+      flipY: Boolean(req.body?.flipY),
+    });
+    const archivedUrl = await productionLibrary.archiveReference(id, buffer, 'image/png');
+    res.json({ url: archivedUrl, width, height });
+  }));
+
   app.get('/api/media/scenes', async (req,res)=>{
     const url=typeof req.query.url==='string'?req.query.url:'';
     const projectId=url.match(/^\/projects\/([^/]+)\/library\//)?.[1]||defaultProjectId;
@@ -520,6 +538,40 @@ async function startServer() {
     if(!source)return res.status(400).json({error:'A local library video is required'});
     try{res.json({cuts:await analyzeScenes(source)});}
     catch{res.status(422).json({error:'Scene analysis unavailable. Check the local video and FFmpeg.'});}
+  });
+
+  app.post('/api/media/sync-audio', async (req, res) => {
+    const referenceUrl = typeof req.body?.referenceUrl === 'string' ? req.body.referenceUrl : '';
+    const clipUrl = typeof req.body?.clipUrl === 'string' ? req.body.clipUrl : '';
+    const refProjectId = referenceUrl.match(/^\/projects\/([^/]+)\/library\//)?.[1] || defaultProjectId;
+    const clipProjectId = clipUrl.match(/^\/projects\/([^/]+)\/library\//)?.[1] || defaultProjectId;
+    const refFile = resolveLocalLibraryFile(referenceUrl, refProjectId);
+    const clipFile = resolveLocalLibraryFile(clipUrl, clipProjectId);
+    if (!refFile || !clipFile) return res.status(400).json({ error: 'Local library audio/video files are required for sync.' });
+    try {
+      const result = await syncAudioOffset(refFile, clipFile, {
+        refStart: Number.isFinite(Number(req.body?.refStart)) ? Number(req.body.refStart) : undefined,
+        refDuration: Number.isFinite(Number(req.body?.refDuration)) ? Number(req.body.refDuration) : undefined,
+        clipStart: Number.isFinite(Number(req.body?.clipStart)) ? Number(req.body.clipStart) : undefined,
+        clipDuration: Number.isFinite(Number(req.body?.clipDuration)) ? Number(req.body.clipDuration) : undefined,
+      });
+      res.json(result);
+    } catch (error: any) {
+      res.status(422).json({ error: error?.message || 'Unable to sync audio tracks.' });
+    }
+  });
+
+  app.get('/api/media/beats', async (req, res) => {
+    const url = typeof req.query.url === 'string' ? req.query.url : '';
+    const projectId = url.match(/^\/projects\/([^/]+)\/library\//)?.[1] || defaultProjectId;
+    const source = resolveLocalLibraryFile(url, projectId);
+    if (!source) return res.status(400).json({ error: 'A local library audio/video file is required' });
+    const minGap = typeof req.query.minGap === 'string' && req.query.minGap.trim() ? Number(req.query.minGap) : undefined;
+    try {
+      res.json(await detectAudioBeats(source, { minGapSeconds: Number.isFinite(minGap) ? minGap : undefined }));
+    } catch (error: any) {
+      res.status(422).json({ error: error?.message || 'Beat detection unavailable. Check the audio file and FFmpeg.' });
+    }
   });
 
   app.post('/api/reveal-file', async (req, res) => {

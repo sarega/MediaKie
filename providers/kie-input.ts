@@ -200,6 +200,9 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
         delete inputPayload.prompt;
         if (!(selectedModel.id === 'kie/image-upscale' ? inputPayload.image_url : inputPayload.video_url)) throw new Error('Upscaler requires source media');
     }
+    if (['recraft/remove-background','recraft/crisp-upscale','topaz/image-upscale'].includes(selectedModel.id)) {
+        delete inputPayload.prompt;
+    }
     if (selectedModel.id.startsWith('kling-4.0/')) {
         const input = inputPayload;
         input.duration = Number(input.duration ?? 5);

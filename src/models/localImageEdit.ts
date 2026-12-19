@@ -1,8 +1,10 @@
 import type {AIModel} from '../types';
 export type Point = {x:number;y:number};
 export type Box = [number,number,number,number];
-export type Stroke = {tool:'brush'|'eraser'|'rectangle'|'lasso';points:Point[];size:number};
+export type Stroke = {tool:'brush'|'eraser'|'rectangle'|'lasso'|'invert';points:Point[];size:number};
 export type EditMethod = 'white-mask'|'black-mask'|'box'|'markup'|'coordinates'|'segments';
+export type EditorMode = 'quick'|'inpaint'|'whole';
+export type BackgroundMode = 'auto'|'transparent'|'opaque';
 export const editMethods=(model:AIModel):EditMethod[]=>{
  if(model.id==='grok-imagine-image-2-0/segment-edit')return ['segments'];
  if(!['image-edit','image-to-image'].includes(model.category))return [];
@@ -26,6 +28,13 @@ export function makeCanvas(w:number,h:number){const c=document.createElement('ca
 export function paintSelection(c:HTMLCanvasElement,strokes:Stroke[],color='#ff3344'){
  const ctx=c.getContext('2d')!;ctx.clearRect(0,0,c.width,c.height);
  for(const s of strokes){
+  if(s.tool==='invert'){
+   const temp=makeCanvas(c.width,c.height),tc=temp.getContext('2d')!;
+   tc.fillStyle=color;tc.fillRect(0,0,c.width,c.height);
+   tc.globalCompositeOperation='destination-out';tc.drawImage(c,0,0);
+   ctx.clearRect(0,0,c.width,c.height);ctx.globalCompositeOperation='source-over';ctx.drawImage(temp,0,0);
+   continue;
+  }
   if(!s.points.length)continue;
   ctx.globalCompositeOperation=s.tool==='eraser'?'destination-out':'source-over';
   ctx.fillStyle=color;ctx.strokeStyle=color;ctx.lineWidth=s.size;ctx.lineCap='round';ctx.lineJoin='round';
@@ -116,10 +125,87 @@ export function editInput(model:AIModel,method:EditMethod,source:string,selectio
 export function coordinateEditPrompt(prompt:string,boxes:Box[],dims:SourceDimensions){
  return 'Edit the selected region '+coordinateTags(boxes,dims)+': '+prompt.trim();
 }
-export function compositeSelection(source:HTMLImageElement,result:HTMLImageElement,selection:HTMLCanvasElement){
+export function compositeSelection(source:HTMLImageElement,result:HTMLImageElement,selection:HTMLCanvasElement,feather=0){
  const w=source.naturalWidth,h=source.naturalHeight;
  if(!sameImageAspect({w,h},{w:result.naturalWidth,h:result.naturalHeight}))throw new Error('Result aspect ratio differs from the source. Use raw result or choose a matching ratio; no automatic stretching.');
  const out=makeCanvas(w,h),ctx=out.getContext('2d')!,patch=makeCanvas(w,h),pc=patch.getContext('2d')!;
- ctx.drawImage(source,0,0);pc.drawImage(result,0,0,w,h);pc.globalCompositeOperation='destination-in';pc.drawImage(selection,0,0);ctx.drawImage(patch,0,0);
+ ctx.drawImage(source,0,0);pc.drawImage(result,0,0,w,h);pc.globalCompositeOperation='destination-in';
+ const radius=Math.min(48,Math.max(0,feather));
+ if(radius>0){
+  const soft=makeCanvas(w,h),sc=soft.getContext('2d')!;
+  sc.filter=`blur(${radius}px)`;sc.drawImage(selection,0,0);sc.filter='none';
+  pc.drawImage(soft,0,0);
+ }else pc.drawImage(selection,0,0);
+ ctx.drawImage(patch,0,0);
  return out.toDataURL('image/png');
+}
+export function aspectCropBox(w:number,h:number,ratio:number):Box{
+ if(!(w>0&&h>0&&ratio>0))return [0,0,Math.max(1,Math.round(w)),Math.max(1,Math.round(h))];
+ let cw=w,ch=Math.round(w/ratio);
+ if(ch>h){ch=h;cw=Math.round(h*ratio);}
+ const x0=Math.max(0,Math.floor((w-cw)/2)),y0=Math.max(0,Math.floor((h-ch)/2));
+ return [x0,y0,Math.min(w,x0+Math.max(1,cw)),Math.min(h,y0+Math.max(1,ch))];
+}
+export function cropCanvasImage(source:HTMLImageElement,crop:Box):string{
+ const [x0,y0,x1,y1]=rect({x:crop[0],y:crop[1]},{x:crop[2],y:crop[3]},source.naturalWidth,source.naturalHeight);
+ const cw=Math.max(1,x1-x0),ch=Math.max(1,y1-y0);
+ const out=makeCanvas(cw,ch),ctx=out.getContext('2d')!;
+ ctx.drawImage(source,x0,y0,cw,ch,0,0,cw,ch);
+ return out.toDataURL('image/png');
+}
+export function flipRotateCanvasImage(source:HTMLImageElement,op:'flip-x'|'flip-y'|'rotate-cw'|'rotate-ccw'):string{
+ const w=source.naturalWidth,h=source.naturalHeight,swap=op==='rotate-cw'||op==='rotate-ccw';
+ const out=makeCanvas(swap?h:w,swap?w:h),ctx=out.getContext('2d')!;
+ ctx.translate(out.width/2,out.height/2);
+ if(op==='flip-x')ctx.scale(-1,1);
+ else if(op==='flip-y')ctx.scale(1,-1);
+ else if(op==='rotate-cw')ctx.rotate(Math.PI/2);
+ else ctx.rotate(-Math.PI/2);
+ ctx.drawImage(source,-w/2,-h/2,w,h);
+ return out.toDataURL('image/png');
+}
+export const wholeImageModelIds=['nano-banana-3','qwen2-1/image-to-image','gpt-image-2-image-to-image','gpt-image-2-6/flare-image-to-image','gpt-image-2-6/sunburst-image-to-image','seedream/5-5-image-to-image','minimax-h3/image-edit','qwen3/pro-image-to-image','kling-4-0/image'] as const;
+export const supportsWholeImageEdit=(model:AIModel):boolean=>!('unavailableReason'in model&&model.unavailableReason)&&['image-edit','image-to-image'].includes(model.category)&&(wholeImageModelIds as readonly string[]).includes(model.id);
+export const supportsTransparentBackground=(model:AIModel):boolean=>Boolean(model.params?.some(p=>p.key==='background'&&p.options?.some(o=>o.value==='transparent')));
+export const supportsReferenceImages=(model:AIModel):boolean=>model.imageInputMode==='array';
+export const upscaleModelIds=['recraft/crisp-upscale','nano-banana-3-upscale','topaz/image-upscale','kie/image-upscale'] as const;
+export function wholeImageAspect(model:AIModel,dims:SourceDimensions):EditAspect{
+ const options=model.params?.find(p=>p.key==='aspect_ratio')?.options;
+ if(!options?.length)return {label:'Source / provider controlled'};
+ if(!(dims.w>0&&dims.h>0))return {label:'Load a source image'};
+ const ratio=dims.w/dims.h;
+ const numeric=options.map(o=>String(o.value)).filter(v=>/^\d+:\d+$/.test(v)).map(v=>{const [w,h]=v.split(':').map(Number);return {v,d:Math.abs(Math.log(ratio/(w/h)))};}).sort((a,b)=>a.d-b.d);
+ const exact=numeric[0];
+ const hasAuto=options.some(o=>o.value==='auto');
+ if(hasAuto)return {value:'auto',label:'Auto — preserve source'};
+ if(exact&&exact.d<=.005)return {value:exact.v,label:exact.v+' — matches source'};
+ return {label:'Source ratio not supported by this model',unsupported:true};
+}
+export function wholeImageInput(model:AIModel,source:string,resolution:string,dims?:SourceDimensions,options?:{background?:BackgroundMode;referenceUrls?:string[]}){
+ const defaults=Object.fromEntries((model.params||[]).filter(p=>p.type!=='file'&&p.defaultValue!==undefined&&p.defaultValue!=='').map(p=>[p.key,p.defaultValue]));
+ const key=model.imageInputKey||'image_urls';
+ const refs=(options?.referenceUrls||[]).filter(Boolean);
+ const params:Record<string,any>={...defaults,[key]:model.imageInputMode==='single'?source:[source,...refs]};
+ if(model.params?.some(p=>p.key==='resolution'))params.resolution=resolution;
+ if(model.params?.some(p=>p.key==='size'))params.size=resolution;
+ const bgParam=model.params?.find(p=>p.key==='background');
+ if(options?.background&&bgParam){
+  const allowed=bgParam.options?.some(o=>o.value===options.background);
+  if(allowed)params.background=options.background;
+ }
+ if(options?.background==='transparent'&&model.params?.some(p=>p.key==='output_format'))params.output_format='png';
+ if(dims){
+  const aspect=wholeImageAspect(model,dims);
+  if(aspect.unsupported)throw new Error('Source aspect ratio is not supported by this model. No request was sent.');
+  if(aspect.value!==undefined)params.aspect_ratio=aspect.value;
+  else delete params.aspect_ratio;
+ }
+ return params;
+}
+export function quickToolInput(model:AIModel,source:string,options?:{resolution?:string;upscaleFactor?:string}){
+ const key=model.imageInputKey||'image_url';
+ const params:Record<string,any>={[key]:source};
+ if(model.id==='nano-banana-3-upscale'){params.resolution=options?.resolution||'2K';params.output_format='png';}
+ if(model.id==='topaz/image-upscale'||model.id==='kie/image-upscale')params.upscale_factor=options?.upscaleFactor||'2';
+ return params;
 }

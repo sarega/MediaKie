@@ -1,4 +1,4 @@
-export type EditorCommand='play'|'undo'|'redo'|'copy'|'cut'|'paste'|'split'|'remove'|'previousFrame'|'nextFrame';
+export type EditorCommand='play'|'undo'|'redo'|'copy'|'cut'|'paste'|'split'|'remove'|'previousFrame'|'nextFrame'|'marker';
 type KeyEvent=Pick<KeyboardEvent,'key'|'code'|'metaKey'|'ctrlKey'|'altKey'|'shiftKey'|'isComposing'>;
 
 // Accept the standard logical keys plus physical keys under non-Latin keyboard layouts.
@@ -19,6 +19,7 @@ export function editorShortcut(event:KeyEvent):EditorCommand|undefined{
   if(key==='arrowright')return 'nextFrame';
   if(key==='delete'||key==='backspace')return 'remove';
   if(letter==='s')return 'split';
+  if(letter==='m')return 'marker';
 }
 
 export const editorShortcutHelp=[
@@ -26,6 +27,7 @@ export const editorShortcutHelp=[
   ['⌘ / Ctrl + Z','Undo'],
   ['⌘ / Ctrl + Shift + Z or Ctrl + Y','Redo'],
   ['S or ⌘ / Ctrl + B','Split at playhead'],
+  ['M','Add marker at playhead'],
   ['⌘ / Ctrl + X','Cut clip'],
   ['⌘ / Ctrl + C','Copy clip'],
   ['⌘ / Ctrl + V','Paste clip'],

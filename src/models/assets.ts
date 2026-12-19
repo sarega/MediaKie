@@ -41,9 +41,64 @@ export interface ProductionShot {
   referenceSheetIds?: string[];
   inheritReferences?: boolean; takeNotes?: Record<string,string>;
 }
-export interface SequenceClip {id: string; assetId: string; start: number; end: number; volume: number; shotId?: string; locked?: boolean; matchPrevious?: boolean; speed?: number; flipX?: boolean; flipY?: boolean;}
-export interface SequenceAudio extends SequenceClip {offset: number; muted: boolean;}
-export type ProductionSequence = {clips: SequenceClip[]; audio: SequenceAudio[]; ratio: '16:9'|'9:16'|'1:1'; resolution: '720p'|'1080p'; fps: 24|25|30;};
+export const MARKER_COLORS=['violet','amber','emerald','rose','sky'] as const;
+export type MarkerColor=typeof MARKER_COLORS[number];
+export interface TimelineMarker {id: string; time: number; label: string; color?: MarkerColor;}
+export interface TrackState {muted?: boolean; solo?: boolean; locked?: boolean; label?: string;}
+export const CLIP_TRANSITIONS = ['none', 'crossfade', 'fadeblack', 'wipeleft'] as const;
+export type ClipTransitionType = typeof CLIP_TRANSITIONS[number];
+export interface ClipTransition {type: Exclude<ClipTransitionType, 'none'>; duration: number;}
+export interface ClipColor {
+  exposure?: number;
+  contrast?: number;
+  saturation?: number;
+  temperature?: number;
+  tint?: number;
+  hue?: number;
+  vignette?: number;
+  blur?: number;
+  sharpen?: number;
+  grain?: number;
+  preset?: string;
+}
+export const CLIP_MOTIONS = ['none', 'zoom-in', 'zoom-out', 'pan-left', 'pan-right'] as const;
+export type ClipMotionType = typeof CLIP_MOTIONS[number];
+export const AUDIO_EQ_PRESETS = ['flat', 'voice', 'bass', 'radio'] as const;
+export type AudioEqPreset = typeof AUDIO_EQ_PRESETS[number];
+export const TITLE_STYLES = ['lower-third', 'center-title', 'lyric-pill', 'minimal'] as const;
+export type TitleStyle = typeof TITLE_STYLES[number];
+export interface SequenceTitle {
+  id: string;
+  text: string;
+  offset: number;
+  duration: number;
+  style: TitleStyle;
+  fontSize?: number;
+  color?: string;
+  bgColor?: string;
+  bgOpacity?: number;
+  x?: number;
+  y?: number;
+  fadeIn?: number;
+  fadeOut?: number;
+  locked?: boolean;
+  groupId?: string;
+}
+export interface SequenceAudioMix {
+  duckMusicUnderVoice?: boolean;
+  duckAmountDb?: number;
+  normalizeLoudness?: boolean;
+}
+export interface TransformKeyframe {
+  time: number;
+  scale: number;
+  x: number;
+  y: number;
+}
+export interface SequenceClip {id: string; assetId: string; start: number; end: number; offset?: number; volume: number; shotId?: string; locked?: boolean; groupId?: string; matchPrevious?: boolean; speed?: number; flipX?: boolean; flipY?: boolean; muted?: boolean; scale?: number; x?: number; y?: number; fadeIn?: number; fadeOut?: number; transitionIn?: ClipTransition; color?: ClipColor; motion?: ClipMotionType; keyframes?: TransformKeyframe[];}
+export interface SequenceOverlay extends SequenceClip {offset: number; track?: number; opacity?: number;}
+export interface SequenceAudio extends SequenceClip {offset: number; muted: boolean; track?: number; eqPreset?: AudioEqPreset;}
+export type ProductionSequence = {clips: SequenceClip[]; audio: SequenceAudio[]; overlays?: SequenceOverlay[]; titles?: SequenceTitle[]; audioMix?: SequenceAudioMix; ratio: '16:9'|'9:16'|'1:1'; resolution: '720p'|'1080p'; fps: 24|25|30; markers?: TimelineMarker[]; audioTrackCount?: number; overlayTrackCount?: number; underlayTrackCount?: number; trackStates?: Record<string, TrackState>;};
 export interface NamedSequence {id: string; name: string; sequence: ProductionSequence;}
 export interface ProductionStudio {
   brief: string; look: string; defaultReferenceAssetIds: string[];
@@ -56,7 +111,7 @@ export interface ProductionStudio {
 }
 export const emptyStudio = (): ProductionStudio => ({brief:'', look:'', defaultReferenceAssetIds:[], scenes:[], shots:[], sequence:{clips:[],audio:[],ratio:'16:9',resolution:'720p',fps:24}});
 export function studioAssetIds(studio?: ProductionStudio): string[] {
-  return studio ? [...studio.defaultReferenceAssetIds, ...(studio.referenceSheets||[]).flatMap(s=>s.assetIds), ...studio.shots.flatMap(s => [...s.referenceAssetIds, ...Object.keys(s.takeNotes||{}), s.storyboardAssetId, s.approvedAssetId].filter(Boolean) as string[]), ...[studio.sequence, ...(studio.savedSequences || []).map(s=>s.sequence)].flatMap(q=>[...q.clips, ...q.audio].map(c=>c.assetId))] : [];
+  return studio ? [...studio.defaultReferenceAssetIds, ...(studio.referenceSheets||[]).flatMap(s=>s.assetIds), ...studio.shots.flatMap(s => [...s.referenceAssetIds, ...Object.keys(s.takeNotes||{}), s.storyboardAssetId, s.approvedAssetId].filter(Boolean) as string[]), ...[studio.sequence, ...(studio.savedSequences || []).map(s=>s.sequence)].flatMap(q=>[...q.clips, ...q.audio, ...(q.overlays||[])].map(c=>c.assetId))] : [];
 }
 export function localMediaUrls(value: unknown): string[] {
   if (typeof value === 'string') return value.startsWith('/library/') || value.startsWith('/projects/') ? [value] : [];

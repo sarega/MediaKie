@@ -308,3 +308,49 @@ console.log('Wan 3.0 / Prime exact multiline prompt and first frame in the outgo
  assert.throws(()=>prepareKieInput(r,{prompt:'Ocean',reference_video_urls:['https://example.com/v.mp4']}),/duration metadata/);
  console.log('PixVerse V7 distinct endpoints, named references and input constraints passed.');
 }
+{
+ const {wholeImageInput,quickToolInput,aspectCropBox}=await import('../src/models/localImageEdit');
+ const rembg=model('recraft/remove-background','image-edit');
+ assert.equal(rembg.allowsPromptlessGeneration,true);
+ const remWire=prepareKieInput(rembg,{...quickToolInput(rembg,image),prompt:'ignored'});
+ assert.deepEqual(remWire,{image});
+ for(const upId of ['recraft/crisp-upscale','topaz/image-upscale']){
+  const um=model(upId,'image-edit');
+  assert.equal(um.allowsPromptlessGeneration,true);
+  const uWire=prepareKieInput(um,{...quickToolInput(um,image,{upscaleFactor:'4'}),prompt:'ignored'});
+  assert.equal(uWire.prompt,undefined);
+ }
+ const nb3=model('nano-banana-3','image-to-image');
+ const nbWhole=wholeImageInput(nb3,image,'2K',{w:1024,h:1024},{background:'transparent',referenceUrls:[house]});
+ assert.equal(nbWhole.mask_url,undefined);
+ assert.equal(nbWhole.background,'transparent');
+ assert.equal(nbWhole.output_format,'png');
+ assert.deepEqual(nbWhole.image_input,[image,house]);
+ assert.equal(prepareKieInput(nb3,{prompt:'Remove background',...nbWhole}).background,'transparent');
+ const qwen21=model('qwen2-1/image-to-image','image-edit');
+ const qwWhole=wholeImageInput(qwen21,image,'2K',{w:1280,h:720},{background:'transparent'});
+ assert.equal(qwWhole.mask_url,undefined);
+ assert.equal(qwWhole.background,'transparent');
+ assert.equal(prepareKieInput(qwen21,{prompt:'Cut out subject',...qwWhole}).background,'transparent');
+ assert.deepEqual(aspectCropBox(1000,1000,16/9),[0,218,1000,781]);
+ console.log('Image Editor Pro whole-image, remove-background, upscale and crop math passed.');
+}
+{
+ const {timelineGenModels,buildTimelineGenInput}=await import('../src/models/timelineGenerate');
+ const startModels=timelineGenModels('start-frame',MODEL_REGISTRY);
+ assert.ok(startModels.some(m=>m.id==='wan/3-0-video')&&startModels.some(m=>m.id==='pixverse-v7/image-to-video'));
+ const wanStart=prepareKieInput(startModels.find(m=>m.id==='wan/3-0-video')!,{prompt:'Camera pushes in',...buildTimelineGenInput(startModels.find(m=>m.id==='wan/3-0-video')!,'start-frame',{startFrameUrl:image,duration:5,resolution:'720p',audio:true})});
+ assert.equal(wanStart.first_frame_url,image);assert.equal(wanStart.resolution,'720P');
+ const pixStart=prepareKieInput(startModels.find(m=>m.id==='pixverse-v7/image-to-video')!,{prompt:'Walk forward',...buildTimelineGenInput(startModels.find(m=>m.id==='pixverse-v7/image-to-video')!,'start-frame',{startFrameUrl:image,duration:5,resolution:'720p'})});
+ assert.deepEqual(pixStart.image_urls,[image]);
+ const refModels=timelineGenModels('ref-images',MODEL_REGISTRY);
+ const pixRef=prepareKieInput(refModels.find(m=>m.id==='pixverse-v7/reference-to-video')!,{prompt:'@Image1 walks',...buildTimelineGenInput(refModels.find(m=>m.id==='pixverse-v7/reference-to-video')!,'ref-images',{refImageUrls:[image,house],duration:5,resolution:'720p'})});
+ assert.equal(pixRef.image_references?.length,2);
+ const veoRef=prepareKieInput(refModels.find(m=>m.id==='veo-3.1')!,{prompt:'Cinematic scene',...buildTimelineGenInput(refModels.find(m=>m.id==='veo-3.1')!,'ref-images',{refImageUrls:[image],duration:8,aspectRatio:'16:9'})});
+ assert.equal(veoRef.generation_type,'REFERENCE_2_VIDEO');
+ const mixModels=timelineGenModels('mixed',MODEL_REGISTRY);
+ const hwMix=prepareKieInput(mixModels.find(m=>m.id==='happywan/video')!,{prompt:'Continue scene',...buildTimelineGenInput(mixModels.find(m=>m.id==='happywan/video')!,'mixed',{refImageUrls:[image],refVideos:[{assetId:'v1',url:'https://example.com/v1.mp4',name:'Clip 1',duration:4}],duration:5,resolution:'720P'})});
+ assert.deepEqual(hwMix.reference_image_urls,[image]);
+ assert.deepEqual(hwMix.reference_video_urls,['https://example.com/v1.mp4']);
+ console.log('Timeline Generate at Playhead model filtering and wire payloads passed.');
+}

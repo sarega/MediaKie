@@ -143,6 +143,124 @@ try{
  assert.ok(normalGain>0.01);assert.ok(Math.abs(reducedGain/normalGain-0.37)<0.06,'Fractional linear gain must reach rendered audio');
  assert.ok(mutedGain<0.001,'Volume zero must render silence');
  console.log('Continuous speed range and linear audio gain rendered successfully.');
+ // Phase 1 MV checks: clip fadeIn/fadeOut, scale zoom, clip muted, multi-track A1/A2 mute/solo, audio-extended black gap, and marker cache stability.
+ const mvClip={...effectClip,end:1,scale:2,fadeIn:0.4,fadeOut:0.4,muted:true};
+ const mvSeq={...seq,clips:[mvClip],audio:[
+   {id:'a1-clip',assetId:'voice',start:0,end:1,offset:0,volume:1,muted:false,track:0},
+   {id:'a2-ext',assetId:'voice',start:0,end:1,offset:2,volume:1,muted:false,track:1},
+ ],trackStates:{A1:{muted:true},A2:{solo:false}}};
+ const mvJob=await requestPreview(mvSeq);assert.equal(mvJob.status,202);
+ const mvResult=await wait(mvJob.body.id);assert.equal(mvResult.status,'completed',JSON.stringify(mvResult));
+ assert.equal(mvResult.renderedDuration,3,'Timeline extends to trailing audio end');
+ const mvMedia=await call('GET','export/:jobId/media',{},mvResult.id);
+ const mvFrames=JSON.parse((await run(probe,['-v','error','-select_streams','v:0','-show_frames','-show_entries','frame=best_effort_timestamp_time','-of','json',mvMedia.body])).stdout).frames;
+ assert.equal(mvFrames.length,72,'Audio-extended MV timeline pads black frames to 3s at 24fps');
+ const mvRms=async(time:number)=>{
+   const {stdout}=await run(binary,['-v','error','-ss',String(time),'-i',mvMedia.body,'-t','0.25','-map','0:a:0','-ac','1','-ar','48000','-f','f32le','-'],{encoding:'buffer'});
+   let energy=0;for(let i=0;i+4<=stdout.length;i+=4)energy+=stdout.readFloatLE(i)**2;
+   return Math.sqrt(energy/(stdout.length/4));
+ };
+ assert.ok((await mvRms(0.2))<0.001,'Muted V1 clip + muted A1 track produce silence at 0.2s');
+ assert.ok((await mvRms(2.2))>0.01,'Audible A2 clip renders audio in black-gap extension at 2.2s');
+ assert.ok((await brightness(mvMedia.body))<30,'Fade-in starts dark on frame 0');
+ // Markers must not invalidate the cached preview render.
+ const mvWithMarkers={...mvSeq,markers:[{id:'m1',time:1.5,label:'Chorus',color:'amber' as const}]};
+ const markerReused=await requestPreview(mvWithMarkers);
+ assert.equal(markerReused.status,200);assert.equal(markerReused.body.id,mvResult.id,'Markers do not trigger preview re-render');
+ console.log('Phase 1 MV FFmpeg: scale, fadeIn, clip/track mute, audio-extended black gap and marker cache reuse passed.');
+ // Phase 2 FFmpeg checks: Inter-clip crossfade transition + V2 B-Roll overlay compositing.
+ await run(binary,['-v','error','-f','lavfi','-i','color=black:s=160x90:r=24:d=2','-pix_fmt','yuv420p','-y',path.join(library,'dark2.mp4')]);
+ data={...data,assets:[...data.assets,{id:'dark2',name:'Dark',kind:'video',role:'video',source:'imported',tags:[],createdAt:'',url:'/library/dark2.mp4',metadata:{duration:2}}]};
+ const xfSeq={...seq,clips:[
+   {id:'xf1',assetId:'dark2',start:0,end:2,volume:1},
+   {id:'xf2',assetId:'white',start:0,end:2,volume:1,transitionIn:{type:'crossfade' as const,duration:0.5}},
+ ]};
+ const xfJob=await requestPreview(xfSeq);assert.equal(xfJob.status,202);
+ const xfResult=await wait(xfJob.body.id);assert.equal(xfResult.status,'completed',JSON.stringify(xfResult));
+ assert.equal(xfResult.renderedDuration,3.5,'2s + 2s with 0.5s crossfade renders 3.5s');
+ const xfMid=await call('GET','export/:jobId/frame',{},xfResult.id,{time:'1.75'});
+ assert.equal(xfMid.status,200);
+ const xfMidLuma=await brightness(xfMid.body);
+ assert.ok(xfMidLuma>40&&xfMidLuma<215,`Crossfade midpoint should blend black & white (got ${xfMidLuma})`);
+ const v2Seq={...seq,clips:[{id:'v1bg',assetId:'dark2',start:0,end:2,volume:1}],overlays:[{id:'ovWhite',assetId:'white',start:0,end:1,offset:0.5,volume:1,opacity:1}]};
+ const v2Job=await requestPreview(v2Seq);assert.equal(v2Job.status,202);
+ const v2Result=await wait(v2Job.body.id);assert.equal(v2Result.status,'completed',JSON.stringify(v2Result));
+ const v2Before=await call('GET','export/:jobId/frame',{},v2Result.id,{time:'0.2'});
+ const v2During=await call('GET','export/:jobId/frame',{},v2Result.id,{time:'1.0'});
+ const v2After=await call('GET','export/:jobId/frame',{},v2Result.id,{time:'1.8'});
+ assert.ok((await brightness(v2Before.body))<30,'Before V2 overlay should be dark');
+ assert.ok((await brightness(v2During.body))>210,'During V2 overlay should show white overlay');
+ assert.ok((await brightness(v2After.body))<30,'After V2 overlay should return to dark V1');
+ console.log('Phase 2 FFmpeg: xfade crossfade blend and V2 overlay compositing passed.');
+ // Phase 3 FFmpeg Color Grading & Visual FX checks
+ await run(binary,['-v','error','-f','lavfi','-i','color=#808080:s=160x90:r=24:d=1','-pix_fmt','yuv420p','-y',path.join(library,'gray.mp4')]);
+ data={...data,assets:[...data.assets,{id:'gray',name:'Gray',kind:'video',role:'video',source:'imported',tags:[],createdAt:'',url:'/library/gray.mp4',metadata:{duration:1}}]};
+ const rgbAt=async(jobId:string,time:number)=>{
+   const f=await call('GET','export/:jobId/frame',{},jobId,{time:String(time)});
+   assert.equal(f.status,200);
+   return (await run(binary,['-v','error','-i',f.body,'-vf','scale=1:1','-frames:v','1','-pix_fmt','rgb24','-f','rawvideo','-'],{encoding:'buffer'})).stdout;
+ };
+ const colorSeq={...seq,clips:[
+   {id:'c-bw',assetId:'black',start:0,end:1,volume:1,color:{saturation:-100}},
+   {id:'c-bright',assetId:'gray',start:0,end:1,volume:1,color:{exposure:80}},
+   {id:'c-dark',assetId:'gray',start:0,end:1,volume:1,color:{exposure:-80}},
+   {id:'c-warm',assetId:'gray',start:0,end:1,volume:1,color:{temperature:80}},
+   {id:'c-cool',assetId:'gray',start:0,end:1,volume:1,color:{temperature:-80}},
+   {id:'c-fx',assetId:'gray',start:0,end:1,volume:1,color:{vignette:70,blur:2,sharpen:30,grain:25}},
+ ]};
+ const colJob=await requestPreview(colorSeq);assert.equal(colJob.status,202);
+ const colRes=await wait(colJob.body.id);assert.equal(colRes.status,'completed',JSON.stringify(colRes));
+ const bwRgb=await rgbAt(colRes.id,0.5);
+ assert.ok(Math.abs(bwRgb[0]-bwRgb[1])<15&&Math.abs(bwRgb[1]-bwRgb[2])<15,`Desaturated red clip must be neutral gray (${[...bwRgb]})`);
+ const brightRgb=await rgbAt(colRes.id,1.5), darkRgb=await rgbAt(colRes.id,2.5);
+ assert.ok(brightRgb[0]>darkRgb[0]+50,`Exposure +80 (${brightRgb[0]}) must exceed Exposure -80 (${darkRgb[0]})`);
+ const warmRgb=await rgbAt(colRes.id,3.5), coolRgb=await rgbAt(colRes.id,4.5);
+ assert.ok((warmRgb[0]-warmRgb[2])>(coolRgb[0]-coolRgb[2])+30,'Warm temperature must shift red-blue balance');
+ // Editing color on one clip reuses unchanged colored clips from proxyCache.
+ const oneColorEdit=await requestPreview({...colorSeq,clips:[{...colorSeq.clips[0],color:{saturation:-80}},...colorSeq.clips.slice(1)]});
+ const oneColorRes=await wait(oneColorEdit.body.id);assert.equal(oneColorRes.status,'completed');
+ assert.equal(oneColorRes.proxyHits,5,'5 unchanged colored clips reuse proxy cache');
+ assert.equal(oneColorRes.proxyMisses,1,'Only modified colored clip re-renders');
+ console.log('Phase 3 FFmpeg: saturation, exposure, temperature, vignette/blur/sharpen/grain FX and proxy cache reuse passed.');
+ // Phase 4 FFmpeg checks: Ken Burns motion, T1 Thai/English PNG overlay, Audio EQ, Auto-Ducking & Loudness
+ await run(binary,['-v','error','-f','lavfi','-i','sine=frequency=440:sample_rate=48000:duration=2','-y',path.join(library,'music2s.wav')]);
+ data={...data,assets:[...data.assets,{id:'music2s',name:'Music2s',kind:'audio',role:'music',source:'imported',tags:[],createdAt:'',url:'/library/music2s.wav',metadata:{duration:2}}]};
+ const p4Seq={
+   ...seq,
+   clips:[{id:'mot1',assetId:'dark2',start:0,end:2,volume:1,motion:'zoom-in' as const}],
+   audio:[
+     {id:'m-a1',assetId:'music2s',start:0,end:2,offset:0,volume:0.9,muted:false,track:0},
+     {id:'v-a2',assetId:'voice',start:0,end:1,offset:0.6,volume:1.2,muted:false,track:1,eqPreset:'radio' as const},
+   ],
+   titles:[{id:'ttl1',text:'สวัสดี MV',offset:0.4,duration:0.9,style:'center-title' as const,fontSize:48,color:'#ffffff',bgOpacity:0}],
+   audioMix:{duckMusicUnderVoice:true,normalizeLoudness:true},
+ };
+ const p4Job=await requestPreview(p4Seq);assert.equal(p4Job.status,202);
+ const p4Res=await wait(p4Job.body.id);assert.equal(p4Res.status,'completed',JSON.stringify(p4Res));
+ assert.equal(p4Res.renderedDuration,2,'Zoom-in + T1 title + ducked/normalized audio renders exact 2s');
+ const maxChannelAt=async(time:number)=>{
+   const f=await call('GET','export/:jobId/frame',{},p4Res.id,{time:String(time)});
+   assert.equal(f.status,200);
+   const raw=(await run(binary,['-v','error','-i',f.body,'-frames:v','1','-pix_fmt','rgb24','-f','rawvideo','-'],{encoding:'buffer'})).stdout;
+   let mx=0;for(let i=0;i<raw.length;i++)if(raw[i]>mx)mx=raw[i];
+   return mx;
+ };
+ assert.ok((await maxChannelAt(0.1))<25,'Before T1 title window must stay black');
+ if(process.platform==='darwin')assert.ok((await maxChannelAt(0.85))>150,'During T1 title window must render crisp bright text pixels');
+ assert.ok((await maxChannelAt(1.6))<25,'After T1 title window must return black');
+ console.log('Phase 4 FFmpeg: zoom-in motion, Thai+English T1 title overlay, EQ + sidechain ducking + loudnorm passed.');
+ // Transform Keyframe animation: white clip at scale 0.6 moves from x=-35% at t=0 to x=+35% at t=2s.
+ const kfSeq={...seq,clips:[{id:'kf-anim',assetId:'white',start:0,end:2,volume:1,keyframes:[{time:0,scale:0.6,x:-35,y:0},{time:2,scale:0.6,x:35,y:0}]}]};
+ const kfJob=await requestPreview(kfSeq);assert.equal(kfJob.status,202);
+ const kfRes=await wait(kfJob.body.id);assert.equal(kfRes.status,'completed',JSON.stringify(kfRes));
+ assert.equal(kfRes.renderedDuration,2,'Keyframe transform renders exact 2s duration');
+ const kfMedia=await call('GET','export/:jobId/media',{},kfRes.id);
+ const sideSample=async(time:number,cropX:number)=>(await run(binary,['-v','error','-ss',String(time),'-i',kfMedia.body,'-vf',`crop=20:20:${cropX}:170,scale=1:1`,'-frames:v','1','-pix_fmt','rgb24','-f','rawvideo','-'],{encoding:'buffer'})).stdout[0];
+ assert.ok((await sideSample(0.15,70))>200,'At t=0.15s, white clip starts on the left side');
+ assert.ok((await sideSample(0.15,550))<30,'At t=0.15s, right side is black');
+ assert.ok((await sideSample(1.85,70))<30,'At t=1.85s, left side becomes black');
+ assert.ok((await sideSample(1.85,550))>200,'At t=1.85s, white clip finishes on the right side');
+ console.log('Real FFmpeg keyframe transform animation (scale + animated X/Y pan) passed.');
  const cache=createPreviewClipCache(1024,1);const src=path.join(root,'fixture');await fs.writeFile(src,'cached data');
  await cache.remember('one',src);await cache.remember('two',src);
  assert.equal(await cache.restore('one',src+'.old'),false);assert.equal(await cache.restore('two',src+'.copy'),true);

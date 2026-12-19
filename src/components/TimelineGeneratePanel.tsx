@@ -1,0 +1,771 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Camera, Check, Film, ImagePlus, Lock, Play, Plus, RefreshCw,
+  Sliders, Sparkles, Unlock, Wand2, X,
+} from 'lucide-react';
+import { createLocalId } from '../lib/localId';
+import type { ProductionAsset, ProductionStudio } from '../models/assets';
+import { MODEL_REGISTRY, estimateCost } from '../models/registry';
+import { useModelManager } from '../models/modelManager';
+import { clipDuration, overlayTrackCountFor, sequenceLayout, timelineTimecode, underlayTrackCountFor, type TimelineGap } from '../models/sequence';
+import {
+  autoPickTimelineFrames, buildTimelineGenInput, captureFullResFrame,
+  createTimelineGenJob, resolveGapFrames, resolveTimelineFrameAt, supportsAudioToggle,
+  supportsEndFrame, timelineGenModels, usesNamedRefTags,
+  type CapturedRefFrame, type TimelineGenJob, type TimelineGenMode,
+  type TimelineGenTarget, type TimelineVideoRef,
+} from '../models/timelineGenerate';
+import { ToggleSwitch } from '../ui/ToggleSwitch';
+import { MediaSourcePicker } from './MediaSourcePicker';
+import { TimelineFrameImage } from './TimelineFrameImage';
+
+const field = 'rounded-lg border border-neutral-700/80 bg-neutral-950 px-2 py-1.5 text-xs text-neutral-100 focus:border-violet-500 focus:outline-none';
+const btn = 'inline-flex items-center justify-center gap-1 rounded-lg border border-neutral-700/80 bg-neutral-900/90 px-2 py-1.5 text-xs text-neutral-200 hover:bg-neutral-800 disabled:opacity-40';
+
+type Props = {
+  projectId: string;
+  assets: ProductionAsset[];
+  sequence: ProductionStudio['sequence'];
+  playhead: number;
+  selectedGap?: TimelineGap | null;
+  jobs: TimelineGenJob[];
+  canGenerate: boolean;
+  onSubmitJob: (job: TimelineGenJob, prompt: string, params: Record<string, any>) => Promise<void>;
+  onInsertJob: (requestId: string, targetOverride?: TimelineGenTarget) => void;
+  onSeek: (time: number) => void;
+  onDismissJob: (requestId: string) => void;
+  onClearGap?: () => void;
+  onSwitchToInspector?: () => void;
+  onClose: () => void;
+};
+
+export function TimelineGeneratePanel({
+  projectId, assets, sequence, playhead, selectedGap, jobs, canGenerate,
+  onSubmitJob, onInsertJob, onSeek, onDismissJob, onClearGap, onSwitchToInspector, onClose,
+}: Props) {
+  const { disabledIds } = useModelManager();
+  const [mode, setMode] = useState<TimelineGenMode>(() => selectedGap ? 'fill-gap' : 'start-frame');
+  const [targetTrack, setTargetTrack] = useState<TimelineGenTarget>('V1');
+  const [autoInsert, setAutoInsert] = useState(true);
+  const [anchorLocked, setAnchorLocked] = useState(false);
+  const [lockedTime, setLockedTime] = useState(playhead);
+
+  const anchorTime = mode === 'fill-gap' && selectedGap ? selectedGap.start : (anchorLocked ? lockedTime : playhead);
+  const models = useMemo(() => timelineGenModels(mode, MODEL_REGISTRY, disabledIds), [mode, disabledIds]);
+  const [modelId, setModelId] = useState(() => models[0]?.logicalId || '');
+  const model = models.find(m => m.logicalId === modelId) || models[0];
+
+  const [prompt, setPrompt] = useState('');
+  const [resolution, setResolution] = useState('');
+  const [duration, setDuration] = useState<string>('5');
+  const [audioEnabled, setAudioEnabled] = useState(true);
+
+  const [capturedStart, setCapturedStart] = useState<CapturedRefFrame | null>(null);
+  const [capturedEnd, setCapturedEnd] = useState<CapturedRefFrame | null>(null);
+  const [refImages, setRefImages] = useState<CapturedRefFrame[]>([]);
+  const [selectedVideoIds, setSelectedVideoIds] = useState<string[]>([]);
+  const [pickerOpen, setPickerOpen] = useState<'ref-image' | 'start-frame' | 'end-frame' | false>(false);
+  const [capturing, setCapturing] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  // Auto-switch to Fill Gap mode when user selects a gap on the timeline
+  useEffect(() => {
+    if (!selectedGap) return;
+    setMode('fill-gap');
+    setTargetTrack('V1');
+    setCapturedStart(null);
+    setCapturedEnd(null);
+    setError('');
+  }, [selectedGap?.id]);
+
+  // Keep selected model & default params in sync when mode switches
+  useEffect(() => {
+    if (!models.length) return;
+    if (!models.some(m => m.logicalId === modelId)) {
+      setModelId(models[0].logicalId);
+    }
+  }, [models, modelId]);
+
+  const gapResolved = useMemo(
+    () => resolveGapFrames(sequence, assets, anchorTime, selectedGap),
+    [sequence, assets, anchorTime, selectedGap],
+  );
+
+  useEffect(() => {
+    if (!model) return;
+    const resP = model.params?.find(p => p.key === 'resolution' || p.key === 'quality');
+    setResolution(resP ? String(resP.defaultValue || resP.options?.[0]?.value || '') : '');
+    const durP = model.params?.find(p => p.key === 'duration');
+    if (mode === 'fill-gap' && gapResolved.gapDuration >= 1 && durP) {
+      if (durP.options?.length) {
+        const nearest = [...durP.options].sort((a, b) => Math.abs(Number(a.value) - gapResolved.gapDuration) - Math.abs(Number(b.value) - gapResolved.gapDuration))[0];
+        setDuration(String(nearest.value));
+      } else {
+        const min = durP.min ?? 1, max = durP.max ?? 45;
+        setDuration(String(Math.max(min, Math.min(max, Math.round(gapResolved.gapDuration)))));
+      }
+    } else {
+      setDuration(durP ? String(durP.defaultValue ?? durP.options?.[0]?.value ?? 5) : '5');
+    }
+    const audP = model.params?.find(p => /^(audio|generate_audio|generate_audio_switch|sound|keep_original_sound)$/.test(p.key));
+    if (audP) setAudioEnabled(Boolean(audP.defaultValue));
+  }, [model?.logicalId, mode, selectedGap?.id]);
+
+  // Clear stale start/end frame previews when anchor or gap changes
+  const startResolved = useMemo(
+    () => mode === 'fill-gap' ? gapResolved.startFrame : resolveTimelineFrameAt(sequence, assets, anchorTime, 'before'),
+    [mode, gapResolved.startFrame, sequence, assets, anchorTime],
+  );
+  const endResolved = useMemo(
+    () => mode === 'fill-gap' ? gapResolved.endFrame : null,
+    [mode, gapResolved.endFrame],
+  );
+  useEffect(() => {
+    setCapturedStart(null);
+  }, [startResolved?.clip.id, Math.round((startResolved?.sourceTime || 0) * sequence.fps)]);
+  useEffect(() => {
+    if (mode === 'fill-gap') setCapturedEnd(null);
+  }, [mode, endResolved?.clip.id, Math.round((endResolved?.sourceTime || 0) * sequence.fps)]);
+
+  // Unique video clips currently on timeline (V1 + V2) for Ref Videos / Mixed
+  const timelineVideos = useMemo<TimelineVideoRef[]>(() => {
+    const out: TimelineVideoRef[] = [];
+    const seen = new Set<string>();
+    const addClip = (assetId: string, dur: number) => {
+      if (seen.has(assetId)) return;
+      const asset = assets.find(a => a.id === assetId);
+      if (!asset || asset.kind !== 'video') return;
+      seen.add(assetId);
+      out.push({ assetId: asset.id, url: asset.url, name: asset.name, duration: Number(asset.metadata?.duration) || dur });
+    };
+    for (const item of sequenceLayout(sequence.clips, sequence.fps)) addClip(item.clip.assetId, item.duration);
+    for (const ov of sequence.overlays || []) addClip(ov.assetId, clipDuration(ov, sequence.fps));
+    return out;
+  }, [sequence.clips, sequence.overlays, sequence.fps, assets]);
+
+  useEffect(() => {
+    setSelectedVideoIds(prev => {
+      const valid = prev.filter(id => timelineVideos.some(v => v.assetId === id));
+      if (valid.length) return valid;
+      if ((mode === 'ref-videos' || mode === 'mixed') && timelineVideos.length) {
+        const before = startResolved?.asset.kind === 'video' ? startResolved.asset.id : timelineVideos[0].assetId;
+        return [before];
+      }
+      return [];
+    });
+  }, [mode, timelineVideos, startResolved?.asset.id]);
+
+  const resOptions = model?.params?.find(p => p.key === 'resolution' || p.key === 'quality')?.options || [];
+  const durParam = model?.params?.find(p => p.key === 'duration');
+  const selectedVideos = timelineVideos.filter(v => selectedVideoIds.includes(v.assetId));
+
+  async function captureResolvedFrame(resolved: ReturnType<typeof resolveTimelineFrameAt>, slot: 'start' | 'end' | 'ref') {
+    if (!resolved) {
+      setError('Add a video or image clip to the timeline first.');
+      return null;
+    }
+    setCapturing(true);
+    setError('');
+    try {
+      const captured = await captureFullResFrame(projectId, resolved.asset, resolved.sourceTime, {
+        flipX: resolved.clip.flipX,
+        flipY: resolved.clip.flipY,
+      });
+      const entry: CapturedRefFrame = {
+        id: createLocalId(),
+        url: captured.url,
+        previewUrl: captured.previewUrl,
+        label: `${resolved.asset.name} (${timelineTimecode(resolved.timelineTime, sequence.fps)})`,
+        timelineTime: resolved.timelineTime,
+        width: captured.width,
+        height: captured.height,
+      };
+      if (slot === 'start') setCapturedStart(entry);
+      else if (slot === 'end') setCapturedEnd(entry);
+      else setRefImages(old => [...old.slice(-9), entry]);
+      return entry;
+    } catch (e: any) {
+      setError(e.message || 'Could not capture full-res frame.');
+      return null;
+    } finally {
+      setCapturing(false);
+    }
+  }
+
+  async function captureFrameAt(targetPlayhead: number, bias: 'before' | 'after', slot: 'start' | 'end' | 'ref') {
+    const resolved = resolveTimelineFrameAt(sequence, assets, targetPlayhead, bias);
+    return captureResolvedFrame(resolved, slot);
+  }
+
+  async function runAutoPick() {
+    const picks = autoPickTimelineFrames(sequence, assets, anchorTime, 3);
+    if (!picks.length) {
+      setError('Add clips before the playhead to auto-pick reference frames.');
+      return;
+    }
+    setCapturing(true);
+    setError('');
+    try {
+      const built: CapturedRefFrame[] = [];
+      for (const p of picks) {
+        const res = await captureFullResFrame(projectId, p.asset, p.sourceTime, { flipX: p.flipX, flipY: p.flipY });
+        built.push({
+          id: createLocalId(),
+          url: res.url,
+          previewUrl: res.previewUrl,
+          label: `${p.label} (${timelineTimecode(p.timelineTime, sequence.fps)})`,
+          timelineTime: p.timelineTime,
+          width: res.width,
+          height: res.height,
+        });
+      }
+      setRefImages(built);
+    } catch (e: any) {
+      setError(e.message || 'Auto-pick frame capture failed.');
+    } finally {
+      setCapturing(false);
+    }
+  }
+
+  async function submit() {
+    if (!model || !prompt.trim() || !canGenerate || submitting || capturing) return;
+    setSubmitting(true);
+    setError('');
+    try {
+      let startUrl = capturedStart?.url;
+      let endUrl = capturedEnd?.url;
+      if ((mode === 'start-frame' || mode === 'fill-gap') && !startUrl) {
+        if (!startResolved) throw new Error('Place the playhead on or after a video/image clip to use Start Frame.');
+        if (startResolved.asset.kind === 'image' && !startResolved.clip.flipX && !startResolved.clip.flipY) {
+          startUrl = startResolved.asset.url;
+        } else {
+          const cap = await captureFullResFrame(projectId, startResolved.asset, startResolved.sourceTime, {
+            flipX: startResolved.clip.flipX,
+            flipY: startResolved.clip.flipY,
+          });
+          startUrl = cap.url;
+        }
+      }
+      if (mode === 'fill-gap' && !endUrl && endResolved) {
+        if (endResolved.asset.kind === 'image' && !endResolved.clip.flipX && !endResolved.clip.flipY) {
+          endUrl = endResolved.asset.url;
+        } else {
+          const cap = await captureFullResFrame(projectId, endResolved.asset, endResolved.sourceTime, {
+            flipX: endResolved.clip.flipX,
+            flipY: endResolved.clip.flipY,
+          });
+          endUrl = cap.url;
+        }
+      }
+      if ((mode === 'start-frame' || mode === 'fill-gap') && !startUrl) throw new Error('Start frame unavailable.');
+      if (mode === 'fill-gap' && !endUrl) throw new Error('End frame unavailable — need a following clip or pick an End Frame.');
+      if (mode === 'ref-images' && !refImages.length) throw new Error('Capture or add at least one reference image.');
+      if (mode === 'ref-videos' && !selectedVideos.length) throw new Error('Select at least one video clip from the timeline.');
+      if (mode === 'mixed' && !refImages.length && !selectedVideos.length) throw new Error('Add reference images or select timeline video clips.');
+
+      const params = buildTimelineGenInput(model, mode, {
+        startFrameUrl: startUrl,
+        endFrameUrl: endUrl,
+        refImageUrls: mode === 'ref-images' || mode === 'mixed' ? refImages.map(r => r.url) : undefined,
+        refVideos: mode === 'ref-videos' || mode === 'mixed' ? selectedVideos : undefined,
+        duration: durParam ? (durParam.options ? duration : Number(duration) || 5) : undefined,
+        resolution: resolution || undefined,
+        aspectRatio: sequence.ratio,
+        audio: supportsAudioToggle(model) ? audioEnabled : undefined,
+      });
+
+      const job = createTimelineGenJob({
+        anchorTime: mode === 'fill-gap' ? gapResolved.gapStart : anchorTime,
+        targetTrack,
+        mode,
+        modelId: model.logicalId,
+        modelName: model.name,
+        prompt: prompt.trim(),
+        durationHint: Math.max(1, Number(duration) || (gapResolved.gapDuration > 0 ? gapResolved.gapDuration : 5)),
+        autoInsert,
+        ...(mode === 'fill-gap' ? { gapStart: gapResolved.gapStart, gapEnd: gapResolved.gapEnd } : {}),
+      });
+
+      await onSubmitJob(job, prompt.trim(), {
+        ...params,
+        __studioModel: model.logicalId,
+        __layerRequestId: job.requestId,
+        __policy: 'manual',
+        __provider: 'kie',
+      });
+    } catch (e: any) {
+      setError(e.message || 'Generation failed.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const previewCost = useMemo(() => {
+    if (!model) return null;
+    const p = buildTimelineGenInput(model, mode, {
+      startFrameUrl: capturedStart?.url || startResolved?.asset.url,
+      endFrameUrl: capturedEnd?.url,
+      refImageUrls: refImages.map(r => r.url),
+      refVideos: selectedVideos,
+      duration: durParam ? (durParam.options ? duration : Number(duration) || 5) : undefined,
+      resolution: resolution || undefined,
+      aspectRatio: sequence.ratio,
+      audio: supportsAudioToggle(model) ? audioEnabled : undefined,
+    });
+    return estimateCost(model, 'kie', p, selectedVideos[0]?.duration ? 'video' : undefined, selectedVideos[0]?.duration);
+  }, [model, mode, capturedStart?.url, startResolved?.asset.url, capturedEnd?.url, refImages, selectedVideos, duration, resolution, sequence.ratio, audioEnabled]);
+
+  const submitDisabled = !canGenerate || !model || !prompt.trim() || submitting || capturing
+    || (mode === 'start-frame' && !capturedStart && !startResolved)
+    || (mode === 'fill-gap' && ((!capturedStart && !startResolved) || (!capturedEnd && !endResolved)))
+    || (mode === 'ref-images' && !refImages.length)
+    || (mode === 'ref-videos' && !selectedVideos.length)
+    || (mode === 'mixed' && !refImages.length && !selectedVideos.length);
+
+  const overlayTracks = overlayTrackCountFor(sequence);
+  const underlayTracks = underlayTrackCountFor(sequence);
+  const trackChoices: [string, string][] = [
+    ['V1', 'V1 Main'],
+    ...Array.from({ length: overlayTracks }, (_, i) => [`V${i + 2}`, `V${i + 2}${i === 0 ? ' B-Roll' : ''}`] as [string, string]),
+    ...Array.from({ length: underlayTracks }, (_, i) => [`B${i + 1}`, `B${i + 1} Below`] as [string, string]),
+  ];
+
+  return (
+    <aside aria-label="AI Generate at Playhead" data-testid="timeline-ai-gen-panel" className="studio-scroll flex h-full min-h-0 flex-col gap-2.5 overflow-y-auto rounded-xl border border-violet-500/35 bg-neutral-900/80 p-3 text-xs">
+      {/* Header & Switcher */}
+      <div className="flex items-center justify-between gap-2 border-b border-neutral-800 pb-2">
+        <div className="inline-flex rounded-lg border border-neutral-800 bg-neutral-950 p-0.5" role="tablist" aria-label="Right panel mode">
+          {onSwitchToInspector && (
+            <button type="button" role="tab" aria-selected={false} onClick={onSwitchToInspector} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-neutral-400 hover:text-neutral-200">
+              <Sliders size={11} />Details
+            </button>
+          )}
+          <button type="button" role="tab" aria-selected={true} className="inline-flex items-center gap-1 rounded-md bg-violet-600 px-2 py-1 text-[11px] font-semibold text-white">
+            <Sparkles size={11} />AI Gen
+          </button>
+        </div>
+        <button type="button" aria-label="Close AI Generate panel" onClick={onClose} className="rounded-md p-1 text-neutral-400 hover:bg-neutral-800 hover:text-white">
+          <X size={14} />
+        </button>
+      </div>
+
+      {/* Playhead Anchor & Track Target */}
+      <div className="space-y-2 rounded-lg border border-neutral-800 bg-neutral-950/70 p-2">
+        <div className="flex items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] text-neutral-400">Anchor</span>
+            <span data-testid="ai-gen-anchor-time" className="rounded bg-violet-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-violet-200">
+              {timelineTimecode(anchorTime, sequence.fps)}
+            </span>
+          </div>
+          <div className="flex items-center gap-1">
+            {anchorLocked && Math.abs(lockedTime - playhead) > 0.05 && (
+              <button type="button" className="rounded border border-neutral-700 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:bg-neutral-800" onClick={() => setLockedTime(playhead)}>
+                Sync
+              </button>
+            )}
+            <button
+              type="button"
+              aria-pressed={anchorLocked}
+              title={anchorLocked ? 'Unlock to follow playhead' : 'Pin this timestamp'}
+              onClick={() => { if (!anchorLocked) setLockedTime(playhead); setAnchorLocked(v => !v); }}
+              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] ${anchorLocked ? 'border-amber-500/50 bg-amber-500/15 text-amber-200' : 'border-neutral-700 text-neutral-400 hover:text-white'}`}
+            >
+              {anchorLocked ? <Lock size={10} /> : <Unlock size={10} />}
+              {anchorLocked ? 'Pinned' : 'Follow'}
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-1">
+          {trackChoices.map(([t, label]) => (
+            <button
+              key={t}
+              type="button"
+              aria-pressed={targetTrack === t}
+              onClick={() => setTargetTrack(t)}
+              className={`flex-1 min-w-[68px] rounded-md border px-2 py-1 text-[11px] font-medium transition ${targetTrack === t ? 'border-violet-400 bg-violet-500/20 text-violet-100' : 'border-neutral-800 bg-neutral-900 text-neutral-400 hover:text-neutral-200'}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center justify-between pt-0.5 text-[11px] text-neutral-300">
+          <span>Auto-insert when ready</span>
+          <ToggleSwitch label="Auto-insert when ready" checked={autoInsert} onChange={setAutoInsert} />
+        </div>
+      </div>
+
+      {/* Mode Selector */}
+      <div className="grid grid-cols-5 gap-1" role="group" aria-label="Generation mode">
+        {([
+          ['fill-gap', 'Fill Gap'],
+          ['start-frame', 'Start'],
+          ['ref-images', 'Ref Img'],
+          ['ref-videos', 'Ref Vid'],
+          ['mixed', 'Mixed'],
+        ] as const).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            data-testid={`ai-gen-mode-${id}`}
+            aria-pressed={mode === id}
+            onClick={() => { setMode(id); setError(''); }}
+            className={`rounded-md border px-1 py-1.5 text-[10px] font-medium transition ${mode === id ? 'border-violet-400 bg-violet-500/20 text-violet-100' : 'border-neutral-800 bg-neutral-950/60 text-neutral-400 hover:text-neutral-200'}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {/* FILL GAP (START + END FRAME) CONTEXT */}
+      {mode === 'fill-gap' && (
+        <div data-testid="ai-gen-fill-gap-box" className="space-y-2 rounded-lg border border-violet-500/35 bg-neutral-950/70 p-2">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] font-medium text-violet-200">
+              {gapResolved.gap
+                ? `Gap · ${timelineTimecode(gapResolved.gap.start, sequence.fps)} → ${timelineTimecode(gapResolved.gap.end, sequence.fps)} (${gapResolved.gap.duration.toFixed(2)}s)`
+                : 'Start → End Frame Bridge'}
+            </span>
+            {selectedGap && onClearGap && (
+              <button type="button" onClick={onClearGap} className="text-[10px] text-neutral-400 hover:text-white">Clear</button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {/* Start Frame (Last frame of opening clip) */}
+            <div className="space-y-1 rounded border border-neutral-800 bg-neutral-900/60 p-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] font-semibold text-emerald-300">Start Frame</span>
+                <div className="flex gap-0.5">
+                  <button type="button" title="Capture start frame" className="rounded border border-neutral-700 px-1 py-0.5 text-[9px] text-neutral-300 hover:bg-neutral-800" disabled={!startResolved || capturing} onClick={() => void captureResolvedFrame(startResolved, 'start')}>Cap</button>
+                  <button type="button" title="Pick start frame from Library" className="rounded border border-neutral-700 px-1 py-0.5 text-[9px] text-neutral-300 hover:bg-neutral-800" onClick={() => setPickerOpen('start-frame')}>Lib</button>
+                </div>
+              </div>
+              {capturedStart ? (
+                <div className="relative overflow-hidden rounded border border-emerald-500/40 bg-black">
+                  <img src={capturedStart.previewUrl} alt="Captured start frame" className="h-16 w-full object-contain" />
+                  <button type="button" onClick={() => setCapturedStart(null)} className="absolute right-0.5 top-0.5 rounded bg-black/80 px-1 text-[9px] text-neutral-300 hover:text-white">×</button>
+                </div>
+              ) : startResolved ? (
+                <div className="overflow-hidden rounded border border-neutral-800 bg-black">
+                  {startResolved.asset.kind === 'image' ? (
+                    <img src={startResolved.asset.url} alt={startResolved.label} className="h-16 w-full object-contain" />
+                  ) : (
+                    <div className="relative h-16 w-full overflow-hidden">
+                      <TimelineFrameImage videoUrl={startResolved.asset.url} time={startResolved.sourceTime} />
+                    </div>
+                  )}
+                  <div className="truncate bg-neutral-900/90 px-1 py-0.5 text-[9px] text-neutral-400">Tail · {startResolved.sourceTime.toFixed(2)}s</div>
+                </div>
+              ) : (
+                <p className="flex h-16 items-center justify-center rounded border border-dashed border-neutral-800 p-1 text-center text-[9px] text-neutral-500">No preceding clip</p>
+              )}
+            </div>
+
+            {/* End Frame (First frame of following clip) */}
+            <div className="space-y-1 rounded border border-neutral-800 bg-neutral-900/60 p-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] font-semibold text-sky-300">End Frame</span>
+                <div className="flex gap-0.5">
+                  <button type="button" title="Capture end frame" className="rounded border border-neutral-700 px-1 py-0.5 text-[9px] text-neutral-300 hover:bg-neutral-800" disabled={!endResolved || capturing} onClick={() => void captureResolvedFrame(endResolved, 'end')}>Cap</button>
+                  <button type="button" title="Pick end frame from Library" className="rounded border border-neutral-700 px-1 py-0.5 text-[9px] text-neutral-300 hover:bg-neutral-800" onClick={() => setPickerOpen('end-frame')}>Lib</button>
+                </div>
+              </div>
+              {capturedEnd ? (
+                <div className="relative overflow-hidden rounded border border-sky-500/40 bg-black">
+                  <img src={capturedEnd.previewUrl} alt="Captured end frame" className="h-16 w-full object-contain" />
+                  <button type="button" onClick={() => setCapturedEnd(null)} className="absolute right-0.5 top-0.5 rounded bg-black/80 px-1 text-[9px] text-neutral-300 hover:text-white">×</button>
+                </div>
+              ) : endResolved ? (
+                <div className="overflow-hidden rounded border border-neutral-800 bg-black">
+                  {endResolved.asset.kind === 'image' ? (
+                    <img src={endResolved.asset.url} alt={endResolved.label} className="h-16 w-full object-contain" />
+                  ) : (
+                    <div className="relative h-16 w-full overflow-hidden">
+                      <TimelineFrameImage videoUrl={endResolved.asset.url} time={endResolved.sourceTime} />
+                    </div>
+                  )}
+                  <div className="truncate bg-neutral-900/90 px-1 py-0.5 text-[9px] text-neutral-400">Head · {endResolved.sourceTime.toFixed(2)}s</div>
+                </div>
+              ) : (
+                <p className="flex h-16 items-center justify-center rounded border border-dashed border-neutral-800 p-1 text-center text-[9px] text-neutral-500">No following clip</p>
+              )}
+            </div>
+          </div>
+          {!gapResolved.gap && (
+            <p className="text-[10px] text-neutral-400">
+              Tip: Drag a trailing V1 clip right to open a gap, then click the gap to auto-fill between its last and first frames.
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* START FRAME CONTEXT */}
+      {mode === 'start-frame' && (
+        <div data-testid="ai-gen-start-frame-box" className="space-y-2 rounded-lg border border-neutral-800 bg-neutral-950/60 p-2">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-medium text-neutral-300">Start frame before playhead</span>
+            <div className="flex gap-1">
+              <button type="button" className="rounded border border-neutral-700 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:bg-neutral-800" disabled={!startResolved || capturing} onClick={() => void captureFrameAt(anchorTime, 'before', 'start')}>
+                <RefreshCw size={10} className="inline mr-0.5" />Capture
+              </button>
+              <button type="button" className="rounded border border-neutral-700 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:bg-neutral-800" onClick={() => setPickerOpen('start-frame')}>
+                Library
+              </button>
+            </div>
+          </div>
+
+          {capturedStart ? (
+            <div className="relative overflow-hidden rounded border border-violet-500/40 bg-black">
+              <img src={capturedStart.previewUrl} alt="Captured start frame" className="h-24 w-full object-contain" />
+              <div className="flex items-center justify-between gap-1 bg-neutral-900/90 px-2 py-1 text-[10px] text-neutral-300">
+                <span className="truncate">{capturedStart.label}</span>
+                {capturedStart.width && capturedStart.height && <span className="shrink-0 font-mono text-[9px] text-violet-300">{capturedStart.width}×{capturedStart.height}</span>}
+                <button type="button" onClick={() => setCapturedStart(null)} className="shrink-0 text-neutral-400 hover:text-white">Reset</button>
+              </div>
+            </div>
+          ) : startResolved ? (
+            <div className="overflow-hidden rounded border border-neutral-800 bg-black">
+              {startResolved.asset.kind === 'image' ? (
+                <img src={startResolved.asset.url} alt={startResolved.label} className="h-24 w-full object-contain" />
+              ) : (
+                <div className="relative h-24 w-full overflow-hidden">
+                  <TimelineFrameImage videoUrl={startResolved.asset.url} time={startResolved.sourceTime} />
+                </div>
+              )}
+              <div className="flex items-center justify-between bg-neutral-900/90 px-2 py-1 text-[10px] text-neutral-300">
+                <span className="truncate">{startResolved.label}</span>
+                <span className="font-mono text-neutral-400">{startResolved.sourceTime.toFixed(2)}s</span>
+              </div>
+            </div>
+          ) : (
+            <p className="rounded border border-dashed border-neutral-800 p-2 text-center text-[11px] text-neutral-500">
+              No clip on timeline yet — add media or pick from Library.
+            </p>
+          )}
+
+          {model && supportsEndFrame(model) && (
+            <div className="flex items-center justify-between gap-1.5 border-t border-neutral-800/80 pt-1.5">
+              <span className="text-[10px] text-neutral-400">{capturedEnd ? `End: ${capturedEnd.label}` : 'Optional bridge end frame'}</span>
+              {capturedEnd ? (
+                <button type="button" onClick={() => setCapturedEnd(null)} className="text-[10px] text-red-300 hover:text-red-200">Clear end</button>
+              ) : (
+                <button type="button" disabled={capturing || !sequence.clips.length} onClick={() => void captureFrameAt(playhead, 'after', 'end')} className="rounded border border-neutral-700 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:bg-neutral-800">
+                  + Capture end at playhead
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* REFERENCE IMAGES CONTEXT */}
+      {(mode === 'ref-images' || mode === 'mixed') && (
+        <div data-testid="ai-gen-ref-images-box" className="space-y-2 rounded-lg border border-neutral-800 bg-neutral-950/60 p-2">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-medium text-neutral-300">Reference images ({refImages.length})</span>
+            <div className="flex gap-1">
+              <button type="button" disabled={capturing || !sequence.clips.length} onClick={() => void captureFrameAt(playhead, 'before', 'ref')} className="rounded border border-violet-500/40 bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-200 hover:bg-violet-500/25 disabled:opacity-40">
+                <Camera size={10} className="inline mr-0.5" />+ Capture
+              </button>
+              <button type="button" disabled={capturing || !sequence.clips.length} onClick={() => void runAutoPick()} className="rounded border border-neutral-700 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:bg-neutral-800 disabled:opacity-40" title="Auto-pick frames from previous clips">
+                <Wand2 size={10} className="inline mr-0.5" />Auto Pick
+              </button>
+              <button type="button" onClick={() => setPickerOpen('ref-image')} className="rounded border border-neutral-700 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:bg-neutral-800">
+                <ImagePlus size={10} className="inline mr-0.5" />Lib
+              </button>
+            </div>
+          </div>
+
+          {refImages.length > 0 ? (
+            <div className="grid grid-cols-3 gap-1.5">
+              {refImages.map((img, i) => (
+                <div key={img.id} title={`${img.label}${img.width && img.height ? ` · ${img.width}×${img.height} px` : ''}`} className="group relative overflow-hidden rounded border border-neutral-700 bg-black">
+                  <img src={img.previewUrl} alt={img.label} className="h-14 w-full object-cover" />
+                  <span className="absolute left-0.5 top-0.5 rounded bg-black/75 px-1 font-mono text-[9px] text-violet-200">#{i + 1}</span>
+                  {img.width && img.height && <span className="absolute bottom-0.5 left-0.5 rounded bg-black/75 px-1 font-mono text-[8px] text-neutral-200">{img.width}×{img.height}</span>}
+                  <button type="button" aria-label={`Remove reference image ${i + 1}`} onClick={() => setRefImages(old => old.filter(x => x.id !== img.id))} className="absolute right-0.5 top-0.5 rounded bg-black/75 p-0.5 text-neutral-300 hover:text-red-300">
+                    <X size={10} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="rounded border border-dashed border-neutral-800 p-2 text-center text-[10px] text-neutral-500">
+              Scrub timeline and click + Capture or Auto Pick.
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* REFERENCE VIDEOS CONTEXT */}
+      {(mode === 'ref-videos' || mode === 'mixed') && (
+        <div data-testid="ai-gen-ref-videos-box" className="space-y-1.5 rounded-lg border border-neutral-800 bg-neutral-950/60 p-2">
+          <span className="block text-[11px] font-medium text-neutral-300">Timeline video clips ({selectedVideos.length} selected)</span>
+          {timelineVideos.length > 0 ? (
+            <div className="max-h-28 space-y-1 overflow-y-auto">
+              {timelineVideos.map(v => {
+                const picked = selectedVideoIds.includes(v.assetId);
+                return (
+                  <button
+                    key={v.assetId}
+                    type="button"
+                    aria-pressed={picked}
+                    onClick={() => setSelectedVideoIds(old => picked ? old.filter(id => id !== v.assetId) : [...old, v.assetId])}
+                    className={`flex w-full items-center justify-between gap-2 rounded-md border px-2 py-1 text-left text-[11px] transition ${picked ? 'border-violet-400 bg-violet-500/20 text-violet-100' : 'border-neutral-800 bg-neutral-900/70 text-neutral-400 hover:text-neutral-200'}`}
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5 truncate"><Film size={11} className="shrink-0" /><span className="truncate">{v.name}</span></span>
+                    <span className="flex shrink-0 items-center gap-1 font-mono text-[10px]">
+                      {v.duration.toFixed(1)}s{picked && <Check size={11} className="text-violet-300" />}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="text-[10px] text-neutral-500">No video clips on timeline yet.</p>
+          )}
+        </div>
+      )}
+
+      {/* MODEL, PROMPT & PARAMS */}
+      <label className="block space-y-1">
+        <span className="text-[11px] font-medium text-neutral-400">Model</span>
+        <select aria-label="AI generation model" className={`${field} w-full`} value={model?.logicalId || ''} onChange={e => setModelId(e.target.value)}>
+          {models.map(m => <option key={m.logicalId} value={m.logicalId}>{m.name}</option>)}
+        </select>
+      </label>
+
+      {model && usesNamedRefTags(model) && (refImages.length > 0 || selectedVideos.length > 0) && (
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="text-[10px] text-neutral-400">Insert tag:</span>
+          {refImages.map((_, i) => (
+            <button key={`img-${i}`} type="button" onClick={() => setPrompt(p => `${p}${p && !p.endsWith(' ') ? ' ' : ''}@Image${i + 1} `)} className="rounded border border-violet-500/40 bg-violet-500/15 px-1.5 py-0.5 font-mono text-[10px] text-violet-200 hover:bg-violet-500/25">
+              @Image{i + 1}
+            </button>
+          ))}
+          {selectedVideos.map((_, i) => (
+            <button key={`vid-${i}`} type="button" onClick={() => setPrompt(p => `${p}${p && !p.endsWith(' ') ? ' ' : ''}@Video${i + 1} `)} className="rounded border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] text-indigo-200 hover:bg-indigo-500/25">
+              @Video{i + 1}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <label className="block space-y-1">
+        <span className="text-[11px] font-medium text-neutral-400">Prompt</span>
+        <textarea
+          aria-label="Timeline generation prompt"
+          rows={4}
+          className={`${field} w-full resize-y`}
+          placeholder="Describe motion, camera angle, and what happens next at this cut..."
+          value={prompt}
+          onChange={e => setPrompt(e.target.value)}
+        />
+      </label>
+
+      <div className="grid grid-cols-2 gap-2">
+        {durParam && (
+          <label className="space-y-1">
+            <span className="text-[10px] text-neutral-400">Duration (s)</span>
+            {durParam.options?.length ? (
+              <select aria-label="Duration" className={`${field} w-full`} value={duration} onChange={e => setDuration(e.target.value)}>
+                {durParam.options.map(o => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}
+              </select>
+            ) : (
+              <input aria-label="Duration" type="number" className={`${field} w-full`} min={Math.max(1, durParam.min ?? 2)} max={durParam.max ?? 45} value={duration} onChange={e => setDuration(e.target.value)} />
+            )}
+          </label>
+        )}
+        {resOptions.length > 0 && (
+          <label className="space-y-1">
+            <span className="text-[10px] text-neutral-400">Resolution</span>
+            <select aria-label="Resolution" className={`${field} w-full`} value={resolution} onChange={e => setResolution(e.target.value)}>
+              {resOptions.map(o => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}
+            </select>
+          </label>
+        )}
+      </div>
+
+      {model && supportsAudioToggle(model) && (
+        <div className="flex items-center justify-between text-[11px] text-neutral-300">
+          <span>Generate audio</span>
+          <ToggleSwitch label="Generate audio" checked={audioEnabled} onChange={setAudioEnabled} />
+        </div>
+      )}
+
+      {error && <p role="alert" className="rounded bg-red-500/10 p-1.5 text-[11px] text-red-300">{error}</p>}
+
+      <button
+        type="button"
+        data-testid="timeline-gen-submit"
+        disabled={submitDisabled}
+        onClick={() => void submit()}
+        className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-violet-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-violet-500 disabled:opacity-40"
+      >
+        <Sparkles size={13} />
+        {submitting ? 'Submitting…' : capturing ? 'Capturing frame…' : mode === 'fill-gap' ? `Fill Gap at ${timelineTimecode(gapResolved.gapStart, sequence.fps)}` : `Generate at ${timelineTimecode(anchorTime, sequence.fps)}`}
+      </button>
+
+      {previewCost && (
+        <p className="text-center text-[10px] text-neutral-400">
+          {previewCost.credits != null ? `Estimated ~${previewCost.credits} credits` : 'Check Activity for final credit charge'}
+        </p>
+      )}
+
+      {/* JOB QUEUE */}
+      {jobs.length > 0 && (
+        <div className="space-y-1.5 border-t border-neutral-800 pt-2">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">Timeline Generations ({jobs.length})</p>
+          {jobs.map(j => (
+            <div key={j.requestId} data-testid="timeline-gen-job-card" className="space-y-1 rounded-lg border border-neutral-800 bg-neutral-950/80 p-2">
+              <div className="flex items-center justify-between gap-1">
+                <span className="truncate font-medium text-neutral-200">{j.modelName}</span>
+                <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                  j.status === 'inserted' ? 'bg-emerald-500/20 text-emerald-300'
+                    : j.status === 'ready' ? 'bg-violet-500/20 text-violet-200'
+                      : j.status === 'failed' ? 'bg-red-500/20 text-red-300'
+                        : 'bg-amber-500/20 text-amber-200'
+                }`}>
+                  {j.status === 'generating' ? 'Generating…' : j.status === 'inserted' ? 'Inserted ✓' : j.status === 'ready' ? 'Ready' : 'Failed'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-[10px] text-neutral-400">
+                <span>At {timelineTimecode(j.anchorTime, sequence.fps)} → {j.targetTrack}</span>
+                <div className="flex items-center gap-1">
+                  <button type="button" onClick={() => onSeek(j.anchorTime)} className="hover:text-white"><Play size={10} className="inline mr-0.5" />Go</button>
+                  {(j.status === 'ready' || j.status === 'inserted') && j.assetId && (
+                    <>
+                      <button type="button" onClick={() => onInsertJob(j.requestId, 'V1')} className="text-violet-300 hover:text-violet-200">+V1</button>
+                      <button type="button" onClick={() => onInsertJob(j.requestId, 'V2')} className="text-indigo-300 hover:text-indigo-200">+V2</button>
+                    </>
+                  )}
+                  <button type="button" onClick={() => onDismissJob(j.requestId)} aria-label="Dismiss job" className="text-neutral-500 hover:text-white"><Plus className="rotate-45" size={11} /></button>
+                </div>
+              </div>
+              {j.error && <p className="text-[10px] text-red-300">{j.error}</p>}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {pickerOpen && (
+        <MediaSourcePicker
+          projectId={projectId}
+          title={pickerOpen === 'start-frame' ? 'Pick start frame image' : pickerOpen === 'end-frame' ? 'Pick end frame image' : 'Add reference image'}
+          kind="image"
+          onClose={() => setPickerOpen(false)}
+          onChoose={url => {
+            const entry: CapturedRefFrame = { id: createLocalId(), url, previewUrl: url, label: 'Library image' };
+            if (pickerOpen === 'start-frame') setCapturedStart(entry);
+            else if (pickerOpen === 'end-frame') setCapturedEnd(entry);
+            else setRefImages(old => [...old.slice(-9), entry]);
+            setPickerOpen(false);
+          }}
+        />
+      )}
+    </aside>
+  );
+}

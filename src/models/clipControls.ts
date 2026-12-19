@@ -2,6 +2,13 @@
 // Future keyframes can interpolate these same playback-rate and linear-gain values.
 export const clipSpeedRange={min:0.1,max:8,step:0.01,normal:1} as const;
 export const clipVolumeRange={min:0,max:2,step:0.01,normal:1} as const;
+export const clipScaleRange={min:0.25,max:3,step:0.01,normal:1} as const;
+export const clipPanRange={min:-100,max:100,step:0.5,normal:0} as const;
+export const clipFadeRange={min:0,max:5,step:0.05,normal:0} as const;
+export const clipColorBipolarRange={min:-100,max:100,step:1,normal:0} as const;
+export const clipHueRange={min:-180,max:180,step:1,normal:0} as const;
+export const clipColorPositiveRange={min:0,max:100,step:1,normal:0} as const;
+export const clipBlurRange={min:0,max:20,step:0.5,normal:0} as const;
 export type ClipParameterRange={min:number;max:number;step:number;normal:number};
 export function validClipParameter(value:unknown,range:ClipParameterRange):value is number{
   return typeof value==='number'&&Number.isFinite(value)&&value>=range.min&&value<=range.max;
