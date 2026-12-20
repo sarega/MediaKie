@@ -21,6 +21,7 @@ import {previewRecipe,previewRecipeSignature,sequencePreviewProtocol,previewDura
 import {matchPreviousScale,matchSize} from './sequence-match';
 const run = promisify(execFile);
 type Dependencies = {
+  scratch?:string;
   projectId:(raw:unknown)=>string|null; libraryDir:(id:string)=>string; libraryUrl:(id:string,file:string)=>string;
   resolveFile:(url:string,id:string)=>string|null; lock:<T>(id:string,task:()=>Promise<T>)=>Promise<T>;
   reconcile:(id:string)=>Promise<ProductionLibrary>; write:(id:string,data:ProductionLibrary)=>Promise<void>;
@@ -543,7 +544,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
         if(!previewDurationMatches(videoDuration,total,q.fps))throw new Error('Preview video duration does not match the timeline');
         job.renderedDuration=videoDuration;
         if(job.controller.signal.aborted)throw new Error('Preview canceled');
-        job.previewDir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-preview-'));
+        job.previewDir=await fs.mkdtemp(path.join(d.scratch??os.tmpdir(),'studio-preview-'));
         await fs.copyFile(mixed,path.join(job.previewDir,'preview.mp4'));
         job.url=`/api/projects/${job.projectId}/sequence/export/${job.id}/media`;
         job.previewBytes=(await fs.stat(path.join(job.previewDir,'preview.mp4'))).size;
@@ -558,7 +559,15 @@ export function installProductionExport(app:Express,d:Dependencies) {
       await d.lock(job.projectId,async()=>{
         if(job.controller.signal.aborted)throw new Error('Export canceled');
         const current=await d.reconcile(job.projectId);const filename=`sequence-${job.id}.${ext}`;const destination=path.join(d.libraryDir(job.projectId),filename);
-        await fs.copyFile(mixed,destination,fs.constants.COPYFILE_EXCL);
+        // Publish a complete file in one operation when the desktop volume supports links.
+        // Removing the scratch name on exit or restart preserves the library link.
+        if(d.scratch){
+          try{await fs.link(mixed,destination);}
+          catch(e:any){
+            if(!['EXDEV','ENOSYS','ENOTSUP','EPERM','EMLINK'].includes(e.code))throw e;
+            await fs.copyFile(mixed,destination,fs.constants.COPYFILE_EXCL);
+          }
+        }else await fs.copyFile(mixed,destination,fs.constants.COPYFILE_EXCL);
         try {
           const id=`a_${randomUUID()}`;const url=d.libraryUrl(job.projectId,filename);
           const manifestName=`sequence-${job.id}.json`;await fs.writeFile(path.join(d.libraryDir(job.projectId),manifestName),JSON.stringify({schemaVersion:1,createdAt:new Date().toISOString(),exportProfile:job.profile||'standard',studio,assets},null,2),{flag:'wx'});
@@ -589,7 +598,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
     const profile=isPreview?'standard':req.body?.profile??'standard';
     if(profile!=='standard'&&profile!=='high'&&profile!=='prores-lt')throw new Error('Invalid export profile');
     for(const [key,value] of jobs){if(value.previewKey && value.status!=='rendering' && Date.now()-(value.lastUsedAt||value.createdAt||0)>3600000){jobs.delete(key);previewExtractors.delete(key);if(value.previewDir)await fs.rm(value.previewDir,{recursive:true,force:true});}}
-    const temporary=await fs.mkdtemp(path.join(os.tmpdir(),'studio-render-'));
+    const temporary=await fs.mkdtemp(path.join(d.scratch??os.tmpdir(),'studio-render-'));
     let job:ExportJob|undefined,cached:ExportJob|undefined;
     try{
       const saved=await snapshot(id,req.body?.revision,temporary,isPreview?req.body.sequence:undefined,(studio,fingerprints)=>{
@@ -669,7 +678,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
     res.json({ok:true,...publicJob(job)});
   }));
   app.post('/api/projects/:projectId/sequence/delivery',route(async(req,res,id)=>{
-    const temporary=await fs.mkdtemp(path.join(os.tmpdir(),'studio-delivery-'));const archive=path.join(temporary,'delivery.zip');
+    const temporary=await fs.mkdtemp(path.join(d.scratch??os.tmpdir(),'studio-delivery-'));const archive=path.join(temporary,'delivery.zip');
     try{
       const saved=await snapshot(id,req.body?.revision,temporary);const {studio,assets,files}=saved;const manifest:any={schemaVersion:1,projectId:id,studio,assets,files:[]};
       for(const [i,c] of studio.sequence.clips.entries()){const a=assets.find(a=>a.id===c.assetId)!;const shot=studio.shots.find(s=>s.id===c.shotId);const name=`${String(i+1).padStart(3,'0')}-${(shot?.title||a.name).replace(/[^\p{L}\p{N}_-]/gu,'_').slice(0,70)}${path.extname(files.get(a.id)!)}`;await fs.copyFile(files.get(a.id)!,path.join(temporary,name));manifest.files.push({file:name,clip:c,assetId:a.id});}

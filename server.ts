@@ -22,6 +22,7 @@ import {saveSeedArchive,seedJobLog,readSeedGlb} from './providers/seed3d-archive
 import { installProviders } from './providers/service';
 import {installH3Enhancer} from './providers/h3-ir';
 import {installProductionLibrary} from './providers/production-library';
+import {renderScratch} from './providers/desktop-render-scratch';
 import {installProductionExport} from './providers/production-export';
 
 const desktop=process.env.MEDIAKIE_DESKTOP==='1';
@@ -451,7 +452,7 @@ async function startServer() {
   const libraryErrors = (handler: (req: any, res: any) => Promise<any>) => (req: any, res: any) => {
     handler(req, res).catch((error: any) => res.status(error.status || 500).json({error: error.message || 'Unable to update project library'}));
   };
-  installProductionExport(app, {projectId:safeProjectId,libraryDir:getProjectLibraryDir,libraryUrl:libraryUrlFor,resolveFile:resolveLocalLibraryFile,lock:withHistoryWrite,reconcile:productionLibrary.reconcile,write:productionLibrary.write});
+  installProductionExport(app, {scratch:desktop?await renderScratch(process.cwd()):undefined,projectId:safeProjectId,libraryDir:getProjectLibraryDir,libraryUrl:libraryUrlFor,resolveFile:resolveLocalLibraryFile,lock:withHistoryWrite,reconcile:productionLibrary.reconcile,write:productionLibrary.write});
 
   const layerFile = (id: string) => path.join(getProjectDir(id), 'layers.json');
   for (const method of ['get', 'post'] as const) {

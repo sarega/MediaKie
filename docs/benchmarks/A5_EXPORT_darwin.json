@@ -7,7 +7,7 @@
       "profile": "standard",
       "hardware": false,
       "encoder": "h264",
-      "ms": 553,
+      "ms": 533,
       "mae": 0.052408854166666664,
       "programs": [],
       "stream_groups": [],
@@ -21,7 +21,7 @@
         {
           "codec_name": "aac",
           "codec_type": "audio",
-          "duration": "2.002667",
+          "duration": "2.000000",
           "nb_frames": "95"
         }
       ]
@@ -30,7 +30,7 @@
       "profile": "standard",
       "hardware": true,
       "encoder": "h264_videotoolbox",
-      "ms": 1044,
+      "ms": 1254,
       "mae": 0.0234375,
       "programs": [],
       "stream_groups": [],
@@ -44,7 +44,53 @@
         {
           "codec_name": "aac",
           "codec_type": "audio",
-          "duration": "2.002667",
+          "duration": "2.000000",
+          "nb_frames": "95"
+        }
+      ]
+    },
+    {
+      "profile": "high",
+      "hardware": false,
+      "encoder": "h264",
+      "ms": 628,
+      "mae": 0.03211805555555555,
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "h264",
+          "codec_type": "video",
+          "duration": "2.000000",
+          "nb_frames": "60"
+        },
+        {
+          "codec_name": "aac",
+          "codec_type": "audio",
+          "duration": "2.000000",
+          "nb_frames": "95"
+        }
+      ]
+    },
+    {
+      "profile": "high",
+      "hardware": true,
+      "encoder": "h264_videotoolbox",
+      "ms": 1050,
+      "mae": 0.011610243055555556,
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "h264",
+          "codec_type": "video",
+          "duration": "2.000000",
+          "nb_frames": "60"
+        },
+        {
+          "codec_name": "aac",
+          "codec_type": "audio",
+          "duration": "2.000000",
           "nb_frames": "95"
         }
       ]
@@ -53,7 +99,7 @@
       "profile": "prores-lt",
       "hardware": true,
       "encoder": "prores",
-      "ms": 954,
+      "ms": 1170,
       "mae": 0.2638888888888889,
       "programs": [],
       "stream_groups": [],
@@ -72,5 +118,13 @@
         }
       ]
     }
-  ]
+  ],
+  "recovery": {
+    "interrupted": "sidecar killed during ProRes render",
+    "scratchRemoved": true,
+    "unmarkedPreserved": true,
+    "studioPreserved": true,
+    "retryFrames": 60,
+    "newAssets": 1
+  }
 }

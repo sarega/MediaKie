@@ -1,4 +1,4 @@
-import { mkdtemp, rm, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, mkdir, readFile, writeFile, readdir, stat } from 'node:fs/promises';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { once } from 'node:events';
@@ -44,7 +44,7 @@ async function open(cwd) {
   throw Error('Desktop failed to start');
 }
 async function stop() {
-  if (child && child.exitCode === null) {
+  if (child && child.exitCode === null && child.signalCode === null) {
     const done = once(child, 'exit');
     child.stdin.end();
     await done;
@@ -135,6 +135,8 @@ async function standard() {
   for (const [profile, hardware] of [
     ['standard', false],
     ['standard', true],
+    ['high', false],
+    ['high', true],
     ['prores-lt', true],
   ]) {
     const { revision } = await call('/production');
@@ -163,6 +165,9 @@ async function standard() {
     );
     const video = info.streams.find((s) => s.codec_type === 'video'),
       audio = info.streams.find((s) => s.codec_type === 'audio');
+    assert.equal(video.codec_name, profile === 'prores-lt' ? 'prores' : 'h264');
+    assert.equal(audio.codec_name, profile === 'prores-lt' ? 'pcm_s24le' : 'aac');
+    assert.ok(Math.abs(+video.duration - 2) < 1/30);
     assert.equal(+video.nb_frames, 60);
     assert.ok(Math.abs(+audio.duration - 2) < 0.08);
     const pixels = async (file, filter) =>
@@ -221,6 +226,52 @@ async function standard() {
   await assert.rejects(call('/sequence/export/' + interrupted.id + '?restore=1'), /interrupted/);
   assert.equal((await call('/production')).revision, final.revision);
   assert.deepEqual((await call('/production')).studio, studio);
+  // Kill only the disposable sidecar, after FFmpeg has created its first clip.
+  const scratch = join(workspace, '.render-scratch');
+  const sessions = await readdir(scratch);
+  assert.equal(sessions.length, 1);
+  const session = join(scratch, sessions[0]);
+  const untouched = join(scratch, 'session-00000000-0000-0000-0000-000000000000');
+  await mkdir(untouched);
+  await writeFile(join(untouched, 'keep'), 'unmarked');
+  const request = { revision: final.revision, profile: 'prores-lt' };
+  const crashed = await call('/sequence/export', request);
+  let started = false;
+  for (let i = 0; i < 500 && !started; i++) {
+    for (const name of await readdir(session)) {
+      if (!name.startsWith('studio-render-')) continue;
+      started = await stat(join(session, name, 'clip-0.mov')).then(() => true, () => false);
+    }
+    if (!started) await wait(10);
+  }
+  assert.ok(started, 'Render never reached the first clip');
+  const died = once(child, 'exit');
+  assert.ok(child.kill('SIGKILL'));
+  await died;
+  await open(workspace);
+  await assert.rejects(stat(session), { code: 'ENOENT' });
+  assert.equal(await readFile(join(untouched, 'keep'), 'utf8'), 'unmarked');
+  await assert.rejects(call('/sequence/export/' + crashed.id + '?restore=1'), /interrupted/);
+  assert.deepEqual(await call('/production'), final);
+  assert.equal((await call('/sequence/export/' + lastJob.id + '?restore=1')).assetId, lastJob.assetId);
+  let retry = await call('/sequence/export', request);
+  for (let i = 0; i < 600 && retry.status === 'rendering'; i++) {
+    await wait(50);
+    retry = await call('/sequence/export/' + retry.id);
+  }
+  assert.equal(retry.status, 'completed', retry.error);
+  await stop();
+  await open(workspace);
+  const recovered = await call('/production');
+  assert.deepEqual(recovered.studio, studio);
+  assert.equal(recovered.revision, final.revision + 1);
+  assert.equal(recovered.assets.length, final.assets.length + 1);
+  assert.equal((await call('/sequence/export/' + retry.id + '?restore=1')).assetId, retry.assetId);
+  const decoded = await exec(bin('ffprobe'), ['-v', 'error', '-count_frames', '-select_streams', 'v:0',
+    '-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0', join(workspace, 'data/projects/default', retry.url)]);
+  assert.equal(Number(decoded.stdout), 60);
+  report.recovery = { interrupted: 'sidecar killed during ProRes render', scratchRemoved: true,
+    unmarkedPreserved: true, studioPreserved: true, retryFrames: Number(decoded.stdout), newAssets: 1 };
   console.log(JSON.stringify(report, null, 2));
   if (process.argv.includes('--report'))
     await writeFile('docs/benchmarks/A5_EXPORT_' + platform() + '.json', JSON.stringify(report, null, 2) + '\n');

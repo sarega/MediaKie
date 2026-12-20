@@ -32,6 +32,10 @@ Check the editor's fallback message. For example, temperature correction routes 
 5. The Mac workspace is under `~/Library/Application Support/studio.mediakie.desktop` and Windows uses `%APPDATA%\studio.mediakie.desktop`. Confirm counts, timeline cuts, guide placement, media availability and named sequence switching on the copy. Save, quit, reopen and check the same sequence. Keep an independent backup before each upgrade.
 6. To roll back, close desktop, retain its complete workspace for any new edits, then start the original web version against the untouched source. Do not merge folders or overwrite revisions. Export new edits and media to a separate location for reconciliation. Project ZIP covers a project, not the full shared catalog.
 
+## Interrupted desktop export
+
+Reopen the same project and check the Library first. A completed export is recorded with its sequence manifest. If an interrupted job is reported, check the saved sequence and run Export again. Rendering restarts from the beginning. The app keeps disposable sessions under `.render-scratch` beside the data folder and clears previously marked sessions on launch. On volumes supporting hard links, the completed file is linked into the Library before the catalog update. Other supported volumes use an exclusive copy. Never clear the Library to recover scratch space.
+
 ## Windows test kit • prepared, awaiting Windows
 
 Use Windows 10/11 x64 with WebView2, Visual Studio C++ build tools and Windows SDK, Rust MSVC, Node 24 x64, npm and self-contained static ffmpeg.exe and ffprobe.exe on PATH. FFMPEG_PATH and FFPROBE_PATH can point to the executables. Build with a local checkout without private data. Run `npm ci`, then `npm run desktop:windows`. The [PowerShell runner](../scripts/desktop/windows.ps1) builds NSIS, runs the fixture checks, starts a disposable copy outside the repo and prints installer hashes and GPU driver information. It does not install the package. Keep the log and docs/benchmarks/A5_EXPORT_win32.json.
