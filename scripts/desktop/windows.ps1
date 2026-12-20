@@ -14,6 +14,8 @@ function Invoke-MediaKieCheck([string]$Program, [string[]]$Arguments) {
 Invoke-MediaKieCheck 'npm.cmd' @('run','lint')
 Invoke-MediaKieCheck 'npm.cmd' @('run','check:shooting')
 Invoke-MediaKieCheck 'npm.cmd' @('run','desktop:prepare')
+Invoke-MediaKieCheck 'node' @('scripts/check-production-library.mjs')
+Invoke-MediaKieCheck 'node' @('scripts/check-shared-library.mjs')
 Invoke-MediaKieCheck 'node' @('--import','tsx','scripts/desktop/check.ts')
 Invoke-MediaKieCheck 'cargo' @('test','--manifest-path','src-tauri/Cargo.toml','--locked')
 Invoke-MediaKieCheck 'node' @('scripts/desktop/accept.mjs','--report')
