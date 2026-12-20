@@ -1,4 +1,4 @@
-# MediaKie Desktop • local beta
+# Kai Media Studio Desktop • local beta
 
 The web entry points and project schema remain available. Phase B stays on hold. Use synthetic or copied data for desktop QA. Keep the original web installation, its browser profile and the complete web data folder. Neither Git nor a metadata backup contains the media.
 
@@ -10,7 +10,7 @@ Use Apple Silicon, Command Line Tools, recent stable Rust with Cargo, Node 24, n
 npm run desktop:prepare
 npm run desktop:test
 npx --no-install tauri build --bundles app
-APP="$PWD/src-tauri/target/release/bundle/macos/MediaKie.app"
+APP="$PWD/src-tauri/target/release/bundle/macos/Kai Media Studio.app"
 codesign --verify --deep --strict "$APP"
 node scripts/desktop/verify-package.mjs
 ```

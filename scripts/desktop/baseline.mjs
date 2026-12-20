@@ -76,8 +76,8 @@ try {
     process.argv.includes('--native') ||
     process.argv.includes('--editor')
   ) {
-    const app = join(dir, 'MediaKie.app');
-    await cp('src-tauri/target/release/bundle/macos/MediaKie.app', app, { recursive: true });
+    const app = join(dir, 'Kai Media Studio.app');
+    await cp('src-tauri/target/release/bundle/macos/Kai Media Studio.app', app, { recursive: true });
     const dist = join(app, 'Contents/Resources/runtime/dist');
     await cp(media, join(dist, 'fixture.mp4'));
     const movies = [];

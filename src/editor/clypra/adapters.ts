@@ -45,7 +45,7 @@ export const createBrowserNativeMediaBridge = (): NativeMediaBridge => ({
         id: asset.id || createLocalId(),
         kind: asset.type,
         url: asset.url,
-        label: asset.label || 'MediaKie asset',
+        label: asset.label || 'Kai Media Studio asset',
       };
     } catch (error) {
       console.warn('Invalid dropped Clypra asset.', error);

@@ -73,13 +73,13 @@ pub fn copy(home: &Path, runtime: &Path, path: &Path) -> io::Result<()> {
 }
 
 pub fn prompt() -> Choice {
-    let answer=MessageDialog::new().set_title("Welcome to MediaKie")
-        .set_description("Copy an existing MediaKie web workspace?\n\nYes — choose the data folder containing projects and shared-library. Your original stays in place.\nNo — start with an empty desktop workspace. First-run import will no longer be available.\nCancel — quit without setting up a workspace.")
+    let answer=MessageDialog::new().set_title("Welcome to Kai Media Studio")
+        .set_description("Copy an existing Kai Media Studio (MediaKie) web workspace?\n\nYes — choose the data folder containing projects and shared-library. Your original stays in place.\nNo — start with an empty desktop workspace. First-run import will no longer be available.\nCancel — quit without setting up a workspace.")
         .set_buttons(MessageButtons::YesNoCancel).show();
     match answer {
         MessageDialogResult::Yes => {
             let Some(path) = FileDialog::new()
-                .set_title("Choose MediaKie data folder")
+                .set_title("Choose Kai Media Studio data folder")
                 .pick_folder()
             else {
                 return Choice::Quit;
@@ -101,9 +101,9 @@ pub fn prompt() -> Choice {
 pub fn report(error: &io::Error) {
     MessageDialog::new()
         .set_level(MessageLevel::Error)
-        .set_title("MediaKie could not open the workspace")
+        .set_title("Kai Media Studio could not open the workspace")
         .set_description(format!(
-            "{error}\n\nClose any other running copy and reopen MediaKie to retry."
+            "{error}\n\nClose any other running copy and reopen Kai Media Studio to retry."
         ))
         .show();
 }

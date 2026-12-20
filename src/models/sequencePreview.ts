@@ -23,7 +23,7 @@ export function previewRecipe(sequence:Sequence){
 // preview under a retimed timeline signature.
 export const sequencePreviewProtocol=10;
 export const previewRecipeSignature=(sequence:Sequence)=>JSON.stringify(previewRecipe(sequence));
-export const previewRestartMessage='The running Preview server is out of date. Restart MediaKie (stop the server, then npm run dev) and try again.';
+export const previewRestartMessage='The running Preview server is out of date. Restart Kai Media Studio (stop the server, then npm run dev) and try again.';
 export function previewDurationMatches(actual:unknown,expected:number,fps:number){
   return typeof actual==='number'&&Number.isFinite(actual)&&Math.abs(actual-expected)<=1/fps+0.005;
 }

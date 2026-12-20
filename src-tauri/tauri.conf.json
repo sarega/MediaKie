@@ -1,5 +1,5 @@
 {
-  "productName": "MediaKie",
+  "productName": "Kai Media Studio",
   "identifier": "studio.mediakie.desktop",
   "build": { "frontendDist": "http://127.0.0.1:48361" },
   "app": { "windows": [] },
@@ -7,7 +7,7 @@
     "macOS": { "signingIdentity": "-" },
     "active": true,
     "targets": ["app", "nsis"],
-    "icon": ["icons/icon.png", "icons/icon.ico"],
+    "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"],
     "resources": { "runtime/": "runtime/" }
   }
 }

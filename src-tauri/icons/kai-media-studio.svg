@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="body" x1=".18" y1="0" x2=".78" y2="1">
+      <stop stop-color="#5226ba"/><stop offset=".43" stop-color="#241455"/><stop offset="1" stop-color="#0b0827"/>
+    </linearGradient>
+    <radialGradient id="light" cx=".88" cy=".04" r=".78">
+      <stop stop-color="#3572de"/><stop offset="1" stop-color="#241455" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="edge" x2=".4" y2="1">
+      <stop stop-color="#b7b0ff"/><stop offset=".48" stop-color="#683fc7"/><stop offset="1" stop-color="#1d184d"/>
+    </linearGradient>
+    <linearGradient id="upper" x1="0" y1=".9" x2=".88" y2=".18">
+      <stop stop-color="#5348f6"/><stop offset=".51" stop-color="#16caff"/><stop offset="1" stop-color="#85ffe1"/>
+    </linearGradient>
+    <linearGradient id="lower" x1="0" y1=".15" x2=".94" y2=".8">
+      <stop stop-color="#3c28a0"/><stop offset=".42" stop-color="#963cff"/><stop offset="1" stop-color="#ff74d2"/>
+    </linearGradient>
+    <linearGradient id="play" x1=".4" y1="0" x2=".7" y2="1">
+      <stop stop-color="white"/><stop offset=".56" stop-color="#f7f5ff"/><stop offset="1" stop-color="#bbb0ff"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%">
+      <feGaussianBlur stdDeviation="15"/>
+    </filter>
+    <path id="tile" d="M512 99C702 99 783 92 854 162C925 233 925 312 925 512S925 791 854 862C783 932 702 925 512 925S241 932 170 862C99 791 99 712 99 512S99 233 170 162C241 92 322 99 512 99Z"/>
+    <g id="mark">
+      <path fill="url(#lower)" d="M451 553L588 454L777 728Q802 767 754 767H651Q619 767 600 741Z"/>
+      <path fill="url(#upper)" d="M354 451L601 278Q628 258 660 258H754Q801 258 776 297L574 546L487 553Z"/>
+      <path fill="url(#play)" d="M258 304Q258 239 313 277L589 472Q642 510 589 550L313 747Q258 785 258 720Z"/>
+    </g>
+  </defs>
+  <use href="#tile" transform="translate(0 17)" fill="#080525" opacity=".42" filter="url(#shadow)"/>
+  <use href="#tile" fill="url(#body)" stroke="url(#edge)" stroke-width="8"/>
+  <use href="#tile" fill="url(#light)"/>
+  <use href="#mark" transform="translate(0 17)" opacity=".44" filter="url(#shadow)"/>
+  <use href="#mark"/>
+</svg>

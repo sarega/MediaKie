@@ -10,18 +10,25 @@ import { join, resolve } from 'node:path';
 const exec = promisify(execFile);
 const mac = process.platform === 'darwin';
 if (!mac && process.platform !== 'win32') throw Error('Verify on macOS or Windows');
-const base = await mkdtemp(join(mac ? '/private/tmp' : tmpdir(), 'MediaKie package '));
-const bundle = join(base, 'MediaKie.app');
+const base = await mkdtemp(join(mac ? '/private/tmp' : tmpdir(), 'Kai Media Studio package '));
+const bundle = join(base, 'Kai Media Studio.app');
 const binary = mac ? join(bundle, 'Contents/MacOS/mediakie') : join(base, 'mediakie.exe');
 const env = { ...process.env, PATH: mac ? '/usr/bin:/bin' : join(process.env.SystemRoot, 'System32') };
 const run = (...args) => exec(binary, ['--smoke-test', ...args], { cwd: base, env, timeout: 90000, windowsHide: true });
 try {
   if (mac) {
-    await cp(resolve('src-tauri/target/release/bundle/macos/MediaKie.app'), bundle, {
+    await cp(resolve('src-tauri/target/release/bundle/macos/Kai Media Studio.app'), bundle, {
       recursive: true,
       verbatimSymlinks: true,
     });
     await exec('codesign', ['--verify', '--deep', '--strict', bundle]);
+    const plist = join(bundle, 'Contents/Info.plist');
+    const field = async (name) => (await exec('plutil', ['-extract', name, 'raw', plist])).stdout.trim();
+    assert.equal(await field('CFBundleDisplayName'), 'Kai Media Studio');
+    assert.equal(await field('CFBundleIdentifier'), 'studio.mediakie.desktop');
+    const icon = await field('CFBundleIconFile');
+    const packaged = await readFile(join(bundle, 'Contents/Resources', icon));
+    assert.ok(packaged.equals(await readFile('src-tauri/icons/icon.icns')), 'Unexpected Mac app icon');
   } else {
     await cp(resolve('src-tauri/target/release/mediakie.exe'), binary);
     await cp(resolve('src-tauri/runtime'), join(base, 'runtime'), { recursive: true });

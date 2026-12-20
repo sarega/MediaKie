@@ -45,7 +45,7 @@ export async function installProviders(app: Express, dataDir: string, assertPubl
         if(job.status==='completed'&&job.outputs.some(url=>/^https?:/i.test(url))&&(!job.archiveRetryAt||job.archiveRetryAt<=Date.now())){
             job.archivePending=true;await saveJobs();
             try{job.outputs=await seedHooks.archive(job);job.archiveError=undefined;job.archiveRetryAt=undefined;}
-            catch{job.archiveError='Kie finished, but MediaKie could not save the ZIP locally. The original link may expire; retry saving or download it now.';job.archiveRetryAt=Date.now()+60000;}
+            catch{job.archiveError='Kie finished, but Kai Media Studio could not save the ZIP locally. The original link may expire; retry saving or download it now.';job.archiveRetryAt=Date.now()+60000;}
             job.archivePending=false;await saveJobs();
         }
         await seedHooks.sync(job).catch(error=>console.error('Seed3D history sync failed:',error.message));

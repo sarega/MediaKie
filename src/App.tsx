@@ -1001,7 +1001,7 @@ export default function App() {
             return result.url as string;
           }
           // An older local server can still upload a captured frame through its Base64 route.
-          if (file.size > 30*1024*1024) throw new Error('Restart MediaKie to enable large reference uploads.');
+          if (file.size > 30*1024*1024) throw new Error('Restart Kai Media Studio to enable large reference uploads.');
         }
         let uploadDataUrl = dataUrl;
 

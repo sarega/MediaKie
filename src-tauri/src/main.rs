@@ -48,7 +48,7 @@ fn lock_home(home: &Path) -> io::Result<File> {
         .truncate(false)
         .open(home.join("desktop.lock"))?;
     lock.try_lock()
-        .map_err(|_| io::Error::other("This MediaKie workspace is already open"))?;
+        .map_err(|_| io::Error::other("This Kai Media Studio workspace is already open"))?;
     Ok(lock)
 }
 fn launch(runtime: &Path, home: &Path, port: u16, lock: File) -> io::Result<(Service, String)> {
@@ -204,7 +204,7 @@ fn main() {
                 window
             };
             window
-                .title("MediaKie")
+                .title("Kai Media Studio")
                 .inner_size(1440., 900.)
                 .min_inner_size(960., 640.)
                 .disable_drag_drop_handler()
@@ -236,7 +236,7 @@ fn main() {
             Ok(())
         })
         .build(context)
-        .expect("MediaKie startup failed");
+        .expect("Kai Media Studio startup failed");
     app.run(move |handle, event| {
         if matches!(event, tauri::RunEvent::Exit) {
             if let Some(state) = handle.try_state::<Mutex<Option<Service>>>() {
