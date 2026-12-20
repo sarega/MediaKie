@@ -54,6 +54,7 @@ export function createSharedLibrary(dir:string,resolve:(url:string,projectId:str
       if(asset.globalAssetId)continue; // already a link to the master
       const id=sharedId(projectId,asset);
       await lock(id,async()=>{
+      if(await fs.stat(fileFor(id)+'.removed').catch(()=>null))return;
       const previous=await read(id);
       const file=resolve(asset.url,projectId);
       const stat=file&&await fs.lstat(file).catch(()=>null);
@@ -89,5 +90,18 @@ export function createSharedLibrary(dir:string,resolve:(url:string,projectId:str
     const asset=await read(id);if(!asset)return null;
     const next={...asset,...patch,catalogOverride:true};await write(next);return next;
   });
-  return {sync,list,read,localPath,link,mediaDir,update};
+  const remove=async(id:string)=>lock(id,async()=>{
+    const asset=await read(id);
+    if(!asset)return false;
+    const file=localPath(asset);
+    // A catalog refresh must not recreate a master from its original project.
+    const marker=fileFor(id)+'.removed';
+    await fs.writeFile(marker,'removed',{flag:'wx'});
+    try {
+      if(file)await fs.unlink(file).catch(e=>{if(e.code!=='ENOENT')throw e;});
+      await fs.unlink(fileFor(id));
+    }catch(error){await fs.unlink(marker).catch(()=>{});throw error;}
+    return true;
+  });
+  return {sync,list,read,localPath,link,mediaDir,update,remove};
 }

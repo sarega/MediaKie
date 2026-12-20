@@ -7,7 +7,7 @@ const original={id:'old',name:'Original clip',kind:'image' as const,role:'other'
 const master:SharedAsset={...original,id:'shared-fixture',globalAssetId:'shared-fixture',name:'Hero from other project',role:'character',originAssetId:'hero',originProjectId:'other',originProjectName:'Film One',available:true};
 let data:ProductionLibrary={schemaVersion:1,revision:1,assets:[original],studio:emptyStudio()};
 data.studio!.sequence.clips.push({id:'clip',assetId:original.id,start:0,end:3,volume:1});
-window.prompt=()=> 'Trailer edit';
+
 localStorage.setItem('mediakie-background-preview','0');
 globalThis.fetch=async(url,init)=>{
  const path=String(url);
@@ -41,8 +41,18 @@ const render=(editOnly:boolean)=>root.render(<div key={editOnly?'editor':'studio
  await wait(()=>data.assets.some(a=>a.id==='linked-hero'),'Asset not attached to project');
  await click('Close',dialog);
  await click('+ New edit');
+ const name=document.querySelector<HTMLInputElement>('dialog[open] input[aria-label="Session name"]')!;
+ name.value='Trailer edit';
+ await click('Create',document);
+
  await wait(()=>data.studio?.activeSequence?.name==='Trailer edit','New edit not saved');
  if(data.studio?.sequence.clips.length!==0||data.studio.savedSequences?.[0].sequence.clips.length!==1)throw Error('New edit modified old timeline');
+ if(host.querySelector('[data-testid="bin-remove-asset"]'))throw Error('New session did not start empty');
+ await click('+ New shooting');
+ await click('Create',document);
+ await wait(()=>host.querySelector('button[aria-pressed="true"]')&&btn('Shooting')?.ariaPressed==='true','Shooting mode missing');
+ await wait(()=>data.studio?.activeSequence?.name.startsWith('Shooting'),'Shooting not saved');
+ if(data.studio!.sequence.shooting?.tracks.length||data.studio!.sequence.binAssetIds?.length)throw Error('Shooting inherited tracks or assets');
  const select=host.querySelector<HTMLSelectElement>('select[aria-label="Editing timeline"]')!;
  select.value='main';select.dispatchEvent(new Event('change',{bubbles:true}));
  await wait(()=>data.studio?.activeSequence?.id==='main','Timeline switch not saved');

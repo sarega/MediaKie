@@ -99,7 +99,7 @@ export interface TransformKeyframe {
 export interface SequenceClip {id: string; assetId: string; start: number; end: number; offset?: number; volume: number; shotId?: string; locked?: boolean; groupId?: string; matchPrevious?: boolean; speed?: number; flipX?: boolean; flipY?: boolean; muted?: boolean; scale?: number; x?: number; y?: number; fadeIn?: number; fadeOut?: number; transitionIn?: ClipTransition; color?: ClipColor; motion?: ClipMotionType; keyframes?: TransformKeyframe[];}
 export interface SequenceOverlay extends SequenceClip {offset: number; track?: number; opacity?: number;}
 export interface SequenceAudio extends SequenceClip {offset: number; muted: boolean; track?: number; eqPreset?: AudioEqPreset;}
-export type ProductionSequence = {shooting?: ShootingPlan; clips: SequenceClip[]; audio: SequenceAudio[]; overlays?: SequenceOverlay[]; titles?: SequenceTitle[]; audioMix?: SequenceAudioMix; ratio: '16:9'|'9:16'|'1:1'; resolution: '720p'|'1080p'; fps: 24|25|30; markers?: TimelineMarker[]; audioTrackCount?: number; overlayTrackCount?: number; underlayTrackCount?: number; trackStates?: Record<string, TrackState>;};
+export type ProductionSequence = {binAssetIds?:string[]; shooting?: ShootingPlan; clips: SequenceClip[]; audio: SequenceAudio[]; overlays?: SequenceOverlay[]; titles?: SequenceTitle[]; audioMix?: SequenceAudioMix; ratio: '16:9'|'9:16'|'1:1'; resolution: '720p'|'1080p'; fps: 24|25|30; markers?: TimelineMarker[]; audioTrackCount?: number; overlayTrackCount?: number; underlayTrackCount?: number; trackStates?: Record<string, TrackState>;};
 export interface NamedSequence {id: string; name: string; sequence: ProductionSequence;}
 export interface ProductionStudio {
   brief: string; look: string; defaultReferenceAssetIds: string[];

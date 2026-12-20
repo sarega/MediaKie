@@ -325,18 +325,19 @@ async function run() {
   data={...data,assets:[...data.assets,{id:'gen-out',name:'AI Next Shot',kind:'video',role:'video',source:'generated',tags:[],createdAt:'',url:'/library/blue.mp4',generationLogId:submittedParams.__layerRequestId,metadata:{duration:3}}]};
   renderWithGen([{...genLogs[0],status:'success',mediaUrl:'/library/blue.mp4'}]);
   await until(()=>host.querySelectorAll('[data-testid="timeline-clip"]').length===2&&!host.querySelector('[data-testid="timeline-gen-placeholder"]'),'Generated clip did not auto-insert onto timeline');
-  // Verify Timeline protection + unused project asset removal in Editor bin
-  await until(()=>host.querySelector('[data-testid="bin-in-timeline-badge"]'),'In timeline badge missing in Project bin');
-  if(!host.querySelector<HTMLButtonElement>('button[aria-label="Remove Key Still from project"]')?.disabled){
-    throw new Error('Asset used in timeline must not be removable');
-  }
-  const origConfirm=window.confirm;window.confirm=()=>true;
-  try{
-    const rmBtn=button('Remove Generated A from project');
-    if(!rmBtn)throw new Error('Unused project asset should have enabled Remove button');
+  await until(()=>host.querySelector('[data-testid="bin-in-timeline-badge"]'),'Timeline badge missing');
+  for(const name of ['Key Still','Generated A']){
+    const rmBtn=button('Remove from session bin '+name);
+    if(!rmBtn)throw Error('Session removal unavailable for '+name);
     rmBtn.click();
-    await until(()=>!host.querySelector('button[aria-label="Preview Generated A"]'),'Unused asset was not removed from Project bin');
-  }finally{window.confirm=origConfirm;}
+    await until(()=>!host.querySelector('button[aria-label="Preview '+name+'"]'),'Bin item not removed');
+  }
+  if(host.querySelectorAll('[data-testid="timeline-clip"]').length!==2)throw Error('Removing bin assets changed timeline');
+  const projectTab=Array.from(host.querySelectorAll<HTMLButtonElement>('[aria-label="Library scope in bin"] button')).find(b=>b.textContent?.startsWith('Project ('));
+  projectTab!.click();
+  await until(()=>button('Add to session bin Key Still'),'Project original not preserved');
+  button('Add to session bin Key Still')!.click();
+  await until(()=>button('Remove from session bin Key Still'),'Session asset not restored');
   root.unmount();
 }
 void run().then(()=>{document.body.textContent='SEQUENCE_EDITOR_PASS';},error=>{

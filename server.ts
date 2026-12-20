@@ -11,6 +11,7 @@ import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { promisify } from 'node:util';
 import os from 'node:os';
+import {installArchives} from './providers/project-archive';
 import {importWorkspace} from './providers/desktop-import';
 import {writeArchive} from './providers/portable-zip';
 import {installDesktopSession} from './providers/desktop';
@@ -246,6 +247,7 @@ async function startServer() {
     await fs.mkdir(projectsDir, { recursive: true });
     await ensureProject(defaultProjectId, 'Default Project');
 
+    if(await fs.stat(path.join(dataDir,'.default-archived')).catch(()=>null))return;
     const defaultHistoryPath = getProjectHistoryPath(defaultProjectId);
     const legacy = await readJson(legacyHistoryPath, { logs: [] });
     const currentDefault = await readJson(defaultHistoryPath, { logs: [] });
@@ -454,6 +456,20 @@ async function startServer() {
   };
   installProductionExport(app, {scratch:desktop?await renderScratch(process.cwd()):undefined,projectId:safeProjectId,libraryDir:getProjectLibraryDir,libraryUrl:libraryUrlFor,resolveFile:resolveLocalLibraryFile,lock:withHistoryWrite,reconcile:productionLibrary.reconcile,write:productionLibrary.write});
 
+  installArchives(app,{
+    dataDir,lock:withHistoryWrite,reconcile:productionLibrary.reconcile,
+    busy:id=>providerService.hasActiveJobs(id)||app.locals.renderingProject(id),
+    resolve:resolveLocalLibraryFile,hide:id=>providerService.hideProjectJobs(id),
+    resetDefault:async()=>{
+      await fs.writeFile(path.join(dataDir,'.default-archived'),'1');
+      await ensureProject(defaultProjectId,'Default Project');
+    },
+    reveal:async file=>{
+      if(process.platform==='darwin')return execFileAsync('open',['-R',file]);
+      if(process.platform==='win32')return execFileAsync('explorer.exe',['/select,',file]);
+      throw Error('Download the ZIP on this platform');
+    },
+  });
   const layerFile = (id: string) => path.join(getProjectDir(id), 'layers.json');
   for (const method of ['get', 'post'] as const) {
     app[method]('/api/projects/:projectId/layers', libraryErrors(async (req, res) => {
@@ -639,7 +655,7 @@ async function startServer() {
     if (!meta?.id) return res.status(404).json({ error: 'Project not found' });
 
     const next = { ...meta, name: safeProjectName(req.body?.name), updatedAt: new Date().toISOString() };
-    await fs.writeFile(getProjectMetaPath(projectId), JSON.stringify(next, null, 2));
+    await withHistoryWrite(projectId,()=>fs.writeFile(getProjectMetaPath(projectId), JSON.stringify(next, null, 2)));
     res.json({ project: next });
   });
 

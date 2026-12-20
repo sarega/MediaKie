@@ -1,3 +1,6 @@
+import {workspaceDialog} from '../ui/workspaceDialog';
+import {useHiddenAssets} from '../ui/useHiddenAssets';
+import {RevealInFinder} from './RevealInFinder';
 import React, { useEffect, useState, useRef } from 'react';
 import { Check, Maximize2, Plus, RefreshCw, Search, Upload } from 'lucide-react';
 import {
@@ -46,6 +49,7 @@ export function SharedLibraryPicker({
     () => new Set(attachedIds || []),
   );
   const [query, setQuery] = useState('');
+  const visibility=useHiddenAssets('shared');
   const [kind, setKind] = useState('all');
   const [role, setRole] = useState('all');
   const [origin, setOrigin] = useState('all');
@@ -223,11 +227,21 @@ export function SharedLibraryPicker({
     }
   };
 
+  const removeMaster=async(asset:SharedAsset)=>{
+    if(!await workspaceDialog('Delete shared asset?', 'Delete “'+asset.name+'” from All projects? Copies in individual projects and their timelines will remain.','Delete'))return;
+    setBusy(true);
+    try {
+      await request('/api/shared-library/'+asset.id,{method:'DELETE'});
+      setSelected(ids=>ids.filter(id=>id!==asset.id));
+      setDetail(null);
+      await load();
+    }catch(e:any){setError(e.message);}finally{setBusy(false);}
+  };
   const projects = [
     ...new Map((data?.assets || []).map((a) => [a.originProjectId, a.originProjectName])),
   ];
   const matches = (data?.assets || []).filter(
-    (a) =>
+    (a) => visibility.matches(a.id) &&
       (kind === 'all' || a.kind === kind) &&
       (role === 'all' || a.role === role) &&
       (origin === 'all' || a.originProjectId === origin) &&
@@ -300,6 +314,7 @@ export function SharedLibraryPicker({
           <Upload size={14} />
           Import from Finder
         </button>
+        <button type="button" className={button} aria-pressed={visibility.showing} onClick={()=>{setSelected([]);visibility.setShowing(!visibility.showing);}}>{visibility.showing?'Back to assets':'Hidden assets'}</button>
         <button type="button" disabled={busy} className={button} onClick={() => void load()}>
           <RefreshCw size={13} />
           Refresh
@@ -514,6 +529,11 @@ export function SharedLibraryPicker({
                     </div>
                   )}
 
+                  <div className="flex flex-wrap gap-1">
+                    {a.available&&<RevealInFinder projectId={projectId} url={a.url} className={button}/>}
+                    <button type="button" className={button} onClick={()=>{setSelected(ids=>ids.filter(id=>id!==a.id));visibility.toggle(a.id);}}>{visibility.showing?'Unhide':'Hide'}</button>
+                    <button type="button" className={button+' text-red-300'} disabled={busy} onClick={()=>void removeMaster(a)}>Delete</button>
+                  </div>
                   <button
                     type="button"
                     className="mt-auto inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-violet-500/20 px-2.5 py-2 text-xs font-medium text-violet-200 hover:bg-violet-500/30 disabled:opacity-40"
@@ -555,8 +575,10 @@ export function SharedLibraryPicker({
           onTagsChange={setTags}
           saveLabel="Save shared details"
           onSave={(event) => void saveDetail(event)}
+          onDelete={()=>void removeMaster(detail)}
           renderActions={() => (
             <>
+              <RevealInFinder projectId={projectId} url={detail.url} className={button}/>
               <button
                 type="button"
                 disabled={!detail.available || busy}

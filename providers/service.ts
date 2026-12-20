@@ -328,6 +328,7 @@ export async function installProviders(app: Express, dataDir: string, assertPubl
     return {
         kieKey,
         seedJobForHistory: (projectId:string,historyId:string) => jobs.find(j=>isSeedJob(j)&&!j.hidden&&j.projectId===projectId&&(j.historyId||j.id)===historyId),
+        hasActiveJobs: (projectId:string) => jobs.some(j=>j.projectId===projectId&&!j.hidden&&(['submitting','running','queued'].includes(j.status)||j.archivePending)),
         inputReferences: () => jobs.filter(j => !j.hidden).map(j => ({id:j.historyId || j.id, projectId:j.projectId, modelName:j.logicalModel, sourceMediaUrls:j.sourceMediaUrls})),
         hideProjectJobs: async (projectId: string, historyIds?: string[]) => {
             const selected = historyIds ? new Set(historyIds) : null;

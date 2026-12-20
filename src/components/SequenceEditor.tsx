@@ -69,6 +69,7 @@ import {
 
 type Sequence = ProductionStudio['sequence'];
 type Props = {
+  startShooting?:boolean;
   sheets?:ProductionStudio['referenceSheets'];
   projectId:string;
   revision:number;
@@ -91,7 +92,7 @@ const field = 'rounded-lg border border-neutral-700/80 bg-neutral-950 px-2 py-1.
 const button = 'inline-flex items-center justify-center gap-1 rounded-lg border border-neutral-700/80 bg-neutral-900/90 px-2 py-1.5 text-xs text-neutral-200 hover:bg-neutral-800 disabled:opacity-40';
 const iconBtn = 'inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-300 hover:bg-neutral-800 hover:text-white disabled:opacity-35';
 
-export function SequenceEditor({editorActive=true,sheets=[],projectId,revision,assets,sequence,onChange,onAssetsChanged,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive=true,headerSlot,logs=[],onGenerate}:Props) {
+export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],projectId,revision,assets,sequence,onChange,onAssetsChanged,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive=true,headerSlot,logs=[],onGenerate}:Props) {
   const [libraryOpen,setLibraryOpen]=useState(()=>{try{return localStorage.getItem('mediakie-editor-library-collapsed')!=='1';}catch{return true;}});
   const [outputOpen,setOutputOpen]=useState(false);
   const [moreOpen,setMoreOpen]=useState(false);
@@ -104,7 +105,7 @@ export function SequenceEditor({editorActive=true,sheets=[],projectId,revision,a
     window.addEventListener('keydown',onKeyDown);
     return()=>{window.removeEventListener('pointerdown',onPointerDown);window.removeEventListener('keydown',onKeyDown);};
   },[outputOpen,moreOpen]);
-  const [binScope,setBinScope]=useState<'project'|'shared'>('project');
+  const [binScope,setBinScope]=useState<'session'|'project'|'shared'>('session');
   const [binView,setBinView]=useState<'grid'|'list'>(()=>{try{return localStorage.getItem('mediakie-editor-bin-view')==='list'?'list':'grid';}catch{return 'grid';}});
   const [sharedAssets,setSharedAssets]=useState<SharedAsset[]>([]);
   const [sharedLoading,setSharedLoading]=useState(false);
@@ -260,6 +261,7 @@ export function SequenceEditor({editorActive=true,sheets=[],projectId,revision,a
         });
         const next = await res.json();
         if (!res.ok) throw new Error(next.error || 'Import failed');
+        for(const a of next.assets)if(!current.assets.some(item=>item.id===a.id))pendingImports.current.add(a.id);
         current = next;
         onAssetsChanged?.(current);
         imported++;
@@ -281,41 +283,23 @@ export function SequenceEditor({editorActive=true,sheets=[],projectId,revision,a
     ...sequence.audio.map(c => c.assetId),
   ]);
 
-  const removeProjectAsset = async (asset: ProductionAsset) => {
-    if (binBusy) return;
-    if (timelineAssetIds.has(asset.id)) {
-      setEditNotice(`Cannot remove "${asset.name}" while it is used on the timeline. Remove its clip(s) from the timeline first.`);
-      return;
-    }
-    if (!window.confirm(`Remove "${asset.name}" from this project? Shared Library originals are kept. Files used in a saved sequence or Board cannot be removed.`)) {
-      return;
-    }
-    setBinBusy(true);
-    setEditNotice('');
-    try {
-      const saved = await onFlushSave?.();
-      const activeRevision = saved?.revision ?? revision;
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/assets/delete-many`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ revision: activeRevision, assetIds: [asset.id] }),
-      });
-      const next = await res.json();
-      if (!res.ok) throw new Error(next.error || 'Unable to remove asset from project');
-      onAssetsChanged?.({ schemaVersion: next.schemaVersion, revision: next.revision, assets: next.assets, studio: next.studio });
-      if (Array.isArray(next.logs) && asset.generationLogId) {
-        onHistoryChanged?.(next.logs, [asset.generationLogId]);
-      }
-      if (libraryPreview?.id === asset.id) {
-        setLibraryPreview(null);
-        setPreviewMode('timeline');
-      }
-      setEditNotice(`Removed "${asset.name}" from project.`);
-    } catch (error: any) {
-      setEditNotice(error?.message || 'Unable to remove asset from project');
-    } finally {
-      setBinBusy(false);
-    }
+  const sessionIds = new Set(sequence.binAssetIds ?? assets.map(a=>a.id));
+  const pendingImports = useRef(new Set<string>());
+  useEffect(()=>{
+    if(!pendingImports.current.size)return;
+    const added=assets.filter(a=>pendingImports.current.has(a.id));
+    if(!added.length)return;
+    for(const asset of added)pendingImports.current.delete(asset.id);
+    if(sequence.binAssetIds)commit({...sequence,binAssetIds:[...new Set([...sequence.binAssetIds,...added.map(a=>a.id)])]});
+    setBinScope('session');
+  },[assets]);
+  const toggleSessionAsset=(asset:ProductionAsset)=>{
+    const remove=sessionIds.has(asset.id);
+    const ids=new Set(sessionIds);
+    if(remove)ids.delete(asset.id);else ids.add(asset.id);
+    if(!commit({...sequence,binAssetIds:[...ids]}))return;
+    if(remove&&libraryPreview?.id===asset.id){setLibraryPreview(null);setPreviewMode('timeline');}
+    setEditNotice(remove?'Removed from session bin. Timeline and Library unchanged.':'Added to session bin.');
   };
 
   useEffect(()=>{
@@ -356,7 +340,7 @@ export function SequenceEditor({editorActive=true,sheets=[],projectId,revision,a
   const selectedTitle=(sequence.titles||[]).find(t=>t.id===selectedTitleId)??null;
   const selected = selectedTitle ? undefined : (allClips.find(clip=>clip.id===previewId) ?? sequence.clips[0] ?? sequence.audio[0]);
   const preview = assets.find(asset=>asset.id===selected?.assetId);
-  const [shooting,setShooting]=useState(false);
+  const [shooting,setShooting]=useState(startShooting);
   const [guidePlaying,setGuidePlaying]=useState(false);
   const plan=React.useMemo(()=>sequence.shooting??emptyPlan(sequence.fps),[sequence.shooting,sequence.fps]);
   const showInspector=shooting||Boolean(libraryPreview||(inspectorOpen&&(rightPanelMode==='ai-gen'||selected||selectedTitle)));
@@ -381,7 +365,7 @@ export function SequenceEditor({editorActive=true,sheets=[],projectId,revision,a
   </dl>;
   const attachedGlobalIds = new Set(assets.map(a=>a.globalAssetId||a.id));
   const folderTags=[...new Set(assets.flatMap(a=>a.tags.filter(t=>t.startsWith('folder:'))))].sort();
-  const matches = assets.filter(asset=>(kind==='all'||asset.kind===kind) &&
+  const matches = assets.filter(asset=>(binScope!=='session'||sessionIds.has(asset.id)) && (kind==='all'||asset.kind===kind) &&
     (sourceFilter==='all'||(sourceFilter==='generated'&&asset.source==='generated')||(sourceFilter==='imported'&&asset.source==='imported')||(sourceFilter.startsWith('folder:')&&asset.tags.includes(sourceFilter))) &&
     [asset.name,filename(asset),asset.kind,asset.source,...asset.tags].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
     .sort((a,b)=>sort==='filename'?filename(a).localeCompare(filename(b),undefined,{numeric:true}):sort==='oldest'?a.createdAt.localeCompare(b.createdAt):b.createdAt.localeCompare(a.createdAt));
@@ -548,6 +532,10 @@ export function SequenceEditor({editorActive=true,sheets=[],projectId,revision,a
   },[signature]);
 
   const commit=(next:Sequence)=>{
+    if(next.binAssetIds){
+      const added=[...next.clips,...next.audio,...(next.overlays||[])].map(c=>c.assetId).concat(referenceIds(next.shooting)).filter(id=>!timelineAssetIds.has(id));
+      if(added.length)next={...next,binAssetIds:[...new Set([...next.binAssetIds,...added])]};
+    }
     if(JSON.stringify(next)===signature)return false;
     const lockedOverlayBlocked=(sequence.overlays||[]).some(c=>c.locked&&!(next.overlays||[]).some(n=>n.id===c.id&&JSON.stringify({...n,locked:false})===JSON.stringify({...c,locked:false})));
     if(!preservesLockedClips(sequence.clips,next.clips,sequence.fps,next.fps)||sequence.audio.some(c=>c.locked&&!next.audio.some(n=>n.id===c.id&&JSON.stringify({...n,locked:false})===JSON.stringify({...c,locked:false})))||lockedOverlayBlocked){setEditNotice('Unlock the affected clip first. This edit would change or move a locked clip.');return false;}
@@ -1825,7 +1813,8 @@ export function SequenceEditor({editorActive=true,sheets=[],projectId,revision,a
       </div>
 
       {/* 2-Scope Switcher: Project vs Shared (NO <nav> tag inside editOnly) */}
-      <div role="group" aria-label="Library scope in bin" className="grid grid-cols-2 rounded-lg border border-neutral-800 bg-neutral-950/80 p-0.5 text-[11px]">
+      <div role="group" aria-label="Library scope in bin" className="grid grid-cols-3 rounded-lg border border-neutral-800 bg-neutral-950/80 p-0.5 text-[11px]">
+        <button type="button" aria-pressed={binScope==='session'} onClick={()=>setBinScope('session')} className={`rounded-md py-1 font-medium transition-colors ${binScope==='session'?'bg-violet-600 text-white':'text-neutral-400 hover:text-neutral-200'}`}>Session</button>
         <button type="button" aria-pressed={binScope==='project'} onClick={()=>setBinScope('project')} className={`rounded-md py-1 font-medium transition-colors ${binScope==='project'?'bg-violet-600 text-white':'text-neutral-400 hover:text-neutral-200'}`}>Project ({assets.length})</button>
         <button type="button" aria-pressed={binScope==='shared'} onClick={()=>setBinScope('shared')} className={`rounded-md py-1 font-medium transition-colors ${binScope==='shared'?'bg-violet-600 text-white':'text-neutral-400 hover:text-neutral-200'}`}>Shared</button>
       </div>
@@ -1839,7 +1828,7 @@ export function SequenceEditor({editorActive=true,sheets=[],projectId,revision,a
         <select className={`${field} min-w-0 max-w-full flex-1`} aria-label="Filter library media" value={kind} onChange={event=>setKind(event.target.value as typeof kind)}>
           <option value="all">All</option><option value="video">Video</option><option value="image">Image</option><option value="audio">Audio</option>
         </select>
-        {binScope==='project'&&<select className={`${field} min-w-0 max-w-full flex-1`} aria-label="Filter library source" value={sourceFilter} onChange={e=>setSourceFilter(e.target.value)}>
+        {binScope!=='shared'&&<select className={`${field} min-w-0 max-w-full flex-1`} aria-label="Filter library source" value={sourceFilter} onChange={e=>setSourceFilter(e.target.value)}>
           <option value="all">All sources</option>
           <option value="generated">Generated</option>
           <option value="imported">Imported</option>
@@ -1847,7 +1836,7 @@ export function SequenceEditor({editorActive=true,sheets=[],projectId,revision,a
         </select>}
       </div>
 
-      {binScope==='project' ? (
+      {binScope!=='shared' ? (
         <div className="studio-scroll min-h-16 flex-1 overflow-y-auto pr-0.5">
         <ul className={binView==='grid'?'grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] content-start gap-2':'space-y-1.5'}>
           {matches.map(asset=>{
@@ -1863,7 +1852,7 @@ export function SequenceEditor({editorActive=true,sheets=[],projectId,revision,a
                   <p className="min-w-0 flex-1 truncate text-[11px] text-neutral-200" title={asset.name}>{asset.name}</p>
                   <button type="button" className="grid h-6 w-6 shrink-0 place-items-center rounded bg-violet-600/25 text-violet-200 hover:bg-violet-600 hover:text-white" title={shooting?"New reference at playhead":"Add to timeline"} aria-label={`Add ${asset.name} to ${shooting?"references":"timeline"}`} onClick={()=>shooting?refs.fromBin(asset.id):void addAt(asset)}><Plus size={12}/></button>
                   <RevealInFinder compact url={asset.url} projectId={projectId} className="grid h-6 w-6 shrink-0 place-items-center rounded border border-neutral-800 text-[11px] text-neutral-400 hover:bg-neutral-800 hover:text-white"/>
-                  <button type="button" data-testid="bin-remove-asset" disabled={binBusy||inTimeline} title={inTimeline?'Used in timeline — remove from timeline first':'Remove from project'} aria-label={`Remove ${asset.name} from project`} onClick={()=>void removeProjectAsset(asset)} className="grid h-6 w-6 shrink-0 place-items-center rounded border border-neutral-800 text-neutral-400 hover:border-red-500/40 hover:bg-red-500/15 hover:text-red-300 disabled:opacity-30"><Trash2 size={11}/></button>
+                <button type="button" data-testid="bin-remove-asset" disabled={binBusy} title={sessionIds.has(asset.id)?'Remove from session bin only':'Add to session bin'} aria-label={(sessionIds.has(asset.id)?'Remove from session bin ':'Add to session bin ')+asset.name} onClick={()=>toggleSessionAsset(asset)} className={iconBtn}>{sessionIds.has(asset.id)?<Trash2 size={14}/>:<Plus size={14}/>}</button>
                 </div>
               </li>;
             }
@@ -1878,11 +1867,11 @@ export function SequenceEditor({editorActive=true,sheets=[],projectId,revision,a
               <div className="flex shrink-0 items-center gap-1">
                 <button type="button" className={iconBtn} title={shooting?"New reference at playhead":"Add to timeline"} aria-label={`Add ${asset.name} to ${shooting?"references":"timeline"}`} onClick={()=>shooting?refs.fromBin(asset.id):void addAt(asset)}><Plus size={13}/></button>
                 <RevealInFinder compact url={asset.url} projectId={projectId} className={iconBtn}/>
-                <button type="button" data-testid="bin-remove-asset" disabled={binBusy||inTimeline} title={inTimeline?'Used in timeline — remove from timeline first':'Remove from project'} aria-label={`Remove ${asset.name} from project`} onClick={()=>void removeProjectAsset(asset)} className={`${iconBtn} hover:text-red-300`}><Trash2 size={12}/></button>
+                <button type="button" data-testid="bin-remove-asset" disabled={binBusy} title={sessionIds.has(asset.id)?'Remove from session bin only':'Add to session bin'} aria-label={(sessionIds.has(asset.id)?'Remove from session bin ':'Add to session bin ')+asset.name} onClick={()=>toggleSessionAsset(asset)} className={iconBtn}>{sessionIds.has(asset.id)?<Trash2 size={14}/>:<Plus size={14}/>}</button>
               </div>
             </li>;
           })}
-          {!matches.length&&<li className="col-span-full p-3 text-center text-xs text-neutral-400">{assets.length?'No matching media.':'Import or generate media to start editing.'}</li>}
+          {!matches.length&&<li className="col-span-full p-3 text-center text-xs text-neutral-400">{binScope==='session'&&!sessionIds.size?'Empty session. Import media or use + in Project.':assets.length?'No matching media.':'Import or generate media to start editing.'}</li>}
         </ul>
         </div>
       ) : (
@@ -2176,7 +2165,7 @@ export function SequenceEditor({editorActive=true,sheets=[],projectId,revision,a
 
     {showInspector&&!panelLayout.stacked&&<EditorPanelDivider label="Resize Clip Inspector" orientation="vertical" direction={-1} value={panelLayout.inspectorWidth} min={editorInspectorMin} max={panelLayout.maxInspector} onChange={value=>{setPanelPrefs(current=>readEditorLayout({...current,inspectorWidth:value,libraryWidth:panelLayout.libraryWidth||current.inspectorWidth}));}} onReset={()=>resetPanel('inspectorWidth')}/>}
     {showInspector&&<div data-testid="editor-inspector-panel" className="min-h-0 min-w-0 shrink-0" style={panelLayout.stacked?{height:Math.min(300,panelLayout.upperHeight)}:{width:panelLayout.inspectorWidth}}>
-      {shooting?refs.inspector:libraryPreview?<aside aria-label="Source details" className="studio-scroll h-full min-h-0 space-y-2.5 overflow-y-auto rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3"><h3 className="truncate text-sm font-semibold text-neutral-100">{libraryPreview.name}</h3>{sourceDetails}<div className="border-t border-neutral-800 pt-2"><button type="button" disabled={binBusy||timelineAssetIds.has(libraryPreview.id)} onClick={()=>void removeProjectAsset(libraryPreview)} className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs font-medium text-red-200 hover:bg-red-500/20 disabled:opacity-40"><Trash2 size={12}/>Remove from project</button>{timelineAssetIds.has(libraryPreview.id)&&<p className="mt-1 text-[11px] text-emerald-300">Used in timeline — remove from timeline first.</p>}</div></aside>:inspectorOpen&&(rightPanelMode==='ai-gen'?<TimelineGeneratePanel projectId={projectId} assets={assets} sequence={sequence} playhead={playhead} selectedGap={selectedGap} onClearGap={()=>setSelectedGapId(null)} jobs={aiGenJobs} canGenerate={Boolean(onGenerate)} onSeek={t=>{player.current?.pause();seek(t,true);}} onDismissJob={id=>setAiGenJobs(old=>old.filter(j=>j.requestId!==id))} onInsertJob={(requestId,targetOverride)=>{const job=aiGenJobs.find(j=>j.requestId===requestId);const asset=job?.assetId?assets.find(a=>a.id===job.assetId):undefined;if(!job||!asset)return;const tgt=targetOverride??job.targetTrack;const {sequence:nextSeq,insertedId}=job.mode==='fill-gap'&&tgt==='V1'&&job.gapStart!==undefined?insertClipIntoGap(sequence,asset,job.gapStart,job.gapEnd):insertClipAtPlayhead(sequence,asset,job.anchorTime,tgt);if(commit(nextSeq)){select(insertedId);setSelectedGapId(null);setEditNotice(`Inserted generated clip on ${tgt} at ${timelineTimecode(job.anchorTime,sequence.fps)}`);setAiGenJobs(old=>old.map(j=>j.requestId===requestId?{...j,status:'inserted',targetTrack:tgt,error:undefined}:j));}}} onSubmitJob={async(job,genPrompt,params)=>{if(!onGenerate)return;setAiGenJobs(old=>[job,...old]);try{await onGenerate(genPrompt,undefined,undefined,params);}catch(e:any){setAiGenJobs(old=>old.map(j=>j.requestId===job.requestId?{...j,status:'failed',error:e?.message||'Generation failed'}:j));}}} onSwitchToInspector={()=>setRightPanelMode('inspector')} onClose={()=>setRightPanelMode('inspector')}/>:(titleInspector||inspector))}
+      {shooting?refs.inspector:libraryPreview?<aside aria-label="Source details" className="studio-scroll h-full min-h-0 space-y-2.5 overflow-y-auto rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3"><h3 className="truncate text-sm font-semibold text-neutral-100">{libraryPreview.name}</h3>{sourceDetails}<div className="border-t border-neutral-800 pt-2"><button type="button" disabled={binBusy} onClick={()=>{if('originProjectId' in libraryPreview){void attachSharedAsset(libraryPreview as SharedAsset).then(a=>{if(a&&!sessionIds.has(a.id))toggleSessionAsset(a);});}else toggleSessionAsset(libraryPreview);}} className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs font-medium text-red-200 hover:bg-red-500/20 disabled:opacity-40">{sessionIds.has(libraryPreview.id)?<><Trash2 size={12}/>Remove from session bin</>:<><Plus size={12}/>Add to session bin</>}</button>{timelineAssetIds.has(libraryPreview.id)&&<p className="mt-1 text-[11px] text-emerald-300">Timeline clips stay in place.</p>}</div></aside>:inspectorOpen&&(rightPanelMode==='ai-gen'?<TimelineGeneratePanel projectId={projectId} assets={assets} sequence={sequence} playhead={playhead} selectedGap={selectedGap} onClearGap={()=>setSelectedGapId(null)} jobs={aiGenJobs} canGenerate={Boolean(onGenerate)} onSeek={t=>{player.current?.pause();seek(t,true);}} onDismissJob={id=>setAiGenJobs(old=>old.filter(j=>j.requestId!==id))} onInsertJob={(requestId,targetOverride)=>{const job=aiGenJobs.find(j=>j.requestId===requestId);const asset=job?.assetId?assets.find(a=>a.id===job.assetId):undefined;if(!job||!asset)return;const tgt=targetOverride??job.targetTrack;const {sequence:nextSeq,insertedId}=job.mode==='fill-gap'&&tgt==='V1'&&job.gapStart!==undefined?insertClipIntoGap(sequence,asset,job.gapStart,job.gapEnd):insertClipAtPlayhead(sequence,asset,job.anchorTime,tgt);if(commit(nextSeq)){select(insertedId);setSelectedGapId(null);setEditNotice(`Inserted generated clip on ${tgt} at ${timelineTimecode(job.anchorTime,sequence.fps)}`);setAiGenJobs(old=>old.map(j=>j.requestId===requestId?{...j,status:'inserted',targetTrack:tgt,error:undefined}:j));}}} onSubmitJob={async(job,genPrompt,params)=>{if(!onGenerate)return;setAiGenJobs(old=>[job,...old]);try{await onGenerate(genPrompt,undefined,undefined,params);}catch(e:any){setAiGenJobs(old=>old.map(j=>j.requestId===job.requestId?{...j,status:'failed',error:e?.message||'Generation failed'}:j));}}} onSwitchToInspector={()=>setRightPanelMode('inspector')} onClose={()=>setRightPanelMode('inspector')}/>:(titleInspector||inspector))}
     </div>}
     </div>
 

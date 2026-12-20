@@ -191,6 +191,19 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       res.json({assets:assets.map(asset=>({...asset,originProjectName:names.get(asset.originProjectId)||asset.originProjectName})),warnings});
     }catch(error:any){res.status(500).json({error:error.message||'Unable to load shared library'});}
   });
+  app.delete('/api/shared-library/:assetId',async(req,res)=>{
+    try {
+      const asset=await shared.read(req.params.assetId);
+      if(!asset)return res.status(404).json({error:'Shared asset not found'});
+      const references=await d.inputReferences();
+      const catalogs=await Promise.all((await d.listProjects()).map(project=>read(project.id)));
+      if(catalogs.some(catalog=>catalog.assets.some(item=>item.url===asset.url))||
+        references.some(log=>JSON.stringify(log).includes(JSON.stringify(asset.url))))
+        return res.status(409).json({error:'This shared file is still a generation input. Hide it instead.'});
+      if(!await shared.remove(asset.id))return res.status(404).json({error:'Shared asset not found'});
+      res.json({removed:true});
+    }catch{res.status(500).json({error:'Unable to delete the shared asset'});}
+  });
   app.patch('/api/shared-library/:assetId',async(req,res)=>{
     try {
       const {name,role,tags}=req.body||{};
@@ -217,7 +230,8 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
           if(!master||!source)throw new LibraryError('Shared asset is missing local media',404);
           const filename='shared-'+randomUUID()+path.extname(source);
           const target=path.join(d.libraryDir(id),filename);
-          await shared.link(source,target);created.push(target);
+          if(!(await fs.lstat(source)).isFile())throw new LibraryError('Shared media is not a regular file');
+          await fs.copyFile(source,target,fs.constants.COPYFILE_EXCL|fs.constants.COPYFILE_FICLONE);created.push(target);
           const {originProjectId,originProjectName,originAssetId,available,catalogOverride,generationLogId,outputIndex,...fields}=master;
           const asset:ProductionAsset={...fields,id:'a_'+randomUUID(),globalAssetId:globalId,url:d.libraryUrl(id,filename),source:'imported'};
           attached[globalId]=asset.id;additions.push(asset);

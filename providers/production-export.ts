@@ -53,6 +53,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
     await Promise.allSettled([...jobs.values()].filter(job=>job.previewDir).map(job=>fs.rm(job.previewDir!,{recursive:true,force:true})));
   };
   const jobs = new Map<string,ExportJob>();
+  app.locals.renderingProject=(id:string)=>[...jobs.values()].some(job=>job.projectId===id&&job.status==='rendering');
   const proxyCache=createPreviewClipCache();
   const previewExtractors=new Map<string,ReturnType<typeof createThumbnailer>>();
   const matchCache=new Map<string,number>();

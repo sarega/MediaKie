@@ -67,3 +67,11 @@ node --import tsx scripts/desktop/encode-long.mjs
 The filmstrip run imports four motion files into an isolated project. It visits 20 different ranges and then repeats them on a 120-clip timeline at one frame per tile. It checks source digits in actual JPEGs, scrolls rapidly for 60 animation callbacks and alternates the zoom extremes 20 times. The harness enables MK_TILE_METRICS only for this test. The endpoint reports aggregate counts only. During editing, a blurred previous image from the same source can appear while the detailed frame loads.
 
 Use MK_REPORT to redirect baseline runs. Save reruns separately from published evidence. The editor run includes UI timing and fallback checks. The codecs and mix runs inspect synthetic pixel labels or center color in a smoke-only output buffer. Endurance checks 200 seeks on a 30-minute timeline and plays a five-minute timeline in real time. Keep the machine awake. The poller measures the player clock and sampled video buffers. External display and audio latency require separate observation. See [measurement notes](benchmarks/A5_BASELINE.md) and [phase plan](NATIVE_DESKTOP_A5.md).
+
+## Project sessions, library and archives
+
+- In Video Editor, Session shows the current session's media bin. Its trash button removes an item from the bin while keeping timeline clips and project media available. Use Project to add it back. Existing sessions initially show the project library.
+- New edit and New shooting create empty sessions with the current format and retain the previous timeline in the session list.
+- Library has project and shared scopes. Reveal opens the local file location. Hide and Unhide are local visibility preferences. Delete in a project checks saved references. Delete in the shared catalog removes its master entry and keeps independent project copies.
+- Archive project creates a verified ZIP in the workspace's data/archives directory. After verification, choose Keep original or Remove original. Shared Library masters remain available. Restore or Import project ZIP creates a new project with remapped local media URLs. Keep a separate copy using Download ZIP or Finder. Save drafts and finish active jobs before archiving.
+- Clear generations removes generation history and eligible generated media. Imported media and the project remain.

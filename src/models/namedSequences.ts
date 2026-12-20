@@ -12,5 +12,5 @@ export function newSequence(studio:ProductionStudio,id:string,name:string):Produ
   const active=sequenceIdentity(studio);
   if(!name.trim()||!id||id===active.id||studio.savedSequences?.some(v=>v.id===id)||(studio.savedSequences?.length||0)>=99)return studio;
   const {ratio,resolution,fps}=studio.sequence;
-  return {...studio,activeSequence:{id,name:name.trim().slice(0,200)},sequence:{...emptyStudio().sequence,ratio,resolution,fps},savedSequences:[...(studio.savedSequences||[]),{...active,sequence:studio.sequence}]};
+  return {...studio,activeSequence:{id,name:name.trim().slice(0,200)},sequence:{...emptyStudio().sequence,binAssetIds:[],ratio,resolution,fps},savedSequences:[...(studio.savedSequences||[]),{...active,sequence:studio.sequence}]};
 }

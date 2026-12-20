@@ -1,3 +1,5 @@
+import {workspaceDialog} from '../ui/workspaceDialog';
+import {useHiddenAssets} from '../ui/useHiddenAssets';
 import { SharedLibraryPicker } from './SharedLibraryPicker';
 import type { ResultRemixRole } from '../models/resultRemix';
 import { sortLibrary, librarySortOptions, type LibrarySort } from '../models/librarySort';
@@ -64,6 +66,7 @@ export function ProductionLibrary({
   onUseVideoFrame,
   onHistoryChanged,
 }: Props) {
+  const visibility=useHiddenAssets(projectId);
   const [scope, setScope] = useState<'shared' | 'project'>('shared');
   const [data, setData] = useState<LibraryData | null>(null);
   const [error, setError] = useState('');
@@ -212,8 +215,8 @@ export function ProductionLibrary({
     if (
       !data ||
       !ids.length ||
-      !window.confirm(
-        `Remove ${ids.length} media file(s) from this project? Shared Library originals are retained. Files used in a timeline or generation input cannot be removed.`,
+      !await workspaceDialog('Delete from project?',
+        `Remove ${ids.length} media file(s) from this project? Shared Library originals are retained. Files used in a timeline or generation input cannot be removed.`, "Delete",
       )
     )
       return;
@@ -286,7 +289,7 @@ export function ProductionLibrary({
   const logsById = new Map(logs.map((log) => [log.id, log]));
   const matches = sortLibrary<ProductionAsset>(
     data?.assets.filter(
-      (asset) =>
+      (asset) => visibility.matches(asset.id) &&
         (kind === 'all' || asset.kind === kind) &&
         (role === 'all' || asset.role === role) &&
         (source === 'all' || asset.source === source) &&
@@ -440,6 +443,7 @@ export function ProductionLibrary({
                 {busy ? 'Saving…' : 'Import media'}
               </button>
 
+              <button type="button" aria-pressed={visibility.showing} className="rounded-lg border border-neutral-700 px-3 py-2 text-xs" onClick={()=>{setSelected([]);visibility.setShowing(!visibility.showing);}}>{visibility.showing?'Back to assets':'Hidden assets'}</button>
               <div className="relative min-w-44 flex-1">
                 <Search
                   size={14}
@@ -713,8 +717,8 @@ export function ProductionLibrary({
                             Regenerate
                           </button>
                         )}
+                        <button type="button" className="rounded-lg border border-neutral-700 px-2 py-1.5 text-xs" onClick={()=>{setSelected(ids=>ids.filter(id=>id!==asset.id));visibility.toggle(asset.id);}}>{visibility.showing?'Unhide':'Hide'}</button>
                         <RevealInFinder
-                          compact
                           url={asset.url}
                           projectId={projectId}
                           className="rounded-lg border border-neutral-700/80 bg-neutral-900 px-2.5 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800"

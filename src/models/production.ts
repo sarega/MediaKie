@@ -20,6 +20,7 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
   if (s.savedSequences !== undefined && (!s.activeSequence || !Array.isArray(s.savedSequences) || s.savedSequences.length > 99 || s.savedSequences.some(v=>!v || !text(v.id,100) || !v.id || !text(v.name,200) || !v.name.trim()) || new Set([s.activeSequence?.id,...s.savedSequences.map(v=>v.id)]).size!==s.savedSequences.length+1)) fail();
   for (const q of [s.sequence,...(s.savedSequences||[]).map(v=>v.sequence)]) {
   if (!q || !['16:9','9:16','1:1'].includes(q.ratio) || !['720p','1080p'].includes(q.resolution) || ![24,25,30].includes(q.fps) || !Array.isArray(q.clips) || !Array.isArray(q.audio) || q.clips.length > 500 || q.audio.length > 100) fail();
+  if(q.binAssetIds!==undefined&&(!Array.isArray(q.binAssetIds)||q.binAssetIds.some(id=>!text(id,200))||new Set(q.binAssetIds).size!==q.binAssetIds.length))fail();
   if(q.shooting!==undefined&&!validPlan(q.shooting,q.fps,assets))fail();
   for (const [clips, audio, overlay] of [[q.clips,false,false],[q.audio,true,false],[(q.overlays||[]),false,true]] as const) {
     if (overlay && q.overlays !== undefined && (!Array.isArray(q.overlays) || q.overlays.length > 200)) fail();

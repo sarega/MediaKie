@@ -1,3 +1,4 @@
+import {workspaceDialog} from '../ui/workspaceDialog';
 import {createLocalId} from '../lib/localId';
 import {SharedLibraryPicker} from './SharedLibraryPicker';
 import {sequenceIdentity,switchSequence,newSequence} from '../models/namedSequences';
@@ -184,13 +185,17 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
   };
   const assets = data?.assets || [];
   const activeSequence=sequenceIdentity(studio);
-  const setSequenceName=()=>{
-    const name=window.prompt('Rename current edit',activeSequence.name)?.trim();
-    if(name)change({...studio,activeSequence:{...activeSequence,name:name.slice(0,200)}});
+  const [startShooting,setStartShooting]=useState(false);
+  const setSequenceName=async()=>{
+    const name=await workspaceDialog('Rename session','Session name','Rename',activeSequence.name);
+    if(name)change({...studio,activeSequence:{...activeSequence,name}});
   };
-  const createSequence=()=>{
-    const name=window.prompt('New empty edit', 'Edit '+((studio.savedSequences?.length||0)+2))?.trim();
-    if(name)change(newSequence(studio,createLocalId(),name));
+  const createSequence=async(shooting=false)=>{
+    const mode=shooting?'Shooting':'Edit';
+    const name=await workspaceDialog('New '+mode+' session','Start with an empty timeline, reference tracks and session bin. Your current session stays in the session list.','Create',mode+' '+((studio.savedSequences?.length||0)+2));
+    if(!name)return;
+    setStartShooting(shooting);
+    change(newSequence(studio,createLocalId(),name));
   };
   const addSheet=()=>{
     if(sheets.length>=200)return;
@@ -354,14 +359,15 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
             <div className={sequenceMenuOpen ? 'absolute right-0 top-full z-40 mt-1.5 w-60 space-y-2 rounded-xl border border-neutral-700 bg-neutral-900 p-2.5 shadow-2xl' : 'hidden'}>
               <label className="block text-[11px] font-medium text-neutral-400">
                 Editing timeline
-                <select aria-label="Editing timeline" className="mt-1 w-full rounded-lg border border-neutral-700/80 bg-neutral-950 px-2 py-1.5 text-xs font-medium text-neutral-100" value={activeSequence.id} disabled={busy||exportJob?.status==='rendering'} onChange={e=>change(switchSequence(studio,e.target.value))}>
+                <select aria-label="Editing timeline" className="mt-1 w-full rounded-lg border border-neutral-700/80 bg-neutral-950 px-2 py-1.5 text-xs font-medium text-neutral-100" value={activeSequence.id} disabled={busy||exportJob?.status==='rendering'} onChange={e=>{setStartShooting(false);change(switchSequence(studio,e.target.value));}}>
                   <option value={activeSequence.id}>{activeSequence.name}</option>
                   {studio.savedSequences?.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
                 </select>
               </label>
               <div className="grid grid-cols-2 gap-1.5">
                 <button type="button" className={button} disabled={busy||exportJob?.status==='rendering'||(studio.savedSequences?.length||0)>=99} onClick={()=>{createSequence();setSequenceMenuOpen(false);}}>+ New edit</button>
-                <button type="button" className={button} disabled={busy||exportJob?.status==='rendering'} onClick={()=>{setSequenceName();setSequenceMenuOpen(false);}}>Rename edit</button>
+                <button type="button" className={button} disabled={busy||exportJob?.status==='rendering'||(studio.savedSequences?.length||0)>=99} onClick={()=>{createSequence(true);setSequenceMenuOpen(false);}}>+ New shooting</button>
+                <button type="button" className={button} disabled={busy||exportJob?.status==='rendering'} onClick={()=>{setSequenceName();setSequenceMenuOpen(false);}}>Rename session</button>
               </div>
             </div>
           </div>
@@ -694,7 +700,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     </>}
     </div>}
 
-    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><SequenceEditor editorActive={active} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy} exporting={exportJob?.status==='rendering'} projectId={projectId} revision={data.revision} assets={assets} sequence={studio.sequence} logs={logs} onGenerate={onGenerate}
+    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><SequenceEditor startShooting={startShooting} editorActive={active} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy} exporting={exportJob?.status==='rendering'} projectId={projectId} revision={data.revision} assets={assets} sequence={studio.sequence} logs={logs} onGenerate={onGenerate}
       onChange={sequence=>change({...studio,sequence})}
       onAssetsChanged={onSharedAttached}
       onFlushSave={flushSaveBeforeLibraryEdit}
