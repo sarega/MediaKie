@@ -30,12 +30,22 @@ async function stop(p) {
 try {
   await cp('dist', join(dir, 'dist'), { recursive: true });
   const media = join(dir, 'fixture.mp4');
+  const material = process.argv.includes('--material');
+  if (material) {
+    if (process.argv.length !== 3 || !process.env.MK_MATERIAL)
+      throw Error('Use --material alone with MK_MATERIAL set to a video file at least 10 seconds long');
+    // Keep the original video packets, dropping audio and source tags in the disposable copy.
+    await exec(ffmpeg, ['-v', 'error', '-i', resolve(process.env.MK_MATERIAL), '-map', '0:v:0', '-c:v', 'copy',
+      '-t', '10', '-map_metadata', '-1', '-map_chapters', '-1', media]);
+    const { stdout } = await exec('ffprobe', ['-v', 'error', '-show_entries', 'stream=duration', '-of', 'csv=p=0', media]);
+    if (!(Number(stdout) >= 9.9)) throw Error('Video track too short');
+  }
   // Ten binary frame digits top left, red/blue every 5 seconds and a 10ms click every second.
   const digits = Array.from(
     { length: 10 },
     (_, i) => 'drawbox=x=' + (32 + i * 48) + ":y=32:w=40:h=64:c=white:t=fill:enable='mod(floor(n/" + (1 << i) + "),2)'",
   );
-  await exec(ffmpeg, [
+  if (!material) await exec(ffmpeg, [
     '-v',
     'error',
     '-f',
@@ -74,10 +84,10 @@ try {
     codecs ||
     process.argv.includes('--webview') ||
     process.argv.includes('--native') ||
-    process.argv.includes('--editor')
+    material || process.argv.includes('--editor')
   ) {
     const app = join(dir, 'Kai Media Studio.app');
-    await cp('src-tauri/target/release/bundle/macos/Kai Media Studio.app', app, { recursive: true });
+    await cp(material ? '/Applications/Kai Media Studio.app' : 'src-tauri/target/release/bundle/macos/Kai Media Studio.app', app, { recursive: true });
     const dist = join(app, 'Contents/Resources/runtime/dist');
     await cp(media, join(dist, 'fixture.mp4'));
     const movies = [];
@@ -197,7 +207,8 @@ try {
           ';window.nativeTest=' +
           process.argv.includes('--native') +
           ';window.editorTest=' +
-          process.argv.includes('--editor') +
+          (material || process.argv.includes('--editor')) +
+          ';window.material=' + material +
           ';',
       },
       bundle: true,
@@ -239,7 +250,7 @@ try {
     if (endurance) data.hostRssKiBAt5sIntervals = rss;
     await writeFile(
       process.env.MK_REPORT ||
-        (profile
+        (material ? 'docs/benchmarks/A5_MATERIAL.json' : profile
           ? codecs
             ? 'docs/benchmarks/A5_SEEK_PROFILE.json'
             : 'docs/benchmarks/A5_PLAY_PROFILE.json'

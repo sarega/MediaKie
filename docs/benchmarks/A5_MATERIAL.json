@@ -1,0 +1,64 @@
+{
+  "step": "native UI 19",
+  "samples": {
+    "trimPlay": [
+      38,
+      45,
+      50,
+      66,
+      82,
+      37,
+      45,
+      55,
+      66,
+      100,
+      44,
+      66,
+      67,
+      71,
+      84,
+      60,
+      59,
+      61,
+      76,
+      92
+    ],
+    "editToFrame": [
+      78,
+      79,
+      83,
+      98,
+      113,
+      70,
+      79,
+      89,
+      100,
+      118,
+      78,
+      83,
+      100,
+      104,
+      118,
+      78,
+      92,
+      94,
+      110,
+      126
+    ]
+  },
+  "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+  "error": "",
+  "done": true,
+  "summary": {
+    "trimPlay": {
+      "n": 20,
+      "median": 66,
+      "p95": 92
+    },
+    "editToFrame": {
+      "n": 20,
+      "median": 94,
+      "p95": 118
+    }
+  }
+}

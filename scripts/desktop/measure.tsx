@@ -96,6 +96,7 @@ async function play(key: string) {
 }
 async function editorTest() {
   const q = sequence(2);
+  if ((window as any).material) for (const clip of q.clips) clip.end = 9;
   const click = (name: string) => (query('[aria-label="' + name + '"]') as HTMLElement).click();
   const native = () => query('[data-testid="mac-monitor"]') as HTMLElement | null;
   show(q);
