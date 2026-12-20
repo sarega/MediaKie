@@ -1,0 +1,76 @@
+{
+  "os": "darwin",
+  "arch": "arm64",
+  "cpu": "Apple M1",
+  "results": [
+    {
+      "profile": "standard",
+      "hardware": false,
+      "encoder": "h264",
+      "ms": 553,
+      "mae": 0.052408854166666664,
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "h264",
+          "codec_type": "video",
+          "duration": "2.000000",
+          "nb_frames": "60"
+        },
+        {
+          "codec_name": "aac",
+          "codec_type": "audio",
+          "duration": "2.002667",
+          "nb_frames": "95"
+        }
+      ]
+    },
+    {
+      "profile": "standard",
+      "hardware": true,
+      "encoder": "h264_videotoolbox",
+      "ms": 1044,
+      "mae": 0.0234375,
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "h264",
+          "codec_type": "video",
+          "duration": "2.000000",
+          "nb_frames": "60"
+        },
+        {
+          "codec_name": "aac",
+          "codec_type": "audio",
+          "duration": "2.002667",
+          "nb_frames": "95"
+        }
+      ]
+    },
+    {
+      "profile": "prores-lt",
+      "hardware": true,
+      "encoder": "prores",
+      "ms": 954,
+      "mae": 0.2638888888888889,
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "prores",
+          "codec_type": "video",
+          "duration": "2.000000",
+          "nb_frames": "60"
+        },
+        {
+          "codec_name": "pcm_s24le",
+          "codec_type": "audio",
+          "duration": "2.000000",
+          "nb_frames": "96000"
+        }
+      ]
+    }
+  ]
+}

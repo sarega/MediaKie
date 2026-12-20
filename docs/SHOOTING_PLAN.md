@@ -1,6 +1,6 @@
 # แผนพัฒนา Shooting Mode และข้อตกลงระหว่างทีม
 
-20 ธันวาคม 2026 • Phase A ล็อกที่ 7d6b545 รอตรวจฉากจริง • ถัดไป [A.5.0–A.5.8](NATIVE_DESKTOP_A5.md) • พัก B และ C • [PRD และฉากตรวจรับ](SHOOTING_PRD.md) • [ตาราง API](SHOOTING_MODELS.md)
+20 ธันวาคม 2026 • Phase A ล็อกที่ 7d6b545 รอตรวจฉากจริง • กำลังทำ [A.5.0–A.5.8](NATIVE_DESKTOP_A5.md) มี Mac beta ในเครื่อง • พัก B และ C • [PRD และฉากตรวจรับ](SHOOTING_PRD.md) • [ตาราง API](SHOOTING_MODELS.md)
 
 ## ส่งต่องาน Phase A
 

@@ -1,0 +1,89 @@
+# A.5.0 • Web playback measurements
+
+20 December 2026 • main at e94e92a before desktop changes • [raw samples](A5_WEB.json)
+
+Run `npm run build` and `node scripts/desktop/baseline.mjs` with Node 24, FFmpeg and Chrome. To preserve the original report set MK_REPORT to a new path. The harness uses a temporary data store, production server, isolated Chrome profile, bundled SequenceEditor and production CSS. No generation jobs. Timing uses the browser performance clock. Each render job is observed through the editor’s own request and polling loop.
+
+Apple M1, 8 GiB, macOS 15.7.7 arm64. Headless Chrome, 1440 × 900 window. Physical refresh rate and power mode unmeasured. FFmpeg 9.0.2, libx264 veryfast H.264 1080p YUV420p 30 fps GOP 60, AAC 48 kHz. Generated 31-second source, red/blue alternating every five seconds, ten binary frame digits, click each second. Reused 15-second source segments for 30 s, 5 min and 30 min timeline layouts. The long layouts stress the UI only. They do not model unique assets, sustained playback or the director's actual scene.
+
+| Action | n | Median ms | p95 ms |
+|---|---:|---:|---:|
+| First preview, 30 s timeline | 1 | 2717.9 | — |
+| Play immediately after new head trim | 20 | 905.4 | 1171.9 |
+| Resume ready preview | 20 | 92.3 | 130.0 |
+| Restore original edit and play | 20 | 44.1 | 78.5 |
+| Seek mixed preview to next paint after settling | 200 | 49.2 | 67.0 |
+| Pause to next paint | 66 | 13.2 | 16.0 |
+| Preview request through observed completion, cached and new combined | 45 | 613.1 | 934.3 |
+
+Each trial changes the first clip from the original by 12–31 frames, plays, pauses, resumes, then restores the original. Background rendering disabled. Play ends at the first observed advancing video frame callback. Pause and seek are browser timing proxies without external audio/display verification. Clip cache hit and miss counters describe the returned job, including repeat lookups. They cannot be summed to count newly encoded clips.
+
+Zoom samples (six per layout, mixing first use and reuse) include two paint callbacks. Median time until all requested tiles decoded was 96.3 / 34.3 / 33.2 ms respectively. Reuse favors later layouts. Single edits for gain, scale, move and overlay took 1188 / 1188 / 617 / 1171 ms. Adding empty Shooting metadata issued zero new preview jobs.
+
+**Priority** Remove whole-sequence preview readiness from basic edits. Measure thumbnails separately with unique sources and isolate backend processing from the 300 ms polling interval. These results do not establish hardware acceleration, frame accuracy, audio drift, background-on performance, 4K, VFR, unique long media or Windows behavior. Repeat with real material and the same timing boundaries before accepting a new engine.
+
+## Desktop iterations • M1
+
+These tests use generated media and a separate project. Timing boundaries differ by row. The editor tests include React, the monitor and a frame callback. The AVFoundation probe uses an instrumented copy of the actual application and calls the Rust commands directly. It measures readiness of an advancing AVPlayerItemVideoOutput buffer with the layer ready for display. None of these methods measures photons, sound at the speakers or lip sync.
+
+| Path | Trim → Play p95 ms | Resume p95 ms | Seek p95 ms | Correct seeks |
+|---|---:|---:|---:|---|
+| [Web proxy](A5_WEB.json) | 1171.9 | 130 | 67 | Timing only |
+| [Chrome direct prototype](A5_DIRECT.json) | 119 | 98.5 | 116.6 | Timing only |
+| [Mac WebView, first run](A5_WEBVIEW_INITIAL.json) | 462 | 328 | 122 | Previous-frame error and timeline snapping |
+| [Mac WebView, adjusted](A5_WEBVIEW.json) | 292 | 461 | 96 | 200/200 pixel labels |
+| [AVFoundation cold composition per edit](A5_AV_INITIAL.json) | 217 | 57 | 85 | 184/200 output timestamps |
+| [AVFoundation reusing head handles](A5_AV_HANDLES.json) | 186 | 59 | 84 | 200/200 output timestamps |
+
+All reported time percentiles use 20 trim/resume trials and 200 seeks. Compare the Mac WebView trials cautiously. A timeout also occurred during development. The later test disabled background throttling in smoke mode, disabled timeline snap for precision tests, retained two recently used paused decoders, deferred positioning until metadata was available and targeted a point inside a frame. The AV test reuses trimmed source handles to avoid rebuilding a composition for every head adjustment. It samples a different sequence of seek targets, checks presentation timestamps rather than pixel content, and excludes the application UI. Check the open-to-frame measurement alongside the play-only duration.
+
+[Offscreen decoder test](A5_METAL.json) uses a 1080p testsrc2 source, a persistent VideoToolbox session, AVAssetReader, a Core Image render into a private Metal texture at 640 × 360 and command buffer completion. At 20 seeks to frames 12 through 31 the hardware path reported hardware=true and p95 72.42 ms. Software requested gave p95 139.16 ms and an unknown hardware property. The probe makes no explicit CPU pixel copy. Internal copies remain unmeasured. This evidence applies to the probe alone. GPU use by the UI, wgpu comparison and actual software-only playback still need measurement.
+
+[Bundled runtime export](A5_EXPORT_darwin.json) saves two trimmed source segments and a Shooting plan, copies the entire synthetic workspace, reopens the copy, fetches six distinct filmstrip tiles and exports a two-second 720p sequence with sound. All three outputs have 60 frames. Downsampled luma at frames 0, 29, 30 and 59 is compared with source frames 15, 44, 60 and 89. Standard MP4 used 553 ms, VideoToolbox 1044 ms with software encoding prohibited, ProRes LT 954 ms. In the restricted sandbox the same hardware request fell back to libx264. These single observations include startup and polling.
+
+[30-second 1080p encoding](A5_ENCODE_darwin.json) used two runs per encoder. The software veryfast CRF 20 preset took 3.18–3.52 s, hardware at 12 Mbps took 4.50–4.53 s. File sizes differ. This is an end-to-end synthetic source and preset comparison, with no claim of equivalent quality. Keep hardware MP4 opt-in.
+
+## Native editor and image checks • M1
+
+The [AVPlayerLayer run](A5_AV.json) measured 196 ms Play, 59 ms resume and 83 ms seek at p95 through Rust, with 200 correct timestamps. The [initial editor run](A5_EDITOR_INITIAL.json) measured 188 ms Play after trim. [Varispeed on straight cuts](A5_EDITOR_PITCH.json) reached 152 ms and [coalescing stale seeks](A5_EDITOR_COALESCED.json) measured 159 ms. These observations are separate trials. Repeat with audio, real camera media and longer edits before attributing a change to any single optimization. The Play measure starts at the button click after an edit and one paint callback. Edit-to-frame includes the preceding UI work. Both end when React observes an advancing output timestamp. The target is 150 ms for Play.
+
+[Early seek checks](A5_CODECS_INITIAL.json) found 6 stale timestamps in 40 seeks at 1080p30 and another 6 at 4K30. Reacquiring a stale output fixed the [timestamp observations](A5_CODECS_PTS.json). The [pixel-label check](A5_CODECS_LABELS.json) compares a ten-bit frame number inside the source with the expected frame derived from ffprobe. The VFR source drops every fifth frame starting at frame 2. All cases include a cut and 40 seeks, with smoke-only BGRA inspection.
+
+| H.264 test | Labels and times correct | Seek p95 ms |
+|---|---:|---:|
+| 1080p24 | 40/40 | 30 |
+| 1080p25 | 40/40 | 33 |
+| 1080p30 | 40/40 | 67 |
+| 1080p variable | 40/40 | 32 |
+| 2160p30 | 40/40 | 223 |
+
+[Metal composition checks](A5_MIX.json) compare the center pixel against a decoded export made from the same sequence in a disposable project. Cases cover opacity, transform, speed and gap, crossfade, left wipe, fade through black and desaturation. All 40 timestamps matched and the largest channel difference was 12/255 at the sample points. Earlier tests found [stale adjacent frames](A5_MIX_INITIAL.json) and [fade differences](A5_MIX_FADE.json). Full-frame visual comparison, spatial edges, color management, non-square pixels, orientation and sound still need separate checks.
+
+## Long timelines • M1
+
+[Endurance results](A5_ENDURANCE.json) use four 16-second 1080p30 H.264 motion sources with different hues, GOP 60, embedded frame labels and AAC clicks. The media repeat. The test uses the Mac bridge in a disposable copy of the app with a 640 × 360 monitor. It bypasses the editor UI.
+
+- **30-minute seek test** with 120 cuts of 15 seconds each, alternating source in-points of 0 and 1 second. All 200 presentation timestamps and pixel labels matched, p95 87 ms including first open. Each row in seeks contains timeline frame requested, observed frame, expected source label, observed label and elapsed milliseconds. This test does not play the full 30 minutes.
+- **5-minute continuous play** with 20 cuts of 15 seconds, embedded audio plus a separate five-minute AAC tone, 720p Metal mix. The observer saw 8,996 distinct frame changes out of 9,000 expected and no time reversal. The local asset supplied no dropped-frame count. Polling can miss buffers. The 194 ms maximum interval includes startup. Across 23,137 valid samples, player clock minus video PTS had p95 32 ms and no sample exceeded one frame. The test does not measure audio output timing or the physical display.
+- The host's resident set peaked at 78,576 KiB in five-second sampling. This excludes WebKit content, Node, media services and GPU allocations. No conclusion about total memory or a leak can be drawn from this alone. The JSON retains the seek observations, 15-second playback aggregates and host memory samples.
+
+## Editor, source and filmstrip reruns • ecd9247
+
+The [editor rerun](A5_EDITOR.json) checked the native overlay and routing to Live for temperature and the rendered player for boosted audio. All 20 Play trials ran without requesting a rendered preview. Play median was 142 ms and p95 169 ms, edit-to-frame p95 200 ms. This still misses 150 ms. The [source rerun](A5_CODECS.json) passed all 200 labels and timestamps at p95 31 / 32 / 83 / 33 / 241 ms in the order of the source table above. 4K remains above target.
+
+The filmstrip test uses the same four motion files as the long timeline test. Each 30-minute layout contains 120 clips, 21 mounted thumbnails per sampled viewport including overscan. The test checks the ten-bit labels of all mounted JPEGs at frame zoom. The cold visits target new ranges, then the warm visits repeat those ranges. Both runs read all 840 labels correctly. Time starts at a scroll assignment and includes two animation callbacks. Warm timings therefore have a floor and do not establish 16 ms per individual tile. The browser reused all warm requests without additional server work.
+
+| Viewport observation | [Initial](A5_FILMSTRIP_INITIAL.json) | [Grouped](A5_FILMSTRIP.json) |
+|---|---:|---:|
+| Decoder starts for 20 new ranges | 98 | 20 |
+| First detailed image, cold p95 | 176 ms | 217 ms |
+| Complete viewport, cold p95 | 683 ms | 230 ms |
+| Complete viewport, warm p95 | 32 ms | 33 ms |
+| Rapid scroll callback interval p95, 60 intervals | 18 ms | 17 ms |
+| Zoom between extremes to all tiles, 20 changes p95 | 101 ms | 117 ms |
+
+Grouping reduced time to the complete viewport but delayed the first detailed image. Grouped requests wait 24 ms for the viewport to settle. A blurred image from a nearby time on the same source can appear while waiting. The test only counts the final JPEG. The latest harness waits for all expected image elements to mount. Decoder counts are differences between cold and initial snapshots. Requested counts include both prefetch and image requests, joined counts represent shared in-flight work. Stale counts only include work discarded from the backend queue. Jobs suppressed in the UI are excluded. Callback intervals do not measure physical display refresh. Repeat on unrelated camera sources and a sustained zoom gesture.
+
+## Package verification • 4e33d70
+
+On the M1 host, TypeScript and preparation passed. Production library, export and shared asset fixtures passed during development. The final desktop test and sequence suite passed, including the Rust workspace-copy test, held VFR thumbnail checks, FFmpeg fixtures and all 11 browser groups. The 165.13 MiB ad hoc Mac bundle passed the isolated package verifier with a restricted PATH, a copied Unicode workspace, rejection of an unsupported schema and a separate UI smoke launch. The verifier skips the native first-run dialogs. The interactive dialog path and production media remain unverified. No Windows results are claimed.

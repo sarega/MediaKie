@@ -1,10 +1,29 @@
 # MediaKie • Phase A.5 — Standalone Desktop และ Native Video Engine
 
-20 ธันวาคม 2026 • แผนที่ตกลงแล้ว • **ยังไม่ได้เริ่ม A.5.0** • A5 หมายถึง A.5 ในเอกสารนี้
+20 ธันวาคม 2026 • แผนที่ตกลงแล้ว • **กำลังทำ A.5 • มี Mac beta ในเครื่อง • พัก B** • A5 หมายถึง A.5 ในเอกสารนี้
 
 ## เริ่มเซสชันถัดไปตรงนี้
 
-> เริ่ม A.5.0 ใน MediaKie อ่าน docs/NATIVE_DESKTOP_A5.md และ docs/SHOOTING_PLAN.md ก่อน ตรวจ Git และโค้ดปัจจุบันเทียบ checkpoint 7d6b545 วัดการเล่นหลัง Trim, scrub, zoom และเวลารอ Thumbnail ของระบบเดิมบน Mac เก็บผลที่รันซ้ำได้โดยใช้ข้อมูลทดสอบแยก รักษา Shooting และ Editing เดิมไว้ พัก Phase B จนกว่าจะผ่านการตรวจรับ A.5
+> อ่าน [คู่มือ build และย้ายข้อมูล](DESKTOP_RUNBOOK.md) และ [ผลวัดพร้อมข้อมูลดิบ](benchmarks/A5_BASELINE.md) ก่อน เริ่มจาก git status -sb และตรวจการเปลี่ยนแปลงหลัง 4e33d70 ผู้กำกับให้เตรียมชุด Windows ไว้ก่อน ยังไม่ติดตั้งหรือย้ายข้อมูลผู้ใช้จริง ห้ามนำผลวัดใน Chrome หรือเฉพาะ decoder มาแทนผลใน Mac app
+
+| ระยะ | หลักฐานล่าสุด | ยังต้องทำ |
+|---|---|---|
+| A.5.0 | วัด Chrome กับข้อมูลสังเคราะห์ 30 วินาทีและซูม layout 5 และ 30 นาที มีชุดตรวจเวลาและเลขเฟรม 24/25/30, VFR และ 4K บน Mac | ฉากจริง ไฟล์จากโมเดลและกล้องหลายต้นทาง |
+| A.5.1 | VideoToolbox → Metal แบบ offscreen, ตัวเลือก AVPlayerLayer ผ่าน Rust และ WebView | เทียบ wgpu, ตรวจการแสดงผลจริงและ copy ภายใน |
+| A.5.2 | สร้าง Tauri app พร้อม Node/FFmpeg, lock, session เฉพาะแอป, มีตัวเลือกคัดลอกตอนเปิดครั้งแรกพร้อม checksum | ตรวจการเปิดและสลับ Sequence ด้วยผู้ใช้จริง รวม browser draft |
+| A.5.3–4 | จำกัด decoder ที่ใช้งาน, pre-roll, รวมคิวภาพย่อใกล้กันตาม viewport, ลง cache แยกภาพหยาบและภาพตรงเวลา ตรวจเลขเฟรมในภาพ 200 จุดผ่าน [ชุดสังเคราะห์](benchmarks/A5_CODECS.json) | [ภาพย่อ](benchmarks/A5_FILMSTRIP.json) ถูก 840 จุด โหลดครบ p95 230 ms ต้องเร่งภาพแรก, 4K และตรวจ RAM/GPU รวม |
+| A.5.5–6 | Live เปิดเริ่มต้น, AVFoundation β เลือกเปิดบน Mac ใช้ AVPlayerLayer สำหรับคลิปเรียงและ Metal สำหรับชั้นภาพที่รองรับพร้อมผสมเสียง มี WebView และ FFmpeg สำรอง ตรวจเทียบ export [7 กรณี 40 จุด](benchmarks/A5_MIX.json) | [เล่นครบ 5 นาทีและ seek 30 นาที](benchmarks/A5_ENDURANCE.json) แล้ว ต้องตรวจภาพเต็มเฟรม เสียงจริง drift และเร่ง Play จาก p95 169 ms ให้ถึง 150 ms |
+| A.5.7 | MP4 Hardware เป็นตัวเลือก ปิดเริ่มต้น, fallback และ ProRes LT ผ่านไฟล์ทดสอบ | การกู้คืนงานระหว่างปิดเครื่องและคุณภาพระดับโปรดักชัน |
+| A.5.8 | Mac arm64 ad hoc, [ชุด Windows](../scripts/desktop/windows.ps1) | Windows ยังไม่ build หรือทดสอบ, upgrade/rollback เครื่องจริง, ลงนามเผยแพร่และตรวจรับกับผู้กำกับ |
+
+### จุดคืนงานในเครื่อง 20 ธันวาคม 2026
+
+- ecd9247 เก็บตัวแอป Rust/Tauri, ระบบเล่น Live, ตัวเล่น Mac, ภาพย่อ, การส่งออกและชุดทดสอบ ใช้ผลวัดจาก [M1 8 GB, macOS 15.7.7](benchmarks/A5_BASELINE.md) ซึ่งรวมการทดลองระหว่างพัฒนา ตัวเลขจากรุ่นก่อนเก็บแยกไว้
+- 4e33d70 เพิ่มตัวเลือกคัดลอกข้อมูลเมื่อเปิดครั้งแรก ตรวจแพ็กเกจด้วย `node scripts/desktop/verify-package.mjs` สำเนา Mac arm64 ขนาด 165.13 MiB ผ่านการตรวจลายเซ็น ad hoc เปิดหน้าแอปในพื้นที่ชั่วคราว คัดลอกข้อมูลจำลองจาก path มีช่องว่างและภาษาไทย และปฏิเสธ schema ผิด Rust ทดสอบเส้นทางยกเลิก เลือกผิด คัดลอก เปิดซ้ำและป้องกันการเขียนทับ ส่วนการกดหน้าต่างเลือกโฟลเดอร์จริงยังไม่ได้ทดสอบ
+- ชุดทดสอบใช้ข้อมูลจำลองและไม่เรียก API สร้างสื่อ ไม่มีการติดตั้งแอปลง Applications เปลี่ยนข้อมูลผู้ใช้จริง หรือเผยแพร่ การเลือก No ในหน้าต่างแรกจะเริ่มพื้นที่ว่างและปิดการนำเข้าครั้งแรก โปรดอ่าน [วิธีเปิดและสำรองข้อมูล](DESKTOP_RUNBOOK.md) ก่อนทดสอบกับงานจริง
+- งานต่อไปให้ตรวจเวลาตั้งแต่ Trim → Play และ 4K อีกครั้ง ตรวจจังหวะเสียงภายในระบบและที่เอาต์พุตจริง ตรวจภาพทั้งเฟรมและ cache ในงานหลายไฟล์ รวมถึงเปรียบเทียบ wgpu กับ native surface แยกการเตรียม Windows ออกจากผล build และทดสอบจริง คงสถานะ A.5 ระหว่างรอการตรวจรับ
+
+### ฐานเดิมก่อน A.5
 
 | สถานะ | หลักฐานและขอบเขต |
 |---|---|
@@ -13,7 +32,7 @@
 | ใช้งานได้ในต้นแบบ | Video Editor → Shooting, Reference Tracks, การเลือกสื่อตามเวลาและช่วง, Monitor ไกด์, Undo/Redo และการเก็บ shooting v1 แยกตาม Sequence สลับกลับ Editing ได้ |
 | ผลทดสอบก่อนล็อกงาน | TypeScript, build, check:shooting, check:production, check:generation, check:dec17, ชุดตรวจ Sequence/FFmpeg และ Chrome check:layers ผ่านในเครื่อง ใช้ fixture และ mock การทดสอบลากใช้ pointer จำลอง Chrome เคย timeout และผ่านเมื่อรันแยก |
 | สิ่งที่ยังต้องพิสูจน์ | การใช้งานจริงของผู้กำกับกับฉากห้านาที ความลื่นของ UI การซิงก์หลายไกด์ และเวลารอแต่ละส่วน ค่า p95 ประมาณ 0.073 ms ที่เคยวัดเป็นเฉพาะ resolver 40 แทร็ก 1,000 regions 200 seeks |
-| ยังไม่ได้ทำ | Native prototype, standalone build, hardware benchmark, Windows acceptance และการส่ง Reference Track เข้าโมเดลจริง การ Generate แบบเดิมยังเป็นทางเดิม |
+| ณ e94e92a ยังไม่ได้ทำ | Native prototype, standalone build, hardware benchmark, Windows acceptance และการส่ง Reference Track เข้าโมเดลจริง การ Generate แบบเดิมยังเป็นทางเดิม |
 
 เริ่มด้วย git status -sb, git log -3 --oneline, git show --stat 7d6b545 และ npm run check:shooting ตรวจว่าสำเนา repo มี commit นี้ก่อนทำงาน หาก HEAD ใหม่กว่าให้รักษางานต่อจากจุดนั้น ข้อมูลสื่อจริงและโปรเจกต์ไม่ได้อยู่ใน Git
 

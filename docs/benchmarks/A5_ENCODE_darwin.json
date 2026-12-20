@@ -1,0 +1,25 @@
+{
+  "cpu": "Apple M1",
+  "results": [
+    {
+      "encoder": "libx264",
+      "ms": 3521.289,
+      "bytes": 27029167
+    },
+    {
+      "encoder": "h264_videotoolbox",
+      "ms": 4497.571916999999,
+      "bytes": 43510253
+    },
+    {
+      "encoder": "h264_videotoolbox",
+      "ms": 4531.964083999999,
+      "bytes": 43510253
+    },
+    {
+      "encoder": "libx264",
+      "ms": 3183.469832999999,
+      "bytes": 27029167
+    }
+  ]
+}

@@ -1,0 +1,65 @@
+# MediaKie Desktop • local beta
+
+The web entry points and project schema remain available. Phase B stays on hold. Use synthetic or copied data for desktop QA. Keep the original web installation, its browser profile and the complete web data folder. Neither Git nor a metadata backup contains the media.
+
+## Mac build and smoke
+
+Use Apple Silicon, Command Line Tools, recent stable Rust with Cargo, Node 24, npm and FFmpeg with ffprobe. Build on the target architecture. A fresh checkout needs `npm ci`.
+
+```sh
+npm run desktop:prepare
+npm run desktop:test
+npx --no-install tauri build --bundles app
+APP="$PWD/src-tauri/target/release/bundle/macos/MediaKie.app"
+codesign --verify --deep --strict "$APP"
+node scripts/desktop/verify-package.mjs
+```
+
+The package verifier checks an isolated copy with a restricted PATH, Unicode folder names and both accepted and rejected synthetic imports. Smoke mode uses a disposable database and loopback port. It checks the service and waits for the application UI. Release builds contain a local Node runtime, compiled API, frontend, ffmpeg, ffprobe and their copied dynamic libraries. The package has an ad hoc local signature. Developer ID, notarization, third-party license review and distribution are pending.
+
+## Choosing playback
+
+On desktop, Live starts enabled. On Mac, turn on AVFoundation β in the editor to use the native monitor. This opt-in currently resets when the editor remounts. Straight cuts reuse the source composition for eligible head trims. Layered content uses a Metal-backed Core Image preview at up to 1280 × 720 landscape or 720 × 1280 portrait with AVFoundation audio mixing. This path includes speed, gaps, transforms, opacity, basic color, blur, fades, crossfade, wipe left and fade through black. It takes local files and up to 300 segments with at most eight concurrent layers in the Live plan.
+
+Check the editor's fallback message. For example, temperature correction routes to Live in the WebView. Audio boost above unity and titles use the existing FFmpeg preview. Turn Live off to compare an edit with the rendered preview. Hardware MP4 export is an independent opt-in and can fall back to software. Verify picture and sound against the exported file before delivery.
+
+## First import and rollback
+
+1. Stop the web and desktop applications. Finish active generation and exports. Save drafts to their intended project. The desktop WebView has its own local and session storage. Browser-only drafts and preferences and external environment files are not copied.
+2. Back up the full web data folder and browser profile separately. Keep provider credentials on the local machine. The import copies provider and job files if present. Normal startup can resume existing server activity. Do not keep both copies polling the same jobs.
+3. On first launch choose **Yes** to select the web data folder, then confirm the copy. **Cancel** exits before starting the server. **No** creates a fresh workspace and ends first-run import. An existing workspace opens directly. For unattended migration before first launch, run the executable with `--import-data` pointing at the source data directory. For example, from the project root on Mac after setting APP as above, run `"$APP/Contents/MacOS/mediakie" --import-data "$PWD/data"`. On Windows use `Start-Process -FilePath $exe -ArgumentList @('--import-data', '"C:\backup\data"') -Wait -PassThru` and verify exit code 0. An existing desktop data directory stops import. Keep any existing desktop workspace backed up separately. Do not delete it to make room.
+4. The host holds the desktop workspace lock. It stages projects, shared-library, model-manager.json, providers.json and generation-jobs.json, checks regular files, project IDs, production schema and Shooting metadata, probes local media streams and compares copied file hashes before renaming the staging folder. It omits derived caches. Source writes during copying are unsupported. Stream headers do not prove full decode. Missing files, linked paths or unsupported metadata need review.
+5. The Mac workspace is under `~/Library/Application Support/studio.mediakie.desktop` and Windows uses `%APPDATA%\studio.mediakie.desktop`. Confirm counts, timeline cuts, guide placement, media availability and named sequence switching on the copy. Save, quit, reopen and check the same sequence. Keep an independent backup before each upgrade.
+6. To roll back, close desktop, retain its complete workspace for any new edits, then start the original web version against the untouched source. Do not merge folders or overwrite revisions. Export new edits and media to a separate location for reconciliation. Project ZIP covers a project, not the full shared catalog.
+
+## Windows test kit • prepared, awaiting Windows
+
+Use Windows 10/11 x64 with WebView2, Visual Studio C++ build tools and Windows SDK, Rust MSVC, Node 24 x64, npm and self-contained static ffmpeg.exe and ffprobe.exe on PATH. FFMPEG_PATH and FFPROBE_PATH can point to the executables. Build with a local checkout without private data. Run `npm ci`, then `npm run desktop:windows`. The [PowerShell runner](../scripts/desktop/windows.ps1) builds NSIS, runs the fixture checks, starts a disposable copy outside the repo and prints installer hashes and GPU driver information. It does not install the package. Keep the log and docs/benchmarks/A5_EXPORT_win32.json.
+
+- Test the installer on a second clean machine without Node or FFmpeg on PATH. Record OS, GPU, driver, storage, RAM, power mode and display refresh rate. Test offline startup with WebView2 installed, quit, relaunch, duplicate launch and busy port 48361. Check for remaining Node and FFmpeg children after closing.
+- Perform first import on disposable data. Save Shooting, switch sequences, test revision conflicts, undo, autosave, close, reopen, upgrade and roll back. Check project ZIP, selection ZIP, delivery, Seed3D preview, Explorer reveal and downloads.
+- Play two clips with 24/25/30 fps, long GOP, VFR, muted guides, speed changes, gaps, transitions and overlays. Compare first/last frames, audio drift, cut points and thumbnails with exported reference. Record Direct3D/video decode activity separately from H.264 encoder choice. Recheck without acceleration and with Live off. Test 30 s, 5 min and 30 min sessions plus 4K.
+- Verify cancellation and retry, unavailable GPU, sleep/wake and reopening during an export. Record unsupported behavior. Approval needs real playback evidence and director review.
+
+## Repeat measurements
+
+Run after preparation. The web harness uses Chrome and a temporary project. Mac WebView and AV tests use a temporary copy of the built app with a benchmark script. Neither test imports real data. Close competing tests when measuring.
+
+```sh
+node scripts/desktop/baseline.mjs
+node scripts/desktop/baseline.mjs --direct
+node scripts/desktop/baseline.mjs --webview
+node scripts/desktop/baseline.mjs --native
+node scripts/desktop/baseline.mjs --editor
+node scripts/desktop/baseline.mjs --codecs
+node scripts/desktop/baseline.mjs --mix
+node scripts/desktop/baseline.mjs --endurance
+node scripts/desktop/baseline.mjs --filmstrip
+bash scripts/desktop/probe-mac.sh
+node scripts/desktop/accept.mjs --report
+node --import tsx scripts/desktop/encode-long.mjs
+```
+
+The filmstrip run imports four motion files into an isolated project. It visits 20 different ranges and then repeats them on a 120-clip timeline at one frame per tile. It checks source digits in actual JPEGs, scrolls rapidly for 60 animation callbacks and alternates the zoom extremes 20 times. The harness enables MK_TILE_METRICS only for this test. The endpoint reports aggregate counts only. During editing, a blurred previous image from the same source can appear while the detailed frame loads.
+
+Use MK_REPORT to redirect baseline runs. Save reruns separately from published evidence. The editor run includes UI timing and fallback checks. The codecs and mix runs inspect synthetic pixel labels or center color in a smoke-only output buffer. Endurance checks 200 seeks on a 30-minute timeline and plays a five-minute timeline in real time. Keep the machine awake. The poller measures the player clock and sampled video buffers. External display and audio latency require separate observation. See [measurement notes](benchmarks/A5_BASELINE.md) and [phase plan](NATIVE_DESKTOP_A5.md).
