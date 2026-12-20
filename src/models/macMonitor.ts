@@ -4,6 +4,7 @@ export type MonitorPosition = {
   label?: number;
   profile?: number[];
   rgb?: number[];
+  grid?: number[];
   droppedFrames?: number | null;
 };
 export function macMonitor() {

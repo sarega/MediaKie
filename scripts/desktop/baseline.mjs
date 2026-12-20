@@ -45,6 +45,11 @@ try {
     { length: 10 },
     (_, i) => 'drawbox=x=' + (32 + i * 48) + ":y=32:w=40:h=64:c=white:t=fill:enable='mod(floor(n/" + (1 << i) + "),2)'",
   );
+  if (process.argv.includes('--mix')) digits.push(
+    'drawbox=x=0:y=850:w=460:h=230:c=yellow:t=fill',
+    'drawbox=x=1590:y=0:w=330:h=550:c=cyan:t=fill',
+    'drawbox=x=360:y=250:w=300:h=160:c=lime:t=fill',
+  );
   if (!material) await exec(ffmpeg, [
     '-v',
     'error',
@@ -283,8 +288,21 @@ try {
         data.summary.observedFrames < 1)
     )
       throw Error('Endurance check incomplete or incorrect frame');
-    if (mix && Object.values(data.summary).some((row) => row.maxChannelError > 16 || row.wrongTime))
-      throw Error('Mixed output differs from FFmpeg');
+    if (mix) {
+      const counts = { opacity: 7, transform: 3, 'speed-gap': 8, crossfade: 6, wipe: 6, fadeblack: 7, color: 3 };
+      for (const [name, n] of Object.entries(counts)) {
+        const row = data.summary[name];
+        // Compare like-for-like AVFoundation output, retaining the WebKit center and edge checks.
+        if (row?.n !== n || row.wrongTime !== 0 || !(row.maxNativeMean <= 8 && row.maxNativeOutside <= 23 &&
+          row.maxChannelError <= 16 && row.maxOutside <= 23))
+          throw Error('Mixed output differs from FFmpeg: ' + name);
+        if (row.maxMean > 8) {
+          const message = 'WebKit color difference above 8/255: ' + name + ' ' + row.maxMean;
+          if (process.argv.includes('--strict-webkit')) throw Error(message);
+          console.warn(message);
+        }
+      }
+    }
     if (codecs && Object.values(data.summary).some((row) => row.misses || row.incorrectPixels || row.n !== 40))
       throw Error('Unexpected frame label or timestamp');
   } else {

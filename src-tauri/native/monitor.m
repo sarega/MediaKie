@@ -170,7 +170,7 @@ static void load(NSView *host,NSArray *clips) {
 
 // Only the isolated smoke process may request a frame label. The benchmark
 // embeds 10 white bits in synthetic media. Never lock a production pixel buffer.
-static int fixtureLabel(CVPixelBufferRef frame,int *rgb) {
+static int fixtureLabel(CVPixelBufferRef frame,int *rgb,uint8_t *grid,size_t capacity) {
     if(CVPixelBufferGetWidth(frame)<512 || CVPixelBufferGetHeight(frame)<96)return -1;
     OSType format=CVPixelBufferGetPixelFormatType(frame);
     BOOL luma=format==kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
@@ -185,6 +185,17 @@ static int fixtureLabel(CVPixelBufferRef frame,int *rgb) {
         if(pixels[50*stride+(luma?x:4*x+1)]>180)label|=1<<bit;
     }
     if(!luma){
+        // Compare every decoded pixel via normalized 64 x 36 tile means in smoke tests only.
+        if(capacity==64*36*3) {
+            size_t w=CVPixelBufferGetWidth(frame),h=CVPixelBufferGetHeight(frame);
+            for(size_t y=0;y<36;y++)for(size_t x=0;x<64;x++) {
+                size_t x0=x*w/64,x1=(x+1)*w/64,y0=y*h/36,y1=(y+1)*h/36;
+                size_t sum[3]={0},n=(x1-x0)*(y1-y0);
+                for(size_t j=y0;j<y1;j++)for(size_t i=x0;i<x1;i++)
+                    for(int c=0;c<3;c++)sum[c]+=pixels[j*stride+4*i+2-c];
+                for(int c=0;c<3;c++)grid[(y*64+x)*3+c]=(sum[c]+n/2)/n;
+            }
+        }
         uint8_t *center=pixels+CVPixelBufferGetHeight(frame)/2*stride+CVPixelBufferGetWidth(frame)/2*4;
         for(int c=0;c<3;c++)rgb[c]=center[2-c];
     }
@@ -214,7 +225,7 @@ static double repeatedSample(double display,double requested) {
 
 // Negative values indicate unavailable, pending, or failure. Presentation time is
 // observed from AVPlayerItemVideoOutput independently of the player's clock.
-double mk_monitor(void *raw, const char *json, double *pts, int *label) {
+double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t *grid, size_t capacity) {
     @autoreleasepool {
         if(!NSThread.isMainThread)return -3;
         NSView *host=(__bridge NSView *)raw;
@@ -249,7 +260,7 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label) {
         CMTime time=player.currentTime,display=kCMTimeInvalid;
         CVPixelBufferRef frame=[output copyPixelBufferForItemTime:time itemTimeForDisplay:&display];
         if(frame){
-            if(label&&inspect)*label=fixtureLabel(frame,label+1);
+            if(label&&inspect)*label=fixtureLabel(frame,label+1,grid,capacity);
             CVPixelBufferRelease(frame);
             if(CMTIME_IS_NUMERIC(display)){
                 double delay=CMTimeGetSeconds(CMTimeSubtract(time,display));

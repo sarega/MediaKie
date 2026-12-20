@@ -99,7 +99,14 @@ fn media(root: &Path, url: &str) -> Result<PathBuf, String> {
 extern "C" {
     fn mk_profile(values: *mut f64);
     fn mk_dropped_frames() -> i64;
-    fn mk_monitor(view: *mut c_void, json: *const c_char, pts: *mut f64, label: *mut i32) -> f64;
+    fn mk_monitor(
+        view: *mut c_void,
+        json: *const c_char,
+        pts: *mut f64,
+        label: *mut i32,
+        grid: *mut u8,
+        capacity: usize,
+    ) -> f64;
 }
 #[tauri::command]
 pub fn monitor(
@@ -199,11 +206,25 @@ pub fn monitor(
     } else {
         std::ptr::null_mut()
     };
+    let mut grid = if probe && message["grid"] == true {
+        vec![0u8; 64 * 36 * 3]
+    } else {
+        Vec::new()
+    };
     let command = CString::new(message.to_string()).map_err(|_| "Invalid message")?;
     let mut pts = -1.;
     // Synchronous Tauri commands run on the WebView thread. The native function
     // rejects off-main calls and never retains these borrowed pointers.
-    let time = unsafe { mk_monitor(view, command.as_ptr(), &mut pts, label_out) };
+    let time = unsafe {
+        mk_monitor(
+            view,
+            command.as_ptr(),
+            &mut pts,
+            label_out,
+            grid.as_mut_ptr(),
+            grid.len(),
+        )
+    };
     let mut response = if state.smoke && op == "status" && message["diagnostics"] == true {
         let drops = unsafe { mk_dropped_frames() };
         json!({"time":time,"pts":pts,"droppedFrames":(drops >= 0).then_some(drops)})
@@ -212,6 +233,9 @@ pub fn monitor(
     } else {
         json!({"time":time,"pts":pts})
     };
+    if !grid.is_empty() && label[0] >= 0 {
+        response["grid"] = json!(grid);
+    }
     if state.smoke && op == "status" && pts >= -0.0001 {
         let mut profile = [0.0; 6];
         unsafe { mk_profile(profile.as_mut_ptr()) };

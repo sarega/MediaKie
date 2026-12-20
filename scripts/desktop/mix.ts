@@ -3,6 +3,34 @@ import { directPlaybackPlan } from '../../src/models/directPlayback';
 import { emptyStudio, type ProductionSequence } from '../../src/models/assets';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+function compareGrid(pixels: Uint8ClampedArray | number[], grid?: number[]) {
+  if (grid?.length !== 64 * 36 * 3) throw Error('Missing native tile measurements');
+  let worstTile: number[] = [];
+  let total = 0, peak = 0, outside = 0;
+  for (let y = 0; y < 36; y++) for (let x = 0; x < 64; x++) {
+    const sums = [0, 0, 0];
+    if (Array.isArray(pixels)) {
+      for (let c = 0; c < 3; c++) sums[c] = pixels[3 * (64 * y + x) + c] * 400;
+    } else for (let j = 0; j < 20; j++) for (let i = 0; i < 20; i++) {
+      const offset = 4 * ((20 * y + j) * 1280 + 20 * x + i);
+      for (let c = 0; c < 3; c++) sums[c] += pixels[offset + c];
+    }
+    let worst = 0;
+    for (let c = 0; c < 3; c++) {
+      const delta = Math.abs(Math.round(sums[c] / 400) - grid[3 * (64 * y + x) + c]);
+      total += delta;
+      worst = Math.max(worst, delta);
+    }
+    if (worst > peak) {
+      const start = 3 * (64 * y + x);
+      worstTile = [x, y, ...sums.map((sum) => Math.round(sum / 400)), ...grid.slice(start, start + 3)];
+      peak = worst;
+    }
+    if (worst > 16) outside++;
+  }
+  return { mean: +(total / grid.length).toFixed(3), peak, outside, worstTile };
+}
+
 export async function mixTest() {
   const m = ((window as any).metrics = { step: 'mix', samples: {}, summary: {}, done: false, error: '' });
   const { projectId, assets } = (window as any).fixture;
@@ -74,9 +102,30 @@ export async function mixTest() {
       v.src = job.url;
       await ready;
       const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+      ctx.canvas.width = 1280;
+      ctx.canvas.height = 720;
+      if (v.videoWidth !== 1280 || v.videoHeight !== 720) throw Error('Unexpected export dimensions');
       const { layers } = directPlaybackPlan(sequence, assets);
       const clips = nativeSegments(layers, sequence.fps, sequence.ratio);
       if (!clips) throw Error('No native plan');
+      const read = async (frame: number) => {
+        await call('seek', { time: frame / 30 });
+        let state;
+        const t = performance.now();
+        do {
+          await sleep(6);
+          state = await call('status', { fixture: true, grid: true });
+          if (performance.now() - t > 5000) throw Error('No output for frame ' + frame);
+        } while (state.time < 0 || state.pts < 0);
+        if (!state.grid?.length) throw Error('Missing frame grid');
+        return state;
+      };
+      const reference = new Map<number, Awaited<ReturnType<typeof read>>>();
+      const rendered = [{ url: job.url, start: 0, duration: Math.round(v.duration * 30) / 30, offset: 0, audible: false }];
+      await call('open', { clips: rendered, fixture: true });
+      await call('rect', { x: 100, y: 100, w: 640, h: 360, viewport: innerWidth });
+      for (const frame of frames) reference.set(frame, await read(frame));
+      await call('close');
       await call('open', { clips, fixture: true });
       await call('rect', { x: 100, y: 100, w: 640, h: 360, viewport: innerWidth });
       const samples = [];
@@ -87,24 +136,25 @@ export async function mixTest() {
           v.onerror = () => bad(Error('Reference seek'));
           v.currentTime = time + 0.005;
         });
-        ctx.drawImage(v, v.videoWidth / 2, v.videoHeight / 2, 1, 1, 0, 0, 1, 1);
-        const ref = [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
-        await call('seek', { time });
-        let state;
-        const t = performance.now();
-        do {
-          await sleep(6);
-          state = await call('status', { fixture: true });
-          if (performance.now() - t > 5000) throw Error('No output for frame ' + frame);
-        } while (state.time < 0 || state.pts < 0);
+        ctx.drawImage(v, 0, 0);
+        const ref = [...ctx.getImageData(640, 360, 1, 1).data].slice(0, 3);
+        const state = await read(frame);
+        const exported = reference.get(frame)!;
+        const nativeTiles = compareGrid(exported.grid!, state.grid);
         const rgb = state.rgb!;
-        samples.push({ frame, pts: state.pts, ref, rgb, error: Math.max(...rgb.map((c, i) => Math.abs(c - ref[i]))) });
+        const tiles = compareGrid(ctx.getImageData(0, 0, 1280, 720).data, state.grid);
+        samples.push({ nativeTiles, exportPts: exported.pts, tiles, frame, pts: state.pts, ref, rgb, error: Math.max(...rgb.map((c, i) => Math.abs(c - ref[i]))) });
       }
       m.samples[name] = samples;
       m.summary[name] = {
         n: samples.length,
+        maxNativeMean: Math.max(...samples.map((s) => s.nativeTiles.mean)),
+        maxNativeOutside: Math.max(...samples.map((s) => s.nativeTiles.outside)),
+        maxMean: Math.max(...samples.map((s) => s.tiles.mean)),
+        maxTile: Math.max(...samples.map((s) => s.tiles.peak)),
+        maxOutside: Math.max(...samples.map((s) => s.tiles.outside)),
         maxChannelError: Math.max(...samples.map((s) => s.error)),
-        wrongTime: samples.filter((s) => Math.abs(s.pts * 30 - s.frame) > 0.1).length,
+        wrongTime: samples.filter((s) => Math.abs(s.pts * 30 - s.frame) > 0.1 || Math.abs(s.exportPts * 30 - s.frame) > 0.1).length,
       };
       v.removeAttribute('src');
       v.load();

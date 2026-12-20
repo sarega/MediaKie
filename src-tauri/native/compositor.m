@@ -108,7 +108,11 @@ static CIImage *blend(CIImage *canvas,CVPixelBufferRef src,NSDictionary *clip,do
     dispatch_async(queue, ^{ @autoreleasepool{
         if(key!=atomic_load(&self->epoch)){[request finishCancelledRequest];return;}
         MKInstruction *inst=(MKInstruction *)request.videoCompositionInstruction;
+        // A seek lands just inside the requested frame. Evaluate effects at
+        // the frame boundary so the seek bias cannot advance a wipe or fade.
+        int fps=[inst.layers.firstObject[@"style"][@"fps"] intValue];
         double t=CMTimeGetSeconds(request.compositionTime);
+        if(fps>0)t=floor(t*fps+1e-6)/fps;
         CGRect frame={CGPointZero,request.renderContext.size};
         CIImage *canvas=[[CIImage imageWithColor:CIColor.blackColor] imageByCroppingToRect:frame];
         for(NSDictionary *clip in inst.layers){
