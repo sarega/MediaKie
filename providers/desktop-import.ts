@@ -77,7 +77,7 @@ export async function importWorkspace(source: string, dest: string) {
     media++;
   }
   try {
-    for (const name of ['projects', 'shared-library', 'model-manager.json', 'providers.json', 'generation-jobs.json']) {
+    for (const name of ['projects', 'shared-library', 'archives', '.default-archived', 'model-manager.json', 'providers.json', 'generation-jobs.json']) {
       if (name === 'projects' || (await present(path.join(root, name)))) await copy(name);
     }
     for (const dir of await fs.readdir(path.join(stage, 'projects'), { withFileTypes: true })) {

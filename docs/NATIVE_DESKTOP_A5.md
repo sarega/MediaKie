@@ -10,7 +10,7 @@
 |---|---|---|
 | A.5.0 | วัด Chrome กับข้อมูลสังเคราะห์ 30 วินาทีและซูม layout 5 และ 30 นาที มีชุดตรวจเวลาและเลขเฟรม 24/25/30, VFR และ 4K บน Mac | ฉากจริง ไฟล์จากโมเดลและกล้องหลายต้นทาง |
 | A.5.1 | VideoToolbox → Metal แบบ offscreen, ตัวเลือก AVPlayerLayer ผ่าน Rust และ WebView | เทียบ wgpu, ตรวจการแสดงผลจริงและ copy ภายใน |
-| A.5.2 | สร้าง Tauri app พร้อม Node/FFmpeg, lock, session เฉพาะแอป, มีตัวเลือกคัดลอกตอนเปิดครั้งแรกพร้อม checksum | ตรวจการเปิดและสลับ Sequence ด้วยผู้ใช้จริง รวม browser draft |
+| A.5.2 | สร้าง Tauri app พร้อม Node/FFmpeg, lock, session เฉพาะแอป, มีตัวเลือกคัดลอกตอนเปิดครั้งแรกพร้อม checksum ชุดทดสอบยืนยันว่า Project Archives และสถานะ Default Project ถูกคัดลอกด้วย | ตรวจการเปิดและสลับ Sequence ด้วยผู้ใช้จริง รวม browser draft |
 | A.5.3–4 | จำกัด decoder ที่ใช้งาน, pre-roll, รวมคิวภาพย่อใกล้กันตาม viewport, ลง cache แยกภาพหยาบและภาพตรงเวลา ตรวจเลขเฟรมในภาพ 200 จุดผ่าน [ชุดสังเคราะห์](benchmarks/A5_CODECS.json) | [ภาพย่อ](benchmarks/A5_FILMSTRIP.json) ถูก 840 จุด โหลดครบ p95 230 ms ต้องเร่งภาพแรก, 4K และตรวจ RAM/GPU รวม |
 | A.5.5–6 | Live เปิดเริ่มต้น, AVFoundation β เลือกเปิดบน Mac ใช้ AVPlayerLayer สำหรับคลิปเรียงและ Metal สำหรับชั้นภาพที่รองรับพร้อมผสมเสียง มี WebView และ FFmpeg สำรอง ตรวจเทียบ export [7 กรณี 40 จุด](benchmarks/A5_MIX.json) | [เล่นครบ 5 นาทีและ seek 30 นาที](benchmarks/A5_ENDURANCE.json) แล้ว ตรวจเฉลี่ยสีครบเฟรม 2,304 บริเวณต่อเฟรมแล้ว ยังต้องตรวจสีขาวดำใน WebKit เสียงจริง drift และเร่ง Play จาก p95 169 ms ให้ถึง 150 ms |
 | A.5.7 | [MP4 Standard/High, VideoToolbox และ ProRes LT](benchmarks/A5_EXPORT_darwin.json) ผ่านบน Mac ตรวจยกเลิก ปิดปกติ และหยุดโปรเซสระหว่างสร้างคลิป เปิดใหม่แล้วสั่งส่งออกซ้ำได้ 60 เฟรม | ตรวจกรณีไฟดับระหว่างบันทึก Library คุณภาพระดับโปรดักชัน และ Windows |

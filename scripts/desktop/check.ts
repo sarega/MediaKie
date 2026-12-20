@@ -13,6 +13,9 @@ async function check() {
       dest = path.join(temp, 'data');
     const project = path.join(source, 'projects', 'default');
     await fs.mkdir(path.join(project, 'library'), { recursive: true });
+    await fs.mkdir(path.join(source, 'archives'));
+    await fs.writeFile(path.join(source, 'archives', 'saved-project.zip'), 'archived project bytes');
+    await fs.writeFile(path.join(source, '.default-archived'), '1');
     await fs.writeFile(path.join(project, 'project.json'), JSON.stringify({ id: 'default' }));
     const studio = emptyStudio();
     studio.sequence.shooting = { version: 1, fps: 24, durationFrames: 7200, tracks: [] };
@@ -35,6 +38,8 @@ async function check() {
     await fs.writeFile(file, metadata);
     assert.equal((await importWorkspace(source, dest)).projects, 1);
     assert.equal(await fs.readFile(path.join(dest, 'projects/default/production.json'), 'utf8'), metadata);
+    assert.equal(await fs.readFile(path.join(dest, 'archives/saved-project.zip'), 'utf8'), 'archived project bytes');
+    assert.equal(await fs.readFile(path.join(dest, '.default-archived'), 'utf8'), '1');
     await assert.rejects(importWorkspace(source, dest), /already exists/);
     await fs.writeFile(path.join(dest, 'projects/default/production.json'), 'edited');
     assert.equal(await fs.readFile(file, 'utf8'), metadata);
