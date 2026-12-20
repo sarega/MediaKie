@@ -48,7 +48,7 @@ fn lock_home(home: &Path) -> io::Result<File> {
         .truncate(false)
         .open(home.join("desktop.lock"))?;
     lock.try_lock()
-        .map_err(|_| io::Error::other("This Kai Media Studio workspace is already open"))?;
+        .map_err(|_| io::Error::other("This Kai Media Studio workspace is already open. Close the other copy and reopen the app."))?;
     Ok(lock)
 }
 fn launch(runtime: &Path, home: &Path, port: u16, lock: File) -> io::Result<(Service, String)> {
@@ -172,7 +172,7 @@ fn main() {
                 std::process::exit(if result.is_ok() { 0 } else { 1 });
             }
             if !smoke {
-                match workspace::prepare(&home, &runtime, workspace::prompt) {
+                match workspace::first_run(&home, &runtime) {
                     Ok(true) => {}
                     Ok(false) => std::process::exit(0),
                     Err(error) => {
@@ -266,7 +266,9 @@ mod tests {
             .local_addr()
             .unwrap()
             .port();
-        let (service, key) = launch(&runtime, &dir, port, lock_home(&dir).unwrap()).unwrap();
+        let lock = lock_home(&dir).unwrap();
+        assert!(workspace::prepare(&dir, &runtime, || workspace::Choice::Empty).unwrap());
+        let (service, key) = launch(&runtime, &dir, port, lock).unwrap();
         assert!(lock_home(&dir).is_err());
         let request = |path: &str, cookie: &str| {
             let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();

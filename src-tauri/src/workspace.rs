@@ -25,6 +25,40 @@ pub fn prepare(home: &Path, runtime: &Path, choose: impl FnOnce() -> Choice) -> 
     }
 }
 
+fn has_projects(path: &Path) -> io::Result<bool> {
+    let projects = path.join("projects");
+    match fs::metadata(&projects) {
+        Ok(meta) => Ok(meta.is_dir()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(io::Error::new(
+            e.kind(),
+            format!("Cannot access {}: {e}", projects.display()),
+        )),
+    }
+}
+
+// The picker always shows the resolved workspace before copying. CLI paths stay exact.
+fn selected_workspace(path: &Path) -> io::Result<PathBuf> {
+    if has_projects(path)? {
+        return Ok(path.to_owned());
+    }
+    if path
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("projects"))
+    {
+        if let Some(parent) = path.parent().filter(|parent| parent.parent().is_some()) {
+            if has_projects(parent)? {
+                return Ok(parent.to_owned());
+            }
+        }
+    }
+    let data = path.join("data");
+    if has_projects(&data)? {
+        return Ok(data);
+    }
+    Err(io::Error::other(format!("No workspace found in {}. Choose the data folder containing projects, or its projects folder. For a new installation choose No on the welcome screen.", path.display())))
+}
+
 pub fn copy(home: &Path, runtime: &Path, path: &Path) -> io::Result<()> {
     if home.join("data").try_exists()? {
         return Err(io::Error::other(
@@ -32,7 +66,7 @@ pub fn copy(home: &Path, runtime: &Path, path: &Path) -> io::Result<()> {
         ));
     }
     let source = fs::canonicalize(path)?;
-    if !source.join("projects").is_dir() {
+    if !has_projects(&source)? {
         return Err(io::Error::other(
             "Choose the data folder that contains projects.",
         ));
@@ -72,29 +106,65 @@ pub fn copy(home: &Path, runtime: &Path, path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub fn prompt() -> Choice {
-    let answer=MessageDialog::new().set_title("Welcome to Kai Media Studio")
+fn prompt() -> Choice {
+    loop {
+        let answer = MessageDialog::new().set_title("Welcome to Kai Media Studio")
         .set_description("Copy an existing Kai Media Studio (MediaKie) web workspace?\n\nYes — choose the data folder containing projects and shared-library. Your original stays in place.\nNo — start with an empty desktop workspace. First-run import will no longer be available.\nCancel — quit without setting up a workspace.")
         .set_buttons(MessageButtons::YesNoCancel).show();
-    match answer {
-        MessageDialogResult::Yes => {
-            let Some(path) = FileDialog::new()
-                .set_title("Choose Kai Media Studio data folder")
-                .pick_folder()
-            else {
-                return Choice::Quit;
-            };
-            let confirm=MessageDialog::new().set_title("Copy and verify workspace?")
+        match answer {
+            MessageDialogResult::Yes => {
+                let Some(path) = FileDialog::new()
+                    .set_title("Choose Kai Media Studio data folder")
+                    .pick_folder()
+                else {
+                    return Choice::Quit;
+                };
+                let path = match selected_workspace(&path) {
+                    Ok(source) => source,
+                    Err(error) => {
+                        if retry(&error) {
+                            continue;
+                        }
+                        return Choice::Quit;
+                    }
+                };
+                let confirm = MessageDialog::new().set_title("Copy and verify workspace?")
                 .set_description(format!("Copy from {}\n\nSave browser drafts, finish jobs and close the web app first. Media, projects, saved provider settings and job history will be copied to this computer. Browser-only drafts stay in the browser.\n\nCopying and checking media can take several minutes. The editor will open when verification finishes.",path.display()))
                 .set_buttons(MessageButtons::OkCancel).show();
-            if confirm == MessageDialogResult::Ok {
-                Choice::Copy(path)
-            } else {
-                Choice::Quit
+                return if confirm == MessageDialogResult::Ok {
+                    Choice::Copy(path)
+                } else {
+                    Choice::Quit
+                };
             }
+            MessageDialogResult::No => return Choice::Empty,
+            _ => return Choice::Quit,
         }
-        MessageDialogResult::No => Choice::Empty,
-        _ => Choice::Quit,
+    }
+}
+
+fn retry(error: &io::Error) -> bool {
+    MessageDialog::new()
+        .set_level(MessageLevel::Error)
+        .set_title("Cannot import workspace")
+        .set_description(format!(
+            "{error}\n\nChoose OK to return to setup or Cancel to quit."
+        ))
+        .set_buttons(MessageButtons::OkCancel)
+        .show()
+        == MessageDialogResult::Ok
+}
+
+pub fn first_run(home: &Path, runtime: &Path) -> io::Result<bool> {
+    loop {
+        match prepare(home, runtime, prompt) {
+            Err(error) if !home.join("data").try_exists()? => {
+                if !retry(&error) {
+                    return Ok(false);
+                }
+            }
+            result => return result,
+        }
     }
 }
 
@@ -102,8 +172,28 @@ pub fn report(error: &io::Error) {
     MessageDialog::new()
         .set_level(MessageLevel::Error)
         .set_title("Kai Media Studio could not open the workspace")
-        .set_description(format!(
-            "{error}\n\nClose any other running copy and reopen Kai Media Studio to retry."
-        ))
+        .set_description(error.to_string())
         .show();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picker_resolves_common_folders_without_creating_data() {
+        let dir = std::env::temp_dir().join(format!("kai-picker-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let data = dir.join("data");
+        assert!(selected_workspace(&dir).is_err());
+        assert!(!data.exists());
+        let projects = data.join("projects");
+        let child = projects.join("ทดสอบ");
+        fs::create_dir_all(&child).unwrap();
+        for path in [&dir, &data, &projects] {
+            assert_eq!(selected_workspace(path).unwrap(), data);
+        }
+        assert!(selected_workspace(&child).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

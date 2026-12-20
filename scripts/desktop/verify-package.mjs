@@ -39,6 +39,9 @@ try {
   const meta = join(project, 'project.json');
   const original = JSON.stringify({ id: 'default', name: 'Sample' });
   await writeFile(meta, original);
+  // CLI imports require an exact source. Only the interactive picker can confirm a resolved parent.
+  await assert.rejects(run('--import-data', join(source, 'projects')), (error) =>
+    error.code === 1 && (!mac || error.stderr.includes('Choose the data folder that contains projects')));
   await run('--import-data', source);
   assert.equal(await readFile(meta, 'utf8'), original);
   await writeFile(join(project, 'production.json'), JSON.stringify({ schemaVersion: 99, revision: 1, assets: [] }));
