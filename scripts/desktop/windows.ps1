@@ -18,17 +18,9 @@ Invoke-MediaKieCheck 'node' @('--import','tsx','scripts/desktop/check.ts')
 Invoke-MediaKieCheck 'cargo' @('test','--manifest-path','src-tauri/Cargo.toml','--locked')
 Invoke-MediaKieCheck 'node' @('scripts/desktop/accept.mjs','--report')
 Invoke-MediaKieCheck '.\node_modules\.bin\tauri.cmd' @('build','--bundles','nsis')
-$testRoot = Join-Path ([IO.Path]::GetTempPath()) ('mk-test-' + [guid]::NewGuid())
-New-Item -ItemType Directory -Path $testRoot | Out-Null
-try {
-    Copy-Item 'src-tauri/target/release/mediakie.exe' $testRoot
-    Copy-Item 'src-tauri/runtime' $testRoot -Recurse
-    $exe = Join-Path $testRoot 'mediakie.exe'
-    $test = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -WorkingDirectory $testRoot -PassThru -Wait
-    if ($test.ExitCode -ne 0) { throw "WebView2 smoke test failed with $($test.ExitCode)" }
-    Get-ChildItem 'src-tauri/target/release/bundle/nsis/*.exe' | Get-FileHash -Algorithm SHA256
-    Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion
-    Write-Output 'Runtime smoke passed. Complete the manual installation and GPU checks separately.'
-} finally {
-    Remove-Item -LiteralPath $testRoot -Recurse -Force
-}
+Invoke-MediaKieCheck 'node' @('scripts/desktop/verify-package.mjs')
+$installers = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis/*.exe' -File)
+if ($installers.Count -eq 0) { throw 'No NSIS installer found.' }
+$installers | Get-FileHash -Algorithm SHA256
+Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion
+Write-Output 'Runtime smoke passed. Complete the manual installation and GPU checks separately.'

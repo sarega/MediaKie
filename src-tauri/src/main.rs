@@ -15,6 +15,7 @@ use tauri::{webview::NewWindowResponse, Manager, WebviewUrl, WebviewWindowBuilde
 
 #[cfg(target_os = "macos")]
 mod monitor;
+mod workspace;
 const PORT: u16 = 48361;
 fn executable(runtime: &Path, name: &str) -> PathBuf {
     runtime.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
@@ -50,8 +51,7 @@ fn lock_home(home: &Path) -> io::Result<File> {
         .map_err(|_| io::Error::other("This MediaKie workspace is already open"))?;
     Ok(lock)
 }
-fn launch(runtime: &Path, home: &Path, port: u16) -> io::Result<(Service, String)> {
-    let lock = lock_home(home)?;
+fn launch(runtime: &Path, home: &Path, port: u16, lock: File) -> io::Result<(Service, String)> {
     let mut command = Command::new(executable(runtime, "node"));
     command
         .arg(runtime.join("server.cjs"))
@@ -151,25 +151,41 @@ fn main() {
             } else {
                 app.path().app_data_dir()?
             };
-            if let Some(source) = std::env::args_os()
-                .skip_while(|arg| arg != "--import-data")
-                .nth(1)
-            {
-                let _lock = lock_home(&home)?;
-                let result = Command::new(executable(&runtime, "node"))
-                    .arg(runtime.join("server.cjs"))
-                    .arg("--import-data")
-                    .arg(fs::canonicalize(source)?)
-                    .env_remove("NODE_OPTIONS")
-                    .env_remove("NODE_PATH")
-                    .env("MEDIAKIE_DESKTOP", "1")
-                    .env("NODE_ENV", "production")
-                    .env("FFPROBE_PATH", executable(&runtime, "ffprobe"))
-                    .current_dir(&home)
-                    .status()?;
-                std::process::exit(result.code().unwrap_or(1));
+            let lock = lock_home(&home).unwrap_or_else(|err| {
+                if !smoke {
+                    workspace::report(&err);
+                }
+                std::process::exit(1)
+            });
+            if let Some(index) = std::env::args_os().position(|arg| arg == "--import-data") {
+                let result = std::env::args_os()
+                    .nth(index + 1)
+                    .ok_or_else(|| io::Error::other("Missing import path"))
+                    .and_then(|source| workspace::copy(&home, &runtime, Path::new(&source)));
+                if let Err(error) = &result {
+                    eprintln!("Import stopped {error}");
+                }
+                drop(lock);
+                if smoke {
+                    let _ = fs::remove_dir_all(&home);
+                }
+                std::process::exit(if result.is_ok() { 0 } else { 1 });
             }
-            let (service, key) = launch(&runtime, &home, port)?;
+            if !smoke {
+                match workspace::prepare(&home, &runtime, workspace::prompt) {
+                    Ok(true) => {}
+                    Ok(false) => std::process::exit(0),
+                    Err(error) => {
+                        workspace::report(&error);
+                        std::process::exit(1);
+                    }
+                }
+            }
+            let (service, key) = launch(&runtime, &home, port, lock).inspect_err(|error| {
+                if !smoke {
+                    workspace::report(error);
+                }
+            })?;
             #[cfg(target_os = "macos")]
             app.manage(monitor::Surface {
                 smoke,
@@ -250,8 +266,8 @@ mod tests {
             .local_addr()
             .unwrap()
             .port();
-        let (service, key) = launch(&runtime, &dir, port).unwrap();
-        assert!(launch(&runtime, &dir, port).is_err());
+        let (service, key) = launch(&runtime, &dir, port, lock_home(&dir).unwrap()).unwrap();
+        assert!(lock_home(&dir).is_err());
         let request = |path: &str, cookie: &str| {
             let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
             write!(stream,"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n").unwrap();
@@ -277,6 +293,30 @@ mod tests {
         drop(service);
         assert!(TcpListener::bind(("127.0.0.1", port)).is_ok());
         assert!(dir.join("data/projects/default/project.json").is_file());
+        let dest = dir.join("Desktop copy");
+        let source = dir.join("data");
+        let lock = lock_home(&dest).unwrap();
+        assert!(!workspace::prepare(&dest, &runtime, || workspace::Choice::Quit).unwrap());
+        assert!(
+            workspace::prepare(&dest, &runtime, || workspace::Choice::Copy(dir.clone())).is_err()
+        );
+        assert!(!dest.join("data").exists());
+        assert!(
+            workspace::prepare(&dest, &runtime, || workspace::Choice::Copy(source.clone()))
+                .unwrap()
+        );
+        assert!(workspace::prepare(&dest, &runtime, || panic!("asked again on relaunch")).unwrap());
+        assert!(workspace::copy(&dest, &runtime, &source).is_err());
+        let copy_file = dest.join("data/projects/default/project.json");
+        let original = fs::read(source.join("projects/default/project.json")).unwrap();
+        assert_eq!(fs::read(&copy_file).unwrap(), original);
+        let (reopened, _) = launch(&runtime, &dest, port, lock).unwrap();
+        drop(reopened);
+        fs::write(copy_file, b"independent").unwrap();
+        assert_eq!(
+            fs::read(source.join("projects/default/project.json")).unwrap(),
+            original
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 }
