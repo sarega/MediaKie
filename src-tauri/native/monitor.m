@@ -21,7 +21,21 @@ static BOOL playing, failed, seeking, refreshed;
 static atomic_uint_fast64_t generation;
 static uint64_t seekID;
 static double completedAt;
+static double seekBegan,playBegan,firstStale;
+static int staleLabel;
 static dispatch_queue_t work;
+
+// Snapshot the native clock at the observation. Never subtract a browser
+// timestamp from CACurrentMediaTime. Called only for smoke measurements.
+void mk_profile(double *values) {
+    double now=CACurrentMediaTime();
+    values[0]=completedAt>=seekBegan?(completedAt-seekBegan)*1000:-1;
+    values[1]=(now-completedAt)*1000;
+    values[2]=playBegan>0?(now-playBegan)*1000:-1;
+    values[3]=refreshed;
+    values[4]=firstStale;
+    values[5]=staleLabel;
+}
 
 // Local assets do not always produce an access log. Do not report missing
 // telemetry as zero dropped frames.
@@ -54,6 +68,7 @@ static void seek(void) {
     if (!player.currentItem) return;
     [player pause];
     seeking=YES;refreshed=NO;
+    seekBegan=CACurrentMediaTime();playBegan=0;firstStale=-1;staleLabel=-1;
     uint64_t key=++seekID;
     [player seekToTime:at(target+lead+.001) toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:^(BOOL ok){
         if (key!=seekID) return;
@@ -88,9 +103,10 @@ static AVComposition *compose(NSArray *clips) {
 }
 
 extern AVPlayerItem *mkMixedItem(NSArray *clips);
-static BOOL inspect;
+static BOOL inspect,lumaProbe;
 static AVPlayerItemVideoOutput *newOutput(void){
-    NSDictionary *format=inspect?@{(NSString *)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA)}:nil;
+    OSType formatType=lumaProbe?kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange:kCVPixelFormatType_32BGRA;
+    NSDictionary *format=inspect?@{(NSString *)kCVPixelBufferPixelFormatTypeKey:@(formatType)}:nil;
     return [[AVPlayerItemVideoOutput alloc]initWithPixelBufferAttributes:format];
 }
 
@@ -176,6 +192,26 @@ static int fixtureLabel(CVPixelBufferRef frame,int *rgb) {
     return label;
 }
 
+// Straight cuts can reuse the same file and source sample in multiple places.
+// Map the actual display PTS back through the two edits. Accept only an exact
+// match (within two 60 kHz ticks) to the requested sample in the second edit.
+// Never apply this to a mix, a neighbouring frame or an unrelated file.
+static double repeatedSample(double display,double requested) {
+    NSDictionary *origin=nil,*destination=nil;
+    const double epsilon=2./60000.;
+    for(NSDictionary *clip in recipe){
+        double begin=[clip[@"offset"] doubleValue];
+        double end=begin+[clip[@"duration"] doubleValue];
+        if(display>=begin-epsilon && display<end-epsilon)origin=clip;
+        if(requested>=begin-epsilon && requested<end-epsilon)destination=clip;
+    }
+    if(!origin || !destination || origin==destination || ![origin[@"file"] isEqual:destination[@"file"]])
+        return NAN;
+    double sample=display-[origin[@"offset"] doubleValue]+[origin[@"start"] doubleValue];
+    double mapped=sample-[destination[@"start"] doubleValue]+[destination[@"offset"] doubleValue];
+    return fabs(mapped-requested)<=epsilon?mapped:NAN;
+}
+
 // Negative values indicate unavailable, pending, or failure. Presentation time is
 // observed from AVPlayerItemVideoOutput independently of the player's clock.
 double mk_monitor(void *raw, const char *json, double *pts, int *label) {
@@ -185,7 +221,11 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label) {
         NSDictionary *m=[NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:json length:strlen(json)] options:0 error:NULL];
         NSString *op=m[@"op"];
         if([op isEqual:@"close"]){reset();return -1;}
-        if([op isEqual:@"open"]){inspect=[m[@"inspect"] boolValue];load(host,m[@"clips"]);}
+        if([op isEqual:@"open"]){
+            inspect=[m[@"inspect"] boolValue];
+            lumaProbe=inspect&&[m[@"lumaProbe"] boolValue];
+            load(host,m[@"clips"]);
+        }
         if(!monitor)return -1;
         if([op isEqual:@"rect"]){
             CGFloat sx=host.bounds.size.width/[m[@"viewport"] doubleValue];
@@ -198,6 +238,7 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label) {
         if([op isEqual:@"seek"]){
             target=[m[@"time"] doubleValue];seek();
         }else if([op isEqual:@"play"]){
+            playBegan=CACurrentMediaTime();
             playing=YES;
             if(player.currentItem)[player playImmediatelyAtRate:1];
         }else if([op isEqual:@"pause"]){
@@ -219,6 +260,17 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label) {
                 BOOL composed=player.currentItem.videoComposition!=nil;
                 double limit=composed?CMTimeGetSeconds(player.currentItem.videoComposition.frameDuration)-.0002:.25;
                 if(!playing && (delay>limit || delay<-.002)){
+                    if(firstStale==-1) {
+                        firstStale=CMTimeGetSeconds(display)-lead;
+                        if(label&&inspect)staleLabel=*label;
+                    }
+                    if(!composed) {
+                        double mapped=repeatedSample(CMTimeGetSeconds(display),target+lead);
+                        if(isfinite(mapped)){
+                            *pts=mapped-lead;
+                            return MAX(0,CMTimeGetSeconds(time)-lead);
+                        }
+                    }
                     if(CACurrentMediaTime()-completedAt<.025)return -2;
                     if(!refreshed){
                         refreshed=YES;

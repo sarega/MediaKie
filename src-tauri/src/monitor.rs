@@ -18,6 +18,7 @@ struct Segment {
     duration: f64,
     offset: f64,
     audible: bool,
+    retimed: Option<String>,
     style: Option<Value>,
 }
 
@@ -96,6 +97,7 @@ fn media(root: &Path, url: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 extern "C" {
+    fn mk_profile(values: *mut f64);
     fn mk_dropped_frames() -> i64;
     fn mk_monitor(view: *mut c_void, json: *const c_char, pts: *mut f64, label: *mut i32) -> f64;
 }
@@ -152,7 +154,20 @@ pub fn monitor(
                     resolved.insert(c.url.clone(), media(&state.data, &c.url)?);
                 }
                 let file = &resolved[&c.url];
-                entries.push(json!({"file":file,"start":c.start,"duration":c.duration,"offset":c.offset,"audible":c.audible,"style":c.style}));
+                let audio = if let Some(key) = c.retimed {
+                    let stem = key.strip_suffix(".wav").ok_or("Invalid audio cache")?;
+                    if stem.len() != 64 || !stem.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return Err("Invalid audio key".into());
+                    }
+                    let path = state.data.join("desktop-audio").join(key);
+                    if !path.is_file() || path.canonicalize().ok().as_ref() != Some(&path) {
+                        return Err("Missing cached audio".into());
+                    }
+                    Some(path)
+                } else {
+                    None
+                };
+                entries.push(json!({"file":file,"audioFile":audio,"start":c.start,"duration":c.duration,"offset":c.offset,"audible":c.audible,"style":c.style}));
             }
             message["clips"] = json!(entries);
             *owner = token;
@@ -189,14 +204,18 @@ pub fn monitor(
     // Synchronous Tauri commands run on the WebView thread. The native function
     // rejects off-main calls and never retains these borrowed pointers.
     let time = unsafe { mk_monitor(view, command.as_ptr(), &mut pts, label_out) };
-    Ok(
-        if state.smoke && op == "status" && message["diagnostics"] == true {
-            let drops = unsafe { mk_dropped_frames() };
-            json!({"time":time,"pts":pts,"droppedFrames":(drops >= 0).then_some(drops)})
-        } else if probe {
-            json!({"time":time,"pts":pts,"label":label[0],"rgb":&label[1..]})
-        } else {
-            json!({"time":time,"pts":pts})
-        },
-    )
+    let mut response = if state.smoke && op == "status" && message["diagnostics"] == true {
+        let drops = unsafe { mk_dropped_frames() };
+        json!({"time":time,"pts":pts,"droppedFrames":(drops >= 0).then_some(drops)})
+    } else if probe {
+        json!({"time":time,"pts":pts,"label":label[0],"rgb":&label[1..]})
+    } else {
+        json!({"time":time,"pts":pts})
+    };
+    if state.smoke && op == "status" && pts >= -0.0001 {
+        let mut profile = [0.0; 6];
+        unsafe { mk_profile(profile.as_mut_ptr()) };
+        response["profile"] = json!(profile.map(|v| (v * 1000.).round() / 1000.));
+    }
+    Ok(response)
 }

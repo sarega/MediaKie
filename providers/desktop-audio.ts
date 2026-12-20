@@ -1,0 +1,153 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import path from 'node:path';
+import fs from 'node:fs/promises';
+import type { Express } from 'express';
+import { tempo } from './tempo';
+const run = promisify(execFile);
+const budget = 512 * 1024 * 1024;
+export function installRetime(app: Express, home: string, resolve: (url: string) => string | null) {
+  const dir = path.join(home, 'desktop-audio');
+  let queue = Promise.resolve();
+  app.post('/api/desktop/retime', async (req, res) => {
+    const entries = req.body?.entries;
+    if (
+      !Array.isArray(entries) ||
+      !entries.length ||
+      entries.length > 300 ||
+      !entries.every(
+        (e) =>
+          typeof e?.url === 'string' &&
+          Number.isFinite(e.start) &&
+          e.start >= 0 &&
+          Number.isFinite(e.rate) &&
+          e.rate >= 0.25 &&
+          e.rate <= 4 &&
+          Number.isFinite(e.duration) &&
+          e.duration > 0 &&
+          e.start + e.rate * e.duration <= 86400,
+      ) ||
+      entries.reduce((n, e) => n + e.duration * 192000 + 4096, 0) > budget
+    )
+      return res.sendStatus(400);
+    const cancel = new AbortController();
+    res.once('close', () => cancel.abort());
+    const { signal } = cancel;
+    // One audio render at a time. Reuse across gain, color, position and zoom edits.
+    const work = queue.then(async () => {
+      signal.throwIfAborted();
+      await fs.mkdir(dir, { recursive: true });
+      if ((await fs.lstat(dir)).isSymbolicLink()) throw Error('Linked cache');
+      const cached = new Map<string, { size: number; at: number }>();
+      let bytes = 0;
+      for (const name of await fs.readdir(dir)) {
+        if (!/^[0-9a-f]{64}\.wav$/.test(name)) continue;
+        const stat = await fs.lstat(path.join(dir, name));
+        if (!stat.isFile()) continue;
+        cached.set(name, { size: stat.size, at: stat.mtimeMs });
+        bytes += stat.size;
+      }
+      const keys: (string | null)[] = [];
+      for (const { url, start, rate, duration } of entries) {
+        signal.throwIfAborted();
+        const source = resolve(url);
+        if (!source || !/\.(mp4|m4v|mov)$/i.test(source)) throw Error('Invalid source');
+        const stat = await fs.lstat(source);
+        if (!stat.isFile()) throw Error('Invalid source');
+        const key =
+          createHash('sha256')
+            .update(JSON.stringify(['speed-v1', source, stat.mtimeMs, stat.size, start, rate, duration]))
+            .digest('hex') + '.wav';
+        const output = path.join(dir, key);
+        if (cached.has(key)) {
+          const now = new Date();
+          await fs.utimes(output, now, now);
+          keys.push(key);
+          continue;
+        }
+        const options = { signal, windowsHide: true, timeout: 60000 };
+        const { stdout } = await run(
+          process.env.FFPROBE_PATH || 'ffprobe',
+          [
+            '-v',
+            'error',
+            '-protocol_whitelist',
+            'file,pipe',
+            '-select_streams',
+            'a:0',
+            '-show_entries',
+            'stream=index',
+            '-of',
+            'csv=p=0',
+            source,
+          ],
+          options,
+        );
+        if (!stdout.trim()) {
+          keys.push(null);
+          continue;
+        }
+        for (const [name, entry] of [...cached].sort((a, b) => a[1].at - b[1].at)) {
+          if (bytes + duration * 192000 + 4096 <= budget) break;
+          if (keys.includes(name)) continue;
+          await fs.unlink(path.join(dir, name));
+          bytes -= entry.size;
+          cached.delete(name);
+        }
+        const temp = path.join(dir, randomUUID() + '.wav');
+        try {
+          await run(
+            process.env.FFMPEG_PATH || 'ffmpeg',
+            [
+              '-v',
+              'error',
+              '-nostdin',
+              '-ss',
+              String(start),
+              '-t',
+              String(rate * duration),
+              '-protocol_whitelist',
+              'file,pipe',
+              '-i',
+              source,
+              '-vn',
+              '-map',
+              '0:a:0',
+              '-af',
+              'atrim=duration=' + rate * duration + ',asetpts=PTS-STARTPTS,' + tempo(rate) + 'apad',
+              '-ar',
+              '48000',
+              '-ac',
+              '2',
+              '-t',
+              String(duration),
+              '-c:a',
+              'pcm_s16le',
+              temp,
+            ],
+            options,
+          );
+          signal.throwIfAborted();
+          await fs.rename(temp, output);
+          const size = (await fs.stat(output)).size;
+          cached.set(key, { size, at: Date.now() });
+          bytes += size;
+          keys.push(key);
+        } finally {
+          await fs.unlink(temp).catch(() => {});
+        }
+      }
+      return keys;
+    });
+    queue = work.then(
+      () => {},
+      () => {},
+    );
+    try {
+      res.json({ keys: await work });
+    } catch {
+      if (!res.destroyed) res.sendStatus(422);
+    }
+  });
+}

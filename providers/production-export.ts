@@ -1,3 +1,4 @@
+import {tempo} from './tempo';
 import {liveMatch} from './live-match';
 import {writeArchive} from './portable-zip';
 import type {Express} from 'express';
@@ -161,6 +162,10 @@ export function installProductionExport(app:Express,d:Dependencies) {
     });
     const prores=job.profile==='prores-lt', high=job.profile==='high';
     const ext=prores?'mov':'mp4', audioCodec=prores?'pcm_s24le':'aac';
+    // AAC priming and padding accumulate when independently encoded clips
+    // are stream-copied together. Keep lossless audio through every cut and
+    // encode delivery audio once, after the last concat or mix.
+    const segmentAudio=prores?audioCodec:'alac';
     const hasOverlaysPass=(q.overlays||[]).some(ov=>ov.offset<total+1e-6);
     const hasTitlesPass=(q.titles||[]).some(t=>t.offset<total+1e-6);
     const layout=sequenceLayout(q.clips,q.fps);
@@ -169,14 +174,14 @@ export function installProductionExport(app:Express,d:Dependencies) {
     const v1IsFinalVideo=!hasTransitions&&!hasOverlaysPass&&!hasTitlesPass;
     const intermediateEncode=prores
       ?['-c:v','prores_ks','-profile:v','lt','-pix_fmt','yuv422p10le','-c:a',audioCodec,'-ar','48000','-ac','2']
-      :['-c:v','libx264','-preset','ultrafast','-crf',job.previewKey?'26':high?'14':'18','-pix_fmt','yuv420p','-c:a','aac','-ar','48000','-ac','2'];
+      :['-c:v','libx264','-preset','ultrafast','-crf',job.previewKey?'26':high?'14':'18','-pix_fmt','yuv420p','-c:a',segmentAudio,'-ar','48000','-ac','2'];
     const accelerated=job.hardware?await hardwareEncode(ffmpeg,even(width),even(height),high,job.controller.signal):null;
     if(job.hardware)job.encoder=accelerated?.[1]??'libx264 (fallback)';
     let verifying=false;
     const finalVideoEncode=accelerated??(prores
       ?['-c:v','prores_ks','-profile:v','lt','-pix_fmt','yuv422p10le']
       :['-c:v','libx264','-preset',job.previewKey?'ultrafast':high?'fast':'veryfast','-crf',job.previewKey?'26':high?'16':'20','-pix_fmt','yuv420p']);
-    const finalEncode=[...finalVideoEncode,'-c:a',audioCodec,'-ar','48000','-ac','2'];
+    const finalEncode=[...finalVideoEncode,'-c:a',segmentAudio,'-ar','48000','-ac','2'];
     const encode=v1IsFinalVideo?finalEncode:intermediateEncode;
     const canvas=(w:number,h:number)=>`scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,setsar=1`;
     const zoom=(scale:number,w:number,h:number)=>scale===1?'':`,scale=${even(w*scale)}:${even(h*scale)},pad=${Math.max(w,even(w*scale))}:${Math.max(h,even(h*scale))}:(ow-iw)/2:(oh-ih)/2,crop=${w}:${h}`;
@@ -231,13 +236,6 @@ export function installProductionExport(app:Express,d:Dependencies) {
       if(preset==='radio')return 'highpass=f=350,lowpass=f=3200,';
       return '';
     };
-    const tempo=(speed:number)=>{
-      const factors:number[]=[];
-      while(speed>2){factors.push(2);speed/=2;}
-      while(speed<0.5){factors.push(0.5);speed/=0.5;}
-      if(speed!==1)factors.push(speed);
-      return factors.map(f=>`atempo=${f},`).join('');
-    };
     const frame=async(index:number,tail:boolean,scale=1)=>{
       const clip=q.clips[index], file=files.get(clip.assetId)!;
       const time=tail?clipSourceTime(clip,clipDuration(clip,q.fps)-1/q.fps,q.fps):clip.start;
@@ -271,7 +269,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
         const fi=Math.min(duration,Math.max(0,c.fadeIn??0)), fo=Math.min(duration,Math.max(0,c.fadeOut??0));
         const colorFilter=clipColorFfmpegFilter(c.color);
         const clipFile=path.join(temporary,`clip-${i}.${ext}`);
-        const key=job.previewKey?createHash('sha256').update(JSON.stringify(['proxy-v7',fingerprints[c.assetId],c.start,c.end,effectiveVolume,speed,!!c.flipX,!!c.flipY,c.scale??1,c.x??0,c.y??0,fi,fo,colorFilter,c.motion||'none',c.keyframes||null,scale,width,height,q.fps])).digest('hex'):undefined;
+        const key=job.previewKey?createHash('sha256').update(JSON.stringify(['proxy-v8',fingerprints[c.assetId],c.start,c.end,effectiveVolume,speed,!!c.flipX,!!c.flipY,c.scale??1,c.x??0,c.y??0,fi,fo,colorFilter,c.motion||'none',c.keyframes||null,scale,width,height,q.fps])).digest('hex'):undefined;
         if(key&&await proxyCache.restore(key,clipFile)){job.proxyHits=(job.proxyHits||0)+1;job.progress=Math.max(job.progress,clipEndPct);continue;}
         if(key)job.proxyMisses=(job.proxyMisses||0)+1;
         const info=JSON.parse((await run(ffprobe,['-v','error','-protocol_whitelist','file,pipe','-show_streams','-of','json',file],options)).stdout);
@@ -283,7 +281,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
         const vMotion=hasKf?keyframeTransformFilter(c.keyframes!,even(width),even(height),q.fps):motionFilter(c,duration,even(width),even(height),q.fps);
         const args=['-y','-v','error','-nostdin', ...(job.previewKey?['-threads','2','-filter_threads','2']:[]), ...(asset.kind==='image'?['-loop','1']:['-ss',String(c.start)]),'-t',String(sourceDuration),'-protocol_whitelist','file,pipe','-i',file];
         if(!audio)args.push('-f','lavfi','-i','anullsrc=r=48000:cl=stereo');
-        args.push('-t',String(duration),'-vf',`trim=duration=${sourceDuration},`+canvas(even(width),even(height))+flips(c)+vTransform+`,setpts=(PTS-STARTPTS)/${speed},fps=${q.fps}:eof_action=pass,tpad=stop_mode=clone:stop_duration=1`+vMotion+colorFilter+vFades, '-af',`${audio?'atrim=duration='+sourceDuration+',asetpts=PTS-STARTPTS,'+tempo(speed)+aFades:''}volume=${effectiveVolume},apad`, '-map','0:v:0','-map',audio?'0:a:0':'1:a:0',...encode,...(job.previewKey?['-threads','2']:[]),clipFile);
+        args.push('-t',String(duration),'-vf',`trim=duration=${sourceDuration},`+canvas(even(width),even(height))+flips(c)+vTransform+`,setpts=(PTS-STARTPTS)/${speed},fps=${q.fps}:round=up:eof_action=pass,tpad=stop_mode=clone:stop_duration=1`+vMotion+colorFilter+vFades, '-af',`${audio?'atrim=duration='+sourceDuration+',asetpts=PTS-STARTPTS,'+tempo(speed)+aFades:''}volume=${effectiveVolume},apad`, '-map','0:v:0','-map',audio?'0:a:0':'1:a:0',...encode,...(job.previewKey?['-threads','2']:[]),clipFile);
         await runFfmpeg(args,{start:clipStartPct,end:clipEndPct,durationSec:duration,stage:`Rendering V1 clip ${i+1}/${q.clips.length}…`});
         if(key&&!job.controller.signal.aborted)await proxyCache.remember(key,clipFile).catch(()=>{});
         job.progress=Math.max(job.progress,clipEndPct);
@@ -368,7 +366,6 @@ export function installProductionExport(app:Express,d:Dependencies) {
         await runFfmpeg(['-y','-v','error','-nostdin','-f','concat','-safe','1','-i',path.join(temporary,'concat.txt'),'-c','copy',joined]);
       }
       job.progress=Math.max(job.progress,58);
-      // A concat containing AAC priming can shift video PTS ahead by ~21 ms.
       // Normalize the video stream independently before combining it with audio.
       const videoOnly=path.join(temporary,`video-only.${ext}`);
       await runFfmpeg(['-y','-v','error','-nostdin','-i',joined,'-map','0:v:0','-c:v','copy',videoOnly]);
@@ -396,11 +393,11 @@ export function installProductionExport(app:Express,d:Dependencies) {
           const info=JSON.parse((await run(ffprobe,['-v','error','-protocol_whitelist','file,pipe','-show_streams','-of','json',file],options)).stdout);
           const hasAudio=asset.kind==='video'&&info.streams?.some((s:any)=>s.codec_type==='audio');
           const aFades=hasAudio&&effectiveVolume>0?(fi>0?`afade=t=in:st=0:d=${fi},`:'')+(fo>0?`afade=t=out:st=${Math.max(0,ovDur-fo)}:d=${fo},`:''):'';
-          const ovKey=job.previewKey?createHash('sha256').update(JSON.stringify(['proxy-v7-ov',fingerprints[ov.assetId],ov.start,ov.end,effectiveVolume,speed,!!ov.flipX,!!ov.flipY,ov.scale??1,ov.x??0,ov.y??0,fi,fo,ovColorFilter,ov.motion||'none',ov.keyframes||null,width,height,q.fps])).digest('hex'):undefined;
+          const ovKey=job.previewKey?createHash('sha256').update(JSON.stringify(['proxy-v8-ov',fingerprints[ov.assetId],ov.start,ov.end,effectiveVolume,speed,!!ov.flipX,!!ov.flipY,ov.scale??1,ov.x??0,ov.y??0,fi,fo,ovColorFilter,ov.motion||'none',ov.keyframes||null,width,height,q.fps])).digest('hex'):undefined;
           if(!ovKey||!(await proxyCache.restore(ovKey,ovFile))){
             const ovArgs=['-y','-v','error','-nostdin',...(job.previewKey?['-threads','2','-filter_threads','2']:[]),...(asset.kind==='image'?['-loop','1']:['-ss',String(ov.start)]),'-t',String(sourceDuration),'-protocol_whitelist','file,pipe','-i',file];
             if(!hasAudio)ovArgs.push('-f','lavfi','-i','anullsrc=r=48000:cl=stereo');
-            ovArgs.push('-t',String(ovDur),'-vf',`trim=duration=${sourceDuration},`+canvas(even(width),even(height))+flips(ov)+ovTransform+`,setpts=(PTS-STARTPTS)/${speed},fps=${q.fps}:eof_action=pass,tpad=stop_mode=clone:stop_duration=1`+ovMotion+ovColorFilter,'-af',`${hasAudio?'atrim=duration='+sourceDuration+',asetpts=PTS-STARTPTS,'+tempo(speed)+aFades:''}volume=${effectiveVolume},apad`,'-map','0:v:0','-map',hasAudio?'0:a:0':'1:a:0',...intermediateEncode,...(job.previewKey?['-threads','2']:[]),ovFile);
+            ovArgs.push('-t',String(ovDur),'-vf',`trim=duration=${sourceDuration},`+canvas(even(width),even(height))+flips(ov)+ovTransform+`,setpts=(PTS-STARTPTS)/${speed},fps=${q.fps}:round=up:eof_action=pass,tpad=stop_mode=clone:stop_duration=1`+ovMotion+ovColorFilter,'-af',`${hasAudio?'atrim=duration='+sourceDuration+',asetpts=PTS-STARTPTS,'+tempo(speed)+aFades:''}volume=${effectiveVolume},apad`,'-map','0:v:0','-map',hasAudio?'0:a:0':'1:a:0',...intermediateEncode,...(job.previewKey?['-threads','2']:[]),ovFile);
             await runFfmpeg(ovArgs,{start:ovStartPct,end:ovEndPct,durationSec:ovDur,stage:`Rendering video layer ${oi+1}/${overlays.length}…`});
             if(ovKey&&!job.controller.signal.aborted)await proxyCache.remember(ovKey,ovFile).catch(()=>{});
           }
@@ -527,15 +524,15 @@ export function installProductionExport(app:Express,d:Dependencies) {
           filters.push(`[voiceRaw]apad,atrim=0:${total},asplit=2[voiceSC][voiceMix]`);
           filters.push('[musicRaw][voiceSC]sidechaincompress=threshold=0.04:ratio=6:attack=40:release=350:level_sc=1[musicDucked]');
           const ovTags=ovAudioIdx.map(i=>`[track${i}]`).join('');
-          filters.push(`[v1a][musicDucked][voiceMix]${ovTags}amix=inputs=${3+ovAudioIdx.length}:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95:level=false${ln}[audio]`);
+          filters.push(`[v1a][musicDucked][voiceMix]${ovTags}amix=inputs=${3+ovAudioIdx.length}:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95:level=false:latency=1${ln}[audio]`);
         }else{
-          filters.push(`[v1a]${Array.from({length:totalMixCount},(_,i)=>`[track${i}]`).join('')}amix=inputs=${totalMixCount+1}:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95:level=false${ln}[audio]`);
+          filters.push(`[v1a]${Array.from({length:totalMixCount},(_,i)=>`[track${i}]`).join('')}amix=inputs=${totalMixCount+1}:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95:level=false:latency=1${ln}[audio]`);
         }
         args.push('-filter_complex',filters.join(';'),'-map','0:v','-map','[audio]','-c:v','copy','-c:a',audioCodec,'-ar','48000','-ac','2','-t',String(total),'-movflags','+faststart',mixed);
         await runFfmpeg(args,{start:89,end:96,durationSec:total,stage:`Mixing ${totalMixCount+1} audio track${totalMixCount>0?'s':''}…`});
       }else if(useLoudnorm){
         await runFfmpeg(['-y','-v','error','-nostdin','-i',compositedVideo,'-i',joined,'-map','0:v:0','-map','1:a:0','-c:v','copy','-af','loudnorm=I=-14:TP=-1.5:LRA=11','-c:a',audioCodec,'-t',String(total),'-movflags','+faststart',mixed],{start:89,end:96,durationSec:total,stage:'Normalizing audio loudness…'});
-      }else await runFfmpeg(['-y','-v','error','-nostdin','-i',compositedVideo,'-i',joined,'-map','0:v:0','-map','1:a:0','-c','copy','-t',String(total),'-movflags','+faststart',mixed],{start:89,end:96,durationSec:total,stage:'Muxing final video…'});
+      }else await runFfmpeg(['-y','-v','error','-nostdin','-i',compositedVideo,'-i',joined,'-map','0:v:0','-map','1:a:0','-c:v','copy','-c:a',audioCodec,'-ar','48000','-ac','2','-t',String(total),'-movflags','+faststart',mixed],{start:89,end:96,durationSec:total,stage:'Muxing final video…'});
       job.progress=Math.max(job.progress,96);
       verifying=true;
       job.stage='Verifying & saving…';

@@ -26,42 +26,48 @@ export async function codecs(api: string, revision: number) {
         { url, start: times[head], duration: boundary, offset: 0, audible: true },
         { url, start: 0, duration: times[edit], offset: boundary, audible: true },
       ];
-      await call('open', { clips, fixture: true });
-      await call('rect', { x: 100, y: 100, w: 640, h: 360, viewport: innerWidth });
-      const results = [];
-      const previous = edit - head;
-      for (const index of [
-        previous - 1,
-        previous,
-        previous + 1,
-        ...Array.from({ length: 37 }, (_, i) => (i * 43 + 7) % expected.length),
-      ]) {
-        const time = expected[index];
-        const start = performance.now();
-        await call('seek', { time });
-        let state;
-        do {
-          await new Promise((resolve) => setTimeout(resolve, 6));
-          state = await call('status', { fixture: true });
-          if (performance.now() - start > 4000) throw Error('No frame at ' + time);
-        } while (state.time < 0 || state.pts < -0.0001);
-        const sourceTime = times[index < previous ? head + index : index - previous];
-        results.push({
-          expectedLabel: Math.round(sourceTime * fps),
-          label: state.label,
-          ms: Math.round(performance.now() - start),
-          target: time,
-          pts: state.pts,
-        });
+      for (const mode of (window as any).profileTest ? ['default', 'nv12', 'bgra'] : ['bgra']) {
+        const key = (window as any).profileTest ? mode : name;
+        m.step = key;
+        const fixture = mode !== 'default';
+        await call('open', { clips, fixture, lumaProbe: mode === 'nv12' });
+        await call('rect', { x: 100, y: 100, w: 640, h: 360, viewport: innerWidth });
+        const results = [];
+        const previous = edit - head;
+        for (const index of [
+          previous - 1,
+          previous,
+          previous + 1,
+          ...Array.from({ length: 37 }, (_, i) => (i * 43 + 7) % expected.length),
+        ]) {
+          const time = expected[index];
+          const start = performance.now();
+          await call('seek', { time });
+          let state;
+          do {
+            await new Promise((resolve) => setTimeout(resolve, 6));
+            state = await call('status', { fixture });
+            if (performance.now() - start > 4000) throw Error('No frame at ' + time);
+          } while (state.time < 0 || state.pts < -0.0001);
+          const sourceTime = times[index < previous ? head + index : index - previous];
+          results.push({
+            expectedLabel: Math.round(sourceTime * fps),
+            label: state.label,
+            profile: (window as any).profileTest ? state.profile : undefined,
+            ms: Math.round(performance.now() - start),
+            target: time,
+            pts: state.pts,
+          });
+        }
+        await call('close');
+        m.samples[key] = results;
+        m.summary[key] = {
+          n: results.length,
+          p95: results.map((x) => x.ms).sort((a, b) => a - b)[37],
+          incorrectPixels: fixture ? results.filter((x) => x.label !== x.expectedLabel).length : null,
+          misses: results.filter((x) => Math.abs(x.pts - x.target) > 0.002).length,
+        };
       }
-      await call('close');
-      m.samples[name] = results;
-      m.summary[name] = {
-        n: results.length,
-        p95: results.map((x) => x.ms).sort((a, b) => a - b)[37],
-        incorrectPixels: results.filter((x) => x.label !== x.expectedLabel).length,
-        misses: results.filter((x) => Math.abs(x.pts - x.target) > 0.002).length,
-      };
     }
     m.done = true;
   } catch (e) {

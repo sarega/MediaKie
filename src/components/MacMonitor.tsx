@@ -30,18 +30,59 @@ export function MacMonitor(props: Props) {
       timer = 0,
       stalled = 0;
     let tail = Promise.resolve();
+    let preparing: AbortController | undefined;
+    let opened = false;
     let starting = false,
       epoch = 0,
       seekId = 0;
-    const send = (op: string, data = {}) => {
+    const send = (op: string, data: Record<string, unknown> = {}) => {
       const generation = epoch,
         request = op === 'seek' ? ++seekId : seekId;
       tail = tail
         .then(async () => {
           if (closed || generation !== epoch || ((op === 'seek' || op === 'status') && request !== seekId)) return;
+          if (op === 'open') {
+            const changed = (data.clips as any[]).filter((c) => c.audible && c.style && c.style.rate !== 1);
+            if (changed.length) {
+              if (opened) {
+                await call('close');
+                opened = false;
+              }
+              if (closed || generation !== epoch) return;
+              preparing = new AbortController();
+              view.textContent = 'Preparing audio…';
+              try {
+                const entries = changed.map((c) => ({
+                  url: c.url,
+                  start: c.start,
+                  duration: c.duration,
+                  rate: c.style.rate,
+                }));
+                const r = await fetch('/api/desktop/retime', {
+                  method: 'POST',
+                  signal: preparing.signal,
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ entries }),
+                });
+                if (!r.ok) throw Error('Audio preparation failed');
+                const { keys } = await r.json();
+                if (closed || generation !== epoch) return;
+                changed.forEach((c, i) => {
+                  c.retimed = keys[i];
+                });
+              } finally {
+                preparing = undefined;
+                view.textContent = '';
+              }
+            }
+            opened = true;
+          }
           const state = await call(op, data);
           if (closed || generation !== epoch || request !== seekId) return;
-          if (op === 'status' && state.pts >= 0 && view.isConnected) view.dataset.pts = String(state.pts);
+          if (op === 'status' && state.pts >= 0 && view.isConnected) {
+            view.dataset.pts = String(state.pts);
+            if (state.profile) view.dataset.profile = JSON.stringify(state.profile);
+          }
           if (closed || op !== 'status' || !playing || !current.current.playing) return;
           if (state.time < 0 || state.time === position) {
             if (!stalled) stalled = performance.now();
@@ -89,6 +130,7 @@ export function MacMonitor(props: Props) {
     sync.current = () => {
       const p = current.current;
       if (p.recipe !== recipe) {
+        preparing?.abort();
         epoch++;
         recipe = p.recipe;
         playing = false;
@@ -126,6 +168,7 @@ export function MacMonitor(props: Props) {
     void poll();
     return () => {
       closed = true;
+      preparing?.abort();
       clearTimeout(timer);
       void call('close').catch(() => {});
     };

@@ -2,6 +2,7 @@ export type MonitorPosition = {
   time: number;
   pts: number;
   label?: number;
+  profile?: number[];
   rgb?: number[];
   droppedFrames?: number | null;
 };

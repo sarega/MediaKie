@@ -53,7 +53,7 @@ async function stop() {
 const api = '/api/projects/default';
 async function call(route, data, method = data ? 'POST' : 'GET', headers = {}) {
   const binary = Buffer.isBuffer(data);
-  const res = await fetch(base + api + route, {
+  const res = await fetch(base + (route.startsWith('/api/desktop/') ? '' : api) + route, {
     method,
     headers: { cookie, 'Content-Type': binary ? 'video/mp4' : 'application/json', ...headers },
     body: binary ? data : JSON.stringify(data),
@@ -61,7 +61,7 @@ async function call(route, data, method = data ? 'POST' : 'GET', headers = {}) {
   if (!res.ok) throw Error(route + ' ' + res.status + ' ' + (await res.text()).slice(0, 160));
   return res.json();
 }
-try {
+async function standard() {
   const source = join(root, 'source.mp4'),
     workspace = join(root, 'copy');
   await mkdir(workspace);
@@ -224,6 +224,12 @@ try {
   console.log(JSON.stringify(report, null, 2));
   if (process.argv.includes('--report'))
     await writeFile('docs/benchmarks/A5_EXPORT_' + platform() + '.json', JSON.stringify(report, null, 2) + '\n');
+}
+try {
+  if (process.argv.includes('--sync')) {
+    await open(root);
+    await (await import('./sync.ts')).sync(root, bin, call);
+  } else await standard();
 } finally {
   await stop();
   await rm(root, { force: true, recursive: true, maxRetries: 5 });

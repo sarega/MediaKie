@@ -1,3 +1,4 @@
+import {installRetime} from './providers/desktop-audio';
 import {appVersion} from './src/models/appVersion';
 import {MODEL_REGISTRY} from './src/models/registry';
 import {happyWanUpload} from './providers/kie-upload';
@@ -496,6 +497,7 @@ async function startServer() {
 
   const metrics=desktop&&process.env.MK_TILE_METRICS==='1'?tileMetrics():undefined;
   if(metrics)app.get('/api/desktop/filmstrip-metrics',(_req,res)=>{res.setHeader('Cache-Control','no-store');res.json(metrics);});
+  if(desktop)installRetime(app,dataDir,resolveLocalLibraryFile);
   const thumbnailFor = createThumbnailer(path.join(dataDir, 'thumbnails'),metrics);
   if(desktop)app.post('/api/desktop/filmstrip',async(req,res)=>{
     const {url,times}=req.body??{};

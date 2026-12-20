@@ -123,8 +123,16 @@ async function editorTest() {
     const t = now();
     click('Play timeline');
     await until(() => Number(native()?.dataset.pts) > 0.01, 'native advancing frame', 5000);
-    record('trimPlay', now() - t);
-    record('editToFrame', now() - since);
+    const at = now();
+    record('trimPlay', at - t);
+    record('editToFrame', at - since);
+    if ((window as any).profileTest) {
+      const [seekMs, postSeekMs, playMs] = JSON.parse(native()!.dataset.profile!);
+      record('nativeSeek', seekMs);
+      record('nativeAfterSeek', postSeekMs);
+      record('nativePlay', playMs);
+      record('otherPlay', at - t - playMs);
+    }
     click('Pause timeline');
     await paint();
     await sleep(80);

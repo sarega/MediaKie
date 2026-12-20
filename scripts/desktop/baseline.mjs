@@ -66,6 +66,7 @@ try {
   const filmstrip = process.argv.includes('--filmstrip');
   const endurance = process.argv.includes('--endurance');
   const codecs = process.argv.includes('--codecs');
+  const profile = process.argv.includes('--profile');
   if (
     filmstrip ||
     endurance ||
@@ -131,6 +132,7 @@ try {
         ['vfr', 30, '1920x1080'],
         ['uhd', 30, '3840x2160'],
       ]) {
+        if (profile && name !== 'uhd') continue;
         const file = join(dist, name + '.mp4');
         await exec(ffmpeg, [
           '-v',
@@ -182,7 +184,9 @@ try {
       entryPoints: ['scripts/desktop/webview.ts'],
       banner: {
         js:
-          'window.filmstrip=' +
+          'window.profileTest=' +
+          profile +
+          ';window.filmstrip=' +
           filmstrip +
           ';window.endurance=' +
           endurance +
@@ -235,19 +239,23 @@ try {
     if (endurance) data.hostRssKiBAt5sIntervals = rss;
     await writeFile(
       process.env.MK_REPORT ||
-        (filmstrip
-          ? 'docs/benchmarks/A5_FILMSTRIP.json'
-          : endurance
-            ? 'docs/benchmarks/A5_ENDURANCE.json'
-            : mix
-              ? 'docs/benchmarks/A5_MIX.json'
-              : codecs
-                ? 'docs/benchmarks/A5_CODECS.json'
-                : process.argv.includes('--editor')
-                  ? 'docs/benchmarks/A5_EDITOR.json'
-                  : process.argv.includes('--native')
-                    ? 'docs/benchmarks/A5_AV.json'
-                    : 'docs/benchmarks/A5_WEBVIEW.json'),
+        (profile
+          ? codecs
+            ? 'docs/benchmarks/A5_SEEK_PROFILE.json'
+            : 'docs/benchmarks/A5_PLAY_PROFILE.json'
+          : filmstrip
+            ? 'docs/benchmarks/A5_FILMSTRIP.json'
+            : endurance
+              ? 'docs/benchmarks/A5_ENDURANCE.json'
+              : mix
+                ? 'docs/benchmarks/A5_MIX.json'
+                : codecs
+                  ? 'docs/benchmarks/A5_CODECS.json'
+                  : process.argv.includes('--editor')
+                    ? 'docs/benchmarks/A5_EDITOR.json'
+                    : process.argv.includes('--native')
+                      ? 'docs/benchmarks/A5_AV.json'
+                      : 'docs/benchmarks/A5_WEBVIEW.json'),
       JSON.stringify(data, null, 2) + '\n',
     );
     console.log(data.summary);

@@ -177,8 +177,15 @@ AVPlayerItem *mkMixedItem(NSArray *clips){
             [layers addObject:entry];
         }
         if(![clip[@"audible"] boolValue])continue;
+        NSString *audioFile=clip[@"audioFile"];
+        if([audioFile isKindOfClass:NSString.class]){
+            if(!sources[audioFile])sources[audioFile]=[AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:audioFile] options:nil];
+            asset=sources[audioFile];
+            range=CMTimeRangeMake(kCMTimeZero,mkTime(span));
+            rate=1;
+        }
         AVAssetTrack *src=[asset tracksWithMediaType:AVMediaTypeAudio].firstObject;
-        if(!src){if([s[@"audio"] boolValue])return nil;continue;}
+        if(!src){if([s[@"audio"] boolValue]||[audioFile isKindOfClass:NSString.class])return nil;continue;}
         AVMutableCompositionTrack *track=lane(q,audios,AVMediaTypeAudio,offset);
         if(![track insertTimeRange:range ofTrack:src atTime:offset error:NULL])return nil;
         if(rate!=1)[track scaleTimeRange:inserted toDuration:mkTime(span)];
