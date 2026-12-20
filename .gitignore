@@ -7,3 +7,9 @@ data/
 *.log
 .env*
 !.env.example
+
+# Desktop build outputs
+src-tauri/target/
+src-tauri/gen/
+src-tauri/runtime/
+src-tauri/.runtime-*/

@@ -1,3 +1,8 @@
+import {useLiveMatches} from './useLiveMatches';
+import {MacMonitor} from './MacMonitor';
+import {nativeSegments} from '../models/macMonitor';
+import {DirectMonitor} from './DirectMonitor';
+import {directPlaybackPlan} from '../models/directPlayback';
 import {useShootingTracks} from './ShootingTracks';
 import {convertPlan,emptyPlan,validPlan,referenceIds} from '../models/shooting';
 import {createLocalId} from '../lib/localId';
@@ -489,7 +494,20 @@ export function SequenceEditor({editorActive=true,sheets=[],projectId,revision,a
   const overlayFrame=overlayFrameAt(sequence.overlays,playhead,sequence.fps);
   const overlayAsset=assets.find(a=>a.id===overlayFrame?.clip.assetId);
   const activeTitles=activeTitlesAt(sequence.titles,playhead);
-  const readyPreview=previewJob?.status==='completed'&&previewJob.signature===previewSignature&&!previewContractError(previewJob,sequence,outputDuration);
+  const desktop=Boolean((window as any).__MEDIAKIE_DESKTOP__);
+  const [directEnabled,setDirectEnabled]=useState(true);
+  const [directFailure,setDirectFailure]=useState('');
+  const directPlan=React.useMemo(()=>desktop?directPlaybackPlan(sequence,assets):{layers:[],fallback:''},[desktop,sequence,assets]);
+  const direct=desktop&&directEnabled&&!!directPlan.layers.length&&!directPlan.fallback&&!directFailure;
+  useEffect(()=>{setDirectFailure('');},[previewSignature]);
+  useEffect(()=>{if(direct&&(!editorActive||shooting||libraryPreview||canvasEditMode||previewMode!=='timeline'))setPlaying(false);},[direct,editorActive,shooting,libraryPreview,canvasEditMode,previewMode]);
+  const [useNative,setUseNative]=useState(false);
+  const [nativeFailure,setNativeFailure]=useState('');
+  const mac=desktop&&Boolean((window as any).__MK_AV__);
+  const matched=useLiveMatches(directPlan.layers,sequence,timelineFrame?.clip.id,projectId,revision,direct&&editorActive&&!shooting);
+  const nativeRecipe=React.useMemo(()=>mac&&direct?nativeSegments(matched.layers,sequence.fps,sequence.ratio):null,[mac,direct,matched.layers,sequence.fps,sequence.ratio]);
+  const native=editorActive&&useNative&&nativeRecipe&&!nativeFailure;
+  const readyPreview=!direct&&previewJob?.status==='completed'&&previewJob.signature===previewSignature&&!previewContractError(previewJob,sequence,outputDuration);
   scrubTarget.current=timelineFrame?.sourceTime||0;
   useEffect(()=>{
     const video=scrubPlayer.current;
@@ -515,10 +533,10 @@ export function SequenceEditor({editorActive=true,sheets=[],projectId,revision,a
   },[previewSignature,projectId]);
   useEffect(()=>{
     if(exporting){cancelPreview();return;}
-    if(!backgroundPreview||(!sequence.clips.length&&!sequence.audio.length&&!(sequence.overlays?.length)&&!(sequence.titles?.length))||readyKey.current===previewSignature)return;
+    if(direct||shooting||!backgroundPreview||(!sequence.clips.length&&!sequence.audio.length&&!(sequence.overlays?.length)&&!(sequence.titles?.length))||readyKey.current===previewSignature)return;
     previewTimer.current=setTimeout(()=>{previewTimer.current=null;void startPreview();},800);
     return()=>{if(previewTimer.current!==null)clearTimeout(previewTimer.current);previewTimer.current=null;};
-  },[backgroundPreview,previewSignature,projectId,exporting]);
+  },[direct,shooting,backgroundPreview,previewSignature,projectId,exporting]);
   useEffect(()=>{
     if(previewMode!=='timeline'||libraryPreview){autoplay.current=false;setWaitingToPlay(false);}
   },[previewMode,libraryPreview]);
@@ -583,6 +601,7 @@ export function SequenceEditor({editorActive=true,sheets=[],projectId,revision,a
     to.push(structuredClone(sequence));recordedSequence.current=JSON.stringify(next);setHistoryVersion(v=>v+1);onChange(next);
   };
   const seek=(time:number, reveal=false)=>{
+    if(direct)setPlaying(false);
     setGuidePlaying(false);
     setLibraryPreview(null);
     const next=Math.max(0,Math.min(duration,Math.round(time*sequence.fps)/sequence.fps));
@@ -666,8 +685,9 @@ export function SequenceEditor({editorActive=true,sheets=[],projectId,revision,a
       if(playhead>=duration){setPlayhead(0);if(timelineScroll.current)timelineScroll.current.scrollLeft=0;}
       setGuidePlaying(v=>!v);return;
     }
-    if((!sequence.clips.length&&!sequence.audio.length&&!(sequence.overlays?.length)&&!(sequence.titles?.length))||(exporting&&!readyPreview))return;
+    if((!sequence.clips.length&&!sequence.audio.length&&!(sequence.overlays?.length)&&!(sequence.titles?.length))||(exporting&&!direct&&!readyPreview))return;
     setCanvasEditMode(false);setLibraryPreview(null);setPreviewMode('timeline');setPreviewError('');
+    if(direct){if(playhead>=duration)setPlayhead(0);setPlaying(v=>!v);return;}
     if(readyPreview&&player.current){
       if(!player.current.paused){player.current.pause();return;}
       if(player.current.ended)player.current.currentTime=0;
@@ -1648,7 +1668,7 @@ export function SequenceEditor({editorActive=true,sheets=[],projectId,revision,a
     return()=>window.removeEventListener('keydown',handle,true);
   },[shortcutsActive]);
 
-  const isPlayingTimeline = shooting?guidePlaying:playing && !libraryPreview && previewMode === 'timeline' && readyPreview;
+  const isPlayingTimeline = shooting?guidePlaying:playing && !libraryPreview && previewMode === 'timeline' && (direct||readyPreview);
 
   const headerControls = (
     <div ref={headerControlsRef} className="flex items-center gap-1 text-xs">
@@ -1902,7 +1922,7 @@ export function SequenceEditor({editorActive=true,sheets=[],projectId,revision,a
     {/* Center Monitor + Transport Bar */}
     <section data-testid="editor-preview-panel" className="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5" style={panelLayout.stacked?{height:panelLayout.upperHeight,flex:'none'}:undefined}>
       <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-neutral-800/90 bg-black">
-        {shooting&&!libraryPreview?refs.monitor:libraryPreview?<div className="flex h-full min-h-0 w-full flex-col" data-testid="library-source-preview"><div className="flex items-center justify-between gap-2 bg-neutral-900 px-3 py-1.5 text-xs"><span className="truncate font-medium">Source · {libraryPreview.name}</span><button type="button" className={button} onClick={()=>{setLibraryPreview(null);setPreviewMode('timeline');}}>Back to timeline</button></div>{libraryPreview.kind==='image'?<img src={libraryPreview.url} alt={libraryPreview.name} className="min-h-0 w-full flex-1 object-contain"/>:libraryPreview.kind==='audio'?<audio key={libraryPreview.id} src={libraryPreview.url} controls className="m-auto w-full max-w-md"/>:<video key={libraryPreview.id} src={libraryPreview.url} controls playsInline preload="metadata" className="min-h-0 w-full flex-1 object-contain" onError={()=>setPreviewError('Cannot play this source. Check that the media file is available.')}/>}</div>:previewMode==='timeline' ? (readyPreview&&!canvasEditMode)?<div className="relative h-full min-h-0 w-full">
+        {shooting&&!libraryPreview?refs.monitor:libraryPreview?<div className="flex h-full min-h-0 w-full flex-col" data-testid="library-source-preview"><div className="flex items-center justify-between gap-2 bg-neutral-900 px-3 py-1.5 text-xs"><span className="truncate font-medium">Source · {libraryPreview.name}</span><button type="button" className={button} onClick={()=>{setLibraryPreview(null);setPreviewMode('timeline');}}>Back to timeline</button></div>{libraryPreview.kind==='image'?<img src={libraryPreview.url} alt={libraryPreview.name} className="min-h-0 w-full flex-1 object-contain"/>:libraryPreview.kind==='audio'?<audio key={libraryPreview.id} src={libraryPreview.url} controls className="m-auto w-full max-w-md"/>:<video key={libraryPreview.id} src={libraryPreview.url} controls playsInline preload="metadata" className="min-h-0 w-full flex-1 object-contain" onError={()=>setPreviewError('Cannot play this source. Check that the media file is available.')}/>}</div>:previewMode==='timeline' ? native&&!canvasEditMode?<MacMonitor recipe={JSON.stringify(nativeRecipe)} ratio={sequence.ratio} time={playhead} duration={duration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={reason=>{setPlaying(false);setNativeFailure(reason);}}/>:direct&&!canvasEditMode?<DirectMonitor layers={matched.layers} time={playhead} playing={playing} fps={sequence.fps} duration={duration} ratio={sequence.ratio} tick={setPlayhead} end={()=>setPlaying(false)} fail={reason=>{setPlaying(false);setDirectFailure(reason);}}/>:(readyPreview&&!canvasEditMode)?<div className="relative h-full min-h-0 w-full">
           <video key={previewJob.id} ref={player} data-testid="sequence-player" className="h-full min-h-0 w-full object-contain" controls playsInline preload="auto" src={previewJob.url}
           onLoadedMetadata={event=>{const media=event.currentTarget;
             if(player.current!==media||previewInput.current.signature!==previewSignature){media.pause();return;}
@@ -2131,17 +2151,23 @@ export function SequenceEditor({editorActive=true,sheets=[],projectId,revision,a
           <button type="button" className={button} aria-label="Previous frame" aria-keyshortcuts="ArrowLeft" title="Previous frame (←)" onClick={()=>{player.current?.pause();seek(playhead-1/sequence.fps,true);}}>−1</button>
           <button type="button" className="inline-flex h-8 w-10 items-center justify-center rounded-lg bg-violet-600 text-white shadow-sm hover:bg-violet-500 disabled:opacity-40"
             aria-label={waitingToPlay&&preparing?'Cancel queued playback':isPlayingTimeline?'Pause timeline':'Play timeline'}
-            aria-keyshortcuts="Space" title="Play / Pause (Space)" disabled={!shooting&&((!sequence.clips.length&&!sequence.audio.length&&!(sequence.overlays?.length)&&!(sequence.titles?.length))||(exporting&&!readyPreview))} onClick={()=>void playTimeline()}>
+            aria-keyshortcuts="Space" title="Play / Pause (Space)" disabled={!shooting&&((!sequence.clips.length&&!sequence.audio.length&&!(sequence.overlays?.length)&&!(sequence.titles?.length))||(exporting&&!direct&&!readyPreview))} onClick={()=>void playTimeline()}>
             {waitingToPlay&&preparing?<span aria-hidden>…</span>:isPlayingTimeline?<Pause size={15}/>:<Play size={15} className="ml-0.5"/>}
           </button>
           <button type="button" className={button} aria-label="Next frame" aria-keyshortcuts="ArrowRight" title="Next frame (→)" onClick={()=>{player.current?.pause();seek(playhead+1/sequence.fps,true);}}>+1</button>
         </div>
         <div className="flex items-center gap-2">
-          {shooting?<span className="text-teal-300">Reference preview</span>:<>{preparing&&<button type="button" className={button} onClick={()=>{cancelPreview();setPreviewJob(null);}}>Cancel preview</button>}
+          {shooting?<span className="text-teal-300">Reference preview</span>:<>
+          {desktop&&<><span>Live</span><ToggleSwitch label="Live timeline preview" checked={directEnabled} onChange={v=>{cancelPreview();player.current?.pause();setPlaying(false);setDirectFailure('');setDirectEnabled(v);}}/>
+          {direct&&matched.error&&<span role="status">Auto Match unavailable in Live</span>}
+          {mac&&direct&&<><span>AVFoundation β</span><ToggleSwitch label="Native Mac video monitor" checked={useNative} onChange={v=>{setPlaying(false);setNativeFailure('');setUseNative(v);}}/>
+          {useNative&&!native&&<span role="status">{nativeFailure||'Live mix'}</span>}</>}
+          {directEnabled&&!direct&&(directFailure||directPlan.fallback)&&<span role="status">Rendered preview · {directFailure||directPlan.fallback}</span>}</>}
+          {!direct&&<>{preparing&&<button type="button" className={button} onClick={()=>{cancelPreview();setPreviewJob(null);}}>Cancel preview</button>}
           {(sequence.clips.length>0||sequence.audio.length>0||(sequence.overlays?.length??0)>0||(sequence.titles?.length??0)>0)&&<span role="status" className={`text-[11px] ${readyPreview?'text-emerald-300':'text-neutral-400'}`}>{readyPreview?'Preview ready':exporting?'Export has priority':preparing?`Rendering ${previewJob?.progress||0}%${waitingToPlay?' · Play queued':''}`:backgroundPreview?'Preview pending':'Preview on demand'}</span>}
           <div className="flex items-center gap-1" title="Auto-render preview in background">
             <ToggleSwitch label="Background preview" checked={backgroundPreview} onChange={toggleBackground}/>
-          </div></>}
+          </div></>}</>}
         </div>
       </div>
 
@@ -2573,7 +2599,7 @@ export function SequenceEditor({editorActive=true,sheets=[],projectId,revision,a
                         <span className="absolute inset-x-0 top-0 z-10 flex items-center gap-1 truncate bg-teal-900/95 px-2 py-0.5 text-[11px] font-medium text-teal-50">{clip.groupId&&<Link2 size={10} className="shrink-0 text-violet-300" aria-label="Linked"/>}{clip.locked?'🔒 ':''}{(clip.muted||!isTrackAudible('V1',sequence.trackStates))&&<VolumeX size={11} className="shrink-0 text-amber-300" aria-label="Muted"/>}{hasClipColor(clip.color)&&<Palette size={10} className="shrink-0 text-amber-300" aria-label="Color graded"/>}<span className="truncate">{index+1}. {asset?.name||'Unavailable asset'}{clipSpeed(clip)!==1?` · ${clipSpeed(clip)}×`:''}{(clip.scale??1)!==1?` · ${Math.round((clip.scale??1)*100)}%`:''}{!clip.muted&&clip.volume!==1?` · 🔊${Math.round(clip.volume*100)}%`:''}{clip.flipX?' · ↔':''}{clip.flipY?' · ↕':''}</span></span>
                         <span className="absolute inset-x-0 bottom-0 top-5 overflow-hidden" data-testid="timeline-filmstrip">
                           {asset&&tiles.map(tile=>{
-                            const local=asset.url.startsWith('/library/')||asset.url.startsWith('/projects/');
+                            const local=asset.url.startsWith('/library/')||asset.url.startsWith('/projects/')||asset.url.startsWith('/shared-library/');
                             const mixed=readyPreview&&typeof previewJob.url==='string'&&previewJob.url.endsWith('/media');
                             const videoUrl=asset.url;
                             const exact=!playing&&timelineFrame?.clip.id===clip.id&&settledPlayhead>=tile.timelineTime&&settledPlayhead<tile.timelineTime+tile.width/zoom;
@@ -2581,8 +2607,12 @@ export function SequenceEditor({editorActive=true,sheets=[],projectId,revision,a
                             const sampleTimeline=Math.max(displayOffset,Math.min(displayOffset+span-0.000001,exact?Math.max(tile.timelineTime,exactTimeline):tile.timelineTime));
                             const clipTime=sampleTimeline-displayOffset;
                             const sampleSource=clipSourceTime(clip,clipTime,sequence.fps);
-                            const time=sampleSource;
-                            const endpoint=mixed?previewJob.url.replace(/\/media$/,'/clip-frame')+'?clip='+index+'&time='+clipTime.toFixed(6):local?`/api/media/frame?url=${encodeURIComponent(asset.url)}&time=${time.toFixed(6)}`:undefined;
+                            const coarse=desktop&&!exact&&!mixed;
+                            const step=Math.max(1,Math.round(72*sequence.fps/zoom))/sequence.fps*clipSpeed(clip);
+                            const level=step>=5?5:step>=1?1:step>=0.25?0.25:0;
+                            const time=coarse&&level?Math.max(clip.start,Math.floor(sampleSource/level)*level):sampleSource;
+                            const tileMode=desktop&&!mixed?(exact||!level?'&tile=frame':'&tile=1'):'';
+                            const endpoint=mixed?previewJob.url.replace(/\/media$/,'/clip-frame')+'?clip='+index+'&time='+clipTime.toFixed(6):local?`/api/media/frame?url=${encodeURIComponent(asset.url)}&time=${time.toFixed(6)}${tileMode}`:undefined;
                             return <span key={tile.frame+'-'+tile.sourceTime.toFixed(6)} data-frame-time={sampleTimeline} data-source-time={sampleSource} data-frame-endpoint={endpoint}
                               title={`Timeline ${timelineTimecode(sampleTimeline,sequence.fps)} · Source ${sampleSource.toFixed(3)} s`} className="absolute inset-y-0 overflow-hidden border-r border-black/60 bg-neutral-800"
                               style={{left:tile.left,width:tile.width}}>

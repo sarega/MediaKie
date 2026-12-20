@@ -42,6 +42,14 @@ try{
  const cached=(await fs.stat(after)).mtimeMs;
  assert.equal(await thumbnail(video,1),after);assert.equal((await fs.stat(after)).mtimeMs,cached);
  assert.notEqual(await thumbnail(video),after,'Poster cache is separate');
+ const vfr=path.join(dir,'held-frame.mp4');
+ await run(binary,['-v','error','-i',video,'-vf',"select='not(between(n,23,25))'",'-fps_mode','vfr',vfr]);
+ const held=await Promise.all([22/24,23/24,1,25/24,26/24,27/24].map(time=>thumbnail(vfr,time,'frame')));
+ const colors=await Promise.all(held.map(brightness));
+ assert.ok(colors.slice(0,4).every(value=>value<30),'A VFR frame must stay on screen until the next PTS');
+ assert.ok(colors.slice(4).every(value=>value>220),'First frame after a VFR hold');
+ assert.equal(await thumbnail(vfr,1,'frame'),held[2]);
+ await assert.rejects(thumbnail(vfr,0.1,'frame',()=>false),/Viewport changed/);
  await assert.rejects(()=>thumbnail(video,-1));
  const analyze=createSceneAnalyzer(path.join(dir,'scenes'));
  const cuts=await analyze(video);assert.equal(cuts.length,1);

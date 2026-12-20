@@ -1,0 +1,117 @@
+import type { ProductionAsset, ProductionSequence, SequenceClip } from './assets';
+import {
+  audioTrackIndex,
+  clipDuration,
+  isTrackAudible,
+  overlayTrackIndex,
+  sequenceLayout,
+  videoTrackKey,
+} from './sequence';
+export interface PlaybackLayer {
+  id: string;
+  source: ProductionAsset;
+  clip: SequenceClip;
+  at: number;
+  end: number;
+  z: number;
+  volume: number;
+  opacity: number;
+  match?: boolean;
+  autoScale?: number;
+  incoming: number;
+  outgoing: number;
+  outType?: string;
+}
+export function directPlaybackPlan(q: ProductionSequence, assets: ProductionAsset[]) {
+  const map = new Map(assets.map((a) => [a.id, a]));
+  const layers: PlaybackLayer[] = [];
+  let fallback = '';
+  const layout = sequenceLayout(q.clips, q.fps);
+  const add = (
+    clip: SequenceClip,
+    at: number,
+    duration: number,
+    key: string,
+    z: number,
+    incoming = 0,
+    outgoing = 0,
+    outType?: string,
+    opacity = 1,
+  ) => {
+    const source = map.get(clip.assetId);
+    if (!source || source.kind === 'archive') {
+      fallback = 'Missing media';
+      return;
+    }
+
+    if (clip.color?.grain || clip.color?.vignette || clip.color?.sharpen) fallback = 'Detailed color effects';
+    if (clip.volume > 1 && !clip.muted && isTrackAudible(key, q.trackStates)) fallback = 'Audio boost';
+    if ((clip.speed ?? 1) < 0.25 || (clip.speed ?? 1) > 4) fallback = 'Extended speed';
+    layers.push({
+      id: key + '-' + clip.id,
+      source,
+      clip,
+      opacity,
+      at,
+      end: at + duration,
+      z,
+      volume: clip.muted || !isTrackAudible(key, q.trackStates) ? 0 : clip.volume,
+      incoming,
+      outgoing,
+      outType,
+    });
+  };
+  layout.forEach(({ clip, offset, duration, transitionInDuration }, i) => {
+    const prev = layout[i - 1];
+    const match = Boolean(
+      prev &&
+      clip.matchPrevious !== false &&
+      prev.clip.assetId !== clip.assetId &&
+      Math.abs(offset - prev.offset - prev.duration + transitionInDuration) < 1 / q.fps &&
+      map.get(clip.assetId)?.kind === 'video' &&
+      map.get(prev.clip.assetId)?.kind === 'video',
+    );
+    add(
+      clip,
+      offset,
+      duration,
+      'V1',
+      0,
+      transitionInDuration,
+      layout[i + 1]?.transitionInDuration,
+      layout[i + 1]?.clip.transitionIn?.type,
+    );
+    if (match && layers.length) layers[layers.length - 1].match = true;
+  });
+  for (const c of q.overlays ?? []) {
+    const track = overlayTrackIndex(c);
+    add(
+      c,
+      c.offset,
+      clipDuration(c, q.fps),
+      videoTrackKey(track),
+      track < 0 ? track : track + 1,
+      0,
+      0,
+      undefined,
+      c.opacity,
+    );
+  }
+  for (const c of q.audio) {
+    const key = 'A' + (audioTrackIndex(c) + 1);
+    if (c.muted || !isTrackAudible(key, q.trackStates)) continue;
+    if (c.eqPreset && c.eqPreset !== 'flat') fallback = 'Audio EQ';
+    add(c, c.offset, c.end - c.start, key, 0);
+  }
+  if (q.titles?.length) fallback = 'Titles';
+  if (q.audioMix?.duckMusicUnderVoice || q.audioMix?.normalizeLoudness) fallback = 'Master mix';
+  const edges = layers
+    .flatMap((l) => [
+      [l.at, 1],
+      [l.end, -1],
+    ])
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let count = 0;
+  for (const [, delta] of edges) if ((count += delta) > 8) fallback = 'Layer limit';
+  return { layers: layers.sort((a, b) => a.z - b.z || a.at - b.at), fallback };
+}

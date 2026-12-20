@@ -1,0 +1,282 @@
+#![cfg_attr(
+    all(not(debug_assertions), target_os = "windows"),
+    windows_subsystem = "windows"
+)]
+use std::{
+    fs::{self, File},
+    io::{self, BufRead, BufReader},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{mpsc, Mutex},
+    thread,
+    time::Duration,
+};
+use tauri::{webview::NewWindowResponse, Manager, WebviewUrl, WebviewWindowBuilder};
+
+#[cfg(target_os = "macos")]
+mod monitor;
+const PORT: u16 = 48361;
+fn executable(runtime: &Path, name: &str) -> PathBuf {
+    runtime.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+}
+
+struct Service {
+    child: Child,
+    _lock: File,
+}
+impl Drop for Service {
+    fn drop(&mut self) {
+        drop(self.child.stdin.take());
+        for _ in 0..100 {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(40));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn lock_home(home: &Path) -> io::Result<File> {
+    fs::create_dir_all(home)?;
+    let lock = File::options()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(home.join("desktop.lock"))?;
+    lock.try_lock()
+        .map_err(|_| io::Error::other("This MediaKie workspace is already open"))?;
+    Ok(lock)
+}
+fn launch(runtime: &Path, home: &Path, port: u16) -> io::Result<(Service, String)> {
+    let lock = lock_home(home)?;
+    let mut command = Command::new(executable(runtime, "node"));
+    command
+        .arg(runtime.join("server.cjs"))
+        .current_dir(home)
+        .env("MEDIAKIE_DESKTOP", "1")
+        .env("NODE_ENV", "production")
+        .env("PORT", port.to_string())
+        .env("HOST", "127.0.0.1")
+        .env("FFMPEG_PATH", executable(runtime, "ffmpeg"))
+        .env("FFPROBE_PATH", executable(runtime, "ffprobe"))
+        .env_remove("NODE_OPTIONS")
+        .env_remove("NODE_PATH")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let mut service = Service {
+        child: command.spawn()?,
+        _lock: lock,
+    };
+    let stdout = service.child.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if let Some(key) = line.strip_prefix("MK_READY ") {
+                if key.len() == 64 && key.bytes().all(|c| c.is_ascii_hexdigit()) {
+                    let _ = tx.send(key.to_string());
+                }
+            }
+        }
+    });
+    let key = rx.recv_timeout(Duration::from_secs(25)).map_err(|_| {
+        io::Error::other(
+            "Local media service failed to start. Check the runtime and loopback port.",
+        )
+    })?;
+    Ok((service, key))
+}
+
+fn main() {
+    let smoke = std::env::args_os().any(|arg| arg == "--smoke-test");
+    let endurance = smoke && std::env::args_os().any(|arg| arg == "--endurance");
+    let sandbox = std::env::temp_dir().join(format!("mk-smoke-{}", std::process::id()));
+    let workspace = sandbox.clone();
+    let mut context = tauri::generate_context!();
+    let port = if smoke {
+        std::net::TcpListener::bind(("127.0.0.1", 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    } else {
+        PORT
+    };
+    if smoke {
+        context.config_mut().build.frontend_dist = Some(tauri::utils::config::FrontendDist::Url(
+            format!("http://127.0.0.1:{port}").parse().unwrap(),
+        ));
+    }
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.invoke_handler(tauri::generate_handler![monitor::monitor]);
+    let app = builder
+        .setup(move |app| {
+            let bundled = app
+                .path()
+                .resource_dir()
+                .or_else(|err| {
+                    #[cfg(target_os = "macos")]
+                    if let Some(contents) = std::env::current_exe()
+                        .ok()
+                        .and_then(|exe| exe.canonicalize().ok())
+                        .and_then(|exe| exe.parent()?.parent().map(Path::to_owned))
+                    {
+                        return Ok(contents.join("Resources"));
+                    }
+                    Err(err)
+                })?
+                .join("runtime");
+            let runtime = if cfg!(debug_assertions) && !bundled.join("server.cjs").is_file() {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("runtime")
+            } else {
+                bundled
+            };
+            let home = if smoke {
+                fs::create_dir(&workspace)?;
+                let handle = app.handle().clone();
+                thread::spawn(move || {
+                    thread::sleep(Duration::from_secs(if endurance { 2100 } else { 300 }));
+                    handle.exit(2);
+                });
+                workspace
+            } else {
+                app.path().app_data_dir()?
+            };
+            if let Some(source) = std::env::args_os()
+                .skip_while(|arg| arg != "--import-data")
+                .nth(1)
+            {
+                let _lock = lock_home(&home)?;
+                let result = Command::new(executable(&runtime, "node"))
+                    .arg(runtime.join("server.cjs"))
+                    .arg("--import-data")
+                    .arg(fs::canonicalize(source)?)
+                    .env_remove("NODE_OPTIONS")
+                    .env_remove("NODE_PATH")
+                    .env("MEDIAKIE_DESKTOP", "1")
+                    .env("NODE_ENV", "production")
+                    .env("FFPROBE_PATH", executable(&runtime, "ffprobe"))
+                    .current_dir(&home)
+                    .status()?;
+                std::process::exit(result.code().unwrap_or(1));
+            }
+            let (service, key) = launch(&runtime, &home, port)?;
+            #[cfg(target_os = "macos")]
+            app.manage(monitor::Surface {
+                smoke,
+                data: home.canonicalize()?.join("data"),
+                owner: Mutex::new(String::new()),
+            });
+            app.manage(Mutex::new(Some(service)));
+            let url = tauri::Url::parse(&format!("http://127.0.0.1:{port}/launch/{key}"))?;
+            let origin = url.origin();
+            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url));
+            let window = if smoke {
+                window.background_throttling(
+                    tauri::utils::config::BackgroundThrottlingPolicy::Disabled,
+                )
+            } else {
+                window
+            };
+            window
+                .title("MediaKie")
+                .inner_size(1440., 900.)
+                .min_inner_size(960., 640.)
+                .disable_drag_drop_handler()
+                .initialization_script(
+                    "Object.defineProperty(window,'__MEDIAKIE_DESKTOP__',{value:true});",
+                )
+                .initialization_script(if cfg!(target_os = "macos") {
+                    "Object.defineProperty(window,'__MK_AV__',{value:true});"
+                } else {
+                    ""
+                })
+                .initialization_script(if smoke { include_str!("smoke.js") } else { "" })
+                .on_document_title_changed(move |window, title| {
+                    if smoke {
+                        if let Some(line) = title.strip_prefix("MK_TEST ") {
+                            println!("{line}");
+                            if line.starts_with("DONE ") {
+                                window.app_handle().exit(0);
+                            }
+                            if line.starts_with("FAIL ") {
+                                window.app_handle().exit(1);
+                            }
+                        }
+                    }
+                })
+                .on_navigation(move |u| u.origin() == origin)
+                .on_new_window(|_, _| NewWindowResponse::Deny)
+                .build()?;
+            Ok(())
+        })
+        .build(context)
+        .expect("MediaKie startup failed");
+    app.run(move |handle, event| {
+        if matches!(event, tauri::RunEvent::Exit) {
+            if let Some(state) = handle.try_state::<Mutex<Option<Service>>>() {
+                state.lock().unwrap().take();
+                if smoke {
+                    let _ = fs::remove_dir_all(&sandbox);
+                }
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+    };
+    #[test]
+    fn isolated_runtime() {
+        let dir = std::env::temp_dir().join(format!("mediakie-host-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let runtime = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("runtime");
+        let port = TcpListener::bind(("127.0.0.1", 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let (service, key) = launch(&runtime, &dir, port).unwrap();
+        assert!(launch(&runtime, &dir, port).is_err());
+        let request = |path: &str, cookie: &str| {
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            write!(stream,"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n").unwrap();
+            let mut buffer = String::new();
+            stream.read_to_string(&mut buffer).unwrap();
+            buffer
+        };
+        assert!(request("/api/projects", "").starts_with("HTTP/1.1 403"));
+        let start = request(&format!("/launch/{key}"), "");
+        let cookie = start
+            .lines()
+            .find_map(|s| s.strip_prefix("Set-Cookie: "))
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap();
+        assert!(request("/api/projects", cookie).contains("Default Project"));
+        assert!(
+            request("/", cookie).contains("<!doctype html>")
+                || request("/", cookie).contains("<!DOCTYPE html>")
+        );
+        assert!(request(&format!("/launch/{key}"), "").starts_with("HTTP/1.1 403"));
+        drop(service);
+        assert!(TcpListener::bind(("127.0.0.1", port)).is_ok());
+        assert!(dir.join("data/projects/default/project.json").is_file());
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

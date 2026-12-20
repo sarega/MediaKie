@@ -10,9 +10,12 @@ import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { promisify } from 'node:util';
 import os from 'node:os';
-import { createServer as createViteServer } from 'vite';
+import {importWorkspace} from './providers/desktop-import';
+import {writeArchive} from './providers/portable-zip';
+import {installDesktopSession} from './providers/desktop';
 import dotenv from 'dotenv';
 import {createThumbnailer,createSceneAnalyzer,extractFullResFramePng} from './providers/thumbnails';
+import {tileMetrics} from './providers/desktop-tiles';
 import {detectAudioBeats,syncAudioOffset} from './providers/media-audio';
 import {saveSeedArchive,seedJobLog,readSeedGlb} from './providers/seed3d-archive';
 import { installProviders } from './providers/service';
@@ -20,7 +23,8 @@ import {installH3Enhancer} from './providers/h3-ir';
 import {installProductionLibrary} from './providers/production-library';
 import {installProductionExport} from './providers/production-export';
 
-dotenv.config({ path: ['.env.local', '.env'] });
+const desktop=process.env.MEDIAKIE_DESKTOP==='1';
+if(!desktop)dotenv.config({ path: ['.env.local', '.env'] });
 
 const MAX_REMOTE_MEDIA_BYTES = 250 * 1024 * 1024;
 const MAX_REMOTE_REDIRECTS = 3;
@@ -202,6 +206,7 @@ const safeProjectId = (id: unknown) => {
 async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT || 3000);
+  const desktopReady=desktop?installDesktopSession(app,PORT):undefined;
   const dataDir = path.join(process.cwd(), 'data');
   const legacyLibraryDir = path.join(dataDir, 'library');
   const legacyHistoryPath = path.join(dataDir, 'history.json');
@@ -489,7 +494,18 @@ async function startServer() {
     res.json({url:libraryUrlFor(id, filename),format:ext === 'jpg' ? 'jpeg' : ext});
   }));
 
-  const thumbnailFor = createThumbnailer(path.join(dataDir, 'thumbnails'));
+  const metrics=desktop&&process.env.MK_TILE_METRICS==='1'?tileMetrics():undefined;
+  if(metrics)app.get('/api/desktop/filmstrip-metrics',(_req,res)=>{res.setHeader('Cache-Control','no-store');res.json(metrics);});
+  const thumbnailFor = createThumbnailer(path.join(dataDir, 'thumbnails'),metrics);
+  if(desktop)app.post('/api/desktop/filmstrip',async(req,res)=>{
+    const {url,times}=req.body??{};
+    if(typeof url!=='string'||!Array.isArray(times)||!times.length||times.length>48||
+      !times.every(t=>Number.isFinite(t)&&t>=0&&t<=3600)||Math.max(...times)-Math.min(...times)>4)return res.sendStatus(400);
+    const source=resolveLocalLibraryFile(url,url.match(/^\/projects\/([^/]+)\/library\//)?.[1]||defaultProjectId);
+    if(!source)return res.sendStatus(400);
+    await Promise.allSettled(times.map(time=>thumbnailFor(source,time,'frame',()=>!res.destroyed)));
+    res.sendStatus(204);
+  });
   const analyzeScenes = createSceneAnalyzer(path.join(dataDir, 'scene-analysis'));
   app.get('/api/media/thumbnail', async (req, res) => {
     const url = typeof req.query.url === 'string' ? req.query.url : '';
@@ -510,7 +526,8 @@ async function startServer() {
     const source=resolveLocalLibraryFile(url,projectId);
     const time=typeof req.query.time==='string'&&req.query.time.trim()?Number(req.query.time):NaN;
     if(!source||!Number.isFinite(time)||time<0||time>3600)return res.status(400).json({error:'A local video and valid frame time are required'});
-    try{res.setHeader('Cache-Control','private, no-cache');res.sendFile(await thumbnailFor(source,time));}
+    const tile=desktop&&req.query.tile==='frame'?'frame':desktop&&req.query.tile==='1';
+    try{res.setHeader('Cache-Control','private, no-cache');res.sendFile(await thumbnailFor(source,time,tile,()=>!res.destroyed));}
     catch{res.status(404).json({error:'Frame preview unavailable'});}
   });
 
@@ -580,7 +597,7 @@ async function startServer() {
     if (!filePath) {
       return res.status(400).json({ error: 'Only saved local library files can be revealed in Finder.' });
     }
-    if (process.platform !== 'darwin') {
+    if (process.platform !== 'darwin'&&process.platform!=='win32') {
       return res.status(501).json({ error: 'Reveal in Finder is only available on macOS.' });
     }
 
@@ -589,7 +606,8 @@ async function startServer() {
       if (!fileStats.isFile()) {
         return res.status(400).json({ error: 'Only saved local media files can be revealed in Finder.' });
       }
-      await execFileAsync('open', ['-R', filePath]);
+      if(process.platform==='win32')await execFileAsync('explorer.exe',['/select,',filePath]);
+      else await execFileAsync('open', ['-R', filePath]);
       return res.json({ ok: true });
     } catch (error: any) {
       if (error?.code === 'ENOENT') {
@@ -635,9 +653,7 @@ async function startServer() {
       await withHistoryWrite(projectId, async () => {
         await productionLibrary.reconcile(projectId);
         const layers = await fs.stat(layerFile(projectId)).catch(() => null);
-        await execFileAsync('zip', ['-r', '-q', archivePath, 'project.json', 'history.json', 'production.json', 'library', ...(layers ? ['layers.json'] : [])], {
-          cwd: getProjectDir(projectId),
-        });
+        await writeArchive(archivePath,['project.json','history.json','production.json','library',...(layers?['layers.json']:[])].map(name=>path.join(getProjectDir(projectId),name)));
       });
       const filename = `${safeDownloadFilename(project.name)}-backup.zip`;
       res.download(archivePath, filename, async () => {
@@ -675,8 +691,7 @@ async function startServer() {
         }
         if (existingFiles.length === 0) throw new Error('The selected items do not have saved local media to export');
         await fs.writeFile(path.join(tempDir, 'selection.json'), JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), project, logs: selected }, null, 2));
-        await execFileAsync('zip', ['-q', archivePath, 'selection.json'], { cwd: tempDir });
-        await execFileAsync('zip', ['-q', '-j', archivePath, ...existingFiles]);
+        await writeArchive(archivePath,[path.join(tempDir,'selection.json'),...existingFiles]);
       });
       const filename = `${safeDownloadFilename(project.name)}-selected-${logIds.length}.zip`;
       res.download(archivePath, filename, async () => {
@@ -1066,6 +1081,7 @@ async function startServer() {
 
   // Vite middleware for development
   if (process.env.NODE_ENV !== 'production') {
+    const {createServer:createViteServer}=await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -1077,20 +1093,25 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), 'dist');
+    const distPath = desktop?path.join(__dirname,'dist'):path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
     app.get('*', (req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
 
-  const HOST = process.env.HOST || '127.0.0.1';
+  const HOST = desktop?'127.0.0.1':process.env.HOST || '127.0.0.1';
   if (!['127.0.0.1', 'localhost', '::1'].includes(HOST)) {
     console.warn(`Server is listening on ${HOST}; this exposes local project and proxy routes beyond this machine.`);
   }
-  app.listen(PORT, HOST, () => {
+  const server=app.listen(PORT, HOST, () => {
+    if(desktopReady){desktopReady(server);return;}
     console.log(`Server running on http://${HOST}:${PORT}`);
   });
 }
 
-startServer();
+if(desktop&&process.argv[2]==='--import-data'){
+  importWorkspace(process.argv[3],path.join(process.cwd(),'data')).then(report=>console.log(report)).catch(error=>{
+    console.error('Import stopped',error.message); process.exitCode=1;
+  });
+}else startServer();

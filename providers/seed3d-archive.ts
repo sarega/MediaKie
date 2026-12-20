@@ -1,10 +1,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
+import {readModel} from './portable-zip';
 import type {Job} from './types';
 import type {GenerationLog} from '../src/types';
-const run=promisify(execFile);
+
 export const archiveLimit=250*1024*1024;
 export const isSeedJob=(job:Job)=>job.mapping?.modelId==='bytedance/seed3d-3-0-image-to-3d'||job.mapping?.modelId==='bytedance/seed3d-3-0-mesh-to-texture';
 export function validateSeedZip(buffer:Buffer){
@@ -30,10 +29,7 @@ export async function saveSeedArchive(job:Job,dir:string,libraryUrl:(filename:st
 export async function readSeedGlb(zipFile:string){
  const stat=await fs.stat(zipFile);
  if(!stat.isFile()||stat.size>archiveLimit)throw Error('Archive is too large for preview.');
- const listing=await run('unzip',['-Z1',zipFile],{timeout:10000,maxBuffer:1024*1024});
- if(listing.stdout.split(/\r?\n/).filter(n=>n==='model.glb').length!==1)throw Error('GLB preview requires model.glb in the ZIP. Download the original archive for other formats.');
- const {stdout}=await run('unzip',['-p',zipFile,'model.glb'],{encoding:'buffer',timeout:60000,maxBuffer:archiveLimit});
- const data=stdout as Buffer;
+ const data=await readModel(zipFile,archiveLimit);
  if(data.length<20||data.toString('ascii',0,4)!=='glTF'||data.readUInt32LE(4)!==2||data.readUInt32LE(8)!==data.length)throw Error('The archive contains an invalid GLB.');
  const size=data.readUInt32LE(12);
  if(size>8*1024*1024||20+size>data.length||data.readUInt32LE(16)!==0x4e4f534a)throw Error('Invalid GLB metadata.');

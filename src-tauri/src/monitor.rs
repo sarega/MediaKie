@@ -1,0 +1,202 @@
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    ffi::{c_char, c_void, CString},
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+
+pub struct Surface {
+    pub data: PathBuf,
+    pub smoke: bool,
+    pub owner: Mutex<String>,
+}
+#[derive(Deserialize)]
+struct Segment {
+    url: String,
+    start: f64,
+    duration: f64,
+    offset: f64,
+    audible: bool,
+    style: Option<Value>,
+}
+
+fn validate_style(style: &Value) -> Result<(), String> {
+    if !matches!(style["fps"].as_u64(), Some(24 | 25 | 30))
+        || !matches!(style["ratio"].as_str(), Some("16:9" | "9:16" | "1:1"))
+        || ["audio", "flipX", "flipY"]
+            .iter()
+            .any(|k| !style[*k].is_boolean())
+        || ["transition", "outType"].iter().any(|k| {
+            !matches!(
+                style[*k].as_str(),
+                Some("none" | "crossfade" | "wipeleft" | "fadeblack")
+            )
+        })
+    {
+        return Err("Invalid composition format".into());
+    }
+    for (key, min, max) in [
+        ("gain", 0., 1.),
+        ("rate", 0.25, 4.),
+        ("z", -2., 4.),
+        ("opacity", 0., 1.),
+        ("scale", 0.25, 3.),
+        ("x", -100., 100.),
+        ("y", -100., 100.),
+        ("fadeIn", 0., 5.),
+        ("fadeOut", 0., 5.),
+        ("incoming", 0., 60.),
+        ("outgoing", 0., 60.),
+        ("exposure", -100., 100.),
+        ("contrast", -100., 100.),
+        ("saturation", -100., 100.),
+        ("blur", 0., 20.),
+    ] {
+        if !style[key]
+            .as_f64()
+            .is_some_and(|n| (min..=max).contains(&n))
+        {
+            return Err(format!("Invalid composition parameter {key}"));
+        }
+    }
+    Ok(())
+}
+
+fn media(root: &Path, url: &str) -> Result<PathBuf, String> {
+    let parts: Vec<_> = url.split('/').collect();
+    let (dir, file) = match parts.as_slice() {
+        ["", "library", file] => (root.join("projects/default/library"), file),
+        ["", "projects", id, "library", file]
+            if !id.is_empty()
+                && id
+                    .bytes()
+                    .all(|v| v.is_ascii_alphanumeric() || v == b'_' || v == b'-') =>
+        {
+            (root.join("projects").join(id).join("library"), file)
+        }
+        ["", "shared-library", file] if file.starts_with("shared_") => {
+            (root.join("shared-library/media"), file)
+        }
+        _ => return Err("Unsupported local media".into()),
+    };
+    if file.starts_with('.')
+        || file.contains(['\\', '?', '#'])
+        || !matches!(
+            file.rsplit('.').next(),
+            Some("mp4" | "mov" | "m4v" | "mp3" | "wav" | "m4a")
+        )
+    {
+        return Err("Unsupported video format".into());
+    }
+    let path = dir.join(file);
+    if !path.is_file() || path.canonicalize().ok().as_ref() != Some(&path) {
+        return Err("Missing or linked media".into());
+    }
+    Ok(path)
+}
+extern "C" {
+    fn mk_dropped_frames() -> i64;
+    fn mk_monitor(view: *mut c_void, json: *const c_char, pts: *mut f64, label: *mut i32) -> f64;
+}
+#[tauri::command]
+pub fn monitor(
+    window: tauri::WebviewWindow,
+    state: tauri::State<Surface>,
+    token: String,
+    mut message: Value,
+) -> Result<Value, String> {
+    if window.label() != "main" || token.is_empty() || token.len() > 80 {
+        return Err("Invalid monitor session".into());
+    }
+    let mut owner = state.owner.lock().map_err(|_| "Monitor unavailable")?;
+    let op = message["op"]
+        .as_str()
+        .ok_or("Missing operation")?
+        .to_owned();
+    if op != "open" && *owner != token {
+        return Err("Superseded monitor".into());
+    }
+    let number = |name: &str| {
+        message[name]
+            .as_f64()
+            .filter(|n| n.is_finite() && n.abs() <= 65536.)
+            .ok_or("Invalid monitor parameter")
+    };
+    match op.as_str() {
+        "open" => {
+            let clips: Vec<Segment> =
+                serde_json::from_value(message["clips"].take()).map_err(|_| "Invalid clips")?;
+            if clips.is_empty() || clips.len() > 300 {
+                return Err("Invalid composition length".into());
+            }
+            let mut entries = Vec::new();
+            let mixed = clips[0].style.is_some();
+            let mut resolved = std::collections::HashMap::<String, PathBuf>::new();
+            for c in clips {
+                if c.start < 0.
+                    || c.duration <= 0.
+                    || c.offset < 0.
+                    || c.start + c.duration > 86400.
+                    || c.offset + c.duration > 86400.
+                {
+                    return Err("Invalid time range".into());
+                }
+                if c.style.is_some() != mixed {
+                    return Err("Mixed formats".into());
+                }
+                if let Some(style) = &c.style {
+                    validate_style(style)?;
+                }
+                if !resolved.contains_key(&c.url) {
+                    resolved.insert(c.url.clone(), media(&state.data, &c.url)?);
+                }
+                let file = &resolved[&c.url];
+                entries.push(json!({"file":file,"start":c.start,"duration":c.duration,"offset":c.offset,"audible":c.audible,"style":c.style}));
+            }
+            message["clips"] = json!(entries);
+            *owner = token;
+        }
+        "rect" => {
+            number("x")?;
+            number("y")?;
+            if number("w")? < 0. || number("h")? < 0. || number("viewport")? < 1. {
+                return Err("Invalid viewport".into());
+            }
+        }
+        "seek" => {
+            if number("time")? < 0. {
+                return Err("Invalid time".into());
+            }
+        }
+        "play" | "pause" | "status" => {}
+        "close" => owner.clear(),
+        _ => return Err("Unknown monitor operation".into()),
+    }
+    let view = window.ns_view().map_err(|_| "Missing view")?;
+    let mut label = [-1i32; 4];
+    if op == "open" {
+        message["inspect"] = json!(state.smoke && message["fixture"] == true);
+    }
+    let probe = state.smoke && op == "status" && message["fixture"] == true;
+    let label_out = if probe {
+        label.as_mut_ptr()
+    } else {
+        std::ptr::null_mut()
+    };
+    let command = CString::new(message.to_string()).map_err(|_| "Invalid message")?;
+    let mut pts = -1.;
+    // Synchronous Tauri commands run on the WebView thread. The native function
+    // rejects off-main calls and never retains these borrowed pointers.
+    let time = unsafe { mk_monitor(view, command.as_ptr(), &mut pts, label_out) };
+    Ok(
+        if state.smoke && op == "status" && message["diagnostics"] == true {
+            let drops = unsafe { mk_dropped_frames() };
+            json!({"time":time,"pts":pts,"droppedFrames":(drops >= 0).then_some(drops)})
+        } else if probe {
+            json!({"time":time,"pts":pts,"label":label[0],"rgb":&label[1..]})
+        } else {
+            json!({"time":time,"pts":pts})
+        },
+    )
+}

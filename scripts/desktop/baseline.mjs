@@ -1,0 +1,420 @@
+// Run after npm run build. All server state, generated media and browser data live in a disposable directory.
+import { spawn, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { mkdtemp, cp, readFile, writeFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir, cpus, totalmem, platform, arch, release } from 'node:os';
+import { join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { build } from 'esbuild';
+const exec = promisify(execFile);
+const dir = await mkdtemp(join(platform() === 'darwin' ? '/private/tmp' : tmpdir(), 'mediakie-baseline-'));
+const port = 39000 + Math.floor(Math.random() * 1000);
+const base = 'http://127.0.0.1:' + port;
+const ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg';
+const browser =
+  process.env.CHROME_BIN ||
+  (platform() === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'chromium');
+let server, chrome, socket;
+async function json(path, init) {
+  const res = await fetch(base + path, init);
+  if (!res.ok) throw Error(path + ' ' + res.status + ' ' + (await res.text()).slice(0, 200));
+  return res.json();
+}
+async function stop(p) {
+  if (!p || p.exitCode !== null || p.signalCode) return;
+  const done = new Promise((r) => p.once('exit', r));
+  p.kill();
+  await Promise.race([done, sleep(2500)]);
+  if (p.exitCode === null && !p.signalCode) p.kill('SIGKILL');
+}
+try {
+  await cp('dist', join(dir, 'dist'), { recursive: true });
+  const media = join(dir, 'fixture.mp4');
+  // Ten binary frame digits top left, red/blue every 5 seconds and a 10ms click every second.
+  const digits = Array.from(
+    { length: 10 },
+    (_, i) => 'drawbox=x=' + (32 + i * 48) + ":y=32:w=40:h=64:c=white:t=fill:enable='mod(floor(n/" + (1 << i) + "),2)'",
+  );
+  await exec(ffmpeg, [
+    '-v',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=c=red:s=1920x1080:r=30:d=31',
+    '-f',
+    'lavfi',
+    '-i',
+    'aevalsrc=if(lt(mod(t\\,1)\\,0.01)\\,0.25*sin(2*PI*880*t)\\,0):s=48000:d=31',
+    '-vf',
+    ["drawbox=c=blue:t=fill:enable='gte(mod(t,10),5)'", ...digits].join(','),
+    '-c:v',
+    'libx264',
+    '-preset',
+    'veryfast',
+    '-pix_fmt',
+    'yuv420p',
+    '-g',
+    '60',
+    '-sc_threshold',
+    '0',
+    '-c:a',
+    'aac',
+    media,
+  ]);
+  const mix = process.argv.includes('--mix');
+  const filmstrip = process.argv.includes('--filmstrip');
+  const endurance = process.argv.includes('--endurance');
+  const codecs = process.argv.includes('--codecs');
+  if (
+    filmstrip ||
+    endurance ||
+    mix ||
+    codecs ||
+    process.argv.includes('--webview') ||
+    process.argv.includes('--native') ||
+    process.argv.includes('--editor')
+  ) {
+    const app = join(dir, 'MediaKie.app');
+    await cp('src-tauri/target/release/bundle/macos/MediaKie.app', app, { recursive: true });
+    const dist = join(app, 'Contents/Resources/runtime/dist');
+    await cp(media, join(dist, 'fixture.mp4'));
+    const movies = [];
+    if (endurance || filmstrip) {
+      for (let i = 0; i < 4; i++) {
+        await exec(ffmpeg, [
+          '-v',
+          'error',
+          '-f',
+          'lavfi',
+          '-i',
+          'testsrc2=s=1920x1080:r=30:d=16',
+          '-f',
+          'lavfi',
+          '-i',
+          'aevalsrc=if(lt(mod(t\\,1)\\,0.01)\\,0.25*sin(2*PI*880*t)\\,0):s=48000:d=16',
+          '-vf',
+          ['hue=h=' + i * 85, 'drawbox=x=0:y=0:w=512:h=112:c=black:t=fill', ...digits].join(','),
+          '-c:v',
+          'libx264',
+          '-preset',
+          'veryfast',
+          '-g',
+          '60',
+          '-sc_threshold',
+          '0',
+          '-pix_fmt',
+          'yuv420p',
+          '-c:a',
+          'aac',
+          join(dist, 'motion' + i + '.mp4'),
+        ]);
+      }
+      if (endurance)
+        await exec(ffmpeg, [
+          '-v',
+          'error',
+          '-f',
+          'lavfi',
+          '-i',
+          'sine=frequency=110:sample_rate=48000:d=301',
+          '-c:a',
+          'aac',
+          join(dist, 'bed.m4a'),
+        ]);
+    }
+    if (codecs)
+      for (const [name, fps, size] of [
+        ['fps24', 24, '1920x1080'],
+        ['fps25', 25, '1920x1080'],
+        ['fps30', 30, '1920x1080'],
+        ['vfr', 30, '1920x1080'],
+        ['uhd', 30, '3840x2160'],
+      ]) {
+        const file = join(dist, name + '.mp4');
+        await exec(ffmpeg, [
+          '-v',
+          'error',
+          '-f',
+          'lavfi',
+          '-i',
+          'color=c=blue:s=' + size + ':r=' + fps + ':d=2',
+          '-f',
+          'lavfi',
+          '-i',
+          'sine=frequency=660:sample_rate=48000:d=2',
+          '-vf',
+          [...digits, ...(name === 'vfr' ? ["select='not(eq(mod(n,5),2))'"] : [])].join(','),
+          '-fps_mode',
+          'vfr',
+          '-c:v',
+          'libx264',
+          '-g',
+          '120',
+          '-sc_threshold',
+          '0',
+          '-pix_fmt',
+          'yuv420p',
+          '-preset',
+          'veryfast',
+          '-c:a',
+          'aac',
+          file,
+        ]);
+        const probe = await exec(process.env.FFPROBE_PATH || 'ffprobe', [
+          '-v',
+          'error',
+          '-select_streams',
+          'v:0',
+          '-show_entries',
+          'frame=best_effort_timestamp_time',
+          '-of',
+          'json',
+          file,
+        ]);
+        movies.push({
+          name,
+          fps,
+          times: JSON.parse(probe.stdout).frames.map((f) => Number(f.best_effort_timestamp_time)),
+        });
+      }
+    await build({
+      entryPoints: ['scripts/desktop/webview.ts'],
+      banner: {
+        js:
+          'window.filmstrip=' +
+          filmstrip +
+          ';window.endurance=' +
+          endurance +
+          ';window.mix=' +
+          mix +
+          ';window.movies=' +
+          JSON.stringify(movies) +
+          ';window.nativeTest=' +
+          process.argv.includes('--native') +
+          ';window.editorTest=' +
+          process.argv.includes('--editor') +
+          ';',
+      },
+      bundle: true,
+      jsx: 'automatic',
+      define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
+      outfile: join(dist, 'benchmark.js'),
+    });
+    await exec('codesign', ['--force', '--sign', '-', app]);
+    const child = spawn(join(app, 'Contents/MacOS/mediakie'), ['--smoke-test', ...(endurance ? ['--endurance'] : [])], {
+      cwd: dir,
+      env: { ...process.env, MK_TILE_METRICS: filmstrip ? '1' : '0' },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    let output = '';
+    child.stdout.on('data', (b) => {
+      output += b;
+      console.log(String(b).slice(0, 90));
+    });
+    const rss = [];
+    const memoryTimer =
+      endurance &&
+      setInterval(async () => {
+        try {
+          const { stdout } = await exec('ps', ['-p', String(child.pid), '-o', 'rss=']);
+          if (Number(stdout) > 0) rss.push(Number(stdout));
+        } catch {
+          /* A process can exit during a sample. */
+        }
+      }, 5000);
+    const code = await new Promise((resolve) => child.once('exit', resolve));
+    if (memoryTimer) clearInterval(memoryTimer);
+    const report = output
+      .split('\n')
+      .filter((l) => l.startsWith('PART '))
+      .map((l) => l.replace(/^PART [0-9]+ /, ''))
+      .join('');
+    if (code || !report) throw Error('Webview benchmark failed ' + code);
+    const data = JSON.parse(report);
+    if (endurance) data.hostRssKiBAt5sIntervals = rss;
+    await writeFile(
+      process.env.MK_REPORT ||
+        (filmstrip
+          ? 'docs/benchmarks/A5_FILMSTRIP.json'
+          : endurance
+            ? 'docs/benchmarks/A5_ENDURANCE.json'
+            : mix
+              ? 'docs/benchmarks/A5_MIX.json'
+              : codecs
+                ? 'docs/benchmarks/A5_CODECS.json'
+                : process.argv.includes('--editor')
+                  ? 'docs/benchmarks/A5_EDITOR.json'
+                  : process.argv.includes('--native')
+                    ? 'docs/benchmarks/A5_AV.json'
+                    : 'docs/benchmarks/A5_WEBVIEW.json'),
+      JSON.stringify(data, null, 2) + '\n',
+    );
+    console.log(data.summary);
+    if (
+      filmstrip &&
+      (data.mismatches || data.labels < 40 || data.summary.warmAll?.n !== 20 || data.counters.final.errors)
+    )
+      throw Error('Incorrect filmstrip');
+    if (
+      endurance &&
+      (data.summary.seeks !== 200 ||
+        data.summary.wrongFrame ||
+        data.summary.endTime < 299.99 ||
+        data.summary.observedFrames < 1)
+    )
+      throw Error('Endurance check incomplete or incorrect frame');
+    if (mix && Object.values(data.summary).some((row) => row.maxChannelError > 16 || row.wrongTime))
+      throw Error('Mixed output differs from FFmpeg');
+    if (codecs && Object.values(data.summary).some((row) => row.misses || row.incorrectPixels || row.n !== 40))
+      throw Error('Unexpected frame label or timestamp');
+  } else {
+    const env = {
+      NODE_ENV: 'production',
+      HOST: '127.0.0.1',
+      PORT: String(port),
+      TMPDIR: dir,
+      TMP: dir,
+      TEMP: dir,
+      PATH: process.env.PATH,
+      HOME: dir,
+      FFMPEG_PATH: ffmpeg,
+    };
+    server = spawn(process.execPath, [resolve('dist/server.cjs')], {
+      cwd: dir,
+      env,
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    await new Promise((ok, fail) => {
+      const timeout = setTimeout(() => fail(Error('startup timeout')), 10000);
+      server.stdout.on('data', (chunk) => {
+        if (String(chunk).includes('Server running on ' + base)) {
+          clearTimeout(timeout);
+          ok();
+        }
+      });
+      server.once('exit', () => fail(Error('server exit')));
+    });
+    const { project } = await json('/api/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Benchmark' }),
+    });
+    const api = '/api/projects/' + project.id;
+    const { revision } = await json(api + '/production');
+    const library = await json(api + '/assets/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'video/mp4', 'X-File-Name': 'fixture.mp4', 'X-Library-Revision': String(revision) },
+      body: await readFile(media),
+    });
+    const css = (await readdir('dist/assets'))
+      .filter((s) => s.endsWith('.css'))
+      .map((s) => '<link rel="stylesheet" href="/assets/' + s + '">')
+      .join('');
+    await build({
+      entryPoints: ['scripts/desktop/measure.tsx'],
+      bundle: true,
+      jsx: 'automatic',
+      define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
+      outfile: join(dir, 'dist/measure.js'),
+    });
+    await writeFile(
+      join(dir, 'dist/measure.html'),
+      '<!doctype html><meta charset="utf-8">' +
+        css +
+        '<div id="root" style="height:95vh"></div><script>window.fixture=' +
+        JSON.stringify({
+          direct: process.argv.includes('--direct'),
+          projectId: project.id,
+          revision: library.revision,
+          assets: library.assets,
+          repeats: Number(process.env.MK_RUNS || 20),
+        }) +
+        '</script><script src="measure.js"></script>',
+    );
+    const profile = join(dir, 'chrome');
+    chrome = spawn(
+      browser,
+      [
+        '--headless',
+        '--no-first-run',
+        '--disable-background-networking',
+        '--autoplay-policy=no-user-gesture-required',
+        '--window-size=1440,900',
+        '--user-data-dir=' + profile,
+        '--remote-debugging-port=0',
+        'about:blank',
+      ],
+      { stdio: 'ignore' },
+    );
+    let debug;
+    for (let i = 0; i < 100 && !debug; i++) {
+      debug = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8').catch(() => '')).split('\n')[0];
+      if (!debug) await sleep(100);
+    }
+    if (!debug) throw Error('Chrome startup failed');
+    const target = await (
+      await fetch('http://127.0.0.1:' + debug + '/json/new?' + encodeURIComponent(base + '/measure.html'), {
+        method: 'PUT',
+      })
+    ).json();
+    socket = new WebSocket(target.webSocketDebuggerUrl);
+    await new Promise((r) => socket.addEventListener('open', r, { once: true }));
+    let id = 0;
+    async function read() {
+      const msgId = ++id;
+      return new Promise((ok, fail) => {
+        const timeout = setTimeout(() => fail(Error('Chrome read timeout')), 15000);
+        const receive = (e) => {
+          const msg = JSON.parse(e.data);
+          if (msg.id !== msgId) return;
+          clearTimeout(timeout);
+          socket.removeEventListener('message', receive);
+          ok(msg.result?.result?.value);
+        };
+        socket.addEventListener('message', receive);
+        socket.send(
+          JSON.stringify({
+            id: msgId,
+            method: 'Runtime.evaluate',
+            params: { expression: 'window.metrics', returnByValue: true },
+          }),
+        );
+      });
+    }
+    let last = '';
+    for (let i = 0; i < 1800; i++) {
+      const m = await read();
+      if (m?.error) throw Error(m.error);
+      if (m?.step && m.step !== last) {
+        last = m.step;
+        console.log(last);
+      }
+      if (m?.done) {
+        const data = {
+          os: [platform(), release(), arch()],
+          cpu: cpus()[0]?.model,
+          memory: totalmem(),
+          node: process.version,
+          ffmpeg: (await exec(ffmpeg, ['-version'])).stdout.split('\n')[0],
+          baseCommit: (await exec('git', ['rev-parse', '--short', 'HEAD'])).stdout.trim(),
+          ...m,
+        };
+        await writeFile(
+          process.env.MK_REPORT ||
+            (process.argv.includes('--direct') ? 'docs/benchmarks/A5_DIRECT.json' : 'docs/benchmarks/A5_RERUN.json'),
+          JSON.stringify(data, null, 2) + '\n',
+        );
+        console.log(m.summary);
+        break;
+      }
+      if (i === 1799) throw Error('benchmark timeout');
+      await sleep(500);
+    }
+  }
+} finally {
+  socket?.close();
+  await stop(chrome);
+  await stop(server);
+  await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+}

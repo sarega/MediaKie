@@ -1,0 +1,365 @@
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+import { SequenceEditor } from '../../src/components/SequenceEditor';
+import { emptyStudio, type ProductionSequence } from '../../src/models/assets';
+const fixture = (window as any).fixture;
+if (fixture.direct && !(window as any).__MEDIAKIE_DESKTOP__) (window as any).__MEDIAKIE_DESKTOP__ = true;
+const samples: Record<string, number[]> = {};
+const metrics = ((window as any).metrics = {
+  step: 'setup',
+  samples,
+  ua: navigator.userAgent,
+  error: '',
+  done: false,
+  summary: {},
+});
+const now = () => performance.now();
+const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
+const paint = () => new Promise((r) => requestAnimationFrame(r));
+const record = (key: string, ms: number) => {
+  (samples[key] ??= []).push(+ms.toFixed(3));
+};
+const query = (selector: string) => document.querySelector(selector);
+async function until(test: () => unknown, what: string, limit = 30000) {
+  const at = now();
+  while (!test()) {
+    if (now() - at > limit)
+      throw Error('Timeout ' + what + ' ' + metrics.step + ' ' + query('[role="alert"]')?.textContent);
+    await sleep(5);
+  }
+}
+const fetchReal = window.fetch;
+let started = 0,
+  jobCount = 0;
+window.fetch = async (input, opts) => {
+  const url = String(input);
+  if (url.endsWith('/sequence/preview')) {
+    started = now();
+    jobCount++;
+  }
+  const response = await fetchReal(input, opts);
+  if (started && (url.includes('/sequence/export/') || url.endsWith('/sequence/preview'))) {
+    const job = await response.clone().json();
+    if (job.status === 'completed') {
+      record('backendReady', now() - started);
+      started = 0;
+      record('clipHits', job.proxyHits ?? 0);
+      record('clipMisses', job.proxyMisses ?? 0);
+    }
+  }
+  return response;
+};
+const root = createRoot(document.getElementById('root')!);
+const asset = fixture.assets[0];
+function sequence(n: number): ProductionSequence {
+  return {
+    ...emptyStudio().sequence,
+    fps: 30,
+    clips: Array.from({ length: n }, (_, i) => ({ id: 'c' + i, assetId: asset.id, start: 0, end: 15, volume: 1 })),
+  };
+}
+function show(q: ProductionSequence) {
+  flushSync(() =>
+    root.render(<SequenceEditor key={String(q.clips.length)} {...fixture} sequence={q} onChange={() => {}} />),
+  );
+}
+function input(name: string, value: number) {
+  const el = query('input[aria-label="' + name + '"]')!;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, String(value));
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}
+const player = () =>
+  query(
+    fixture.direct
+      ? 'video[data-testid="direct-player"][style*="visibility: visible"]'
+      : '[data-testid="sequence-player"]',
+  ) as HTMLVideoElement | null;
+async function play(key: string) {
+  await until(() => query('[aria-label="Play timeline"]'), 'play enabled');
+  const t = now();
+  (query('[aria-label="Play timeline"]') as HTMLElement).click();
+  await until(() => player() && !player()!.paused, 'preview playing');
+  const v = player()!;
+  let shown = false;
+  v.requestVideoFrameCallback(() => {
+    shown = true;
+  });
+  await until(() => shown, 'first advancing frame', 5000);
+  record(key, now() - t);
+  const pause = now();
+  if (fixture.direct) (query('[aria-label="Pause timeline"]') as HTMLElement).click();
+  else v.pause();
+  await paint();
+  record('pauseToPaint', now() - pause);
+  await sleep(40);
+}
+async function editorTest() {
+  const q = sequence(2);
+  const click = (name: string) => (query('[aria-label="' + name + '"]') as HTMLElement).click();
+  const native = () => query('[data-testid="mac-monitor"]') as HTMLElement | null;
+  show(q);
+  await sleep(250);
+  click('Native Mac video monitor');
+  await until(() => native(), 'native monitor');
+  await sleep(500);
+  const box = native()!.getBoundingClientRect();
+  if (
+    !box.width ||
+    !box.height ||
+    document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) !== native()
+  )
+    throw Error('Monitor obscured');
+  for (let i = 0; i < 20; i++) {
+    metrics.step = 'native UI ' + i;
+    input('Timeline playhead', 0);
+    await paint();
+    const edit = structuredClone(q);
+    edit.clips[0].start = (12 + i) / 30;
+    const since = now();
+    show(edit);
+    await paint();
+    native()!.removeAttribute('data-pts');
+    const t = now();
+    click('Play timeline');
+    await until(() => Number(native()?.dataset.pts) > 0.01, 'native advancing frame', 5000);
+    record('trimPlay', now() - t);
+    record('editToFrame', now() - since);
+    click('Pause timeline');
+    await paint();
+    await sleep(80);
+  }
+  show({ ...q, overlays: [{ ...q.clips[0], id: 'ov', offset: 1, end: 3, opacity: 0.5 }] });
+  await paint();
+  if (!native()) throw Error('Native overlay unavailable');
+  show({ ...q, clips: q.clips.map((c) => ({ ...c, color: { temperature: 10 } })) });
+  await paint();
+  if (native() || !query('[data-testid="direct-monitor"]')) throw Error('Live fallback failed');
+  show({ ...q, clips: q.clips.map((c) => ({ ...c, volume: 1.5 })) });
+  await paint();
+  if (native() || query('[data-testid="direct-monitor"]')) throw Error('Proxy fallback failed');
+  if (jobCount) throw Error('Unexpected preview request');
+  metrics.summary = Object.fromEntries(
+    Object.entries(samples).map(([name, v]) => {
+      const a = [...v].sort((a, b) => a - b);
+      return [name, { n: v.length, median: a[10], p95: a[18] }];
+    }),
+  );
+  metrics.done = true;
+}
+async function filmstripTest() {
+  const details = metrics as typeof metrics & { labels: number; mismatches: number; counters: Record<string, unknown> };
+  details.labels = 0;
+  details.mismatches = 0;
+  details.counters = {};
+  const counters = async (label: string) => {
+    const result = await fetch('/api/desktop/filmstrip-metrics');
+    if (!result.ok) throw Error('Missing tile diagnostics');
+    details.counters[label] = await result.json();
+  };
+  const q = sequence(120);
+  q.clips.forEach((c, i) => {
+    c.assetId = fixture.assets[i % 4].id;
+    c.matchPrevious = false;
+  });
+  await counters('start');
+  show(q);
+  await sleep(300);
+  const scroll = query('[data-testid="timeline-canvas"]')!.parentElement!;
+  const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+  const images = () =>
+    Array.from(document.querySelectorAll<HTMLImageElement>('[data-testid="timeline-filmstrip"] img'));
+  const allMounted = () =>
+    images().length > 0 &&
+    images().length === document.querySelectorAll('[data-testid="timeline-filmstrip"] [data-source-time]').length;
+  const settle = async () => {
+    await paint();
+    await paint();
+    await until(allMounted, 'filmstrip tiles');
+    const tiles = images();
+    await Promise.all(tiles.map((el) => el.decode()));
+  };
+  input('Timeline zoom', 0);
+  await settle();
+  input('Timeline zoom', 100);
+  await settle();
+  await counters('initial');
+  for (const pass of ['cold', 'warm']) {
+    for (let i = 0; i < 20; i++) {
+      metrics.step = pass + ' ' + i;
+      const clip = (i * 37 + 5) % 120,
+        frame = 40 + 75 * Math.floor(i / 4);
+      const target = 80 * (450 * clip + frame);
+      const t = now();
+      scroll.scrollLeft = target;
+      await paint();
+      await paint();
+      await until(
+        () =>
+          Array.from(
+            document.querySelectorAll<HTMLElement>('[data-testid="timeline-filmstrip"] [data-frame-time]'),
+          ).some((el) => Math.abs(Number(el.dataset.frameTime) * 2400 - target) < 1),
+        'scroll update',
+        3000,
+      );
+      record(pass + 'Paint', now() - t);
+      await until(allMounted, 'mount viewport');
+      const tiles = images();
+      await Promise.any(tiles.map((el) => el.decode()));
+      record(pass + 'First', now() - t);
+      await Promise.all(tiles.map((el) => el.decode()));
+      record(pass + 'All', now() - t);
+      for (const el of tiles) {
+        if (el.naturalWidth !== 192 || !el.src.includes('tile=frame')) throw Error('Unexpected frame fallback');
+        ctx.drawImage(el, 0, 0);
+        const expected = Math.round(Number(el.parentElement!.dataset.sourceTime) * 30);
+        let actual = 0;
+        for (let bit = 0; bit < 10; bit++)
+          if (ctx.getImageData(5 + bit * 4.8, 5, 1, 1).data[1] > 128) actual += 1 << bit;
+        details.labels++;
+        if (actual !== expected) details.mismatches++;
+      }
+    }
+    await counters(pass);
+  }
+  metrics.step = 'rapid scroll';
+  let last = now();
+  for (let i = 0; i < 60; i++) {
+    scroll.scrollLeft = ((i * 719) % 53000) * 80;
+    await paint();
+    const end = now();
+    record('scrollInterval', end - last);
+    last = end;
+  }
+  await settle();
+  for (let i = 0; i < 20; i++) {
+    const start = now();
+    input('Timeline zoom', i % 2 ? 100 : 0);
+    await paint();
+    await paint();
+    record('zoomPaint', now() - start);
+    await settle();
+    record('zoomAll', now() - start);
+  }
+  await counters('final');
+  if (jobCount) throw Error('Unexpected render during zoom');
+  metrics.summary = Object.fromEntries(
+    Object.entries(samples).map(([key, values]) => {
+      const sorted = [...values].sort((a, b) => a - b);
+      return [
+        key,
+        {
+          n: values.length,
+          median: sorted[Math.floor(values.length / 2)],
+          p95: sorted[Math.ceil(values.length * 0.95) - 1],
+          max: sorted.at(-1),
+        },
+      ];
+    }),
+  );
+  metrics.done = true;
+}
+
+async function measure() {
+  localStorage.setItem('mediakie-background-preview', '0');
+  if ((window as any).filmstrip) return filmstripTest();
+  if ((window as any).editorTest) return editorTest();
+  for (const n of [2, 20, 120]) {
+    metrics.step = 'zoom ' + n;
+    show(sequence(n));
+    await sleep(250);
+    for (const zoom of [0, 60, 100, 0, 60, 100]) {
+      const t = now();
+      input('Timeline zoom', zoom);
+      await paint();
+      await paint();
+      record('zoomPaint' + n, now() - t);
+      const imgs = Array.from(document.querySelectorAll<HTMLImageElement>('[data-testid="timeline-filmstrip"] img'));
+      if (!imgs.length) throw Error('No tiles');
+      await Promise.any(imgs.map((im) => im.decode()));
+      record('firstTile' + n, now() - t);
+      await Promise.all(imgs.map((im) => im.decode()));
+      record('allTiles' + n, now() - t);
+    }
+  }
+  const q = sequence(2);
+  show(q);
+  await sleep(200);
+  metrics.step = 'initial';
+  await play('initial');
+  if (fixture.direct) (query('[data-testid="snap-toggle"][aria-pressed="true"]') as HTMLElement)?.click();
+  await paint();
+  const canvas = document.createElement('canvas');
+  canvas.width = 520;
+  canvas.height = 100;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+  for (let i = 0; i < 200; i++) {
+    if (i % 20 === 0) metrics.step = 'scrub ' + i;
+    const target = ((i * 137 + 11) % 899) / 30;
+    const t = now();
+    input('Timeline playhead', target);
+    await paint();
+    await until(() => player() && !player()!.seeking && player()!.readyState >= 2, 'seek settled', 5000);
+    await paint();
+    record('seekToPaint', now() - t);
+    if (fixture.direct) {
+      ctx.drawImage(player()!, 0, 0);
+      let actual = 0;
+      for (let j = 0; j < 10; j++) if (ctx.getImageData(50 + j * 48, 50, 1, 1).data[1] > 128) actual += 1 << j;
+      record('frameDelta', actual - (Math.round(target * 30) % 450));
+    }
+  }
+  for (let i = 0; i < fixture.repeats; i++) {
+    metrics.step = 'trim ' + i;
+    input('Timeline playhead', 0);
+    await sleep(50);
+    const changed = structuredClone(q);
+    changed.clips[0].start = (12 + i) / 30;
+    show(changed);
+    await paint();
+    await play('trimPlay');
+    await play('readyPlay');
+    show(q);
+    await paint();
+    await play('restorePlay');
+  }
+  for (const [name, patch] of Object.entries({
+    gain: { volume: 0.6 },
+    transform: { scale: 1.1 },
+    move: { offset: 0.5 },
+  })) {
+    metrics.step = name;
+    const changed = structuredClone(q);
+    Object.assign(changed.clips[0], patch);
+    show(changed);
+    await paint();
+    await play(name);
+  }
+  const overlay = { ...q, overlays: [{ ...q.clips[0], id: 'ov', offset: 1, end: 3, opacity: 0.5 }] };
+  show(overlay);
+  await paint();
+  await play('overlay');
+  const jobs = jobCount;
+  show({ ...overlay, shooting: { fps: 30, version: 1, durationFrames: 9000, tracks: [] } });
+  await sleep(100);
+  await play('guideMetadata');
+  if (jobs !== jobCount) throw Error('Guide metadata invalidated cache');
+  if (fixture.direct && jobCount) throw Error('Unexpected render');
+  metrics.summary = Object.fromEntries(
+    Object.entries(samples).map(([k, v]) => {
+      const values = v.slice().sort((a, b) => a - b);
+      return [
+        k,
+        {
+          n: v.length,
+          median: values[Math.floor(v.length / 2)],
+          p95: v.length >= 20 ? values[Math.ceil(0.95 * v.length) - 1] : null,
+        },
+      ];
+    }),
+  );
+  metrics.done = true;
+}
+measure().catch((e) => {
+  metrics.error = String(e) + ' at ' + metrics.step;
+});

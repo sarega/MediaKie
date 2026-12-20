@@ -78,7 +78,9 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
   const [busy,setBusy] = useState(false);
   const [dirty,setDirty] = useState(false);
   const [status,setStatus] = useState('');
-  const [exportJob,setExportJob] = useState<any>(()=>{try{return JSON.parse(sessionStorage.getItem(`mediakie-render:${projectId}`)||'null');}catch{return null;}});
+  const desktopStorage=()=> (window as any).__MEDIAKIE_DESKTOP__?localStorage:sessionStorage;
+  const [hardware,setHardware]=useState(false);
+  const [exportJob,setExportJob] = useState<any>(()=>{try{return JSON.parse(desktopStorage().getItem(`mediakie-render:${projectId}`)||'null');}catch{return null;}});
   const [cancelingExport,setCancelingExport] = useState(false);
   const [exportElapsedSec,setExportElapsedSec] = useState(0);
   const dirtyRef = useRef(false);
@@ -95,7 +97,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
   const load = async () => {
     const token = ++loadCounter.current;
     try {const next = await request('/production'); if(alive.current && token === loadCounter.current){
-      let draft:any;try{draft=JSON.parse(sessionStorage.getItem(draftKey)||'null');}catch{}
+      let draft:any;try{draft=JSON.parse(desktopStorage().getItem(draftKey)||'null');}catch{}
       const conflict = draft?.studio && draft.revision!==next.revision &&
         JSON.stringify(draft.savedStudio)!==JSON.stringify(next.studio ?? null);
       setData(conflict ? {...next,revision:draft.revision,studio:draft.savedStudio ?? undefined} : next);
@@ -123,9 +125,9 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
   },[logSignature,active]);
   useEffect(()=>{
     dirtyRef.current=dirty;
-    if(dirty&&data){try{sessionStorage.setItem(draftKey,JSON.stringify({revision:data.revision,savedStudio:data.studio??null,studio}));}catch{setError('Browser draft storage unavailable. Save before navigating away.');}}
+    if(dirty&&data){try{desktopStorage().setItem(draftKey,JSON.stringify({revision:data.revision,savedStudio:data.studio??null,studio}));}catch{setError('Browser draft storage unavailable. Save before navigating away.');}}
   },[dirty,studio,data?.revision]);
-  useEffect(()=>{try{if(exportJob)sessionStorage.setItem(`mediakie-render:${projectId}`,JSON.stringify(exportJob));else sessionStorage.removeItem(`mediakie-render:${projectId}`);}catch{}},[exportJob]);
+  useEffect(()=>{try{if(exportJob)desktopStorage().setItem(`mediakie-render:${projectId}`,JSON.stringify(exportJob));else desktopStorage().removeItem(`mediakie-render:${projectId}`);}catch{}},[exportJob]);
   useEffect(()=>{
     if(exportJob?.status!=='rendering'){setExportElapsedSec(0);setCancelingExport(false);return;}
     const started=exportJob.createdAt||Date.now();
@@ -139,7 +141,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     let active=true;let timer:ReturnType<typeof setTimeout>;
     const poll=async()=>{
       try {
-        const res=await fetch(`${base}/sequence/export/${exportJob.id}`);
+        const res=await fetch(`${base}/sequence/export/${exportJob.id}${(window as any).__MEDIAKIE_DESKTOP__?'?restore=1':''}`);
         const next=await res.json();if(!res.ok)throw new Error(next.error);
         const current=next.status==='completed'?await request('/production'):null;
         if(!active)return;
@@ -160,7 +162,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     const next = await request('/studio',{revision:data.revision,studio});
     if(alive.current){
       setData(next);
-      if(edit===editCounter.current){setDirty(false);dirtyRef.current=false;try{sessionStorage.removeItem(draftKey);}catch{}setStatus('Saved to project');}
+      if(edit===editCounter.current){setDirty(false);dirtyRef.current=false;try{desktopStorage().removeItem(draftKey);}catch{}setStatus('Saved to project');}
     }
     return next as ProductionLibrary;
   };
@@ -175,7 +177,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
   },[editOnly,dirty,studio,data?.revision,error]);
   const exportSequence = async (delivery=false,profile='standard') => {
     const saved=await save();
-    const response=await fetch(base+(delivery?'/sequence/delivery':'/sequence/export'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:saved.revision,profile})});
+    const response=await fetch(base+(delivery?'/sequence/delivery':'/sequence/export'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:saved.revision,profile,...(hardware&&profile!=='prores-lt'&&!delivery?{hardware:true}:{})})});
     if(!response.ok){const body=await response.json();throw new Error(body.error||'Export failed');}
     if(delivery){const blob=await response.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='production-delivery.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);setStatus('Delivery ZIP downloaded');}
     else setExportJob(await response.json());
@@ -275,8 +277,8 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     {!assets.length&&<p className="col-span-full p-2 text-xs text-neutral-500">Import references in Library first.</p>}
   </div>;
   const hasSequenceMedia = studio.sequence.clips.length > 0 || studio.sequence.audio.length > 0 || (studio.sequence.overlays?.length ?? 0) > 0 || (studio.sequence.titles?.length ?? 0) > 0;
-  const exportButtons=<>{[['standard','Export MP4 + audio'],['high','Export MP4 High Quality'],['prores-lt','Export ProRes LT (.mov)']].map(([profile,label])=><button key={profile} type="button" className={button} disabled={busy||!data||!hasSequenceMedia||exportJob?.status==='rendering'} onClick={()=>void act(()=>exportSequence(false,profile))}>{label}</button>)}</>;
-  const projectActions=<><button type="button" className={dirty?`${button} border-violet-500 bg-violet-600 text-white hover:bg-violet-500`:button} disabled={busy||!data} onClick={()=>void act(save)}><Save size={12}/>Save project</button><button type="button" className={button} disabled={busy} onClick={()=>{if(!dirty||window.confirm('Discard unsaved studio edits and reload?')){sessionStorage.removeItem(draftKey);void load();}}}>Reload</button>{editOnly&&<>{exportButtons}<button type="button" className={button} disabled={busy||!data||!hasSequenceMedia} onClick={()=>void act(()=>exportSequence(true))}>Delivery ZIP</button></>}</>;
+  const exportButtons=<>{(window as any).__MEDIAKIE_DESKTOP__&&<div className="flex items-center gap-2 text-xs" title="MP4 only · retries with software if unavailable">Hardware MP4 (beta)<ToggleSwitch label="Hardware MP4 encoding" checked={hardware} onChange={setHardware}/></div>}{[['standard','Export MP4 + audio'],['high','Export MP4 High Quality'],['prores-lt','Export ProRes LT (.mov)']].map(([profile,label])=><button key={profile} type="button" className={button} disabled={busy||!data||!hasSequenceMedia||exportJob?.status==='rendering'} onClick={()=>void act(()=>exportSequence(false,profile))}>{label}</button>)}</>;
+  const projectActions=<><button type="button" className={dirty?`${button} border-violet-500 bg-violet-600 text-white hover:bg-violet-500`:button} disabled={busy||!data} onClick={()=>void act(save)}><Save size={12}/>Save project</button><button type="button" className={button} disabled={busy} onClick={()=>{if(!dirty||window.confirm('Discard unsaved studio edits and reload?')){desktopStorage().removeItem(draftKey);void load();}}}>Reload</button>{editOnly&&<>{exportButtons}<button type="button" className={button} disabled={busy||!data||!hasSequenceMedia} onClick={()=>void act(()=>exportSequence(true))}>Delivery ZIP</button></>}</>;
 
   const shotTakes = shot ? assets.filter(a=>a.generationLogId&&logs.some(l=>l.id===a.generationLogId&&l.productionShotId===shot.id)) : [];
   const shotThumb = shot ? assets.find(a=>a.id===(shot.approvedAssetId||shot.storyboardAssetId)) : undefined;
@@ -403,11 +405,11 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
                 <div className="absolute right-0 top-full z-40 mt-1.5 grid w-56 gap-1.5 rounded-xl border border-neutral-700 bg-neutral-900 p-2 shadow-2xl">
                   {exportButtons}
                   <button type="button" className={button} disabled={busy||!data||!hasSequenceMedia} onClick={()=>void act(()=>exportSequence(true))}>Delivery ZIP</button>
-                  <button type="button" className={button} disabled={busy} onClick={()=>{if(!dirty||window.confirm('Discard unsaved studio edits and reload?')){sessionStorage.removeItem(draftKey);void load();}}}>Reload</button>
+                  <button type="button" className={button} disabled={busy} onClick={()=>{if(!dirty||window.confirm('Discard unsaved studio edits and reload?')){desktopStorage().removeItem(draftKey);void load();}}}>Reload</button>
                 </div>
               </details>
             ) : (
-              <button type="button" className={`${button} h-7`} disabled={busy} onClick={()=>{if(!dirty||window.confirm('Discard unsaved studio edits and reload?')){sessionStorage.removeItem(draftKey);void load();}}}>Reload</button>
+              <button type="button" className={`${button} h-7`} disabled={busy} onClick={()=>{if(!dirty||window.confirm('Discard unsaved studio edits and reload?')){desktopStorage().removeItem(draftKey);void load();}}}>Reload</button>
             )}
           </>
         )}
@@ -445,7 +447,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
           <>
             <span className="inline-flex items-center gap-1.5 rounded-md bg-violet-500/20 px-2 py-0.5 text-[11px] font-medium text-violet-200" role="status">
               <span className="h-2 w-2 animate-pulse rounded-full bg-violet-400"/>
-              {exportJob.profile==='high'?'High Quality':exportJob.profile==='prores-lt'?'ProRes LT':'Standard'} · {exportJob.progress ?? 0}%
+              {exportJob.encoder&&exportJob.encoder+' · '}{exportJob.profile==='high'?'High Quality':exportJob.profile==='prores-lt'?'ProRes LT':'Standard'} · {exportJob.progress ?? 0}%
             </span>
             <div className="h-2 w-40 overflow-hidden rounded-full bg-neutral-800 sm:w-56" aria-hidden="true">
               <div className="h-full rounded-full bg-violet-500 transition-[width] duration-300" style={{width:`${Math.max(2,Math.min(100,exportJob.progress||0))}%`}}/>
@@ -469,6 +471,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
               {exportJob.status==='completed'&&exportJob.url?(exportJob.profile==='prores-lt'?'ProRes LT saved to Project Library':'MP4 saved to Project Library'):exportJob.status==='canceled'?'Render canceled':`Render failed · ${exportJob.progress ?? 0}%`}
             </span>
             {exportJob.status==='completed'&&exportJob.url&&<><RevealInFinder url={exportJob.url} projectId={projectId} className={button}/><a href={exportJob.url} download className="text-xs text-violet-300 underline hover:text-violet-200">Download a copy</a></>}
+            {exportJob.encoder&&<span>{exportJob.encoder}</span>}
             <button type="button" onClick={()=>{setExportJob(null);setError('');}} className="ml-auto rounded px-2 py-0.5 text-[11px] text-neutral-400 hover:bg-neutral-800 hover:text-white">Dismiss</button>
           </>
         )}

@@ -1,3 +1,4 @@
+import {writeArchive} from './portable-zip';
 import type {Express, Request, Response} from 'express';
 import express from 'express';
 import fs from 'node:fs/promises';
@@ -414,8 +415,7 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
           files.push(file);
         }
         await fs.writeFile(path.join(temporary, 'assets.json'), JSON.stringify({schemaVersion: 1, assets}, null, 2));
-        await run('zip', ['-q', archive, 'assets.json'], {cwd: temporary});
-        await run('zip', ['-q','-j',archive, ...new Set(files)]);
+        await writeArchive(archive,[path.join(temporary,'assets.json'),...new Set(files)]);
       });
       res.download(archive, 'selected-assets.zip', () => {void fs.rm(temporary, {recursive: true, force: true});});
     } catch (error) {await fs.rm(temporary, {recursive: true, force: true}); throw error;}

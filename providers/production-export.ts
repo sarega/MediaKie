@@ -1,7 +1,10 @@
+import {liveMatch} from './live-match';
+import {writeArchive} from './portable-zip';
 import type {Express} from 'express';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import {hardwareEncode} from './desktop-encode';
 import {randomUUID,createHash} from 'node:crypto';
 import {execFile,spawn,type ChildProcess} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -21,7 +24,7 @@ type Dependencies = {
   resolveFile:(url:string,id:string)=>string|null; lock:<T>(id:string,task:()=>Promise<T>)=>Promise<T>;
   reconcile:(id:string)=>Promise<ProductionLibrary>; write:(id:string,data:ProductionLibrary)=>Promise<void>;
 };
-type ExportJob = {profile?: 'standard'|'high'|'prores-lt';id:string; projectId:string; status:'rendering'|'completed'|'failed'|'canceled'; progress:number; stage?:string; error?:string; url?:string; assetId?:string; previewKey?:string; previewProtocol?:number; recipeSignature?:string; renderedDuration?:number; previewDir?:string; createdAt?:number; lastUsedAt?:number; previewBytes?:number; clipDurations?:number[]; proxyHits?:number; proxyMisses?:number; controller:AbortController; activeChild?:ChildProcess;};
+type ExportJob = {hardware?:boolean;encoder?:string;profile?: 'standard'|'high'|'prores-lt';id:string; projectId:string; status:'rendering'|'completed'|'failed'|'canceled'; progress:number; stage?:string; error?:string; url?:string; assetId?:string; previewKey?:string; previewProtocol?:number; recipeSignature?:string; renderedDuration?:number; previewDir?:string; createdAt?:number; lastUsedAt?:number; previewBytes?:number; clipDurations?:number[]; proxyHits?:number; proxyMisses?:number; controller:AbortController; activeChild?:ChildProcess;};
 const publicJob = (job: ExportJob) => {
   const {controller:_c, previewDir:_p, activeChild:_a, ...rest} = job;
   return rest;
@@ -36,7 +39,17 @@ const killChildHard = (child?: ChildProcess) => {
 };
 
 export function installProductionExport(app:Express,d:Dependencies) {
-  // ponytail: transient local render queue; persist jobs if resumable long renders become necessary.
+  const inFlight=new Set<Promise<void>>();
+  let shuttingDown=false;
+  if(process.env.MEDIAKIE_DESKTOP==='1')app.locals.stopRenders=async()=>{
+    shuttingDown=true;
+    for(const job of jobs.values())if(job.status==='rendering'){
+      job.controller.abort();
+      killChildHard(job.activeChild);
+    }
+    await Promise.allSettled([...inFlight]);
+    await Promise.allSettled([...jobs.values()].filter(job=>job.previewDir).map(job=>fs.rm(job.previewDir!,{recursive:true,force:true})));
+  };
   const jobs = new Map<string,ExportJob>();
   const proxyCache=createPreviewClipCache();
   const previewExtractors=new Map<string,ReturnType<typeof createThumbnailer>>();
@@ -79,6 +92,18 @@ export function installProductionExport(app:Express,d:Dependencies) {
     try{const id=d.projectId(req.params.projectId);if(!id)throw new Error('Invalid project');await handler(req,res,id);}
     catch(e:any){res.status(e.status||400).json({error:e.message||'Export failed'});}
   };
+  if(process.env.MEDIAKIE_DESKTOP==='1')app.post('/api/projects/:projectId/sequence/live-match',route(async(req,res,id)=>{
+    const {sequence,revision,scale}=req.body;
+    if(!sequence||sequence.clips?.length!==2||!Number.isFinite(scale)||Math.abs(scale-1)>.016)throw Error('Invalid match input');
+    const {studio,assets}=await snapshot(id,revision,'',sequence,()=>false);
+    const [a,b]=studio.sequence.clips;
+    const files=await Promise.all([a,b].map(c=>trustedFile(assets.find(asset=>asset.id===c.assetId&&asset.kind==='video')?.url||'',id)));
+    if(res.destroyed)return;
+    const control=new AbortController();
+    res.once('close',()=>control.abort());
+    const value=await liveMatch(await binary('ffmpeg'),sequence.ratio,sequence.fps,a,b,files,scale,control.signal);
+    res.json({scale:value});
+  }));
   const render = async (job:ExportJob,saved:Awaited<ReturnType<typeof snapshot>>,temporary:string) => {
     const {studio,assets,files,fingerprints}=saved;const q=studio.sequence;const videoDuration=sequenceDuration(q.clips,q.fps);const total=timelineTotalDuration(q);
     const size=job.previewKey?360:q.resolution==='1080p'?1080:720;const [width,height]=q.ratio==='9:16'?[size,Math.round(size*16/9)]:q.ratio==='1:1'?[size,size]:[Math.round(size*16/9),size];
@@ -91,6 +116,9 @@ export function installProductionExport(app:Express,d:Dependencies) {
         ? ['-progress', 'pipe:1', '-nostats', ...args]
         : args;
       const child = spawn(ffmpeg, finalArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+      if(process.env.MEDIAKIE_DESKTOP==='1'&&child.pid){
+        try{os.setPriority(child.pid,os.constants.priority.PRIORITY_BELOW_NORMAL);}catch{/* Process already exited or priority unavailable. */}
+      }
       job.activeChild = child;
       let stderrTail = '';
       let stdoutBuf = '';
@@ -142,9 +170,12 @@ export function installProductionExport(app:Express,d:Dependencies) {
     const intermediateEncode=prores
       ?['-c:v','prores_ks','-profile:v','lt','-pix_fmt','yuv422p10le','-c:a',audioCodec,'-ar','48000','-ac','2']
       :['-c:v','libx264','-preset','ultrafast','-crf',job.previewKey?'26':high?'14':'18','-pix_fmt','yuv420p','-c:a','aac','-ar','48000','-ac','2'];
-    const finalVideoEncode=prores
+    const accelerated=job.hardware?await hardwareEncode(ffmpeg,even(width),even(height),high,job.controller.signal):null;
+    if(job.hardware)job.encoder=accelerated?.[1]??'libx264 (fallback)';
+    let verifying=false;
+    const finalVideoEncode=accelerated??(prores
       ?['-c:v','prores_ks','-profile:v','lt','-pix_fmt','yuv422p10le']
-      :['-c:v','libx264','-preset',job.previewKey?'ultrafast':high?'fast':'veryfast','-crf',job.previewKey?'26':high?'16':'20','-pix_fmt','yuv420p'];
+      :['-c:v','libx264','-preset',job.previewKey?'ultrafast':high?'fast':'veryfast','-crf',job.previewKey?'26':high?'16':'20','-pix_fmt','yuv420p']);
     const finalEncode=[...finalVideoEncode,'-c:a',audioCodec,'-ar','48000','-ac','2'];
     const encode=v1IsFinalVideo?finalEncode:intermediateEncode;
     const canvas=(w:number,h:number)=>`scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,setsar=1`;
@@ -506,6 +537,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
         await runFfmpeg(['-y','-v','error','-nostdin','-i',compositedVideo,'-i',joined,'-map','0:v:0','-map','1:a:0','-c:v','copy','-af','loudnorm=I=-14:TP=-1.5:LRA=11','-c:a',audioCodec,'-t',String(total),'-movflags','+faststart',mixed],{start:89,end:96,durationSec:total,stage:'Normalizing audio loudness…'});
       }else await runFfmpeg(['-y','-v','error','-nostdin','-i',compositedVideo,'-i',joined,'-map','0:v:0','-map','1:a:0','-c','copy','-t',String(total),'-movflags','+faststart',mixed],{start:89,end:96,durationSec:total,stage:'Muxing final video…'});
       job.progress=Math.max(job.progress,96);
+      verifying=true;
       job.stage='Verifying & saving…';
       const info=JSON.parse((await run(ffprobe,['-v','error','-show_entries','format=duration:stream=codec_type,width,height,duration','-of','json',mixed],options)).stdout);
       if(!info.streams?.some((s:any)=>s.codec_type==='video') || Math.abs(Number(info.format?.duration)-total)>0.25)throw new Error('Rendered output failed duration verification');
@@ -539,6 +571,12 @@ export function installProductionExport(app:Express,d:Dependencies) {
       });
       job.status='completed';job.progress=100;job.stage='Completed';
     }catch(e:any){
+      if(accelerated&&!verifying&&!job.controller.signal.aborted){
+        // Rebuild every segment with the same codec before concat. No output was published.
+        job.hardware=false;job.encoder='libx264 (fallback)';job.progress=0;
+        await render(job,saved,temporary);
+        return;
+      }
       job.status=job.controller.signal.aborted?'canceled':'failed';
       job.stage=job.status==='canceled'?'Canceled':'Failed';
       job.error=e.code==='ENOENT'?'FFmpeg / ffprobe unavailable. Install them or configure FFMPEG_PATH and FFPROBE_PATH.':job.status==='canceled'?'Export canceled; no partial output was added.':'Local render failed. Check media decoding and FFmpeg availability; no partial output was added.';
@@ -567,16 +605,34 @@ export function installProductionExport(app:Express,d:Dependencies) {
         // A final export always takes priority over expendable previews in its project.
         if(!isPreview)for(const existing of active())if(existing.projectId===id&&existing.previewKey){existing.controller.abort();killChildHard(existing.activeChild);}
         if(active().length>=2||active().some(j=>j.projectId===id))throw Object.assign(new Error('A local render is already running. Wait or cancel it first.'),{status:409});
-        job={id:randomUUID(),projectId:id,status:'rendering',progress:0,stage:'Starting render…',profile,previewKey,previewProtocol:isPreview?sequencePreviewProtocol:undefined,recipeSignature:isPreview?previewRecipeSignature(studio.sequence):undefined,createdAt:Date.now(),controller:new AbortController()};
+        job={hardware:process.env.MEDIAKIE_DESKTOP==='1'&&!isPreview&&profile!=='prores-lt'&&req.body?.hardware===true,id:randomUUID(),projectId:id,status:'rendering',progress:0,stage:'Starting render…',profile,previewKey,previewProtocol:isPreview?sequencePreviewProtocol:undefined,recipeSignature:isPreview?previewRecipeSignature(studio.sequence):undefined,createdAt:Date.now(),controller:new AbortController()};
         jobs.set(job.id,job);return true;
       });
       if(cached){cached.lastUsedAt=Date.now();res.json(publicJob(cached));await fs.rm(temporary,{recursive:true,force:true});return;}
-      if(!job)throw new Error('Render reservation missing');
+      if(!job||shuttingDown)throw new Error('Render service is stopping');
       if(jobs.size>100)for(const [key,value] of jobs){if(jobs.size<=100)break;if(value.status!=='rendering'){jobs.delete(key);previewExtractors.delete(key);if(value.previewDir)await fs.rm(value.previewDir,{recursive:true,force:true});}}
-      res.status(202).json({id:job.id,status:job.status,progress:0,stage:job.stage,profile:job.profile,createdAt:job.createdAt,previewProtocol:job.previewProtocol,recipeSignature:job.recipeSignature});void render(job,saved,temporary);
+      res.status(202).json({id:job.id,status:job.status,progress:0,stage:job.stage,profile:job.profile,createdAt:job.createdAt,previewProtocol:job.previewProtocol,recipeSignature:job.recipeSignature});
+      const task=render(job,saved,temporary);
+      inFlight.add(task);
+      void task.then(()=>inFlight.delete(task),()=>inFlight.delete(task));
     }catch(e){if(job)jobs.delete(job.id);await fs.rm(temporary,{recursive:true,force:true});throw e;}
   }));
-  app.get('/api/projects/:projectId/sequence/export/:jobId',route(async(req,res,id)=>{const job=jobs.get(req.params.jobId);if(!job||job.projectId!==id)throw Object.assign(new Error('Render not found. After a server restart, export again.'),{status:404});res.json(publicJob(job));}));
+  app.get('/api/projects/:projectId/sequence/export/:jobId',route(async(req,res,id)=>{
+    const key=req.params.jobId;
+    const job=jobs.get(key);
+    if(job?.projectId===id)return res.json(publicJob(job));
+    if(process.env.MEDIAKIE_DESKTOP==='1'&&req.query.restore==='1'&&/^[a-f0-9-]{36}$/.test(key)){
+      const current=await d.lock(id,()=>d.reconcile(id));
+      const manifest=d.libraryUrl(id,`sequence-${key}.json`);
+      const saved=current.assets.find(a=>a.sequenceManifestUrl===manifest);
+      if(saved&&await fs.stat(await trustedFile(saved.url,id)).catch(()=>null)){
+        const meta=JSON.parse(await fs.readFile(await trustedFile(manifest,id),'utf8'));
+        return res.json({id:key,profile:meta.exportProfile,status:'completed',stage:'Completed',progress:100,url:saved.url,assetId:saved.id});
+      }
+      throw Object.assign(Error('Export was interrupted. Review your saved sequence and export again.'),{status:404});
+    }
+    throw Object.assign(new Error('Render not found. After a server restart, export again.'),{status:404});
+  }));
   app.get('/api/projects/:projectId/sequence/export/:jobId/media',route(async(req,res,id)=>{
     const job=jobs.get(req.params.jobId);
     if(!job||job.projectId!==id||job.status!=='completed'||!job.previewDir)throw Object.assign(new Error('Preview unavailable. Build preview again.'),{status:404});
@@ -622,7 +678,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
       for(const [i,c] of studio.sequence.clips.entries()){const a=assets.find(a=>a.id===c.assetId)!;const shot=studio.shots.find(s=>s.id===c.shotId);const name=`${String(i+1).padStart(3,'0')}-${(shot?.title||a.name).replace(/[^\p{L}\p{N}_-]/gu,'_').slice(0,70)}${path.extname(files.get(a.id)!)}`;await fs.copyFile(files.get(a.id)!,path.join(temporary,name));manifest.files.push({file:name,clip:c,assetId:a.id});}
       for(const [i,c] of studio.sequence.audio.entries()){const a=assets.find(a=>a.id===c.assetId)!;const name=`audio-${i+1}${path.extname(files.get(a.id)!)}`;await fs.copyFile(files.get(a.id)!,path.join(temporary,name));manifest.files.push({file:name,audio:c,assetId:a.id});}
       await fs.writeFile(path.join(temporary,'manifest.json'),JSON.stringify(manifest,null,2));
-      await run('zip',['-q',archive,'manifest.json',...manifest.files.map((f:any)=>f.file)],{cwd:temporary});
+      await writeArchive(archive,['manifest.json',...manifest.files.map((f:any)=>f.file)].map(name=>path.join(temporary,name)));
       res.download(archive,'production-delivery.zip',()=>{void fs.rm(temporary,{recursive:true,force:true});});
     }catch(e){await fs.rm(temporary,{recursive:true,force:true});throw e;}
   }));

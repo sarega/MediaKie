@@ -1,3 +1,4 @@
+import {tileQueue,type TileMetrics} from './desktop-tiles';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
@@ -12,18 +13,28 @@ async function videoKey(source:string,mode:string) {
 }
 
 // Separate poster and timestamp caches. Bound concurrent ffmpeg work on laptop CPUs.
-export function createThumbnailer(cacheDirectory:string) {
+export function createThumbnailer(cacheDirectory:string,metrics?:TileMetrics) {
  const pending=new Map<string,Promise<string>>();
  let queue=Promise.resolve();
- return async (source:string,time?:number) => {
+ const tiles=tileQueue(cacheDirectory,ffmpeg,metrics);
+ const subscribers=new Map<string,Set<()=>boolean>>();
+ return async (source:string,time?:number,tile:boolean|'frame'=false,live=()=>true) => {
   if(time!==undefined&&(!Number.isFinite(time)||time<0||time>3600))throw new Error('Invalid frame time');
   const stamp=time===undefined?undefined:Math.round(time*1e6)/1e6;
-  const key=await videoKey(source,stamp===undefined?'poster':`frame-v1:${stamp}`);
+  const key=await videoKey(source,stamp===undefined?'poster':tile==='frame'?'tile-pts-v1:'+stamp:tile?'tile-v1:'+stamp:`frame-v1:${stamp}`);
   const target=path.join(cacheDirectory,`${key}.jpg`);
-  if(pending.has(key))return pending.get(key)!;
-  try {await fs.access(target);return target;} catch {}
-  if(pending.has(key))return pending.get(key)!;
+  if(tile&&metrics)metrics.requested++;
+  const joinPending=()=>{if(tile&&metrics)metrics.joined++;subscribers.get(key)?.add(live);return pending.get(key)!;};
+  if(pending.has(key))return joinPending();
+  try {await fs.access(target);if(tile&&metrics)metrics.hit++;return target;} catch {}
+  if(pending.has(key))return joinPending();
   if(pending.size>=128)throw new Error('Frame preview queue busy');
+  if(tile&&stamp!==undefined){
+    const listeners=new Set([live]);subscribers.set(key,listeners);
+    const promise=tiles(source,target,stamp,()=>Array.from(listeners).some(test=>test()),tile==='frame');
+    pending.set(key,promise);
+    try{return await promise;}finally{pending.delete(key);subscribers.delete(key);}
+  }
   const operation=queue.then(async()=>{
    await fs.mkdir(cacheDirectory,{recursive:true});
    const binary=await ffmpeg();
