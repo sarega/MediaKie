@@ -1,0 +1,25 @@
+{
+  "platform": "darwin",
+  "osRelease": "24.6.0",
+  "architecture": "arm64",
+  "cpu": "Apple M1",
+  "memoryBytes": 8589934592,
+  "importedProjects": 1,
+  "originalClips": 2,
+  "uiRestarts": 4,
+  "builds": {
+    "previous": "fe0c6009fa3c906f20e3c8358ac068b8fdb5ee27eb19d58d3155fe1e838e9e61",
+    "candidate": "de28544548592670760b35185603bf595dbdf4a6023467cac489aa4abb006e9c"
+  },
+  "stageOrder": [
+    "previous",
+    "candidate",
+    "previous",
+    "candidate",
+    "previous"
+  ],
+  "exactClipRecords": true,
+  "finalSequence": "main",
+  "draftRecoveredAfterFailedSave": true,
+  "sourceUnchanged": true
+}

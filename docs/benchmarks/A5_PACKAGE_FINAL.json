@@ -1,0 +1,12 @@
+{
+  "candidateBinarySha256": "de28544548592670760b35185603bf595dbdf4a6023467cac489aa4abb006e9c",
+  "codesignDeepStrictVerified": true,
+  "localAdHocSignature": true,
+  "packageVerifier": {
+    "isolatedLaunch": true,
+    "restrictedPath": true,
+    "validWorkspaceCopy": true,
+    "invalidSchemaRejected": true,
+    "spacedUnicodePaths": true
+  }
+}

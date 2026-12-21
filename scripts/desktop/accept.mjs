@@ -434,8 +434,8 @@ async function standard() {
   report.recovery = { interrupted: 'sidecar killed during ProRes render', scratchRemoved: true,
     unmarkedPreserved: true, studioPreserved: true, retryFrames: Number(decoded.stdout), newAssets: 1 };
   console.log(JSON.stringify(report, null, 2));
-  if (process.argv.includes('--report'))
-    await writeFile('docs/benchmarks/A5_EXPORT_' + platform() + '.json', JSON.stringify(report, null, 2) + '\n');
+  const output = process.env.MK_REPORT || (process.argv.includes('--report') && 'docs/benchmarks/A5_EXPORT_' + platform() + '.json');
+  if (output) await writeFile(output, JSON.stringify(report, null, 2) + '\n');
 }
 try {
   if (process.argv.includes('--library-recovery')) await libraryRecovery();

@@ -1,0 +1,10 @@
+{
+  "profile": "Chrome Default",
+  "storage": "Session Storage",
+  "readOnlyCopy": true,
+  "historicalMarkerFiles": 1,
+  "activeKeysExamined": 135,
+  "matchingLiveDraftKeys": 0,
+  "originalProfileChangedByTest": false,
+  "scope": "current LevelDB live keys at copy time; no recovery or browser reopening attempted"
+}

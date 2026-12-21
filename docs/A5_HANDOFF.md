@@ -2,7 +2,7 @@
 
 > **21 ธ.ค. 2026 • ชุดตรวจ cd39c1e บนแอป c978110** [แผนจำลอง 5 นาที](benchmarks/A5_GUIDES.md#five-minute-playback-and-export-isolation--cd39c1e) เล่นต่อเนื่องครบที่ 30 fps ตรวจภาพและเสียงส่งออก 2 วินาทีตรงกันทั้ง 24/25/30 fps ก่อนและหลังเพิ่ม 9 แทร็ก เปิดสำเนาแอปซ้ำแล้วสถานะอยู่ครบ [ภาพย่อ 4K](benchmarks/A5_FILMSTRIP_4K.json) ตรงทั้ง 840 ภาพ โหลดครบช่วงใหม่ p95 724 → 567 ms เมื่อมีแคช 40 ms หลังเพิ่ม decoder threads สูงสุด 4 แอปใน Applications ยังอยู่ที่ d58de66 ยังไม่ผ่าน A.5.8 และยังพัก B
 
-> **ต่อจาก HEAD cf93fbf (21 ธ.ค. รอบถัดมา)** [24 fps](benchmarks/A5_FULL_GUIDES_24.json) เล่นแผนจำลองครบ 5 นาที และ [ฉากจากสื่อที่ผู้กำกับให้](benchmarks/A5_FULL_GUIDES_SCENE.json) เล่นครบ 5 นาทีที่ 30 fps พร้อมสลับโหมด Reference เปลี่ยนตรงทั้งสี่จุด และ waveform บทพูดใน PCM ตรงเวลา ผล [Play/Pause](benchmarks/A5_TRANSPORT.json) หลังเก็บเฟรมที่หยุดอยู่ผ่าน warm p95 43/45 ms แบบ PTS และ [Library recovery](benchmarks/A5_LIBRARY_RECOVERY.json) ผ่านกรณีไฟล์ staging ค้าง WebView ที่มีวิดีโอไกด์ซ้อนกันยังมี motion/dialogue lag หลายร้อย ms 4K filmstrip [streaming](benchmarks/A5_FILMSTRIP_4K_STREAMING.json) 840 ภาพถูก cold first/all p95 305/381 ms เครื่อง Windows ยังรอและ Phase B ยังพัก
+> **checkpoint 817ee46 ต่อจาก cf93fbf (21 ธ.ค. รอบถัดมา)** [24 fps](benchmarks/A5_FULL_GUIDES_24.json) เล่นแผนจำลองครบ 5 นาที และ [ฉากจากสื่อที่ผู้กำกับให้](benchmarks/A5_FULL_GUIDES_SCENE.json) เล่นครบ 5 นาทีที่ 30 fps และ [25 fps](benchmarks/A5_FULL_GUIDES_SCENE_25.json) พร้อมสลับโหมด Reference เปลี่ยนตรงทั้งสี่จุด และ waveform บทพูดใน PCM ตรงเวลา ผล [Play/Pause](benchmarks/A5_TRANSPORT.json) หลังเก็บเฟรมที่หยุดอยู่ผ่าน warm p95 43/45 ms แบบ PTS และ [Library recovery](benchmarks/A5_LIBRARY_RECOVERY.json) ผ่านกรณีไฟล์ staging ค้าง WebView ที่มีวิดีโอไกด์ซ้อนกันยังมี motion/dialogue lag หลายร้อย ms 4K filmstrip [streaming](benchmarks/A5_FILMSTRIP_4K_STREAMING.json) 840 ภาพถูก cold first/all p95 305/381 ms [export เต็ม 300 s](benchmarks/A5_GUIDE_EXPORT_SCENE_LONG.json) ผ่าน 9,000 เฟรม [A/V pair 4×](benchmarks/A5_AUDIO_PAIR.json) เหลือ 28 ms [first-run Copy](benchmarks/A5_FIRST_RUN_COPY.json) และ [No](benchmarks/A5_FIRST_RUN_EMPTY.json) ผ่านร่วมกับผู้กำกับ เครื่อง Windows ยังรอและ Phase B ยังพัก
 
 ## เริ่มที่นี่
 
@@ -30,20 +30,14 @@
 - แก้ภาพล้ำกรอบ 28 จุดด้วย contentLayoutRect และซ่อนพื้นผิวเมื่อเมนูทับ ตรวจ Main edit และ Output ในแอปจริงแล้ว
 - Project Manager, Consolidate, Archive/Restore และชื่อจาก prompt อยู่ในบิลด์นี้ ตรวจ 8 โปรเจกต์ไม่พบลิงก์ยืมในรายการที่สแกน การลบต้นทางหลัง Consolidate ทดสอบเฉพาะข้อมูลจำลอง การเปิด Library อาจอัปเดตชื่ออัตโนมัติเดิม อย่าถือว่า metadata ยังเหมือนสำเนาเว็บทุกไบต์
 
-## จุดเริ่มทำต่อจาก cd39c1e
+## คิวตรวจรับ A.5 หลัง checkpoint 817ee46
 
-ตรวจว่า HEAD มี cd39c1e ถ้าจะย้ายเครื่องให้ส่งต่อทั้งประวัติ Git ในเครื่องพร้อมเอกสาร เพราะ origin ยังไม่มีงานชุดนี้ ใช้ scripts/desktop/guides.tsx และ scripts/desktop/baseline.mjs วัดซ้ำ โค้ดสร้างรายการไกด์อยู่ใน src/models/macMonitor.ts ส่วนการเล่นอยู่ใน SequenceEditor, ShootingTracks และ MacMonitor
-
-เริ่มข้อ 1 ด้วยฉากครบ 5 นาที ตรวจภาพและเสียงที่ออกจริง รวมถึงภาพในกรอบเมื่อเลื่อนหรือเปิดเมนู ผ่านการเล่นเต็มด้วยสื่อจำลองที่ 30 fps แล้ว เหลือฉากจริงและทดสอบเต็มที่ 24/25 fps ทดสอบย้อนบิลด์ซ้ำได้ด้วย --rollback ตาม DESKTOP_RUNBOOK.md ก่อนติดตั้งบิลด์ใหม่ ตรวจ warning ตอนสลับเซสชันหากพบ timeout ซ้ำ ห้ามลบ draft ผู้ใช้ ทาง WebView ยังต้องตรวจกรณีไกด์วิดีโอซ้อนกัน อย่า seek ทุกเฟรมหรือปรับ playbackRate ซ้ำเพราะเคยทำให้ค้าง
-
-## คิวตรวจรับ A.5
-
-1. ตรวจ git status -sb และ git log -3 --oneline แล้วทำ [ฉากร้านอาหาร 5 นาที](SHOOTING_PRD.md#2-ฉากมาตรฐานสำหรับออกแบบและตรวจรับ) 30 fps บนสำเนา Mac ใช้คลิปคนละไฟล์ ภาพนิ่ง เพลงและบทพูดที่ 02:05 สลับ Editing/Shooting บันทึก เปิดใหม่ ตรวจเฟรมและตำแหน่งไกด์ก่อนและหลัง export บันทึกสิ่งที่ผู้กำกับเห็นและได้ยิน ไม่ยิง API จริง
-2. ตรวจภาพและเสียงจริงแยกจาก clock เก็บ cold และ warm แยกกัน [รอบที่มีข้อมูลดิบ](benchmarks/A5_PLAY_RECHECK.json) Trim → Play p95 ล่าสุด 164 ms หลังปลุก status poll เมื่อกด Play ([ผล](benchmarks/A5_PLAY_WAKE.json)) รอบก่อน 166 ms รอบตรวจเมนู 154 ms จาก 20 ครั้ง ยังเกินเป้า 150 ms อย่าลองลด buffer เป็นศูนย์ซ้ำ ผลเดิม 169 ms จึงคง .25 ไว้ ตรวจ Play/Pause ≤100 ms, drift ≤1 เฟรม และกรณี 4× ที่เคยคลาด 38 ms
-3. ลดเวลารอภาพย่อช่วงใหม่ใน providers/desktop-tiles.ts ใช้ [ผล 4K เดิม](benchmarks/A5_FILMSTRIP_4K.json) กับ [ผลหลังเพิ่ม threads](benchmarks/A5_FILMSTRIP_4K_T4.json) เป็นฐาน แยกเวลาเห็นภาพแรกกับโหลดครบ viewport ตรวจ RAM/GPU ระหว่าง 30 นาที สี และ fallback เมื่อใช้ native ไม่ได้ ตรวจเหตุผลเลือก native เทียบ wgpu ตาม A.5.1
-4. ปิดงาน Mac ด้วย first-run เลือกโฟลเดอร์เก่าและสร้าง workspace ว่าง ตรวจ draft เดิมใน Chrome, upgrade/rollback, กู้การเขียน Library ที่สะดุด และคุณภาพไฟล์ส่งออก บันทึกผลพร้อม commit เครื่อง และไฟล์ทดสอบใน NATIVE_DESKTOP_A5.md
-5. [Windows kit](DESKTOP_RUNBOOK.md#windows-test-kit--prepared-awaiting-windows) พร้อมเมื่อมีเครื่อง ใช้ npm run desktop:windows ตรวจแพ็กเกจจริง Direct3D และ fallback แยกผลจาก Mac ห้ามนับว่า Windows ผ่านจากผล Mac
-6. ตามแผนปัจจุบันต้องผ่าน A.5.8 ก่อน B1 หากต้องการเร่ง ให้เสนอผู้กำกับตัดสินใจแยกการตรวจรับ Mac ออกจาก Windows หลังฉากจริงผ่าน ยังไม่มีมติเปลี่ยนแผน เมื่อปลดล็อกเริ่ม [B1](SHOOTING_PLAN.md) ตรวจ [model capabilities](SHOOTING_MODELS.md) ด้วย mock ต่อ B2 technical tracks/compiler, B3 snapshot/jobs, B4 inline generation/retake
+1. ฉากร้านอาหารจากภาพที่ผู้กำกับให้ สร้าง motion กับเพลงและบทพูดในเครื่อง เล่นเต็ม 30/25 fps ผ่าน ส่วน 24 fps ใช้ fixture เดิมแล้วผ่าน Export 300 s ที่ 30 fps ผ่าน และ export ย่อ 24/25/30 fps ผ่าน คู่ภาพ/เสียงตรวจเทียบ decoded hash พร้อม mode/session recovery ยังต้องตรวจวิดีโอผลิตจริงและฟัง/ดูที่อุปกรณ์จริง 25 fps มีช่องว่าง polling สูงสุด 25 เฟรม
+2. Native warm Play/Pause ผ่าน p95 43/45 ms, cold Play 361 ms จากหนึ่งตัวอย่าง, Trim → Play p95 167 ms ยังเกิน 150 ms, A/V 4× คู่ flash/click ลดเหลือ 28 ms ผ่าน offline ส่วน WebView ซ้อน guide motion/dialogue ยังคลาดหลายร้อย ms ต้องแก้ transport และวัดใหม่
+3. 4K filmstrip 840 ภาพผ่าน first/all cold p95 305/381 ms, cache warm viewport 40 ms, mount-to-decode 0 ms ทดสอบ VFR และ cancellation แล้ว เหลือ RAM/GPU 30 นาที, สี/codec และ software GPU fallback การเปรียบเทียบ wgpu ยังต้องมี prototype ที่วัดบนเครื่องเดียวกัน
+4. Mac first-run Yes/No ผ่านกับผู้กำกับ SHA-256 ของ projects และ Shared Library 796 ไฟล์ตรงต้นฉบับ [rollback รอบล่าสุด](benchmarks/A5_MAC_ROLLBACK_FINAL.json) ผ่านสลับบิลด์ 5 ครั้งพร้อมกู้ draft ที่เกิดจากการจำลอง save ล้มเหลว [package](benchmarks/A5_PACKAGE_FINAL.json) ผ่าน และ [desktop export/recovery](benchmarks/A5_EXPORT_FINAL_darwin.json) ผ่าน 5 profiles ทั้ง software/hardware และ ProRes LT [Chrome draft scan](benchmarks/A5_CHROME_DRAFT_SCAN.json) คัดลอกฐาน Session Storage ของ Default ที่มีร่องรอย key เดิม พบ live draft key 0 รายการ ยังไม่ได้เปิด Chrome session เก่าหรือกู้จากไฟล์ประวัติ ตรวจให้เจ้าของยืนยันก่อนติดตั้งทับแอปใน Applications
+5. [Windows kit](DESKTOP_RUNBOOK.md#windows-test-kit--prepared-awaiting-windows) รอเครื่อง Windows จริง ใช้ npm run desktop:windows ตรวจแพ็กเกจ Direct3D และ fallback ตามเกณฑ์ A.5.8
+6. ยังพัก Phase B จนผ่าน A.5.8 หรือผู้กำกับอนุมัติแยกการตรวจรับ Mac กับ Windows ตามแผน [Shooting](SHOOTING_PLAN.md)
 
 ## คำสั่งตั้งต้นบน Mac
 
