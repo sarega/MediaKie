@@ -1,6 +1,6 @@
 # ส่งต่อ Kai Media Studio • 21 ธันวาคม 2026
 
-> **อัปเดต 21 ธ.ค. 2026 หลัง 406d6d8** [รอยต่อ](benchmarks/A5_SEAM.md) วัดใหม่บน M1 อ่านเลขเฟรมตรงทั้ง 20 จุด [Shooting guides](benchmarks/A5_GUIDES.md) ทดสอบแผนจำลอง 5 นาที เล่นช่วง 114–130.2 วินาทีในสำเนาแอป ผลล่าสุดหัวอ่านตามเพลง p95 22 ms แต่ไกด์เคลื่อนไหว 292 ms และเสียงแทนบทพูด 229 ms ยังเกินเป้าหนึ่งเฟรม งานถัดไปคือจัดเวลาไกด์ที่เข้ากลางฉากบน clock ร่วมแล้ววัดซ้ำด้วย `node scripts/desktop/baseline.mjs --guides` การแก้ Shooting ยังอยู่ใน source เท่านั้น แอปใน Applications อยู่ที่ d58de66 ยังไม่ผ่าน A.5.8 และยังพัก B
+> **21 ธ.ค. 2026 • โค้ดล่าสุด 5602849** [ผลไกด์ Mac](benchmarks/A5_GUIDES.md) ทดสอบสำเนาแอปบน M1 ด้วยแผนจำลอง 5 นาที เล่นช่วง 114–130.2 วินาทีบน AVFoundation ร่วมกัน สีตรง 300 ตัวอย่าง เวลาเฟรมเทียบนาฬิกาเล่น p95 25 ms เสียงแทนบทพูดในมิกซ์ออฟไลน์เริ่มช้า 3 ms ยังไม่ได้วัดจอและลำโพงจริง [รอยต่อ](benchmarks/A5_SEAM.md) อ่านเลขเฟรมตรง 20 จุด แอปใน Applications ยังอยู่ที่ d58de66 ยังไม่ผ่าน A.5.8 และยังพัก B
 
 ## เริ่มที่นี่
 
@@ -28,7 +28,13 @@
 - แก้ภาพล้ำกรอบ 28 จุดด้วย contentLayoutRect และซ่อนพื้นผิวเมื่อเมนูทับ ตรวจ Main edit และ Output ในแอปจริงแล้ว
 - Project Manager, Consolidate, Archive/Restore และชื่อจาก prompt อยู่ในบิลด์นี้ ตรวจ 8 โปรเจกต์ไม่พบลิงก์ยืมในรายการที่สแกน การลบต้นทางหลัง Consolidate ทดสอบเฉพาะข้อมูลจำลอง การเปิด Library อาจอัปเดตชื่ออัตโนมัติเดิม อย่าถือว่า metadata ยังเหมือนสำเนาเว็บทุกไบต์
 
-## คิวถัดไปเมื่อได้รับคำสั่งให้เดิน A.5 ต่อ
+## จุดเริ่มทำต่อจาก 5602849
+
+ตรวจว่า HEAD มี 5602849 ถ้าจะย้ายเครื่องให้ส่งต่อทั้งประวัติ Git ในเครื่องพร้อมเอกสาร เพราะ origin ยังไม่มีงานชุดนี้ ใช้ scripts/desktop/guides.tsx และ scripts/desktop/baseline.mjs วัดซ้ำ โค้ดสร้างรายการไกด์อยู่ใน src/models/macMonitor.ts ส่วนการเล่นอยู่ใน SequenceEditor, ShootingTracks และ MacMonitor
+
+ทดสอบ Native guides β เปิดและปิดด้วยคำสั่งด้านล่างก่อน ตรวจการสลับ mute/solo และหยุดแล้วเล่นต่อระหว่างไกด์ ตรวจว่าภาพอยู่ในกรอบเมื่อเลื่อนหรือเปิดเมนู แล้วไปข้อ 1 ทันที ทาง WebView เคยมีไกด์เข้าช้า ต้องตรวจซ้ำเมื่อวิดีโอซ้อนกัน มีแต่เสียง หรือไกด์จบก่อนแผน อย่าปรับ playbackRate หรือ seek ทุกเฟรมซ้ำเพราะเคยทำให้ค้าง การทดสอบรอบล่าสุดใช้โค้ด UI ใหม่ในสำเนาแอป ต้อง build ใหม่ก่อนตรวจรับตัวติดตั้ง
+
+## คิวตรวจรับ A.5
 
 1. ตรวจ git status -sb และ git log -3 --oneline แล้วทำ [ฉากร้านอาหาร 5 นาที](SHOOTING_PRD.md#2-ฉากมาตรฐานสำหรับออกแบบและตรวจรับ) 30 fps บนสำเนา Mac ใช้คลิปคนละไฟล์ ภาพนิ่ง เพลงและบทพูดที่ 02:05 สลับ Editing/Shooting บันทึก เปิดใหม่ ตรวจเฟรมและตำแหน่งไกด์ก่อนและหลัง export บันทึกสิ่งที่ผู้กำกับเห็นและได้ยิน ไม่ยิง API จริง
 2. ตรวจภาพและเสียงจริงแยกจาก clock เก็บ cold และ warm แยกกัน [รอบที่มีข้อมูลดิบ](benchmarks/A5_PLAY_RECHECK.json) Trim → Play p95 166 ms รอบตรวจเมนู 154 ms จาก 20 ครั้ง ยังเกินเป้า 150 ms อย่าลองลด buffer เป็นศูนย์ซ้ำ ผลเดิม 169 ms จึงคง .25 ไว้ ตรวจ Play/Pause ≤100 ms, drift ≤1 เฟรม และกรณี 4× ที่เคยคลาด 38 ms
@@ -42,7 +48,9 @@
 ใช้ [คู่มือ](DESKTOP_RUNBOOK.md) เมื่อจำเป็นต้อง build ใหม่ รันทีละชุดเพื่อเลี่ยงการแย่งทรัพยากร ตั้ง MK_REPORT เพื่อเก็บผลแยกจาก baseline และย้ายผลที่ตรวจแล้วเข้า docs/benchmarks ก่อนส่งต่อ
 
 ```sh
-git merge-base --is-ancestor d58de66 HEAD
+git merge-base --is-ancestor 5602849 HEAD
+MK_REPORT=/private/tmp/kai-next-native.json node scripts/desktop/baseline.mjs --guides --native
+MK_REPORT=/private/tmp/kai-next-webview.json node scripts/desktop/baseline.mjs --guides
 npm run check:shooting
 MK_REPORT=/private/tmp/kai-next-play.json node scripts/desktop/baseline.mjs --editor --profile
 MK_REPORT=/private/tmp/kai-next-cut.json node scripts/desktop/baseline.mjs --seam --native
