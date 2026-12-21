@@ -11,9 +11,9 @@ export const tempo = (speed: number) => {
   }
   if (speed !== 1) factors.push(speed);
   const chain = factors.map((f) => `atempo=${f},`).join('');
-  // Limit the time-stretch analysis window on slow motion. Re-tag
-  // the sample clock only inside atempo and restore it before mixing.
-  if (rate >= 0.8) return chain;
+  // Limit time-stretch analysis windows at slow rates and when fast rates
+  // require multiple stages. Restore the original sample clock before mixing.
+  if (rate >= 0.8 && rate <= 2) return chain;
   const clock = rate < 0.5 ? 12000 : 24000;
   return (
     `aresample=48000,asetrate=${clock},${chain}asetrate=48000,asetpts=N/SR/TB,` +

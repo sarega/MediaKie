@@ -1,0 +1,25 @@
+{
+  "os": "darwin",
+  "arch": "arm64",
+  "cpu": "Apple M1",
+  "results": [
+    {
+      "fps": 30,
+      "outputLength": 300,
+      "tracks": 9,
+      "previewReused": true,
+      "reopened": true,
+      "unchangedAfterExport": true,
+      "identicalDecodedStreams": true,
+      "output": {
+        "frames": 9000,
+        "fps": "30/1",
+        "hashes": [
+          "0,v,SHA256=08b084cafa805b7fa40ca0110b7b840634e1d7ae9de708802ba11820f5247446",
+          "1,a,SHA256=8105173c259fc13e40cc4fdc20bdce10a6440d6246bbf26d7754b78a67d847e6"
+        ]
+      }
+    }
+  ],
+  "material": "local still-derived motion, reference images, music and dialogue"
+}

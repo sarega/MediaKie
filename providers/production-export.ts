@@ -271,7 +271,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
         const fi=Math.min(duration,Math.max(0,c.fadeIn??0)), fo=Math.min(duration,Math.max(0,c.fadeOut??0));
         const colorFilter=clipColorFfmpegFilter(c.color);
         const clipFile=path.join(temporary,`clip-${i}.${ext}`);
-        const key=job.previewKey?createHash('sha256').update(JSON.stringify(['proxy-v8',fingerprints[c.assetId],c.start,c.end,effectiveVolume,speed,!!c.flipX,!!c.flipY,c.scale??1,c.x??0,c.y??0,fi,fo,colorFilter,c.motion||'none',c.keyframes||null,scale,width,height,q.fps])).digest('hex'):undefined;
+        const key=job.previewKey?createHash('sha256').update(JSON.stringify([speed>2?'proxy-v9':'proxy-v8',fingerprints[c.assetId],c.start,c.end,effectiveVolume,speed,!!c.flipX,!!c.flipY,c.scale??1,c.x??0,c.y??0,fi,fo,colorFilter,c.motion||'none',c.keyframes||null,scale,width,height,q.fps])).digest('hex'):undefined;
         if(key&&await proxyCache.restore(key,clipFile)){job.proxyHits=(job.proxyHits||0)+1;job.progress=Math.max(job.progress,clipEndPct);continue;}
         if(key)job.proxyMisses=(job.proxyMisses||0)+1;
         const info=JSON.parse((await run(ffprobe,['-v','error','-protocol_whitelist','file,pipe','-show_streams','-of','json',file],options)).stdout);
@@ -395,7 +395,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
           const info=JSON.parse((await run(ffprobe,['-v','error','-protocol_whitelist','file,pipe','-show_streams','-of','json',file],options)).stdout);
           const hasAudio=asset.kind==='video'&&info.streams?.some((s:any)=>s.codec_type==='audio');
           const aFades=hasAudio&&effectiveVolume>0?(fi>0?`afade=t=in:st=0:d=${fi},`:'')+(fo>0?`afade=t=out:st=${Math.max(0,ovDur-fo)}:d=${fo},`:''):'';
-          const ovKey=job.previewKey?createHash('sha256').update(JSON.stringify(['proxy-v8-ov',fingerprints[ov.assetId],ov.start,ov.end,effectiveVolume,speed,!!ov.flipX,!!ov.flipY,ov.scale??1,ov.x??0,ov.y??0,fi,fo,ovColorFilter,ov.motion||'none',ov.keyframes||null,width,height,q.fps])).digest('hex'):undefined;
+          const ovKey=job.previewKey?createHash('sha256').update(JSON.stringify([speed>2?'proxy-v9-ov':'proxy-v8-ov',fingerprints[ov.assetId],ov.start,ov.end,effectiveVolume,speed,!!ov.flipX,!!ov.flipY,ov.scale??1,ov.x??0,ov.y??0,fi,fo,ovColorFilter,ov.motion||'none',ov.keyframes||null,width,height,q.fps])).digest('hex'):undefined;
           if(!ovKey||!(await proxyCache.restore(ovKey,ovFile))){
             const ovArgs=['-y','-v','error','-nostdin',...(job.previewKey?['-threads','2','-filter_threads','2']:[]),...(asset.kind==='image'?['-loop','1']:['-ss',String(ov.start)]),'-t',String(sourceDuration),'-protocol_whitelist','file,pipe','-i',file];
             if(!hasAudio)ovArgs.push('-f','lavfi','-i','anullsrc=r=48000:cl=stereo');

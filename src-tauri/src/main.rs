@@ -116,6 +116,11 @@ fn main() {
         None
     };
     let preserve_smoke = smoke_home.is_some();
+    let smoke_first_run = smoke && std::env::args_os().any(|arg| arg == "--smoke-first-run");
+    assert!(
+        !smoke_first_run || preserve_smoke,
+        "First-run smoke requires a dedicated --smoke-home"
+    );
     let sandbox = smoke_home
         .unwrap_or_else(|| std::env::temp_dir().join(format!("mk-smoke-{}", std::process::id())));
     let workspace = sandbox.clone();
@@ -204,7 +209,7 @@ fn main() {
                 }
                 std::process::exit(if result.is_ok() { 0 } else { 1 });
             }
-            if !smoke {
+            if !smoke || smoke_first_run {
                 match workspace::first_run(&home, &runtime) {
                     Ok(true) => {}
                     Ok(false) => std::process::exit(0),

@@ -12,21 +12,25 @@ export async function guides(api: string) {
   const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
   window.addEventListener('error',e=>{m.error=e.message;});
   try {
+    const fps: 24 | 25 | 30 = (window as any).guideFps || 30;
     const motion = fixture.assets[0];
-    const plan = emptyPlan(30);
+    const plan = emptyPlan(fps);
     function track(label: string, asset: ProductionAsset, from: number, to: number) {
       plan.tracks.push({ id: label, label, role: 'Other', color: '#abcdef', mute: false, solo: false, locked: false,
-        regions: [{ id: 'r'+label, kind: 'media', assetIds: [asset.id], inFrame: from*30, outFrame: to*30,
+        regions: [{ id: 'r'+label, kind: 'media', assetIds: [asset.id], inFrame: from*fps, outFrame: to*fps,
           sourceIn: 0, sourceDuration: asset.metadata.duration, usage: 'preview' }] });
     }
-    for (const name of ['bed.m4a','voice.m4a','Anna.png','David.png','Mary.png','A.png','B.png']) {
+    const overlapping = !!(window as any).overlappingGuides;
+    const imports = ['bed.m4a','voice.m4a','Anna.png','David.png','Mary.png','A.png','B.png'];
+    if (overlapping) imports.push('overlap.mp4');
+    for (const name of imports) {
       const canvas = document.createElement('canvas');
       const context = canvas.getContext('2d')!;
       context.fillText(name,20,50);
       const audio = name.endsWith('m4a');
-      const body = audio ? await (await fetch('/'+name)).blob() : await new Promise<Blob>(resolve => canvas.toBlob(b=>resolve(b!)));
+      const body = audio || name.endsWith('.mp4') || (window as any).sceneMaterial ? await (await fetch('/'+name)).blob() : await new Promise<Blob>(resolve => canvas.toBlob(b=>resolve(b!)));
       const res = await fetch(api+'/assets/import',{method:'POST',body,headers:{'Content-Type':body.type || 'audio/mp4','X-File-Name':name,'X-Library-Revision':String(fixture.revision)}});
-      if(!res.ok) throw Error('Import '+name+' '+res.status);
+      if(!res.ok) throw Error('Import '+name+' '+res.status+' '+(await res.text()).slice(0,140));
       const {assets,revision} = await res.json();
       Object.assign(fixture,{assets,revision});
     }
@@ -40,9 +44,10 @@ export async function guides(api: string) {
     track('bed',find('bed.m4a'),0,300);
     track('motion',motion,115,125);
     track('voice',find('voice.m4a'),125,130);
-    if (!validPlan(plan,30,fixture.assets)) throw Error('Invalid plan');
+    if (overlapping) track('overlap',find('overlap.mp4'),118,123);
+    if (!validPlan(plan,fps,fixture.assets)) throw Error('Invalid plan');
     const studio=emptyStudio();
-    studio.sequence={...studio.sequence,fps:30,shooting:plan};
+    studio.sequence={...studio.sequence,fps,shooting:plan};
     const saved=await fetch(api+'/studio',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({studio,revision:fixture.revision})});
     if(!saved.ok)throw Error('Save failed '+saved.status);
     const data=await (await fetch(api+'/production')).json();
@@ -51,8 +56,8 @@ export async function guides(api: string) {
       root.render(<SequenceEditor {...fixture} revision={data.revision} startShooting sequence={sequence} onChange={render}/>);
     }
     flushSync(()=>render(data.studio.sequence));
-    const input=document.querySelector<HTMLInputElement>('[aria-label="Timeline playhead"]')!;
-    const monitor=document.querySelector<HTMLElement>('[data-testid="shooting-monitor"]')!;
+    let input=document.querySelector<HTMLInputElement>('[aria-label="Timeline playhead"]')!;
+    let monitor=document.querySelector<HTMLElement>('[data-testid="shooting-monitor"]')!;
     function seek(t:number){
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,String(t));
       input.dispatchEvent(new Event('input',{bubbles:true}));
@@ -63,6 +68,21 @@ export async function guides(api: string) {
       const names=Array.from(monitor.querySelectorAll('img'),el=>el.alt.replace('.png','')).join(',');
       if(names!==expected)throw Error('At '+time+' found '+names);
     }
+    if ((window as any).sceneMaterial) {
+      const mode = (label:string)=>Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(b=>b.textContent?.trim()===label);
+      mode('Editing')!.click();
+      await wait(200);
+      if (document.querySelector('[data-testid="shooting-monitor"]')) throw Error('Editing switch failed');
+      mode('Shooting')!.click();
+      await wait(200);
+      const restored=document.querySelector('[data-testid="shooting-monitor"]');
+      if (!restored || Array.from(restored.querySelectorAll('img'),el=>el.alt.replace('.png','')).join(',')!=='Anna,David,A')
+        throw Error('Shooting references changed after switching mode');
+      // Switching modes remounts the guide monitor, but keeps the timeline.
+      monitor=restored as HTMLElement;
+      input=document.querySelector<HTMLInputElement>('[aria-label="Timeline playhead"]')!;
+      if(Number(input.value)!==114) throw Error('Mode switch moved the playhead');
+    }
     const full = (window as any).fullGuides;
     if(full){
       seek(0);
@@ -70,11 +90,14 @@ export async function guides(api: string) {
       if(Number(input.value)!==0)throw Error('Did not rewind');
     }
     const native = (window as any).nativeTest;
-    if(!native)document.querySelector<HTMLButtonElement>('[aria-label="Native guides"]')?.click();
+    if(!native && !overlapping)document.querySelector<HTMLButtonElement>('[aria-label="Native guides"]')?.click();
     await wait(80);
     document.querySelector<HTMLButtonElement>('[aria-label="Play timeline"]')!.click();
     const started=performance.now();
-    const sources=[['bed',find('bed.m4a'),0,300],['motion',motion,115,125],['voice',find('voice.m4a'),125,130]] as const;
+    const sources: [string, ProductionAsset, number, number][] = [['bed',find('bed.m4a'),0,300],['motion',motion,115,125],['voice',find('voice.m4a'),125,130]];
+    if (overlapping) sources.push(['overlap',find('overlap.mp4'),118,123]);
+    let overlapObservations = 0;
+    const advancing = new Map<string,number>();
     let visibleSamples=0;
     let prev=-1, lastPts=-1, red=0, blue=0, wrong=0;
     const missing:Record<string,number>={};
@@ -88,7 +111,7 @@ export async function guides(api: string) {
       progress=performance.now();
       if(full){
         if(t<prev)throw Error('Playhead reversed at '+t);
-        if(prev>=0)maxGapFrames=Math.max(maxGapFrames,Math.round((t-prev)*30));
+        if(prev>=0)maxGapFrames=Math.max(maxGapFrames,Math.round((t-prev)*fps));
         if(t>=300)break;
         const expected=t<30||t>=240?'Anna,A':t<120?'Anna,David,A':'Anna,Mary,B';
         const images=Array.from(monitor.querySelectorAll('img'));
@@ -117,6 +140,9 @@ export async function guides(api: string) {
         }
         continue;
       }
+      if (overlapping && monitor.querySelector('[data-testid="mac-guide-monitor"]'))
+        throw Error('Overlapping guides unexpectedly use the single native surface');
+      let simultaneous = 0;
       for(const [label,asset,start,end] of sources){
         if(t<start||t>=end)continue;
         const video=Array.from(monitor.querySelectorAll('video')).find(v=>v.getAttribute('src')===asset.url);
@@ -125,10 +151,17 @@ export async function guides(api: string) {
           continue;
         }
         (samples[label]??=[]).push(Math.round((video.currentTime-(t-start))*1000));
+        if (overlapping && (label==='motion' || label==='overlap') && t>=118.5 && t<122.5) {
+          if (video.currentTime > (advancing.get(label) ?? -1)) simultaneous++;
+          advancing.set(label,video.currentTime);
+        }
       }
+      if (simultaneous===2) overlapObservations++;
     }
     if(!full)document.querySelector<HTMLButtonElement>('[aria-label="Pause timeline"]')!.click();
-    const summary:Record<string,unknown>={missing, elapsedMs:Math.round(performance.now()-started)};
+    const summary:Record<string,unknown>={fps, missing, elapsedMs:Math.round(performance.now()-started)};
+    if((window as any).sceneMaterial) summary.modeRoundTrip=true;
+    if(overlapping) summary.overlapObservations=overlapObservations;
     if(native){
       const assets=new Map<string,ProductionAsset>(fixture.assets.map((a:ProductionAsset)=>[a.id,a]));
       const clips=JSON.parse(guideRecipe(data.studio.sequence.shooting,assets,data.studio.sequence.ratio)!.json);
@@ -140,7 +173,7 @@ export async function guides(api: string) {
       if(native && label!=='motion')continue;
       const a=samples[label]?.map(Math.abs).sort((a,b)=>a-b);
       if(!a?.length)throw Error('No advancing '+label);
-      summary[label]={n:a.length,p95Ms:a[Math.ceil(a.length*.95)-1],maxMs:a.at(-1),overOneFrame:a.filter(n=>n>1000/30).length};
+      summary[label]={n:a.length,p95Ms:a[Math.ceil(a.length*.95)-1],maxMs:a.at(-1),overOneFrame:a.filter(n=>n>1000/fps).length};
     }
     if(full){
       await wait(200);

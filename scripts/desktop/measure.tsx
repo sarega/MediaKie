@@ -94,6 +94,56 @@ async function play(key: string) {
   record('pauseToPaint', now() - pause);
   await sleep(40);
 }
+async function transportTest() {
+  const q=sequence(2);
+  const native=()=>query('[data-testid="mac-monitor"]') as HTMLElement | null;
+  const pts=()=>Number(native()?.dataset.pts);
+  const clock=()=>Number(native()?.dataset.clock);
+  const observation=()=>Number(native()?.dataset.observedAt);
+  const click=(name:string)=>(query('[aria-label="'+name+'"]') as HTMLElement).click();
+  async function play(label:string,from:number) {
+    const began=now();
+    click('Play timeline');
+    await until(()=>pts()>from+0.001 && observation()>=began,'advancing native PTS',5000);
+    record(label,now()-began);
+    await sleep(150);
+  }
+  async function pause(label:string) {
+    const began=now();
+    click('Pause timeline');
+    await until(()=>query('[aria-label="Play timeline"]') && Number.isFinite(pts()) && observation()>=began,
+      'paused native sample',5000);
+    const first=pts(), stoppedClock=clock();
+    record(label,now()-began);
+    const nextObservation=observation();
+    await sleep(220);
+    if (observation()<=nextObservation || Math.abs(pts()-first)>1/30+1e-6 || Math.abs(clock()-stoppedClock)>1/30+1e-6)
+      throw Error('Native picture or clock kept advancing after pause');
+    return pts();
+  }
+  show(q);
+  await until(()=>native() && query('[aria-label="Play timeline"]'),'cold monitor',5000);
+  await play('coldPlay',0);
+  let from=await pause('coldPause');
+  for(let i=0;i<20;i++) {
+    metrics.step='warm transport '+i;
+    await play('warmPlay',from);
+    from=await pause('warmPause');
+  }
+  metrics.step='seek during play';
+  click('Play timeline');
+  await until(()=>pts()>from+0.001,'resumed before seek',5000);
+  input('Timeline playhead',12);
+  await until(()=>query('[aria-label="Play timeline"]') && Math.abs(pts()-12)<.001,'requested stopped frame',5000);
+  await sleep(220);
+  if (Math.abs(pts()-12)>.001) throw Error('Explicit seek did not hold');
+  Object.assign(metrics,{explicitSeekHeld:true});
+  metrics.summary=Object.fromEntries(Object.entries(samples).map(([name,values])=>{
+    const a=values.slice().sort((x,y)=>x-y);
+    return [name,{n:a.length,median:a[Math.floor(a.length/2)],p95:a[Math.ceil(.95*a.length)-1],max:a.at(-1)}];
+  }));
+  metrics.done=true;
+}
 async function editorTest() {
   const q = sequence(2);
   if ((window as any).material) for (const clip of q.clips) clip.end = 9;
@@ -217,12 +267,12 @@ async function filmstripTest() {
       const target = 80 * (450 * clip + frame);
       // Observe images as soon as WebKit mounts them, independently of the
       // two animation frames used to measure viewport changes.
-      const decoded = new Map<HTMLImageElement, Promise<number>>();
+      const decoded = new Map<HTMLImageElement, {mounted:number; finished:Promise<number>}>();
       const observer = new MutationObserver(() => {
         for (const img of images()) {
           if (decoded.has(img)) continue;
           const mounted = now();
-          decoded.set(img, img.decode().then(() => now() - mounted, () => -1));
+          decoded.set(img,{mounted,finished:img.decode().then(() => now(), () => -1)});
         }
       });
       observer.observe(scroll, {childList:true, subtree:true});
@@ -246,10 +296,16 @@ async function filmstripTest() {
       await Promise.all(tiles.map((el) => el.decode()));
       record(pass + 'All', now() - t);
       observer.disconnect();
+      const observed: number[] = [];
       for (const img of tiles) {
-        const latency = await decoded.get(img);
-        if (latency !== undefined && latency >= 0) record(pass + 'MountToDecode',latency);
+        const entry = decoded.get(img);
+        const finished = await entry?.finished;
+        if (entry && finished !== undefined && finished >= 0) {
+          record(pass + 'MountToDecode',finished-entry.mounted);
+          observed.push(finished-t);
+        }
       }
+      if (observed.length) record(pass+'FirstObserved',Math.min(...observed));
       for (const el of tiles) {
         if (el.naturalWidth !== 192 || !el.src.includes('tile=frame')) throw Error('Unexpected frame fallback');
         ctx.drawImage(el, 0, 0);
@@ -312,6 +368,7 @@ async function filmstripTest() {
 async function measure() {
   localStorage.setItem('mediakie-background-preview', '0');
   if ((window as any).filmstrip) return filmstripTest();
+  if ((window as any).transportTest) return transportTest();
   if ((window as any).editorTest) return editorTest();
   for (const n of [2, 20, 120]) {
     metrics.step = 'zoom ' + n;

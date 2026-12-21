@@ -57,7 +57,7 @@ export function installRetime(app: Express, home: string, resolve: (url: string)
         if (!stat.isFile()) throw Error('Invalid source');
         const key =
           createHash('sha256')
-            .update(JSON.stringify(['speed-v1', source, stat.mtimeMs, stat.size, start, rate, duration]))
+            .update(JSON.stringify([rate > 2 ? 'speed-v2' : 'speed-v1', source, stat.mtimeMs, stat.size, start, rate, duration]))
             .digest('hex') + '.wav';
         const output = path.join(dir, key);
         if (cached.has(key)) {

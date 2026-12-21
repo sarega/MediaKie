@@ -1,0 +1,18 @@
+{
+  "source": "existing web workspace data",
+  "copiedProjects": 8,
+  "checked": {
+    "projects": {
+      "matchingFiles": 333,
+      "matchingBytes": 1792402349
+    },
+    "shared-library": {
+      "matchingFiles": 463,
+      "matchingBytes": 1789229801
+    }
+  },
+  "differences": 0,
+  "comparison": "source and isolated smoke copy",
+  "choiceConfirmedByDirector": true,
+  "firstRunChoice": "Yes \u2014 existing web workspace"
+}

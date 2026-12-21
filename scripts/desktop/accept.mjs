@@ -3,6 +3,7 @@ import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
+import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { tmpdir, platform, arch, cpus } from 'node:os';
 import { resolve, join } from 'node:path';
@@ -65,9 +66,15 @@ async function call(route, data, method = data ? 'POST' : 'GET', headers = {}) {
 // preview job, decoded video or decoded audio, including after a server restart.
 async function guideExport() {
   await open(root);
-  async function importFile(name, type, options) {
-    const path = join(root, name);
-    await exec(bin('ffmpeg'), ['-v','error',...options,path]);
+  const sceneDir=process.env.MK_SCENE_DIR;
+  const longScene=process.argv.includes('--scene-long-export');
+  if(longScene&&!sceneDir)throw Error('--scene-long-export requires MK_SCENE_DIR');
+  const clipLength=longScene?150:1;
+  const outputLength=clipLength*2;
+  if(sceneDir)report.material='local still-derived motion, reference images, music and dialogue';
+  async function importFile(name, type, options, sceneFile=name) {
+    const path = sceneDir ? join(sceneDir,sceneFile) : join(root, name);
+    if(!sceneDir) await exec(bin('ffmpeg'), ['-v','error',...options,path]);
     const {revision} = await call('/production');
     const result = await call('/assets/import', await readFile(path), 'POST', {
       'Content-Type': type, 'X-File-Name': name, 'X-Library-Revision': String(revision),
@@ -81,12 +88,13 @@ async function guideExport() {
     '-f','lavfi','-i','sine=frequency='+frequency+':sample_rate=48000:d='+length,
     '-c:v','libx264','-preset','veryfast','-g','30','-c:a','aac',
   ];
-  const first = await importFile('first.mp4','video/mp4',video('testsrc2=size=640x360',440,2));
-  const second = await importFile('second.mp4','video/mp4',video('color=c=blue:s=640x360',660,2));
-  const motion = await importFile('motion.mp4','video/mp4',video('color=c=red:s=640x360',880,11));
+  const first = await importFile('first.mp4','video/mp4',video('testsrc2=size=640x360',440,2),longScene?'cut-long-a.mp4':'cut-a.mp4');
+  const second = await importFile('second.mp4','video/mp4',video('color=c=blue:s=640x360',660,2),longScene?'cut-long-b.mp4':'cut-b.mp4');
+  const motion = await importFile('motion.mp4','video/mp4',video('color=c=red:s=640x360',880,11),'fixture.mp4');
   const sound = await importFile('guide.m4a','audio/mp4',[
     '-f','lavfi','-i','sine=frequency=110:sample_rate=48000:d=301','-c:a','aac',
-  ]);
+  ],'bed.m4a');
+  const voice=sceneDir?await importFile('voice.m4a','audio/mp4',[]):motion;
   const images = {};
   for (const [name,color] of Object.entries({Anna:'green', David:'yellow', Mary:'purple', A:'cyan', B:'orange'})) {
     images[name] = await importFile(name+'.png','image/png',[
@@ -97,9 +105,10 @@ async function guideExport() {
     const {revision}=await call('/production');
     let job=sequence ? await call('/sequence/preview',{revision,sequence})
                      : await call('/sequence/export',{revision,profile:'standard',hardware:false});
-    for(let n=0;job.status==='rendering' && n<1200;n++){
+    for(let n=0;job.status==='rendering' && n<(longScene?18000:1200);n++){
       await wait(50);
       job=await call('/sequence/export/'+job.id);
+      if(longScene && n%200===199)console.error('Scene render',job.status,job.progress??0,'%');
     }
     assert.equal(job.status,'completed',job.error);
     if(sequence)return job;
@@ -108,25 +117,27 @@ async function guideExport() {
       'stream=codec_type,nb_frames,duration,avg_frame_rate','-of','json',file])).stdout);
     const picture=info.streams.find(s=>s.codec_type==='video');
     const audio=info.streams.find(s=>s.codec_type==='audio');
-    assert.ok(Math.abs(Number(audio.duration)-2)<.08);
-    assert.ok(Math.abs(Number(picture.duration)-2)<.001);
+    assert.ok(Math.abs(Number(audio.duration)-outputLength)<.08);
+    assert.ok(Math.abs(Number(picture.duration)-outputLength)<.001);
     const hashes=(await exec(bin('ffmpeg'),['-v','error','-i',file,'-map','0:v:0','-map','0:a:0',
       '-c:v','rawvideo','-c:a','pcm_s16le','-f','streamhash','-hash','sha256','pipe:1'])).stdout.trim().split('\n');
     assert.equal(hashes.length,2);
     return {frames:Number(picture.nb_frames),fps:picture.avg_frame_rate,hashes};
   }
-  for(const fps of [24,25,30]){
-    const sequence={fps,ratio:'16:9',resolution:'720p',audio:[],
-      clips:[first,second].map((asset,i)=>({id:'clip'+i,assetId:asset.id,start:0,end:1,volume:1}))};
+  for(const fps of longScene?[30]:[24,25,30]){
+    const sequence={fps,ratio:'16:9',resolution:'720p',audio:sceneDir?[{id:'bed',assetId:sound.id,start:0,end:outputLength,offset:0,volume:1,muted:false}]:[],
+      clips:[first,second].map((asset,i)=>({id:'clip'+i,assetId:asset.id,start:0,end:clipLength,volume:1,...(sceneDir?{matchPrevious:false}:{})}))};
     const studio={brief:'',look:'',scenes:[],shots:[],defaultReferenceAssetIds:[],sequence};
     async function save(){
       const {revision}=await call('/production');
       await call('/studio',{revision,studio},'PUT');
     }
     await save();
+    if(longScene)console.error('Rendering scene before adding references');
     const before=await render();
-    assert.equal(before.frames,2*fps);
+    assert.equal(before.frames,outputLength*fps);
     assert.equal(before.fps,fps+'/1');
+    if(longScene)console.error('Rendering scene preview');
     const preview=await render(sequence);
     const tracks=[];
     function cue(label,role,asset,start,end){
@@ -142,7 +153,7 @@ async function guideExport() {
     cue('A2','Location',images.A,240,300);
     cue('music','Sound',sound,0,300);
     cue('motion','Motion',motion,115,125);
-    cue('dialogue','Dialogue',motion,125,130);
+    cue('dialogue','Dialogue',voice,125,130);
     sequence.shooting={version:1,fps,durationFrames:300*fps,tracks};
     await save();
     const reused=await render(sequence);
@@ -150,10 +161,11 @@ async function guideExport() {
     await stop();
     await open(root);
     assert.deepEqual((await call('/production')).studio,studio);
+    if(longScene)console.error('Rendering scene after adding references and reopening');
     const after=await render();
     assert.deepEqual(after,before,'Guide affected final picture or sound');
     assert.deepEqual((await call('/production')).studio,studio);
-    report.results.push({fps,tracks:tracks.length,previewReused:true,reopened:true,
+    report.results.push({fps,outputLength,tracks:tracks.length,previewReused:true,reopened:true,
       unchangedAfterExport:true,identicalDecodedStreams:true,output:after});
   }
   if(process.argv.includes('--guide-ui')){
@@ -165,6 +177,50 @@ async function guideExport() {
   console.log(JSON.stringify(report,null,2));
   const output=process.env.MK_REPORT || (process.argv.includes('--report') && 'docs/benchmarks/A5_GUIDE_EXPORT_'+platform()+'.json');
   if(output)await writeFile(output,JSON.stringify(report,null,2)+'\n');
+}
+// Model a stopped atomic write on the disposable workspace. A stale fully
+// written staging file is just as uncommitted as a truncated one.
+async function libraryRecovery() {
+  await open(root);
+  const png = join(root, 'reference.png');
+  await exec(bin('ffmpeg'), ['-v','error','-f','lavfi','-i','color=c=green:s=320x180',
+    '-frames:v','1','-threads','1',png]);
+  const {revision} = await call('/production');
+  const imported = await call('/assets/import', await readFile(png), 'POST', {
+    'Content-Type':'image/png','X-File-Name':'reference.png','X-Library-Revision':String(revision),
+  });
+  const studio = {brief:'Committed edit',look:'',scenes:[],shots:[],defaultReferenceAssetIds:[],
+    sequence:{fps:30,ratio:'16:9',resolution:'720p',audio:[],clips:[]}};
+  await call('/studio',{studio,revision:imported.revision},'PUT');
+  const committed = await call('/production');
+  await stop();
+  const file = join(root,'data/projects/default/production.json');
+  const bytes = await readFile(file);
+  const candidate = {...committed,revision:committed.revision+1,studio:{...studio,brief:'Uncommitted edit'}};
+  const staged = JSON.stringify(candidate,null,2);
+  const partial = file+'.'+randomUUID()+'.tmp';
+  const complete = file+'.'+randomUUID()+'.tmp';
+  await writeFile(partial,staged.slice(0,Math.floor(staged.length/2)));
+  await writeFile(complete,staged);
+  await open(root);
+  assert.deepEqual(await call('/production'),committed);
+  assert.deepEqual(await readFile(file),bytes);
+  const retry = {...studio,brief:'Retried edit'};
+  await call('/studio',{studio:retry,revision:committed.revision},'PUT');
+  await stop();
+  await open(root);
+  const recovered = await call('/production');
+  assert.deepEqual(recovered.studio,retry);
+  assert.deepEqual(recovered.assets,committed.assets);
+  assert.equal(recovered.revision,committed.revision+1);
+  const media = await fetch(base+recovered.assets[0].url,{headers:{cookie}});
+  assert.equal(media.status,200);
+  assert.deepEqual(Buffer.from(await media.arrayBuffer()),await readFile(png));
+  report.libraryRecovery = {scenario:'simulated staging files before atomic rename',
+    truncatedStagingIgnored:true,completeStagingIgnored:true,committedBytesPreserved:true,
+    retryPersisted:true,assetBytesPreserved:true};
+  if(process.env.MK_REPORT) await writeFile(process.env.MK_REPORT,JSON.stringify(report,null,2)+'\n');
+  console.log(JSON.stringify(report,null,2));
 }
 async function standard() {
   const source = join(root, 'source.mp4'),
@@ -382,7 +438,8 @@ async function standard() {
     await writeFile('docs/benchmarks/A5_EXPORT_' + platform() + '.json', JSON.stringify(report, null, 2) + '\n');
 }
 try {
-  if (process.argv.includes('--guide-export')) await guideExport();
+  if (process.argv.includes('--library-recovery')) await libraryRecovery();
+  else if (process.argv.includes('--guide-export')) await guideExport();
   else if (process.argv.includes('--sync')) {
     await open(root);
     await (await import('./sync.ts')).sync(root, bin, call);

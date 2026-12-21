@@ -2,6 +2,8 @@
 
 > **21 ธ.ค. 2026 • ชุดตรวจ cd39c1e บนแอป c978110** [แผนจำลอง 5 นาที](benchmarks/A5_GUIDES.md#five-minute-playback-and-export-isolation--cd39c1e) เล่นต่อเนื่องครบที่ 30 fps ตรวจภาพและเสียงส่งออก 2 วินาทีตรงกันทั้ง 24/25/30 fps ก่อนและหลังเพิ่ม 9 แทร็ก เปิดสำเนาแอปซ้ำแล้วสถานะอยู่ครบ [ภาพย่อ 4K](benchmarks/A5_FILMSTRIP_4K.json) ตรงทั้ง 840 ภาพ โหลดครบช่วงใหม่ p95 724 → 567 ms เมื่อมีแคช 40 ms หลังเพิ่ม decoder threads สูงสุด 4 แอปใน Applications ยังอยู่ที่ d58de66 ยังไม่ผ่าน A.5.8 และยังพัก B
 
+> **ต่อจาก HEAD cf93fbf (21 ธ.ค. รอบถัดมา)** [24 fps](benchmarks/A5_FULL_GUIDES_24.json) เล่นแผนจำลองครบ 5 นาที และ [ฉากจากสื่อที่ผู้กำกับให้](benchmarks/A5_FULL_GUIDES_SCENE.json) เล่นครบ 5 นาทีที่ 30 fps พร้อมสลับโหมด Reference เปลี่ยนตรงทั้งสี่จุด และ waveform บทพูดใน PCM ตรงเวลา ผล [Play/Pause](benchmarks/A5_TRANSPORT.json) หลังเก็บเฟรมที่หยุดอยู่ผ่าน warm p95 43/45 ms แบบ PTS และ [Library recovery](benchmarks/A5_LIBRARY_RECOVERY.json) ผ่านกรณีไฟล์ staging ค้าง WebView ที่มีวิดีโอไกด์ซ้อนกันยังมี motion/dialogue lag หลายร้อย ms 4K filmstrip [streaming](benchmarks/A5_FILMSTRIP_4K_STREAMING.json) 840 ภาพถูก cold first/all p95 305/381 ms เครื่อง Windows ยังรอและ Phase B ยังพัก
+
 ## เริ่มที่นี่
 
 จุดอ้างอิงโค้ดของ Mac beta 2.12.3 คือ `d58de66` บน main ในเครื่อง ต่อจาก `f59a14e` เปิดจาก `/Applications/Kai Media Studio.app` ได้จริง ไม่ต้องเริ่มย้ายใหม่ ใช้ Tauri/Rust + React + Node sidecar/FFmpeg และ AVFoundation/Metal บน Mac รักษาทาง WebView และ rendered preview ไว้ ข้อมูลอยู่ที่ `~/Library/Application Support/studio.mediakie.desktop/data` แยกจากเว็บและ Git

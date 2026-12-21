@@ -3,6 +3,7 @@ import path from 'node:path';
 import { availableParallelism } from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { setTimeout as delay } from 'node:timers/promises';
 const exec = promisify(execFile);
 export const tileMetrics = () => ({
   requested: 0,
@@ -32,7 +33,7 @@ type Request = {
 async function preciseTiles(binary: string, dir: string, group: Request[]) {
   const start = Math.max(0, group[0].stamp - 0.25);
   const end = group.at(-1)!.stamp + 0.04;
-  const { stderr } = await exec(
+  const decoding = exec(
     binary,
     [
       '-nostdin',
@@ -61,30 +62,89 @@ async function preciseTiles(binary: string, dir: string, group: Request[]) {
       '240',
       '-q:v',
       '4',
+      '-atomic_writing',
+      '1',
       path.join(dir, '%d.jpg'),
     ],
     { timeout: 15000, windowsHide: true },
   );
-  const times = [...stderr.matchAll(/Parsed_showinfo[^\n]*? n:\s*\d+\s+pts:\s*(-?\d+)\s+pts_time:/g)].map((m) =>
-    Number(m[1]),
-  );
-  for (const r of group) {
-    if (!r.live()) {
-      r.fail(Error('Viewport changed'));
-      continue;
+  let complete = false;
+  const result = decoding.then(value => ({ value }), error => ({ error })).finally(() => { complete = true; });
+  const timestamps: number[] = [];
+  const readTimestamp = /Parsed_showinfo[^\n]*? n:\s*(\d+)\s+pts:\s*(-?\d+)\s+pts_time:/;
+  let remainder = '';
+  decoding.child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
+    const lines = (remainder + chunk).split('\n');
+    remainder = lines.pop()!;
+    for (const line of lines) {
+      const match = line.match(readTimestamp);
+      if (match) timestamps[Number(match[1])] = Number(match[2]);
     }
-    const target = Math.round(r.stamp * 1e6);
+  });
+  function matchingFrame(times: number[], request: Request) {
+    const target = Math.round(request.stamp * 1e6);
     let index = times.length - 1;
     while (index >= 0 && times[index] > target + 1) index--;
-    if (index < 0 || index >= 240) {
-      r.fail(Error('No matching source frame'));
+    return index;
+  }
+  async function publish(request: Request, index: number) {
+    // Each image is renamed atomically by FFmpeg before it becomes readable.
+    // Multiple timeline samples can refer to the same immutable source JPEG.
+    const staging = path.join(dir, path.basename(request.target));
+    await fs.copyFile(path.join(dir, index + 1 + '.jpg'), staging);
+    await fs.rename(staging, request.target);
+    request.ok(request.target);
+  }
+  let next = 0;
+  try {
+    // A later PTS proves the previous displayed frame owns the requested
+    // instant. Publish that JPEG while the decoder is still filling the view.
+    while (!complete && next < group.length) {
+      const request = group[next];
+      if (!request.live()) {
+        request.fail(Error('Viewport changed'));
+        next++;
+        continue;
+      }
+      if ((timestamps.at(-1) ?? -Infinity) > Math.round(request.stamp * 1e6) + 1) {
+        const index = matchingFrame(timestamps, request);
+        if (index < 0 || index >= 240) {
+          request.fail(Error('No matching source frame'));
+          next++;
+          continue;
+        }
+        try {
+          await publish(request,index);
+          next++;
+          continue;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+          // showinfo runs before the image muxer commits the JPEG.
+        }
+      }
+      await delay(8);
+    }
+  } catch (error) {
+    decoding.child.kill();
+    await result;
+    throw error;
+  }
+  const settled = await result;
+  if ('error' in settled) throw settled.error;
+  // Use the complete timestamp log for the final frame and any requests not
+  // reached by the early publication loop.
+  const times = [...settled.value.stderr.matchAll(new RegExp(readTimestamp.source,'g'))].map(m => Number(m[2]));
+  for (const request of group.slice(next)) {
+    if (!request.live()) {
+      request.fail(Error('Viewport changed'));
       continue;
     }
-    // Publish atomically even when two samples share the same JPEG.
-    const staging = path.join(dir, path.basename(r.target));
-    await fs.copyFile(path.join(dir, index + 1 + '.jpg'), staging);
-    await fs.rename(staging, r.target);
-    r.ok(r.target);
+    const index = matchingFrame(times, request);
+    if (index < 0 || index >= 240) {
+      request.fail(Error('No matching source frame'));
+      continue;
+    }
+    await publish(request,index);
   }
 }
 

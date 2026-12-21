@@ -1,0 +1,73 @@
+{
+  "os": "darwin",
+  "arch": "arm64",
+  "cpu": "Apple M1",
+  "results": [
+    {
+      "fps": 24,
+      "outputLength": 2,
+      "tracks": 9,
+      "previewReused": true,
+      "reopened": true,
+      "unchangedAfterExport": true,
+      "identicalDecodedStreams": true,
+      "output": {
+        "frames": 48,
+        "fps": "24/1",
+        "hashes": [
+          "0,v,SHA256=9de25488afec4f5ad70bec45d77835a6a9698d9be9e465a9ba8cedb5580f6e94",
+          "1,a,SHA256=6164f16db64c926c2824c7443ec842e1dccca7582d8457e6f3637dc93b247946"
+        ]
+      }
+    },
+    {
+      "fps": 25,
+      "outputLength": 2,
+      "tracks": 9,
+      "previewReused": true,
+      "reopened": true,
+      "unchangedAfterExport": true,
+      "identicalDecodedStreams": true,
+      "output": {
+        "frames": 50,
+        "fps": "25/1",
+        "hashes": [
+          "0,v,SHA256=03c35e310b3c0086951b8701e805e177120700bc80e062e37049c1c580adb8b7",
+          "1,a,SHA256=6164f16db64c926c2824c7443ec842e1dccca7582d8457e6f3637dc93b247946"
+        ]
+      }
+    },
+    {
+      "fps": 30,
+      "outputLength": 2,
+      "tracks": 9,
+      "previewReused": true,
+      "reopened": true,
+      "unchangedAfterExport": true,
+      "identicalDecodedStreams": true,
+      "output": {
+        "frames": 60,
+        "fps": "30/1",
+        "hashes": [
+          "0,v,SHA256=a3f6a62912865463247a3f410da7120060f47e6067604bf9a7b7a22f36ab0d78",
+          "1,a,SHA256=6164f16db64c926c2824c7443ec842e1dccca7582d8457e6f3637dc93b247946"
+        ]
+      }
+    }
+  ],
+  "material": "local still-derived motion, reference images, music and dialogue",
+  "packagedUI": {
+    "platform": "darwin",
+    "osRelease": "24.6.0",
+    "architecture": "arm64",
+    "cpu": "Apple M1",
+    "memoryBytes": 8589934592,
+    "importedProjects": 1,
+    "originalClips": 2,
+    "uiRestarts": 2,
+    "roundTripTrackMute": true,
+    "originalPlanRestored": true,
+    "modeSwitches": 6,
+    "sourceUnchanged": true
+  }
+}

@@ -1,0 +1,85 @@
+{
+  "step": "seek during play",
+  "samples": {
+    "coldPlay": [
+      361
+    ],
+    "coldPause": [
+      40
+    ],
+    "warmPlay": [
+      39,
+      40,
+      16,
+      39,
+      43,
+      41,
+      46,
+      43,
+      39,
+      39,
+      38,
+      39,
+      39,
+      39,
+      39,
+      38,
+      37,
+      11,
+      11,
+      18
+    ],
+    "warmPause": [
+      33,
+      38,
+      44,
+      46,
+      33,
+      45,
+      41,
+      39,
+      34,
+      39,
+      45,
+      39,
+      32,
+      39,
+      35,
+      44,
+      45,
+      35,
+      39,
+      34
+    ]
+  },
+  "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+  "error": "",
+  "done": true,
+  "summary": {
+    "coldPlay": {
+      "n": 1,
+      "median": 361,
+      "p95": 361,
+      "max": 361
+    },
+    "coldPause": {
+      "n": 1,
+      "median": 40,
+      "p95": 40,
+      "max": 40
+    },
+    "warmPlay": {
+      "n": 20,
+      "median": 39,
+      "p95": 43,
+      "max": 46
+    },
+    "warmPause": {
+      "n": 20,
+      "median": 39,
+      "p95": 45,
+      "max": 46
+    }
+  },
+  "explicitSeekHeld": true
+}

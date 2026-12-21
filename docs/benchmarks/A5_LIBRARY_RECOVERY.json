@@ -1,0 +1,14 @@
+{
+  "os": "darwin",
+  "arch": "arm64",
+  "cpu": "Apple M1",
+  "results": [],
+  "libraryRecovery": {
+    "scenario": "simulated staging files before atomic rename",
+    "truncatedStagingIgnored": true,
+    "completeStagingIgnored": true,
+    "committedBytesPreserved": true,
+    "retryPersisted": true,
+    "assetBytesPreserved": true
+  }
+}

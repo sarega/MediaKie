@@ -28,6 +28,36 @@ async function measureDialogue(summary, dist) {
   await writeFile(recipe,JSON.stringify(clips));
   await exec(probe,[recipe,pcm]);
   const samples=await readFile(pcm);
+  if (process.env.MK_SCENE_DIR) {
+    // The musical bed contains several frequencies, so a simple threshold
+    // on the cue tone is insufficient. Correlate the decoded speech file
+    // with the mixed PCM, emphasizing changes over the low bed frequencies.
+    const raw=join(dir,'dialogue.pcm');
+    await exec(ffmpeg,['-v','error','-i',join(dist,'voice.m4a'),'-t','5','-ac','1','-ar','48000','-f','s16le',raw]);
+    const source=await readFile(raw);
+    let best={offsetSamples:0,correlation:0};
+    for(let offset=-9600;offset<=9600;offset+=4) {
+      let xy=0,xx=0,yy=0;
+      for(let i=4;i<Math.min(240000,source.length/2);i+=24) {
+        const j=125*48000+offset+i;
+        const x=source.readInt16LE(i*2)-source.readInt16LE((i-4)*2);
+        const y=samples.readInt16LE(j*2)-samples.readInt16LE((j-4)*2);
+        xy+=x*y;xx+=x*x;yy+=y*y;
+      }
+      const correlation=xy/Math.sqrt(xx*yy);
+      if(correlation>best.correlation)best={offsetSamples:offset,correlation};
+    }
+    function rms(from) {
+      let power=0,n=0;
+      for(let i=from*48000;i<(from+.5)*48000;i++) {const v=samples.readInt16LE(i*2);power+=v*v;n++;}
+      return +Math.sqrt(power/n).toFixed(2);
+    }
+    summary.offlineDialogueWaveform={offsetMs:+(best.offsetSamples/48).toFixed(2),correlation:+best.correlation.toFixed(4)};
+    summary.offlineBedRms={start:rms(0),end:rms(299)};
+    if(best.correlation<0.7 || Math.abs(best.offsetSamples/48)>1000/summary.fps ||
+       summary.offlineBedRms.start<10 || summary.offlineBedRms.end<10)throw Error('Dialogue waveform or music mismatch');
+    return;
+  }
   // 20 ms windows at 1 ms intervals. Require a sustained tone to reject clicks.
   function voice(ms) {
     let sin=0,cos=0;
@@ -63,6 +93,10 @@ try {
   await cp('dist', join(dir, 'dist'), { recursive: true });
   const media = join(dir, 'fixture.mp4');
   const material = process.argv.includes('--material');
+  const sceneDir = process.env.MK_SCENE_DIR;
+  if (sceneDir && (!process.argv.includes('--full-guides') || !process.argv.includes('--native')))
+    throw Error('MK_SCENE_DIR requires --full-guides --native');
+  if (sceneDir) await cp(join(sceneDir,'fixture.mp4'),media);
   if (material) {
     if (process.argv.length !== 3 || !process.env.MK_MATERIAL)
       throw Error('Use --material alone with MK_MATERIAL set to a video file at least 10 seconds long');
@@ -82,7 +116,7 @@ try {
     'drawbox=x=1590:y=0:w=330:h=550:c=cyan:t=fill',
     'drawbox=x=360:y=250:w=300:h=160:c=lime:t=fill',
   );
-  if (!material) await exec(ffmpeg, [
+  if (!material && !sceneDir) await exec(ffmpeg, [
     '-v',
     'error',
     '-f',
@@ -113,12 +147,18 @@ try {
   const uhdTiles = process.argv.includes('--filmstrip-4k');
   const filmstrip = uhdTiles || process.argv.includes('--filmstrip');
   const fullGuides = process.argv.includes('--full-guides');
-  const guides = fullGuides || process.argv.includes('--guides');
+  const overlappingGuides = process.argv.includes('--overlap-guides');
+  const guides = fullGuides || overlappingGuides || process.argv.includes('--guides');
+  if (overlappingGuides && (fullGuides || process.argv.includes('--native'))) throw Error('Use --overlap-guides alone');
+  const guideFps = Number(process.env.MK_GUIDE_FPS || 30);
+  if (guides && ![24, 25, 30].includes(guideFps)) throw Error('MK_GUIDE_FPS must be 24, 25 or 30');
   if (fullGuides && !process.argv.includes('--native')) throw Error('Use --full-guides --native');
   const seam = process.argv.includes('--seam');
-  const endurance = process.argv.includes('--endurance');
+  const longEndurance = process.argv.includes('--endurance-30');
+  const endurance = longEndurance || process.argv.includes('--endurance');
   const codecs = process.argv.includes('--codecs');
   const profile = process.argv.includes('--profile');
+  const transport = process.argv.includes('--transport');
   if (
     guides ||
     filmstrip ||
@@ -128,15 +168,22 @@ try {
     codecs ||
     process.argv.includes('--webview') ||
     process.argv.includes('--native') ||
-    material || process.argv.includes('--editor')
+    material || transport || process.argv.includes('--editor')
   ) {
     const app = join(dir, 'Kai Media Studio.app');
     await cp(material ? '/Applications/Kai Media Studio.app' : 'src-tauri/target/release/bundle/macos/Kai Media Studio.app', app, { recursive: true });
     const dist = join(app, 'Contents/Resources/runtime/dist');
     await cp(media, join(dist, 'fixture.mp4'));
-    if (guides) {
+    if (sceneDir) {
+      for(const name of ['bed.m4a','voice.m4a','Anna.png','David.png','Mary.png','A.png','B.png'])
+        await cp(join(sceneDir,name),join(dist,name));
+    } else if (guides) {
       await exec(ffmpeg,['-v','error','-f','lavfi','-i','sine=frequency=110:duration=301','-af','volume=0.005','-c:a','aac',join(dist,'bed.m4a')]);
       await exec(ffmpeg,['-v','error','-f','lavfi','-i','sine=frequency=440:duration=6','-af','volume=0.005','-c:a','aac',join(dist,'voice.m4a')]);
+    }
+    if (overlappingGuides) {
+      await exec(ffmpeg, ['-v','error','-f','lavfi','-i','testsrc2=s=1280x720:r=25:d=8',
+        '-c:v','libx264','-preset','veryfast','-pix_fmt','yuv420p',join(dist,'overlap.mp4')]);
     }
     const movies = [];
     const tileSources = [];
@@ -191,7 +238,7 @@ try {
           '-f',
           'lavfi',
           '-i',
-          'sine=frequency=110:sample_rate=48000:d=301',
+          'sine=frequency=110:sample_rate=48000:d='+(longEndurance?1801:301),
           '-c:a',
           'aac',
           join(dist, 'bed.m4a'),
@@ -263,17 +310,22 @@ try {
           ';window.filmstrip=' +
           filmstrip +
           ';window.fullGuides=' + fullGuides +
+          ';window.guideFps=' + guideFps +
+          ';window.sceneMaterial=' + !!sceneDir +
+          ';window.overlappingGuides=' + overlappingGuides +
           ';window.guides=' + guides +
           ';window.seam=' +
           seam +
           ';window.endurance=' +
           endurance +
+          ';window.longEndurance=' + longEndurance +
           ';window.mix=' +
           mix +
           ';window.movies=' +
           JSON.stringify(movies) +
           ';window.nativeTest=' +
           process.argv.includes('--native') +
+          ';window.transportTest=' + transport +
           ';window.editorTest=' +
           (material || process.argv.includes('--editor')) +
           ';window.material=' + material +
@@ -296,6 +348,28 @@ try {
       console.log(String(b).slice(0, 90));
     });
     const rss = [];
+    const resources = [];
+    const resourceTimer = longEndurance && setInterval(async()=>{
+      try {
+        const [processes,gpu]=await Promise.all([exec('ps',['-axo','pid=,ppid=,rss=']),
+          exec('ioreg',['-r','-d','1','-c','AGXAccelerator'])]);
+        const rows=processes.stdout.trim().split('\n').map(line=>line.trim().split(/\s+/).map(Number));
+        const descendants=new Set([child.pid]);
+        let changed=true;
+        while(changed){
+          changed=false;
+          for(const [pid,parent] of rows)if(descendants.has(parent)&&!descendants.has(pid)){descendants.add(pid);changed=true;}
+        }
+        const statistics=gpu.stdout.split('\n').find(line=>line.includes('\"PerformanceStatistics\"'));
+        const field=name=>{
+          const value=statistics?.match(new RegExp('\"'+name+'\"=(\\d+)'))?.[1];
+          return value===undefined?null:Number(value);
+        };
+        resources.push({elapsedMs:Date.now()-resourceStart,appAndDescendantRssKiB:rows.filter(([pid])=>descendants.has(pid)).reduce((sum,row)=>sum+row[2],0),
+          systemGpuInUseBytes:field('In use system memory'),systemGpuAllocatedBytes:field('Alloc system memory'),systemGpuUtilizationPercent:field('Device Utilization %')});
+      } catch { /* Missing telemetry is represented by missing samples. */ }
+    },15000);
+    const resourceStart=Date.now();
     const memoryTimer =
       (endurance || fullGuides) &&
       setInterval(async () => {
@@ -308,6 +382,7 @@ try {
       }, 5000);
     const { code, signal } = await new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal })));
     if (memoryTimer) clearInterval(memoryTimer);
+    if (resourceTimer) clearInterval(resourceTimer);
     const report = output
       .split('\n')
       .filter((l) => l.startsWith('PART '))
@@ -318,21 +393,24 @@ try {
     if (guides && process.argv.includes('--native')) {
       const s = data.summary;
       if (!s.red || !s.blue || s.wrong || !s.visibleSamples) throw Error('Missing surface or incorrect guide frames');
-      await measureDialogue(s, dist);
+      try {await measureDialogue(s, dist);}
+      catch(error){data.offlineError=String(error);}
     }
+    if (sceneDir) data.material = 'local still-derived motion, reference images, music and dialogue with diagnostic markers';
     if (uhdTiles) data.tileSources = tileSources;
-    if (seam || guides || filmstrip) data.host = { os: [platform(), release(), arch()], cpu: cpus()[0]?.model, memory: totalmem() };
+    if (seam || guides || filmstrip || endurance) data.host = { os: [platform(), release(), arch()], cpu: cpus()[0]?.model, memory: totalmem() };
     if (endurance || fullGuides) data.hostRssKiBAt5sIntervals = rss;
+    if (longEndurance) data.resourcesAt15sIntervals=resources;
     await writeFile(
       process.env.MK_REPORT ||
-        (fullGuides ? 'docs/benchmarks/A5_FULL_GUIDES.json' : guides ? (process.argv.includes('--native') ? 'docs/benchmarks/A5_NATIVE_GUIDES.json' : 'docs/benchmarks/A5_GUIDES.json') : seam ? 'docs/benchmarks/A5_SEAM.json' : material ? 'docs/benchmarks/A5_MATERIAL.json' : profile
+        (fullGuides ? `docs/benchmarks/A5_FULL_GUIDES${sceneDir?'_SCENE':''}${guideFps===30?'':'_'+guideFps}.json` : overlappingGuides ? 'docs/benchmarks/A5_OVERLAP_GUIDES.json' : transport ? 'docs/benchmarks/A5_TRANSPORT.json' : guides ? (process.argv.includes('--native') ? 'docs/benchmarks/A5_NATIVE_GUIDES.json' : 'docs/benchmarks/A5_GUIDES.json') : seam ? 'docs/benchmarks/A5_SEAM.json' : material ? 'docs/benchmarks/A5_MATERIAL.json' : profile
           ? codecs
             ? 'docs/benchmarks/A5_SEEK_PROFILE.json'
             : 'docs/benchmarks/A5_PLAY_PROFILE.json'
           : filmstrip
             ? (uhdTiles ? 'docs/benchmarks/A5_FILMSTRIP_4K.json' : 'docs/benchmarks/A5_FILMSTRIP.json')
             : endurance
-              ? 'docs/benchmarks/A5_ENDURANCE.json'
+              ? (longEndurance?'docs/benchmarks/A5_ENDURANCE_30.json':'docs/benchmarks/A5_ENDURANCE.json')
               : mix
                 ? 'docs/benchmarks/A5_MIX.json'
                 : codecs
@@ -345,14 +423,23 @@ try {
       JSON.stringify(data, null, 2) + '\n',
     );
     console.log(data.summary);
+    if (data.offlineError) throw Error(data.offlineError);
+    if (overlappingGuides) {
+      if (!data.summary.overlapObservations || !data.summary.overlap?.n)
+        throw Error('No advancing simultaneous video guides');
+      if (['motion','overlap','voice','bed'].some(label=>data.summary[label]?.overOneFrame))
+        throw Error('Overlapping guide drift exceeds one timeline frame');
+    }
+    if (transport && (!data.explicitSeekHeld || data.summary.warmPlay.p95>100 || data.summary.warmPause.p95>100))
+      throw Error('Warm Play/Pause exceeds target or explicit seek failed');
     if (fullGuides) {
       const s = data.summary;
       if (s.stoppedAt !== 300 || s.motion.overOneFrame || s.unloaded ||
-          s.transitions.some(({t},i) => Math.abs(t-[0,30,120,240][i]) > 1/30) ||
-          Math.max(Math.abs(s.offlineVoice.startErrorMs),Math.abs(s.offlineVoice.endErrorMs)) > 1000/30)
+          s.transitions.some(({t},i) => Math.abs(t-[0,30,120,240][i]) > 1/guideFps + 1e-8) ||
+          (!sceneDir && Math.max(Math.abs(s.offlineVoice.startErrorMs),Math.abs(s.offlineVoice.endErrorMs)) > 1000/guideFps))
         throw Error('Guide timing, still loading or automatic stop outside tolerance');
     }
-    if (uhdTiles && (data.summary.warmMountToDecode?.n < 20 || !data.summary.warmMountToDecode ||
+    if (uhdTiles && (data.summary.coldFirstObserved?.n !== 20 || data.summary.warmFirstObserved?.n !== 20 || data.summary.warmMountToDecode?.n < 20 || !data.summary.warmMountToDecode ||
         data.sourceMismatches !== 0 || tileSources.length !== 4))
       throw Error('Missing 4K tile observations');
     if (
@@ -364,10 +451,13 @@ try {
       endurance &&
       (data.summary.seeks !== 200 ||
         data.summary.wrongFrame ||
-        data.summary.endTime < 299.99 ||
+        data.summary.endTime < (longEndurance?1799.99:299.99) ||
         data.summary.observedFrames < 1)
     )
       throw Error('Endurance check incomplete or incorrect frame');
+    if (longEndurance && (data.summary.reversals || data.summary.overOneFrame || resources.length<100 ||
+        resources.at(-1).elapsedMs-resources[0].elapsedMs<1740000 || !resources.some(row=>row.systemGpuInUseBytes!==null)))
+      throw Error('30 minute endurance drift or resource observations outside target');
     if (mix) {
       const counts = { opacity: 7, transform: 3, 'speed-gap': 8, crossfade: 6, wipe: 6, fadeblack: 7, color: 3 };
       for (const [name, n] of Object.entries(counts)) {

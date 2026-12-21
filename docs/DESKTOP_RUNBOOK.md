@@ -67,18 +67,36 @@ node scripts/desktop/baseline.mjs --direct
 node scripts/desktop/baseline.mjs --webview
 node scripts/desktop/baseline.mjs --native
 node scripts/desktop/baseline.mjs --editor
+node scripts/desktop/baseline.mjs --transport
 node scripts/desktop/baseline.mjs --codecs
 node scripts/desktop/baseline.mjs --mix
 node scripts/desktop/baseline.mjs --endurance
+node scripts/desktop/baseline.mjs --endurance-30
 node scripts/desktop/baseline.mjs --filmstrip
 bash scripts/desktop/probe-mac.sh
 node scripts/desktop/accept.mjs --report
+node scripts/desktop/accept.mjs --library-recovery
 node --import tsx scripts/desktop/encode-long.mjs
 ```
 
 The filmstrip run imports four motion files into an isolated project. It visits 20 different ranges and then repeats them on a 120-clip timeline at one frame per tile. It checks source digits in actual JPEGs, scrolls rapidly for 60 animation callbacks and alternates the zoom extremes 20 times. The harness enables MK_TILE_METRICS only for this test. The endpoint reports aggregate counts only. During editing, a blurred previous image from the same source can appear while the detailed frame loads.
 
-Use MK_REPORT to redirect baseline runs. Save reruns separately from published evidence. The editor run includes UI timing and fallback checks. The codecs and mix runs inspect synthetic pixel labels or center color in a smoke-only output buffer. Endurance checks 200 seeks on a 30-minute timeline and plays a five-minute timeline in real time. Keep the machine awake. The poller measures the player clock and sampled video buffers. External display and audio latency require separate observation. See [measurement notes](benchmarks/A5_BASELINE.md) and [phase plan](NATIVE_DESKTOP_A5.md).
+Use MK_REPORT to redirect baseline runs. Save reruns separately from published evidence. The editor run includes UI timing and fallback checks. The codecs and mix runs inspect synthetic pixel labels or center color in a smoke-only output buffer. Endurance checks 200 seeks on a 30-minute timeline and plays a five-minute timeline in real time. The `--endurance-30` variant plays for 30 minutes, sampling host and descendant RSS and system-wide GPU counters. Those GPU counters include other running apps. Keep the machine awake. The poller measures the player clock and sampled video buffers. External display and audio latency require separate observation. See [measurement notes](benchmarks/A5_BASELINE.md) and [phase plan](NATIVE_DESKTOP_A5.md).
+
+### Scene material and guide acceptance
+
+For 24 or 25 fps set `MK_GUIDE_FPS=24` or `25` with `--full-guides --native`. It plays the entire 300-second plan at the selected timeline frame rate. The `--overlap-guides` run uses two simultaneous video guides and checks both media clocks with the default Native guides toggle on. `--transport` measures cold and warm native Play/Pause using reported video PTS, plus an explicit seek while playing.
+
+For a local material test, prepare a fresh disposable folder with two portraits and one location image. Where only stills are available the preparer creates motion clips, a music bed, Thai TTS dialogue, and a diagnostic cue marker. The third actor and second angle are stand-ins cropped from the supplied images. It normalizes the image format and never writes to the originals.
+
+```sh
+node scripts/desktop/prepare-guide-scene.mjs /private/tmp/kai-scene-test /path/to/portrait1.png /path/to/portrait2.png /path/to/location.png
+MK_SCENE_DIR=/private/tmp/kai-scene-test MK_REPORT=/private/tmp/kai-scene-play.json node scripts/desktop/baseline.mjs --full-guides --native
+MK_SCENE_DIR=/private/tmp/kai-scene-test MK_REPORT=/private/tmp/kai-scene-export.json node scripts/desktop/accept.mjs --guide-export --guide-ui
+MK_SCENE_DIR=/private/tmp/kai-scene-test MK_REPORT=/private/tmp/kai-scene-long-export.json node scripts/desktop/accept.mjs --guide-export --scene-long-export
+```
+
+The long export variant compares two full 300-second exports at 30 fps, including decoded image and audio hashes and a reference-only preview reuse check. Generated motion and speech remain test material. Final director review requires the actual production scene. The Library recovery check simulates interrupted staging files before atomic rename and validates restart/retry against the bundled sidecar.
 
 ## Project sessions, library and archives
 

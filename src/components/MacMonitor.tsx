@@ -8,6 +8,7 @@ type Props = {
   duration: number;
   fps: number;
   time: number;
+  seekRevision?: number;
   playing: boolean;
   tick: (n: number) => void;
   end: () => void;
@@ -24,6 +25,7 @@ export function MacMonitor(props: Props) {
   useLayoutEffect(() => {
     const view = panel.current!;
     const call = macMonitor();
+    const transportProbe = !!(window as any).transportTest;
     let closed = false,
       muted = false,
       playing = false,
@@ -32,6 +34,8 @@ export function MacMonitor(props: Props) {
       rect = '',
       timer = 0,
       stalled = 0;
+    let seekRevision = current.current.seekRevision;
+    let pendingHold = false;
     let tail = Promise.resolve();
     let preparing: AbortController | undefined;
     let opened = false;
@@ -84,8 +88,24 @@ export function MacMonitor(props: Props) {
           if (probe && (op === 'open' || op === 'status')) data.fixture = true;
           const state = await call(op, data);
           if (closed || generation !== epoch || request !== seekId) return;
+          if (op === 'pause' && data.hold) pendingHold = false;
+          if (op === 'pause' && data.hold && !current.current.playing) {
+            if (state.time >= 0) {
+              // Keep the frame already on the native surface when pausing.
+              // Seeking back to the previously polled time discards that frame.
+              position = Math.min(current.current.duration, state.time);
+              current.current.tick(position);
+            } else {
+              position = -1;
+              sync.current();
+            }
+          }
           if (probe && op === 'status') view.dataset.muted = String(state.muted);
           if (op === 'status' && state.pts >= 0 && view.isConnected) {
+            if (transportProbe) {
+              view.dataset.clock = String(state.time);
+              view.dataset.observedAt = String(performance.now());
+            }
             if (probe && state.rgb && state.label !== undefined && state.label >= 0) {
               view.dataset.sample = JSON.stringify([state.time, state.pts, ...state.rgb]);
             }
@@ -146,10 +166,13 @@ export function MacMonitor(props: Props) {
     };
     sync.current = () => {
       const p = current.current;
+      const explicitSeek = seekRevision !== p.seekRevision;
+      seekRevision = p.seekRevision;
       if (p.recipe !== recipe) {
         preparing?.abort();
         epoch++;
         recipe = p.recipe;
+        pendingHold = false;
         playing = false;
         position = -1;
         rect = '';
@@ -162,11 +185,16 @@ export function MacMonitor(props: Props) {
         send('mute', { muted });
       }
       if (!p.playing && playing) {
-        send('pause');
+        const hold = !p.guide && !explicitSeek && p.time === position;
+        if (hold) ++seekId;
+        pendingHold = hold;
+        send('pause', { hold });
         playing = false;
-        position = -1;
+        if (hold) delete view.dataset.pts;
+        else position = -1;
       }
-      if (position < 0 || (!playing && position !== p.time)) {
+      if (position < 0 || (!playing && (position !== p.time || (explicitSeek && pendingHold)))) {
+        pendingHold = false;
         delete view.dataset.pts;
         position = p.time;
         send('seek', { time: Math.min(p.time, Math.max(0, p.duration - 1 / p.fps)) });
@@ -190,7 +218,7 @@ export function MacMonitor(props: Props) {
       timer = 0;
       if (closed) return;
       layout();
-      if (playing || !view.dataset.pts) send('status');
+      if (playing || !view.dataset.pts || transportProbe) send('status');
       await tail;
       if (!closed) timer = window.setTimeout(poll, playing ? (starting ? 6 : 24) : 32);
     };
@@ -205,7 +233,7 @@ export function MacMonitor(props: Props) {
   }, []);
   useLayoutEffect(() => {
     sync.current();
-  }, [props.recipe, props.playing, props.time, props.ratio, props.muted]);
+  }, [props.recipe, props.playing, props.time, props.seekRevision, props.ratio, props.muted]);
   if (props.guide) return <div hidden ref={panel} data-testid="mac-guide-monitor" />;
   return <div ref={panel} data-testid="mac-monitor" className="h-full w-full bg-black" />;
 }

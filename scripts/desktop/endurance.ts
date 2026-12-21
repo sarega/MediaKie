@@ -39,11 +39,14 @@ export async function endurance(api: string, revision: number) {
   const call = macMonitor();
   try {
     const { assets } = await motionAssets(api, revision, true);
+    const long = !!(window as any).longEndurance;
+    const playDuration = long ? 1800 : 300;
+    const cutCount = playDuration / 15;
     async function open(mixed: boolean) {
       const q: ProductionSequence = {
         ...emptyStudio().sequence,
         fps: 30,
-        clips: Array.from({ length: mixed ? 20 : 120 }, (_, i) => ({
+        clips: Array.from({ length: mixed ? cutCount : 120 }, (_, i) => ({
           id: 'v' + i,
           assetId: assets[i % 4].id,
           start: mixed ? 0 : i % 2,
@@ -52,12 +55,12 @@ export async function endurance(api: string, revision: number) {
           matchPrevious: false,
         })),
         audio: mixed
-          ? [{ id: 'guide', assetId: assets[4].id, start: 0, end: 300, offset: 0, volume: 0.002, muted: false }]
+          ? [{ id: 'guide', assetId: assets[4].id, start: 0, end: playDuration, offset: 0, volume: 0.002, muted: false }]
           : [],
       };
       const { layers, fallback } = directPlaybackPlan(q, assets);
       const clips = nativeSegments(layers, q.fps, q.ratio);
-      if (!clips || fallback || clips.length !== (mixed ? 21 : 120))
+      if (!clips || fallback || clips.length !== (mixed ? cutCount+1 : 120))
         throw Error('Unexpected playback plan ' + fallback);
       await call('open', { clips, fixture: !mixed });
       await call('rect', { x: 100, y: 100, w: 640, h: 360, viewport: innerWidth });
@@ -80,7 +83,7 @@ export async function endurance(api: string, revision: number) {
       if (i % 20 === 0) m.step = 'seek ' + i;
     }
     await call('close');
-    m.step = '5 minute playback';
+    m.step = playDuration/60+' minute playback';
     await open(true);
     await call('seek', { time: 0 });
     const start = performance.now();
@@ -94,11 +97,11 @@ export async function endurance(api: string, revision: number) {
     let lags: number[] = [],
       polls = 0;
     const allLags: number[] = [];
-    while (endTime < 299.99) {
+    while (endTime < playDuration-.01) {
       await wait(8);
       const state = await call('status');
       const now = performance.now();
-      if (now - start > 350000 || now - last > 8000) throw Error('Playback stalled at ' + endTime);
+      if (now - start > (playDuration+50)*1000 || now - last > 8000) throw Error('Playback stalled at ' + endTime);
       polls++;
       if (state.time < 0) continue;
       endTime = state.time;
@@ -115,7 +118,7 @@ export async function endurance(api: string, revision: number) {
         lags.push(lag);
         allLags.push(lag);
       }
-      if (endTime >= Math.min(299.99, 15 * (playback.length + 1))) {
+      if (endTime >= Math.min(playDuration-.01, 15 * (playback.length + 1))) {
         const diag = await call('status', { diagnostics: true });
         playback.push({
           timeMs: Math.round(endTime * 1000),

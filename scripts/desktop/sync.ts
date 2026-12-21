@@ -7,6 +7,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { emptyStudio, type ProductionSequence } from '../../src/models/assets';
 import { directPlaybackPlan } from '../../src/models/directPlayback';
 import { nativeSegments } from '../../src/models/macMonitor';
+import { tempo } from '../../providers/tempo';
 const exec = promisify(execFile);
 
 // Clicks are 20 ms long. Merge threshold crossings in the same click, including
@@ -153,14 +154,26 @@ export async function sync(root: string, bin: (cmd: string) => string, call: (..
         n > 70 && (!i || gray[i - 1] <= 70) ? [Math.round((i * 1000) / 30)] : [],
       );
       const visualExpected = name === 'muted' ? [200, ...expected] : expected;
+      const audibleFlashes = name === 'muted' ? flashes.slice(1) : flashes;
       Object.assign(result, {
         exported,
         flashes,
         exportErrorMs: compare(exported, expected),
         mixDifferenceMs: compare(native, exported),
         flashErrorMs: compare(flashes, visualExpected),
+        flashNativeDifferenceMs: compare(native, audibleFlashes),
+        flashExportDifferenceMs: compare(exported, audibleFlashes),
       });
-      errors.push(result.exportErrorMs, result.mixDifferenceMs, result.flashErrorMs);
+      errors.push(result.exportErrorMs, result.mixDifferenceMs, result.flashErrorMs,
+        result.flashNativeDifferenceMs, result.flashExportDifferenceMs);
+    }
+    if (name === 'rateFour') {
+      const {stdout:tone} = await exec(bin('ffmpeg'), ['-v','error','-f','lavfi','-i','sine=frequency=440:sample_rate=48000:duration=4',
+        '-af',tempo(4)+'apad','-t','1','-ac','1','-ar','48000','-f','s16le','pipe:1'], {encoding:'buffer'});
+      let crossings=0;
+      for(let i=4800;i<43200;i++)if(tone.readInt16LE((i-1)*2)<=0&&tone.readInt16LE(i*2)>0)crossings++;
+      result.pitchHz=crossings/.8;
+      assert.ok(Math.abs(result.pitchHz-440)<5,'4× tempo must preserve tone pitch');
     }
     result.pass = errors.every((n) => n !== null && n <= 1000 / 30);
     if (!result.pass) failures++;
