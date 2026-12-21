@@ -1,10 +1,12 @@
 # Kai Media Studio • Phase A.5 — Standalone Desktop และ Native Video Engine
 
+> **21 ธันวาคม 2026** เริ่มที่ [บันทึกส่งต่อ A.5](A5_HANDOFF.md) สำหรับสถานะล่าสุด จุดอ้างอิงโค้ด d58de66 งานค้าง และเงื่อนไขกลับไปทำ Reference Track ระยะ B
+
 20 ธันวาคม 2026 • แผนที่ตกลงแล้ว • **กำลังทำ A.5 • มี Mac beta ในเครื่อง • พัก B** • A5 หมายถึง A.5 ในเอกสารนี้
 
 ## เริ่มเซสชันถัดไปตรงนี้
 
-> อ่าน [คู่มือ build และย้ายข้อมูล](DESKTOP_RUNBOOK.md) และ [ผลวัดพร้อมข้อมูลดิบ](benchmarks/A5_BASELINE.md) ก่อน เริ่มจาก git status -sb และตรวจการเปลี่ยนแปลงหลัง 5b06b72 ผู้กำกับให้เตรียมชุด Windows ไว้ก่อน ติดตั้ง /Applications/Kai Media Studio.app แล้ว ใช้ identifier เดิม studio.mediakie.desktop และข้อมูลที่คัดลอกไว้ 8 โปรเจกต์ เก็บต้นฉบับไว้ครบ ห้ามนำผลวัดใน Chrome หรือเฉพาะ decoder มาแทนผลใน Mac app
+> อ่าน [คู่มือ build และย้ายข้อมูล](DESKTOP_RUNBOOK.md) และ [ผลวัดพร้อมข้อมูลดิบ](benchmarks/A5_BASELINE.md) ก่อน เริ่มจาก git status -sb และตรวจการเปลี่ยนแปลงหลัง d58de66 ผู้กำกับให้เตรียมชุด Windows ไว้ก่อน ติดตั้ง /Applications/Kai Media Studio.app แล้ว ใช้ identifier เดิม studio.mediakie.desktop และข้อมูลที่คัดลอกไว้ 8 โปรเจกต์ เก็บต้นฉบับไว้ครบ ห้ามนำผลวัดใน Chrome หรือเฉพาะ decoder มาแทนผลใน Mac app
 
 | ระยะ | หลักฐานล่าสุด | ยังต้องทำ |
 |---|---|---|
@@ -12,7 +14,7 @@
 | A.5.1 | VideoToolbox → Metal แบบ offscreen, ตัวเลือก AVPlayerLayer ผ่าน Rust และ WebView | เทียบ wgpu, ตรวจการแสดงผลจริงและ copy ภายใน |
 | A.5.2 | สร้าง Tauri app พร้อม Node/FFmpeg, lock, session เฉพาะแอป, มีตัวเลือกคัดลอกตอนเปิดครั้งแรกพร้อม checksum ชุดทดสอบยืนยันว่า Project Archives และสถานะ Default Project ถูกคัดลอกด้วย เปิดแอปที่ติดตั้งกับโปรเจกต์จริงและสลับ Editing/Shooting แล้ว ทดสอบ named Sequence ผ่าน packaged sidecar กับสำเนาโปรเจกต์จริง 2 และ 5 คลิป; [สำเนา Mac app](benchmarks/A5_REAL_UI.json) สร้างและสลับเซสชันผ่าน UI พร้อมเปิดใหม่ 4 ครั้งและกู้ draft หลังจำลองการบันทึกล้มเหลว | ตรวจ first-run folder picker และ browser draft จากเว็บเดิมด้วยผู้ใช้จริง, เครื่อง Windows |
 | A.5.3–4 | จำกัด decoder ที่ใช้งาน, pre-roll, รวมคิวภาพย่อใกล้กันตาม viewport, ลง cache แยกภาพหยาบและภาพตรงเวลา ตรวจเลขเฟรมในภาพ 200 จุดผ่าน [ชุดสังเคราะห์](benchmarks/A5_CODECS.json) | [ภาพย่อ](benchmarks/A5_FILMSTRIP.json) ถูก 840 จุด โหลดครบ p95 230 ms ต้องเร่งภาพแรก, 4K และตรวจ RAM/GPU รวม |
-| A.5.5–6 | Live เปิดเริ่มต้น, AVFoundation β เลือกเปิดบน Mac ใช้ AVPlayerLayer สำหรับคลิปเรียงและ Metal สำหรับชั้นภาพที่รองรับพร้อมผสมเสียง มี WebView และ FFmpeg สำรอง ตรวจเทียบ export [7 กรณี 40 จุด](benchmarks/A5_MIX.json) | [เล่นครบ 5 นาทีและ seek 30 นาที](benchmarks/A5_ENDURANCE.json) แล้ว ตรวจเฉลี่ยสีครบเฟรม 2,304 บริเวณต่อเฟรมแล้ว ยังต้องตรวจสีขาวดำใน WebKit เสียงจริง drift และเร่ง Play จาก p95 166 ms ในรอบล่าสุดให้ถึง 150 ms |
+| A.5.5–6 | Live เปิดเริ่มต้น, AVFoundation β เปิดอัตโนมัติบน Mac เมื่อรองรับและมีคลิปหลักอย่างน้อยสองคลิป ใช้ AVPlayerLayer สำหรับคลิปเรียงและ Metal สำหรับชั้นภาพที่รองรับพร้อมผสมเสียง มี WebView และ FFmpeg สำรอง ตรวจเทียบ export [7 กรณี 40 จุด](benchmarks/A5_MIX.json) | [เล่นครบ 5 นาทีและ seek 30 นาที](benchmarks/A5_ENDURANCE.json) แล้ว ตรวจเฉลี่ยสีครบเฟรม 2,304 บริเวณต่อเฟรมแล้ว ยังต้องตรวจสีขาวดำใน WebKit เสียงจริง drift และเร่ง Play จาก p95 166 ms ในรอบล่าสุดให้ถึง 150 ms |
 | A.5.7 | [MP4 Standard/High, VideoToolbox และ ProRes LT](benchmarks/A5_EXPORT_darwin.json) ผ่านบน Mac ตรวจยกเลิก ปิดปกติ และหยุดโปรเซสระหว่างสร้างคลิป เปิดใหม่แล้วสั่งส่งออกซ้ำได้ 60 เฟรม | ตรวจกรณีไฟดับระหว่างบันทึก Library คุณภาพระดับโปรดักชัน และ Windows |
 | A.5.8 | Mac arm64 ad hoc, [ชุด Windows](../scripts/desktop/windows.ps1) | Windows ยังไม่ build หรือทดสอบ, upgrade/rollback เครื่องจริง, ลงนามเผยแพร่และตรวจรับกับผู้กำกับ |
 
@@ -30,7 +32,7 @@
 - รัน `MK_REPORT=/private/tmp/mediakie-a5-play-current.json node scripts/desktop/baseline.mjs --editor --profile` กับ Mac bundle ปัจจุบันในสำเนาแยก ได้ [20 รอบ](benchmarks/A5_PLAY_RECHECK.json): Trim → Play ถึง PTS เดิน p95 166 ms, edit → frame p95 199 ms, native Play p95 157.227 ms ค่ามากสุด 1,177 ms ของรอบแรกไม่ถูกรวมใน p95 ของตัวอย่าง 20 ค่า การทดลองตั้ง `preferredForwardBufferDuration=0` และ build ใหม่ได้ [p95 169 ms](benchmarks/A5_PLAY_BUFFER_ZERO.json) จึงคืนค่า `.25` และ build bundle กลับให้ตรงกับ source แล้ว ตรวจ `codesign --verify --deep --strict` ผ่าน ผลนี้วัด PTS ใน WebView ไม่ใช่แสงบนจอหรือเสียงจริง และยังไม่ผ่านเป้า 150 ms การรันใน sandbox ครั้งแรกถูก AppKit หยุดก่อนเปิดหน้าต่าง; รันใหม่ในสิทธิ์ GUI แล้วได้ข้อมูลครบ
 - เปิด `/Applications/Kai Media Studio.app` ผ่าน UI ของ macOS: bundle name `Kai Media Studio`, identifier `studio.mediakie.desktop`, ขนาดบนดิสก์ 167M หน้า Home เห็น 8 โปรเจกต์ที่ย้ายไว้ เปิด Video Editor ในโปรเจกต์เดิม พบ Main edit ที่มี 2 คลิปและ Session bin; สลับ Shooting แล้วเห็น Reference preview, Session duration 300 s และปุ่มสร้าง Reference track จากนั้นสลับกลับ Editing ยังเห็น 2 คลิป เมนูเซสชันมี `+ New edit`, `+ New shooting`, Rename session ตรวจแบบอ่านอย่างเดียว ไม่ได้สร้างหรือเปลี่ยน Sequence, ไม่ได้กด Generate, ไม่ได้ทดสอบ save/reopen หรือการเล่นภาพและเสียงจริง
 - [ผลวัด 4K และเสียง](benchmarks/A5_BASELINE.md#repeated-source-timing-and-audio--m1) ผ่าน 200 จุดรวม 4K p95 76 ms กับคลิปจำลองที่ใช้ซ้ำ ตรวจเสียงผ่านการผสมแบบ offline แล้วทั้ง 11 กรณีรวม 300 จังหวะใน 5 นาที ภาพกับเสียงที่ 4× ยังมีบางคู่ห่าง 38 ms
-- แอป Mac อยู่ที่ src-tauri/target/release/bundle/macos/Kai Media Studio.app ใช้ Live เป็นค่าเริ่มต้น เปิด AVFoundation β เพื่อใช้ตัวเล่นใหม่ ยังรอตรวจฉากจริง การกด Play ให้ถึงเป้า จอและเสียงจริง และ Windows ตามแผนด้านล่าง
+- แอป Mac อยู่ที่ src-tauri/target/release/bundle/macos/Kai Media Studio.app ใช้ Live เป็นค่าเริ่มต้น AVFoundation β เปิดอัตโนมัติในไทม์ไลน์หลายคลิปที่รองรับ ยังรอตรวจฉากจริง การกด Play ให้ถึงเป้า จอและเสียงจริง และ Windows ตามแผนด้านล่าง
 
 ### จุดคืนงานในเครื่อง 20 ธันวาคม 2026
 

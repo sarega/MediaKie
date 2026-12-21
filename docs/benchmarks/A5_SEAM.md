@@ -8,7 +8,7 @@ The Mac app's default Live monitor used one WebView video element per clip. A 30
 | WebView Live with native override off | 5 | 517 ms | 517 ms |
 | AVFoundation, now default for supported multi-clip timelines | 5 | 5 ms | 7 ms |
 
-The native interval comes from WebView observations of the native monitor's frame PTS (`1.4667 → 1.5000 s`). It establishes that the composition clock and output frame reporting advance through the cut; it is not a measurement of photons on the physical display or audio continuity. The WebView figures measure actual presented-frame callbacks and are therefore a different metric. Unsupported native recipes still use the WebView Live monitor; switch **Live timeline preview** off to render a preview for those edits.
+**Correction, 21 Dec 2026.** The native loop overwrites the pre-cut wall timestamp on every poll, even when PTS is unchanged. The 5–7 ms values measure a polling interval and cannot rule out a stall. Record the first observation of each distinct PTS before comparing cadence. The native interval comes from WebView observations of the native monitor's frame PTS (`1.4667 → 1.5000 s`). It establishes that the reported PTS reached the cut; it is not a measurement of photons on the physical display or audio continuity. The WebView figures measure actual presented-frame callbacks and are therefore a different metric. Unsupported native recipes still use the WebView Live monitor; switch **Live timeline preview** off to render a preview for those edits.
 
 Reproduce after `npm run desktop:prepare` and `npx --no-install tauri build --bundles app`:
 
