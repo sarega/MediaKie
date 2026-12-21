@@ -73,6 +73,12 @@
 - การทดสอบเดิมแบบแก้ in-point ทันทีโดยไม่มีการลาก `--editor --profile` [ก่อน](benchmarks/A5_TRIM_IMMEDIATE_BASELINE.json) median/p95 145/168 ms [หลัง](benchmarks/A5_TRIM_IMMEDIATE_FINAL.json) 144/153 ms ยังเหนือเป้า p95 150 ms ความต่างรอบนี้มีความแปรปรวน และเส้นทางนี้ไม่มีการ predecode ระหว่างลาก การตรวจรับ Trim → Play ทั้งหมดจึงยังไม่ปิดจากผล gesture เพียงอย่างเดียว
 - ผลวัดผ่านการ polling native PTS ใน fixture app สำเนา และทดสอบ overlay/direct/proxy fallback ต่อท้าย ยังไม่ได้วัดภาพบนจอจริงหรือการลากทุกประเภทในโปรเจกต์ผลิตจริง
 
+### 22 ธ.ค. 2026 • Full screen timeline preview
+
+- ปุ่ม Full screen ใน transport bar ใช้ได้ร่วมกันทั้ง Native straight cut, Live WebView และ rendered preview. F สลับเข้าออก, Esc ออกจาก Full screen, ⌘/Ctrl + ←/→ ย่อ/ขยาย Timeline ตามแนวนอนโดยยึด playhead. Mac ใช้ simple fullscreen เพื่อคง player เดิมขณะเข้าออก, พัก UI Library/Inspector/Timeline ระหว่างดูและคืนตำแหน่ง scroll หลังออก
+- ไฟล์ background preview ใช้ขนาด 640×360 ที่ 16:9 และ FPS ของ sequence. เมื่อ render เสร็จ Mac เล่นไฟล์ local proxy ผ่าน AVFoundation surface เดิม และสลับ WebView ได้หาก native ไม่พร้อมหรือผู้ใช้ปิด Native Mac video monitor. Native อ่านเฉพาะ preview.mp4 ใน render scratch session ที่มี marker ถูกต้องและ path canonical ตรง ห้าม symlink
+- `MK_REPORT=... node scripts/desktop/baseline.mjs --editor --preview-fullscreen --expect-native-proxy` ใช้ 20 คลิป 30 fps รวม 30 s พร้อม audio boost เพื่อบังคับ rendered preview. [WebView เดิม](benchmarks/A5_FULLSCREEN_PREVIEW_BASELINE.json) 7 s: callback interval p95 50 ms, WebView รายงาน droppedFrames 0; [หลัง](benchmarks/A5_FULLSCREEN_PREVIEW_NATIVE.json) native 209/210 ตัวอย่าง inline/fullscreen, PTS ต่อเนื่อง 33.333 ms ไม่มี PTS ข้ามที่สังเกตได้ ดูเต็มจอ 1440×900 โดยไม่เปลี่ยน player หรือหยุดเล่น. ทดสอบ seek/จบ playback, F/Esc, ปุ่ม fullscreen ใน straight-cut native, zoom shortcut, WebView fallback และ preview render เพียงครั้งเดียว. การวัดผ่าน native decoded PTS กับ WebView callbacks เป็นคนละสัญญาณ ยังไม่ได้วัดเฟรมบนจอด้วยอุปกรณ์ภายนอกหรือทุกโปรเจกต์จริง
+
 ### จุดคืนงานในเครื่อง 20 ธันวาคม 2026
 
 - ecd9247 เก็บตัวแอป Rust/Tauri, ระบบเล่น Live, ตัวเล่น Mac, ภาพย่อ, การส่งออกและชุดทดสอบ ใช้ผลวัดจาก [M1 8 GB, macOS 15.7.7](benchmarks/A5_BASELINE.md) ซึ่งรวมการทดลองระหว่างพัฒนา ตัวเลขจากรุ่นก่อนเก็บแยกไว้

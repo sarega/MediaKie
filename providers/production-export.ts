@@ -26,7 +26,7 @@ type Dependencies = {
   resolveFile:(url:string,id:string)=>string|null; lock:<T>(id:string,task:()=>Promise<T>)=>Promise<T>;
   reconcile:(id:string)=>Promise<ProductionLibrary>; write:(id:string,data:ProductionLibrary)=>Promise<void>;
 };
-type ExportJob = {hardware?:boolean;encoder?:string;profile?: 'standard'|'high'|'prores-lt';id:string; projectId:string; status:'rendering'|'completed'|'failed'|'canceled'; progress:number; stage?:string; error?:string; url?:string; assetId?:string; previewKey?:string; previewProtocol?:number; recipeSignature?:string; renderedDuration?:number; previewDir?:string; createdAt?:number; lastUsedAt?:number; previewBytes?:number; clipDurations?:number[]; proxyHits?:number; proxyMisses?:number; controller:AbortController; activeChild?:ChildProcess;};
+type ExportJob = {hardware?:boolean;encoder?:string;profile?: 'standard'|'high'|'prores-lt';id:string; projectId:string; status:'rendering'|'completed'|'failed'|'canceled'; progress:number; stage?:string; error?:string; url?:string; assetId?:string; previewKey?:string; previewProtocol?:number; recipeSignature?:string; renderedDuration?:number; nativePreviewUrl?:string; previewDir?:string; createdAt?:number; lastUsedAt?:number; previewBytes?:number; clipDurations?:number[]; proxyHits?:number; proxyMisses?:number; controller:AbortController; activeChild?:ChildProcess;};
 const publicJob = (job: ExportJob) => {
   const {controller:_c, previewDir:_p, activeChild:_a, ...rest} = job;
   return rest;
@@ -548,6 +548,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
         job.previewDir=await fs.mkdtemp(path.join(d.scratch??os.tmpdir(),'studio-preview-'));
         await fs.copyFile(mixed,path.join(job.previewDir,'preview.mp4'));
         job.url=`/api/projects/${job.projectId}/sequence/export/${job.id}/media`;
+        if(d.scratch)job.nativePreviewUrl=`/desktop-preview/${path.basename(d.scratch)}/${path.basename(job.previewDir)}/preview.mp4`;
         job.previewBytes=(await fs.stat(path.join(job.previewDir,'preview.mp4'))).size;
         job.clipDurations=q.clips.map(c=>clipDuration(c,q.fps));
         for(const [i] of q.clips.entries()){

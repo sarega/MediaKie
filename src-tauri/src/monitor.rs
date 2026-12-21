@@ -91,6 +91,26 @@ fn media(root: &Path, url: &str) -> Result<PathBuf, String> {
         ["", "shared-library", file] if file.starts_with("shared_") => {
             (root.join("shared-library/media"), file)
         }
+        ["", "desktop-preview", session, preview, "preview.mp4"]
+            if session.strip_prefix("session-").is_some_and(|id| {
+                id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+            }) && preview.strip_prefix("studio-preview-").is_some_and(|id| {
+                id.len() == 6 && id.bytes().all(|b| b.is_ascii_alphanumeric())
+            }) =>
+        {
+            let scratch = root
+                .parent()
+                .ok_or("Invalid preview workspace")?
+                .join(".render-scratch")
+                .join(session);
+            let marker = scratch.join(".kai-render-v1");
+            if marker.canonicalize().ok().as_ref() != Some(&marker)
+                || std::fs::read_to_string(&marker).ok().as_deref() != Some(*session)
+            {
+                return Err("Invalid preview session".into());
+            }
+            (scratch.join(preview), &"preview.mp4")
+        }
         _ => return Err("Unsupported local media".into()),
     };
     if file.starts_with('.')
@@ -266,4 +286,44 @@ pub fn monitor(
         response["profile"] = json!(profile.map(|v| (v * 1000.).round() / 1000.));
     }
     Ok(response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::media;
+    use std::{
+        fs,
+        os::unix::fs::symlink,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    #[test]
+    fn rendered_preview_requires_a_marked_workspace_session() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let home = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("mediakie-preview-{}-{stamp}", std::process::id()));
+        let data = home.join("data");
+        let session = "session-01234567-89ab-cdef-0123-456789abcdef";
+        let scratch = home.join(".render-scratch").join(session);
+        let preview = scratch.join("studio-preview-AbC123");
+        fs::create_dir_all(&data).unwrap();
+        fs::create_dir_all(&preview).unwrap();
+        let file = preview.join("preview.mp4");
+        let url = format!("/desktop-preview/{session}/studio-preview-AbC123/preview.mp4");
+        fs::write(&file, b"fixture").unwrap();
+        assert!(media(&data, &url).is_err());
+        fs::write(scratch.join(".kai-render-v1"), session).unwrap();
+        assert_eq!(media(&data, &url).unwrap(), file);
+        assert!(media(&data, &url.replace("preview.mp4", "clip-0.mp4")).is_err());
+        assert!(media(&data, &url.replace("studio-preview-AbC123", "..")).is_err());
+        fs::remove_file(&file).unwrap();
+        symlink(scratch.join(".kai-render-v1"), &file).unwrap();
+        assert!(media(&data, &url).is_err());
+        fs::remove_dir_all(&home).unwrap();
+    }
 }

@@ -1,4 +1,4 @@
-export type EditorCommand='play'|'undo'|'redo'|'copy'|'cut'|'paste'|'split'|'remove'|'previousFrame'|'nextFrame'|'marker';
+export type EditorCommand='play'|'undo'|'redo'|'copy'|'cut'|'paste'|'split'|'remove'|'previousFrame'|'nextFrame'|'marker'|'fullscreen'|'zoomIn'|'zoomOut';
 type KeyEvent=Pick<KeyboardEvent,'key'|'code'|'metaKey'|'ctrlKey'|'altKey'|'shiftKey'|'isComposing'>;
 
 // Accept the standard logical keys plus physical keys under non-Latin keyboard layouts.
@@ -10,6 +10,8 @@ export function editorShortcut(event:KeyEvent):EditorCommand|undefined{
     if(letter==='z')return event.shiftKey?'redo':'undo';
     if(letter==='y'&&!event.shiftKey)return 'redo';
     if(event.shiftKey)return;
+    if(key==='arrowleft')return 'zoomOut';
+    if(key==='arrowright')return 'zoomIn';
     switch(letter){case 'c':return 'copy';case 'x':return 'cut';case 'v':return 'paste';case 'b':return 'split';}
     return;
   }
@@ -18,6 +20,7 @@ export function editorShortcut(event:KeyEvent):EditorCommand|undefined{
   if(key==='arrowleft')return 'previousFrame';
   if(key==='arrowright')return 'nextFrame';
   if(key==='delete'||key==='backspace')return 'remove';
+  if(letter==='f')return 'fullscreen';
   if(letter==='s')return 'split';
   if(letter==='m')return 'marker';
 }
@@ -33,4 +36,6 @@ export const editorShortcutHelp=[
   ['⌘ / Ctrl + V','Paste clip'],
   ['Delete / Backspace','Remove clip'],
   ['← / →','Previous / Next frame'],
+  ['F / Esc','Full screen preview / Exit'],
+  ['⌘ / Ctrl + ← / →','Zoom timeline out / in'],
 ] as const;

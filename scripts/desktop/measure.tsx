@@ -411,10 +411,147 @@ async function filmstripTest() {
   metrics.done = true;
 }
 
+async function previewFullscreenTest() {
+  const q = sequence(20);
+  q.clips.forEach((clip, i) => { clip.start = i % 4; clip.end = clip.start + 1.5; clip.volume = 1.5; });
+  const key = (key: string, modifiers: KeyboardEventInit = {}) => window.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true, ...modifiers}));
+  const click = (name: string) => (query('[aria-label="' + name + '"]') as HTMLElement).click();
+  const panel = () => query('[data-testid="editor-preview-panel"]') as HTMLElement;
+  const scroll = () => query('[aria-label="Timeline zoom"]') as HTMLInputElement;
+  show(q);
+  await paint();
+  click('Background preview');
+  metrics.step = 'background render';
+  const native = () => query('[data-testid="mac-monitor"]') as HTMLElement | null;
+  await until(() => query('[data-testid="sequence-player"]') || native(), 'rendered 360p preview', 90000);
+  const originalZoom = Number(scroll().value);
+  const full = !!query('[aria-label="Full screen preview"]');
+  if (full) {
+    key('ArrowRight', {metaKey: true}); await paint();
+    if (Number(scroll().value) <= originalZoom) throw Error('Zoom in shortcut failed');
+    key('ArrowLeft', {metaKey: true}); await paint();
+    if (Math.abs(Number(scroll().value) - originalZoom) > 1) throw Error('Zoom out shortcut failed');
+  }
+  if (native()) {
+    metrics.step = 'native proxy';
+    const surface = native()!;
+    const beforeViewport = [innerWidth, innerHeight];
+    const screenSize = [screen.width, screen.height];
+    await until(() => Number.isFinite(Number(surface.dataset.pts)), 'native proxy frame');
+    const playNative = async (name: string) => {
+      const before = Number(surface.dataset.pts);
+      let previous = before, skipped = 0, changes = 0;
+      const t = now();
+      while(now() - t < 7000) {
+        if (native() !== surface) throw Error('Native surface replaced');
+        const pts = Number(surface.dataset.pts);
+        if (Number.isFinite(pts) && pts > previous + .001) {
+          if (previous >= 0) {
+            record(name + 'PtsDelta', (pts - previous) * 1000);
+            skipped += Math.max(0, Math.round((pts - previous) * q.fps) - 1);
+          }
+          previous = pts; changes++;
+        }
+        await sleep(5);
+      }
+      if (previous - before < 6 || changes < 100) throw Error('Native preview stalled');
+      Object.assign(metrics, {[name]: {changes, unobservedPtsFrames:skipped, advancedSeconds:previous-before,
+        viewport:[innerWidth,innerHeight], panelWidth:panel().clientWidth,panelHeight:panel().clientHeight}});
+    };
+    click('Play timeline');
+    await until(() => Number(surface.dataset.pts) > .1, 'native playback');
+    await playNative('nativeInline');
+    const prior = Number(surface.dataset.pts);
+    key('f', {code:'KeyF'});
+    await until(() => query('[aria-label="Exit full screen preview"]') && panel().clientWidth >= innerWidth - 10 && Number(surface.dataset.pts) > prior, 'native fullscreen keeps playing');
+    if (query('[aria-label="Visual timeline"]')) throw Error('Timeline still mounted in fullscreen');
+    await playNative('nativeFullscreen');
+    key('Escape');
+    await until(() => query('[aria-label="Full screen preview"]') && scroll() && Math.abs(innerHeight-beforeViewport[1])<=5, 'native fullscreen exited');
+    if (native() !== surface || !query('[aria-label="Pause timeline"]')) throw Error('Native playback interrupted on exit');
+    click('Pause timeline');
+    (query('[data-testid="snap-toggle"][aria-pressed="true"]') as HTMLElement | null)?.click();
+    await paint();
+    input('Timeline playhead', 29.5);
+    await until(() => Number(surface.dataset.pts) >= 29.4, 'native proxy seek near end');
+    click('Play timeline');
+    await until(() => query('[aria-label="Play timeline"]'), 'native proxy stops at timeline end');
+    click('Native Mac video monitor');
+    await until(() => query('[data-testid="sequence-player"]'), 'WebView fallback');
+    Object.assign(metrics,{nativeProxy:true, beforeViewport, screenSize, nativePlaybackKeptThroughFullscreen:true});
+  } else if ((window as any).expectNativeProxy) {
+    throw Error('Rendered proxy did not use AVFoundation');
+  }
+  const video = query('[data-testid="sequence-player"]') as HTMLVideoElement;
+  await until(() => video.readyState >= 2, 'preview decoded');
+  const measureFrames = async (name: string) => {
+    metrics.step = name;
+    video.currentTime = 1;
+    await until(() => !video.seeking, 'seek');
+    let previous = 0, previousMedia = 0, lastPresented = 0, frames = 0, missed = 0;
+    const qualityBefore = video.getVideoPlaybackQuality?.();
+    let callback = 0;
+    const frame = (time: number, metadata: VideoFrameCallbackMetadata) => {
+      if (previous) {
+        record(name + 'Interval', time - previous);
+        if (metadata.mediaTime - previousMedia > 1.5 / q.fps) missed += Math.max(0, Math.round((metadata.mediaTime - previousMedia) * q.fps) - 1);
+      }
+      previous = time; previousMedia = metadata.mediaTime; lastPresented = metadata.presentedFrames; frames++;
+      callback = video.requestVideoFrameCallback(frame);
+    };
+    callback = video.requestVideoFrameCallback(frame);
+    await video.play();
+    await sleep(7000);
+    video.cancelVideoFrameCallback(callback);
+    video.pause();
+    const qualityAfter = video.getVideoPlaybackQuality?.();
+    Object.assign(metrics, {[name]: {frames, missedCallbackFrames: missed, presentedFrames: lastPresented,
+      decodedFrames: qualityBefore && qualityAfter ? qualityAfter.totalVideoFrames - qualityBefore.totalVideoFrames : null,
+      droppedFrames: qualityBefore && qualityAfter ? qualityAfter.droppedVideoFrames - qualityBefore.droppedVideoFrames : null,
+      mediaSeconds: video.currentTime - 1, viewport:[innerWidth,innerHeight], panelWidth: panel().clientWidth, panelHeight: panel().clientHeight}});
+    if (!frames || video.currentTime < 6) throw Error('Preview did not advance');
+  };
+  await measureFrames('inline');
+  if (full) {
+    key('f', {code:'KeyF'});
+    await until(() => query('[aria-label="Exit full screen preview"]') && panel().clientWidth >= innerWidth - 10, 'full preview');
+  } else {
+    Object.assign(panel().style, {position:'fixed', inset:'0', width:'100vw', height:'100vh', zIndex:'1000', background:'black'});
+  }
+  if (video !== query('[data-testid="sequence-player"]')) throw Error('Preview player replaced on fullscreen');
+  await measureFrames('fullscreen');
+  if (full) {
+    key('Escape'); await paint();
+    await until(() => query('[aria-label="Full screen preview"]') && scroll(), 'timeline restored');
+    if (video !== query('[data-testid="sequence-player"]')) throw Error('Preview player replaced on exit');
+  }
+  Object.assign(metrics, {shortcutMode:full, previewResolution:[video.videoWidth, video.videoHeight], previewJobs:jobCount});
+  if ((window as any).expectNativeProxy) {
+    metrics.step = 'direct native fullscreen button';
+    show(sequence(2));
+    await until(() => native() && query('[aria-label="Full screen preview"]'), 'native straight cut and full screen button');
+    const directSurface = native()!;
+    click('Play timeline');
+    await until(() => Number(directSurface.dataset.pts) > .1, 'straight cut playing');
+    const prior = Number(directSurface.dataset.pts);
+    click('Full screen preview');
+    await until(() => query('[aria-label="Exit full screen preview"]') && Number(directSurface.dataset.pts) > prior + .25, 'full screen button works during live playback');
+    if (native() !== directSurface) throw Error('Live player replaced on fullscreen');
+    click('Exit full screen preview');
+    await until(() => query('[aria-label="Full screen preview"]') && native() === directSurface, 'live player restored');
+    click('Pause timeline');
+    Object.assign(metrics,{directNativeFullscreenButton:true});
+    if (jobCount !== 1) throw Error('Fullscreen or zoom caused a new background render');
+  }
+  metrics.summary = Object.fromEntries(Object.entries(samples).map(([name, values]) => {const a = values.slice().sort((x,y)=>x-y);return [name,{n:a.length,median:a[Math.floor(a.length/2)],p95:a[Math.ceil(.95*a.length)-1],max:a.at(-1)}];}));
+  metrics.done = true;
+}
+
 async function measure() {
   localStorage.setItem('mediakie-background-preview', '0');
   if ((window as any).filmstrip) return filmstripTest();
   if ((window as any).transportTest) return transportTest();
+  if ((window as any).previewFullscreenTest) return previewFullscreenTest();
   if ((window as any).editorTest) return editorTest();
   for (const n of [2, 20, 120]) {
     metrics.step = 'zoom ' + n;

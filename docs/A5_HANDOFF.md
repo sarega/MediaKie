@@ -61,3 +61,5 @@ MK_REPORT=/private/tmp/kai-next-ui.json node scripts/desktop/check-real-ui.mjs "
 ## ข้อความสำหรับเปิดเซสชันใหม่
 
 > อ่าน docs/A5_HANDOFF.md กับ docs/NATIVE_DESKTOP_A5.md ตรวจ HEAD แล้วเดิน A.5 ต่อจากรายการแรกที่ยังไม่ผ่าน เน้น Mac และฉากจริง 5 นาที เก็บ Windows เป็นชุดทดสอบตามที่ตกลง บันทึกผลและงานค้างก่อนจบ ห้ามเริ่ม Phase B จนผ่านเกณฑ์หรือผู้กำกับปรับลำดับ
+
+- เพิ่ม Full screen preview ร่วมทุกเส้นทาง playback (F/Esc), Timeline zoom (⌘/Ctrl + ←/→) และ AVFoundation สำหรับ rendered preview บน Mac. [ผลตรวจของบิลด์](benchmarks/A5_FULLSCREEN_PREVIEW_NATIVE.json) 30 fps native PTS 210 ตัวอย่างเต็มจอห่าง 33.333 ms ต่อเนื่อง พร้อม WebView fallback.

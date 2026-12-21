@@ -342,6 +342,8 @@ try {
           (process.argv.includes('--native') || nativeOverlap) +
           ';window.transportTest=' + transport +
           ';window.trimGesture=' + process.argv.includes('--trim-gesture') +
+          ';window.previewFullscreenTest=' + process.argv.includes('--preview-fullscreen') +
+          ';window.expectNativeProxy=' + process.argv.includes('--expect-native-proxy') +
           ';window.editorTest=' +
           (material || process.argv.includes('--editor')) +
           ';window.material=' + material +

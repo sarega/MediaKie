@@ -43,6 +43,8 @@ import {
   Lock,
   Magnet,
   MoreHorizontal,
+  Maximize2,
+  Minimize2,
   Move,
   Music,
   Palette,
@@ -120,6 +122,10 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const [kind,setKind] = useState<AssetKind|'all'>('all');
   const [previewId,setPreviewId] = useState('');
   const [libraryPreview,setLibraryPreview]=useState<ProductionAsset|null>(null);
+  const [previewFullscreen,setPreviewFullscreen]=useState(false);
+  const previewPanel=useRef<HTMLElement>(null);
+  const fullscreenCommand=useRef<Promise<unknown>>(Promise.resolve());
+  const timelinePosition=useRef<{left:number;top:number;panels:number[]}|null>(null);
   const [panelPrefs,setPanelPrefs]=useState(()=>{try{return readEditorLayout(JSON.parse(localStorage.getItem(editorLayoutKey)||'null'));}catch{return defaultEditorLayout;}});
   const [layoutMetrics,setLayoutMetrics]=useState(()=>({width:Math.max(320,window.innerWidth-180),height:Math.max(360,window.innerHeight-100),toolbar:0,timelineHeader:44}));
   const editorRoot=useRef<HTMLDivElement>(null);
@@ -140,7 +146,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     for(const el of [root,workspace,editorToolbar.current,timelineHeader.current])if(el)observer.observe(el);
     window.addEventListener('resize',measure);measure();
     return()=>{observer.disconnect();window.removeEventListener('resize',measure);};
-  },[Boolean(headerSlot)]);
+  },[Boolean(headerSlot),previewFullscreen]);
   const [probed,setProbed]=useState<{id:string;data:ProductionAsset['metadata']}|null>(null);
   const [clipboard,setClipboard]=useState<SequenceClip|null>(null);
   const [contextMenu,setContextMenu]=useState<{x:number;y:number}|null>(null);
@@ -303,12 +309,21 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     setEditNotice(remove?'Removed from session bin. Timeline and Library unchanged.':'Added to session bin.');
   };
 
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     const element=timelineScroll.current;if(!element)return;
+    const saved=timelinePosition.current;
+    if(saved){
+      const tracks=editorRoot.current?.querySelector<HTMLElement>('[data-testid="timeline-track-viewport"]');
+      element.scrollLeft=saved.left;
+      if(rulerScroll.current)rulerScroll.current.scrollLeft=element.scrollLeft;
+      if(tracks)tracks.scrollTop=saved.top;
+      editorRoot.current?.querySelectorAll<HTMLElement>('[data-testid="editor-library-panel"] .studio-scroll, [data-testid="editor-inspector-panel"] .studio-scroll').forEach((panel,index)=>{panel.scrollTop=saved.panels[index]??0;});
+      timelinePosition.current=null;
+    }
     const update=()=>{if(element.clientWidth>0)setViewport({left:element.scrollLeft,width:element.clientWidth});};
     const observer=new ResizeObserver(update);observer.observe(element);update();
     return ()=>observer.disconnect();
-  },[]);
+  },[previewFullscreen]);
   useLayoutEffect(()=>{
     if(zoomScroll.current===null||!timelineScroll.current)return;
     const element=timelineScroll.current;element.scrollLeft=zoomScroll.current;zoomScroll.current=null;
@@ -500,6 +515,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   // can stall at the handoff even when the next source is already buffered.
   const [nativeOverride,setNativeOverride]=useState<boolean|null>(null);
   const [nativeFailure,setNativeFailure]=useState('');
+  const [nativeProxyFailure,setNativeProxyFailure]=useState<string|null>(null);
   const matched=useLiveMatches(directPlan.layers,sequence,timelineFrame?.clip.id,projectId,revision,direct&&editorActive&&!shooting);
   const nativeRecipe=React.useMemo(()=>mac&&direct?nativeSegments(matched.layers,sequence.fps,sequence.ratio):null,[mac,direct,matched.layers,sequence.fps,sequence.ratio]);
   const useNative=nativeOverride??(mac&&sequence.clips.length>1&&!!nativeRecipe);
@@ -524,7 +540,51 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       setTrimPreview({signature,projectId,recipe:JSON.stringify(segments),duration:timelineTotalDuration(candidate)});
     },45);
   };
+  const exitPreviewFullscreen=()=>{
+    setPreviewFullscreen(false);
+    if(document.fullscreenElement===previewPanel.current)void document.exitFullscreen().catch(()=>{});
+  };
+  const togglePreviewFullscreen=()=>{
+    if(previewFullscreen){exitPreviewFullscreen();return;}
+    const tracks=editorRoot.current?.querySelector<HTMLElement>('[data-testid="timeline-track-viewport"]');
+    const panels=Array.from<HTMLElement,number>(editorRoot.current?.querySelectorAll<HTMLElement>('[data-testid="editor-library-panel"] .studio-scroll, [data-testid="editor-inspector-panel"] .studio-scroll')??[],panel=>panel.scrollTop);
+    timelinePosition.current={left:timelineScroll.current?.scrollLeft??0,top:tracks?.scrollTop??0,panels};
+    setContextMenu(null);setOutputOpen(false);setMoreOpen(false);setCanvasEditMode(false);
+    if(libraryPreview||previewMode==='source'){sourcePlayer.current?.pause();setLibraryPreview(null);setPreviewMode('timeline');}
+    setPreviewFullscreen(true);
+    // Keep the same player mounted. The desktop host owns its native window;
+    // in browsers request the display fullscreen when the API is available.
+    if(!desktop&&previewPanel.current?.requestFullscreen)void previewPanel.current.requestFullscreen().catch(()=>{});
+  };
+  useEffect(()=>{
+    if(!previewFullscreen)return;
+    if(!editorActive){exitPreviewFullscreen();return;}
+    const panel=previewPanel.current;
+    const setDesktopFullscreen=(enabled:boolean)=>{
+      const invoke=(window as any).__TAURI_INTERNALS__?.invoke;
+      if(!desktop||!invoke)return;
+      fullscreenCommand.current=fullscreenCommand.current.catch(()=>{}).then(()=>invoke('preview_fullscreen',{enabled})).catch(()=>{});
+    };
+    setDesktopFullscreen(true);
+    const handleExit=()=>{if(!document.fullscreenElement)setPreviewFullscreen(false);};
+    document.addEventListener('fullscreenchange',handleExit);
+    return()=>{
+      document.removeEventListener('fullscreenchange',handleExit);
+      setDesktopFullscreen(false);
+      if(document.fullscreenElement===panel)void document.exitFullscreen().catch(()=>{});
+    };
+  },[previewFullscreen,editorActive,desktop]);
   const readyPreview=!direct&&previewJob?.status==='completed'&&previewJob.signature===previewSignature&&!previewContractError(previewJob,sequence,outputDuration);
+  const nativeProxy=editorActive&&mac&&nativeOverride!==false&&readyPreview&&typeof previewJob.nativePreviewUrl==='string'&&nativeProxyFailure!==previewJob.id;
+  const proxyDuration=nativeProxy?Math.min(duration,previewJob.renderedDuration):duration;
+  const nativeProxyRecipe=nativeProxy?JSON.stringify([{url:previewJob.nativePreviewUrl,start:0,duration:proxyDuration,offset:0,audible:true}]):'';
+  useEffect(()=>{
+    if(!nativeProxy||!autoplay.current||shooting||libraryPreview||canvasEditMode||previewMode!=='timeline')return;
+    autoplay.current=false;setWaitingToPlay(false);setPlaying(true);
+  },[nativeProxy,shooting,libraryPreview,canvasEditMode,previewMode]);
+  useEffect(()=>{
+    if(readyPreview&&(!editorActive||shooting||libraryPreview||canvasEditMode||previewMode!=='timeline')){player.current?.pause();setPlaying(false);}
+  },[readyPreview,editorActive,shooting,libraryPreview,canvasEditMode,previewMode]);
   scrubTarget.current=timelineFrame?.sourceTime||0;
   useEffect(()=>{
     const video=scrubPlayer.current;
@@ -622,8 +682,8 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     to.push(structuredClone(sequence));recordedSequence.current=JSON.stringify(next);setHistoryVersion(v=>v+1);onChange(next);
   };
   const seek=(time:number, reveal=false)=>{
-    if(direct)setPlaying(false);
-    if(native)setNativeSeekRevision(revision=>revision+1);
+    if(direct||nativeProxy)setPlaying(false);
+    if(native||nativeProxy)setNativeSeekRevision(revision=>revision+1);
     setGuidePlaying(false);
     setLibraryPreview(null);
     const next=Math.max(0,Math.min(duration,Math.round(time*sequence.fps)/sequence.fps));
@@ -731,7 +791,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     }
     if((!sequence.clips.length&&!sequence.audio.length&&!(sequence.overlays?.length)&&!(sequence.titles?.length))||(exporting&&!direct&&!readyPreview))return;
     setCanvasEditMode(false);setLibraryPreview(null);setPreviewMode('timeline');setPreviewError('');
-    if(direct){if(playhead>=duration)setPlayhead(0);setPlaying(v=>!v);return;}
+    if(direct||nativeProxy){if(playhead>=(nativeProxy?proxyDuration:duration))setPlayhead(0);setPlaying(v=>!v);return;}
     if(readyPreview&&player.current){
       if(!player.current.paused){player.current.pause();return;}
       if(player.current.ended)player.current.currentTime=0;
@@ -1670,8 +1730,9 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         Array.from(document.querySelectorAll('[aria-modal="true"], dialog[open]')).some(dialog=>!dialog.closest('[hidden]')&&dialog.getClientRects().length>0)||
         target?.closest('textarea,select,input:not([type="range"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]),[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="combobox"],[role="dialog"]'))return;
       if(shooting&&event.key===' '&&target?.closest('button'))return;
+      if(event.key==='Escape'&&previewFullscreen){event.preventDefault();event.stopPropagation();exitPreviewFullscreen();return;}
       if(event.key==='Escape'){setContextMenu(null);setCanvasEditMode(false);setSelectedIds([]);return;}
-      if((event.metaKey||event.ctrlKey)&&!event.altKey&&event.key.toLowerCase()==='g'){
+      if(!previewFullscreen&&(event.metaKey||event.ctrlKey)&&!event.altKey&&event.key.toLowerCase()==='g'){
         event.preventDefault();event.stopPropagation();
         if(shooting)return;
         if(event.shiftKey)unlinkSelected();
@@ -1680,6 +1741,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       }
       const command=editorShortcut(event);
       if(!command)return;
+      if(previewFullscreen&&!['fullscreen','play','previousFrame','nextFrame'].includes(command))return;
       if(shooting&&['split','remove','copy','paste','cut'].includes(command)){
         if(command==='split'||command==='remove'){
           event.preventDefault();
@@ -1690,8 +1752,11 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       const stepping=command==='previousFrame'||command==='nextFrame';
       if(stepping&&target?.closest('input[type="range"]:not([aria-label="Timeline playhead"]),[role="slider"],[role="separator"],[aria-label^="Drag trim "]'))return;
       event.preventDefault();event.stopPropagation();
-      if(event.repeat&&!stepping)return;
+      const zooming=command==='zoomIn'||command==='zoomOut';
+      if(event.repeat&&!stepping&&!zooming)return;
       switch(command){
+        case 'fullscreen':togglePreviewFullscreen();break;
+        case 'zoomIn':case 'zoomOut':changeZoom(zoom*(command==='zoomIn'?1.25:0.8));break;
         case 'play':void playTimeline();break;
         case 'undo':undo();break;
         case 'redo':undo(true);break;
@@ -1844,15 +1909,15 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   );
 
   return <div ref={editorRoot} tabIndex={0} aria-label="Video editing workspace" className="flex min-h-0 flex-1 min-w-0 flex-col gap-2 outline-none">
-    {headerSlot ? createPortal(headerControls, headerSlot) : (
+    {!previewFullscreen&&(headerSlot ? createPortal(headerControls, headerSlot) : (
       <div ref={editorToolbar} className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 rounded-lg border border-neutral-800/80 bg-neutral-900/50 px-2 py-1 text-xs">
         {headerControls}
       </div>
-    )}
+    ))}
 
     {/* Upper 3-Pane NLE Studio: Media Bin | Preview + Transport | Inspector */}
     <div data-testid="editor-top-panels" className={panelLayout.stacked?'flex min-w-0 flex-col gap-2':'flex min-w-0 items-stretch'} style={panelLayout.stacked?undefined:{height:panelLayout.upperHeight}}>
-    {libraryOpen&&<aside id={`sequence-library-${projectId}`} data-testid="editor-library-panel"
+    {!previewFullscreen&&libraryOpen&&<aside id={`sequence-library-${projectId}`} data-testid="editor-library-panel"
       onDragOver={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault();}}
       onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault();void importFilesToBin(e.dataTransfer.files);}}}
       className="flex min-h-0 min-w-0 shrink-0 flex-col gap-2 overflow-hidden rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-2.5" style={panelLayout.stacked?{maxHeight:260}:{width:panelLayout.libraryWidth}}>
@@ -1963,13 +2028,13 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       )}
     </aside>}
 
-    {libraryOpen&&!panelLayout.stacked&&<EditorPanelDivider label="Resize Project Library" orientation="vertical" value={panelLayout.libraryWidth} min={editorLibraryMin} max={panelLayout.maxLibrary} onChange={value=>{setPanelPrefs(current=>readEditorLayout({...current,libraryWidth:value,inspectorWidth:panelLayout.inspectorWidth||current.inspectorWidth}));}} onReset={()=>resetPanel('libraryWidth')}/>}
+    {!previewFullscreen&&libraryOpen&&!panelLayout.stacked&&<EditorPanelDivider label="Resize Project Library" orientation="vertical" value={panelLayout.libraryWidth} min={editorLibraryMin} max={panelLayout.maxLibrary} onChange={value=>{setPanelPrefs(current=>readEditorLayout({...current,libraryWidth:value,inspectorWidth:panelLayout.inspectorWidth||current.inspectorWidth}));}} onReset={()=>resetPanel('libraryWidth')}/>}
 
     {/* Center Monitor + Transport Bar */}
-    <section data-testid="editor-preview-panel" className="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5" style={panelLayout.stacked?{height:panelLayout.upperHeight,flex:'none'}:undefined}>
+    <section ref={previewPanel} data-testid="editor-preview-panel" aria-label={previewFullscreen?'Full screen timeline preview':'Timeline preview'} className={previewFullscreen?'fixed inset-0 z-[100] flex h-full w-full flex-col bg-black p-2':'flex min-h-0 min-w-0 flex-1 flex-col gap-1.5'} style={!previewFullscreen&&panelLayout.stacked?{height:panelLayout.upperHeight,flex:'none'}:undefined}>
       <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-neutral-800/90 bg-black">
-        {shooting&&!libraryPreview?refs.monitor:libraryPreview?<div className="flex h-full min-h-0 w-full flex-col" data-testid="library-source-preview"><div className="flex items-center justify-between gap-2 bg-neutral-900 px-3 py-1.5 text-xs"><span className="truncate font-medium">Source · {libraryPreview.name}</span><button type="button" className={button} onClick={()=>{setLibraryPreview(null);setPreviewMode('timeline');}}>Back to timeline</button></div>{libraryPreview.kind==='image'?<img src={libraryPreview.url} alt={libraryPreview.name} className="min-h-0 w-full flex-1 object-contain"/>:libraryPreview.kind==='audio'?<audio key={libraryPreview.id} src={libraryPreview.url} controls className="m-auto w-full max-w-md"/>:<video key={libraryPreview.id} src={libraryPreview.url} controls playsInline preload="metadata" className="min-h-0 w-full flex-1 object-contain" onError={()=>setPreviewError('Cannot play this source. Check that the media file is available.')}/>}</div>:previewMode==='timeline' ? native&&!canvasEditMode?<MacMonitor recipe={activeTrimPreview?.recipe??JSON.stringify(nativeRecipe)} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={playhead} duration={activeTrimPreview?.duration??duration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={reason=>{setPlaying(false);setNativeFailure(reason);}}/>:direct&&!canvasEditMode?<DirectMonitor layers={matched.layers} time={playhead} playing={playing} fps={sequence.fps} duration={duration} ratio={sequence.ratio} tick={setPlayhead} end={()=>setPlaying(false)} fail={reason=>{setPlaying(false);setDirectFailure(reason);}}/>:(readyPreview&&!canvasEditMode)?<div className="relative h-full min-h-0 w-full">
-          <video key={previewJob.id} ref={player} data-testid="sequence-player" className="h-full min-h-0 w-full object-contain" controls playsInline preload="auto" src={previewJob.url}
+        {shooting&&!libraryPreview?refs.monitor:libraryPreview?<div className="flex h-full min-h-0 w-full flex-col" data-testid="library-source-preview"><div className="flex items-center justify-between gap-2 bg-neutral-900 px-3 py-1.5 text-xs"><span className="truncate font-medium">Source · {libraryPreview.name}</span><button type="button" className={button} onClick={()=>{setLibraryPreview(null);setPreviewMode('timeline');}}>Back to timeline</button></div>{libraryPreview.kind==='image'?<img src={libraryPreview.url} alt={libraryPreview.name} className="min-h-0 w-full flex-1 object-contain"/>:libraryPreview.kind==='audio'?<audio key={libraryPreview.id} src={libraryPreview.url} controls className="m-auto w-full max-w-md"/>:<video key={libraryPreview.id} src={libraryPreview.url} controls playsInline preload="metadata" className="min-h-0 w-full flex-1 object-contain" onError={()=>setPreviewError('Cannot play this source. Check that the media file is available.')}/>}</div>:previewMode==='timeline' ? nativeProxy&&!canvasEditMode?<MacMonitor recipe={nativeProxyRecipe} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={playhead} duration={proxyDuration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={()=>{if(playing)autoplay.current=true;setPlaying(false);setNativeProxyFailure(previewJob.id);}}/>:native&&!canvasEditMode?<MacMonitor recipe={activeTrimPreview?.recipe??JSON.stringify(nativeRecipe)} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={playhead} duration={activeTrimPreview?.duration??duration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={reason=>{setPlaying(false);setNativeFailure(reason);}}/>:direct&&!canvasEditMode?<DirectMonitor layers={matched.layers} time={playhead} playing={playing} fps={sequence.fps} duration={duration} ratio={sequence.ratio} tick={setPlayhead} end={()=>setPlaying(false)} fail={reason=>{setPlaying(false);setDirectFailure(reason);}}/>:(readyPreview&&!canvasEditMode)?<div className="relative h-full min-h-0 w-full">
+          <video key={previewJob.id} ref={player} data-testid="sequence-player" className="h-full min-h-0 w-full object-contain" controls={!previewFullscreen} controlsList="nofullscreen" playsInline preload="auto" src={previewJob.url}
           onLoadedMetadata={event=>{const media=event.currentTarget;
             if(player.current!==media||previewInput.current.signature!==previewSignature){media.pause();return;}
             if(!previewDurationMatches(media.duration,duration,sequence.fps)){rejectPlayback(media,'Preview file duration differs from the timeline. Restart Kai Media Studio and rebuild the preview.');return;}
@@ -1979,7 +2044,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           onPause={()=>setPlaying(false)} onEnded={()=>setPlaying(false)}
           onTimeUpdate={event=>{if(player.current===event.currentTarget&&previewInput.current.signature===previewSignature&&previewDurationMatches(event.currentTarget.duration,duration,sequence.fps))setPlayhead(Math.min(duration,event.currentTarget.currentTime));}}
           onError={()=>{readyKey.current='';setPreviewJob(null);autoplay.current=false;setWaitingToPlay(false);setPreviewError('Preview could not be decoded. Press Play to rebuild preview.');}}/>
-          {!playing&&(timelineFrame||overlayFrame)&&<>
+          {!previewFullscreen&&!playing&&(timelineFrame||overlayFrame)&&<>
             <div className="absolute inset-x-0 top-0 bottom-12 cursor-grab" title="Click to drag & resize directly on canvas" onClick={()=>{const tgt=overlayFrame?.clip||timelineFrame?.clip;if(tgt)select(tgt.id);setCanvasEditMode(true);}}/>
             <button type="button" aria-label="Edit on canvas" onClick={()=>{const tgt=overlayFrame?.clip||timelineFrame?.clip;if(tgt)select(tgt.id);setCanvasEditMode(true);}} className="absolute right-2 top-2 z-10 inline-flex items-center gap-1 rounded-md border border-neutral-700/80 bg-black/75 px-2 py-1 text-[11px] font-medium text-neutral-200 backdrop-blur-sm hover:border-violet-400 hover:text-white"><Move size={11}/>Transform</button>
           </>}
@@ -2189,8 +2254,8 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       {/* Dedicated NLE Transport Bar under Monitor */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-800/90 bg-neutral-900/60 px-2.5 py-1.5 text-xs">
         <div className="flex items-center gap-2">
-          {shooting?<span className="text-teal-300">Guides</span>:<button type="button" className={`${button} h-7 px-2 ${previewMode==='source'?'border-amber-500/40 bg-amber-500/15 text-amber-200':''}`} onClick={()=>{player.current?.pause();setLibraryPreview(null);setPreviewMode(previewMode==='source'?'timeline':'source');}}>{previewMode==='source'?'Back to timeline':'View source'}</button>}
-          {!shooting&&(timelineFrame||overlayFrame)&&previewMode==='timeline'&&!libraryPreview&&<button type="button" aria-label="Transform on canvas" aria-pressed={canvasEditMode} onClick={()=>{const tgt=overlayFrame?.clip||timelineFrame?.clip;if(tgt)select(tgt.id);setCanvasEditMode(v=>!v);}} className={`${button} h-7 px-2 ${canvasEditMode?'border-violet-400 bg-violet-500/25 text-violet-100':''}`} title="Drag, resize and keyframe clip directly on canvas"><Move size={12}/><span className="hidden sm:inline">Transform</span></button>}
+          {!previewFullscreen&&(shooting?<span className="text-teal-300">Guides</span>:<button type="button" className={`${button} h-7 px-2 ${previewMode==='source'?'border-amber-500/40 bg-amber-500/15 text-amber-200':''}`} onClick={()=>{player.current?.pause();setLibraryPreview(null);setPreviewMode(previewMode==='source'?'timeline':'source');}}>{previewMode==='source'?'Back to timeline':'View source'}</button>)}
+          {!previewFullscreen&&!shooting&&(timelineFrame||overlayFrame)&&previewMode==='timeline'&&!libraryPreview&&<button type="button" aria-label="Transform on canvas" aria-pressed={canvasEditMode} onClick={()=>{const tgt=overlayFrame?.clip||timelineFrame?.clip;if(tgt)select(tgt.id);setCanvasEditMode(v=>!v);}} className={`${button} h-7 px-2 ${canvasEditMode?'border-violet-400 bg-violet-500/25 text-violet-100':''}`} title="Drag, resize and keyframe clip directly on canvas"><Move size={12}/><span className="hidden sm:inline">Transform</span></button>}
           <output aria-label="Playhead time" className="font-mono text-xs tabular-nums text-violet-200">{timelineTimecode(playhead,sequence.fps)} <span className="text-neutral-500">/</span> {timelineTimecode(duration,sequence.fps)}<span className="sr-only"> · {playhead.toFixed(3)} s</span></output>
         </div>
         <div className="flex items-center gap-1.5">
@@ -2202,35 +2267,38 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           </button>
           <button type="button" className={button} aria-label="Next frame" aria-keyshortcuts="ArrowRight" title="Next frame (→)" onClick={()=>{player.current?.pause();seek(playhead+1/sequence.fps,true);}}>+1</button>
         </div>
+        {previewFullscreen&&preparing&&<span role="status" className="text-neutral-400">Rendering {previewJob?.progress||0}%</span>}
+        {previewFullscreen&&<input type="range" className="min-w-20 flex-1 accent-violet-500" aria-label="Full screen playhead" min={0} max={duration} step={1/sequence.fps} value={Math.min(playhead,duration)} onChange={e=>{player.current?.pause();seek(Number(e.target.value));}}/>}
         <div className="flex items-center gap-2">
-          {shooting?<><span className="text-teal-300">{refs.nativeGuides?'AVFoundation':guidePlaying?'WebView':'Reference preview'}</span>
+          <button type="button" className={button} aria-label={previewFullscreen?'Exit full screen preview':'Full screen preview'} aria-keyshortcuts={previewFullscreen?'F Escape':'F'} title={previewFullscreen?'Exit full screen (F / Esc)':'Full screen preview (F)'} onClick={togglePreviewFullscreen}>{previewFullscreen?<Minimize2 size={14}/>:<Maximize2 size={14}/>}<span className="hidden sm:inline">{previewFullscreen?'Exit':'Full screen'}</span></button>
+          {!previewFullscreen&&(shooting?<><span className="text-teal-300">{refs.nativeGuides?'AVFoundation':guidePlaying?'WebView':'Reference preview'}</span>
           {mac&&<><span>Native guides β</span><ToggleSwitch label="Native guides" checked={nativeGuideEnabled} onChange={setNativeGuideEnabled}/></>}</>:<>
           {desktop&&<><span>Live</span><ToggleSwitch label="Live timeline preview" checked={directEnabled} onChange={v=>{cancelPreview();player.current?.pause();setPlaying(false);setDirectFailure('');setDirectEnabled(v);}}/>
           {direct&&matched.error&&<span role="status">Auto Match unavailable in Live</span>}
-          {mac&&direct&&<><span>AVFoundation β</span><ToggleSwitch label="Native Mac video monitor" checked={useNative} onChange={v=>{setPlaying(false);setNativeFailure('');setNativeOverride(v);}}/>
-          {useNative&&!native&&<span role="status">{nativeFailure||'Live mix'}</span>}</>}
+          {mac&&(direct||readyPreview)&&<><span>AVFoundation β</span><ToggleSwitch label="Native Mac video monitor" checked={direct?useNative:nativeOverride!==false} onChange={v=>{setPlaying(false);setNativeFailure('');setNativeProxyFailure(null);setNativeOverride(v);}}/>
+          {direct&&useNative&&!native&&<span role="status">{nativeFailure||'Live mix'}</span>}{readyPreview&&nativeOverride!==false&&!nativeProxy&&<span role="status">WebView preview</span>}</>}
           {directEnabled&&!direct&&(directFailure||directPlan.fallback)&&<span role="status">Rendered preview · {directFailure||directPlan.fallback}</span>}</>}
           {!direct&&<>{preparing&&<button type="button" className={button} onClick={()=>{cancelPreview();setPreviewJob(null);}}>Cancel preview</button>}
-          {(sequence.clips.length>0||sequence.audio.length>0||(sequence.overlays?.length??0)>0||(sequence.titles?.length??0)>0)&&<span role="status" className={`text-[11px] ${readyPreview?'text-emerald-300':'text-neutral-400'}`}>{readyPreview?'Preview ready':exporting?'Export has priority':preparing?`Rendering ${previewJob?.progress||0}%${waitingToPlay?' · Play queued':''}`:backgroundPreview?'Preview pending':'Preview on demand'}</span>}
+          {(sequence.clips.length>0||sequence.audio.length>0||(sequence.overlays?.length??0)>0||(sequence.titles?.length??0)>0)&&<span role="status" className={`text-[11px] ${readyPreview?'text-emerald-300':'text-neutral-400'}`}>{readyPreview?(nativeProxy?'Preview ready · AVFoundation':'Preview ready'):exporting?'Export has priority':preparing?`Rendering ${previewJob?.progress||0}%${waitingToPlay?' · Play queued':''}`:backgroundPreview?'Preview pending':'Preview on demand'}</span>}
           <div className="flex items-center gap-1" title="Auto-render preview in background">
             <ToggleSwitch label="Background preview" checked={backgroundPreview} onChange={toggleBackground}/>
-          </div></>}</>}
+          </div></>}</>)}
         </div>
       </div>
 
       {previewError&&<p role="alert" className="shrink-0 text-xs text-red-300">{previewError}</p>}
     </section>
 
-    {showInspector&&!panelLayout.stacked&&<EditorPanelDivider label="Resize Clip Inspector" orientation="vertical" direction={-1} value={panelLayout.inspectorWidth} min={editorInspectorMin} max={panelLayout.maxInspector} onChange={value=>{setPanelPrefs(current=>readEditorLayout({...current,inspectorWidth:value,libraryWidth:panelLayout.libraryWidth||current.inspectorWidth}));}} onReset={()=>resetPanel('inspectorWidth')}/>}
-    {showInspector&&<div data-testid="editor-inspector-panel" className="min-h-0 min-w-0 shrink-0" style={panelLayout.stacked?{height:Math.min(300,panelLayout.upperHeight)}:{width:panelLayout.inspectorWidth}}>
+    {!previewFullscreen&&showInspector&&!panelLayout.stacked&&<EditorPanelDivider label="Resize Clip Inspector" orientation="vertical" direction={-1} value={panelLayout.inspectorWidth} min={editorInspectorMin} max={panelLayout.maxInspector} onChange={value=>{setPanelPrefs(current=>readEditorLayout({...current,inspectorWidth:value,libraryWidth:panelLayout.libraryWidth||current.inspectorWidth}));}} onReset={()=>resetPanel('inspectorWidth')}/>}
+    {!previewFullscreen&&showInspector&&<div data-testid="editor-inspector-panel" className="min-h-0 min-w-0 shrink-0" style={panelLayout.stacked?{height:Math.min(300,panelLayout.upperHeight)}:{width:panelLayout.inspectorWidth}}>
       {shooting?refs.inspector:libraryPreview?<aside aria-label="Source details" className="studio-scroll h-full min-h-0 space-y-2.5 overflow-y-auto rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3"><h3 className="truncate text-sm font-semibold text-neutral-100">{libraryPreview.name}</h3>{sourceDetails}<div className="border-t border-neutral-800 pt-2"><button type="button" disabled={binBusy} onClick={()=>{if('originProjectId' in libraryPreview){void attachSharedAsset(libraryPreview as SharedAsset).then(a=>{if(a&&!sessionIds.has(a.id))toggleSessionAsset(a);});}else toggleSessionAsset(libraryPreview);}} className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs font-medium text-red-200 hover:bg-red-500/20 disabled:opacity-40">{sessionIds.has(libraryPreview.id)?<><Trash2 size={12}/>Remove from session bin</>:<><Plus size={12}/>Add to session bin</>}</button>{timelineAssetIds.has(libraryPreview.id)&&<p className="mt-1 text-[11px] text-emerald-300">Timeline clips stay in place.</p>}</div></aside>:inspectorOpen&&(rightPanelMode==='ai-gen'?<TimelineGeneratePanel projectId={projectId} assets={assets} sequence={sequence} playhead={playhead} selectedGap={selectedGap} onClearGap={()=>setSelectedGapId(null)} jobs={aiGenJobs} canGenerate={Boolean(onGenerate)} onSeek={t=>{player.current?.pause();seek(t,true);}} onDismissJob={id=>setAiGenJobs(old=>old.filter(j=>j.requestId!==id))} onInsertJob={(requestId,targetOverride)=>{const job=aiGenJobs.find(j=>j.requestId===requestId);const asset=job?.assetId?assets.find(a=>a.id===job.assetId):undefined;if(!job||!asset)return;const tgt=targetOverride??job.targetTrack;const {sequence:nextSeq,insertedId}=job.mode==='fill-gap'&&tgt==='V1'&&job.gapStart!==undefined?insertClipIntoGap(sequence,asset,job.gapStart,job.gapEnd):insertClipAtPlayhead(sequence,asset,job.anchorTime,tgt);if(commit(nextSeq)){select(insertedId);setSelectedGapId(null);setEditNotice(`Inserted generated clip on ${tgt} at ${timelineTimecode(job.anchorTime,sequence.fps)}`);setAiGenJobs(old=>old.map(j=>j.requestId===requestId?{...j,status:'inserted',targetTrack:tgt,error:undefined}:j));}}} onSubmitJob={async(job,genPrompt,params)=>{if(!onGenerate)return;setAiGenJobs(old=>[job,...old]);try{await onGenerate(genPrompt,undefined,undefined,params);}catch(e:any){setAiGenJobs(old=>old.map(j=>j.requestId===job.requestId?{...j,status:'failed',error:e?.message||'Generation failed'}:j));}}} onSwitchToInspector={()=>setRightPanelMode('inspector')} onClose={()=>setRightPanelMode('inspector')}/>:(titleInspector||inspector))}
     </div>}
     </div>
 
-    <EditorPanelDivider label="Resize Preview and Timeline" orientation="horizontal" value={panelLayout.upperHeight} min={editorUpperMin} max={panelLayout.maxUpper} onChange={value=>resizePanel('upperFraction',value/panelLayout.verticalBudget)} onReset={()=>resetPanel('upperFraction')}/>
+    {!previewFullscreen&&<EditorPanelDivider label="Resize Preview and Timeline" orientation="horizontal" value={panelLayout.upperHeight} min={editorUpperMin} max={panelLayout.maxUpper} onChange={value=>resizePanel('upperFraction',value/panelLayout.verticalBudget)} onReset={()=>resetPanel('upperFraction')}/>}
 
     {/* Bottom NLE Visual Timeline */}
-    <section aria-label="Visual timeline" className="relative min-w-0 overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/70">
+    {!previewFullscreen&&<section aria-label="Visual timeline" className="relative min-w-0 overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/70">
       <header ref={timelineHeader} className="flex flex-wrap items-center gap-1.5 border-b border-neutral-800 bg-neutral-900 px-2.5 py-1.5 text-xs">
         <div className="flex rounded-lg bg-neutral-950 p-0.5" aria-label="Editor mode">
           {['Editing','Shooting'].map((mode,i)=><button key={mode} type="button" aria-pressed={shooting===!!i} onClick={()=>switchMode(!!i)}
@@ -2287,7 +2355,9 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         </>}
         <div className="ml-auto flex items-center gap-1.5">
           <button type="button" className={button} onClick={()=>{const width=timelineScroll.current?.clientWidth||600;changeZoom(Math.max(shooting?1:10,(width-20)/Math.max(1,duration)));}}>Fit</button>
-          <label className="flex items-center gap-1.5 text-neutral-400">−<input aria-label="Timeline zoom" aria-valuetext={`${Math.round(zoom)} pixels per second`} className="w-20 accent-violet-500" type="range" min="0" max="100" value={Math.min(100,Math.log(Math.max(minZoom,zoom)/minZoom)/Math.log(maxZoom/minZoom)*100)} onChange={e=>changeZoom(minZoom*Math.pow(maxZoom/minZoom,Number(e.target.value)/100))}/>+</label>
+          <button type="button" className={button} aria-label="Zoom timeline out" title="Zoom out (⌘/Ctrl + ←)" aria-keyshortcuts="Meta+ArrowLeft Control+ArrowLeft" onClick={()=>changeZoom(zoom*0.8)}>−</button>
+          <label className="flex items-center gap-1.5 text-neutral-400"><input aria-label="Timeline zoom" aria-valuetext={`${Math.round(zoom)} pixels per second`} className="w-20 accent-violet-500" type="range" min="0" max="100" value={Math.min(100,Math.log(Math.max(minZoom,zoom)/minZoom)/Math.log(maxZoom/minZoom)*100)} onChange={e=>changeZoom(minZoom*Math.pow(maxZoom/minZoom,Number(e.target.value)/100))}/></label>
+          <button type="button" className={button} aria-label="Zoom timeline in" title="Zoom in (⌘/Ctrl + →)" aria-keyshortcuts="Meta+ArrowRight Control+ArrowRight" onClick={()=>changeZoom(zoom*1.25)}>+</button>
           <button type="button" className={`${button} ${zoom/sequence.fps>=60?'border-violet-400 bg-violet-500/20 text-violet-100':''}`} aria-pressed={zoom/sequence.fps>=60} onClick={()=>changeZoom(maxZoom)}>1 frame</button>
         </div>
       </header>
@@ -2785,7 +2855,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           <button type="button" className="rounded px-1.5 py-1 text-[11px] text-neutral-400 hover:bg-neutral-800 hover:text-white" onClick={()=>setActiveMarkerId(null)}>Done</button>
         </div>;
       })()}
-    </section>
+    </section>}
     {editNotice&&<p role="status" className="text-xs text-amber-200">{editNotice}</p>}
     {contextMenu&&<div role="group" aria-label="Clip actions" className="fixed z-50 grid max-h-[calc(100vh-16px)] w-60 gap-1.5 overflow-y-auto rounded-xl border border-neutral-700 bg-neutral-900 p-2.5 shadow-2xl" style={{left:contextMenu.x,top:contextMenu.y}}>
       {editTools(false)}

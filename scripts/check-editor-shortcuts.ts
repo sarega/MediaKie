@@ -25,7 +25,13 @@ assert.equal(match('Backspace'),'remove');
 assert.equal(match('Delete'),'remove');
 assert.equal(match('ArrowLeft'),'previousFrame');
 assert.equal(match('ArrowRight'),'nextFrame');
-for(const [key,opts] of [['z',{altKey:true,metaKey:true}],[' ',{isComposing:true}],[' ',{ctrlKey:true}],['S',{shiftKey:true}],['ArrowLeft',{metaKey:true}],['constructor',{}],['r',{metaKey:true}]] as const)
+for(const [key,opts] of [['z',{altKey:true,metaKey:true}],[' ',{isComposing:true}],[' ',{ctrlKey:true}],['S',{shiftKey:true}],['ArrowLeft',{metaKey:true,shiftKey:true}],['constructor',{}],['r',{metaKey:true}]] as const)
  assert.equal(match(key,opts),undefined);
-assert.equal(editorShortcutHelp.length,10);
+assert.equal(match('f'),'fullscreen');
+assert.equal(match('ด',{code:'KeyF'}),'fullscreen');
+for(const modifier of [{metaKey:true},{ctrlKey:true}]){
+ assert.equal(match('ArrowLeft',modifier),'zoomOut');
+ assert.equal(match('ArrowRight',modifier),'zoomIn');
+}
+assert.equal(editorShortcutHelp.length,12);
 console.log('Video Editor shortcut bindings: Mac/Windows, Thai keyboard fallback, native modifiers and IME guards passed.');

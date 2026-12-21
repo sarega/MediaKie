@@ -95,6 +95,38 @@ fn launch(runtime: &Path, home: &Path, port: u16, lock: File) -> io::Result<(Ser
     Ok((service, key))
 }
 
+#[derive(Default)]
+struct PreviewFullscreen(Mutex<bool>);
+
+#[tauri::command]
+fn preview_fullscreen(
+    window: tauri::WebviewWindow,
+    state: tauri::State<PreviewFullscreen>,
+    enabled: bool,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Invalid preview window".into());
+    }
+    let mut owned = state
+        .0
+        .lock()
+        .map_err(|_| "Preview fullscreen unavailable")?;
+    if enabled {
+        if !*owned && !window.is_fullscreen().map_err(|error| error.to_string())? {
+            window
+                .set_simple_fullscreen(true)
+                .map_err(|error| error.to_string())?;
+            *owned = true;
+        }
+    } else if *owned {
+        window
+            .set_simple_fullscreen(false)
+            .map_err(|error| error.to_string())?;
+        *owned = false;
+    }
+    Ok(())
+}
+
 fn main() {
     let smoke = std::env::args_os().any(|arg| arg == "--smoke-test");
     let endurance = smoke && std::env::args_os().any(|arg| arg == "--endurance");
@@ -153,9 +185,14 @@ fn main() {
             format!("http://127.0.0.1:{port}").parse().unwrap(),
         ));
     }
-    let builder = tauri::Builder::default();
+    let builder = tauri::Builder::default().manage(PreviewFullscreen::default());
     #[cfg(target_os = "macos")]
-    let builder = builder.invoke_handler(tauri::generate_handler![monitor::monitor]);
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        monitor::monitor,
+        preview_fullscreen
+    ]);
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.invoke_handler(tauri::generate_handler![preview_fullscreen]);
     let app = builder
         .setup(move |app| {
             let bundled = app
