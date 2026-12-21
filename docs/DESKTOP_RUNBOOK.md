@@ -1,6 +1,6 @@
 # Kai Media Studio Desktop • local beta
 
-The web entry points and project schema remain available. Phase B stays on hold. Use synthetic or copied data for desktop QA. Keep the original web installation, its browser profile and the complete web data folder. Neither Git nor a metadata backup contains the media.
+The web entry points and project schema remain available. Phase B stays on hold until Mac acceptance passes. The director approved separate Windows acceptance on 21 December 2026. Use synthetic or copied data for desktop QA. Keep the original web installation, its browser profile and the complete web data folder. Neither Git nor a metadata backup contains the media.
 
 ## Mac build and smoke
 

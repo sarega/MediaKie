@@ -122,7 +122,7 @@
 | A.5.5 • Playback / Audio | เล่นจากคำสั่งตัดต่อโดยตรง ใช้ audio clock เมื่อมีเสียง รองรับ trim, split, gap, speed, seek และ guide mute | เทียบรอยต่อกับ FFmpeg และฟัง track จริง วัด drift และ Play หลังแก้บนทั้งสามงาน ไม่ต้องรอไฟล์รวมสำหรับการตัดพื้นฐาน |
 | A.5.6 • Compositor | GPU transform, opacity, color, overlay และ transition ลง Monitor เดียว cache เฉพาะช่วงหนักที่ยังทำ real-time ไม่ได้ | ตรวจสีและตำแหน่งกับภาพอ้างอิง อัปเดตขณะลาก ไม่มี guide รั่วสู่ Final Export ฟีเจอร์ที่ยังไม่รองรับกลับไปใช้ Preview เดิมพร้อมแจ้งผู้ใช้ |
 | A.5.7 • Export / Jobs | งานพื้นหลัง แยก priority จาก playback รักษาทาง FFmpeg เดิม เปรียบเทียบ hardware encode กับ software ใน profile ที่รองรับ | ตรวจความยาว เฟรมต้นท้าย เสียง คุณภาพ cancel/retry และเปิดใหม่ระหว่างงาน ทดสอบ MP4 และ ProRes ที่มีอยู่ |
-| A.5.8 • Desktop QA | แพ็ก macOS และ Windows พร้อม runtime ที่จำเป็น ตรวจการติดตั้ง เปิด ย้ายข้อมูล อัปเกรด และย้อนกลับ | ทดสอบเครื่องจริงทั้งสอง OS รวม Windows ที่ใช้ Direct3D และ fallback รายงานแยกตามอุปกรณ์ ผ่านฉากจริงกับผู้กำกับก่อนกลับ B |
+| A.5.8 • Desktop QA | แพ็ก macOS และ Windows พร้อม runtime ที่จำเป็น ตรวจการติดตั้ง เปิด ย้ายข้อมูล อัปเกรด และย้อนกลับ | ตรวจรับ Mac บนเครื่องจริงและฉากจริงกับผู้กำกับก่อนกลับ B ตามมติ 21 ธ.ค. Windows ต้องตรวจบนเครื่องจริงพร้อม Direct3D และ fallback แยกจาก Mac |
 
 ### A.5.1 • เหตุผลเลือก surface บน Mac
 
@@ -142,4 +142,4 @@ wgpu มีทางนำ texture native เข้ามาผ่าน HAL ซ
 
 ## กลับสู่แผน Shooting
 
-เมื่อผ่าน A.5.8 ให้กลับไป [B1–B4](SHOOTING_PLAN.md) สำหรับ Technical Tracks, Prompt Compiler, Inline Image/Video และ Retake จากนั้น C สำหรับ Fit to Gap และ Animatic/Hybrid Preview แล้ว D Assistant Director, E Scene Collection / Master Timeline, F 3D Previs และ G Hybrid / VFX ตามลำดับ
+เมื่อผ่าน A.5.8 ฝั่ง Mac ตามมติผู้กำกับ 21 ธ.ค. 2026 ให้กลับไป [B1–B4](SHOOTING_PLAN.md) สำหรับ Technical Tracks, Prompt Compiler, Inline Image/Video และ Retake โดยคงงานตรวจรับ Windows แยก จากนั้น C สำหรับ Fit to Gap และ Animatic/Hybrid Preview แล้ว D Assistant Director, E Scene Collection / Master Timeline, F 3D Previs และ G Hybrid / VFX ตามลำดับ

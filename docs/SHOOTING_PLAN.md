@@ -94,7 +94,7 @@
 | A3 • Timeline UI | A1 | S01–04 เพิ่มแทร็กภาพและวิดีโอบน V1 ว่าง ลากด้วยเมาส์และเพิ่มผ่านแป้นพิมพ์ แบ่ง ย้าย ยืด Lock และ Undo ได้ที่ทุกระดับ zoom |
 | A4 • Integration | A2 + A3 | Active References ตามหัวอ่านและช่วง แสดงภาพย่อ ไกด์เล่นตาม source ได้ เปิดใหม่ครบ ทดสอบฉากห้านาทีกับผู้กำกับก่อนขยายงาน |
 | A.5 • Desktop / Media | A4 ต้นแบบ | [วัดระบบเดิม → พิสูจน์ Native Engine → ส่งมอบ macOS และ Windows](NATIVE_DESKTOP_A5.md) เก็บฉากจริงของ Phase A เป็นกรณีตรวจรับ |
-| B1 • Provider | A.5.8 | สร้าง capability matrix และ contract tests ทุก route ที่เลือกได้ เริ่ม HappyWan Prime, Wan 3.0 และภาพนิ่ง ตรวจ Seedance ควบคู่ ส่งผลแบบ mock เท่านั้น |
+| B1 • Provider | A.5.8 Mac | สร้าง capability matrix และ contract tests ทุก route ที่เลือกได้ เริ่ม HappyWan Prime, Wan 3.0 และภาพนิ่ง ตรวจ Seedance ควบคู่ ส่งผลแบบ mock เท่านั้น |
 | B2 • Compiler | A4 + B1 | S08–09 เพิ่มข้อความและค่าเทคนิค แผนการส่งจริง การแจ้งข้อจำกัด ราคา และ preset ทดสอบ prompt สั้นเปลี่ยนเฉพาะ action |
 | B3 • Jobs / Storage | A1 + B1 | S11–12 เก็บ Snapshot และกู้คืนงาน ยืนยัน delayed, duplicate, failed, unknown, reload, switch Sequence และ Undo โดยไม่มีการส่งซ้ำ |
 | B4 • Integration | B2 + B3 | S10–12 Image → Board → Video → Retake → Use Take → Editing → Open in Shooting ได้ครบในแอปจริงกับ provider จำลอง |
@@ -102,7 +102,9 @@
 | C2 • Playback | A4 + B4 | S14 Animatic และ Hybrid เล่นห้านาทีพร้อมเพลงและบทพูด ไม่มีไกด์รั่วเข้า export |
 | C3 • QA + ผู้กำกับ | C1 + C2 | เปรียบเทียบงานเดิมกับ Shooting ตาม PRD บันทึกจุดสะดุดและต้นทุน เริ่มทดสอบ provider จริงเฉพาะเมื่อกำหนดโมเดล สื่อ และงบแล้ว |
 
-**ลำดับล่าสุด** A4 → A.5.0–A.5.8 → B1–B4 → C1–C3 เริ่มด้วยการวัดระบบเดิมก่อนเปลี่ยน engine ใช้แผน A.5 สำหรับการส่งต่องาน desktop และกลับมายังเอกสารนี้เมื่อเริ่ม B
+**มติ 21 ธ.ค. 2026** ผู้กำกับอนุมัติแยกการตรวจรับ Mac และ Windows เริ่ม B1 ได้เมื่อครบเกณฑ์ A.5 ฝั่ง Mac และผ่านฉากจริงกับผู้กำกับ งาน Windows ยังต้องตรวจรับบนเครื่องจริงแยกต่างหาก
+
+**ลำดับล่าสุด** A4 → A.5.0–A.5.8 (Mac) → B1–B4 → C1–C3 เริ่มด้วยการวัดระบบเดิมก่อนเปลี่ยน engine ใช้แผน A.5 สำหรับการส่งต่องาน desktop และกลับมายังเอกสารนี้เมื่อเริ่ม B
 
 ## การทดสอบและการย้อนกลับ
 

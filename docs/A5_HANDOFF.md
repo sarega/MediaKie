@@ -20,7 +20,7 @@
 | งานเฉพาะ Windows | 20% | 80% | มีชุดทดสอบและแนวทาง build เท่านั้น ยังไม่มีผลจาก Windows จริง |
 | A.5 รวม | 65% | 35% | 0.75 × 80 + 0.25 × 20 |
 
-ตัวเลขไม่รวม Phase B และ C หรือการจัดจำหน่ายสาธารณะ ผู้กำกับให้เตรียม Windows ไว้ก่อน ยังไม่ได้ยกเลิกเงื่อนไขตรวจรับทั้งสอง OS ของ A.5.8
+ตัวเลขไม่รวม Phase B และ C หรือการจัดจำหน่ายสาธารณะ มติ 21 ธ.ค. 2026 ผู้กำกับอนุมัติแยกการตรวจรับ Mac กับ Windows และเริ่ม B หลังผ่านเกณฑ์ Mac ที่เหลือ Windows ยังมีเกณฑ์ตรวจรับของตัวเอง
 
 ## สิ่งที่ทำแล้ว ไม่ต้องทำใหม่
 
@@ -37,7 +37,7 @@
 3. 4K filmstrip 840 ภาพผ่าน first/all cold p95 305/381 ms, cache warm viewport 40 ms, mount-to-decode 0 ms ทดสอบ VFR และ cancellation แล้ว เหลือ RAM/GPU 30 นาที, สี/codec และ software GPU fallback การเปรียบเทียบ wgpu ยังต้องมี prototype ที่วัดบนเครื่องเดียวกัน
 4. Mac first-run Yes/No ผ่านกับผู้กำกับ SHA-256 ของ projects และ Shared Library 796 ไฟล์ตรงต้นฉบับ [rollback รอบล่าสุด](benchmarks/A5_MAC_ROLLBACK_FINAL.json) ผ่านสลับบิลด์ 5 ครั้งพร้อมกู้ draft ที่เกิดจากการจำลอง save ล้มเหลว [package](benchmarks/A5_PACKAGE_FINAL.json) ผ่าน และ [desktop export/recovery](benchmarks/A5_EXPORT_FINAL_darwin.json) ผ่าน 5 profiles ทั้ง software/hardware และ ProRes LT [Chrome draft scan](benchmarks/A5_CHROME_DRAFT_SCAN.json) คัดลอกฐาน Session Storage ของ Default ที่มีร่องรอย key เดิม พบ live draft key 0 รายการ ยังไม่ได้เปิด Chrome session เก่าหรือกู้จากไฟล์ประวัติ ตรวจให้เจ้าของยืนยันก่อนติดตั้งทับแอปใน Applications
 5. [Windows kit](DESKTOP_RUNBOOK.md#windows-test-kit--prepared-awaiting-windows) รอเครื่อง Windows จริง ใช้ npm run desktop:windows ตรวจแพ็กเกจ Direct3D และ fallback ตามเกณฑ์ A.5.8
-6. ยังพัก Phase B จนผ่าน A.5.8 หรือผู้กำกับอนุมัติแยกการตรวจรับ Mac กับ Windows ตามแผน [Shooting](SHOOTING_PLAN.md)
+6. ยังพัก Phase B จนผ่าน A.5.8 ฝั่ง Mac ตามมติผู้กำกับ 21 ธ.ค. 2026 Windows ตรวจรับแยก ตามแผน [Shooting](SHOOTING_PLAN.md)
 
 ## คำสั่งตั้งต้นบน Mac
 
