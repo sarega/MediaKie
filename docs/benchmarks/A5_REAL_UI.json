@@ -1,0 +1,13 @@
+{
+  "platform": "darwin",
+  "osRelease": "24.6.0",
+  "architecture": "arm64",
+  "cpu": "Apple M1",
+  "memoryBytes": 8589934592,
+  "importedProjects": 1,
+  "originalClips": 2,
+  "uiRestarts": 4,
+  "finalSequence": "main",
+  "draftRecoveredAfterFailedSave": true,
+  "sourceUnchanged": true
+}

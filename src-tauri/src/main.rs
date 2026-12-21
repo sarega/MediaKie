@@ -98,11 +98,44 @@ fn launch(runtime: &Path, home: &Path, port: u16, lock: File) -> io::Result<(Ser
 fn main() {
     let smoke = std::env::args_os().any(|arg| arg == "--smoke-test");
     let endurance = smoke && std::env::args_os().any(|arg| arg == "--endurance");
-    let sandbox = std::env::temp_dir().join(format!("mk-smoke-{}", std::process::id()));
+    let smoke_home = if smoke {
+        std::env::args_os()
+            .position(|arg| arg == "--smoke-home")
+            .and_then(|index| std::env::args_os().nth(index + 1))
+            .map(|arg| {
+                let path = fs::canonicalize(arg).expect("Smoke workspace must already exist");
+                let root = fs::canonicalize(std::env::temp_dir()).expect("Missing temp directory");
+                assert!(
+                    path.parent() == Some(root.as_path())
+                        && path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("mk-ui-")),
+                    "Smoke workspace must be a dedicated mk-ui-* directory in the system temp folder"
+                );
+                path
+            })
+    } else {
+        None
+    };
+    let preserve_smoke = smoke_home.is_some();
+    let sandbox = smoke_home
+        .unwrap_or_else(|| std::env::temp_dir().join(format!("mk-smoke-{}", std::process::id())));
     let workspace = sandbox.clone();
+    let smoke_port = if smoke {
+        std::env::args_os()
+            .position(|arg| arg == "--smoke-port")
+            .and_then(|index| std::env::args_os().nth(index + 1))
+            .map(|arg| {
+                arg.to_string_lossy()
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|port| *port >= 1024)
+                    .expect("Invalid smoke port")
+            })
+    } else {
+        None
+    };
     let mut context = tauri::generate_context!();
     let port = if smoke {
-        std::net::TcpListener::bind(("127.0.0.1", 0))
+        std::net::TcpListener::bind(("127.0.0.1", smoke_port.unwrap_or(0)))
             .unwrap()
             .local_addr()
             .unwrap()
@@ -141,7 +174,7 @@ fn main() {
                 bundled
             };
             let home = if smoke {
-                fs::create_dir(&workspace)?;
+                fs::create_dir_all(&workspace)?;
                 let handle = app.handle().clone();
                 thread::spawn(move || {
                     thread::sleep(Duration::from_secs(if endurance { 2100 } else { 300 }));
@@ -166,7 +199,7 @@ fn main() {
                     eprintln!("Import stopped {error}");
                 }
                 drop(lock);
-                if smoke {
+                if smoke && !preserve_smoke {
                     let _ = fs::remove_dir_all(&home);
                 }
                 std::process::exit(if result.is_ok() { 0 } else { 1 });
@@ -241,7 +274,7 @@ fn main() {
         if matches!(event, tauri::RunEvent::Exit) {
             if let Some(state) = handle.try_state::<Mutex<Option<Service>>>() {
                 state.lock().unwrap().take();
-                if smoke {
+                if smoke && !preserve_smoke {
                     let _ = fs::remove_dir_all(&sandbox);
                 }
             }
