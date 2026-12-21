@@ -341,6 +341,7 @@ try {
           ';window.nativeTest=' +
           (process.argv.includes('--native') || nativeOverlap) +
           ';window.transportTest=' + transport +
+          ';window.trimGesture=' + process.argv.includes('--trim-gesture') +
           ';window.editorTest=' +
           (material || process.argv.includes('--editor')) +
           ';window.material=' + material +

@@ -66,6 +66,13 @@
 - [Export isolation](benchmarks/A5_OVERLAP_GUIDES_EXPORT.json) เพิ่มแผน 10 tracks รวม 2 motion regions ที่ซ้อนกันก่อน export 24/25/30 fps preview เดิมยังใช้ได้ บันทึกเปิดใหม่และ hash decoded picture/audio ตรงทั้งหมด
 - ผลนี้ยืนยันเส้นทาง Native ที่เปิดอัตโนมัติบน Mac กับ fixture H.264/AAC, mixed fps และ 2/3 concurrent motion guides. ยังไม่ได้ยืนยันทุก codec/all 8 lanes, physical display/audio และ Windows/WebView fallback
 
+### 22 ธ.ค. 2026 • Trim → Play (ทดลองอีกครั้ง)
+
+- บนโค้ด `53409a2` เพิ่มการเตรียมเฟรมระหว่างลาก in-point ของคลิปแรก เมื่อ timeline หยุดที่ 0, native straight cuts และไม่มี Auto Match ที่ต้องคำนวณ แสดง preview หลังตำแหน่งลากนิ่ง 45 ms โดยไม่แก้ sequence/history จนกว่าจะปล่อยเมาส์ การยกเลิกคืน monitor ตามรายการเดิม
+- ใช้ `MK_REPORT=... node scripts/desktop/baseline.mjs --editor --profile --trim-gesture` บนสำเนาแอป Mac แยก fixture H.264/AAC สองคลิป 30 fps ลากด้วย PointerEvent ที่ zoom หนึ่งเฟรม หยุดที่ตำแหน่งใหม่ 200 ms แล้วปล่อยและกด Play ในรอบ paint ถัดไป วัดจาก Play ถึง native PTS ที่ขยับเกิน 0.01 s จำนวน 20 รอบ [ก่อน](benchmarks/A5_TRIM_GESTURE_BASELINE.json) median/p95 178/201 ms [หลัง](benchmarks/A5_TRIM_GESTURE_FINAL.json) 119/141 ms; ปล่อยเมาส์ถึงเฟรม 125/150 ms หลังแก้ ผ่านเงื่อนไขไม่มี commit ระหว่างลากและยกเลิกแล้ว sequence เดิม
+- การทดสอบเดิมแบบแก้ in-point ทันทีโดยไม่มีการลาก `--editor --profile` [ก่อน](benchmarks/A5_TRIM_IMMEDIATE_BASELINE.json) median/p95 145/168 ms [หลัง](benchmarks/A5_TRIM_IMMEDIATE_FINAL.json) 144/153 ms ยังเหนือเป้า p95 150 ms ความต่างรอบนี้มีความแปรปรวน และเส้นทางนี้ไม่มีการ predecode ระหว่างลาก การตรวจรับ Trim → Play ทั้งหมดจึงยังไม่ปิดจากผล gesture เพียงอย่างเดียว
+- ผลวัดผ่านการ polling native PTS ใน fixture app สำเนา และทดสอบ overlay/direct/proxy fallback ต่อท้าย ยังไม่ได้วัดภาพบนจอจริงหรือการลากทุกประเภทในโปรเจกต์ผลิตจริง
+
 ### จุดคืนงานในเครื่อง 20 ธันวาคม 2026
 
 - ecd9247 เก็บตัวแอป Rust/Tauri, ระบบเล่น Live, ตัวเล่น Mac, ภาพย่อ, การส่งออกและชุดทดสอบ ใช้ผลวัดจาก [M1 8 GB, macOS 15.7.7](benchmarks/A5_BASELINE.md) ซึ่งรวมการทดลองระหว่างพัฒนา ตัวเลขจากรุ่นก่อนเก็บแยกไว้

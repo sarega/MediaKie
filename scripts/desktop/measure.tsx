@@ -59,9 +59,9 @@ function sequence(n: number): ProductionSequence {
     clips: Array.from({ length: n }, (_, i) => ({ id: 'c' + i, assetId: asset.id, start: 0, end: 15, volume: 1 })),
   };
 }
-function show(q: ProductionSequence) {
+function show(q: ProductionSequence, onChange: (next: ProductionSequence) => void = () => {}) {
   flushSync(() =>
-    root.render(<SequenceEditor key={String(q.clips.length)} {...fixture} sequence={q} onChange={() => {}} />),
+    root.render(<SequenceEditor key={String(q.clips.length)} {...fixture} sequence={q} onChange={onChange} />),
   );
 }
 function input(name: string, value: number) {
@@ -149,7 +149,10 @@ async function editorTest() {
   if ((window as any).material) for (const clip of q.clips) clip.end = 9;
   const click = (name: string) => (query('[aria-label="' + name + '"]') as HTMLElement).click();
   const native = () => query('[data-testid="mac-monitor"]') as HTMLElement | null;
-  show(q);
+  let current = q;
+  const update = (next: ProductionSequence) => { current = next; show(next, update); };
+  const gesture = Boolean((window as any).trimGesture);
+  show(q, gesture ? update : undefined);
   await sleep(250);
   if (query('[aria-label="Native Mac video monitor"]')?.getAttribute('aria-checked') !== 'true')
     click('Native Mac video monitor');
@@ -176,15 +179,41 @@ async function editorTest() {
     document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) !== native()
   )
     throw Error('Monitor obscured');
+  if (gesture) {
+    (Array.from(document.querySelectorAll('button')).find(b => b.textContent === '1 frame') as HTMLElement).click();
+    await paint();
+  }
   for (let i = 0; i < 20; i++) {
     metrics.step = 'native UI ' + i;
     input('Timeline playhead', 0);
     await paint();
     const edit = structuredClone(q);
     edit.clips[0].start = (12 + i) / 30;
-    const since = now();
-    show(edit);
-    await paint();
+    let since = now();
+    if (gesture) {
+      const clip = query('[aria-label^="Select clip 1:"]') as HTMLElement;
+      clip.click();
+      await paint();
+      const handle = query('[aria-label^="Drag trim start"]') as HTMLElement;
+      if (!handle) throw Error('Trim handle unavailable');
+      const zoom = (parseFloat(clip.style.width) + 2) / (current.clips[0].end - current.clips[0].start);
+      const dx = (edit.clips[0].start - current.clips[0].start) * zoom;
+      handle.setPointerCapture = () => {};
+      handle.hasPointerCapture = () => true;
+      const pointer = (type: string, x: number) => handle.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0, clientX: x }));
+      const before = current;
+      pointer('pointerdown', 100);
+      pointer('pointermove', 100 + dx);
+      await sleep(200);
+      if (current !== before) throw Error('Trim committed during drag');
+      since = now();
+      pointer('pointerup', 100 + dx);
+      await paint();
+      if (Math.abs(current.clips[0].start - edit.clips[0].start) > 0.0001) throw Error('Trim did not commit');
+    } else {
+      show(edit);
+      await paint();
+    }
     native()!.removeAttribute('data-pts');
     const t = now();
     click('Play timeline');
@@ -202,6 +231,23 @@ async function editorTest() {
     click('Pause timeline');
     await paint();
     await sleep(80);
+  }
+  if (gesture) {
+    metrics.step = 'cancel trim';
+    input('Timeline playhead', 0);
+    await paint();
+    const before = current;
+    const handle = query('[aria-label^="Drag trim start"]') as HTMLElement;
+    handle.setPointerCapture = () => {};
+    handle.hasPointerCapture = () => true;
+    const pointer = (type: string, x: number) => handle.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0, clientX: x }));
+    pointer('pointerdown', 100);
+    pointer('pointermove', 260);
+    await sleep(200);
+    pointer('pointercancel', 260);
+    await paint();
+    if (current !== before || !native()) throw Error('Cancelled trim changed the timeline');
+    Object.assign(metrics, { trimDragDwellMs: 200, noCommitDuringDrag: true, cancelPreservedTimeline: true });
   }
   show({ ...q, overlays: [{ ...q.clips[0], id: 'ov', offset: 1, end: 3, opacity: 0.5 }] });
   await paint();

@@ -318,6 +318,14 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   useEffect(()=>{setSceneResults({});setSceneStatus('');setAnalyzing(false);return()=>sceneRequest.current?.abort();},[projectId]);
   const trimDrag=useRef<{x:number;scroll:number}|null>(null);
   const [trimGuide,setTrimGuide]=useState<number|null>(null);
+  const trimPreviewTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
+  const [trimPreview,setTrimPreview]=useState<{signature:string;projectId:string;recipe:string;duration:number}|null>(null);
+  const clearTrimPreview=()=>{
+    if(trimPreviewTimer.current!==null)clearTimeout(trimPreviewTimer.current);
+    trimPreviewTimer.current=null;
+    setTrimPreview(null);
+  };
+  useEffect(()=>()=>{if(trimPreviewTimer.current!==null)clearTimeout(trimPreviewTimer.current);},[]);
   const generation=useRef(0);
   const previewEpoch=useRef(0);
   const activePreview=useRef('');
@@ -496,6 +504,26 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const nativeRecipe=React.useMemo(()=>mac&&direct?nativeSegments(matched.layers,sequence.fps,sequence.ratio):null,[mac,direct,matched.layers,sequence.fps,sequence.ratio]);
   const useNative=nativeOverride??(mac&&sequence.clips.length>1&&!!nativeRecipe);
   const native=editorActive&&useNative&&nativeRecipe&&!nativeFailure;
+  // For a paused straight-cut head trim, decode the prospective in-point
+  // while the pointer settles. The timeline itself is committed only on release.
+  const canPreviewHeadTrim=!!native&&!playing&&!shooting&&!libraryPreview&&!canvasEditMode&&previewMode==='timeline'&&playhead===0&&
+    nativeRecipe?.every(segment=>!('style' in segment))&&!directPlan.layers.some(layer=>layer.match);
+  const activeTrimPreview=canPreviewHeadTrim&&trimPreview?.signature===signature&&trimPreview.projectId===projectId?trimPreview:null;
+  const previewHeadTrim=(clip:SequenceClip,next:SequenceClip)=>{
+    if(trimPreviewTimer.current!==null)clearTimeout(trimPreviewTimer.current);
+    trimPreviewTimer.current=null;
+    if(!canPreviewHeadTrim||sequence.clips[0]?.id!==clip.id)return;
+    if(next.start===clip.start){setTrimPreview(null);return;}
+    trimPreviewTimer.current=setTimeout(()=>{
+      trimPreviewTimer.current=null;
+      const candidate={...sequence,clips:sequence.clips.map(item=>item.id===clip.id?next:item)};
+      if(!preservesLockedClips(sequence.clips,candidate.clips,sequence.fps)){setTrimPreview(null);return;}
+      const plan=directPlaybackPlan(candidate,assets);
+      const segments=!plan.fallback&&!plan.layers.some(layer=>layer.match)?nativeSegments(plan.layers,sequence.fps,sequence.ratio):null;
+      if(!segments||segments.some(segment=>'style' in segment)){setTrimPreview(null);return;}
+      setTrimPreview({signature,projectId,recipe:JSON.stringify(segments),duration:timelineTotalDuration(candidate)});
+    },45);
+  };
   const readyPreview=!direct&&previewJob?.status==='completed'&&previewJob.signature===previewSignature&&!previewContractError(previewJob,sequence,outputDuration);
   scrubTarget.current=timelineFrame?.sourceTime||0;
   useEffect(()=>{
@@ -1281,10 +1309,11 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       return <button key={edge} type="button" aria-label={`Drag trim ${edge} (arrow keys adjust one frame)`}
         className="absolute inset-y-2 z-[21] w-2 cursor-ew-resize touch-none rounded bg-white/80 hover:bg-white focus-visible:bg-white"
         style={{left:boundary-(edge==='end'?8:0)}}
-        onPointerDown={e=>{if(e.button!==0)return;e.currentTarget.setPointerCapture(e.pointerId);trimDrag.current={x:e.clientX,scroll:scroll()};setTrimGuide(boundary);}}
-        onPointerMove={e=>{const drag=trimDrag.current;if(!drag||!e.currentTarget.hasPointerCapture(e.pointerId))return;const next=trimClip(clip,edge,clip[edge]+(e.clientX-drag.x+scroll()-drag.scroll)/zoom*clipSpeed(clip),sourceDuration,sequence.fps);setTrimGuide(boundary+(next[edge]-clip[edge])/clipSpeed(clip)*zoom);}}
-        onPointerUp={e=>{const drag=trimDrag.current;if(!drag||!e.currentTarget.hasPointerCapture(e.pointerId))return;trimDrag.current=null;setTrimGuide(null);const dx=e.clientX-drag.x+scroll()-drag.scroll;if(dx)apply(dx/zoom);}}
-        onLostPointerCapture={()=>{trimDrag.current=null;setTrimGuide(null);}}
+        onPointerDown={e=>{if(e.button!==0)return;e.currentTarget.setPointerCapture(e.pointerId);trimDrag.current={x:e.clientX,scroll:scroll()};clearTrimPreview();setTrimGuide(boundary);}}
+        onPointerMove={e=>{const drag=trimDrag.current;if(!drag||!e.currentTarget.hasPointerCapture(e.pointerId))return;const next=trimClip(clip,edge,clip[edge]+(e.clientX-drag.x+scroll()-drag.scroll)/zoom*clipSpeed(clip),sourceDuration,sequence.fps);setTrimGuide(boundary+(next[edge]-clip[edge])/clipSpeed(clip)*zoom);if(edge==='start')previewHeadTrim(clip,next);}}
+        onPointerUp={e=>{const drag=trimDrag.current;if(!drag||!e.currentTarget.hasPointerCapture(e.pointerId))return;trimDrag.current=null;setTrimGuide(null);clearTrimPreview();const dx=e.clientX-drag.x+scroll()-drag.scroll;if(dx)apply(dx/zoom);}}
+        onLostPointerCapture={()=>{trimDrag.current=null;setTrimGuide(null);clearTrimPreview();}}
+        onPointerCancel={()=>{trimDrag.current=null;setTrimGuide(null);clearTrimPreview();}}
         onKeyDown={e=>{if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;e.preventDefault();apply((e.key==='ArrowLeft'?-1:1)/sequence.fps);}}
       />;
     });
@@ -1939,7 +1968,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     {/* Center Monitor + Transport Bar */}
     <section data-testid="editor-preview-panel" className="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5" style={panelLayout.stacked?{height:panelLayout.upperHeight,flex:'none'}:undefined}>
       <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-neutral-800/90 bg-black">
-        {shooting&&!libraryPreview?refs.monitor:libraryPreview?<div className="flex h-full min-h-0 w-full flex-col" data-testid="library-source-preview"><div className="flex items-center justify-between gap-2 bg-neutral-900 px-3 py-1.5 text-xs"><span className="truncate font-medium">Source · {libraryPreview.name}</span><button type="button" className={button} onClick={()=>{setLibraryPreview(null);setPreviewMode('timeline');}}>Back to timeline</button></div>{libraryPreview.kind==='image'?<img src={libraryPreview.url} alt={libraryPreview.name} className="min-h-0 w-full flex-1 object-contain"/>:libraryPreview.kind==='audio'?<audio key={libraryPreview.id} src={libraryPreview.url} controls className="m-auto w-full max-w-md"/>:<video key={libraryPreview.id} src={libraryPreview.url} controls playsInline preload="metadata" className="min-h-0 w-full flex-1 object-contain" onError={()=>setPreviewError('Cannot play this source. Check that the media file is available.')}/>}</div>:previewMode==='timeline' ? native&&!canvasEditMode?<MacMonitor recipe={JSON.stringify(nativeRecipe)} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={playhead} duration={duration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={reason=>{setPlaying(false);setNativeFailure(reason);}}/>:direct&&!canvasEditMode?<DirectMonitor layers={matched.layers} time={playhead} playing={playing} fps={sequence.fps} duration={duration} ratio={sequence.ratio} tick={setPlayhead} end={()=>setPlaying(false)} fail={reason=>{setPlaying(false);setDirectFailure(reason);}}/>:(readyPreview&&!canvasEditMode)?<div className="relative h-full min-h-0 w-full">
+        {shooting&&!libraryPreview?refs.monitor:libraryPreview?<div className="flex h-full min-h-0 w-full flex-col" data-testid="library-source-preview"><div className="flex items-center justify-between gap-2 bg-neutral-900 px-3 py-1.5 text-xs"><span className="truncate font-medium">Source · {libraryPreview.name}</span><button type="button" className={button} onClick={()=>{setLibraryPreview(null);setPreviewMode('timeline');}}>Back to timeline</button></div>{libraryPreview.kind==='image'?<img src={libraryPreview.url} alt={libraryPreview.name} className="min-h-0 w-full flex-1 object-contain"/>:libraryPreview.kind==='audio'?<audio key={libraryPreview.id} src={libraryPreview.url} controls className="m-auto w-full max-w-md"/>:<video key={libraryPreview.id} src={libraryPreview.url} controls playsInline preload="metadata" className="min-h-0 w-full flex-1 object-contain" onError={()=>setPreviewError('Cannot play this source. Check that the media file is available.')}/>}</div>:previewMode==='timeline' ? native&&!canvasEditMode?<MacMonitor recipe={activeTrimPreview?.recipe??JSON.stringify(nativeRecipe)} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={playhead} duration={activeTrimPreview?.duration??duration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={reason=>{setPlaying(false);setNativeFailure(reason);}}/>:direct&&!canvasEditMode?<DirectMonitor layers={matched.layers} time={playhead} playing={playing} fps={sequence.fps} duration={duration} ratio={sequence.ratio} tick={setPlayhead} end={()=>setPlaying(false)} fail={reason=>{setPlaying(false);setDirectFailure(reason);}}/>:(readyPreview&&!canvasEditMode)?<div className="relative h-full min-h-0 w-full">
           <video key={previewJob.id} ref={player} data-testid="sequence-player" className="h-full min-h-0 w-full object-contain" controls playsInline preload="auto" src={previewJob.url}
           onLoadedMetadata={event=>{const media=event.currentTarget;
             if(player.current!==media||previewInput.current.signature!==previewSignature){media.pause();return;}
