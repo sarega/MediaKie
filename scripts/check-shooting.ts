@@ -1,3 +1,4 @@
+import { guideRecipe } from '../src/models/macMonitor';
 import assert from 'node:assert/strict';
 import { emptyStudio, studioAssetIds, type ProductionAsset } from '../src/models/assets';
 import {
@@ -57,6 +58,18 @@ for (const fps of [24, 25, 30] as const) {
   track('A', 0, 120);
   track('B', 120, 240);
   const guide = track('Motion', 115, 125).regions[0];
+  const media = new Map(assets.map(a => [a.id, {...a, url:a.url+'.mp4'}]));
+  const native = () => guideRecipe(p, media, 125, '16:9');
+  assert.equal(guideRecipe(p, media, 300, '16:9'), null);
+  assert.equal(JSON.parse(native()!)[0].offset,115);
+  david.solo=true;
+  assert.equal(native(),null);
+  david.solo=false;
+  const overlap = track('second',115,125,{...guide,id:'duplicate'});
+  assert.equal(native(),null);
+  overlap.mute=true;
+  assert.ok(native());
+  p.tracks.pop();
   p.defaults = { lens: 50 };
   track('lens', 0, 0, { kind: 'settings', id: '85', inFrame: 120 * fps, outFrame: 130 * fps, values: { lens: 85 } });
   const glass = track('glass', 0, 0, {

@@ -341,6 +341,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const selected = selectedTitle ? undefined : (allClips.find(clip=>clip.id===previewId) ?? sequence.clips[0] ?? sequence.audio[0]);
   const preview = assets.find(asset=>asset.id===selected?.assetId);
   const [shooting,setShooting]=useState(startShooting);
+  const [nativeGuideEnabled,setNativeGuideEnabled]=useState(true);
   const [guidePlaying,setGuidePlaying]=useState(false);
   const plan=React.useMemo(()=>sequence.shooting??emptyPlan(sequence.fps),[sequence.shooting,sequence.fps]);
   const showInspector=shooting||Boolean(libraryPreview||(inspectorOpen&&(rightPanelMode==='ai-gen'||selected||selectedTitle)));
@@ -642,7 +643,14 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     }catch(e:any){if(current()){setPreviewError(e.message);setPreviewJob(null);autoplay.current=false;setWaitingToPlay(false);}}
     finally{if(current()){pendingJob.current='';activePreview.current='';setPreparing(false);}}
   };
-  const refs=useShootingTracks({enabled:shooting,plan,assets,sheets,zoom,time:playhead,running:guidePlaying,seek:t=>seek(t,true),
+  const refs=useShootingTracks({enabled:shooting,plan,assets,sheets,zoom,time:playhead,running:guidePlaying,
+    clock:mac&&nativeGuideEnabled&&editorActive&&!libraryPreview?{duration,ratio:sequence.ratio,
+      tick:(time:number)=>{
+        const t=Math.min(duration,Math.floor(time*sequence.fps+1e-6)/sequence.fps);
+        setPlayhead(t);
+        const el=timelineScroll.current;
+        if(el&&t*zoom>el.scrollLeft+el.clientWidth)el.scrollLeft=t*zoom-el.clientWidth/4;
+      },end:()=>setGuidePlaying(false)}:undefined,seek:t=>seek(t,true),
     save:shooting=>{setLibraryPreview(null);commit({...sequence,shooting});},snap:snapEnabled,targets:snapTargetsFor,
     attach:id=>{const item=sharedAssets.find(a=>a.id===id);return item?attachSharedAsset(item):Promise.resolve(null);}});
   const firstShooting=useRef(true);
@@ -655,7 +663,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     setShooting(next);
   };
   useEffect(()=>{
-    if(!guidePlaying)return;
+    if(!guidePlaying||refs.nativeGuides)return;
     const requested=performance.now(),from=playhead;
     const master=editorRoot.current?.querySelector<HTMLVideoElement>('video[data-guide-start][data-guide-audio]') ??
       editorRoot.current?.querySelector<HTMLVideoElement>('video[data-guide-start]');
@@ -683,7 +691,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     };
     raf=requestAnimationFrame(tick);
     return ()=>cancelAnimationFrame(raf);
-  },[guidePlaying,duration,sequence.fps,zoom]);
+  },[guidePlaying,refs.nativeGuides,duration,sequence.fps,zoom]);
   useEffect(()=>{if(!editorActive||libraryPreview)setGuidePlaying(false);},[editorActive,libraryPreview]);
   const playTimeline=async()=>{
     if(shooting){
@@ -2164,7 +2172,8 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           <button type="button" className={button} aria-label="Next frame" aria-keyshortcuts="ArrowRight" title="Next frame (→)" onClick={()=>{player.current?.pause();seek(playhead+1/sequence.fps,true);}}>+1</button>
         </div>
         <div className="flex items-center gap-2">
-          {shooting?<span className="text-teal-300">Reference preview</span>:<>
+          {shooting?<><span className="text-teal-300">{refs.nativeGuides?'AVFoundation':guidePlaying?'WebView':'Reference preview'}</span>
+          {mac&&<><span>Native guides β</span><ToggleSwitch label="Native guides" checked={nativeGuideEnabled} onChange={setNativeGuideEnabled}/></>}</>:<>
           {desktop&&<><span>Live</span><ToggleSwitch label="Live timeline preview" checked={directEnabled} onChange={v=>{cancelPreview();player.current?.pause();setPlaying(false);setDirectFailure('');setDirectEnabled(v);}}/>
           {direct&&matched.error&&<span role="status">Auto Match unavailable in Live</span>}
           {mac&&direct&&<><span>AVFoundation β</span><ToggleSwitch label="Native Mac video monitor" checked={useNative} onChange={v=>{setPlaying(false);setNativeFailure('');setNativeOverride(v);}}/>

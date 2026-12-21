@@ -119,3 +119,28 @@ export function nativeSegments(layers: PlaybackLayer[], fps: number, ratio: stri
   }
   return clips;
 }
+
+import type { ShootingPlan } from './shooting';
+import type { ProductionAsset } from './assets';
+
+// One native surface can show one motion tile at a time. Keep the WebView
+// transport for plans with simultaneous videos or a tail beyond the last cue.
+export function guideRecipe(plan: ShootingPlan, assets: Map<string, ProductionAsset>, duration: number, ratio: string) {
+  const layers: PlaybackLayer[] = [];
+  const solo = plan.tracks.some(t => t.solo);
+  for (const track of plan.tracks) {
+    if (track.mute || (solo && !track.solo)) continue;
+    for (const r of track.regions) {
+      if (r.kind !== 'media' || r.sourceDuration === undefined) continue;
+      const source = assets.get(r.assetIds[0]);
+      if (!source || r.assetIds.length !== 1 || layers.length >= 300) return null;
+      const at = r.inFrame / plan.fps, end = r.outFrame / plan.fps;
+      if (source.kind === 'video' && layers.some(l => l.source.kind === 'video' && l.end > at && l.at < end)) return null;
+      layers.push({id:r.id, source, at, end, incoming:0, outgoing:0, volume:1, opacity:1, z:0,
+        clip:{id:r.id, assetId:source.id, start:r.sourceIn, end:r.sourceIn + (end-at), volume:1}});
+    }
+  }
+  if (!layers.some(l => l.end >= duration - 1e-6)) return null;
+  const segments = nativeSegments(layers, plan.fps, ratio);
+  return segments ? JSON.stringify(segments) : null;
+}

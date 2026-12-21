@@ -1,6 +1,7 @@
 import React, { useLayoutEffect, useRef } from 'react';
 import { macMonitor } from '../models/macMonitor';
 type Props = {
+  guide?: boolean;
   recipe: string;
   ratio: string;
   duration: number;
@@ -77,9 +78,14 @@ export function MacMonitor(props: Props) {
             }
             opened = true;
           }
+          const probe = current.current.guide && (window as any).guides;
+          if (probe && (op === 'open' || op === 'status')) data.fixture = true;
           const state = await call(op, data);
           if (closed || generation !== epoch || request !== seekId) return;
           if (op === 'status' && state.pts >= 0 && view.isConnected) {
+            if (probe && state.rgb && state.label !== undefined && state.label >= 0) {
+              view.dataset.sample = JSON.stringify([state.time, state.pts, ...state.rgb]);
+            }
             view.dataset.pts = String(state.pts);
             if (state.profile) view.dataset.profile = JSON.stringify(state.profile);
           }
@@ -104,7 +110,9 @@ export function MacMonitor(props: Props) {
         });
     };
     const layout = () => {
-      const bounds = view.getBoundingClientRect();
+      const anchor = current.current.guide ? view.parentElement?.querySelector<HTMLElement>('[data-native-guide]') ?? view : view;
+      const bounds = anchor.getBoundingClientRect();
+      const container = anchor.parentElement?.parentElement?.getBoundingClientRect();
       const [a, b] = current.current.ratio.split(':').map(Number);
       const w = Math.min(bounds.width, (bounds.height * a) / b),
         h = (w * b) / a;
@@ -118,7 +126,8 @@ export function MacMonitor(props: Props) {
         y >= 0 &&
         x + w <= innerWidth + 1 &&
         y + h <= innerHeight + 1 &&
-        view === document.elementFromPoint(x + w / 2, y + h / 2) &&
+        (!current.current.guide || (container && y >= container.top && y+h <= container.bottom && x >= container.left && x+w <= container.right)) &&
+        anchor === document.elementFromPoint(x + w / 2, y + h / 2) &&
         !document.querySelector('[role="dialog"][aria-modal="true"]') &&
         !Array.from(document.querySelectorAll('[data-monitor-popup]:not(.hidden)')).some(menu => {
           const box = menu.getBoundingClientRect();
@@ -128,6 +137,7 @@ export function MacMonitor(props: Props) {
       const key = JSON.stringify(frame);
       if (rect !== key) {
         rect = key;
+        if (current.current.guide && (window as any).guides) view.dataset.rect = key;
         send('rect', frame);
       }
     };
@@ -180,5 +190,6 @@ export function MacMonitor(props: Props) {
   useLayoutEffect(() => {
     sync.current();
   }, [props.recipe, props.playing, props.time, props.ratio]);
+  if (props.guide) return <div hidden ref={panel} data-testid="mac-guide-monitor" />;
   return <div ref={panel} data-testid="mac-monitor" className="h-full w-full bg-black" />;
 }

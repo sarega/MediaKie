@@ -1,3 +1,5 @@
+import { guideRecipe } from '../models/macMonitor';
+import { MacMonitor } from './MacMonitor';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createLocalId } from '../lib/localId';
 import type { ProductionAsset, ReferenceSheet } from '../models/assets';
@@ -22,6 +24,7 @@ const input = 'min-h-8 min-w-0 w-full rounded-md border border-neutral-700 bg-ne
 const accent =
   'min-h-8 rounded-md bg-teal-300 px-2 text-xs font-semibold text-neutral-950 hover:bg-teal-200 disabled:opacity-40';
 type Props = {
+  clock?: { duration: number; ratio: string; tick: (time:number)=>void; end: ()=>void };
   enabled: boolean;
   plan: ShootingPlan;
   assets: ProductionAsset[];
@@ -157,6 +160,7 @@ function Guide({
 
 export function useShootingTracks({
   enabled,
+  clock,
   plan,
   assets,
   sheets,
@@ -182,6 +186,10 @@ export function useShootingTracks({
   const current = tracks.find((t) => t.id === selection.track) ?? tracks[0];
   const region = current?.regions.find((r) => r.id === selection.region);
   const byId = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
+  const [failed, setFailed] = useState('');
+  const recipe = useMemo(() => enabled && clock && !silent ? guideRecipe(plan, byId, clock.duration, clock.ratio) : null,
+    [enabled, plan, byId, clock?.duration, clock?.ratio, silent]);
+  const nativeGuides = running && !!recipe && recipe !== failed;
   const index = useMemo(() => indexPlan(plan), [plan]);
   const active = index.resolveAt(enabled ? frame : -1);
   const [showRange, setShowRange] = useState(false);
@@ -343,7 +351,7 @@ export function useShootingTracks({
     fromBin: (id: string) => void place(id, frame),
     canSplit: region && !current.locked && frame > region.inFrame && frame < region.outFrame,
   };
-  if (!enabled) return { ...actions, labels: null, lanes: null, monitor: null, inspector: null };
+  if (!enabled) return { ...actions, nativeGuides, labels: null, lanes: null, monitor: null, inspector: null };
   const labels = (
     <>
       {tracks.map((t) => (
@@ -501,7 +509,7 @@ export function useShootingTracks({
       </div>
     </>
   );
-  const upcoming = running ? index.resolveAt(frame + fps).bindings.filter(b =>
+  const upcoming = running && !nativeGuides ? index.resolveAt(frame + fps).bindings.filter(b =>
     b.region.kind === 'media' && b.region.sourceDuration !== undefined && b.region.inFrame > frame
   ).slice(0, 4) : [];
   const monitor = (
@@ -509,6 +517,8 @@ export function useShootingTracks({
       className="studio-scroll flex h-full w-full flex-wrap content-start justify-center gap-2 overflow-auto bg-neutral-950 p-2"
       data-testid="shooting-monitor"
     >
+      {nativeGuides && clock && recipe && <MacMonitor {...clock} guide recipe={recipe} time={time} fps={fps}
+        playing={running} fail={()=>setFailed(recipe)} />}
       {!active.bindings.length && (
         <div className="self-center text-center text-sm text-neutral-400">
           No references at {timelineTimecode(time, fps)}
@@ -532,12 +542,13 @@ export function useShootingTracks({
               style={{
                 display: r.inFrame > frame ? 'none' : undefined,
                 width: active.bindings.length === 1 && r.assetIds.length === 1 ? '100%' : '46%',
-                height: active.bindings.length > 2 ? '45%' : '94%',
+                height: nativeGuides && active.bindings.length > 4 ? '29%' : active.bindings.length > 2 ? '45%' : '94%',
               }}
             >
               {a?.kind === 'image' ? (
                 <img src={a.url} className="h-full w-full object-contain" alt={a.name} />
               ) : (
+                nativeGuides ? (a?.kind === 'video' && <div data-native-guide style={{width:'100%',height:'calc(100% - 32px)',alignSelf:'flex-start'}} />) :
                 a && <Guide asset={a} at={r.inFrame > frame ? r.sourceIn : b.sourceIn} running={running && r.inFrame <= frame} muted={silent} />
               )}
               <span className="absolute bottom-1 left-1 max-w-full truncate rounded bg-black/80 px-2 py-1 text-xs text-white">
@@ -822,5 +833,5 @@ export function useShootingTracks({
       <Seconds label="Playhead (s)" frames={frame} fps={fps} change={(n) => seek(n / fps)} />
     </aside>
   );
-  return { ...actions, labels, lanes, monitor, inspector };
+  return { ...actions, nativeGuides, labels, lanes, monitor, inspector };
 }

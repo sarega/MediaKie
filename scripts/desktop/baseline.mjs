@@ -15,6 +15,38 @@ const browser =
   process.env.CHROME_BIN ||
   (platform() === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'chromium');
 let server, chrome, socket;
+async function measureDialogue(summary, dist) {
+  const probe = join(dir, 'guide-probe'), recipe = join(dir, 'recipe.json'), pcm = join(dir, 'mix.pcm');
+  await exec('clang', ['-fobjc-arc','-fblocks','-Wno-deprecated-declarations','-O2',
+    'src-tauri/native/audio-probe.m','src-tauri/native/compositor.m',
+    ...['Foundation','AVFoundation','CoreMedia','CoreVideo','CoreGraphics','CoreImage','Metal','AudioToolbox']
+      .flatMap(n=>['-framework',n]),'-o',probe]);
+  const clips = summary.clips.map(c => {
+    if (!['fixture.mp4','voice.m4a','bed.m4a'].includes(c.file)) throw Error('Unexpected fixture');
+    return {...c,file:join(dist,c.file)};
+  });
+  await writeFile(recipe,JSON.stringify(clips));
+  await exec(probe,[recipe,pcm]);
+  const samples=await readFile(pcm);
+  // 20 ms windows at 1 ms intervals. Require a sustained tone to reject clicks.
+  function voice(ms) {
+    let sin=0,cos=0;
+    for(let i=0;i<960;i++){
+      const sample=samples.readInt16LE(2*((ms-10)*48+i));
+      const phase=2*Math.PI*440*i/48000;
+      sin+=sample*Math.sin(phase);
+      cos+=sample*Math.cos(phase);
+    }
+    return Math.hypot(sin,cos)/480>10;
+  }
+  function edge(at,on) {
+    for(let t=at-200;t<=at+200;t++)
+      if(voice(t)===on && voice(t+25)===on && voice(t+50)===on)return t-at;
+    throw Error('Missing dialogue edge');
+  }
+  if(voice(124800)||!voice(127500)||voice(130200))throw Error('Bad dialogue tone');
+  summary.offlineVoice={startErrorMs:edge(125000,true),endErrorMs:edge(130000,false)};
+}
 async function json(path, init) {
   const res = await fetch(base + path, init);
   if (!res.ok) throw Error(path + ' ' + res.status + ' ' + (await res.text()).slice(0, 200));
@@ -263,11 +295,16 @@ try {
       .join('');
     if (code || !report) throw Error('Webview benchmark failed code=' + code + ' signal=' + signal);
     const data = JSON.parse(report);
+    if (guides && process.argv.includes('--native')) {
+      const s = data.summary;
+      if (!s.red || !s.blue || s.wrong || !s.visibleSamples) throw Error('Missing surface or incorrect guide frames');
+      await measureDialogue(s, dist);
+    }
     if (seam || guides) data.host = { os: [platform(), release(), arch()], cpu: cpus()[0]?.model, memory: totalmem() };
     if (endurance) data.hostRssKiBAt5sIntervals = rss;
     await writeFile(
       process.env.MK_REPORT ||
-        (guides ? 'docs/benchmarks/A5_GUIDES.json' : seam ? 'docs/benchmarks/A5_SEAM.json' : material ? 'docs/benchmarks/A5_MATERIAL.json' : profile
+        (guides ? (process.argv.includes('--native') ? 'docs/benchmarks/A5_NATIVE_GUIDES.json' : 'docs/benchmarks/A5_GUIDES.json') : seam ? 'docs/benchmarks/A5_SEAM.json' : material ? 'docs/benchmarks/A5_MATERIAL.json' : profile
           ? codecs
             ? 'docs/benchmarks/A5_SEEK_PROFILE.json'
             : 'docs/benchmarks/A5_PLAY_PROFILE.json'
