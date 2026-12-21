@@ -177,9 +177,17 @@ export function MacMonitor(props: Props) {
         playing = true;
         starting = true;
         send('play');
+        // A paused monitor may be waiting for its next 32 ms poll.
+        // Start observing immediately after the ordered play command.
+        if (timer) {
+          clearTimeout(timer);
+          timer = 0;
+          void poll();
+        }
       }
     };
     const poll = async () => {
+      timer = 0;
       if (closed) return;
       layout();
       if (playing || !view.dataset.pts) send('status');
