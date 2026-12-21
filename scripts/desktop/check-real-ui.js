@@ -38,7 +38,41 @@
       return;
     }
     await wait(() => selected.value === project && menu() && timeline(), 'copied project editor');
-    if (stage === 1) {
+    if ([6,7,8].includes(stage)) {
+      const mode = label => [...document.querySelectorAll('[aria-label="Editor mode"] button')].find(b => b.textContent === label);
+      const monitor = () => document.querySelector('[data-testid="shooting-monitor"]');
+      const muted = async () => (await production()).studio.sequence.shooting.tracks.find(t=>t.label==='David').mute;
+      if(await muted() !== (stage===7))throw Error('Unexpected David state on launch');
+      mode('Shooting').click();
+      await wait(monitor,'shooting monitor');
+      const input = document.querySelector('[aria-label="Timeline playhead"]');
+      const at = async (time,expected) => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,String(time));
+        input.dispatchEvent(new Event('input',{bubbles:true}));
+        await wait(()=>Number(input.value)===time && [...monitor().querySelectorAll('img')]
+          .filter(el=>el.complete && el.naturalWidth).map(el=>el.alt.replace('.png','')).join(',')===expected,
+          'reference images at '+time);
+      };
+      await at(119,stage===7?'Anna,A':'Anna,David,A');
+      if(stage!==8){
+        document.querySelector('button[title="David"]').click();
+        await wait(()=>document.querySelector('input[aria-label="Track name"]')?.value==='David','David selected');
+        const toggle = await wait(()=>document.querySelector('button[aria-label="Mute reference"]'),'mute reference');
+        toggle.click();
+        await wait(()=>toggle.getAttribute('aria-checked')===String(stage===6),'mute applied');
+        await wait(async()=>{
+          const warning=document.querySelector('p[role="alert"]');
+          if(warning)throw Error('Guide save warning '+warning.textContent.slice(0,140));
+          return await muted()===(stage===6);
+        },'saved track mute',12000);
+        await at(119,stage===6?'Anna,A':'Anna,David,A');
+      }
+      await at(120,'Anna,Mary,B');
+      await at(240,'Anna,A');
+      mode('Editing').click();
+      await wait(()=>!monitor() && clips(2) && mode('Editing').getAttribute('aria-pressed')==='true','editing restored');
+      report('DONE stage'+stage);
+    } else if (stage === 1) {
       const before = await production();
       await wait(() => clips(before.studio.sequence.clips.length), 'original timeline');
       menu().click();

@@ -172,7 +172,8 @@ async function editorTest() {
   metrics.done = true;
 }
 async function filmstripTest() {
-  const details = metrics as typeof metrics & { labels: number; mismatches: number; counters: Record<string, unknown> };
+  const details = metrics as typeof metrics & { labels: number; mismatches: number; sourceMismatches?: number; counters: Record<string, unknown> };
+  if ((window as any).uhdTiles) details.sourceMismatches = 0;
   details.labels = 0;
   details.mismatches = 0;
   details.counters = {};
@@ -214,6 +215,17 @@ async function filmstripTest() {
       const clip = (i * 37 + 5) % 120,
         frame = 40 + 75 * Math.floor(i / 4);
       const target = 80 * (450 * clip + frame);
+      // Observe images as soon as WebKit mounts them, independently of the
+      // two animation frames used to measure viewport changes.
+      const decoded = new Map<HTMLImageElement, Promise<number>>();
+      const observer = new MutationObserver(() => {
+        for (const img of images()) {
+          if (decoded.has(img)) continue;
+          const mounted = now();
+          decoded.set(img, img.decode().then(() => now() - mounted, () => -1));
+        }
+      });
+      observer.observe(scroll, {childList:true, subtree:true});
       const t = now();
       scroll.scrollLeft = target;
       await paint();
@@ -233,6 +245,11 @@ async function filmstripTest() {
       record(pass + 'First', now() - t);
       await Promise.all(tiles.map((el) => el.decode()));
       record(pass + 'All', now() - t);
+      observer.disconnect();
+      for (const img of tiles) {
+        const latency = await decoded.get(img);
+        if (latency !== undefined && latency >= 0) record(pass + 'MountToDecode',latency);
+      }
       for (const el of tiles) {
         if (el.naturalWidth !== 192 || !el.src.includes('tile=frame')) throw Error('Unexpected frame fallback');
         ctx.drawImage(el, 0, 0);
@@ -240,6 +257,14 @@ async function filmstripTest() {
         let actual = 0;
         for (let bit = 0; bit < 10; bit++)
           if (ctx.getImageData(5 + bit * 4.8, 5, 1, 1).data[1] > 128) actual += 1 << bit;
+        if (details.sourceMismatches !== undefined) {
+          const source = Math.floor(Number(el.parentElement!.dataset.frameTime) / 15) % 4;
+          // One white marker in four slots identifies the file independently of frame number.
+          for(let slot=0;slot<4;slot++) {
+            const white = ctx.getImageData(Math.floor(54.6+slot*3.6),5,1,1).data[1]>128;
+            if(white !== (slot===source)){ details.sourceMismatches++; break; }
+          }
+        }
         details.labels++;
         if (actual !== expected) details.mismatches++;
       }

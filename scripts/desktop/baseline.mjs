@@ -110,8 +110,11 @@ try {
     media,
   ]);
   const mix = process.argv.includes('--mix');
-  const filmstrip = process.argv.includes('--filmstrip');
-  const guides = process.argv.includes('--guides');
+  const uhdTiles = process.argv.includes('--filmstrip-4k');
+  const filmstrip = uhdTiles || process.argv.includes('--filmstrip');
+  const fullGuides = process.argv.includes('--full-guides');
+  const guides = fullGuides || process.argv.includes('--guides');
+  if (fullGuides && !process.argv.includes('--native')) throw Error('Use --full-guides --native');
   const seam = process.argv.includes('--seam');
   const endurance = process.argv.includes('--endurance');
   const codecs = process.argv.includes('--codecs');
@@ -136,6 +139,7 @@ try {
       await exec(ffmpeg,['-v','error','-f','lavfi','-i','sine=frequency=440:duration=6','-af','volume=0.005','-c:a','aac',join(dist,'voice.m4a')]);
     }
     const movies = [];
+    const tileSources = [];
     if (endurance || filmstrip || seam) {
       for (let i = 0; i < 4; i++) {
         await exec(ffmpeg, [
@@ -150,7 +154,13 @@ try {
           '-i',
           'aevalsrc=if(lt(mod(t\\,1)\\,0.01)\\,0.25*sin(2*PI*880*t)\\,0):s=48000:d=16',
           '-vf',
-          ['hue=h=' + i * 85, 'drawbox=x=0:y=0:w=512:h=112:c=black:t=fill', ...digits].join(','),
+          ['hue=h=' + i * 85, 'drawbox=x=0:y=0:w=512:h=112:c=black:t=fill', ...digits,
+            ...(uhdTiles ? [
+              'drawbox=x=520:y=0:w=160:h=112:c=black:t=fill',
+              'drawbox=x='+(530+i*36)+':y=32:w=32:h=64:c=white:t=fill',
+              'scale=3840:2160:flags=neighbor',
+            ] : []),
+          ].join(','),
           '-c:v',
           'libx264',
           '-preset',
@@ -165,6 +175,14 @@ try {
           'aac',
           join(dist, 'motion' + i + '.mp4'),
         ]);
+        if (uhdTiles) {
+          const {stdout} = await exec('ffprobe',['-v','error','-select_streams','v:0','-show_entries',
+            'stream=codec_name,profile,width,height,pix_fmt,avg_frame_rate,nb_frames','-of','json',join(dist,'motion'+i+'.mp4')]);
+          const source = JSON.parse(stdout).streams[0];
+          if (source.width!==3840 || source.height!==2160 || Number(source.nb_frames)!==480)
+            throw Error('Unexpected 4K fixture');
+          tileSources.push(source);
+        }
       }
       if (endurance)
         await exec(ffmpeg, [
@@ -241,8 +259,10 @@ try {
         js:
           'window.profileTest=' +
           profile +
+          ';window.uhdTiles=' + uhdTiles +
           ';window.filmstrip=' +
           filmstrip +
+          ';window.fullGuides=' + fullGuides +
           ';window.guides=' + guides +
           ';window.seam=' +
           seam +
@@ -265,7 +285,7 @@ try {
       outfile: join(dist, 'benchmark.js'),
     });
     await exec('codesign', ['--force', '--sign', '-', app]);
-    const child = spawn(join(app, 'Contents/MacOS/mediakie'), ['--smoke-test', ...(endurance ? ['--endurance'] : [])], {
+    const child = spawn(join(app, 'Contents/MacOS/mediakie'), ['--smoke-test', ...(endurance || fullGuides ? ['--endurance'] : [])], {
       cwd: dir,
       env: { ...process.env, MK_TILE_METRICS: filmstrip ? '1' : '0' },
       stdio: ['ignore', 'pipe', 'inherit'],
@@ -277,7 +297,7 @@ try {
     });
     const rss = [];
     const memoryTimer =
-      endurance &&
+      (endurance || fullGuides) &&
       setInterval(async () => {
         try {
           const { stdout } = await exec('ps', ['-p', String(child.pid), '-o', 'rss=']);
@@ -300,16 +320,17 @@ try {
       if (!s.red || !s.blue || s.wrong || !s.visibleSamples) throw Error('Missing surface or incorrect guide frames');
       await measureDialogue(s, dist);
     }
-    if (seam || guides) data.host = { os: [platform(), release(), arch()], cpu: cpus()[0]?.model, memory: totalmem() };
-    if (endurance) data.hostRssKiBAt5sIntervals = rss;
+    if (uhdTiles) data.tileSources = tileSources;
+    if (seam || guides || filmstrip) data.host = { os: [platform(), release(), arch()], cpu: cpus()[0]?.model, memory: totalmem() };
+    if (endurance || fullGuides) data.hostRssKiBAt5sIntervals = rss;
     await writeFile(
       process.env.MK_REPORT ||
-        (guides ? (process.argv.includes('--native') ? 'docs/benchmarks/A5_NATIVE_GUIDES.json' : 'docs/benchmarks/A5_GUIDES.json') : seam ? 'docs/benchmarks/A5_SEAM.json' : material ? 'docs/benchmarks/A5_MATERIAL.json' : profile
+        (fullGuides ? 'docs/benchmarks/A5_FULL_GUIDES.json' : guides ? (process.argv.includes('--native') ? 'docs/benchmarks/A5_NATIVE_GUIDES.json' : 'docs/benchmarks/A5_GUIDES.json') : seam ? 'docs/benchmarks/A5_SEAM.json' : material ? 'docs/benchmarks/A5_MATERIAL.json' : profile
           ? codecs
             ? 'docs/benchmarks/A5_SEEK_PROFILE.json'
             : 'docs/benchmarks/A5_PLAY_PROFILE.json'
           : filmstrip
-            ? 'docs/benchmarks/A5_FILMSTRIP.json'
+            ? (uhdTiles ? 'docs/benchmarks/A5_FILMSTRIP_4K.json' : 'docs/benchmarks/A5_FILMSTRIP.json')
             : endurance
               ? 'docs/benchmarks/A5_ENDURANCE.json'
               : mix
@@ -324,9 +345,19 @@ try {
       JSON.stringify(data, null, 2) + '\n',
     );
     console.log(data.summary);
+    if (fullGuides) {
+      const s = data.summary;
+      if (s.stoppedAt !== 300 || s.motion.overOneFrame || s.unloaded ||
+          s.transitions.some(({t},i) => Math.abs(t-[0,30,120,240][i]) > 1/30) ||
+          Math.max(Math.abs(s.offlineVoice.startErrorMs),Math.abs(s.offlineVoice.endErrorMs)) > 1000/30)
+        throw Error('Guide timing, still loading or automatic stop outside tolerance');
+    }
+    if (uhdTiles && (data.summary.warmMountToDecode?.n < 20 || !data.summary.warmMountToDecode ||
+        data.sourceMismatches !== 0 || tileSources.length !== 4))
+      throw Error('Missing 4K tile observations');
     if (
       filmstrip &&
-      (data.mismatches || data.labels < 40 || data.summary.warmAll?.n !== 20 || data.counters.final.errors)
+      (data.mismatches || data.sourceMismatches || data.labels < 40 || data.summary.warmAll?.n !== 20 || data.counters.final.errors)
     )
       throw Error('Incorrect filmstrip');
     if (

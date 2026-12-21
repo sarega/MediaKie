@@ -25,6 +25,8 @@ const temp = await mkdtemp(join(tmpdir(), 'mk-ui-'));
 const home = temp;
 const app = join(temp, 'Kai Media Studio.app');
 const rollback = process.argv.includes('--rollback');
+const guides = process.argv.includes('--guide-roundtrip');
+if(guides && (rollback || !before.studio.sequence.shooting))throw Error('Expected guide export fixture');
 const previous = join(temp, 'Previous.app');
 const binary = bundle => join(bundle, 'Contents/MacOS/mediakie');
 const injection = bundle => join(bundle, 'Contents/Resources/runtime/dist/benchmark.js');
@@ -68,22 +70,25 @@ try {
   const order = rollback ? [previous,app,previous,app,previous] : Array(5).fill(app);
   await launch(order[0], ['--import-data', join(temp, 'source')], '');
   const ui = await readFile('scripts/desktop/check-real-ui.js', 'utf8');
-  for (const stage of [1, 2, 3, 4, 5]) {
-    const bundle=order[stage-1];
+  const stages = guides ? [6,7,8] : [1,2,3,4,5];
+  for (const [index,stage] of stages.entries()) {
+    const bundle=order[index];
     await writeFile(injection(bundle),
       `window.mkUiStage=${stage};window.mkUiProject=${JSON.stringify(id)};window.mkOriginalClips=${originalClips};\n${ui}`);
     await run('codesign', ['--force', '--sign', '-', bundle]);
     await launch(bundle, [], `DONE stage${stage}`);
   }
   const final = JSON.parse(await readFile(join(home, 'data', 'projects', id, 'production.json')));
-  assert.equal(final.studio.activeSequence.id, 'main');
+  if(guides)assert.ok(isDeepStrictEqual(final.studio.sequence.shooting,before.studio.sequence.shooting),'Plan changed');
+  else assert.equal(final.studio.activeSequence.id, 'main');
   assert.ok(isDeepStrictEqual(final.studio.sequence.clips,before.studio.sequence.clips),'Clip records changed');
-  assert.equal(final.studio.savedSequences.find(s => s.name === 'Desktop UI QA edit').sequence.clips.length, 0);
+  if(!guides)assert.equal(final.studio.savedSequences.find(s => s.name === 'Desktop UI QA edit').sequence.clips.length, 0);
   assert.equal(hash(await readFile(metadata)), hash(original));
   const result = { platform: process.platform, osRelease: release(), architecture: arch(),
-    cpu: cpus()[0]?.model, memoryBytes: totalmem(), importedProjects: 1, originalClips, uiRestarts: 4,
+    cpu: cpus()[0]?.model, memoryBytes: totalmem(), importedProjects: 1, originalClips, uiRestarts: stages.length-1,
     ...(rollback ? {builds,stageOrder:order.map(b=>b===previous?'previous':'candidate'),exactClipRecords:true} : {}),
-    finalSequence: 'main', draftRecoveredAfterFailedSave: true, sourceUnchanged: true };
+    ...(guides ? {roundTripTrackMute:true,originalPlanRestored:true,modeSwitches:6} :
+      {finalSequence:'main',draftRecoveredAfterFailedSave:true}), sourceUnchanged:true };
   if (process.env.MK_REPORT) await writeFile(process.env.MK_REPORT, JSON.stringify(result, null, 2) + '\n');
   console.log(JSON.stringify(result));
 } finally {

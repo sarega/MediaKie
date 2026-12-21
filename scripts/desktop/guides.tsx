@@ -63,6 +63,12 @@ export async function guides(api: string) {
       const names=Array.from(monitor.querySelectorAll('img'),el=>el.alt.replace('.png','')).join(',');
       if(names!==expected)throw Error('At '+time+' found '+names);
     }
+    const full = (window as any).fullGuides;
+    if(full){
+      seek(0);
+      await wait(350);
+      if(Number(input.value)!==0)throw Error('Did not rewind');
+    }
     const native = (window as any).nativeTest;
     if(!native)document.querySelector<HTMLButtonElement>('[aria-label="Native guides"]')?.click();
     await wait(80);
@@ -72,11 +78,27 @@ export async function guides(api: string) {
     let visibleSamples=0;
     let prev=-1, lastPts=-1, red=0, blue=0, wrong=0;
     const missing:Record<string,number>={};
-    while(Number(input.value)<130.2){
+    const transitions: {t:number;names:string;elapsedMs:number}[]=[];
+    let observations=0, maxGapFrames=0, unloaded=0, previousNames='', progress=started;
+    while(Number(input.value)<(full?300:130.2)){
       await wait(12);
-      if(performance.now()-started>25000 || (performance.now()-started>3500 && Number(input.value)===114))throw Error('Stall at '+input.value+' '+Array.from(monitor.querySelectorAll('video'),v=>[v.currentTime,v.paused,v.readyState,v.dataset.guideStart,v.isConnected]).join(' ')+' '+!!document.querySelector('[aria-label="Pause timeline"]'));
+      if(performance.now()-progress>4000 || performance.now()-started>(full?325000:25000) || (!full && performance.now()-started>3500 && Number(input.value)===114))throw Error('Stall at '+input.value+' '+Array.from(monitor.querySelectorAll('video'),v=>[v.currentTime,v.paused,v.readyState,v.dataset.guideStart,v.isConnected]).join(' ')+' '+!!document.querySelector('[aria-label="Pause timeline"]'));
       const t=Number(input.value);
       if(t===prev)continue;
+      progress=performance.now();
+      if(full){
+        if(t<prev)throw Error('Playhead reversed at '+t);
+        if(prev>=0)maxGapFrames=Math.max(maxGapFrames,Math.round((t-prev)*30));
+        if(t>=300)break;
+        const expected=t<30||t>=240?'Anna,A':t<120?'Anna,David,A':'Anna,Mary,B';
+        const images=Array.from(monitor.querySelectorAll('img'));
+        const names=images.map(el=>el.alt.replace('.png','')).join(',');
+        if(names!==expected)throw Error('Wrong references '+names+' at '+t);
+        if(images.some(el=>!el.complete||!el.naturalWidth))unloaded++;
+        if(names!==previousNames)transitions.push({t,names,elapsedMs:Math.round(progress-started)});
+        previousNames=names;
+        observations++;
+      }
       prev=t;
       m.step='guides '+Math.floor(t);
       if(native){
@@ -105,7 +127,7 @@ export async function guides(api: string) {
         (samples[label]??=[]).push(Math.round((video.currentTime-(t-start))*1000));
       }
     }
-    document.querySelector<HTMLButtonElement>('[aria-label="Pause timeline"]')!.click();
+    if(!full)document.querySelector<HTMLButtonElement>('[aria-label="Pause timeline"]')!.click();
     const summary:Record<string,unknown>={missing, elapsedMs:Math.round(performance.now()-started)};
     if(native){
       const assets=new Map<string,ProductionAsset>(fixture.assets.map((a:ProductionAsset)=>[a.id,a]));
@@ -120,7 +142,11 @@ export async function guides(api: string) {
       if(!a?.length)throw Error('No advancing '+label);
       summary[label]={n:a.length,p95Ms:a[Math.ceil(a.length*.95)-1],maxMs:a.at(-1),overOneFrame:a.filter(n=>n>1000/30).length};
     }
-    if(native){
+    if(full){
+      await wait(200);
+      if(transitions.length!==4||Number(input.value)!==300||!document.querySelector('[aria-label="Play timeline"]'))throw Error('Incomplete session');
+      Object.assign(summary,{transitions,observations,maxGapFrames,unloaded,stoppedAt:Number(input.value)});
+    }else if(native){
       const player=()=>monitor.querySelector<HTMLElement>('[data-testid="mac-guide-monitor"]');
       const click=async (label:string)=>{
         const button=document.querySelector<HTMLButtonElement>('button[aria-label="'+label+'"]');

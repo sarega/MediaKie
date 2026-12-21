@@ -61,6 +61,111 @@ async function call(route, data, method = data ? 'POST' : 'GET', headers = {}) {
   if (!res.ok) throw Error(route + ' ' + res.status + ' ' + (await res.text()).slice(0, 160));
   return res.json();
 }
+// Exercise the bundled server and FFmpeg. Guide-only edits must not change the
+// preview job, decoded video or decoded audio, including after a server restart.
+async function guideExport() {
+  await open(root);
+  async function importFile(name, type, options) {
+    const path = join(root, name);
+    await exec(bin('ffmpeg'), ['-v','error',...options,path]);
+    const {revision} = await call('/production');
+    const result = await call('/assets/import', await readFile(path), 'POST', {
+      'Content-Type': type, 'X-File-Name': name, 'X-Library-Revision': String(revision),
+    });
+    const asset = result.assets.find(a => a.name === name);
+    assert.ok(asset, name);
+    return asset;
+  }
+  const video = (picture, frequency, length) => [
+    '-f','lavfi','-i',picture+':r=30:d='+length,
+    '-f','lavfi','-i','sine=frequency='+frequency+':sample_rate=48000:d='+length,
+    '-c:v','libx264','-preset','veryfast','-g','30','-c:a','aac',
+  ];
+  const first = await importFile('first.mp4','video/mp4',video('testsrc2=size=640x360',440,2));
+  const second = await importFile('second.mp4','video/mp4',video('color=c=blue:s=640x360',660,2));
+  const motion = await importFile('motion.mp4','video/mp4',video('color=c=red:s=640x360',880,11));
+  const sound = await importFile('guide.m4a','audio/mp4',[
+    '-f','lavfi','-i','sine=frequency=110:sample_rate=48000:d=301','-c:a','aac',
+  ]);
+  const images = {};
+  for (const [name,color] of Object.entries({Anna:'green', David:'yellow', Mary:'purple', A:'cyan', B:'orange'})) {
+    images[name] = await importFile(name+'.png','image/png',[
+      '-f','lavfi','-i','color=c='+color+':s=320x180','-frames:v','1','-threads','1',
+    ]);
+  }
+  async function render(sequence) {
+    const {revision}=await call('/production');
+    let job=sequence ? await call('/sequence/preview',{revision,sequence})
+                     : await call('/sequence/export',{revision,profile:'standard',hardware:false});
+    for(let n=0;job.status==='rendering' && n<1200;n++){
+      await wait(50);
+      job=await call('/sequence/export/'+job.id);
+    }
+    assert.equal(job.status,'completed',job.error);
+    if(sequence)return job;
+    const file=join(root,'data/projects/default',job.url);
+    const info=JSON.parse((await exec(bin('ffprobe'),['-v','error','-show_entries',
+      'stream=codec_type,nb_frames,duration,avg_frame_rate','-of','json',file])).stdout);
+    const picture=info.streams.find(s=>s.codec_type==='video');
+    const audio=info.streams.find(s=>s.codec_type==='audio');
+    assert.ok(Math.abs(Number(audio.duration)-2)<.08);
+    assert.ok(Math.abs(Number(picture.duration)-2)<.001);
+    const hashes=(await exec(bin('ffmpeg'),['-v','error','-i',file,'-map','0:v:0','-map','0:a:0',
+      '-c:v','rawvideo','-c:a','pcm_s16le','-f','streamhash','-hash','sha256','pipe:1'])).stdout.trim().split('\n');
+    assert.equal(hashes.length,2);
+    return {frames:Number(picture.nb_frames),fps:picture.avg_frame_rate,hashes};
+  }
+  for(const fps of [24,25,30]){
+    const sequence={fps,ratio:'16:9',resolution:'720p',audio:[],
+      clips:[first,second].map((asset,i)=>({id:'clip'+i,assetId:asset.id,start:0,end:1,volume:1}))};
+    const studio={brief:'',look:'',scenes:[],shots:[],defaultReferenceAssetIds:[],sequence};
+    async function save(){
+      const {revision}=await call('/production');
+      await call('/studio',{revision,studio},'PUT');
+    }
+    await save();
+    const before=await render();
+    assert.equal(before.frames,2*fps);
+    assert.equal(before.fps,fps+'/1');
+    const preview=await render(sequence);
+    const tracks=[];
+    function cue(label,role,asset,start,end){
+      tracks.push({id:label,label,role,color:'#abcdef',mute:false,solo:false,locked:false,
+        regions:[{id:'r'+label,kind:'media',assetIds:[asset.id],inFrame:start*fps,outFrame:end*fps,
+          sourceIn:0,...(asset.kind==='image'?{}:{sourceDuration:asset.metadata.duration}),usage:'preview'}]});
+    }
+    cue('Anna','Character',images.Anna,0,300);
+    cue('David','Character',images.David,30,120);
+    cue('Mary','Character',images.Mary,120,240);
+    cue('A','Location',images.A,0,120);
+    cue('B','Location',images.B,120,240);
+    cue('A2','Location',images.A,240,300);
+    cue('music','Sound',sound,0,300);
+    cue('motion','Motion',motion,115,125);
+    cue('dialogue','Dialogue',motion,125,130);
+    sequence.shooting={version:1,fps,durationFrames:300*fps,tracks};
+    await save();
+    const reused=await render(sequence);
+    assert.equal(reused.id,preview.id,'Reference-only edit triggered new preview');
+    await stop();
+    await open(root);
+    assert.deepEqual((await call('/production')).studio,studio);
+    const after=await render();
+    assert.deepEqual(after,before,'Guide affected final picture or sound');
+    assert.deepEqual((await call('/production')).studio,studio);
+    report.results.push({fps,tracks:tracks.length,previewReused:true,reopened:true,
+      unchangedAfterExport:true,identicalDecodedStreams:true,output:after});
+  }
+  if(process.argv.includes('--guide-ui')){
+    await stop();
+    const result = await exec(process.execPath,['scripts/desktop/check-real-ui.mjs',
+      join(root,'data/projects/default'),'--guide-roundtrip'],{env:{...process.env,MK_REPORT:''}});
+    report.packagedUI=JSON.parse(result.stdout);
+  }
+  console.log(JSON.stringify(report,null,2));
+  const output=process.env.MK_REPORT || (process.argv.includes('--report') && 'docs/benchmarks/A5_GUIDE_EXPORT_'+platform()+'.json');
+  if(output)await writeFile(output,JSON.stringify(report,null,2)+'\n');
+}
 async function standard() {
   const source = join(root, 'source.mp4'),
     workspace = join(root, 'copy');
@@ -277,7 +382,8 @@ async function standard() {
     await writeFile('docs/benchmarks/A5_EXPORT_' + platform() + '.json', JSON.stringify(report, null, 2) + '\n');
 }
 try {
-  if (process.argv.includes('--sync')) {
+  if (process.argv.includes('--guide-export')) await guideExport();
+  else if (process.argv.includes('--sync')) {
     await open(root);
     await (await import('./sync.ts')).sync(root, bin, call);
   } else await standard();
