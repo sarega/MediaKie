@@ -201,6 +201,27 @@ static int fixtureLabel(CVPixelBufferRef frame,int *rgb,uint8_t *grid,size_t cap
                 for(int c=0;c<3;c++)grid[(y*64+x)*3+c]=(sum[c]+n/2)/n;
             }
         }
+        if (capacity>=10 && capacity<=40 && capacity%5==0) {
+            size_t count=capacity/5,cols=(size_t)ceil(sqrt((double)count)),rows=(count+cols-1)/cols;
+            size_t w=CVPixelBufferGetWidth(frame),h=CVPixelBufferGetHeight(frame);
+            double tw=(double)w/cols,th=(double)h/rows;
+            // The diagnostic fixtures are 16:9. Transform their marker positions
+            // through the same aspect-fit geometry as the native guide tiles.
+            double k=fmin(tw/1920.,th/1080.);
+            for(size_t slot=0;slot<count;slot++) {
+                double cx=(slot%cols+.5)*tw,cy=(slot/cols+.5)*th;
+                size_t x=(size_t)cx,y=(size_t)cy;
+                for(int c=0;c<3;c++)grid[slot*5+c]=pixels[y*stride+x*4+2-c];
+                unsigned frameLabel=0;
+                y=(size_t)(cy+(50-540)*k);
+                for(int bit=0;bit<10;bit++) {
+                    x=(size_t)(cx+(50+48*bit-960)*k);
+                    if(pixels[y*stride+x*4+1]>180)frameLabel|=1u<<bit;
+                }
+                grid[slot*5+3]=frameLabel&255;
+                grid[slot*5+4]=frameLabel>>8;
+            }
+        }
         uint8_t *center=pixels+CVPixelBufferGetHeight(frame)/2*stride+CVPixelBufferGetWidth(frame)/2*4;
         for(int c=0;c<3;c++)rgb[c]=center[2-c];
     }

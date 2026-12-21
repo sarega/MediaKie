@@ -85,7 +85,7 @@ Use MK_REPORT to redirect baseline runs. Save reruns separately from published e
 
 ### Scene material and guide acceptance
 
-For 24 or 25 fps set `MK_GUIDE_FPS=24` or `25` with `--full-guides --native`. It plays the entire 300-second plan at the selected timeline frame rate. The `--overlap-guides` run uses two simultaneous video guides and checks both media clocks with the default Native guides toggle on. `--transport` measures cold and warm native Play/Pause using reported video PTS, plus an explicit seek while playing.
+For 24 or 25 fps set `MK_GUIDE_FPS=24` or `25` with `--full-guides --native`. It plays the entire 300-second plan at the selected timeline frame rate. The `--overlap-guides` run checks two video guides rendered in independent tiles by one native composition and verifies their source frame labels, PTS and offline audio cue alignment. Set `MK_GUIDE_VIDEOS=3` to add a third guide with a nonzero source in, or `--webview` to explicitly exercise the separate WebView fallback. `--transport` measures cold and warm native Play/Pause using reported video PTS, plus an explicit seek while playing.
 
 For a local material test, prepare a fresh disposable folder with two portraits and one location image. Where only stills are available the preparer creates motion clips, a music bed, Thai TTS dialogue, and a diagnostic cue marker. The third actor and second angle are stand-ins cropped from the supplied images. It normalizes the image format and never writes to the originals.
 

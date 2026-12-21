@@ -26,8 +26,24 @@ static double smooth(double t) {
     t=fmax(0,fmin(1,t));
     return t*t*(3-2*t);
 }
+// Guide tiles share the same AVPlayerItem and audio clock, with independent
+// aspect-fit images clipped to their assigned slot in the video composition.
+static CIImage *guideTile(CIImage *canvas,CVPixelBufferRef src,NSDictionary *style,CGRect frame) {
+    NSUInteger count=[style[@"guideTiles"] unsignedIntegerValue],slot=[style[@"guideTile"] unsignedIntegerValue];
+    NSUInteger cols=(NSUInteger)ceil(sqrt((double)count)),rows=(count+cols-1)/cols;
+    CGFloat w=frame.size.width/cols,h=frame.size.height/rows;
+    CGRect tile=CGRectMake((slot%cols)*w,frame.size.height-(slot/cols+1)*h,w,h);
+    CIImage *im=[CIImage imageWithCVPixelBuffer:src];
+    CGRect extent=im.extent;
+    CGFloat k=fmin(w/extent.size.width,h/extent.size.height);
+    CGAffineTransform transform=CGAffineTransformMake(k,0,0,k,
+        CGRectGetMidX(tile)-CGRectGetMidX(extent)*k,CGRectGetMidY(tile)-CGRectGetMidY(extent)*k);
+    return [[[im imageByApplyingTransform:transform] imageByCroppingToRect:tile] imageByCompositingOverImage:canvas];
+}
+
 static CIImage *blend(CIImage *canvas,CVPixelBufferRef src,NSDictionary *clip,double elapsed,CGRect frame) {
     NSDictionary *s=clip[@"style"];
+    if([s[@"guideTiles"] unsignedIntegerValue]>1)return guideTile(canvas,src,s,frame);
     CIImage *im=[CIImage imageWithCVPixelBuffer:src];
     double w=frame.size.width,h=frame.size.height;
     double sw=im.extent.size.width,sh=im.extent.size.height;
@@ -223,7 +239,15 @@ AVPlayerItem *mkMixedItem(NSArray *clips){
     NSString *ratio=config[@"ratio"];
     AVMutableVideoComposition *mix=[AVMutableVideoComposition videoComposition];
     mix.customVideoCompositorClass=MKCompositor.class;
-    mix.renderSize=[ratio isEqual:@"9:16"]?CGSizeMake(720,1280):[ratio isEqual:@"1:1"]?CGSizeMake(720,720):CGSizeMake(1280,720);
+    CGSize renderSize=[ratio isEqual:@"9:16"]?CGSizeMake(720,1280):[ratio isEqual:@"1:1"]?CGSizeMake(720,720):CGSizeMake(1280,720);
+    NSUInteger tileCount=0;
+    for(NSDictionary *clip in layers)tileCount=MAX(tileCount,[clip[@"style"][@"guideTiles"] unsignedIntegerValue]);
+    if(tileCount>1) {
+        NSUInteger cols=(NSUInteger)ceil(sqrt((double)tileCount)),rows=(tileCount+cols-1)/cols;
+        renderSize=CGSizeMake(2*floor(renderSize.width/(2*cols))*cols,
+                              2*floor(renderSize.height/(2*cols))*rows);
+    }
+    mix.renderSize=renderSize;
     mix.frameDuration=CMTimeMake(1,[config[@"fps"] intValue]);
     mix.instructions=@[inst];
     item.videoComposition=mix;

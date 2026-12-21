@@ -66,9 +66,14 @@ for (const fps of [24, 25, 30] as const) {
   assert.equal(native(),null);
   david.solo=false;
   const overlap = track('second',115,125,{...guide,id:'duplicate'});
-  assert.equal(native(),null);
+  assert.equal(native()!.tileCount,2);
+  assert.deepEqual(JSON.parse(native()!.json).map(c=>[c.style.guideTile,c.style.guideTiles]),[[0,2],[1,2]]);
   overlap.mute=true;
-  assert.ok(native());
+  assert.equal(native()!.tileCount,1);
+  overlap.mute=false;
+  overlap.regions[0].inFrame=125*fps;
+  overlap.regions[0].outFrame=135*fps;
+  assert.equal(native()!.tileCount,1,'Adjacent motion guides reuse a tile');
   p.tracks.pop();
   p.defaults = { lens: 50 };
   track('lens', 0, 0, { kind: 'settings', id: '85', inFrame: 120 * fps, outFrame: 130 * fps, values: { lens: 85 } });

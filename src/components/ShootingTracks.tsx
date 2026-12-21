@@ -514,22 +514,43 @@ export function useShootingTracks({
   const upcoming = running && !nativeGuides ? index.resolveAt(frame + fps).bindings.filter(b =>
     b.region.kind === 'media' && b.region.sourceDuration !== undefined && b.region.inFrame > frame
   ).slice(0, 4) : [];
+  const tiledGuides = nativeGuides && recipe && recipe.tileCount > 1 ? recipe : undefined;
+  const activeVideoTiles = tiledGuides ? active.bindings.filter(b => tiledGuides.videoSlots.has(b.region.id)) : [];
+  // A live video surface must fit the visible monitor even when many image
+  // and sound references wrap onto additional rows. Keep motion cards first.
+  const monitorBindings = recipe ? [
+    ...active.bindings.filter(b => recipe.videoSlots.has(b.region.id)),
+    ...active.bindings.filter(b => !recipe.videoSlots.has(b.region.id)),
+  ] : active.bindings;
   const monitor = (
     <div
       className="studio-scroll flex h-full w-full flex-wrap content-start justify-center gap-2 overflow-auto bg-neutral-950 p-2"
       data-testid="shooting-monitor"
     >
-      {nativeGuides && clock && recipe && <MacMonitor {...clock} guide muted={silent} recipe={recipe.json} time={time}
+      {nativeGuides && clock && recipe && <MacMonitor {...clock} ratio={recipe.displayRatio} guide muted={silent} recipe={recipe.json} time={time}
         duration={recipe.end} end={()=>{if(recipe.end >= clock.duration-1e-6)clock.end();}} fps={fps}
         playing={running} fail={()=>setFailed(recipe.json)} />}
+      {tiledGuides && activeVideoTiles.length > 0 && (
+        <div className="flex min-h-0 w-full flex-col overflow-hidden rounded-lg bg-neutral-900" style={{height:'56%'}}>
+          <div data-native-guide data-guide-tiles={tiledGuides.tileCount} className="min-h-0 flex-1" />
+          <div className="grid shrink-0 gap-x-2 bg-black px-2 py-1 text-xs text-white"
+            style={{gridTemplateColumns:`repeat(${Math.ceil(Math.sqrt(tiledGuides.tileCount))},minmax(0,1fr))`}}>
+            {Array.from({length:tiledGuides.tileCount},(_,slot)=>{
+              const b=activeVideoTiles.find(binding=>tiledGuides.videoSlots.get(binding.region.id)===slot);
+              return <span key={slot} className="truncate" title={b?title(b):undefined}>{b?`${slot+1}. ${title(b)}`:''}</span>;
+            })}
+          </div>
+        </div>
+      )}
       {!active.bindings.length && (
         <div className="self-center text-center text-sm text-neutral-400">
           No references at {timelineTimecode(time, fps)}
           <p className="mt-1 text-xs">Drag media from the Library onto + Reference.</p>
         </div>
       )}
-      {[...active.bindings, ...upcoming].flatMap((b) => {
+      {[...monitorBindings, ...upcoming].flatMap((b) => {
         const r = b.region;
+        if (tiledGuides?.videoSlots.has(r.id)) return [];
         if (r.kind !== 'media')
           return (
             <p className="self-center text-white" key={r.id}>
@@ -541,6 +562,7 @@ export function useShootingTracks({
           return (
             <div
               key={r.id + id}
+              data-reference-region={r.id}
               className="relative flex min-h-0 min-w-0 items-center justify-center overflow-hidden rounded-lg bg-neutral-900"
               style={{
                 display: r.inFrame > frame ? 'none' : undefined,

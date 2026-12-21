@@ -125,8 +125,8 @@ export function nativeSegments(layers: PlaybackLayer[], fps: number, ratio: stri
 import type { ShootingPlan } from './shooting';
 import type { ProductionAsset } from './assets';
 
-// One native surface can show one motion tile at a time. Keep the WebView
-// transport for plans with simultaneous videos.
+// A shared composition clock drives all video guide tiles and audio guides.
+// Reuse tile slots for non-overlapping regions to bound the native surface.
 export function guideRecipe(plan: ShootingPlan, assets: Map<string, ProductionAsset>, ratio: string) {
   const layers: PlaybackLayer[] = [];
   const solo = plan.tracks.some(t => t.solo);
@@ -137,11 +137,31 @@ export function guideRecipe(plan: ShootingPlan, assets: Map<string, ProductionAs
       const source = assets.get(r.assetIds[0]);
       if (!source || r.assetIds.length !== 1 || layers.length >= 300) return null;
       const at = r.inFrame / plan.fps, end = r.outFrame / plan.fps;
-      if (source.kind === 'video' && layers.some(l => l.source.kind === 'video' && l.end > at && l.at < end)) return null;
       layers.push({id:r.id, source, at, end, incoming:0, outgoing:0, volume:1, opacity:1, z:0,
         clip:{id:r.id, assetId:source.id, start:r.sourceIn, end:r.sourceIn + (end-at), volume:1}});
     }
   }
+  const videoSlots = new Map<string, number>();
+  const slotEnds: number[] = [];
+  for (const layer of layers.filter(l => l.source.kind === 'video').sort((a, b) => a.at - b.at)) {
+    let slot = slotEnds.findIndex(end => end <= layer.at);
+    if (slot < 0) slot = slotEnds.length;
+    if (slot >= 8) return null; // Native composition has eight video lanes.
+    slotEnds[slot] = layer.end;
+    videoSlots.set(layer.id, slot);
+  }
   const segments = nativeSegments(layers, plan.fps, ratio, true);
-  return segments ? {json: JSON.stringify(segments), end: Math.max(...layers.map(l=>l.end))} : null;
+  if (!segments) return null;
+  const tileCount = slotEnds.length;
+  const tiled = tileCount > 1 ? segments.map((segment, i) => ({
+    ...segment,
+    style: { ...segment.style, ...(layers[i].source.kind === 'video' ? {
+      guideTile: videoSlots.get(layers[i].id), guideTiles: tileCount,
+    } : {}) },
+  })) : segments;
+  const cols = Math.ceil(Math.sqrt(tileCount));
+  const rows = cols ? Math.ceil(tileCount / cols) : 0;
+  const [w, h] = ratio.split(':').map(Number);
+  const displayRatio = tileCount > 1 ? `${w * cols}:${h * rows}` : ratio;
+  return {json: JSON.stringify(tiled), end: Math.max(...layers.map(l=>l.end)), tileCount, videoSlots, displayRatio};
 }

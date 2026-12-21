@@ -40,6 +40,15 @@ fn validate_style(style: &Value) -> Result<(), String> {
     {
         return Err("Invalid composition format".into());
     }
+    if style.get("guideTile").is_some() || style.get("guideTiles").is_some() {
+        let count = style["guideTiles"].as_u64().filter(|n| (2..=8).contains(n));
+        if style["guide"] != true
+            || style["audio"] != false
+            || !count.is_some_and(|n| style["guideTile"].as_u64().is_some_and(|slot| slot < n))
+        {
+            return Err("Invalid guide tile".into());
+        }
+    }
     for (key, min, max) in [
         ("gain", 0., 1.),
         ("rate", 0.25, 4.),
@@ -214,6 +223,12 @@ pub fn monitor(
     };
     let mut grid = if probe && message["grid"] == true {
         vec![0u8; 64 * 36 * 3]
+    } else if probe {
+        message["guideProbeTiles"]
+            .as_u64()
+            .filter(|n| (2..=8).contains(n))
+            .map(|n| vec![0u8; n as usize * 5])
+            .unwrap_or_default()
     } else {
         Vec::new()
     };

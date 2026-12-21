@@ -86,6 +86,10 @@ export function MacMonitor(props: Props) {
           }
           const probe = current.current.guide && (window as any).guides;
           if (probe && (op === 'open' || op === 'status')) data.fixture = true;
+          if (probe && op === 'status' && (window as any).overlappingGuides) {
+            const tiles = view.parentElement?.querySelector<HTMLElement>('[data-guide-tiles]')?.dataset.guideTiles;
+            if (tiles) data.guideProbeTiles = Number(tiles);
+          }
           const state = await call(op, data);
           if (closed || generation !== epoch || request !== seekId) return;
           if (op === 'pause' && data.hold) pendingHold = false;
@@ -108,6 +112,7 @@ export function MacMonitor(props: Props) {
             }
             if (probe && state.rgb && state.label !== undefined && state.label >= 0) {
               view.dataset.sample = JSON.stringify([state.time, state.pts, ...state.rgb]);
+              if(state.grid) view.dataset.tileSample = JSON.stringify([state.time,state.pts,...state.grid]);
             }
             view.dataset.pts = String(state.pts);
             if (state.profile) view.dataset.profile = JSON.stringify(state.profile);

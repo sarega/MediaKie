@@ -22,7 +22,7 @@ async function measureDialogue(summary, dist) {
     ...['Foundation','AVFoundation','CoreMedia','CoreVideo','CoreGraphics','CoreImage','Metal','AudioToolbox']
       .flatMap(n=>['-framework',n]),'-o',probe]);
   const clips = summary.clips.map(c => {
-    if (!['fixture.mp4','voice.m4a','bed.m4a'].includes(c.file)) throw Error('Unexpected fixture');
+    if (!['fixture.mp4','voice.m4a','bed.m4a','overlap.mp4'].includes(c.file)) throw Error('Unexpected fixture');
     return {...c,file:join(dist,c.file)};
   });
   await writeFile(recipe,JSON.stringify(clips));
@@ -59,23 +59,31 @@ async function measureDialogue(summary, dist) {
     return;
   }
   // 20 ms windows at 1 ms intervals. Require a sustained tone to reject clicks.
-  function voice(ms) {
+  function voice(ms, frequency = 440) {
     let sin=0,cos=0;
     for(let i=0;i<960;i++){
       const sample=samples.readInt16LE(2*((ms-10)*48+i));
-      const phase=2*Math.PI*440*i/48000;
+      const phase=2*Math.PI*frequency*i/48000;
       sin+=sample*Math.sin(phase);
       cos+=sample*Math.cos(phase);
     }
     return Math.hypot(sin,cos)/480>10;
   }
-  function edge(at,on) {
+  function edge(at,on,frequency=440) {
     for(let t=at-200;t<=at+200;t++)
-      if(voice(t)===on && voice(t+25)===on && voice(t+50)===on)return t-at;
+      if(voice(t,frequency)===on && voice(t+25,frequency)===on && voice(t+50,frequency)===on)return t-at;
     throw Error('Missing dialogue edge');
   }
   if(voice(124800)||!voice(127500)||voice(130200))throw Error('Bad dialogue tone');
   summary.offlineVoice={startErrorMs:edge(125000,true),endErrorMs:edge(130000,false)};
+  if(summary.clips.some(c=>c.file==='overlap.mp4')) {
+    summary.offlineOverlap={startErrorMs:edge(118000,true,660),endErrorMs:edge(123000,false,660)};
+    if(voice(117800,660)||!voice(120500,660)||voice(123200,660))throw Error('Incorrect overlapping audio interval');
+    if(summary.videoCount===3) {
+      summary.offlineThird={startErrorMs:edge(119100,true,990),endErrorMs:edge(119300,false,990)};
+      if(voice(118800,990)||!voice(119200,990)||voice(119800,990))throw Error('Incorrect third guide audio interval');
+    }
+  }
 }
 async function json(path, init) {
   const res = await fetch(base + path, init);
@@ -148,6 +156,10 @@ try {
   const filmstrip = uhdTiles || process.argv.includes('--filmstrip');
   const fullGuides = process.argv.includes('--full-guides');
   const overlappingGuides = process.argv.includes('--overlap-guides');
+  const nativeOverlap = overlappingGuides && !process.argv.includes('--webview');
+  const guideVideos = Number(process.env.MK_GUIDE_VIDEOS || 2);
+  if(overlappingGuides && ![2,3].includes(guideVideos))throw Error('MK_GUIDE_VIDEOS must be 2 or 3');
+  if(overlappingGuides && !nativeOverlap && guideVideos!==2)throw Error('WebView overlap benchmark requires two videos');
   const guides = fullGuides || overlappingGuides || process.argv.includes('--guides');
   if (overlappingGuides && (fullGuides || process.argv.includes('--native'))) throw Error('Use --overlap-guides alone');
   const guideFps = Number(process.env.MK_GUIDE_FPS || 30);
@@ -182,8 +194,10 @@ try {
       await exec(ffmpeg,['-v','error','-f','lavfi','-i','sine=frequency=440:duration=6','-af','volume=0.005','-c:a','aac',join(dist,'voice.m4a')]);
     }
     if (overlappingGuides) {
-      await exec(ffmpeg, ['-v','error','-f','lavfi','-i','testsrc2=s=1280x720:r=25:d=8',
-        '-c:v','libx264','-preset','veryfast','-pix_fmt','yuv420p',join(dist,'overlap.mp4')]);
+      await exec(ffmpeg, ['-v','error','-f','lavfi','-i','color=c=lime:s=1920x1080:r=25:d=8',
+        '-f','lavfi','-i',"aevalsrc=0.000625*sin(2*PI*660*t)+if(between(mod(t\\,2)\\,0.1\\,0.3)\\,0.008*sin(2*PI*990*t)\\,0):s=48000:d=8",
+        '-vf',["drawbox=c=yellow:t=fill:enable='gte(mod(t,2),1)'",'drawbox=x=0:y=0:w=512:h=112:c=black:t=fill',...digits].join(','),
+        '-c:v','libx264','-preset','veryfast','-pix_fmt','yuv420p','-c:a','aac',join(dist,'overlap.mp4')]);
     }
     const movies = [];
     const tileSources = [];
@@ -313,6 +327,7 @@ try {
           ';window.guideFps=' + guideFps +
           ';window.sceneMaterial=' + !!sceneDir +
           ';window.overlappingGuides=' + overlappingGuides +
+          ';window.guideVideos=' + guideVideos +
           ';window.guides=' + guides +
           ';window.seam=' +
           seam +
@@ -324,7 +339,7 @@ try {
           ';window.movies=' +
           JSON.stringify(movies) +
           ';window.nativeTest=' +
-          process.argv.includes('--native') +
+          (process.argv.includes('--native') || nativeOverlap) +
           ';window.transportTest=' + transport +
           ';window.editorTest=' +
           (material || process.argv.includes('--editor')) +
@@ -390,7 +405,7 @@ try {
       .join('');
     if (code || !report) throw Error('Webview benchmark failed code=' + code + ' signal=' + signal);
     const data = JSON.parse(report);
-    if (guides && process.argv.includes('--native')) {
+    if (guides && (process.argv.includes('--native') || nativeOverlap)) {
       const s = data.summary;
       if (!s.red || !s.blue || s.wrong || !s.visibleSamples) throw Error('Missing surface or incorrect guide frames');
       try {await measureDialogue(s, dist);}
@@ -403,7 +418,7 @@ try {
     if (longEndurance) data.resourcesAt15sIntervals=resources;
     await writeFile(
       process.env.MK_REPORT ||
-        (fullGuides ? `docs/benchmarks/A5_FULL_GUIDES${sceneDir?'_SCENE':''}${guideFps===30?'':'_'+guideFps}.json` : overlappingGuides ? 'docs/benchmarks/A5_OVERLAP_GUIDES.json' : transport ? 'docs/benchmarks/A5_TRANSPORT.json' : guides ? (process.argv.includes('--native') ? 'docs/benchmarks/A5_NATIVE_GUIDES.json' : 'docs/benchmarks/A5_GUIDES.json') : seam ? 'docs/benchmarks/A5_SEAM.json' : material ? 'docs/benchmarks/A5_MATERIAL.json' : profile
+        (fullGuides ? `docs/benchmarks/A5_FULL_GUIDES${sceneDir?'_SCENE':''}${guideFps===30?'':'_'+guideFps}.json` : overlappingGuides ? (nativeOverlap?'docs/benchmarks/A5_OVERLAP_GUIDES.json':'docs/benchmarks/A5_OVERLAP_GUIDES_WEBVIEW.json') : transport ? 'docs/benchmarks/A5_TRANSPORT.json' : guides ? (process.argv.includes('--native') ? 'docs/benchmarks/A5_NATIVE_GUIDES.json' : 'docs/benchmarks/A5_GUIDES.json') : seam ? 'docs/benchmarks/A5_SEAM.json' : material ? 'docs/benchmarks/A5_MATERIAL.json' : profile
           ? codecs
             ? 'docs/benchmarks/A5_SEEK_PROFILE.json'
             : 'docs/benchmarks/A5_PLAY_PROFILE.json'
@@ -425,9 +440,13 @@ try {
     console.log(data.summary);
     if (data.offlineError) throw Error(data.offlineError);
     if (overlappingGuides) {
-      if (!data.summary.overlapObservations || !data.summary.overlap?.n)
+      if (!data.summary.overlapObservations || !data.summary.overlap?.n || data.summary.frameErrors?.length ||
+          (guideVideos===3 && !data.summary.third?.n) ||
+          (nativeOverlap && (data.summary.motion.n < 9*guideFps || data.summary.overlap.n < 4.8*guideFps ||
+            data.summary.visibleSamples < 9*guideFps || (guideVideos===3 && data.summary.third.n < 1.9*guideFps))))
         throw Error('No advancing simultaneous video guides');
-      if (['motion','overlap','voice','bed'].some(label=>data.summary[label]?.overOneFrame))
+      if (['motion','overlap','third','voice','bed'].some(label=>data.summary[label]?.overOneFrame) ||
+          (nativeOverlap && [data.summary.offlineVoice,data.summary.offlineOverlap,...(guideVideos===3?[data.summary.offlineThird]:[])].some(cue=>!cue || Object.values(cue).some(error=>Math.abs(error)>1000/guideFps))))
         throw Error('Overlapping guide drift exceeds one timeline frame');
     }
     if (transport && (!data.explicitSeekHeld || data.summary.warmPlay.p95>100 || data.summary.warmPause.p95>100))

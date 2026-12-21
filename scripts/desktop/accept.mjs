@@ -157,6 +157,7 @@ async function guideExport() {
     cue('A2','Location',images.A,240,300);
     cue('music','Sound',sound,0,300);
     cue('motion','Motion',motion,115,125);
+    if(process.argv.includes('--overlap-guide-export'))cue('second motion','Motion',second,118,120);
     cue('dialogue','Dialogue',voice,125,130);
     sequence.shooting={version:1,fps,durationFrames:300*fps,tracks};
     await save();

@@ -56,6 +56,16 @@
 - [Strict color mix](benchmarks/A5_MIX_STRICT_FINAL.json) native เทียบ AVFoundation decode ของ export ทั้ง 40 จุดผ่าน ค่า mean สูงสุด 1.948/255, เวลาไม่ผิด, WebKit decode ของ export ขาวดำ mean 8.306/255 สูงกว่าเกณฑ์ strict 8/255 เล็กน้อย เก็บเป็นงาน color management; [Metal probe](benchmarks/A5_METAL_FINAL.json) hardware p95 78.71 ms และ software requested p95 139.21 ms โดยค่าบอกการใช้ hardware ในโหมดหลังยัง unknown และจำนวน copy ภายในยังไม่ได้วัด
 - [Library recovery](benchmarks/A5_LIBRARY_RECOVERY.json) จำลองไฟล์ staging JSON ขาดและฉบับเต็มก่อน atomic rename ในพื้นที่ชั่วคราว ปิดเปิด service แล้วยังคง bytes ของ committed library และไฟล์สื่อ หลัง retry revision เพิ่มหนึ่งและเปิดซ้ำได้ ยังไม่ได้ทดสอบไฟดับจริง
 
+### 22 ธ.ค. 2026 • Synchronize overlapping guides on Mac
+
+ผู้กำกับให้ปิดงาน Sync ไกด์หลายตัวก่อน ส่วน Trim → Play พัก optimization ไว้ตรวจภายหลัง (คงผลวัด 167 ms ไว้)
+
+- `guideRecipe` จัด slot ให้ motion regions ที่ทับเวลากันและนำ slot กลับมาใช้เมื่อ region ก่อนหน้าจบ ใช้ AVMutableComposition + AVAudioMix ชุดเดียวกับ GPU compositor เพื่อแสดงหลายช่อง แต่ละช่องคง aspect fit, region/source in และเวลาเข้าออก แสดงชื่อ guide ใต้ภาพ มี WebView fallback สำหรับไฟล์ unsupported หรือกรณีเกิน native lane budget (8 video / 8 audio lanes)
+- [24 fps](benchmarks/A5_OVERLAP_GUIDES_NATIVE_24.json) สองไกด์ต่างไฟล์ 30/25 fps ให้ 239/120 ตัวอย่าง [25 fps](benchmarks/A5_OVERLAP_GUIDES_NATIVE_25.json) สามไกด์ รวม reuse source 25 fps ที่ source in 2 s ให้ 249/125/50 ตัวอย่าง [30 fps](benchmarks/A5_OVERLAP_GUIDES_NATIVE_30.json) 299/150/60 ตัวอย่าง ทั้งหมดไม่มี source-frame error เกินเกณฑ์ และ PTS lag สูงสุด 27 ms เสียง marker offline 660 Hz ของไกด์ที่สองและ 990 Hz ของไกด์ที่สามเข้า/ออกคลาดสูงสุด 21 ms และ 10 ms ตามลำดับ Dialogue คลาดสูงสุด 3 ms. ชุด 25 fps ตรวจ pause/seek ไปตำแหน่ง 119 s ของแต่ละ source, การ mute/unmute ทั้ง monitor และ track รวม Solo isolation ผ่าน
+- [Recheck ไกด์เดี่ยว](benchmarks/A5_NATIVE_GUIDES_OVERLAP_REGRESSION.json) หลังจัด motion card ด้านบนเมื่อ native รองรับ ผ่าน 300 ตัวอย่างพร้อม surface visible 293 ครั้ง p95 24 ms max 26 ms และจบอัตโนมัติ 300 s; [recheck สองไกด์ที่ 30 fps](benchmarks/A5_OVERLAP_GUIDES_NATIVE_TWO_FINAL.json) บน final bundle ได้ 449 ตัวอย่าง ไม่มี frame error, p95 25 ms max 26 ms และผ่าน Pause/Seek, Mute/Solo
+- [Export isolation](benchmarks/A5_OVERLAP_GUIDES_EXPORT.json) เพิ่มแผน 10 tracks รวม 2 motion regions ที่ซ้อนกันก่อน export 24/25/30 fps preview เดิมยังใช้ได้ บันทึกเปิดใหม่และ hash decoded picture/audio ตรงทั้งหมด
+- ผลนี้ยืนยันเส้นทาง Native ที่เปิดอัตโนมัติบน Mac กับ fixture H.264/AAC, mixed fps และ 2/3 concurrent motion guides. ยังไม่ได้ยืนยันทุก codec/all 8 lanes, physical display/audio และ Windows/WebView fallback
+
 ### จุดคืนงานในเครื่อง 20 ธันวาคม 2026
 
 - ecd9247 เก็บตัวแอป Rust/Tauri, ระบบเล่น Live, ตัวเล่น Mac, ภาพย่อ, การส่งออกและชุดทดสอบ ใช้ผลวัดจาก [M1 8 GB, macOS 15.7.7](benchmarks/A5_BASELINE.md) ซึ่งรวมการทดลองระหว่างพัฒนา ตัวเลขจากรุ่นก่อนเก็บแยกไว้

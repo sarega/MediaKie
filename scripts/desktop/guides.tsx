@@ -21,6 +21,7 @@ export async function guides(api: string) {
           sourceIn: 0, sourceDuration: asset.metadata.duration, usage: 'preview' }] });
     }
     const overlapping = !!(window as any).overlappingGuides;
+    const three = overlapping && (window as any).guideVideos===3;
     const imports = ['bed.m4a','voice.m4a','Anna.png','David.png','Mary.png','A.png','B.png'];
     if (overlapping) imports.push('overlap.mp4');
     for (const name of imports) {
@@ -45,6 +46,11 @@ export async function guides(api: string) {
     track('motion',motion,115,125);
     track('voice',find('voice.m4a'),125,130);
     if (overlapping) track('overlap',find('overlap.mp4'),118,123);
+    if (three) {
+      track('third',find('overlap.mp4'),119,121);
+      const region=plan.tracks.at(-1)!.regions[0];
+      if(region.kind==='media')region.sourceIn=2;
+    }
     if (!validPlan(plan,fps,fixture.assets)) throw Error('Invalid plan');
     const studio=emptyStudio();
     studio.sequence={...studio.sequence,fps,shooting:plan};
@@ -90,12 +96,14 @@ export async function guides(api: string) {
       if(Number(input.value)!==0)throw Error('Did not rewind');
     }
     const native = (window as any).nativeTest;
-    if(!native && !overlapping)document.querySelector<HTMLButtonElement>('[aria-label="Native guides"]')?.click();
+    if(!native)document.querySelector<HTMLButtonElement>('[aria-label="Native guides"]')?.click();
     await wait(80);
     document.querySelector<HTMLButtonElement>('[aria-label="Play timeline"]')!.click();
     const started=performance.now();
     const sources: [string, ProductionAsset, number, number][] = [['bed',find('bed.m4a'),0,300],['motion',motion,115,125],['voice',find('voice.m4a'),125,130]];
     if (overlapping) sources.push(['overlap',find('overlap.mp4'),118,123]);
+    if (three) sources.push(['third',find('overlap.mp4'),119,121]);
+    const frameErrors: {guide:string;pts:number;actual:number;expected:number}[]=[];
     let overlapObservations = 0;
     const advancing = new Map<string,number>();
     let visibleSamples=0;
@@ -128,6 +136,39 @@ export async function guides(api: string) {
         const player=monitor.querySelector<HTMLElement>('[data-testid="mac-guide-monitor"]');
         if(!player || monitor.querySelector('video'))throw Error('No native guide at '+t);
         if(t>115.1 && t<124.9 && JSON.parse(player.dataset.rect || '{}').w>0)visibleSamples++;
+        if(overlapping) {
+          if(!player.dataset.tileSample) continue;
+          const [clock,pts,...tiles]=JSON.parse(player.dataset.tileSample);
+          if (pts===lastPts) continue;
+          lastPts=pts;
+          const lag=Math.round((pts-clock)*1000);
+          const expectedSlots=[{name:'motion',start:115,end:125,source:0,rate:30},
+            {name:'overlap',start:118,end:123,source:0,rate:25},
+            ...(three?[{name:'third',start:119,end:121,source:2,rate:25}]:[])];
+          let simultaneous=0;
+          for (const [slot,{name,start,end,source,rate}] of expectedSlots.entries()) {
+            const [r,g,b,lo,hi]=tiles.slice(slot*5,slot*5+5);
+            if(pts<start-1e-6 || pts>=end-1e-6) {
+              if(pts>=115 && pts<125 && Math.max(r,g,b)>15)wrong++;
+              continue;
+            }
+            const target=(pts-start+source)*rate;
+            const actual=lo+256*hi;
+            const expected=Math.floor(target+1e-6);
+            // Mixed-rate decoder may select an adjacent source sample. A full
+            // source frame of additional error is never accepted for 30 fps.
+            if(Math.abs(actual-expected)>(rate===fps?0:1)) frameErrors.push({guide:name,pts,actual,expected});
+            if(name==='motion') {
+              if(pts<120-1e-6 && r>150 && b<80)red++;
+              else if(pts>=120-1e-6 && b>150 && r<80)blue++;
+              else wrong++;
+            } else if(g<150 || b>80)wrong++;
+            (samples[name]??=[]).push(lag);
+            simultaneous++;
+          }
+          if(simultaneous>=2)overlapObservations++;
+          continue;
+        }
         if(!player.dataset.sample)continue;
         const [clock,pts,r,g,b]=JSON.parse(player.dataset.sample);
         if(pts===lastPts)continue;
@@ -161,7 +202,7 @@ export async function guides(api: string) {
     if(!full)document.querySelector<HTMLButtonElement>('[aria-label="Pause timeline"]')!.click();
     const summary:Record<string,unknown>={fps, missing, elapsedMs:Math.round(performance.now()-started)};
     if((window as any).sceneMaterial) summary.modeRoundTrip=true;
-    if(overlapping) summary.overlapObservations=overlapObservations;
+    if(overlapping) Object.assign(summary,{overlapObservations,frameErrors,videoCount:three?3:2});
     if(native){
       const assets=new Map<string,ProductionAsset>(fixture.assets.map((a:ProductionAsset)=>[a.id,a]));
       const clips=JSON.parse(guideRecipe(data.studio.sequence.shooting,assets,data.studio.sequence.ratio)!.json);
@@ -170,7 +211,7 @@ export async function guides(api: string) {
       }))});
     }
     for(const [label] of sources){
-      if(native && label!=='motion')continue;
+      if(native && label!=='motion' && !(overlapping && (label==='overlap'||label==='third')))continue;
       const a=samples[label]?.map(Math.abs).sort((a,b)=>a-b);
       if(!a?.length)throw Error('No advancing '+label);
       summary[label]={n:a.length,p95Ms:a[Math.ceil(a.length*.95)-1],maxMs:a.at(-1),overOneFrame:a.filter(n=>n>1000/fps).length};
@@ -218,34 +259,73 @@ export async function guides(api: string) {
         if(player()!==original||player()?.dataset.muted!==String(muted))throw Error('Mute state mismatch');
       }
       summary.monitorMuteRoundTrip=true;
-      m.step='track mute';
-      document.querySelector<HTMLButtonElement>('button[title="motion"]')!.click();
-      await wait(120);
-      await click('Mute reference');
-      summary.audioOnly=await advance(Number(input.value)+.5);
-      if(monitor.querySelector('[data-native-guide]'))throw Error('Motion remained after mute');
-      await click('Mute reference');
-      await advance(Number(input.value)+.4);
-      if(!monitor.querySelector('[data-native-guide]'))throw Error('Motion not restored');
-      await click('Pause timeline');
-      seek(124.5);
-      await wait(200);
-      m.step='solo motion and tail';
-      await click('Solo reference');
-      await click('Play timeline');
-      await advance(124.8);
-      if(monitor.querySelector('img')||!monitor.querySelector('[data-native-guide]'))throw Error('Invalid solo');
-      summary.soloTail=await advance(125.5,125);
-      if(player())throw Error("Native player retained in empty tail");
-      await click('Pause timeline');
-      seek(299.5);
-      await wait(200);
-      m.step='automatic end';
-      await click('Play timeline');
-      await advance(299.7,125);
-      await wait(900);
-      if(player()||Number(input.value)!==300||!document.querySelector('[aria-label="Play timeline"]'))throw Error('End failed '+input.value);
-      summary.stoppedAt=Number(input.value);
+      if(overlapping) {
+        await click('Pause timeline');
+        seek(119);
+        const pausedSources:Array<[string,number]>=[['motion',4],['overlap',1],...(three?[['third',2] as [string,number]]:[])];
+        const deadline=performance.now()+4000;
+        for(const [guide,expected] of pausedSources) {
+          while(true) {
+            const v=monitor.querySelector<HTMLVideoElement>(`[data-reference-region="r${guide}"] video`);
+            if(v && v.paused && !v.seeking && v.readyState>=2 && Math.abs(v.currentTime-expected)<.001)break;
+            if(performance.now()>deadline)throw Error('Paused guide frame unavailable '+guide);
+            await wait(25);
+          }
+        }
+        summary.overlapPausedSeek=true;
+        await click('Play timeline');
+        await advance(119.3);
+        if(!monitor.querySelector(`[data-guide-tiles="${three?3:2}"]`))throw Error('Missing tiled surface after seek');
+        document.querySelector<HTMLButtonElement>('button[title="overlap"]')!.click();
+        await wait(120);
+        await click('Mute reference');
+        await advance(Number(input.value)+.4);
+        if(three ? !monitor.querySelector('[data-guide-tiles="2"]') : monitor.querySelector('[data-guide-tiles]'))throw Error('Muted video still occupies tile');
+        await click('Mute reference');
+        await advance(Number(input.value)+.4);
+        if(!monitor.querySelector(`[data-guide-tiles="${three?3:2}"]`))throw Error('Unmuted video tile missing');
+        await click('Pause timeline');
+        summary.overlapMuteRoundTrip=true;
+        seek(119);
+        await wait(200);
+        await click('Solo reference');
+        await click('Play timeline');
+        await advance(119.4);
+        if(monitor.querySelector('[data-guide-tiles]') || monitor.querySelector('img') || !monitor.querySelector('[data-native-guide]'))
+          throw Error('Solo did not isolate the selected guide');
+        await click('Pause timeline');
+        await click('Solo reference');
+        summary.overlapSoloRoundTrip=true;
+      } else {
+        m.step='track mute';
+        document.querySelector<HTMLButtonElement>('button[title="motion"]')!.click();
+        await wait(120);
+        await click('Mute reference');
+        summary.audioOnly=await advance(Number(input.value)+.5);
+        if(monitor.querySelector('[data-native-guide]'))throw Error('Motion remained after mute');
+        await click('Mute reference');
+        await advance(Number(input.value)+.4);
+        if(!monitor.querySelector('[data-native-guide]'))throw Error('Motion not restored');
+        await click('Pause timeline');
+        seek(124.5);
+        await wait(200);
+        m.step='solo motion and tail';
+        await click('Solo reference');
+        await click('Play timeline');
+        await advance(124.8);
+        if(monitor.querySelector('img')||!monitor.querySelector('[data-native-guide]'))throw Error('Invalid solo');
+        summary.soloTail=await advance(125.5,125);
+        if(player())throw Error("Native player retained in empty tail");
+        await click('Pause timeline');
+        seek(299.5);
+        await wait(200);
+        m.step='automatic end';
+        await click('Play timeline');
+        await advance(299.7,125);
+        await wait(900);
+        if(player()||Number(input.value)!==300||!document.querySelector('[aria-label="Play timeline"]'))throw Error('End failed '+input.value);
+        summary.stoppedAt=Number(input.value);
+      }
     }
     m.summary=summary;
     m.done=true;
