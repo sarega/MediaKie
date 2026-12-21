@@ -96,6 +96,12 @@ MK_SCENE_DIR=/private/tmp/kai-scene-test MK_REPORT=/private/tmp/kai-scene-export
 MK_SCENE_DIR=/private/tmp/kai-scene-test MK_REPORT=/private/tmp/kai-scene-long-export.json node scripts/desktop/accept.mjs --guide-export --scene-long-export
 ```
 
+To prepare a review ZIP for the director, use a fresh output filename and import it in Projects → Project archives → Import project ZIP. The preparer restores the same ZIP in the disposable workspace first and checks that the 300-second sequence and nine-track Shooting plan survive import.
+
+```sh
+MK_SCENE_DIR=/private/tmp/kai-scene-test MK_SCENE_REVIEW_ZIP=/private/tmp/kai-scene-review.zip node scripts/desktop/accept.mjs --guide-export
+```
+
 The long export variant compares two full 300-second exports at 30 fps, including decoded image and audio hashes and a reference-only preview reuse check. Generated motion and speech remain test material. Final director review requires the actual production scene. The Library recovery check simulates interrupted staging files before atomic rename and validates restart/retry against the bundled sidecar.
 
 ## Project sessions, library and archives

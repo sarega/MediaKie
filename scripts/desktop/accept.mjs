@@ -67,7 +67,8 @@ async function call(route, data, method = data ? 'POST' : 'GET', headers = {}) {
 async function guideExport() {
   await open(root);
   const sceneDir=process.env.MK_SCENE_DIR;
-  const longScene=process.argv.includes('--scene-long-export');
+  const reviewZip=process.env.MK_SCENE_REVIEW_ZIP;
+  const longScene=process.argv.includes('--scene-long-export') || Boolean(reviewZip);
   if(longScene&&!sceneDir)throw Error('--scene-long-export requires MK_SCENE_DIR');
   const clipLength=longScene?150:1;
   const outputLength=clipLength*2;
@@ -133,12 +134,15 @@ async function guideExport() {
       await call('/studio',{revision,studio},'PUT');
     }
     await save();
-    if(longScene)console.error('Rendering scene before adding references');
-    const before=await render();
-    assert.equal(before.frames,outputLength*fps);
-    assert.equal(before.fps,fps+'/1');
-    if(longScene)console.error('Rendering scene preview');
-    const preview=await render(sequence);
+    let before,preview;
+    if(!reviewZip) {
+      if(longScene)console.error('Rendering scene before adding references');
+      before=await render();
+      assert.equal(before.frames,outputLength*fps);
+      assert.equal(before.fps,fps+'/1');
+      if(longScene)console.error('Rendering scene preview');
+      preview=await render(sequence);
+    }
     const tracks=[];
     function cue(label,role,asset,start,end){
       tracks.push({id:label,label,role,color:'#abcdef',mute:false,solo:false,locked:false,
@@ -156,6 +160,22 @@ async function guideExport() {
     cue('dialogue','Dialogue',voice,125,130);
     sequence.shooting={version:1,fps,durationFrames:300*fps,tracks};
     await save();
+    if(reviewZip) {
+      await call('',{name:'A.5 Restaurant Playback QA'},'PATCH');
+      const archive=await fetch(base+api+'/export',{headers:{cookie}});
+      assert.equal(archive.status,200);
+      const bytes=Buffer.from(await archive.arrayBuffer());
+      const imported=await fetch(base+'/api/project-archives/import',{method:'POST',headers:{cookie,'Content-Type':'application/zip'},body:bytes});
+      assert.ok(imported.ok,'Review archive restore failed: '+imported.status);
+      const {project}=await imported.json();
+      assert.notEqual(project.id,'default');
+      const restored=await fetch(base+'/api/projects/'+encodeURIComponent(project.id)+'/production',{headers:{cookie}});
+      assert.equal(restored.status,200);
+      assert.deepEqual((await restored.json()).studio.sequence,sequence);
+      await writeFile(reviewZip,bytes,{flag:'wx'});
+      console.log('Verified review archive restore with 300-second edit and nine-track shooting plan');
+      return;
+    }
     const reused=await render(sequence);
     assert.equal(reused.id,preview.id,'Reference-only edit triggered new preview');
     await stop();
