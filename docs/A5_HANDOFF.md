@@ -1,6 +1,6 @@
 # ส่งต่อ Kai Media Studio • 21 ธันวาคม 2026
 
-> **21 ธ.ค. 2026 • โค้ดล่าสุด 5602849** [ผลไกด์ Mac](benchmarks/A5_GUIDES.md) ทดสอบสำเนาแอปบน M1 ด้วยแผนจำลอง 5 นาที เล่นช่วง 114–130.2 วินาทีบน AVFoundation ร่วมกัน สีตรง 300 ตัวอย่าง เวลาเฟรมเทียบนาฬิกาเล่น p95 25 ms เสียงแทนบทพูดในมิกซ์ออฟไลน์เริ่มช้า 3 ms ยังไม่ได้วัดจอและลำโพงจริง [รอยต่อ](benchmarks/A5_SEAM.md) อ่านเลขเฟรมตรง 20 จุด แอปใน Applications ยังอยู่ที่ d58de66 ยังไม่ผ่าน A.5.8 และยังพัก B
+> **21 ธ.ค. 2026 • โค้ด c978110** [ผลทดสอบ Mac](benchmarks/A5_GUIDES.md#transport-and-restart-checks--c978110) หยุด เล่นต่อ ปิดเสียง Solo และเล่นผ่านท้ายไกด์สำเร็จ วัดเวลาเฟรม 298 ตัวอย่าง p95 26 ms บน M1 [สลับสองบิลด์](benchmarks/A5_MAC_ROLLBACK.json) บนสำเนาโปรเจกต์ 21 คลิปผ่านสองรอบหลังรอบแรกเกินเวลาที่ Main edit ยังไม่ทราบสาเหตุ แพ็กเกจใหม่อยู่ใน src-tauri/target/release/bundle/macos แอปใน Applications ยังอยู่ที่ d58de66 ยังไม่ผ่าน A.5.8 และยังพัก B
 
 ## เริ่มที่นี่
 
@@ -28,11 +28,11 @@
 - แก้ภาพล้ำกรอบ 28 จุดด้วย contentLayoutRect และซ่อนพื้นผิวเมื่อเมนูทับ ตรวจ Main edit และ Output ในแอปจริงแล้ว
 - Project Manager, Consolidate, Archive/Restore และชื่อจาก prompt อยู่ในบิลด์นี้ ตรวจ 8 โปรเจกต์ไม่พบลิงก์ยืมในรายการที่สแกน การลบต้นทางหลัง Consolidate ทดสอบเฉพาะข้อมูลจำลอง การเปิด Library อาจอัปเดตชื่ออัตโนมัติเดิม อย่าถือว่า metadata ยังเหมือนสำเนาเว็บทุกไบต์
 
-## จุดเริ่มทำต่อจาก 5602849
+## จุดเริ่มทำต่อจาก c978110
 
-ตรวจว่า HEAD มี 5602849 ถ้าจะย้ายเครื่องให้ส่งต่อทั้งประวัติ Git ในเครื่องพร้อมเอกสาร เพราะ origin ยังไม่มีงานชุดนี้ ใช้ scripts/desktop/guides.tsx และ scripts/desktop/baseline.mjs วัดซ้ำ โค้ดสร้างรายการไกด์อยู่ใน src/models/macMonitor.ts ส่วนการเล่นอยู่ใน SequenceEditor, ShootingTracks และ MacMonitor
+ตรวจว่า HEAD มี c978110 ถ้าจะย้ายเครื่องให้ส่งต่อทั้งประวัติ Git ในเครื่องพร้อมเอกสาร เพราะ origin ยังไม่มีงานชุดนี้ ใช้ scripts/desktop/guides.tsx และ scripts/desktop/baseline.mjs วัดซ้ำ โค้ดสร้างรายการไกด์อยู่ใน src/models/macMonitor.ts ส่วนการเล่นอยู่ใน SequenceEditor, ShootingTracks และ MacMonitor
 
-ทดสอบ Native guides β เปิดและปิดด้วยคำสั่งด้านล่างก่อน ตรวจการสลับ mute/solo และหยุดแล้วเล่นต่อระหว่างไกด์ ตรวจว่าภาพอยู่ในกรอบเมื่อเลื่อนหรือเปิดเมนู แล้วไปข้อ 1 ทันที ทาง WebView เคยมีไกด์เข้าช้า ต้องตรวจซ้ำเมื่อวิดีโอซ้อนกัน มีแต่เสียง หรือไกด์จบก่อนแผน อย่าปรับ playbackRate หรือ seek ทุกเฟรมซ้ำเพราะเคยทำให้ค้าง การทดสอบรอบล่าสุดใช้โค้ด UI ใหม่ในสำเนาแอป ต้อง build ใหม่ก่อนตรวจรับตัวติดตั้ง
+เริ่มข้อ 1 ด้วยฉากครบ 5 นาที ตรวจภาพและเสียงที่ออกจริง รวมถึงภาพในกรอบเมื่อเลื่อนหรือเปิดเมนู ผลก่อนหน้าเล่นเฉพาะบางช่วง ทดสอบย้อนบิลด์ซ้ำได้ด้วย --rollback ตาม DESKTOP_RUNBOOK.md ก่อนติดตั้งบิลด์ใหม่ ตรวจ warning ตอนสลับเซสชันหากพบ timeout ซ้ำ ห้ามลบ draft ผู้ใช้ ทาง WebView ยังต้องตรวจกรณีไกด์วิดีโอซ้อนกัน อย่า seek ทุกเฟรมหรือปรับ playbackRate ซ้ำเพราะเคยทำให้ค้าง
 
 ## คิวตรวจรับ A.5
 
@@ -48,7 +48,7 @@
 ใช้ [คู่มือ](DESKTOP_RUNBOOK.md) เมื่อจำเป็นต้อง build ใหม่ รันทีละชุดเพื่อเลี่ยงการแย่งทรัพยากร ตั้ง MK_REPORT เพื่อเก็บผลแยกจาก baseline และย้ายผลที่ตรวจแล้วเข้า docs/benchmarks ก่อนส่งต่อ
 
 ```sh
-git merge-base --is-ancestor 5602849 HEAD
+git merge-base --is-ancestor c978110 HEAD
 MK_REPORT=/private/tmp/kai-next-native.json node scripts/desktop/baseline.mjs --guides --native
 MK_REPORT=/private/tmp/kai-next-webview.json node scripts/desktop/baseline.mjs --guides
 npm run check:shooting
