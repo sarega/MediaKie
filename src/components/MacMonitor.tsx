@@ -2,6 +2,7 @@ import React, { useLayoutEffect, useRef } from 'react';
 import { macMonitor } from '../models/macMonitor';
 type Props = {
   guide?: boolean;
+  muted?: boolean;
   recipe: string;
   ratio: string;
   duration: number;
@@ -24,6 +25,7 @@ export function MacMonitor(props: Props) {
     const view = panel.current!;
     const call = macMonitor();
     let closed = false,
+      muted = false,
       playing = false,
       recipe = '',
       position = -1,
@@ -82,6 +84,7 @@ export function MacMonitor(props: Props) {
           if (probe && (op === 'open' || op === 'status')) data.fixture = true;
           const state = await call(op, data);
           if (closed || generation !== epoch || request !== seekId) return;
+          if (probe && op === 'status') view.dataset.muted = String(state.muted);
           if (op === 'status' && state.pts >= 0 && view.isConnected) {
             if (probe && state.rgb && state.label !== undefined && state.label >= 0) {
               view.dataset.sample = JSON.stringify([state.time, state.pts, ...state.rgb]);
@@ -96,7 +99,7 @@ export function MacMonitor(props: Props) {
             return;
           }
           stalled = 0;
-          if (state.pts > 0) starting = false;
+          if (state.pts > 0 || current.current.guide) starting = false;
           const p = current.current;
           position = Math.min(p.duration, state.time);
           if (position >= p.duration - 0.001) {
@@ -151,7 +154,12 @@ export function MacMonitor(props: Props) {
         position = -1;
         rect = '';
         stalled = 0;
+        muted = false;
         send('open', { clips: JSON.parse(recipe) });
+      }
+      if (muted !== !!p.muted) {
+        muted = !!p.muted;
+        send('mute', { muted });
       }
       if (!p.playing && playing) {
         send('pause');
@@ -189,7 +197,7 @@ export function MacMonitor(props: Props) {
   }, []);
   useLayoutEffect(() => {
     sync.current();
-  }, [props.recipe, props.playing, props.time, props.ratio]);
+  }, [props.recipe, props.playing, props.time, props.ratio, props.muted]);
   if (props.guide) return <div hidden ref={panel} data-testid="mac-guide-monitor" />;
   return <div ref={panel} data-testid="mac-monitor" className="h-full w-full bg-black" />;
 }

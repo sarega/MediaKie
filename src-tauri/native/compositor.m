@@ -206,25 +206,26 @@ AVPlayerItem *mkMixedItem(NSArray *clips){
         else [p setVolume:gain atTime:offset];
         if(out>0)[p setVolumeRampFromStartVolume:gain toEndVolume:0 timeRange:CMTimeRangeMake(CMTimeAdd(offset,mkTime(span-out)),mkTime(out))];
     }
-    if(!videos.count)return nil;
+    NSDictionary *config=clips.firstObject[@"style"];
+    if(!videos.count && (![config[@"guide"] boolValue] || !params.count))return nil;
+    AVPlayerItem *item=[AVPlayerItem playerItemWithAsset:[q copy]];
+    if(params.count){
+        AVMutableAudioMix *audioMix=[AVMutableAudioMix audioMix];
+        audioMix.inputParameters=params.allValues;
+        item.audioMix=audioMix;
+    }
+    if(!videos.count)return item;
     MKInstruction *inst=[MKInstruction new];
     inst.timeRange=CMTimeRangeMake(kCMTimeZero,q.duration);
     inst.layers=[layers sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"style.z" ascending:YES],
                                                       [NSSortDescriptor sortDescriptorWithKey:@"offset" ascending:YES]]];
     inst.requiredSourceTrackIDs=[videos valueForKey:@"trackID"];
-    NSDictionary *config=clips.firstObject[@"style"];
     NSString *ratio=config[@"ratio"];
     AVMutableVideoComposition *mix=[AVMutableVideoComposition videoComposition];
     mix.customVideoCompositorClass=MKCompositor.class;
     mix.renderSize=[ratio isEqual:@"9:16"]?CGSizeMake(720,1280):[ratio isEqual:@"1:1"]?CGSizeMake(720,720):CGSizeMake(1280,720);
     mix.frameDuration=CMTimeMake(1,[config[@"fps"] intValue]);
     mix.instructions=@[inst];
-    AVPlayerItem *item=[AVPlayerItem playerItemWithAsset:[q copy]];
     item.videoComposition=mix;
-    if(params.count){
-        AVMutableAudioMix *audioMix=[AVMutableAudioMix audioMix];
-        audioMix.inputParameters=params.allValues;
-        item.audioMix=audioMix;
-    }
     return item;
 }

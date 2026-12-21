@@ -1,6 +1,7 @@
 export type MonitorPosition = {
   time: number;
   pts: number;
+  muted?: boolean;
   label?: number;
   profile?: number[];
   rgb?: number[];
@@ -65,10 +66,10 @@ function basicSegments(layers: PlaybackLayer[], fps: number) {
 
 // Preserve the AVPlayerLayer fast path for straight cuts. Use one timebase for
 // layered video and audio, leaving unsupported effects to the WebView monitor.
-export function nativeSegments(layers: PlaybackLayer[], fps: number, ratio: string) {
-  const simple = basicSegments(layers, fps);
+export function nativeSegments(layers: PlaybackLayer[], fps: number, ratio: string, guide?: boolean) {
+  const simple = !guide && basicSegments(layers, fps);
   if (simple) return simple;
-  if (!layers.length || layers.length > 300 || !layers.some((l) => l.source.kind === 'video')) return null;
+  if (!layers.length || layers.length > 300 || (!guide && !layers.some((l) => l.source.kind === 'video'))) return null;
   const clips = [];
   for (const layer of layers) {
     const { source, clip, at, end, volume, incoming, outgoing, z } = layer;
@@ -92,6 +93,7 @@ export function nativeSegments(layers: PlaybackLayer[], fps: number, ratio: stri
     const rate = clip.speed ?? 1;
     if (Math.abs((end - at) * rate - (clip.end - clip.start)) > 0.00001) return null;
     const style = {
+      guide,
       fps,
       ratio,
       audio: source.kind === 'audio',
@@ -124,8 +126,8 @@ import type { ShootingPlan } from './shooting';
 import type { ProductionAsset } from './assets';
 
 // One native surface can show one motion tile at a time. Keep the WebView
-// transport for plans with simultaneous videos or a tail beyond the last cue.
-export function guideRecipe(plan: ShootingPlan, assets: Map<string, ProductionAsset>, duration: number, ratio: string) {
+// transport for plans with simultaneous videos.
+export function guideRecipe(plan: ShootingPlan, assets: Map<string, ProductionAsset>, ratio: string) {
   const layers: PlaybackLayer[] = [];
   const solo = plan.tracks.some(t => t.solo);
   for (const track of plan.tracks) {
@@ -140,7 +142,6 @@ export function guideRecipe(plan: ShootingPlan, assets: Map<string, ProductionAs
         clip:{id:r.id, assetId:source.id, start:r.sourceIn, end:r.sourceIn + (end-at), volume:1}});
     }
   }
-  if (!layers.some(l => l.end >= duration - 1e-6)) return null;
-  const segments = nativeSegments(layers, plan.fps, ratio);
-  return segments ? JSON.stringify(segments) : null;
+  const segments = nativeSegments(layers, plan.fps, ratio, true);
+  return segments ? {json: JSON.stringify(segments), end: Math.max(...layers.map(l=>l.end))} : null;
 }

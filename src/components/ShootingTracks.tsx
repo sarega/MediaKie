@@ -187,9 +187,11 @@ export function useShootingTracks({
   const region = current?.regions.find((r) => r.id === selection.region);
   const byId = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
   const [failed, setFailed] = useState('');
-  const recipe = useMemo(() => enabled && clock && !silent ? guideRecipe(plan, byId, clock.duration, clock.ratio) : null,
-    [enabled, plan, byId, clock?.duration, clock?.ratio, silent]);
-  const nativeGuides = running && !!recipe && recipe !== failed;
+  const recipe = useMemo(() => enabled && clock ? guideRecipe(plan, byId, clock.ratio) : null,
+    [enabled, plan, byId, clock?.ratio]);
+  // AVFoundation ends at the last media sample. Hand the remaining stills
+  // and empty tail to the timeline clock without waiting for a player stall.
+  const nativeGuides = running && !!recipe && recipe.json !== failed && frame < Math.round(recipe.end * fps);
   const index = useMemo(() => indexPlan(plan), [plan]);
   const active = index.resolveAt(enabled ? frame : -1);
   const [showRange, setShowRange] = useState(false);
@@ -517,8 +519,9 @@ export function useShootingTracks({
       className="studio-scroll flex h-full w-full flex-wrap content-start justify-center gap-2 overflow-auto bg-neutral-950 p-2"
       data-testid="shooting-monitor"
     >
-      {nativeGuides && clock && recipe && <MacMonitor {...clock} guide recipe={recipe} time={time} fps={fps}
-        playing={running} fail={()=>setFailed(recipe)} />}
+      {nativeGuides && clock && recipe && <MacMonitor {...clock} guide muted={silent} recipe={recipe.json} time={time}
+        duration={recipe.end} end={()=>{if(recipe.end >= clock.duration-1e-6)clock.end();}} fps={fps}
+        playing={running} fail={()=>setFailed(recipe.json)} />}
       {!active.bindings.length && (
         <div className="self-center text-center text-sm text-neutral-400">
           No references at {timelineTimecode(time, fps)}

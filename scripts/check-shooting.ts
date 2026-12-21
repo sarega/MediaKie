@@ -59,9 +59,9 @@ for (const fps of [24, 25, 30] as const) {
   track('B', 120, 240);
   const guide = track('Motion', 115, 125).regions[0];
   const media = new Map(assets.map(a => [a.id, {...a, url:a.url+'.mp4'}]));
-  const native = () => guideRecipe(p, media, 125, '16:9');
-  assert.equal(guideRecipe(p, media, 300, '16:9'), null);
-  assert.equal(JSON.parse(native()!)[0].offset,115);
+  const native = () => guideRecipe(p, media, '16:9');
+  assert.equal(native()!.end,125);
+  assert.equal(JSON.parse(native()!.json)[0].offset,115);
   david.solo=true;
   assert.equal(native(),null);
   david.solo=false;

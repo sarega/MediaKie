@@ -23,6 +23,9 @@ struct Segment {
 }
 
 fn validate_style(style: &Value) -> Result<(), String> {
+    if style.get("guide").is_some_and(|v| !v.is_boolean()) {
+        return Err("Invalid guide flag".into());
+    }
     if !matches!(style["fps"].as_u64(), Some(24 | 25 | 30))
         || !matches!(style["ratio"].as_str(), Some("16:9" | "9:16" | "1:1"))
         || ["audio", "flipX", "flipY"]
@@ -97,6 +100,7 @@ fn media(root: &Path, url: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 extern "C" {
+    fn mk_is_muted() -> i32;
     fn mk_profile(values: *mut f64);
     fn mk_dropped_frames() -> i64;
     fn mk_monitor(
@@ -192,6 +196,7 @@ pub fn monitor(
                 return Err("Invalid time".into());
             }
         }
+        "mute" if message["muted"].is_boolean() => {}
         "play" | "pause" | "status" => {}
         "close" => owner.clear(),
         _ => return Err("Unknown monitor operation".into()),
@@ -234,6 +239,9 @@ pub fn monitor(
     } else {
         json!({"time":time,"pts":pts})
     };
+    if probe {
+        response["muted"] = json!(unsafe { mk_is_muted() } != 0);
+    }
     if !grid.is_empty() && label[0] >= 0 {
         response["grid"] = json!(grid);
     }

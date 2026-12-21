@@ -47,7 +47,10 @@ export async function guides(api: string) {
     if(!saved.ok)throw Error('Save failed '+saved.status);
     const data=await (await fetch(api+'/production')).json();
     const root=createRoot(document.getElementById('root')!);
-    flushSync(()=>root.render(<SequenceEditor {...fixture} revision={data.revision} startShooting sequence={data.studio.sequence} onChange={()=>{}}/>));
+    function render(sequence: typeof data.studio.sequence) {
+      root.render(<SequenceEditor {...fixture} revision={data.revision} startShooting sequence={sequence} onChange={render}/>);
+    }
+    flushSync(()=>render(data.studio.sequence));
     const input=document.querySelector<HTMLInputElement>('[aria-label="Timeline playhead"]')!;
     const monitor=document.querySelector<HTMLElement>('[data-testid="shooting-monitor"]')!;
     function seek(t:number){
@@ -106,7 +109,7 @@ export async function guides(api: string) {
     const summary:Record<string,unknown>={missing, elapsedMs:Math.round(performance.now()-started)};
     if(native){
       const assets=new Map<string,ProductionAsset>(fixture.assets.map((a:ProductionAsset)=>[a.id,a]));
-      const clips=JSON.parse(guideRecipe(data.studio.sequence.shooting,assets,300,data.studio.sequence.ratio)!);
+      const clips=JSON.parse(guideRecipe(data.studio.sequence.shooting,assets,data.studio.sequence.ratio)!.json);
       Object.assign(summary,{red,blue,wrong,visibleSamples,clips:clips.map(({url,...rest}:any)=>({
         ...rest,file:fixture.assets.find((a:ProductionAsset)=>a.url===url).name
       }))});
@@ -116,6 +119,74 @@ export async function guides(api: string) {
       const a=samples[label]?.map(Math.abs).sort((a,b)=>a-b);
       if(!a?.length)throw Error('No advancing '+label);
       summary[label]={n:a.length,p95Ms:a[Math.ceil(a.length*.95)-1],maxMs:a.at(-1),overOneFrame:a.filter(n=>n>1000/30).length};
+    }
+    if(native){
+      const player=()=>monitor.querySelector<HTMLElement>('[data-testid="mac-guide-monitor"]');
+      const click=async (label:string)=>{
+        const button=document.querySelector<HTMLButtonElement>('button[aria-label="'+label+'"]');
+        if(!button||button.disabled)throw Error('Missing '+label);
+        button.click();
+        await wait(100);
+      };
+      async function advance(to:number,nativeUntil=Infinity){
+        const until=performance.now()+3000;
+        let last=Number(input.value);
+        while(last<to){
+          await wait(20);
+          if((Number(input.value)<nativeUntil && !player()) || Number(input.value)<last || performance.now()>until)throw Error('Native transport failed '+m.step+' '+input.value);
+          last=Number(input.value);
+        }
+        return last;
+      }
+      m.step='pause and resume';
+      await wait(150);
+      const paused=Number(input.value);
+      await wait(300);
+      if(player()||paused!==Number(input.value))throw Error('Pause did not hold');
+      await click('Play timeline');
+      summary.resume=await advance(paused+.3);
+      await click('Pause timeline');
+      seek(118);
+      await wait(250);
+      await click('Play timeline');
+      await advance(118.3);
+      const original=player();
+      for(const muted of [true,false]){
+        m.step='monitor mute '+muted;
+        const before=Number(input.value);
+        await click('Monitor mute');
+        await advance(before+.3);
+        if(player()!==original||player()?.dataset.muted!==String(muted))throw Error('Mute state mismatch');
+      }
+      summary.monitorMuteRoundTrip=true;
+      m.step='track mute';
+      document.querySelector<HTMLButtonElement>('button[title="motion"]')!.click();
+      await wait(120);
+      await click('Mute reference');
+      summary.audioOnly=await advance(Number(input.value)+.5);
+      if(monitor.querySelector('[data-native-guide]'))throw Error('Motion remained after mute');
+      await click('Mute reference');
+      await advance(Number(input.value)+.4);
+      if(!monitor.querySelector('[data-native-guide]'))throw Error('Motion not restored');
+      await click('Pause timeline');
+      seek(124.5);
+      await wait(200);
+      m.step='solo motion and tail';
+      await click('Solo reference');
+      await click('Play timeline');
+      await advance(124.8);
+      if(monitor.querySelector('img')||!monitor.querySelector('[data-native-guide]'))throw Error('Invalid solo');
+      summary.soloTail=await advance(125.5,125);
+      if(player())throw Error("Native player retained in empty tail");
+      await click('Pause timeline');
+      seek(299.5);
+      await wait(200);
+      m.step='automatic end';
+      await click('Play timeline');
+      await advance(299.7,125);
+      await wait(900);
+      if(player()||Number(input.value)!==300||!document.querySelector('[aria-label="Play timeline"]'))throw Error('End failed '+input.value);
+      summary.stoppedAt=Number(input.value);
     }
     m.summary=summary;
     m.done=true;

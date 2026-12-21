@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn, execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { promisify } from 'node:util';
+import { promisify, isDeepStrictEqual } from 'node:util';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
@@ -24,8 +24,10 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const temp = await mkdtemp(join(tmpdir(), 'mk-ui-'));
 const home = temp;
 const app = join(temp, 'Kai Media Studio.app');
-const binary = join(app, 'Contents/MacOS/mediakie');
-const dist = join(app, 'Contents/Resources/runtime/dist');
+const rollback = process.argv.includes('--rollback');
+const previous = join(temp, 'Previous.app');
+const binary = bundle => join(bundle, 'Contents/MacOS/mediakie');
+const injection = bundle => join(bundle, 'Contents/Resources/runtime/dist/benchmark.js');
 const run = promisify(execFile);
 const listener = createServer().listen(0, '127.0.0.1');
 await once(listener, 'listening');
@@ -33,8 +35,8 @@ const port = listener.address().port;
 listener.close();
 await once(listener, 'close');
 
-async function launch(args, expected, timeout = 120000) {
-  const child = spawn(binary, ['--smoke-test', '--smoke-home', home, '--smoke-port', String(port), ...args], {
+async function launch(bundle, args, expected, timeout = 120000) {
+  const child = spawn(binary(bundle), ['--smoke-test', '--smoke-home', home, '--smoke-port', String(port), ...args], {
     cwd: temp,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -54,22 +56,33 @@ try {
   await cp(resolve('src-tauri/target/release/bundle/macos/Kai Media Studio.app'), app, {
     recursive: true, verbatimSymlinks: true,
   });
-  await writeFile(join(dist, 'benchmark.js'), '');
-  await launch(['--import-data', join(temp, 'source')], '');
+  const builds = {};
+  if (rollback) {
+    await cp('/Applications/Kai Media Studio.app', previous, {recursive:true,verbatimSymlinks:true});
+    for (const [name,bundle] of [['previous',previous],['candidate',app]]) {
+      await run('codesign', ['--verify','--deep','--strict',bundle]);
+      builds[name]=hash(await readFile(binary(bundle)));
+    }
+    assert.notEqual(builds.previous,builds.candidate,'Need distinct builds');
+  }
+  const order = rollback ? [previous,app,previous,app,previous] : Array(5).fill(app);
+  await launch(order[0], ['--import-data', join(temp, 'source')], '');
   const ui = await readFile('scripts/desktop/check-real-ui.js', 'utf8');
   for (const stage of [1, 2, 3, 4, 5]) {
-    await writeFile(join(dist, 'benchmark.js'),
+    const bundle=order[stage-1];
+    await writeFile(injection(bundle),
       `window.mkUiStage=${stage};window.mkUiProject=${JSON.stringify(id)};window.mkOriginalClips=${originalClips};\n${ui}`);
-    await run('codesign', ['--force', '--sign', '-', app]);
-    await launch([], `DONE stage${stage}`);
+    await run('codesign', ['--force', '--sign', '-', bundle]);
+    await launch(bundle, [], `DONE stage${stage}`);
   }
   const final = JSON.parse(await readFile(join(home, 'data', 'projects', id, 'production.json')));
   assert.equal(final.studio.activeSequence.id, 'main');
-  assert.equal(final.studio.sequence.clips.length, originalClips);
+  assert.ok(isDeepStrictEqual(final.studio.sequence.clips,before.studio.sequence.clips),'Clip records changed');
   assert.equal(final.studio.savedSequences.find(s => s.name === 'Desktop UI QA edit').sequence.clips.length, 0);
   assert.equal(hash(await readFile(metadata)), hash(original));
   const result = { platform: process.platform, osRelease: release(), architecture: arch(),
     cpu: cpus()[0]?.model, memoryBytes: totalmem(), importedProjects: 1, originalClips, uiRestarts: 4,
+    ...(rollback ? {builds,stageOrder:order.map(b=>b===previous?'previous':'candidate'),exactClipRecords:true} : {}),
     finalSequence: 'main', draftRecoveredAfterFailedSave: true, sourceUnchanged: true };
   if (process.env.MK_REPORT) await writeFile(process.env.MK_REPORT, JSON.stringify(result, null, 2) + '\n');
   console.log(JSON.stringify(result));

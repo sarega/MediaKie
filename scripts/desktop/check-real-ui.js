@@ -65,7 +65,11 @@
       select.value = 'main';
       select.dispatchEvent(new Event('change', { bubbles: true }));
       await wait(() => menu()?.textContent?.includes('Main edit') && clips(window.mkOriginalClips), 'restored main edit');
-      await wait(async () => (await production()).studio.activeSequence?.id === 'main', 'autosaved main edit', 12000);
+      await wait(async () => {
+        const warning=document.querySelector('p[role="alert"]');
+        if(warning)throw Error('Save warning '+warning.textContent.slice(0,140));
+        return (await production()).studio.activeSequence?.id === 'main';
+      }, 'autosaved main edit', 12000);
       report('DONE stage2');
     } else if (stage === 3) {
       await wait(() => menu()?.textContent?.includes('Main edit') && clips(window.mkOriginalClips), 'reopened main edit');

@@ -51,6 +51,8 @@ long long mk_dropped_frames(void) {
     return count;
 }
 
+int mk_is_muted(void) { return NSThread.isMainThread && player.muted; }
+
 static void reset(void) {
     generation++;
     seekID++;
@@ -161,8 +163,10 @@ static void load(NSView *host,NSArray *clips) {
             // This surface admits only normal speed. Avoid lookahead for pitch correction.
             item.audioTimePitchAlgorithm=mixed?AVAudioTimePitchAlgorithmTimeDomain:AVAudioTimePitchAlgorithmVarispeed;
             item.preferredForwardBufferDuration=.25;
-            output=newOutput();
-            [item addOutput:output];
+            if(!mixed || item.videoComposition){
+                output=newOutput();
+                [item addOutput:output];
+            }
             [player replaceCurrentItemWithPlayerItem:item];
             seek();
         });
@@ -237,6 +241,7 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t 
             inspect=[m[@"inspect"] boolValue];
             lumaProbe=inspect&&[m[@"lumaProbe"] boolValue];
             load(host,m[@"clips"]);
+            player.muted=NO;
         }
         if(!monitor)return -1;
         if([op isEqual:@"rect"]){
@@ -252,7 +257,9 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t 
                 NSStringFromRect(host.bounds),NSStringFromRect(content),NSStringFromRect([monitor convertRect:monitor.bounds toView:nil]),m[@"viewport"],m[@"viewportHeight"]);
             [CATransaction commit];
         }
-        if([op isEqual:@"seek"]){
+        if([op isEqual:@"mute"]){
+            player.muted=[m[@"muted"] boolValue];
+        }else if([op isEqual:@"seek"]){
             target=[m[@"time"] doubleValue];seek();
         }else if([op isEqual:@"play"]){
             playBegan=CACurrentMediaTime();
@@ -262,7 +269,7 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t 
             playing=NO;[player pause];
         }
         if(failed||player.status==AVPlayerStatusFailed||player.currentItem.status==AVPlayerItemStatusFailed)return -3;
-        if(seeking||!surface.readyForDisplay||player.currentItem.status!=AVPlayerItemStatusReadyToPlay)return -2;
+        if(seeking||(output&&!surface.readyForDisplay)||player.currentItem.status!=AVPlayerItemStatusReadyToPlay)return -2;
         CMTime time=player.currentTime,display=kCMTimeInvalid;
         CVPixelBufferRef frame=[output copyPixelBufferForItemTime:time itemTimeForDisplay:&display];
         if(frame){
