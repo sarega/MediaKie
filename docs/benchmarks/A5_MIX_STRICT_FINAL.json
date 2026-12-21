@@ -1,0 +1,1879 @@
+{
+  "step": "color",
+  "samples": {
+    "opacity": [
+      {
+        "nativeTiles": {
+          "mean": 0.136,
+          "peak": 14,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            99,
+            145,
+            2,
+            85,
+            150,
+            0
+          ]
+        },
+        "exportPts": 0,
+        "tiles": {
+          "mean": 0.559,
+          "peak": 15,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            100,
+            150,
+            2,
+            85,
+            150,
+            0
+          ]
+        },
+        "frame": 0,
+        "pts": 0.001,
+        "ref": [
+          255,
+          25,
+          0
+        ],
+        "rgb": [
+          255,
+          24,
+          0
+        ],
+        "error": 1
+      },
+      {
+        "nativeTiles": {
+          "mean": 0.148,
+          "peak": 14,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            99,
+            145,
+            2,
+            85,
+            150,
+            0
+          ]
+        },
+        "exportPts": 0.4666666666666667,
+        "tiles": {
+          "mean": 0.566,
+          "peak": 15,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            100,
+            150,
+            2,
+            85,
+            150,
+            0
+          ]
+        },
+        "frame": 14,
+        "pts": 0.4676666666666667,
+        "ref": [
+          255,
+          25,
+          0
+        ],
+        "rgb": [
+          255,
+          24,
+          0
+        ],
+        "error": 1
+      },
+      {
+        "nativeTiles": {
+          "mean": 1.535,
+          "peak": 10,
+          "outside": 0,
+          "worstTile": [
+            2,
+            1,
+            168,
+            135,
+            208,
+            171,
+            137,
+            218
+          ]
+        },
+        "exportPts": 0.5,
+        "tiles": {
+          "mean": 6.013,
+          "peak": 15,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            58,
+            150,
+            58,
+            44,
+            149,
+            43
+          ]
+        },
+        "frame": 15,
+        "pts": 0.501,
+        "ref": [
+          145,
+          20,
+          143
+        ],
+        "rgb": [
+          137,
+          19,
+          131
+        ],
+        "error": 12
+      },
+      {
+        "nativeTiles": {
+          "mean": 1.533,
+          "peak": 9,
+          "outside": 0,
+          "worstTile": [
+            52,
+            0,
+            127,
+            23,
+            132,
+            136,
+            20,
+            131
+          ]
+        },
+        "exportPts": 1,
+        "tiles": {
+          "mean": 6.021,
+          "peak": 15,
+          "outside": 0,
+          "worstTile": [
+            15,
+            29,
+            182,
+            92,
+            103,
+            177,
+            93,
+            88
+          ]
+        },
+        "frame": 30,
+        "pts": 1.0009833333333333,
+        "ref": [
+          145,
+          20,
+          143
+        ],
+        "rgb": [
+          137,
+          19,
+          131
+        ],
+        "error": 12
+      },
+      {
+        "nativeTiles": {
+          "mean": 1.531,
+          "peak": 9,
+          "outside": 0,
+          "worstTile": [
+            52,
+            0,
+            127,
+            23,
+            132,
+            136,
+            20,
+            131
+          ]
+        },
+        "exportPts": 1.4666666666666666,
+        "tiles": {
+          "mean": 6.021,
+          "peak": 15,
+          "outside": 0,
+          "worstTile": [
+            3,
+            3,
+            167,
+            46,
+            145,
+            161,
+            43,
+            130
+          ]
+        },
+        "frame": 44,
+        "pts": 1.46765,
+        "ref": [
+          145,
+          20,
+          143
+        ],
+        "rgb": [
+          137,
+          19,
+          131
+        ],
+        "error": 12
+      },
+      {
+        "nativeTiles": {
+          "mean": 0.154,
+          "peak": 14,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            99,
+            145,
+            2,
+            85,
+            150,
+            0
+          ]
+        },
+        "exportPts": 1.5,
+        "tiles": {
+          "mean": 0.567,
+          "peak": 15,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            100,
+            150,
+            2,
+            85,
+            150,
+            0
+          ]
+        },
+        "frame": 45,
+        "pts": 1.501,
+        "ref": [
+          255,
+          25,
+          0
+        ],
+        "rgb": [
+          255,
+          24,
+          0
+        ],
+        "error": 1
+      },
+      {
+        "nativeTiles": {
+          "mean": 0.156,
+          "peak": 14,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            99,
+            145,
+            2,
+            85,
+            150,
+            0
+          ]
+        },
+        "exportPts": 1.9666666666666666,
+        "tiles": {
+          "mean": 0.57,
+          "peak": 15,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            100,
+            150,
+            2,
+            85,
+            150,
+            0
+          ]
+        },
+        "frame": 59,
+        "pts": 1.96765,
+        "ref": [
+          255,
+          25,
+          0
+        ],
+        "rgb": [
+          255,
+          24,
+          0
+        ],
+        "error": 1
+      }
+    ],
+    "transform": [
+      {
+        "nativeTiles": {
+          "mean": 0.088,
+          "peak": 10,
+          "outside": 0,
+          "worstTile": [
+            63,
+            15,
+            51,
+            179,
+            1,
+            41,
+            184,
+            0
+          ]
+        },
+        "exportPts": 0,
+        "tiles": {
+          "mean": 0.157,
+          "peak": 11,
+          "outside": 0,
+          "worstTile": [
+            63,
+            15,
+            52,
+            184,
+            1,
+            41,
+            184,
+            0
+          ]
+        },
+        "frame": 0,
+        "pts": 0.001,
+        "ref": [
+          0,
+          0,
+          0
+        ],
+        "rgb": [
+          0,
+          0,
+          0
+        ],
+        "error": 0
+      },
+      {
+        "nativeTiles": {
+          "mean": 0.088,
+          "peak": 10,
+          "outside": 0,
+          "worstTile": [
+            63,
+            15,
+            51,
+            179,
+            1,
+            41,
+            184,
+            0
+          ]
+        },
+        "exportPts": 0.5,
+        "tiles": {
+          "mean": 0.157,
+          "peak": 11,
+          "outside": 0,
+          "worstTile": [
+            63,
+            15,
+            52,
+            184,
+            1,
+            41,
+            184,
+            0
+          ]
+        },
+        "frame": 15,
+        "pts": 0.501,
+        "ref": [
+          0,
+          0,
+          0
+        ],
+        "rgb": [
+          0,
+          0,
+          0
+        ],
+        "error": 0
+      },
+      {
+        "nativeTiles": {
+          "mean": 0.088,
+          "peak": 10,
+          "outside": 0,
+          "worstTile": [
+            63,
+            15,
+            51,
+            179,
+            1,
+            41,
+            184,
+            0
+          ]
+        },
+        "exportPts": 1.6666666666666667,
+        "tiles": {
+          "mean": 0.157,
+          "peak": 11,
+          "outside": 0,
+          "worstTile": [
+            63,
+            15,
+            52,
+            184,
+            1,
+            41,
+            184,
+            0
+          ]
+        },
+        "frame": 50,
+        "pts": 1.6676666666666666,
+        "ref": [
+          0,
+          0,
+          0
+        ],
+        "rgb": [
+          0,
+          0,
+          0
+        ],
+        "error": 0
+      }
+    ],
+    "speed-gap": [
+      {
+        "nativeTiles": {
+          "mean": 0.133,
+          "peak": 13,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            98,
+            145,
+            2,
+            85,
+            150,
+            0
+          ]
+        },
+        "exportPts": 0,
+        "tiles": {
+          "mean": 0.558,
+          "peak": 15,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            100,
+            149,
+            2,
+            85,
+            150,
+            0
+          ]
+        },
+        "frame": 0,
+        "pts": 0.001,
+        "ref": [
+          255,
+          25,
+          0
+        ],
+        "rgb": [
+          255,
+          24,
+          0
+        ],
+        "error": 1
+      },
+      {
+        "nativeTiles": {
+          "mean": 0.15,
+          "peak": 13,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            98,
+            145,
+            2,
+            85,
+            150,
+            0
+          ]
+        },
+        "exportPts": 0.9666666666666667,
+        "tiles": {
+          "mean": 0.568,
+          "peak": 15,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            100,
+            149,
+            2,
+            85,
+            150,
+            0
+          ]
+        },
+        "frame": 29,
+        "pts": 0.9676666666666667,
+        "ref": [
+          255,
+          25,
+          0
+        ],
+        "rgb": [
+          255,
+          24,
+          0
+        ],
+        "error": 1
+      },
+      {
+        "nativeTiles": {
+          "mean": 0,
+          "peak": 0,
+          "outside": 0,
+          "worstTile": []
+        },
+        "exportPts": 1,
+        "tiles": {
+          "mean": 0,
+          "peak": 0,
+          "outside": 0,
+          "worstTile": []
+        },
+        "frame": 30,
+        "pts": 1.0009833333333333,
+        "ref": [
+          0,
+          0,
+          0
+        ],
+        "rgb": [
+          0,
+          0,
+          0
+        ],
+        "error": 0
+      },
+      {
+        "nativeTiles": {
+          "mean": 0,
+          "peak": 0,
+          "outside": 0,
+          "worstTile": []
+        },
+        "exportPts": 1.2666666666666666,
+        "tiles": {
+          "mean": 0,
+          "peak": 0,
+          "outside": 0,
+          "worstTile": []
+        },
+        "frame": 38,
+        "pts": 1.26765,
+        "ref": [
+          0,
+          0,
+          0
+        ],
+        "rgb": [
+          0,
+          0,
+          0
+        ],
+        "error": 0
+      },
+      {
+        "nativeTiles": {
+          "mean": 0,
+          "peak": 0,
+          "outside": 0,
+          "worstTile": []
+        },
+        "exportPts": 1.4666666666666666,
+        "tiles": {
+          "mean": 0,
+          "peak": 0,
+          "outside": 0,
+          "worstTile": []
+        },
+        "frame": 44,
+        "pts": 1.46765,
+        "ref": [
+          0,
+          0,
+          0
+        ],
+        "rgb": [
+          0,
+          0,
+          0
+        ],
+        "error": 0
+      },
+      {
+        "nativeTiles": {
+          "mean": 0.139,
+          "peak": 16,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            3,
+            145,
+            101,
+            0,
+            148,
+            85
+          ]
+        },
+        "exportPts": 1.5,
+        "tiles": {
+          "mean": 0.819,
+          "peak": 18,
+          "outside": 1,
+          "worstTile": [
+            21,
+            13,
+            3,
+            148,
+            103,
+            0,
+            148,
+            85
+          ]
+        },
+        "frame": 45,
+        "pts": 1.501,
+        "ref": [
+          0,
+          13,
+          255
+        ],
+        "rgb": [
+          0,
+          15,
+          255
+        ],
+        "error": 2
+      },
+      {
+        "nativeTiles": {
+          "mean": 0.143,
+          "peak": 16,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            3,
+            145,
+            101,
+            0,
+            148,
+            85
+          ]
+        },
+        "exportPts": 1.5333333333333334,
+        "tiles": {
+          "mean": 0.822,
+          "peak": 18,
+          "outside": 1,
+          "worstTile": [
+            21,
+            13,
+            3,
+            148,
+            103,
+            0,
+            148,
+            85
+          ]
+        },
+        "frame": 46,
+        "pts": 1.5343333333333333,
+        "ref": [
+          0,
+          13,
+          255
+        ],
+        "rgb": [
+          0,
+          15,
+          255
+        ],
+        "error": 2
+      },
+      {
+        "nativeTiles": {
+          "mean": 0.147,
+          "peak": 16,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            3,
+            145,
+            101,
+            0,
+            148,
+            85
+          ]
+        },
+        "exportPts": 2.3333333333333335,
+        "tiles": {
+          "mean": 0.824,
+          "peak": 18,
+          "outside": 1,
+          "worstTile": [
+            21,
+            13,
+            3,
+            148,
+            103,
+            0,
+            148,
+            85
+          ]
+        },
+        "frame": 70,
+        "pts": 2.3343333333333334,
+        "ref": [
+          0,
+          13,
+          255
+        ],
+        "rgb": [
+          0,
+          15,
+          255
+        ],
+        "error": 2
+      }
+    ],
+    "crossfade": [
+      {
+        "nativeTiles": {
+          "mean": 0.153,
+          "peak": 15,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            100,
+            145,
+            3,
+            85,
+            150,
+            0
+          ]
+        },
+        "exportPts": 1.5,
+        "tiles": {
+          "mean": 0.574,
+          "peak": 16,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            101,
+            149,
+            3,
+            85,
+            150,
+            0
+          ]
+        },
+        "frame": 45,
+        "pts": 1.501,
+        "ref": [
+          255,
+          25,
+          0
+        ],
+        "rgb": [
+          255,
+          24,
+          0
+        ],
+        "error": 1
+      },
+      {
+        "nativeTiles": {
+          "mean": 0.146,
+          "peak": 15,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            100,
+            145,
+            3,
+            85,
+            150,
+            0
+          ]
+        },
+        "exportPts": 1.6,
+        "tiles": {
+          "mean": 0.569,
+          "peak": 16,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            101,
+            149,
+            3,
+            85,
+            150,
+            0
+          ]
+        },
+        "frame": 48,
+        "pts": 1.601,
+        "ref": [
+          255,
+          25,
+          0
+        ],
+        "rgb": [
+          255,
+          24,
+          0
+        ],
+        "error": 1
+      },
+      {
+        "nativeTiles": {
+          "mean": 0.976,
+          "peak": 11,
+          "outside": 0,
+          "worstTile": [
+            4,
+            1,
+            208,
+            179,
+            209,
+            219,
+            182,
+            218
+          ]
+        },
+        "exportPts": 1.8,
+        "tiles": {
+          "mean": 6.017,
+          "peak": 15,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            58,
+            148,
+            58,
+            45,
+            149,
+            43
+          ]
+        },
+        "frame": 54,
+        "pts": 1.801,
+        "ref": [
+          147,
+          20,
+          141
+        ],
+        "rgb": [
+          137,
+          19,
+          131
+        ],
+        "error": 10
+      },
+      {
+        "nativeTiles": {
+          "mean": 1.23,
+          "peak": 16,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            9,
+            145,
+            96,
+            6,
+            148,
+            80
+          ]
+        },
+        "exportPts": 1.9666666666666666,
+        "tiles": {
+          "mean": 1.641,
+          "peak": 18,
+          "outside": 1,
+          "worstTile": [
+            21,
+            13,
+            9,
+            148,
+            98,
+            6,
+            148,
+            80
+          ]
+        },
+        "frame": 59,
+        "pts": 1.96765,
+        "ref": [
+          17,
+          14,
+          243
+        ],
+        "rgb": [
+          20,
+          16,
+          243
+        ],
+        "error": 3
+      },
+      {
+        "nativeTiles": {
+          "mean": 0.131,
+          "peak": 17,
+          "outside": 1,
+          "worstTile": [
+            21,
+            13,
+            3,
+            145,
+            102,
+            0,
+            148,
+            85
+          ]
+        },
+        "exportPts": 2,
+        "tiles": {
+          "mean": 0.814,
+          "peak": 19,
+          "outside": 1,
+          "worstTile": [
+            21,
+            13,
+            3,
+            148,
+            104,
+            0,
+            148,
+            85
+          ]
+        },
+        "frame": 60,
+        "pts": 2.001,
+        "ref": [
+          0,
+          13,
+          255
+        ],
+        "rgb": [
+          0,
+          15,
+          255
+        ],
+        "error": 2
+      },
+      {
+        "nativeTiles": {
+          "mean": 0.141,
+          "peak": 17,
+          "outside": 1,
+          "worstTile": [
+            21,
+            13,
+            3,
+            145,
+            102,
+            0,
+            148,
+            85
+          ]
+        },
+        "exportPts": 2.3,
+        "tiles": {
+          "mean": 0.82,
+          "peak": 19,
+          "outside": 1,
+          "worstTile": [
+            21,
+            13,
+            3,
+            148,
+            104,
+            0,
+            148,
+            85
+          ]
+        },
+        "frame": 69,
+        "pts": 2.3009833333333334,
+        "ref": [
+          0,
+          13,
+          255
+        ],
+        "rgb": [
+          0,
+          15,
+          255
+        ],
+        "error": 2
+      }
+    ],
+    "wipe": [
+      {
+        "nativeTiles": {
+          "mean": 0.144,
+          "peak": 15,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            100,
+            145,
+            3,
+            85,
+            150,
+            0
+          ]
+        },
+        "exportPts": 1.6,
+        "tiles": {
+          "mean": 0.569,
+          "peak": 16,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            101,
+            149,
+            3,
+            85,
+            150,
+            0
+          ]
+        },
+        "frame": 48,
+        "pts": 1.601,
+        "ref": [
+          255,
+          25,
+          0
+        ],
+        "rgb": [
+          255,
+          24,
+          0
+        ],
+        "error": 1
+      },
+      {
+        "nativeTiles": {
+          "mean": 0.157,
+          "peak": 15,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            100,
+            145,
+            3,
+            85,
+            150,
+            0
+          ]
+        },
+        "exportPts": 1.6666666666666667,
+        "tiles": {
+          "mean": 0.604,
+          "peak": 16,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            101,
+            149,
+            3,
+            85,
+            150,
+            0
+          ]
+        },
+        "frame": 50,
+        "pts": 1.6676666666666666,
+        "ref": [
+          255,
+          25,
+          0
+        ],
+        "rgb": [
+          255,
+          24,
+          0
+        ],
+        "error": 1
+      },
+      {
+        "nativeTiles": {
+          "mean": 0.164,
+          "peak": 15,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            100,
+            145,
+            3,
+            85,
+            150,
+            0
+          ]
+        },
+        "exportPts": 1.7666666666666666,
+        "tiles": {
+          "mean": 0.664,
+          "peak": 16,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            101,
+            149,
+            3,
+            85,
+            150,
+            0
+          ]
+        },
+        "frame": 53,
+        "pts": 1.76765,
+        "ref": [
+          255,
+          25,
+          0
+        ],
+        "rgb": [
+          255,
+          24,
+          0
+        ],
+        "error": 1
+      },
+      {
+        "nativeTiles": {
+          "mean": 0.16,
+          "peak": 15,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            100,
+            145,
+            3,
+            85,
+            150,
+            0
+          ]
+        },
+        "exportPts": 1.8333333333333333,
+        "tiles": {
+          "mean": 0.728,
+          "peak": 16,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            101,
+            149,
+            3,
+            85,
+            150,
+            0
+          ]
+        },
+        "frame": 55,
+        "pts": 1.8343166666666666,
+        "ref": [
+          0,
+          13,
+          255
+        ],
+        "rgb": [
+          0,
+          15,
+          255
+        ],
+        "error": 2
+      },
+      {
+        "nativeTiles": {
+          "mean": 0.166,
+          "peak": 18,
+          "outside": 1,
+          "worstTile": [
+            21,
+            13,
+            3,
+            145,
+            103,
+            0,
+            148,
+            85
+          ]
+        },
+        "exportPts": 1.9333333333333333,
+        "tiles": {
+          "mean": 0.797,
+          "peak": 19,
+          "outside": 1,
+          "worstTile": [
+            21,
+            13,
+            4,
+            148,
+            104,
+            0,
+            148,
+            85
+          ]
+        },
+        "frame": 58,
+        "pts": 1.9343166666666667,
+        "ref": [
+          0,
+          13,
+          255
+        ],
+        "rgb": [
+          0,
+          15,
+          255
+        ],
+        "error": 2
+      },
+      {
+        "nativeTiles": {
+          "mean": 0.146,
+          "peak": 18,
+          "outside": 1,
+          "worstTile": [
+            21,
+            13,
+            3,
+            145,
+            103,
+            0,
+            148,
+            85
+          ]
+        },
+        "exportPts": 2,
+        "tiles": {
+          "mean": 0.822,
+          "peak": 19,
+          "outside": 1,
+          "worstTile": [
+            21,
+            13,
+            4,
+            148,
+            104,
+            0,
+            148,
+            85
+          ]
+        },
+        "frame": 60,
+        "pts": 2.001,
+        "ref": [
+          0,
+          13,
+          255
+        ],
+        "rgb": [
+          0,
+          15,
+          255
+        ],
+        "error": 2
+      }
+    ],
+    "fadeblack": [
+      {
+        "nativeTiles": {
+          "mean": 0.145,
+          "peak": 15,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            100,
+            145,
+            3,
+            85,
+            150,
+            0
+          ]
+        },
+        "exportPts": 1.6,
+        "tiles": {
+          "mean": 0.569,
+          "peak": 16,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            101,
+            149,
+            3,
+            85,
+            150,
+            0
+          ]
+        },
+        "frame": 48,
+        "pts": 1.601,
+        "ref": [
+          255,
+          25,
+          0
+        ],
+        "rgb": [
+          255,
+          24,
+          0
+        ],
+        "error": 1
+      },
+      {
+        "nativeTiles": {
+          "mean": 0.152,
+          "peak": 3,
+          "outside": 0,
+          "worstTile": [
+            53,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            3
+          ]
+        },
+        "exportPts": 1.6666666666666667,
+        "tiles": {
+          "mean": 0.15,
+          "peak": 3,
+          "outside": 0,
+          "worstTile": [
+            53,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            3
+          ]
+        },
+        "frame": 50,
+        "pts": 1.6676666666666666,
+        "ref": [
+          0,
+          0,
+          0
+        ],
+        "rgb": [
+          0,
+          0,
+          0
+        ],
+        "error": 0
+      },
+      {
+        "nativeTiles": {
+          "mean": 1.029,
+          "peak": 5,
+          "outside": 0,
+          "worstTile": [
+            52,
+            0,
+            0,
+            0,
+            12,
+            0,
+            0,
+            17
+          ]
+        },
+        "exportPts": 1.7333333333333334,
+        "tiles": {
+          "mean": 2.11,
+          "peak": 8,
+          "outside": 0,
+          "worstTile": [
+            2,
+            2,
+            2,
+            5,
+            9,
+            5,
+            5,
+            17
+          ]
+        },
+        "frame": 52,
+        "pts": 1.7343333333333333,
+        "ref": [
+          0,
+          0,
+          11
+        ],
+        "rgb": [
+          0,
+          0,
+          17
+        ],
+        "error": 6
+      },
+      {
+        "nativeTiles": {
+          "mean": 1.293,
+          "peak": 7,
+          "outside": 0,
+          "worstTile": [
+            6,
+            1,
+            65,
+            69,
+            69,
+            70,
+            70,
+            76
+          ]
+        },
+        "exportPts": 1.8,
+        "tiles": {
+          "mean": 2.536,
+          "peak": 10,
+          "outside": 0,
+          "worstTile": [
+            6,
+            2,
+            82,
+            85,
+            80,
+            75,
+            75,
+            75
+          ]
+        },
+        "frame": 54,
+        "pts": 1.801,
+        "ref": [
+          0,
+          0,
+          85
+        ],
+        "rgb": [
+          0,
+          0,
+          79
+        ],
+        "error": 6
+      },
+      {
+        "nativeTiles": {
+          "mean": 1.559,
+          "peak": 10,
+          "outside": 0,
+          "worstTile": [
+            12,
+            1,
+            100,
+            103,
+            144,
+            103,
+            104,
+            154
+          ]
+        },
+        "exportPts": 1.8666666666666667,
+        "tiles": {
+          "mean": 2.688,
+          "peak": 13,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            1,
+            89,
+            65,
+            0,
+            84,
+            52
+          ]
+        },
+        "frame": 56,
+        "pts": 1.8676666666666666,
+        "ref": [
+          0,
+          2,
+          163
+        ],
+        "rgb": [
+          0,
+          2,
+          157
+        ],
+        "error": 6
+      },
+      {
+        "nativeTiles": {
+          "mean": 1.079,
+          "peak": 13,
+          "outside": 0,
+          "worstTile": [
+            21,
+            13,
+            2,
+            117,
+            85,
+            0,
+            120,
+            72
+          ]
+        },
+        "exportPts": 1.9333333333333333,
+        "tiles": {
+          "mean": 1.744,
+          "peak": 17,
+          "outside": 1,
+          "worstTile": [
+            21,
+            13,
+            2,
+            123,
+            89,
+            0,
+            120,
+            72
+          ]
+        },
+        "frame": 58,
+        "pts": 1.9343166666666667,
+        "ref": [
+          0,
+          8,
+          221
+        ],
+        "rgb": [
+          0,
+          9,
+          218
+        ],
+        "error": 3
+      },
+      {
+        "nativeTiles": {
+          "mean": 0.155,
+          "peak": 17,
+          "outside": 1,
+          "worstTile": [
+            21,
+            13,
+            4,
+            145,
+            102,
+            0,
+            148,
+            85
+          ]
+        },
+        "exportPts": 2,
+        "tiles": {
+          "mean": 0.823,
+          "peak": 19,
+          "outside": 1,
+          "worstTile": [
+            21,
+            13,
+            4,
+            148,
+            104,
+            0,
+            148,
+            85
+          ]
+        },
+        "frame": 60,
+        "pts": 2.001,
+        "ref": [
+          0,
+          13,
+          255
+        ],
+        "rgb": [
+          0,
+          15,
+          255
+        ],
+        "error": 2
+      }
+    ],
+    "color": [
+      {
+        "nativeTiles": {
+          "mean": 1.945,
+          "peak": 5,
+          "outside": 0,
+          "worstTile": [
+            1,
+            1,
+            229,
+            231,
+            228,
+            233,
+            233,
+            233
+          ]
+        },
+        "exportPts": 0.03333333333333333,
+        "tiles": {
+          "mean": 8.306,
+          "peak": 11,
+          "outside": 0,
+          "worstTile": [
+            0,
+            0,
+            84,
+            87,
+            83,
+            76,
+            76,
+            76
+          ]
+        },
+        "frame": 1,
+        "pts": 0.034333333333333334,
+        "ref": [
+          84,
+          87,
+          83
+        ],
+        "rgb": [
+          76,
+          76,
+          76
+        ],
+        "error": 11
+      },
+      {
+        "nativeTiles": {
+          "mean": 1.947,
+          "peak": 5,
+          "outside": 0,
+          "worstTile": [
+            1,
+            1,
+            229,
+            231,
+            228,
+            233,
+            233,
+            233
+          ]
+        },
+        "exportPts": 0.16666666666666666,
+        "tiles": {
+          "mean": 8.294,
+          "peak": 11,
+          "outside": 0,
+          "worstTile": [
+            0,
+            0,
+            84,
+            87,
+            83,
+            76,
+            76,
+            76
+          ]
+        },
+        "frame": 5,
+        "pts": 0.16766666666666666,
+        "ref": [
+          84,
+          87,
+          83
+        ],
+        "rgb": [
+          76,
+          76,
+          76
+        ],
+        "error": 11
+      },
+      {
+        "nativeTiles": {
+          "mean": 1.948,
+          "peak": 5,
+          "outside": 0,
+          "worstTile": [
+            1,
+            1,
+            229,
+            231,
+            228,
+            233,
+            233,
+            233
+          ]
+        },
+        "exportPts": 1.8333333333333333,
+        "tiles": {
+          "mean": 8.258,
+          "peak": 11,
+          "outside": 0,
+          "worstTile": [
+            0,
+            0,
+            84,
+            87,
+            83,
+            76,
+            76,
+            76
+          ]
+        },
+        "frame": 55,
+        "pts": 1.8343166666666666,
+        "ref": [
+          84,
+          87,
+          83
+        ],
+        "rgb": [
+          76,
+          76,
+          76
+        ],
+        "error": 11
+      }
+    ]
+  },
+  "summary": {
+    "opacity": {
+      "n": 7,
+      "maxNativeMean": 1.535,
+      "maxNativeOutside": 0,
+      "maxMean": 6.021,
+      "maxTile": 15,
+      "maxOutside": 0,
+      "maxChannelError": 12,
+      "wrongTime": 0
+    },
+    "transform": {
+      "n": 3,
+      "maxNativeMean": 0.088,
+      "maxNativeOutside": 0,
+      "maxMean": 0.157,
+      "maxTile": 11,
+      "maxOutside": 0,
+      "maxChannelError": 0,
+      "wrongTime": 0
+    },
+    "speed-gap": {
+      "n": 8,
+      "maxNativeMean": 0.15,
+      "maxNativeOutside": 0,
+      "maxMean": 0.824,
+      "maxTile": 18,
+      "maxOutside": 1,
+      "maxChannelError": 2,
+      "wrongTime": 0
+    },
+    "crossfade": {
+      "n": 6,
+      "maxNativeMean": 1.23,
+      "maxNativeOutside": 1,
+      "maxMean": 6.017,
+      "maxTile": 19,
+      "maxOutside": 1,
+      "maxChannelError": 10,
+      "wrongTime": 0
+    },
+    "wipe": {
+      "n": 6,
+      "maxNativeMean": 0.166,
+      "maxNativeOutside": 1,
+      "maxMean": 0.822,
+      "maxTile": 19,
+      "maxOutside": 1,
+      "maxChannelError": 2,
+      "wrongTime": 0
+    },
+    "fadeblack": {
+      "n": 7,
+      "maxNativeMean": 1.559,
+      "maxNativeOutside": 1,
+      "maxMean": 2.688,
+      "maxTile": 19,
+      "maxOutside": 1,
+      "maxChannelError": 6,
+      "wrongTime": 0
+    },
+    "color": {
+      "n": 3,
+      "maxNativeMean": 1.948,
+      "maxNativeOutside": 0,
+      "maxMean": 8.306,
+      "maxTile": 11,
+      "maxOutside": 0,
+      "maxChannelError": 11,
+      "wrongTime": 0
+    }
+  },
+  "done": true,
+  "error": ""
+}
