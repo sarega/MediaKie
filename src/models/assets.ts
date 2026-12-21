@@ -13,6 +13,8 @@ export interface ProductionAsset {
   createdAt: string;
   globalAssetId?: string;
   generationLogId?: string;
+  customName?: boolean;
+  modelName?: string;
   outputIndex?: number;
   sequenceManifestUrl?: string;
   metadata: {mimeType?: string; bytes?: number; width?: number; height?: number; duration?: number; fps?: number; codec?: string};

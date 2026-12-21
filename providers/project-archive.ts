@@ -133,6 +133,98 @@ export function installArchives(app:Express,d:Dependencies){
     if(!archiveName.test(name))throw Error('Invalid archive name');
     return path.join(archives,name);
   };
+  function mediaPath(value:string) {
+    const url=value.split(/[?#]/,1)[0];
+    return /^\/(?:shared-library\/|projects\/[\w-]+\/library\/|library\/)[^/\\]+$/.test(url)?url:'';
+  }
+  async function scan(id:string) {
+    if(!/^[\w-]+$/.test(id))throw Error('Invalid project');
+    const dir=path.join(projects,id);
+    const files=await fs.readdir(path.join(dir,'library'));
+    const docs=new Map<string,any>();
+    const links=new Set<string>();
+    const names=[...roots,...files.filter(n=>/^sequence-.*\.json$/.test(n)).map(n=>'library/'+n)];
+    for(const name of names){
+      const file=path.join(dir,name);
+      const stat=await fs.lstat(file).catch(e=>{if(e.code!=='ENOENT')throw e;return null;});
+      if(!stat)continue;
+      if(!stat.isFile())throw Error('Expected regular project metadata');
+      const data=await json(file);
+      docs.set(name,data);
+      mapStrings(data,s=>{
+        const url=mediaPath(s);
+        if(url&&!url.startsWith(prefix(id)))links.add(url);
+        return s;
+      });
+    }
+    if(docs.get('project.json')?.id!==id)throw Error('Project not found');
+    return {dir,docs,links};
+  }
+  app.get('/api/project-overview',route(async(_req,res)=>{
+    const items=[];
+    for(const id of await fs.readdir(projects)){
+      if(!/^[\w-]+$/.test(id))continue;
+      try{
+        const {docs,links}=await scan(id);
+        const library=docs.get('production.json'),studio=library?.studio;
+        items.push({id,external:links.size,assets:library?.assets?.length||0,
+          generations:docs.get('history.json')?.logs?.length||0,
+          sessions:studio?1+(studio.savedSequences?.length||0):0});
+      }catch{items.push({id,error:true});}
+    }
+    res.json({items});
+  }));
+  app.post('/api/projects/:projectId/consolidate',route(async(req,res,tmp)=>{
+    const id=req.params.projectId;
+    if(!/^[\w-]+$/.test(id))throw Error('Invalid project');
+    await d.lock(id,async()=>{
+      if(d.busy(id))throw Error('Finish generation and export jobs first');
+      const {dir,docs,links}=await scan(id);
+      const copies=new Map<string,string>();
+      const added:string[]=[],pending:string[]=[],committed:string[]=[];
+      try{
+        for(const url of links){
+          const source=d.resolve(url,'default');
+          if(!source||!(await fs.lstat(source).catch(()=>null))?.isFile())throw Error('Missing linked file: '+path.basename(url));
+          const name='copy-'+randomUUID()+path.extname(source);
+          const dest=path.join(dir,'library',name);
+          await fs.copyFile(source,dest,fs.constants.COPYFILE_EXCL|fs.constants.COPYFILE_FICLONE);
+          added.push(dest);
+          if(await digest(source)!==await digest(dest))throw Error('Media verification failed');
+          copies.set(url,prefix(id)+name);
+        }
+        if(copies.size){
+          for(const [name,data] of docs){
+            let changed=false;
+            const next=mapStrings(data,s=>{
+              const url=mediaPath(s);
+              if(!copies.has(url))return s;
+              changed=true;
+              return copies.get(url)!+s.slice(url.length);
+            });
+            if(name==='project.json'){next.updatedAt=new Date().toISOString();changed=true;}
+            if(!changed)continue;
+            if(name==='production.json')next.revision++;
+            const key=String(pending.length);
+            await fs.copyFile(path.join(dir,name),path.join(tmp,key+'.old'));
+            await fs.writeFile(path.join(tmp,key+'.new'),JSON.stringify(next,null,2),{mode:0o600});
+            pending.push(name);
+          }
+          if(d.busy(id))throw Error('Project became busy. Try again later.');
+          for(const [i,name] of pending.entries()){
+            await fs.rename(path.join(tmp,i+'.new'),path.join(dir,name));
+            committed.push(name);
+          }
+          if((await scan(id)).links.size)throw Error('Some links could not be resolved');
+        }
+        res.json({copied:copies.size});
+      }catch(error){
+        for(const [i,name] of committed.entries())await fs.rename(path.join(tmp,i+'.old'),path.join(dir,name));
+        for(const file of added)await fs.unlink(file).catch(()=>{});
+        throw error;
+      }
+    });
+  }));
   app.get('/api/project-archives',route(async(_req,res)=>{
     const items=[];
     for(const file of await fs.readdir(archives)){
@@ -162,9 +254,10 @@ export function installArchives(app:Express,d:Dependencies){
       await fs.mkdir(path.join(stage,'library'),{recursive:true});
       const copied=new Map<string,string>();
       const rewrite=(s:string)=>{
-        if(!/^\/(?:shared-library\/|projects\/[\w-]+\/library\/|library\/)[^/]+$/.test(s)||s.startsWith(prefix(id)))return s;
-        if(!copied.has(s))copied.set(s,'copy-'+randomUUID()+path.extname(s));
-        return prefix(id)+copied.get(s);
+        const url=mediaPath(s);
+        if(!url||url.startsWith(prefix(id)))return s;
+        if(!copied.has(url))copied.set(url,'copy-'+randomUUID()+path.extname(url));
+        return prefix(id)+copied.get(url)+s.slice(url.length);
       };
       for(const name of Object.keys(original)){
         const src=path.join(dir,name),dest=path.join(stage,name);
@@ -173,7 +266,7 @@ export function installArchives(app:Express,d:Dependencies){
         else await fs.copyFile(src,dest,fs.constants.COPYFILE_FICLONE);
       }
       for(const [url,name] of copied){
-        const src=d.resolve(url,id);
+        const src=d.resolve(url,'default');
         if(!src||!(await fs.lstat(src)).isFile())throw Error('Missing external media');
         await fs.copyFile(src,path.join(stage,'library',name),fs.constants.COPYFILE_EXCL|fs.constants.COPYFILE_FICLONE);
       }
@@ -202,10 +295,11 @@ export function installArchives(app:Express,d:Dependencies){
         throw Error('Project or archive changed. Keep the project and archive it again.');
       for(const other of await fs.readdir(projects)){
         if(other===id)continue;
-        for(const name of ['history.json','production.json','production.before-shooting.json','layers.json']){
-          const data=await fs.readFile(path.join(projects,other,name),'utf8').catch(e=>{if(e.code!=='ENOENT')throw e;return '';});
-          if(data.includes(prefix(id)))throw Error('Another project still references this media. Keep the original.');
-        }
+        if(!/^[\w-]+$/.test(other))continue;
+        const {links,docs}=await scan(other);
+        if([...links].some(url=>url.startsWith(prefix(id))||url.startsWith('/projects/'+id+'/library/')) ||
+           [...docs.values()].some(doc=>JSON.stringify(doc).includes('/projects/'+id+'/library/')))
+          throw Error('Run Consolidate in “'+docs.get('project.json').name+'” before removing this project. Original kept.');
       }
       if(d.busy(id)||JSON.stringify(await inventory(source))!==ticket.source)throw Error('Project changed. Create a new archive first.');
       await d.hide(id);

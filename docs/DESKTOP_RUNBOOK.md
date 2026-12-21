@@ -19,9 +19,17 @@ The package verifier checks an isolated copy with a restricted PATH, Unicode fol
 
 ## Choosing playback
 
-On desktop, Live starts enabled. On Mac, turn on AVFoundation β in the editor to use the native monitor. This opt-in currently resets when the editor remounts. Straight cuts reuse the source composition for eligible head trims. Layered content uses a Metal-backed Core Image preview at up to 1280 × 720 landscape or 720 × 1280 portrait with AVFoundation audio mixing. This path includes speed, gaps, transforms, opacity, basic color, blur, fades, crossfade, wipe left and fade through black. It takes local files and up to 300 segments with at most eight concurrent layers in the Live plan.
+On desktop, Live starts enabled. On Mac, timelines with two or more clips use AVFoundation automatically when their recipe is supported. This keeps one playback clock across cuts; a two-clip seam test found about 0.5 s between presented WebView frames, while native output advanced through the cut without that pause. The AVFoundation β switch can override the automatic choice for the current editor session. Straight cuts reuse the source composition for eligible head trims. Layered content uses a Metal-backed Core Image preview at up to 1280 × 720 landscape or 720 × 1280 portrait with AVFoundation audio mixing. This path includes speed, gaps, transforms, opacity, basic color, blur, fades, crossfade, wipe left and fade through black. It takes local files and up to 300 segments with at most eight concurrent layers in the Live plan.
 
 Check the editor's fallback message. For example, temperature correction routes to Live in the WebView. Audio boost above unity and titles use the existing FFmpeg preview. Turn Live off to compare an edit with the rendered preview. Hardware MP4 export is an independent opt-in and can fall back to software. Verify picture and sound against the exported file before delivery.
+
+## Projects and linked media
+
+Search covers workspace projects and local ZIP archives. List and Grid share the same sort order. The app remembers the view. Use the three dots on a project for Rename, Export backup or Clear generations.
+
+Shared Library attachments already copy the media to the receiving project. For older links, open Projects and run Consolidate on the receiving project. The count covers distinct local media paths in project metadata, including saved timelines, generation history, layer documents and sequence manifests. This does not download remote URLs. Finish active jobs and save editor drafts first. The app checks copied files before changing references. If an archive cannot remove its original because another project still links to it, consolidate the named project and retry the archive operation.
+
+When a library opens, generated items with the old automatic model label take a short title from the prompt if available. Names edited by the user are retained. Search the library by model to locate outputs from the same generator.
 
 ## First import and rollback
 

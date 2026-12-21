@@ -79,11 +79,13 @@ try {
   ]);
   const mix = process.argv.includes('--mix');
   const filmstrip = process.argv.includes('--filmstrip');
+  const seam = process.argv.includes('--seam');
   const endurance = process.argv.includes('--endurance');
   const codecs = process.argv.includes('--codecs');
   const profile = process.argv.includes('--profile');
   if (
     filmstrip ||
+    seam ||
     endurance ||
     mix ||
     codecs ||
@@ -203,6 +205,8 @@ try {
           profile +
           ';window.filmstrip=' +
           filmstrip +
+          ';window.seam=' +
+          seam +
           ';window.endurance=' +
           endurance +
           ';window.mix=' +
@@ -243,19 +247,19 @@ try {
           /* A process can exit during a sample. */
         }
       }, 5000);
-    const code = await new Promise((resolve) => child.once('exit', resolve));
+    const { code, signal } = await new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal })));
     if (memoryTimer) clearInterval(memoryTimer);
     const report = output
       .split('\n')
       .filter((l) => l.startsWith('PART '))
       .map((l) => l.replace(/^PART [0-9]+ /, ''))
       .join('');
-    if (code || !report) throw Error('Webview benchmark failed ' + code);
+    if (code || !report) throw Error('Webview benchmark failed code=' + code + ' signal=' + signal);
     const data = JSON.parse(report);
     if (endurance) data.hostRssKiBAt5sIntervals = rss;
     await writeFile(
       process.env.MK_REPORT ||
-        (material ? 'docs/benchmarks/A5_MATERIAL.json' : profile
+        (seam ? 'docs/benchmarks/A5_SEAM.json' : material ? 'docs/benchmarks/A5_MATERIAL.json' : profile
           ? codecs
             ? 'docs/benchmarks/A5_SEEK_PROFILE.json'
             : 'docs/benchmarks/A5_PLAY_PROFILE.json'

@@ -23,7 +23,7 @@ try{
  const seq={...data.studio!.sequence,clips:data.assets.map(a=>({id:a.id,assetId:a.id,start:0,end:duration,volume:1,matchPrevious:false}))};
  data.studio!.sequence=seq;
  const handlers=new Map<string,Function>();
- const app={post:(routes:string|string[],handler:Function)=>{for(const r of Array.isArray(routes)?routes:[routes])handlers.set('POST '+r,handler);},get:(r:string,handler:Function)=>handlers.set('GET '+r,handler)};
+ const app={locals:{},post:(routes:string|string[],handler:Function)=>{for(const r of Array.isArray(routes)?routes:[routes])handlers.set('POST '+r,handler);},get:(r:string,handler:Function)=>handlers.set('GET '+r,handler)};
  installProductionExport(app as any,{projectId:x=>x==='test'?'test':null,libraryDir:()=>library,libraryUrl:(_id,file)=>'/library/'+file,resolveFile:url=>path.join(library,path.basename(url)),lock:async(_id,task)=>task(),reconcile:async()=>data,write:async(_id,next)=>{data=next;}});
  const call=async(method:string,route:string,body:any={},jobId?:string,query:any={})=>{
   const handler=handlers.get(method+' /api/projects/:projectId/sequence/'+route)!;

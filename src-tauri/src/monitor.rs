@@ -185,6 +185,7 @@ pub fn monitor(
             if number("w")? < 0. || number("h")? < 0. || number("viewport")? < 1. {
                 return Err("Invalid viewport".into());
             }
+            message["traceLayout"] = json!(state.smoke);
         }
         "seek" => {
             if number("time")? < 0. {

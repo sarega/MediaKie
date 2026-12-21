@@ -245,7 +245,7 @@ export function SharedLibraryPicker({
       (kind === 'all' || a.kind === kind) &&
       (role === 'all' || a.role === role) &&
       (origin === 'all' || a.originProjectId === origin) &&
-      [a.name, a.role, a.originProjectName, ...a.tags]
+      [a.name, a.modelName, a.role, a.originProjectName, ...a.tags]
         .join(' ')
         .toLowerCase()
         .includes(query.toLowerCase()),

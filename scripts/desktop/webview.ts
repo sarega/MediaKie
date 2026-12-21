@@ -29,7 +29,8 @@ async function benchmark() {
     const imported = await (await import('./endurance')).motionAssets(api, library.revision, false);
     Object.assign((window as any).fixture, imported);
   }
-  if ((window as any).endurance) void (await import('./endurance')).endurance(api, library.revision);
+  if ((window as any).seam) await import('./seam');
+  else if ((window as any).endurance) void (await import('./endurance')).endurance(api, library.revision);
   else if ((window as any).mix) void (await import('./mix')).mixTest();
   else if ((window as any).movies.length) void (await import('./codecs')).codecs(api, library.revision);
   else if ((window as any).nativeTest) void (await import('./native')).nativeTest(library.assets[0].url);

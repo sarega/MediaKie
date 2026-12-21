@@ -101,10 +101,25 @@ async function editorTest() {
   const native = () => query('[data-testid="mac-monitor"]') as HTMLElement | null;
   show(q);
   await sleep(250);
-  click('Native Mac video monitor');
+  if (query('[aria-label="Native Mac video monitor"]')?.getAttribute('aria-checked') !== 'true')
+    click('Native Mac video monitor');
   await until(() => native(), 'native monitor');
   await sleep(500);
   const box = native()!.getBoundingClientRect();
+  const output = query('button[title^="Output format"]') as HTMLButtonElement;
+  if (output.getBoundingClientRect().bottom > box.top) throw Error('Output overlaps preview');
+  Object.assign(metrics, { panel: [box.x, box.y, box.width, box.height], viewport: [innerWidth, innerHeight] });
+  output.click();
+  await sleep(200);
+  if (output.getAttribute('aria-expanded') !== 'true') throw Error('Output menu did not open');
+  // The standalone fixture has no project toolbar. Place the popup over the
+  // upper right of the video, away from the monitor's center hit test.
+  const popup = output.nextElementSibling as HTMLElement;
+  Object.assign(popup.style, { position: 'fixed', top: box.top + 'px', left: box.left + box.width / 2 + 20 + 'px', right: 'auto' });
+  await sleep(250);
+  popup.removeAttribute('style');
+  output.click();
+  await sleep(200);
   if (
     !box.width ||
     !box.height ||
@@ -277,6 +292,8 @@ async function measure() {
     metrics.step = 'zoom ' + n;
     show(sequence(n));
     await sleep(250);
+    if (fixture.direct && query('[aria-label="Native Mac video monitor"]')?.getAttribute('aria-checked') === 'true')
+      (query('[aria-label="Native Mac video monitor"]') as HTMLElement).click();
     for (const zoom of [0, 60, 100, 0, 60, 100]) {
       const t = now();
       input('Timeline zoom', zoom);

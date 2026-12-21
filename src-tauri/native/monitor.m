@@ -140,6 +140,7 @@ static void load(NSView *host,NSArray *clips) {
     lead=handle;
     monitor=[[MKMonitorView alloc]initWithFrame:NSZeroRect];
     monitor.wantsLayer=YES;
+    monitor.layer.masksToBounds=YES;
     [host addSubview:monitor positioned:NSWindowAbove relativeTo:nil];
     player=[AVPlayer playerWithPlayerItem:nil];
     player.automaticallyWaitsToMinimizeStalling=NO;
@@ -239,11 +240,16 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t 
         }
         if(!monitor)return -1;
         if([op isEqual:@"rect"]){
-            CGFloat sx=host.bounds.size.width/[m[@"viewport"] doubleValue];
+            // CSS starts below the title bar. The Tauri host can extend under it.
+            NSRect content=[host convertRect:host.window.contentLayoutRect fromView:nil];
+            CGFloat sx=NSWidth(content)/[m[@"viewport"] doubleValue];
             CGFloat y=[m[@"y"] doubleValue]*sx,h=[m[@"h"] doubleValue]*sx;
             [CATransaction begin];[CATransaction setDisableActions:YES];
-            monitor.frame=NSMakeRect([m[@"x"] doubleValue]*sx,host.isFlipped?y:host.bounds.size.height-y-h,[m[@"w"] doubleValue]*sx,h);
+            monitor.frame=NSMakeRect(NSMinX(content)+[m[@"x"] doubleValue]*sx,
+                host.isFlipped?NSMinY(content)+y:NSMaxY(content)-y-h,[m[@"w"] doubleValue]*sx,h);
             surface.frame=monitor.bounds;
+            if([m[@"traceLayout"] boolValue]) NSLog(@"monitor host %@ content %@ actual %@ viewport %@x%@",
+                NSStringFromRect(host.bounds),NSStringFromRect(content),NSStringFromRect([monitor convertRect:monitor.bounds toView:nil]),m[@"viewport"],m[@"viewportHeight"]);
             [CATransaction commit];
         }
         if([op isEqual:@"seek"]){

@@ -1,12 +1,15 @@
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {ProductionLibrary} from '../src/components/ProductionLibrary';
+import {ProjectManager} from '../src/components/ProjectManager';
 import {ProjectArchives} from '../src/components/ProjectArchives';
 const item={id:'hero',kind:'image',role:'character',name:'Hero',createdAt:new Date().toISOString(),url:'/shared-library/hero.png',available:true,originProjectName:'Film',originProjectId:'old',metadata:{},tags:[],source:'imported'};
 const archive={file:'example.zip',files:2,bytes:1500,createdAt:item.createdAt,name:'Film'};
 let master=true,shows=0,deleted=false,removed=false,restored=false,stored=false;
 window.fetch=async(url,options)=>{
   const path=String(url);
+  if(path==='/api/project-overview')return Response.json({items:[{id:'b',assets:1,external:1,generations:0,sessions:1}]});
+  if(path==='/api/projects/b/consolidate')return Response.json({copied:1});
   if(path==='/api/shared-library')return Response.json({assets:master?[item]:[],warnings:[]});
   if(path==='/api/shared-library/hero'&&options?.method==='DELETE'){master=false;return Response.json({removed:true});}
   if(path.endsWith('/production'))return Response.json({schemaVersion:1,revision:1,assets:[{...item,url:'/library/hero.png'}]});
@@ -45,5 +48,19 @@ const modal=async(name:string)=>{await wait(()=>document.querySelector('dialog[o
  if(removed)throw Error('Unexpected removal');
  render('remove');await modal('Remove original');await wait(()=>removed,'Remove failed');
  await click('Restore');await wait(()=>restored,'Restore failed');
+ const projects=['Zulu','Alpha'].map((name,i)=>({name,id:i?'b':'a',createdAt:item.createdAt,updatedAt:item.createdAt}));
+ const noop=()=>{};
+ root.render(<ProjectManager projects={projects} current="a" create={noop} open={noop} rename={noop} backup={noop} clear={noop} changed={async()=>{}} consolidated={async()=>{}}/>);
+ await wait(()=>host.textContent?.includes('1 linked file'),'Missing project counts');
+ await click('Grid');
+ await wait(()=>button('Grid')?.getAttribute('aria-pressed')==='true','Grid view unavailable');
+ const sort=host.querySelector<HTMLSelectElement>('select[aria-label="Sort projects and archives"]')!;
+ sort.value='name';sort.dispatchEvent(new Event('change',{bubbles:true}));
+ await wait(()=>host.querySelector('article')?.textContent?.includes('Alpha'),'Project sorting failed');
+ const search=host.querySelector<HTMLInputElement>('input[type=search]')!;
+ Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(search,'ALP');
+ search.dispatchEvent(new Event('input',{bubbles:true}));
+ await wait(()=>host.querySelectorAll('article').length===1&&!button('Restore'),'Project and archive search failed');
+ await click('Consolidate');await wait(()=>host.textContent?.includes('Copied and verified'),'Consolidate action failed');
  root.unmount();document.body.textContent='ASSET_WORKSPACE_PASS';
 })().catch(error=>{document.body.textContent='ASSET_WORKSPACE_FAIL '+error.message;});

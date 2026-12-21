@@ -367,10 +367,10 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const folderTags=[...new Set(assets.flatMap(a=>a.tags.filter(t=>t.startsWith('folder:'))))].sort();
   const matches = assets.filter(asset=>(binScope!=='session'||sessionIds.has(asset.id)) && (kind==='all'||asset.kind===kind) &&
     (sourceFilter==='all'||(sourceFilter==='generated'&&asset.source==='generated')||(sourceFilter==='imported'&&asset.source==='imported')||(sourceFilter.startsWith('folder:')&&asset.tags.includes(sourceFilter))) &&
-    [asset.name,filename(asset),asset.kind,asset.source,...asset.tags].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+    [asset.name,asset.modelName,filename(asset),asset.kind,asset.source,...asset.tags].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
     .sort((a,b)=>sort==='filename'?filename(a).localeCompare(filename(b),undefined,{numeric:true}):sort==='oldest'?a.createdAt.localeCompare(b.createdAt):b.createdAt.localeCompare(a.createdAt));
   const sharedMatches = sharedAssets.filter(asset=>asset.available && (kind==='all'||asset.kind===kind) &&
-    [asset.name,filename(asset),asset.kind,asset.originProjectName,...asset.tags].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+    [asset.name,asset.modelName,filename(asset),asset.kind,asset.originProjectName,...asset.tags].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
     .sort((a,b)=>sort==='filename'?filename(a).localeCompare(filename(b),undefined,{numeric:true}):sort==='oldest'?a.createdAt.localeCompare(b.createdAt):b.createdAt.localeCompare(a.createdAt));
   const outputDuration = timelineTotalDuration(sequence);
   const duration = shooting?Math.max(outputDuration,plan.durationFrames/sequence.fps):outputDuration;
@@ -485,11 +485,14 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const direct=desktop&&directEnabled&&!!directPlan.layers.length&&!directPlan.fallback&&!directFailure;
   useEffect(()=>{setDirectFailure('');},[previewSignature]);
   useEffect(()=>{if(direct&&(!editorActive||shooting||libraryPreview||canvasEditMode||previewMode!=='timeline'))setPlaying(false);},[direct,editorActive,shooting,libraryPreview,canvasEditMode,previewMode]);
-  const [useNative,setUseNative]=useState(false);
-  const [nativeFailure,setNativeFailure]=useState('');
   const mac=desktop&&Boolean((window as any).__MK_AV__);
+  // Adjacent clips need one continuous playback clock. WebView video elements
+  // can stall at the handoff even when the next source is already buffered.
+  const [nativeOverride,setNativeOverride]=useState<boolean|null>(null);
+  const [nativeFailure,setNativeFailure]=useState('');
   const matched=useLiveMatches(directPlan.layers,sequence,timelineFrame?.clip.id,projectId,revision,direct&&editorActive&&!shooting);
   const nativeRecipe=React.useMemo(()=>mac&&direct?nativeSegments(matched.layers,sequence.fps,sequence.ratio):null,[mac,direct,matched.layers,sequence.fps,sequence.ratio]);
+  const useNative=nativeOverride??(mac&&sequence.clips.length>1&&!!nativeRecipe);
   const native=editorActive&&useNative&&nativeRecipe&&!nativeFailure;
   const readyPreview=!direct&&previewJob?.status==='completed'&&previewJob.signature===previewSignature&&!previewContractError(previewJob,sequence,outputDuration);
   scrubTarget.current=timelineFrame?.sourceTime||0;
@@ -1672,7 +1675,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           <span className="sr-only">Output · MP4 output · </span>
           <span className="font-mono text-[11px]">{sequence.resolution} · {sequence.fps} fps · {sequence.ratio}</span>
         </button>
-        <div className={outputOpen ? 'absolute right-0 top-full z-40 mt-1.5 grid w-72 gap-2.5 rounded-xl border border-neutral-700 bg-neutral-900 p-3 shadow-2xl' : 'hidden'}>
+        <div data-monitor-popup className={outputOpen ? 'absolute right-0 top-full z-40 mt-1.5 grid w-72 gap-2.5 rounded-xl border border-neutral-700 bg-neutral-900 p-3 shadow-2xl' : 'hidden'}>
           <label className="text-xs text-neutral-300">Aspect ratio <select className={`${field} mt-1 w-full`} value={sequence.ratio} onChange={e=>commit({...sequence,ratio:e.target.value as Sequence['ratio']})}>
             {['16:9','9:16','1:1'].map(value=><option key={value}>{value}</option>)}
           </select></label>
@@ -1766,7 +1769,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         >
           <MoreHorizontal size={14} />
         </button>
-        <div className={moreOpen ? 'absolute right-0 top-full z-40 mt-1.5 w-72 space-y-2.5 rounded-xl border border-neutral-700 bg-neutral-900 p-3 shadow-2xl' : 'hidden'}>
+        <div data-monitor-popup className={moreOpen ? 'absolute right-0 top-full z-40 mt-1.5 w-72 space-y-2.5 rounded-xl border border-neutral-700 bg-neutral-900 p-3 shadow-2xl' : 'hidden'}>
           <div className="flex items-center justify-between border-b border-neutral-800 pb-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-200"><Keyboard size={13} className="text-violet-300"/>Shortcuts</span>
             <button type="button" className={button} title="Restore default panel sizes" onClick={() => { setPanelPrefs(defaultEditorLayout); setMoreOpen(false); }}>
@@ -1848,8 +1851,8 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                   <MediaThumbnail alt="" url={asset.url} type={asset.kind} duration={asset.metadata.duration} className="aspect-video w-full"/>
                   {inTimeline&&<span data-testid="bin-in-timeline-badge" className="pointer-events-none absolute left-1 top-1 rounded bg-emerald-950/90 px-1 py-0.5 text-[9px] font-medium text-emerald-300 ring-1 ring-emerald-500/40">In timeline</span>}
                 </button>
-                <div className="flex items-center gap-1 p-1.5">
-                  <p className="min-w-0 flex-1 truncate text-[11px] text-neutral-200" title={asset.name}>{asset.name}</p>
+                <p className="line-clamp-2 break-words px-1.5 pt-1.5 text-[11px] text-neutral-200" title={[asset.name,asset.modelName].filter(Boolean).join(' · ')}>{asset.name}</p>
+                <div className="mt-auto flex items-center justify-end gap-1 p-1.5">
                   <button type="button" className="grid h-6 w-6 shrink-0 place-items-center rounded bg-violet-600/25 text-violet-200 hover:bg-violet-600 hover:text-white" title={shooting?"New reference at playhead":"Add to timeline"} aria-label={`Add ${asset.name} to ${shooting?"references":"timeline"}`} onClick={()=>shooting?refs.fromBin(asset.id):void addAt(asset)}><Plus size={12}/></button>
                   <RevealInFinder compact url={asset.url} projectId={projectId} className="grid h-6 w-6 shrink-0 place-items-center rounded border border-neutral-800 text-[11px] text-neutral-400 hover:bg-neutral-800 hover:text-white"/>
                 <button type="button" data-testid="bin-remove-asset" disabled={binBusy} title={sessionIds.has(asset.id)?'Remove from session bin only':'Add to session bin'} aria-label={(sessionIds.has(asset.id)?'Remove from session bin ':'Add to session bin ')+asset.name} onClick={()=>toggleSessionAsset(asset)} className={iconBtn}>{sessionIds.has(asset.id)?<Trash2 size={14}/>:<Plus size={14}/>}</button>
@@ -2149,7 +2152,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           {shooting?<span className="text-teal-300">Reference preview</span>:<>
           {desktop&&<><span>Live</span><ToggleSwitch label="Live timeline preview" checked={directEnabled} onChange={v=>{cancelPreview();player.current?.pause();setPlaying(false);setDirectFailure('');setDirectEnabled(v);}}/>
           {direct&&matched.error&&<span role="status">Auto Match unavailable in Live</span>}
-          {mac&&direct&&<><span>AVFoundation β</span><ToggleSwitch label="Native Mac video monitor" checked={useNative} onChange={v=>{setPlaying(false);setNativeFailure('');setUseNative(v);}}/>
+          {mac&&direct&&<><span>AVFoundation β</span><ToggleSwitch label="Native Mac video monitor" checked={useNative} onChange={v=>{setPlaying(false);setNativeFailure('');setNativeOverride(v);}}/>
           {useNative&&!native&&<span role="status">{nativeFailure||'Live mix'}</span>}</>}
           {directEnabled&&!direct&&(directFailure||directPlan.fallback)&&<span role="status">Rendered preview · {directFailure||directPlan.fallback}</span>}</>}
           {!direct&&<>{preparing&&<button type="button" className={button} onClick={()=>{cancelPreview();setPreviewJob(null);}}>Cancel preview</button>}

@@ -119,8 +119,12 @@ export function MacMonitor(props: Props) {
         x + w <= innerWidth + 1 &&
         y + h <= innerHeight + 1 &&
         view === document.elementFromPoint(x + w / 2, y + h / 2) &&
-        !document.querySelector('[role="dialog"][aria-modal="true"]');
-      const frame = { x, y, w: visible ? w : 0, h: visible ? h : 0, viewport: innerWidth };
+        !document.querySelector('[role="dialog"][aria-modal="true"]') &&
+        !Array.from(document.querySelectorAll('[data-monitor-popup]:not(.hidden)')).some(menu => {
+          const box = menu.getBoundingClientRect();
+          return box.right > x && box.left < x + w && box.bottom > y && box.top < y + h;
+        });
+      const frame = { x, y, w: visible ? w : 0, h: visible ? h : 0, viewport: innerWidth, viewportHeight: innerHeight };
       const key = JSON.stringify(frame);
       if (rect !== key) {
         rect = key;

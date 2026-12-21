@@ -293,14 +293,14 @@ export function ProductionLibrary({
         (kind === 'all' || asset.kind === kind) &&
         (role === 'all' || asset.role === role) &&
         (source === 'all' || asset.source === source) &&
-        `${asset.name} ${asset.tags.join(' ')} ${logs.find((l) => l.id === asset.generationLogId)?.prompt || ''}`
+        `${asset.name} ${asset.modelName||''} ${asset.tags.join(' ')} ${logs.find((l) => l.id === asset.generationLogId)?.prompt || ''}`
           .toLowerCase()
           .includes(search.toLowerCase()),
     ) || [],
     sort,
     (asset) => ({
       date: logsById.get(asset.generationLogId || '')?.timestamp || asset.createdAt,
-      model: logsById.get(asset.generationLogId || '')?.modelName,
+      model: asset.modelName || logsById.get(asset.generationLogId || '')?.modelName,
       type: asset.kind,
     }),
   );
@@ -644,7 +644,7 @@ export function ProductionLibrary({
                         onClick={() => open(asset)}
                         className="text-left"
                       >
-                        <p className="truncate text-sm font-medium text-neutral-100" title={asset.name}>
+                        <p className="truncate text-sm font-medium text-neutral-100" title={[asset.name,asset.modelName].filter(Boolean).join(" · ")}>
                           {asset.name}
                         </p>
                         <p className="mt-0.5 truncate text-xs text-neutral-400">

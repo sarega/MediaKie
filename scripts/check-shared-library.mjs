@@ -28,12 +28,17 @@ try{
   // Existing generated media: lazy reconciliation migrates it into the global pool.
   const url='/projects/'+a.id+'/library/generated.png';
   await writeFile(path.join(directory,'data','projects',a.id,'library','generated.png'),png);
-  await request(api(a.id)+'/history/log1',{log:{id:'log1',timestamp:new Date().toISOString(),modelName:'Fixture',modelId:'fixture',type:'image',status:'success',mediaUrl:url,mediaUrls:[url],prompt:'fixture'}},'PUT');
+  await request(api(a.id)+'/history/log1',{log:{id:'log1',timestamp:new Date().toISOString(),modelName:'Fixture',modelId:'fixture',type:'image',status:'success',mediaUrl:url,mediaUrls:[url],prompt:'สร้างภาพต้นไม้ในป่า, cinematic light'}},'PUT');
   let list=await request('/api/shared-library');
   assert.equal(list.assets.length,1);
   let master=list.assets[0];
   assert.equal(master.originProjectName,'Source');
   assert.equal(master.available,true);
+  assert.equal(master.name,'ต้นไม้ในป่า');
+  const old=await request(api(a.id)+'/production');
+  old.assets[0].name='Fixture';
+  await writeFile(path.join(directory,'data','projects',a.id,'production.json'),JSON.stringify(old));
+  assert.equal((await request(api(a.id)+'/production')).assets[0].name,'ต้นไม้ในป่า');
   assert.deepEqual(Buffer.from(await (await fetch(base+master.url)).arrayBuffer()),png);
   await request('/api/shared-library/'+master.id,{name:'Hero sheet',role:'character',tags:['front']},'PATCH');
   list=await request('/api/shared-library');master=list.assets[0];
@@ -88,6 +93,32 @@ try{
   await request('/api/shared-library/'+master.id,{},'DELETE');
   assert.ok(!(await request('/api/shared-library')).assets.some(a=>a.id===master.id));
   assert.deepEqual(Buffer.from(await (await fetch(base+prod.assets[0].url)).arrayBuffer()),png);
+  const borrower=(await request('/api/projects',{name:'Borrower'})).project;
+  const borrowed={...prod,assets:[{...prod.assets[0],name:'Keep my name'}]};
+  const folder=disk('projects/'+borrower.id);
+  await writeFile(path.join(folder,'production.json'),JSON.stringify(borrowed));
+  const layers=path.join(folder,'layers.json');
+  const linked=prod.assets[0].url;
+  await writeFile(layers,JSON.stringify({image:linked,missing:linked+'.missing'}));
+  const consolidate=()=>request(api(borrower.id)+'/consolidate',{});
+  await assert.rejects(consolidate(),/Missing linked file/);
+  assert.equal((await request(api(borrower.id)+'/production')).assets[0].url,linked);
+  await writeFile(layers,JSON.stringify({image:linked+'?rev=2'}));
+  const overview=async()=>(await request('/api/project-overview')).items.find(i=>i.id===borrower.id);
+  assert.equal((await overview()).external,1);
+  const stored=await request(api(restored.id)+'/archive',{});
+  const retire=()=>request('/api/project-archives/'+stored.file+'/remove-original',{projectId:restored.id});
+  await assert.rejects(retire(),/Consolidate.*Borrower/);
+  assert.equal((await consolidate()).copied,1);
+  assert.equal((await consolidate()).copied,0);
+  assert.equal((await overview()).external,0);
+  await retire();
+  const local=await request(api(borrower.id)+'/production');
+  assert.equal(local.assets[0].name,'Keep my name');
+  assert.ok(local.assets[0].url.startsWith('/projects/'+borrower.id+'/library/'));
+  assert.deepEqual(Buffer.from(await (await fetch(base+local.assets[0].url)).arrayBuffer()),png);
+  assert.deepEqual(local.studio,studio);
+  console.log('Prompt migration, missing media rollback, consolidation and removal of origin passed');
   console.log('Independent attachment, archive verification, stale removal guard, restore, ZIP import, Shooting and saved sequence checks passed');
 }finally{
   if(server.exitCode===null){const exited=new Promise(resolve=>server.once('exit',resolve));server.kill('SIGTERM');await exited;}

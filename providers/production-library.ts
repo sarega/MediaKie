@@ -61,6 +61,18 @@ type Dependencies = {
   inputReferences: () => Promise<any[]>;
 };
 
+function generationName(log:any, index:number, count:number) {
+  const suffix=count>1?' · '+(index+1):'';
+  const legacy=(log.modelName||'Generation')+suffix;
+  const prompt=[log.prompt,log.settingsSnapshot?.prompt,log.enhancedPrompt]
+    .find(value=>typeof value==='string'&&value.trim())?.trim() || '';
+  const text=prompt.replace(/https?:\/\/\S+|data:\S+/gi,' ').replace(/\s+/g,' ').trim()
+    .replace(/^(?:please\s+)?(?:generate|create|make|draw)\s+(?:an?\s+)?(?:image|video|photo|picture|clip)\s+of\s+/i,'')
+    .replace(/^(?:สร้าง|วาด)(?:ภาพ|รูป|วิดีโอ|คลิป)(?:ของ)?\s*/u,'');
+  const title=Array.from(text.split(/[。!?\n]|[.,;]\s/u)[0].trim()).slice(0,60).join('').trim();
+  return {legacy,name:title?title+suffix:legacy};
+}
+
 export function installProductionLibrary(app: Express, d: Dependencies) {
   const shared = createSharedLibrary(d.sharedDir,d.resolveFile);
   app.use('/shared-library',express.static(shared.mediaDir,{dotfiles:'deny',index:false}));
@@ -119,16 +131,25 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     let changed = false;
     for (const log of await d.readHistory(id)) {
       if (log.status !== 'success' || !['image','video','audio','archive'].includes(log.type) || typeof log.id !== 'string') continue;
-      for (const [index, url] of urlsFromLog(log).entries()) {
+      const outputs=urlsFromLog(log);
+      for (const [index, url] of outputs.entries()) {
         const matching = current.assets.find(a => a.generationLogId === log.id && a.url === url);
         let outputIndex = index;
         while (!matching && byId.has(generatedId(log.id, outputIndex))) outputIndex++;
         const assetId = matching?.id || generatedId(log.id, outputIndex);
         const existing = byId.get(assetId);
-        if (existing?.url === url) continue;
+        const {legacy,name}=generationName(log,index,outputs.length);
+        if (existing?.url === url) {
+          const nextName=!existing.customName && existing.name===legacy ? name : existing.name;
+          if(existing.source==='generated' && (nextName!==existing.name || existing.modelName!==log.modelName)){
+            byId.set(assetId,{...existing,name:nextName,modelName:log.modelName});
+            changed=true;
+          }
+          continue;
+        }
         const file = localFile(url, id);
         const info = file ? await metadata(file).catch(() => ({})) : {};
-        byId.set(assetId, {...existing, id: assetId, name: existing?.name || `${log.modelName || 'Generation'}${urlsFromLog(log).length > 1 ? ` · ${index + 1}` : ''}`, kind: log.type, role: existing?.role || (log.type === 'video' ? 'video' : 'other'), tags: existing?.tags || [], url, source: 'generated', createdAt: log.timestamp, generationLogId: log.id, outputIndex: existing?.outputIndex ?? outputIndex, metadata: info});
+        byId.set(assetId, {...existing, id: assetId, name: existing?.name || name, modelName:log.modelName, kind: log.type, role: existing?.role || (log.type === 'video' ? 'video' : 'other'), tags: existing?.tags || [], url, source: 'generated', createdAt: log.timestamp, generationLogId: log.id, outputIndex: existing?.outputIndex ?? outputIndex, metadata: info});
         changed = true;
       }
     }
@@ -273,7 +294,7 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       if (!asset) throw new LibraryError('Asset not found', 404);
       const {name, role, tags} = req.body || {};
       if (typeof name !== 'string' || !name.trim() || name.length > 200 || !ASSET_ROLES.includes(role) || !Array.isArray(tags) || tags.length > 30 || tags.some(t => typeof t !== 'string' || !t.trim() || t.length > 60)) throw new LibraryError('Enter a name (1–200 characters), valid role and up to 30 tags (60 characters each)');
-      const next = {...data, revision: data.revision + 1, assets: data.assets.map(a => a.id === asset.id ? {...a, name: name.trim(), role, tags: [...new Set<string>(tags.map(t => t.trim()))]} : a)};
+      const next = {...data, revision: data.revision + 1, assets: data.assets.map(a => a.id === asset.id ? {...a, name: name.trim(), customName:a.customName||name.trim()!==a.name, role, tags: [...new Set<string>(tags.map(t => t.trim()))]} : a)};
       await write(id, next); return next;
     }));
   }));

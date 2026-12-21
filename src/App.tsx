@@ -1,5 +1,5 @@
 import {workspaceDialog} from './ui/workspaceDialog';
-import {ProjectArchives} from './components/ProjectArchives';
+import {ProjectManager} from './components/ProjectManager';
 import {usePhoneLayout} from './ui/mobile/layout';
 import {MobileNavigation} from './ui/mobile/MobileNavigation';
 import {createLocalId} from './lib/localId';
@@ -214,6 +214,7 @@ export default function App() {
   const clearCreationResults=(ids?:Set<string>)=>setCreations(current=>Object.fromEntries(creationSections.map(area=>[area,{...current[area],activeLogId:!ids||ids.has(current[area].activeLogId||'')?null:current[area].activeLogId}])) as Record<StudioSection,CreationState>);
   const [editorJobs,setEditorJobs]=useState<Partial<Record<WorkspacePage,string>>>({});
   const [inspected, setInspected] = useState<GenerationLog | null>(null);
+  const [mediaRevision,setMediaRevision]=useState(0);
   const [projects, setProjects] = useState<Project[]>([]);
   const [currentProjectId, setCurrentProjectId] = useState<string | null>(null);
   const [loadedProjectId, setLoadedProjectId] = useState<string | null>(null);
@@ -504,7 +505,7 @@ export default function App() {
 
     loadProjectHistory();
     return () => { cancelled = true; };
-  }, [currentProjectId]);
+  }, [currentProjectId,mediaRevision]);
 
   useEffect(() => {
     if (!historyLoaded || !currentProjectId || loadedProjectId !== currentProjectId) return;
@@ -1233,7 +1234,7 @@ export default function App() {
     setProjectDialog(null);
   };
 
-  const [archiveTarget,setArchiveTarget]=useState<Project|null>(null);
+
   const handleClearProject = async (project = currentProject) => {
     if (!project) return;
     const projectId = project.id;
@@ -1631,13 +1632,21 @@ export default function App() {
           <div className="flex items-center justify-between mb-5 gap-2"><h1 className="text-xl sm:text-2xl font-semibold tracking-tight">{page === 'Home' ? 'What will you create today?' : page}</h1>{!phoneLayout&&<button className="rounded-lg border border-neutral-800 bg-neutral-900/70 px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800" onClick={()=>openPane('right')}>Activity · {activeJobCount}</button>}</div>
           {page === 'Home' && <div className={"grid gap-4 mb-10 "+(phoneLayout?"grid-cols-2":"sm:grid-cols-2 xl:grid-cols-4")}>{(['Image','Video','Audio','3D'] as const).map(item=><button key={item} className={"text-left rounded-2xl border border-violet-500/20 bg-gradient-to-br from-violet-500/15 to-neutral-900 "+(phoneLayout?"p-4":"p-7")} onClick={()=>openCreationSection(item.toLowerCase() as StudioSection)}><h2 className="text-xl">{visited.has(item)?'Resume':'Create'} {item}</h2><p className="text-sm text-neutral-400 mt-2">{item==='Image'?'Explore a visual idea, edit or build a reference.':item==='Video'?'Bring a scene or still image to life.':item==='3D'?'Generate a 3D model from photos or texture a GLB mesh.':'Turn a script into directed speech.'}</p></button>)}</div>}
           {page === 'Home' && <section className="mb-8"><div className="flex justify-between mb-3"><h2 className="text-neutral-300">Your projects</h2><button className="text-violet-300 text-sm" onClick={()=>setProjectDialog({mode:'create',name:'New project'})}>+ New project</button></div><div className="flex gap-3 flex-wrap">{projects.map(p=><button key={p.id} className={`rounded-lg border px-4 py-3 text-sm ${p.id===currentProjectId?'border-violet-500 text-violet-200':'border-neutral-800'}`} onClick={()=>setCurrentProjectId(p.id)}>{p.name}</button>)}</div></section>}
-          {page==='Projects'&&<ProjectArchives target={archiveTarget} clearTarget={()=>setArchiveTarget(null)} onChanged={async(id,removed)=>{
+          {page==='Projects'&&<ProjectManager projects={projects} current={currentProjectId||''}
+            create={()=>setProjectDialog({mode:'create',name:'New project'})}
+            open={id=>{setCurrentProjectId(id);navigateWorkspace('Home');}}
+            rename={project=>setProjectDialog({mode:'rename',name:project.name,projectId:project.id})}
+            backup={handleExportProject} clear={handleClearProject}
+            consolidated={async id=>{
+              if(currentProjectIdRef.current===id)setMediaRevision(v=>v+1);
+              await refreshProjects();
+            }}
+            changed={async(id,removed)=>{
             const next=await refreshProjects();
             if(removed&&currentProjectIdRef.current!==id)return;
             if(removed&&id==='default'){window.location.reload();return;}
             setCurrentProjectId(removed?next.projects.find((p:Project)=>p.id!==id)?.id||'default':id);
           }}/>}
-          {page === 'Projects' && <section><div className="flex items-center justify-between gap-4 mb-5"><div><h2 className="text-lg text-neutral-200">Projects &amp; archives</h2><p className="text-sm text-neutral-500 mt-1">Archive a complete project or clear only its generation history and unused outputs.</p></div><button className="rounded-lg bg-violet-500 px-4 py-2 text-sm font-medium text-white hover:bg-violet-400" onClick={()=>setProjectDialog({mode:'create',name:'New project'})}>+ New project</button></div><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{projects.map(project=><article key={project.id} className={`rounded-xl border p-5 ${project.id===currentProjectId?'border-violet-500/70 bg-violet-500/5':'border-neutral-800 bg-neutral-900'}`}><div className="mb-5"><h3 className="font-medium text-neutral-100">{project.name}</h3><p className="mt-1 text-xs text-neutral-500">Updated {new Date(project.updatedAt).toLocaleString()}</p>{project.id===currentProjectId&&<span className="mt-3 inline-block rounded-full bg-violet-500/15 px-2 py-1 text-xs text-violet-300">Open now</span>}</div><div className="grid grid-cols-2 gap-2"><button className="rounded-lg border border-neutral-700 px-3 py-2 text-sm hover:bg-neutral-800" onClick={()=>setCurrentProjectId(project.id)}>Open</button><button className="rounded-lg border border-neutral-700 px-3 py-2 text-sm hover:bg-neutral-800" onClick={()=>setProjectDialog({mode:'rename',name:project.name,projectId:project.id})}><Edit3 className="mr-2 inline h-3.5 w-3.5"/>Rename</button><button className="rounded-lg bg-violet-500/15 px-3 py-2 text-sm text-violet-200 hover:bg-violet-500/25" onClick={()=>handleExportProject(project)}><Download className="mr-2 inline h-3.5 w-3.5"/>Export backup</button><button className="rounded-lg border border-red-500/30 px-3 py-2 text-sm text-red-300 hover:bg-red-500/10" onClick={()=>handleClearProject(project)}><Trash2 className="mr-2 inline h-3.5 w-3.5"/>Clear generations</button><button className="col-span-2 rounded-lg border border-violet-400/40 px-3 py-2 text-sm text-violet-200 hover:bg-violet-500/15" onClick={()=>setArchiveTarget(project)}>Archive project…</button></div></article>)}</div></section>}
           {page === 'Library' && <><h2 className="mb-4 text-neutral-300">Asset Library</h2>{currentProjectId && loadedProjectId === currentProjectId && historyLoaded ? <div key={currentProjectId}><ProductionLibrary onRemix={remixResult} onRegenerate={restoreGeneration} projectId={currentProjectId} logs={logs} onUse={useProductionAsset} onUseVideoFrame={handleGrabVideoFrame} onHistoryChanged={syncServerHistory}/></div> : <p className="text-neutral-500">{currentProjectId ? 'Loading project…' : 'Open a project to use its library.'}</p>}</>}
           {page === 'Home' && <><h2 className="mb-4 text-neutral-300">Recent generations</h2><LibraryGallery onRemix={remixResult} onRegenerate={restoreGeneration} logs={logs} onInspect={log=>setInspected(log)} onAnimate={log=>animateImage(log)} onReference={log=>animateImage(log,true)} onDelete={handleDeleteLogs} onExport={handleExportLogs}/></>}
           {page==='Home' && <p className="text-xs text-neutral-500 mt-8">{logs.length} generations in this project</p>}

@@ -1,0 +1,18 @@
+# Two-clip seam check
+
+The Mac app's default Live monitor used one WebView video element per clip. A 30 fps fixture with adjacent 1.5 s clips, each sourced from a different range of the same local MP4, was played five times in a disposable project. `requestVideoFrameCallback` measured the wall time from the last frame of clip 1 to the first presented frame of clip 2. The second element was already buffered (`readyState=4`) and playing when the cut occurred.
+
+| Monitor | Samples | Median seam interval | Maximum |
+| --- | ---: | ---: | ---: |
+| WebView Live before change | 5 | 500 ms | 516 ms |
+| WebView Live with native override off | 5 | 517 ms | 517 ms |
+| AVFoundation, now default for supported multi-clip timelines | 5 | 5 ms | 7 ms |
+
+The native interval comes from WebView observations of the native monitor's frame PTS (`1.4667 → 1.5000 s`). It establishes that the composition clock and output frame reporting advance through the cut; it is not a measurement of photons on the physical display or audio continuity. The WebView figures measure actual presented-frame callbacks and are therefore a different metric. Unsupported native recipes still use the WebView Live monitor; switch **Live timeline preview** off to render a preview for those edits.
+
+Reproduce after `npm run desktop:prepare` and `npx --no-install tauri build --bundles app`:
+
+```sh
+MK_REPORT=/private/tmp/mediakie-native-seam.json node scripts/desktop/baseline.mjs --seam --native
+MK_REPORT=/private/tmp/mediakie-webview-seam.json node scripts/desktop/baseline.mjs --seam
+```
