@@ -1,4 +1,5 @@
 import React from 'react';
+import { macMonitor } from '../../src/models/macMonitor';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { SequenceEditor } from '../../src/components/SequenceEditor';
@@ -37,7 +38,7 @@ async function run() {
       fps: 30,
       clips: [
         { id: 'first', assetId: asset.id, start: 0, end: 1.5, volume: 1 },
-        { id: 'second', assetId: asset.id, start: 5, end: 6.5, volume: 1 },
+        { id: 'second', assetId: fixture.assets[1].id, start: 5, end: 6.5, volume: 1 },
       ],
     };
     flushSync(() => root.render(<SequenceEditor key={trial} {...fixture} sequence={sequence} onChange={() => {}} />));
@@ -88,7 +89,7 @@ async function runNative() {
       fps: 30,
       clips: [
         { id: 'first', assetId: asset.id, start: 0, end: 1.5, volume: 1 },
-        { id: 'second', assetId: asset.id, start: 5, end: 6.5, volume: 1 },
+        { id: 'second', assetId: fixture.assets[1].id, start: 5, end: 6.5, volume: 1 },
       ],
     };
     flushSync(() => root.render(<SequenceEditor key={trial} {...fixture} sequence={sequence} onChange={() => {}} />));
@@ -101,7 +102,7 @@ async function runNative() {
     await until(() => {
       const pts = Number(monitor.dataset.pts);
       if (!Number.isFinite(pts)) return false;
-      if (pts < 1.5 && pts > 0.1) { before = performance.now(); beforePts = pts; }
+      if (pts < 1.5 && pts > 0.1 && pts !== beforePts) { before = performance.now(); beforePts = pts; }
       if (pts >= 1.5 && !after) { after = performance.now(); afterPts = pts; }
       return after > 0;
     }, 'native cut PTS', 6000);
@@ -109,7 +110,50 @@ async function runNative() {
     samples.push({ gapMs: +(after - before).toFixed(3), beforePts, afterPts });
   }
   const gaps = samples.map(s => s.gapMs as number).sort((a, b) => a - b);
-  metrics.summary = { n: gaps.length, medianGapMs: gaps[2], maxGapMs: gaps.at(-1), sampledBy: 'WebView observing native PTS' };
+  root.unmount();
+  await sleep(100);
+  metrics.summary = { n: gaps.length, medianGapMs: gaps[2], maxGapMs: gaps.at(-1),
+    sampledBy: 'First WebView observation of each distinct output PTS', output: await verifyCutFrames() };
   metrics.done = true;
+}
+// Sample actual decoded frame labels independently of React and the editor status timer.
+async function verifyCutFrames() {
+  const call = macMonitor();
+  const clips = Array.from({ length: 21 }, (_, i) => ({
+    url: fixture.assets[i % 4].url, start: i % 4, offset: i / 2, duration: 0.5, audible: true,
+  }));
+  const cuts: number[][] = [];
+  let previous = -1, last = 0, mismatches = 0, skipped = 0, reversals = 0, maxInterval = 0;
+  metrics.step = '20 cuts across four 1080p sources';
+  try {
+    await call('open', { clips, fixture: true });
+    await call('rect', { x: 100, y: 100, w: 640, h: 360, viewport: innerWidth });
+    await call('seek', { time: 0 });
+    const start = performance.now();
+    await call('play');
+    while (previous < 312) {
+      await sleep(5);
+      const state = await call('status', { fixture: true });
+      const now = performance.now();
+      if (now - start > 20000) throw Error('Timed out at frame ' + previous);
+      if (state.pts < 0) continue;
+      const frame = Math.round(state.pts * 30);
+      if (frame === previous) continue;
+      const expected = (Math.floor(frame / 15) % 4) * 30 + frame % 15;
+      if (state.label !== expected) mismatches++;
+      if (previous >= 0) {
+        if (frame < previous) reversals++;
+        skipped += Math.max(0, frame - previous - 1);
+        const elapsed = +(now - last).toFixed(2);
+        maxInterval = Math.max(maxInterval, elapsed);
+        if (Math.floor(frame / 15) > Math.floor(previous / 15))
+          cuts.push([previous, frame, expected, state.label ?? -1, elapsed]);
+      }
+      previous = frame;
+      last = now;
+    }
+    return { columns: 'previousFrame,frame,expectedLabel,observedLabel,intervalMs', cuts, mismatches,
+      skipped, reversals, maxInterval, maxCutMs: Math.max(...cuts.map(c => c[4])) };
+  } finally { await call('close'); }
 }
 run().catch(error => { metrics.error = String(error) + ' at ' + metrics.step; });

@@ -79,11 +79,13 @@ try {
   ]);
   const mix = process.argv.includes('--mix');
   const filmstrip = process.argv.includes('--filmstrip');
+  const guides = process.argv.includes('--guides');
   const seam = process.argv.includes('--seam');
   const endurance = process.argv.includes('--endurance');
   const codecs = process.argv.includes('--codecs');
   const profile = process.argv.includes('--profile');
   if (
+    guides ||
     filmstrip ||
     seam ||
     endurance ||
@@ -97,8 +99,12 @@ try {
     await cp(material ? '/Applications/Kai Media Studio.app' : 'src-tauri/target/release/bundle/macos/Kai Media Studio.app', app, { recursive: true });
     const dist = join(app, 'Contents/Resources/runtime/dist');
     await cp(media, join(dist, 'fixture.mp4'));
+    if (guides) {
+      await exec(ffmpeg,['-v','error','-f','lavfi','-i','sine=frequency=110:duration=301','-af','volume=0.005','-c:a','aac',join(dist,'bed.m4a')]);
+      await exec(ffmpeg,['-v','error','-f','lavfi','-i','sine=frequency=440:duration=6','-af','volume=0.005','-c:a','aac',join(dist,'voice.m4a')]);
+    }
     const movies = [];
-    if (endurance || filmstrip) {
+    if (endurance || filmstrip || seam) {
       for (let i = 0; i < 4; i++) {
         await exec(ffmpeg, [
           '-v',
@@ -205,6 +211,7 @@ try {
           profile +
           ';window.filmstrip=' +
           filmstrip +
+          ';window.guides=' + guides +
           ';window.seam=' +
           seam +
           ';window.endurance=' +
@@ -256,10 +263,11 @@ try {
       .join('');
     if (code || !report) throw Error('Webview benchmark failed code=' + code + ' signal=' + signal);
     const data = JSON.parse(report);
+    if (seam || guides) data.host = { os: [platform(), release(), arch()], cpu: cpus()[0]?.model, memory: totalmem() };
     if (endurance) data.hostRssKiBAt5sIntervals = rss;
     await writeFile(
       process.env.MK_REPORT ||
-        (seam ? 'docs/benchmarks/A5_SEAM.json' : material ? 'docs/benchmarks/A5_MATERIAL.json' : profile
+        (guides ? 'docs/benchmarks/A5_GUIDES.json' : seam ? 'docs/benchmarks/A5_SEAM.json' : material ? 'docs/benchmarks/A5_MATERIAL.json' : profile
           ? codecs
             ? 'docs/benchmarks/A5_SEEK_PROFILE.json'
             : 'docs/benchmarks/A5_PLAY_PROFILE.json'

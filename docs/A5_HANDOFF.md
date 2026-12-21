@@ -1,5 +1,7 @@
 # ส่งต่อ Kai Media Studio • 21 ธันวาคม 2026
 
+> **อัปเดต 21 ธ.ค. 2026 หลัง 406d6d8** [รอยต่อ](benchmarks/A5_SEAM.md) วัดใหม่บน M1 อ่านเลขเฟรมตรงทั้ง 20 จุด [Shooting guides](benchmarks/A5_GUIDES.md) ทดสอบแผนจำลอง 5 นาที เล่นช่วง 114–130.2 วินาทีในสำเนาแอป ผลล่าสุดหัวอ่านตามเพลง p95 22 ms แต่ไกด์เคลื่อนไหว 292 ms และเสียงแทนบทพูด 229 ms ยังเกินเป้าหนึ่งเฟรม งานถัดไปคือจัดเวลาไกด์ที่เข้ากลางฉากบน clock ร่วมแล้ววัดซ้ำด้วย `node scripts/desktop/baseline.mjs --guides` การแก้ Shooting ยังอยู่ใน source เท่านั้น แอปใน Applications อยู่ที่ d58de66 ยังไม่ผ่าน A.5.8 และยังพัก B
+
 ## เริ่มที่นี่
 
 จุดอ้างอิงโค้ดของ Mac beta 2.12.3 คือ `d58de66` บน main ในเครื่อง ต่อจาก `f59a14e` เปิดจาก `/Applications/Kai Media Studio.app` ได้จริง ไม่ต้องเริ่มย้ายใหม่ ใช้ Tauri/Rust + React + Node sidecar/FFmpeg และ AVFoundation/Metal บน Mac รักษาทาง WebView และ rendered preview ไว้ ข้อมูลอยู่ที่ `~/Library/Application Support/studio.mediakie.desktop/data` แยกจากเว็บและ Git
@@ -22,14 +24,14 @@
 
 - [Phase A](SHOOTING_PLAN.md) ที่ 7d6b545 มี Shooting, วาง Reference Track, กำหนดช่วงและดูเรฟตาม playhead แล้ว ตรวจ npm run check:shooting รอบนี้ผ่าน เฉพาะ resolver p95 0.076 ms ไม่ใช่เวลาเล่นวิดีโอ
 - [การกู้ draft และสลับ session](benchmarks/A5_REAL_UI.json) ผ่านบนสำเนาแอป Mac และข้อมูลจริง ดู [หลักฐาน A.5](NATIVE_DESKTOP_A5.md) สำหรับ seek, mix, export และ recovery
-- [รอยต่อสองคลิป](benchmarks/A5_SEAM.md) เดิม WebView มีช่องว่างราว 500 ms ปัจจุบัน Mac เปิด native อัตโนมัติเมื่อมีคลิปหลักอย่างน้อยสองคลิปและรองรับสูตรนั้นแล้ว ผล native วัด PTS ผ่านการ polling จึงเปรียบเป็นเวลาภาพบนจอโดยตรงไม่ได้ ตัวจับเวลาใน seam.tsx อัปเดต before ซ้ำเมื่อ PTS เดิม ให้แก้ก่อนอ้างตัวเลข 5–7 ms เป็นระยะระหว่างเฟรม
+- [รอยต่อสองคลิป](benchmarks/A5_SEAM.md) เดิม WebView มีช่องว่างราว 500 ms ปัจจุบัน Mac เปิด native อัตโนมัติเมื่อมีคลิปหลักอย่างน้อยสองคลิปและรองรับสูตรนั้นแล้ว ผล native วัด PTS ผ่านการ polling จึงเปรียบเป็นเวลาภาพบนจอโดยตรงไม่ได้ แก้วิธีจับเวลาแล้ว ดู [ผลใหม่](benchmarks/A5_MULTI_CUT.json) ตรวจเลขเฟรมถูกทั้ง 20 รอยต่อจาก 4 ไฟล์ สูงสุด 53 ms ที่รอยต่อ
 - แก้ภาพล้ำกรอบ 28 จุดด้วย contentLayoutRect และซ่อนพื้นผิวเมื่อเมนูทับ ตรวจ Main edit และ Output ในแอปจริงแล้ว
 - Project Manager, Consolidate, Archive/Restore และชื่อจาก prompt อยู่ในบิลด์นี้ ตรวจ 8 โปรเจกต์ไม่พบลิงก์ยืมในรายการที่สแกน การลบต้นทางหลัง Consolidate ทดสอบเฉพาะข้อมูลจำลอง การเปิด Library อาจอัปเดตชื่ออัตโนมัติเดิม อย่าถือว่า metadata ยังเหมือนสำเนาเว็บทุกไบต์
 
 ## คิวถัดไปเมื่อได้รับคำสั่งให้เดิน A.5 ต่อ
 
 1. ตรวจ git status -sb และ git log -3 --oneline แล้วทำ [ฉากร้านอาหาร 5 นาที](SHOOTING_PRD.md#2-ฉากมาตรฐานสำหรับออกแบบและตรวจรับ) 30 fps บนสำเนา Mac ใช้คลิปคนละไฟล์ ภาพนิ่ง เพลงและบทพูดที่ 02:05 สลับ Editing/Shooting บันทึก เปิดใหม่ ตรวจเฟรมและตำแหน่งไกด์ก่อนและหลัง export บันทึกสิ่งที่ผู้กำกับเห็นและได้ยิน ไม่ยิง API จริง
-2. แก้การวัดรอยต่อให้จับเฉพาะ PTS ที่เปลี่ยน ตรวจภาพและเสียงจริงแยกจาก clock เก็บ cold และ warm แยกกัน [รอบที่มีข้อมูลดิบ](benchmarks/A5_PLAY_RECHECK.json) Trim → Play p95 166 ms รอบตรวจเมนู 154 ms จาก 20 ครั้ง ยังเกินเป้า 150 ms อย่าลองลด buffer เป็นศูนย์ซ้ำ ผลเดิม 169 ms จึงคง .25 ไว้ ตรวจ Play/Pause ≤100 ms, drift ≤1 เฟรม และกรณี 4× ที่เคยคลาด 38 ms
+2. ตรวจภาพและเสียงจริงแยกจาก clock เก็บ cold และ warm แยกกัน [รอบที่มีข้อมูลดิบ](benchmarks/A5_PLAY_RECHECK.json) Trim → Play p95 166 ms รอบตรวจเมนู 154 ms จาก 20 ครั้ง ยังเกินเป้า 150 ms อย่าลองลด buffer เป็นศูนย์ซ้ำ ผลเดิม 169 ms จึงคง .25 ไว้ ตรวจ Play/Pause ≤100 ms, drift ≤1 เฟรม และกรณี 4× ที่เคยคลาด 38 ms
 3. ทดสอบซูมและภาพย่อหลายไฟล์ 4K ใช้ [ผลเดิม](benchmarks/A5_FILMSTRIP.json) เป็นฐาน แยกเวลาเห็นภาพแรกกับโหลดครบ viewport ตรวจ RAM/GPU ระหว่าง 30 นาที สี และ fallback เมื่อใช้ native ไม่ได้ ตรวจเหตุผลเลือก native เทียบ wgpu ตาม A.5.1
 4. ปิดงาน Mac ด้วย first-run เลือกโฟลเดอร์เก่าและสร้าง workspace ว่าง ตรวจ draft เดิมใน Chrome, upgrade/rollback, กู้การเขียน Library ที่สะดุด และคุณภาพไฟล์ส่งออก บันทึกผลพร้อม commit เครื่อง และไฟล์ทดสอบใน NATIVE_DESKTOP_A5.md
 5. [Windows kit](DESKTOP_RUNBOOK.md#windows-test-kit--prepared-awaiting-windows) พร้อมเมื่อมีเครื่อง ใช้ npm run desktop:windows ตรวจแพ็กเกจจริง Direct3D และ fallback แยกผลจาก Mac ห้ามนับว่า Windows ผ่านจากผล Mac

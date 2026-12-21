@@ -82,10 +82,26 @@ function Guide({
   muted: boolean;
 }) {
   const media = useRef<HTMLVideoElement>(null);
+  const lastSeek = useRef(-Infinity);
   const [blocked, setBlocked] = useState(false);
   const sync = () => {
     const el = media.current;
-    if (el && el.readyState >= 1 && Math.abs(el.currentTime - at) > (running ? 0.12 : 0.001)) el.currentTime = at;
+    if (!el || el.readyState < 1) return;
+    const delta = at - el.currentTime;
+    if (!running) {
+      if (Math.abs(delta) > 0.001) el.currentTime = at;
+      lastSeek.current = -Infinity;
+      return;
+    }
+    // Repeated seeks while WebKit is starting playback can keep the decoder
+    // permanently buffering. Reserve seeks for discontinuities and let it settle.
+    if (el.seeking) return;
+    const now = performance.now();
+    if (Math.abs(delta) > 0.75 && now - lastSeek.current > 1500) {
+      lastSeek.current = now;
+      el.currentTime = at;
+      return;
+    }
   };
   useEffect(sync, [at, running]);
   useEffect(() => {
@@ -112,6 +128,8 @@ function Guide({
     <>
       <video
         ref={media}
+        data-guide-start={running ? at : undefined}
+        data-guide-audio={asset.kind === 'audio' ? true : undefined}
         src={asset.url}
         onLoadedMetadata={sync}
         playsInline
@@ -483,6 +501,9 @@ export function useShootingTracks({
       </div>
     </>
   );
+  const upcoming = running ? index.resolveAt(frame + fps).bindings.filter(b =>
+    b.region.kind === 'media' && b.region.sourceDuration !== undefined && b.region.inFrame > frame
+  ).slice(0, 4) : [];
   const monitor = (
     <div
       className="studio-scroll flex h-full w-full flex-wrap content-start justify-center gap-2 overflow-auto bg-neutral-950 p-2"
@@ -494,7 +515,7 @@ export function useShootingTracks({
           <p className="mt-1 text-xs">Drag media from the Library onto + Reference.</p>
         </div>
       )}
-      {active.bindings.map((b) => {
+      {[...active.bindings, ...upcoming].flatMap((b) => {
         const r = b.region;
         if (r.kind !== 'media')
           return (
@@ -509,6 +530,7 @@ export function useShootingTracks({
               key={r.id + id}
               className="relative flex min-h-0 min-w-0 items-center justify-center overflow-hidden rounded-lg bg-neutral-900"
               style={{
+                display: r.inFrame > frame ? 'none' : undefined,
                 width: active.bindings.length === 1 && r.assetIds.length === 1 ? '100%' : '46%',
                 height: active.bindings.length > 2 ? '45%' : '94%',
               }}
@@ -516,7 +538,7 @@ export function useShootingTracks({
               {a?.kind === 'image' ? (
                 <img src={a.url} className="h-full w-full object-contain" alt={a.name} />
               ) : (
-                a && <Guide asset={a} at={b.sourceIn} running={running} muted={silent} />
+                a && <Guide asset={a} at={r.inFrame > frame ? r.sourceIn : b.sourceIn} running={running && r.inFrame <= frame} muted={silent} />
               )}
               <span className="absolute bottom-1 left-1 max-w-full truncate rounded bg-black/80 px-2 py-1 text-xs text-white">
                 {b.track.label} · {a?.name}

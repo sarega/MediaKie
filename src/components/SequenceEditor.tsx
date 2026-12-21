@@ -656,10 +656,25 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   };
   useEffect(()=>{
     if(!guidePlaying)return;
-    const start=performance.now(),from=playhead;
-    let raf=0;
+    const requested=performance.now(),from=playhead;
+    const master=editorRoot.current?.querySelector<HTMLVideoElement>('video[data-guide-start][data-guide-audio]') ??
+      editorRoot.current?.querySelector<HTMLVideoElement>('video[data-guide-start]');
+    const origin=Number(master?.dataset.guideStart);
+    let raf=0,last=from,progress=requested,following=!!master;
     const tick=(now:number)=>{
-      const t=Math.min(duration,from+Math.floor((now-start)*sequence.fps/1000)/sequence.fps);
+      let next=last+(now-progress)/1000;
+      if(following&&master){
+        const position=from+master.currentTime-origin;
+        if(!master.isConnected||master.error||master.ended||now-progress>1500)following=false;
+        else if(master.seeking||master.readyState<2||position<=last||position>next+0.25){
+          raf=requestAnimationFrame(tick);
+          return;
+        }else next=position;
+      }
+      if(!following&&now-progress>1500)next=last;
+      last=next;
+      progress=now;
+      const t=Math.min(duration,from+Math.floor(Math.max(0,next-from)*sequence.fps)/sequence.fps);
       setPlayhead(t);
       const el=timelineScroll.current;
       if(el&&t*zoom>el.scrollLeft+el.clientWidth)el.scrollLeft=t*zoom-el.clientWidth/4;
