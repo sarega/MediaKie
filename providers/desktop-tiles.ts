@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { availableParallelism } from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 const exec = promisify(execFile);
@@ -41,7 +42,7 @@ async function preciseTiles(binary: string, dir: string, group: Request[]) {
       '-protocol_whitelist',
       'file,pipe',
       '-threads',
-      '2',
+      String(Math.min(4, availableParallelism())),
       '-ss',
       String(start),
       '-copyts',

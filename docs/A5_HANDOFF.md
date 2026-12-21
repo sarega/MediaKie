@@ -1,6 +1,6 @@
 # ส่งต่อ Kai Media Studio • 21 ธันวาคม 2026
 
-> **21 ธ.ค. 2026 • ชุดตรวจ cd39c1e บนแอป c978110** [แผนจำลอง 5 นาที](benchmarks/A5_GUIDES.md#five-minute-playback-and-export-isolation--cd39c1e) เล่นต่อเนื่องครบที่ 30 fps ตรวจภาพและเสียงส่งออก 2 วินาทีตรงกันทั้ง 24/25/30 fps ก่อนและหลังเพิ่ม 9 แทร็ก เปิดสำเนาแอปซ้ำแล้วสถานะอยู่ครบ [ภาพย่อ 4K](benchmarks/A5_FILMSTRIP_4K.json) ตรงทั้ง 840 ภาพ โหลดครบช่วงใหม่ p95 724 ms เมื่อมีแคช 41 ms แอปใน Applications ยังอยู่ที่ d58de66 ยังไม่ผ่าน A.5.8 และยังพัก B
+> **21 ธ.ค. 2026 • ชุดตรวจ cd39c1e บนแอป c978110** [แผนจำลอง 5 นาที](benchmarks/A5_GUIDES.md#five-minute-playback-and-export-isolation--cd39c1e) เล่นต่อเนื่องครบที่ 30 fps ตรวจภาพและเสียงส่งออก 2 วินาทีตรงกันทั้ง 24/25/30 fps ก่อนและหลังเพิ่ม 9 แทร็ก เปิดสำเนาแอปซ้ำแล้วสถานะอยู่ครบ [ภาพย่อ 4K](benchmarks/A5_FILMSTRIP_4K.json) ตรงทั้ง 840 ภาพ โหลดครบช่วงใหม่ p95 724 → 567 ms เมื่อมีแคช 40 ms หลังเพิ่ม decoder threads สูงสุด 4 แอปใน Applications ยังอยู่ที่ d58de66 ยังไม่ผ่าน A.5.8 และยังพัก B
 
 ## เริ่มที่นี่
 
@@ -38,7 +38,7 @@
 
 1. ตรวจ git status -sb และ git log -3 --oneline แล้วทำ [ฉากร้านอาหาร 5 นาที](SHOOTING_PRD.md#2-ฉากมาตรฐานสำหรับออกแบบและตรวจรับ) 30 fps บนสำเนา Mac ใช้คลิปคนละไฟล์ ภาพนิ่ง เพลงและบทพูดที่ 02:05 สลับ Editing/Shooting บันทึก เปิดใหม่ ตรวจเฟรมและตำแหน่งไกด์ก่อนและหลัง export บันทึกสิ่งที่ผู้กำกับเห็นและได้ยิน ไม่ยิง API จริง
 2. ตรวจภาพและเสียงจริงแยกจาก clock เก็บ cold และ warm แยกกัน [รอบที่มีข้อมูลดิบ](benchmarks/A5_PLAY_RECHECK.json) Trim → Play p95 166 ms รอบตรวจเมนู 154 ms จาก 20 ครั้ง ยังเกินเป้า 150 ms อย่าลองลด buffer เป็นศูนย์ซ้ำ ผลเดิม 169 ms จึงคง .25 ไว้ ตรวจ Play/Pause ≤100 ms, drift ≤1 เฟรม และกรณี 4× ที่เคยคลาด 38 ms
-3. ลดเวลารอภาพย่อช่วงใหม่ใน providers/desktop-tiles.ts ใช้ [ผล 4K](benchmarks/A5_FILMSTRIP_4K.json) เป็นฐาน แยกเวลาเห็นภาพแรกกับโหลดครบ viewport ตรวจ RAM/GPU ระหว่าง 30 นาที สี และ fallback เมื่อใช้ native ไม่ได้ ตรวจเหตุผลเลือก native เทียบ wgpu ตาม A.5.1
+3. ลดเวลารอภาพย่อช่วงใหม่ใน providers/desktop-tiles.ts ใช้ [ผล 4K เดิม](benchmarks/A5_FILMSTRIP_4K.json) กับ [ผลหลังเพิ่ม threads](benchmarks/A5_FILMSTRIP_4K_T4.json) เป็นฐาน แยกเวลาเห็นภาพแรกกับโหลดครบ viewport ตรวจ RAM/GPU ระหว่าง 30 นาที สี และ fallback เมื่อใช้ native ไม่ได้ ตรวจเหตุผลเลือก native เทียบ wgpu ตาม A.5.1
 4. ปิดงาน Mac ด้วย first-run เลือกโฟลเดอร์เก่าและสร้าง workspace ว่าง ตรวจ draft เดิมใน Chrome, upgrade/rollback, กู้การเขียน Library ที่สะดุด และคุณภาพไฟล์ส่งออก บันทึกผลพร้อม commit เครื่อง และไฟล์ทดสอบใน NATIVE_DESKTOP_A5.md
 5. [Windows kit](DESKTOP_RUNBOOK.md#windows-test-kit--prepared-awaiting-windows) พร้อมเมื่อมีเครื่อง ใช้ npm run desktop:windows ตรวจแพ็กเกจจริง Direct3D และ fallback แยกผลจาก Mac ห้ามนับว่า Windows ผ่านจากผล Mac
 6. ตามแผนปัจจุบันต้องผ่าน A.5.8 ก่อน B1 หากต้องการเร่ง ให้เสนอผู้กำกับตัดสินใจแยกการตรวจรับ Mac ออกจาก Windows หลังฉากจริงผ่าน ยังไม่มีมติเปลี่ยนแผน เมื่อปลดล็อกเริ่ม [B1](SHOOTING_PLAN.md) ตรวจ [model capabilities](SHOOTING_MODELS.md) ด้วย mock ต่อ B2 technical tracks/compiler, B3 snapshot/jobs, B4 inline generation/retake

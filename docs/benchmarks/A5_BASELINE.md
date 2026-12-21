@@ -124,3 +124,9 @@ See [five-minute guide playback, export and restart](A5_GUIDES.md#five-minute-pl
 | Zoom to settled tiles | 20 | 88 | 114 |
 
 All 840 tiles matched both the source marker and frame number. First and all timings include two animation frames before checking the viewport, including overscan. Mount-to-decode measures from a DOM observer to image decode completion. Zero reflects timer resolution. The revisits added no server requests or decodes. New ranges added 20 decode batches for 420 tiles and about 8508 ms aggregate decode time. No render request was made. Measure cold decoder improvements in providers/desktop-tiles.ts against the marker checks and image quality. The 16 ms cached image target does not imply a 16 ms viewport update. A 30-minute layout is distinct from 30 minutes of sustained playback.
+
+### Frame decoder thread count
+
+On M1, four isolated UHD decoding windows produced identical JPEG byte streams across two and four FFmpeg decoder threads. The observed two-thread timings were 324, 529, 406 and 246 ms. Four-thread timings were 255, 331, 331 and 192 ms. VideoToolbox via FFmpeg did not consistently improve these windows. The precise tile path now uses up to four decoder threads, capped by OS available parallelism. The approximate tiles retain the existing two-thread configuration.
+
+The [repeat UHD timeline test](A5_FILMSTRIP_4K_T4.json) after rebuilding the package matched all 840 source markers and frame labels. Cold viewport p95 fell from 724 to 567 ms and median from 462 to 394 ms. Warm viewport p95 was 40 ms, cached image decode p95 was 0 ms at timer resolution. Aggregate queue and decoder times increased in this run despite faster viewport latency. This is one repeat, so sustained load and competing playback need more measurements before accepting the higher thread count across hardware.
