@@ -1,6 +1,6 @@
 # ส่งต่อ Kai Media Studio • 21 ธันวาคม 2026
 
-> **21 ธ.ค. 2026 • โค้ด c978110** [ผลทดสอบ Mac](benchmarks/A5_GUIDES.md#transport-and-restart-checks--c978110) หยุด เล่นต่อ ปิดเสียง Solo และเล่นผ่านท้ายไกด์สำเร็จ วัดเวลาเฟรม 298 ตัวอย่าง p95 26 ms บน M1 [สลับสองบิลด์](benchmarks/A5_MAC_ROLLBACK.json) บนสำเนาโปรเจกต์ 21 คลิปผ่านสองรอบหลังรอบแรกเกินเวลาที่ Main edit ยังไม่ทราบสาเหตุ แพ็กเกจใหม่อยู่ใน src-tauri/target/release/bundle/macos แอปใน Applications ยังอยู่ที่ d58de66 ยังไม่ผ่าน A.5.8 และยังพัก B
+> **21 ธ.ค. 2026 • ชุดตรวจ cd39c1e บนแอป c978110** [แผนจำลอง 5 นาที](benchmarks/A5_GUIDES.md#five-minute-playback-and-export-isolation--cd39c1e) เล่นต่อเนื่องครบที่ 30 fps ตรวจภาพและเสียงส่งออก 2 วินาทีตรงกันทั้ง 24/25/30 fps ก่อนและหลังเพิ่ม 9 แทร็ก เปิดสำเนาแอปซ้ำแล้วสถานะอยู่ครบ [ภาพย่อ 4K](benchmarks/A5_FILMSTRIP_4K.json) ตรงทั้ง 840 ภาพ โหลดครบช่วงใหม่ p95 724 ms เมื่อมีแคช 41 ms แอปใน Applications ยังอยู่ที่ d58de66 ยังไม่ผ่าน A.5.8 และยังพัก B
 
 ## เริ่มที่นี่
 
@@ -28,17 +28,17 @@
 - แก้ภาพล้ำกรอบ 28 จุดด้วย contentLayoutRect และซ่อนพื้นผิวเมื่อเมนูทับ ตรวจ Main edit และ Output ในแอปจริงแล้ว
 - Project Manager, Consolidate, Archive/Restore และชื่อจาก prompt อยู่ในบิลด์นี้ ตรวจ 8 โปรเจกต์ไม่พบลิงก์ยืมในรายการที่สแกน การลบต้นทางหลัง Consolidate ทดสอบเฉพาะข้อมูลจำลอง การเปิด Library อาจอัปเดตชื่ออัตโนมัติเดิม อย่าถือว่า metadata ยังเหมือนสำเนาเว็บทุกไบต์
 
-## จุดเริ่มทำต่อจาก c978110
+## จุดเริ่มทำต่อจาก cd39c1e
 
-ตรวจว่า HEAD มี c978110 ถ้าจะย้ายเครื่องให้ส่งต่อทั้งประวัติ Git ในเครื่องพร้อมเอกสาร เพราะ origin ยังไม่มีงานชุดนี้ ใช้ scripts/desktop/guides.tsx และ scripts/desktop/baseline.mjs วัดซ้ำ โค้ดสร้างรายการไกด์อยู่ใน src/models/macMonitor.ts ส่วนการเล่นอยู่ใน SequenceEditor, ShootingTracks และ MacMonitor
+ตรวจว่า HEAD มี cd39c1e ถ้าจะย้ายเครื่องให้ส่งต่อทั้งประวัติ Git ในเครื่องพร้อมเอกสาร เพราะ origin ยังไม่มีงานชุดนี้ ใช้ scripts/desktop/guides.tsx และ scripts/desktop/baseline.mjs วัดซ้ำ โค้ดสร้างรายการไกด์อยู่ใน src/models/macMonitor.ts ส่วนการเล่นอยู่ใน SequenceEditor, ShootingTracks และ MacMonitor
 
-เริ่มข้อ 1 ด้วยฉากครบ 5 นาที ตรวจภาพและเสียงที่ออกจริง รวมถึงภาพในกรอบเมื่อเลื่อนหรือเปิดเมนู ผลก่อนหน้าเล่นเฉพาะบางช่วง ทดสอบย้อนบิลด์ซ้ำได้ด้วย --rollback ตาม DESKTOP_RUNBOOK.md ก่อนติดตั้งบิลด์ใหม่ ตรวจ warning ตอนสลับเซสชันหากพบ timeout ซ้ำ ห้ามลบ draft ผู้ใช้ ทาง WebView ยังต้องตรวจกรณีไกด์วิดีโอซ้อนกัน อย่า seek ทุกเฟรมหรือปรับ playbackRate ซ้ำเพราะเคยทำให้ค้าง
+เริ่มข้อ 1 ด้วยฉากครบ 5 นาที ตรวจภาพและเสียงที่ออกจริง รวมถึงภาพในกรอบเมื่อเลื่อนหรือเปิดเมนู ผ่านการเล่นเต็มด้วยสื่อจำลองที่ 30 fps แล้ว เหลือฉากจริงและทดสอบเต็มที่ 24/25 fps ทดสอบย้อนบิลด์ซ้ำได้ด้วย --rollback ตาม DESKTOP_RUNBOOK.md ก่อนติดตั้งบิลด์ใหม่ ตรวจ warning ตอนสลับเซสชันหากพบ timeout ซ้ำ ห้ามลบ draft ผู้ใช้ ทาง WebView ยังต้องตรวจกรณีไกด์วิดีโอซ้อนกัน อย่า seek ทุกเฟรมหรือปรับ playbackRate ซ้ำเพราะเคยทำให้ค้าง
 
 ## คิวตรวจรับ A.5
 
 1. ตรวจ git status -sb และ git log -3 --oneline แล้วทำ [ฉากร้านอาหาร 5 นาที](SHOOTING_PRD.md#2-ฉากมาตรฐานสำหรับออกแบบและตรวจรับ) 30 fps บนสำเนา Mac ใช้คลิปคนละไฟล์ ภาพนิ่ง เพลงและบทพูดที่ 02:05 สลับ Editing/Shooting บันทึก เปิดใหม่ ตรวจเฟรมและตำแหน่งไกด์ก่อนและหลัง export บันทึกสิ่งที่ผู้กำกับเห็นและได้ยิน ไม่ยิง API จริง
 2. ตรวจภาพและเสียงจริงแยกจาก clock เก็บ cold และ warm แยกกัน [รอบที่มีข้อมูลดิบ](benchmarks/A5_PLAY_RECHECK.json) Trim → Play p95 166 ms รอบตรวจเมนู 154 ms จาก 20 ครั้ง ยังเกินเป้า 150 ms อย่าลองลด buffer เป็นศูนย์ซ้ำ ผลเดิม 169 ms จึงคง .25 ไว้ ตรวจ Play/Pause ≤100 ms, drift ≤1 เฟรม และกรณี 4× ที่เคยคลาด 38 ms
-3. ทดสอบซูมและภาพย่อหลายไฟล์ 4K ใช้ [ผลเดิม](benchmarks/A5_FILMSTRIP.json) เป็นฐาน แยกเวลาเห็นภาพแรกกับโหลดครบ viewport ตรวจ RAM/GPU ระหว่าง 30 นาที สี และ fallback เมื่อใช้ native ไม่ได้ ตรวจเหตุผลเลือก native เทียบ wgpu ตาม A.5.1
+3. ลดเวลารอภาพย่อช่วงใหม่ใน providers/desktop-tiles.ts ใช้ [ผล 4K](benchmarks/A5_FILMSTRIP_4K.json) เป็นฐาน แยกเวลาเห็นภาพแรกกับโหลดครบ viewport ตรวจ RAM/GPU ระหว่าง 30 นาที สี และ fallback เมื่อใช้ native ไม่ได้ ตรวจเหตุผลเลือก native เทียบ wgpu ตาม A.5.1
 4. ปิดงาน Mac ด้วย first-run เลือกโฟลเดอร์เก่าและสร้าง workspace ว่าง ตรวจ draft เดิมใน Chrome, upgrade/rollback, กู้การเขียน Library ที่สะดุด และคุณภาพไฟล์ส่งออก บันทึกผลพร้อม commit เครื่อง และไฟล์ทดสอบใน NATIVE_DESKTOP_A5.md
 5. [Windows kit](DESKTOP_RUNBOOK.md#windows-test-kit--prepared-awaiting-windows) พร้อมเมื่อมีเครื่อง ใช้ npm run desktop:windows ตรวจแพ็กเกจจริง Direct3D และ fallback แยกผลจาก Mac ห้ามนับว่า Windows ผ่านจากผล Mac
 6. ตามแผนปัจจุบันต้องผ่าน A.5.8 ก่อน B1 หากต้องการเร่ง ให้เสนอผู้กำกับตัดสินใจแยกการตรวจรับ Mac ออกจาก Windows หลังฉากจริงผ่าน ยังไม่มีมติเปลี่ยนแผน เมื่อปลดล็อกเริ่ม [B1](SHOOTING_PLAN.md) ตรวจ [model capabilities](SHOOTING_MODELS.md) ด้วย mock ต่อ B2 technical tracks/compiler, B3 snapshot/jobs, B4 inline generation/retake
@@ -48,7 +48,10 @@
 ใช้ [คู่มือ](DESKTOP_RUNBOOK.md) เมื่อจำเป็นต้อง build ใหม่ รันทีละชุดเพื่อเลี่ยงการแย่งทรัพยากร ตั้ง MK_REPORT เพื่อเก็บผลแยกจาก baseline และย้ายผลที่ตรวจแล้วเข้า docs/benchmarks ก่อนส่งต่อ
 
 ```sh
-git merge-base --is-ancestor c978110 HEAD
+git merge-base --is-ancestor cd39c1e HEAD
+MK_REPORT=/private/tmp/kai-next-full.json node scripts/desktop/baseline.mjs --full-guides --native
+MK_REPORT=/private/tmp/kai-next-export.json node scripts/desktop/accept.mjs --guide-export --guide-ui
+MK_REPORT=/private/tmp/kai-next-tiles.json node scripts/desktop/baseline.mjs --filmstrip-4k
 MK_REPORT=/private/tmp/kai-next-native.json node scripts/desktop/baseline.mjs --guides --native
 MK_REPORT=/private/tmp/kai-next-webview.json node scripts/desktop/baseline.mjs --guides
 npm run check:shooting

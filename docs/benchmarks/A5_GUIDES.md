@@ -28,3 +28,20 @@ Run `MK_REPORT=/private/tmp/kai-next-native.json node scripts/desktop/baseline.m
 - [Rollback report](A5_MAC_ROLLBACK.json) covers two consecutive identical passes with distinct ad hoc Mac builds on one copied 21-clip project. The first attempt on an earlier candidate exceeded 12 s waiting for Main edit autosave in stage 2. No root cause confirmed. The check now reports a visible save error immediately. Both subsequent runs preserved exact clip records and the source production.json hash. They used a shared isolated home and port within each run. Only copies received test code and fresh signatures.
 - Also passed npm run lint, npm run check:shooting, cargo test (2), and node scripts/desktop/verify-package.mjs with isolated launch, Unicode import, invalid schema rejection and ad hoc signature verification. No notarization or Windows results. No replacement of the installed application.
 - [WebView recheck](A5_WEBVIEW_GUIDES_RECHECK.json) with Native guides switched off on the new host still exceeded the target. Bed p95 30 ms, motion 285 ms and voice 409 ms. This is a Mac WebKit fallback result. Windows WebView2 is unmeasured. Future work should schedule incoming cues ahead of time and measure simultaneous motion guides as well as audio.
+
+## Five-minute playback and export isolation • cd39c1e
+
+Run separately after building the Mac app. The measurements used c978110 application code and a temporary copy of the ad hoc release bundle on Apple M1, Darwin 24.6.0 arm64, 8 GiB, Node 24.22.1 and FFmpeg 9.0.2.
+
+```sh
+MK_REPORT=/private/tmp/kai-full.json node scripts/desktop/baseline.mjs --full-guides --native
+MK_REPORT=/private/tmp/kai-export.json node scripts/desktop/accept.mjs --guide-export --guide-ui
+```
+
+[Continuous playback](A5_FULL_GUIDES.json) used the 30 fps plan described above. After the seek checks, the editor rewound to zero and ran without manual transport commands. It stopped automatically at 300 s, 300439 ms after Play. The harness observed 8999 distinct positions before the end, with a maximum gap of two frames. It checked reference image names at each observation and saw no incomplete image loads. The first observed changes were at exactly 30 s, 120 s and 240 s. All 300 motion PTS samples matched expected red or blue. Absolute PTS error relative to the player clock reached 26 ms p95 and 27 ms maximum. Offline voice tone edges measured +3 and +1 ms. The native tile requested visible bounds in 293 observations between 115.1 and 124.9 s. The host process peaked at 76608 KiB over 61 RSS samples. This excludes WebKit children, the sidecar and GPU memory.
+
+[Export and restart](A5_GUIDE_EXPORT_darwin.json) used a different synthetic project. For each of 24, 25 and 30 fps, two different one-second sources were exported as standard software 720p MP4 before and after adding a five-minute plan with nine tracks. Each pair reused the same completed preview job before restarting the bundled server. The studio was identical after restart and after export. All decoded video and PCM stream hashes matched within each pair. Outputs contained 48, 50 and 60 frames. The test confirms that long guides do not extend the edit or enter the mix. It does not export five minutes of edited footage.
+
+The packaged UI check then imported a copy of the 30 fps project, switched between Editing and Shooting six times across three launches, changed David's track mute, verified the change after restart, restored it and verified again. It checked loaded images at 119, 120 and 240 s, retained both clips and verified the source metadata checksum. Earlier harness issues were an undefined image property absent from JSON and clicking before the inspector showed David. The test now waits for selection and checks the toggle state.
+
+The fixtures use labels, colors and tones. Physical output sync, director review, actual footage and full 24/25 fps playback remain separate checks. Windows now includes the server export test in its runner. The Mac UI test and its results are Mac-only.

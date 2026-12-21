@@ -1,6 +1,6 @@
 # Kai Media Studio • Phase A.5 — Standalone Desktop และ Native Video Engine
 
-> **21 ธ.ค. 2026 • โค้ด c978110** [ผลทดสอบ Mac](benchmarks/A5_GUIDES.md#transport-and-restart-checks--c978110) หยุด เล่นต่อ ปิดเสียง Solo และเล่นผ่านท้ายไกด์สำเร็จ วัดเวลาเฟรม 298 ตัวอย่าง p95 26 ms บน M1 [สลับสองบิลด์](benchmarks/A5_MAC_ROLLBACK.json) บนสำเนาโปรเจกต์ 21 คลิปผ่านสองรอบหลังรอบแรกเกินเวลาที่ Main edit ยังไม่ทราบสาเหตุ แพ็กเกจใหม่อยู่ใน src-tauri/target/release/bundle/macos แอปใน Applications ยังอยู่ที่ d58de66 ยังไม่ผ่าน A.5.8 และยังพัก B
+> **21 ธ.ค. 2026 • ชุดตรวจ cd39c1e บนแอป c978110** [แผนจำลอง 5 นาที](benchmarks/A5_GUIDES.md#five-minute-playback-and-export-isolation--cd39c1e) เล่นต่อเนื่องครบที่ 30 fps ตรวจภาพและเสียงส่งออก 2 วินาทีตรงกันทั้ง 24/25/30 fps ก่อนและหลังเพิ่ม 9 แทร็ก เปิดสำเนาแอปซ้ำแล้วสถานะอยู่ครบ [ภาพย่อ 4K](benchmarks/A5_FILMSTRIP_4K.json) ตรงทั้ง 840 ภาพ โหลดครบช่วงใหม่ p95 724 ms เมื่อมีแคช 41 ms แอปใน Applications ยังอยู่ที่ d58de66 ยังไม่ผ่าน A.5.8 และยังพัก B
 
 > **21 ธันวาคม 2026** เริ่มที่ [บันทึกส่งต่อ A.5](A5_HANDOFF.md) สำหรับสถานะล่าสุด จุดอ้างอิงโค้ด d58de66 งานค้าง และเงื่อนไขกลับไปทำ Reference Track ระยะ B
 

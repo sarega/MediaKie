@@ -109,3 +109,18 @@ Run `node --import tsx scripts/desktop/accept.mjs --sync` on macOS after desktop
 [20 trim and play trials](A5_MATERIAL.json) on the M1 using a disposable copy of /Applications/Kai Media Studio.app 2.12.3 with the benchmark editor injected and re-signed. Run `MK_MATERIAL="/path/to/local.mp4" node scripts/desktop/baseline.mjs --material` after building with the matching checkout. Use an MP4-compatible video stream of at least 10 s. The harness remuxes the opening 10 s without audio and imports that copy into a temporary workspace. Only timings and test environment details go into the report.
 
 One local H.264 1920×1080 24 fps source repeated as two 9 s clips on a 30 fps timeline. In AVFoundation β, p95 from Play to advancing PTS was 92 ms and p95 from trim to advancing PTS was 118 ms. The overlay and Live/proxy routing checks passed. Median fields use the upper middle observation. This measures monitor timestamps. Display latency, scene continuity, distinct camera sources, audio and director acceptance remain open.
+
+## Continuous guides and four UHD files • cd39c1e
+
+See [five-minute guide playback, export and restart](A5_GUIDES.md#five-minute-playback-and-export-isolation--cd39c1e) for the project and app checks. Run `MK_REPORT=/private/tmp/kai-tiles.json node scripts/desktop/baseline.mjs --filmstrip-4k` after building the Mac app. [Raw filmstrip measurements](A5_FILMSTRIP_4K.json) used the same M1 host, Node and FFmpeg as the guide checks. The fixture scales synthetic 1080p patterns and markers to UHD before encoding four distinct 3840×2160 H.264 files, 30 fps, GOP 60, 480 frames each. The 30-minute timeline repeats 15 s from each file. This tests UHD decoding with synthetic detail, not camera-original content.
+
+| Metric | Samples | Median ms | p95 ms |
+|---|---:|---:|---:|
+| New range, first decoded tile | 20 | 453 | 577 |
+| New range, all mounted tiles | 20 | 462 | 724 |
+| Revisited range, all mounted tiles | 20 | 36 | 41 |
+| Mounted to decoded, cached tile | 420 | 0 | 1 |
+| Rapid scroll interval | 60 | 17 | 19 |
+| Zoom to settled tiles | 20 | 88 | 114 |
+
+All 840 tiles matched both the source marker and frame number. First and all timings include two animation frames before checking the viewport, including overscan. Mount-to-decode measures from a DOM observer to image decode completion. Zero reflects timer resolution. The revisits added no server requests or decodes. New ranges added 20 decode batches for 420 tiles and about 8508 ms aggregate decode time. No render request was made. Measure cold decoder improvements in providers/desktop-tiles.ts against the marker checks and image quality. The 16 ms cached image target does not imply a 16 ms viewport update. A 30-minute layout is distinct from 30 minutes of sustained playback.
