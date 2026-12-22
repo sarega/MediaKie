@@ -109,7 +109,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
   }));
   const render = async (job:ExportJob,saved:Awaited<ReturnType<typeof snapshot>>,temporary:string) => {
     const {studio,assets,files,fingerprints}=saved;const q=studio.sequence;const videoDuration=sequenceDuration(q.clips,q.fps);const total=timelineTotalDuration(q);
-    const size=job.previewKey?360:q.resolution==='1080p'?1080:720;const [width,height]=q.ratio==='9:16'?[size,Math.round(size*16/9)]:q.ratio==='1:1'?[size,size]:[Math.round(size*16/9),size];
+    const size=job.previewKey?(d.scratch&&process.platform==='darwin'?720:360):q.resolution==='1080p'?1080:720;const [width,height]=q.ratio==='9:16'?[size,Math.round(size*16/9)]:q.ratio==='1:1'?[size,size]:[Math.round(size*16/9),size];
     const even=(n:number)=>Math.round(n/2)*2;
     const ffmpeg=await binary('ffmpeg');const ffprobe=await binary('ffprobe');const options={signal:job.controller.signal,timeout:30*60*1000,maxBuffer:2*1024*1024};
     const runFfmpeg = (args: string[], track?: { start: number; end: number; durationSec: number; stage?: string }) => new Promise<void>((resolve, reject) => {
@@ -606,7 +606,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
       const saved=await snapshot(id,req.body?.revision,temporary,isPreview?req.body.sequence:undefined,(studio,fingerprints)=>{
         const recipe=previewRecipe(studio.sequence);
         const referenced=Object.fromEntries(Object.keys(fingerprints).sort().map(key=>[key,fingerprints[key]]));
-        const previewKey=isPreview?createHash('sha256').update(JSON.stringify([sequencePreviewProtocol,id,recipe,referenced])).digest('hex'):undefined;
+        const previewKey=isPreview?createHash('sha256').update(JSON.stringify([sequencePreviewProtocol,id,recipe,referenced,d.scratch&&process.platform==='darwin'?720:360])).digest('hex'):undefined;
         const active=()=>[...jobs.values()].filter(j=>j.status==='rendering'&&!j.controller.signal.aborted);
         cached=previewKey?[...jobs.values()].find(j=>j.projectId===id&&j.previewKey===previewKey&&!j.controller.signal.aborted&&['rendering','completed'].includes(j.status)):undefined;
         if(cached)return false;

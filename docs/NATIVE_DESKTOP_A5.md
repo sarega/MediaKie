@@ -79,6 +79,11 @@
 - ไฟล์ background preview ใช้ขนาด 640×360 ที่ 16:9 และ FPS ของ sequence. เมื่อ render เสร็จ Mac เล่นไฟล์ local proxy ผ่าน AVFoundation surface เดิม และสลับ WebView ได้หาก native ไม่พร้อมหรือผู้ใช้ปิด Native Mac video monitor. Native อ่านเฉพาะ preview.mp4 ใน render scratch session ที่มี marker ถูกต้องและ path canonical ตรง ห้าม symlink
 - `MK_REPORT=... node scripts/desktop/baseline.mjs --editor --preview-fullscreen --expect-native-proxy` ใช้ 20 คลิป 30 fps รวม 30 s พร้อม audio boost เพื่อบังคับ rendered preview. [WebView เดิม](benchmarks/A5_FULLSCREEN_PREVIEW_BASELINE.json) 7 s: callback interval p95 50 ms, WebView รายงาน droppedFrames 0; [หลัง](benchmarks/A5_FULLSCREEN_PREVIEW_NATIVE.json) native 209/210 ตัวอย่าง inline/fullscreen, PTS ต่อเนื่อง 33.333 ms ไม่มี PTS ข้ามที่สังเกตได้ ดูเต็มจอ 1440×900 โดยไม่เปลี่ยน player หรือหยุดเล่น. ทดสอบ seek/จบ playback, F/Esc, ปุ่ม fullscreen ใน straight-cut native, zoom shortcut, WebView fallback และ preview render เพียงครั้งเดียว. การวัดผ่าน native decoded PTS กับ WebView callbacks เป็นคนละสัญญาณ ยังไม่ได้วัดเฟรมบนจอด้วยอุปกรณ์ภายนอกหรือทุกโปรเจกต์จริง
 
+### Native-first สำหรับ Timeline เดิมทั้งหมดบน Mac
+
+- ผู้กำกับขอให้ใช้ระบบเล่นร่วมกันในโปรเจกต์เดิม Native เป็นค่าเริ่มต้นแม้ Timeline มีคลิปเดียว ถ้าสูตร live มีเอฟเฟกต์หรือสื่อที่ AVFoundation จัด composition ไม่ได้ ระบบสร้าง rendered preview แล้วเปิดผ่าน Native Monitor. เพิ่มความละเอียด preview desktop บน macOS เป็น 720p (1280×720 สำหรับ 16:9), cache key ผูกขนาด preview. WebView ยังใช้เมื่อผู้ใช้ปิด Native หรือเมื่อ Native ของ rendered preview เปิดไม่ได้. โปรเจกต์เดิมไม่ต้อง migrate schema หรือ import สื่อใหม่
+- [ตรวจบิลด์ 720p](benchmarks/A5_FULLSCREEN_PREVIEW_UNIFIED_720P.json) 20 คลิป 30 fps ผ่านการเล่น inline/fullscreen, seek ใกล้จบ, จบ playback, F/Esc และ zoom. Fullscreen native สังเกต PTS ต่อเนื่อง 209 ช่วงที่ 33.333 ms, inline มีหนึ่งเฟรมที่ polling ไม่ได้สังเกต (max 66.667 ms). ตรวจ Native clip เดี่ยวและ temperature effect ที่ต้อง render แล้วเปิด Native ได้จริง. WebView fallback ยังเล่นไฟล์ 720p ได้ โดยมีความแปรปรวนของ callback. ค่าดังกล่าวไม่ได้วัดจากอุปกรณ์ถ่ายจอภายนอก
+
 ### จุดคืนงานในเครื่อง 20 ธันวาคม 2026
 
 - ecd9247 เก็บตัวแอป Rust/Tauri, ระบบเล่น Live, ตัวเล่น Mac, ภาพย่อ, การส่งออกและชุดทดสอบ ใช้ผลวัดจาก [M1 8 GB, macOS 15.7.7](benchmarks/A5_BASELINE.md) ซึ่งรวมการทดลองระหว่างพัฒนา ตัวเลขจากรุ่นก่อนเก็บแยกไว้

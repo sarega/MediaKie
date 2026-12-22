@@ -254,7 +254,12 @@ async function editorTest() {
   if (!native()) throw Error('Native overlay unavailable');
   show({ ...q, clips: q.clips.map((c) => ({ ...c, color: { temperature: 10 } })) });
   await paint();
-  if (native() || !query('[data-testid="direct-monitor"]')) throw Error('Live fallback failed');
+  if (native() || query('[data-testid="direct-monitor"]')) throw Error('Unsupported native effect should use a rendered preview');
+  click('Native Mac video monitor');
+  await paint();
+  if (!query('[data-testid="direct-monitor"]')) throw Error('Explicit WebView fallback failed');
+  click('Native Mac video monitor');
+  await paint();
   show({ ...q, clips: q.clips.map((c) => ({ ...c, volume: 1.5 })) });
   await paint();
   if (native() || query('[data-testid="direct-monitor"]')) throw Error('Proxy fallback failed');
@@ -423,7 +428,7 @@ async function previewFullscreenTest() {
   click('Background preview');
   metrics.step = 'background render';
   const native = () => query('[data-testid="mac-monitor"]') as HTMLElement | null;
-  await until(() => query('[data-testid="sequence-player"]') || native(), 'rendered 360p preview', 90000);
+  await until(() => query('[data-testid="sequence-player"]') || native(), 'rendered timeline preview', 90000);
   const originalZoom = Number(scroll().value);
   const full = !!query('[aria-label="Full screen preview"]');
   if (full) {
@@ -484,6 +489,7 @@ async function previewFullscreenTest() {
   }
   const video = query('[data-testid="sequence-player"]') as HTMLVideoElement;
   await until(() => video.readyState >= 2, 'preview decoded');
+  if ((window as any).expectNativeProxy && (video.videoWidth!==1280||video.videoHeight!==720)) throw Error('Mac preview was not 720p');
   const measureFrames = async (name: string) => {
     metrics.step = name;
     video.currentTime = 1;
@@ -528,8 +534,8 @@ async function previewFullscreenTest() {
   Object.assign(metrics, {shortcutMode:full, previewResolution:[video.videoWidth, video.videoHeight], previewJobs:jobCount});
   if ((window as any).expectNativeProxy) {
     metrics.step = 'direct native fullscreen button';
-    show(sequence(2));
-    await until(() => native() && query('[aria-label="Full screen preview"]'), 'native straight cut and full screen button');
+    show(sequence(1));
+    await until(() => native() && query('[aria-label="Full screen preview"]'), 'native single clip and full screen button');
     const directSurface = native()!;
     click('Play timeline');
     await until(() => Number(directSurface.dataset.pts) > .1, 'straight cut playing');
@@ -540,8 +546,13 @@ async function previewFullscreenTest() {
     click('Exit full screen preview');
     await until(() => query('[aria-label="Full screen preview"]') && native() === directSurface, 'live player restored');
     click('Pause timeline');
-    Object.assign(metrics,{directNativeFullscreenButton:true});
+    Object.assign(metrics,{directNativeFullscreenButton:true,singleClipNative:true});
     if (jobCount !== 1) throw Error('Fullscreen or zoom caused a new background render');
+    metrics.step='native rendered unsupported effect';
+    const effected=sequence(1);effected.clips[0].end=3;effected.clips[0].color={temperature:10};
+    show(effected);
+    await until(()=> jobCount===2 && native() && Number.isFinite(Number(native()?.dataset.pts)) && !query('[data-testid="direct-monitor"]'), 'effect rendered for native playback', 90000);
+    Object.assign(metrics,{nativeUnsupportedEffect:true});
   }
   metrics.summary = Object.fromEntries(Object.entries(samples).map(([name, values]) => {const a = values.slice().sort((x,y)=>x-y);return [name,{n:a.length,median:a[Math.floor(a.length/2)],p95:a[Math.ceil(.95*a.length)-1],max:a.at(-1)}];}));
   metrics.done = true;
