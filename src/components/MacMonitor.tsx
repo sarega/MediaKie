@@ -2,6 +2,7 @@ import React, { useLayoutEffect, useRef } from 'react';
 import { macMonitor } from '../models/macMonitor';
 type Props = {
   guide?: boolean;
+  rendered?: boolean;
   muted?: boolean;
   recipe: string;
   ratio: string;
@@ -232,9 +233,15 @@ export function MacMonitor(props: Props) {
       timer = 0;
       if (closed) return;
       layout();
-      if (playing || !view.dataset.pts || transportProbe) send('status');
+      // A completed proxy is presented independently by AVPlayerLayer. After
+      // startup, poll the playback clock at transport frequency rather than
+      // copying decoded pixels and updating React for every native status.
+      const frameProbe = transportProbe || !!(window as any).previewFullscreenTest || !!(window as any).mkFrameProbe;
+      const clockOnly = !!current.current.rendered && playing && !starting && !frameProbe;
+      if (view.dataset.clockOnly !== String(clockOnly)) view.dataset.clockOnly = String(clockOnly);
+      if (playing || !view.dataset.pts || transportProbe) send('status', clockOnly ? { clockOnly: true } : {});
       await tail;
-      if (!closed) timer = window.setTimeout(poll, playing ? (starting ? 6 : 24) : 32);
+      if (!closed) timer = window.setTimeout(poll, clockOnly ? 100 : playing ? (starting ? 6 : 24) : 32);
     };
     sync.current();
     void poll();

@@ -174,6 +174,8 @@ pub fn monitor(
             }
             let mut entries = Vec::new();
             let mixed = clips[0].style.is_some();
+            let rendered_preview =
+                clips.len() == 1 && clips[0].url.starts_with("/desktop-preview/");
             let mut resolved = std::collections::HashMap::<String, PathBuf>::new();
             for c in clips {
                 if c.start < 0.
@@ -183,6 +185,16 @@ pub fn monitor(
                     || c.offset + c.duration > 86400.
                 {
                     return Err("Invalid time range".into());
+                }
+                if c.url.starts_with("/desktop-preview/")
+                    && (!rendered_preview
+                        || mixed
+                        || c.start != 0.
+                        || c.offset != 0.
+                        || !c.audible
+                        || c.retimed.is_some())
+                {
+                    return Err("Invalid rendered preview range".into());
                 }
                 if c.style.is_some() != mixed {
                     return Err("Mixed formats".into());
@@ -207,7 +219,7 @@ pub fn monitor(
                 } else {
                     None
                 };
-                entries.push(json!({"file":file,"audioFile":audio,"start":c.start,"duration":c.duration,"offset":c.offset,"audible":c.audible,"style":c.style}));
+                entries.push(json!({"file":file,"audioFile":audio,"start":c.start,"duration":c.duration,"offset":c.offset,"audible":c.audible,"style":c.style,"renderedPreview":rendered_preview}));
             }
             message["clips"] = json!(entries);
             *owner = token;

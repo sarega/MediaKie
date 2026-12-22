@@ -1,6 +1,6 @@
 import {useLiveMatches} from './useLiveMatches';
 import {MacMonitor} from './MacMonitor';
-import {nativeSegments} from '../models/macMonitor';
+import {nativeLiveSegments} from '../models/macMonitor';
 import {DirectMonitor} from './DirectMonitor';
 import {directPlaybackPlan} from '../models/directPlayback';
 import {useShootingTracks} from './ShootingTracks';
@@ -524,11 +524,11 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const [nativeFailure,setNativeFailure]=useState('');
   const [nativeProxyFailure,setNativeProxyFailure]=useState<string|null>(null);
   useEffect(()=>{setDirectFailure('');setNativeFailure('');},[previewSignature,projectId]);
-  const matched=useLiveMatches(directPlan.layers,sequence,timelineFrame?.clip.id,projectId,revision,liveEligible&&editorActive&&!shooting);
-  const nativeRecipe=React.useMemo(()=>mac&&liveEligible?nativeSegments(matched.layers,sequence.fps,sequence.ratio):null,[mac,liveEligible,matched.layers,sequence.fps,sequence.ratio]);
-  // Use the same native presentation for every Mac timeline by default. If
-  // live composition cannot represent an effect, render the sequence first.
   const useNative=mac&&nativeOverride!==false;
+  // Keep WebView's live matching behavior. Native playback must keep its
+  // composition stable; Auto Match and mixing are rendered once.
+  const matched=useLiveMatches(directPlan.layers,sequence,timelineFrame?.clip.id,projectId,revision,!useNative&&liveEligible&&editorActive&&!shooting);
+  const nativeRecipe=React.useMemo(()=>useNative&&liveEligible?nativeLiveSegments(directPlan.layers,sequence.fps):null,[useNative,liveEligible,directPlan.layers,sequence.fps]);
   const direct=liveEligible&&(!useNative||!!nativeRecipe&&!nativeFailure);
   const native=editorActive&&direct&&useNative&&nativeRecipe;
   useEffect(()=>{if(direct&&(!editorActive||shooting||libraryPreview||canvasEditMode||previewMode!=='timeline'))setPlaying(false);},[direct,editorActive,shooting,libraryPreview,canvasEditMode,previewMode]);
@@ -547,7 +547,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       const candidate={...sequence,clips:sequence.clips.map(item=>item.id===clip.id?next:item)};
       if(!preservesLockedClips(sequence.clips,candidate.clips,sequence.fps)){setTrimPreview(null);return;}
       const plan=directPlaybackPlan(candidate,assets);
-      const segments=!plan.fallback&&!plan.layers.some(layer=>layer.match)?nativeSegments(plan.layers,sequence.fps,sequence.ratio):null;
+      const segments=!plan.fallback?nativeLiveSegments(plan.layers,sequence.fps):null;
       if(!segments||segments.some(segment=>'style' in segment)){setTrimPreview(null);return;}
       setTrimPreview({signature,projectId,recipe:JSON.stringify(segments),duration:timelineTotalDuration(candidate)});
     },45);
@@ -2046,7 +2046,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     {/* Center Monitor + Transport Bar */}
     <section ref={previewPanel} data-testid="editor-preview-panel" aria-label={previewFullscreen?'Full screen timeline preview':'Timeline preview'} className={previewFullscreen?'fixed inset-0 z-[100] flex h-full w-full flex-col bg-black p-2':'flex min-h-0 min-w-0 flex-1 flex-col gap-1.5'} style={!previewFullscreen&&panelLayout.stacked?{height:panelLayout.upperHeight,flex:'none'}:undefined}>
       <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-neutral-800/90 bg-black">
-        {shooting&&!libraryPreview?refs.monitor:libraryPreview?<div className="flex h-full min-h-0 w-full flex-col" data-testid="library-source-preview"><div className="flex items-center justify-between gap-2 bg-neutral-900 px-3 py-1.5 text-xs"><span className="truncate font-medium">Source · {libraryPreview.name}</span><button type="button" className={button} onClick={()=>{setLibraryPreview(null);setPreviewMode('timeline');}}>Back to timeline</button></div>{libraryPreview.kind==='image'?<img src={libraryPreview.url} alt={libraryPreview.name} className="min-h-0 w-full flex-1 object-contain"/>:libraryPreview.kind==='audio'?<audio key={libraryPreview.id} src={libraryPreview.url} controls className="m-auto w-full max-w-md"/>:<video key={libraryPreview.id} src={libraryPreview.url} controls playsInline preload="metadata" className="min-h-0 w-full flex-1 object-contain" onError={()=>setPreviewError('Cannot play this source. Check that the media file is available.')}/>}</div>:previewMode==='timeline' ? nativeProxy&&!canvasEditMode?<MacMonitor recipe={nativeProxyRecipe} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={playhead} duration={proxyDuration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={()=>{if(playing)autoplay.current=true;setPlaying(false);setNativeProxyFailure(previewJob.id);}}/>:native&&!canvasEditMode?<MacMonitor recipe={activeTrimPreview?.recipe??JSON.stringify(nativeRecipe)} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={playhead} duration={activeTrimPreview?.duration??duration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={reason=>{setPlaying(false);setNativeFailure(reason);if(playing){autoplay.current=true;setWaitingToPlay(true);void startPreview();}}}/>:direct&&!canvasEditMode?<DirectMonitor layers={matched.layers} time={playhead} playing={playing} fps={sequence.fps} duration={duration} ratio={sequence.ratio} tick={setPlayhead} end={()=>setPlaying(false)} fail={reason=>{setPlaying(false);setDirectFailure(reason);}}/>:(readyPreview&&!canvasEditMode)?<div className="relative h-full min-h-0 w-full">
+        {shooting&&!libraryPreview?refs.monitor:libraryPreview?<div className="flex h-full min-h-0 w-full flex-col" data-testid="library-source-preview"><div className="flex items-center justify-between gap-2 bg-neutral-900 px-3 py-1.5 text-xs"><span className="truncate font-medium">Source · {libraryPreview.name}</span><button type="button" className={button} onClick={()=>{setLibraryPreview(null);setPreviewMode('timeline');}}>Back to timeline</button></div>{libraryPreview.kind==='image'?<img src={libraryPreview.url} alt={libraryPreview.name} className="min-h-0 w-full flex-1 object-contain"/>:libraryPreview.kind==='audio'?<audio key={libraryPreview.id} src={libraryPreview.url} controls className="m-auto w-full max-w-md"/>:<video key={libraryPreview.id} src={libraryPreview.url} controls playsInline preload="metadata" className="min-h-0 w-full flex-1 object-contain" onError={()=>setPreviewError('Cannot play this source. Check that the media file is available.')}/>}</div>:previewMode==='timeline' ? nativeProxy&&!canvasEditMode?<MacMonitor rendered recipe={nativeProxyRecipe} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={playhead} duration={proxyDuration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={()=>{if(playing)autoplay.current=true;setPlaying(false);setNativeProxyFailure(previewJob.id);}}/>:native&&!canvasEditMode?<MacMonitor recipe={activeTrimPreview?.recipe??JSON.stringify(nativeRecipe)} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={playhead} duration={activeTrimPreview?.duration??duration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={reason=>{setPlaying(false);setNativeFailure(reason);if(playing){autoplay.current=true;setWaitingToPlay(true);void startPreview();}}}/>:direct&&!canvasEditMode?<DirectMonitor layers={matched.layers} time={playhead} playing={playing} fps={sequence.fps} duration={duration} ratio={sequence.ratio} tick={setPlayhead} end={()=>setPlaying(false)} fail={reason=>{setPlaying(false);setDirectFailure(reason);}}/>:(readyPreview&&!canvasEditMode)?<div className="relative h-full min-h-0 w-full">
           <video key={previewJob.id} ref={player} data-testid="sequence-player" className="h-full min-h-0 w-full object-contain" controls={!previewFullscreen} controlsList="nofullscreen" playsInline preload="auto" src={previewJob.url}
           onLoadedMetadata={event=>{const media=event.currentTarget;
             if(player.current!==media||previewInput.current.signature!==previewSignature){media.pause();return;}
@@ -2292,13 +2292,13 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                 <p role="status" className="text-[11px] text-neutral-400">{refs.nativeGuides?'AVFoundation':guidePlaying?'WebView':'Reference preview'}</p>
                 {mac&&<div className="flex items-center justify-between gap-3"><span>Native guides</span><ToggleSwitch label="Native guides" checked={nativeGuideEnabled} onChange={setNativeGuideEnabled}/></div>}
               </>:<>
-                {desktop&&<div className="flex items-center justify-between gap-3"><span>Live preview</span><ToggleSwitch label="Live timeline preview" checked={directEnabled} onChange={v=>{cancelPreview();player.current?.pause();setPlaying(false);setDirectFailure('');setDirectEnabled(v);}}/></div>}
+                {desktop&&<div className="flex items-center justify-between gap-3"><span title="Native straight cuts can play immediately; mixed tracks use the rendered preview">Live preview</span><ToggleSwitch label="Live timeline preview" checked={directEnabled} onChange={v=>{cancelPreview();player.current?.pause();setPlaying(false);setDirectFailure('');setDirectEnabled(v);}}/></div>}
                 {mac&&<div className="flex items-center justify-between gap-3"><span>AVFoundation</span><ToggleSwitch label="Native Mac video monitor" checked={useNative} onChange={v=>{setPlaying(false);setNativeFailure('');setNativeProxyFailure(null);setNativeOverride(v);}}/></div>}
                 <div className="flex items-center justify-between gap-3"><span>Background preview</span><ToggleSwitch label="Background preview" checked={backgroundPreview} onChange={toggleBackground}/></div>
                 <div className="space-y-1 border-t border-neutral-700 pt-2 text-[11px] text-neutral-400">
                   <p role="status" className={readyPreview?'text-emerald-300':undefined}>{native?'AVFoundation · Live':direct?'WebView · Live':readyPreview?(nativeProxy?'AVFoundation · Preview ready':'WebView · Preview ready'):exporting?'Export has priority':preparing?`Rendering ${previewJob?.progress||0}%${waitingToPlay?' · Play queued':''}`:backgroundPreview?'Preview pending':'Preview on demand'}</p>
                   {direct&&matched.error&&<p role="status">Auto Match unavailable in Live</p>}
-                  {directEnabled&&!direct&&(directFailure||directPlan.fallback||nativeFailure||useNative&&liveEligible&&!nativeRecipe)&&<p role="status">{directFailure||directPlan.fallback||nativeFailure||'Native effects render'}</p>}
+                  {directEnabled&&!direct&&(directFailure||directPlan.fallback||nativeFailure||useNative&&liveEligible&&!nativeRecipe)&&<p role="status">{directFailure||directPlan.fallback||nativeFailure||'Composited timeline · rendered preview'}</p>}
                 </div>
               </>}
             </div>

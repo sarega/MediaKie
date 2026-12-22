@@ -11,11 +11,20 @@ async function benchmark() {
   });
   const api = '/api/projects/' + project.id;
   const { revision } = await json(api + '/production');
-  const library = await json(api + '/assets/import', {
+  let library = await json(api + '/assets/import', {
     method: 'POST',
     headers: { 'Content-Type': 'video/mp4', 'X-File-Name': 'fixture.mp4', 'X-Library-Revision': String(revision) },
     body: await (await fetch('/fixture.mp4')).blob(),
   });
+  if ((window as any).expectNativeProxy) {
+    library = await json(api + '/assets/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'audio/mp4', 'X-File-Name': 'preview-audio.m4a', 'X-Library-Revision': String(library.revision) },
+      body: await (await fetch('/preview-audio.m4a')).blob(),
+    });
+  }
+  // The editor fixture always starts from its video source.
+  library.assets.sort((a: any, b: any) => Number(b.kind === 'video') - Number(a.kind === 'video'));
   (window as any).fixture = {
     direct: true,
     projectId: project.id,

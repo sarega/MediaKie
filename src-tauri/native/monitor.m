@@ -17,7 +17,7 @@ static AVPlayerItemVideoOutput *output;
 static MKMonitorView *monitor;
 static double target,lead;
 static NSArray *recipe;
-static BOOL playing, failed, seeking, refreshed;
+static BOOL playing, failed, seeking, refreshed, renderedPreview;
 static atomic_uint_fast64_t generation;
 static uint64_t seekID;
 static double completedAt;
@@ -66,6 +66,11 @@ static void reset(void) {
 
 static CMTime at(double seconds) { return CMTimeMakeWithSeconds(seconds,60000); }
 
+static void resumePlayback(void) {
+    if (renderedPreview) [player play];
+    else [player playImmediatelyAtRate:1];
+}
+
 static void seek(void) {
     if (!player.currentItem) return;
     [player pause];
@@ -77,7 +82,7 @@ static void seek(void) {
         seeking=NO;
         completedAt=CACurrentMediaTime();
         if (!ok) { failed=YES; return; }
-        if (playing && player.rate==0) [player playImmediatelyAtRate:1];
+        if (playing && player.rate==0) resumePlayback();
     }];
 }
 
@@ -116,6 +121,7 @@ static void load(NSView *host,NSArray *clips) {
     // Keep the trimmed head as handles. Adjust only the presentation origin
     // when trimming/restoring the first in-point on an otherwise identical edit.
     BOOL mixed=[clips.firstObject[@"style"] isKindOfClass:NSDictionary.class];
+    BOOL rendered=clips.count==1&&[clips.firstObject[@"renderedPreview"] boolValue];
     double handle=mixed?0:[clips.firstObject[@"start"] doubleValue];
     NSMutableArray *normalized=[NSMutableArray array];
     for(NSDictionary *item in clips){
@@ -140,12 +146,13 @@ static void load(NSView *host,NSArray *clips) {
     recipe=[normalized copy];
     clips=recipe;
     lead=handle;
+    renderedPreview=rendered;
     monitor=[[MKMonitorView alloc]initWithFrame:NSZeroRect];
     monitor.wantsLayer=YES;
     monitor.layer.masksToBounds=YES;
     [host addSubview:monitor positioned:NSWindowAbove relativeTo:nil];
     player=[AVPlayer playerWithPlayerItem:nil];
-    player.automaticallyWaitsToMinimizeStalling=NO;
+    player.automaticallyWaitsToMinimizeStalling=rendered;
     surface=[AVPlayerLayer playerLayerWithPlayer:player];
     surface.videoGravity=AVLayerVideoGravityResizeAspect;
     surface.backgroundColor=NSColor.blackColor.CGColor;
@@ -154,15 +161,22 @@ static void load(NSView *host,NSArray *clips) {
     if(!work)work=dispatch_queue_create("studio.mediakie.composition",DISPATCH_QUEUE_SERIAL);
     dispatch_async(work, ^{ @autoreleasepool {
         if(key!=generation)return;
-        AVComposition *q=mixed?nil:compose(clips);
-        AVPlayerItem *mixedItem=mixed?mkMixedItem(clips):nil;
+        AVComposition *composition=(!mixed&&!rendered)?compose(clips):nil;
+        AVPlayerItem *prepared=nil;
+        if(rendered){
+            AVURLAsset *asset=[AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:clips.firstObject[@"file"]]
+                                                 options:@{AVURLAssetPreferPreciseDurationAndTimingKey:@YES}];
+            prepared=[AVPlayerItem playerItemWithAsset:asset];
+        }else if(mixed){
+            prepared=mkMixedItem(clips);
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             if(key!=generation)return;
-            if(!q&&!mixedItem){failed=YES;return;}
-            AVPlayerItem *item=mixedItem?:[AVPlayerItem playerItemWithAsset:q];
+            if(!prepared&&!composition){failed=YES;return;}
+            AVPlayerItem *item=prepared?:[AVPlayerItem playerItemWithAsset:composition];
             // This surface admits only normal speed. Avoid lookahead for pitch correction.
             item.audioTimePitchAlgorithm=mixed?AVAudioTimePitchAlgorithmTimeDomain:AVAudioTimePitchAlgorithmVarispeed;
-            item.preferredForwardBufferDuration=.25;
+            item.preferredForwardBufferDuration=rendered?0:.25;
             if(!mixed || item.videoComposition){
                 output=newOutput();
                 [item addOutput:output];
@@ -285,13 +299,16 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t 
         }else if([op isEqual:@"play"]){
             playBegan=CACurrentMediaTime();
             playing=YES;
-            if(player.currentItem)[player playImmediatelyAtRate:1];
+            if(player.currentItem)resumePlayback();
         }else if([op isEqual:@"pause"]){
             playing=NO;[player pause];
         }
         if(failed||player.status==AVPlayerStatusFailed||player.currentItem.status==AVPlayerItemStatusFailed)return -3;
         if(seeking||(output&&!surface.readyForDisplay)||player.currentItem.status!=AVPlayerItemStatusReadyToPlay)return -2;
         CMTime time=player.currentTime,display=kCMTimeInvalid;
+        if(renderedPreview && playing && [op isEqual:@"status"] && [m[@"clockOnly"] boolValue]) {
+            return CMTIME_IS_NUMERIC(time)?MAX(0,CMTimeGetSeconds(time)-lead):-2;
+        }
         CVPixelBufferRef frame=[output copyPixelBufferForItemTime:time itemTimeForDisplay:&display];
         if(frame){
             if(label&&inspect)*label=fixtureLabel(frame,label+1,grid,capacity);

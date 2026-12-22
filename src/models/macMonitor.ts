@@ -64,6 +64,13 @@ function basicSegments(layers: PlaybackLayer[], fps: number) {
   return clips;
 }
 
+// Keep interactive native playback on the decode-only path. Any timeline
+// requiring frame compositing, separate audio mixing or Auto Match is rendered
+// into the cached preview first, so its player never needs to reopen at a cut.
+export function nativeLiveSegments(layers: PlaybackLayer[], fps: number) {
+  return layers.some(layer => layer.match) ? null : basicSegments(layers, fps);
+}
+
 // Preserve the AVPlayerLayer fast path for straight cuts. Use one timebase for
 // layered video and audio, leaving unsupported effects to the WebView monitor.
 export function nativeSegments(layers: PlaybackLayer[], fps: number, ratio: string, guide?: boolean) {

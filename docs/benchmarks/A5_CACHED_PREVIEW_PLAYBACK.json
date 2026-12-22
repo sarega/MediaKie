@@ -1,0 +1,152 @@
+{
+  "fixture": {
+    "videoClips": 21,
+    "audioClips": 9,
+    "sourceVideoFps": 30,
+    "timelineFps": 24,
+    "previewWidth": 1280,
+    "previewHeight": 720,
+    "durationSeconds": 176.041667,
+    "decodedFrames": 4225,
+    "minFrameTimestampDeltaSeconds": 0.041666,
+    "maxFrameTimestampDeltaSeconds": 0.041667
+  },
+  "method": "A real project copy and the existing rendered MP4 matched against its recipe. Playback uses a simulated completed preview job served from the isolated scratch session. Original project is untouched. Fresh render attempt exceeded 180s. Playback probes are not optical measurements of displayed frames.",
+  "playbackSecondsPerRun": 15,
+  "runs": {
+    "before": {
+      "native-default": {
+        "kind": "native",
+        "route": "AVFoundation \u00b7 Preview ready",
+        "profileResets": 0,
+        "observations": 358,
+        "matches": 0,
+        "renderRequests": 0,
+        "backwards": 0,
+        "firstPts": 10,
+        "lastPts": 24.875,
+        "mediaAdvanced": 24.875,
+        "webCallbacks": 0,
+        "webDropped": null,
+        "wallGaps": {
+          "count": 357,
+          "min": 21,
+          "max": 156,
+          "p95": 55
+        },
+        "ptsDeltas": {
+          "count": 357,
+          "min": 0.041667,
+          "max": 0.041667,
+          "p95": 0.041667
+        }
+      },
+      "web-rendered": {
+        "kind": "web",
+        "route": "WebView \u00b7 Preview ready",
+        "profileResets": 0,
+        "observations": 0,
+        "matches": 0,
+        "renderRequests": 0,
+        "backwards": 0,
+        "lastPts": null,
+        "webCallbacks": 352,
+        "webDropped": 0,
+        "callbackMediaDeltas": {
+          "count": 351,
+          "min": 0.041667,
+          "max": 0.041667,
+          "p95": 0.041667
+        }
+      }
+    },
+    "after": {
+      "native-default": {
+        "kind": "native",
+        "route": "AVFoundation \u00b7 Preview ready",
+        "profileResets": 0,
+        "observations": 358,
+        "matches": 0,
+        "renderRequests": 0,
+        "backwards": 0,
+        "firstPts": 10,
+        "lastPts": 24.875,
+        "mediaAdvanced": 24.875,
+        "webCallbacks": 0,
+        "webDropped": null,
+        "wallGaps": {
+          "count": 357,
+          "min": 21,
+          "max": 156,
+          "p95": 56
+        },
+        "ptsDeltas": {
+          "count": 357,
+          "min": 0.041667,
+          "max": 0.041667,
+          "p95": 0.041667
+        }
+      },
+      "web-rendered": {
+        "kind": "web",
+        "route": "WebView \u00b7 Preview ready",
+        "profileResets": 0,
+        "observations": 0,
+        "matches": 0,
+        "renderRequests": 0,
+        "backwards": 0,
+        "lastPts": null,
+        "webCallbacks": 351,
+        "webDropped": 0,
+        "callbackMediaDeltas": {
+          "count": 350,
+          "min": 0.041667,
+          "max": 0.041667,
+          "p95": 0.041667
+        }
+      }
+    },
+    "final": {
+      "native-default": {
+        "kind": "native",
+        "route": "AVFoundation \u00b7 Preview ready",
+        "profileResets": 0,
+        "clockUpdates": 146,
+        "clockOnlySamples": 2435,
+        "transportStart": 10,
+        "transportEnd": 24.875,
+        "observations": 1,
+        "matches": 0,
+        "renderRequests": 0,
+        "backwards": 0,
+        "firstPts": 10,
+        "lastPts": 10,
+        "mediaAdvanced": 10,
+        "webCallbacks": 0,
+        "webDropped": null
+      },
+      "web-rendered": {
+        "kind": "web",
+        "route": "WebView \u00b7 Preview ready",
+        "profileResets": 0,
+        "clockUpdates": 50,
+        "clockOnlySamples": 0,
+        "transportStart": 10,
+        "transportEnd": 24.4583333333333,
+        "observations": 0,
+        "matches": 0,
+        "renderRequests": 0,
+        "backwards": 0,
+        "lastPts": null,
+        "webCallbacks": 369,
+        "webDropped": 47,
+        "callbackMediaDeltas": {
+          "count": 368,
+          "min": 0.041667,
+          "max": 0.083333,
+          "p95": 0.041667
+        }
+      }
+    }
+  }
+}

@@ -5,6 +5,7 @@ import os from 'node:os';
 import { importWorkspace } from '../../providers/desktop-import';
 import { emptyStudio } from '../../src/models/assets';
 import { directPlaybackPlan } from '../../src/models/directPlayback';
+import { nativeLiveSegments } from '../../src/models/macMonitor';
 import { writeArchive, readModel } from '../../providers/portable-zip';
 async function check() {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'mk-copy-'));
@@ -58,6 +59,12 @@ async function check() {
     );
     assert.equal(plan({ titles: [{}] }).fallback, 'Titles');
     assert.equal(plan({ clips: [{ ...clip, volume: 2 }] }).fallback, 'Audio boost');
+    const straight = directPlaybackPlan({...studio.sequence, clips:[clip,{...clip,id:'two'}]}, [asset as any]);
+    assert.equal(nativeLiveSegments(straight.layers,studio.sequence.fps)?.length,2);
+    assert.equal(nativeLiveSegments(plan().layers,studio.sequence.fps),null);
+    assert.equal(nativeLiveSegments(straight.layers.map((layer,i)=>i===1?{...layer,match:true}:layer),studio.sequence.fps),null);
+    assert.equal(nativeLiveSegments(straight.layers.map((layer,i)=>i===1?{...layer,clip:{...layer.clip,flipX:true}}:layer),studio.sequence.fps),null);
+    assert.equal(nativeLiveSegments([...straight.layers,{...straight.layers[0],id:'A1-audio',source:{...asset,kind:'audio'} as any}],studio.sequence.fps),null);
     const model = path.join(project, 'model.glb'),
       zip = path.join(temp, 'test.zip');
     await fs.writeFile(model, 'data');

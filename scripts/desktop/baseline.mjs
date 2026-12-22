@@ -186,6 +186,7 @@ try {
     await cp(material ? '/Applications/Kai Media Studio.app' : 'src-tauri/target/release/bundle/macos/Kai Media Studio.app', app, { recursive: true });
     const dist = join(app, 'Contents/Resources/runtime/dist');
     await cp(media, join(dist, 'fixture.mp4'));
+    if(process.argv.includes('--expect-native-proxy'))await exec(ffmpeg,['-v','error','-f','lavfi','-i','sine=frequency=220:duration=30','-af','volume=0.01','-c:a','aac',join(dist,'preview-audio.m4a')]);
     if (sceneDir) {
       for(const name of ['bed.m4a','voice.m4a','Anna.png','David.png','Mary.png','A.png','B.png'])
         await cp(join(sceneDir,name),join(dist,name));

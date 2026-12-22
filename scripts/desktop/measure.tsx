@@ -251,7 +251,7 @@ async function editorTest() {
   }
   show({ ...q, overlays: [{ ...q.clips[0], id: 'ov', offset: 1, end: 3, opacity: 0.5 }] });
   await paint();
-  if (!native()) throw Error('Native overlay unavailable');
+  if (native() || query('[data-testid="direct-monitor"]')) throw Error('Mixed overlay should use a rendered preview');
   show({ ...q, clips: q.clips.map((c) => ({ ...c, color: { temperature: 10 } })) });
   await paint();
   if (native() || query('[data-testid="direct-monitor"]')) throw Error('Unsupported native effect should use a rendered preview');
@@ -418,7 +418,22 @@ async function filmstripTest() {
 
 async function previewFullscreenTest() {
   const q = sequence(20);
-  q.clips.forEach((clip, i) => { clip.start = i % 4; clip.end = clip.start + 1.5; clip.volume = 1.5; });
+  const mixed = Boolean((window as any).expectNativeProxy);
+  if (mixed) q.fps = 24;
+  q.clips.forEach((clip, i) => { clip.start = i % 4; clip.end = clip.start + 1.5; clip.volume = mixed ? 0.7 : 1.5; });
+  if (mixed) {
+    const audioAsset = fixture.assets.find((asset: any) => asset.kind === 'audio');
+    if (!audioAsset) throw Error('Multitrack audio fixture unavailable');
+    q.overlays = [
+      {...q.clips[0],id:'overlay-1',start:0,end:8,offset:1,track:0,opacity:0.5,scale:0.7},
+      {...q.clips[0],id:'overlay-2',start:2,end:10,offset:3,track:1,opacity:0.6,flipX:true},
+    ];
+    q.audio = [
+      {id:'audio-1',assetId:audioAsset.id,start:0,end:28,offset:0,track:0,volume:0.4,muted:false},
+      {id:'audio-2',assetId:audioAsset.id,start:0,end:25,offset:2,track:1,volume:0.5,muted:false},
+    ];
+    Object.assign(metrics,{mixedTimeline:{fps:q.fps,videoClips:q.clips.length,overlays:q.overlays.length,audioClips:q.audio.length}});
+  }
   const key = (key: string, modifiers: KeyboardEventInit = {}) => window.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true, ...modifiers}));
   const click = (name: string) => (query('[aria-label="' + name + '"]') as HTMLElement).click();
   const panel = () => query('[data-testid="editor-preview-panel"]') as HTMLElement;
@@ -498,6 +513,17 @@ async function previewFullscreenTest() {
     if (query('[aria-label="Visual timeline"]')) throw Error('Timeline still mounted in fullscreen');
     await until(visibleRect, 'closed Export popup must not hide fullscreen native surface');
     await playNative('nativeFullscreen');
+    // Validate the normal playback path separately from the per-frame PTS probe.
+    (window as any).previewFullscreenTest=false;
+    await until(()=>surface.dataset.clockOnly==='true','rendered proxy clock-only playback');
+    const clockBefore=Number((query('[aria-label="Full screen playhead"]') as HTMLInputElement).value);
+    const frozenPts=surface.dataset.pts;
+    await sleep(1800);
+    const clockAfter=Number((query('[aria-label="Full screen playhead"]') as HTMLInputElement).value);
+    if(clockAfter-clockBefore<1.5||surface.dataset.pts!==frozenPts)throw Error('Clock-only playback did not advance independently of frame polling');
+    Object.assign(metrics,{clockOnlyPlayback:true,clockOnlyAdvanced:clockAfter-clockBefore});
+    (window as any).previewFullscreenTest=true;
+    await until(()=>surface.dataset.pts!==frozenPts,'diagnostic frame polling resumed');
     key('Escape');
     await until(() => query('[aria-label="Full screen preview"]') && scroll() && Math.abs(innerHeight-beforeViewport[1])<=5, 'native fullscreen exited');
     if (native() !== surface || !query('[aria-label="Pause timeline"]')) throw Error('Native playback interrupted on exit');
@@ -509,6 +535,7 @@ async function previewFullscreenTest() {
     click('Play timeline');
     await until(() => query('[aria-label="Play timeline"]'), 'native proxy stops at timeline end');
     disclosure.remove();
+    if (query('[aria-label="Live timeline preview"]')?.getAttribute('aria-checked')==='true') await setPreviewOption('Live timeline preview');
     await setPreviewOption('Native Mac video monitor');
     await until(() => query('[data-testid="sequence-player"]'), 'WebView fallback');
     Object.assign(metrics,{nativeProxy:true, beforeViewport, screenSize, nativePlaybackKeptThroughFullscreen:true,closedPopupRemainsVisible:true,openPopupHidesNative:true});
