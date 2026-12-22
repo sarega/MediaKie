@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import type { Express } from 'express';
+import {eq} from './timeline-audio';
 import { tempo } from './tempo';
 const run = promisify(execFile);
 const budget = 512 * 1024 * 1024;
@@ -11,19 +12,20 @@ export function installRetime(app: Express, home: string, resolve: (url: string)
   const dir = path.join(home, 'desktop-audio');
   let queue = Promise.resolve();
   app.post('/api/desktop/retime', async (req, res) => {
+    const mixer=req.body?.mixer===true;
     const entries = req.body?.entries;
     if (
       !Array.isArray(entries) ||
       !entries.length ||
-      entries.length > 300 ||
+      entries.length > (mixer?1000:300) ||
       !entries.every(
         (e) =>
           typeof e?.url === 'string' &&
           Number.isFinite(e.start) &&
           e.start >= 0 &&
           Number.isFinite(e.rate) &&
-          e.rate >= 0.25 &&
-          e.rate <= 4 &&
+          e.rate >= (mixer?0.1:0.25) &&
+          e.rate <= (mixer?8:4) &&
           Number.isFinite(e.duration) &&
           e.duration > 0 &&
           e.start + e.rate * e.duration <= 86400,
@@ -42,23 +44,23 @@ export function installRetime(app: Express, home: string, resolve: (url: string)
       const cached = new Map<string, { size: number; at: number }>();
       let bytes = 0;
       for (const name of await fs.readdir(dir)) {
-        if (!/^[0-9a-f]{64}\.wav$/.test(name)) continue;
+        if (!/^[0-9a-f]{64}\.(wav|pcm)$/.test(name)) continue;
         const stat = await fs.lstat(path.join(dir, name));
         if (!stat.isFile()) continue;
         cached.set(name, { size: stat.size, at: stat.mtimeMs });
         bytes += stat.size;
       }
       const keys: (string | null)[] = [];
-      for (const { url, start, rate, duration } of entries) {
+      for (const { url, start, rate, duration,eq:preset } of entries) {
         signal.throwIfAborted();
         const source = resolve(url);
-        if (!source || !/\.(mp4|m4v|mov)$/i.test(source)) throw Error('Invalid source');
+        if (!source || !(mixer?/\.(mp4|m4v|mov|wav|mp3|m4a|aac|flac|ogg|webm|mkv|aiff?)$/i:/\.(mp4|m4v|mov)$/i).test(source)) throw Error('Invalid source');
         const stat = await fs.lstat(source);
         if (!stat.isFile()) throw Error('Invalid source');
         const key =
           createHash('sha256')
-            .update(JSON.stringify([rate > 2 ? 'speed-v2' : 'speed-v1', source, stat.mtimeMs, stat.size, start, rate, duration]))
-            .digest('hex') + '.wav';
+            .update(JSON.stringify([mixer?['mix1',eq(preset),stat.ctimeMs]:rate > 2 ? 'speed-v2' : 'speed-v1', source, stat.mtimeMs, stat.size, start, rate, duration]))
+            .digest('hex') + (mixer?'.pcm':'.wav');
         const output = path.join(dir, key);
         if (cached.has(key)) {
           const now = new Date();
@@ -115,7 +117,7 @@ export function installRetime(app: Express, home: string, resolve: (url: string)
               '-map',
               '0:a:0',
               '-af',
-              'atrim=duration=' + rate * duration + ',asetpts=PTS-STARTPTS,' + tempo(rate) + 'apad',
+              'atrim=duration=' + rate * duration + ',asetpts=PTS-STARTPTS,' + tempo(rate) + (mixer?eq(preset):'') + 'apad',
               '-ar',
               '48000',
               '-ac',
@@ -124,7 +126,7 @@ export function installRetime(app: Express, home: string, resolve: (url: string)
               String(duration),
               '-c:a',
               'pcm_s16le',
-              temp,
+              ...(mixer?['-f','s16le']:[]),temp,
             ],
             options,
           );

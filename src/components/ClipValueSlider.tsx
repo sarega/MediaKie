@@ -2,10 +2,10 @@ import React,{useRef,useState} from 'react';
 import {centeredSliderPosition,centeredSliderValue,normalizeClipParameter,type ClipParameterRange} from '../models/clipControls';
 
 type Props={
- key?:string;label:string;value:number;range:ClipParameterRange;disabled?:boolean;onCommit:(value:number)=>boolean;
+ onPreview?:(value:number|null)=>void;key?:string;label:string;value:number;range:ClipParameterRange;disabled?:boolean;onCommit:(value:number)=>boolean;
  displayScale?:number;centerNormal?:boolean;unit:string;detail?:(value:number)=>string;
 };
-export function ClipValueSlider({label,value,range,disabled,onCommit,displayScale=1,centerNormal=false,unit,detail}:Props){
+export function ClipValueSlider({onPreview,label,value,range,disabled,onCommit,displayScale=1,centerNormal=false,unit,detail}:Props){
  const [draft,setDraft]=useState<number|null>(null);
  const [text,setText]=useState<string|null>(null);
  const pointer=useRef<number|null>(null);
@@ -16,7 +16,7 @@ export function ClipValueSlider({label,value,range,disabled,onCommit,displayScal
  const sliderPosition=centerNormal?centeredSliderPosition(shown,range):shown;
  const commit=(next:number)=>{
    const safe=normalizeClipParameter(next,range);
-   setDraft(null);setText(null);
+   onPreview?.(null);setDraft(null);setText(null);
    if(!disabled&&safe!==value)onCommit(safe);
  };
  const finishPointer=(event:React.PointerEvent<HTMLInputElement>)=>{
@@ -42,10 +42,10 @@ export function ClipValueSlider({label,value,range,disabled,onCommit,displayScal
    <input type="range" aria-label={label} aria-valuetext={display(shown)+unit} min={centerNormal?0:range.min} max={centerNormal?100:range.max} step={centerNormal?0.01:range.step} value={sliderPosition} disabled={disabled}
      className="block h-5 w-full cursor-pointer accent-violet-500 disabled:cursor-not-allowed"
      onPointerDown={e=>{if(e.button!==0)return;pointer.current=e.pointerId;setText(null);setDraft(value);e.currentTarget.setPointerCapture(e.pointerId);}}
-     onChange={e=>{const next=fromSlider(Number(e.target.value));if(pointer.current!==null)setDraft(next);else commit(next);}}
+     onChange={e=>{const next=fromSlider(Number(e.target.value));if(pointer.current!==null){setDraft(next);onPreview?.(next);}else commit(next);}}
      onPointerUp={finishPointer}
      onLostPointerCapture={finishPointer}
-     onPointerCancel={e=>{if(pointer.current===e.pointerId){pointer.current=null;setDraft(null);}}}
+     onPointerCancel={e=>{if(pointer.current===e.pointerId){pointer.current=null;onPreview?.(null);setDraft(null);}}}
      onBlur={e=>{if(pointer.current!==null){pointer.current=null;commit(fromSlider(Number(e.currentTarget.value)));}}}
      onKeyDown={e=>{
        if(!centerNormal||e.ctrlKey||e.metaKey||e.altKey)return;

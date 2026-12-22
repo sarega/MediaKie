@@ -1,0 +1,47 @@
+{
+  "protocol": 12,
+  "scenario": "Title + overlays + two audio tracks, bass and voice EQ, ducking enabled",
+  "samples": "AVAudioSourceNode stereo peak pairs after 240 ms. Left unity, right quarter, muted, centered unity.",
+  "peaks": [
+    [
+      0.0010070789139717817,
+      0
+    ],
+    [
+      0,
+      0.00025176972849294543
+    ],
+    [
+      0,
+      0
+    ],
+    [
+      0.0010070789139717817,
+      0.0010070789139717817
+    ]
+  ],
+  "previewRequestsIncludingInitial": 1,
+  "nativeFullscreen": {
+    "changes": 168,
+    "unobservedPtsFrames": 0,
+    "advancedSeconds": 7,
+    "viewport": [
+      1440,
+      900
+    ],
+    "panelWidth": 1440,
+    "panelHeight": 900
+  },
+  "liveGainUpdates": true,
+  "offlineDuck": {
+    "musicDuringVoice": 0.0544,
+    "musicAfterMute": 0.25
+  },
+  "isolatedProject": {
+    "videoClips": 21,
+    "audioClips": 9,
+    "prepared": 30,
+    "prepareMs": 2257,
+    "recheckMs": 3
+  }
+}

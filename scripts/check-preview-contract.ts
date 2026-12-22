@@ -23,3 +23,33 @@ assert.equal(previewDurationMatches(20.021,20,24),true,'Allow small AAC/containe
 assert.equal(previewDurationMatches(10,20,24),false);
 assert.equal(previewDurationMatches('20',20,24),false);
 console.log('Preview protocol, retimed recipe identity, duration verification and stale-server rejection passed.');
+
+import {inspectCadence} from '../src/models/timelineClock';
+import {nativeLiveSegments} from '../src/models/macMonitor';
+import {directPlaybackPlan} from '../src/models/directPlayback';
+import type {ProductionAsset} from '../src/models/assets';
+const sources=[{id:'asset',kind:'video',url:'/library/source.mp4',metadata:{fps:30}},
+  {id:'bed',kind:'audio',url:'/library/bed.wav',metadata:{}}] as ProductionAsset[];
+assert.equal(inspectCadence(normal,sources).suggested,30);
+const missing=[{...sources[0],metadata:{}}];
+assert.equal(inspectCadence(normal,missing).suggested,undefined);
+const renderPlan=(q:typeof normal)=>nativeLiveSegments(directPlaybackPlan(q,sources).layers,q.fps,q.ratio);
+assert.ok(renderPlan(normal)?.every(x=>'style' in x && x.style.fps===24));
+const sameRate={...normal,fps:30 as const};
+assert.ok(renderPlan(sameRate)?.every(x=>!('style' in x)));
+const bed={id:'a',assetId:'bed',start:0,end:4,offset:2,muted:false,track:0,volume:0.4};
+const live=renderPlan({...sameRate,audio:[bed]});
+assert.ok(live?.some(x=>'style' in x&&x.style.audio&&x.style.gain===0.4));
+assert.equal(renderPlan({...sameRate,audio:[{...bed,offset:9}]}),null);
+assert.equal(directPlaybackPlan({...sameRate,audio:[bed],audioMix:{normalizeLoudness:true}},sources).fallback,'Master mix');
+console.log('Source cadence, native frame grid, live audio gain and offline mix routing passed.');
+
+import {pictureSequence,realtimeMix} from '../src/models/realtimeMix';
+const complex={...sameRate,audio:[{...bed,eqPreset:'voice' as const}],audioMix:{duckMusicUnderVoice:true},
+  titles:[{id:'t',offset:0,duration:2,text:'Title',style:'center-title' as const}]};
+const adjusted={...complex,clips:[{...clip,volume:2,audioPan:-75}],audio:[{...complex.audio[0],muted:true,audioPan:100}]};
+assert.equal(previewRecipeSignature(pictureSequence(complex)),previewRecipeSignature(pictureSequence(adjusted)));
+assert.notEqual(previewRecipeSignature(complex),previewRecipeSignature(adjusted));
+assert.equal(realtimeMix(complex,sources).stems,realtimeMix(adjusted,sources).stems);
+assert.deepEqual(JSON.parse(realtimeMix(adjusted,sources).controls),{values:[[2,-75],[0,100]],duck:true});
+console.log('Title, EQ and ducking keep a stable native picture and stem identity during mixer edits.');

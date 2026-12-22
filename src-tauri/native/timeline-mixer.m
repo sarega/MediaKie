@@ -1,0 +1,124 @@
+#import <AVFoundation/AVFoundation.h>
+#import <stdatomic.h>
+#import <math.h>
+
+// The source node renders at 48 kHz. Convert its host presentation timestamp
+// into item time so buffering, play/pause and seeks use the video clock.
+typedef struct {
+    const int16_t *pcm;
+    int64_t start,count,in,out,crossIn,crossOut;
+    int bus;
+    _Atomic float left,right;
+    float lastL,lastR;
+} Stem;
+typedef struct {
+    size_t count;
+    _Atomic bool duck;
+    float envelope;
+    int64_t cursor;
+    Stem stems[];
+} Mix;
+static AVAudioEngine *engine;
+static Mix *current;
+static NSArray *storage;
+static _Atomic float peakL,peakR;
+float mkMixPeak(int channel){return channel?peakR:peakL;}
+static inline float ramp(int64_t sample,int64_t span){
+    return span>0?fminf(1,(float)sample/span):1;
+}
+static void renderMix(Mix *m,int64_t pos,uint32_t n,float *left,float *right){
+    if(llabs(pos-m->cursor)>96){m->cursor=pos;m->envelope=0;}
+    pos=m->cursor;
+    m->cursor+=n;
+    for(unsigned base=0;base<n;base+=512){
+        float music[2][512]={0},voice[2][512]={0};
+        unsigned size=MIN(512,n-base);
+        int64_t first=pos+base;
+        for(size_t k=0;k<m->count;k++){
+            Stem *s=&m->stems[k];
+            int64_t begin=MAX(0,s->start-first),end=MIN((int64_t)size,s->start+s->count-first);
+            if(!s->pcm||end<=begin)continue;
+            float *l=s->bus==1?music[0]:s->bus==2?voice[0]:left+base;
+            float *r=s->bus==1?music[1]:s->bus==2?voice[1]:right+base;
+            float gl=s->left,gr=s->right;
+            for(int64_t i=begin;i<end;i++){
+                int64_t t=first+i-s->start,remaining=s->count-t;
+                float f=ramp(t,s->in)*ramp(remaining,s->out)*ramp(t,s->crossIn)*ramp(remaining,s->crossOut)/32768.f;
+                s->lastL+=(gl-s->lastL)*.025f;
+                s->lastR+=(gr-s->lastR)*.025f;
+                l[i]+=s->pcm[t*2]*f*s->lastL;
+                r[i]+=s->pcm[t*2+1]*f*s->lastR;
+            }
+        }
+        bool duck=m->duck;
+        for(unsigned i=0;i<size;i++){
+            float peak=fmaxf(fabsf(voice[0][i]),fabsf(voice[1][i]));
+            m->envelope+=(peak-m->envelope)*(peak>m->envelope?1.f/1920:1.f/16800);
+            float gain=duck&&m->envelope>.04f?powf(.04f/m->envelope,5.f/6):1;
+            left[base+i]=fminf(.95f,fmaxf(-.95f,left[base+i]+voice[0][i]+gain*music[0][i]));
+            right[base+i]=fminf(.95f,fmaxf(-.95f,right[base+i]+voice[1][i]+gain*music[1][i]));
+        }
+    }
+}
+void mkStopMix(void){
+    [engine stop];engine=nil;current=NULL;storage=nil;peakL=0;peakR=0;
+}
+BOOL mkSetMix(NSDictionary *controls){
+    NSArray *values=controls[@"values"];
+    if(!current||values.count!=current->count)return NO;
+    current->duck=[controls[@"duck"] boolValue];
+    for(NSUInteger i=0;i<values.count;i++){
+        float volume=[values[i][0] floatValue],pan=[values[i][1] floatValue]/100.f;
+        current->stems[i].left=volume*(1-fmaxf(0,pan));
+        current->stems[i].right=volume*(1+fminf(0,pan));
+    }
+    return YES;
+}
+BOOL mkStartMix(AVPlayerItem *item,NSArray *entries,NSDictionary *controls,double lead){
+    mkStopMix();
+    NSMutableData *memory=[NSMutableData dataWithLength:sizeof(Mix)+entries.count*sizeof(Stem)];
+    Mix *mix=memory.mutableBytes;
+    mix->count=entries.count;
+    NSMutableArray *buffers=[NSMutableArray arrayWithObject:memory];
+    for(NSUInteger i=0;i<entries.count;i++){
+        NSDictionary *e=entries[i];
+        if(!e[@"pcm"])continue;
+        NSData *data=[NSData dataWithContentsOfFile:e[@"pcm"] options:NSDataReadingMappedAlways error:nil];
+        if(!data.length)return NO;
+        [buffers addObject:data];
+        Stem *s=&mix->stems[i];s->pcm=data.bytes;
+        s->count=data.length/4;s->bus=[e[@"bus"] intValue];
+        s->start=llround([e[@"offset"] doubleValue]*48000);
+        s->in=llround([e[@"fadeIn"] doubleValue]*48000);
+        s->out=llround([e[@"fadeOut"] doubleValue]*48000);
+        s->crossIn=llround([e[@"incoming"] doubleValue]*48000);
+        s->crossOut=llround([e[@"outgoing"] doubleValue]*48000);
+    }
+    storage=buffers;current=mix;
+    if(!mkSetMix(controls)){current=NULL;return NO;}
+    if(buffers.count==1)return YES;
+    if(@available(macOS 10.15,*)){}else{mkStopMix();return NO;}
+    AVAudioFormat *format=[[AVAudioFormat alloc] initStandardFormatWithSampleRate:48000 channels:2];
+    AVAudioSourceNode *node=[[AVAudioSourceNode alloc] initWithFormat:format renderBlock:
+        ^OSStatus(BOOL *silence,const AudioTimeStamp *ts,AVAudioFrameCount n,AudioBufferList *out){
+            (void)buffers;
+            for(unsigned i=0;i<out->mNumberBuffers;i++)memset(out->mBuffers[i].mData,0,out->mBuffers[i].mDataByteSize);
+            CMTimebaseRef clock=item.timebase;
+            if(!clock||CMTimebaseGetEffectiveRate(clock)<=0||out->mNumberBuffers!=2){*silence=YES;return noErr;}
+            CMTime t=CMSyncConvertTime(CMClockMakeHostTimeFromSystemUnits(ts->mHostTime),CMClockGetHostTimeClock(),clock);
+            if(!CMTIME_IS_NUMERIC(t)){*silence=YES;return noErr;}
+            *silence=NO;
+            float *l=out->mBuffers[0].mData,*r=out->mBuffers[1].mData;
+            renderMix(mix,llround((CMTimeGetSeconds(t)-lead)*48000),n,l,r);
+            float a=0,b=0;
+            for(unsigned j=0;j<n;j++){a=fmaxf(a,fabsf(l[j]));b=fmaxf(b,fabsf(r[j]));}
+            peakL=a;peakR=b;
+            return noErr;
+        }];
+    engine=[AVAudioEngine new];
+    [engine attachNode:node];
+    [engine connect:node to:engine.mainMixerNode format:format];
+    NSError *error=nil;
+    if(![engine startAndReturnError:&error]){mkStopMix();return NO;}
+    return YES;
+}

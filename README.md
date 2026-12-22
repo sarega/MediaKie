@@ -1,6 +1,6 @@
 # Kai Media Studio
 
-Development handoff · [Phase A.5 — Native desktop and video engine](docs/NATIVE_DESKTOP_A5.md) follows the [Shooting Mode prototype](docs/SHOOTING_PLAN.md). Begin with baseline measurements. Phase B is on hold.
+[Editor P0–P7 handoff](docs/EDITOR_P0_P7_HANDOFF.md) · [Phase A.5 — Native desktop and video engine](docs/NATIVE_DESKTOP_A5.md) follows the [Shooting Mode prototype](docs/SHOOTING_PLAN.md). Begin with baseline measurements. Phase B is on hold.
 
 Kai Media Studio is a local creative studio for generating images, videos, speech and 3D models through Kie.ai and Higgsfield, with provider routing and a shared model registry.
 
@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.12.3`
+Current version: `2.13.0`
 
 ## What is included
 
@@ -130,6 +130,14 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.13.0 — 2026-12-22
+- Reopen unchanged timelines using a persistent preview cache. Reuse the base edit and composited picture separately when only audio changes.
+- On macOS, adjust clip volume, stereo pan, mute and solo during AVFoundation playback, including timelines with titles, EQ and auto-ducking. The 48 kHz mixer reuses prepared audio. Loudness normalization still uses rendered audio.
+- Keep playback running through fullscreen transitions, show source frame rates and suggest a timeline rate for mixed footage. Preview and export sample frames by timestamp at 24, 25 or 30 fps.
+- Clear timeline selection with Escape or a click on empty space. Cmd/Ctrl-click can deselect the last item. Shift ranges stay on the same track.
+- Fix video encoding when titles and overlays are combined. Separate music ducking from final audio mixing and stop stalled audio jobs.
+- Include [P2 measurements](docs/benchmarks/P2_NATIVE_MIX_2026_12_22.json) and the [P3–P7 roadmap](docs/EDITOR_P0_P7_HANDOFF.md). Restart the local service and reload the editor together for preview protocol 12.
 
 ### 2.12.3 — 2026-12-18
 - Shared Library: access reusable assets across projects, retain project-specific attachments and preserve asset references when other projects change or remove them. Add reference sheets and named Studio sequences.

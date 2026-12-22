@@ -454,7 +454,7 @@ async function startServer() {
   const libraryErrors = (handler: (req: any, res: any) => Promise<any>) => (req: any, res: any) => {
     handler(req, res).catch((error: any) => res.status(error.status || 500).json({error: error.message || 'Unable to update project library'}));
   };
-  installProductionExport(app, {scratch:desktop?await renderScratch(process.cwd()):undefined,projectId:safeProjectId,libraryDir:getProjectLibraryDir,libraryUrl:libraryUrlFor,resolveFile:resolveLocalLibraryFile,lock:withHistoryWrite,reconcile:productionLibrary.reconcile,write:productionLibrary.write});
+  installProductionExport(app, {scratch:desktop?await renderScratch(process.cwd()):undefined,cacheDir:path.join(process.cwd(),'.render-preview-cache'),projectId:safeProjectId,libraryDir:getProjectLibraryDir,libraryUrl:libraryUrlFor,resolveFile:resolveLocalLibraryFile,lock:withHistoryWrite,reconcile:productionLibrary.reconcile,write:productionLibrary.write});
 
   installArchives(app,{
     dataDir,lock:withHistoryWrite,reconcile:productionLibrary.reconcile,

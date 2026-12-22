@@ -39,8 +39,10 @@ window.fetch = async (input, opts) => {
     jobCount++;
   }
   const response = await fetchReal(input, opts);
+  if(url.endsWith('/desktop/retime')&&!response.ok)metrics.error='PCM status '+response.status;
   if (started && (url.includes('/sequence/export/') || url.endsWith('/sequence/preview'))) {
     const job = await response.clone().json();
+    if(job.status==='failed'||!response.ok)metrics.error=String(job.error);
     if (job.status === 'completed') {
       record('backendReady', now() - started);
       started = 0;
@@ -432,6 +434,10 @@ async function previewFullscreenTest() {
       {id:'audio-1',assetId:audioAsset.id,start:0,end:28,offset:0,track:0,volume:0.4,muted:false},
       {id:'audio-2',assetId:audioAsset.id,start:0,end:25,offset:2,track:1,volume:0.5,muted:false},
     ];
+    q.titles=[{id:'mix-title',offset:0,duration:9,text:'Mix',style:'center-title'}];
+    q.audioMix={duckMusicUnderVoice:true};
+    q.audio[0].eqPreset='bass';
+    q.audio[1].eqPreset='voice';
     Object.assign(metrics,{mixedTimeline:{fps:q.fps,videoClips:q.clips.length,overlays:q.overlays.length,audioClips:q.audio.length}});
   }
   const key = (key: string, modifiers: KeyboardEventInit = {}) => window.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true, ...modifiers}));
@@ -506,6 +512,26 @@ async function previewFullscreenTest() {
     };
     click('Play timeline');
     await until(() => Number(surface.dataset.pts) > .1, 'native playback');
+    if(mixed){
+      metrics.step='rendered video live stereo mix';
+      const peaks=():number[]=>JSON.parse(surface.dataset.peaks||'[0,0]');
+      const readings:number[][]=[];
+      for(const [audioPan,volume,muted] of [[-100,1,false],[100,.25,false],[0,1,true],[0,1,false]] as const){
+        const silence={muted:true};
+        show({...q,clips:q.clips.map(c=>({...c,...silence})),overlays:q.overlays?.map(c=>({...c,...silence})),
+          audio:q.audio.map((a,i)=>i?{...a,...silence}:{...a,volume,audioPan,muted})});
+        await sleep(240);
+        const [l,r]=peaks();
+        readings.push([l,r]);
+        if(native()!==surface||!query('[aria-label="Pause timeline"]')||jobCount!==1)throw Error('Mix changed preview or transport');
+        if(muted?l+r>1e-6:audioPan<0?l<.00001||r>1e-6:audioPan>0?r<.00001||l>1e-6:Math.min(l,r)<.00001)
+          throw Error('Unexpected stereo peaks '+JSON.stringify(readings));
+      }
+      const ratio=readings[1][1]/readings[0][0];
+      if(Math.abs(ratio-.25)>.08)throw Error('Incorrect live volume '+ratio);
+      show(q);await paint();
+      Object.assign(metrics,{renderedLiveMix:readings,renderJobsAfterMix:jobCount});
+    }
     await playNative('nativeInline');
     const prior = Number(surface.dataset.pts);
     key('f', {code:'KeyF'});
@@ -536,6 +562,7 @@ async function previewFullscreenTest() {
     await until(() => query('[aria-label="Play timeline"]'), 'native proxy stops at timeline end');
     disclosure.remove();
     if (query('[aria-label="Live timeline preview"]')?.getAttribute('aria-checked')==='true') await setPreviewOption('Live timeline preview');
+    if(jobCount!==1)throw Error('Extra render during native playback');
     await setPreviewOption('Native Mac video monitor');
     await until(() => query('[data-testid="sequence-player"]'), 'WebView fallback');
     Object.assign(metrics,{nativeProxy:true, beforeViewport, screenSize, nativePlaybackKeptThroughFullscreen:true,closedPopupRemainsVisible:true,openPopupHidesNative:true});
@@ -602,11 +629,37 @@ async function previewFullscreenTest() {
     await until(() => query('[aria-label="Full screen preview"]') && native() === directSurface, 'live player restored');
     click('Pause timeline');
     Object.assign(metrics,{directNativeFullscreenButton:true,singleClipNative:true});
-    if (jobCount !== 1) throw Error('Fullscreen or zoom caused a new background render');
+    if (jobCount !== 2) throw Error('Expected one native picture and one WebView mix');
+    metrics.step='live audio beds with frame conform';
+    const beds=sequence(2);
+    beds.fps=24;
+    beds.audio=q.audio;
+    show(beds);
+    await until(()=>native() && Number.isFinite(Number(native()?.dataset.pts)), 'live audio composition ready');
+    click('Play timeline');
+    await until(()=>Number(native()?.dataset.pts)>.2, 'native mix advancing');
+    const liveSurface=native(), priorMix=Number(liveSurface?.dataset.pts);
+    for(const muted of [true,false]){
+      show({...beds,audio:beds.audio.map((a,i)=>i?a:{...a,muted,volume:0.2})});
+      await paint();
+      if(native()!==liveSurface||!query('[aria-label="Pause timeline"]'))throw Error('Gain change interrupted playback');
+    }
+    await until(()=>Number(native()?.dataset.pts)>priorMix+.3,'live gain clock');
+    Object.assign(metrics,{liveGainUpdates:true});
+    click('Full screen preview');
+    (window as any).previewFullscreenTest=false;
+    await until(()=>native()?.dataset.clockOnly==='true', 'live fullscreen uses clock');
+    await until(()=>Number((query('[aria-label="Full screen playhead"]') as HTMLInputElement)?.value)>1.5,'live mix clock advances');
+    (window as any).previewFullscreenTest=true;
+    click('Exit full screen preview');
+    await until(()=>Number(native()?.dataset.pts)>1.5,'live mix frame sampling resumes');
+    click('Pause timeline');
+    if(jobCount!==2)throw Error('Live audio mix requested a render');
+    Object.assign(metrics,{liveAudioBeds:true});
     metrics.step='native rendered unsupported effect';
     const effected=sequence(1);effected.clips[0].end=3;effected.clips[0].color={temperature:10};
     show(effected);
-    await until(()=> jobCount===2 && native() && Number.isFinite(Number(native()?.dataset.pts)) && !query('[data-testid="direct-monitor"]'), 'effect rendered for native playback', 90000);
+    await until(()=> jobCount===3 && native() && Number.isFinite(Number(native()?.dataset.pts)) && !query('[data-testid="direct-monitor"]'), 'effect rendered for native playback', 90000);
     Object.assign(metrics,{nativeUnsupportedEffect:true});
   }
   metrics.summary = Object.fromEntries(Object.entries(samples).map(([name, values]) => {const a = values.slice().sort((x,y)=>x-y);return [name,{n:a.length,median:a[Math.floor(a.length/2)],p95:a[Math.ceil(.95*a.length)-1],max:a.at(-1)}];}));

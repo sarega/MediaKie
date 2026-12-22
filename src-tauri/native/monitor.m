@@ -11,12 +11,18 @@
 - (NSView *)hitTest:(NSPoint)p { return nil; }
 @end
 
+extern BOOL mkStartMix(AVPlayerItem *,NSArray *,NSDictionary *,double);
+extern BOOL mkSetMix(NSDictionary *);
+extern void mkStopMix(void);
+static NSDictionary *controls;
+static NSArray *stems;
 static AVPlayer *player;
 static AVPlayerLayer *surface;
 static AVPlayerItemVideoOutput *output;
 static MKMonitorView *monitor;
 static double target,lead;
-static NSArray *recipe;
+static NSArray *recipe,*pendingGains;
+extern BOOL mkApplyGains(AVPlayerItem *,NSArray *);
 static BOOL playing, failed, seeking, refreshed, renderedPreview;
 static atomic_uint_fast64_t generation;
 static uint64_t seekID;
@@ -54,6 +60,7 @@ long long mk_dropped_frames(void) {
 int mk_is_muted(void) { return NSThread.isMainThread && player.muted; }
 
 static void reset(void) {
+    mkStopMix();controls=nil;stems=nil;
     generation++;
     seekID++;
     [player pause];
@@ -61,7 +68,7 @@ static void reset(void) {
     [monitor removeFromSuperview];
     [surface removeFromSuperlayer];
     player=nil; surface=nil; output=nil; monitor=nil;
-    recipe=nil;lead=0;target=0; playing=NO; failed=NO; seeking=NO;
+    recipe=nil;pendingGains=nil;lead=0;target=0; playing=NO; failed=NO; seeking=NO;
 }
 
 static CMTime at(double seconds) { return CMTimeMakeWithSeconds(seconds,60000); }
@@ -135,7 +142,7 @@ static void load(NSView *host,NSArray *clips) {
         }
         [normalized addObject:entry];
     }
-    if(!failed&&[recipe isEqual:normalized]){
+    if(!failed&&!pendingGains&&!stems&&[recipe isEqual:normalized]){
         playing=NO;
         [player pause];
         lead=handle;
@@ -181,7 +188,9 @@ static void load(NSView *host,NSArray *clips) {
                 output=newOutput();
                 [item addOutput:output];
             }
+            if(pendingGains&&!mkApplyGains(item,pendingGains)){failed=YES;return;}
             [player replaceCurrentItemWithPlayerItem:item];
+            if(stems&&!mkStartMix(item,stems,controls,lead)){failed=YES;return;}
             seek();
         });
     }});
@@ -275,8 +284,10 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t 
         if([op isEqual:@"open"]){
             inspect=[m[@"inspect"] boolValue];
             lumaProbe=inspect&&[m[@"lumaProbe"] boolValue];
+            if(m[@"stems"] && recipe)reset();
             load(host,m[@"clips"]);
-            player.muted=NO;
+            stems=m[@"stems"];controls=m[@"controls"];
+            player.muted=stems!=nil;
         }
         if(!monitor)return -1;
         if([op isEqual:@"rect"]){
@@ -292,6 +303,17 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t 
                 NSStringFromRect(host.bounds),NSStringFromRect(content),NSStringFromRect([monitor convertRect:monitor.bounds toView:nil]),m[@"viewport"],m[@"viewportHeight"]);
             [CATransaction commit];
         }
+        if([op isEqual:@"mix"]){
+            controls=m[@"controls"];
+            if(player.currentItem&&!mkSetMix(controls))return -3;
+            return 0;
+        }
+        if([op isEqual:@"gains"]){
+            if([m[@"values"] count]!=recipe.count)return -3;
+            pendingGains=[m[@"values"] copy];
+            if(player.currentItem&&!mkApplyGains(player.currentItem,pendingGains))return -3;
+            return 0;
+        }
         if([op isEqual:@"mute"]){
             player.muted=[m[@"muted"] boolValue];
         }else if([op isEqual:@"seek"]){
@@ -306,7 +328,7 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t 
         if(failed||player.status==AVPlayerStatusFailed||player.currentItem.status==AVPlayerItemStatusFailed)return -3;
         if(seeking||(output&&!surface.readyForDisplay)||player.currentItem.status!=AVPlayerItemStatusReadyToPlay)return -2;
         CMTime time=player.currentTime,display=kCMTimeInvalid;
-        if(renderedPreview && playing && [op isEqual:@"status"] && [m[@"clockOnly"] boolValue]) {
+        if(playing && [op isEqual:@"status"] && [m[@"clockOnly"] boolValue]) {
             return CMTIME_IS_NUMERIC(time)?MAX(0,CMTimeGetSeconds(time)-lead):-2;
         }
         CVPixelBufferRef frame=[output copyPixelBufferForItemTime:time itemTimeForDisplay:&display];

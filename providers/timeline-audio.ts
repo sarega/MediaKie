@@ -1,0 +1,68 @@
+import path from 'node:path';
+import type {ProductionSequence, SequenceAudio, AudioEqPreset} from '../src/models/assets';
+import {audioTrackIndex,isTrackAudible} from '../src/models/sequence';
+
+type Input = {args:string[]; filter:string};
+type Overlay = {file:string; offset:number; volume:number};
+const format='aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo';
+const delay=(offset:number)=>offset>0?`,adelay=${Math.round(offset*48000)}S:all=1`:'';
+export function panFilter(value=0){
+  const p=value/100;
+  return p?`,aformat=channel_layouts=stereo,pan=stereo|c0=${1-Math.max(p,0)}*c0|c1=${1+Math.min(p,0)}*c1`:'';
+}
+export const eq=(preset?:AudioEqPreset)=>{
+  if(preset==='voice')return 'highpass=f=100,equalizer=f=3000:t=q:w=1.2:g=4,';
+  if(preset==='bass')return 'equalizer=f=90:t=q:w=1.0:g=5,';
+  if(preset==='radio')return 'highpass=f=350,lowpass=f=3200,';
+  return '';
+};
+function source(a:SequenceAudio,file:string):Input {
+  const span=Math.max(.01,a.end-a.start);
+  const fi=Math.min(span,Math.max(0,a.fadeIn??0)),fo=Math.min(span,Math.max(0,a.fadeOut??0));
+  const fades=(fi?`afade=t=in:st=0:d=${fi},`:'')+(fo?`afade=t=out:st=${span-fo}:d=${fo},`:'');
+  return {args:['-ss',String(a.start),'-t',String(span),'-protocol_whitelist','file,pipe','-i',file],
+    filter:`asetpts=PTS-STARTPTS,${fades}${eq(a.eqPreset)}volume=${a.volume},${format}${panFilter(a.audioPan)}${delay(a.offset)}`};
+}
+function bus(inputs:Input[],args:string[],filters:string[],first:number,name:string){
+  const labels=inputs.map(({args:input,filter},i)=>{
+    args.push(...input);
+    const label=`[${name}${i}]`;
+    filters.push(`[${first+i}:a]${filter}${label}`);
+    return label;
+  });
+  const mix=inputs.length===1?'anull':`amix=inputs=${inputs.length}:duration=longest:dropout_transition=0:normalize=0`;
+  filters.push(labels.join('')+mix+'['+name+']');
+}
+
+// Keep the sidechain and program mix in independent graphs. Neither branch
+// can block the other when a voice clip ends before the music or vice versa.
+export function planTimelineAudio(q:ProductionSequence,files:Map<string,string>,overlays:Overlay[],total:number,temporary:string){
+  const tracks=q.audio.filter(a=>!a.muted&&isTrackAudible('A'+(audioTrackIndex(a)+1),q.trackStates)&&a.offset<total);
+  const music:Input[]=[],voice:Input[]=[];
+  for(const a of tracks)(audioTrackIndex(a)===0?music:voice).push(source(a,files.get(a.assetId)!));
+  const duck:string[]=[];
+  let inputs=[...music,...voice];
+  if(q.audioMix?.duckMusicUnderVoice&&music.length&&voice.length){
+    const file=path.join(temporary,'ducked-music.caf');
+    const filters:string[]=[];
+    bus(music,duck,filters,0,'music');
+    bus(voice,duck,filters,music.length,'voice');
+    filters.push(`[voice]apad,atrim=0:${total}[sc]`,
+      '[music][sc]sidechaincompress=threshold=0.04:ratio=6:attack=40:release=350:level_sc=1[ducked]');
+    duck.push('-filter_complex',filters.join(';'),'-map','[ducked]','-t',String(total),'-c:a','pcm_f32le',file);
+    inputs=[{args:['-i',file],filter:'asetpts=PTS-STARTPTS,'+format},...voice];
+  }
+  for(const a of overlays)inputs.push({args:['-i',a.file],filter:`asetpts=PTS-STARTPTS,volume=${a.volume},${format}${delay(a.offset)}`});
+  const mix:string[]=[];
+  const loudness='loudnorm=I=-14:TP=-1.5:LRA=11';
+  if(inputs.length){
+    const filters:string[]=[];
+    bus([{args:[],filter:'asetpts=PTS-STARTPTS,'+format},...inputs],mix,filters,1,'program');
+    filters.push('[program]alimiter=limit=0.95:level=false:latency=1'+(q.audioMix?.normalizeLoudness?','+loudness:'')+'[audio]');
+    mix.push('-filter_complex',filters.join(';'),'-map','0:v:0','-map','[audio]');
+  }else{
+    mix.push('-map','0:v:0','-map','1:a:0');
+    if(q.audioMix?.normalizeLoudness)mix.push('-af',loudness);
+  }
+  return {duck,mix};
+}

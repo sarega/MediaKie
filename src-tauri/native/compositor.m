@@ -4,6 +4,7 @@
 #import <CoreImage/CoreImage.h>
 #import <Metal/Metal.h>
 #import <stdatomic.h>
+#import <objc/runtime.h>
 
 @interface MKInstruction : NSObject <AVVideoCompositionInstruction>
 @property(nonatomic) CMTimeRange timeRange;
@@ -167,11 +168,46 @@ static AVMutableCompositionTrack *lane(AVMutableComposition *q,NSMutableArray *p
     return track;
 }
 
+// Keep the lane mapping with its player item. Updating the mix never
+// reopens media, replaces the player, or seeks the presentation clock.
+static char mixRows;
+BOOL mkApplyGains(AVPlayerItem *item,NSArray *gains){
+    NSArray *rows=objc_getAssociatedObject(item,&mixRows);
+    if(!rows)return NO;
+    NSMutableDictionary *params=[NSMutableDictionary dictionary];
+    for(NSDictionary *row in rows){
+        AVCompositionTrack *track=row[@"track"];
+        NSDictionary *clip=row[@"clip"],*s=clip[@"style"];
+        CMTime offset=mkTime([clip[@"offset"] doubleValue]);
+        double span=[clip[@"duration"] doubleValue];
+        if(gains&&[row[@"index"] unsignedIntegerValue]>=gains.count)return NO;
+        AVMutableAudioMixInputParameters *p=params[@(track.trackID)];
+        if(!p){
+            p=[AVMutableAudioMixInputParameters audioMixInputParametersWithTrack:track];
+            params[@(track.trackID)]=p;
+        }
+        double in=fmax([s[@"fadeIn"] doubleValue],[s[@"incoming"] doubleValue]);
+        double out=fmax([s[@"fadeOut"] doubleValue],[s[@"outgoing"] doubleValue]);
+        float gain=gains?[gains[[row[@"index"] unsignedIntegerValue]] floatValue]:[s[@"gain"] floatValue];
+        if(in+out>span+.00001)return NO;
+        if(in>0)[p setVolumeRampFromStartVolume:0 toEndVolume:gain timeRange:CMTimeRangeMake(offset,mkTime(in))];
+        else [p setVolume:gain atTime:offset];
+        if(out>0)[p setVolumeRampFromStartVolume:gain toEndVolume:0 timeRange:CMTimeRangeMake(CMTimeAdd(offset,mkTime(span-out)),mkTime(out))];
+    }
+    if(params.count){
+        AVMutableAudioMix *audioMix=[AVMutableAudioMix audioMix];
+        audioMix.inputParameters=params.allValues;
+        item.audioMix=audioMix;
+    }
+    return YES;
+}
+
 AVPlayerItem *mkMixedItem(NSArray *clips){
     if(!MTLCreateSystemDefaultDevice())return nil;
     AVMutableComposition *q=[AVMutableComposition composition];
     NSMutableArray *videos=[NSMutableArray array],*audios=[NSMutableArray array];
-    NSMutableDictionary *params=[NSMutableDictionary dictionary],*sources=[NSMutableDictionary dictionary];
+    NSMutableDictionary *sources=[NSMutableDictionary dictionary];
+    NSMutableArray *rows=[NSMutableArray array];
     NSMutableArray *layers=[NSMutableArray array];
     NSArray *byTime=[clips sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"offset" ascending:YES]]];
     for(NSDictionary *clip in byTime){
@@ -209,27 +245,13 @@ AVPlayerItem *mkMixedItem(NSArray *clips){
         AVMutableCompositionTrack *track=lane(q,audios,AVMediaTypeAudio,offset);
         if(![track insertTimeRange:range ofTrack:src atTime:offset error:NULL])return nil;
         if(rate!=1)[track scaleTimeRange:inserted toDuration:mkTime(span)];
-        AVMutableAudioMixInputParameters *p=params[@(track.trackID)];
-        if(!p){
-            p=[AVMutableAudioMixInputParameters audioMixInputParametersWithTrack:track];
-            params[@(track.trackID)]=p;
-        }
-        double in=fmax([s[@"fadeIn"] doubleValue],[s[@"incoming"] doubleValue]);
-        double out=fmax([s[@"fadeOut"] doubleValue],[s[@"outgoing"] doubleValue]);
-        float gain=[s[@"gain"] floatValue];
-        if(in+out>span+.00001)return nil;
-        if(in>0)[p setVolumeRampFromStartVolume:0 toEndVolume:gain timeRange:CMTimeRangeMake(offset,mkTime(in))];
-        else [p setVolume:gain atTime:offset];
-        if(out>0)[p setVolumeRampFromStartVolume:gain toEndVolume:0 timeRange:CMTimeRangeMake(CMTimeAdd(offset,mkTime(span-out)),mkTime(out))];
+        [rows addObject:@{@"track":track,@"clip":clip,@"index":@([clips indexOfObjectIdenticalTo:clip])}];
     }
     NSDictionary *config=clips.firstObject[@"style"];
-    if(!videos.count && (![config[@"guide"] boolValue] || !params.count))return nil;
+    if(!videos.count && (![config[@"guide"] boolValue] || !rows.count))return nil;
     AVPlayerItem *item=[AVPlayerItem playerItemWithAsset:[q copy]];
-    if(params.count){
-        AVMutableAudioMix *audioMix=[AVMutableAudioMix audioMix];
-        audioMix.inputParameters=params.allValues;
-        item.audioMix=audioMix;
-    }
+    objc_setAssociatedObject(item,&mixRows,rows,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if(!mkApplyGains(item,nil))return nil;
     if(!videos.count)return item;
     MKInstruction *inst=[MKInstruction new];
     inst.timeRange=CMTimeRangeMake(kCMTimeZero,q.duration);

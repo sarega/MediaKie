@@ -27,6 +27,7 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
     if (new Set(clips.map(c => c.id)).size !== clips.length) fail();
     for (const c of clips) {
       if(c?.locked!==undefined&&typeof c.locked!=='boolean')fail();
+      if(c?.audioPan!==undefined&&!validClipParameter(c.audioPan,clipColorBipolarRange))fail();
       if(c?.groupId!==undefined&&!text(c.groupId,100))fail();
       if(c?.matchPrevious!==undefined&&typeof c.matchPrevious!=='boolean')fail();
       if(c?.speed!==undefined&&(!validClipParameter(c.speed,clipSpeedRange)||audio))fail();

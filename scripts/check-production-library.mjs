@@ -267,6 +267,10 @@ try {
     await request(api+`/sequence/export/${canceled.body.id}/cancel`,{});
     for(let i=0;i<100;i++){const j=(await request(api+`/sequence/export/${canceled.body.id}`)).body;if(j.status!=='rendering'){assert.equal(j.status,'canceled');break;}await new Promise(r=>setTimeout(r,50));}
     ffmpegOverride=path.join(directory,'missing-ffmpeg');await stop();await start();
+    const restoredPreview=await request(api+'/sequence/preview',{revision:data.revision,sequence:draftSequence});
+    assert.equal(restoredPreview.status,200,'Unchanged preview is restored after a real server restart without FFmpeg');
+    assert.equal(restoredPreview.body.status,'completed');
+    assert.deepEqual(Buffer.from(await(await fetch(base+restoredPreview.body.url)).arrayBuffer()),await readFile(proxyFile),'Restored media is byte-identical to the original preview');
     const missing=await request(api+'/sequence/export',{revision:data.revision});assert.equal(missing.status,202);
     for(let i=0;i<100;i++){const j=(await request(api+`/sequence/export/${missing.body.id}`)).body;if(j.status!=='rendering'){assert.equal(j.status,'failed');assert.match(j.error,/unavailable/);break;}await new Promise(r=>setTimeout(r,50));}
     assert.equal((await request(api+'/production')).body.assets.length,data.assets.length,'No partial output after failed render');

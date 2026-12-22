@@ -1,3 +1,4 @@
+import {needsConform} from './timelineClock';
 export type MonitorPosition = {
   time: number;
   pts: number;
@@ -6,6 +7,7 @@ export type MonitorPosition = {
   profile?: number[];
   rgb?: number[];
   grid?: number[];
+  peaks?:number[];
   droppedFrames?: number | null;
 };
 export function macMonitor() {
@@ -64,17 +66,28 @@ function basicSegments(layers: PlaybackLayer[], fps: number) {
   return clips;
 }
 
-// Keep interactive native playback on the decode-only path. Any timeline
-// requiring frame compositing, separate audio mixing or Auto Match is rendered
-// into the cached preview first, so its player never needs to reopen at a cut.
-export function nativeLiveSegments(layers: PlaybackLayer[], fps: number) {
-  return layers.some(layer => layer.match) ? null : basicSegments(layers, fps);
+// A plain AVComposition follows source timestamps. Request a fixed-rate
+// composition for differing cadences and a shared AVAudioMix for audio beds.
+// Keep expensive effects and unsupported edits on the rendered path.
+export function nativeLiveSegments(layers: PlaybackLayer[], fps: number, ratio?:string) {
+  if(layers.some(layer=>layer.match))return null;
+  const simple=basicSegments(layers,fps);
+  if(!ratio)return simple;
+  const video=layers.filter(l=>l.source.kind==='video');
+  const audio=layers.filter(l=>l.source.kind==='audio');
+  if(simple&&!video.some(l=>needsConform(l.source.metadata?.fps,fps)))return simple;
+  if(!video.length||video.length+audio.length!==layers.length||layers.length>300)return null;
+  if(!basicSegments(video.map(l=>({...l,volume:1})),fps))return null;
+  const end=video[video.length-1].end;
+  if(audio.some(l=>l.end>end+.00001||l.volume>1||(l.clip.speed??1)!==1||
+    (l.clip.fadeIn??0)+(l.clip.fadeOut??0)>l.end-l.at))return null;
+  return nativeSegments(layers,fps,ratio,false,true);
 }
 
 // Preserve the AVPlayerLayer fast path for straight cuts. Use one timebase for
 // layered video and audio, leaving unsupported effects to the WebView monitor.
-export function nativeSegments(layers: PlaybackLayer[], fps: number, ratio: string, guide?: boolean) {
-  const simple = !guide && basicSegments(layers, fps);
+export function nativeSegments(layers: PlaybackLayer[], fps: number, ratio: string, guide?: boolean, fixedRate=false) {
+  const simple = !guide && !fixedRate && basicSegments(layers, fps);
   if (simple) return simple;
   if (!layers.length || layers.length > 300 || (!guide && !layers.some((l) => l.source.kind === 'video'))) return null;
   const clips = [];

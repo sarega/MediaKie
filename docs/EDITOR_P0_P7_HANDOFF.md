@@ -1,0 +1,149 @@
+# ส่งต่อ Kai Media Studio • งานตัดต่อและ Preview P0–P7
+
+บันทึก 22 ธันวาคม 2026 เวลาไทย • MediaKie บน macOS • เวอร์ชัน 2.12.3 • Preview protocol 12
+
+## อัปเดตสำหรับ Git รุ่น 2.13.0
+
+งาน P0–P2 รวมอยู่ใน commit รุ่น 2.13.0 บน main แล้ว ให้ตรวจด้วย `git log -1 --oneline` และ `git status -sb` ก่อนเริ่ม P3 ข้อมูล HEAD และสถานะไฟล์ด้านล่างบันทึกไว้ก่อนจัดรุ่น ค่า hash ของแอปและผลทดสอบ P2 อ้างถึงแอป 2.12.3 ที่ติดตั้งก่อนปรับเลขเวอร์ชัน การอัปเดต Git ครั้งนี้ไม่ได้แทนที่แอปใน Applications
+
+## ข้อความสำหรับเริ่มเซสชันใหม่
+
+> ทำงานต่อจากไฟล์นี้ใน checkout เดิม ตรวจว่าโค้ด P2 อยู่ครบก่อนเริ่ม รักษาการยกเลิกการเลือกคลิปและการมิกซ์เสียงสด ตรวจข้อค้าง P2 แล้วลงมือทำ P3 → P4 → P5 → P6 → P7 ให้ครบทั้งโค้ด การทดสอบ และหลักฐาน อย่าหยุดที่การเสนอแผนหรือจบเพียงเฟสแรก ใช้สำเนาโปรเจกต์และสื่อทดสอบ บันทึกผลจริงในตารางท้ายไฟล์ทุกเฟส แยกสถานะโค้ดที่ทำแล้ว แอปที่ติดตั้ง และสิ่งที่ยังไม่ได้พิสูจน์ ถ้าติดข้อจำกัดเฉพาะจุด ให้เดินหน้างานอื่นที่ทำได้และบันทึกตัวบล็อกไว้
+
+**เริ่มเขียนโค้ดที่ P3** ด้วยกรณีแก้ Title หนึ่งวินาทีในไทม์ไลน์ยาวแล้วตรวจว่าเฟรมช่วงอื่นใช้แคชเดิมได้ งาน P0–P2 มีตัวใช้งานบน Mac แล้ว แต่ยังมีข้อจำกัดด้านล่าง P3–P7 ยังไม่ผ่านเกณฑ์ปิดงาน
+
+ผู้ใช้ต้องการตัดต่อคลิป AI และภาพจากกล้องหลายเฟรมเรตได้ลื่น เปิดโปรเจกต์เดิมแล้วใช้ Preview เดิม ปรับเสียงระหว่างเล่นได้ และตั้งเป้าเหนือ Final Cut Pro, CapCut และ Avid Media Composer ยังไม่มีผลเทียบโดยตรง ตัวเลขเป้าหมายในเอกสารนี้เป็นข้อเสนอทางวิศวกรรม ให้เก็บหลักฐานเปรียบเทียบก่อนกล่าวอ้าง
+
+## รับงานให้ครบก่อนแก้
+
+- ที่ทำงานเดิม `/Users/kaiwankulavadhanothai/Documents/GitHub/MediaKie` บน `main` ณ เวลาบันทึก HEAD `398f2d95602d0b01a66705bdfc8023a958aefe6b` นำหน้า tracking ref ในเครื่อง `origin/main` ที่ `b58a729` อยู่ 4 commits ยังไม่ได้ตรวจ remote สด ลำดับงานคือ `c51d218` → `ec92ebe` → `842db1b` → `398f2d9`
+- **สถานะก่อนจัดรุ่น 2.13.0** ตอนนั้น P2 และงานส่งต่อยังไม่ commit และไม่ push มีทั้งไฟล์แก้เดิมและไฟล์ใหม่ที่ Git ยังไม่ติดตาม ห้ามเริ่มด้วย reset, clean หรือ checkout ทับ การ clone จาก remote อย่างเดียวอาจขาดงาน ให้ใช้ working tree เดิม ตรวจ [รายการไฟล์และ SHA-256](benchmarks/P2_WORKTREE_2026_12_22.sha256) จากราก repo ก่อนแก้ รายการครอบคลุมไฟล์ที่เปลี่ยน ณ วันส่งต่อ ยกเว้นตัวรายการและบันทึกหลักนี้ ค่าไม่ตรงให้ดู diff ก่อนตัดสินใจ รายการนี้ใช้ตรวจสอบเท่านั้น
+- แอปติดตั้ง `/Applications/Kai Media Studio.app` ตรงกับ `src-tauri/target/release/bundle/macos/Kai Media Studio.app` ตอนตรวจด้วย diff และ codesign เป็น local ad-hoc build ไม่มี notarization แอปเก่าที่เปิดค้างอาจยังทำงาน ให้บันทึกงานก่อนเปิดใหม่ ไม่บังคับปิด
+- SHA-256 ของไฟล์ติดตั้ง `Contents/MacOS/mediakie` คือ `126131b6cd62de4bf3834f8e4a5b6ba5e369bf69ef7110d6b9215bde56dc1779` และ `Contents/Resources/runtime/server.cjs` คือ `19ab0a13d35bdf1e6dd35977c9c7d77a875807e38a5e5786c30f5f3c085891f5` เลขเวอร์ชันซ้ำกับรุ่นก่อน จึงควรตรวจไฟล์จริง
+- สำเนาแอปก่อน P2 อยู่ที่ `/private/tmp/KaiMediaBackup.q6MJcykZ/Kai Media Studio.app` และก่อนแก้ Selection ที่ `/private/tmp/KaiMediaBackup.zT0p0lZO/Kai Media Studio.app` ทั้งคู่เป็นไฟล์ชั่วคราว อาจหายหลังระบบล้าง temp และไม่มีข้อมูลโปรเจกต์
+- ข้อมูลจริงอยู่ที่ `~/Library/Application Support/studio.mediakie.desktop/data` แยกจาก repo ห้ามใช้เป็นปลายทางทดสอบ ห้ามเขียนทับ project, draft, media หรือ credentials ตรวจพื้นที่ก่อนรันงานยาว เหลือประมาณ 8.8 GiB ตอนส่งต่อ ใช้ scratch แยกและย้ายเฉพาะชุดทดสอบไปดิสก์ที่พอ
+- อ่าน [AGENTS.md](../AGENTS.md) ก่อนแก้ UI ใช้ ToggleSwitch พร้อม ON/OFF และ SelectionToggle หรือปุ่มไฮไลต์สำหรับเลือกหลายรายการ รักษา keyboard, accessible name และ disabled state
+- [A.5](A5_HANDOFF.md) และ [Native Desktop](NATIVE_DESKTOP_A5.md) เป็นประวัติของงานเดิม รวมถึง Shooting Guides, Windows และ Reference Phase B แยกจากหมายเลข P0–P7 ในไฟล์นี้ รักษา guide sync และ export isolation ที่เคยทดสอบไว้
+
+## สิ่งที่เกิดขึ้นและสถานะจริง
+
+| ส่วน | ทำแล้ว | ข้อจำกัดและงานที่ต้องรักษา |
+|---|---|---|
+| P0 Cache | เก็บคลิป ขั้นประกอบ และผลสำเร็จข้าม restart ตรวจ recipe และไฟล์ สิทธิ์ Export มาก่อน Preview | แคชคลิปและขั้นกลาง 512 MiB/200 รายการ ผลเต็ม 2 GiB/64 รายการ การย้ายต้นฉบับ เปลี่ยน fingerprint, protocol หรือ eviction อาจต้องสร้างใหม่ |
+| P0 เสถียรภาพ | เคยพบ FFmpeg ค้างกว่า 12 นาทีตอนเปิด Auto-duck พบไม่สม่ำเสมอ แยกกราฟ duck ออกเป็น float PCM ก่อน final mix และมี watchdog 45 วินาทีใน Preview / 180 วินาทีใน Export เมื่อเวลาเสียงไม่เดิน | ทดสอบซ้ำกับเพลงและบทพูดที่จบคนละเวลา ตรวจ cancel และ cleanup ยังไม่มีหลักฐานว่าหายทุกกรณี |
+| P1 เฟรมเรต | แนะนำ FPS จากเวลาคลิปเมื่อ metadata เพียงพอ ใช้ timestamp sampling ทั้ง V1 และ overlay เป้าหมาย 24/25/30 | ต้นทาง 30 ลง 24 ข้ามภาพ 6 ภาพต่อวินาทีได้แม้ PTS ครบ ห้ามเปลี่ยน FPS โครงการเดิมเอง ยังไม่มี optical flow, frame blending หรือ fractional timebase |
+| P1 เล่นภาพ | AVPlayerLayer เล่นตรงหรือเล่น proxy 720p งานที่รองรับใช้ AVComposition และ Core Image/Metal เต็มจออ่านเวลา UI ประมาณ 100 ms หลังเริ่มเล่น | ความถี่ UI ไม่ใช่ FPS จอ งานที่มี Title, Auto Match, overlays และเอฟเฟกต์จำนวนมากยังใช้ภาพที่ render แล้ว |
+| Selection | รายการ ID เดียวสำหรับ Inspector และคำสั่งแก้ไข เปิดใหม่ว่าง คลิกที่ว่างหรือ Esc ล้าง Cmd/Ctrl สลับได้ถึงศูนย์ Shift จำกัดช่วงตามแทร็ก Alt/Option เลือกสมาชิกเดี่ยวในกลุ่ม | ทดสอบ Delete ตอนว่าง, marquee, คลิปล็อก, ย้ายกลุ่ม, Undo/Redo, สลับโปรเจกต์ คลิกข้ามแทร็กต้องไม่กวาดทุกคลิปที่เวลาเหลื่อมกัน |
+| P2 เสียงสด | Native Mac ใช้ AVAudioSourceNode 48 kHz แยกภาพกับเสียง Volume 0–200%, Pan แบบ stereo balance −100 ถึง 100, Mute/Solo ปรับขณะเล่นได้แม้มี Title, EQ และ Auto-duck | Normalize Loudness ยังใช้ rendered mix, WebView ไม่มี native mixer, เปลี่ยน EQ อาจเตรียม PCM ใหม่ แคชเสียง 512 MiB ราว 46 นาทีรวมทุกคลิป เกินงบมีโอกาส fallback |
+| P2 ส่งออก | ส่ง Sequence จริงให้ FFmpeg เก็บ audioPan ในข้อมูลและ cache key แก้พารามิเตอร์ pixel format เมื่อต่อ overlay กับ Title | ฟังเทียบกับ Preview เพราะ live ใช้ peak envelope และจำกัดระดับ ±0.95 ส่วน Export ใช้ sidechaincompress และ alimiter |
+
+### หลักฐานที่เก็บไว้
+
+- [ก่อน P2 • protocol 11](benchmarks/EDITOR_PLAYBACK_2026_12_22.json) ตัวอย่างจริง 21 คลิปภาพ 9 คลิปเสียง 1 Title เปิด Auto-duck ต้นฉบับ H.264 854×480 ที่ 30 fps ทดสอบผ่านบริการแยก 24/30 fps ตามลำดับ ใช้เวลา render 25.46/25.50 วินาที คืนแคช 11/15 ms แก้เสียงแบบเดิม 8.36/7.77 วินาที หนึ่งรอบต่อ FPS เวลาแคชไม่รวมเปิด UI หรือรอเฟรมแรก Native seek 200 ครั้ง median 44 ms, p95 82 ms เป็น baseline ก่อน P2
+- [P2 สรุป](benchmarks/P2_NATIVE_MIX_2026_12_22.json) และ [รายงานเต็ม](benchmarks/P2_EDITOR_FULL_2026_12_22.json) ใช้ 20 คลิป 2 overlay, Title, เสียง 2 แทร็กพร้อม bass/voice EQ และ duck วัดสัญญาณก่อนลำโพงหลังเปลี่ยนค่า 240 ms ซ้ายสุด ขวา 25% ปิดเสียง และกลางเป็นไปตามคาด `renderJobsAfterMix=1` รวมการเตรียมครั้งแรก ภายหลังสลับ WebView และทดสอบเอฟเฟกต์จึงมีงานอื่นอีก
+- เต็มจอ native 24 fps วัด 168 ช่วง PTS ใน 7 วินาที ไม่มีช่วงขาดในตัวอย่างนี้ ยังไม่ได้วัดภาพที่จอจริง ค่า callback สูงสุด 400 ms ในรายงานเป็นของ WebView ให้ตรวจเพิ่มเมื่อพัฒนา fallback
+- P2 วงจรเสียงออฟไลน์ทดสอบเพลงลดเหลือ 0.0544 เมื่อเสียงพูดทำงานและคืน 0.25 หลัง Mute เสียงพูด ในโปรเจกต์จริงทดสอบเตรียมเสียง 30 รายการบนสำเนาในหน่วยความจำ ใช้ครั้งแรก 2,257 ms ตรวจซ้ำ 3 ms ตัวเลขนี้ไม่ใช่ latency จากการลาก slider ถึงลำโพง
+- [ผล lint, FFmpeg และ production library](benchmarks/P2_CHECKS_2026_12_22.txt) ตรวจ MP4 standard/high, ProRes LT, restart, cancel, pan, EQ, duck, Title และ mixed FPS ผ่าน UI 12 ชุดผ่านก่อน P2 รอบสุดท้ายตรวจเฉพาะ SEQUENCE_EDITOR ซ้ำหลัง P2 เคยมี timeout ใน SHARED_UI และ SEED3D_UI เมื่อรันพร้อม build ให้ตรวจซ้ำแยกหากเกิดอีก
+
+## แผนงานต่อจนถึง P7
+
+### ตรวจค้าง P2 ก่อนขยายระบบ
+
+- [ ] วัด latency จริงของ mute, gain และ pan ระหว่างลากทั้ง inline และ fullscreen โดยใช้สัญญาณอ้างอิงและ loopback เป้าหมายเสนอ p95 ≤50 ms ห้ามใช้เวลาตรวจ cache แทน ตรวจ pause, restart, scrub, เปลี่ยนอุปกรณ์เสียงและ drift
+- [ ] ทดสอบ budget เกิน 512 MiB, source หาย, PCM เสีย, เครื่องไม่มี output และ fallback เสียงต้องไม่ซ้อนหรือเงียบโดยไม่มีข้อความ แสดงเส้นทางจริงเมื่อเปิด Normalize Loudness วางแผนแบ่ง PCM เป็นช่วงสำหรับงานยาว
+- [ ] เช็กเส้นทาง UI จริงด้วย slider, keyboard, undo, solo, mute, ล็อกคลิปและเปิดใหม่ ทดสอบทั้งคลิปภาพที่มีเสียง, overlay และ A1/A2 ตรวจ export ซ้ายขวาและการทำงานของ duck กับเสียงพูดหลายคลิป
+
+### P3 • Render เฉพาะช่วงที่เปลี่ยน
+
+- [ ] เขียน failing test ใน [check-background-preview.ts](../scripts/check-background-preview.ts) แล้วแยกตัวคำนวณช่วงออกจาก [production-export.ts](../providers/production-export.ts) เริ่มจากการแก้ Title เพิ่มตัวนับช่วง hit/miss, เฟรมที่เข้ารหัส และเวลาไปถึงเฟรมแรก
+- [ ] ใช้ช่วงเฟรม [start,end) วัดทั้งตำแหน่งก่อนและหลังย้าย รวมขอบ transition, Auto Match ที่พึ่งคลิปก่อนหน้า, keyframe, gap และงาน ripple ฐานเวลาเสียงใช้ sample ต่อเนื่อง ระวัง AAC priming และสถานะของ compressor ข้ามรอยต่อ
+- [ ] ให้ key ขึ้นกับเฉพาะข้อมูลที่มีผลต่อช่วงนั้น รวม source fingerprint, FPS, geometry, renderer version และเอฟเฟกต์ จัดคิวใกล้ playhead ก่อน ยกเลิกงานเก่า ห้าม publish ผลเก่าทับ revision ใหม่ เขียนแบบ atomic รองรับ restart และ eviction ระหว่างเล่น
+- [ ] ตรวจรับด้วย timeline 30 นาที แก้ Title 1 วินาทีแล้วช่วงอิสระไม่ encode ซ้ำ Undo ใช้ของเดิมได้ เปิดใหม่ไม่สร้างงานซ้ำเมื่อ cache สมบูรณ์ ตรวจภาพตรง cut, เวลาเสียง และความยาวเทียบ full render เก็บเส้นทาง full render เป็น fallback
+
+### P4 • GPU compositing หลายชั้น
+
+- [ ] ขยาย [compositor.m](../src-tauri/native/compositor.m) จากทางที่มีอยู่ เพิ่ม layer ordering, opacity, transform/keyframe, transition, Title ภาษาไทยและสีทีละชนิด ให้ planner เลือก live หรือเฉพาะช่วงที่ต้อง bake โดยไม่เปิด player ใหม่ทุก cut
+- [ ] ตรวจภาพอ้างอิงจาก Export ที่ขอบคลิปและกลาง transition รวมภาพหมุน แนวตั้ง อัตราส่วนต่างกัน สี alpha และฟอนต์ไทย กำหนด tolerance ก่อนวัด ทดสอบ 8 ชั้นภาพและ 16 แทร็กเสียง แยกจำนวนคลิปจากจำนวน lane ที่ซ้อนจริง ตรวจเพดานปัจจุบันใน TS, Rust และ Objective-C
+- [ ] เกณฑ์ผ่านคือ z-order ถูก ไม่มีภาพดำหรือเฟรมเก่าหลัง seek ไม่มีเสียงซ้ำเมื่อสลับ live/cache และ guide ไม่หลุดเข้า Export
+
+### P5 • Adaptive Preview และ Prefetch
+
+- [ ] เพิ่ม Auto / Full / Half / Quarter เฉพาะ Preview ปรับตามเวลา decode, GPU, หน่วยความจำ และ frame deadline ใช้ช่วงหน่วงก่อนเปลี่ยนระดับเพื่อไม่ให้สลับไปมา รักษา playhead และเสียงเดิม
+- [ ] เตรียมเฟรมล่วงหน้าตามทิศทางเล่นและ scrub จำกัดงานค้างและ memory ยกเลิกงานนอก viewport เมื่อ zoom หรือ seek แยก cache แต่ละ resolution ไม่กระทบ export
+- [ ] วัด 1080p และ 4K ทั้ง cold/warm, inline/fullscreen, ตัดเร็ว, reverse scrub, proxy หาย รายงาน first frame, seek p50/p95, missed frames, peak RSS และ disk เทียบ baseline บนเครื่องเดียวกัน เป้าหมายเสนอ A/V drift ≤1 เฟรมตลอด 30 นาที
+
+### P6 • Timebase และ Timecode ระดับงานโปร
+
+- [ ] ออกแบบ rational FPS และ integer ticks พร้อม conversion ระหว่าง frame, sample, source PTS และ UI รองรับ 24000/1001, 30000/1001, 60000/1001 และ 24/25/30/50/60 ให้ drop-frame เป็นกฎแสดงเลขเวลาที่อัตราที่รองรับ
+- [ ] ไล่ schema, validation, ruler, trim, cut, markers, captions/SRT, Shooting references, Rust validators, CMTime, FFmpeg และ cache protocol ทำ migration ที่อ่านของเก่าได้และทดสอบ rollback บนสำเนา
+- [ ] ทดสอบนาทีแรก นาทีที่ 10 ชั่วโมงแรก และปลายงาน 2 ชั่วโมง รวม VFR, 44.1/48 kHz และ retime ตรวจ frame → timecode → frame ตรงเดิม ไม่มี drift สะสมหรือแก้จุดตัดเดิมโดยไม่แจ้ง
+
+### P7 • งานยาว ความทนทาน และตรวจรับทั้งโครงการ
+
+- [ ] สร้าง fixture ทำซ้ำได้ 5 นาที, 30 นาที และ 2 ชั่วโมง ครอบคลุม mixed FPS, 4K, 8 ชั้นภาพ, 16 แทร็กเสียง, Title, transitions, EQ, duck, proxy offline และ media relink ใช้สคริปต์เดิมเป็นฐาน เพิ่มกรณี 2 ชั่วโมงและเส้นทาง UI จริง
+- [ ] ทดสอบตัดต่อระหว่าง background render, undo/redo, สลับโปรเจกต์, ปิดผิดปกติ, กู้ autosave, พื้นที่ใกล้เต็ม, cancel export, restart แล้วเล่นซ้ำ ตรวจไม่มีงานผู้ใช้หายและไม่มีไฟล์ค้างสะสม ห้ามจำลองความเสียหายบนข้อมูลจริง
+- [ ] ตรวจภาพที่นำเสนอจริงและเสียงออกจริงร่วมกับ PTS ตรวจ export MP4/ProRes ทั้งความยาวและ sync รายงานเครื่อง OS จอ Hz พลังงาน สื่อ codec/GOP และสถานะ proxy แยก cold/warm ทำซ้ำอย่างน้อย 20 รอบสำหรับตัวชี้วัดสั้น รายงานจำนวนรอบงานยาวตามจริง
+- [ ] เทียบ Final Cut Pro, CapCut และ Avid ด้วยสื่อและงานเดียวกันเมื่อเข้าถึงได้ หากไม่มีแอปหรือลิขสิทธิ์ให้ระบุว่าไม่ได้เทียบ แยกผล macOS จาก Windows ห้ามสรุปข้ามแพลตฟอร์ม
+- [ ] รัน regression ทั้งหมด สร้าง release candidate ตรวจ signature และ hash สำรองรุ่นเดิมก่อนติดตั้งตามสิทธิ์ที่ได้รับ ทดสอบเปิดสำเนางานหลังติดตั้ง บันทึกข้อจำกัดและทางย้อนรุ่น เก็บผลแบบตัดข้อมูลส่วนตัวออก ไม่เผยแพร่หรือ push โดยไม่มีคำสั่ง
+
+## แผนที่โค้ด
+
+| ส่วน | ไฟล์หลัก |
+|---|---|
+| UI และ selection | [SequenceEditor.tsx](../src/components/SequenceEditor.tsx), [ClipValueSlider.tsx](../src/components/ClipValueSlider.tsx), [ทดสอบ UI](../scripts/check-sequence-editor.tsx) |
+| Routing, frame sampling และ contract | [timelineClock.ts](../src/models/timelineClock.ts), [directPlayback.ts](../src/models/directPlayback.ts), [macMonitor.ts](../src/models/macMonitor.ts), [sequencePreview.ts](../src/models/sequencePreview.ts) |
+| Cache และ Export | [server.ts](../server.ts), [preview-stages.ts](../providers/preview-stages.ts), [preview-cache.ts](../providers/preview-cache.ts), [rendered-preview-cache.ts](../providers/rendered-preview-cache.ts), [timeline-audio.ts](../providers/timeline-audio.ts) |
+| เสียงสดและ Native bridge | [realtimeMix.ts](../src/models/realtimeMix.ts), [desktop-audio.ts](../providers/desktop-audio.ts), [MacMonitor.tsx](../src/components/MacMonitor.tsx), [monitor.rs](../src-tauri/src/monitor.rs), [monitor.m](../src-tauri/native/monitor.m), [timeline-mixer.m](../src-tauri/native/timeline-mixer.m) |
+| โครงสร้างโปรเจกต์ | [assets.ts](../src/models/assets.ts), [production.ts](../src/models/production.ts), [sequence.ts](../src/models/sequence.ts), [สถาปัตยกรรม](EDITOR_PLAYBACK_ARCHITECTURE.md) |
+| ทดสอบ Mac | [baseline.mjs](../scripts/desktop/baseline.mjs), [measure.tsx](../scripts/desktop/measure.tsx), [endurance.ts](../scripts/desktop/endurance.ts), [check-mixer.m](../scripts/desktop/check-mixer.m) |
+
+## คำสั่งสำหรับเซสชันถัดไป
+
+รันจากราก repo ตรวจ SHA ก่อนแก้เท่านั้น เก็บไฟล์ผลใหม่ในโฟลเดอร์แยกเพื่อไม่ทับหลักฐานเดิม
+
+```sh
+git status -sb
+git log -5 --oneline
+git diff --check
+shasum -a 256 -c docs/benchmarks/P2_WORKTREE_2026_12_22.sha256
+df -h .
+npm run lint
+npm run check:sequence
+node --import tsx scripts/desktop/check.ts
+clang -fobjc-arc -fblocks -O2 scripts/desktop/check-mixer.m -framework Foundation -framework AVFoundation -framework CoreMedia -o /tmp/mk-mixer-test
+/tmp/mk-mixer-test
+npm run desktop:prepare
+node scripts/check-production-library.mjs
+CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS=3 node_modules/.bin/tauri build --bundles app
+codesign --verify --deep --strict 'src-tauri/target/release/bundle/macos/Kai Media Studio.app'
+```
+
+หาก Chrome เปิดใน sandbox ไม่ได้ ให้ใช้สิทธิ์ที่เหมาะสมและจัดรันแยกจาก Build สำหรับตรวจเฉพาะ Editor ใช้ `BROWSER_FIXTURE=SEQUENCE_EDITOR npm run check:layers` ถ้า Tauri แจ้ง FSEventStreamStart ให้ตรวจสิทธิ์ file watcher การใช้ Cargo offline ต้องมี dependency ในเครื่องครบ
+
+```sh
+reports=$(mktemp -d /private/tmp/kai-editor-reports.XXXXXXXX)
+echo "$reports"
+MK_REPORT="$reports/transport.json" node scripts/desktop/baseline.mjs --native
+MK_REPORT="$reports/editor.json" node scripts/desktop/baseline.mjs --editor --preview-fullscreen --expect-native-proxy
+MK_REPORT="$reports/filmstrip.json" node scripts/desktop/baseline.mjs --filmstrip-4k
+MK_REPORT="$reports/endurance.json" node scripts/desktop/baseline.mjs --endurance
+MK_REPORT="$reports/endurance30.json" node scripts/desktop/baseline.mjs --endurance-30
+```
+
+แยกคำสั่ง native transport ออกจาก Editor fullscreen เพราะเลือกคนละ harness สองคำสั่งท้ายใช้เวลานานและต้องตรวจพื้นที่ก่อน สคริปต์ endurance เดิมไม่ได้ครอบคลุม P7 ทั้งหมด หลังทดสอบให้เก็บ JSON ที่ตรวจข้อมูลส่วนตัวแล้วใน docs/benchmarks พร้อมบันทึกเวอร์ชัน วัน และเงื่อนไขทดสอบ
+
+## สมุดบันทึกความคืบหน้า
+
+แก้ตารางนี้และเพิ่มบันทึกผลตามลำดับเวลาเมื่อเปลี่ยนเฟส ระบุสิ่งที่ยังไม่ได้ทดสอบ การผ่าน unit test ไม่ได้ยืนยันว่าแอปใน Applications ถูกอัปเดตแล้ว
+
+| วันที่ | เฟส | สถานะ | หลักฐานและจุดเริ่มครั้งถัดไป |
+|---|---|---|---|
+| 22 ธ.ค. 2026 | P0–P1 | ติดตั้งบน Mac | เก็บผล protocol 11 เป็นฐาน ตรวจซ้ำเมื่อเปลี่ยนเส้นทางเล่น |
+| 22 ธ.ค. 2026 | Selection และ P2 | ติดตั้งและตรวจไฟล์ protocol 12 | ผล Stereo และ Fullscreen ด้านบน ยังไม่วัด latency ถึงลำโพง |
+| รอดำเนินการ | P3 | เริ่มถัดไป | ทดสอบแก้ Title 1 วินาทีและนับเฟรมที่ encode ซ้ำ |
+| รอดำเนินการ | P4 | มี compositor เดิม | ขยาย multilayer และตรวจภาพเทียบ Export |
+| รอดำเนินการ | P5 | ยังไม่ตรวจรับ | Adaptive resolution, prefetch และ memory |
+| รอดำเนินการ | P6 | ยังไม่ตรวจรับ | Rational timebase และ migration |
+| รอดำเนินการ | P7 | ยังไม่ตรวจรับ | Long-form, recovery, เทียบระบบ และตรวจ release candidate |
+
+แบบบันทึกแต่ละรอบให้ระบุวันที่, HEAD และไฟล์นอก commit, เครื่องและ Build ที่รันจริง, สิ่งที่เปลี่ยน, คำสั่งและผลต่อกรณี, ลิงก์หลักฐาน, ปัญหาที่ทำซ้ำได้, สถานะติดตั้ง/สำรอง/เผยแพร่ และขั้นแรกของรอบถัดไป

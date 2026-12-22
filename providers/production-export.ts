@@ -1,3 +1,6 @@
+import {conformFilter} from '../src/models/timelineClock';
+import {previewStageKeys} from './preview-stages';
+import {planTimelineAudio,panFilter} from './timeline-audio';
 import {tempo} from './tempo';
 import {liveMatch} from './live-match';
 import {writeArchive} from './portable-zip';
@@ -13,20 +16,22 @@ import type {ProductionLibrary, ProductionStudio} from '../src/models/assets';
 import {validateStudio} from '../src/models/production';
 import {createThumbnailer} from './thumbnails';
 import {createPreviewClipCache} from './preview-cache';
-import {audioTrackIndex,clipDuration,clipSpeed,clipSourceTime,isTrackAudible,overlayTrackIndex,sequenceDuration,sequenceLayout,timelineTotalDuration,videoTrackKey} from '../src/models/sequence';
+import {createRenderedPreviewCache} from './rendered-preview-cache';
+import {clipDuration,clipSpeed,clipSourceTime,isTrackAudible,overlayTrackIndex,sequenceDuration,sequenceLayout,timelineTotalDuration,videoTrackKey} from '../src/models/sequence';
 import {clipColorFfmpegFilter} from '../src/models/colorPresets';
 import {renderTitlePng} from './title-renderer';
-import type {AudioEqPreset, SequenceClip, TransformKeyframe} from '../src/models/assets';
+import type {SequenceClip, TransformKeyframe} from '../src/models/assets';
 import {previewRecipe,previewRecipeSignature,sequencePreviewProtocol,previewDurationMatches} from '../src/models/sequencePreview';
 import {matchPreviousScale,matchSize} from './sequence-match';
 const run = promisify(execFile);
 type Dependencies = {
   scratch?:string;
+  cacheDir?:string;
   projectId:(raw:unknown)=>string|null; libraryDir:(id:string)=>string; libraryUrl:(id:string,file:string)=>string;
   resolveFile:(url:string,id:string)=>string|null; lock:<T>(id:string,task:()=>Promise<T>)=>Promise<T>;
   reconcile:(id:string)=>Promise<ProductionLibrary>; write:(id:string,data:ProductionLibrary)=>Promise<void>;
 };
-type ExportJob = {hardware?:boolean;encoder?:string;profile?: 'standard'|'high'|'prores-lt';id:string; projectId:string; status:'rendering'|'completed'|'failed'|'canceled'; progress:number; stage?:string; error?:string; url?:string; assetId?:string; previewKey?:string; previewProtocol?:number; recipeSignature?:string; renderedDuration?:number; nativePreviewUrl?:string; previewDir?:string; createdAt?:number; lastUsedAt?:number; previewBytes?:number; clipDurations?:number[]; proxyHits?:number; proxyMisses?:number; controller:AbortController; activeChild?:ChildProcess;};
+type ExportJob = {hardware?:boolean;encoder?:string;profile?: 'standard'|'high'|'prores-lt';id:string; projectId:string; status:'rendering'|'completed'|'failed'|'canceled'; progress:number; stage?:string; error?:string; url?:string; assetId?:string; previewKey?:string; previewProtocol?:number; recipeSignature?:string; renderedDuration?:number; nativePreviewUrl?:string; previewDir?:string; createdAt?:number; lastUsedAt?:number; previewBytes?:number; clipDurations?:number[]; baseReused?:boolean;pictureReused?:boolean;proxyHits?:number; proxyMisses?:number; controller:AbortController; activeChild?:ChildProcess;};
 const publicJob = (job: ExportJob) => {
   const {controller:_c, previewDir:_p, activeChild:_a, ...rest} = job;
   return rest;
@@ -54,7 +59,13 @@ export function installProductionExport(app:Express,d:Dependencies) {
   };
   const jobs = new Map<string,ExportJob>();
   app.locals.renderingProject=(id:string)=>[...jobs.values()].some(job=>job.projectId===id&&job.status==='rendering');
-  const proxyCache=createPreviewClipCache();
+  const proxyCache=createPreviewClipCache(512*1024*1024,200,d.cacheDir&&path.join(d.cacheDir,'clips'));
+  const renderedCache=d.cacheDir?createRenderedPreviewCache(path.join(d.cacheDir,'timelines')):undefined;
+  const attachPreview=(job:ExportJob)=>{
+    job.url=`/api/projects/${job.projectId}/sequence/export/${job.id}/media`;
+    if(d.scratch)job.nativePreviewUrl=`/desktop-preview/${path.basename(d.scratch)}/${path.basename(job.previewDir!)}/preview.mp4`;
+    job.lastUsedAt=Date.now();job.status='completed';job.progress=100;job.stage='Ready';
+  };
   const previewExtractors=new Map<string,ReturnType<typeof createThumbnailer>>();
   const matchCache=new Map<string,number>();
   const prunePreviews=async(protectedId?:string)=>{
@@ -63,7 +74,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
     let bytes=completed.reduce((sum,j)=>sum+(j.previewBytes||0),0),count=completed.length;
     for(const item of completed){
       if(item.id===protectedId)continue;
-      if(count<=12&&bytes<=512*1024*1024&&Date.now()-(item.lastUsedAt||item.createdAt||0)<=3600000)continue;
+      if(count<=12&&bytes<=512*1024*1024&&(renderedCache||Date.now()-(item.lastUsedAt||item.createdAt||0)<=3600000))continue;
       if(jobs.get(item.id)!==item)continue;
       jobs.delete(item.id);previewExtractors.delete(item.id);count--;bytes-=item.previewBytes||0;
       await fs.rm(item.previewDir!,{recursive:true,force:true}).catch(()=>{});
@@ -75,7 +86,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
     if(!file || path.dirname(file)!==d.libraryDir(id) || !stat?.isFile() || stat.isSymbolicLink())throw new Error('Export requires regular media files saved in this project Library');
     return file;
   };
-  const snapshot = async (id:string,revision:unknown,temporary:string,sequence?:unknown,prepare?:(studio:ProductionStudio,fingerprints:Record<string,string>)=>boolean) => d.lock(id,async()=>{
+  const snapshot = async (id:string,revision:unknown,temporary:string,sequence?:unknown,prepare?:(studio:ProductionStudio,fingerprints:Record<string,string>)=>boolean|Promise<boolean>) => d.lock(id,async()=>{
     const data=await d.reconcile(id);
     if(revision!==data.revision)throw Object.assign(new Error('Project changed. Reload before exporting.'),{status:409});
     const studio=sequence===undefined?data.studio:{...(data.studio||{brief:'',look:'',defaultReferenceAssetIds:[],scenes:[],shots:[]}),sequence} as ProductionStudio;
@@ -86,14 +97,14 @@ export function installProductionExport(app:Express,d:Dependencies) {
     const assets=data.assets.filter(a=>ids.includes(a.id));const files=new Map<string,string>();
     const fingerprints:Record<string,string>={};const sources=new Map<string,string>();
     for(const a of assets){const source=await trustedFile(a.url,id);const stat=await fs.stat(source);sources.set(a.id,source);fingerprints[a.id]=JSON.stringify([source,stat.size,stat.mtimeMs,stat.ctimeMs,a.kind]);}
-    if(!prepare||prepare(studio,fingerprints)){
+    if(!prepare||await prepare(studio,fingerprints)){
       for(const [i,a] of assets.entries()){const source=sources.get(a.id)!;const target=path.join(temporary,`source-${i}${path.extname(source)}`);await fs.copyFile(source,target,fs.constants.COPYFILE_FICLONE);files.set(a.id,target);}
     }
     return {studio:structuredClone(studio),assets,files,fingerprints};
   });
   const route=(handler:(req:any,res:any,id:string)=>Promise<void>)=>async(req:any,res:any)=>{
     try{const id=d.projectId(req.params.projectId);if(!id)throw new Error('Invalid project');await handler(req,res,id);}
-    catch(e:any){res.status(e.status||400).json({error:e.message||'Export failed'});}
+    catch(e:any){res.status(e.status||400).json({error:e.message||'Export failed',...(e.retryAfter?{retryAfter:e.retryAfter}:{})});}
   };
   if(process.env.MEDIAKIE_DESKTOP==='1')app.post('/api/projects/:projectId/sequence/live-match',route(async(req,res,id)=>{
     const {sequence,revision,scale}=req.body;
@@ -112,7 +123,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
     const size=job.previewKey?(d.scratch&&process.platform==='darwin'?720:360):q.resolution==='1080p'?1080:720;const [width,height]=q.ratio==='9:16'?[size,Math.round(size*16/9)]:q.ratio==='1:1'?[size,size]:[Math.round(size*16/9),size];
     const even=(n:number)=>Math.round(n/2)*2;
     const ffmpeg=await binary('ffmpeg');const ffprobe=await binary('ffprobe');const options={signal:job.controller.signal,timeout:30*60*1000,maxBuffer:2*1024*1024};
-    const runFfmpeg = (args: string[], track?: { start: number; end: number; durationSec: number; stage?: string }) => new Promise<void>((resolve, reject) => {
+    const runFfmpeg = (args: string[], track?: { start: number; end: number; durationSec: number; stage?: string; watchAudio?:boolean }) => new Promise<void>((resolve, reject) => {
       if (job.controller.signal.aborted) { reject(new Error('Render canceled')); return; }
       if (track?.stage) job.stage = track.stage;
       const finalArgs = track && track.durationSec > 0
@@ -129,6 +140,9 @@ export function installProductionExport(app:Express,d:Dependencies) {
       job.controller.signal.addEventListener('abort', onAbort, { once: true });
       const timer = setTimeout(() => { killChildHard(child); }, 30 * 60 * 1000);
       timer.unref?.();
+      let lastTime=-1,stalled=false;
+      const watchdog=track?.watchAudio?setTimeout(()=>{stalled=true;killChildHard(child);},job.previewKey?45000:180000):undefined;
+      watchdog?.unref();
       child.stdout?.on('data', (chunk: Buffer) => {
         if (!track || track.durationSec <= 0) return;
         stdoutBuf += chunk.toString('utf8');
@@ -138,6 +152,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
           if (line.startsWith('out_time_us=')) {
             const us = Number(line.slice(12).trim());
             if (Number.isFinite(us) && us >= 0) {
+              if(us>lastTime){lastTime=us;watchdog?.refresh();}
               const frac = Math.max(0, Math.min(1, (us / 1_000_000) / track.durationSec));
               job.progress = Math.max(job.progress, Math.round(track.start + (track.end - track.start) * frac));
             }
@@ -148,16 +163,17 @@ export function installProductionExport(app:Express,d:Dependencies) {
         stderrTail = (stderrTail + chunk.toString('utf8')).slice(-1200);
       });
       child.on('error', (err) => {
-        clearTimeout(timer);
+        clearTimeout(timer);clearTimeout(watchdog);
         job.controller.signal.removeEventListener('abort', onAbort);
         if (job.activeChild === child) job.activeChild = undefined;
         reject(err);
       });
       child.on('close', (code, signal) => {
-        clearTimeout(timer);
+        clearTimeout(timer);clearTimeout(watchdog);
         job.controller.signal.removeEventListener('abort', onAbort);
         if (job.activeChild === child) job.activeChild = undefined;
         if (job.controller.signal.aborted) { reject(new Error('Render canceled')); return; }
+        if(stalled){reject(Object.assign(Error(track?.stage),{code:'AUDIO_STALL'}));return;}
         if (code === 0) resolve();
         else reject(new Error(stderrTail.trim() || `FFmpeg exited with code ${code ?? signal}`));
       });
@@ -232,12 +248,6 @@ export function installProductionExport(app:Express,d:Dependencies) {
       const yExpr=piecewise(k=>k.y/100);
       return `,pad=${padMult}*iw:${padMult}*ih:(ow-iw)/2:(oh-ih)/2:black,zoompan=z='${padMult}*(${sExpr})':x='max(0,min(iw-iw/zoom,iw/2-(iw/zoom)/2-(${xExpr})*(iw/zoom)))':y='max(0,min(ih-ih/zoom,ih/2-(ih/zoom)/2-(${yExpr})*(ih/zoom)))':d=1:s=${w}x${h}:fps=${fps}`;
     };
-    const audioEqFilter=(preset?:AudioEqPreset)=>{
-      if(preset==='voice')return 'highpass=f=100,equalizer=f=3000:t=q:w=1.2:g=4,';
-      if(preset==='bass')return 'equalizer=f=90:t=q:w=1.0:g=5,';
-      if(preset==='radio')return 'highpass=f=350,lowpass=f=3200,';
-      return '';
-    };
     const frame=async(index:number,tail:boolean,scale=1)=>{
       const clip=q.clips[index], file=files.get(clip.assetId)!;
       const time=tail?clipSourceTime(clip,clipDuration(clip,q.fps)-1/q.fps,q.fps):clip.start;
@@ -246,6 +256,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
       return (await run(ffmpeg,['-v','error','-ss',String(time),'-protocol_whitelist','file,pipe','-i',file,'-map','0:v:0','-frames:v','1','-vf',filter,'-f','rawvideo','pipe:1'],{...options,encoding:'buffer',timeout:15000})).stdout;
     };
     const v1Audible=isTrackAudible('V1',q.trackStates);
+    const scales:number[]=[];
     let previousScale=1;
     try{
       job.stage=q.clips.length?`Rendering V1 clips (0/${q.clips.length})…`:'Preparing timeline…';
@@ -266,12 +277,13 @@ export function installProductionExport(app:Express,d:Dependencies) {
             if(matchKey){matchCache.set(matchKey,scale);if(matchCache.size>1000)matchCache.delete(matchCache.keys().next().value!);}
           }catch(error){if(job.controller.signal.aborted)throw error;}
         }
+        scales.push(scale);
         previousScale=scale;
         const effectiveVolume=!v1Audible||c.muted?0:c.volume;
         const fi=Math.min(duration,Math.max(0,c.fadeIn??0)), fo=Math.min(duration,Math.max(0,c.fadeOut??0));
         const colorFilter=clipColorFfmpegFilter(c.color);
         const clipFile=path.join(temporary,`clip-${i}.${ext}`);
-        const key=job.previewKey?createHash('sha256').update(JSON.stringify([speed>2?'proxy-v9':'proxy-v8',fingerprints[c.assetId],c.start,c.end,effectiveVolume,speed,!!c.flipX,!!c.flipY,c.scale??1,c.x??0,c.y??0,fi,fo,colorFilter,c.motion||'none',c.keyframes||null,scale,width,height,q.fps])).digest('hex'):undefined;
+        const key=job.previewKey?createHash('sha256').update(JSON.stringify([speed>2?'proxy-v9':'proxy-v8',fingerprints[c.assetId],c.start,c.end,effectiveVolume,c.audioPan??0,speed,!!c.flipX,!!c.flipY,c.scale??1,c.x??0,c.y??0,fi,fo,colorFilter,c.motion||'none',c.keyframes||null,scale,width,height,q.fps])).digest('hex'):undefined;
         if(key&&await proxyCache.restore(key,clipFile)){job.proxyHits=(job.proxyHits||0)+1;job.progress=Math.max(job.progress,clipEndPct);continue;}
         if(key)job.proxyMisses=(job.proxyMisses||0)+1;
         const info=JSON.parse((await run(ffprobe,['-v','error','-protocol_whitelist','file,pipe','-show_streams','-of','json',file],options)).stdout);
@@ -283,7 +295,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
         const vMotion=hasKf?keyframeTransformFilter(c.keyframes!,even(width),even(height),q.fps):motionFilter(c,duration,even(width),even(height),q.fps);
         const args=['-y','-v','error','-nostdin', ...(job.previewKey?['-threads','2','-filter_threads','2']:[]), ...(asset.kind==='image'?['-loop','1']:['-ss',String(c.start)]),'-t',String(sourceDuration),'-protocol_whitelist','file,pipe','-i',file];
         if(!audio)args.push('-f','lavfi','-i','anullsrc=r=48000:cl=stereo');
-        args.push('-t',String(duration),'-vf',`trim=duration=${sourceDuration},`+canvas(even(width),even(height))+flips(c)+vTransform+`,setpts=(PTS-STARTPTS)/${speed},fps=${q.fps}:round=up:eof_action=pass,tpad=stop_mode=clone:stop_duration=1`+vMotion+colorFilter+vFades, '-af',`${audio?'atrim=duration='+sourceDuration+',asetpts=PTS-STARTPTS,'+tempo(speed)+aFades:''}volume=${effectiveVolume},apad`, '-map','0:v:0','-map',audio?'0:a:0':'1:a:0',...encode,...(job.previewKey?['-threads','2']:[]),clipFile);
+        args.push('-t',String(duration),'-vf',`trim=duration=${sourceDuration},`+canvas(even(width),even(height))+flips(c)+vTransform+`,${conformFilter(q.fps,speed)}`+vMotion+colorFilter+vFades, '-af',`${audio?'atrim=duration='+sourceDuration+',asetpts=PTS-STARTPTS,'+tempo(speed)+aFades:''}volume=${effectiveVolume}${panFilter(c.audioPan)},apad`, '-map','0:v:0','-map',audio?'0:a:0':'1:a:0',...encode,...(job.previewKey?['-threads','2']:[]),clipFile);
         await runFfmpeg(args,{start:clipStartPct,end:clipEndPct,durationSec:duration,stage:`Rendering V1 clip ${i+1}/${q.clips.length}…`});
         if(key&&!job.controller.signal.aborted)await proxyCache.remember(key,clipFile).catch(()=>{});
         job.progress=Math.max(job.progress,clipEndPct);
@@ -294,90 +306,96 @@ export function installProductionExport(app:Express,d:Dependencies) {
         await runFfmpeg(['-y','-v','error','-nostdin','-f','lavfi','-i',`color=c=black:s=${even(width)}x${even(height)}:r=${q.fps}:d=${safeDur}`,'-f','lavfi','-i','anullsrc=r=48000:cl=stereo','-t',String(safeDur),...encode,gapFile]);
         return {file:gapFile,entry:`file '${name}.${ext}'\nduration ${safeDur}`};
       };
-      const tailGapDuration=Math.max(0,total-videoDuration);
-      let tailGapEntry='';
-      if(tailGapDuration>0.5/q.fps||!layout.length){
-        tailGapEntry=(await makeGapSegment('gap-tail',tailGapDuration)).entry;
-      }
+      const stages=job.previewKey?previewStageKeys(job.projectId,q,fingerprints,size,scales):undefined;
       const joined=path.join(temporary,`joined.${ext}`);
-      const transEncode=(!hasOverlaysPass&&!hasTitlesPass)?finalEncode:intermediateEncode;
-      if(hasTransitions){
-        // Build ordered segments (clips + any internal/leading gaps)
-        const segFiles:{file:string;transitionInDuration:number;transitionType:string;offset:number}[]=[];
-        let cursor=0;
-        for(let i=0;i<layout.length;i++){
-          const item=layout[i];
-          const gapBefore=item.offset-cursor;
-          if(gapBefore>0.5/q.fps){
-            const g=await makeGapSegment(`gap-in-${i}`,gapBefore);
-            segFiles.push({file:g.file,transitionInDuration:0,transitionType:'crossfade',offset:cursor});
-            cursor+=gapBefore;
+      job.baseReused=!!stages&&await proxyCache.restore(stages.joined,joined);
+      if(!job.baseReused){
+        const tailGapDuration=Math.max(0,total-videoDuration);
+        let tailGapEntry='';
+        if(tailGapDuration>0.5/q.fps||!layout.length){
+          tailGapEntry=(await makeGapSegment('gap-tail',tailGapDuration)).entry;
+        }
+        const transEncode=(!hasOverlaysPass&&!hasTitlesPass)?finalEncode:intermediateEncode;
+        if(hasTransitions){
+          // Build ordered segments (clips + any internal/leading gaps)
+          const segFiles:{file:string;transitionInDuration:number;transitionType:string;offset:number}[]=[];
+          let cursor=0;
+          for(let i=0;i<layout.length;i++){
+            const item=layout[i];
+            const gapBefore=item.offset-cursor;
+            if(gapBefore>0.5/q.fps){
+              const g=await makeGapSegment(`gap-in-${i}`,gapBefore);
+              segFiles.push({file:g.file,transitionInDuration:0,transitionType:'crossfade',offset:cursor});
+              cursor+=gapBefore;
+            }
+            segFiles.push({
+              file:path.join(temporary,`clip-${i}.${ext}`),
+              transitionInDuration:item.transitionInDuration,
+              transitionType:item.clip.transitionIn?.type||'crossfade',
+              offset:item.offset,
+            });
+            cursor=item.offset+item.duration;
           }
-          segFiles.push({
-            file:path.join(temporary,`clip-${i}.${ext}`),
-            transitionInDuration:item.transitionInDuration,
-            transitionType:item.clip.transitionIn?.type||'crossfade',
-            offset:item.offset,
-          });
-          cursor=item.offset+item.duration;
-        }
-        const tArgs=['-y','-v','error','-nostdin'];
-        for(const seg of segFiles)tArgs.push('-i',seg.file);
-        const tFilters:string[]=[];
-        for(let i=0;i<segFiles.length;i++){
-          tFilters.push(`[${i}:v]settb=AVTB,fps=${q.fps},format=yuv420p[vi${i}]`);
-          tFilters.push(`[${i}:a]asetpts=PTS-STARTPTS[ai${i}]`);
-        }
-        let vCur='vi0', aCur='ai0';
-        for(let i=1;i<segFiles.length;i++){
-          const td=segFiles[i].transitionInDuration;
-          const vNext=i===segFiles.length-1?'vout':`vx${i}`;
-          const aNext=i===segFiles.length-1?'aout':`ax${i}`;
-          if(td>0){
-            const xfName=segFiles[i].transitionType==='crossfade'?'fade':segFiles[i].transitionType;
-            tFilters.push(`[${vCur}][vi${i}]xfade=transition=${xfName}:duration=${td}:offset=${segFiles[i].offset}[${vNext}]`);
-            tFilters.push(`[${aCur}][ai${i}]acrossfade=d=${td}:c1=tri:c2=tri[${aNext}]`);
-          }else{
-            tFilters.push(`[${vCur}][vi${i}]concat=n=2:v=1:a=0[${vNext}]`);
-            tFilters.push(`[${aCur}][ai${i}]concat=n=2:v=0:a=1[${aNext}]`);
+          const tArgs=['-y','-v','error','-nostdin'];
+          for(const seg of segFiles)tArgs.push('-i',seg.file);
+          const tFilters:string[]=[];
+          for(let i=0;i<segFiles.length;i++){
+            tFilters.push(`[${i}:v]settb=AVTB,fps=${q.fps},format=yuv420p[vi${i}]`);
+            tFilters.push(`[${i}:a]asetpts=PTS-STARTPTS[ai${i}]`);
           }
-          vCur=vNext;aCur=aNext;
-        }
-        const v1Out=tailGapEntry?path.join(temporary,`v1-trans.${ext}`):joined;
-        tArgs.push('-filter_complex',tFilters.join(';'),'-map','[vout]','-map','[aout]',...transEncode,v1Out);
-        await runFfmpeg(tArgs,{start:50,end:58,durationSec:videoDuration,stage:'Rendering V1 transitions…'});
-        if(tailGapEntry){
-          await fs.writeFile(path.join(temporary,'concat.txt'),`file 'v1-trans.${ext}'\nduration ${videoDuration}\n${tailGapEntry}`);
+          let vCur='vi0', aCur='ai0';
+          for(let i=1;i<segFiles.length;i++){
+            const td=segFiles[i].transitionInDuration;
+            const vNext=i===segFiles.length-1?'vout':`vx${i}`;
+            const aNext=i===segFiles.length-1?'aout':`ax${i}`;
+            if(td>0){
+              const xfName=segFiles[i].transitionType==='crossfade'?'fade':segFiles[i].transitionType;
+              tFilters.push(`[${vCur}][vi${i}]xfade=transition=${xfName}:duration=${td}:offset=${segFiles[i].offset}[${vNext}]`);
+              tFilters.push(`[${aCur}][ai${i}]acrossfade=d=${td}:c1=tri:c2=tri[${aNext}]`);
+            }else{
+              tFilters.push(`[${vCur}][vi${i}]concat=n=2:v=1:a=0[${vNext}]`);
+              tFilters.push(`[${aCur}][ai${i}]concat=n=2:v=0:a=1[${aNext}]`);
+            }
+            vCur=vNext;aCur=aNext;
+          }
+          const v1Out=tailGapEntry?path.join(temporary,`v1-trans.${ext}`):joined;
+          tArgs.push('-filter_complex',tFilters.join(';'),'-map','[vout]','-map','[aout]',...transEncode,v1Out);
+          await runFfmpeg(tArgs,{start:50,end:58,durationSec:videoDuration,stage:'Rendering V1 transitions…'});
+          if(tailGapEntry){
+            await fs.writeFile(path.join(temporary,'concat.txt'),`file 'v1-trans.${ext}'\nduration ${videoDuration}\n${tailGapEntry}`);
+            await runFfmpeg(['-y','-v','error','-nostdin','-f','concat','-safe','1','-i',path.join(temporary,'concat.txt'),'-c','copy',joined]);
+          }
+        }else{
+          job.stage='Joining V1 clips…';
+          const concatEntries:string[]=[];
+          let cursor=0;
+          for(let i=0;i<layout.length;i++){
+            const item=layout[i];
+            const gapBefore=item.offset-cursor;
+            if(gapBefore>0.5/q.fps){
+              concatEntries.push((await makeGapSegment(`gap-in-${i}`,gapBefore)).entry);
+            }
+            concatEntries.push(`file 'clip-${i}.${ext}'\nduration ${item.duration}`);
+            cursor=item.offset+item.duration;
+          }
+          if(tailGapEntry)concatEntries.push(tailGapEntry);
+          await fs.writeFile(path.join(temporary,'concat.txt'),concatEntries.join('\n'));
           await runFfmpeg(['-y','-v','error','-nostdin','-f','concat','-safe','1','-i',path.join(temporary,'concat.txt'),'-c','copy',joined]);
         }
-      }else{
-        job.stage='Joining V1 clips…';
-        const concatEntries:string[]=[];
-        let cursor=0;
-        for(let i=0;i<layout.length;i++){
-          const item=layout[i];
-          const gapBefore=item.offset-cursor;
-          if(gapBefore>0.5/q.fps){
-            concatEntries.push((await makeGapSegment(`gap-in-${i}`,gapBefore)).entry);
-          }
-          concatEntries.push(`file 'clip-${i}.${ext}'\nduration ${item.duration}`);
-          cursor=item.offset+item.duration;
-        }
-        if(tailGapEntry)concatEntries.push(tailGapEntry);
-        await fs.writeFile(path.join(temporary,'concat.txt'),concatEntries.join('\n'));
-        await runFfmpeg(['-y','-v','error','-nostdin','-f','concat','-safe','1','-i',path.join(temporary,'concat.txt'),'-c','copy',joined]);
+        if(stages&&!job.controller.signal.aborted)await proxyCache.remember(stages.joined,joined).catch(()=>{});
       }
       job.progress=Math.max(job.progress,58);
       // Normalize the video stream independently before combining it with audio.
       const videoOnly=path.join(temporary,`video-only.${ext}`);
-      await runFfmpeg(['-y','-v','error','-nostdin','-i',joined,'-map','0:v:0','-c:v','copy',videoOnly]);
+      job.pictureReused=!!stages&&(hasOverlaysPass||hasTitlesPass)&&await proxyCache.restore(stages.composite,videoOnly);
+      if(!job.pictureReused)await runFfmpeg(['-y','-v','error','-nostdin','-i',joined,'-map','0:v:0','-c:v','copy',videoOnly]);
       // Multi-track Video Overlays (V2..V5 above V1) & Underlays (B1..B2 below V1)
       const overlays=(q.overlays||[]).filter(ov=>ov.offset<total+1e-6).sort((a,b)=>overlayTrackIndex(a)-overlayTrackIndex(b));
       const overlayAudioTracks:{file:string;offset:number;volume:number;fadeIn:number;fadeOut:number;span:number}[]=[];
-      const vEncode=hasTitlesPass?intermediateEncode.slice(0,prores?6:7):finalVideoEncode;
+      const vEncode=hasTitlesPass?intermediateEncode.slice(0,intermediateEncode.indexOf('-c:a')):finalVideoEncode;
       let compositedVideo=videoOnly;
+      const ovFiles:string[]=[];
       if(overlays.length){
-        const ovFiles:string[]=[];
         for(const [oi,ov] of overlays.entries()){
           if(job.controller.signal.aborted)throw new Error('Render canceled');
           const ovStartPct=58+Math.round((oi/overlays.length)*14);
@@ -395,11 +413,11 @@ export function installProductionExport(app:Express,d:Dependencies) {
           const info=JSON.parse((await run(ffprobe,['-v','error','-protocol_whitelist','file,pipe','-show_streams','-of','json',file],options)).stdout);
           const hasAudio=asset.kind==='video'&&info.streams?.some((s:any)=>s.codec_type==='audio');
           const aFades=hasAudio&&effectiveVolume>0?(fi>0?`afade=t=in:st=0:d=${fi},`:'')+(fo>0?`afade=t=out:st=${Math.max(0,ovDur-fo)}:d=${fo},`:''):'';
-          const ovKey=job.previewKey?createHash('sha256').update(JSON.stringify([speed>2?'proxy-v9-ov':'proxy-v8-ov',fingerprints[ov.assetId],ov.start,ov.end,effectiveVolume,speed,!!ov.flipX,!!ov.flipY,ov.scale??1,ov.x??0,ov.y??0,fi,fo,ovColorFilter,ov.motion||'none',ov.keyframes||null,width,height,q.fps])).digest('hex'):undefined;
+          const ovKey=job.previewKey?createHash('sha256').update(JSON.stringify([speed>2?'proxy-v9-ov':'proxy-v8-ov',fingerprints[ov.assetId],ov.start,ov.end,effectiveVolume,ov.audioPan??0,speed,!!ov.flipX,!!ov.flipY,ov.scale??1,ov.x??0,ov.y??0,fi,fo,ovColorFilter,ov.motion||'none',ov.keyframes||null,width,height,q.fps])).digest('hex'):undefined;
           if(!ovKey||!(await proxyCache.restore(ovKey,ovFile))){
             const ovArgs=['-y','-v','error','-nostdin',...(job.previewKey?['-threads','2','-filter_threads','2']:[]),...(asset.kind==='image'?['-loop','1']:['-ss',String(ov.start)]),'-t',String(sourceDuration),'-protocol_whitelist','file,pipe','-i',file];
             if(!hasAudio)ovArgs.push('-f','lavfi','-i','anullsrc=r=48000:cl=stereo');
-            ovArgs.push('-t',String(ovDur),'-vf',`trim=duration=${sourceDuration},`+canvas(even(width),even(height))+flips(ov)+ovTransform+`,setpts=(PTS-STARTPTS)/${speed},fps=${q.fps}:round=up:eof_action=pass,tpad=stop_mode=clone:stop_duration=1`+ovMotion+ovColorFilter,'-af',`${hasAudio?'atrim=duration='+sourceDuration+',asetpts=PTS-STARTPTS,'+tempo(speed)+aFades:''}volume=${effectiveVolume},apad`,'-map','0:v:0','-map',hasAudio?'0:a:0':'1:a:0',...intermediateEncode,...(job.previewKey?['-threads','2']:[]),ovFile);
+            ovArgs.push('-t',String(ovDur),'-vf',`trim=duration=${sourceDuration},`+canvas(even(width),even(height))+flips(ov)+ovTransform+`,${conformFilter(q.fps,speed)}`+ovMotion+ovColorFilter,'-af',`${hasAudio?'atrim=duration='+sourceDuration+',asetpts=PTS-STARTPTS,'+tempo(speed)+aFades:''}volume=${effectiveVolume}${panFilter(ov.audioPan)},apad`,'-map','0:v:0','-map',hasAudio?'0:a:0':'1:a:0',...intermediateEncode,...(job.previewKey?['-threads','2']:[]),ovFile);
             await runFfmpeg(ovArgs,{start:ovStartPct,end:ovEndPct,durationSec:ovDur,stage:`Rendering video layer ${oi+1}/${overlays.length}…`});
             if(ovKey&&!job.controller.signal.aborted)await proxyCache.remember(ovKey,ovFile).catch(()=>{});
           }
@@ -407,6 +425,8 @@ export function installProductionExport(app:Express,d:Dependencies) {
           ovFiles.push(ovFile);
           if(hasAudio&&effectiveVolume>0)overlayAudioTracks.push({file:ovFile,offset:ov.offset,volume:1,fadeIn:0,fadeOut:0,span:ovDur});
         }
+      }
+      if(overlays.length&&!job.pictureReused){
         const underlays=overlays.map((ov,oi)=>({ov,oi})).filter(({ov})=>overlayTrackIndex(ov)<0);
         const topOverlays=overlays.map((ov,oi)=>({ov,oi})).filter(({ov})=>overlayTrackIndex(ov)>=0);
         const compArgs=['-y','-v','error','-nostdin'];
@@ -458,7 +478,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
       job.progress=Math.max(job.progress,84);
       // T1 Title & Lyric Overlay Compositing
       const titles=(q.titles||[]).filter(t=>t.offset<total+1e-6);
-      if(titles.length){
+      if(titles.length&&!job.pictureReused){
         job.stage=`Rendering ${titles.length} title${titles.length>1?'s':''}…`;
         const renderedTitles:{title:(typeof titles)[number];file:string}[]=[];
         for(const [ti,t] of titles.entries()){
@@ -488,54 +508,16 @@ export function installProductionExport(app:Express,d:Dependencies) {
         }
       }
       job.progress=Math.max(job.progress,89);
-      const mixed=path.join(temporary,`final.${ext}`);const tracks=q.audio.filter(a=>!a.muted&&isTrackAudible('A'+(audioTrackIndex(a)+1),q.trackStates)&&a.offset<total);
-      const totalMixCount=tracks.length+overlayAudioTracks.length;
-      const useDuck=Boolean(q.audioMix?.duckMusicUnderVoice)&&tracks.some(a=>audioTrackIndex(a)===0)&&tracks.some(a=>audioTrackIndex(a)>=1);
-      const useLoudnorm=Boolean(q.audioMix?.normalizeLoudness);
-      if(totalMixCount){
-        const args=['-y','-v','error','-nostdin','-i',compositedVideo,'-i',joined];
-        const filters:string[]=[
-          `[1:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[v1a]`,
-        ];
-        const musicIdx:number[]=[], voiceIdx:number[]=[], ovAudioIdx:number[]=[];
-        let mixIdx=0;
-        for(const a of tracks){
-          const span=Math.max(0.01,a.end-a.start);
-          const afi=Math.min(span,Math.max(0,a.fadeIn??0)), afo=Math.min(span,Math.max(0,a.fadeOut??0));
-          const aFades=[afi>0?`afade=t=in:st=0:d=${afi}`:'',afo>0?`afade=t=out:st=${Math.max(0,span-afo)}:d=${afo}`:''].filter(Boolean).join(',');
-          const eq=audioEqFilter(a.eqPreset);
-          const delayMs=Math.max(0,Math.round(a.offset*1000));
-          const delayFilter=delayMs>0?`,adelay=${delayMs}:all=1`:'';
-          args.push('-ss',String(a.start),'-t',String(span),'-protocol_whitelist','file,pipe','-i',files.get(a.assetId)!);
-          filters.push(`[${mixIdx+2}:a]asetpts=PTS-STARTPTS,${aFades?aFades+',':''}${eq}volume=${a.volume},aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo${delayFilter}[track${mixIdx}]`);
-          if(audioTrackIndex(a)===0)musicIdx.push(mixIdx);else voiceIdx.push(mixIdx);
-          mixIdx++;
-        }
-        for(const ovAudio of overlayAudioTracks){
-          const delayMs=Math.max(0,Math.round(ovAudio.offset*1000));
-          const delayFilter=delayMs>0?`,adelay=${delayMs}:all=1`:'';
-          args.push('-i',ovAudio.file);
-          filters.push(`[${mixIdx+2}:a]asetpts=PTS-STARTPTS,volume=${ovAudio.volume},aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo${delayFilter}[track${mixIdx}]`);
-          ovAudioIdx.push(mixIdx);
-          mixIdx++;
-        }
-        const ln=useLoudnorm?',loudnorm=I=-14:TP=-1.5:LRA=11':'';
-        if(useDuck){
-          filters.push(musicIdx.length>1?`${musicIdx.map(i=>`[track${i}]`).join('')}amix=inputs=${musicIdx.length}:duration=longest:dropout_transition=0:normalize=0[musicRaw]`:`[track${musicIdx[0]}]acopy[musicRaw]`);
-          filters.push(voiceIdx.length>1?`${voiceIdx.map(i=>`[track${i}]`).join('')}amix=inputs=${voiceIdx.length}:duration=longest:dropout_transition=0:normalize=0[voiceRaw]`:`[track${voiceIdx[0]}]acopy[voiceRaw]`);
-          filters.push(`[voiceRaw]apad,atrim=0:${total},asplit=2[voiceSC][voiceMix]`);
-          filters.push('[musicRaw][voiceSC]sidechaincompress=threshold=0.04:ratio=6:attack=40:release=350:level_sc=1[musicDucked]');
-          const ovTags=ovAudioIdx.map(i=>`[track${i}]`).join('');
-          filters.push(`[v1a][musicDucked][voiceMix]${ovTags}amix=inputs=${3+ovAudioIdx.length}:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95:level=false:latency=1${ln}[audio]`);
-        }else{
-          filters.push(`[v1a]${Array.from({length:totalMixCount},(_,i)=>`[track${i}]`).join('')}amix=inputs=${totalMixCount+1}:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95:level=false:latency=1${ln}[audio]`);
-        }
-        args.push('-filter_complex',filters.join(';'),'-map','0:v','-map','[audio]','-c:v','copy','-c:a',audioCodec,'-ar','48000','-ac','2','-t',String(total),'-movflags','+faststart',mixed);
-        await runFfmpeg(args,{start:89,end:96,durationSec:total,stage:`Mixing ${totalMixCount+1} audio track${totalMixCount>0?'s':''}…`});
-      }else if(useLoudnorm){
-        await runFfmpeg(['-y','-v','error','-nostdin','-i',compositedVideo,'-i',joined,'-map','0:v:0','-map','1:a:0','-c:v','copy','-af','loudnorm=I=-14:TP=-1.5:LRA=11','-c:a',audioCodec,'-t',String(total),'-movflags','+faststart',mixed],{start:89,end:96,durationSec:total,stage:'Normalizing audio loudness…'});
-      }else await runFfmpeg(['-y','-v','error','-nostdin','-i',compositedVideo,'-i',joined,'-map','0:v:0','-map','1:a:0','-c:v','copy','-c:a',audioCodec,'-ar','48000','-ac','2','-t',String(total),'-movflags','+faststart',mixed],{start:89,end:96,durationSec:total,stage:'Muxing final video…'});
-      job.progress=Math.max(job.progress,96);
+      if(stages&&!job.pictureReused&&compositedVideo!==videoOnly&&!job.controller.signal.aborted)
+        await proxyCache.remember(stages.composite,compositedVideo).catch(()=>{});
+      const mixed=path.join(temporary,`final.${ext}`);
+      const {duck,mix}=planTimelineAudio(q,files,overlayAudioTracks,total,temporary);
+      const common=['-y','-v','error','-nostdin'];
+      if(duck.length)await runFfmpeg([...common,...duck],
+        {start:89,end:92,durationSec:total,stage:'Ducking music…',watchAudio:true});
+      await runFfmpeg([...common,'-i',compositedVideo,'-i',joined,...mix,'-c:v','copy','-c:a',audioCodec,
+        '-ar','48000','-ac','2','-t',String(total),'-movflags','+faststart',mixed],
+        {start:duck.length?92:89,end:96,durationSec:total,stage:'Mixing timeline audio…',watchAudio:true});
       verifying=true;
       job.stage='Verifying & saving…';
       const info=JSON.parse((await run(ffprobe,['-v','error','-show_entries','format=duration:stream=codec_type,width,height,duration','-of','json',mixed],options)).stdout);
@@ -547,8 +529,6 @@ export function installProductionExport(app:Express,d:Dependencies) {
         if(job.controller.signal.aborted)throw new Error('Preview canceled');
         job.previewDir=await fs.mkdtemp(path.join(d.scratch??os.tmpdir(),'studio-preview-'));
         await fs.copyFile(mixed,path.join(job.previewDir,'preview.mp4'));
-        job.url=`/api/projects/${job.projectId}/sequence/export/${job.id}/media`;
-        if(d.scratch)job.nativePreviewUrl=`/desktop-preview/${path.basename(d.scratch)}/${path.basename(job.previewDir)}/preview.mp4`;
         job.previewBytes=(await fs.stat(path.join(job.previewDir,'preview.mp4'))).size;
         job.clipDurations=q.clips.map(c=>clipDuration(c,q.fps));
         for(const [i] of q.clips.entries()){
@@ -556,7 +536,9 @@ export function installProductionExport(app:Express,d:Dependencies) {
           await fs.copyFile(source,target,fs.constants.COPYFILE_FICLONE);
           job.previewBytes+=(await fs.stat(target)).size;
         }
-        job.lastUsedAt=Date.now();job.status='completed';job.progress=100;job.stage='Ready';void prunePreviews(job.id);return;
+        await renderedCache?.remember(job.previewKey,job.previewDir,{recipeSignature:job.recipeSignature!,renderedDuration:videoDuration,clipDurations:job.clipDurations}).catch(()=>{});
+        if(job.controller.signal.aborted)throw new Error('Preview canceled');
+        attachPreview(job);void prunePreviews(job.id);return;
       }
       await d.lock(job.projectId,async()=>{
         if(job.controller.signal.aborted)throw new Error('Export canceled');
@@ -579,7 +561,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
       });
       job.status='completed';job.progress=100;job.stage='Completed';
     }catch(e:any){
-      if(accelerated&&!verifying&&!job.controller.signal.aborted){
+      if(accelerated&&e.code!=='AUDIO_STALL'&&!verifying&&!job.controller.signal.aborted){
         // Rebuild every segment with the same codec before concat. No output was published.
         job.hardware=false;job.encoder='libx264 (fallback)';job.progress=0;
         await render(job,saved,temporary);
@@ -587,7 +569,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
       }
       job.status=job.controller.signal.aborted?'canceled':'failed';
       job.stage=job.status==='canceled'?'Canceled':'Failed';
-      job.error=e.code==='ENOENT'?'FFmpeg / ffprobe unavailable. Install them or configure FFMPEG_PATH and FFPROBE_PATH.':job.status==='canceled'?'Export canceled; no partial output was added.':'Local render failed. Check media decoding and FFmpeg availability; no partial output was added.';
+      job.error=e.code==='AUDIO_STALL'?e.message+' Audio processing stopped advancing. Retry the render.':e.code==='ENOENT'?'FFmpeg / ffprobe unavailable. Install them or configure FFMPEG_PATH and FFPROBE_PATH.':job.status==='canceled'?'Export canceled; no partial output was added.':'Local render failed. Check media decoding and FFmpeg availability; no partial output was added.';
     }
     finally{killChildHard(job.activeChild);job.activeChild=undefined;await fs.rm(temporary,{recursive:true,force:true});if(job.previewDir&&job.status!=='completed'){await fs.rm(job.previewDir,{recursive:true,force:true});job.previewDir=undefined;}}
   };
@@ -599,20 +581,34 @@ export function installProductionExport(app:Express,d:Dependencies) {
     if(isPreview&&!req.body?.sequence)throw new Error('Preview requires a sequence');
     const profile=isPreview?'standard':req.body?.profile??'standard';
     if(profile!=='standard'&&profile!=='high'&&profile!=='prores-lt')throw new Error('Invalid export profile');
-    for(const [key,value] of jobs){if(value.previewKey && value.status!=='rendering' && Date.now()-(value.lastUsedAt||value.createdAt||0)>3600000){jobs.delete(key);previewExtractors.delete(key);if(value.previewDir)await fs.rm(value.previewDir,{recursive:true,force:true});}}
+    for(const [key,value] of jobs){if(value.previewKey && value.status!=='rendering' && (!renderedCache||value.status!=='completed') && Date.now()-(value.lastUsedAt||value.createdAt||0)>3600000){jobs.delete(key);previewExtractors.delete(key);if(value.previewDir)await fs.rm(value.previewDir,{recursive:true,force:true});}}
     const temporary=await fs.mkdtemp(path.join(d.scratch??os.tmpdir(),'studio-render-'));
     let job:ExportJob|undefined,cached:ExportJob|undefined;
     try{
-      const saved=await snapshot(id,req.body?.revision,temporary,isPreview?req.body.sequence:undefined,(studio,fingerprints)=>{
+      const saved=await snapshot(id,req.body?.revision,temporary,isPreview?req.body.sequence:undefined,async(studio,fingerprints)=>{
         const recipe=previewRecipe(studio.sequence);
         const referenced=Object.fromEntries(Object.keys(fingerprints).sort().map(key=>[key,fingerprints[key]]));
         const previewKey=isPreview?createHash('sha256').update(JSON.stringify([sequencePreviewProtocol,id,recipe,referenced,d.scratch&&process.platform==='darwin'?720:360])).digest('hex'):undefined;
         const active=()=>[...jobs.values()].filter(j=>j.status==='rendering'&&!j.controller.signal.aborted);
         cached=previewKey?[...jobs.values()].find(j=>j.projectId===id&&j.previewKey===previewKey&&!j.controller.signal.aborted&&['rendering','completed'].includes(j.status)):undefined;
+        if(cached?.status==='completed'&&(!cached.previewDir||!(await fs.stat(path.join(cached.previewDir,'preview.mp4')).catch(()=>null))?.isFile())){
+          jobs.delete(cached.id);previewExtractors.delete(cached.id);cached=undefined;
+        }
         if(cached)return false;
+        if(previewKey&&renderedCache){
+          const sequence=studio.sequence;
+          const signature=previewRecipeSignature(sequence);
+          const previewDir=await fs.mkdtemp(path.join(d.scratch??os.tmpdir(),'studio-preview-'));
+          const restored=await renderedCache.restore(previewKey,previewDir,{recipeSignature:signature,renderedDuration:timelineTotalDuration(sequence),clipDurations:sequence.clips.map(c=>clipDuration(c,sequence.fps))});
+          if(restored&&previewDurationMatches(restored.renderedDuration,timelineTotalDuration(sequence),sequence.fps)){
+            cached={id:randomUUID(),projectId:id,status:'completed',progress:100,profile,previewKey,previewProtocol:sequencePreviewProtocol,recipeSignature:signature,createdAt:Date.now(),controller:new AbortController(),previewDir,...restored};
+            attachPreview(cached);jobs.set(cached.id,cached);void prunePreviews(cached.id);return false;
+          }
+          await fs.rm(previewDir,{recursive:true,force:true});
+        }
         // A final export always takes priority over expendable previews in its project.
         if(!isPreview)for(const existing of active())if(existing.projectId===id&&existing.previewKey){existing.controller.abort();killChildHard(existing.activeChild);}
-        if(active().length>=2||active().some(j=>j.projectId===id))throw Object.assign(new Error('A local render is already running. Wait or cancel it first.'),{status:409});
+        if(active().length>=2||active().some(j=>j.projectId===id))throw Object.assign(new Error('A local render is already running. Wait or cancel it first.'),{status:409,retryAfter:2});
         job={hardware:process.env.MEDIAKIE_DESKTOP==='1'&&!isPreview&&profile!=='prores-lt'&&req.body?.hardware===true,id:randomUUID(),projectId:id,status:'rendering',progress:0,stage:'Starting render…',profile,previewKey,previewProtocol:isPreview?sequencePreviewProtocol:undefined,recipeSignature:isPreview?previewRecipeSignature(studio.sequence):undefined,createdAt:Date.now(),controller:new AbortController()};
         jobs.set(job.id,job);return true;
       });
@@ -644,7 +640,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
   app.get('/api/projects/:projectId/sequence/export/:jobId/media',route(async(req,res,id)=>{
     const job=jobs.get(req.params.jobId);
     if(!job||job.projectId!==id||job.status!=='completed'||!job.previewDir)throw Object.assign(new Error('Preview unavailable. Build preview again.'),{status:404});
-    if(Date.now()-(job.lastUsedAt||job.createdAt||0)>3600000){jobs.delete(job.id);previewExtractors.delete(job.id);await fs.rm(job.previewDir,{recursive:true,force:true});throw Object.assign(new Error('Preview expired. Build preview again.'),{status:410});}
+    if(!renderedCache&&Date.now()-(job.lastUsedAt||job.createdAt||0)>3600000){jobs.delete(job.id);previewExtractors.delete(job.id);await fs.rm(job.previewDir,{recursive:true,force:true});throw Object.assign(new Error('Preview expired. Build preview again.'),{status:410});}
     job.lastUsedAt=Date.now();res.setHeader('Cache-Control','private, max-age=3600');res.sendFile(path.join(job.previewDir,'preview.mp4'));
   }));
   app.get('/api/projects/:projectId/sequence/export/:jobId/frame',route(async(req,res,id)=>{

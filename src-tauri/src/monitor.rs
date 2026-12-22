@@ -129,6 +129,7 @@ fn media(root: &Path, url: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 extern "C" {
+    fn mkMixPeak(channel: i32) -> f32;
     fn mk_is_muted() -> i32;
     fn mk_profile(values: *mut f64);
     fn mk_dropped_frames() -> i64;
@@ -158,6 +159,52 @@ pub fn monitor(
         .to_owned();
     if op != "open" && *owner != token {
         return Err("Superseded monitor".into());
+    }
+    if op == "open" || op == "mix" {
+        if op == "mix" || message.get("stems").is_some() {
+            let values = message["controls"]["values"]
+                .as_array()
+                .ok_or("Missing controls")?;
+            if values.len() > 1000
+                || values.iter().any(|v| {
+                    !v[0].as_f64().is_some_and(|g| (0.0..=2.0).contains(&g))
+                        || !v[1].as_f64().is_some_and(|p| (-100.0..=100.0).contains(&p))
+                })
+            {
+                return Err("Invalid mixer controls".into());
+            }
+            if op == "open" {
+                let count = values.len();
+                let stems = message["stems"].as_array_mut().ok_or("Invalid stems")?;
+                if stems.len() != count {
+                    return Err("Unmatched stems".into());
+                }
+                for stem in stems {
+                    for name in ["offset", "fadeIn", "fadeOut", "incoming", "outgoing", "bus"] {
+                        if !stem[name]
+                            .as_f64()
+                            .is_some_and(|n| (0.0..=86400.0).contains(&n))
+                        {
+                            return Err("Invalid mixer timing".into());
+                        }
+                    }
+                    let mut entry = json!({"offset":stem["offset"],"fadeIn":stem["fadeIn"],"fadeOut":stem["fadeOut"],
+                        "incoming":stem["incoming"],"outgoing":stem["outgoing"],"bus":stem["bus"]});
+                    if let Some(key) = stem["key"].as_str() {
+                        let hash = key.strip_suffix(".pcm").ok_or("Invalid stem")?;
+                        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                            return Err("Invalid stem key".into());
+                        }
+                        let path = state.data.join("desktop-audio").join(key);
+                        if !path.is_file() || path.canonicalize().ok().as_ref() != Some(&path) {
+                            return Err("Missing stem".into());
+                        }
+                        entry["pcm"] = json!(path);
+                    }
+                    *stem = entry;
+                }
+            }
+        }
     }
     let number = |name: &str| {
         message[name]
@@ -237,8 +284,19 @@ pub fn monitor(
                 return Err("Invalid time".into());
             }
         }
+        "gains" => {
+            let gains = message["values"].as_array().ok_or("Invalid gain list")?;
+            if gains.is_empty()
+                || gains.len() > 300
+                || gains
+                    .iter()
+                    .any(|v| !v.as_f64().is_some_and(|g| (0.0..=1.0).contains(&g)))
+            {
+                return Err("Invalid mixer gain".into());
+            }
+        }
         "mute" if message["muted"].is_boolean() => {}
-        "play" | "pause" | "status" => {}
+        "play" | "pause" | "status" | "mix" => {}
         "close" => owner.clear(),
         _ => return Err("Unknown monitor operation".into()),
     }
@@ -286,6 +344,9 @@ pub fn monitor(
     } else {
         json!({"time":time,"pts":pts})
     };
+    if state.smoke && op == "status" {
+        response["peaks"] = json!(unsafe { [mkMixPeak(0), mkMixPeak(1)] });
+    }
     if probe {
         response["muted"] = json!(unsafe { mk_is_muted() } != 0);
     }

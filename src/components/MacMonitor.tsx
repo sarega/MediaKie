@@ -3,8 +3,11 @@ import { macMonitor } from '../models/macMonitor';
 type Props = {
   guide?: boolean;
   rendered?: boolean;
+  fullscreen?: boolean;
   muted?: boolean;
   recipe: string;
+  mixer?:{stems:string;controls:string};
+  gains?: string;
   ratio: string;
   duration: number;
   fps: number;
@@ -31,6 +34,8 @@ export function MacMonitor(props: Props) {
       muted = false,
       playing = false,
       recipe = '',
+      stems = '',controls = '',
+      gains = '',
       position = -1,
       rect = '',
       timer = 0,
@@ -50,6 +55,17 @@ export function MacMonitor(props: Props) {
         .then(async () => {
           if (closed || generation !== epoch || ((op === 'seek' || op === 'status') && request !== seekId)) return;
           if (op === 'open') {
+            if(data.stems){
+              preparing=new AbortController();
+              try {
+                const response=await fetch('/api/desktop/retime',{method:'POST',headers:{'Content-Type':'application/json'},
+                  body:JSON.stringify({entries:data.stems,mixer:true}),signal:preparing.signal});
+                if(!response.ok)throw Error('Mixer preparation failed');
+                const {keys}=await response.json();
+                if(closed||generation!==epoch)return;
+                (data.stems as any[]).forEach((stem,i)=>stem.key=keys[i]);
+              }finally{preparing=undefined;}
+            }
             const changed = (data.clips as any[]).filter((c) => c.audible && c.style && c.style.rate !== 1);
             if (changed.length) {
               if (opened) {
@@ -105,6 +121,7 @@ export function MacMonitor(props: Props) {
               sync.current();
             }
           }
+          if (state.peaks) view.dataset.peaks=JSON.stringify(state.peaks);
           if (probe && op === 'status') view.dataset.muted = String(state.muted);
           if (op === 'status' && state.pts >= 0 && view.isConnected) {
             if (transportProbe) {
@@ -183,7 +200,7 @@ export function MacMonitor(props: Props) {
       const p = current.current;
       const explicitSeek = seekRevision !== p.seekRevision;
       seekRevision = p.seekRevision;
-      if (p.recipe !== recipe) {
+      if (p.recipe !== recipe || stems!==(p.mixer?.stems??'')) {
         preparing?.abort();
         epoch++;
         recipe = p.recipe;
@@ -193,7 +210,18 @@ export function MacMonitor(props: Props) {
         rect = '';
         stalled = 0;
         muted = false;
-        send('open', { clips: JSON.parse(recipe) });
+        gains = p.gains ?? '';
+        const clips = JSON.parse(recipe);
+        if (gains) JSON.parse(gains).forEach((gain:number,i:number)=>{clips[i].style.gain=gain;});
+        stems=p.mixer?.stems??'';
+        controls=p.mixer?.controls??'';
+        send('open', { clips,...(stems&&stems!=='[]'?{stems:JSON.parse(stems),controls:JSON.parse(controls)}:{}) });
+      } else if(p.mixer&&controls!==p.mixer.controls&&stems!=='[]'){
+        controls=p.mixer.controls;
+        send('mix',{controls:JSON.parse(controls)});
+      } else if (p.gains && p.gains !== gains) {
+        gains = p.gains;
+        send('gains', {values:JSON.parse(gains)});
       }
       if (muted !== !!p.muted) {
         muted = !!p.muted;
@@ -237,7 +265,7 @@ export function MacMonitor(props: Props) {
       // startup, poll the playback clock at transport frequency rather than
       // copying decoded pixels and updating React for every native status.
       const frameProbe = transportProbe || !!(window as any).previewFullscreenTest || !!(window as any).mkFrameProbe;
-      const clockOnly = !!current.current.rendered && playing && !starting && !frameProbe;
+      const clockOnly = !!(current.current.rendered || current.current.fullscreen) && playing && !starting && !frameProbe;
       if (view.dataset.clockOnly !== String(clockOnly)) view.dataset.clockOnly = String(clockOnly);
       if (playing || !view.dataset.pts || transportProbe) send('status', clockOnly ? { clockOnly: true } : {});
       await tail;
@@ -254,7 +282,7 @@ export function MacMonitor(props: Props) {
   }, []);
   useLayoutEffect(() => {
     sync.current();
-  }, [props.recipe, props.playing, props.time, props.seekRevision, props.ratio, props.muted]);
+  }, [props.recipe, props.gains, props.mixer?.controls,props.mixer?.stems, props.playing, props.time, props.seekRevision, props.ratio, props.muted]);
   if (props.guide) return <div hidden ref={panel} data-testid="mac-guide-monitor" />;
   return <div ref={panel} data-testid="mac-monitor" className="h-full w-full bg-black" />;
 }

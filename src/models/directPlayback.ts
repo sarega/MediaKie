@@ -22,7 +22,7 @@ export interface PlaybackLayer {
   outgoing: number;
   outType?: string;
 }
-export function directPlaybackPlan(q: ProductionSequence, assets: ProductionAsset[]) {
+export function directPlaybackPlan(q: ProductionSequence, assets: ProductionAsset[], retainSilent=false) {
   const map = new Map(assets.map((a) => [a.id, a]));
   const layers: PlaybackLayer[] = [];
   let fallback = '';
@@ -99,7 +99,7 @@ export function directPlaybackPlan(q: ProductionSequence, assets: ProductionAsse
   }
   for (const c of q.audio) {
     const key = 'A' + (audioTrackIndex(c) + 1);
-    if (c.muted || !isTrackAudible(key, q.trackStates)) continue;
+    if (!retainSilent && (c.muted || !isTrackAudible(key, q.trackStates))) continue;
     if (c.eqPreset && c.eqPreset !== 'flat') fallback = 'Audio EQ';
     add(c, c.offset, c.end - c.start, key, 0);
   }

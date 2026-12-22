@@ -2,7 +2,9 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=native/monitor.m");
         println!("cargo:rerun-if-changed=native/compositor.m");
+        println!("cargo:rerun-if-changed=native/timeline-mixer.m");
         cc::Build::new()
+            .file("native/timeline-mixer.m")
             .file("native/monitor.m")
             .file("native/compositor.m")
             .flag("-fobjc-arc")

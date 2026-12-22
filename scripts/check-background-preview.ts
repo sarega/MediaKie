@@ -24,7 +24,8 @@ try{
  data.studio!.sequence=seq;
  const handlers=new Map<string,Function>();
  const app={locals:{},post:(routes:string|string[],handler:Function)=>{for(const r of Array.isArray(routes)?routes:[routes])handlers.set('POST '+r,handler);},get:(r:string,handler:Function)=>handlers.set('GET '+r,handler)};
- installProductionExport(app as any,{projectId:x=>x==='test'?'test':null,libraryDir:()=>library,libraryUrl:(_id,file)=>'/library/'+file,resolveFile:url=>path.join(library,path.basename(url)),lock:async(_id,task)=>task(),reconcile:async()=>data,write:async(_id,next)=>{data=next;}});
+ const startService=()=>installProductionExport(app as any,{cacheDir:path.join(root,'persistent-cache'),projectId:x=>x==='test'?'test':null,libraryDir:()=>library,libraryUrl:(_id,file)=>'/library/'+file,resolveFile:url=>path.join(library,path.basename(url)),lock:async(_id,task)=>task(),reconcile:async()=>data,write:async(_id,next)=>{data=next;}});
+ startService();
  const call=async(method:string,route:string,body:any={},jobId?:string,query:any={})=>{
   const handler=handlers.get(method+' /api/projects/:projectId/sequence/'+route)!;
   let status=200,result:any;
@@ -64,10 +65,18 @@ try{
  const locked={...seq,clips:seq.clips.map(c=>({...c,id:c.id+'-new',locked:true}))};
  assert.deepEqual(previewRecipe(seq),previewRecipe(locked));
  const reused=await requestPreview(locked);assert.equal(reused.status,200);assert.equal(reused.body.id,initial.id,'Saving or locking must not re-render preview');
+ const originalBytes=await fs.readFile(media.body);
+ await fs.rm(path.dirname(media.body),{recursive:true,force:true});
+ startService(); // A new service has no in-memory jobs or clip-cache index.
+ const restored=await requestPreview(locked);assert.equal(restored.status,200);assert.equal(restored.body.status,'completed');
+ assert.notEqual(restored.body.id,initial.id,'Restored preview has a new session job');
+ const restoredMedia=await call('GET','export/:jobId/media',{},restored.body.id);
+ assert.deepEqual(await fs.readFile(restoredMedia.body),originalBytes,'Completed preview survives a service restart');
+ assert.equal((await call('GET','export/:jobId/clip-frame',{},restored.body.id,{clip:'1',time:'0'})).status,200,'Restored preview keeps clip-frame access');
  const changed={...seq,clips:[{...seq.clips[0],start:0.5},seq.clips[1]]};
  const edit=await requestPreview(changed);assert.equal(edit.status,202);const result=await wait(edit.body.id);
  assert.equal(result.status,'completed',JSON.stringify(result));assert.equal(result.proxyHits,1);assert.equal(result.proxyMisses,1);
- assert.equal((await requestPreview(seq)).body.id,initial.id,'Undo returns to cached preview');
+ assert.equal((await requestPreview(seq)).body.id,restored.body.id,'Undo returns to cached preview');
  // Source contents are part of cache identity, even at the same asset URL.
  await run(binary,['-v','error','-f','lavfi','-i','color=red:s=160x90:r=24:d=10.041667','-pix_fmt','yuv420p','-y',path.join(library,'black.mp4')]);
  const refreshed=await requestPreview(seq);assert.equal(refreshed.status,202);const updated=await wait(refreshed.body.id);
@@ -249,6 +258,41 @@ try{
  if(process.platform==='darwin')assert.ok((await maxChannelAt(0.85))>150,'During T1 title window must render crisp bright text pixels');
  assert.ok((await maxChannelAt(1.6))<25,'After T1 title window must return black');
  console.log('Phase 4 FFmpeg: zoom-in motion, Thai+English T1 title overlay, EQ + sidechain ducking + loudnorm passed.');
+ const leftMix={...p4Seq,overlays:[{...p4Seq.clips[0],id:'overlay-pan',offset:0,opacity:0.2,volume:0,track:0}],audioMix:{duckMusicUnderVoice:true},audio:p4Seq.audio.map(c=>({...c,audioPan:-100}))};
+ const leftJob=await wait((await requestPreview(leftMix)).body.id);
+ assert.equal(leftJob.status,'completed');
+ const leftMedia=(await call('GET','export/:jobId/media',{},leftJob.id)).body;
+ const samples=(await run(binary,['-v','error','-i',leftMedia,'-map','0:a','-f','f32le','-'],{encoding:'buffer'})).stdout;
+ let left=0,right=0;
+ for(let i=0;i+7<samples.length;i+=8){left+=samples.readFloatLE(i)**2;right+=samples.readFloatLE(i+4)**2;}
+ assert.ok(left>1&&right<left*.0001,'Hard-left pan must survive EQ, duck and final encoding');
+ const audioEdit={...p4Seq,audio:p4Seq.audio.map(a=>({...a,volume:0.15}))};
+ startService();
+ const changedMix=await wait((await requestPreview(audioEdit)).body.id);
+ assert.equal(changedMix.status,'completed');
+ assert.equal(changedMix.baseReused,true);
+ if(process.platform==='darwin')assert.equal(changedMix.pictureReused,true,'Audio edits reuse composited titles after restart');
+ const titleEdit={...audioEdit,titles:audioEdit.titles.map(t=>({...t,text:'Changed'}))};
+ const changedTitle=await wait((await requestPreview(titleEdit)).body.id);
+ assert.equal(changedTitle.status,'completed');
+ assert.equal(changedTitle.baseReused,true);
+ assert.equal(changedTitle.pictureReused,false);
+ const rates=[24,25,30,60];
+ for(const fps of rates){
+   const id='fps'+fps;
+   await run(binary,['-v','error','-f','lavfi','-i',`testsrc2=s=160x90:r=${fps}:duration=1`,'-c:v','libx264',path.join(library,id+'.mp4')]);
+   data.assets.push({...data.assets[0],id,url:'/library/'+id+'.mp4',metadata:{duration:1,fps}});
+ }
+ for(const fps of [24,25,30] as const){
+   const multi={...seq,fps,clips:rates.map(rate=>({...seq.clips[0],id:'c'+rate,assetId:'fps'+rate,end:1}))};
+   const rendered=await wait((await requestPreview(multi)).body.id);
+   assert.equal(rendered.status,'completed');
+   const file=(await call('GET','export/:jobId/media',{},rendered.id)).body;
+   const frames=JSON.parse((await run(probe,['-v','error','-select_streams','v:0','-show_entries','frame=best_effort_timestamp_time','-of','json',file])).stdout).frames;
+   assert.equal(frames.length,4*fps);
+   frames.forEach((f:any,i:number)=>assert.ok(Math.abs(Number(f.best_effort_timestamp_time)-i/fps)<1e-5));
+ }
+ console.log('Independent audio, title invalidation and mixed 24/25/30/60 fps to 24/25/30 passed.');
  // Transform Keyframe animation: white clip at scale 0.6 moves from x=-35% at t=0 to x=+35% at t=2s.
  const kfSeq={...seq,clips:[{id:'kf-anim',assetId:'white',start:0,end:2,volume:1,keyframes:[{time:0,scale:0.6,x:-35,y:0},{time:2,scale:0.6,x:35,y:0}]}]};
  const kfJob=await requestPreview(kfSeq);assert.equal(kfJob.status,202);

@@ -1,0 +1,146 @@
+{
+  "date": "2026-12-22",
+  "platform": "macOS",
+  "protocol": 11,
+  "nativeTransport": {
+    "openToFrame": {
+      "n": 20,
+      "median": 187,
+      "p95": 202
+    },
+    "playToFrame": {
+      "n": 20,
+      "median": 151.9999999999991,
+      "p95": 162
+    },
+    "firstVideoPTS": {
+      "n": 20,
+      "median": 0.033333333333333326,
+      "p95": 0.03333333333333344
+    },
+    "resumeToFrame": {
+      "n": 20,
+      "median": 53.99999999999909,
+      "p95": 57
+    },
+    "seek": {
+      "n": 200,
+      "median": 44,
+      "p95": 82
+    },
+    "deltaFrames": {
+      "n": 200,
+      "median": 0,
+      "p95": 0
+    }
+  },
+  "editor": {
+    "nativeInline": {
+      "changes": 168,
+      "unobservedPtsFrames": 0,
+      "advancedSeconds": 7,
+      "viewport": [
+        1440,
+        847
+      ],
+      "panelWidth": 1152,
+      "panelHeight": 444
+    },
+    "nativeFullscreen": {
+      "changes": 168,
+      "unobservedPtsFrames": 0,
+      "advancedSeconds": 6.999999999999999,
+      "viewport": [
+        1440,
+        900
+      ],
+      "panelWidth": 1440,
+      "panelHeight": 900
+    },
+    "mixedTimeline": {
+      "fps": 24,
+      "videoClips": 20,
+      "overlays": 2,
+      "audioClips": 2
+    },
+    "previewResolution": [
+      1280,
+      720
+    ],
+    "nativePlaybackKeptThroughFullscreen": true,
+    "liveAudioBeds": true,
+    "nativeUnsupportedEffect": true,
+    "clockOnlyAdvanced": 1.7916666666666998,
+    "summary": {
+      "backendReady": {
+        "n": 2,
+        "median": 3343,
+        "p95": 3343,
+        "max": 3343
+      },
+      "clipHits": {
+        "n": 2,
+        "median": 16,
+        "p95": 16,
+        "max": 16
+      },
+      "clipMisses": {
+        "n": 2,
+        "median": 4,
+        "p95": 4,
+        "max": 4
+      },
+      "nativeInlinePtsDelta": {
+        "n": 168,
+        "median": 41.667,
+        "p95": 41.667,
+        "max": 41.667
+      },
+      "nativeFullscreenPtsDelta": {
+        "n": 168,
+        "median": 41.667,
+        "p95": 41.667,
+        "max": 41.667
+      },
+      "inlineInterval": {
+        "n": 158,
+        "median": 49,
+        "p95": 51,
+        "max": 60
+      },
+      "fullscreenInterval": {
+        "n": 159,
+        "median": 49,
+        "p95": 51,
+        "max": 399
+      }
+    },
+    "liveGainUpdates": true
+  },
+  "isolatedProject": {
+    "videoClips": 21,
+    "audioClips": 9,
+    "titles": 1,
+    "duckMusicUnderVoice": true,
+    "sourceFps": 30,
+    "preview": "1280x720",
+    "runs": [
+      {
+        "fps": 30,
+        "coldMs": 25495,
+        "restoreMs": 15,
+        "audioEditMs": 7767,
+        "frames": 5278,
+        "irregularPtsIntervals": 0
+      },
+      {
+        "fps": 24,
+        "coldMs": 25461,
+        "restoreMs": 11,
+        "audioEditMs": 8358,
+        "frames": 4223,
+        "irregularPtsIntervals": 0
+      }
+    ]
+  }
+}
