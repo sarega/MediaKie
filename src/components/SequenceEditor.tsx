@@ -98,6 +98,17 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const [libraryOpen,setLibraryOpen]=useState(()=>{try{return localStorage.getItem('mediakie-editor-library-collapsed')!=='1';}catch{return true;}});
   const [outputOpen,setOutputOpen]=useState(false);
   const [moreOpen,setMoreOpen]=useState(false);
+  const [previewSettingsOpen,setPreviewSettingsOpen]=useState(false);
+  const previewSettingsRef=useRef<HTMLDivElement>(null);
+  const previewSettingsButton=useRef<HTMLButtonElement>(null);
+  useEffect(()=>{
+    if(!previewSettingsOpen)return;
+    const closeOutside=(event:PointerEvent)=>{if(!previewSettingsRef.current?.contains(event.target as Node))setPreviewSettingsOpen(false);};
+    const closeOnEscape=(event:KeyboardEvent)=>{if(event.key==='Escape'){setPreviewSettingsOpen(false);previewSettingsButton.current?.focus();}};
+    window.addEventListener('pointerdown',closeOutside);
+    window.addEventListener('keydown',closeOnEscape);
+    return()=>{window.removeEventListener('pointerdown',closeOutside);window.removeEventListener('keydown',closeOnEscape);};
+  },[previewSettingsOpen]);
   const headerControlsRef=useRef<HTMLDivElement>(null);
   useEffect(()=>{
     if(!outputOpen&&!moreOpen)return;
@@ -550,7 +561,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     const tracks=editorRoot.current?.querySelector<HTMLElement>('[data-testid="timeline-track-viewport"]');
     const panels=Array.from<HTMLElement,number>(editorRoot.current?.querySelectorAll<HTMLElement>('[data-testid="editor-library-panel"] .studio-scroll, [data-testid="editor-inspector-panel"] .studio-scroll')??[],panel=>panel.scrollTop);
     timelinePosition.current={left:timelineScroll.current?.scrollLeft??0,top:tracks?.scrollTop??0,panels};
-    setContextMenu(null);setOutputOpen(false);setMoreOpen(false);setCanvasEditMode(false);
+    setContextMenu(null);setOutputOpen(false);setMoreOpen(false);setPreviewSettingsOpen(false);setCanvasEditMode(false);
     if(libraryPreview||previewMode==='source'){sourcePlayer.current?.pause();setLibraryPreview(null);setPreviewMode('timeline');}
     setPreviewFullscreen(true);
     // Keep the same player mounted. The desktop host owns its native window;
@@ -1731,6 +1742,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         Array.from(document.querySelectorAll('[aria-modal="true"], dialog[open]')).some(dialog=>!dialog.closest('[hidden]')&&dialog.getClientRects().length>0)||
         target?.closest('textarea,select,input:not([type="range"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]),[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="combobox"],[role="dialog"]'))return;
       if(shooting&&event.key===' '&&target?.closest('button'))return;
+      if(event.key==='Escape'&&previewSettingsOpen){event.preventDefault();event.stopPropagation();setPreviewSettingsOpen(false);previewSettingsButton.current?.focus();return;}
       if(event.key==='Escape'&&previewFullscreen){event.preventDefault();event.stopPropagation();exitPreviewFullscreen();return;}
       if(event.key==='Escape'){setContextMenu(null);setCanvasEditMode(false);setSelectedIds([]);return;}
       if(!previewFullscreen&&(event.metaKey||event.ctrlKey)&&!event.altKey&&event.key.toLowerCase()==='g'){
@@ -2253,10 +2265,10 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       </div>
 
       {/* Dedicated NLE Transport Bar under Monitor */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-800/90 bg-neutral-900/60 px-2.5 py-1.5 text-xs">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 rounded-xl border border-neutral-800/90 bg-neutral-900/60 px-1.5 py-1 text-xs">
         <div className="flex items-center gap-2">
-          {!previewFullscreen&&(shooting?<span className="text-teal-300">Guides</span>:<button type="button" className={`${button} h-7 px-2 ${previewMode==='source'?'border-amber-500/40 bg-amber-500/15 text-amber-200':''}`} onClick={()=>{player.current?.pause();setLibraryPreview(null);setPreviewMode(previewMode==='source'?'timeline':'source');}}>{previewMode==='source'?'Back to timeline':'View source'}</button>)}
-          {!previewFullscreen&&!shooting&&(timelineFrame||overlayFrame)&&previewMode==='timeline'&&!libraryPreview&&<button type="button" aria-label="Transform on canvas" aria-pressed={canvasEditMode} onClick={()=>{const tgt=overlayFrame?.clip||timelineFrame?.clip;if(tgt)select(tgt.id);setCanvasEditMode(v=>!v);}} className={`${button} h-7 px-2 ${canvasEditMode?'border-violet-400 bg-violet-500/25 text-violet-100':''}`} title="Drag, resize and keyframe clip directly on canvas"><Move size={12}/><span className="hidden sm:inline">Transform</span></button>}
+          {!previewFullscreen&&(shooting?<span className="text-teal-300">Guides</span>:<button type="button" className={`${button} h-7 px-1.5 ${previewMode==='source'?'border-amber-500/40 bg-amber-500/15 text-amber-200':''}`} aria-label={previewMode==='source'?'Back to timeline':'View source'} title={previewMode==='source'?'Back to timeline':'View source'} onClick={()=>{player.current?.pause();setLibraryPreview(null);setPreviewMode(previewMode==='source'?'timeline':'source');}}><Film size={13}/><span className="hidden sm:inline">{previewMode==='source'?'Timeline':'Source'}</span></button>)}
+          {!previewFullscreen&&!shooting&&(timelineFrame||overlayFrame)&&previewMode==='timeline'&&!libraryPreview&&<button type="button" aria-label="Transform on canvas" aria-pressed={canvasEditMode} onClick={()=>{const tgt=overlayFrame?.clip||timelineFrame?.clip;if(tgt)select(tgt.id);setCanvasEditMode(v=>!v);}} className={`${button} h-7 w-7 p-0 ${canvasEditMode?'border-violet-400 bg-violet-500/25 text-violet-100':''}`} title="Drag, resize and keyframe clip directly on canvas"><Move size={13}/></button>}
           <output aria-label="Playhead time" className="font-mono text-xs tabular-nums text-violet-200">{timelineTimecode(playhead,sequence.fps)} <span className="text-neutral-500">/</span> {timelineTimecode(duration,sequence.fps)}<span className="sr-only"> · {playhead.toFixed(3)} s</span></output>
         </div>
         <div className="flex items-center gap-1.5">
@@ -2268,22 +2280,29 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           </button>
           <button type="button" className={button} aria-label="Next frame" aria-keyshortcuts="ArrowRight" title="Next frame (→)" onClick={()=>{player.current?.pause();seek(playhead+1/sequence.fps,true);}}>+1</button>
         </div>
-        {previewFullscreen&&preparing&&<span role="status" className="text-neutral-400">Rendering {previewJob?.progress||0}%</span>}
+        {preparing&&!shooting&&<div className="flex items-center gap-1 text-neutral-400"><span role="status" className="tabular-nums" title="Rendering timeline preview">{previewJob?.progress||0}%</span><button type="button" className={`${iconBtn} h-7 w-7`} aria-label="Cancel preview" title="Cancel preview" onClick={()=>{cancelPreview();setPreviewJob(null);}}>×</button></div>}
         {previewFullscreen&&<input type="range" className="min-w-20 flex-1 accent-violet-500" aria-label="Full screen playhead" min={0} max={duration} step={1/sequence.fps} value={Math.min(playhead,duration)} onChange={e=>{player.current?.pause();seek(Number(e.target.value));}}/>}
         <div className="flex items-center gap-2">
           <button type="button" className={button} aria-label={previewFullscreen?'Exit full screen preview':'Full screen preview'} aria-keyshortcuts={previewFullscreen?'F Escape':'F'} title={previewFullscreen?'Exit full screen (F / Esc)':'Full screen preview (F)'} onClick={togglePreviewFullscreen}>{previewFullscreen?<Minimize2 size={14}/>:<Maximize2 size={14}/>}<span className="hidden sm:inline">{previewFullscreen?'Exit':'Full screen'}</span></button>
-          {!previewFullscreen&&(shooting?<><span className="text-teal-300">{refs.nativeGuides?'AVFoundation':guidePlaying?'WebView':'Reference preview'}</span>
-          {mac&&<><span>Native guides β</span><ToggleSwitch label="Native guides" checked={nativeGuideEnabled} onChange={setNativeGuideEnabled}/></>}</>:<>
-          {desktop&&<><span>Live</span><ToggleSwitch label="Live timeline preview" checked={directEnabled} onChange={v=>{cancelPreview();player.current?.pause();setPlaying(false);setDirectFailure('');setDirectEnabled(v);}}/>
-          {direct&&matched.error&&<span role="status">Auto Match unavailable in Live</span>}
-          {mac&&<><span>AVFoundation</span><ToggleSwitch label="Native Mac video monitor" checked={useNative} onChange={v=>{setPlaying(false);setNativeFailure('');setNativeProxyFailure(null);setNativeOverride(v);}}/>
-          {readyPreview&&useNative&&!nativeProxy&&<span role="status">WebView preview</span>}</>}
-          {directEnabled&&!direct&&(directFailure||directPlan.fallback||nativeFailure||useNative&&liveEligible&&!nativeRecipe)&&<span role="status">Rendered preview · {directFailure||directPlan.fallback||nativeFailure||'Native effects render'}</span>}</>}
-          {!direct&&<>{preparing&&<button type="button" className={button} onClick={()=>{cancelPreview();setPreviewJob(null);}}>Cancel preview</button>}
-          {(sequence.clips.length>0||sequence.audio.length>0||(sequence.overlays?.length??0)>0||(sequence.titles?.length??0)>0)&&<span role="status" className={`text-[11px] ${readyPreview?'text-emerald-300':'text-neutral-400'}`}>{readyPreview?(nativeProxy?'Preview ready · AVFoundation':'Preview ready'):exporting?'Export has priority':preparing?`Rendering ${previewJob?.progress||0}%${waitingToPlay?' · Play queued':''}`:backgroundPreview?'Preview pending':'Preview on demand'}</span>}
-          <div className="flex items-center gap-1" title="Auto-render preview in background">
-            <ToggleSwitch label="Background preview" checked={backgroundPreview} onChange={toggleBackground}/>
-          </div></>}</>)}
+          {!previewFullscreen&&<div ref={previewSettingsRef} className="relative shrink-0">
+            <button ref={previewSettingsButton} type="button" className={`${button} h-7 w-7 p-0 ${previewSettingsOpen?'border-violet-400 bg-violet-500/20 text-violet-100':''}`} aria-label="Preview settings" aria-expanded={previewSettingsOpen} aria-controls="preview-settings-menu" title="Preview settings" onClick={()=>setPreviewSettingsOpen(open=>!open)}><Sliders size={14}/></button>
+            <div id="preview-settings-menu" data-monitor-popup className={previewSettingsOpen?'absolute right-0 top-full z-50 mt-1.5 grid w-64 gap-2 rounded-xl border border-neutral-700 bg-neutral-900 p-3 shadow-2xl':'hidden'}>
+              <div className="text-xs font-semibold text-neutral-200">Preview settings</div>
+              {shooting?<>
+                <p role="status" className="text-[11px] text-neutral-400">{refs.nativeGuides?'AVFoundation':guidePlaying?'WebView':'Reference preview'}</p>
+                {mac&&<div className="flex items-center justify-between gap-3"><span>Native guides</span><ToggleSwitch label="Native guides" checked={nativeGuideEnabled} onChange={setNativeGuideEnabled}/></div>}
+              </>:<>
+                {desktop&&<div className="flex items-center justify-between gap-3"><span>Live preview</span><ToggleSwitch label="Live timeline preview" checked={directEnabled} onChange={v=>{cancelPreview();player.current?.pause();setPlaying(false);setDirectFailure('');setDirectEnabled(v);}}/></div>}
+                {mac&&<div className="flex items-center justify-between gap-3"><span>AVFoundation</span><ToggleSwitch label="Native Mac video monitor" checked={useNative} onChange={v=>{setPlaying(false);setNativeFailure('');setNativeProxyFailure(null);setNativeOverride(v);}}/></div>}
+                <div className="flex items-center justify-between gap-3"><span>Background preview</span><ToggleSwitch label="Background preview" checked={backgroundPreview} onChange={toggleBackground}/></div>
+                <div className="space-y-1 border-t border-neutral-700 pt-2 text-[11px] text-neutral-400">
+                  <p role="status" className={readyPreview?'text-emerald-300':undefined}>{native?'AVFoundation · Live':direct?'WebView · Live':readyPreview?(nativeProxy?'AVFoundation · Preview ready':'WebView · Preview ready'):exporting?'Export has priority':preparing?`Rendering ${previewJob?.progress||0}%${waitingToPlay?' · Play queued':''}`:backgroundPreview?'Preview pending':'Preview on demand'}</p>
+                  {direct&&matched.error&&<p role="status">Auto Match unavailable in Live</p>}
+                  {directEnabled&&!direct&&(directFailure||directPlan.fallback||nativeFailure||useNative&&liveEligible&&!nativeRecipe)&&<p role="status">{directFailure||directPlan.fallback||nativeFailure||'Native effects render'}</p>}
+                </div>
+              </>}
+            </div>
+          </div>}
         </div>
       </div>
 

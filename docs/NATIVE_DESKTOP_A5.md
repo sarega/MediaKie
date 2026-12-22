@@ -84,6 +84,12 @@
 - ผู้กำกับขอให้ใช้ระบบเล่นร่วมกันในโปรเจกต์เดิม Native เป็นค่าเริ่มต้นแม้ Timeline มีคลิปเดียว ถ้าสูตร live มีเอฟเฟกต์หรือสื่อที่ AVFoundation จัด composition ไม่ได้ ระบบสร้าง rendered preview แล้วเปิดผ่าน Native Monitor. เพิ่มความละเอียด preview desktop บน macOS เป็น 720p (1280×720 สำหรับ 16:9), cache key ผูกขนาด preview. WebView ยังใช้เมื่อผู้ใช้ปิด Native หรือเมื่อ Native ของ rendered preview เปิดไม่ได้. โปรเจกต์เดิมไม่ต้อง migrate schema หรือ import สื่อใหม่
 - [ตรวจบิลด์ 720p](benchmarks/A5_FULLSCREEN_PREVIEW_UNIFIED_720P.json) 20 คลิป 30 fps ผ่านการเล่น inline/fullscreen, seek ใกล้จบ, จบ playback, F/Esc และ zoom. Fullscreen native สังเกต PTS ต่อเนื่อง 209 ช่วงที่ 33.333 ms, inline มีหนึ่งเฟรมที่ polling ไม่ได้สังเกต (max 66.667 ms). ตรวจ Native clip เดี่ยวและ temperature effect ที่ต้อง render แล้วเปิด Native ได้จริง. WebView fallback ยังเล่นไฟล์ 720p ได้ โดยมีความแปรปรวนของ callback. ค่าดังกล่าวไม่ได้วัดจากอุปกรณ์ถ่ายจอภายนอก
 
+### Full screen ในหน้าต่าง Video Editor จริงและ Preview Settings
+
+- ทำซ้ำอาการจอดำขณะ paused และ playback ในแอปที่ติดตั้ง โดย Timeline ยังเดิน. ตรวจสำเนาโปรเจกต์เดียวกันใน app shell พบ WebKit คืน bounding rectangle ของเนื้อหา Export ที่อยู่ใน `<details>` ปิดอยู่ พื้นที่นั้นซ้อนกับ native preview ตอน fullscreen จึงส่ง rect ขนาด 0×0 ให้ native. แก้ให้ตรวจเฉพาะ popup ที่ไม่ได้อยู่ใน disclosure ที่ปิด/hidden และอยู่เหนือภาพจริงจาก hit test ในพื้นที่ทับซ้อน
+- ย้าย Live, AVFoundation, Background preview และสถานะ/สาเหตุไป Preview Settings แบบ popover; คงปุ่ม Full screen, Source แบบกะทัดรัด, Transform และ Play/Pause ไว้ใน transport. [ตรวจ app shell สำเนาโปรเจกต์จริง](benchmarks/A5_FULLSCREEN_REAL_SHELL_FIX.json) ก่อนแก้ fullscreen native host 0×0 หลังแก้ 1422×799.875 ใน viewport 1440×900 ทั้ง paused และเล่น. ความสูง monitor ใน editor จาก 311 เป็น 363 CSS px หลังรวม controls เป็นแถวเดียวใน fixture นั้น
+- [Regression](benchmarks/A5_FULLSCREEN_POPUP_REGRESSION.json) `--editor --preview-fullscreen --expect-native-proxy` ตรวจ popup เปิดที่ทับซ่อน native และปิดแล้วคืน rect, ปิด Export แล้วเข้า fullscreen rect มีพื้นที่จริง, สลับ F/Esc, menu toggles, 720p Native PTS 210 ช่วงที่ 33.333 ms ทั้ง inline และ fullscreen, direct single clip, unsupported effect render และ WebView fallback ผ่าน
+
 ### จุดคืนงานในเครื่อง 20 ธันวาคม 2026
 
 - ecd9247 เก็บตัวแอป Rust/Tauri, ระบบเล่น Live, ตัวเล่น Mac, ภาพย่อ, การส่งออกและชุดทดสอบ ใช้ผลวัดจาก [M1 8 GB, macOS 15.7.7](benchmarks/A5_BASELINE.md) ซึ่งรวมการทดลองระหว่างพัฒนา ตัวเลขจากรุ่นก่อนเก็บแยกไว้

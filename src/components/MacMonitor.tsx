@@ -158,14 +158,23 @@ export function MacMonitor(props: Props) {
         anchor === document.elementFromPoint(x + w / 2, y + h / 2) &&
         !document.querySelector('[role="dialog"][aria-modal="true"]') &&
         !Array.from(document.querySelectorAll('[data-monitor-popup]:not(.hidden)')).some(menu => {
+          // WebKit retains a layout rectangle for the contents of a closed
+          // details element. Also ignore popups underneath the fullscreen panel.
+          if (menu.closest('details:not([open]), [hidden]')) return false;
           const box = menu.getBoundingClientRect();
-          return box.right > x && box.left < x + w && box.bottom > y && box.top < y + h;
+          const left = Math.max(x, box.left);
+          const right = Math.min(x + w, box.right);
+          const top = Math.max(y, box.top);
+          const bottom = Math.min(y + h, box.bottom);
+          if (right <= left || bottom <= top) return false;
+          const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+          return hit !== null && menu.contains(hit);
         });
       const frame = { x, y, w: visible ? w : 0, h: visible ? h : 0, viewport: innerWidth, viewportHeight: innerHeight };
       const key = JSON.stringify(frame);
       if (rect !== key) {
         rect = key;
-        if (current.current.guide && (window as any).guides) view.dataset.rect = key;
+        view.dataset.rect = key;
         send('rect', frame);
       }
     };

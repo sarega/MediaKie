@@ -64,3 +64,4 @@ MK_REPORT=/private/tmp/kai-next-ui.json node scripts/desktop/check-real-ui.mjs "
 
 - เพิ่ม Full screen preview ร่วมทุกเส้นทาง playback (F/Esc), Timeline zoom (⌘/Ctrl + ←/→) และ AVFoundation สำหรับ rendered preview บน Mac. [ผลตรวจของบิลด์](benchmarks/A5_FULLSCREEN_PREVIEW_NATIVE.json) 30 fps native PTS 210 ตัวอย่างเต็มจอห่าง 33.333 ms ต่อเนื่อง พร้อม WebView fallback.
 - รุ่นต่อมาใช้ Native เป็นค่าตั้งต้นสำหรับทั้งคลิปเดี่ยวและ Timeline หลายคลิปบน Mac. เอฟเฟกต์ที่ live native ไม่รองรับใช้ rendered preview 720p ผ่าน AVFoundation, ใช้โปรเจกต์เดิมได้ทันที. [ผลตรวจ 720p](benchmarks/A5_FULLSCREEN_PREVIEW_UNIFIED_720P.json).
+- เก็บ Live/AVFoundation/Background preview ใน Preview Settings และแก้ Full Screen จอดำจาก rect ของ Export disclosure ที่ปิดอยู่. [ตรวจ app shell จริง](benchmarks/A5_FULLSCREEN_REAL_SHELL_FIX.json) และ [regression](benchmarks/A5_FULLSCREEN_POPUP_REGRESSION.json) ผ่านบน Mac.

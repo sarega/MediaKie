@@ -422,10 +422,23 @@ async function previewFullscreenTest() {
   const key = (key: string, modifiers: KeyboardEventInit = {}) => window.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true, ...modifiers}));
   const click = (name: string) => (query('[aria-label="' + name + '"]') as HTMLElement).click();
   const panel = () => query('[data-testid="editor-preview-panel"]') as HTMLElement;
+  const setPreviewOption = async (name: string) => {
+    const settings = query('[aria-label="Preview settings"]');
+    if (!settings) { click(name); return; }
+    const option = query('[aria-label="' + name + '"]') as HTMLElement;
+    if (!option || option.getClientRects().length) throw Error('Preview option should start hidden');
+    click('Preview settings');
+    await paint();
+    if (!option.getClientRects().length) throw Error('Preview settings did not reveal option');
+    click(name);
+    click('Preview settings');
+    await paint();
+    if (option.getClientRects().length) throw Error('Preview settings did not close');
+  };
   const scroll = () => query('[aria-label="Timeline zoom"]') as HTMLInputElement;
   show(q);
   await paint();
-  click('Background preview');
+  await setPreviewOption('Background preview');
   metrics.step = 'background render';
   const native = () => query('[data-testid="mac-monitor"]') as HTMLElement | null;
   await until(() => query('[data-testid="sequence-player"]') || native(), 'rendered timeline preview', 90000);
@@ -443,6 +456,19 @@ async function previewFullscreenTest() {
     const beforeViewport = [innerWidth, innerHeight];
     const screenSize = [screen.width, screen.height];
     await until(() => Number.isFinite(Number(surface.dataset.pts)), 'native proxy frame');
+    const visibleRect = () => { const rect = JSON.parse(surface.dataset.rect || '{}'); return rect.w > 0 && rect.h > 0; };
+    await until(visibleRect, 'inline native surface visible');
+    // Reproduce the app-shell Export disclosure: WebKit may give the closed
+    // popup a nonzero rect even though it cannot cover the preview.
+    const disclosure = document.createElement('details');
+    const box = surface.getBoundingClientRect();
+    Object.assign(disclosure.style, {position:'fixed', left:box.left+box.width/2+20+'px', top:box.top+box.height/2-50+'px', zIndex:'80'});
+    disclosure.innerHTML='<summary>Export</summary><div data-monitor-popup style="position:absolute;width:180px;height:100px;background:#222">Export options</div>';
+    document.body.append(disclosure);
+    disclosure.open = true;
+    await until(() => !visibleRect(), 'open popup hides overlapping native surface');
+    disclosure.open = false;
+    await until(visibleRect, 'closed popup restores native surface');
     const playNative = async (name: string) => {
       const before = Number(surface.dataset.pts);
       let previous = before, skipped = 0, changes = 0;
@@ -470,6 +496,7 @@ async function previewFullscreenTest() {
     key('f', {code:'KeyF'});
     await until(() => query('[aria-label="Exit full screen preview"]') && panel().clientWidth >= innerWidth - 10 && Number(surface.dataset.pts) > prior, 'native fullscreen keeps playing');
     if (query('[aria-label="Visual timeline"]')) throw Error('Timeline still mounted in fullscreen');
+    await until(visibleRect, 'closed Export popup must not hide fullscreen native surface');
     await playNative('nativeFullscreen');
     key('Escape');
     await until(() => query('[aria-label="Full screen preview"]') && scroll() && Math.abs(innerHeight-beforeViewport[1])<=5, 'native fullscreen exited');
@@ -481,9 +508,10 @@ async function previewFullscreenTest() {
     await until(() => Number(surface.dataset.pts) >= 29.4, 'native proxy seek near end');
     click('Play timeline');
     await until(() => query('[aria-label="Play timeline"]'), 'native proxy stops at timeline end');
-    click('Native Mac video monitor');
+    disclosure.remove();
+    await setPreviewOption('Native Mac video monitor');
     await until(() => query('[data-testid="sequence-player"]'), 'WebView fallback');
-    Object.assign(metrics,{nativeProxy:true, beforeViewport, screenSize, nativePlaybackKeptThroughFullscreen:true});
+    Object.assign(metrics,{nativeProxy:true, beforeViewport, screenSize, nativePlaybackKeptThroughFullscreen:true,closedPopupRemainsVisible:true,openPopupHidesNative:true});
   } else if ((window as any).expectNativeProxy) {
     throw Error('Rendered proxy did not use AVFoundation');
   }
