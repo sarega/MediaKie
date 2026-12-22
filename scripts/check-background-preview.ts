@@ -7,6 +7,7 @@ import {promisify} from 'node:util';
 import {installProductionExport} from '../providers/production-export';
 import {emptyStudio,type ProductionLibrary} from '../src/models/assets';
 import {previewRecipe,previewRecipeSignature,sequencePreviewProtocol,previewContractError} from '../src/models/sequencePreview';
+import {previewRanges} from '../providers/preview-ranges';
 import {createPreviewClipCache} from '../providers/preview-cache';
 
 const root=await fs.mkdtemp(path.join(os.tmpdir(),'mediakie-background-test-'));
@@ -24,7 +25,7 @@ try{
  data.studio!.sequence=seq;
  const handlers=new Map<string,Function>();
  const app={locals:{},post:(routes:string|string[],handler:Function)=>{for(const r of Array.isArray(routes)?routes:[routes])handlers.set('POST '+r,handler);},get:(r:string,handler:Function)=>handlers.set('GET '+r,handler)};
- const startService=()=>installProductionExport(app as any,{cacheDir:path.join(root,'persistent-cache'),projectId:x=>x==='test'?'test':null,libraryDir:()=>library,libraryUrl:(_id,file)=>'/library/'+file,resolveFile:url=>path.join(library,path.basename(url)),lock:async(_id,task)=>task(),reconcile:async()=>data,write:async(_id,next)=>{data=next;}});
+ const startService=()=>installProductionExport(app as any,{scratch:process.env.MK_DESKTOP_PREVIEW?root:undefined,cacheDir:path.join(root,'persistent-cache'),projectId:x=>x==='test'?'test':null,libraryDir:()=>library,libraryUrl:(_id,file)=>'/library/'+file,resolveFile:url=>path.join(library,path.basename(url)),lock:async(_id,task)=>task(),reconcile:async()=>data,write:async(_id,next)=>{data=next;}});
  startService();
  const call=async(method:string,route:string,body:any={},jobId?:string,query:any={})=>{
   const handler=handlers.get(method+' /api/projects/:projectId/sequence/'+route)!;
@@ -35,10 +36,94 @@ try{
  };
  const requestPreview=(sequence:ProductionLibrary['studio']['sequence']=seq)=>call('POST','preview',{revision:data.revision,sequence});
  const wait=async(id:string)=>{
-  for(let i=0;i<250;i++){const response=await call('GET','export/:jobId',{},id);if(response.body.status!=='rendering')return response.body;await new Promise(r=>setTimeout(r,40));}
+  for(let i=0;i<(process.env.MK_LONG_PREVIEW?9000:250);i++){const response=await call('GET','export/:jobId',{},id);if(response.body.status!=='rendering')return response.body;await new Promise(r=>setTimeout(r,40));}
   throw new Error('Render timed out');
  };
  const capabilities=await call('GET','preview-capabilities');assert.equal(capabilities.body.previewProtocol,sequencePreviewProtocol);
+ const sample={...seq,clips:seq.clips.map(c=>({...c,end:3})),titles:[{id:'range',text:'A',style:'center-title' as const,offset:1,duration:1}]};
+ const keys=(q:ProductionLibrary['studio']['sequence'],scales=[1,1],black='black')=>previewRanges(q,{black,white:'white'},scales,640,360).map(r=>r.key);
+ const diff=(a:string[],b:string[])=>a.flatMap((key,i)=>key===b[i]?[]:[i]);
+ const baseline=keys(sample);
+ assert.deepEqual(diff(baseline,keys({...sample,titles:[{...sample.titles[0],offset:4}]})),[1,4]);
+ assert.deepEqual(diff(baseline,keys(sample,[1,1.01])),[3,4,5],'Auto Match scale changes the dependent clip');
+ assert.deepEqual(diff(baseline,keys(sample,[1,1],'replacement')),[0,1,2]);
+ assert.deepEqual(diff(baseline,keys({...sample,clips:[{...sample.clips[0],keyframes:[{time:0,scale:1,x:1,y:0}]},sample.clips[1]]})),[0,1,2]);
+ assert.deepEqual(keys({...sample,clips:[{...sample.clips[0],end:2},sample.clips[1]]}).slice(2),baseline.slice(3),'Ripple reuses unchanged source frames');
+ assert.deepEqual(keys({...sample,clips:[sample.clips[0],{...sample.clips[1],offset:5}]}).slice(5),baseline.slice(3),'Gap moves the following clip');
+ const seconds=process.env.MK_LONG_PREVIEW?1800:20;
+ const middle=seconds/2;
+ // Put the same bed and gated voice at both ends and across the edited GOP.
+ // The waveform makes a mute, channel swap or sample shift observable.
+ const mockAudio:ProductionLibrary['studio']['sequence']['audio']=[];
+ if(process.platform==='darwin'){
+   for(const [track,id,freq] of [[0,'mock-bed',220],[1,'mock-voice',880]] as const){
+     await run(binary,['-v','error','-f','lavfi','-i',`sine=frequency=${freq}:sample_rate=48000:duration=4`,
+       '-af','volume=4',path.join(library,id+'.wav')]);
+     data.assets.push({id,name:id,kind:'audio',role:track?'voice':'music',source:'imported',tags:[],createdAt:'',url:'/library/'+id+'.wav',metadata:{duration:4}});
+     for(const offset of [0,middle-2,seconds-4]){
+       mockAudio.push({id:id+offset,assetId:id,track,start:0,end:track?1.5:4,volume:0.8,muted:false,
+         audioPan:track?100:-100,eqPreset:track?'voice':'bass',offset:offset+(track?1.25:0)});
+     }
+   }
+ }
+ const titled={...seq,audio:mockAudio,audioMix:{duckMusicUnderVoice:true},clips:Array.from({length:seconds/10},(_,i)=>({...seq.clips[i%2],id:'long-'+i,end:10})),
+   titles:[{id:'one',offset:middle,duration:1,text:'Before',style:'center-title' as const}]};
+ if(process.platform==='darwin'){
+   const before=await wait((await requestPreview(titled)).body.id);
+   assert.equal(before.status,'completed',JSON.stringify(before));
+   assert.equal(before.rangeHits+before.rangeMisses,seconds);
+   startService();
+   const revised={...titled,titles:[{...titled.titles[0],text:'After'}]};
+   const requested=performance.now();
+   const after=await wait((await call('POST','preview',{revision:data.revision,sequence:revised,playhead:middle})).body.id);
+   assert.equal(after.status,'completed',JSON.stringify(after));
+   const firstDecoded=await call('GET','export/:jobId/frame',{},after.id,{time:String(middle)});
+   assert.equal(firstDecoded.status,200);
+   const firstDecodedMs=Math.round(performance.now()-requested);
+   assert.equal(after.proxyMisses??0,0);
+   assert.equal(after.baseReused,true);
+   assert.equal(after.audioReused,true);
+   assert.equal(after.rangeHits,seconds-1);
+   assert.equal(after.rangeMisses,1);
+   assert.equal(after.rangeEncodedFrames,seq.fps);
+   assert.equal(after.firstRangeFrame,middle*seq.fps);
+   assert.ok(after.firstRangeMs>=0);
+   assert.equal(after.renderedDuration,seconds);
+   // Seek on decoded output. Input-side AAC seeking can drop a priming
+   // packet and make the same waveform appear 1024 samples early.
+   const decoded=async(id:string,offset:number)=>{
+     const file=(await call('GET','export/:jobId/media',{},id)).body;
+     return (await run(binary,['-v','error','-i',file,'-ss',String(offset),'-map','0:a','-t','4',
+       '-ac','2','-ar','48000','-f','s16le','-'],{encoding:'buffer'})).stdout;
+   };
+   const undone=await requestPreview(titled);
+   assert.equal(undone.status,200,'Undo restores the old revision');
+   const sync=[];
+   for(const offset of [0,middle-2,seconds-4]){
+     const original=await decoded(undone.body.id,offset),edited=await decoded(after.id,offset);
+     assert.equal(edited.length,4*48000*4);
+     assert.ok(original.equals(edited),'Reusing the mix must preserve both channels sample for sample');
+     const rms=(at:number,ch:number)=>{
+       let energy=0;
+       for(let i=0;i<4800;i++)energy+=edited.readInt16LE(4*(Math.round(at*48000)+i)+2*ch)**2;
+       return Math.sqrt(energy/4800);
+     };
+     const bed=rms(.5,0),ducked=rms(2,0),speech=rms(2,1);
+     assert.ok(bed>1000&&speech>1000&&ducked<bed*.7&&rms(.5,1)<speech*.01,'Expected left bed ducked by the right voice');
+     let onset=0;
+     while(onset<edited.length/4&&Math.abs(edited.readInt16LE(onset*4+2))<1000)onset++;
+     assert.ok(Math.abs(onset-60000)<480,'Voice onset must stay within 10ms of its scheduled sample '+offset+' '+onset);
+     sync.push({offset,onsetErrorSamples:onset-60000,duckRatio:+(ducked/bed).toFixed(3)});
+   }
+   console.log('Mock PCM',JSON.stringify(sync));
+   startService();
+   assert.equal((await requestPreview(revised)).status,200,'Restart restores the new revision');
+   console.log('Title edit',JSON.stringify({seconds,hits:after.rangeHits,misses:after.rangeMisses,
+     encoded:after.rangeEncodedFrames,firstRangeMs:after.firstRangeMs,firstDecodedMs}));
+   const pendingTitle=await requestPreview({...titled,titles:[{...titled.titles[0],text:'Obsolete'}]});
+   assert.equal((await requestPreview(revised)).status,200);
+   assert.equal((await wait(pendingTitle.body.id)).status,'canceled','Undo preempts a stale revision');
+ }
  const first=await requestPreview();assert.equal(first.status,202);const initial=await wait(first.body.id);
  assert.equal(initial.status,'completed',JSON.stringify(initial));assert.equal(initial.recipeSignature,previewRecipeSignature(seq));assert.equal(previewContractError(initial,seq,2*duration),null);assert.equal(initial.proxyMisses,2);assert.equal(initial.proxyHits||0,0);
  assert.equal(data.revision,1,'Preview does not change project');
@@ -187,10 +272,36 @@ try{
  const xfJob=await requestPreview(xfSeq);assert.equal(xfJob.status,202);
  const xfResult=await wait(xfJob.body.id);assert.equal(xfResult.status,'completed',JSON.stringify(xfResult));
  assert.equal(xfResult.renderedDuration,3.5,'2s + 2s with 0.5s crossfade renders 3.5s');
+ assert.equal(xfResult.rangeFallback,undefined);
+ assert.equal(xfResult.rangeEncodedFrames,84);
  const xfMid=await call('GET','export/:jobId/frame',{},xfResult.id,{time:'1.75'});
  assert.equal(xfMid.status,200);
  const xfMidLuma=await brightness(xfMid.body);
  assert.ok(xfMidLuma>40&&xfMidLuma<215,`Crossfade midpoint should blend black & white (got ${xfMidLuma})`);
+ // Compare a partial rebuild with the original full graph across a dissolve,
+ // a cut, a gap, a partial final GOP and a non-silent continuous soundtrack.
+ const compare={...xfSeq,audio:withAudio.audio,clips:[{...xfSeq.clips[0],offset:2.25},xfSeq.clips[1]],
+   overlays:[{id:'cmp',assetId:'white',start:0,end:1,offset:1.5,volume:0,opacity:0.4}]};
+ const compareFile=async()=>{
+   const result=await wait((await call('POST','preview',{revision:data.revision,sequence:compare,playhead:4})).body.id);
+   assert.equal(result.status,'completed',JSON.stringify(result));
+   assert.equal(result.rangeFallback,undefined);
+   const file=(await call('GET','export/:jobId/media',{},result.id)).body;
+   const luma=(await run(binary,['-v','error','-i',file,'-vf','scale=1:1','-pix_fmt','gray','-f','rawvideo','-'],{encoding:'buffer'})).stdout;
+   const audio=(await run(binary,['-v','error','-i',file,'-map','0:a','-f','s16le','-'],{encoding:'buffer',maxBuffer:2*1024*1024})).stdout;
+   return {luma,audio,duration:result.renderedDuration};
+ };
+ const partial=await compareFile();
+ process.env.MEDIAKIE_FULL_PREVIEW='1';
+ startService();
+ delete process.env.MEDIAKIE_FULL_PREVIEW;
+ const full=await compareFile();
+ assert.equal(partial.duration,full.duration);
+ assert.equal(partial.luma.length,full.luma.length);
+ assert.ok(partial.audio.equals(full.audio));
+ partial.luma.forEach((v,i)=>assert.ok(Math.abs(v-full.luma[i])<=5,`Luma frame ${i}: ${v} vs ${full.luma[i]}`));
+ startService();
+ console.log('Full vs ranged: transition across GOPs, overlay, gap, luma and decoded PCM passed.');
  const v2Seq={...seq,clips:[{id:'v1bg',assetId:'dark2',start:0,end:2,volume:1}],overlays:[{id:'ovWhite',assetId:'white',start:0,end:1,offset:0.5,volume:1,opacity:1}]};
  const v2Job=await requestPreview(v2Seq);assert.equal(v2Job.status,202);
  const v2Result=await wait(v2Job.body.id);assert.equal(v2Result.status,'completed',JSON.stringify(v2Result));
@@ -277,6 +388,12 @@ try{
  assert.equal(changedTitle.status,'completed');
  assert.equal(changedTitle.baseReused,true);
  assert.equal(changedTitle.pictureReused,false);
+ assert.equal(changedTitle.audioReused,true);
+ const pcm=async(id:string)=>{
+   const file=(await call('GET','export/:jobId/media',{},id)).body;
+   return (await run(binary,['-v','error','-i',file,'-map','0:a','-f','s16le','-'],{encoding:'buffer',maxBuffer:2*1024*1024})).stdout;
+ };
+ assert.ok((await pcm(changedMix.id)).equals(await pcm(changedTitle.id)),'Title edit preserves every sample after EQ, duck and loudnorm');
  const rates=[24,25,30,60];
  for(const fps of rates){
    const id='fps'+fps;
@@ -299,7 +416,7 @@ try{
  const kfRes=await wait(kfJob.body.id);assert.equal(kfRes.status,'completed',JSON.stringify(kfRes));
  assert.equal(kfRes.renderedDuration,2,'Keyframe transform renders exact 2s duration');
  const kfMedia=await call('GET','export/:jobId/media',{},kfRes.id);
- const sideSample=async(time:number,cropX:number)=>(await run(binary,['-v','error','-ss',String(time),'-i',kfMedia.body,'-vf',`crop=20:20:${cropX}:170,scale=1:1`,'-frames:v','1','-pix_fmt','rgb24','-f','rawvideo','-'],{encoding:'buffer'})).stdout[0];
+ const sideSample=async(time:number,cropX:number)=>(await run(binary,['-v','error','-ss',String(time),'-i',kfMedia.body,'-vf',`crop=iw/32:ih/18:iw*${cropX}/640:ih*170/360,scale=1:1`,'-frames:v','1','-pix_fmt','rgb24','-f','rawvideo','-'],{encoding:'buffer'})).stdout[0];
  assert.ok((await sideSample(0.15,70))>200,'At t=0.15s, white clip starts on the left side');
  assert.ok((await sideSample(0.15,550))<30,'At t=0.15s, right side is black');
  assert.ok((await sideSample(1.85,70))<30,'At t=1.85s, left side becomes black');

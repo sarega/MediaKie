@@ -20,8 +20,14 @@ typedef struct {
 } Mix;
 static AVAudioEngine *engine;
 static Mix *current;
-static NSArray *storage;
+static NSDictionary *storage;
 static _Atomic float peakL,peakR;
+static _Atomic bool muted;
+void mkMuteMix(BOOL value){muted=value;}
+BOOL mkMixAvailable(void){return !engine||engine.isRunning;}
+static BOOL validPCM(NSData *data,double duration){
+    return duration>0 && duration<=86400 && data.length>0 && data.length==4*llround(duration*48000);
+}
 float mkMixPeak(int channel){return channel?peakR:peakL;}
 static inline float ramp(int64_t sample,int64_t span){
     return span>0?fminf(1,(float)sample/span):1;
@@ -61,7 +67,7 @@ static void renderMix(Mix *m,int64_t pos,uint32_t n,float *left,float *right){
     }
 }
 void mkStopMix(void){
-    [engine stop];engine=nil;current=NULL;storage=nil;peakL=0;peakR=0;
+    [engine stop];engine=nil;current=NULL;storage=nil;peakL=0;peakR=0;muted=false;
 }
 BOOL mkSetMix(NSDictionary *controls){
     NSArray *values=controls[@"values"];
@@ -79,13 +85,13 @@ BOOL mkStartMix(AVPlayerItem *item,NSArray *entries,NSDictionary *controls,doubl
     NSMutableData *memory=[NSMutableData dataWithLength:sizeof(Mix)+entries.count*sizeof(Stem)];
     Mix *mix=memory.mutableBytes;
     mix->count=entries.count;
-    NSMutableArray *buffers=[NSMutableArray arrayWithObject:memory];
+    NSMutableDictionary *buffers=[NSMutableDictionary dictionaryWithObject:memory forKey:@"mix"];
     for(NSUInteger i=0;i<entries.count;i++){
         NSDictionary *e=entries[i];
         if(!e[@"pcm"])continue;
-        NSData *data=[NSData dataWithContentsOfFile:e[@"pcm"] options:NSDataReadingMappedAlways error:nil];
-        if(!data.length)return NO;
-        [buffers addObject:data];
+        NSData *data=buffers[e[@"pcm"]]?:[NSData dataWithContentsOfFile:e[@"pcm"] options:NSDataReadingMappedAlways error:nil];
+        if(!validPCM(data,[e[@"duration"] doubleValue]))return NO;
+        buffers[e[@"pcm"]]=data;
         Stem *s=&mix->stems[i];s->pcm=data.bytes;
         s->count=data.length/4;s->bus=[e[@"bus"] intValue];
         s->start=llround([e[@"offset"] doubleValue]*48000);
@@ -95,7 +101,7 @@ BOOL mkStartMix(AVPlayerItem *item,NSArray *entries,NSDictionary *controls,doubl
         s->crossOut=llround([e[@"outgoing"] doubleValue]*48000);
     }
     storage=buffers;current=mix;
-    if(!mkSetMix(controls)){current=NULL;return NO;}
+    if(!mkSetMix(controls)){mkStopMix();return NO;}
     if(buffers.count==1)return YES;
     if(@available(macOS 10.15,*)){}else{mkStopMix();return NO;}
     AVAudioFormat *format=[[AVAudioFormat alloc] initStandardFormatWithSampleRate:48000 channels:2];
@@ -104,7 +110,7 @@ BOOL mkStartMix(AVPlayerItem *item,NSArray *entries,NSDictionary *controls,doubl
             (void)buffers;
             for(unsigned i=0;i<out->mNumberBuffers;i++)memset(out->mBuffers[i].mData,0,out->mBuffers[i].mDataByteSize);
             CMTimebaseRef clock=item.timebase;
-            if(!clock||CMTimebaseGetEffectiveRate(clock)<=0||out->mNumberBuffers!=2){*silence=YES;return noErr;}
+            if(muted||!clock||CMTimebaseGetEffectiveRate(clock)<=0||out->mNumberBuffers!=2){peakL=peakR=0;*silence=YES;return noErr;}
             CMTime t=CMSyncConvertTime(CMClockMakeHostTimeFromSystemUnits(ts->mHostTime),CMClockGetHostTimeClock(),clock);
             if(!CMTIME_IS_NUMERIC(t)){*silence=YES;return noErr;}
             *silence=NO;
@@ -116,6 +122,7 @@ BOOL mkStartMix(AVPlayerItem *item,NSArray *entries,NSDictionary *controls,doubl
             return noErr;
         }];
     engine=[AVAudioEngine new];
+    if([engine.outputNode outputFormatForBus:0].channelCount==0){mkStopMix();return NO;}
     [engine attachNode:node];
     [engine connect:node to:engine.mainMixerNode format:format];
     NSError *error=nil;

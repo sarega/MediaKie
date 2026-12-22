@@ -7,6 +7,7 @@ import type { Express } from 'express';
 import {eq} from './timeline-audio';
 import { tempo } from './tempo';
 const run = promisify(execFile);
+const pcmBytes = (duration:number) => Math.round(duration*48000)*4;
 const budget = 512 * 1024 * 1024;
 export function installRetime(app: Express, home: string, resolve: (url: string) => string | null) {
   const dir = path.join(home, 'desktop-audio');
@@ -27,12 +28,16 @@ export function installRetime(app: Express, home: string, resolve: (url: string)
           e.rate >= (mixer?0.1:0.25) &&
           e.rate <= (mixer?8:4) &&
           Number.isFinite(e.duration) &&
-          e.duration > 0 &&
+          e.duration > 0 && (!mixer || pcmBytes(e.duration)>0) &&
           e.start + e.rate * e.duration <= 86400,
-      ) ||
-      entries.reduce((n, e) => n + e.duration * 192000 + 4096, 0) > budget
+      )
     )
       return res.sendStatus(400);
+    // Identical edits share one mapped PCM file even if used on many tracks.
+    const requested = new Map<string,number>();
+    for(const e of entries)requested.set(JSON.stringify([e.url,e.start,e.rate,e.duration,mixer?eq(e.eq):null]),
+      (mixer?pcmBytes(e.duration):e.duration*192000)+4096);
+    if([...requested.values()].reduce((n,size)=>n+size,0)>budget)return res.sendStatus(mixer?413:400);
     const cancel = new AbortController();
     res.once('close', () => cancel.abort());
     const { signal } = cancel;
@@ -62,6 +67,13 @@ export function installRetime(app: Express, home: string, resolve: (url: string)
             .update(JSON.stringify([mixer?['mix1',eq(preset),stat.ctimeMs]:rate > 2 ? 'speed-v2' : 'speed-v1', source, stat.mtimeMs, stat.size, start, rate, duration]))
             .digest('hex') + (mixer?'.pcm':'.wav');
         const output = path.join(dir, key);
+        const hit=cached.get(key);
+        if (hit && mixer && hit.size!==pcmBytes(duration)) {
+          // A partial file must never be mapped as a shorter, apparently valid clip.
+          await fs.unlink(output);
+          bytes-=hit.size;
+          cached.delete(key);
+        }
         if (cached.has(key)) {
           const now = new Date();
           await fs.utimes(output, now, now);
@@ -117,13 +129,12 @@ export function installRetime(app: Express, home: string, resolve: (url: string)
               '-map',
               '0:a:0',
               '-af',
-              'atrim=duration=' + rate * duration + ',asetpts=PTS-STARTPTS,' + tempo(rate) + (mixer?eq(preset):'') + 'apad',
+              'atrim=duration=' + rate * duration + ',asetpts=PTS-STARTPTS,' + tempo(rate) + (mixer?eq(preset)+'aresample=48000,apad,atrim=end_sample='+pcmBytes(duration)/4:'apad'),
               '-ar',
               '48000',
               '-ac',
               '2',
-              '-t',
-              String(duration),
+              ...(mixer?[]:['-t',String(duration)]),
               '-c:a',
               'pcm_s16le',
               ...(mixer?['-f','s16le']:[]),temp,
@@ -131,8 +142,9 @@ export function installRetime(app: Express, home: string, resolve: (url: string)
             options,
           );
           signal.throwIfAborted();
+          const size = (await fs.stat(temp)).size;
+          if(mixer&&size!==pcmBytes(duration))throw Error('Incomplete audio render');
           await fs.rename(temp, output);
-          const size = (await fs.stat(output)).size;
           cached.set(key, { size, at: Date.now() });
           bytes += size;
           keys.push(key);

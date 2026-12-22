@@ -13,7 +13,10 @@ export function previewStageKeys(project:string,q:ProductionSequence,inputs:Reco
   const picture=(clips:typeof recipe.clips | NonNullable<typeof recipe.overlays>)=>
     clips.map(({volume,audioPan,...clip})=>[clip,inputs[clip.assetId]]);
   return {
-    joined:digest(['base-v1',...geometry,base]),
-    composite:digest(['composite-v1',...geometry,picture(recipe.clips),picture(recipe.overlays??[]),recipe.titles]),
+    audio:digest(['mix-v1',...geometry,base,recipe.audioMix,
+      recipe.audio.map(c=>[c,inputs[c.assetId]]),
+      recipe.overlays?.map(c=>[c,inputs[c.assetId]])]),
+    joined:digest(['base-v2',...geometry,base]),
+    composite:digest(['composite-v2',...geometry,picture(recipe.clips),picture(recipe.overlays??[]),recipe.titles]),
   };
 }

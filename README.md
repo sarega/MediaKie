@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.13.0`
+Current version: `2.13.1`
 
 ## What is included
 
@@ -130,6 +130,11 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.13.1 — 2026-12-22
+- Reuse one-second preview ranges for titles, layers and transitions. Process the playhead range first and reuse the continuous audio mix when editing titles. Playback starts after the preview file is assembled.
+- On macOS, share repeated audio stems, rebuild truncated PCM files and switch to rendered audio with a warning when the live mixer exceeds its cache budget.
+- Keep the video player's own soundtrack muted while the live mixer is active. Fix the frame rate of cuts and gaps feeding a crossfade.
 
 ### 2.13.0 — 2026-12-22
 - Reopen unchanged timelines using a persistent preview cache. Reuse the base edit and composited picture separately when only audio changes.

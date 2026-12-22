@@ -60,7 +60,7 @@ export function MacMonitor(props: Props) {
               try {
                 const response=await fetch('/api/desktop/retime',{method:'POST',headers:{'Content-Type':'application/json'},
                   body:JSON.stringify({entries:data.stems,mixer:true}),signal:preparing.signal});
-                if(!response.ok)throw Error('Mixer preparation failed');
+                if(!response.ok)throw Error(response.status===413?'Live audio exceeds the 512 MiB cache.':'Live audio source unavailable.');
                 const {keys}=await response.json();
                 if(closed||generation!==epoch)return;
                 (data.stems as any[]).forEach((stem,i)=>stem.key=keys[i]);
@@ -151,8 +151,9 @@ export function MacMonitor(props: Props) {
           }
           p.tick(position);
         })
-        .catch(() => {
-          if (!closed && generation === epoch) current.current.fail('AVFoundation unavailable');
+        .catch((error) => {
+          if (!closed && generation === epoch) current.current.fail(
+            error instanceof Error && error.message.startsWith('Live audio ')?error.message:'AVFoundation unavailable.');
         });
     };
     const layout = () => {
@@ -269,7 +270,9 @@ export function MacMonitor(props: Props) {
       if (view.dataset.clockOnly !== String(clockOnly)) view.dataset.clockOnly = String(clockOnly);
       if (playing || !view.dataset.pts || transportProbe) send('status', clockOnly ? { clockOnly: true } : {});
       await tail;
-      if (!closed) timer = window.setTimeout(poll, clockOnly ? 100 : playing ? (starting ? 6 : 24) : 32);
+      // The isolated audio benchmark samples peaks more frequently than video PTS.
+      const peakProbe = frameProbe && (window as any).samplingMixPeaks;
+      if (!closed) timer = window.setTimeout(poll, peakProbe ? 5 : clockOnly ? 100 : playing ? (starting ? 6 : 24) : 32);
     };
     sync.current();
     void poll();

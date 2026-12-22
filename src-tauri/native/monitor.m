@@ -14,6 +14,8 @@
 extern BOOL mkStartMix(AVPlayerItem *,NSArray *,NSDictionary *,double);
 extern BOOL mkSetMix(NSDictionary *);
 extern void mkStopMix(void);
+extern void mkMuteMix(BOOL);
+extern BOOL mkMixAvailable(void);
 static NSDictionary *controls;
 static NSArray *stems;
 static AVPlayer *player;
@@ -23,6 +25,7 @@ static MKMonitorView *monitor;
 static double target,lead;
 static NSArray *recipe,*pendingGains;
 extern BOOL mkApplyGains(AVPlayerItem *,NSArray *);
+static BOOL monitorMuted;
 static BOOL playing, failed, seeking, refreshed, renderedPreview;
 static atomic_uint_fast64_t generation;
 static uint64_t seekID;
@@ -191,6 +194,7 @@ static void load(NSView *host,NSArray *clips) {
             if(pendingGains&&!mkApplyGains(item,pendingGains)){failed=YES;return;}
             [player replaceCurrentItemWithPlayerItem:item];
             if(stems&&!mkStartMix(item,stems,controls,lead)){failed=YES;return;}
+            if(stems)mkMuteMix(monitorMuted);
             seek();
         });
     }});
@@ -286,6 +290,7 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t 
             lumaProbe=inspect&&[m[@"lumaProbe"] boolValue];
             if(m[@"stems"] && recipe)reset();
             load(host,m[@"clips"]);
+            monitorMuted=NO;
             stems=m[@"stems"];controls=m[@"controls"];
             player.muted=stems!=nil;
         }
@@ -315,7 +320,9 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t 
             return 0;
         }
         if([op isEqual:@"mute"]){
-            player.muted=[m[@"muted"] boolValue];
+            monitorMuted=[m[@"muted"] boolValue];
+            player.muted=stems!=nil||monitorMuted;
+            if(stems)mkMuteMix(monitorMuted);
         }else if([op isEqual:@"seek"]){
             target=[m[@"time"] doubleValue];seek();
         }else if([op isEqual:@"play"]){
@@ -325,6 +332,7 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t 
         }else if([op isEqual:@"pause"]){
             playing=NO;[player pause];
         }
+        if(stems&&playing&&!mkMixAvailable())return -3;
         if(failed||player.status==AVPlayerStatusFailed||player.currentItem.status==AVPlayerItemStatusFailed)return -3;
         if(seeking||(output&&!surface.readyForDisplay)||player.currentItem.status!=AVPlayerItemStatusReadyToPlay)return -2;
         CMTime time=player.currentTime,display=kCMTimeInvalid;

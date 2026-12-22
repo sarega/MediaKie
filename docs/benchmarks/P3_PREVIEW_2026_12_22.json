@@ -1,0 +1,22 @@
+{
+  "date": "2026-12-22",
+  "base": "33830bb",
+  "platform": "macOS arm64",
+  "ffmpeg": "9.0.2",
+  "command": "MK_LONG_PREVIEW=1 node --import tsx scripts/check-background-preview.ts",
+  "fixture": "180 alternating 10s black and white clips, 640x360 preview, 24 fps, 1s title at 900s, service restart before edit",
+  "result": {
+    "seconds": 1800,
+    "hits": 1799,
+    "misses": 1,
+    "encoded": 24,
+    "firstRangeMs": 1649,
+    "firstDecodedMs": 4543
+  },
+  "baseReused": true,
+  "audioReused": true,
+  "proxyMisses": 0,
+  "undoHttp": 200,
+  "reopenHttp": 200,
+  "notes": "Single run. Encoded counts composite frames. firstDecodedMs includes job polling, mux and thumbnail extraction, not display latency."
+}

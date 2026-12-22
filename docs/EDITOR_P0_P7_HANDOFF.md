@@ -2,7 +2,15 @@
 
 บันทึก 22 ธันวาคม 2026 เวลาไทย • MediaKie บน macOS • เวอร์ชัน 2.12.3 • Preview protocol 12
 
-## อัปเดตสำหรับ Git รุ่น 2.13.0
+## รุ่น 2.13.1 • 22 ธันวาคม 2026
+
+ติดตั้ง `/Applications/Kai Media Studio.app` รุ่น 2.13.1 จากงาน P2–P3 แล้ว ตรวจเลขรุ่น, `codesign --verify --deep --strict` และ `diff -qr` เทียบทั้ง bundle ผ่าน เป็นการเซ็นแบบ ad-hoc ยังไม่มี notarization ไม่ได้บังคับปิดแอปเดิมที่เปิดอยู่ ต้องเปิดใหม่เพื่อใช้งานรุ่นนี้ สำรอง 2.13.0 ชั่วคราวที่ `/private/tmp/KaiMediaBackup.p4YNJWlL/Kai Media Studio.app` ซึ่งระบบอาจล้างได้
+
+- SHA-256 ของ mediakie ในรุ่นติดตั้ง 2.13.1 คือ `d009e730a6d5c7bfe9076fb6b9f753169f1ed33806ae3c8e8bec477256ff25f0`
+- SHA-256 ของ runtime/server.cjs คือ `7664468d13e45e700b2f449ba2947f1704a405539bb3b230b802e12065a96ea0`
+- ผล Audio Mock และตัวเลข P3 ด้านล่างมาจาก build ก่อนปรับเลขรุ่น ตรวจ lint, check-audio-mock.ts และ check-preview-contract.ts ซ้ำใน 2.13.1 แล้ว ยังไม่ได้เปิดงานจริงในแอปรุ่นติดตั้ง
+
+## ประวัติสำหรับ Git รุ่น 2.13.0
 
 งาน P0–P2 รวมอยู่ใน commit รุ่น 2.13.0 บน main แล้ว ให้ตรวจด้วย `git log -1 --oneline` และ `git status -sb` ก่อนเริ่ม P3 ข้อมูล HEAD และสถานะไฟล์ด้านล่างบันทึกไว้ก่อนจัดรุ่น ค่า hash ของแอปและผลทดสอบ P2 อ้างถึงแอป 2.12.3 ที่ติดตั้งก่อนปรับเลขเวอร์ชัน การอัปเดต Git ครั้งนี้ไม่ได้แทนที่แอปใน Applications
 
@@ -10,7 +18,7 @@
 
 > ทำงานต่อจากไฟล์นี้ใน checkout เดิม ตรวจว่าโค้ด P2 อยู่ครบก่อนเริ่ม รักษาการยกเลิกการเลือกคลิปและการมิกซ์เสียงสด ตรวจข้อค้าง P2 แล้วลงมือทำ P3 → P4 → P5 → P6 → P7 ให้ครบทั้งโค้ด การทดสอบ และหลักฐาน อย่าหยุดที่การเสนอแผนหรือจบเพียงเฟสแรก ใช้สำเนาโปรเจกต์และสื่อทดสอบ บันทึกผลจริงในตารางท้ายไฟล์ทุกเฟส แยกสถานะโค้ดที่ทำแล้ว แอปที่ติดตั้ง และสิ่งที่ยังไม่ได้พิสูจน์ ถ้าติดข้อจำกัดเฉพาะจุด ให้เดินหน้างานอื่นที่ทำได้และบันทึกตัวบล็อกไว้
 
-**เริ่มเขียนโค้ดที่ P3** ด้วยกรณีแก้ Title หนึ่งวินาทีในไทม์ไลน์ยาวแล้วตรวจว่าเฟรมช่วงอื่นใช้แคชเดิมได้ งาน P0–P2 มีตัวใช้งานบน Mac แล้ว แต่ยังมีข้อจำกัดด้านล่าง P3–P7 ยังไม่ผ่านเกณฑ์ปิดงาน
+**สถานะล่าสุด** ผ่านการตรวจ P2–P3 ด้วยเสียงจำลองบน macOS ใน working tree ฐาน 33830bb ติดตั้งเป็นรุ่น 2.13.1 ตามบันทึกด้านบน อ่านข้อจำกัดด้านฮาร์ดแวร์และงานจริงด้านล่างก่อน P4
 
 ผู้ใช้ต้องการตัดต่อคลิป AI และภาพจากกล้องหลายเฟรมเรตได้ลื่น เปิดโปรเจกต์เดิมแล้วใช้ Preview เดิม ปรับเสียงระหว่างเล่นได้ และตั้งเป้าเหนือ Final Cut Pro, CapCut และ Avid Media Composer ยังไม่มีผลเทียบโดยตรง ตัวเลขเป้าหมายในเอกสารนี้เป็นข้อเสนอทางวิศวกรรม ให้เก็บหลักฐานเปรียบเทียบก่อนกล่าวอ้าง
 
@@ -47,18 +55,43 @@
 
 ## แผนงานต่อจนถึง P7
 
-### ตรวจค้าง P2 ก่อนขยายระบบ
+### P2–P3 • ตรวจรับด้วยเสียงจำลอง 22 ธ.ค. 2026
 
-- [ ] วัด latency จริงของ mute, gain และ pan ระหว่างลากทั้ง inline และ fullscreen โดยใช้สัญญาณอ้างอิงและ loopback เป้าหมายเสนอ p95 ≤50 ms ห้ามใช้เวลาตรวจ cache แทน ตรวจ pause, restart, scrub, เปลี่ยนอุปกรณ์เสียงและ drift
-- [ ] ทดสอบ budget เกิน 512 MiB, source หาย, PCM เสีย, เครื่องไม่มี output และ fallback เสียงต้องไม่ซ้อนหรือเงียบโดยไม่มีข้อความ แสดงเส้นทางจริงเมื่อเปิด Normalize Loudness วางแผนแบ่ง PCM เป็นช่วงสำหรับงานยาว
-- [ ] เช็กเส้นทาง UI จริงด้วย slider, keyboard, undo, solo, mute, ล็อกคลิปและเปิดใหม่ ทดสอบทั้งคลิปภาพที่มีเสียง, overlay และ A1/A2 ตรวจ export ซ้ายขวาและการทำงานของ duck กับเสียงพูดหลายคลิป
+[ผลตัวเลขและตัวอย่างรายครั้ง](benchmarks/P2_P3_AUDIO_MOCK_2026_12_22.json) ใช้สำเนา app และข้อมูลชั่วคราว เวอร์ชันยังเป็น 2.13.0 ตรวจ SHA ของไฟล์ใน build จากรายงานเพื่อแยกจากแอปที่ติดตั้ง
+
+- [x] 20 คลิปภาพ 2 overlay, Title, EQ, duck และ 2 แทร็กเสียง ปรับ Pan, Gain, Mute และเปิดเสียงคืน อย่างละ 20 ครั้งทั้ง inline และ fullscreen งาน Render คงที่ 1 งานรวมครั้งแรกทั้งสองรอบ วัดด้วยสัญญาณทดสอบและสถานะของ AVAudioSourceNode ก่อนลำโพง
+- [x] วัดจากการส่งค่าเข้า React จนอ่าน peak ใหม่ผ่าน bridge รอบอ่านทุก 24 ms ได้ p95 สูงสุด 52 ms เกินเป้า 50 ms เล็กน้อย รอบอ่านทุก 5 ms ได้ p95 สูงสุด 32 ms การเพิ่มความถี่มีผลต่อความละเอียดการวัดเท่านั้น ไม่มีการเปลี่ยนรอบอ่านค่าขณะใช้งานปกติ สังเกต 168 ช่วง PTS ใน 7 วินาทีที่ 24 fps ต่อโหมด ไม่ขาดในตัวอย่างนี้
+- [x] ตรวจ V1/V2/A1/A2 Solo และ Mute ในโมเดล แปลง 44.1 เป็น 48 kHz, EQ, retime, วิดีโอไม่มีเสียง, source หาย, PCM ว่างหรือสั้น และใช้ PCM เดิม 800 ครั้ง ตรวจขนาดก่อนใช้ทั้ง server และ native รวมไฟล์ซ้ำในการคิดงบและ map ครั้งเดียว ทดสอบ seek ที่ตำแหน่ง 30 นาทีและ fade ใน sample loop
+- [x] ทดสอบ API คืน 413 เมื่อเกิน 512 MiB แยกจากทดสอบ UI ที่จำลอง 413 ตอนเปิดและระหว่างเล่น มีข้อความแจ้งและเล่นด้วยเสียงที่ render แล้วอัตโนมัติเมื่อกำลังเล่น คำสั่ง unmute ไม่เปิดเสียง AVPlayer ซ้อนกับ Mixer อีก ตรวจซ้ำหลังสลับ Native → WebView → Native แล้วเปลี่ยน EQ ขณะเล่น เกิด 413 หนึ่งครั้ง สร้าง preview เสียงจริงเพิ่มหนึ่งงานและกลับมาเล่นต่อ ชุดตรวจการสลับเส้นทางใช้ timer รอ React เพราะเคยค้างที่ requestAnimationFrame ก่อนวาดครั้งแรก ส่วนชุดวัด PTS ยังใช้ display cadence เดิม
+- [x] P3 ทดสอบ 30 นาที 720p 24 fps แก้ Title ที่วินาที 900 หลัง restart ใช้แคช 1,799 ช่วง encode ใหม่ 24 เฟรม ใช้เสียงเดิม ตรวจ PCM ครั้งละ 4 วินาทีที่ 0, 898 และ 1,796 วินาที ตรงทุก sample ก่อนและหลังแก้ Title จุดเริ่มเสียงด้านขวาเกินเกณฑ์ตรวจที่ +1 sample เท่ากันทั้งสามช่วง EQ และ duck ทำงาน ช่วงตรง playhead พร้อมใน 1,217 ms ดึงเฟรมจากไฟล์เสร็จใน 4,474 ms ในรอบนี้
+- [x] ผ่าน lint, check:sequence รวม Chrome 12 ชุด, desktop/check.ts, build macOS และ codesign --verify --deep --strict เป็น local ad-hoc build ไม่มี notarization
+
+รันทวนจาก repo หลัง build app ด้วยคำสั่งด้านล่าง ทดสอบ native ทีละรอบเพื่อหลีกเลี่ยงแย่งหน้าต่างและอุปกรณ์เสียง
+
+```sh
+node --import tsx scripts/desktop/check-audio-mock.ts
+clang -fobjc-arc -fblocks -O2 scripts/desktop/check-mixer.m -framework Foundation -framework AVFoundation -framework CoreMedia -o /tmp/mkp23-mixer
+/tmp/mkp23-mixer
+MK_DESKTOP_PREVIEW=1 MK_LONG_PREVIEW=1 node --import tsx scripts/check-background-preview.ts
+MK_REPORT=/tmp/mk-p23-native.json node scripts/desktop/baseline.mjs --editor --preview-fullscreen --expect-native-proxy --mock-audio
+MK_REPORT=/tmp/mk-p23-fine.json node scripts/desktop/baseline.mjs --editor --preview-fullscreen --expect-native-proxy --mock-audio --fine-audio-probe
+MK_REPORT=/tmp/mk-p23-round.json node scripts/desktop/baseline.mjs --editor --preview-fullscreen --expect-native-proxy --mock-audio-fallback
+```
+
+**ยังต้องตรวจรับบนเครื่องและงานจริง**
+
+- [ ] วัด loopback จาก slider ถึงอุปกรณ์เสียงจริง p95 เป้าหมาย ≤50 ms ตรวจการเปลี่ยนอุปกรณ์ระหว่างเล่น เครื่องไม่มี output และ drift ตลอดงานจริง
+- [ ] ตรวจทุกคำสั่ง UI ร่วมกับ lock, undo และ reopen บนสำเนางานจริง ทดสอบ PCM เสียที่ขนาดเท่าเดิม วางแผนแบ่งเสียงเกินงบ Normalize Loudness ยังใช้ rendered mix
+- [ ] P3 ยังประกอบ MP4 ให้เสร็จก่อนเปิดเล่น ทดสอบสื่อจริงหลาย codec และหลายชั้นพร้อมวัดเฟรมที่นำเสนอจริงใน P4–P7
 
 ### P3 • Render เฉพาะช่วงที่เปลี่ยน
 
-- [ ] เขียน failing test ใน [check-background-preview.ts](../scripts/check-background-preview.ts) แล้วแยกตัวคำนวณช่วงออกจาก [production-export.ts](../providers/production-export.ts) เริ่มจากการแก้ Title เพิ่มตัวนับช่วง hit/miss, เฟรมที่เข้ารหัส และเวลาไปถึงเฟรมแรก
-- [ ] ใช้ช่วงเฟรม [start,end) วัดทั้งตำแหน่งก่อนและหลังย้าย รวมขอบ transition, Auto Match ที่พึ่งคลิปก่อนหน้า, keyframe, gap และงาน ripple ฐานเวลาเสียงใช้ sample ต่อเนื่อง ระวัง AAC priming และสถานะของ compressor ข้ามรอยต่อ
-- [ ] ให้ key ขึ้นกับเฉพาะข้อมูลที่มีผลต่อช่วงนั้น รวม source fingerprint, FPS, geometry, renderer version และเอฟเฟกต์ จัดคิวใกล้ playhead ก่อน ยกเลิกงานเก่า ห้าม publish ผลเก่าทับ revision ใหม่ เขียนแบบ atomic รองรับ restart และ eviction ระหว่างเล่น
-- [ ] ตรวจรับด้วย timeline 30 นาที แก้ Title 1 วินาทีแล้วช่วงอิสระไม่ encode ซ้ำ Undo ใช้ของเดิมได้ เปิดใหม่ไม่สร้างงานซ้ำเมื่อ cache สมบูรณ์ ตรวจภาพตรง cut, เวลาเสียง และความยาวเทียบ full render เก็บเส้นทาง full render เป็น fallback
+- [ตัวคำนวณและตัว Render](../providers/preview-ranges.ts) แบ่งภาพเป็นช่วง [start,end) ทีละ 1 วินาทีตาม FPS เป้าหมาย จัดช่วงตรง playhead ก่อน รวมงานที่ติดกันสูงสุด 60 วินาทีต่อคำสั่ง FFmpeg ใช้ GOP ปิดและประกอบด้วย stream copy ตรวจจำนวนเฟรมและความยาวก่อนเก็บแคช กรณีเปลี่ยน Title คร่อมวินาทีจะคำนวณใหม่ทั้งสองช่วง
+- คีย์แยกชั้น V1 transition กับภาพซ้อน ใช้ตำแหน่งในคลิปจริง ลำดับภาพซ้อน fingerprint ของไฟล์ geometry FPS รุ่น renderer ผล Auto Match และเอฟเฟกต์ การย้ายทำให้ทั้งตำแหน่งเก่าและใหม่เปลี่ยน การขยับทั้งวินาทีอาจใช้ภาพเดิมได้ การแก้ keyframe ทำให้ proxy ของคลิปนั้นและช่วงที่ครอบคลุมคลิปเปลี่ยน ยังไม่ได้แบ่ง proxy ตามคู่ keyframe
+- เก็บ ranges แบบ LRU ไม่เกิน 1 GiB หรือ 4,096 รายการผ่าน preview-cache.ts คัดลอกไฟล์ที่ใช้เข้าพื้นที่งานก่อนประกอบ เก็บผลด้วย atomic link/rename ยกเลิกงานเก่าเมื่อได้คำขอใหม่รวมถึง Undo แคชอาจถูกไล่ออกเมื่อเกินงบ งานที่ใช้สื่อใหญ่กว่าแคชอาจต้องสร้าง proxy ใหม่ เมื่อเปลี่ยนจากคีย์ P2 อาจต้องสร้าง Preview รอบแรก
+- เสียงใช้กราฟต่อเนื่องตลอด timeline เก็บ AAC แยกไว้ใช้เมื่อแก้ Title ทดสอบ PCM หลัง EQ, duck และ loudnorm แล้วตรงทุก sample ระหว่างก่อนและหลังแก้ Title เส้นทางสำรองเมื่อ range ล้มเหลวคือ full render ตั้ง `MEDIAKIE_FULL_PREVIEW=1` ก่อนเปิด server เพื่อเทียบเส้นทางเดิม แก้ฐานเวลาหลัง concat ก่อน xfade ในเส้นทางเดิมด้วย
+- [ผล 30 นาที](benchmarks/P3_PREVIEW_2026_12_22.json) จาก [ชุดทดสอบ](../scripts/check-background-preview.ts) เริ่มด้วย assertion ที่ล้มเหลวก่อนเพิ่มตัวนับ แล้วรัน `MK_LONG_PREVIEW=1 node --import tsx scripts/check-background-preview.ts` บนสื่อสังเคราะห์ 180 คลิปสลับดำขาว Preview 360p ที่ 24 fps แก้ Title ที่วินาที 900 หลัง restart ใช้ 1,799 ช่วงเดิม สร้าง 1 ช่วง 24 เฟรม ไม่มี proxy miss ใช้เสียงเดิม Undo และเปิดใหม่ได้ HTTP 200 อีกชุดเปรียบเทียบ 5.75 วินาทีกับ full render รวม gap, overlay และ crossfade ข้ามขอบ GOP ระยะเวลาเท่ากัน ค่าเฉลี่ยความสว่างแต่ละเฟรมต่างไม่เกิน 5 จาก 255 และ PCM ตรงกัน
+- `rangeHits`, `rangeMisses` และ `rangeEncodedFrames` นับเฉพาะ pass ที่แบ่งช่วง ดู `transitionRanges` เมื่อมีสอง pass และ `rangeFallback` เมื่อใช้ทางสำรอง ผลรอบนี้ `firstRangeMs` 1,649 ms จนช่วงที่เลือกพร้อม และ `firstDecodedMs` 4,543 ms จนดึงเฟรมผ่าน API ได้ รวมการรอ job และประกอบ MP4 เต็มไฟล์ ยังไม่ได้เล่นจากช่วงที่เสร็จก่อน ดูผลซ้ำด้วยเสียงสังเคราะห์ 720p ด้านบน ยังไม่ได้วัดภาพแรกบนจอ AVFoundation หรือทดสอบงานจริง 30 นาที
 
 ### P4 • GPU compositing หลายชั้น
 
@@ -140,7 +173,9 @@ MK_REPORT="$reports/endurance30.json" node scripts/desktop/baseline.mjs --endura
 |---|---|---|---|
 | 22 ธ.ค. 2026 | P0–P1 | ติดตั้งบน Mac | เก็บผล protocol 11 เป็นฐาน ตรวจซ้ำเมื่อเปลี่ยนเส้นทางเล่น |
 | 22 ธ.ค. 2026 | Selection และ P2 | ติดตั้งและตรวจไฟล์ protocol 12 | ผล Stereo และ Fullscreen ด้านบน ยังไม่วัด latency ถึงลำโพง |
-| รอดำเนินการ | P3 | เริ่มถัดไป | ทดสอบแก้ Title 1 วินาทีและนับเฟรมที่ encode ซ้ำ |
+| 22 ธ.ค. 2026 | P3 | ผ่านชุดทดสอบ Render ใน repo | 1,799 hits / 1 miss ที่ 24 fps ดู [ผลทดสอบ](benchmarks/P3_PREVIEW_2026_12_22.json) ทดสอบแอปจริงและโหลดสื่อหนักต่อใน P4–P7 |
+| 22 ธ.ค. 2026 | P2–P3 Audio mock | ผ่านชุดตรวจจำลองและ build ใน repo | [หลักฐาน](benchmarks/P2_P3_AUDIO_MOCK_2026_12_22.json) ตรวจลำโพงจริงแยกต่างหาก |
+| 22 ธ.ค. 2026 | P2–P3 | ติดตั้ง 2.13.1 | ตรวจไฟล์และลายเซ็นแล้ว รอตรวจใช้งานจริงหลังเปิดแอปใหม่ |
 | รอดำเนินการ | P4 | มี compositor เดิม | ขยาย multilayer และตรวจภาพเทียบ Export |
 | รอดำเนินการ | P5 | ยังไม่ตรวจรับ | Adaptive resolution, prefetch และ memory |
 | รอดำเนินการ | P6 | ยังไม่ตรวจรับ | Rational timebase และ migration |

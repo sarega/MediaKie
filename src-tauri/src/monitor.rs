@@ -180,7 +180,7 @@ pub fn monitor(
                     return Err("Unmatched stems".into());
                 }
                 for stem in stems {
-                    for name in ["offset", "fadeIn", "fadeOut", "incoming", "outgoing", "bus"] {
+                    for name in ["duration", "offset", "fadeIn", "fadeOut", "incoming", "outgoing", "bus"] {
                         if !stem[name]
                             .as_f64()
                             .is_some_and(|n| (0.0..=86400.0).contains(&n))
@@ -188,7 +188,7 @@ pub fn monitor(
                             return Err("Invalid mixer timing".into());
                         }
                     }
-                    let mut entry = json!({"offset":stem["offset"],"fadeIn":stem["fadeIn"],"fadeOut":stem["fadeOut"],
+                    let mut entry = json!({"duration":stem["duration"],"offset":stem["offset"],"fadeIn":stem["fadeIn"],"fadeOut":stem["fadeOut"],
                         "incoming":stem["incoming"],"outgoing":stem["outgoing"],"bus":stem["bus"]});
                     if let Some(key) = stem["key"].as_str() {
                         let hash = key.strip_suffix(".pcm").ok_or("Invalid stem")?;

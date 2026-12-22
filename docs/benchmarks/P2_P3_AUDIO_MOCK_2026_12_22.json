@@ -1,0 +1,622 @@
+{
+  "date": "2026-12-22",
+  "gitBase": "33830bb + local changes",
+  "platform": "macOS arm64",
+  "version": "2.13.0",
+  "sha256": {
+    "MacOS/mediakie": "ea970bc8937873e6def2af76a0f684a8c80875e4d637e258d3c3b9d025b5f32e",
+    "Resources/runtime/server.cjs": "fa5980fe7ee60d74e074d34490a0e2a6c0513dad1bcdab6fc51ac589219e3f07"
+  },
+  "timingDefinition": "Start at React sequence update. End at first matching AVAudioSourceNode peak observed via diagnostic bridge. Includes status polling. No physical input, speaker, DAC, or hardware loopback.",
+  "nativeRuns": [
+    {
+      "pollMs": 24,
+      "metrics": {
+        "inlinePanObservedMs": {
+          "n": 20,
+          "median": 25,
+          "p95": 47,
+          "max": 50
+        },
+        "inlineGainObservedMs": {
+          "n": 20,
+          "median": 49,
+          "p95": 51,
+          "max": 53
+        },
+        "inlineMuteObservedMs": {
+          "n": 20,
+          "median": 30,
+          "p95": 52,
+          "max": 53
+        },
+        "inlineRestoreObservedMs": {
+          "n": 20,
+          "median": 25,
+          "p95": 30,
+          "max": 32
+        },
+        "fullscreenPanObservedMs": {
+          "n": 20,
+          "median": 28,
+          "p95": 51,
+          "max": 51
+        },
+        "fullscreenGainObservedMs": {
+          "n": 20,
+          "median": 28,
+          "p95": 50,
+          "max": 51
+        },
+        "fullscreenMuteObservedMs": {
+          "n": 20,
+          "median": 25,
+          "p95": 50,
+          "max": 50
+        },
+        "fullscreenRestoreObservedMs": {
+          "n": 20,
+          "median": 24,
+          "p95": 29,
+          "max": 29
+        }
+      },
+      "samplesMs": {
+        "inlinePanObservedMs": [
+          47,
+          27,
+          25,
+          23,
+          23,
+          23,
+          23,
+          23,
+          24,
+          29,
+          25,
+          23,
+          46,
+          25,
+          28,
+          50,
+          25,
+          47,
+          25,
+          24
+        ],
+        "inlineGainObservedMs": [
+          53,
+          49,
+          24,
+          25,
+          30,
+          28,
+          50,
+          29,
+          51,
+          51,
+          48,
+          50,
+          24,
+          23,
+          47,
+          46,
+          51,
+          51,
+          51,
+          51
+        ],
+        "inlineMuteObservedMs": [
+          24,
+          26,
+          50,
+          53,
+          45,
+          47,
+          52,
+          52,
+          24,
+          47,
+          50,
+          29,
+          24,
+          28,
+          30,
+          30,
+          28,
+          28,
+          25,
+          24
+        ],
+        "inlineRestoreObservedMs": [
+          26,
+          24,
+          29,
+          23,
+          30,
+          32,
+          25,
+          25,
+          24,
+          28,
+          29,
+          24,
+          29,
+          23,
+          24,
+          23,
+          26,
+          23,
+          28,
+          22
+        ],
+        "fullscreenPanObservedMs": [
+          28,
+          24,
+          28,
+          23,
+          24,
+          28,
+          23,
+          28,
+          51,
+          28,
+          50,
+          50,
+          45,
+          22,
+          51,
+          23,
+          22,
+          23,
+          51,
+          22
+        ],
+        "fullscreenGainObservedMs": [
+          50,
+          49,
+          47,
+          28,
+          27,
+          50,
+          22,
+          22,
+          27,
+          51,
+          50,
+          50,
+          28,
+          24,
+          22,
+          29,
+          29,
+          28,
+          23,
+          28
+        ],
+        "fullscreenMuteObservedMs": [
+          23,
+          29,
+          28,
+          27,
+          25,
+          23,
+          28,
+          28,
+          23,
+          23,
+          22,
+          22,
+          23,
+          28,
+          29,
+          50,
+          50,
+          23,
+          23,
+          24
+        ],
+        "fullscreenRestoreObservedMs": [
+          28,
+          22,
+          24,
+          23,
+          23,
+          28,
+          24,
+          24,
+          23,
+          28,
+          28,
+          29,
+          29,
+          23,
+          22,
+          24,
+          24,
+          28,
+          28,
+          28
+        ]
+      },
+      "renderJobsAfterMix": 1,
+      "renderedLiveMix": [
+        [
+          0.0010070789139717817,
+          0
+        ],
+        [
+          0,
+          0.00025176972849294543
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0.0010070789139717817,
+          0.0010070789139717817
+        ]
+      ],
+      "nativeInline": {
+        "changes": 168,
+        "unobservedPtsFrames": 0,
+        "advancedSeconds": 7,
+        "viewport": [
+          1440,
+          847
+        ],
+        "panelWidth": 1152,
+        "panelHeight": 444
+      },
+      "nativeFullscreen": {
+        "changes": 168,
+        "unobservedPtsFrames": 0,
+        "advancedSeconds": 6.999999999999998,
+        "viewport": [
+          1440,
+          900
+        ],
+        "panelWidth": 1440,
+        "panelHeight": 900
+      },
+      "mixedTimeline": {
+        "fps": 24,
+        "videoClips": 20,
+        "overlays": 2,
+        "audioClips": 2
+      },
+      "clockOnlyPlayback": true
+    },
+    {
+      "pollMs": 5,
+      "metrics": {
+        "inlinePanObservedMs": {
+          "n": 20,
+          "median": 25,
+          "p95": 29,
+          "max": 34
+        },
+        "inlineGainObservedMs": {
+          "n": 20,
+          "median": 25,
+          "p95": 30,
+          "max": 32
+        },
+        "inlineMuteObservedMs": {
+          "n": 20,
+          "median": 25,
+          "p95": 32,
+          "max": 34
+        },
+        "inlineRestoreObservedMs": {
+          "n": 20,
+          "median": 14,
+          "p95": 23,
+          "max": 25
+        },
+        "fullscreenPanObservedMs": {
+          "n": 20,
+          "median": 22,
+          "p95": 28,
+          "max": 28
+        },
+        "fullscreenGainObservedMs": {
+          "n": 20,
+          "median": 24,
+          "p95": 32,
+          "max": 32
+        },
+        "fullscreenMuteObservedMs": {
+          "n": 20,
+          "median": 23,
+          "p95": 28,
+          "max": 33
+        },
+        "fullscreenRestoreObservedMs": {
+          "n": 20,
+          "median": 11,
+          "p95": 16,
+          "max": 17
+        }
+      },
+      "samplesMs": {
+        "inlinePanObservedMs": [
+          29,
+          25,
+          26,
+          28,
+          26,
+          17,
+          34,
+          23,
+          22,
+          25,
+          29,
+          20,
+          24,
+          19,
+          19,
+          25,
+          24,
+          25,
+          23,
+          18
+        ],
+        "inlineGainObservedMs": [
+          24,
+          24,
+          32,
+          25,
+          27,
+          26,
+          24,
+          23,
+          19,
+          18,
+          23,
+          20,
+          30,
+          26,
+          29,
+          23,
+          27,
+          30,
+          21,
+          26
+        ],
+        "inlineMuteObservedMs": [
+          20,
+          20,
+          27,
+          32,
+          24,
+          23,
+          19,
+          25,
+          31,
+          24,
+          25,
+          29,
+          34,
+          24,
+          28,
+          23,
+          18,
+          25,
+          24,
+          25
+        ],
+        "inlineRestoreObservedMs": [
+          14,
+          14,
+          25,
+          20,
+          23,
+          14,
+          14,
+          13,
+          19,
+          19,
+          13,
+          9,
+          18,
+          14,
+          12,
+          8,
+          18,
+          12,
+          13,
+          8
+        ],
+        "fullscreenPanObservedMs": [
+          22,
+          22,
+          26,
+          16,
+          21,
+          27,
+          22,
+          22,
+          28,
+          27,
+          23,
+          27,
+          27,
+          16,
+          16,
+          21,
+          28,
+          16,
+          21,
+          27
+        ],
+        "fullscreenGainObservedMs": [
+          28,
+          23,
+          22,
+          27,
+          28,
+          21,
+          21,
+          23,
+          22,
+          32,
+          24,
+          32,
+          29,
+          27,
+          23,
+          28,
+          21,
+          28,
+          22,
+          22
+        ],
+        "fullscreenMuteObservedMs": [
+          22,
+          22,
+          27,
+          21,
+          27,
+          27,
+          27,
+          22,
+          23,
+          22,
+          23,
+          22,
+          33,
+          25,
+          28,
+          16,
+          23,
+          24,
+          22,
+          28
+        ],
+        "fullscreenRestoreObservedMs": [
+          11,
+          11,
+          12,
+          17,
+          11,
+          11,
+          11,
+          11,
+          12,
+          11,
+          11,
+          7,
+          12,
+          13,
+          11,
+          11,
+          16,
+          12,
+          12,
+          16
+        ]
+      },
+      "renderJobsAfterMix": 1,
+      "renderedLiveMix": [
+        [
+          0.0010070789139717817,
+          0
+        ],
+        [
+          0,
+          0.00025176972849294543
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0.0010070789139717817,
+          0.0010070789139717817
+        ]
+      ],
+      "nativeInline": {
+        "changes": 168,
+        "unobservedPtsFrames": 0,
+        "advancedSeconds": 7,
+        "viewport": [
+          1440,
+          847
+        ],
+        "panelWidth": 1152,
+        "panelHeight": 444
+      },
+      "nativeFullscreen": {
+        "changes": 168,
+        "unobservedPtsFrames": 0,
+        "advancedSeconds": 7,
+        "viewport": [
+          1440,
+          900
+        ],
+        "panelWidth": 1440,
+        "panelHeight": 900
+      },
+      "mixedTimeline": {
+        "fps": 24,
+        "videoClips": 20,
+        "overlays": 2,
+        "audioClips": 2
+      },
+      "clockOnlyPlayback": true
+    }
+  ],
+  "initialBudgetFallback": {
+    "budgetFallback": true,
+    "blockedMixes": 1,
+    "jobCount": 2
+  },
+  "duringPlaybackFallback": {
+    "budgetFallback": true,
+    "playbackResumed": true,
+    "blockedMixes": 1,
+    "jobCount": 2
+  },
+  "timeline": {
+    "fps": 24,
+    "preview": "1280x720",
+    "clips": "180 alternating black/white 10s clips",
+    "mock": "4s stereo probes, 220 Hz bed on left, gated 880 Hz voice on right, bass/voice EQ and Auto-duck. Decoded PCM before vs after title edit matched in all three windows.",
+    "sync": [
+      {
+        "offset": 0,
+        "onsetErrorSamples": 1,
+        "duckRatio": 0.372
+      },
+      {
+        "offset": 898,
+        "onsetErrorSamples": 1,
+        "duckRatio": 0.374
+      },
+      {
+        "offset": 1796,
+        "onsetErrorSamples": 1,
+        "duckRatio": 0.373
+      }
+    ],
+    "titleEdit": {
+      "seconds": 1800,
+      "hits": 1799,
+      "misses": 1,
+      "encoded": 24,
+      "firstRangeMs": 1217,
+      "firstDecodedMs": 4474
+    },
+    "notes": "One run. firstDecodedMs includes complete MP4 assembly and preview frame extraction, not screen latency. Onset measured at first sample exceeding 1000/32768."
+  },
+  "webViewThenNativeFallback": {
+    "budgetFallback": true,
+    "playbackResumed": true,
+    "webViewRoundTrip": true,
+    "blockedMixes": 1,
+    "priorJobs": 3,
+    "jobCount": 4
+  }
+}

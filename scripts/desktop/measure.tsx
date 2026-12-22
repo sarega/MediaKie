@@ -16,7 +16,9 @@ const metrics = ((window as any).metrics = {
 });
 const now = () => performance.now();
 const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
-const paint = () => new Promise((r) => requestAnimationFrame(r));
+// Route checks only need a React commit. An occluded WKWebView can suspend
+// requestAnimationFrame indefinitely. Keep real frame probes on display cadence.
+const paint = () => (window as any).testAudioFallback ? sleep(50) : new Promise((r) => requestAnimationFrame(r));
 const record = (key: string, ms: number) => {
   (samples[key] ??= []).push(+ms.toFixed(3));
 };
@@ -29,6 +31,7 @@ async function until(test: () => unknown, what: string, limit = 30000) {
     await sleep(5);
   }
 }
+let blockMix=false,blockedMixes=0;
 const fetchReal = window.fetch;
 let started = 0,
   jobCount = 0;
@@ -37,6 +40,10 @@ window.fetch = async (input, opts) => {
   if (url.endsWith('/sequence/preview')) {
     started = now();
     jobCount++;
+  }
+  if(blockMix&&url.endsWith('/desktop/retime')&&JSON.parse(String(opts?.body)).mixer){
+    blockedMixes++;
+    return new Response(null,{status:413});
   }
   const response = await fetchReal(input, opts);
   if(url.endsWith('/desktop/retime')&&!response.ok)metrics.error='PCM status '+response.status;
@@ -457,6 +464,44 @@ async function previewFullscreenTest() {
     if (option.getClientRects().length) throw Error('Preview settings did not close');
   };
   const scroll = () => query('[aria-label="Timeline zoom"]') as HTMLInputElement;
+  if((window as any).testAudioFallback){
+    metrics.step='mock PCM fallback';
+    const test=sequence(1);
+    test.clips[0].end=3;
+    test.titles=q.titles?.map(t=>({...t,duration:2}));
+    test.audio=[{...q.audio[0],end:3,volume:.3,audioPan:100}];
+    show(test);
+    metrics.step='fallback initial paint';
+    await paint();
+    await setPreviewOption('Background preview');
+    const surface=()=>query('[data-testid="mac-monitor"]') as HTMLElement|null;
+    const warning=()=>query('[data-testid="audio-fallback"]')?.textContent;
+    try{
+      metrics.step='fallback initial mix';
+      await until(()=>surface()&&Number.isFinite(Number(surface()?.dataset.pts)),'first native mix',15000);
+      metrics.step='fallback WebView';
+      await setPreviewOption('Native Mac video monitor');
+      await until(()=>query('[data-testid="sequence-player"]'),'WebView mix before fallback',15000);
+      metrics.step='fallback restore native';
+      await setPreviewOption('Native Mac video monitor');
+      await until(()=>surface()&&Number.isFinite(Number(surface()?.dataset.pts)),'native after WebView',15000);
+      const priorJobs=jobCount;
+      click('Play timeline');
+      await until(()=>Number(surface()?.dataset.pts)>.15,'playing before fallback',5000);
+      metrics.step='fallback reject mix';
+      blockMix=true;
+      show({...test,audio:test.audio.map(a=>({...a,eqPreset:'radio'}))});
+      await until(()=>warning(),'cache limit warning',15000);
+      await until(()=>surface()&&Number.isFinite(Number(surface()?.dataset.pts))&&jobCount===priorJobs+1,'rendered audio fallback',15000);
+      if(!warning()?.includes('512 MiB'))throw Error('Lost cache fallback reason');
+      await until(()=>query('[aria-label="Pause timeline"]')&&Number(surface()?.dataset.pts)>.45,'rendered fallback automatically resumed',5000);
+      if(blockedMixes!==1||jobCount!==priorJobs+1)throw Error('Repeated failed mix or stale preview');
+      click('Pause timeline');
+      metrics.summary={budgetFallback:true,playbackResumed:true,webViewRoundTrip:true,blockedMixes,priorJobs,jobCount};
+      metrics.done=true;
+      return;
+    }catch(error){throw Error(String(error)+' blocked='+blockedMixes+' jobs='+jobCount+' warning='+warning());}
+  }
   show(q);
   await paint();
   await setPreviewOption('Background preview');
@@ -512,6 +557,37 @@ async function previewFullscreenTest() {
     };
     click('Play timeline');
     await until(() => Number(surface.dataset.pts) > .1, 'native playback');
+    // Observe the source node's peak via the diagnostic status channel. This
+    // includes UI scheduling and polling but excludes DAC/speaker latency.
+    const measureControls=async(mode:string)=>{
+      (window as any).samplingMixPeaks=!!(window as any).fineAudioProbe;
+      Object.assign(metrics,{peakPollIntervalMs:(window as any).samplingMixPeaks?5:24});
+      const measure=(pan:number,volume:number,muted:boolean)=>{
+        const silence={muted:true};
+        show({...q,clips:q.clips.map(c=>({...c,...silence})),overlays:q.overlays?.map(c=>({...c,...silence})),
+          audio:q.audio.map((a,i)=>i?{...a,...silence}:{...a,volume,audioPan:pan,muted})});
+      };
+      const peaks=():number[]=>JSON.parse(surface.dataset.peaks||'[0,0]');
+      measure(-100,1,false);
+      await sleep(180);
+      const reference=peaks()[0];
+      if(!(reference>1e-5)||peaks()[1]>1e-6)throw Error('Missing left reference');
+      for(let i=0;i<20;i++){
+        const pan=i%2?-100:100;
+        for(const [name,volume,muted] of [['Pan',1,false],['Gain',.25,false],['Mute',.25,true],['Restore',1,false]] as const){
+          const begin=now();
+          measure(pan,volume,muted);
+          await until(()=>{
+            const [l,r]=peaks();
+            return muted?l+r<1e-6:Math.abs((pan<0?l:r)/reference-volume)<.09&&(pan<0?r:l)<1e-6;
+          },mode+name+' mix response',1200);
+          record(mode+name+'ObservedMs',now()-begin);
+          if(native()!==surface||jobCount!==1||!query('[aria-label="Pause timeline"]'))throw Error('Mix restarted transport');
+        }
+      }
+      (window as any).samplingMixPeaks=false;
+      show(q);await paint();
+    };
     if(mixed){
       metrics.step='rendered video live stereo mix';
       const peaks=():number[]=>JSON.parse(surface.dataset.peaks||'[0,0]');
@@ -530,6 +606,7 @@ async function previewFullscreenTest() {
       const ratio=readings[1][1]/readings[0][0];
       if(Math.abs(ratio-.25)>.08)throw Error('Incorrect live volume '+ratio);
       show(q);await paint();
+      if((window as any).mockAudioTest)await measureControls('inline');
       Object.assign(metrics,{renderedLiveMix:readings,renderJobsAfterMix:jobCount});
     }
     await playNative('nativeInline');
@@ -538,6 +615,7 @@ async function previewFullscreenTest() {
     await until(() => query('[aria-label="Exit full screen preview"]') && panel().clientWidth >= innerWidth - 10 && Number(surface.dataset.pts) > prior, 'native fullscreen keeps playing');
     if (query('[aria-label="Visual timeline"]')) throw Error('Timeline still mounted in fullscreen');
     await until(visibleRect, 'closed Export popup must not hide fullscreen native surface');
+    if(mixed&&(window as any).mockAudioTest)await measureControls('fullscreen');
     await playNative('nativeFullscreen');
     // Validate the normal playback path separately from the per-frame PTS probe.
     (window as any).previewFullscreenTest=false;

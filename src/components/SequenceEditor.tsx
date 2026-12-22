@@ -375,9 +375,10 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
 
   const mac=desktop&&Boolean((window as any).__MK_AV__);
   const [nativeOverride,setNativeOverride]=useState<boolean|null>(null);
-  const [nativeFailure,setNativeFailure]=useState('');
   const [nativeProxyFailure,setNativeProxyFailure]=useState<string|null>(null);
 
+  const [audioFallback,setAudioFallback]=useState('');
+  const resumeFallback=useRef(false);
   const useNative=mac&&nativeOverride!==false;
 
   const realtime=useNative&&!nativeProxyFailure&&!sequence.audioMix?.normalizeLoudness;
@@ -548,8 +549,10 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const overlayAsset=assets.find(a=>a.id===overlayFrame?.clip.assetId);
   const activeTitles=activeTitlesAt(sequence.titles,playhead);
   const cadence=React.useMemo(()=>inspectCadence(sequence,assets),[sequence,assets]);
-  useEffect(()=>{setDirectFailure('');setNativeFailure('');},[previewSignature,projectId]);
-  useEffect(()=>setNativeProxyFailure(null),[projectId,nativeOverride]);
+  useEffect(()=>{setDirectFailure('');},[previewSignature,projectId]);
+  useEffect(()=>{
+    setNativeProxyFailure(null);setAudioFallback('');resumeFallback.current=false;
+  },[projectId,nativeOverride]);
   const directPlan=React.useMemo(()=>desktop?directPlaybackPlan(picture,assets,useNative):{layers:[],fallback:''},[desktop,picture,assets,useNative]);
   const liveEligible=desktop&&directEnabled&&!!directPlan.layers.length&&!directPlan.fallback&&!directFailure;
   // Native audio parameters stay independent from picture routing.
@@ -567,7 +570,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     return [JSON.stringify(structure),JSON.stringify(gains)];
   },[nativeRecipe]);
   const previousLive=useRef({projectId,liveRecipe});
-  const direct=liveEligible&&(!useNative||!!nativeRecipe&&!nativeFailure);
+  const direct=!nativeProxyFailure&&liveEligible&&(!useNative||!!nativeRecipe);
   const native=editorActive&&direct&&useNative&&nativeRecipe;
   useEffect(()=>{if(direct&&(!editorActive||shooting||libraryPreview||canvasEditMode||previewMode!=='timeline'))setPlaying(false);},[direct,editorActive,shooting,libraryPreview,canvasEditMode,previewMode]);
   // For a paused straight-cut head trim, decode the prospective in-point
@@ -772,7 +775,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       let job:any;
       let revisionRetries=0;
       for(let attempt=0;attempt<450&&current();attempt++){
-        try{job=await json(base+'/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:previewInput.current.revision,sequence:input.sequence})});break;}
+        try{job=await json(base+'/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:previewInput.current.revision,sequence:input.sequence,playhead})});break;}
         catch(e:any){
           if(e.status!==409||attempt===449||(!e.retryAfter&&++revisionRetries>=20))throw e;
           await new Promise(resolve=>setTimeout(resolve,e.retryAfter?2000:500));
@@ -795,6 +798,21 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     }catch(e:any){if(current()){setPreviewError(e.message);setPreviewJob(null);autoplay.current=false;setWaitingToPlay(false);}}
     finally{if(current()){pendingJob.current='';activePreview.current='';setPreparing(false);}}
   };
+  // Wait for pictureSequence to switch back to the actual mix. Starting a
+  // job in the failure callback could publish a neutral (unmuted) soundtrack.
+  const fallbackPlayback=(reason:string)=>{
+    resumeFallback.current=playing||autoplay.current;
+    setPlaying(false);
+    setNativeProxyFailure(nativeProxy?previewJob.id:'direct');
+    setAudioFallback(reason+' Using rendered audio.');
+  };
+  useEffect(()=>{
+    if(!nativeProxyFailure||!resumeFallback.current)return;
+    resumeFallback.current=false;
+    if(exporting||!editorActive||shooting||libraryPreview||previewMode!=='timeline')return;
+    autoplay.current=true;setWaitingToPlay(true);
+    if(!readyPreview)void startPreview();
+  },[nativeProxyFailure]);
   const refs=useShootingTracks({enabled:shooting,plan,assets,sheets,zoom,time:playhead,running:guidePlaying,
     clock:mac&&nativeGuideEnabled&&editorActive&&!libraryPreview?{duration,ratio:sequence.ratio,
       tick:(time:number)=>{
@@ -2060,7 +2078,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     {/* Center Monitor + Transport Bar */}
     <section ref={previewPanel} data-testid="editor-preview-panel" aria-label={previewFullscreen?'Full screen timeline preview':'Timeline preview'} className={previewFullscreen?'fixed inset-0 z-[100] flex h-full w-full flex-col bg-black p-2':'flex min-h-0 min-w-0 flex-1 flex-col gap-1.5'} style={!previewFullscreen&&panelLayout.stacked?{height:panelLayout.upperHeight,flex:'none'}:undefined}>
       <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-neutral-800/90 bg-black">
-        {shooting&&!libraryPreview?refs.monitor:libraryPreview?<div className="flex h-full min-h-0 w-full flex-col" data-testid="library-source-preview"><div className="flex items-center justify-between gap-2 bg-neutral-900 px-3 py-1.5 text-xs"><span className="truncate font-medium">Source · {libraryPreview.name}</span><button type="button" className={button} onClick={()=>{setLibraryPreview(null);setPreviewMode('timeline');}}>Back to timeline</button></div>{libraryPreview.kind==='image'?<img src={libraryPreview.url} alt={libraryPreview.name} className="min-h-0 w-full flex-1 object-contain"/>:libraryPreview.kind==='audio'?<audio key={libraryPreview.id} src={libraryPreview.url} controls className="m-auto w-full max-w-md"/>:<video key={libraryPreview.id} src={libraryPreview.url} controls playsInline preload="metadata" className="min-h-0 w-full flex-1 object-contain" onError={()=>setPreviewError('Cannot play this source. Check that the media file is available.')}/>}</div>:previewMode==='timeline' ? nativeProxy&&!canvasEditMode?<MacMonitor mixer={mixer} rendered recipe={nativeProxyRecipe} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={playhead} duration={proxyDuration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={()=>{if(playing)autoplay.current=true;setPlaying(false);setNativeProxyFailure(previewJob.id);setPreviewError("Live audio unavailable. Switching to rendered audio.");}}/>:native&&!canvasEditMode?<MacMonitor mixer={activeTrimPreview?undefined:mixer} gains={liveGains} fullscreen={previewFullscreen} recipe={activeTrimPreview?.recipe??liveRecipe} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={playhead} duration={activeTrimPreview?.duration??duration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={reason=>{setPlaying(false);setNativeFailure(reason);if(playing){autoplay.current=true;setWaitingToPlay(true);void startPreview();}}}/>:direct&&!canvasEditMode?<DirectMonitor layers={matched.layers} time={playhead} playing={playing} fps={sequence.fps} duration={duration} ratio={sequence.ratio} tick={setPlayhead} end={()=>setPlaying(false)} fail={reason=>{setPlaying(false);setDirectFailure(reason);}}/>:(readyPreview&&!canvasEditMode)?<div className="relative h-full min-h-0 w-full">
+        {shooting&&!libraryPreview?refs.monitor:libraryPreview?<div className="flex h-full min-h-0 w-full flex-col" data-testid="library-source-preview"><div className="flex items-center justify-between gap-2 bg-neutral-900 px-3 py-1.5 text-xs"><span className="truncate font-medium">Source · {libraryPreview.name}</span><button type="button" className={button} onClick={()=>{setLibraryPreview(null);setPreviewMode('timeline');}}>Back to timeline</button></div>{libraryPreview.kind==='image'?<img src={libraryPreview.url} alt={libraryPreview.name} className="min-h-0 w-full flex-1 object-contain"/>:libraryPreview.kind==='audio'?<audio key={libraryPreview.id} src={libraryPreview.url} controls className="m-auto w-full max-w-md"/>:<video key={libraryPreview.id} src={libraryPreview.url} controls playsInline preload="metadata" className="min-h-0 w-full flex-1 object-contain" onError={()=>setPreviewError('Cannot play this source. Check that the media file is available.')}/>}</div>:previewMode==='timeline' ? nativeProxy&&!canvasEditMode?<MacMonitor mixer={mixer} rendered recipe={nativeProxyRecipe} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={playhead} duration={proxyDuration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={fallbackPlayback}/>:native&&!canvasEditMode?<MacMonitor mixer={activeTrimPreview?undefined:mixer} gains={liveGains} fullscreen={previewFullscreen} recipe={activeTrimPreview?.recipe??liveRecipe} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={playhead} duration={activeTrimPreview?.duration??duration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={fallbackPlayback}/>:direct&&!canvasEditMode?<DirectMonitor layers={matched.layers} time={playhead} playing={playing} fps={sequence.fps} duration={duration} ratio={sequence.ratio} tick={setPlayhead} end={()=>setPlaying(false)} fail={reason=>{setPlaying(false);setDirectFailure(reason);}}/>:(readyPreview&&!canvasEditMode)?<div className="relative h-full min-h-0 w-full">
           <video key={previewJob.id} ref={player} data-testid="sequence-player" className="h-full min-h-0 w-full object-contain" controls={!previewFullscreen} controlsList="nofullscreen" playsInline preload="auto" src={previewJob.url}
           onLoadedMetadata={event=>{const media=event.currentTarget;
             if(player.current!==media||previewInput.current.signature!==previewSignature){media.pause();return;}
@@ -2307,12 +2325,12 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                 {mac&&<div className="flex items-center justify-between gap-3"><span>Native guides</span><ToggleSwitch label="Native guides" checked={nativeGuideEnabled} onChange={setNativeGuideEnabled}/></div>}
               </>:<>
                 {desktop&&<div className="flex items-center justify-between gap-3"><span title="Straight cuts and compatible audio tracks play live. Effects and master mixes use rendered previews.">Live preview</span><ToggleSwitch label="Live timeline preview" checked={directEnabled} onChange={v=>{cancelPreview();player.current?.pause();setPlaying(false);setDirectFailure('');setDirectEnabled(v);}}/></div>}
-                {mac&&<div className="flex items-center justify-between gap-3"><span>AVFoundation</span><ToggleSwitch label="Native Mac video monitor" checked={useNative} onChange={v=>{setPlaying(false);setNativeFailure('');setNativeProxyFailure(null);setNativeOverride(v);}}/></div>}
+                {mac&&<div className="flex items-center justify-between gap-3"><span>AVFoundation</span><ToggleSwitch label="Native Mac video monitor" checked={useNative} onChange={v=>{setPlaying(false);setNativeProxyFailure(null);setNativeOverride(v);}}/></div>}
                 <div className="flex items-center justify-between gap-3"><span>Background preview</span><ToggleSwitch label="Background preview" checked={backgroundPreview} onChange={toggleBackground}/></div>
                 <div className="space-y-1 border-t border-neutral-700 pt-2 text-[11px] text-neutral-400">
                   <p role="status" className={readyPreview?'text-emerald-300':undefined}>{native?'AVFoundation · Live':direct?'WebView · Live':readyPreview?(nativeProxy?'AVFoundation · Preview ready':'WebView · Preview ready'):exporting?'Export has priority':preparing?`Rendering ${previewJob?.progress||0}%${waitingToPlay?' · Play queued':''}`:backgroundPreview?'Preview pending':'Preview on demand'}</p>
                   {direct&&matched.error&&<p role="status">Auto Match unavailable in Live</p>}
-                  {directEnabled&&!direct&&(directFailure||directPlan.fallback||nativeFailure||useNative&&liveEligible&&!nativeRecipe)&&<p role="status">{directFailure||directPlan.fallback||nativeFailure||'Composited timeline · rendered preview'}</p>}
+                  {directEnabled&&!direct&&(directFailure||directPlan.fallback||useNative&&liveEligible&&!nativeRecipe)&&<p role="status">{directFailure||directPlan.fallback||'Composited timeline · rendered preview'}</p>}
                 </div>
               </>}
             </div>
@@ -2320,6 +2338,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         </div>
       </div>
 
+      {audioFallback&&<p role="status" data-testid="audio-fallback" className="shrink-0 text-xs text-amber-300">{audioFallback}</p>}
       {previewError&&<p role="alert" className="shrink-0 text-xs text-red-300">{previewError}</p>}
     </section>
 

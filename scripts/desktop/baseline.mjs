@@ -343,6 +343,9 @@ try {
           (process.argv.includes('--native') || nativeOverlap) +
           ';window.transportTest=' + transport +
           ';window.trimGesture=' + process.argv.includes('--trim-gesture') +
+          ';window.testAudioFallback=' + process.argv.includes('--mock-audio-fallback') +
+          ';window.fineAudioProbe=' + process.argv.includes('--fine-audio-probe') +
+          ';window.mockAudioTest=' + process.argv.includes('--mock-audio') +
           ';window.previewFullscreenTest=' + process.argv.includes('--preview-fullscreen') +
           ';window.expectNativeProxy=' + process.argv.includes('--expect-native-proxy') +
           ';window.editorTest=' +

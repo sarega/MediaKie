@@ -19,6 +19,30 @@ int main(void){
         renderMix(current,12000,36000,left+12000,right+12000);
         assert(left[47999]>.24 && right[47999]<.000001);
         printf("Music during voice %.4f, after mute %.4f. Voice %.4f then %.4f\n",left[11999],left[47999],right[11999],right[47999]);
-        free(current);
+        assert(validPCM([NSData dataWithBytes:samples length:sizeof(samples)],1));
+        assert(!validPCM([NSData dataWithBytes:samples length:sizeof(samples)-4],1));
+        assert(!validPCM(nil,1));
+        // Seek from the end of one clip into a gap and then into a stem
+        // 30 minutes down the sample clock. A stale envelope must not leak.
+        int64_t late=1800LL*48000;
+        current->stems[0].start=late;
+        current->stems[0].in=4800;
+        memset(left,0,sizeof(left));memset(right,0,sizeof(right));
+        current->envelope=.8f;
+        renderMix(current,late-257,1024,left,right);
+        assert(current->cursor==late+767 && current->envelope==0);
+        for(int i=0;i<=257;i++)assert(left[i]==0&&right[i]==0);
+        assert(fabs(left[737]-.025f)<.0001f);
+        memset(left,0,sizeof(left));memset(right,0,sizeof(right));
+        renderMix(current,late+12000,511,left,right);
+        assert(fabs(left[510]-.25f)<.0001f && right[510]==0);
+        assert(mkSetMix(@{@"values":@[@[@0,@0],@[@0,@0]],@"duck":@NO}));
+        memset(left,0,sizeof(left));memset(right,0,sizeof(right));
+        renderMix(current,late+12511,512,left,right);
+        assert(left[511]<.000001f);
+        free(current);current=NULL;
+        mkStopMix();
+        assert(!mkSetMix(@{}));
+        printf("Truncated buffers, 30-minute seek, gap, fade, mute and stop passed.\n");
     }
 }
