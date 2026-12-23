@@ -1,12 +1,17 @@
 import {createLocalId} from '../lib/localId';
 import type {ClipTransitionType, ProductionAsset, ProductionSequence, SequenceAudio, SequenceClip, SequenceOverlay, SequenceTitle, TrackState, TransformKeyframe} from './assets';
+import {frameToTimecode, secondsToFrame, supportsDropFrame} from './timebase';
 
-export function timelineTimecode(time:number,fps?:number) {
+export function timelineTimecode(time:number,fps?:number,dropFrame?:boolean) {
   const value=Math.max(0,Number.isFinite(time)?time:0);
+  if(fps && (dropFrame && supportsDropFrame(fps) || value >= 3600)){
+    return frameToTimecode(secondsToFrame(value, fps), fps, Boolean(dropFrame));
+  }
   const frames=fps?Math.floor(value*fps+1e-6):0;
-  const seconds=fps?Math.floor(frames/fps):Math.floor(value);
+  const nominal=fps?Math.round(fps):0;
+  const seconds=fps?Math.floor(frames/nominal):Math.floor(value);
   const base=`${String(Math.floor(seconds/60)).padStart(2,'0')}:${String(seconds%60).padStart(2,'0')}`;
-  return fps?`${base}:${String(frames%fps).padStart(2,'0')}`:base;
+  return fps?`${base}:${String(frames%nominal).padStart(2,'0')}`:base;
 }
 export function timelineRuler(duration:number,zoom:number,fps?:number,viewport?:{left:number;width:number}) {
   if(fps&&viewport){
@@ -60,9 +65,9 @@ export function isTrackAudible(trackKey:string,trackStates?:Record<string,TrackS
   if(anySolo)return Boolean(state?.solo)&&!state?.muted;
   return !state?.muted;
 }
-export const audioTrackIndex=(clip:SequenceAudio)=>Math.max(0,Math.min(7,clip.track??0));
+export const audioTrackIndex=(clip:SequenceAudio)=>Math.max(0,Math.min(15,clip.track??0));
 export function audioTrackCountFor(sequence:Pick<ProductionSequence,'audio'|'audioTrackCount'>){
-  return Math.max(1,Math.min(8,Math.max(sequence.audioTrackCount??1,...sequence.audio.map(a=>audioTrackIndex(a)+1))));
+  return Math.max(1,Math.min(16,Math.max(sequence.audioTrackCount??1,...sequence.audio.map(a=>audioTrackIndex(a)+1))));
 }
 export const overlayTrackIndex=(clip:SequenceOverlay)=>Math.max(-2,Math.min(3,Math.trunc(clip.track??0)));
 export const videoTrackKey=(track:number)=>track>=0?`V${track+2}`:`B${-track}`;

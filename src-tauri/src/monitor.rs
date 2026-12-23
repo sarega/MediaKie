@@ -22,11 +22,20 @@ struct Segment {
     style: Option<Value>,
 }
 
+fn valid_fps(fps: f64) -> bool {
+    [23.976, 24.0, 25.0, 29.97, 30.0, 50.0, 59.94, 60.0]
+        .iter()
+        .any(|r| (fps - r).abs() < 0.02)
+}
+
 fn validate_style(style: &Value) -> Result<(), String> {
     if style.get("guide").is_some_and(|v| !v.is_boolean()) {
         return Err("Invalid guide flag".into());
     }
-    if !matches!(style["fps"].as_u64(), Some(24 | 25 | 30))
+    if style.get("image").is_some_and(|v| !v.is_boolean()) {
+        return Err("Invalid image flag".into());
+    }
+    if !style["fps"].as_f64().is_some_and(valid_fps)
         || !matches!(style["ratio"].as_str(), Some("16:9" | "9:16" | "1:1"))
         || ["audio", "flipX", "flipY"]
             .iter()
@@ -40,6 +49,29 @@ fn validate_style(style: &Value) -> Result<(), String> {
     {
         return Err("Invalid composition format".into());
     }
+    if let Some(motion) = style.get("motion") {
+        if !matches!(
+            motion.as_str(),
+            Some("none" | "zoom-in" | "zoom-out" | "pan-left" | "pan-right")
+        ) {
+            return Err("Invalid motion preset".into());
+        }
+    }
+    if let Some(kfs) = style.get("keyframes") {
+        let arr = kfs.as_array().ok_or("Invalid keyframes")?;
+        if arr.len() > 200 {
+            return Err("Too many keyframes".into());
+        }
+        for kf in arr {
+            if !kf["time"].as_f64().is_some_and(|n| (0.0..=86400.0).contains(&n))
+                || !kf["scale"].as_f64().is_some_and(|n| (0.25..=3.0).contains(&n))
+                || !kf["x"].as_f64().is_some_and(|n| (-100.0..=100.0).contains(&n))
+                || !kf["y"].as_f64().is_some_and(|n| (-100.0..=100.0).contains(&n))
+            {
+                return Err("Invalid keyframe value".into());
+            }
+        }
+    }
     if style.get("guideTile").is_some() || style.get("guideTiles").is_some() {
         let count = style["guideTiles"].as_u64().filter(|n| (2..=8).contains(n));
         if style["guide"] != true
@@ -52,7 +84,7 @@ fn validate_style(style: &Value) -> Result<(), String> {
     for (key, min, max) in [
         ("gain", 0., 1.),
         ("rate", 0.25, 4.),
-        ("z", -2., 4.),
+        ("z", -4., 8.),
         ("opacity", 0., 1.),
         ("scale", 0.25, 3.),
         ("x", -100., 100.),
@@ -71,6 +103,54 @@ fn validate_style(style: &Value) -> Result<(), String> {
             .is_some_and(|n| (min..=max).contains(&n))
         {
             return Err(format!("Invalid composition parameter {key}"));
+        }
+    }
+    for (key, min, max) in [
+        ("temperature", -100., 100.),
+        ("tint", -100., 100.),
+        ("hue", -180., 180.),
+        ("vignette", 0., 100.),
+        ("sharpen", 0., 100.),
+        ("grain", 0., 100.),
+    ] {
+        if let Some(val) = style.get(key) {
+            if !val.as_f64().is_some_and(|n| (min..=max).contains(&n)) {
+                return Err(format!("Invalid composition parameter {key}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_titles(titles: &Value) -> Result<(), String> {
+    let arr = titles.as_array().ok_or("Invalid titles")?;
+    if arr.len() > 200 {
+        return Err("Too many titles".into());
+    }
+    for t in arr {
+        if !t["text"].as_str().is_some_and(|s| s.len() <= 2000)
+            || !t["offset"].as_f64().is_some_and(|n| (0.0..=86400.0).contains(&n))
+            || !t["duration"].as_f64().is_some_and(|n| n > 0.0 && n <= 86400.0)
+            || !matches!(
+                t["style"].as_str(),
+                Some("lower-third" | "center-title" | "lyric-pill" | "minimal")
+            )
+        {
+            return Err("Invalid title entry".into());
+        }
+        for (key, min, max) in [
+            ("fontSize", 10., 200.),
+            ("bgOpacity", 0., 1.),
+            ("x", -100., 100.),
+            ("y", -100., 100.),
+            ("fadeIn", 0., 5.),
+            ("fadeOut", 0., 5.),
+        ] {
+            if let Some(val) = t.get(key) {
+                if !val.as_f64().is_some_and(|n| (min..=max).contains(&n)) {
+                    return Err(format!("Invalid title parameter {key}"));
+                }
+            }
         }
     }
     Ok(())
@@ -116,8 +196,8 @@ fn media(root: &Path, url: &str) -> Result<PathBuf, String> {
     if file.starts_with('.')
         || file.contains(['\\', '?', '#'])
         || !matches!(
-            file.rsplit('.').next(),
-            Some("mp4" | "mov" | "m4v" | "mp3" | "wav" | "m4a")
+            file.rsplit('.').next().map(|s| s.to_ascii_lowercase()).as_deref(),
+            Some("mp4" | "mov" | "m4v" | "mp3" | "wav" | "m4a" | "png" | "jpg" | "jpeg" | "webp")
         )
     {
         return Err("Unsupported video format".into());
@@ -133,6 +213,7 @@ extern "C" {
     fn mk_is_muted() -> i32;
     fn mk_profile(values: *mut f64);
     fn mk_dropped_frames() -> i64;
+    fn mk_gpu_frame_ms() -> f64;
     fn mk_monitor(
         view: *mut c_void,
         json: *const c_char,
@@ -224,9 +305,23 @@ pub fn monitor(
     };
     match op.as_str() {
         "open" => {
+            if let Some(q) = message.get("quality") {
+                if !matches!(q.as_str(), Some("auto" | "full" | "half" | "quarter")) {
+                    return Err("Invalid preview quality".into());
+                }
+            }
+            if let Some(titles) = message.get("titles") {
+                validate_titles(titles)?;
+            }
+            if let Some(pd) = message.get("pictureDuration") {
+                if !pd.as_f64().is_some_and(|n| (0.0..=86400.0).contains(&n)) {
+                    return Err("Invalid picture duration".into());
+                }
+            }
+            let has_titles = message["titles"].as_array().is_some_and(|v| !v.is_empty());
             let clips: Vec<Segment> =
                 serde_json::from_value(message["clips"].take()).map_err(|_| "Invalid clips")?;
-            if (clips.is_empty() && !message["stems"].as_array().is_some_and(|v| !v.is_empty())) || clips.len() > 300 {
+            if (clips.is_empty() && !has_titles && !message["stems"].as_array().is_some_and(|v| !v.is_empty())) || clips.len() > 300 {
                 return Err("Invalid composition length".into());
             }
             let mut entries = Vec::new();
@@ -305,6 +400,25 @@ pub fn monitor(
                 return Err("Invalid mixer gain".into());
             }
         }
+        "style" => {
+            if let Some(styles) = message.get("styles") {
+                let arr = styles.as_array().ok_or("Invalid styles")?;
+                if arr.len() > 300 {
+                    return Err("Too many styles".into());
+                }
+                for s in arr {
+                    validate_style(s)?;
+                }
+            }
+            if let Some(q) = message.get("quality") {
+                if !matches!(q.as_str(), Some("auto" | "full" | "half" | "quarter")) {
+                    return Err("Invalid preview quality".into());
+                }
+            }
+            if let Some(titles) = message.get("titles") {
+                validate_titles(titles)?;
+            }
+        }
         "mute" if message["muted"].is_boolean() => {}
         "play" | "pause" | "status" | "mix" | "restem" => {}
         "close" => owner.clear(),
@@ -348,11 +462,12 @@ pub fn monitor(
     };
     let mut response = if state.smoke && op == "status" && message["diagnostics"] == true {
         let drops = unsafe { mk_dropped_frames() };
-        json!({"time":time,"pts":pts,"droppedFrames":(drops >= 0).then_some(drops)})
+        let gpu_ms = unsafe { mk_gpu_frame_ms() };
+        json!({"time":time,"pts":pts,"droppedFrames":(drops >= 0).then_some(drops),"gpuFrameMs":(gpu_ms * 100.0).round() / 100.0})
     } else if probe {
         json!({"time":time,"pts":pts,"label":label[0],"rgb":&label[1..]})
     } else {
-        json!({"time":time,"pts":pts})
+        json!({"time":time,"pts":pts,"gpuFrameMs":(unsafe { mk_gpu_frame_ms() } * 100.0).round() / 100.0})
     };
     if state.smoke && op == "status" {
         response["peaks"] = json!(unsafe { [mkMixPeak(0), mkMixPeak(1)] });

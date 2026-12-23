@@ -3,6 +3,8 @@ import {pictureSequence,realtimeMix,pictureWithAudition} from '../models/realtim
 import {useLiveMatches} from './useLiveMatches';
 import {MacMonitor} from './MacMonitor';
 import {inspectCadence,timelineRates} from '../models/timelineClock';
+import {PREVIEW_QUALITIES, normalizePreviewQuality, type PreviewQuality} from '../models/previewQuality';
+import {supportsDropFrame} from '../models/timebase';
 import {nativeLiveSegments} from '../models/macMonitor';
 import {DirectMonitor} from './DirectMonitor';
 import {directPlaybackPlan} from '../models/directPlayback';
@@ -178,6 +180,8 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const [preparing,setPreparing] = useState(false);
   const [waitingToPlay,setWaitingToPlay]=useState(false);
   const [backgroundPreview,setBackgroundPreview]=useState(()=>{try{return localStorage.getItem('mediakie-background-preview')!=='0';}catch{return true;}});
+  const [previewQuality,setPreviewQuality]=useState<PreviewQuality>(()=>{try{return normalizePreviewQuality(localStorage.getItem('mediakie-preview-quality'));}catch{return 'auto';}});
+  const selectPreviewQuality=(q:PreviewQuality)=>{setPreviewQuality(q);try{localStorage.setItem('mediakie-preview-quality',q);}catch{}};
   const [playing,setPlaying]=useState(false);
   useEffect(()=>{if(playing)return;const timer=setTimeout(()=>setSettledPlayhead(playhead),100);return()=>clearTimeout(timer);},[playhead,playing]);
   const [previewMode,setPreviewMode] = useState<'source'|'timeline'>('timeline');
@@ -555,26 +559,37 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     setNativeProxyFailure(null);setAudioFallback('');resumeFallback.current=false;
   },[projectId,nativeOverride]);
   const directPlan=React.useMemo(()=>desktop?directPlaybackPlan(picture,assets,useNative):{layers:[],fallback:''},[desktop,picture,assets,useNative]);
-  const liveEligible=desktop&&directEnabled&&!!directPlan.layers.length&&!directPlan.fallback&&!directFailure;
+  const liveEligible=desktop&&directEnabled&&(!!directPlan.layers.length||Boolean(picture.titles?.length))&&!directPlan.fallback&&!directFailure;
   // Native audio parameters stay independent from picture routing.
   const matched=useLiveMatches(directPlan.layers,sequence,timelineFrame?.clip.id,projectId,revision,!useNative&&liveEligible&&editorActive&&!shooting);
-  const nativeRecipe=React.useMemo(()=>useNative&&liveEligible?nativeLiveSegments(directPlan.layers,sequence.fps,sequence.ratio):null,[useNative,liveEligible,directPlan.layers,sequence.fps,sequence.ratio]);
+  const nativeRecipe=React.useMemo(()=>useNative&&liveEligible?nativeLiveSegments(directPlan.layers,sequence.fps,sequence.ratio,picture.titles):null,[useNative,liveEligible,directPlan.layers,sequence.fps,sequence.ratio,picture.titles]);
+  const liveTitles=React.useMemo(()=>JSON.stringify((picture.titles??[]).map(t=>({
+    text:t.text,offset:t.offset,duration:t.duration,style:t.style,
+    ...(t.fontSize!==undefined?{fontSize:t.fontSize}:{}),
+    ...(t.color?{color:t.color}:{}),
+    ...(t.bgColor?{bgColor:t.bgColor}:{}),
+    ...(t.bgOpacity!==undefined?{bgOpacity:t.bgOpacity}:{}),
+    ...(t.x!==undefined?{x:t.x}:{}),
+    ...(t.y!==undefined?{y:t.y}:{}),
+    ...(t.fadeIn!==undefined?{fadeIn:t.fadeIn}:{}),
+    ...(t.fadeOut!==undefined?{fadeOut:t.fadeOut}:{}),
+  }))),[picture.titles]);
   const [liveRecipe,liveGains]=React.useMemo(()=>{
     if(!nativeRecipe)return ['',''];
-    if(!nativeRecipe.every(c=>'style' in c))return [JSON.stringify(nativeRecipe),''];
+    if(!nativeRecipe.length||!nativeRecipe.every(c=>'style' in c))return [JSON.stringify(nativeRecipe),''];
     const gains:number[]=[];
     const structure=nativeRecipe.map(c=>{
       if(!('style' in c))return c;
       gains.push(c.style.gain);
-      return {...c,audible:true,style:{...c.style,gain:1}};
+      return {...c,audible:!c.style.image,style:{...c.style,gain:1}};
     });
     return [JSON.stringify(structure),JSON.stringify(gains)];
   },[nativeRecipe]);
   const previousLive=useRef({projectId,liveRecipe});
   const pictureDuration=timelineTotalDuration(picture);
   const audioOnly=realtime&&pictureDuration===0&&sequence.audio.length>0;
-  const direct=audioOnly||(!nativeProxyFailure&&liveEligible&&(!useNative||!!nativeRecipe));
-  const native=editorActive&&direct&&useNative&&(audioOnly||nativeRecipe);
+  const direct=audioOnly||(!nativeProxyFailure&&liveEligible&&(!useNative||nativeRecipe!==null));
+  const native=editorActive&&direct&&useNative&&(audioOnly||nativeRecipe!==null);
   useEffect(()=>{if(direct&&(!editorActive||shooting||libraryPreview||canvasEditMode||previewMode!=='timeline'))setPlaying(false);},[direct,editorActive,shooting,libraryPreview,canvasEditMode,previewMode]);
   // For a paused straight-cut head trim, decode the prospective in-point
   // while the pointer settles. The timeline itself is committed only on release.
@@ -2157,7 +2172,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     {/* Center Monitor + Transport Bar */}
     <section ref={previewPanel} data-testid="editor-preview-panel" aria-label={previewFullscreen?'Full screen timeline preview':'Timeline preview'} className={previewFullscreen?'fixed inset-0 z-[100] flex h-full w-full flex-col bg-black p-2':'flex min-h-0 min-w-0 flex-1 flex-col gap-1.5'} style={!previewFullscreen&&panelLayout.stacked?{height:panelLayout.upperHeight,flex:'none'}:undefined}>
       <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-neutral-800/90 bg-black">
-        {shooting&&!libraryPreview?refs.monitor:libraryPreview?<div className="flex h-full min-h-0 w-full flex-col" data-testid="library-source-preview"><div className="flex items-center justify-between gap-2 bg-neutral-900 px-3 py-1.5 text-xs"><span className="truncate font-medium">Source · {libraryPreview.name}</span><button type="button" className={button} onClick={()=>{setLibraryPreview(null);setPreviewMode('timeline');}}>Back to timeline</button></div>{libraryPreview.kind==='image'?<img src={libraryPreview.url} alt={libraryPreview.name} className="min-h-0 w-full flex-1 object-contain"/>:libraryPreview.kind==='audio'?<audio key={libraryPreview.id} src={libraryPreview.url} controls className="m-auto w-full max-w-md"/>:<video key={libraryPreview.id} src={libraryPreview.url} controls playsInline preload="metadata" className="min-h-0 w-full flex-1 object-contain" onError={()=>setPreviewError('Cannot play this source. Check that the media file is available.')}/>}</div>:previewMode==='timeline' ? nativeProxy&&!canvasEditMode?<MacMonitor mixer={mixer} rendered recipe={nativeProxyRecipe} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={playhead} duration={proxyDuration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={fallbackPlayback}/>:native&&!canvasEditMode?<MacMonitor mixer={activeTrimPreview?undefined:mixer} gains={liveGains} fullscreen={previewFullscreen} recipe={audioOnly?'[]':activeTrimPreview?.recipe??liveRecipe} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={playhead} duration={activeTrimPreview?.duration??duration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={fallbackPlayback}/>:direct&&!canvasEditMode?<DirectMonitor layers={matched.layers} time={playhead} playing={playing} fps={sequence.fps} duration={duration} ratio={sequence.ratio} tick={setPlayhead} end={()=>setPlaying(false)} fail={reason=>{setPlaying(false);setDirectFailure(reason);}}/>:(readyPreview&&!canvasEditMode)?<div className="relative h-full min-h-0 w-full">
+        {shooting&&!libraryPreview?refs.monitor:libraryPreview?<div className="flex h-full min-h-0 w-full flex-col" data-testid="library-source-preview"><div className="flex items-center justify-between gap-2 bg-neutral-900 px-3 py-1.5 text-xs"><span className="truncate font-medium">Source · {libraryPreview.name}</span><button type="button" className={button} onClick={()=>{setLibraryPreview(null);setPreviewMode('timeline');}}>Back to timeline</button></div>{libraryPreview.kind==='image'?<img src={libraryPreview.url} alt={libraryPreview.name} className="min-h-0 w-full flex-1 object-contain"/>:libraryPreview.kind==='audio'?<audio key={libraryPreview.id} src={libraryPreview.url} controls className="m-auto w-full max-w-md"/>:<video key={libraryPreview.id} src={libraryPreview.url} controls playsInline preload="metadata" className="min-h-0 w-full flex-1 object-contain" onError={()=>setPreviewError('Cannot play this source. Check that the media file is available.')}/>}</div>:previewMode==='timeline' ? nativeProxy&&!canvasEditMode?<MacMonitor mixer={mixer} rendered recipe={nativeProxyRecipe} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={playhead} duration={proxyDuration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={fallbackPlayback}/>:native&&!canvasEditMode?<MacMonitor mixer={activeTrimPreview?undefined:mixer} gains={liveGains} fullscreen={previewFullscreen} quality={previewQuality} recipe={audioOnly?'[]':activeTrimPreview?.recipe??liveRecipe} titles={audioOnly||activeTrimPreview?undefined:liveTitles} pictureDuration={audioOnly?0:activeTrimPreview?.duration??pictureDuration} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={playhead} duration={activeTrimPreview?.duration??duration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={fallbackPlayback}/>:direct&&!canvasEditMode?<DirectMonitor layers={matched.layers} time={playhead} playing={playing} fps={sequence.fps} duration={duration} ratio={sequence.ratio} tick={setPlayhead} end={()=>setPlaying(false)} fail={reason=>{setPlaying(false);setDirectFailure(reason);}}/>:(readyPreview&&!canvasEditMode)?<div className="relative h-full min-h-0 w-full">
           <video key={previewJob.id} ref={player} data-testid="sequence-player" className="h-full min-h-0 w-full object-contain" controls={!previewFullscreen} controlsList="nofullscreen" playsInline preload="auto" src={previewJob.url}
           onLoadedMetadata={event=>{const media=event.currentTarget;
             if(player.current!==media||previewInput.current.signature!==previewSignature){media.pause();return;}
@@ -2406,6 +2421,13 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                 {desktop&&<div className="flex items-center justify-between gap-3"><span title="Straight cuts and compatible audio tracks play live. Effects and master mixes use rendered previews.">Live preview</span><ToggleSwitch label="Live timeline preview" checked={directEnabled} onChange={v=>{cancelPreview();player.current?.pause();setPlaying(false);setDirectFailure('');setDirectEnabled(v);}}/></div>}
                 {mac&&<div className="flex items-center justify-between gap-3"><span>AVFoundation</span><ToggleSwitch label="Native Mac video monitor" checked={useNative} onChange={v=>{setPlaying(false);setNativeProxyFailure(null);setNativeOverride(v);}}/></div>}
                 <div className="flex items-center justify-between gap-3"><span>Background preview</span><ToggleSwitch label="Background preview" checked={backgroundPreview} onChange={toggleBackground}/></div>
+                <div className="space-y-1 border-t border-neutral-800 pt-2">
+                  <div className="text-[11px] font-medium text-neutral-300">Preview quality</div>
+                  <div className="grid grid-cols-4 gap-1" role="group" aria-label="Preview quality">
+                    {PREVIEW_QUALITIES.map(q=><button key={q} type="button" aria-pressed={previewQuality===q} className={`rounded-md border px-1.5 py-1 text-[11px] font-medium capitalize transition-colors ${previewQuality===q?'border-violet-400 bg-violet-500/25 text-violet-100':'border-neutral-700 bg-neutral-800/70 text-neutral-300 hover:border-neutral-600 hover:text-white'}`} onClick={()=>selectPreviewQuality(q)}>{q}</button>)}
+                  </div>
+                </div>
+                {supportsDropFrame(sequence.fps)&&<div className="flex items-center justify-between gap-3 border-t border-neutral-800 pt-2"><span>Drop-frame TC</span><ToggleSwitch label="Drop-frame timecode" checked={Boolean(sequence.dropFrame)} onChange={v=>commit({...sequence,dropFrame:v})}/></div>}
                 <div className="space-y-1 border-t border-neutral-700 pt-2 text-[11px] text-neutral-400">
                   <p role="status" className={readyPreview?'text-emerald-300':undefined}>{native?'AVFoundation · Live':direct?'WebView · Live':readyPreview?(nativeProxy?'AVFoundation · Preview ready':'WebView · Preview ready'):exporting?'Export has priority':preparing?`Rendering ${previewJob?.progress||0}%${waitingToPlay?' · Play queued':''}`:backgroundPreview?'Preview pending':'Preview on demand'}</p>
                   {direct&&matched.error&&<p role="status">Auto Match unavailable in Live</p>}
@@ -2590,7 +2612,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
               </div>
             </div>;
           })}
-          {trackCount<8&&<div className="flex h-8 items-center border-b border-neutral-800/60 px-2"><button type="button" aria-label="Add audio track" className="inline-flex w-full items-center justify-center gap-1 rounded border border-neutral-700/80 bg-neutral-800/70 px-1.5 py-0.5 text-[10px] font-medium text-neutral-300 hover:border-neutral-600 hover:text-white" onClick={()=>commit({...sequence,audioTrackCount:Math.min(8,trackCount+1)})}><Plus size={10}/>Audio track</button></div>}
+          {trackCount<16&&<div className="flex h-8 items-center border-b border-neutral-800/60 px-2"><button type="button" aria-label="Add audio track" className="inline-flex w-full items-center justify-center gap-1 rounded border border-neutral-700/80 bg-neutral-800/70 px-1.5 py-0.5 text-[10px] font-medium text-neutral-300 hover:border-neutral-600 hover:text-white" onClick={()=>commit({...sequence,audioTrackCount:Math.min(16,trackCount+1)})}><Plus size={10}/>Audio track</button></div>}
         </div>
         <div ref={timelineScroll} onScroll={e=>{const element=e.currentTarget;if(rulerScroll.current)rulerScroll.current.scrollLeft=element.scrollLeft;setViewport({left:element.scrollLeft,width:element.clientWidth});}} className="min-w-0 flex-1 overflow-x-auto">
           <div ref={timelineCanvas} data-testid="timeline-canvas"

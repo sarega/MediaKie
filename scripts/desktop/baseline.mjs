@@ -19,7 +19,7 @@ async function measureDialogue(summary, dist) {
   const probe = join(dir, 'guide-probe'), recipe = join(dir, 'recipe.json'), pcm = join(dir, 'mix.pcm');
   await exec('clang', ['-fobjc-arc','-fblocks','-Wno-deprecated-declarations','-O2',
     'src-tauri/native/audio-probe.m','src-tauri/native/compositor.m',
-    ...['Foundation','AVFoundation','CoreMedia','CoreVideo','CoreGraphics','CoreImage','Metal','AudioToolbox']
+    ...['AppKit','Foundation','AVFoundation','CoreMedia','CoreVideo','CoreGraphics','CoreImage','Metal','AudioToolbox']
       .flatMap(n=>['-framework',n]),'-o',probe]);
   const clips = summary.clips.map(c => {
     if (!['fixture.mp4','voice.m4a','bed.m4a','overlap.mp4'].includes(c.file)) throw Error('Unexpected fixture');

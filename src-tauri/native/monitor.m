@@ -28,8 +28,10 @@ static AVPlayerLayer *surface;
 static AVPlayerItemVideoOutput *output;
 static MKMonitorView *monitor;
 static double target,lead;
-static NSArray *recipe,*pendingGains;
+static NSArray *recipe,*pendingGains,*pendingStyles,*pendingTitles;
 extern BOOL mkApplyGains(AVPlayerItem *,NSArray *);
+extern BOOL mkUpdateStyles(AVPlayerItem *,NSArray *,NSArray *);
+extern AVPlayerItem *mkMixedItemWithConfig(NSArray *clips,NSArray *titles,double pictureDuration,double defaultFps,int reqFpsNum,int reqFpsDen,NSString *defaultRatio,NSString *quality);
 static BOOL monitorMuted;
 static BOOL playing, failed, seeking, refreshed, renderedPreview;
 static atomic_uint_fast64_t generation;
@@ -80,7 +82,7 @@ static void reset(void) {
     [monitor removeFromSuperview];
     [surface removeFromSuperlayer];
     player=nil; surface=nil; output=nil; monitor=nil;
-    recipe=nil;pendingGains=nil;lead=0;target=0; playing=NO; failed=NO; seeking=NO;
+    recipe=nil;pendingGains=nil;pendingStyles=nil;pendingTitles=nil;lead=0;target=0; playing=NO; failed=NO; seeking=NO;
 }
 
 static CMTime at(double seconds) { return CMTimeMakeWithSeconds(seconds,60000); }
@@ -105,7 +107,12 @@ static void seek(void) {
     if (!player.currentItem) return;
     [player pause];
     seeking=YES;refreshed=NO;
-    seekBegan=CACurrentMediaTime();playBegan=0;firstStale=-1;staleLabel=-1;
+    double nowSeek=CACurrentMediaTime();
+    BOOL rapidScrub=(nowSeek-seekBegan)<0.18;
+    seekBegan=nowSeek;playBegan=0;firstStale=-1;staleLabel=-1;
+    if(!renderedPreview && player.currentItem){
+        player.currentItem.preferredForwardBufferDuration=rapidScrub?0.05:0.35;
+    }
     uint64_t key=++seekID;
     [player seekToTime:at(target+lead+.001) toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:^(BOOL ok){
         if (key!=seekID) return;
@@ -147,11 +154,11 @@ static AVPlayerItemVideoOutput *newOutput(void){
     return [[AVPlayerItemVideoOutput alloc]initWithPixelBufferAttributes:format];
 }
 
-static void load(NSView *host,NSArray *clips) {
+static void load(NSView *host,NSArray *clips,NSArray *titles,double picDuration,double fps,int fpsNum,int fpsDen,NSString *ratio,NSString *quality) {
     // Keep the trimmed head as handles. Adjust only the presentation origin
     // when trimming/restoring the first in-point on an otherwise identical edit.
-    BOOL mixed=[clips.firstObject[@"style"] isKindOfClass:NSDictionary.class];
-    BOOL rendered=clips.count==1&&[clips.firstObject[@"renderedPreview"] boolValue];
+    BOOL mixed=[clips.firstObject[@"style"] isKindOfClass:NSDictionary.class] || titles.count>0 || [quality isEqualToString:@"half"] || [quality isEqualToString:@"quarter"];
+    BOOL rendered=clips.count==1&&[clips.firstObject[@"renderedPreview"] boolValue]&&!titles.count;
     double handle=mixed?0:[clips.firstObject[@"start"] doubleValue];
     NSMutableArray *normalized=[NSMutableArray array];
     for(NSDictionary *item in clips){
@@ -165,30 +172,49 @@ static void load(NSView *host,NSArray *clips) {
         }
         [normalized addObject:entry];
     }
-    if(!failed&&!pendingGains&&!stems&&[recipe isEqual:normalized]){
+    if(!failed&&!pendingGains&&!stems&&!titles.count&&[recipe isEqual:normalized]){
         playing=NO;
         [player pause];
         lead=handle;
         target=0;
         return;
     }
-    reset();
+    // Keep the existing monitor view, layer, and player alive when updating a
+    // live timeline so cuts, trims, and moves swap seamlessly with zero black flash.
+    BOOL reuseSurface = monitor && surface && player && monitor.superview == host && (clips.count > 0 || titles.count > 0);
+    if (reuseSurface) {
+        if (pictureEndObserver) {
+            [NSNotificationCenter.defaultCenter removeObserver:pictureEndObserver];
+            pictureEndObserver = nil;
+        }
+        mkStopMix(); mkMixClock(NAN); controls = nil; stems = nil; audioClock = NO;
+        generation++;
+        seekID++;
+        [player pause];
+        pendingGains = nil; pendingStyles = nil; pendingTitles = nil;
+        playing = NO; failed = NO; seeking = NO;
+    } else {
+        reset();
+        monitor=[[MKMonitorView alloc]initWithFrame:NSZeroRect];
+        monitor.wantsLayer=YES;
+        monitor.layer.masksToBounds=YES;
+        [host addSubview:monitor positioned:NSWindowAbove relativeTo:nil];
+        player=[AVPlayer playerWithPlayerItem:nil];
+        surface=[AVPlayerLayer playerLayerWithPlayer:player];
+        surface.videoGravity=AVLayerVideoGravityResizeAspect;
+        surface.backgroundColor=NSColor.blackColor.CGColor;
+        [monitor.layer addSublayer:surface];
+    }
     recipe=[normalized copy];
     clips=recipe;
     lead=handle;
     renderedPreview=rendered;
-    monitor=[[MKMonitorView alloc]initWithFrame:NSZeroRect];
-    monitor.wantsLayer=YES;
-    monitor.layer.masksToBounds=YES;
-    [host addSubview:monitor positioned:NSWindowAbove relativeTo:nil];
-    player=[AVPlayer playerWithPlayerItem:nil];
     player.automaticallyWaitsToMinimizeStalling=rendered;
-    surface=[AVPlayerLayer playerLayerWithPlayer:player];
-    surface.videoGravity=AVLayerVideoGravityResizeAspect;
-    surface.backgroundColor=NSColor.blackColor.CGColor;
-    [monitor.layer addSublayer:surface];
-    if(!clips.count)return;
+    if(!clips.count && !titles.count)return;
     uint64_t key=generation;
+    NSArray *titlesCopy=[titles copy];
+    NSString *ratioCopy=[ratio copy];
+    NSString *qualityCopy=[quality copy];
     if(!work)work=dispatch_queue_create("studio.mediakie.composition",DISPATCH_QUEUE_SERIAL);
     dispatch_async(work, ^{ @autoreleasepool {
         if(key!=generation)return;
@@ -199,7 +225,7 @@ static void load(NSView *host,NSArray *clips) {
                                                  options:@{AVURLAssetPreferPreciseDurationAndTimingKey:@YES}];
             prepared=[AVPlayerItem playerItemWithAsset:asset];
         }else if(mixed){
-            prepared=mkMixedItem(clips);
+            prepared=mkMixedItemWithConfig(clips,titlesCopy,picDuration,fps,fpsNum,fpsDen,ratioCopy,qualityCopy);
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             if(key!=generation)return;
@@ -213,6 +239,7 @@ static void load(NSView *host,NSArray *clips) {
                 [item addOutput:output];
             }
             if(pendingGains&&!mkApplyGains(item,pendingGains)){failed=YES;return;}
+            if((pendingStyles||pendingTitles)&&!mkUpdateStyles(item,pendingStyles,pendingTitles)){failed=YES;return;}
             [player replaceCurrentItemWithPlayerItem:item];
             // Do not wait for the next UI poll to continue into an audio tail.
             pictureEndObserver=[NSNotificationCenter.defaultCenter
@@ -316,14 +343,21 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t 
         if([op isEqual:@"open"]){
             inspect=[m[@"inspect"] boolValue];
             lumaProbe=inspect&&[m[@"lumaProbe"] boolValue];
-            if(m[@"stems"] && recipe)reset();
-            load(host,m[@"clips"]);
+            NSArray *titles=[m[@"titles"] isKindOfClass:NSArray.class]?m[@"titles"]:nil;
+            double picDuration=[m[@"pictureDuration"] doubleValue];
+            double fps=[m[@"fps"] doubleValue];
+            int fpsNum=[m[@"fpsNum"] intValue];
+            int fpsDen=[m[@"fpsDen"] intValue];
+            NSString *ratio=[m[@"ratio"] isKindOfClass:NSString.class]?m[@"ratio"]:nil;
+            NSString *quality=[m[@"quality"] isKindOfClass:NSString.class]?m[@"quality"]:@"full";
+            load(host,m[@"clips"],titles,picDuration,fps,fpsNum,fpsDen,ratio,quality);
             monitorMuted=NO;
             stems=m[@"stems"];controls=m[@"controls"];
             player.muted=stems!=nil;
             timelineEnd=[m[@"timelineDuration"] doubleValue];
-            pictureEnd=0;
+            pictureEnd=picDuration;
             for(NSDictionary *clip in m[@"clips"])pictureEnd=fmax(pictureEnd,[clip[@"offset"] doubleValue]+[clip[@"duration"] doubleValue]);
+            for(NSDictionary *title in titles)pictureEnd=fmax(pictureEnd,[title[@"offset"] doubleValue]+[title[@"duration"] doubleValue]);
             if(!pictureEnd&&stems){
                 runAudioClock(0);
                 if(!mkStartMix(nil,stems,controls,0))return -3;
@@ -360,6 +394,23 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t 
             if([m[@"values"] count]!=recipe.count)return -3;
             pendingGains=[m[@"values"] copy];
             if(player.currentItem&&!mkApplyGains(player.currentItem,pendingGains))return -3;
+            return 0;
+        }
+        if([op isEqual:@"style"]){
+            NSArray *styles=[m[@"styles"] isKindOfClass:NSArray.class]?m[@"styles"]:nil;
+            NSArray *titles=[m[@"titles"] isKindOfClass:NSArray.class]?m[@"titles"]:nil;
+            if(styles && styles.count!=recipe.count)return -3;
+            if(styles)pendingStyles=[styles copy];
+            if(titles)pendingTitles=[titles copy];
+            if(player.currentItem){
+                if(!mkUpdateStyles(player.currentItem,styles,titles))return -3;
+                if(!playing&&!seeking&&!audioClock){
+                    uint64_t key=++seekID;
+                    [player seekToTime:at(target+lead+.001) toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:^(BOOL ok){
+                        if(key==seekID&&!ok)failed=YES;
+                    }];
+                }
+            }
             return 0;
         }
         if([op isEqual:@"mute"]){

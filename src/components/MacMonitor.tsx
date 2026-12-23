@@ -1,11 +1,16 @@
 import React, { useLayoutEffect, useRef } from 'react';
 import { macMonitor } from '../models/macMonitor';
+import { AdaptiveQualityController, type ConcretePreviewQuality, type PreviewQuality } from '../models/previewQuality';
+import { fpsRational } from '../models/timebase';
 type Props = {
   guide?: boolean;
   rendered?: boolean;
   fullscreen?: boolean;
   muted?: boolean;
+  quality?: PreviewQuality;
   recipe: string;
+  titles?: string;
+  pictureDuration?: number;
   mixer?:{stems:string;controls:string};
   gains?: string;
   ratio: string;
@@ -34,12 +39,17 @@ export function MacMonitor(props: Props) {
       muted = false,
       playing = false,
       recipe = '',
+      structureKey = '',
+      stylesJson = '',
+      titlesJson = '',
       stems = '',controls = '',
       gains = '',
       position = -1,
       rect = '',
       timer = 0,
       stalled = 0;
+    const adaptive = new AdaptiveQualityController();
+    let activeQuality: ConcretePreviewQuality = 'full';
     let seekRevision = current.current.seekRevision;
     let pendingHold = false;
     let tail = Promise.resolve();
@@ -134,6 +144,13 @@ export function MacMonitor(props: Props) {
           if (state.peaks) view.dataset.peaks=JSON.stringify(state.peaks);
           if (probe && op === 'status') view.dataset.muted = String(state.muted);
           if (op === 'status' && state.pts >= 0 && view.isConnected) {
+            if (current.current.quality === 'auto' && playing && typeof (state as any).gpuFrameMs === 'number' && (state as any).gpuFrameMs > 0) {
+              const nextQ = adaptive.observe((state as any).gpuFrameMs, current.current.fps);
+              if (nextQ !== activeQuality) {
+                activeQuality = nextQ;
+                sync.current();
+              }
+            }
             if (transportProbe) {
               view.dataset.clock = String(state.time);
               view.dataset.observedAt = String(performance.now());
@@ -211,11 +228,37 @@ export function MacMonitor(props: Props) {
       const p = current.current;
       const explicitSeek = seekRevision !== p.seekRevision;
       seekRevision = p.seekRevision;
-      if (p.recipe !== recipe || !!stems!==!!p.mixer || (opening&&stems!==(p.mixer?.stems??''))) {
+      const nextTitles = p.titles ?? '[]';
+      const parsedClips = JSON.parse(p.recipe || '[]');
+      const isComposited = (parsedClips.length > 0 && 'style' in parsedClips[0]) || nextTitles !== '[]';
+      const desiredQuality: ConcretePreviewQuality =
+        p.quality === 'half' || p.quality === 'quarter' || p.quality === 'full'
+          ? p.quality
+          : activeQuality;
+      const rational = fpsRational(p.fps);
+      const nextStructure = isComposited
+        ? JSON.stringify({
+            clips: parsedClips.map((c: any) => ({
+              url: c.url, start: c.start, duration: c.duration, offset: c.offset, audible: c.audible,
+              rate: c.style?.rate, image: c.style?.image, audio: c.style?.audio,
+              guide: c.style?.guide, guideTile: c.style?.guideTile, guideTiles: c.style?.guideTiles,
+              fps: c.style?.fps, ratio: c.style?.ratio, z: c.style?.z,
+            })),
+            pictureDuration: p.pictureDuration ?? 0,
+            fps: p.fps,
+            ratio: p.ratio,
+            quality: desiredQuality,
+          })
+        : p.recipe + (desiredQuality !== 'full' ? `|q:${desiredQuality}` : '');
+      const nextStyles = isComposited ? JSON.stringify(parsedClips.map((c: any) => c.style)) : '';
+      if (nextStructure !== structureKey || !!stems!==!!p.mixer || (opening&&stems!==(p.mixer?.stems??''))) {
         preparing?.abort();
         epoch++;
         opening=true;
         recipe = p.recipe;
+        structureKey = nextStructure;
+        stylesJson = nextStyles;
+        titlesJson = nextTitles;
         pendingHold = false;
         playing = false;
         position = -1;
@@ -223,25 +266,47 @@ export function MacMonitor(props: Props) {
         stalled = 0;
         muted = false;
         gains = p.gains ?? '';
-        const clips = JSON.parse(recipe);
+        const clips = parsedClips;
         if (gains) JSON.parse(gains).forEach((gain:number,i:number)=>{clips[i].style.gain=gain;});
         stems=p.mixer?.stems??'';
         controls=p.mixer?.controls??'';
-        send('open', { clips,...(stems?{stems:JSON.parse(stems),controls:JSON.parse(controls),timelineDuration:p.duration}:{}) });
-      } else if(p.mixer&&stems!==p.mixer.stems){
-        // Replace the sound edit list without reopening the picture, seeking
-        // AVPlayer or canceling an in-flight transport command.
-        preparing?.abort();
-        audioGeneration++;
-        stems=p.mixer.stems;
-        controls=p.mixer.controls;
-        send('restem',{stems:JSON.parse(stems),controls:JSON.parse(controls),timelineDuration:p.duration});
-      } else if(p.mixer&&controls!==p.mixer.controls&&stems!=='[]'){
-        controls=p.mixer.controls;
-        send('mix',{controls:JSON.parse(controls)});
-      } else if (p.gains && p.gains !== gains) {
-        gains = p.gains;
-        send('gains', {values:JSON.parse(gains)});
+        const titles = nextTitles !== '[]' ? JSON.parse(nextTitles) : undefined;
+        send('open', {
+          clips,
+          ...(titles ? { titles } : {}),
+          ...(p.pictureDuration ? { pictureDuration: p.pictureDuration } : {}),
+          fps: p.fps,
+          fpsNum: rational.num,
+          fpsDen: rational.den,
+          ratio: p.ratio,
+          quality: desiredQuality,
+          ...(stems ? { stems: JSON.parse(stems), controls: JSON.parse(controls), timelineDuration: p.duration } : {}),
+        });
+      } else {
+        if (isComposited && (nextStyles !== stylesJson || nextTitles !== titlesJson)) {
+          recipe = p.recipe;
+          stylesJson = nextStyles;
+          titlesJson = nextTitles;
+          send('style', {
+            ...(parsedClips.length ? { styles: parsedClips.map((c: any) => c.style) } : {}),
+            titles: JSON.parse(nextTitles),
+          });
+        }
+        if(p.mixer&&stems!==p.mixer.stems){
+          // Replace the sound edit list without reopening the picture, seeking
+          // AVPlayer or canceling an in-flight transport command.
+          preparing?.abort();
+          audioGeneration++;
+          stems=p.mixer.stems;
+          controls=p.mixer.controls;
+          send('restem',{stems:JSON.parse(stems),controls:JSON.parse(controls),timelineDuration:p.duration});
+        } else if(p.mixer&&controls!==p.mixer.controls&&stems!=='[]'){
+          controls=p.mixer.controls;
+          send('mix',{controls:JSON.parse(controls)});
+        } else if (p.gains && p.gains !== gains) {
+          gains = p.gains;
+          send('gains', {values:JSON.parse(gains)});
+        }
       }
       if (muted !== !!p.muted) {
         muted = !!p.muted;

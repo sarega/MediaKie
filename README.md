@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.13.4`
+Current version: `2.14.0`
 
 ## What is included
 
@@ -130,6 +130,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.14.0 — 2026-12-24
+- **P4 Zero-Render Metal GPU Compositor**: Multi-layer playback (up to 8 video lanes + alpha PNG/still images, timeline gaps, portrait/rotated `preferredTransform` video, piecewise-linear keyframes, camera motion, full color grading `temperature/tint/hue/sharpen/vignette/grain`, and native AppKit/CoreGraphics Thai Titles matching Export) plays live on Metal GPU with zero FFmpeg renders (`jobCount: 0`). Keeps `AVPlayerLayer` alive for flash-free cuts/trims/moves and adds instant `<16 ms` in-place `style` updates.
+- **P5 Adaptive Preview & Prefetch**: Added `Auto / Full / Half / Quarter` preview quality controls in Preview Settings (export unaffected), hysteresis-based `AdaptiveQualityController` driven by real Metal GPU frame times (`mk_gpu_frame_ms`), dynamic scrub/play forward prefetch buffer, and 128 MiB GPU image/title cache cap.
+- **P6 Rational FPS & SMPTE Timecode**: Expanded timeline framerates to `23.976` (`24000/1001`), `24`, `25`, `29.97` (`30000/1001`), `30`, `50`, `59.94` (`60000/1001`), and `60` across schema, UI, `CMTime`, 44.1/48 kHz sample clocks, and FFmpeg export, with Drop-Frame (`;`) timecode toggle for `29.97` / `59.94` and backward-compatible legacy 24/25/30 migration.
+- **P7 Long-Form & 16 Audio Tracks**: Expanded audio track capacity from 8 to 16 tracks (`A1–A16`) and sequence validation up to 4 hours, verified across 5/30/120-minute timelines, offline fallback, crash/autosave round-trips, and 23.976 MP4/ProRes LT exports.
 
 ### 2.13.4 — Timeline editing
 

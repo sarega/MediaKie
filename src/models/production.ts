@@ -1,3 +1,4 @@
+import {SUPPORTED_FPS} from './timebase';
 import {validPlan} from './shooting';
 import {type ProductionStudio, type ProductionAsset, AUDIO_EQ_PRESETS, CLIP_MOTIONS, CLIP_TRANSITIONS, MARKER_COLORS, SHEET_KINDS, TITLE_STYLES, studioAssetIds} from './assets';
 import {MODEL_REGISTRY, defaultsFor, validateParameters, estimateCost, type ProviderId, type Cost} from './registry';
@@ -19,11 +20,11 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
   if (s.activeSequence !== undefined && (!s.activeSequence || !text(s.activeSequence.id,100) || !s.activeSequence.id || !text(s.activeSequence.name,200) || !s.activeSequence.name.trim())) fail();
   if (s.savedSequences !== undefined && (!s.activeSequence || !Array.isArray(s.savedSequences) || s.savedSequences.length > 99 || s.savedSequences.some(v=>!v || !text(v.id,100) || !v.id || !text(v.name,200) || !v.name.trim()) || new Set([s.activeSequence?.id,...s.savedSequences.map(v=>v.id)]).size!==s.savedSequences.length+1)) fail();
   for (const q of [s.sequence,...(s.savedSequences||[]).map(v=>v.sequence)]) {
-  if (!q || !['16:9','9:16','1:1'].includes(q.ratio) || !['720p','1080p'].includes(q.resolution) || ![24,25,30].includes(q.fps) || !Array.isArray(q.clips) || !Array.isArray(q.audio) || q.clips.length > 500 || q.audio.length > 100) fail();
+  if (!q || !['16:9','9:16','1:1'].includes(q.ratio) || !['720p','1080p'].includes(q.resolution) || !(SUPPORTED_FPS as readonly number[]).includes(q.fps) || (q.dropFrame!==undefined&&typeof q.dropFrame!=='boolean') || !Array.isArray(q.clips) || !Array.isArray(q.audio) || q.clips.length > 2000 || q.audio.length > 600) fail();
   if(q.binAssetIds!==undefined&&(!Array.isArray(q.binAssetIds)||q.binAssetIds.some(id=>!text(id,200))||new Set(q.binAssetIds).size!==q.binAssetIds.length))fail();
   if(q.shooting!==undefined&&!validPlan(q.shooting,q.fps,assets))fail();
   for (const [clips, audio, overlay] of [[q.clips,false,false],[q.audio,true,false],[(q.overlays||[]),false,true]] as const) {
-    if (overlay && q.overlays !== undefined && (!Array.isArray(q.overlays) || q.overlays.length > 200)) fail();
+    if (overlay && q.overlays !== undefined && (!Array.isArray(q.overlays) || q.overlays.length > 500)) fail();
     if (new Set(clips.map(c => c.id)).size !== clips.length) fail();
     for (const c of clips) {
       if(c?.locked!==undefined&&typeof c.locked!=='boolean')fail();
@@ -43,7 +44,7 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
       if(c?.keyframes!==undefined){
         if(audio||!Array.isArray(c.keyframes)||c.keyframes.length>100)fail();
         for(const kf of c.keyframes){
-          if(!kf||typeof kf!=='object'||Array.isArray(kf)||!Number.isFinite(kf.time)||kf.time<0||kf.time>3600||!validClipParameter(kf.scale,clipScaleRange)||!validClipParameter(kf.x,clipPanRange)||!validClipParameter(kf.y,clipPanRange))fail();
+          if(!kf||typeof kf!=='object'||Array.isArray(kf)||!Number.isFinite(kf.time)||kf.time<0||kf.time>14400||!validClipParameter(kf.scale,clipScaleRange)||!validClipParameter(kf.x,clipPanRange)||!validClipParameter(kf.y,clipPanRange))fail();
         }
       }
       if((c as any)?.eqPreset!==undefined&&(!audio||!AUDIO_EQ_PRESETS.includes((c as any).eqPreset)))fail();
@@ -58,26 +59,26 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
       }
       if(c?.transitionIn!==undefined&&(audio||overlay||!c.transitionIn||typeof c.transitionIn!=='object'||!CLIP_TRANSITIONS.includes(c.transitionIn.type)||(c.transitionIn.type as string)==='none'||!Number.isFinite(c.transitionIn.duration)||c.transitionIn.duration<0.05||c.transitionIn.duration>5))fail();
       const asset = assets.find(a => a.id === c.assetId);
-      if (!c || !text(c.id,100) || !c.id || !asset || (audio ? asset.kind !== 'audio' : !['image','video'].includes(asset.kind)) || !Number.isFinite(c.start) || !Number.isFinite(c.end) || c.start < 0 || c.end <= c.start || c.end > 3600 || !validClipParameter(c.volume,clipVolumeRange)) fail();
+      if (!c || !text(c.id,100) || !c.id || !asset || (audio ? asset.kind !== 'audio' : !['image','video'].includes(asset.kind)) || !Number.isFinite(c.start) || !Number.isFinite(c.end) || c.start < 0 || c.end <= c.start || c.end > 14400 || !validClipParameter(c.volume,clipVolumeRange)) fail();
       if (asset?.metadata.duration && c.end > asset.metadata.duration + 0.05) fail();
-      if (!audio && !overlay && c.offset !== undefined && (!Number.isFinite(c.offset) || c.offset < 0 || c.offset > 3600)) fail();
-      if ((audio || overlay) && (!Number.isFinite((c as any).offset) || (c as any).offset < 0 || (c as any).offset > 3600)) fail();
+      if (!audio && !overlay && c.offset !== undefined && (!Number.isFinite(c.offset) || c.offset < 0 || c.offset > 14400)) fail();
+      if ((audio || overlay) && (!Number.isFinite((c as any).offset) || (c as any).offset < 0 || (c as any).offset > 14400)) fail();
       if (audio && typeof (c as any).muted !== 'boolean') fail();
-      if (audio && (c as any).track!==undefined && (!Number.isInteger((c as any).track) || (c as any).track<0 || (c as any).track>7)) fail();
-      if (overlay && (c as any).track!==undefined && (!Number.isInteger((c as any).track) || (c as any).track<-2 || (c as any).track>3)) fail();
+      if (audio && (c as any).track!==undefined && (!Number.isInteger((c as any).track) || (c as any).track<0 || (c as any).track>15)) fail();
+      if (overlay && (c as any).track!==undefined && (!Number.isInteger((c as any).track) || (c as any).track<-2 || (c as any).track>7)) fail();
       if (overlay && (c as any).opacity!==undefined && (!Number.isFinite((c as any).opacity) || (c as any).opacity<0 || (c as any).opacity>1)) fail();
     }
   }
-  if(q.audioTrackCount!==undefined&&(!Number.isInteger(q.audioTrackCount)||q.audioTrackCount<1||q.audioTrackCount>8))fail();
-  if(q.overlayTrackCount!==undefined&&(!Number.isInteger(q.overlayTrackCount)||q.overlayTrackCount<1||q.overlayTrackCount>4))fail();
+  if(q.audioTrackCount!==undefined&&(!Number.isInteger(q.audioTrackCount)||q.audioTrackCount<1||q.audioTrackCount>16))fail();
+  if(q.overlayTrackCount!==undefined&&(!Number.isInteger(q.overlayTrackCount)||q.overlayTrackCount<1||q.overlayTrackCount>8))fail();
   if(q.underlayTrackCount!==undefined&&(!Number.isInteger(q.underlayTrackCount)||q.underlayTrackCount<0||q.underlayTrackCount>2))fail();
-  if(q.markers!==undefined&&(!Array.isArray(q.markers)||q.markers.length>500||q.markers.some(m=>!m||!text(m.id,100)||!m.id||!Number.isFinite(m.time)||m.time<0||m.time>3600||!text(m.label,200)||(m.color!==undefined&&!MARKER_COLORS.includes(m.color)))||new Set(q.markers.map(m=>m.id)).size!==q.markers.length))fail();
-  if(q.trackStates!==undefined&&(!q.trackStates||typeof q.trackStates!=='object'||Array.isArray(q.trackStates)||Object.keys(q.trackStates).length>20||Object.entries(q.trackStates).some(([k,v])=>!text(k,20)||!v||typeof v!=='object'||Array.isArray(v)||(v.muted!==undefined&&typeof v.muted!=='boolean')||(v.solo!==undefined&&typeof v.solo!=='boolean')||(v.locked!==undefined&&typeof v.locked!=='boolean')||(v.label!==undefined&&!text(v.label,100)))))fail();
+  if(q.markers!==undefined&&(!Array.isArray(q.markers)||q.markers.length>500||q.markers.some(m=>!m||!text(m.id,100)||!m.id||!Number.isFinite(m.time)||m.time<0||m.time>14400||!text(m.label,200)||(m.color!==undefined&&!MARKER_COLORS.includes(m.color)))||new Set(q.markers.map(m=>m.id)).size!==q.markers.length))fail();
+  if(q.trackStates!==undefined&&(!q.trackStates||typeof q.trackStates!=='object'||Array.isArray(q.trackStates)||Object.keys(q.trackStates).length>40||Object.entries(q.trackStates).some(([k,v])=>!text(k,20)||!v||typeof v!=='object'||Array.isArray(v)||(v.muted!==undefined&&typeof v.muted!=='boolean')||(v.solo!==undefined&&typeof v.solo!=='boolean')||(v.locked!==undefined&&typeof v.locked!=='boolean')||(v.label!==undefined&&!text(v.label,100)))))fail();
   if(q.titles!==undefined){
     const hex=/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
     if(!Array.isArray(q.titles)||q.titles.length>300||new Set(q.titles.map(t=>t?.id)).size!==q.titles.length)fail();
     for(const t of q.titles){
-      if(!t||!text(t.id,100)||!t.id||!text(t.text,500)||!t.text.trim()||!Number.isFinite(t.offset)||t.offset<0||t.offset>3600||!Number.isFinite(t.duration)||t.duration<0.1||t.duration>600||!TITLE_STYLES.includes(t.style))fail();
+      if(!t||!text(t.id,100)||!t.id||!text(t.text,500)||!t.text.trim()||!Number.isFinite(t.offset)||t.offset<0||t.offset>14400||!Number.isFinite(t.duration)||t.duration<0.1||t.duration>600||!TITLE_STYLES.includes(t.style))fail();
       if(t.fontSize!==undefined&&(!Number.isFinite(t.fontSize)||t.fontSize<16||t.fontSize>120))fail();
       if(t.color!==undefined&&(typeof t.color!=='string'||!hex.test(t.color)))fail();
       if(t.bgColor!==undefined&&(typeof t.bgColor!=='string'||!hex.test(t.bgColor)))fail();

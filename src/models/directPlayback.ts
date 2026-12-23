@@ -44,8 +44,8 @@ export function directPlaybackPlan(q: ProductionSequence, assets: ProductionAsse
       return;
     }
 
-    if (clip.color?.grain || clip.color?.vignette || clip.color?.sharpen) fallback = 'Detailed color effects';
-    if (clip.volume > 1 && !clip.muted && isTrackAudible(key, q.trackStates)) fallback = 'Audio boost';
+    if (!retainSilent && (clip.color?.grain || clip.color?.vignette || clip.color?.sharpen)) fallback = 'Detailed color effects';
+    if (!retainSilent && clip.volume > 1 && !clip.muted && isTrackAudible(key, q.trackStates)) fallback = 'Audio boost';
     if ((clip.speed ?? 1) < 0.25 || (clip.speed ?? 1) > 4) fallback = 'Extended speed';
     layers.push({
       id: key + '-' + clip.id,
@@ -100,12 +100,13 @@ export function directPlaybackPlan(q: ProductionSequence, assets: ProductionAsse
   for (const c of q.audio) {
     const key = 'A' + (audioTrackIndex(c) + 1);
     if (!retainSilent && (c.muted || !isTrackAudible(key, q.trackStates))) continue;
-    if (c.eqPreset && c.eqPreset !== 'flat') fallback = 'Audio EQ';
+    if (!retainSilent && c.eqPreset && c.eqPreset !== 'flat') fallback = 'Audio EQ';
     add(c, c.offset, c.end - c.start, key, 0);
   }
-  if (q.titles?.length) fallback = 'Titles';
-  if (q.audioMix?.duckMusicUnderVoice || q.audioMix?.normalizeLoudness) fallback = 'Master mix';
-  const edges = layers
+  if (!retainSilent && q.titles?.length) fallback = 'Titles';
+  if (!retainSilent && (q.audioMix?.duckMusicUnderVoice || q.audioMix?.normalizeLoudness)) fallback = 'Master mix';
+  const counted = retainSilent ? layers.filter((l) => l.source.kind === 'video') : layers;
+  const edges = counted
     .flatMap((l) => [
       [l.at, 1],
       [l.end, -1],

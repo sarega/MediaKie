@@ -23,6 +23,7 @@ export function macMonitor() {
 }
 
 import type { PlaybackLayer } from './directPlayback';
+import type { SequenceTitle } from './assets';
 import { hasClipColor, normalizeClipColor } from './colorPresets';
 
 function basicSegments(layers: PlaybackLayer[], fps: number) {
@@ -66,58 +67,57 @@ function basicSegments(layers: PlaybackLayer[], fps: number) {
   return clips;
 }
 
-// A plain AVComposition follows source timestamps. Request a fixed-rate
-// composition for differing cadences and a shared AVAudioMix for audio beds.
-// Keep expensive effects and unsupported edits on the rendered path.
-export function nativeLiveSegments(layers: PlaybackLayer[], fps: number, ratio?:string) {
+// A plain AVComposition follows source timestamps. Request a Metal GPU
+// composition for multi-layer timelines, gaps, still images, titles, color
+// grading, keyframes, transitions, and differing cadences.
+export function nativeLiveSegments(layers: PlaybackLayer[], fps: number, ratio?:string, titles?:SequenceTitle[]) {
   if(layers.some(layer=>layer.match))return null;
-  const simple=basicSegments(layers,fps);
+  const hasTitles = Boolean(titles?.length);
+  const simple = !hasTitles ? basicSegments(layers, fps) : null;
   if(!ratio)return simple;
-  const video=layers.filter(l=>l.source.kind==='video');
-  const audio=layers.filter(l=>l.source.kind==='audio');
-  if(simple&&!video.some(l=>needsConform(l.source.metadata?.fps,fps)))return simple;
-  if(!video.length||video.length+audio.length!==layers.length||layers.length>300)return null;
-  if(!basicSegments(video.map(l=>({...l,volume:1})),fps))return null;
-  const end=video[video.length-1].end;
-  if(audio.some(l=>l.end>end+.00001||l.volume>1||(l.clip.speed??1)!==1||
-    (l.clip.fadeIn??0)+(l.clip.fadeOut??0)>l.end-l.at))return null;
-  return nativeSegments(layers,fps,ratio,false,true);
+  const video = layers.filter(l=>l.source.kind==='video');
+  const audio = layers.filter(l=>l.source.kind==='audio');
+  if(simple && !video.some(l=>needsConform(l.source.metadata?.fps,fps)))return simple;
+  if(!layers.length && hasTitles) return [];
+  if(!layers.length || layers.length>300) return null;
+  if(audio.length){
+    const visualEnd = layers.filter(l=>l.source.kind!=='audio').reduce((m,l)=>Math.max(m,l.end), 0);
+    if(audio.some(l=>l.end>visualEnd+.00001||l.volume>1||(l.clip.speed??1)!==1||
+      (l.clip.fadeIn??0)+(l.clip.fadeOut??0)>l.end-l.at))return null;
+  }
+  return nativeSegments(layers,fps,ratio,false,true,hasTitles);
 }
 
-// Preserve the AVPlayerLayer fast path for straight cuts. Use one timebase for
-// layered video and audio, leaving unsupported effects to the WebView monitor.
-export function nativeSegments(layers: PlaybackLayer[], fps: number, ratio: string, guide?: boolean, fixedRate=false) {
+// Preserve the AVPlayerLayer fast path for straight cuts. Use one timebase and
+// Metal GPU compositing for multi-layer video, still images, titles, and audio.
+export function nativeSegments(layers: PlaybackLayer[], fps: number, ratio: string, guide?: boolean, fixedRate=false, allowEmptyVisual=false) {
   const simple = !guide && !fixedRate && basicSegments(layers, fps);
   if (simple) return simple;
-  if (!layers.length || layers.length > 300 || (!guide && !layers.some((l) => l.source.kind === 'video'))) return null;
+  if (!layers.length || layers.length > 300 || (!guide && !allowEmptyVisual && !layers.some((l) => l.source.kind === 'video' || l.source.kind === 'image'))) return null;
   const clips = [];
   for (const layer of layers) {
     const { source, clip, at, end, volume, incoming, outgoing, z } = layer;
+    const isImage = source.kind === 'image';
     if (
-      !['audio', 'video'].includes(source.kind) ||
-      !/^\/(library|projects|shared-library)\/.*\.(mp4|mov|m4v|wav|m4a|mp3)$/.test(source.url)
+      !['audio', 'video', 'image'].includes(source.kind) ||
+      (isImage
+        ? !/^\/(library|projects|shared-library)\/.*\.(png|jpe?g|webp)$/i.test(source.url)
+        : !/^\/(library|projects|shared-library)\/.*\.(mp4|mov|m4v|wav|m4a|mp3)$/i.test(source.url))
     )
       return null;
     const c = normalizeClipColor(clip.color);
-    if (
-      c.temperature ||
-      c.tint ||
-      c.hue ||
-      c.grain ||
-      c.sharpen ||
-      c.vignette ||
-      clip.keyframes?.length ||
-      (clip.motion && clip.motion !== 'none')
-    )
-      return null;
-    const rate = clip.speed ?? 1;
-    if (Math.abs((end - at) * rate - (clip.end - clip.start)) > 0.00001) return null;
+    const rate = isImage ? 1 : (clip.speed ?? 1);
+    if (!isImage && Math.abs((end - at) * rate - (clip.end - clip.start)) > (0.5 / fps) * rate + 0.0001) return null;
+    const keyframes = clip.keyframes?.length
+      ? [...clip.keyframes].sort((a, b) => a.time - b.time).map((k) => ({ time: k.time, scale: k.scale, x: k.x, y: k.y }))
+      : undefined;
     const style = {
       guide,
+      image: isImage,
       fps,
       ratio,
       audio: source.kind === 'audio',
-      gain: volume,
+      gain: isImage ? 0 : volume,
       rate,
       z,
       opacity: layer.opacity,
@@ -135,9 +135,17 @@ export function nativeSegments(layers: PlaybackLayer[], fps: number, ratio: stri
       exposure: c.exposure,
       contrast: c.contrast,
       saturation: c.saturation,
+      temperature: c.temperature,
+      tint: c.tint,
+      hue: c.hue,
+      vignette: c.vignette,
+      sharpen: c.sharpen,
+      grain: c.grain,
       blur: c.blur,
+      motion: clip.motion ?? 'none',
+      ...(keyframes ? { keyframes } : {}),
     };
-    clips.push({ url: source.url, start: clip.start, duration: end - at, offset: at, audible: volume > 0, style });
+    clips.push({ url: source.url, start: isImage ? 0 : clip.start, duration: end - at, offset: at, audible: !isImage && volume > 0, style });
   }
   return clips;
 }

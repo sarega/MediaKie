@@ -1,4 +1,5 @@
 import {conformFilter} from '../src/models/timelineClock';
+import {fpsFfmpegString} from '../src/models/timebase';
 import {renderPreviewRanges,type RangeMetrics} from './preview-ranges';
 import {previewStageKeys} from './preview-stages';
 import {planTimelineAudio,panFilter} from './timeline-audio';
@@ -368,7 +369,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
           for(const seg of segFiles)tArgs.push('-i',seg.file);
           const tFilters:string[]=[];
           for(let i=0;i<segFiles.length;i++){
-            if(!transitionPicture)tFilters.push(`[${i}:v]settb=AVTB,fps=${q.fps},format=yuv420p[vi${i}]`);
+            if(!transitionPicture)tFilters.push(`[${i}:v]settb=AVTB,fps=${fpsFfmpegString(q.fps)},format=yuv420p[vi${i}]`);
             tFilters.push(`[${i}:a]asetpts=PTS-STARTPTS[ai${i}]`);
           }
           let vCur='vi0', aCur='ai0';
@@ -381,7 +382,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
               if(!transitionPicture)tFilters.push(`[${vCur}][vi${i}]xfade=transition=${xfName}:duration=${td}:offset=${segFiles[i].offset}[${vNext}]`);
               tFilters.push(`[${aCur}][ai${i}]acrossfade=d=${td}:c1=tri:c2=tri[${aNext}]`);
             }else{
-              if(!transitionPicture)tFilters.push(`[${vCur}][vi${i}]concat=n=2:v=1:a=0,fps=${q.fps}[${vNext}]`);
+              if(!transitionPicture)tFilters.push(`[${vCur}][vi${i}]concat=n=2:v=1:a=0,fps=${fpsFfmpegString(q.fps)}[${vNext}]`);
               tFilters.push(`[${aCur}][ai${i}]concat=n=2:v=0:a=1[${aNext}]`);
             }
             vCur=vNext;aCur=aNext;
@@ -485,14 +486,14 @@ export function installProductionExport(app:Express,d:Dependencies) {
         };
         if(underlays.length){
           // Start with a black canvas of total duration, layer B2 -> B1 -> V1 (active clip spans only) -> V2..V5
-          compArgs.push('-f','lavfi','-i',`color=c=black:s=${even(width)}x${even(height)}:r=${q.fps}:d=${Math.max(1/q.fps,total)}`);
+          compArgs.push('-f','lavfi','-i',`color=c=black:s=${even(width)}x${even(height)}:r=${fpsFfmpegString(q.fps)}:d=${Math.max(1/q.fps,total)}`);
           compArgs.push('-i',videoOnly);
           for(const f of ovFiles)compArgs.push('-i',f);
-          compFilters.push(`[0:v]settb=AVTB,fps=${q.fps},format=yuv420p[base0]`);
+          compFilters.push(`[0:v]settb=AVTB,fps=${fpsFfmpegString(q.fps)},format=yuv420p[base0]`);
           for(const {ov,oi} of underlays)appendOverlayStep(oi+2,ov,`und${oi}`);
           if(layout.length){
             const v1Enable=layout.map(item=>`between(t,${item.offset},${item.offset+item.duration})`).join('+');
-            compFilters.push(`[1:v]settb=AVTB,fps=${q.fps}[v1src]`);
+            compFilters.push(`[1:v]settb=AVTB,fps=${fpsFfmpegString(q.fps)}[v1src]`);
             const nextBase=`base${++stage}`;
             compFilters.push(`[${baseLabel}][v1src]overlay=x=0:y=0:eof_action=pass:enable='${v1Enable}'[${nextBase}]`);
             baseLabel=nextBase;
@@ -501,7 +502,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
         }else{
           compArgs.push('-i',videoOnly);
           for(const f of ovFiles)compArgs.push('-i',f);
-          compFilters.push(`[0:v]settb=AVTB,fps=${q.fps},format=yuv420p[base0]`);
+          compFilters.push(`[0:v]settb=AVTB,fps=${fpsFfmpegString(q.fps)},format=yuv420p[base0]`);
           for(const {ov,oi} of topOverlays)appendOverlayStep(oi+1,ov,`ovl${oi}`);
         }
         compositedVideo=path.join(temporary,`composited.${ext}`);
@@ -521,7 +522,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
         }
         if(renderedTitles.length){
           const tArgs=['-y','-v','error','-nostdin','-i',compositedVideo];
-          const tFilters:string[]=[`[0:v]settb=AVTB,fps=${q.fps},format=yuv420p[tb0]`];
+          const tFilters:string[]=[`[0:v]settb=AVTB,fps=${fpsFfmpegString(q.fps)},format=yuv420p[tb0]`];
           for(const [ti,{title:t,file}] of renderedTitles.entries()){
             tArgs.push('-loop','1','-t',String(t.duration),'-i',file);
             const fi=Math.min(t.duration,Math.max(0,t.fadeIn??0)), fo=Math.min(t.duration,Math.max(0,t.fadeOut??0));

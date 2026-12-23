@@ -192,9 +192,9 @@ MK_REPORT="$reports/endurance30.json" node scripts/desktop/baseline.mjs --endura
 | 22 ธ.ค. 2026 | P3 | ผ่านชุดทดสอบ Render ใน repo | 1,799 hits / 1 miss ที่ 24 fps ดู [ผลทดสอบ](benchmarks/P3_PREVIEW_2026_12_22.json) ทดสอบแอปจริงและโหลดสื่อหนักต่อใน P4–P7 |
 | 22 ธ.ค. 2026 | P2–P3 Audio mock | ผ่านชุดตรวจจำลองและ build ใน repo | [หลักฐาน](benchmarks/P2_P3_AUDIO_MOCK_2026_12_22.json) ตรวจลำโพงจริงแยกต่างหาก |
 | 22 ธ.ค. 2026 | P2–P3 | ติดตั้ง 2.13.1 | ตรวจไฟล์และลายเซ็นแล้ว รอตรวจใช้งานจริงหลังเปิดแอปใหม่ |
-| รอดำเนินการ | P4 | มี compositor เดิม | ขยาย multilayer และตรวจภาพเทียบ Export |
-| รอดำเนินการ | P5 | ยังไม่ตรวจรับ | Adaptive resolution, prefetch และ memory |
-| รอดำเนินการ | P6 | ยังไม่ตรวจรับ | Rational timebase และ migration |
-| รอดำเนินการ | P7 | ยังไม่ตรวจรับ | Long-form, recovery, เทียบระบบ และตรวจ release candidate |
+| 24 ธ.ค. 2026 | P4 | ติดตั้ง 2.14.0 บน Mac | Zero-render Metal GPU compositor (8 ชั้น, alpha PNG, gap, rotated video, keyframes, สีครบชุด, Title ไทยเทียบ Export, flash-free swap, live `style` op), `jobCount=0`, 168/168 เฟรมตรง 41.667 ms ดู [AUDIO_EDITS](benchmarks/P4_LIVE_GPU_AUDIO_EDITS_2026_12_24.json) และ [FULLSCREEN](benchmarks/P4_LIVE_GPU_FULLSCREEN_2026_12_24.json) |
+| 24 ธ.ค. 2026 | P5 | ติดตั้ง 2.14.0 บน Mac | Preview quality `Auto/Full/Half/Quarter`, hysteresis จาก `mk_gpu_frame_ms`, directional prefetch, 128 MiB GPU cache cap; 4K scaling 1280×720 → 640×360 → 320×180 ดู [P5_P7](benchmarks/P5_P7_VERIFICATION_2026_12_24.json) |
+| 24 ธ.ค. 2026 | P6 | ติดตั้ง 2.14.0 บน Mac | Rational FPS ครบ 8 อัตรา (23.976/24/25/29.97/30/50/59.94/60), SMPTE DF/NDF 2 ชม. 0 drift, `CMTime(den,num)`, 44.1/48 kHz, FFmpeg rational export และ migration โปรเจกต์เก่า |
+| 24 ธ.ค. 2026 | P7 | ติดตั้ง 2.14.0 บน Mac | ขยาย 16 แทร็กเสียง (A1–A16), ไทม์ไลน์ 4 ชม., ตรวจ 5/30/120 นาที, offline fallback, autosave round-trip, Export MP4/ProRes LT 23.976 (ยังไม่มีผลเทียบ Final Cut/CapCut/Avid บนเครื่องนี้) |
 
 แบบบันทึกแต่ละรอบให้ระบุวันที่, HEAD และไฟล์นอก commit, เครื่องและ Build ที่รันจริง, สิ่งที่เปลี่ยน, คำสั่งและผลต่อกรณี, ลิงก์หลักฐาน, ปัญหาที่ทำซ้ำได้, สถานะติดตั้ง/สำรอง/เผยแพร่ และขั้นแรกของรอบถัดไป

@@ -1,7 +1,8 @@
 import type {ProductionAsset,ProductionSequence} from './assets';
 import {clipDuration} from './sequence';
+import {SUPPORTED_FPS, fpsFfmpegString} from './timebase';
 
-export const timelineRates = [24,25,30] as const;
+export const timelineRates = SUPPORTED_FPS;
 export function needsConform(rate:number|undefined,target:number){
   return !!rate && Number.isFinite(rate) && rate>0 && Math.abs(rate-target)>.001;
 }
@@ -30,5 +31,5 @@ export function inspectCadence(q:ProductionSequence,assets:ProductionAsset[]){
 // Sample by presentation timestamp, including VFR. Never reinterpret source
 // frames as target frames. The output -t bounds the final held frame.
 export function conformFilter(target:ProductionSequence['fps'],speed:number){
-  return `setpts=(PTS-STARTPTS)/${speed},fps=${target}:round=up:eof_action=pass,tpad=stop_mode=clone:stop_duration=1`;
+  return `setpts=(PTS-STARTPTS)/${speed},fps=${fpsFfmpegString(target)}:round=up:eof_action=pass,tpad=stop_mode=clone:stop_duration=1`;
 }

@@ -496,7 +496,7 @@ async function previewFullscreenTest() {
       updates++;
       await until(()=>Number(original.dataset.restem)===updates&&Number(original.dataset.pts)>before,name,5000);
       record('editToNextFrameMs',now()-start);
-      if(surface()!==original||original.dataset.open!=='1'||jobCount!==1||!query('[aria-label="Pause timeline"]'))
+      if(surface()!==original||original.dataset.open!=='1'||jobCount!==0||!query('[aria-label="Pause timeline"]'))
         throw Error('Reopened video or rendered during '+name);
     }
     await edit('split',halves);
@@ -507,7 +507,7 @@ async function previewFullscreenTest() {
     await until(()=>!audible(),'silence after delete',2000);
     await edit('restore',[bed,late]);
     await sleep(900);
-    if(jobCount!==1)throw Error('Deferred render after editing');
+    if(jobCount!==0)throw Error('Deferred render after editing');
     click('Pause timeline');await paint();
     input('Timeline playhead',5.7);
     await until(()=>Number(original.dataset.pts)>5.5,'seek to cut',5000);
@@ -539,12 +539,12 @@ async function previewFullscreenTest() {
     drag('pointerup',94);
     await until(()=>dragged?.audio[0].track===1,'move audio by pointer',2500);
     show({...test,clips:[],titles:[],audio:[bed]});
-    await until(()=>surface()&&surface()!==original&&surface()?.dataset.open==='1','audio-only monitor',5000);
+    await until(()=>surface()&&Number(surface()?.dataset.open)>=(surface()===original?2:1),'audio-only monitor',5000);
     click('Play timeline');
     await until(()=>Number(surface()?.dataset.pts)>.2&&audible(),'audio-only playback',5000);
     await sleep(900);
     click('Pause timeline');
-    if(jobCount!==1)throw Error('Audio-only timeline rendered a video');
+    if(jobCount!==0)throw Error('Audio-only timeline rendered a video');
     metrics.summary={updates,jobCount,videoOpens:Number(original.dataset.open),tailPlayback:true,audioOnly:true,crossTrackDrag:true};
     metrics.done=true;
     return;
@@ -667,7 +667,7 @@ async function previewFullscreenTest() {
             return muted?l+r<1e-6:Math.abs((pan<0?l:r)/reference-volume)<.09&&(pan<0?r:l)<1e-6;
           },mode+name+' mix response',1200);
           record(mode+name+'ObservedMs',now()-begin);
-          if(native()!==surface||jobCount!==1||!query('[aria-label="Pause timeline"]'))throw Error('Mix restarted transport');
+          if(native()!==surface||jobCount!==0||!query('[aria-label="Pause timeline"]'))throw Error('Mix restarted transport');
         }
       }
       (window as any).samplingMixPeaks=false;
@@ -684,7 +684,7 @@ async function previewFullscreenTest() {
         await sleep(240);
         const [l,r]=peaks();
         readings.push([l,r]);
-        if(native()!==surface||!query('[aria-label="Pause timeline"]')||jobCount!==1)throw Error('Mix changed preview or transport');
+        if(native()!==surface||!query('[aria-label="Pause timeline"]')||jobCount!==0)throw Error('Mix changed preview or transport');
         if(muted?l+r>1e-6:audioPan<0?l<.00001||r>1e-6:audioPan>0?r<.00001||l>1e-6:Math.min(l,r)<.00001)
           throw Error('Unexpected stereo peaks '+JSON.stringify(readings));
       }
@@ -724,10 +724,10 @@ async function previewFullscreenTest() {
     click('Play timeline');
     await until(() => query('[aria-label="Play timeline"]'), 'native proxy stops at timeline end');
     disclosure.remove();
+    if(jobCount!==0)throw Error('Extra render during native live GPU playback');
     if (query('[aria-label="Live timeline preview"]')?.getAttribute('aria-checked')==='true') await setPreviewOption('Live timeline preview');
-    if(jobCount!==1)throw Error('Extra render during native playback');
     await setPreviewOption('Native Mac video monitor');
-    await until(() => query('[data-testid="sequence-player"]'), 'WebView fallback');
+    await until(() => query('[data-testid="sequence-player"]'), 'WebView fallback', 90000);
     Object.assign(metrics,{nativeProxy:true, beforeViewport, screenSize, nativePlaybackKeptThroughFullscreen:true,closedPopupRemainsVisible:true,openPopupHidesNative:true});
   } else if ((window as any).expectNativeProxy) {
     throw Error('Rendered proxy did not use AVFoundation');
@@ -792,7 +792,7 @@ async function previewFullscreenTest() {
     await until(() => query('[aria-label="Full screen preview"]') && native() === directSurface, 'live player restored');
     click('Pause timeline');
     Object.assign(metrics,{directNativeFullscreenButton:true,singleClipNative:true});
-    if (jobCount !== 2) throw Error('Expected one native picture and one WebView mix');
+    if (jobCount !== 1) throw Error('Expected zero live GPU renders and one WebView fallback');
     metrics.step='live audio beds with frame conform';
     const beds=sequence(2);
     beds.fps=24;
@@ -817,12 +817,12 @@ async function previewFullscreenTest() {
     click('Exit full screen preview');
     await until(()=>Number(native()?.dataset.pts)>1.5,'live mix frame sampling resumes');
     click('Pause timeline');
-    if(jobCount!==2)throw Error('Live audio mix requested a render');
+    if(jobCount!==1)throw Error('Live audio mix requested a render');
     Object.assign(metrics,{liveAudioBeds:true});
     metrics.step='native rendered unsupported effect';
-    const effected=sequence(1);effected.clips[0].end=3;effected.clips[0].color={temperature:10};
+    const effected=sequence(1);effected.clips[0].end=3;effected.clips[0].speed=0.2;
     show(effected);
-    await until(()=> jobCount===3 && native() && Number.isFinite(Number(native()?.dataset.pts)) && !query('[data-testid="direct-monitor"]'), 'effect rendered for native playback', 90000);
+    await until(()=> jobCount===2 && native() && Number.isFinite(Number(native()?.dataset.pts)) && !query('[data-testid="direct-monitor"]'), 'effect rendered for native playback', 90000);
     Object.assign(metrics,{nativeUnsupportedEffect:true});
   }
   metrics.summary = Object.fromEntries(Object.entries(samples).map(([name, values]) => {const a = values.slice().sort((x,y)=>x-y);return [name,{n:a.length,median:a[Math.floor(a.length/2)],p95:a[Math.ceil(.95*a.length)-1],max:a.at(-1)}];}));

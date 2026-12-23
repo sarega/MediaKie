@@ -1,0 +1,51 @@
+{
+  "date": "2026-12-24",
+  "phases": [
+    "P5",
+    "P6",
+    "P7"
+  ],
+  "p5Adaptive4K": {
+    "full": {
+      "width": 1280,
+      "height": 720,
+      "fps": 23.976,
+      "cmTime": "1001/24000",
+      "gpuFrameMs": 210.21
+    },
+    "half": {
+      "width": 640,
+      "height": 360,
+      "fps": 29.97,
+      "cmTime": "1001/30000",
+      "gpuFrameMs": 42.03
+    },
+    "quarter": {
+      "width": 320,
+      "height": 180,
+      "fps": 59.94,
+      "cmTime": "1001/60000",
+      "gpuFrameMs": 10.18
+    }
+  },
+  "p6RatesVerified": [
+    23.976,
+    24,
+    25,
+    29.97,
+    30,
+    50,
+    59.94,
+    60
+  ],
+  "p7LongFormMinutesVerified": [
+    5,
+    30,
+    120
+  ],
+  "p7AudioTrackCapacity": 16,
+  "p7ExportsVerified": [
+    "mp4-23.976",
+    "prores-lt-23.976"
+  ]
+}
