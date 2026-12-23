@@ -5,6 +5,16 @@
 
 > อ่านไฟล์นี้ก่อน แล้วตรวจ Git และเวอร์ชันจริงใน Applications ทำ A.5.8 ฝั่ง Mac กับ P4 ต่อจากระบบปัจจุบัน ใช้สำเนาโปรเจกต์ วัด fullscreen ด้วยภาพที่แสดงจริง ตรวจเสียงออกจริง แก้จุดที่ตกเกณฑ์แล้วเดินหน้าถึง P7 เก็บผลแยกตามเครื่องและชนิดสื่อ อย่าประกาศผ่านจาก PTS หรือ mock เพียงอย่างเดียว รักษา Phase A, การยกเลิก selection, Option‑ลาก, fade เสียง, Live Mixer และ Server Only ไว้ พัก Shooting B จนผู้กำกับตรวจรับ Mac ส่วน Windows แยกตรวจ
 
+## ผลตรวจหลัง build จาก 116ea3ae9c0e49d509894554cba0f5bd14bee587
+
+**ทำก่อนงาน P4** ปลดล็อกหน้าจอ Mac และให้หน้าต่างทดสอบอยู่ด้านหน้า รันคำสั่ง --audio-edits ท้ายไฟล์ซ้ำ วันที่ 23 ธ.ค. 2026 รอบหลัง build และรอบแยกอีกครั้งล้มเหลวที่ `Timeout first audio prepare picture once` ก่อนถึงการแก้เสียงทั้งหกครั้ง ขนาด native view 0 × 0 ทั้งสองรอบ ตรวจหลังรอบสองพบ `CGSSessionScreenIsLocked=Yes` ยังไม่ยืนยันสาเหตุ เก็บ log ชั่วคราวที่ /tmp/mk116audio.log และ /tmp/mk116audio-retry.log อย่านับผลจาก 2.13.2 แทนรอบนี้
+
+- [ ] หากยังไม่ผ่าน ให้เก็บ document.hidden, dataset.rect, pts, peaks, สถานะ AVPlayer และ audio output ก่อนและหลัง Play ตรวจเงื่อนไข visible ใน src/components/MacMonitor.tsx และการกลับมาเล่นหลัง lock/unlock ทวนผลคาดหวัง updates=6, jobCount=1, videoOpens=1, tailPlayback, audioOnly และ crossTrackDrag ผ่าน จากนั้นทดสอบ fullscreen จริงอีกชุด เพราะ --audio-edits คืนค่าก่อนเข้าเส้นทาง fullscreen ปกติ
+- [x] รอบส่งต่อผ่าน TypeScript, preview contract, mock audio, pairing บน loopback, Rust 4 tests, desktop:prepare, Tauri app build และ --smoke-test --server-only จาก bundle
+- [x] ติดตั้ง /Applications/Kai Media Studio.app 2.13.4 ตรวจ codesign --verify --deep --strict และ diff -qr ตรงกับ bundle สำรองรุ่นก่อนบิวด์ซ้ำที่ /private/tmp/KaiMediaBackup.MXiME1NZ/Kai Media Studio.app บนเครื่องเดิมเท่านั้น ระบบอาจล้างได้
+- SHA-256 mediakie `a3aa1130383319e947fcbe162a5e9090cc13c7d518e5e81aff522904fd92e014`
+- SHA-256 runtime/server.cjs `2112d0aaf958113325e8dc9f2defc3014a83619272ccefb186a434897b90a6ec`
+
 ## สิ่งที่รวมในรุ่นนี้
 
 - [x] P1 ตั้งเป้า 24/25/30 fps ใช้เวลา source เลือกเฟรม พร้อมแคช Preview ข้ามการเปิดงาน กรณี fractional FPS อยู่ P6
