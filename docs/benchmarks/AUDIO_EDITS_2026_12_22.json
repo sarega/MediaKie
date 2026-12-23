@@ -1,0 +1,47 @@
+{
+  "step": "drag between audio tracks",
+  "samples": {
+    "backendReady": [
+      921
+    ],
+    "clipHits": [
+      0
+    ],
+    "clipMisses": [
+      1
+    ],
+    "editToNextFrameMs": [
+      25,
+      29,
+      24,
+      47,
+      25,
+      26
+    ]
+  },
+  "error": "",
+  "done": true,
+  "summary": {
+    "updates": 6,
+    "jobCount": 1,
+    "videoOpens": 1,
+    "tailPlayback": true,
+    "audioOnly": true,
+    "crossTrackDrag": true
+  },
+  "mixedTimeline": {
+    "fps": 30,
+    "videoClips": 1,
+    "overlays": 0,
+    "audioClips": 1
+  },
+  "version": "2.13.2",
+  "editOrder": [
+    "split",
+    "move",
+    "change track",
+    "paste beyond picture",
+    "delete",
+    "restore"
+  ]
+}

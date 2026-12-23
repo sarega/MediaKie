@@ -55,6 +55,13 @@ try {
   const repeated=await prepare(Array.from({length:800},()=>({...tone,duration:4})));
   assert.equal(repeated.length,800);
   assert.equal(new Set(repeated).size,1);
+  const halves=[{...tone,start:0,duration:1.5},{...tone,start:1.5,duration:2.5}];
+  const fileCount=(await fs.readdir(cache)).length;
+  let split:any;
+  await handler({body:{mixer:true,slices:true,entries:halves}},{once:()=>{},json:(r:any)=>split=r});
+  assert.deepEqual(split.keys,[repeated[0],repeated[0]]);
+  assert.deepEqual(split.slices,[{skip:0,frames:192000},{skip:72000,frames:192000}]);
+  assert.equal((await fs.readdir(cache)).length,fileCount,'Split must not encode new stems');
   await prepare([{...tone,duration:3000}],413);
   await prepare([{...tone,duration:0}],400);
   await fs.unlink(source);

@@ -1,5 +1,7 @@
 # Kai Media Studio • Phase A.5 — Standalone Desktop และ Native Video Engine
 
+> เริ่มที่ [ส่งต่อ 2.13.4 • Migration และ AVFoundation](MIGRATION_HANDOFF_2_13_4.md) สำหรับคิวงานปัจจุบัน หมายเลข build และ Git ด้านล่างเป็นประวัติตามวันที่
+
 > **22 ธันวาคม 2026** งาน Timeline และ Preview ให้เริ่มที่ [บันทึกส่งต่อ P0–P7](EDITOR_P0_P7_HANDOFF.md) ซึ่งระบุ Build ที่ติดตั้ง ผลทดสอบ P2 และงานถัดไปตั้งแต่ P3
 
 > **21 ธ.ค. 2026 • ชุดตรวจ cd39c1e บนแอป c978110** [แผนจำลอง 5 นาที](benchmarks/A5_GUIDES.md#five-minute-playback-and-export-isolation--cd39c1e) เล่นต่อเนื่องครบที่ 30 fps ตรวจภาพและเสียงส่งออก 2 วินาทีตรงกันทั้ง 24/25/30 fps ก่อนและหลังเพิ่ม 9 แทร็ก เปิดสำเนาแอปซ้ำแล้วสถานะอยู่ครบ [ภาพย่อ 4K](benchmarks/A5_FILMSTRIP_4K.json) ตรงทั้ง 840 ภาพ โหลดครบช่วงใหม่ p95 724 ms เมื่อมีแคช 41 ms แอปใน Applications ยังอยู่ที่ d58de66 ยังไม่ผ่าน A.5.8 และยังพัก B

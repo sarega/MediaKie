@@ -15,6 +15,8 @@ use tauri::{webview::NewWindowResponse, Manager, WebviewUrl, WebviewWindowBuilde
 
 #[cfg(target_os = "macos")]
 mod monitor;
+#[cfg(target_os = "macos")]
+mod tray;
 mod workspace;
 const PORT: u16 = 48361;
 fn executable(runtime: &Path, name: &str) -> PathBuf {
@@ -24,6 +26,7 @@ fn executable(runtime: &Path, name: &str) -> PathBuf {
 struct Service {
     child: Child,
     _lock: File,
+    replies: mpsc::Receiver<String>,
 }
 impl Drop for Service {
     fn drop(&mut self) {
@@ -72,7 +75,9 @@ fn launch(runtime: &Path, home: &Path, port: u16, lock: File) -> io::Result<(Ser
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
     }
+    let (reply, replies) = mpsc::channel();
     let mut service = Service {
+        replies,
         child: command.spawn()?,
         _lock: lock,
     };
@@ -80,6 +85,9 @@ fn launch(runtime: &Path, home: &Path, port: u16, lock: File) -> io::Result<(Ser
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if let Some(json) = line.strip_prefix("MK_CONTROL ") {
+                let _ = reply.send(json.to_string());
+            }
             if let Some(key) = line.strip_prefix("MK_READY ") {
                 if key.len() == 64 && key.bytes().all(|c| c.is_ascii_hexdigit()) {
                     let _ = tx.send(key.to_string());
@@ -127,6 +135,50 @@ fn preview_fullscreen(
     Ok(())
 }
 
+fn studio(
+    app: &tauri::AppHandle,
+    port: u16,
+    key: String,
+    smoke: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let url = tauri::Url::parse(&format!("http://127.0.0.1:{port}/launch/{key}"))?;
+    let origin = url.origin();
+    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url));
+    let window = if smoke {
+        window.background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+    } else {
+        window
+    };
+    window
+        .title("Kai Media Studio")
+        .inner_size(1440., 900.)
+        .min_inner_size(960., 640.)
+        .disable_drag_drop_handler()
+        .initialization_script("Object.defineProperty(window,'__MEDIAKIE_DESKTOP__',{value:true});")
+        .initialization_script(if cfg!(target_os = "macos") {
+            "Object.defineProperty(window,'__MK_AV__',{value:true});"
+        } else {
+            ""
+        })
+        .initialization_script(if smoke { include_str!("smoke.js") } else { "" })
+        .on_document_title_changed(move |window, title| {
+            if smoke {
+                if let Some(line) = title.strip_prefix("MK_TEST ") {
+                    println!("{line}");
+                    if line.starts_with("DONE ") {
+                        window.app_handle().exit(0);
+                    }
+                    if line.starts_with("FAIL ") {
+                        window.app_handle().exit(1);
+                    }
+                }
+            }
+        })
+        .on_navigation(move |u| u.origin() == origin)
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .build()?;
+    Ok(())
+}
 fn main() {
     let smoke = std::env::args_os().any(|arg| arg == "--smoke-test");
     let endurance = smoke && std::env::args_os().any(|arg| arg == "--endurance");
@@ -268,51 +320,20 @@ fn main() {
                 owner: Mutex::new(String::new()),
             });
             app.manage(Mutex::new(Some(service)));
-            let url = tauri::Url::parse(&format!("http://127.0.0.1:{port}/launch/{key}"))?;
-            let origin = url.origin();
-            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url));
-            let window = if smoke {
-                window.background_throttling(
-                    tauri::utils::config::BackgroundThrottlingPolicy::Disabled,
-                )
-            } else {
-                window
-            };
-            window
-                .title("Kai Media Studio")
-                .inner_size(1440., 900.)
-                .min_inner_size(960., 640.)
-                .disable_drag_drop_handler()
-                .initialization_script(
-                    "Object.defineProperty(window,'__MEDIAKIE_DESKTOP__',{value:true});",
-                )
-                .initialization_script(if cfg!(target_os = "macos") {
-                    "Object.defineProperty(window,'__MK_AV__',{value:true});"
-                } else {
-                    ""
-                })
-                .initialization_script(if smoke { include_str!("smoke.js") } else { "" })
-                .on_document_title_changed(move |window, title| {
-                    if smoke {
-                        if let Some(line) = title.strip_prefix("MK_TEST ") {
-                            println!("{line}");
-                            if line.starts_with("DONE ") {
-                                window.app_handle().exit(0);
-                            }
-                            if line.starts_with("FAIL ") {
-                                window.app_handle().exit(1);
-                            }
-                        }
-                    }
-                })
-                .on_navigation(move |u| u.origin() == origin)
-                .on_new_window(|_, _| NewWindowResponse::Deny)
-                .build()?;
+            #[cfg(target_os = "macos")]
+            if !smoke || std::env::args_os().any(|s| s == "--server-only") {
+                return tray::setup(app.handle(), runtime, home, key, port, smoke);
+            }
+            studio(app.handle(), port, key, smoke)?;
             Ok(())
         })
         .build(context)
         .expect("Kai Media Studio startup failed");
     app.run(move |handle, event| {
+        #[cfg(target_os = "macos")]
+        if !smoke {
+            tray::event(handle, &event);
+        }
         if matches!(event, tauri::RunEvent::Exit) {
             if let Some(state) = handle.try_state::<Mutex<Option<Service>>>() {
                 state.lock().unwrap().take();
@@ -343,7 +364,7 @@ mod tests {
             .port();
         let lock = lock_home(&dir).unwrap();
         assert!(workspace::prepare(&dir, &runtime, || workspace::Choice::Empty).unwrap());
-        let (service, key) = launch(&runtime, &dir, port, lock).unwrap();
+        let (mut service, key) = launch(&runtime, &dir, port, lock).unwrap();
         assert!(lock_home(&dir).is_err());
         let request = |path: &str, cookie: &str| {
             let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -367,6 +388,37 @@ mod tests {
                 || request("/", cookie).contains("<!DOCTYPE html>")
         );
         assert!(request(&format!("/launch/{key}"), "").starts_with("HTTP/1.1 403"));
+        writeln!(service.child.stdin.as_mut().unwrap(), "browser").unwrap();
+        let reply: serde_json::Value = serde_json::from_str(
+            &service
+                .replies
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(reply["host"], "");
+        let url = format!("/browser/{}", reply["browser"].as_str().unwrap());
+        let page = request(&url, "");
+        assert!(page.starts_with("HTTP/1.1 303"));
+        assert!(request(&url, "").starts_with("HTTP/1.1 403"));
+        let browser = page
+            .lines()
+            .find_map(|s| s.strip_prefix("Set-Cookie: "))
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap();
+        assert!(request("/api/projects", browser).contains("Default Project"));
+        writeln!(service.child.stdin.as_mut().unwrap(), "status").unwrap();
+        let status: serde_json::Value = serde_json::from_str(
+            &service
+                .replies
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(status["clients"], 1);
+        assert_eq!(status["renders"], 0);
         drop(service);
         assert!(TcpListener::bind(("127.0.0.1", port)).is_ok());
         assert!(dir.join("data/projects/default/project.json").is_file());

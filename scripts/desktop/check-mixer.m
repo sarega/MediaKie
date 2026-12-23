@@ -36,6 +36,10 @@ int main(void){
         memset(left,0,sizeof(left));memset(right,0,sizeof(right));
         renderMix(current,late+12000,511,left,right);
         assert(fabs(left[510]-.25f)<.0001f && right[510]==0);
+        current->stems[0].out=4800;
+        memset(left,0,sizeof(left));memset(right,0,sizeof(right));
+        renderMix(current,late+43200,4800,left,right);
+        assert(fabs(left[2400]-.125f)<.0001f && left[4799]<.0001f);
         assert(mkSetMix(@{@"values":@[@[@0,@0],@[@0,@0]],@"duck":@NO}));
         memset(left,0,sizeof(left));memset(right,0,sizeof(right));
         renderMix(current,late+12511,512,left,right);

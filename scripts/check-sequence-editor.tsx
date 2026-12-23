@@ -93,6 +93,50 @@ async function run() {
   await until(()=>host.querySelectorAll('[data-testid="timeline-clip"]').length===2,'Second clip was not added: '+host.textContent);
   await click('Add Music to timeline');
   await until(()=>host.textContent?.includes('Audio tracks'),'Audio was not added');
+  // This fixture runs without Tailwind layout. Supply lane geometry and pointer capture.
+  const canvas=host.querySelector<HTMLElement>('[data-testid="timeline-canvas"]')!;
+  const lane=(key:string)=>canvas.querySelector<HTMLElement>(`[data-copy-lane="${key}"]`)!;
+  const pointer=(el:HTMLElement,type:string,x:number,y:number,altKey=false)=>
+    el.dispatchEvent(new PointerEvent(type,{pointerId:81,button:0,bubbles:true,clientX:x,clientY:y,altKey}));
+  const copyTo=(el:HTMLElement,to:string)=>{
+    const lanes=Array.from(canvas.querySelectorAll<HTMLElement>('[data-copy-lane]'));
+    lanes.forEach((row,i)=>row.getBoundingClientRect=()=>new DOMRect(0,i*64,1200,64));
+    canvas.setPointerCapture=()=>{};
+    const y=lane(to).getBoundingClientRect().top+30;
+    pointer(el,'pointerdown',60,el.closest('[data-copy-lane]')!.getBoundingClientRect().top+30,true);
+    pointer(canvas,'pointermove',150,y,true);
+    pointer(canvas,'pointerup',150,y,true);
+    lanes.forEach(row=>Reflect.deleteProperty(row,'getBoundingClientRect'));
+  };
+  const audioButton=()=>lane('a0').querySelector<HTMLButtonElement>('[data-clip-id]')!;
+  audioButton().click();
+  await until(()=>button('Audio fade in'),'Missing audio fades');
+  for(const name of ['in','out']){
+    const handle=button('Audio fade '+name)!;
+    handle.setPointerCapture=()=>{};
+    handle.hasPointerCapture=()=>true;
+    pointer(handle,'pointerdown',120,5);
+    pointer(handle,'pointermove',name==='in'?144:96,5);
+    pointer(handle,'pointerup',name==='in'?144:96,5);
+    await until(()=>Number(host.querySelector<HTMLInputElement>(`[aria-label="Fade ${name}"]`)?.value)>0,'Fade did not reach Details');
+  }
+  await click('Add audio track');
+  await until(()=>lane('a1'),'Second audio lane missing');
+  copyTo(audioButton(),'a1');
+  await until(()=>lane('a1').querySelector('[data-clip-id][aria-pressed=true]'),'Audio copy missing');
+  if(!audioButton()||Number(button('Audio fade in')?.getAttribute('aria-valuenow'))<=0)throw Error('Lost original or copied fade');
+  await click('Undo');
+  await until(()=>!lane('a1').querySelector('[data-clip-id]'),'Undo copy');
+  await click('Undo');
+  await until(()=>!lane('a1'),'Undo lane');
+  await click('Undo');await new Promise(r=>setTimeout(r,50));await click('Undo');
+  const videoButton=()=>lane('main').querySelector<HTMLElement>('[data-clip-id]')!;
+  copyTo(videoButton(),'a0');
+  if(lane('a0').querySelectorAll('[data-clip-id]').length!==1)throw Error('Video crossed into audio');
+  copyTo(videoButton(),'v0');
+  await until(()=>lane('v0').querySelector('[data-clip-id][aria-pressed=true]'),'Video copy missing');
+  await click('Undo');
+  await until(()=>!lane('v0').querySelector('[data-clip-id]'),'Undo video copy');
   const selectionCount=()=>host.querySelectorAll('[data-clip-id][aria-pressed="true"]').length;
   const pickClip=(i:number,mods:MouseEventInit={})=>host.querySelectorAll('[data-testid="timeline-clip"]')[i].dispatchEvent(new MouseEvent('click',{bubbles:true,...mods}));
   pickClip(0);

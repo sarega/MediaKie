@@ -12,6 +12,9 @@ const budget = 512 * 1024 * 1024;
 export function installRetime(app: Express, home: string, resolve: (url: string) => string | null) {
   const dir = path.join(home, 'desktop-audio');
   let queue = Promise.resolve();
+  // Reuse the already decoded waveform on splits and inward trims. The
+  // index contains metadata only and is pruned along with the disk cache.
+  const spans=new Map<string,{source:string;start:number;frames:number}>();
   app.post('/api/desktop/retime', async (req, res) => {
     const mixer=req.body?.mixer===true;
     const entries = req.body?.entries;
@@ -55,7 +58,9 @@ export function installRetime(app: Express, home: string, resolve: (url: string)
         cached.set(name, { size: stat.size, at: stat.mtimeMs });
         bytes += stat.size;
       }
+      for(const key of spans.keys())if(!cached.has(key))spans.delete(key);
       const keys: (string | null)[] = [];
+      const slices:{skip:number;frames:number}[]=[];
       for (const { url, start, rate, duration,eq:preset } of entries) {
         signal.throwIfAborted();
         const source = resolve(url);
@@ -66,6 +71,26 @@ export function installRetime(app: Express, home: string, resolve: (url: string)
           createHash('sha256')
             .update(JSON.stringify([mixer?['mix1',eq(preset),stat.ctimeMs]:rate > 2 ? 'speed-v2' : 'speed-v1', source, stat.mtimeMs, stat.size, start, rate, duration]))
             .digest('hex') + (mixer?'.pcm':'.wav');
+        const identity=JSON.stringify([source,stat.size,stat.mtimeMs,stat.ctimeMs,eq(preset)]);
+        const frames=pcmBytes(duration)/4;
+        const slice={skip:0,frames};
+        slices.push(slice);
+        if(mixer&&rate===1&&req.body.slices===true){
+          let found=false;
+          for(const [name,span] of spans){
+            if(span.source!==identity||cached.get(name)?.size!==span.frames*4)continue;
+            const skip=Math.round((start-span.start)*48000);
+            if(skip<0||skip+frames>span.frames)continue;
+            const now=new Date();
+            await fs.utimes(path.join(dir,name),now,now);
+            keys.push(name);
+            slice.skip=skip;
+            slice.frames=span.frames;
+            found=true;
+            break;
+          }
+          if(found)continue;
+        }
         const output = path.join(dir, key);
         const hit=cached.get(key);
         if (hit && mixer && hit.size!==pcmBytes(duration)) {
@@ -77,6 +102,7 @@ export function installRetime(app: Express, home: string, resolve: (url: string)
         if (cached.has(key)) {
           const now = new Date();
           await fs.utimes(output, now, now);
+          if(mixer&&rate===1)spans.set(key,{source:identity,start,frames});
           keys.push(key);
           continue;
         }
@@ -147,19 +173,20 @@ export function installRetime(app: Express, home: string, resolve: (url: string)
           await fs.rename(temp, output);
           cached.set(key, { size, at: Date.now() });
           bytes += size;
+          if(mixer&&rate===1)spans.set(key,{source:identity,start,frames});
           keys.push(key);
         } finally {
           await fs.unlink(temp).catch(() => {});
         }
       }
-      return keys;
+      return {keys,...(mixer&&req.body.slices===true?{slices}:{})};
     });
     queue = work.then(
       () => {},
       () => {},
     );
     try {
-      res.json({ keys: await work });
+      res.json(await work);
     } catch {
       if (!res.destroyed) res.sendStatus(422);
     }

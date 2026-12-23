@@ -343,6 +343,7 @@ try {
           (process.argv.includes('--native') || nativeOverlap) +
           ';window.transportTest=' + transport +
           ';window.trimGesture=' + process.argv.includes('--trim-gesture') +
+          ';window.audioEditTest=' + process.argv.includes('--audio-edits') +
           ';window.testAudioFallback=' + process.argv.includes('--mock-audio-fallback') +
           ';window.fineAudioProbe=' + process.argv.includes('--fine-audio-probe') +
           ';window.mockAudioTest=' + process.argv.includes('--mock-audio') +

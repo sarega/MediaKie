@@ -44,28 +44,34 @@ export function MacMonitor(props: Props) {
     let pendingHold = false;
     let tail = Promise.resolve();
     let preparing: AbortController | undefined;
-    let opened = false;
+    let opened = false,opening = false;
+    let audioGeneration=0;
     let starting = false,
       epoch = 0,
       seekId = 0;
     const send = (op: string, data: Record<string, unknown> = {}) => {
-      const generation = epoch,
+      const generation = epoch, mixVersion=audioGeneration,
         request = op === 'seek' ? ++seekId : seekId;
       tail = tail
         .then(async () => {
-          if (closed || generation !== epoch || ((op === 'seek' || op === 'status') && request !== seekId)) return;
-          if (op === 'open') {
-            if(data.stems){
+          if ((op==='mix'&&mixVersion!==audioGeneration)||closed || generation !== epoch || ((op === 'seek' || op === 'status') && request !== seekId)) return;
+          if (op==='restem'&&mixVersion!==audioGeneration)return;
+          if ((op==='open'||op==='restem')&&(data.stems as any[])?.length){
               preparing=new AbortController();
               try {
                 const response=await fetch('/api/desktop/retime',{method:'POST',headers:{'Content-Type':'application/json'},
-                  body:JSON.stringify({entries:data.stems,mixer:true}),signal:preparing.signal});
+                  body:JSON.stringify({entries:data.stems,mixer:true,slices:true}),signal:preparing.signal});
                 if(!response.ok)throw Error(response.status===413?'Live audio exceeds the 512 MiB cache.':'Live audio source unavailable.');
-                const {keys}=await response.json();
+                const {keys,slices}=await response.json();
                 if(closed||generation!==epoch)return;
-                (data.stems as any[]).forEach((stem,i)=>stem.key=keys[i]);
+                (data.stems as any[]).forEach((stem,i)=>Object.assign(stem,{key:keys[i]},slices[i]));
+              }catch(error){
+                if(op==='restem'&&mixVersion!==audioGeneration)return;
+                throw error;
               }finally{preparing=undefined;}
-            }
+          }
+          if(op==='restem'&&mixVersion!==audioGeneration)return;
+          if(op==='open'){
             const changed = (data.clips as any[]).filter((c) => c.audible && c.style && c.style.rate !== 1);
             if (changed.length) {
               if (opened) {
@@ -108,6 +114,10 @@ export function MacMonitor(props: Props) {
             if (tiles) data.guideProbeTiles = Number(tiles);
           }
           const state = await call(op, data);
+          if(op==='open'&&generation===epoch)opening=false;
+          if((window as any).audioEditTest&&(op==='open'||op==='restem')){
+            view.dataset[op]=String(Number(view.dataset[op]||0)+1);
+          }
           if (closed || generation !== epoch || request !== seekId) return;
           if (op === 'pause' && data.hold) pendingHold = false;
           if (op === 'pause' && data.hold && !current.current.playing) {
@@ -201,9 +211,10 @@ export function MacMonitor(props: Props) {
       const p = current.current;
       const explicitSeek = seekRevision !== p.seekRevision;
       seekRevision = p.seekRevision;
-      if (p.recipe !== recipe || stems!==(p.mixer?.stems??'')) {
+      if (p.recipe !== recipe || !!stems!==!!p.mixer || (opening&&stems!==(p.mixer?.stems??''))) {
         preparing?.abort();
         epoch++;
+        opening=true;
         recipe = p.recipe;
         pendingHold = false;
         playing = false;
@@ -216,7 +227,15 @@ export function MacMonitor(props: Props) {
         if (gains) JSON.parse(gains).forEach((gain:number,i:number)=>{clips[i].style.gain=gain;});
         stems=p.mixer?.stems??'';
         controls=p.mixer?.controls??'';
-        send('open', { clips,...(stems&&stems!=='[]'?{stems:JSON.parse(stems),controls:JSON.parse(controls)}:{}) });
+        send('open', { clips,...(stems?{stems:JSON.parse(stems),controls:JSON.parse(controls),timelineDuration:p.duration}:{}) });
+      } else if(p.mixer&&stems!==p.mixer.stems){
+        // Replace the sound edit list without reopening the picture, seeking
+        // AVPlayer or canceling an in-flight transport command.
+        preparing?.abort();
+        audioGeneration++;
+        stems=p.mixer.stems;
+        controls=p.mixer.controls;
+        send('restem',{stems:JSON.parse(stems),controls:JSON.parse(controls),timelineDuration:p.duration});
       } else if(p.mixer&&controls!==p.mixer.controls&&stems!=='[]'){
         controls=p.mixer.controls;
         send('mix',{controls:JSON.parse(controls)});

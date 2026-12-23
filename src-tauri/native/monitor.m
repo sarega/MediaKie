@@ -14,6 +14,11 @@
 extern BOOL mkStartMix(AVPlayerItem *,NSArray *,NSDictionary *,double);
 extern BOOL mkSetMix(NSDictionary *);
 extern void mkStopMix(void);
+extern void mkMixClock(double);
+static double pictureEnd,timelineEnd,tailOrigin;
+static BOOL audioClock;
+static id pictureEndObserver;
+static double hostSeconds(void){return CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()));}
 extern void mkMuteMix(BOOL);
 extern BOOL mkMixAvailable(void);
 static NSDictionary *controls;
@@ -63,7 +68,11 @@ long long mk_dropped_frames(void) {
 int mk_is_muted(void) { return NSThread.isMainThread && player.muted; }
 
 static void reset(void) {
-    mkStopMix();controls=nil;stems=nil;
+    if(pictureEndObserver){
+        [NSNotificationCenter.defaultCenter removeObserver:pictureEndObserver];
+        pictureEndObserver=nil;
+    }
+    mkStopMix();mkMixClock(NAN);controls=nil;stems=nil;audioClock=NO;pictureEnd=timelineEnd=0;
     generation++;
     seekID++;
     [player pause];
@@ -81,7 +90,18 @@ static void resumePlayback(void) {
     else [player playImmediatelyAtRate:1];
 }
 
+// Empty sequences and audio beyond the last picture have no video PTS.
+// Run those intervals on the same host clock used by the audio source.
+static void runAudioClock(double position){
+    [player pause];
+    ++seekID;seeking=NO;
+    audioClock=YES;target=position;surface.hidden=YES;
+    tailOrigin=hostSeconds()-position;
+    mkMixClock(playing?tailOrigin:INFINITY);
+}
 static void seek(void) {
+    if(stems&&timelineEnd>pictureEnd&&target>=pictureEnd){runAudioClock(target);return;}
+    audioClock=NO;surface.hidden=NO;mkMixClock(NAN);
     if (!player.currentItem) return;
     [player pause];
     seeking=YES;refreshed=NO;
@@ -167,6 +187,7 @@ static void load(NSView *host,NSArray *clips) {
     surface.videoGravity=AVLayerVideoGravityResizeAspect;
     surface.backgroundColor=NSColor.blackColor.CGColor;
     [monitor.layer addSublayer:surface];
+    if(!clips.count)return;
     uint64_t key=generation;
     if(!work)work=dispatch_queue_create("studio.mediakie.composition",DISPATCH_QUEUE_SERIAL);
     dispatch_async(work, ^{ @autoreleasepool {
@@ -193,6 +214,13 @@ static void load(NSView *host,NSArray *clips) {
             }
             if(pendingGains&&!mkApplyGains(item,pendingGains)){failed=YES;return;}
             [player replaceCurrentItemWithPlayerItem:item];
+            // Do not wait for the next UI poll to continue into an audio tail.
+            pictureEndObserver=[NSNotificationCenter.defaultCenter
+                addObserverForName:AVPlayerItemDidPlayToEndTimeNotification object:item
+                queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *event){
+                    if(key==generation&&playing&&!seeking&&!audioClock&&stems&&timelineEnd>pictureEnd)
+                        runAudioClock(pictureEnd);
+                }];
             if(stems&&!mkStartMix(item,stems,controls,lead)){failed=YES;return;}
             if(stems)mkMuteMix(monitorMuted);
             seek();
@@ -293,6 +321,13 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t 
             monitorMuted=NO;
             stems=m[@"stems"];controls=m[@"controls"];
             player.muted=stems!=nil;
+            timelineEnd=[m[@"timelineDuration"] doubleValue];
+            pictureEnd=0;
+            for(NSDictionary *clip in m[@"clips"])pictureEnd=fmax(pictureEnd,[clip[@"offset"] doubleValue]+[clip[@"duration"] doubleValue]);
+            if(!pictureEnd&&stems){
+                runAudioClock(0);
+                if(!mkStartMix(nil,stems,controls,0))return -3;
+            }
         }
         if(!monitor)return -1;
         if([op isEqual:@"rect"]){
@@ -308,9 +343,17 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t 
                 NSStringFromRect(host.bounds),NSStringFromRect(content),NSStringFromRect([monitor convertRect:monitor.bounds toView:nil]),m[@"viewport"],m[@"viewportHeight"]);
             [CATransaction commit];
         }
+        if([op isEqual:@"restem"]){
+            stems=m[@"stems"];controls=m[@"controls"];
+            timelineEnd=[m[@"timelineDuration"] doubleValue];
+            player.muted=YES;
+            if((player.currentItem||!pictureEnd)&&!mkStartMix(player.currentItem,stems,controls,lead))return -3;
+            if(audioClock&&timelineEnd<=pictureEnd){target=fmax(0,pictureEnd-.002);seek();}
+            return 0;
+        }
         if([op isEqual:@"mix"]){
             controls=m[@"controls"];
-            if(player.currentItem&&!mkSetMix(controls))return -3;
+            if((player.currentItem||!pictureEnd)&&!mkSetMix(controls))return -3;
             return 0;
         }
         if([op isEqual:@"gains"]){
@@ -328,12 +371,21 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t 
         }else if([op isEqual:@"play"]){
             playBegan=CACurrentMediaTime();
             playing=YES;
-            if(player.currentItem)resumePlayback();
+            if(audioClock)runAudioClock(target);
+            else if(player.currentItem)resumePlayback();
         }else if([op isEqual:@"pause"]){
+            if(audioClock&&playing){target=hostSeconds()-tailOrigin;mkMixClock(INFINITY);}
             playing=NO;[player pause];
         }
         if(stems&&playing&&!mkMixAvailable())return -3;
         if(failed||player.status==AVPlayerStatusFailed||player.currentItem.status==AVPlayerItemStatusFailed)return -3;
+        if(!audioClock&&playing&&!seeking&&stems&&timelineEnd>pictureEnd&&player.currentItem&&
+           CMTimeGetSeconds(player.currentTime)-lead>=pictureEnd-.001)runAudioClock(pictureEnd);
+        if(audioClock){
+            double position=playing?hostSeconds()-tailOrigin:target;
+            *pts=position;
+            return position;
+        }
         if(seeking||(output&&!surface.readyForDisplay)||player.currentItem.status!=AVPlayerItemStatusReadyToPlay)return -2;
         CMTime time=player.currentTime,display=kCMTimeInvalid;
         if(playing && [op isEqual:@"status"] && [m[@"clockOnly"] boolValue]) {

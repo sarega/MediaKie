@@ -18,7 +18,7 @@ const now = () => performance.now();
 const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
 // Route checks only need a React commit. An occluded WKWebView can suspend
 // requestAnimationFrame indefinitely. Keep real frame probes on display cadence.
-const paint = () => (window as any).testAudioFallback ? sleep(50) : new Promise((r) => requestAnimationFrame(r));
+const paint = () => (window as any).testAudioFallback || (window as any).audioEditTest ? sleep(50) : new Promise((r) => requestAnimationFrame(r));
 const record = (key: string, ms: number) => {
   (samples[key] ??= []).push(+ms.toFixed(3));
 };
@@ -464,6 +464,91 @@ async function previewFullscreenTest() {
     if (option.getClientRects().length) throw Error('Preview settings did not close');
   };
   const scroll = () => query('[aria-label="Timeline zoom"]') as HTMLInputElement;
+  if((window as any).audioEditTest){
+    const test=sequence(1);
+    test.clips[0].end=6;
+    test.clips[0].muted=true;
+    test.titles=q.titles?.map(t=>({...t,duration:2}));
+    test.audioMix={duckMusicUnderVoice:true,normalizeLoudness:true};
+    const bed={...q.audio[0],end:6,volume:.6,audioPan:-100};
+    test.audio=[bed];
+    const surface=()=>query('[data-testid="mac-monitor"]') as HTMLElement|null;
+    const audible=()=>JSON.parse(surface()?.dataset.peaks||'[0,0]').some((n:number)=>n>1e-5);
+    Object.assign(metrics,{mixedTimeline:{fps:test.fps,videoClips:1,overlays:0,audioClips:1}});
+    metrics.step='prepare picture once';
+    show(test);await paint();
+    await setPreviewOption('Background preview');
+    await until(()=>surface()?.dataset.open==='1'&&Number.isFinite(Number(surface()?.dataset.pts)),'picture ready',20000);
+    const original=surface()!;
+    const canvas=query('[data-testid="timeline-canvas"]')!;
+    if(getComputedStyle(canvas).userSelect!=='none'&&getComputedStyle(canvas).getPropertyValue('-webkit-user-select')!=='none')
+      throw Error('Native selection enabled in timeline');
+    click('Play timeline');
+    await until(()=>Number(original.dataset.pts)>.1&&audible(),'first audio',5000);
+    const halves=[{...bed,end:3},{...bed,id:'half',start:3,offset:3}];
+    const late={...bed,id:'paste',start:0,end:3,offset:6,track:1,audioPan:100};
+    let updates=0;
+    async function edit(name:string,audio:ProductionSequence['audio']){
+      metrics.step=name;
+      const before=Number(original.dataset.pts);
+      const start=now();
+      show({...test,audio});
+      updates++;
+      await until(()=>Number(original.dataset.restem)===updates&&Number(original.dataset.pts)>before,name,5000);
+      record('editToNextFrameMs',now()-start);
+      if(surface()!==original||original.dataset.open!=='1'||jobCount!==1||!query('[aria-label="Pause timeline"]'))
+        throw Error('Reopened video or rendered during '+name);
+    }
+    await edit('split',halves);
+    await edit('move',[halves[0],{...halves[1],offset:2.75}]);
+    await edit('new track',[halves[0],{...halves[1],track:1}]);
+    await edit('paste beyond end',[...halves,late]);
+    await edit('delete audio',[]);
+    await until(()=>!audible(),'silence after delete',2000);
+    await edit('restore',[bed,late]);
+    await sleep(900);
+    if(jobCount!==1)throw Error('Deferred render after editing');
+    click('Pause timeline');await paint();
+    input('Timeline playhead',5.7);
+    await until(()=>Number(original.dataset.pts)>5.5,'seek to cut',5000);
+    click('Play timeline');
+    await until(()=>Number(original.dataset.pts)>6.25&&audible(),'play through black tail',5000);
+    click('Pause timeline');await paint();
+    input('Timeline playhead',7.3);
+    await until(()=>Number(original.dataset.pts)>7.2,'seek into audio tail',5000);
+    input('Timeline playhead',1);
+    await until(()=>Math.abs(Number(original.dataset.pts)-1)<.1,'return from audio tail',5000);
+    metrics.step='drag between audio tracks';
+    let dragged:ProductionSequence|undefined;
+    show({...test,audio:[bed,late],audioTrackCount:2},next=>{dragged=next;});
+    await paint();
+    const el=query('[data-testid="audio-track-0"] [data-testid="timeline-audio-clip"]') as HTMLElement;
+    // Synthetic pointer events have no active system pointer to capture.
+    let captured=false;
+    el.setPointerCapture=()=>{captured=true;};
+    el.hasPointerCapture=()=>captured;
+    el.releasePointerCapture=()=>{captured=false;};
+    const drag=(type:string,y:number)=>el.dispatchEvent(new PointerEvent(type,{
+      pointerId:81,button:0,buttons:type==='pointerup'?0:1,bubbles:true,clientX:150,clientY:y
+    }));
+    drag('pointerdown',30);
+    drag('pointermove',94);
+    await paint();
+    if(!el.isConnected||!el.style.transform.includes('64px')||query('[data-testid="timeline-marquee"]'))
+      throw Error('Lost drag target or selected a region while moving audio');
+    drag('pointerup',94);
+    await until(()=>dragged?.audio[0].track===1,'move audio by pointer',2500);
+    show({...test,clips:[],titles:[],audio:[bed]});
+    await until(()=>surface()&&surface()!==original&&surface()?.dataset.open==='1','audio-only monitor',5000);
+    click('Play timeline');
+    await until(()=>Number(surface()?.dataset.pts)>.2&&audible(),'audio-only playback',5000);
+    await sleep(900);
+    click('Pause timeline');
+    if(jobCount!==1)throw Error('Audio-only timeline rendered a video');
+    metrics.summary={updates,jobCount,videoOpens:Number(original.dataset.open),tailPlayback:true,audioOnly:true,crossTrackDrag:true};
+    metrics.done=true;
+    return;
+  }
   if((window as any).testAudioFallback){
     metrics.step='mock PCM fallback';
     const test=sequence(1);

@@ -1,6 +1,24 @@
 # ส่งต่อ Kai Media Studio • งานตัดต่อและ Preview P0–P7
 
-บันทึก 22 ธันวาคม 2026 เวลาไทย • MediaKie บน macOS • เวอร์ชัน 2.12.3 • Preview protocol 12
+> เริ่มที่ [ส่งต่อ 2.13.4 • Migration และ AVFoundation](MIGRATION_HANDOFF_2_13_4.md) สำหรับคิวงานปัจจุบัน หมายเลข build และ Git ด้านล่างเป็นประวัติตามวันที่
+
+บันทึก 22 ธันวาคม 2026 เวลาไทย • MediaKie บน macOS • เวอร์ชัน 2.13.3 • Preview protocol 12
+
+## รุ่น 2.13.3 • macOS Menu Bar
+
+ติดตั้งใน Applications เทียบไฟล์และตรวจลายเซ็นผ่าน สำรองรุ่นก่อนชั่วคราวที่ /private/tmp/KaiMediaBackup.fowD8ckf
+
+- ดู README หัวข้อ 2.13.3 สำหรับการเปิดแชร์และการปิดแอป ใช้พอร์ต 48361 บน loopback และ 48362 บน private IPv4 เมื่อเปิด LAN เท่านั้น
+- ทดสอบ npm run lint, cargo test 4 รายการ, node --import tsx scripts/desktop/check-sharing.ts และแอปที่แพ็กแล้วด้วย --smoke-test --server-only ผ่าน
+- ยังไม่ได้ทดสอบข้ามเครื่อง การกด Cmd-Q จริง หรือออกจากระบบแล้ว login ใหม่ ไม่เปิดแชร์และไม่สร้าง login item ให้ผู้ใช้โดยอัตโนมัติ
+
+## รุ่น 2.13.2 • 22 ธันวาคม 2026
+
+ติดตั้งใน /Applications ตรวจลายเซ็นและเทียบไฟล์กับ build ผ่าน สำรอง 2.13.1 ใน /private/tmp/KaiMediaBackup.WFEOmGzj
+
+- Native Live Mixer แยกเสียง A1–A8 ออกจากงานภาพ รองรับเสียงยาวเกินภาพและงานเสียงล้วน ไฟล์ใหม่อาจต้องเตรียม PCM โหมด fallback ยังอาจ render และ Master Loudness ใช้ตอน export ในโหมด live
+- ปิดการเลือกข้อความข้ามแทร็ก เอาสีพื้นกรอบเลือกออกและย้ายแถวเมื่อปล่อยเมาส์
+- ทดสอบด้วย node scripts/desktop/baseline.mjs --editor --preview-fullscreen --expect-native-proxy --audio-edits ดู [ผลทดสอบ](benchmarks/AUDIO_EDITS_2026_12_22.json) แก้เสียงระหว่างเล่น 6 ครั้ง งานภาพครั้งแรก 1 ครั้ง เปิดภาพ 1 ครั้ง ทดสอบลากด้วย pointer จำลองและตรวจระดับเสียงจาก mixer ยังไม่ได้ฟังผ่านลำโพงจริง
 
 ## รุ่น 2.13.1 • 22 ธันวาคม 2026
 
@@ -16,13 +34,11 @@
 
 ## ข้อความสำหรับเริ่มเซสชันใหม่
 
-> ทำงานต่อจากไฟล์นี้ใน checkout เดิม ตรวจว่าโค้ด P2 อยู่ครบก่อนเริ่ม รักษาการยกเลิกการเลือกคลิปและการมิกซ์เสียงสด ตรวจข้อค้าง P2 แล้วลงมือทำ P3 → P4 → P5 → P6 → P7 ให้ครบทั้งโค้ด การทดสอบ และหลักฐาน อย่าหยุดที่การเสนอแผนหรือจบเพียงเฟสแรก ใช้สำเนาโปรเจกต์และสื่อทดสอบ บันทึกผลจริงในตารางท้ายไฟล์ทุกเฟส แยกสถานะโค้ดที่ทำแล้ว แอปที่ติดตั้ง และสิ่งที่ยังไม่ได้พิสูจน์ ถ้าติดข้อจำกัดเฉพาะจุด ให้เดินหน้างานอื่นที่ทำได้และบันทึกตัวบล็อกไว้
-
-**สถานะล่าสุด** ผ่านการตรวจ P2–P3 ด้วยเสียงจำลองบน macOS ใน working tree ฐาน 33830bb ติดตั้งเป็นรุ่น 2.13.1 ตามบันทึกด้านบน อ่านข้อจำกัดด้านฮาร์ดแวร์และงานจริงด้านล่างก่อน P4
+> ทำงานต่อจาก [คิวตรวจรับ A.5.8 และ P4–P7](MIGRATION_HANDOFF_2_13_4.md) โดยรักษา P2–P3 ที่ผ่านชุดทดสอบจำลองแล้ว ตรวจรับด้วยอุปกรณ์จริงแยกต่างหาก
 
 ผู้ใช้ต้องการตัดต่อคลิป AI และภาพจากกล้องหลายเฟรมเรตได้ลื่น เปิดโปรเจกต์เดิมแล้วใช้ Preview เดิม ปรับเสียงระหว่างเล่นได้ และตั้งเป้าเหนือ Final Cut Pro, CapCut และ Avid Media Composer ยังไม่มีผลเทียบโดยตรง ตัวเลขเป้าหมายในเอกสารนี้เป็นข้อเสนอทางวิศวกรรม ให้เก็บหลักฐานเปรียบเทียบก่อนกล่าวอ้าง
 
-## รับงานให้ครบก่อนแก้
+## ประวัติก่อน 2.13.0
 
 - ที่ทำงานเดิม `/Users/kaiwankulavadhanothai/Documents/GitHub/MediaKie` บน `main` ณ เวลาบันทึก HEAD `398f2d95602d0b01a66705bdfc8023a958aefe6b` นำหน้า tracking ref ในเครื่อง `origin/main` ที่ `b58a729` อยู่ 4 commits ยังไม่ได้ตรวจ remote สด ลำดับงานคือ `c51d218` → `ec92ebe` → `842db1b` → `398f2d9`
 - **สถานะก่อนจัดรุ่น 2.13.0** ตอนนั้น P2 และงานส่งต่อยังไม่ commit และไม่ push มีทั้งไฟล์แก้เดิมและไฟล์ใหม่ที่ Git ยังไม่ติดตาม ห้ามเริ่มด้วย reset, clean หรือ checkout ทับ การ clone จาก remote อย่างเดียวอาจขาดงาน ให้ใช้ working tree เดิม ตรวจ [รายการไฟล์และ SHA-256](benchmarks/P2_WORKTREE_2026_12_22.sha256) จากราก repo ก่อนแก้ รายการครอบคลุมไฟล์ที่เปลี่ยน ณ วันส่งต่อ ยกเว้นตัวรายการและบันทึกหลักนี้ ค่าไม่ตรงให้ดู diff ก่อนตัดสินใจ รายการนี้ใช้ตรวจสอบเท่านั้น
@@ -42,7 +58,7 @@
 | P1 เฟรมเรต | แนะนำ FPS จากเวลาคลิปเมื่อ metadata เพียงพอ ใช้ timestamp sampling ทั้ง V1 และ overlay เป้าหมาย 24/25/30 | ต้นทาง 30 ลง 24 ข้ามภาพ 6 ภาพต่อวินาทีได้แม้ PTS ครบ ห้ามเปลี่ยน FPS โครงการเดิมเอง ยังไม่มี optical flow, frame blending หรือ fractional timebase |
 | P1 เล่นภาพ | AVPlayerLayer เล่นตรงหรือเล่น proxy 720p งานที่รองรับใช้ AVComposition และ Core Image/Metal เต็มจออ่านเวลา UI ประมาณ 100 ms หลังเริ่มเล่น | ความถี่ UI ไม่ใช่ FPS จอ งานที่มี Title, Auto Match, overlays และเอฟเฟกต์จำนวนมากยังใช้ภาพที่ render แล้ว |
 | Selection | รายการ ID เดียวสำหรับ Inspector และคำสั่งแก้ไข เปิดใหม่ว่าง คลิกที่ว่างหรือ Esc ล้าง Cmd/Ctrl สลับได้ถึงศูนย์ Shift จำกัดช่วงตามแทร็ก Alt/Option เลือกสมาชิกเดี่ยวในกลุ่ม | ทดสอบ Delete ตอนว่าง, marquee, คลิปล็อก, ย้ายกลุ่ม, Undo/Redo, สลับโปรเจกต์ คลิกข้ามแทร็กต้องไม่กวาดทุกคลิปที่เวลาเหลื่อมกัน |
-| P2 เสียงสด | Native Mac ใช้ AVAudioSourceNode 48 kHz แยกภาพกับเสียง Volume 0–200%, Pan แบบ stereo balance −100 ถึง 100, Mute/Solo ปรับขณะเล่นได้แม้มี Title, EQ และ Auto-duck | Normalize Loudness ยังใช้ rendered mix, WebView ไม่มี native mixer, เปลี่ยน EQ อาจเตรียม PCM ใหม่ แคชเสียง 512 MiB ราว 46 นาทีรวมทุกคลิป เกินงบมีโอกาส fallback |
+| P2 เสียงสด | Native Mac ใช้ AVAudioSourceNode 48 kHz แยกภาพกับเสียง Volume 0–200%, Pan แบบ stereo balance −100 ถึง 100, Mute/Solo ปรับขณะเล่นได้แม้มี Title, EQ และ Auto-duck | ใน Live Mixer รุ่น 2.13.2 ขึ้นไป Normalize Loudness ใช้ตอน Export, WebView ไม่มี native mixer, เปลี่ยน EQ อาจเตรียม PCM ใหม่ แคชเสียง 512 MiB ราว 46 นาทีรวมทุกคลิป เกินงบมีโอกาส fallback |
 | P2 ส่งออก | ส่ง Sequence จริงให้ FFmpeg เก็บ audioPan ในข้อมูลและ cache key แก้พารามิเตอร์ pixel format เมื่อต่อ overlay กับ Title | ฟังเทียบกับ Preview เพราะ live ใช้ peak envelope และจำกัดระดับ ±0.95 ส่วน Export ใช้ sidechaincompress และ alimiter |
 
 ### หลักฐานที่เก็บไว้
@@ -81,7 +97,7 @@ MK_REPORT=/tmp/mk-p23-round.json node scripts/desktop/baseline.mjs --editor --pr
 **ยังต้องตรวจรับบนเครื่องและงานจริง**
 
 - [ ] วัด loopback จาก slider ถึงอุปกรณ์เสียงจริง p95 เป้าหมาย ≤50 ms ตรวจการเปลี่ยนอุปกรณ์ระหว่างเล่น เครื่องไม่มี output และ drift ตลอดงานจริง
-- [ ] ตรวจทุกคำสั่ง UI ร่วมกับ lock, undo และ reopen บนสำเนางานจริง ทดสอบ PCM เสียที่ขนาดเท่าเดิม วางแผนแบ่งเสียงเกินงบ Normalize Loudness ยังใช้ rendered mix
+- [ ] ตรวจทุกคำสั่ง UI ร่วมกับ lock, undo และ reopen บนสำเนางานจริง ทดสอบ PCM เสียที่ขนาดเท่าเดิม วางแผนแบ่งเสียงเกินงบ ใน Live Mixer รุ่น 2.13.2 ขึ้นไป Normalize Loudness ใช้ตอน Export
 - [ ] P3 ยังประกอบ MP4 ให้เสร็จก่อนเปิดเล่น ทดสอบสื่อจริงหลาย codec และหลายชั้นพร้อมวัดเฟรมที่นำเสนอจริงใน P4–P7
 
 ### P3 • Render เฉพาะช่วงที่เปลี่ยน
@@ -138,7 +154,7 @@ MK_REPORT=/tmp/mk-p23-round.json node scripts/desktop/baseline.mjs --editor --pr
 git status -sb
 git log -5 --oneline
 git diff --check
-shasum -a 256 -c docs/benchmarks/P2_WORKTREE_2026_12_22.sha256
+# P2_WORKTREE_2026_12_22.sha256 applies only to the historical P2 snapshot
 df -h .
 npm run lint
 npm run check:sequence

@@ -4,8 +4,10 @@ import {audioTrackIndex,clipDuration,clipSpeed,isTrackAudible,overlayTrackIndex,
 // A fixed picture recipe keeps preview jobs stable while the mixer changes.
 export function pictureSequence(q:ProductionSequence):ProductionSequence{
   const neutral=<T extends SequenceClip>(c:T)=>({...c,volume:1,muted:false,audioPan:0});
+  // Standalone audio (including its tail) belongs to the native transport.
+  // No asset, channel, position or trim from A1..A8 enters the picture job.
   return {...q,trackStates:undefined,audioMix:undefined,clips:q.clips.map(neutral),
-    overlays:q.overlays?.map(neutral),audio:q.audio.map(c=>({...neutral(c),eqPreset:'flat'}))};
+    overlays:q.overlays?.map(neutral),audio:[]};
 }
 export function realtimeMix(q:ProductionSequence,assets:ProductionAsset[]){
   const sources=new Map(assets.map(a=>[a.id,a]));

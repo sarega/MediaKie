@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {emptyStudio} from '../src/models/assets';
-import {previewRecipeSignature,sequencePreviewProtocol,previewContractError,previewDurationMatches,previewRestartMessage} from '../src/models/sequencePreview';
+import {previewRecipe,previewRecipeSignature,sequencePreviewProtocol,previewContractError,previewDurationMatches,previewRestartMessage} from '../src/models/sequencePreview';
 import {sequenceDuration} from '../src/models/sequence';
 
 const clip={id:'clip',assetId:'asset',start:0,end:10,volume:1};
@@ -53,3 +53,18 @@ assert.notEqual(previewRecipeSignature(complex),previewRecipeSignature(adjusted)
 assert.equal(realtimeMix(complex,sources).stems,realtimeMix(adjusted,sources).stems);
 assert.deepEqual(JSON.parse(realtimeMix(adjusted,sources).controls),{values:[[2,-75],[0,100]],duck:true});
 console.log('Title, EQ and ducking keep a stable native picture and stem identity during mixer edits.');
+const moved={...complex,audio:[{...bed,start:0.1,end:0.5,offset:0.25,track:1,fadeIn:0.1}]};
+const silentPicture={...complex,audio:[]};
+assert.equal(previewRecipeSignature(pictureSequence(moved)),previewRecipeSignature(pictureSequence(silentPicture)));
+assert.notEqual(realtimeMix(moved,sources).stems,realtimeMix(complex,sources).stems);
+const tail={...moved,audio:[{...moved.audio[0],offset:120}]};
+assert.equal(previewRecipeSignature(pictureSequence(tail)),previewRecipeSignature(pictureSequence(silentPicture)));
+assert.deepEqual(previewRecipe(pictureSequence(tail)).audio,[]);
+
+const split={...complex,audio:[{...bed,end:1},{...bed,id:'split',offset:3,start:1,track:1}]};
+const paste={...split,audio:[...split.audio,{...bed,id:'paste',offset:60,assetId:'new'}]};
+for(const edit of [moved,split,paste,tail,silentPicture,{...paste,audioMix:{normalizeLoudness:true}}]){
+  assert.equal(previewRecipeSignature(pictureSequence(edit)),previewRecipeSignature(pictureSequence(complex)));
+  assert.notEqual(previewRecipeSignature(edit),previewRecipeSignature(complex));
+}
+console.log('Cut, move, paste, delete, change tracks and extend audio beyond picture without changing the video job.');

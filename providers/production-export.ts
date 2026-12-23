@@ -60,6 +60,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
     await Promise.allSettled([...jobs.values()].filter(job=>job.previewDir).map(job=>fs.rm(job.previewDir!,{recursive:true,force:true})));
   };
   const jobs = new Map<string,ExportJob>();
+  app.locals.renderCount=()=>[...jobs.values()].filter(job=>job.status==='rendering').length;
   app.locals.renderingProject=(id:string)=>[...jobs.values()].some(job=>job.projectId===id&&job.status==='rendering');
   const proxyCache=createPreviewClipCache(512*1024*1024,200,d.cacheDir&&path.join(d.cacheDir,'clips'));
   const rangeCache=createPreviewClipCache(1024*1024*1024,4096,d.cacheDir&&path.join(d.cacheDir,'ranges'));
@@ -637,7 +638,8 @@ export function installProductionExport(app:Express,d:Dependencies) {
     try{
       const saved=await snapshot(id,req.body?.revision,temporary,isPreview?req.body.sequence:undefined,async(studio,fingerprints)=>{
         const recipe=previewRecipe(studio.sequence);
-        const referenced=Object.fromEntries(Object.keys(fingerprints).sort().map(key=>[key,fingerprints[key]]));
+        const mediaIds=new Set([...recipe.clips,...(recipe.overlays??[]),...recipe.audio].map(c=>c.assetId));
+        const referenced=Object.fromEntries([...mediaIds].sort().map(key=>[key,fingerprints[key]]));
         const previewKey=isPreview?createHash('sha256').update(JSON.stringify([sequencePreviewProtocol,useRanges?'ranges-v1':'full',id,recipe,referenced,d.scratch&&process.platform==='darwin'?720:360])).digest('hex'):undefined;
         const active=()=>[...jobs.values()].filter(j=>j.status==='rendering'&&!j.controller.signal.aborted);
         cached=previewKey?[...jobs.values()].find(j=>j.projectId===id&&j.previewKey===previewKey&&!j.controller.signal.aborted&&['rendering','completed'].includes(j.status)):undefined;

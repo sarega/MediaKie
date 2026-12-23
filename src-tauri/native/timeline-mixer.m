@@ -20,7 +20,13 @@ typedef struct {
 } Mix;
 static AVAudioEngine *engine;
 static Mix *current;
-static NSDictionary *storage;
+static NSDictionary *storage,*retired;
+// Only the audio callback reads published. Pin its snapshot through one
+// callback so releasing old mappings never blocks the realtime thread.
+static _Atomic(Mix *) published,reading;
+// NaN follows AVPlayer, infinity holds, a host origin runs sound without video.
+static _Atomic double audioOrigin=NAN;
+void mkMixClock(double origin){audioOrigin=origin;}
 static _Atomic float peakL,peakR;
 static _Atomic bool muted;
 void mkMuteMix(BOOL value){muted=value;}
@@ -67,7 +73,7 @@ static void renderMix(Mix *m,int64_t pos,uint32_t n,float *left,float *right){
     }
 }
 void mkStopMix(void){
-    [engine stop];engine=nil;current=NULL;storage=nil;peakL=0;peakR=0;muted=false;
+    [engine stop];engine=nil;published=NULL;reading=NULL;current=NULL;retired=nil;storage=nil;peakL=0;peakR=0;muted=false;
 }
 BOOL mkSetMix(NSDictionary *controls){
     NSArray *values=controls[@"values"];
@@ -81,7 +87,6 @@ BOOL mkSetMix(NSDictionary *controls){
     return YES;
 }
 BOOL mkStartMix(AVPlayerItem *item,NSArray *entries,NSDictionary *controls,double lead){
-    mkStopMix();
     NSMutableData *memory=[NSMutableData dataWithLength:sizeof(Mix)+entries.count*sizeof(Stem)];
     Mix *mix=memory.mutableBytes;
     mix->count=entries.count;
@@ -89,33 +94,61 @@ BOOL mkStartMix(AVPlayerItem *item,NSArray *entries,NSDictionary *controls,doubl
     for(NSUInteger i=0;i<entries.count;i++){
         NSDictionary *e=entries[i];
         if(!e[@"pcm"])continue;
-        NSData *data=buffers[e[@"pcm"]]?:[NSData dataWithContentsOfFile:e[@"pcm"] options:NSDataReadingMappedAlways error:nil];
-        if(!validPCM(data,[e[@"duration"] doubleValue]))return NO;
+        NSData *data=buffers[e[@"pcm"]]?:storage[e[@"pcm"]]?:[NSData dataWithContentsOfFile:e[@"pcm"] options:NSDataReadingMappedAlways error:nil];
+        int64_t skip=[e[@"skip"] longLongValue],frames=[e[@"frames"] longLongValue];
+        int64_t count=llround([e[@"duration"] doubleValue]*48000);
+        if(!validPCM(data,frames/48000.)||skip<0||count<=0||skip>frames-count)return NO;
         buffers[e[@"pcm"]]=data;
-        Stem *s=&mix->stems[i];s->pcm=data.bytes;
-        s->count=data.length/4;s->bus=[e[@"bus"] intValue];
+        Stem *s=&mix->stems[i];s->pcm=(const int16_t *)data.bytes+2*skip;
+        s->count=count;s->bus=[e[@"bus"] intValue];
         s->start=llround([e[@"offset"] doubleValue]*48000);
         s->in=llround([e[@"fadeIn"] doubleValue]*48000);
         s->out=llround([e[@"fadeOut"] doubleValue]*48000);
         s->crossIn=llround([e[@"incoming"] doubleValue]*48000);
         s->crossOut=llround([e[@"outgoing"] doubleValue]*48000);
     }
-    storage=buffers;current=mix;
-    if(!mkSetMix(controls)){mkStopMix();return NO;}
+    Mix *old=current;
+    current=mix;
+    if(!mkSetMix(controls)){current=old;return NO;}
+    // A split does not introduce a fade from zero at the new boundary.
+    for(size_t i=0;i<mix->count;i++){
+        mix->stems[i].lastL=mix->stems[i].left;
+        mix->stems[i].lastR=mix->stems[i].right;
+    }
+    published=mix;
+    Mix *inUse=reading;
+    if(inUse==old)retired=storage;
+    else if(!inUse)retired=nil;
+    storage=buffers;
+    if(engine)return engine.isRunning;
     if(buffers.count==1)return YES;
     if(@available(macOS 10.15,*)){}else{mkStopMix();return NO;}
     AVAudioFormat *format=[[AVAudioFormat alloc] initStandardFormatWithSampleRate:48000 channels:2];
+    // Duck detector history belongs to playback, not to a particular edit.
+    __block float envelope=0;
+    __block int64_t cursor=0;
     AVAudioSourceNode *node=[[AVAudioSourceNode alloc] initWithFormat:format renderBlock:
         ^OSStatus(BOOL *silence,const AudioTimeStamp *ts,AVAudioFrameCount n,AudioBufferList *out){
-            (void)buffers;
             for(unsigned i=0;i<out->mNumberBuffers;i++)memset(out->mBuffers[i].mData,0,out->mBuffers[i].mDataByteSize);
-            CMTimebaseRef clock=item.timebase;
-            if(muted||!clock||CMTimebaseGetEffectiveRate(clock)<=0||out->mNumberBuffers!=2){peakL=peakR=0;*silence=YES;return noErr;}
-            CMTime t=CMSyncConvertTime(CMClockMakeHostTimeFromSystemUnits(ts->mHostTime),CMClockGetHostTimeClock(),clock);
-            if(!CMTIME_IS_NUMERIC(t)){*silence=YES;return noErr;}
+            const double origin=audioOrigin;
+            CMTime host=CMClockMakeHostTimeFromSystemUnits(ts->mHostTime);
+            double seconds=CMTimeGetSeconds(host)-origin;
+            if(isnan(origin)){
+                CMTimebaseRef clock=item.timebase;
+                seconds=clock&&CMTimebaseGetEffectiveRate(clock)>0?
+                    CMTimeGetSeconds(CMSyncConvertTime(host,CMClockGetHostTimeClock(),clock))-lead:NAN;
+            }
+            if(muted||!isfinite(seconds)||out->mNumberBuffers!=2){peakL=peakR=0;*silence=YES;return noErr;}
             *silence=NO;
             float *l=out->mBuffers[0].mData,*r=out->mBuffers[1].mData;
-            renderMix(mix,llround((CMTimeGetSeconds(t)-lead)*48000),n,l,r);
+            Mix *snapshot;
+            do {snapshot=published;reading=snapshot;} while(snapshot!=published);
+            if(snapshot){
+                snapshot->cursor=cursor;snapshot->envelope=envelope;
+                renderMix(snapshot,llround(seconds*48000),n,l,r);
+                cursor=snapshot->cursor;envelope=snapshot->envelope;
+            }
+            reading=NULL;
             float a=0,b=0;
             for(unsigned j=0;j<n;j++){a=fmaxf(a,fabsf(l[j]));b=fmaxf(b,fabsf(r[j]));}
             peakL=a;peakR=b;

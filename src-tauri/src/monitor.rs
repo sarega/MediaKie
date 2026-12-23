@@ -160,8 +160,8 @@ pub fn monitor(
     if op != "open" && *owner != token {
         return Err("Superseded monitor".into());
     }
-    if op == "open" || op == "mix" {
-        if op == "mix" || message.get("stems").is_some() {
+    if op == "open" || op == "mix" || op == "restem" {
+        if op != "open" || message.get("stems").is_some() {
             let values = message["controls"]["values"]
                 .as_array()
                 .ok_or("Missing controls")?;
@@ -173,7 +173,10 @@ pub fn monitor(
             {
                 return Err("Invalid mixer controls".into());
             }
-            if op == "open" {
+            if op != "mix" {
+                if !message["timelineDuration"].as_f64().is_some_and(|v| v > 0. && v <= 86400.) {
+                    return Err("Invalid mixer duration".into());
+                }
                 let count = values.len();
                 let stems = message["stems"].as_array_mut().ok_or("Invalid stems")?;
                 if stems.len() != count {
@@ -199,6 +202,13 @@ pub fn monitor(
                         if !path.is_file() || path.canonicalize().ok().as_ref() != Some(&path) {
                             return Err("Missing stem".into());
                         }
+                        let skip = stem["skip"].as_u64().ok_or("Invalid PCM offset")?;
+                        let frames = stem["frames"].as_u64().ok_or("Invalid PCM length")?;
+                        if frames > 134217728 || skip >= frames {
+                            return Err("Invalid PCM slice".into());
+                        }
+                        entry["skip"] = json!(skip);
+                        entry["frames"] = json!(frames);
                         entry["pcm"] = json!(path);
                     }
                     *stem = entry;
@@ -216,11 +226,11 @@ pub fn monitor(
         "open" => {
             let clips: Vec<Segment> =
                 serde_json::from_value(message["clips"].take()).map_err(|_| "Invalid clips")?;
-            if clips.is_empty() || clips.len() > 300 {
+            if (clips.is_empty() && !message["stems"].as_array().is_some_and(|v| !v.is_empty())) || clips.len() > 300 {
                 return Err("Invalid composition length".into());
             }
             let mut entries = Vec::new();
-            let mixed = clips[0].style.is_some();
+            let mixed = clips.first().is_some_and(|c| c.style.is_some());
             let rendered_preview =
                 clips.len() == 1 && clips[0].url.starts_with("/desktop-preview/");
             let mut resolved = std::collections::HashMap::<String, PathBuf>::new();
@@ -296,7 +306,7 @@ pub fn monitor(
             }
         }
         "mute" if message["muted"].is_boolean() => {}
-        "play" | "pause" | "status" | "mix" => {}
+        "play" | "pause" | "status" | "mix" | "restem" => {}
         "close" => owner.clear(),
         _ => return Err("Unknown monitor operation".into()),
     }

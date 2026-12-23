@@ -1,6 +1,6 @@
 # Kai Media Studio
 
-[Editor P0–P7 handoff](docs/EDITOR_P0_P7_HANDOFF.md) · [Phase A.5 — Native desktop and video engine](docs/NATIVE_DESKTOP_A5.md) follows the [Shooting Mode prototype](docs/SHOOTING_PLAN.md). Begin with baseline measurements. Phase B is on hold.
+[Migration handoff 2.13.4](docs/MIGRATION_HANDOFF_2_13_4.md) · [Editor P0–P7 handoff](docs/EDITOR_P0_P7_HANDOFF.md) · [Phase A.5 — Native desktop and video engine](docs/NATIVE_DESKTOP_A5.md) follows the [Shooting Mode prototype](docs/SHOOTING_PLAN.md). Begin with baseline measurements. Phase B is on hold.
 
 Kai Media Studio is a local creative studio for generating images, videos, speech and 3D models through Kie.ai and Higgsfield, with provider routing and a shared model registry.
 
@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.13.1`
+Current version: `2.13.4`
 
 ## What is included
 
@@ -130,6 +130,21 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.13.4 — Timeline editing
+
+Hold Option before dragging a clip to copy it within the same media type. Dropping into occupied V1 inserts at the cut and ripples following material. Select an audio clip and drag the mint handles at the top corners to fade. Zoom in for narrow clips. Double-click a handle to reset it, or enter seconds in Details. Fades are limited to five seconds or the clip length, whichever is shorter.
+
+### 2.13.3 — macOS server controls
+
+Use the menu bar icon to open Studio or a browser, stop or restart the server, or quit everything. Keep Server Running After Quit hides Studio on close or Cmd-Q. Start Server at Login runs the app with `--server-only` at the next login. Both settings default to off.
+
+Local Network Access is opt-in for each server run. Copy Network URL & Show Code displays a separate access code. Use only on trusted private networks. HTTP is unencrypted and paired editors get full workspace access. Avoid simultaneous edits to the same project. The count shows browser sessions active within two minutes, not unique devices. Stopping the server disconnects browsers and cancels renders.
+
+### 2.13.2 — 2026-12-22
+- Edit standalone audio on the Mac live mixer without rebuilding the video preview. Cuts and shorter trims can reference previously prepared PCM. Playback can continue after the last video frame or on an audio-only timeline.
+- Keep the audio clip under the pointer when dragging between tracks. Remove timeline text selection and the filled marquee.
+- Apply master loudness normalization during export when previewing on the live mixer. Rendered fallback audio retains normalization.
 
 ### 2.13.1 — 2026-12-22
 - Reuse one-second preview ranges for titles, layers and transitions. Process the playhead range first and reuse the continuous audio mix when editing titles. Playback starts after the preview file is assembled.

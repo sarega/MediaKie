@@ -162,3 +162,16 @@ body {
   .mobile-app [data-workspace="Image Editor"] aside { border-left: none; border-top: 1px solid var(--color-neutral-800); overflow-y: visible; }
   .mobile-app [data-workspace="Image Editor"] select { width: 100%; }
 }
+
+/* Pointer drags select timeline objects. WebKit otherwise paints a native
+   text selection across track labels, waveforms and empty gaps. */
+[data-testid="timeline-track-viewport"],
+[data-testid="timeline-track-viewport"] * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+[data-testid="timeline-track-viewport"] :is(input, textarea, [contenteditable="true"]) {
+  -webkit-user-select: text;
+  user-select: text;
+}
