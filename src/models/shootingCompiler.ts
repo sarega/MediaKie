@@ -1,0 +1,495 @@
+// B2: Deterministic Shooting Plan Compiler (ResolvedContext -> GenerationPlan).
+// Pure function: zero LLM calls, zero silent media drops, explicit manifest & warnings.
+import type { ProductionAsset, SequenceResolution } from './assets';
+import { indexPlan, type ReferenceRole, type ShootingPlan } from './shooting';
+import {
+  buildVerifiedShootingPayload,
+  getShootingCapability,
+  type ShootingModelCapability,
+} from './shootingModels';
+
+export type PlanStatus = 'blocked' | 'review' | 'ready';
+
+export interface PlanIssue {
+  code: string;
+  severity: 'blocker' | 'warning';
+  message: string;
+  suggestion?: string;
+}
+
+export interface MediaManifestEntry {
+  slotId: string;
+  tag: string;
+  assetId: string;
+  assetName: string;
+  url: string;
+  kind: 'image' | 'video' | 'audio';
+  roleSlot: 'reference' | 'first' | 'last';
+  roles: ReferenceRole[];
+  trackLabels: string[];
+  sourceIn: number;
+  sourceOut: number;
+  clipDurationSec: number;
+  status: 'included' | 'preview-only' | 'excluded' | 'omitted';
+  reason?: string;
+}
+
+export interface CompiledSegmentSummary {
+  startFrame: number;
+  endFrame: number;
+  offsetSec: number;
+  durationSec: number;
+  people: string[];
+  locations: string[];
+  settings: Record<string, string | number | boolean>;
+  texts: Array<{ role: ReferenceRole; label: string; text: string }>;
+}
+
+export interface GenerationPlan {
+  planId: string;
+  compilerVersion: 'shooting-v1';
+  sequenceId: string;
+  fps: number;
+  requestRange: [number, number];
+  durationSec: number;
+  capability: ShootingModelCapability;
+  status: PlanStatus;
+  segments: CompiledSegmentSummary[];
+  manifest: MediaManifestEntry[];
+  issues: PlanIssue[];
+  warnings: string[];
+  compiledPrompt: string;
+  costEstimate: {
+    credits: number | null;
+    unknown: boolean;
+    breakdown: string;
+  };
+  payload: Record<string, unknown>;
+}
+
+export interface CompileShootingInput {
+  plan: ShootingPlan;
+  assets: ProductionAsset[];
+  sequenceId: string;
+  ratio: '16:9' | '9:16' | '1:1';
+  resolution: SequenceResolution;
+  requestRange: [number, number];
+  modelId: string;
+  directionText?: string;
+  durationSec?: number;
+  firstFrameAssetId?: string;
+  lastFrameAssetId?: string;
+  excludedAssetIds?: string[];
+  overrideSettings?: Record<string, string | number | boolean>;
+}
+
+export function compileShootingPlan(input: CompileShootingInput): GenerationPlan {
+  const {
+    plan,
+    assets,
+    sequenceId,
+    ratio,
+    resolution,
+    requestRange,
+    modelId,
+    directionText = '',
+    firstFrameAssetId,
+    lastFrameAssetId,
+    excludedAssetIds = [],
+    overrideSettings,
+  } = input;
+
+  const capability = getShootingCapability(modelId);
+  if (!capability) {
+    throw new Error(`Unknown shooting model capability: ${modelId}`);
+  }
+
+  const [startFrame, endFrame] = requestRange;
+  const rawDurationSec = Math.max(0, (endFrame - startFrame) / plan.fps);
+  const requestedDuration =
+    capability.modality === 'video'
+      ? input.durationSec ??
+        capability.supportedDurations?.find((d) => d >= rawDurationSec - 1e-6) ??
+        capability.supportedDurations?.at(-1) ??
+        Math.max(1, Math.round(rawDurationSec))
+      : undefined;
+
+  const byId = new Map(assets.map((a) => [a.id, a]));
+  const excludedSet = new Set(excludedAssetIds);
+  const indexed = indexPlan(plan);
+  const rawSegments = indexed.resolveRange(startFrame, endFrame, { override: overrideSettings });
+
+  const issues: PlanIssue[] = [];
+  const warningCodes = new Set<string>();
+
+  // 1. Build segment summaries & detect mid-range changes (SUBJECT / LOCATION / LENS)
+  const segments: CompiledSegmentSummary[] = rawSegments.map((seg) => {
+    const people = new Set<string>();
+    const locations = new Set<string>();
+    const texts: Array<{ role: ReferenceRole; label: string; text: string }> = [];
+    for (const b of seg.bindings) {
+      if (b.track.role === 'Character') people.add(b.track.subjectId || b.track.label);
+      if (b.track.role === 'Location') locations.add(b.track.subjectId || b.track.label);
+      if (b.region.kind === 'text' && b.region.text.trim()) {
+        texts.push({ role: b.track.role, label: b.track.label, text: b.region.text.trim() });
+      }
+    }
+    for (const conflict of seg.conflicts) {
+      issues.push({
+        code: 'SETTING_CONFLICT',
+        severity: 'blocker',
+        message: `Conflicting setting "${conflict}" at frame ${seg.start}. Resolve before generating.`,
+      });
+    }
+    return {
+      startFrame: seg.start,
+      endFrame: seg.end,
+      offsetSec: +((seg.start - startFrame) / plan.fps).toFixed(3),
+      durationSec: +((seg.end - seg.start) / plan.fps).toFixed(3),
+      people: [...people],
+      locations: [...locations],
+      settings: seg.settings,
+      texts,
+    };
+  });
+
+  for (let i = 1; i < segments.length; i++) {
+    const prev = segments[i - 1];
+    const cur = segments[i];
+    if (prev.people.join('|') !== cur.people.join('|')) {
+      warningCodes.add('SUBJECT_CHANGE');
+      issues.push({
+        code: 'SUBJECT_CHANGE',
+        severity: 'warning',
+        message: `Characters change at +${cur.offsetSec.toFixed(1)}s (${prev.people.join(', ') || 'none'} -> ${cur.people.join(', ') || 'none'}).`,
+        suggestion: 'Review timed prompt or split into two ranges.',
+      });
+    }
+    if (prev.locations.join('|') !== cur.locations.join('|')) {
+      warningCodes.add('LOCATION_CHANGE');
+      issues.push({
+        code: 'LOCATION_CHANGE',
+        severity: 'warning',
+        message: `Location changes at +${cur.offsetSec.toFixed(1)}s.`,
+      });
+    }
+    if (prev.settings.lensMm !== cur.settings.lensMm || prev.settings.lens !== cur.settings.lens) {
+      warningCodes.add('LENS_CHANGE');
+      issues.push({
+        code: 'LENS_CHANGE',
+        severity: 'warning',
+        message: `Lens changes at +${cur.offsetSec.toFixed(1)}s.`,
+      });
+    }
+  }
+
+  // 2. Collect & deduplicate Media Manifest entries (never silently drop!)
+  const manifestMap = new Map<string, MediaManifestEntry>();
+  const allManifest: MediaManifestEntry[] = [];
+
+  const addEntry = (
+    asset: ProductionAsset | undefined,
+    assetId: string,
+    roleSlot: 'reference' | 'first' | 'last',
+    role: ReferenceRole,
+    trackLabel: string,
+    sourceIn: number,
+    sourceOut: number,
+    usage: 'preview' | 'reference',
+  ) => {
+    if (!asset) {
+      issues.push({
+        code: 'MISSING_SOURCE',
+        severity: 'blocker',
+        message: `Missing asset "${assetId}" referenced on track "${trackLabel}".`,
+      });
+      return;
+    }
+    if (asset.kind === 'archive') return;
+    const key = `${roleSlot}|${asset.id}|${sourceIn.toFixed(3)}|${sourceOut.toFixed(3)}`;
+    const existing = manifestMap.get(key);
+    if (existing) {
+      if (!existing.roles.includes(role)) existing.roles.push(role);
+      if (!existing.trackLabels.includes(trackLabel)) existing.trackLabels.push(trackLabel);
+      return;
+    }
+    const clipDurationSec = asset.kind === 'image' ? 0 : Math.max(0, +(sourceOut - sourceIn).toFixed(3));
+    let status: MediaManifestEntry['status'] = 'included';
+    let reason: string | undefined;
+    if (usage === 'preview') {
+      status = 'preview-only';
+      reason = 'Preview only (not sent to provider)';
+    } else if (excludedSet.has(asset.id)) {
+      status = 'excluded';
+      reason = 'Excluded for this take';
+    } else if (asset.kind === 'video' && capability.maxVideos === 0) {
+      status = 'omitted';
+      reason = `${capability.name} does not accept video references`;
+    } else if (asset.kind === 'audio' && capability.maxAudio === 0) {
+      status = 'omitted';
+      reason = `${capability.name} does not accept audio references`;
+    } else if (
+      roleSlot === 'reference' &&
+      asset.kind === 'image' &&
+      capability.maxImages === 0
+    ) {
+      status = 'omitted';
+      reason = `${capability.name} does not accept reference image arrays`;
+    }
+
+    const entry: MediaManifestEntry = {
+      slotId: '',
+      tag: '',
+      assetId: asset.id,
+      assetName: asset.name,
+      url: asset.url,
+      kind: asset.kind,
+      roleSlot,
+      roles: [role],
+      trackLabels: [trackLabel],
+      sourceIn: +sourceIn.toFixed(3),
+      sourceOut: +sourceOut.toFixed(3),
+      clipDurationSec,
+      status,
+      reason,
+    };
+    manifestMap.set(key, entry);
+    allManifest.push(entry);
+  };
+
+  if (firstFrameAssetId) {
+    addEntry(byId.get(firstFrameAssetId), firstFrameAssetId, 'first', 'Storyboard', 'First Frame', 0, 0, 'reference');
+  }
+  if (lastFrameAssetId) {
+    addEntry(byId.get(lastFrameAssetId), lastFrameAssetId, 'last', 'Storyboard', 'Last Frame', 0, 0, 'reference');
+  }
+
+  for (const seg of rawSegments) {
+    for (const b of seg.bindings) {
+      if (b.region.kind !== 'media') continue;
+      for (const id of b.region.assetIds) {
+        addEntry(byId.get(id), id, 'reference', b.track.role, b.track.label, b.sourceIn, b.sourceOut, b.region.usage);
+      }
+    }
+  }
+
+  // Assign deterministic tags AFTER final ordering.
+  let imgIdx = 0, vidIdx = 0, audIdx = 0;
+  for (const entry of allManifest) {
+    if (entry.status !== 'included') continue;
+    if (entry.roleSlot === 'first') {
+      entry.slotId = 'first_frame';
+      entry.tag = 'FirstFrame';
+    } else if (entry.roleSlot === 'last') {
+      entry.slotId = 'last_frame';
+      entry.tag = 'LastFrame';
+    } else if (entry.kind === 'image') {
+      imgIdx++;
+      entry.slotId = `image_${imgIdx}`;
+      entry.tag = `${capability.tagPrefix}${capability.tagNames.image}${imgIdx}`;
+    } else if (entry.kind === 'video') {
+      vidIdx++;
+      entry.slotId = `video_${vidIdx}`;
+      entry.tag = `${capability.tagPrefix}${capability.tagNames.video}${vidIdx}`;
+    } else {
+      audIdx++;
+      entry.slotId = `audio_${audIdx}`;
+      entry.tag = `${capability.tagPrefix}${capability.tagNames.audio}${audIdx}`;
+    }
+  }
+
+  // 3. Validate capability constraints (never drop silently — surface blockers!)
+  const includedRefs = allManifest.filter((m) => m.status === 'included' && m.roleSlot === 'reference');
+  const includedFirstLast = allManifest.filter((m) => m.status === 'included' && m.roleSlot !== 'reference');
+  const incImages = includedRefs.filter((m) => m.kind === 'image');
+  const incVideos = includedRefs.filter((m) => m.kind === 'video');
+  const incAudios = includedRefs.filter((m) => m.kind === 'audio');
+
+  if (capability.firstLastMutuallyExclusiveWithRefs && includedFirstLast.length > 0 && includedRefs.length > 0) {
+    issues.push({
+      code: 'FIRST_LAST_CONFLICT',
+      severity: 'blocker',
+      message: `${capability.name} cannot combine First/Last frames with reference media.`,
+      suggestion: 'Choose either First/Last frames or reference media, or switch to Seedance 2.5.',
+    });
+  }
+  if (incImages.length > capability.maxImages) {
+    issues.push({
+      code: 'MAX_IMAGES_EXCEEDED',
+      severity: 'blocker',
+      message: `${incImages.length} reference images exceed ${capability.name} limit (${capability.maxImages}).`,
+      suggestion: `Exclude ${incImages.length - capability.maxImages} image(s) for this take or switch route.`,
+    });
+  }
+  if (incVideos.length > capability.maxVideos) {
+    issues.push({
+      code: 'MAX_VIDEOS_EXCEEDED',
+      severity: 'blocker',
+      message: `${incVideos.length} reference videos exceed ${capability.name} limit (${capability.maxVideos}).`,
+    });
+  }
+  if (incAudios.length > capability.maxAudio) {
+    issues.push({
+      code: 'MAX_AUDIO_EXCEEDED',
+      severity: 'blocker',
+      message: `${incAudios.length} reference audio clips exceed ${capability.name} limit (${capability.maxAudio}).`,
+    });
+  }
+
+  let totalVideoSec = 0;
+  let totalAudioSec = 0;
+  for (const m of [...incVideos, ...incAudios]) {
+    if (capability.minClipSec !== undefined && m.clipDurationSec > 0 && m.clipDurationSec < capability.minClipSec) {
+      issues.push({
+        code: 'CLIP_TOO_SHORT',
+        severity: 'blocker',
+        message: `${m.assetName} (${m.clipDurationSec.toFixed(1)}s) is shorter than ${capability.name} minimum (${capability.minClipSec}s).`,
+        suggestion: `Extend source range to at least ${capability.minClipSec}s or exclude for this take.`,
+      });
+    }
+    if (capability.maxClipSec !== undefined && m.clipDurationSec > capability.maxClipSec) {
+      issues.push({
+        code: 'CLIP_TOO_LONG',
+        severity: 'blocker',
+        message: `${m.assetName} (${m.clipDurationSec.toFixed(1)}s) exceeds ${capability.name} max clip length (${capability.maxClipSec}s).`,
+      });
+    }
+    if (m.kind === 'video') totalVideoSec += m.clipDurationSec;
+    if (m.kind === 'audio') totalAudioSec += m.clipDurationSec;
+  }
+  if (capability.maxTotalVideoSec !== undefined && totalVideoSec > capability.maxTotalVideoSec + 1e-6) {
+    issues.push({
+      code: 'TOTAL_VIDEO_EXCEEDED',
+      severity: 'blocker',
+      message: `Total reference video (${totalVideoSec.toFixed(1)}s) exceeds ${capability.maxTotalVideoSec}s limit.`,
+    });
+  }
+  if (capability.maxTotalAudioSec !== undefined && totalAudioSec > capability.maxTotalAudioSec + 1e-6) {
+    issues.push({
+      code: 'TOTAL_AUDIO_EXCEEDED',
+      severity: 'blocker',
+      message: `Total reference audio (${totalAudioSec.toFixed(1)}s) exceeds ${capability.maxTotalAudioSec}s limit.`,
+    });
+  }
+  if (
+    capability.maxTotalInOutVideoSec !== undefined &&
+    requestedDuration !== undefined &&
+    totalVideoSec + requestedDuration > capability.maxTotalInOutVideoSec + 1e-6
+  ) {
+    issues.push({
+      code: 'TOTAL_IN_OUT_VIDEO_EXCEEDED',
+      severity: 'blocker',
+      message: `Input (${totalVideoSec.toFixed(1)}s) + output (${requestedDuration}s) exceeds ${capability.maxTotalInOutVideoSec}s limit.`,
+    });
+  }
+  if (capability.maxImageBytes) {
+    for (const m of incImages) {
+      const bytes = byId.get(m.assetId)?.metadata?.bytes;
+      if (bytes && bytes > capability.maxImageBytes) {
+        issues.push({
+          code: 'IMAGE_BYTES_EXCEEDED',
+          severity: 'blocker',
+          message: `${m.assetName} exceeds ${(capability.maxImageBytes / 1048576).toFixed(0)} MB limit.`,
+        });
+      }
+    }
+  }
+
+  // 4. Deterministic Compiled Prompt (fixed order: Look -> Identities/Tags -> Action/Timing -> Camera/Light -> Sound)
+  const promptParts: string[] = [];
+  const firstSettings = segments[0]?.settings ?? {};
+  const lookBits = Object.entries(firstSettings)
+    .filter(([k]) => /look|style|lighting|color|temp/i.test(k))
+    .map(([k, v]) => `${k}: ${v}`);
+  if (lookBits.length) promptParts.push(`Look: ${lookBits.join(', ')}.`);
+
+  const tagRefs = allManifest
+    .filter((m) => m.status === 'included' && m.roleSlot === 'reference')
+    .map((m) => `${m.tag} (${m.roles.join('/')}: ${m.trackLabels.join(', ')})`);
+  if (tagRefs.length) promptParts.push(`References: ${tagRefs.join('; ')}.`);
+
+  if (directionText.trim()) {
+    promptParts.push(directionText.trim());
+  }
+
+  for (const seg of segments) {
+    const segTexts = seg.texts.filter((t) => t.role !== 'Dialogue' && t.role !== 'Sound');
+    if (segTexts.length) {
+      const prefix = segments.length > 1 ? `[+${seg.offsetSec.toFixed(1)}s] ` : '';
+      promptParts.push(`${prefix}${segTexts.map((t) => `${t.label}: ${t.text}`).join(' ')}`);
+    }
+  }
+
+  const techBits = Object.entries(firstSettings)
+    .filter(([k]) => !/look|style|lighting|color|temp/i.test(k))
+    .map(([k, v]) => `${k}: ${v}`);
+  if (techBits.length) promptParts.push(`Technical: ${techBits.join(', ')}.`);
+
+  const soundTexts = segments.flatMap((s) =>
+    s.texts.filter((t) => t.role === 'Dialogue' || t.role === 'Sound').map((t) => `${t.label}: ${t.text}`),
+  );
+  if (soundTexts.length) promptParts.push(`Audio/Dialogue: ${soundTexts.join(' | ')}`);
+
+  const compiledPrompt = promptParts.join('\n').trim() || 'Generate shot following active timeline references.';
+  if (compiledPrompt.length > capability.maxPromptChars) {
+    issues.push({
+      code: 'PROMPT_TOO_LONG',
+      severity: 'blocker',
+      message: `Compiled prompt (${compiledPrompt.length} chars) exceeds ${capability.maxPromptChars} char limit.`,
+    });
+  }
+
+  // 5. Cost Estimate (explicitly Unknown when metadata or pricing is missing)
+  let credits: number | null = null;
+  let breakdown = 'Unknown pricing';
+  if (capability.fixedCredits !== undefined) {
+    credits = capability.fixedCredits;
+    breakdown = `${credits} cr (fixed)`;
+  } else if (capability.creditsPerOutputSec !== undefined && requestedDuration !== undefined) {
+    const outCost = capability.creditsPerOutputSec * requestedDuration;
+    const inCost = (capability.creditsPerInputVideoSec ?? 0) * totalVideoSec;
+    credits = +(outCost + inCost).toFixed(2);
+    breakdown =
+      inCost > 0
+        ? `${outCost.toFixed(1)} cr output (${requestedDuration}s) + ${inCost.toFixed(1)} cr ref video (${totalVideoSec.toFixed(1)}s)`
+        : `${outCost.toFixed(1)} cr (${requestedDuration}s)`;
+  }
+
+  // 6. Build & verify golden payload
+  const includedSlots = allManifest
+    .filter((m) => m.status === 'included')
+    .map((m) => ({ slotId: m.slotId, kind: m.kind, roleSlot: m.roleSlot, url: m.url }));
+  const verified = buildVerifiedShootingPayload({
+    capability,
+    prompt: compiledPrompt,
+    ratio,
+    resolution,
+    durationSec: requestedDuration,
+    slots: includedSlots,
+  });
+
+  const hasBlocker = issues.some((i) => i.severity === 'blocker') || !verified.ok;
+  const status: PlanStatus = hasBlocker ? 'blocked' : issues.length > 0 || credits === null ? 'review' : 'ready';
+
+  return {
+    planId: `plan-${sequenceId}-${startFrame}-${endFrame}-${capability.logicalId}`,
+    compilerVersion: 'shooting-v1',
+    sequenceId,
+    fps: plan.fps,
+    requestRange,
+    durationSec: requestedDuration ?? +rawDurationSec.toFixed(3),
+    capability,
+    status,
+    segments,
+    manifest: allManifest,
+    issues,
+    warnings: [...warningCodes],
+    compiledPrompt,
+    costEstimate: {
+      credits,
+      unknown: credits === null,
+      breakdown,
+    },
+    payload: verified.body,
+  };
+}

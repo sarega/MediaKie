@@ -1,0 +1,476 @@
+// B4: Shooting Director Panel — Text/Settings/State authoring, Live Compiled Plan,
+// Media Manifest with per-take exclusion, Cost Estimate, Generate, Retake, and Use Take.
+import React, { useEffect, useMemo, useState } from 'react';
+import { createLocalId } from '../lib/localId';
+import type { ProductionAsset, ProductionSequence } from '../models/assets';
+import type { GenerationLog } from '../types';
+import type { ReferenceRegion, ReferenceTrack, ShootingPlan } from '../models/shooting';
+import { listShootingCapabilities, type ShootingModality } from '../models/shootingModels';
+import { compileShootingPlan } from '../models/shootingCompiler';
+import {
+  compileRetakeFromSnapshot,
+  createTakeFromPlan,
+  loadShootingTakeStore,
+  reconcileTakeJobs,
+  saveShootingTakeStore,
+  transitionTakeJob,
+  validateTakeInsertion,
+  type ShootingTakeStore,
+  type TakeSnapshot,
+} from '../models/shootingTakes';
+
+const btn =
+  'min-h-7 rounded-md border border-neutral-700 bg-neutral-800 px-2 py-1 text-[11px] font-medium text-neutral-100 hover:bg-neutral-700 disabled:opacity-40';
+const inp = 'min-h-7 min-w-0 w-full rounded-md border border-neutral-700 bg-neutral-950 px-2 py-1 text-xs text-white';
+
+type Props = {
+  projectId: string;
+  sequenceId: string;
+  sequence: ProductionSequence;
+  plan: ShootingPlan;
+  assets: ProductionAsset[];
+  frame: number;
+  selectedTrack?: ReferenceTrack;
+  logs?: GenerationLog[];
+  onAddRegion: (trackRole: ReferenceTrack['role'], region: ReferenceRegion) => void;
+  onGenerate?: (prompt: string, image?: string, video?: string, params?: Record<string, any>) => Promise<void>;
+  onInsertTakeAsset?: (assetId: string, anchorSec: number, target: TakeSnapshot['target']) => boolean;
+};
+
+export function ShootingDirectorPanel({
+  projectId,
+  sequenceId,
+  sequence,
+  plan,
+  assets,
+  frame,
+  selectedTrack,
+  logs = [],
+  onAddRegion,
+  onGenerate,
+  onInsertTakeAsset,
+}: Props) {
+  const [modality, setModality] = useState<ShootingModality>('video');
+  const capabilities = useMemo(() => listShootingCapabilities(modality), [modality]);
+  const [modelId, setModelId] = useState(capabilities[0]?.logicalId || 'happywan/video-prime');
+  useEffect(() => {
+    if (!capabilities.some((c) => c.logicalId === modelId) && capabilities[0]) {
+      setModelId(capabilities[0].logicalId);
+    }
+  }, [capabilities, modelId]);
+
+  const [spanSec, setSpanSec] = useState(5);
+  const [directionText, setDirectionText] = useState('');
+  const [target, setTarget] = useState<TakeSnapshot['target']>('V1');
+  const [excludedIds, setExcludedIds] = useState<string[]>([]);
+  const [parentTakeId, setParentTakeId] = useState<string | undefined>(undefined);
+  const [showPrompt, setShowPrompt] = useState(false);
+
+  // Quick authoring inputs for text / settings / state regions
+  const [authorMode, setAuthorMode] = useState<'none' | 'text' | 'settings' | 'state'>('none');
+  const [textDraft, setTextDraft] = useState('');
+  const [settingKey, setSettingKey] = useState('lensMm');
+  const [settingVal, setSettingVal] = useState('85');
+  const [stateField, setStateField] = useState('glass');
+  const [stateVal, setStateVal] = useState('half-full');
+
+  const [store, setStore] = useState<ShootingTakeStore>(() => loadShootingTakeStore(projectId));
+  useEffect(() => {
+    setStore(loadShootingTakeStore(projectId));
+  }, [projectId]);
+
+  useEffect(() => {
+    if (!logs.length || !store.jobs.length) return;
+    const nextJobs = reconcileTakeJobs(store.jobs, logs);
+    const changed = nextJobs.some((j, i) => j !== store.jobs[i]);
+    if (changed) {
+      const next = { ...store, jobs: nextJobs };
+      setStore(next);
+      saveShootingTakeStore(projectId, next);
+    }
+  }, [logs, store, projectId]);
+
+  const startFrame = Math.max(0, Math.min(plan.durationFrames - 1, frame));
+  const endFrame = Math.min(plan.durationFrames, startFrame + Math.max(1, Math.round(spanSec * plan.fps)));
+
+  const compiled = useMemo(
+    () =>
+      compileShootingPlan({
+        plan,
+        assets,
+        sequenceId,
+        ratio: sequence.ratio,
+        resolution: sequence.resolution,
+        requestRange: [startFrame, endFrame],
+        modelId,
+        directionText,
+        excludedAssetIds: excludedIds,
+      }),
+    [plan, assets, sequenceId, sequence.ratio, sequence.resolution, startFrame, endFrame, modelId, directionText, excludedIds],
+  );
+
+  const toggleExclude = (assetId: string) =>
+    setExcludedIds((old) => (old.includes(assetId) ? old.filter((id) => id !== assetId) : [...old, assetId]));
+
+  const submitPlan = async () => {
+    if (compiled.status === 'blocked' || !onGenerate) return;
+    const requestId = 'shoot-' + createLocalId();
+    const { snapshot, job } = createTakeFromPlan({
+      plan: compiled,
+      projectId,
+      directionText,
+      target: modality === 'image' ? 'Storyboard' : target,
+      requestId,
+      parentTakeId,
+    });
+    const submittingJob = transitionTakeJob(job, 'submitting');
+    const nextStore: ShootingTakeStore = {
+      snapshots: [snapshot, ...store.snapshots],
+      jobs: [submittingJob, ...store.jobs],
+    };
+    setStore(nextStore);
+    saveShootingTakeStore(projectId, nextStore);
+    setParentTakeId(undefined);
+    try {
+      await onGenerate(compiled.compiledPrompt, undefined, undefined, {
+        ...compiled.payload,
+        requestId,
+      });
+    } catch (e: any) {
+      const failed: ShootingTakeStore = {
+        ...nextStore,
+        jobs: nextStore.jobs.map((j) =>
+          j.requestId === requestId ? transitionTakeJob(j, 'failed', { errorMessage: e?.message || 'Submit failed' }) : j,
+        ),
+      };
+      setStore(failed);
+      saveShootingTakeStore(projectId, failed);
+    }
+  };
+
+  const seqSnapshots = store.snapshots.filter((s) => s.sequenceId === sequenceId);
+
+  return (
+    <section
+      data-testid="shooting-director-panel"
+      className="space-y-2.5 border-t border-neutral-800 pt-2.5 text-xs"
+    >
+      {/* Quick Region Authoring (Text / Technical Settings / Continuity State) */}
+      <div className="space-y-1.5 rounded-lg border border-neutral-800 bg-neutral-950/70 p-2">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">Add Note / Setting / State</span>
+          {authorMode !== 'none' && (
+            <button type="button" className="text-[11px] text-neutral-400 hover:text-white" onClick={() => setAuthorMode('none')}>
+              Close
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-3 gap-1">
+          {(['text', 'settings', 'state'] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              aria-pressed={authorMode === m}
+              onClick={() => setAuthorMode((cur) => (cur === m ? 'none' : m))}
+              className={`rounded border px-1.5 py-1 text-[11px] capitalize ${authorMode === m ? 'border-teal-400 bg-teal-500/20 text-teal-100' : 'border-neutral-700 bg-neutral-900 text-neutral-300 hover:text-white'}`}
+            >
+              + {m}
+            </button>
+          ))}
+        </div>
+        {authorMode === 'text' && (
+          <div className="space-y-1.5 pt-1">
+            <textarea
+              rows={2}
+              className={inp}
+              placeholder="Direction, story beat, or dialogue…"
+              value={textDraft}
+              onChange={(e) => setTextDraft(e.target.value)}
+            />
+            <button
+              type="button"
+              className={`${btn} w-full border-teal-500/50 bg-teal-500/15 text-teal-100`}
+              disabled={!textDraft.trim()}
+              onClick={() => {
+                onAddRegion(selectedTrack?.role || 'Direction', {
+                  id: createLocalId(),
+                  inFrame: startFrame,
+                  outFrame: endFrame,
+                  kind: 'text',
+                  text: textDraft.trim(),
+                });
+                setTextDraft('');
+                setAuthorMode('none');
+              }}
+            >
+              Add text region ({spanSec}s)
+            </button>
+          </div>
+        )}
+        {authorMode === 'settings' && (
+          <div className="space-y-1.5 pt-1">
+            <div className="grid grid-cols-2 gap-1">
+              <input className={inp} value={settingKey} onChange={(e) => setSettingKey(e.target.value)} placeholder="Field (e.g. lensMm)" />
+              <input className={inp} value={settingVal} onChange={(e) => setSettingVal(e.target.value)} placeholder="Value (e.g. 85)" />
+            </div>
+            <button
+              type="button"
+              className={`${btn} w-full border-teal-500/50 bg-teal-500/15 text-teal-100`}
+              disabled={!settingKey.trim() || !settingVal.trim()}
+              onClick={() => {
+                const num = Number(settingVal);
+                onAddRegion(selectedTrack?.role || 'Camera', {
+                  id: createLocalId(),
+                  inFrame: startFrame,
+                  outFrame: endFrame,
+                  kind: 'settings',
+                  values: { [settingKey.trim()]: Number.isFinite(num) && settingVal.trim() !== '' ? num : settingVal.trim() },
+                });
+                setAuthorMode('none');
+              }}
+            >
+              Add setting ({settingKey}={settingVal})
+            </button>
+          </div>
+        )}
+        {authorMode === 'state' && (
+          <div className="space-y-1.5 pt-1">
+            <div className="grid grid-cols-2 gap-1">
+              <input className={inp} value={stateField} onChange={(e) => setStateField(e.target.value)} placeholder="State field (e.g. glass)" />
+              <input className={inp} value={stateVal} onChange={(e) => setStateVal(e.target.value)} placeholder="Value (empty = clear)" />
+            </div>
+            <button
+              type="button"
+              className={`${btn} w-full border-teal-500/50 bg-teal-500/15 text-teal-100`}
+              disabled={!stateField.trim()}
+              onClick={() => {
+                onAddRegion(selectedTrack?.role || 'State', {
+                  id: createLocalId(),
+                  inFrame: startFrame,
+                  outFrame: endFrame,
+                  kind: 'state',
+                  field: stateField.trim(),
+                  value: stateVal.trim() ? stateVal.trim() : null,
+                });
+                setAuthorMode('none');
+              }}
+            >
+              {stateVal.trim() ? `Set state ${stateField}=${stateVal}` : `Clear state ${stateField}`}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* B2/B4: Live Compiled Generation Plan */}
+      <div className="space-y-2 rounded-lg border border-violet-500/30 bg-violet-950/15 p-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-violet-200">
+            {parentTakeId ? 'Retake Plan' : 'Compiled Plan'}
+          </span>
+          <span
+            data-testid="shooting-plan-status"
+            className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+              compiled.status === 'ready'
+                ? 'bg-emerald-500/25 text-emerald-200'
+                : compiled.status === 'review'
+                  ? 'bg-amber-500/25 text-amber-200'
+                  : 'bg-rose-500/25 text-rose-200'
+            }`}
+          >
+            {compiled.status}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1">
+          {(['video', 'image'] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              aria-pressed={modality === m}
+              onClick={() => setModality(m)}
+              className={`rounded border px-2 py-1 text-[11px] font-medium capitalize ${modality === m ? 'border-violet-400 bg-violet-500/25 text-violet-100' : 'border-neutral-700 bg-neutral-900 text-neutral-300'}`}
+            >
+              {m === 'video' ? 'Video' : 'Image / Board'}
+            </button>
+          ))}
+        </div>
+
+        <select aria-label="Shooting model" className={inp} value={modelId} onChange={(e) => setModelId(e.target.value)}>
+          {capabilities.map((c) => (
+            <option key={c.logicalId} value={c.logicalId}>
+              {c.name} ({c.maxImages}i/{c.maxVideos}v/{c.maxAudio}a)
+            </option>
+          ))}
+        </select>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <label className="text-[11px] text-neutral-400">
+            Span (s)
+            <input
+              type="number"
+              min={1}
+              max={45}
+              step={1}
+              className={inp}
+              value={spanSec}
+              onChange={(e) => setSpanSec(Math.max(1, Math.min(45, Number(e.target.value) || 5)))}
+            />
+          </label>
+          {modality === 'video' && (
+            <label className="text-[11px] text-neutral-400">
+              Target
+              <select className={inp} value={target} onChange={(e) => setTarget(e.target.value as TakeSnapshot['target'])}>
+                <option value="V1">V1</option>
+                <option value="V2">V2</option>
+              </select>
+            </label>
+          )}
+        </div>
+
+        <textarea
+          rows={2}
+          aria-label="Director note for take"
+          className={inp}
+          placeholder="Short direction for this take (references & settings auto-attached)…"
+          value={directionText}
+          onChange={(e) => setDirectionText(e.target.value)}
+        />
+
+        {/* Media Manifest */}
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[11px] text-neutral-400">
+            <span>Media manifest ({compiled.manifest.filter((m) => m.status === 'included').length} sent)</span>
+            <span className="font-mono text-neutral-300">{compiled.costEstimate.breakdown}</span>
+          </div>
+          {compiled.manifest.length > 0 && (
+            <ul className="max-h-28 space-y-1 overflow-y-auto rounded border border-neutral-800 bg-neutral-950/70 p-1.5 text-[11px]">
+              {compiled.manifest.map((m) => (
+                <li key={`${m.assetId}-${m.sourceIn}`} className="flex items-center justify-between gap-1">
+                  <span className="truncate">
+                    <span className="mr-1 font-mono text-teal-300">{m.tag || m.status}</span>
+                    {m.assetName}
+                  </span>
+                  {m.status !== 'preview-only' && (
+                    <button
+                      type="button"
+                      onClick={() => toggleExclude(m.assetId)}
+                      className="shrink-0 rounded border border-neutral-700 px-1 text-[10px] text-neutral-300 hover:text-white"
+                    >
+                      {excludedIds.includes(m.assetId) ? 'Include' : 'Exclude'}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        {/* Issues & Mid-Range Change Warnings */}
+        {compiled.issues.length > 0 && (
+          <ul className="space-y-1 text-[11px]">
+            {compiled.issues.map((issue, idx) => (
+              <li
+                key={idx}
+                className={`rounded border px-2 py-1 ${issue.severity === 'blocker' ? 'border-rose-500/40 bg-rose-500/10 text-rose-200' : 'border-amber-500/40 bg-amber-500/10 text-amber-200'}`}
+              >
+                {issue.message}
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <button type="button" className={`${btn} w-full`} onClick={() => setShowPrompt((v) => !v)}>
+          {showPrompt ? 'Hide compiled prompt' : 'Preview compiled prompt'}
+        </button>
+        {showPrompt && (
+          <pre className="max-h-32 overflow-y-auto whitespace-pre-wrap rounded border border-neutral-800 bg-neutral-950 p-2 font-mono text-[10px] text-neutral-300">
+            {compiled.compiledPrompt}
+          </pre>
+        )}
+
+        <button
+          type="button"
+          data-testid="shooting-generate-btn"
+          disabled={!onGenerate || compiled.status === 'blocked'}
+          onClick={() => void submitPlan()}
+          className="min-h-8 w-full rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-500 disabled:opacity-40"
+        >
+          {compiled.status === 'blocked'
+            ? 'Blocked — resolve issues above'
+            : `Generate ${modality === 'image' ? 'Board' : 'Take'}${compiled.costEstimate.credits !== null ? ` (~${compiled.costEstimate.credits} cr)` : ''}`}
+        </button>
+      </div>
+
+      {/* B3: Takes History, Retake & Use Take */}
+      {seqSnapshots.length > 0 && (
+        <div className="space-y-1.5 rounded-lg border border-neutral-800 bg-neutral-950/60 p-2">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
+            Takes ({seqSnapshots.length})
+          </div>
+          <ul className="max-h-36 space-y-1.5 overflow-y-auto">
+            {seqSnapshots.slice(0, 12).map((snap) => {
+              const job = store.jobs.find((j) => j.snapshotId === snap.snapshotId);
+              const status = job?.status ?? 'unknown';
+              const readyAssetId = job?.outputAssetIds[0];
+              return (
+                <li key={snap.snapshotId} className="space-y-1 rounded border border-neutral-800 bg-neutral-900/80 p-1.5 text-[11px]">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="truncate font-medium text-neutral-200">{snap.directionText || snap.modelId}</span>
+                    <span className="shrink-0 font-mono text-[10px] uppercase text-teal-300">{status}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    <button
+                      type="button"
+                      className={btn}
+                      onClick={() => {
+                        const retake = compileRetakeFromSnapshot({
+                          parent: snap,
+                          newDirectionText: snap.directionText,
+                          compileInput: {
+                            plan,
+                            assets,
+                            sequenceId,
+                            ratio: sequence.ratio,
+                            resolution: sequence.resolution,
+                          },
+                        });
+                        setModelId(retake.plan.capability.logicalId);
+                        setDirectionText(snap.directionText);
+                        setParentTakeId(snap.snapshotId);
+                      }}
+                    >
+                      Retake
+                    </button>
+                    {status === 'ready' && readyAssetId && onInsertTakeAsset && (
+                      <button
+                        type="button"
+                        className={`${btn} border-emerald-500/50 bg-emerald-500/20 text-emerald-100`}
+                        onClick={() => {
+                          if (!job) return;
+                          const check = validateTakeInsertion(snap, job, sequenceId, sequence);
+                          if (!check.ok) return;
+                          if (onInsertTakeAsset(readyAssetId, snap.anchorFrame / snap.fps, snap.target)) {
+                            const next: ShootingTakeStore = {
+                              ...store,
+                              jobs: store.jobs.map((j) =>
+                                j.snapshotId === snap.snapshotId ? transitionTakeJob(j, 'inserted') : j,
+                              ),
+                            };
+                            setStore(next);
+                            saveShootingTakeStore(projectId, next);
+                          }
+                        }}
+                      >
+                        Use Take
+                      </button>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}

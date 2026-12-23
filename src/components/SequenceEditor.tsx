@@ -917,7 +917,24 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         if(el&&t*zoom>el.scrollLeft+el.clientWidth)el.scrollLeft=t*zoom-el.clientWidth/4;
       },end:()=>setGuidePlaying(false)}:undefined,seek:t=>seek(t,true),
     save:shooting=>{setLibraryPreview(null);commit({...sequence,shooting});},snap:snapEnabled,targets:snapTargetsFor,
-    attach:id=>{const item=sharedAssets.find(a=>a.id===id);return item?attachSharedAsset(item):Promise.resolve(null);}});
+    attach:id=>{const item=sharedAssets.find(a=>a.id===id);return item?attachSharedAsset(item):Promise.resolve(null);},
+    director:{
+      projectId,
+      sequenceId:projectId,
+      sequence,
+      logs,
+      onGenerate,
+      onInsertTakeAsset:(assetId,anchorSec,target)=>{
+        const asset=assets.find(a=>a.id===assetId);
+        if(!asset)return false;
+        const tgt=target==='Storyboard'?'V2':target;
+        const {sequence:nextSeq,insertedId}=insertClipAtPlayhead(sequence,asset,anchorSec,tgt);
+        if(!commit(nextSeq))return false;
+        select(insertedId);
+        setEditNotice(`Inserted Shooting take on ${tgt} at ${timelineTimecode(anchorSec,sequence.fps)}`);
+        return true;
+      },
+    }});
   const firstShooting=useRef(true);
   const switchMode=(next:boolean)=>{
     if(next===shooting)return;

@@ -17,6 +17,9 @@ import {
   type ShootingPlan,
 } from '../models/shooting';
 import { ToggleSwitch } from '../ui/ToggleSwitch';
+import { ShootingDirectorPanel } from './ShootingDirectorPanel';
+import type { ProductionSequence } from '../models/assets';
+import type { GenerationLog } from '../types';
 
 const button =
   'min-h-8 rounded-md border border-neutral-700 bg-neutral-800 px-2 text-xs text-neutral-100 hover:bg-neutral-700 disabled:opacity-40';
@@ -37,6 +40,14 @@ type Props = {
   snap: boolean;
   targets: (ignore?: string, includeHead?: boolean) => number[];
   attach: (id: string) => Promise<ProductionAsset | null>;
+  director?: {
+    projectId: string;
+    sequenceId: string;
+    sequence: ProductionSequence;
+    logs?: GenerationLog[];
+    onGenerate?: (prompt: string, image?: string, video?: string, params?: Record<string, any>) => Promise<void>;
+    onInsertTakeAsset?: (assetId: string, anchorSec: number, target: 'Storyboard' | 'V1' | 'V2') => boolean;
+  };
 };
 
 function Seconds({
@@ -172,6 +183,7 @@ export function useShootingTracks({
   snap,
   targets,
   attach,
+  director,
 }: Props) {
   const { fps, tracks } = plan;
   const frame = Math.round(time * fps);
@@ -856,6 +868,41 @@ export function useShootingTracks({
       </div>
       <Seconds label="Session duration (s)" frames={plan.durationFrames} fps={fps} change={(n) => update(tracks, n)} />
       <Seconds label="Playhead (s)" frames={frame} fps={fps} change={(n) => seek(n / fps)} />
+      {director && (
+        <ShootingDirectorPanel
+          projectId={director.projectId}
+          sequenceId={director.sequenceId}
+          sequence={director.sequence}
+          plan={plan}
+          assets={assets}
+          frame={frame}
+          selectedTrack={current}
+          logs={director.logs}
+          onGenerate={director.onGenerate}
+          onInsertTakeAsset={director.onInsertTakeAsset}
+          onAddRegion={(role, region) => {
+            if (current && !current.locked) {
+              patch(current, { regions: [...current.regions, region] });
+            } else {
+              const id = createLocalId();
+              update([
+                ...tracks,
+                {
+                  id,
+                  label: role,
+                  role,
+                  color: trackColors[tracks.length % trackColors.length],
+                  mute: false,
+                  solo: false,
+                  locked: false,
+                  regions: [region],
+                },
+              ]);
+              select({ track: id, region: '' });
+            }
+          }}
+        />
+      )}
     </aside>
   );
   return { ...actions, nativeGuides, labels, lanes, monitor, inspector };

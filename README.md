@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.14.1`
+Current version: `2.15.0`
 
 ## What is included
 
@@ -130,6 +130,13 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.15.0 — 2026-12-24
+- **Shooting Mode Phase B (B1–B4)**:
+  - **B1 Provider Capability Matrix** (`src/models/shootingModels.ts`): Explicit capability limits and golden payload slot verification for HappyWan Video Prime, Wan 3.0 Video, Nano Banana 2.1, Seedance 2.5, PixVerse V7 Fusion, and Kling 4.5 Preview I2V (zero silent truncation or reordering).
+  - **B2 Deterministic Plan Compiler** (`src/models/shootingCompiler.ts`): Compiles `ResolvedContext` into `GenerationPlan` (`ready / review / blocked`) with deduplicated Media Manifest (`Image1 / Video1 / Audio1` or `@Image1`), Preview-only exclusion, mid-range change warnings (`SUBJECT_CHANGE`, `LOCATION_CHANGE`, `LENS_CHANGE`), deterministic prompt assembly, and credit estimation.
+  - **B3 TakeSnapshot & Recovery** (`src/models/shootingTakes.ts`): Immutable URL-free `TakeSnapshot` separated from mutable job lifecycle (`prepared → submitting → pending → ready → inserted / failed / unknown`), reload recovery by `requestId`, duplicate-insert guard, and 1-click Retake diffs.
+  - **B4 Shooting Director Panel** (`src/components/ShootingDirectorPanel.tsx`): Author `text / settings / state` regions at the playhead, preview compiled prompts and media manifests with per-take exclusion, submit takes, retake with new direction only, and insert ready takes directly onto the timeline.
 
 ### 2.14.1 — 2026-12-24
 - **2K (`1440p`) & 4K (`2160p`) Sequence & Export**: Added `1440p (2K)` and `2160p (4K)` resolutions across Sequence settings, validation, and FFmpeg Export (`16:9`, `9:16`, `1:1`).

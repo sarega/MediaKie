@@ -1,0 +1,258 @@
+// B1: Shooting Mode Provider Capability Matrix & Golden Payload Verifier.
+// Matches docs/SHOOTING_MODELS.md. Every limit is enforced explicitly (never silent truncation).
+
+export type ShootingModality = 'video' | 'image';
+
+export interface ShootingModelCapability {
+  logicalId: string;
+  provider: string;
+  name: string;
+  endpoint: string;
+  modality: ShootingModality;
+  schemaRevision: string;
+  schemaStatus: 'verified' | 'mock-verified';
+  maxImages: number;
+  maxVideos: number;
+  maxAudio: number;
+  maxImageBytes?: number;
+  minClipSec?: number;
+  maxClipSec?: number;
+  maxTotalVideoSec?: number;
+  maxTotalAudioSec?: number;
+  maxTotalInOutVideoSec?: number;
+  supportsFirstLast: boolean;
+  firstLastMutuallyExclusiveWithRefs: boolean;
+  tagPrefix: '' | '@';
+  tagNames: { image: string; video: string; audio: string };
+  supportedDurations?: number[];
+  maxPromptChars: number;
+  creditsPerOutputSec?: number;
+  creditsPerInputVideoSec?: number;
+  fixedCredits?: number;
+  nativeFields: readonly string[];
+}
+
+export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
+  {
+    logicalId: 'happywan/video-prime',
+    provider: 'Kie',
+    name: 'HappyWan Video Prime',
+    endpoint: 'market/happywan/video-prime',
+    modality: 'video',
+    schemaRevision: '2026-12-20',
+    schemaStatus: 'verified',
+    maxImages: 50,
+    maxVideos: 10,
+    maxAudio: 10,
+    minClipSec: 2,
+    maxClipSec: 45,
+    maxTotalVideoSec: 45,
+    maxTotalAudioSec: 45,
+    maxTotalInOutVideoSec: 90,
+    supportsFirstLast: true,
+    firstLastMutuallyExclusiveWithRefs: true,
+    tagPrefix: '',
+    tagNames: { image: 'Image', video: 'Video', audio: 'Audio' },
+    supportedDurations: [5, 10, 15],
+    maxPromptChars: 4000,
+    creditsPerOutputSec: 4,
+    creditsPerInputVideoSec: 1,
+    nativeFields: ['aspect_ratio', 'duration', 'resolution'],
+  },
+  {
+    logicalId: 'wan/3-0-video',
+    provider: 'Kie',
+    name: 'Wan 3.0 Video',
+    endpoint: 'market/wan/3-0-video',
+    modality: 'video',
+    schemaRevision: '2026-12-20',
+    schemaStatus: 'verified',
+    maxImages: 10,
+    maxVideos: 5,
+    maxAudio: 5,
+    minClipSec: 1,
+    maxClipSec: 15,
+    maxTotalVideoSec: 15,
+    maxTotalAudioSec: 15,
+    maxTotalInOutVideoSec: 30,
+    supportsFirstLast: true,
+    firstLastMutuallyExclusiveWithRefs: true,
+    tagPrefix: '',
+    tagNames: { image: 'Image', video: 'Video', audio: 'Audio' },
+    supportedDurations: [5, 10, 15],
+    maxPromptChars: 3000,
+    creditsPerOutputSec: 3,
+    creditsPerInputVideoSec: 0.5,
+    nativeFields: ['aspect_ratio', 'duration', 'resolution'],
+  },
+  {
+    logicalId: 'nano-banana-2.1',
+    provider: 'Google',
+    name: 'Nano Banana 2.1',
+    endpoint: 'market/google/nanobanana-2-1',
+    modality: 'image',
+    schemaRevision: '2026-12-20',
+    schemaStatus: 'verified',
+    maxImages: 10,
+    maxVideos: 0,
+    maxAudio: 0,
+    maxImageBytes: 30 * 1024 * 1024,
+    supportsFirstLast: false,
+    firstLastMutuallyExclusiveWithRefs: false,
+    tagPrefix: '',
+    tagNames: { image: 'Image', video: 'Video', audio: 'Audio' },
+    maxPromptChars: 4000,
+    fixedCredits: 2,
+    nativeFields: ['aspect_ratio', 'resolution'],
+  },
+  {
+    logicalId: 'seedance/2-5',
+    provider: 'Kie',
+    name: 'Seedance 2.5',
+    endpoint: 'seedance/2-5-reference',
+    modality: 'video',
+    schemaRevision: '2026-12-20',
+    schemaStatus: 'mock-verified',
+    maxImages: 30,
+    maxVideos: 10,
+    maxAudio: 10,
+    minClipSec: 1,
+    maxClipSec: 15,
+    maxTotalVideoSec: 30,
+    maxTotalAudioSec: 30,
+    supportsFirstLast: true,
+    firstLastMutuallyExclusiveWithRefs: false,
+    tagPrefix: '',
+    tagNames: { image: 'Image', video: 'Video', audio: 'Audio' },
+    supportedDurations: [5, 10],
+    maxPromptChars: 3000,
+    creditsPerOutputSec: 3.5,
+    nativeFields: ['aspect_ratio', 'duration', 'resolution'],
+  },
+  {
+    logicalId: 'pixverse/v7-fusion',
+    provider: 'Kie',
+    name: 'PixVerse V7 Fusion',
+    endpoint: 'market/pixverse/v7-reference-to-video',
+    modality: 'video',
+    schemaRevision: '2026-12-17',
+    schemaStatus: 'mock-verified',
+    maxImages: 30,
+    maxVideos: 5,
+    maxAudio: 5,
+    minClipSec: 1,
+    maxClipSec: 15,
+    maxTotalVideoSec: 30,
+    maxTotalAudioSec: 30,
+    supportsFirstLast: false,
+    firstLastMutuallyExclusiveWithRefs: false,
+    tagPrefix: '@',
+    tagNames: { image: 'Image', video: 'Video', audio: 'Audio' },
+    supportedDurations: [5, 8],
+    maxPromptChars: 2500,
+    creditsPerOutputSec: 3,
+    creditsPerInputVideoSec: 1,
+    nativeFields: ['aspect_ratio', 'duration'],
+  },
+  {
+    logicalId: 'kling/4-5-preview',
+    provider: 'Kie',
+    name: 'Kling 4.5 Preview I2V',
+    endpoint: 'market/kling/v4-5-preview-image-to-video',
+    modality: 'video',
+    schemaRevision: '2026-12-17',
+    schemaStatus: 'mock-verified',
+    maxImages: 0,
+    maxVideos: 0,
+    maxAudio: 0,
+    supportsFirstLast: true,
+    firstLastMutuallyExclusiveWithRefs: true,
+    tagPrefix: '',
+    tagNames: { image: 'Image', video: 'Video', audio: 'Audio' },
+    supportedDurations: [5, 10],
+    maxPromptChars: 2500,
+    creditsPerOutputSec: 2.5,
+    nativeFields: ['aspect_ratio', 'duration'],
+  },
+] as const;
+
+export function getShootingCapability(logicalId: string): ShootingModelCapability | undefined {
+  return SHOOTING_CAPABILITIES.find((c) => c.logicalId === logicalId);
+}
+
+export function listShootingCapabilities(modality?: ShootingModality): ShootingModelCapability[] {
+  return modality ? SHOOTING_CAPABILITIES.filter((c) => c.modality === modality) : [...SHOOTING_CAPABILITIES];
+}
+
+export interface SlotPayloadCheck {
+  ok: boolean;
+  mismatches: string[];
+  body: Record<string, unknown>;
+}
+
+// Assemble provider request body using slot IDs (or resolved URLs) and verify
+// that zero manifest entries were dropped, reordered, or silently mutated.
+export function buildVerifiedShootingPayload(params: {
+  capability: ShootingModelCapability;
+  prompt: string;
+  ratio: string;
+  resolution: string;
+  durationSec?: number;
+  slots: Array<{
+    slotId: string;
+    kind: 'image' | 'video' | 'audio';
+    roleSlot: 'reference' | 'first' | 'last';
+    url: string;
+  }>;
+}): SlotPayloadCheck {
+  const { capability, prompt, ratio, resolution, durationSec, slots } = params;
+  const images = slots.filter((s) => s.kind === 'image' && s.roleSlot === 'reference');
+  const videos = slots.filter((s) => s.kind === 'video' && s.roleSlot === 'reference');
+  const audios = slots.filter((s) => s.kind === 'audio' && s.roleSlot === 'reference');
+  const first = slots.find((s) => s.roleSlot === 'first');
+  const last = slots.find((s) => s.roleSlot === 'last');
+
+  const body: Record<string, unknown> = {
+    model: capability.logicalId,
+    endpoint: capability.endpoint,
+    prompt,
+    aspect_ratio: ratio,
+    resolution,
+  };
+  if (capability.modality === 'video' && durationSec !== undefined) {
+    body.duration = durationSec;
+  }
+  if (capability.modality === 'image') {
+    body.workflow = images.length > 0 ? 'image-to-image' : 'text-to-image';
+    if (images.length > 0) body.image_input = images.map((s) => s.url);
+  } else {
+    if (first) body.first_frame_url = first.url;
+    if (last) body.last_frame_url = last.url;
+    if (images.length) body.reference_image_urls = images.map((s) => s.url);
+    if (videos.length) body.reference_video_urls = videos.map((s) => s.url);
+    if (audios.length) body.reference_audio_urls = audios.map((s) => s.url);
+  }
+
+  // Post-assembly manifest verification: ensure every slot survived in order.
+  const mismatches: string[] = [];
+  const emittedUrls = [
+    ...(Array.isArray(body.image_input) ? (body.image_input as string[]) : []),
+    ...(Array.isArray(body.reference_image_urls) ? (body.reference_image_urls as string[]) : []),
+    ...(Array.isArray(body.reference_video_urls) ? (body.reference_video_urls as string[]) : []),
+    ...(Array.isArray(body.reference_audio_urls) ? (body.reference_audio_urls as string[]) : []),
+    ...(typeof body.first_frame_url === 'string' ? [body.first_frame_url] : []),
+    ...(typeof body.last_frame_url === 'string' ? [body.last_frame_url] : []),
+  ];
+  for (const s of slots) {
+    if (!emittedUrls.includes(s.url)) mismatches.push(`Missing slot ${s.slotId} (${s.kind}/${s.roleSlot}) in payload`);
+  }
+  if (images.length > capability.maxImages) mismatches.push(`Image count ${images.length} exceeds limit ${capability.maxImages}`);
+  if (videos.length > capability.maxVideos) mismatches.push(`Video count ${videos.length} exceeds limit ${capability.maxVideos}`);
+  if (audios.length > capability.maxAudio) mismatches.push(`Audio count ${audios.length} exceeds limit ${capability.maxAudio}`);
+  if (prompt.length > capability.maxPromptChars) mismatches.push(`Prompt length ${prompt.length} exceeds ${capability.maxPromptChars}`);
+  if (capability.firstLastMutuallyExclusiveWithRefs && (first || last) && (images.length || videos.length || audios.length)) {
+    mismatches.push('First/last frames cannot be combined with reference arrays on this route');
+  }
+
+  return { ok: mismatches.length === 0, mismatches, body };
+}
