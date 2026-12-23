@@ -213,19 +213,22 @@ fn action(a: &AppHandle, id: &str) -> ResultT {
             }
             if id=="lan"&&!confirm("Allow full workspace access on a trusted private network? HTTP is unencrypted. Share the code only with trusted editors. LAN access turns off when the server stops."){return Ok(())}
             let v = request(a, if id == "lan" { "on" } else { "status" })?;
-            let url = format!("http://{}/", v["host"].as_str().ok_or("LAN unavailable")?);
-            let mut copy = Command::new("/usr/bin/pbcopy")
-                .stdin(Stdio::piped())
-                .spawn()?;
-            copy.stdin.take().unwrap().write_all(url.as_bytes())?;
-            copy.wait()?;
-            MessageDialog::new()
-                .set_title("Network URL copied")
-                .set_description(format!(
-                    "{url}\nAccess code   {}",
-                    v["password"].as_str().unwrap_or("")
-                ))
-                .show();
+            let pair_url = v["pairUrl"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+                .or_else(|| v["host"].as_str().filter(|s| !s.is_empty()).map(|h| format!("http://{h}/")));
+            if let Some(url) = pair_url {
+                let mut copy = Command::new("/usr/bin/pbcopy")
+                    .stdin(Stdio::piped())
+                    .spawn()?;
+                copy.stdin.take().unwrap().write_all(url.as_bytes())?;
+                copy.wait()?;
+            }
+            open(a)?;
+            if let Some(w) = a.get_webview_window("main") {
+                let _ = w.eval("window.__MEDIAKIE_OPEN_QR__=true;window.dispatchEvent(new CustomEvent('mediakie:open-qr'));");
+            }
         }
         "stop" | "restart" | "quit" => {
             if !safe(a) {
@@ -275,7 +278,7 @@ pub fn setup(
         auto: check("login", "Start Server at Login")?,
         status: item("status", "Server running")?,
         lan: check("lan", "Local Network Access")?,
-        copy: item("copy", "Copy Network URL & Show Code")?,
+        copy: item("copy", "Show Mobile QR Code & URL")?,
         stop: item("stop", "Stop Server…")?,
         restart: item("restart", "Restart Server…")?,
     };

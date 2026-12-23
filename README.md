@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.15.1`
+Current version: `2.15.2`
 
 ## What is included
 
@@ -130,6 +130,9 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.15.2 — 2026-12-24
+- **Menu Bar QR Code Integration**: Updated the macOS Menu Bar item to **Show Mobile QR Code & URL** so enabling Local Network Access or clicking it immediately pops open the scannable QR Code modal and copies the direct auto-pair link; also added the **QR** button to the global top bar across all views.
 
 ### 2.15.1 — 2026-12-24
 - **Mobile / LAN QR Code Auto-Pairing & 403 Fix**: Added a **QR** button in the desktop top bar (`MobileAccessModal`) to toggle Local Network Access and display an ISO QR code (`http://<lan-ip>:48362/pair/<code>`) for 1-scan instant login on iPhone, iPad, or other LAN devices without typing the code. Fixed false 403 Forbidden errors by binding all private IPv4 interfaces (Wi-Fi/Ethernet/Tailscale), using `SameSite=Lax` for QR redirects, and redirecting unauthenticated browser pages cleanly to the pairing screen.

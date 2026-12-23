@@ -25,6 +25,7 @@ import {imageDestination, imageInputRole, type ImageInputRole} from './models/im
 import { AudioWorkspace } from './components/AudioWorkspace';
 import { ActivityLog } from './components/ActivityLog';
 import { SettingsModal } from './components/SettingsModal';
+import { MobileAccessModal } from './components/MobileAccessModal';
 import { GenerationLog, AIModel, Project } from './types';
 import {useModelManager,enabledModels,modelIsEnabled} from './models/modelManager';
 import { MODEL_REGISTRY as SUPPORTED_MODELS, resolveModel, parametersFor } from './models/registry';
@@ -220,6 +221,17 @@ export default function App() {
   const [loadedProjectId, setLoadedProjectId] = useState<string | null>(null);
   const [logs, setLogs] = useState<GenerationLog[]>([]);
   const [showSettings, setShowSettings] = useState(false);
+  const [showMobileQr, setShowMobileQr] = useState(false);
+  const isDesktopApp = typeof window !== 'undefined' && Boolean((window as any).__MEDIAKIE_DESKTOP__);
+  useEffect(() => {
+    if ((window as any).__MEDIAKIE_OPEN_QR__) {
+      (window as any).__MEDIAKIE_OPEN_QR__ = false;
+      setShowMobileQr(true);
+    }
+    const onOpenQr = () => setShowMobileQr(true);
+    window.addEventListener('mediakie:open-qr', onOpenQr);
+    return () => window.removeEventListener('mediakie:open-qr', onOpenQr);
+  }, []);
   const [catalogPending,setCatalogPending]=useState<number|null>(null);
   useEffect(()=>{
     let active=true;
@@ -1612,6 +1624,17 @@ export default function App() {
                 <span className={`h-1.5 w-1.5 rounded-full ${hasGeneratingLogs ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400/70'}`} />
                 <span>Jobs · {activeJobCount}</span>
               </button>
+              {isDesktopApp && (
+                <button
+                  type="button"
+                  onClick={() => setShowMobileQr(true)}
+                  aria-label="Connect mobile via QR code"
+                  title="Connect Mobile / LAN (QR Code)"
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-teal-500/40 bg-teal-500/10 px-2 text-xs font-medium text-teal-200 hover:bg-teal-500/20"
+                >
+                  <span>QR</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setShowSettings(true)}
@@ -1872,6 +1895,7 @@ export default function App() {
           {inspected.mediaUrl && inspected.type === 'image' && <button className="rounded bg-violet-500/20 px-3 py-2 text-violet-200" onClick={() => {setTransferImage(inspected.mediaUrl!); setInspected(null);}}>Send image to model…</button>}
         </div>
       </div>}
+      {showMobileQr && <MobileAccessModal onClose={() => setShowMobileQr(false)} />}
       <SettingsModal
         isOpen={showSettings}
         autoplayVideos={autoplayVideos}
