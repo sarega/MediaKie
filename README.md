@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.14.0`
+Current version: `2.14.1`
 
 ## What is included
 
@@ -130,6 +130,11 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.14.1 — 2026-12-24
+- **2K (`1440p`) & 4K (`2160p`) Sequence & Export**: Added `1440p (2K)` and `2160p (4K)` resolutions across Sequence settings, validation, and FFmpeg Export (`16:9`, `9:16`, `1:1`).
+- **Per-Clip AI Upscale, Split-Screen Wipe Compare, Approve & Rollback**: Upscale selected video/image clips via Topaz (`video/upscale` / `topaz/image-upscale`), compare Original vs Upscaled directly on the Preview Canvas with a draggable split-screen wipe divider, approve & replace non-destructively (preserving trims, fades, keyframes, color, audio, and transitions), display distinct `4K ✨` / `2K ✨` / `Review` badges on the timeline, and roll back or re-apply cached upscales anytime.
+- **Smart Low-Resolution Export Warning**: Before exporting, warns when timeline clips are lower resolution than the target export resolution, letting you select & upscale them first or export keeping the originals.
 
 ### 2.14.0 — 2026-12-24
 - **P4 Zero-Render Metal GPU Compositor**: Multi-layer playback (up to 8 video lanes + alpha PNG/still images, timeline gaps, portrait/rotated `preferredTransform` video, piecewise-linear keyframes, camera motion, full color grading `temperature/tint/hue/sharpen/vignette/grain`, and native AppKit/CoreGraphics Thai Titles matching Export) plays live on Metal GPU with zero FFmpeg renders (`jobCount: 0`). Keeps `AVPlayerLayer` alive for flash-free cuts/trims/moves and adds instant `<16 ms` in-place `style` updates.

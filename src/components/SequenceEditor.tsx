@@ -5,6 +5,20 @@ import {MacMonitor} from './MacMonitor';
 import {inspectCadence,timelineRates} from '../models/timelineClock';
 import {PREVIEW_QUALITIES, normalizePreviewQuality, type PreviewQuality} from '../models/previewQuality';
 import {supportsDropFrame} from '../models/timebase';
+import {
+  SEQUENCE_RESOLUTIONS,
+  approveClipUpscale,
+  clipSourceShortSide,
+  discardClipUpscale,
+  reapplyClipUpscale,
+  resolutionLabel,
+  resolutionOptionLabel,
+  revertClipUpscale,
+  stageClipUpscaleReview,
+  upscaleApiParamFor,
+  type UpscaleTargetResolution,
+} from '../models/clipUpscale';
+import {UpscaleCompareCanvas} from './UpscaleCompareCanvas';
 import {nativeLiveSegments} from '../models/macMonitor';
 import {DirectMonitor} from './DirectMonitor';
 import {directPlaybackPlan} from '../models/directPlayback';
@@ -87,6 +101,7 @@ type Props = {
   onAppendApproved?: () => void;
   exporting?:boolean;
   shortcutsActive?:boolean;
+  externalSelection?:{ids:string[];nonce:number}|null;
   editorActive?:boolean;
   headerSlot?: HTMLElement | null;
   onFlushSave?: () => Promise<ProductionLibrary | undefined>;
@@ -99,7 +114,7 @@ const field = 'rounded-lg border border-neutral-700/80 bg-neutral-950 px-2 py-1.
 const button = 'inline-flex items-center justify-center gap-1 rounded-lg border border-neutral-700/80 bg-neutral-900/90 px-2 py-1.5 text-xs text-neutral-200 hover:bg-neutral-800 disabled:opacity-40';
 const iconBtn = 'inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-300 hover:bg-neutral-800 hover:text-white disabled:opacity-35';
 
-export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],projectId,revision,assets,sequence,onChange,onAssetsChanged,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive=true,headerSlot,logs=[],onGenerate}:Props) {
+export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],projectId,revision,assets,sequence,onChange,onAssetsChanged,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive=true,externalSelection=null,headerSlot,logs=[],onGenerate}:Props) {
   const [libraryOpen,setLibraryOpen]=useState(()=>{try{return localStorage.getItem('mediakie-editor-library-collapsed')!=='1';}catch{return true;}});
   const [outputOpen,setOutputOpen]=useState(false);
   const [moreOpen,setMoreOpen]=useState(false);
@@ -182,6 +197,68 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const [backgroundPreview,setBackgroundPreview]=useState(()=>{try{return localStorage.getItem('mediakie-background-preview')!=='0';}catch{return true;}});
   const [previewQuality,setPreviewQuality]=useState<PreviewQuality>(()=>{try{return normalizePreviewQuality(localStorage.getItem('mediakie-preview-quality'));}catch{return 'auto';}});
   const selectPreviewQuality=(q:PreviewQuality)=>{setPreviewQuality(q);try{localStorage.setItem('mediakie-preview-quality',q);}catch{}};
+  const [compareClipId,setCompareClipId]=useState<string|null>(null);
+  const [upscaleTarget,setUpscaleTarget]=useState<UpscaleTargetResolution>('2160p');
+  const [upscaleJobs,setUpscaleJobs]=useState<Record<string,{requestId:string;model:string;resolution:UpscaleTargetResolution;status:'upscaling'|'failed';error?:string}>>({});
+  const handledUpscaleRequests=useRef(new Set<string>());
+  useEffect(()=>{
+    if(!externalSelection?.ids.length)return;
+    setSelectedIds(externalSelection.ids);
+    setInspectorOpen(true);
+    setRightPanelMode('inspector');
+    setEditNotice(`Selected ${externalSelection.ids.length} clip${externalSelection.ids.length===1?'':'s'} below ${resolutionLabel(sequence.resolution)} for upscaling.`);
+  },[externalSelection?.nonce]);
+  const startClipUpscale=async(clip:SequenceClip,asset:ProductionAsset,target:UpscaleTargetResolution)=>{
+    if(!onGenerate||clip.locked||(asset.kind!=='video'&&asset.kind!=='image'))return;
+    const requestId='upscale-'+createLocalId();
+    const model=asset.kind==='video'?'video/upscale':'topaz/image-upscale';
+    setUpscaleJobs(old=>({...old,[clip.id]:{requestId,model,resolution:target,status:'upscaling'}}));
+    setEditNotice(`Upscaling ${asset.name} → ${resolutionLabel(target)} (${model})…`);
+    const params=asset.kind==='video'
+      ?{model,video_url:asset.url,resolution:upscaleApiParamFor(target),requestId}
+      :{model,image_url:asset.url,upscale_factor:target==='2160p'?'4':'2',requestId};
+    try{
+      await onGenerate('',undefined,undefined,params);
+    }catch(e:any){
+      setUpscaleJobs(old=>({...old,[clip.id]:{requestId,model,resolution:target,status:'failed',error:e?.message||'Upscale failed'}}));
+    }
+  };
+  useEffect(()=>{
+    type UpscaleJob={requestId:string;model:string;resolution:UpscaleTargetResolution;status:'upscaling'|'failed';error?:string};
+    const pendingEntries=(Object.entries(upscaleJobs) as [string,UpscaleJob][]).filter(([,j])=>j.status==='upscaling');
+    if(!pendingEntries.length||!logs.length)return;
+    for(const [clipId,job] of pendingEntries){
+      const match=logs.find(l=>l.settingsSnapshot?.requestId===job.requestId||l.id===job.requestId);
+      if(!match)continue;
+      if(match.status==='failed'){
+        setUpscaleJobs(old=>({...old,[clipId]:{...job,status:'failed',error:match.error||'Upscale failed'}}));
+        continue;
+      }
+      const url=match.mediaUrl||match.mediaUrls?.[0];
+      if(match.status==='success'&&url&&!handledUpscaleRequests.current.has(job.requestId)){
+        handledUpscaleRequests.current.add(job.requestId);
+        void (async()=>{
+          try{
+            const res=await fetch(`/api/projects/${encodeURIComponent(projectId)}/assets/import-url`,{
+              method:'POST',
+              headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({url,name:`Upscaled ${resolutionLabel(job.resolution)}`,role:job.model.includes('image')?'image':'video',source:'generated',revision}),
+            });
+            if(!res.ok)throw new Error('Failed to import upscaled asset');
+            const body=await res.json();
+            const imported:ProductionAsset|undefined=body.asset||body.assets?.at(-1);
+            if(body.assets&&body.revision!==undefined)onAssetsChanged?.(body);
+            if(!imported)throw new Error('Missing imported upscale asset');
+            commit(stageClipUpscaleReview(sequence,clipId,imported.id,job.model,job.resolution));
+            setUpscaleJobs(old=>{const next={...old};delete next[clipId];return next;});
+            setEditNotice(`Upscale ready (${resolutionLabel(job.resolution)}). Click Review to wipe-compare & approve.`);
+          }catch(e:any){
+            setUpscaleJobs(old=>({...old,[clipId]:{...job,status:'failed',error:e?.message||'Import failed'}}));
+          }
+        })();
+      }
+    }
+  },[logs,upscaleJobs,projectId,revision,sequence]);
   const [playing,setPlaying]=useState(false);
   useEffect(()=>{if(playing)return;const timer=setTimeout(()=>setSettledPlayhead(playhead),100);return()=>clearTimeout(timer);},[playhead,playing]);
   const [previewMode,setPreviewMode] = useState<'source'|'timeline'>('timeline');
@@ -1797,6 +1874,70 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         onChange={event=>patch(selected,trimClip(selected,edge,Number(event.target.value),preview?.metadata.duration||selected.end,sequence.fps))}/></label>)}
       {selectedIndex>0&&preview?.kind==='video'&&<div className="border-t border-neutral-800/80 pt-2 text-xs"><div className="flex items-center justify-between gap-2"><span className="text-neutral-300">Auto Match Previous Clip</span><ToggleSwitch label="Auto Match Previous Clip" disabled={selected.locked} checked={selected.matchPrevious!==false} onChange={matchPrevious=>patch(selected,{matchPrevious})}/></div><span className="mt-1 block text-[11px] text-neutral-500">Applies to Play Timeline and Export when cut frames match.</span></div>}
     </div>
+    {!selectedAudio&&preview&&(preview.kind==='video'||preview.kind==='image')&&(()=>{
+      const u=selected.upscale;
+      const activeJob=upscaleJobs[selected.id];
+      const srcH=clipSourceShortSide(preview);
+      const origAsset=u?assets.find(a=>a.id===u.originalAssetId):undefined;
+      const upAsset=u?assets.find(a=>a.id===u.upscaledAssetId):undefined;
+      const canCompare=Boolean(u&&origAsset&&upAsset);
+      return <div data-testid="clip-upscale-card" className="space-y-2 rounded-lg border border-emerald-500/25 bg-emerald-950/15 p-2.5 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <h4 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300"><Sparkles size={12}/>AI Upscale (Topaz)</h4>
+          <span className="rounded bg-neutral-900 px-1.5 py-0.5 font-mono text-[10px] text-neutral-300">{srcH?`${srcH}p`:'Unknown'}</span>
+        </div>
+        {u?.status==='approved'&&<div className="flex items-center justify-between rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[11px] text-emerald-200">
+          <span>Approved · {resolutionLabel(u.resolution)} ✨</span>
+          <span className="font-mono text-[10px] text-emerald-300/80">{u.model.split('/').pop()}</span>
+        </div>}
+        {u?.status==='pending'&&<div className="rounded-md border border-cyan-400/50 bg-cyan-500/15 px-2 py-1 text-[11px] text-cyan-100">
+          Ready to review ({resolutionLabel(u.resolution)}). Compare before replacing.
+        </div>}
+        {u?.status==='reverted'&&<div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-200">
+          Reverted to original · {resolutionLabel(u.resolution)} cached
+        </div>}
+        {activeJob?.status==='upscaling'&&<div className="rounded-md border border-amber-400/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-200 animate-pulse">
+          Upscaling to {resolutionLabel(activeJob.resolution)}…
+        </div>}
+        {activeJob?.status==='failed'&&<div className="rounded-md border border-red-500/40 bg-red-500/10 px-2 py-1 text-[11px] text-red-200">
+          {activeJob.error||'Upscale failed'}
+        </div>}
+        <div className="grid grid-cols-3 gap-1" role="group" aria-label="Upscale target resolution">
+          {(['1080p','1440p','2160p'] as const).map(res=><button key={res} type="button" aria-pressed={upscaleTarget===res} onClick={()=>setUpscaleTarget(res)}
+            className={`rounded border px-1.5 py-1 text-[11px] font-medium ${upscaleTarget===res?'border-emerald-400 bg-emerald-500/25 text-emerald-100':'border-neutral-700 bg-neutral-900/70 text-neutral-300 hover:border-neutral-600'}`}>{resolutionLabel(res)}</button>)}
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          <button type="button" data-testid="clip-upscale-btn" disabled={!onGenerate||selected.locked||activeJob?.status==='upscaling'}
+            onClick={()=>void startClipUpscale(selected,preview,upscaleTarget)}
+            className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 font-semibold text-white hover:bg-emerald-500 disabled:opacity-40">
+            <Sparkles size={12}/>{activeJob?.status==='upscaling'?'Upscaling…':`Upscale → ${resolutionLabel(upscaleTarget)}`}
+          </button>
+          {canCompare&&<button type="button" data-testid="clip-compare-wipe-btn"
+            onClick={()=>{player.current?.pause();setPlaying(false);setCompareClipId(selected.id);}}
+            className="inline-flex items-center justify-center gap-1 rounded-lg border border-cyan-400/60 bg-cyan-500/15 px-2.5 py-1.5 font-medium text-cyan-100 hover:bg-cyan-500/25">
+            Compare Wipe
+          </button>}
+        </div>
+        {u?.status==='pending'&&<div className="flex gap-1.5">
+          <button type="button" data-testid="clip-approve-upscale-btn" onClick={()=>{commit(approveClipUpscale(sequence,selected.id));setCompareClipId(null);setEditNotice(`Approved ${resolutionLabel(u.resolution)} upscale on timeline.`);}}
+            className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2 py-1 font-semibold text-white hover:bg-emerald-500">Approve &amp; Replace</button>
+          <button type="button" data-testid="clip-discard-upscale-btn" onClick={()=>{commit(discardClipUpscale(sequence,selected.id));setCompareClipId(null);}}
+            className="inline-flex items-center justify-center rounded-lg border border-neutral-700 bg-neutral-800 px-2 py-1 text-neutral-300 hover:text-white">Discard</button>
+        </div>}
+        {u?.status==='approved'&&<button type="button" data-testid="clip-rollback-upscale-btn" onClick={()=>{commit(revertClipUpscale(sequence,selected.id));setCompareClipId(null);setEditNotice('Rolled back clip to original resolution.');}}
+          className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-amber-500/50 bg-amber-500/15 px-2 py-1 font-medium text-amber-200 hover:bg-amber-500/25">
+          Rollback to Original
+        </button>}
+        {u?.status==='reverted'&&<div className="flex gap-1.5">
+          <button type="button" data-testid="clip-reapply-upscale-btn" onClick={()=>{commit(reapplyClipUpscale(sequence,selected.id));setEditNotice(`Re-applied cached ${resolutionLabel(u.resolution)} upscale.`);}}
+            className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-emerald-400/60 bg-emerald-500/20 px-2 py-1 font-medium text-emerald-100 hover:bg-emerald-500/30">
+            Re-apply {resolutionLabel(u.resolution)} (Cached)
+          </button>
+          <button type="button" onClick={()=>{commit(discardClipUpscale(sequence,selected.id));setCompareClipId(null);}}
+            className="inline-flex items-center justify-center rounded-lg border border-neutral-700 bg-neutral-800 px-2 py-1 text-neutral-300 hover:text-white">Clear</button>
+        </div>}
+      </div>;
+    })()}
     <div className="rounded-lg border border-neutral-800/80 bg-neutral-950/50 p-2.5">{sourceDetails}</div>
     <div className="flex flex-wrap gap-1.5">{selectedIndex>=0&&<><button type="button" className={button} disabled={selectedIndex===0} onClick={()=>move(selectedIndex,-1)} aria-label="Move clip up">↑</button><button type="button" className={button} disabled={selectedIndex===sequence.clips.length-1} onClick={()=>move(selectedIndex,1)} aria-label="Move clip down">↓</button><button type="button" className={button} onClick={()=>seek(sequenceLayout(sequence.clips,sequence.fps)[selectedIndex].offset)}>Go to start</button></>}
       <button type="button" className={`${button} ml-auto border-red-500/30 text-red-300 hover:bg-red-500/15`} disabled={selected.locked} onClick={remove}>Remove</button>
@@ -1932,7 +2073,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
             {['16:9','9:16','1:1'].map(value=><option key={value}>{value}</option>)}
           </select></label>
           <label className="text-xs text-neutral-300">Resolution <select className={`${field} mt-1 w-full`} value={sequence.resolution} onChange={e=>commit({...sequence,resolution:e.target.value as Sequence['resolution']})}>
-            {['720p','1080p'].map(value=><option key={value}>{value}</option>)}
+            {SEQUENCE_RESOLUTIONS.map(value=><option key={value} value={value}>{resolutionOptionLabel(value)}</option>)}
           </select></label>
           <label className="text-xs text-neutral-300">FPS <select className={`${field} mt-1 w-full`} value={sequence.fps} onChange={e=>{
             const fps=Number(e.target.value) as Sequence['fps'];
@@ -2172,7 +2313,24 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     {/* Center Monitor + Transport Bar */}
     <section ref={previewPanel} data-testid="editor-preview-panel" aria-label={previewFullscreen?'Full screen timeline preview':'Timeline preview'} className={previewFullscreen?'fixed inset-0 z-[100] flex h-full w-full flex-col bg-black p-2':'flex min-h-0 min-w-0 flex-1 flex-col gap-1.5'} style={!previewFullscreen&&panelLayout.stacked?{height:panelLayout.upperHeight,flex:'none'}:undefined}>
       <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-neutral-800/90 bg-black">
-        {shooting&&!libraryPreview?refs.monitor:libraryPreview?<div className="flex h-full min-h-0 w-full flex-col" data-testid="library-source-preview"><div className="flex items-center justify-between gap-2 bg-neutral-900 px-3 py-1.5 text-xs"><span className="truncate font-medium">Source · {libraryPreview.name}</span><button type="button" className={button} onClick={()=>{setLibraryPreview(null);setPreviewMode('timeline');}}>Back to timeline</button></div>{libraryPreview.kind==='image'?<img src={libraryPreview.url} alt={libraryPreview.name} className="min-h-0 w-full flex-1 object-contain"/>:libraryPreview.kind==='audio'?<audio key={libraryPreview.id} src={libraryPreview.url} controls className="m-auto w-full max-w-md"/>:<video key={libraryPreview.id} src={libraryPreview.url} controls playsInline preload="metadata" className="min-h-0 w-full flex-1 object-contain" onError={()=>setPreviewError('Cannot play this source. Check that the media file is available.')}/>}</div>:previewMode==='timeline' ? nativeProxy&&!canvasEditMode?<MacMonitor mixer={mixer} rendered recipe={nativeProxyRecipe} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={playhead} duration={proxyDuration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={fallbackPlayback}/>:native&&!canvasEditMode?<MacMonitor mixer={activeTrimPreview?undefined:mixer} gains={liveGains} fullscreen={previewFullscreen} quality={previewQuality} recipe={audioOnly?'[]':activeTrimPreview?.recipe??liveRecipe} titles={audioOnly||activeTrimPreview?undefined:liveTitles} pictureDuration={audioOnly?0:activeTrimPreview?.duration??pictureDuration} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={playhead} duration={activeTrimPreview?.duration??duration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={fallbackPlayback}/>:direct&&!canvasEditMode?<DirectMonitor layers={matched.layers} time={playhead} playing={playing} fps={sequence.fps} duration={duration} ratio={sequence.ratio} tick={setPlayhead} end={()=>setPlaying(false)} fail={reason=>{setPlaying(false);setDirectFailure(reason);}}/>:(readyPreview&&!canvasEditMode)?<div className="relative h-full min-h-0 w-full">
+        {(()=>{
+          const cmpClip=compareClipId?[...sequence.clips,...(sequence.overlays||[])].find(c=>c.id===compareClipId):undefined;
+          const cmpOrig=cmpClip?.upscale?assets.find(a=>a.id===cmpClip.upscale!.originalAssetId):undefined;
+          const cmpUp=cmpClip?.upscale?assets.find(a=>a.id===cmpClip.upscale!.upscaledAssetId):undefined;
+          if(cmpClip&&cmpClip.upscale&&cmpOrig&&cmpUp){
+            return <UpscaleCompareCanvas
+              original={cmpOrig}
+              upscaled={cmpUp}
+              upscale={cmpClip.upscale}
+              initialTime={cmpClip.start}
+              onApprove={()=>{commit(approveClipUpscale(sequence,cmpClip.id));setCompareClipId(null);setEditNotice(`Approved & replaced clip with ${resolutionLabel(cmpClip.upscale!.resolution)} upscale.`);}}
+              onRevert={()=>{commit(revertClipUpscale(sequence,cmpClip.id));setCompareClipId(null);setEditNotice('Rolled back clip to original resolution.');}}
+              onDiscard={()=>{commit(discardClipUpscale(sequence,cmpClip.id));setCompareClipId(null);}}
+              onClose={()=>setCompareClipId(null)}
+            />;
+          }
+          return null;
+        })() || (shooting&&!libraryPreview?refs.monitor:libraryPreview?<div className="flex h-full min-h-0 w-full flex-col" data-testid="library-source-preview"><div className="flex items-center justify-between gap-2 bg-neutral-900 px-3 py-1.5 text-xs"><span className="truncate font-medium">Source · {libraryPreview.name}</span><button type="button" className={button} onClick={()=>{setLibraryPreview(null);setPreviewMode('timeline');}}>Back to timeline</button></div>{libraryPreview.kind==='image'?<img src={libraryPreview.url} alt={libraryPreview.name} className="min-h-0 w-full flex-1 object-contain"/>:libraryPreview.kind==='audio'?<audio key={libraryPreview.id} src={libraryPreview.url} controls className="m-auto w-full max-w-md"/>:<video key={libraryPreview.id} src={libraryPreview.url} controls playsInline preload="metadata" className="min-h-0 w-full flex-1 object-contain" onError={()=>setPreviewError('Cannot play this source. Check that the media file is available.')}/>}</div>:previewMode==='timeline' ? nativeProxy&&!canvasEditMode?<MacMonitor mixer={mixer} rendered recipe={nativeProxyRecipe} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={playhead} duration={proxyDuration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={fallbackPlayback}/>:native&&!canvasEditMode?<MacMonitor mixer={activeTrimPreview?undefined:mixer} gains={liveGains} fullscreen={previewFullscreen} quality={previewQuality} recipe={audioOnly?'[]':activeTrimPreview?.recipe??liveRecipe} titles={audioOnly||activeTrimPreview?undefined:liveTitles} pictureDuration={audioOnly?0:activeTrimPreview?.duration??pictureDuration} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={playhead} duration={activeTrimPreview?.duration??duration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={fallbackPlayback}/>:direct&&!canvasEditMode?<DirectMonitor layers={matched.layers} time={playhead} playing={playing} fps={sequence.fps} duration={duration} ratio={sequence.ratio} tick={setPlayhead} end={()=>setPlaying(false)} fail={reason=>{setPlaying(false);setDirectFailure(reason);}}/>:(readyPreview&&!canvasEditMode)?<div className="relative h-full min-h-0 w-full">
           <video key={previewJob.id} ref={player} data-testid="sequence-player" className="h-full min-h-0 w-full object-contain" controls={!previewFullscreen} controlsList="nofullscreen" playsInline preload="auto" src={previewJob.url}
           onLoadedMetadata={event=>{const media=event.currentTarget;
             if(player.current!==media||previewInput.current.signature!==previewSignature){media.pause();return;}
@@ -2387,7 +2545,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                   if(event.currentTarget.currentTime<selected.end)return;
                   event.currentTarget.pause();
                 }}/>
-        ) : <p className="p-4 text-xs text-neutral-400">Add a clip from the Library to preview it here.</p>}
+        ) : <p className="p-4 text-xs text-neutral-400">Add a clip from the Library to preview it here.</p>)}
       </div>
 
       {/* Dedicated NLE Transport Bar under Monitor */}
@@ -2778,6 +2936,9 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                         className={`absolute inset-y-2 overflow-hidden rounded-md border px-2 text-left text-xs touch-none ${isBelow?'bg-emerald-950/90 text-emerald-100':'bg-indigo-950/90 text-indigo-100'} ${isSelectedOv?'border-white ring-1 ring-white':isBelow?'border-emerald-500/75':'border-indigo-500/75'} ${ov.locked?'':'cursor-grab active:cursor-grabbing'}`}>
                         <span className="flex items-center gap-1 truncate font-medium">
                           {ov.groupId&&<Link2 size={10} className="shrink-0 text-violet-300" aria-label="Linked"/>}{ov.locked?'🔒 ':''}{(ov.muted||!isTrackAudible(trackKey,sequence.trackStates))&&<VolumeX size={11} className="shrink-0 text-amber-300"/>}{hasClipColor(ov.color)&&<Palette size={10} className="shrink-0 text-amber-300" aria-label="Color graded"/>}
+                          {upscaleJobs[ov.id]?.status==='upscaling'&&<span className="shrink-0 rounded bg-amber-500/80 px-1 text-[9px] font-bold text-neutral-950 animate-pulse">Upscaling…</span>}
+                          {ov.upscale?.status==='pending'&&<span role="button" tabIndex={0} data-testid="timeline-upscale-review" onClick={e=>{e.stopPropagation();select(ov.id);player.current?.pause();setPlaying(false);setCompareClipId(ov.id);}} className="shrink-0 cursor-pointer rounded bg-cyan-400 px-1 text-[9px] font-bold text-neutral-950 hover:bg-cyan-300">Review {resolutionLabel(ov.upscale.resolution)}</span>}
+                          {ov.upscale?.status==='approved'&&<span data-testid="timeline-upscale-badge" className="shrink-0 rounded bg-emerald-400/90 px-1 text-[9px] font-bold text-neutral-950">{resolutionLabel(ov.upscale.resolution)} ✨</span>}
                           <span className="truncate">{asset?.name||trackKey}{(ov.opacity??1)<1?` · ${Math.round((ov.opacity??1)*100)}%`:''}{!ov.muted&&ov.volume!==1?` · 🔊${Math.round(ov.volume*100)}%`:''}</span>
                         </span>
                       </button>
@@ -2867,9 +3028,9 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                         onLostPointerCapture={()=>{v1DragStart.current=null;setV1Drag(null);multiDragStart.current=null;setMultiDrag(null);setSnapGuideTime(null);}}
                         onClick={e=>{if(v1DragStart.current?.moved||multiDragStart.current?.moved){e.stopPropagation();return;}setSelectedGapId(null);select(clip.id,e);const frame=(e.target as HTMLElement).closest<HTMLElement>('[data-frame-time]');if(frame&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey){player.current?.pause();seek(Number(frame.dataset.frameTime));}}} aria-label={`Select clip ${index+1}: ${asset?.name||'Unavailable media'}`}
                         aria-current={timelineFrame?.clip.id===clip.id?'time':undefined}
-                        className={`absolute inset-y-2 overflow-hidden rounded-md border bg-teal-950 text-left touch-none ${isSelectedV1?'border-white ring-1 ring-white':'border-teal-700/80'} ${clip.locked?'':'cursor-grab active:cursor-grabbing'}`}
+                        className={`absolute inset-y-2 overflow-hidden rounded-md border bg-teal-950 text-left touch-none ${isSelectedV1?'border-white ring-1 ring-white':clip.upscale?.status==='approved'?'border-emerald-400 ring-1 ring-emerald-400/40':clip.upscale?.status==='pending'?'border-cyan-400 ring-1 ring-cyan-400/40':'border-teal-700/80'} ${clip.locked?'':'cursor-grab active:cursor-grabbing'}`}
                         style={{left:displayOffset*zoom,width:Math.max(1,span*zoom-2)}}>
-                        <span className="absolute inset-x-0 top-0 z-10 flex items-center gap-1 truncate bg-teal-900/95 px-2 py-0.5 text-[11px] font-medium text-teal-50">{clip.groupId&&<Link2 size={10} className="shrink-0 text-violet-300" aria-label="Linked"/>}{clip.locked?'🔒 ':''}{(clip.muted||!isTrackAudible('V1',sequence.trackStates))&&<VolumeX size={11} className="shrink-0 text-amber-300" aria-label="Muted"/>}{hasClipColor(clip.color)&&<Palette size={10} className="shrink-0 text-amber-300" aria-label="Color graded"/>}<span className="truncate">{index+1}. {asset?.name||'Unavailable asset'}{clipSpeed(clip)!==1?` · ${clipSpeed(clip)}×`:''}{(clip.scale??1)!==1?` · ${Math.round((clip.scale??1)*100)}%`:''}{!clip.muted&&clip.volume!==1?` · 🔊${Math.round(clip.volume*100)}%`:''}{clip.flipX?' · ↔':''}{clip.flipY?' · ↕':''}</span></span>
+                        <span className={`absolute inset-x-0 top-0 z-10 flex items-center gap-1 truncate px-2 py-0.5 text-[11px] font-medium ${clip.upscale?.status==='approved'?'bg-emerald-900/95 text-emerald-50':'bg-teal-900/95 text-teal-50'}`}>{clip.groupId&&<Link2 size={10} className="shrink-0 text-violet-300" aria-label="Linked"/>}{clip.locked?'🔒 ':''}{(clip.muted||!isTrackAudible('V1',sequence.trackStates))&&<VolumeX size={11} className="shrink-0 text-amber-300" aria-label="Muted"/>}{hasClipColor(clip.color)&&<Palette size={10} className="shrink-0 text-amber-300" aria-label="Color graded"/>}{upscaleJobs[clip.id]?.status==='upscaling'&&<span className="shrink-0 rounded bg-amber-400 px-1 text-[9px] font-bold text-neutral-950 animate-pulse">Upscaling…</span>}{clip.upscale?.status==='pending'&&<span role="button" tabIndex={0} data-testid="timeline-upscale-review" onClick={e=>{e.stopPropagation();select(clip.id);player.current?.pause();setPlaying(false);setCompareClipId(clip.id);}} className="shrink-0 cursor-pointer rounded bg-cyan-400 px-1 text-[9px] font-bold text-neutral-950 hover:bg-cyan-300">Review {resolutionLabel(clip.upscale.resolution)}</span>}{clip.upscale?.status==='approved'&&<span data-testid="timeline-upscale-badge" className="shrink-0 rounded bg-emerald-400 px-1 text-[9px] font-bold text-neutral-950">{resolutionLabel(clip.upscale.resolution)} ✨</span>}<span className="truncate">{index+1}. {asset?.name||'Unavailable asset'}{clipSpeed(clip)!==1?` · ${clipSpeed(clip)}×`:''}{(clip.scale??1)!==1?` · ${Math.round((clip.scale??1)*100)}%`:''}{!clip.muted&&clip.volume!==1?` · 🔊${Math.round(clip.volume*100)}%`:''}{clip.flipX?' · ↔':''}{clip.flipY?' · ↕':''}</span></span>
                         <span className="absolute inset-x-0 bottom-0 top-5 overflow-hidden" data-testid="timeline-filmstrip">
                           {asset&&tiles.map(tile=>{
                             const local=asset.url.startsWith('/library/')||asset.url.startsWith('/projects/')||asset.url.startsWith('/shared-library/');

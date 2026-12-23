@@ -99,10 +99,19 @@ export interface TransformKeyframe {
   x: number;
   y: number;
 }
-export interface SequenceClip {audioPan?:number; id: string; assetId: string; start: number; end: number; offset?: number; volume: number; shotId?: string; locked?: boolean; groupId?: string; matchPrevious?: boolean; speed?: number; flipX?: boolean; flipY?: boolean; muted?: boolean; scale?: number; x?: number; y?: number; fadeIn?: number; fadeOut?: number; transitionIn?: ClipTransition; color?: ClipColor; motion?: ClipMotionType; keyframes?: TransformKeyframe[];}
+export type SequenceResolution = '720p' | '1080p' | '1440p' | '2160p';
+export interface ClipUpscaleInfo {
+  originalAssetId: string;
+  upscaledAssetId: string;
+  model: string;
+  resolution: '1080p' | '1440p' | '2160p';
+  status: 'pending' | 'approved' | 'reverted';
+  approvedAt?: string;
+}
+export interface SequenceClip {audioPan?:number; id: string; assetId: string; start: number; end: number; offset?: number; volume: number; shotId?: string; locked?: boolean; groupId?: string; matchPrevious?: boolean; speed?: number; flipX?: boolean; flipY?: boolean; muted?: boolean; scale?: number; x?: number; y?: number; fadeIn?: number; fadeOut?: number; transitionIn?: ClipTransition; color?: ClipColor; motion?: ClipMotionType; keyframes?: TransformKeyframe[]; upscale?: ClipUpscaleInfo;}
 export interface SequenceOverlay extends SequenceClip {offset: number; track?: number; opacity?: number;}
 export interface SequenceAudio extends SequenceClip {offset: number; muted: boolean; track?: number; eqPreset?: AudioEqPreset;}
-export type ProductionSequence = {binAssetIds?:string[]; shooting?: ShootingPlan; clips: SequenceClip[]; audio: SequenceAudio[]; overlays?: SequenceOverlay[]; titles?: SequenceTitle[]; audioMix?: SequenceAudioMix; ratio: '16:9'|'9:16'|'1:1'; resolution: '720p'|'1080p'; fps: SequenceFps; dropFrame?: boolean; markers?: TimelineMarker[]; audioTrackCount?: number; overlayTrackCount?: number; underlayTrackCount?: number; trackStates?: Record<string, TrackState>;};
+export type ProductionSequence = {binAssetIds?:string[]; shooting?: ShootingPlan; clips: SequenceClip[]; audio: SequenceAudio[]; overlays?: SequenceOverlay[]; titles?: SequenceTitle[]; audioMix?: SequenceAudioMix; ratio: '16:9'|'9:16'|'1:1'; resolution: SequenceResolution; fps: SequenceFps; dropFrame?: boolean; markers?: TimelineMarker[]; audioTrackCount?: number; overlayTrackCount?: number; underlayTrackCount?: number; trackStates?: Record<string, TrackState>;};
 export interface NamedSequence {id: string; name: string; sequence: ProductionSequence;}
 export interface ProductionStudio {
   brief: string; look: string; defaultReferenceAssetIds: string[];

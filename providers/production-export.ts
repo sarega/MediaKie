@@ -125,7 +125,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
   }));
   const render = async (job:ExportJob,saved:Awaited<ReturnType<typeof snapshot>>,temporary:string) => {
     const {studio,assets,files,fingerprints}=saved;const q=studio.sequence;const videoDuration=sequenceDuration(q.clips,q.fps);const total=timelineTotalDuration(q);
-    const size=job.previewKey?(d.scratch&&process.platform==='darwin'?720:360):q.resolution==='1080p'?1080:720;const [width,height]=q.ratio==='9:16'?[size,Math.round(size*16/9)]:q.ratio==='1:1'?[size,size]:[Math.round(size*16/9),size];
+    const size=job.previewKey?(d.scratch&&process.platform==='darwin'?720:360):q.resolution==='2160p'?2160:q.resolution==='1440p'?1440:q.resolution==='1080p'?1080:720;const [width,height]=q.ratio==='9:16'?[size,Math.round(size*16/9)]:q.ratio==='1:1'?[size,size]:[Math.round(size*16/9),size];
     const even=(n:number)=>Math.round(n/2)*2;
     const ffmpeg=await binary('ffmpeg');const ffprobe=await binary('ffprobe');const options={signal:job.controller.signal,timeout:30*60*1000,maxBuffer:2*1024*1024};
     const runFfmpeg = (args: string[], track?: { start: number; end: number; durationSec: number; stage?: string; watchAudio?:boolean }) => new Promise<void>((resolve, reject) => {

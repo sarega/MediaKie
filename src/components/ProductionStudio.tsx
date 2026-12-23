@@ -12,6 +12,7 @@ import {shotRequest,batchEstimate} from '../models/production';
 import {jsonRequest} from '../generation/client';
 import type {GenerationLog, Project} from '../types';
 import {SequenceEditor} from './SequenceEditor';
+import {findLowResolutionClips, resolutionLabel, type LowResClipEntry} from '../models/clipUpscale';
 import {MediaThumbnail} from './MediaThumbnail';
 import {RevealInFinder} from './RevealInFinder';
 import {ArrowDown, ArrowUp, ChevronDown, Film, FolderOpen, PanelLeftOpen, Plus, Save, Settings as SettingsIcon, Sparkles, Trash2, X} from 'lucide-react';
@@ -176,7 +177,16 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     const timer=setTimeout(()=>void act(save),1500);
     return()=>clearTimeout(timer);
   },[editOnly,dirty,studio,data?.revision,error]);
-  const exportSequence = async (delivery=false,profile='standard') => {
+  const [lowResPrompt,setLowResPrompt]=useState<{delivery:boolean;profile:string;items:LowResClipEntry[]}|null>(null);
+  const [externalSelection,setExternalSelection]=useState<{ids:string[];nonce:number}|null>(null);
+  const exportSequence = async (delivery=false,profile='standard',force=false) => {
+    if(!force&&!delivery){
+      const lowRes=findLowResolutionClips(studio.sequence,assets);
+      if(lowRes.length>0){
+        setLowResPrompt({delivery,profile,items:lowRes});
+        return;
+      }
+    }
     const saved=await save();
     const response=await fetch(base+(delivery?'/sequence/delivery':'/sequence/export'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:saved.revision,profile,...(hardware&&profile!=='prores-lt'&&!delivery?{hardware:true}:{})})});
     if(!response.ok){const body=await response.json();throw new Error(body.error||'Export failed');}
@@ -484,6 +494,36 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
       </div>
     )}
 
+    {lowResPrompt&&<div role="dialog" aria-modal="true" aria-label="Low-resolution clips before export" data-testid="low-res-export-dialog" className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+      <div className="w-full max-w-md space-y-3 rounded-2xl border border-amber-500/40 bg-neutral-900 p-4 text-xs shadow-2xl">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-amber-200">Clips below {resolutionLabel(studio.sequence.resolution)} detected</h3>
+            <p className="mt-1 text-neutral-300">
+              {lowResPrompt.items.length} clip{lowResPrompt.items.length===1?' is':'s are'} lower than your {resolutionLabel(studio.sequence.resolution)} export target. Upscale and approve them first, or export keeping their original resolution?
+            </p>
+          </div>
+        </div>
+        <ul className="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-neutral-800 bg-neutral-950/70 p-2 font-mono text-[11px] text-neutral-300">
+          {lowResPrompt.items.slice(0,8).map(item=><li key={item.clipId} className="flex items-center justify-between gap-2">
+            <span className="truncate">{item.assetName}</span>
+            <span className="shrink-0 text-amber-300">{item.sourceHeight}p{item.upscaleStatus==='pending'?' · Review ready':''}</span>
+          </li>)}
+          {lowResPrompt.items.length>8&&<li className="text-neutral-500">+{lowResPrompt.items.length-8} more…</li>}
+        </ul>
+        <div className="flex flex-wrap justify-end gap-2 pt-1">
+          <button type="button" onClick={()=>setLowResPrompt(null)} className="rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 font-medium text-neutral-300 hover:bg-neutral-700 hover:text-white">
+            Cancel
+          </button>
+          <button type="button" data-testid="export-keep-original-btn" onClick={()=>{const req=lowResPrompt;setLowResPrompt(null);void act(()=>exportSequence(req.delivery,req.profile,true));}} className="rounded-lg border border-neutral-600 bg-neutral-800 px-3 py-1.5 font-medium text-neutral-100 hover:bg-neutral-700">
+            Export Anyway
+          </button>
+          <button type="button" data-testid="export-select-upscale-btn" onClick={()=>{const ids=lowResPrompt.items.map(i=>i.clipId);setLowResPrompt(null);setTab('Edit');setExternalSelection({ids,nonce:Date.now()});}} className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-500">
+            Upscale Before Export
+          </button>
+        </div>
+      </div>
+    </div>}
     {sharedOpen&&<SharedLibraryPicker projectId={projectId} onAttached={onSharedAttached} onClose={()=>setSharedOpen(false)}/>}
     {error&&<p role="alert" className="mx-3 mt-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">{error}</p>}
 
@@ -700,7 +740,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     </>}
     </div>}
 
-    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><SequenceEditor startShooting={startShooting} editorActive={active} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy} exporting={exportJob?.status==='rendering'} projectId={projectId} revision={data.revision} assets={assets} sequence={studio.sequence} logs={logs} onGenerate={onGenerate}
+    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><SequenceEditor startShooting={startShooting} editorActive={active} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy} externalSelection={externalSelection} exporting={exportJob?.status==='rendering'} projectId={projectId} revision={data.revision} assets={assets} sequence={studio.sequence} logs={logs} onGenerate={onGenerate}
       onChange={sequence=>change({...studio,sequence})}
       onAssetsChanged={onSharedAttached}
       onFlushSave={flushSaveBeforeLibraryEdit}

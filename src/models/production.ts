@@ -20,7 +20,7 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
   if (s.activeSequence !== undefined && (!s.activeSequence || !text(s.activeSequence.id,100) || !s.activeSequence.id || !text(s.activeSequence.name,200) || !s.activeSequence.name.trim())) fail();
   if (s.savedSequences !== undefined && (!s.activeSequence || !Array.isArray(s.savedSequences) || s.savedSequences.length > 99 || s.savedSequences.some(v=>!v || !text(v.id,100) || !v.id || !text(v.name,200) || !v.name.trim()) || new Set([s.activeSequence?.id,...s.savedSequences.map(v=>v.id)]).size!==s.savedSequences.length+1)) fail();
   for (const q of [s.sequence,...(s.savedSequences||[]).map(v=>v.sequence)]) {
-  if (!q || !['16:9','9:16','1:1'].includes(q.ratio) || !['720p','1080p'].includes(q.resolution) || !(SUPPORTED_FPS as readonly number[]).includes(q.fps) || (q.dropFrame!==undefined&&typeof q.dropFrame!=='boolean') || !Array.isArray(q.clips) || !Array.isArray(q.audio) || q.clips.length > 2000 || q.audio.length > 600) fail();
+  if (!q || !['16:9','9:16','1:1'].includes(q.ratio) || !['720p','1080p','1440p','2160p'].includes(q.resolution) || !(SUPPORTED_FPS as readonly number[]).includes(q.fps) || (q.dropFrame!==undefined&&typeof q.dropFrame!=='boolean') || !Array.isArray(q.clips) || !Array.isArray(q.audio) || q.clips.length > 2000 || q.audio.length > 600) fail();
   if(q.binAssetIds!==undefined&&(!Array.isArray(q.binAssetIds)||q.binAssetIds.some(id=>!text(id,200))||new Set(q.binAssetIds).size!==q.binAssetIds.length))fail();
   if(q.shooting!==undefined&&!validPlan(q.shooting,q.fps,assets))fail();
   for (const [clips, audio, overlay] of [[q.clips,false,false],[q.audio,true,false],[(q.overlays||[]),false,true]] as const) {
@@ -58,6 +58,10 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
         if(col.blur!==undefined&&!validClipParameter(col.blur,clipBlurRange))fail();
       }
       if(c?.transitionIn!==undefined&&(audio||overlay||!c.transitionIn||typeof c.transitionIn!=='object'||!CLIP_TRANSITIONS.includes(c.transitionIn.type)||(c.transitionIn.type as string)==='none'||!Number.isFinite(c.transitionIn.duration)||c.transitionIn.duration<0.05||c.transitionIn.duration>5))fail();
+      if(c?.upscale!==undefined){
+        const u=c.upscale;
+        if(audio||!u||typeof u!=='object'||Array.isArray(u)||!text(u.originalAssetId,100)||!u.originalAssetId||!text(u.upscaledAssetId,100)||!u.upscaledAssetId||!text(u.model,100)||!u.model||!['1080p','1440p','2160p'].includes(u.resolution)||!['pending','approved','reverted'].includes(u.status)||(u.approvedAt!==undefined&&!text(u.approvedAt,60)))fail();
+      }
       const asset = assets.find(a => a.id === c.assetId);
       if (!c || !text(c.id,100) || !c.id || !asset || (audio ? asset.kind !== 'audio' : !['image','video'].includes(asset.kind)) || !Number.isFinite(c.start) || !Number.isFinite(c.end) || c.start < 0 || c.end <= c.start || c.end > 14400 || !validClipParameter(c.volume,clipVolumeRange)) fail();
       if (asset?.metadata.duration && c.end > asset.metadata.duration + 0.05) fail();
