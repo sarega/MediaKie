@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.34.0`
+Current version: `2.35.0`
 
 ## What is included
 
@@ -130,6 +130,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.35.0 — 2026-12-24
+- **Shooting Mode Auto-Insert, Live Progress Spinner, Duplicate-Submit Guard & Truly Smooth Video Playback**:
+  - Updated `reconcileTakeJobs()` in `src/models/shootingTakes.ts` to resolve and attach `outputAssetIds` from project assets on completion, and added an **Auto-insert into timeline when done** toggle (ON by default) in `ShootingDirectorPanel.tsx` so finished Shooting takes automatically land at their planned timeline anchor (`V1`/`V2`).
+  - Added live spinning progress + elapsed timer (`Generating · Xs`) on active take cards, `In Timeline` completion badge, and a smart **duplicate-submit guard** that blocks accidental double-clicks on the exact same shot while immediately letting you queue additional different takes concurrently.
+  - Eliminated Shooting Mode `<video>` seek-stall stutter in `SequenceEditor.tsx` by seeking only once on play start / clip switch (and respecting `el.seeking` / `readyState >= 3` with a 1.2s drift threshold so hardware video decoding runs completely uninterrupted).
 
 ### 2.34.0 — 2026-12-24
 - **Fix Kie 422 Error (Remove Leaked `requestId`) & Strip DeepSeek Reasoning Thoughts**:

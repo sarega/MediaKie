@@ -835,25 +835,38 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   };
   const timelineFrame=sequenceFrameAt(sequence.clips,playhead,sequence.fps);
   const timelineAsset=assets.find(a=>a.id===timelineFrame?.clip.assetId);
+  const lastDirectorClipRef = useRef<{ clipId: string; playing: boolean }>({ clipId: '', playing: false });
   useEffect(() => {
     const el = directorVideoRef.current;
-    if (!shooting || !el || !timelineFrame) return;
+    if (!shooting || !el || !timelineFrame) {
+      lastDirectorClipRef.current = { clipId: '', playing: false };
+      return;
+    }
     const rate = clipSpeed(timelineFrame.clip);
+    const clipChanged = lastDirectorClipRef.current.clipId !== timelineFrame.clip.id;
+    const startedPlaying = guidePlaying && !lastDirectorClipRef.current.playing;
+    lastDirectorClipRef.current = { clipId: timelineFrame.clip.id, playing: guidePlaying };
+
     if (guidePlaying) {
       if (el.playbackRate !== rate) el.playbackRate = rate;
-      if (el.readyState >= 1 && Math.abs(el.currentTime - timelineFrame.sourceTime) > 0.28) {
+      // Only seek once on playback start / clip switch, or if drift is genuinely huge (>1.2s) and decoder is idle.
+      if (clipChanged || startedPlaying) {
+        if (el.readyState >= 1 && Math.abs(el.currentTime - timelineFrame.sourceTime) > 0.08) {
+          el.currentTime = timelineFrame.sourceTime;
+        }
+        void el.play().catch(() => {});
+      } else if (!el.seeking && el.readyState >= 3 && Math.abs(el.currentTime - timelineFrame.sourceTime) > 1.2) {
         el.currentTime = timelineFrame.sourceTime;
-      }
-      if (el.paused) {
+      } else if (el.paused && !el.seeking && el.readyState >= 2) {
         void el.play().catch(() => {});
       }
     } else {
       if (!el.paused) el.pause();
-      if (el.readyState >= 1 && Math.abs(el.currentTime - timelineFrame.sourceTime) > 0.02) {
+      if (el.readyState >= 1 && !el.seeking && Math.abs(el.currentTime - timelineFrame.sourceTime) > 0.02) {
         el.currentTime = timelineFrame.sourceTime;
       }
     }
-  }, [shooting, guidePlaying, timelineFrame?.sourceTime, timelineFrame?.clip.id, timelineAsset?.url]);
+  }, [shooting, guidePlaying, timelineFrame?.sourceTime, timelineFrame?.clip.id, timelineFrame?.clip.speed, timelineAsset?.url]);
   const timelineTransition=sequenceTransitionAt(sequence.clips,playhead,sequence.fps);
   const overlayFrames=overlayFramesAt(sequence.overlays,playhead,sequence.fps);
   const underlayFrames=overlayFrames.filter(f=>f.track<0);

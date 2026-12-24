@@ -121,7 +121,11 @@ export function transitionTakeJob(
 
 // Reconcile persisted jobs against server GenerationLog entries by requestId
 // (never by URL alone) to survive reload, delayed callbacks, and sequence switches.
-export function reconcileTakeJobs(jobs: TakeJobRecord[], logs: GenerationLog[]): TakeJobRecord[] {
+export function reconcileTakeJobs(
+  jobs: TakeJobRecord[],
+  logs: GenerationLog[],
+  assets: ProductionAsset[] = [],
+): TakeJobRecord[] {
   const byRequestId = new Map<string, GenerationLog>();
   for (const log of logs) {
     const rid = log.settingsSnapshot?.requestId || log.id;
@@ -145,7 +149,17 @@ export function reconcileTakeJobs(jobs: TakeJobRecord[], logs: GenerationLog[]):
     }
     if (match.status === 'success') {
       const credits = typeof match.finalCost?.credits === 'number' ? match.finalCost.credits : undefined;
-      return transitionTakeJob(job, 'ready', { actualCredits: credits });
+      const matchedAsset = assets.find(
+        (a) => a.generationLogId === match.id || (match.mediaUrl && a.url === match.mediaUrl),
+      );
+      const nextOutputIds = matchedAsset ? [matchedAsset.id] : job.outputAssetIds;
+      if (job.status === 'ready' && job.outputAssetIds[0] === nextOutputIds[0]) {
+        return job;
+      }
+      return transitionTakeJob(job, 'ready', {
+        actualCredits: credits,
+        outputAssetIds: nextOutputIds,
+      });
     }
     return job;
   });

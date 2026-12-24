@@ -1,7 +1,8 @@
 // B4: Shooting Director Panel — Text/Settings/State authoring, Live Compiled Plan,
 // Media Manifest with per-take exclusion, Cost Estimate, Generate, Retake, and Use Take.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Camera, RotateCcw, Sparkles } from 'lucide-react';
+import { Camera, CheckCircle2, Loader2, RotateCcw, Sparkles } from 'lucide-react';
+import { ToggleSwitch } from '../ui/ToggleSwitch';
 import { createLocalId } from '../lib/localId';
 import type { ProductionAsset, ProductionSequence } from '../models/assets';
 import type { GenerationLog } from '../types';
@@ -86,6 +87,10 @@ export function ShootingDirectorPanel({
   const [promptOverride, setPromptOverride] = useState<string | null>(() => savedDir?.promptOverride ?? null);
   const [enhanceEngine, setEnhanceEngine] = useState<'kie-deepseek' | 'kie-gemini' | 'local'>(() => savedDir?.enhanceEngine ?? 'kie-deepseek');
   const [enhanceStyle, setEnhanceStyle] = useState<'tight' | 'cinematic' | 'vivid'>(() => savedDir?.enhanceStyle ?? 'tight');
+  const [autoInsertTakes, setAutoInsertTakes] = useState(true);
+  const [justQueued, setJustQueued] = useState(false);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const autoInsertedRef = useRef(new Set<string>());
   const [enhancing, setEnhancing] = useState(false);
   const [enhanceNotice, setEnhanceNotice] = useState<{ kind: 'ok' | 'blocked' | 'error'; text: string } | null>(null);
 
@@ -189,14 +194,51 @@ export function ShootingDirectorPanel({
 
   useEffect(() => {
     if (!logs.length || !store.jobs.length) return;
-    const nextJobs = reconcileTakeJobs(store.jobs, logs);
+    const nextJobs = reconcileTakeJobs(store.jobs, logs, assets);
     const changed = nextJobs.some((j, i) => j !== store.jobs[i]);
     if (changed) {
       const next = { ...store, jobs: nextJobs };
       setStore(next);
       saveShootingTakeStore(projectId, next);
     }
-  }, [logs, store, projectId]);
+  }, [logs, assets, store, projectId]);
+
+  // Auto-insert newly completed takes into the timeline when Auto-Insert is ON
+  useEffect(() => {
+    if (!autoInsertTakes || !onInsertTakeAsset) return;
+    const readyToInsert = store.jobs.filter(
+      (j) => j.status === 'ready' && j.outputAssetIds[0] && !autoInsertedRef.current.has(j.snapshotId),
+    );
+    if (!readyToInsert.length) return;
+    let updatedJobs = store.jobs;
+    let didUpdate = false;
+    for (const job of readyToInsert) {
+      const snap = store.snapshots.find((s) => s.snapshotId === job.snapshotId);
+      if (!snap) continue;
+      const check = validateTakeInsertion(snap, job, sequenceId, sequence);
+      if (!check.ok) continue;
+      autoInsertedRef.current.add(job.snapshotId);
+      if (onInsertTakeAsset(job.outputAssetIds[0], snap.anchorFrame / snap.fps, snap.target)) {
+        updatedJobs = updatedJobs.map((j) =>
+          j.snapshotId === job.snapshotId ? transitionTakeJob(j, 'inserted') : j,
+        );
+        didUpdate = true;
+      }
+    }
+    if (didUpdate) {
+      const next = { ...store, jobs: updatedJobs };
+      setStore(next);
+      saveShootingTakeStore(projectId, next);
+    }
+  }, [autoInsertTakes, store, sequenceId, sequence, onInsertTakeAsset, projectId]);
+
+  // Tick elapsed seconds while any take is actively generating
+  const hasActiveJobs = store.jobs.some((j) => j.status === 'submitting' || j.status === 'pending');
+  useEffect(() => {
+    if (!hasActiveJobs) return;
+    const timer = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [hasActiveJobs]);
 
   const startFrame = Math.max(0, Math.min(plan.durationFrames - 1, frame));
   const endFrame = Math.min(plan.durationFrames, startFrame + Math.max(1, Math.round(spanSec * plan.fps)));
@@ -271,8 +313,18 @@ export function ShootingDirectorPanel({
     }
   };
 
+  const currentFingerprint = `${sequenceId}|${modelId}|${resolution}|${startFrame}-${endFrame}|${effectivePrompt.trim()}`;
+  const isDuplicateActive = store.snapshots.some((snap) => {
+    const job = store.jobs.find((j) => j.snapshotId === snap.snapshotId);
+    if (!job || (job.status !== 'submitting' && job.status !== 'pending')) return false;
+    const snapFp = `${snap.sequenceId}|${snap.modelId}|${resolution}|${snap.requestRange[0]}-${snap.requestRange[1]}|${snap.compiledPrompt.trim()}`;
+    return snapFp === currentFingerprint;
+  });
+
   const submitPlan = async () => {
-    if (compiled.status === 'blocked' || !onGenerate) return;
+    if (compiled.status === 'blocked' || !onGenerate || isDuplicateActive || justQueued) return;
+    setJustQueued(true);
+    setTimeout(() => setJustQueued(false), 1500);
     const requestId = 'shoot-' + createLocalId();
     const effectivePlan = promptOverride !== null
       ? { ...compiled, compiledPrompt: effectivePrompt, payload: { ...compiled.payload, prompt: effectivePrompt } }
@@ -721,35 +773,71 @@ export function ShootingDirectorPanel({
           )}
         </div>
 
+        <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-400">
+          <span>Auto-insert into timeline when done</span>
+          <ToggleSwitch label="Auto-insert takes" checked={autoInsertTakes} onChange={setAutoInsertTakes} />
+        </div>
+
         <button
           type="button"
           data-testid="shooting-generate-btn"
-          disabled={!onGenerate || compiled.status === 'blocked'}
+          disabled={!onGenerate || compiled.status === 'blocked' || isDuplicateActive || justQueued}
           onClick={() => void submitPlan()}
-          className="min-h-8 w-full rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-500 disabled:opacity-40"
+          className="inline-flex min-h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-500 disabled:opacity-50"
         >
-          {compiled.status === 'blocked'
-            ? 'Blocked — resolve issues above'
-            : `Generate ${modality === 'image' ? 'Board' : 'Take'} · ${resolution}${compiled.costEstimate.credits !== null ? ` (~${compiled.costEstimate.credits} cr)` : ''}`}
+          {isDuplicateActive ? (
+            <>
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <span>Generating this take… (change frame/prompt to queue another)</span>
+            </>
+          ) : justQueued ? (
+            <>
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-300" />
+              <span>Queued! Ready for next take…</span>
+            </>
+          ) : compiled.status === 'blocked' ? (
+            'Blocked — resolve issues above'
+          ) : (
+            `Generate ${modality === 'image' ? 'Board' : 'Take'} · ${resolution}${compiled.costEstimate.credits !== null ? ` (~${compiled.costEstimate.credits} cr)` : ''}`
+          )}
         </button>
       </div>
 
       {/* B3: Takes History, Retake & Use Take */}
       {seqSnapshots.length > 0 && (
         <div className="space-y-1.5 rounded-lg border border-neutral-800 bg-neutral-950/60 p-2">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
-            Takes ({seqSnapshots.length})
+          <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
+            <span>Takes ({seqSnapshots.length})</span>
+            {hasActiveJobs && (
+              <span className="inline-flex items-center gap-1 text-[10px] font-medium text-violet-300">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                {store.jobs.filter((j) => j.status === 'submitting' || j.status === 'pending').length} running
+              </span>
+            )}
           </div>
-          <ul className="max-h-36 space-y-1.5 overflow-y-auto">
+          <ul className="max-h-40 space-y-1.5 overflow-y-auto">
             {seqSnapshots.slice(0, 12).map((snap) => {
               const job = store.jobs.find((j) => j.snapshotId === snap.snapshotId);
               const status = job?.status ?? 'unknown';
               const readyAssetId = job?.outputAssetIds[0];
+              const isRunning = status === 'submitting' || status === 'pending';
+              const elapsedSec = isRunning ? Math.max(0, Math.floor((nowTick - Date.parse(snap.createdAt)) / 1000)) : 0;
               return (
-                <li key={snap.snapshotId} className="space-y-1 rounded border border-neutral-800 bg-neutral-900/80 p-1.5 text-[11px]">
+                <li key={snap.snapshotId} className={`space-y-1 rounded border p-1.5 text-[11px] ${isRunning ? 'border-violet-500/40 bg-violet-950/20' : status === 'inserted' ? 'border-emerald-500/30 bg-neutral-900/80' : 'border-neutral-800 bg-neutral-900/80'}`}>
                   <div className="flex items-center justify-between gap-1">
                     <span className="truncate font-medium text-neutral-200">{snap.directionText || snap.modelId}</span>
-                    <span className="shrink-0 font-mono text-[10px] uppercase text-teal-300">{status}</span>
+                    {isRunning ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10px] text-violet-300">
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        {status === 'submitting' ? 'Sending…' : `Generating · ${elapsedSec}s`}
+                      </span>
+                    ) : status === 'inserted' ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10px] text-emerald-300">
+                        <CheckCircle2 className="h-3 w-3" /> In Timeline
+                      </span>
+                    ) : (
+                      <span className={`shrink-0 font-mono text-[10px] uppercase ${status === 'failed' ? 'text-rose-300' : 'text-teal-300'}`}>{status}</span>
+                    )}
                   </div>
                   <div className="flex flex-wrap gap-1">
                     <button
