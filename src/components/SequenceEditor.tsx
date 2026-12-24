@@ -7,16 +7,23 @@ import {PREVIEW_QUALITIES, normalizePreviewQuality, type PreviewQuality} from '.
 import {supportsDropFrame} from '../models/timebase';
 import {
   SEQUENCE_RESOLUTIONS,
+  approveAllPendingUpscales,
   approveClipUpscale,
   clipSourceShortSide,
+  countPendingUpscales,
   discardClipUpscale,
+  estimateSingleUpscaleCost,
+  planBatchUpscale,
   reapplyClipUpscale,
   resolutionLabel,
   resolutionOptionLabel,
   revertClipUpscale,
+  stageAssetUpscaleReview,
   stageClipUpscaleReview,
+  topazFactorForTarget,
   upscaleApiParamFor,
   type UpscaleTargetResolution,
+  type VideoUpscaleModelId,
 } from '../models/clipUpscale';
 import {UpscaleCompareCanvas} from './UpscaleCompareCanvas';
 import {MODEL_REGISTRY,defaultsFor} from '../models/registry';
@@ -210,8 +217,39 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const [rippleSpeed,setRippleSpeed]=useState(true);
   const [extendClipId,setExtendClipId]=useState<string|null>(null);
   const [upscaleTarget,setUpscaleTarget]=useState<UpscaleTargetResolution>('2160p');
+  const [upscaleVideoModel,setUpscaleVideoModel]=useState<VideoUpscaleModelId>('video/upscale');
   const [upscaleJobs,setUpscaleJobs]=useState<Record<string,{requestId:string;model:string;resolution:UpscaleTargetResolution;status:'upscaling'|'failed';error?:string}>>({});
+  type BatchUpscaleQueueItem={
+    id:string;
+    assetId:string;
+    assetName:string;
+    assetUrl:string;
+    clipIds:string[];
+    kind:'video'|'image';
+    modelId:string;
+    resolution:UpscaleTargetResolution;
+    durationSec:number;
+    status:'queued'|'upscaling'|'ready'|'failed'|'canceled';
+    requestId?:string;
+    error?:string;
+  };
+  const [upscaleBatch,setUpscaleBatch]=useState<BatchUpscaleQueueItem[]>([]);
+  const [upscaleBatchStartedAt,setUpscaleBatchStartedAt]=useState<number|null>(null);
+  const [upscaleBatchElapsedSec,setUpscaleBatchElapsedSec]=useState(0);
+  const latestSequenceRef=useRef(sequence);
+  latestSequenceRef.current=sequence;
   const handledUpscaleRequests=useRef(new Set<string>());
+  const dispatchUpscaleRequest=async(assetUrl:string,kind:'video'|'image',modelId:string,target:UpscaleTargetResolution,requestId:string)=>{
+    if(!onGenerate)throw new Error('Generation handler unavailable');
+    const regModel=MODEL_REGISTRY.find(m=>m.id===modelId);
+    if(!regModel)throw new Error(`Model ${modelId} unavailable`);
+    const params=kind==='video'
+      ?(modelId==='topaz/video-upscale'
+        ?{...defaultsFor(regModel),video_url:assetUrl,upscale_factor:topazFactorForTarget(target),__layerRequestId:requestId,__studioModel:regModel.logicalId,__policy:'manual',__provider:'kie'}
+        :{...defaultsFor(regModel),video_url:assetUrl,resolution:upscaleApiParamFor(target),__layerRequestId:requestId,__studioModel:regModel.logicalId,__policy:'manual',__provider:'kie'})
+      :{...defaultsFor(regModel),image_url:assetUrl,upscale_factor:topazFactorForTarget(target),__layerRequestId:requestId,__studioModel:regModel.logicalId,__policy:'manual',__provider:'kie'};
+    await onGenerate('',undefined,undefined,params);
+  };
   useEffect(()=>{
     if(!externalSelection?.ids.length)return;
     setSelectedIds(externalSelection.ids);
@@ -222,26 +260,143 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const startClipUpscale=async(clip:SequenceClip,asset:ProductionAsset,target:UpscaleTargetResolution)=>{
     if(!onGenerate||clip.locked||(asset.kind!=='video'&&asset.kind!=='image'))return;
     const requestId='upscale-'+createLocalId();
-    const model=asset.kind==='video'?'video/upscale':'topaz/image-upscale';
+    const model=asset.kind==='video'?upscaleVideoModel:'topaz/image-upscale';
     setUpscaleJobs(old=>({...old,[clip.id]:{requestId,model,resolution:target,status:'upscaling'}}));
     setEditNotice(`Upscaling ${asset.name} → ${resolutionLabel(target)} (${model})…`);
-    const regModel=MODEL_REGISTRY.find(m=>m.id===model);
-    if(!regModel){
-      setUpscaleJobs(old=>({...old,[clip.id]:{requestId,model,resolution:target,status:'failed',error:`Model ${model} unavailable`}}));
-      return;
-    }
-    const params=asset.kind==='video'
-      ?{...defaultsFor(regModel),video_url:asset.url,resolution:upscaleApiParamFor(target),__layerRequestId:requestId,__studioModel:regModel.logicalId,__policy:'manual',__provider:'kie'}
-      :{...defaultsFor(regModel),image_url:asset.url,upscale_factor:target==='2160p'?'4':'2',__layerRequestId:requestId,__studioModel:regModel.logicalId,__policy:'manual',__provider:'kie'};
     try{
-      await onGenerate('',undefined,undefined,params);
+      await dispatchUpscaleRequest(asset.url,asset.kind,model,target,requestId);
     }catch(e:any){
       setUpscaleJobs(old=>({...old,[clip.id]:{requestId,model,resolution:target,status:'failed',error:e?.message||'Upscale failed'}}));
     }
   };
+  const startBatchUpscale=(targetIds:Iterable<string>)=>{
+    if(!onGenerate)return;
+    const planObj=planBatchUpscale(sequence,assets,targetIds,upscaleTarget,upscaleVideoModel);
+    if(!planObj.uniqueItems.length){
+      setEditNotice(planObj.skippedAlreadyAtTarget>0?`All selected clips are already at or above ${resolutionLabel(upscaleTarget)}.`:'No eligible unlocked video/image clips selected.');
+      return;
+    }
+    const modelLabel=upscaleVideoModel==='topaz/video-upscale'?'Topaz Video Upscale':'Kie Video Upscaler';
+    const costLine=planObj.unknownCostCount>0
+      ?`~${planObj.estimatedCredits} credits ($${planObj.estimatedUsd.toFixed(2)}) + ${planObj.unknownCostCount} file(s) with unprobed duration`
+      :`~${planObj.estimatedCredits} credits ($${planObj.estimatedUsd.toFixed(2)})`;
+    const ok=window.confirm(
+      `Start Background Batch Upscale?\n\n` +
+      `• Target: ${resolutionLabel(upscaleTarget)} (${modelLabel})\n` +
+      `• Clips covered: ${planObj.eligibleClipCount} clip(s) → ${planObj.uniqueItems.length} unique file(s) (deduplicated)\n` +
+      `• Total video duration: ${planObj.totalVideoSec.toFixed(1)}s${planObj.imageCount?` + ${planObj.imageCount} image(s)`:''}\n` +
+      `• Estimated cost: ${costLine}\n` +
+      `• Estimated time: ~${planObj.estimatedMinutesLow}–${planObj.estimatedMinutesHigh} min (runs 2 jobs in parallel in background)\n\n` +
+      `You can keep editing while this runs. Originals stay safe for rollback.`
+    );
+    if(!ok)return;
+    const newItems:BatchUpscaleQueueItem[]=planObj.uniqueItems.map(item=>({
+      id:'batch-'+createLocalId(),
+      assetId:item.assetId,
+      assetName:item.asset.name,
+      assetUrl:item.asset.url,
+      clipIds:item.clipIds,
+      kind:item.kind,
+      modelId:item.modelId,
+      resolution:item.resolution,
+      durationSec:item.durationSec,
+      status:'queued',
+    }));
+    setUpscaleBatch(old=>[...old.filter(i=>i.status==='queued'||i.status==='upscaling'),...newItems]);
+    setUpscaleBatchStartedAt(old=>old??Date.now());
+    setEditNotice(`Queued ${newItems.length} file(s) for background upscale → ${resolutionLabel(upscaleTarget)} (${costLine}).`);
+  };
+  // Tick elapsed timer while batch upscale is running
+  const batchActiveRunning=upscaleBatch.some(i=>i.status==='queued'||i.status==='upscaling');
+  useEffect(()=>{
+    if(!batchActiveRunning||!upscaleBatchStartedAt)return;
+    const tick=()=>setUpscaleBatchElapsedSec(Math.max(0,Math.floor((Date.now()-upscaleBatchStartedAt)/1000)));
+    tick();
+    const t=setInterval(tick,1000);
+    return()=>clearInterval(t);
+  },[batchActiveRunning,upscaleBatchStartedAt]);
+  // Concurrency pump (max 2 parallel remote AI upscale tasks)
+  useEffect(()=>{
+    const runningCount=upscaleBatch.filter(i=>i.status==='upscaling').length;
+    if(runningCount>=2)return;
+    const nextToStart=upscaleBatch.filter(i=>i.status==='queued').slice(0,2-runningCount);
+    if(!nextToStart.length)return;
+    for(const item of nextToStart){
+      const requestId='batchup-'+createLocalId();
+      setUpscaleBatch(old=>old.map(x=>x.id===item.id?{...x,status:'upscaling',requestId,error:undefined}:x));
+      setUpscaleJobs(old=>{
+        const copy={...old};
+        for(const cid of item.clipIds)copy[cid]={requestId,model:item.modelId,resolution:item.resolution,status:'upscaling'};
+        return copy;
+      });
+      void dispatchUpscaleRequest(item.assetUrl,item.kind,item.modelId,item.resolution,requestId).catch((e:any)=>{
+        const msg=e?.message||'Upscale failed';
+        setUpscaleBatch(old=>old.map(x=>x.id===item.id?{...x,status:'failed',error:msg}:x));
+        setUpscaleJobs(old=>{
+          const copy={...old};
+          for(const cid of item.clipIds)copy[cid]={requestId,model:item.modelId,resolution:item.resolution,status:'failed',error:msg};
+          return copy;
+        });
+      });
+    }
+  },[upscaleBatch]);
+  // Reconcile completed batch upscale items from logs
+  useEffect(()=>{
+    const activeItems=upscaleBatch.filter(i=>i.status==='upscaling'&&i.requestId);
+    if(!activeItems.length||!logs.length)return;
+    for(const item of activeItems){
+      const reqId=item.requestId!;
+      const match=logs.find(l=>l.settingsSnapshot?.requestId===reqId||l.id===reqId);
+      if(!match)continue;
+      if(match.status==='failed'){
+        const errMsg=match.error||'Upscale failed';
+        setUpscaleBatch(old=>old.map(x=>x.id===item.id?{...x,status:'failed',error:errMsg}:x));
+        setUpscaleJobs(old=>{
+          const copy={...old};
+          for(const cid of item.clipIds)copy[cid]={requestId:reqId,model:item.modelId,resolution:item.resolution,status:'failed',error:errMsg};
+          return copy;
+        });
+        continue;
+      }
+      const url=match.mediaUrl||match.mediaUrls?.[0];
+      if(match.status==='success'&&url&&!handledUpscaleRequests.current.has(reqId)){
+        handledUpscaleRequests.current.add(reqId);
+        void (async()=>{
+          try{
+            const res=await fetch(`/api/projects/${encodeURIComponent(projectId)}/assets/import-url`,{
+              method:'POST',
+              headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({url,name:`${item.assetName} (${resolutionLabel(item.resolution)})`,role:item.kind,source:'generated',revision}),
+            });
+            if(!res.ok)throw new Error('Failed to import upscaled asset');
+            const body=await res.json();
+            const imported:ProductionAsset|undefined=body.asset||body.assets?.at(-1);
+            if(body.assets&&body.revision!==undefined)onAssetsChanged?.(body);
+            if(!imported)throw new Error('Missing imported upscale asset');
+            commit(stageAssetUpscaleReview(latestSequenceRef.current,item.clipIds,imported.id,item.modelId,item.resolution));
+            setUpscaleBatch(old=>old.map(x=>x.id===item.id?{...x,status:'ready'}:x));
+            setUpscaleJobs(old=>{
+              const copy={...old};
+              for(const cid of item.clipIds)delete copy[cid];
+              return copy;
+            });
+          }catch(e:any){
+            const msg=e?.message||'Import failed';
+            setUpscaleBatch(old=>old.map(x=>x.id===item.id?{...x,status:'failed',error:msg}:x));
+            setUpscaleJobs(old=>{
+              const copy={...old};
+              for(const cid of item.clipIds)copy[cid]={requestId:reqId,model:item.modelId,resolution:item.resolution,status:'failed',error:msg};
+              return copy;
+            });
+          }
+        })();
+      }
+    }
+  },[logs,upscaleBatch,projectId,revision]);
   useEffect(()=>{
     type UpscaleJob={requestId:string;model:string;resolution:UpscaleTargetResolution;status:'upscaling'|'failed';error?:string};
-    const pendingEntries=(Object.entries(upscaleJobs) as [string,UpscaleJob][]).filter(([,j])=>j.status==='upscaling');
+    const batchReqIds=new Set(upscaleBatch.map(b=>b.requestId).filter(Boolean));
+    const pendingEntries=(Object.entries(upscaleJobs) as [string,UpscaleJob][]).filter(([,j])=>j.status==='upscaling'&&!batchReqIds.has(j.requestId));
     if(!pendingEntries.length||!logs.length)return;
     for(const [clipId,job] of pendingEntries){
       const match=logs.find(l=>l.settingsSnapshot?.requestId===job.requestId||l.id===job.requestId);
@@ -265,7 +420,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
             const imported:ProductionAsset|undefined=body.asset||body.assets?.at(-1);
             if(body.assets&&body.revision!==undefined)onAssetsChanged?.(body);
             if(!imported)throw new Error('Missing imported upscale asset');
-            commit(stageClipUpscaleReview(sequence,clipId,imported.id,job.model,job.resolution));
+            commit(stageClipUpscaleReview(latestSequenceRef.current,clipId,imported.id,job.model,job.resolution));
             setUpscaleJobs(old=>{const next={...old};delete next[clipId];return next;});
             setEditNotice(`Upscale ready (${resolutionLabel(job.resolution)}). Click Review to wipe-compare & approve.`);
           }catch(e:any){
@@ -274,7 +429,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         })();
       }
     }
-  },[logs,upscaleJobs,projectId,revision,sequence]);
+  },[logs,upscaleJobs,upscaleBatch,projectId,revision]);
   const [playing,setPlaying]=useState(false);
   useEffect(()=>{if(playing)return;const timer=setTimeout(()=>setSettledPlayhead(playhead),100);return()=>clearTimeout(timer);},[playhead,playing]);
   const [previewMode,setPreviewMode] = useState<'source'|'timeline'>('timeline');
@@ -2521,61 +2676,117 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       const origAsset=u?assets.find(a=>a.id===u.originalAssetId):undefined;
       const upAsset=u?assets.find(a=>a.id===u.upscaledAssetId):undefined;
       const canCompare=Boolean(u&&origAsset&&upAsset);
+      const batchPlan=activeSelectedSet.size>1?planBatchUpscale(sequence,assets,activeSelectedSet,upscaleTarget,upscaleVideoModel):null;
+      const singleEst=estimateSingleUpscaleCost(preview,upscaleTarget,upscaleVideoModel);
+      const totalPendingCount=countPendingUpscales(sequence);
       return <div data-testid="clip-upscale-card" className="space-y-2 rounded-lg border border-emerald-500/25 bg-emerald-950/15 p-2.5 text-xs">
         <div className="flex items-center justify-between gap-2">
-          <h4 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300"><Sparkles size={12}/>AI Upscale (Topaz)</h4>
-          <span className="rounded bg-neutral-900 px-1.5 py-0.5 font-mono text-[10px] text-neutral-300">{srcH?`${srcH}p`:'Unknown'}</span>
+          <h4 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300"><Sparkles size={12}/>AI Upscale</h4>
+          <span className="rounded bg-neutral-900 px-1.5 py-0.5 font-mono text-[10px] text-neutral-300">{batchPlan&&batchPlan.selectedClipCount>1?`${batchPlan.selectedClipCount} selected`:(srcH?`${srcH}p`:'Unknown')}</span>
         </div>
-        {u?.status==='approved'&&<div className="flex items-center justify-between rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[11px] text-emerald-200">
-          <span>Approved · {resolutionLabel(u.resolution)} ✨</span>
-          <span className="font-mono text-[10px] text-emerald-300/80">{u.model.split('/').pop()}</span>
-        </div>}
-        {u?.status==='pending'&&<div className="rounded-md border border-cyan-400/50 bg-cyan-500/15 px-2 py-1 text-[11px] text-cyan-100">
-          Ready to review ({resolutionLabel(u.resolution)}). Compare before replacing.
-        </div>}
-        {u?.status==='reverted'&&<div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-200">
-          Reverted to original · {resolutionLabel(u.resolution)} cached
-        </div>}
-        {activeJob?.status==='upscaling'&&<div className="rounded-md border border-amber-400/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-200 animate-pulse">
-          Upscaling to {resolutionLabel(activeJob.resolution)}…
-        </div>}
-        {activeJob?.status==='failed'&&<div className="rounded-md border border-red-500/40 bg-red-500/10 px-2 py-1 text-[11px] text-red-200">
-          {activeJob.error||'Upscale failed'}
-        </div>}
+        <label className="block text-[10px] text-neutral-400">
+          Video Upscale Model
+          <select aria-label="Video upscale model" value={upscaleVideoModel} onChange={e=>setUpscaleVideoModel(e.target.value as VideoUpscaleModelId)} className={`${field} mt-1 block w-full text-[11px]`}>
+            <option value="video/upscale">Kie Video Upscaler (1.5–6 cr/s · Fast)</option>
+            <option value="topaz/video-upscale">Topaz Video Upscale (8–14 cr/s · Pro)</option>
+          </select>
+        </label>
         <div className="grid grid-cols-3 gap-1" role="group" aria-label="Upscale target resolution">
           {(['1080p','1440p','2160p'] as const).map(res=><button key={res} type="button" aria-pressed={upscaleTarget===res} onClick={()=>setUpscaleTarget(res)}
             className={`rounded border px-1.5 py-1 text-[11px] font-medium ${upscaleTarget===res?'border-emerald-400 bg-emerald-500/25 text-emerald-100':'border-neutral-700 bg-neutral-900/70 text-neutral-300 hover:border-neutral-600'}`}>{resolutionLabel(res)}</button>)}
         </div>
-        <div className="flex flex-wrap gap-1.5">
-          <button type="button" data-testid="clip-upscale-btn" disabled={!onGenerate||selected.locked||activeJob?.status==='upscaling'}
-            onClick={()=>void startClipUpscale(selected,preview,upscaleTarget)}
-            className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 font-semibold text-white hover:bg-emerald-500 disabled:opacity-40">
-            <Sparkles size={12}/>{activeJob?.status==='upscaling'?'Upscaling…':`Upscale → ${resolutionLabel(upscaleTarget)}`}
-          </button>
-          {canCompare&&<button type="button" data-testid="clip-compare-wipe-btn"
-            onClick={()=>{player.current?.pause();setPlaying(false);setCompareClipId(selected.id);}}
-            className="inline-flex items-center justify-center gap-1 rounded-lg border border-cyan-400/60 bg-cyan-500/15 px-2.5 py-1.5 font-medium text-cyan-100 hover:bg-cyan-500/25">
-            Compare Wipe
-          </button>}
-        </div>
-        {u?.status==='pending'&&<div className="flex gap-1.5">
-          <button type="button" data-testid="clip-approve-upscale-btn" onClick={()=>{commit(approveClipUpscale(sequence,selected.id));setCompareClipId(null);setEditNotice(`Approved ${resolutionLabel(u.resolution)} upscale on timeline.`);}}
-            className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2 py-1 font-semibold text-white hover:bg-emerald-500">Approve &amp; Replace</button>
-          <button type="button" data-testid="clip-discard-upscale-btn" onClick={()=>{commit(discardClipUpscale(sequence,selected.id));setCompareClipId(null);}}
-            className="inline-flex items-center justify-center rounded-lg border border-neutral-700 bg-neutral-800 px-2 py-1 text-neutral-300 hover:text-white">Discard</button>
-        </div>}
-        {u?.status==='approved'&&<button type="button" data-testid="clip-rollback-upscale-btn" onClick={()=>{commit(revertClipUpscale(sequence,selected.id));setCompareClipId(null);setEditNotice('Rolled back clip to original resolution.');}}
-          className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-amber-500/50 bg-amber-500/15 px-2 py-1 font-medium text-amber-200 hover:bg-amber-500/25">
-          Rollback to Original
+        {batchPlan&&batchPlan.selectedClipCount>1?(
+          <div data-testid="batch-upscale-box" className="space-y-1.5 rounded-md border border-emerald-500/35 bg-neutral-950/70 p-2 text-[11px]">
+            <div className="flex items-center justify-between gap-1 text-emerald-200">
+              <span className="font-semibold">Batch · {batchPlan.uniqueItems.length} unique file{batchPlan.uniqueItems.length===1?'':'s'}</span>
+              <span className="font-mono text-[10px] text-neutral-300">{batchPlan.totalVideoSec.toFixed(1)}s{batchPlan.imageCount?` + ${batchPlan.imageCount} img`:''}</span>
+            </div>
+            {batchPlan.uniqueItems.length>0?(
+              <>
+                <div className="flex items-center justify-between text-[10px] text-neutral-300">
+                  <span>Estimated cost:</span>
+                  <span className="font-mono font-semibold text-amber-200">~{batchPlan.estimatedCredits} cr (${batchPlan.estimatedUsd.toFixed(2)}){batchPlan.unknownCostCount?` +${batchPlan.unknownCostCount}?`:''}</span>
+                </div>
+                <div className="flex items-center justify-between text-[10px] text-neutral-400">
+                  <span>Est. background time:</span>
+                  <span className="font-mono">~{batchPlan.estimatedMinutesLow}–{batchPlan.estimatedMinutesHigh} min</span>
+                </div>
+                {batchPlan.skippedAlreadyAtTarget>0&&<p className="text-[10px] text-neutral-500">Skipping {batchPlan.skippedAlreadyAtTarget} clip(s) already ≥ {resolutionLabel(upscaleTarget)}.</p>}
+                <button type="button" data-testid="batch-upscale-start-btn" disabled={!onGenerate}
+                  onClick={()=>startBatchUpscale(activeSelectedSet)}
+                  className="inline-flex w-full items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 font-semibold text-white hover:bg-emerald-500 disabled:opacity-40">
+                  <Sparkles size={12}/>Batch Upscale {batchPlan.uniqueItems.length} File{batchPlan.uniqueItems.length===1?'':'s'} → {resolutionLabel(upscaleTarget)}
+                </button>
+              </>
+            ):(
+              <p className="text-[10px] text-emerald-300/90">All selected clips are already at or above {resolutionLabel(upscaleTarget)}.</p>
+            )}
+          </div>
+        ):(
+          <>
+            {u?.status==='approved'&&<div className="flex items-center justify-between rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[11px] text-emerald-200">
+              <span>Approved · {resolutionLabel(u.resolution)} ✨</span>
+              <span className="font-mono text-[10px] text-emerald-300/80">{u.model.split('/').pop()}</span>
+            </div>}
+            {u?.status==='pending'&&<div className="rounded-md border border-cyan-400/50 bg-cyan-500/15 px-2 py-1 text-[11px] text-cyan-100">
+              Ready to review ({resolutionLabel(u.resolution)}). Compare before replacing.
+            </div>}
+            {u?.status==='reverted'&&<div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-200">
+              Reverted to original · {resolutionLabel(u.resolution)} cached
+            </div>}
+            {activeJob?.status==='upscaling'&&<div className="rounded-md border border-amber-400/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-200 animate-pulse">
+              Upscaling to {resolutionLabel(activeJob.resolution)}…
+            </div>}
+            {activeJob?.status==='failed'&&<div className="rounded-md border border-red-500/40 bg-red-500/10 px-2 py-1 text-[11px] text-red-200">
+              {activeJob.error||'Upscale failed'}
+            </div>}
+            <div className="flex items-center justify-between text-[10px] text-neutral-400">
+              <span>{preview.kind==='video'&&singleEst.durationSec>0?`Source ${singleEst.durationSec.toFixed(1)}s`:preview.kind==='image'?'Still image':'Duration unprobed'}</span>
+              <span className="font-mono text-amber-200">{singleEst.credits!=null?`~${singleEst.credits} cr ($${(singleEst.usd??singleEst.credits*0.005).toFixed(2)})`:'Cost on submit'}</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button type="button" data-testid="clip-upscale-btn" disabled={!onGenerate||selected.locked||activeJob?.status==='upscaling'}
+                onClick={()=>void startClipUpscale(selected,preview,upscaleTarget)}
+                className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 font-semibold text-white hover:bg-emerald-500 disabled:opacity-40">
+                <Sparkles size={12}/>{activeJob?.status==='upscaling'?'Upscaling…':`Upscale → ${resolutionLabel(upscaleTarget)}`}
+              </button>
+              {canCompare&&<button type="button" data-testid="clip-compare-wipe-btn"
+                onClick={()=>{player.current?.pause();setPlaying(false);setCompareClipId(selected.id);}}
+                className="inline-flex items-center justify-center gap-1 rounded-lg border border-cyan-400/60 bg-cyan-500/15 px-2.5 py-1.5 font-medium text-cyan-100 hover:bg-cyan-500/25">
+                Compare Wipe
+              </button>}
+            </div>
+            {u?.status==='pending'&&<div className="flex gap-1.5">
+              <button type="button" data-testid="clip-approve-upscale-btn" onClick={()=>{commit(approveClipUpscale(sequence,selected.id));setCompareClipId(null);setEditNotice(`Approved ${resolutionLabel(u.resolution)} upscale on timeline.`);}}
+                className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2 py-1 font-semibold text-white hover:bg-emerald-500">Approve &amp; Replace</button>
+              <button type="button" data-testid="clip-discard-upscale-btn" onClick={()=>{commit(discardClipUpscale(sequence,selected.id));setCompareClipId(null);}}
+                className="inline-flex items-center justify-center rounded-lg border border-neutral-700 bg-neutral-800 px-2 py-1 text-neutral-300 hover:text-white">Discard</button>
+            </div>}
+            {u?.status==='approved'&&<button type="button" data-testid="clip-rollback-upscale-btn" onClick={()=>{commit(revertClipUpscale(sequence,selected.id));setCompareClipId(null);setEditNotice('Rolled back clip to original resolution.');}}
+              className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-amber-500/50 bg-amber-500/15 px-2 py-1 font-medium text-amber-200 hover:bg-amber-500/25">
+              Rollback to Original
+            </button>}
+            {u?.status==='reverted'&&<div className="flex gap-1.5">
+              <button type="button" data-testid="clip-reapply-upscale-btn" onClick={()=>{commit(reapplyClipUpscale(sequence,selected.id));setEditNotice(`Re-applied cached ${resolutionLabel(u.resolution)} upscale.`);}}
+                className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-emerald-400/60 bg-emerald-500/20 px-2 py-1 font-medium text-emerald-100 hover:bg-emerald-500/30">
+                Re-apply {resolutionLabel(u.resolution)} (Cached)
+              </button>
+              <button type="button" onClick={()=>{commit(discardClipUpscale(sequence,selected.id));setCompareClipId(null);}}
+                className="inline-flex items-center justify-center rounded-lg border border-neutral-700 bg-neutral-800 px-2 py-1 text-neutral-300 hover:text-white">Clear</button>
+            </div>}
+          </>
+        )}
+        {totalPendingCount>1&&<button type="button" data-testid="approve-all-upscales-btn"
+          onClick={()=>{
+            const res=approveAllPendingUpscales(sequence);
+            if(res.approvedCount>0&&commit(res.sequence)){
+              setCompareClipId(null);
+              setEditNotice(`Approved & replaced ${res.approvedCount} upscaled clips on timeline (originals kept for rollback).`);
+            }
+          }}
+          className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-cyan-400/50 bg-cyan-500/20 px-2 py-1 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-500/30">
+          Approve All Pending ({totalPendingCount})
         </button>}
-        {u?.status==='reverted'&&<div className="flex gap-1.5">
-          <button type="button" data-testid="clip-reapply-upscale-btn" onClick={()=>{commit(reapplyClipUpscale(sequence,selected.id));setEditNotice(`Re-applied cached ${resolutionLabel(u.resolution)} upscale.`);}}
-            className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-emerald-400/60 bg-emerald-500/20 px-2 py-1 font-medium text-emerald-100 hover:bg-emerald-500/30">
-            Re-apply {resolutionLabel(u.resolution)} (Cached)
-          </button>
-          <button type="button" onClick={()=>{commit(discardClipUpscale(sequence,selected.id));setCompareClipId(null);}}
-            className="inline-flex items-center justify-center rounded-lg border border-neutral-700 bg-neutral-800 px-2 py-1 text-neutral-300 hover:text-white">Clear</button>
-        </div>}
       </div>;
     })()}
     <div className="rounded-lg border border-neutral-800/80 bg-neutral-950/50 p-2.5">{sourceDetails}</div>
@@ -2907,6 +3118,71 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         {headerControls}
       </div>
     ))}
+
+    {/* Persistent Background Batch Upscale Progress Bar */}
+    {!previewFullscreen && upscaleBatch.length > 0 && (() => {
+      const total = upscaleBatch.length;
+      const readyN = upscaleBatch.filter(i => i.status === 'ready').length;
+      const runningN = upscaleBatch.filter(i => i.status === 'upscaling').length;
+      const queuedN = upscaleBatch.filter(i => i.status === 'queued').length;
+      const failedN = upscaleBatch.filter(i => i.status === 'failed').length;
+      const doneN = readyN + failedN + upscaleBatch.filter(i => i.status === 'canceled').length;
+      const pct = Math.round((doneN / Math.max(1, total)) * 100);
+      const pendingTimelineN = countPendingUpscales(sequence);
+      const activeNames = upscaleBatch.filter(i => i.status === 'upscaling').map(i => i.assetName).join(', ');
+      const mm = String(Math.floor(upscaleBatchElapsedSec / 60)).padStart(2, '0');
+      const ss = String(upscaleBatchElapsedSec % 60).padStart(2, '0');
+      return (
+        <div data-testid="batch-upscale-progress-bar" role="status" className="flex shrink-0 flex-wrap items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-950/30 px-3 py-1.5 text-xs">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-200">
+            {runningN > 0 && <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />}
+            <Sparkles size={12} className="text-emerald-300" />
+            Batch Upscale · {doneN}/{total} ({pct}%)
+          </span>
+          <div className="h-2 w-32 overflow-hidden rounded-full bg-neutral-800 sm:w-44" aria-hidden="true">
+            <div className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-cyan-400 transition-[width] duration-300" style={{ width: `${Math.max(runningN > 0 ? 5 : 0, pct)}%` }} />
+          </div>
+          <span className="font-mono text-[10px] text-neutral-300">
+            {runningN > 0 ? `${runningN} upscaling` : ''}{queuedN > 0 ? `${runningN > 0 ? ' · ' : ''}${queuedN} queued` : ''}{readyN > 0 ? `${runningN + queuedN > 0 ? ' · ' : ''}${readyN} ready` : ''}{failedN > 0 ? ` · ${failedN} failed` : ''}
+          </span>
+          {activeNames && <span className="max-w-[200px] truncate text-[10px] text-emerald-300/80" title={activeNames}>{activeNames}</span>}
+          <span className="font-mono text-[10px] tabular-nums text-neutral-400">{mm}:{ss}</span>
+          <div className="ml-auto flex items-center gap-1.5">
+            {pendingTimelineN > 0 && (
+              <button type="button" onClick={() => {
+                const res = approveAllPendingUpscales(sequence);
+                if (res.approvedCount > 0 && commit(res.sequence)) {
+                  setCompareClipId(null);
+                  setEditNotice(`Approved & replaced ${res.approvedCount} upscaled clips on timeline.`);
+                }
+              }} className="rounded-md bg-emerald-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-emerald-500">
+                Approve All Ready ({pendingTimelineN})
+              </button>
+            )}
+            {failedN > 0 && (
+              <button type="button" onClick={() => {
+                setUpscaleBatch(old => old.map(i => i.status === 'failed' ? { ...i, status: 'queued', requestId: undefined, error: undefined } : i));
+                setUpscaleBatchStartedAt(old => old ?? Date.now());
+              }} className="rounded-md border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25">
+                Retry Failed ({failedN})
+              </button>
+            )}
+            {queuedN > 0 && (
+              <button type="button" onClick={() => {
+                setUpscaleBatch(old => old.map(i => i.status === 'queued' ? { ...i, status: 'canceled' } : i));
+              }} className="rounded-md border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium text-rose-200 hover:bg-rose-500/25">
+                Cancel Queued ({queuedN})
+              </button>
+            )}
+            {!batchActiveRunning && (
+              <button type="button" onClick={() => { setUpscaleBatch([]); setUpscaleBatchStartedAt(null); setUpscaleBatchElapsedSec(0); }} className="rounded px-1.5 py-0.5 text-[11px] text-neutral-400 hover:bg-neutral-800 hover:text-white">
+                Dismiss
+              </button>
+            )}
+          </div>
+        </div>
+      );
+    })()}
 
     {/* Upper 3-Pane NLE Studio: Media Bin | Preview + Transport | Inspector */}
     <div data-testid="editor-top-panels" className={panelLayout.stacked?'flex min-w-0 flex-col gap-2':'flex min-w-0 items-stretch'} style={panelLayout.stacked?undefined:{height:panelLayout.upperHeight}}>

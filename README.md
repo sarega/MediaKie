@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.47.0`
+Current version: `2.48.0`
 
 ## What is included
 
@@ -130,6 +130,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.48.0 — 2026-12-24
+- **Background Batch AI Upscale, Pre-Flight Credit & Time Estimator, Model Picker & Live Progress Bar**:
+  - Added `planBatchUpscale`, `estimateSingleUpscaleCost`, `stageAssetUpscaleReview`, `approveAllPendingUpscales`, and `countPendingUpscales` (`src/models/clipUpscale.ts`): automatically deduplicates split clips sharing the same source asset so you never pay twice, skips locked or already-high-res clips, sums exact unique video duration, and calculates exact credit + USD cost via `MODEL_REGISTRY` plus a realistic background processing time range before submission.
+  - Added a **Video Upscale Model selector** (`Kie Video Upscaler` 1.5–6 cr/s vs `Topaz Video Upscale` 8–14 cr/s) inside the Clip Inspector (`SequenceEditor.tsx`), with pre-flight cost confirmation for multi-clip batches (e.g. double-click `V1` → Batch Upscale all low-res clips in 1 click).
+  - Added a concurrency-controlled background queue (2 parallel jobs) and a **Persistent Background Batch Upscale Progress Bar** above the timeline showing live `%` progress, `upscaling / queued / ready / failed` counts, active filenames, elapsed timer, **`Approve All Ready`**, **`Retry Failed`**, and **`Cancel Queued`**.
 
 ### 2.47.0 — 2026-12-24
 - **Batch Multi-Clip Editing, Double-Click Track Select-All, Highlight Fix & Audio Speed + Pitch Shift**:
