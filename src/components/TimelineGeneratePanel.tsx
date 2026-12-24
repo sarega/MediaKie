@@ -56,12 +56,15 @@ type Props = {
   initialMode?: TimelineGenMode;
   sceneRules?: SceneRules;
   onChangeSceneRules?: (next: SceneRules) => void;
+  externalDurationSec?: number;
+  onDurationSecChange?: (sec: number) => void;
 };
 
 export function TimelineGeneratePanel({
   projectId, assets, sequence, playhead, selectedGap, jobs, canGenerate,
   onSubmitJob, onInsertJob, onSeek, onDismissJob, onClearGap, onSwitchToInspector, onClose,
   embeddedInShooting = false, initialMode, sceneRules: externalSceneRules, onChangeSceneRules,
+  externalDurationSec, onDurationSecChange,
 }: Props) {
   const { disabledIds } = useModelManager();
   const [mode, setMode] = useState<TimelineGenMode>(() => selectedGap ? 'fill-gap' : (initialMode || 'start-frame'));
@@ -249,20 +252,45 @@ export function TimelineGeneratePanel({
     const resP = model.params?.find(p => p.key === 'resolution' || p.key === 'quality');
     setResolution(resP ? String(resP.defaultValue || resP.options?.[0]?.value || '') : '');
     const durP = model.params?.find(p => p.key === 'duration');
+    let nextDurStr = durP ? String(durP.defaultValue ?? durP.options?.[0]?.value ?? 5) : '5';
     if (mode === 'fill-gap' && gapResolved.gapDuration >= 1 && durP) {
       if (durP.options?.length) {
         const nearest = [...durP.options].sort((a, b) => Math.abs(Number(a.value) - gapResolved.gapDuration) - Math.abs(Number(b.value) - gapResolved.gapDuration))[0];
-        setDuration(String(nearest.value));
+        nextDurStr = String(nearest.value);
       } else {
         const min = durP.min ?? 1, max = durP.max ?? 45;
-        setDuration(String(Math.max(min, Math.min(max, Math.round(gapResolved.gapDuration)))));
+        nextDurStr = String(Math.max(min, Math.min(max, Math.round(gapResolved.gapDuration))));
       }
-    } else {
-      setDuration(durP ? String(durP.defaultValue ?? durP.options?.[0]?.value ?? 5) : '5');
+    } else if (embeddedInShooting && externalDurationSec && durP) {
+      if (durP.options?.length) {
+        const nearest = [...durP.options].sort((a, b) => Math.abs(Number(a.value) - externalDurationSec) - Math.abs(Number(b.value) - externalDurationSec))[0];
+        nextDurStr = String(nearest.value);
+      } else {
+        const min = durP.min ?? 1, max = durP.max ?? 45;
+        nextDurStr = String(Math.max(min, Math.min(max, Math.round(externalDurationSec))));
+      }
+    }
+    setDuration(nextDurStr);
+    const parsedDur = Number(nextDurStr);
+    if (embeddedInShooting && Number.isFinite(parsedDur) && parsedDur > 0 && mode === 'fill-gap' && gapResolved.gapDuration >= 1) {
+      onDurationSecChange?.(parsedDur);
     }
     const audP = model.params?.find(p => /^(audio|generate_audio|generate_audio_switch|sound|keep_original_sound)$/.test(p.key));
     if (audP) setAudioEnabled(Boolean(audP.defaultValue));
   }, [model?.logicalId, mode, selectedGap?.id]);
+
+  // Two-way sync: when user drags the purple Shoot bracket on the Shooting timeline, update Duration here
+  useEffect(() => {
+    if (!embeddedInShooting || !externalDurationSec || !model) return;
+    const durP = model.params?.find(p => p.key === 'duration');
+    if (!durP) return;
+    let matched = String(Math.max(durP.min ?? 1, Math.min(durP.max ?? 45, Math.round(externalDurationSec))));
+    if (durP.options?.length) {
+      const nearest = [...durP.options].sort((a, b) => Math.abs(Number(a.value) - externalDurationSec) - Math.abs(Number(b.value) - externalDurationSec))[0];
+      if (nearest) matched = String(nearest.value);
+    }
+    if (matched !== duration) setDuration(matched);
+  }, [embeddedInShooting, externalDurationSec, model?.logicalId]);
 
   // Clear stale start/end frame previews when anchor or gap changes
   const startResolved = useMemo(
@@ -1088,11 +1116,34 @@ export function TimelineGeneratePanel({
           <label className="space-y-1">
             <span className="text-[10px] text-neutral-400">Duration (s)</span>
             {durParam.options?.length ? (
-              <select aria-label="Duration" className={`${field} w-full`} value={duration} onChange={e => setDuration(e.target.value)}>
+              <select
+                aria-label="Duration"
+                className={`${field} w-full`}
+                value={duration}
+                onChange={e => {
+                  const val = e.target.value;
+                  setDuration(val);
+                  const n = Number(val);
+                  if (Number.isFinite(n) && n > 0) onDurationSecChange?.(n);
+                }}
+              >
                 {durParam.options.map(o => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}
               </select>
             ) : (
-              <input aria-label="Duration" type="number" className={`${field} w-full`} min={Math.max(1, durParam.min ?? 2)} max={durParam.max ?? 45} value={duration} onChange={e => setDuration(e.target.value)} />
+              <input
+                aria-label="Duration"
+                type="number"
+                className={`${field} w-full`}
+                min={Math.max(1, durParam.min ?? 2)}
+                max={durParam.max ?? 45}
+                value={duration}
+                onChange={e => {
+                  const val = e.target.value;
+                  setDuration(val);
+                  const n = Number(val);
+                  if (Number.isFinite(n) && n > 0) onDurationSecChange?.(n);
+                }}
+              />
             )}
           </label>
         )}

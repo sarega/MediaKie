@@ -157,9 +157,23 @@ export function ShootingDirectorPanel({
     lastSavedJsonRef.current = JSON.stringify(d || null);
   }, [projectId, sequenceId, plan.directorState, sequence.resolution]);
 
+  // Sync spanSec back when user drags the purple Shoot bracket on the timeline or changes the top range input
+  useEffect(() => {
+    const ext = plan.directorState?.spanSec;
+    if (ext !== undefined && Number.isFinite(ext) && Math.abs(ext - spanSec) > 1e-4) {
+      setSpanSec(ext);
+    }
+  }, [plan.directorState?.spanSec]);
+
   // Persist every Shooting Director setting into project's sequence.shooting.directorState
-  const currentDirectorState: ShootingDirectorState = useMemo(
-    () => ({
+  const currentDirectorState: ShootingDirectorState = useMemo(() => {
+    const cleanCinema: Record<string, string | number | boolean> = {};
+    for (const [k, v] of Object.entries(cinemaOverride || {})) {
+      if ((typeof v === 'number' && Number.isFinite(v)) || typeof v === 'boolean' || typeof v === 'string') {
+        cleanCinema[k] = v;
+      }
+    }
+    return {
       modality,
       modelId,
       resolution,
@@ -168,14 +182,13 @@ export function ShootingDirectorPanel({
       target: target === 'Storyboard' ? 'V1' : target,
       directionText,
       promptOverride,
-      cinemaOverride,
+      cinemaOverride: cleanCinema,
       excludedIds,
       enhanceEngine,
       enhanceStyle,
       sceneRules,
-    }),
-    [modality, modelId, resolution, spanSec, fineSpan, target, directionText, promptOverride, cinemaOverride, excludedIds, enhanceEngine, enhanceStyle, sceneRules],
-  );
+    };
+  }, [modality, modelId, resolution, spanSec, fineSpan, target, directionText, promptOverride, cinemaOverride, excludedIds, enhanceEngine, enhanceStyle, sceneRules]);
   const latestDirectorRef = useRef(currentDirectorState);
   latestDirectorRef.current = currentDirectorState;
   const onUpdateDirectorRef = useRef(onUpdateDirectorState);
@@ -613,6 +626,11 @@ export function ShootingDirectorPanel({
           onClose={() => setPanelTab('refs')}
           sceneRules={sceneRules}
           onChangeSceneRules={setSceneRules}
+          externalDurationSec={spanSec}
+          onDurationSecChange={(sec) => {
+            const clamped = Math.max(0.5, Math.min(45, sec));
+            if (Math.abs(clamped - spanSec) > 1e-4) setSpanSec(clamped);
+          }}
         />
       ) : (
       <>
@@ -810,11 +828,11 @@ export function ShootingDirectorPanel({
         <div className="grid grid-cols-3 gap-1.5">
           <label className="text-[11px] text-neutral-400">
             <span className="flex items-center justify-between gap-1">
-              <span>Span (s)</span>
+              <span>Duration (s)</span>
               <button
                 type="button"
                 aria-pressed={fineSpan}
-                title="Default snaps to whole seconds (1s) for AI generation. Toggle Fine (or hold Option) for 0.1s precision."
+                title="Synced with the purple Shoot bracket on the timeline (drag its right edge or edit here). Default snaps to 1s; toggle 0.1s for fine precision."
                 onClick={() => {
                   setFineSpan((v) => {
                     const next = !v;

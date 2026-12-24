@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.45.1`
+Current version: `2.45.2`
 
 ## What is included
 
@@ -130,6 +130,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.45.2 — 2026-12-24
+- **Unified Two-Way Shoot Duration & Draggable Timeline `Shoot · Xs` Bracket Handle**:
+  - Made the purple `Shoot · Xs` duration bracket on the Shooting Mode timeline (`ShootingTracks.tsx`) directly resizable by dragging its right-edge handle (`⋮`, snapping to whole seconds by default or `0.1s` with `⌘`/`⌥`).
+  - Synchronized Shooting Duration **two-way** as a single source of truth across the timeline bracket, `Shoot Refs` (`Duration (s)`), `Fit Gap` (`Duration (s)`), and the top `Next Xs` summary (`ShootingTracks.tsx`, `ShootingDirectorPanel.tsx`, `TimelineGeneratePanel.tsx`).
+  - Sanitized `cinemaOverride` inside `updateDirectorState` so `validPlan()` never silently drops `spanSec` updates when an optional cinema field is `undefined`.
 
 ### 2.45.1 — 2026-12-24
 - **Fix Black Start Frame Preview in `Fit Gap` & Whole-Second Gap Drag Snapping (`⌘` for Fine)**:

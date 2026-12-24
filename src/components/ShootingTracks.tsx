@@ -198,8 +198,9 @@ export function useShootingTracks({
   const frame = Math.round(time * fps);
   const [selection, select] = useState({ track: '', region: '' });
   const [folded, fold] = useState<string[]>([]);
-  const [range, setRange] = useState(5);
   const [source, setSource] = useState('');
+  const [spanDragSec, setSpanDragSec] = useState<number | null>(null);
+  const spanDragRef = useRef<{ startX: number; origSec: number; currentSec: number } | null>(null);
   const [silent, setSilent] = useState(false);
   const [error, report] = useState('');
   const [showLabels, setShowLabels] = useState(true);
@@ -242,12 +243,13 @@ export function useShootingTracks({
   const index = useMemo(() => indexPlan(plan), [plan]);
   const active = index.resolveAt(enabled ? frame : -1);
   const [showRange, setShowRange] = useState(false);
+  const activeSpanSec = Math.max(0.5, spanDragSec ?? plan.directorState?.spanSec ?? 5);
   const segments = useMemo(
     () =>
       enabled && showRange
-        ? index.resolveRange(frame, Math.min(plan.durationFrames, frame + Math.round(range * fps)))
+        ? index.resolveRange(frame, Math.min(plan.durationFrames, frame + Math.round(activeSpanSec * fps)))
         : [],
-    [enabled, showRange, index, frame, range, fps, plan.durationFrames],
+    [enabled, showRange, index, frame, activeSpanSec, fps, plan.durationFrames],
   );
   const label = (r: Region) =>
     r.kind === 'media'
@@ -272,11 +274,32 @@ export function useShootingTracks({
     save(next);
   }
   function updateDirectorState(changes: ShootingDirectorState) {
+    const merged: ShootingDirectorState = { ...(plan.directorState || {}), ...changes };
+    if (merged.cinemaOverride && typeof merged.cinemaOverride === 'object') {
+      const cleanCinema: Record<string, string | number | boolean> = {};
+      for (const [k, v] of Object.entries(merged.cinemaOverride)) {
+        if ((typeof v === 'number' && Number.isFinite(v)) || typeof v === 'boolean' || typeof v === 'string') {
+          cleanCinema[k] = v;
+        }
+      }
+      merged.cinemaOverride = cleanCinema;
+    }
+    if (merged.spanSec !== undefined && (!Number.isFinite(merged.spanSec) || merged.spanSec <= 0)) {
+      merged.spanSec = 5;
+    }
     const next: ShootingPlan = {
       ...plan,
-      directorState: { ...(plan.directorState || {}), ...changes },
+      directorState: merged,
     };
-    if (!validPlan(next, fps, assets)) return;
+    if (!validPlan(next, fps, assets)) {
+      // Fallback: at least persist spanSec so timeline & panel duration stay locked in sync
+      const minimalNext: ShootingPlan = {
+        ...plan,
+        directorState: { ...(plan.directorState || {}), spanSec: merged.spanSec },
+      };
+      if (validPlan(minimalNext, fps, assets)) save(minimalNext);
+      return;
+    }
     save(next);
   }
   function fitActiveTracksToSpan(spanStart: number, spanEnd: number) {
@@ -878,21 +901,73 @@ export function useShootingTracks({
       </button>
     );
   }
-  const spanSecPreview = Math.max(1, plan.directorState?.spanSec ?? 5);
+  const spanSecPreview = Math.max(0.5, spanDragSec ?? plan.directorState?.spanSec ?? 5);
   const spanLeftPx = (frame / fps) * zoom;
-  const spanWidthPx = Math.max(4, spanSecPreview * zoom);
+  const spanWidthPx = Math.max(12, spanSecPreview * zoom);
   const lanes = (
     <div className="relative">
       {tracks.length > 0 && (
         <div
-          aria-hidden="true"
           data-testid="shooting-span-overlay"
           style={{ left: spanLeftPx, width: spanWidthPx }}
-          className="pointer-events-none absolute inset-y-0 z-[15] border-x border-violet-400/60 bg-violet-500/10"
+          className="pointer-events-none absolute inset-y-0 z-[15] border-x border-violet-400/75 bg-violet-500/12"
         >
-          <span className="sticky top-0 inline-block rounded-br bg-violet-600/85 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-white">
-            Shoot · {spanSecPreview}s
+          <span className="sticky top-0 inline-block rounded-br bg-violet-600/90 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-white shadow">
+            Shoot · {+spanSecPreview.toFixed(1)}s
           </span>
+          {/* Draggable right-edge handle to resize Shoot Duration directly on the timeline */}
+          <div
+            role="slider"
+            tabIndex={0}
+            aria-label="Resize shoot duration on timeline"
+            aria-valuemin={1}
+            aria-valuemax={45}
+            aria-valuenow={+spanSecPreview.toFixed(1)}
+            data-testid="shooting-span-resize-handle"
+            title="Drag to adjust Shoot Duration (whole seconds · hold ⌘/⌥ for 0.1s fine)"
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              e.stopPropagation();
+              e.preventDefault();
+              e.currentTarget.setPointerCapture(e.pointerId);
+              const startSec = Math.max(0.5, plan.directorState?.spanSec ?? 5);
+              spanDragRef.current = { startX: e.clientX, origSec: startSec, currentSec: startSec };
+              setSpanDragSec(startSec);
+            }}
+            onPointerMove={(e) => {
+              const d = spanDragRef.current;
+              if (!d || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+              e.stopPropagation();
+              const dx = e.clientX - d.startX;
+              const rawSec = Math.max(0.5, Math.min(45, d.origSec + dx / zoom));
+              const fine = e.metaKey || e.altKey;
+              const nextSec = fine
+                ? Math.max(0.5, Math.min(45, +rawSec.toFixed(1)))
+                : Math.max(1, Math.min(45, Math.round(rawSec)));
+              d.currentSec = nextSec;
+              setSpanDragSec(nextSec);
+            }}
+            onPointerUp={(e) => {
+              const d = spanDragRef.current;
+              if (!d) return;
+              e.stopPropagation();
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+              const finalSec = d.currentSec;
+              spanDragRef.current = null;
+              setSpanDragSec(null);
+              updateDirectorState({ spanSec: finalSec });
+            }}
+            onPointerCancel={() => {
+              spanDragRef.current = null;
+              setSpanDragSec(null);
+            }}
+            className="pointer-events-auto absolute inset-y-0 -right-2 z-20 flex w-4 cursor-ew-resize items-center justify-center group"
+          >
+            <span className="h-full w-1 bg-violet-400/70 transition group-hover:w-1.5 group-hover:bg-violet-300" />
+            <span className="absolute top-1/2 -translate-y-1/2 rounded-full border border-violet-300 bg-violet-600 px-0.5 py-1.5 text-[8px] leading-none text-white shadow group-hover:bg-violet-400">
+              ⋮
+            </span>
+          </div>
         </div>
       )}
       {tracks.map((t) => (
@@ -1112,9 +1187,9 @@ export function useShootingTracks({
       </div>
       <details onToggle={(e) => setShowRange(e.currentTarget.open)}>
         <summary className="cursor-pointer text-teal-200">
-          Next {+range.toFixed(3)}s {showRange ? '· ' + segments.length + ' intervals' : ''}
+          Next {+activeSpanSec.toFixed(1)}s {showRange ? '· ' + segments.length + ' intervals' : ''}
         </summary>
-        <Seconds label="Range (s)" frames={range * fps} fps={fps} change={(n) => setRange(Math.max(1, n) / fps)} />
+        <Seconds label="Shoot Duration (s)" frames={Math.round(activeSpanSec * fps)} fps={fps} change={(n) => updateDirectorState({ spanSec: Math.max(1, Math.min(45, +(n / fps).toFixed(1))) })} />
         {segments.map((s) => (
           <p key={s.start} className="mt-2 break-words">
             <span className="text-teal-300">
