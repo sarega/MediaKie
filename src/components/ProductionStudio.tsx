@@ -1,8 +1,6 @@
 import {workspaceDialog} from '../ui/workspaceDialog';
 import {createLocalId} from '../lib/localId';
 import {SharedLibraryPicker} from './SharedLibraryPicker';
-import {MobileAccessModal} from './MobileAccessModal';
-import {QrCode} from 'lucide-react';
 import {sequenceIdentity,switchSequence,newSequence} from '../models/namedSequences';
 import {ToggleSwitch,SelectionToggle} from '../ui/ToggleSwitch';
 import {decompositionModelId} from '../models/december';
@@ -181,8 +179,6 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
   },[editOnly,dirty,studio,data?.revision,error]);
   const [lowResPrompt,setLowResPrompt]=useState<{delivery:boolean;profile:string;items:LowResClipEntry[]}|null>(null);
   const [externalSelection,setExternalSelection]=useState<{ids:string[];nonce:number}|null>(null);
-  const [mobileQrOpen,setMobileQrOpen]=useState(false);
-  const isDesktopApp=typeof window!=='undefined'&&Boolean((window as any).__MEDIAKIE_DESKTOP__);
   const exportSequence = async (delivery=false,profile='standard',force=false) => {
     if(!force&&!delivery){
       const lowRes=findLowResolutionClips(studio.sequence,assets);
@@ -446,18 +442,6 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
               <span className={`h-1.5 w-1.5 rounded-full ${appBar.hasGeneratingLogs ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400/70'}`} />
               <span className="font-mono">{appBar.activeJobCount}</span>
             </button>
-            {isDesktopApp && (
-              <button
-                type="button"
-                onClick={() => setMobileQrOpen(true)}
-                aria-label="Connect mobile via QR code"
-                title="Connect Mobile / LAN (QR Code)"
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-teal-500/40 bg-teal-500/10 px-2 text-xs font-medium text-teal-200 hover:bg-teal-500/20"
-              >
-                <QrCode className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">QR</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={appBar.onOpenSettings}
@@ -510,7 +494,6 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
       </div>
     )}
 
-    {mobileQrOpen&&<MobileAccessModal onClose={()=>setMobileQrOpen(false)}/>}
     {lowResPrompt&&<div role="dialog" aria-modal="true" aria-label="Low-resolution clips before export" data-testid="low-res-export-dialog" className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
       <div className="w-full max-w-md space-y-3 rounded-2xl border border-amber-500/40 bg-neutral-900 p-4 text-xs shadow-2xl">
         <div className="flex items-start justify-between gap-2">

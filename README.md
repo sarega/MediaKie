@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.16.0`
+Current version: `2.16.1`
 
 ## What is included
 
@@ -130,6 +130,9 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.16.1 — 2026-12-24
+- **Cleaner Top Bar**: Removed the in-app **QR** buttons from the top bars; Mobile / LAN QR Code access remains available directly from the macOS Menu Bar (**Show Mobile QR Code & URL**).
 
 ### 2.16.0 — 2026-12-24
 - **23 Verified Kie API Endpoints** (`src/models/dec24.ts`, `scripts/check-dec24.ts`), preserving all existing user model preferences:

@@ -222,7 +222,6 @@ export default function App() {
   const [logs, setLogs] = useState<GenerationLog[]>([]);
   const [showSettings, setShowSettings] = useState(false);
   const [showMobileQr, setShowMobileQr] = useState(false);
-  const isDesktopApp = typeof window !== 'undefined' && Boolean((window as any).__MEDIAKIE_DESKTOP__);
   useEffect(() => {
     if ((window as any).__MEDIAKIE_OPEN_QR__) {
       (window as any).__MEDIAKIE_OPEN_QR__ = false;
@@ -1624,17 +1623,6 @@ export default function App() {
                 <span className={`h-1.5 w-1.5 rounded-full ${hasGeneratingLogs ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400/70'}`} />
                 <span>Jobs · {activeJobCount}</span>
               </button>
-              {isDesktopApp && (
-                <button
-                  type="button"
-                  onClick={() => setShowMobileQr(true)}
-                  aria-label="Connect mobile via QR code"
-                  title="Connect Mobile / LAN (QR Code)"
-                  className="inline-flex h-7 items-center gap-1 rounded-md border border-teal-500/40 bg-teal-500/10 px-2 text-xs font-medium text-teal-200 hover:bg-teal-500/20"
-                >
-                  <span>QR</span>
-                </button>
-              )}
               <button
                 type="button"
                 onClick={() => setShowSettings(true)}
