@@ -476,7 +476,6 @@ export function buildShootingSubmitParams(params: {
 
   return {
     ...out,
-    requestId,
     __layerRequestId: requestId,
     __studioModel: regModel.logicalId,
     __policy: 'manual',

@@ -8,6 +8,8 @@ import {
 } from '../src/models/shootingModels';
 import { compileShootingPlan } from '../src/models/shootingCompiler';
 import { MODEL_REGISTRY, validateParameters } from '../src/models/registry';
+import { prepareKieInput } from '../providers/kie-input';
+import { extractLlmText } from '../providers/prompt-enhancer';
 
 const imgAsset: ProductionAsset = {
   id: 'img-1',
@@ -81,6 +83,7 @@ for (const cap of SHOOTING_CAPABILITIES) {
   assert.equal(submitParams.__provider, 'kie');
   assert.equal(submitParams.endpoint, undefined, 'Raw endpoint must not leak into provider params');
   assert.equal(submitParams.model, undefined, 'Raw logical model must not leak into provider params');
+  assert.equal(submitParams.requestId, undefined, 'Bare requestId must not leak into Kie input payload (use __layerRequestId)');
 
   if (cap.logicalId === 'wan/3-0-video') {
     assert.equal(submitParams.resolution, '480p');
@@ -110,6 +113,32 @@ for (const cap of SHOOTING_CAPABILITIES) {
     () => validateParameters(regModel, submitParams),
     `validateParameters failed for ${cap.logicalId} | params=${JSON.stringify(submitParams)}`,
   );
+
+  // Also verify exact wire JSON via prepareKieInput (stripping __* keys exactly like App.tsx does)
+  const wireSettings = Object.fromEntries(
+    Object.entries(submitParams).filter(([k, v]) => !k.startsWith('__') && v !== '' && v !== null && v !== undefined),
+  );
+  if (cap.logicalId === 'wan/3-0-video') {
+    const kieWire = prepareKieInput(regModel, { prompt: 'Hero walks slowly toward the camera under neon rain', ...wireSettings });
+    assert.equal(kieWire.resolution, '480P');
+    assert.equal(kieWire.aspect_ratio, '16:9');
+    assert.equal(kieWire.duration, 5);
+    assert.equal(kieWire.requestId, undefined);
+    assert.deepEqual(kieWire.reference_image_urls, ['/projects/p1/library/hero.png']);
+  }
 }
 
-console.log(`Shooting Mode submit routing & per-model parameter validation passed for all ${SHOOTING_CAPABILITIES.length} models`);
+// Verify DeepSeek Responses API reasoning blocks and <think> tags are stripped cleanly
+const leakedDeepSeekResponse = {
+  output: [
+    { type: 'reasoning', content: [{ type: 'reasoning_text', text: 'We need answer only prompt text. Count maybe 267.' }] },
+    { type: 'message', content: [{ type: 'output_text', text: 'One continuous POV shot toward Image1 under 35mm cinema lens.' }] },
+  ],
+};
+assert.equal(extractLlmText(leakedDeepSeekResponse), 'One continuous POV shot toward Image1 under 35mm cinema lens.');
+assert.equal(
+  extractLlmText({ choices: [{ message: { content: '<think>internal reasoning</think>Clean cinematic prompt.' } }] }),
+  'Clean cinematic prompt.',
+);
+
+console.log(`Shooting Mode submit routing, Kie wire payload & DeepSeek reasoning stripping passed for all ${SHOOTING_CAPABILITIES.length} models`);

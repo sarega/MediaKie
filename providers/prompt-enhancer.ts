@@ -125,27 +125,43 @@ export function resolveLlmEndpoint(config: PromptLlmConfig, engine: PromptLlmEng
   };
 }
 
+function stripThinkingBlocks(text: string): string {
+  return text
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<\/?think>/gi, '')
+    .trim();
+}
+
 export function extractLlmText(body: any): string {
   // OpenAI Chat Completions format
   const chatContent = body?.choices?.[0]?.message?.content;
-  if (typeof chatContent === 'string') return chatContent.trim();
+  if (typeof chatContent === 'string') return stripThinkingBlocks(chatContent);
   if (Array.isArray(chatContent)) {
-    const joined = chatContent.map((p: any) => (typeof p === 'string' ? p : p?.text || '')).join('').trim();
-    if (joined) return joined;
+    const joined = chatContent
+      .filter((p: any) => typeof p === 'string' || (p?.type !== 'reasoning' && p?.type !== 'reasoning_text' && p?.type !== 'thinking'))
+      .map((p: any) => (typeof p === 'string' ? p : p?.text || ''))
+      .join('');
+    const cleaned = stripThinkingBlocks(joined);
+    if (cleaned) return cleaned;
   }
   // OpenAI Responses API format (DeepSeek V4.1 Flash on Kie)
-  if (typeof body?.output_text === 'string' && body.output_text.trim()) return body.output_text.trim();
+  if (typeof body?.output_text === 'string' && body.output_text.trim()) {
+    return stripThinkingBlocks(body.output_text);
+  }
   if (Array.isArray(body?.output)) {
     const parts: string[] = [];
     for (const item of body.output) {
+      // Skip reasoning/chain-of-thought items (e.g. DeepSeek reasoning blocks)
+      if (item?.type === 'reasoning' || item?.type === 'thinking') continue;
       if (typeof item?.content === 'string') parts.push(item.content);
       else if (Array.isArray(item?.content)) {
         for (const c of item.content) {
+          if (c?.type === 'reasoning_text' || c?.type === 'reasoning' || c?.type === 'thinking') continue;
           if (typeof c?.text === 'string') parts.push(c.text);
         }
       }
     }
-    const joined = parts.join('\n').trim();
+    const joined = stripThinkingBlocks(parts.join('\n'));
     if (joined) return joined;
   }
   return '';

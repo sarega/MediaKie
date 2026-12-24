@@ -231,8 +231,8 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       return;
     }
     const params=asset.kind==='video'
-      ?{...defaultsFor(regModel),video_url:asset.url,resolution:upscaleApiParamFor(target),requestId,__layerRequestId:requestId,__studioModel:regModel.logicalId,__policy:'manual',__provider:'kie'}
-      :{...defaultsFor(regModel),image_url:asset.url,upscale_factor:target==='2160p'?'4':'2',requestId,__layerRequestId:requestId,__studioModel:regModel.logicalId,__policy:'manual',__provider:'kie'};
+      ?{...defaultsFor(regModel),video_url:asset.url,resolution:upscaleApiParamFor(target),__layerRequestId:requestId,__studioModel:regModel.logicalId,__policy:'manual',__provider:'kie'}
+      :{...defaultsFor(regModel),image_url:asset.url,upscale_factor:target==='2160p'?'4':'2',__layerRequestId:requestId,__studioModel:regModel.logicalId,__policy:'manual',__provider:'kie'};
     try{
       await onGenerate('',undefined,undefined,params);
     }catch(e:any){

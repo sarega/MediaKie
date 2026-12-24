@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.33.1`
+Current version: `2.34.0`
 
 ## What is included
 
@@ -130,6 +130,11 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.34.0 — 2026-12-24
+- **Fix Kie 422 Error (Remove Leaked `requestId`) & Strip DeepSeek Reasoning Thoughts**:
+  - Removed bare `requestId` from `buildShootingSubmitParams`, `ExtendClipPanel`, and `SequenceEditor` upscale (keeping only `__layerRequestId`, which `App.tsx` strips before sending to Kie) so Kie API endpoints like Wan 3.0 no longer reject requests with HTTP 422 due to an unknown `requestId` field.
+  - Updated `extractLlmText()` in `providers/prompt-enhancer.ts` to skip `type: 'reasoning'` / `'thinking'` blocks in DeepSeek Responses API output and strip `<think>...</think>` tags so internal LLM chain-of-thought never leaks into the enhanced prompt.
 
 ### 2.33.1 — 2026-12-24
 - **Fix Home Page & Activity Trash Delete Button on macOS Desktop**: Replaced `window.confirm(...)` in `handleDeleteLogs` (`src/App.tsx`) with `workspaceDialog(...)` so clicking the Trash icon or `Delete selected` on the Home page opens a real confirmation modal instead of silently returning `false` in macOS WKWebView.

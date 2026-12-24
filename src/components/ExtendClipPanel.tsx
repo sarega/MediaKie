@@ -213,7 +213,6 @@ export function ExtendClipPanel({
       await onGenerate(payload.prompt, undefined, undefined, {
         ...defaultsFor(regModel),
         ...payload.settings,
-        requestId,
         __layerRequestId: requestId,
         __studioModel: regModel.logicalId,
         __policy: 'manual',
