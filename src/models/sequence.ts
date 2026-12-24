@@ -1049,3 +1049,125 @@ export function rippleTrimClipAtPlayhead(
     skippedLockedCount: closed.skippedLockedCount,
   };
 }
+
+export interface SpeedRippleResult {
+  sequence: ProductionSequence;
+  deltaSec: number;
+  movedDownstream: number;
+  skippedLocked: number;
+}
+
+/**
+ * Updates a clip's playback speed and optionally ripples downstream unlocked
+ * tracks (V1 explicit offsets, overlays, audio, titles, adjustments) by the
+ * exact duration delta so audio/overlays stay in sync when a V1 clip stretches
+ * or shrinks.
+ */
+export function applyClipSpeedWithRipple(
+  sequence: ProductionSequence,
+  clipId: string,
+  nextSpeed: number,
+  ripple = true,
+): SpeedRippleResult {
+  const fps = sequence.fps || 24;
+  const safeSpeed = Math.max(0.1, Math.min(8, Number.isFinite(nextSpeed) ? nextSpeed : 1));
+  const v1Idx = sequence.clips.findIndex((c) => c.id === clipId);
+  if (v1Idx < 0) {
+    return {
+      sequence: {
+        ...sequence,
+        overlays: (sequence.overlays || []).map((o) => (o.id === clipId ? { ...o, speed: safeSpeed } : o)),
+        audio: sequence.audio.map((a) => (a.id === clipId ? { ...a, speed: safeSpeed } : a)),
+      },
+      deltaSec: 0,
+      movedDownstream: 0,
+      skippedLocked: 0,
+    };
+  }
+  const layout = sequenceLayout(sequence.clips, fps);
+  const oldItem = layout[v1Idx];
+  const oldClip = sequence.clips[v1Idx];
+  const oldDur = oldItem.duration;
+  const oldEnd = oldItem.offset + oldDur;
+  const updatedClip: SequenceClip = { ...oldClip, speed: safeSpeed };
+  const newDur = clipDuration(updatedClip, fps);
+  const deltaSec = Math.round((newDur - oldDur) * 10000) / 10000;
+  const eps = 0.5 / fps;
+
+  let movedDownstream = 0;
+  let skippedLocked = 0;
+
+  const nextClips = sequence.clips.map((c, idx) => {
+    if (idx === v1Idx) return updatedClip;
+    if (!ripple || Math.abs(deltaSec) <= 1e-4) return c;
+    if (idx > v1Idx && typeof c.offset === 'number') {
+      if (c.locked || isTrackLocked('V1', sequence.trackStates)) {
+        skippedLocked++;
+        return c;
+      }
+      movedDownstream++;
+      return { ...c, offset: Math.max(0, Math.round((c.offset + deltaSec) * fps) / fps) };
+    }
+    return c;
+  });
+
+  if (!ripple || Math.abs(deltaSec) <= 1e-4) {
+    return { sequence: { ...sequence, clips: nextClips }, deltaSec, movedDownstream, skippedLocked };
+  }
+
+  const nextOverlays = (sequence.overlays || []).map((o) => {
+    if (o.offset < oldEnd - eps) return o;
+    const key = videoTrackKey(overlayTrackIndex(o));
+    if (o.locked || isTrackLocked(key, sequence.trackStates)) {
+      skippedLocked++;
+      return o;
+    }
+    movedDownstream++;
+    return { ...o, offset: Math.max(0, Math.round((o.offset + deltaSec) * fps) / fps) };
+  });
+
+  const nextAudio = sequence.audio.map((a) => {
+    if (a.offset < oldEnd - eps) return a;
+    const key = `A${audioTrackIndex(a)}`;
+    if (a.locked || isTrackLocked(key, sequence.trackStates)) {
+      skippedLocked++;
+      return a;
+    }
+    movedDownstream++;
+    return { ...a, offset: Math.max(0, Math.round((a.offset + deltaSec) * fps) / fps) };
+  });
+
+  const nextTitles = (sequence.titles || []).map((t) => {
+    if (t.offset < oldEnd - eps) return t;
+    if (isTrackLocked('T1', sequence.trackStates)) {
+      skippedLocked++;
+      return t;
+    }
+    movedDownstream++;
+    return { ...t, offset: Math.max(0, Math.round((t.offset + deltaSec) * fps) / fps) };
+  });
+
+  const nextAdjustments = (sequence.adjustments || []).map((adj) => {
+    if (adj.offset < oldEnd - eps) return adj;
+    if (adj.locked || isTrackLocked('ADJ', sequence.trackStates)) {
+      skippedLocked++;
+      return adj;
+    }
+    movedDownstream++;
+    return { ...adj, offset: Math.max(0, Math.round((adj.offset + deltaSec) * fps) / fps) };
+  });
+
+  return {
+    sequence: {
+      ...sequence,
+      clips: nextClips,
+      overlays: nextOverlays,
+      audio: nextAudio,
+      ...(sequence.titles ? { titles: nextTitles } : {}),
+      ...(sequence.adjustments ? { adjustments: nextAdjustments } : {}),
+    },
+    deltaSec,
+    movedDownstream,
+    skippedLocked,
+  };
+}

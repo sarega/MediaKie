@@ -83,7 +83,7 @@ fn validate_style(style: &Value) -> Result<(), String> {
     }
     for (key, min, max) in [
         ("gain", 0., 1.),
-        ("rate", 0.25, 4.),
+        ("rate", 0.1, 8.),
         ("z", -4., 8.),
         ("opacity", 0., 1.),
         ("scale", 0.25, 3.),

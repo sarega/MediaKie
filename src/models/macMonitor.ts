@@ -71,9 +71,8 @@ function basicSegments(layers: PlaybackLayer[], fps: number) {
 // composition for multi-layer timelines, gaps, still images, titles, color
 // grading, keyframes, transitions, and differing cadences.
 export function nativeLiveSegments(layers: PlaybackLayer[], fps: number, ratio?:string, titles?:SequenceTitle[]) {
-  if(layers.some(layer=>layer.match))return null;
   const hasTitles = Boolean(titles?.length);
-  const simple = !hasTitles ? basicSegments(layers, fps) : null;
+  const simple = !hasTitles && !layers.some(layer=>layer.match) ? basicSegments(layers, fps) : null;
   if(!ratio)return simple;
   const video = layers.filter(l=>l.source.kind==='video');
   const audio = layers.filter(l=>l.source.kind==='audio');
@@ -82,7 +81,7 @@ export function nativeLiveSegments(layers: PlaybackLayer[], fps: number, ratio?:
   if(!layers.length || layers.length>300) return null;
   if(audio.length){
     const visualEnd = layers.filter(l=>l.source.kind!=='audio').reduce((m,l)=>Math.max(m,l.end), 0);
-    if(audio.some(l=>l.end>visualEnd+.00001||l.volume>1||(l.clip.speed??1)!==1||
+    if(audio.some(l=>l.end>visualEnd+.00001||l.volume>1||
       (l.clip.fadeIn??0)+(l.clip.fadeOut??0)>l.end-l.at))return null;
   }
   return nativeSegments(layers,fps,ratio,false,true,hasTitles);

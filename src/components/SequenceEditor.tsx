@@ -19,6 +19,8 @@ import {
   type UpscaleTargetResolution,
 } from '../models/clipUpscale';
 import {UpscaleCompareCanvas} from './UpscaleCompareCanvas';
+import {ExtendClipPanel} from './ExtendClipPanel';
+import {inspectExtendContext,insertExtendedClipAfter} from '../models/clipExtend';
 import {TimelineAgentPanel} from './TimelineAgentPanel';
 import {SCENE_BIN_CATEGORIES,assetMatchesSceneCategory,tagForSceneCategory,type SceneBinCategory} from '../models/sceneBin';
 import {nativeLiveSegments} from '../models/macMonitor';
@@ -46,7 +48,7 @@ import {readMediaMetadata} from '../models/mediaMetadata';
 import {RevealInFinder} from './RevealInFinder';
 import type {GenerationLog} from '../types';
 import {TimelineGeneratePanel} from './TimelineGeneratePanel';
-import {activeTitlesAt,audioTrackCountFor,audioTrackIndex,clipDuration,clipMotionTransformAt,clipOpacityAt,clipSpeed,clipSourceTime,clipFlipTransform,clipTransformAt,computeMultiMoveMinDelta,expandLinkedSelection,exportTitlesToSrt,findSnapTime,insertClipAtPlayhead,insertClipIntoGap,insertGapAtPlayhead,isTrackAudible,linkClips,moveSelectedClips,moveV1ClipOffset,overlayFrameAt,overlayFramesAt,overlayTrackCountFor,overlayTrackIndex,removeTransformKeyframeAt,rippleCloseGap,rippleTrimClipAtPlayhead,selectClipsFromTime,sequenceDuration,sequenceGaps,sequenceLayout,sequenceFrameAt,sequenceTransitionAt,timelineTotalDuration,trimClip,splitSequence,timelineTimecode,timelineRuler,preservesLockedClips,timelineFilmstrip,sequenceSceneMarkers,underlayTrackCountFor,unlinkClips,upsertTransformKeyframe,videoTrackKey,type TimelineGap} from '../models/sequence';
+import {activeTitlesAt,applyClipSpeedWithRipple,audioTrackCountFor,audioTrackIndex,clipDuration,clipMotionTransformAt,clipOpacityAt,clipSpeed,clipSourceTime,clipFlipTransform,clipTransformAt,computeMultiMoveMinDelta,expandLinkedSelection,exportTitlesToSrt,findSnapTime,insertClipAtPlayhead,insertClipIntoGap,insertGapAtPlayhead,isTrackAudible,linkClips,moveSelectedClips,moveV1ClipOffset,overlayFrameAt,overlayFramesAt,overlayTrackCountFor,overlayTrackIndex,removeTransformKeyframeAt,rippleCloseGap,rippleTrimClipAtPlayhead,selectClipsFromTime,sequenceDuration,sequenceGaps,sequenceLayout,sequenceFrameAt,sequenceTransitionAt,timelineTotalDuration,trimClip,splitSequence,timelineTimecode,timelineRuler,preservesLockedClips,timelineFilmstrip,sequenceSceneMarkers,underlayTrackCountFor,unlinkClips,upsertTransformKeyframe,videoTrackKey,type TimelineGap} from '../models/sequence';
 import {applyFitToGap,resolveHybridGuideAudioBus,resolveHybridPlaybackFrame,type PlaybackPreviewMode} from '../models/shootingPhaseC';
 import type {TimelineGenJob} from '../models/timelineGenerate';
 import {
@@ -203,6 +205,9 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const [previewQuality,setPreviewQuality]=useState<PreviewQuality>(()=>{try{return normalizePreviewQuality(localStorage.getItem('mediakie-preview-quality'));}catch{return 'auto';}});
   const selectPreviewQuality=(q:PreviewQuality)=>{setPreviewQuality(q);try{localStorage.setItem('mediakie-preview-quality',q);}catch{}};
   const [compareClipId,setCompareClipId]=useState<string|null>(null);
+  const [speedPreview,setSpeedPreview]=useState<{clipId:string;speed:number}|null>(null);
+  const [rippleSpeed,setRippleSpeed]=useState(true);
+  const [extendClipId,setExtendClipId]=useState<string|null>(null);
   const [upscaleTarget,setUpscaleTarget]=useState<UpscaleTargetResolution>('2160p');
   const [upscaleJobs,setUpscaleJobs]=useState<Record<string,{requestId:string;model:string;resolution:UpscaleTargetResolution;status:'upscaling'|'failed';error?:string}>>({});
   const handledUpscaleRequests=useRef(new Set<string>());
@@ -1968,7 +1973,54 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         <h4 className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">Clip Effects</h4>
         <button type="button" className={button} disabled={selected.locked||!hasClipEffects} aria-label="Reset clip effects" onClick={()=>patch(selected,{speed:1,flipX:false,flipY:false,scale:1,x:0,y:0,fadeIn:0,fadeOut:0,motion:undefined,keyframes:undefined})}>Reset</button>
       </div>
-      {preview?.kind==='video'?<ClipValueSlider key={selected.id+'-speed'} label="Clip speed" value={clipSpeed(selected)} range={clipSpeedRange} centerNormal unit="×" disabled={selected.locked} onCommit={speed=>patch(selected,{speed})} detail={speed=>`Timeline duration · ${clipDuration({...selected,speed},sequence.fps).toFixed(2)} s`}/>:<p className="text-xs text-neutral-400">Timeline duration · {clipDuration(selected,sequence.fps).toFixed(2)} s</p>}
+      {preview?.kind==='video'?<div className="space-y-2">
+        <ClipValueSlider key={selected.id+'-speed'} label="Clip speed" value={clipSpeed(selected)} range={clipSpeedRange} centerNormal unit="×" disabled={selected.locked}
+          onPreview={spd=>setSpeedPreview(spd===null?null:{clipId:selected.id,speed:spd})}
+          onCommit={spd=>{
+            setSpeedPreview(null);
+            const res=applyClipSpeedWithRipple(sequence,selected.id,spd,rippleSpeed);
+            const ok=commit(res.sequence);
+            if(ok){
+              setLibraryPreview(null);setPreviewMode('timeline');
+              if(res.movedDownstream)setEditNotice(`Speed ${spd}× · rippled ${res.movedDownstream} downstream item(s) (${res.deltaSec>=0?'+':''}${res.deltaSec.toFixed(2)}s).`);
+            }
+            return ok;
+          }}
+          detail={speed=>`Timeline duration · ${clipDuration({...selected,speed},sequence.fps).toFixed(2)} s`}/>
+        <div className="flex flex-wrap items-center gap-1">
+          {[0.5,0.75,1,1.5,2].map(preset=><button key={preset} type="button" disabled={selected.locked} aria-pressed={Math.abs(clipSpeed(selected)-preset)<0.005}
+            onClick={()=>{
+              const res=applyClipSpeedWithRipple(sequence,selected.id,preset,rippleSpeed);
+              if(commit(res.sequence)){setLibraryPreview(null);setPreviewMode('timeline');}
+            }}
+            className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${Math.abs(clipSpeed(selected)-preset)<0.005?'border-violet-400 bg-violet-500/25 text-violet-100':'border-neutral-800 bg-neutral-900 text-neutral-400 hover:text-neutral-200'}`}>
+            {preset}×
+          </button>)}
+        </div>
+        {selectedIndex>=0&&<div className="flex items-center justify-between gap-2 text-[11px] text-neutral-400" title="Automatically shift downstream overlays, audio, and titles when speed changes clip duration">
+          <span>Ripple downstream on speed</span>
+          <ToggleSwitch label="Ripple downstream on speed" checked={rippleSpeed} onChange={setRippleSpeed}/>
+        </div>}
+      </div>:<p className="text-xs text-neutral-400">Timeline duration · {clipDuration(selected,sequence.fps).toFixed(2)} s</p>}
+      {preview?.kind==='video'&&<div className="border-t border-neutral-800/80 pt-2">
+        {extendClipId===selected.id?(()=>{
+          const extCtx=inspectExtendContext(sequence,selected.id,assets,logs);
+          return extCtx?<ExtendClipPanel ctx={extCtx} projectId={projectId} revision={revision} ratio={sequence.ratio} logs={logs} onGenerate={onGenerate} onAssetsChanged={onAssetsChanged}
+            onInsertExtended={(newAsset,dur)=>{
+              const inserted=insertExtendedClipAfter(sequence,selected.id,newAsset,{durationSec:dur,ripple:true});
+              if(commit(inserted.sequence)){
+                setSelectedIds([inserted.insertedClipId]);
+                seek(inserted.insertAtSec);
+                setEditNotice(`Extended clip inserted (+${inserted.insertedDuration.toFixed(1)}s)${inserted.movedDownstream?` · rippled ${inserted.movedDownstream} downstream item(s)`:''}.`);
+              }
+            }}
+            onClose={()=>setExtendClipId(null)}/>:null;
+        })():<button type="button" disabled={selected.locked||!onGenerate} onClick={()=>setExtendClipId(selected.id)}
+          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-violet-500/50 bg-violet-500/15 px-3 py-1.5 text-xs font-medium text-violet-100 hover:bg-violet-500/25 disabled:opacity-40"
+          title="Extend this clip seamlessly using original prompt context, native extend, or bridge to next shot">
+          <Sparkles size={13}/>Extend Clip →
+        </button>}
+      </div>}
       <div className="grid grid-cols-2 gap-1.5">
         <button type="button" className={`${button} ${selected.flipX?'border-violet-400 bg-violet-500/20 text-violet-100':''}`} aria-label="Flip horizontal" aria-pressed={!!selected.flipX} disabled={selected.locked} onClick={()=>patch(selected,{flipX:!selected.flipX})}>↔ Flip H</button>
         <button type="button" className={`${button} ${selected.flipY?'border-violet-400 bg-violet-500/20 text-violet-100':''}`} aria-label="Flip vertical" aria-pressed={!!selected.flipY} disabled={selected.locked} onClick={()=>patch(selected,{flipY:!selected.flipY})}>↕ Flip V</button>
@@ -3440,7 +3492,8 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                   })}
                 </div>;
               };
-              const v1Layout=sequenceLayout(sequence.clips,sequence.fps);
+              const previewV1Clips=speedPreview?sequence.clips.map(c=>c.id===speedPreview.clipId?{...c,speed:speedPreview.speed}:c):sequence.clips;
+              const v1Layout=sequenceLayout(previewV1Clips,sequence.fps);
               return <>
                 {Array.from({length:overlayTracks},(_,i)=>overlayTracks-1-i).map(renderOverlayLane)}
                 <div className="relative h-24 border-b border-neutral-800 bg-neutral-950/50" data-copy-lane="main" data-testid="video-track" onDragOver={e=>e.preventDefault()} onDrop={e=>drop(e)}>

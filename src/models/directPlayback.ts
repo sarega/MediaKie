@@ -47,7 +47,9 @@ export function directPlaybackPlan(q: ProductionSequence, assets: ProductionAsse
 
     if (!retainSilent && (clip.color?.grain || clip.color?.vignette || clip.color?.sharpen)) fallback = 'Detailed color effects';
     if (!retainSilent && clip.volume > 1 && !clip.muted && isTrackAudible(key, q.trackStates)) fallback = 'Audio boost';
-    if ((clip.speed ?? 1) < 0.25 || (clip.speed ?? 1) > 4) fallback = 'Extended speed';
+    const minRate = retainSilent ? 0.1 : 0.25;
+    const maxRate = retainSilent ? 8 : 4;
+    if ((clip.speed ?? 1) < minRate || (clip.speed ?? 1) > maxRate) fallback = 'Extended speed';
     const mergedColor = q.adjustments?.length
       ? mergeClipColors(clip.color, activeAdjustmentsAt(q.adjustments, at + duration / 2))
       : clip.color;
@@ -105,7 +107,7 @@ export function directPlaybackPlan(q: ProductionSequence, assets: ProductionAsse
     const key = 'A' + (audioTrackIndex(c) + 1);
     if (!retainSilent && (c.muted || !isTrackAudible(key, q.trackStates))) continue;
     if (!retainSilent && c.eqPreset && c.eqPreset !== 'flat') fallback = 'Audio EQ';
-    add(c, c.offset, c.end - c.start, key, 0);
+    add(c, c.offset, clipDuration(c, q.fps), key, 0);
   }
   if (!retainSilent && q.titles?.length) fallback = 'Titles';
   if (!retainSilent && (q.audioMix?.duckMusicUnderVoice || q.audioMix?.normalizeLoudness)) fallback = 'Master mix';

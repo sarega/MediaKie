@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.25.0`
+Current version: `2.26.0`
 
 ## What is included
 
@@ -130,6 +130,10 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.26.0 — 2026-12-24
+- **Metal GPU Real-Time Speed (`0.1×–8×`) & Auto-Ripple Speed**: Removed unnecessary FFmpeg fallback guards in `macMonitor.ts`, `directPlayback.ts`, and `monitor.rs` so multi-clip timelines (`layer.match`), extended video speed (`0.1×–8×`), and audio speed run natively on macOS Metal GPU (`scaleTimeRange`) with zero FFmpeg proxy re-renders. Added live 60fps visual clip stretch while dragging the Speed slider, quick speed presets (`0.5×–2×`), and an optional **Ripple downstream on speed** toggle (`applyClipSpeedWithRipple`) to keep overlays, audio, titles, and adjustments in sync.
+- **Context-Aware `Extend Clip →` (Native & Bridge Continuity)**: Added `src/models/clipExtend.ts` and `ExtendClipPanel.tsx` in the Video Editor Inspector to seamlessly extend any timeline clip by pulling its original `prompt`, `modelId`, `providerTaskId`, and next-clip context. Supports **Native Extend** (`grok-imagine/video-extend`, `veo/extend`, `google/gemini-omni-flash-1-2-extend`) and **Continue / Bridge** (auto-capturing the tail frame as `first_frame_url` and optional next-clip head frame as `last_frame_url` for Seedance 2.6, Kling 4.5, Wan 3.0, HappyWan, PixVerse V7), **AI Bridge Prompt** synthesis via `/api/prompt-enhance`, and one-click **Auto-Ripple** insertion after the source clip.
 
 ### 2.25.0 — 2026-12-24
 - **Unified Portable Project Transfer (`.kaiproject.zip`) & Smart Import**: Replaced the legacy raw project backup ZIP with a self-contained, auto-consolidated, SHA-256 verified portable package (`GET /api/projects/:id/export`) that automatically bundles linked Shared Library / cross-project media and sanitizes stale `generating` entries so projects transfer cleanly across computers. Added `POST /api/project-archives/inspect` and smart `POST /api/project-archives/import` supporting both `Import as New Project` and atomic `Update Existing Project` (matched by `originProjectId` or name), plus `.cube` LUT file support and legacy backup compatibility.
