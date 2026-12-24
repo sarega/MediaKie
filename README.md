@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.37.0`
+Current version: `2.37.1`
 
 ## What is included
 
@@ -130,6 +130,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.37.1 — 2026-12-24
+- **Unobstructed Shooting Mode Reference Monitor & Click-to-Zoom Lightbox**:
+  - Moved Reference card captions out from on top of the thumbnails into a slim bottom bar below each image (`ShootingTracks.tsx`) and added a 1-click **`Hide labels` / `Show labels`** toggle for pure full-bleed reference viewing.
+  - Separated non-media tracks (camera/lens/settings/text) into a compact color-coded chip strip at the top so reference images fill the grid side-by-side at full height without wasted space.
+  - Added **Click-to-Inspect Lightbox** on every reference image card (full-size modal preview) and constrained the Program monitor label width (`SequenceEditor.tsx`) so long prompt names never obstruct the video.
 
 ### 2.37.0 — 2026-12-24
 - **Shooting Mode 1-Click `Capture → Ref Track` & Full-Res Last-Frame Extraction**:

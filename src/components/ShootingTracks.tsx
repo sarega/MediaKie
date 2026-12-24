@@ -194,6 +194,16 @@ export function useShootingTracks({
   const [source, setSource] = useState('');
   const [silent, setSilent] = useState(false);
   const [error, report] = useState('');
+  const [showLabels, setShowLabels] = useState(true);
+  const [inspectRef, setInspectRef] = useState<{ url: string; name: string; trackLabel: string; color: string } | null>(null);
+  useEffect(() => {
+    if (!inspectRef) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setInspectRef(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [inspectRef]);
   const [drag, setDrag] = useState<Region>();
   const gesture = useRef<{ x: number; scroll: number; edge: 'left' | 'right' | 'move'; draft?: Region }>();
   const current = tracks.find((t) => t.id === selection.track) ?? tracks[0];
@@ -592,14 +602,55 @@ export function useShootingTracks({
     ...active.bindings.filter(b => recipe.videoSlots.has(b.region.id)),
     ...active.bindings.filter(b => !recipe.videoSlots.has(b.region.id)),
   ] : active.bindings;
+  const visibleBindings = [...monitorBindings, ...upcoming].filter((b) => !tiledGuides?.videoSlots.has(b.region.id));
+  const nonMediaBindings = visibleBindings.filter((b) => b.region.kind !== 'media' && b.region.inFrame <= frame);
+  const mediaEntries = visibleBindings.flatMap((b) => {
+    const r = b.region;
+    if (r.kind !== 'media') return [];
+    return r.assetIds.map((id) => ({ b, r, id, asset: byId.get(id) }));
+  });
+  const activeMediaCount = mediaEntries.filter((e) => e.r.inFrame <= frame).length;
+  const mediaGridCols = activeMediaCount <= 1 ? 1 : activeMediaCount === 2 ? 2 : activeMediaCount === 3 ? 3 : activeMediaCount <= 6 ? 3 : 4;
   const monitor = (
     <div
-      className="studio-scroll flex h-full w-full flex-wrap content-start justify-center gap-2 overflow-auto bg-neutral-950 p-2"
+      className="studio-scroll relative flex h-full w-full flex-col gap-1.5 overflow-auto bg-neutral-950 p-1.5"
       data-testid="shooting-monitor"
     >
       {nativeGuides && clock && recipe && <MacMonitor {...clock} ratio={recipe.displayRatio} guide muted={silent} recipe={recipe.json} time={time}
         duration={recipe.end} end={()=>{if(recipe.end >= clock.duration-1e-6)clock.end();}} fps={fps}
         playing={running} fail={()=>setFailed(recipe.json)} />}
+      {(nonMediaBindings.length > 0 || activeMediaCount > 0) && (
+        <div className="flex shrink-0 items-center justify-between gap-2 px-0.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
+            {nonMediaBindings.map((b) => (
+              <span
+                key={b.region.id}
+                title={title(b)}
+                className="inline-flex max-w-[220px] items-center gap-1 truncate rounded border border-neutral-800 bg-neutral-900/90 px-1.5 py-0.5 text-[10px] font-medium text-neutral-200"
+                style={{ borderLeftWidth: 3, borderLeftColor: b.track.color }}
+              >
+                {title(b)}
+              </span>
+            ))}
+          </div>
+          {activeMediaCount > 0 && (
+            <button
+              type="button"
+              data-testid="toggle-ref-labels-btn"
+              onClick={() => setShowLabels((v) => !v)}
+              aria-pressed={showLabels}
+              className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium transition ${
+                showLabels
+                  ? 'border-neutral-700 bg-neutral-900 text-neutral-300 hover:text-white'
+                  : 'border-teal-500/50 bg-teal-500/15 text-teal-200'
+              }`}
+              title={showLabels ? 'Hide reference captions for unobstructed preview' : 'Show reference captions'}
+            >
+              {showLabels ? 'Hide labels' : 'Show labels'}
+            </button>
+          )}
+        </div>
+      )}
       {tiledGuides && activeVideoTiles.length > 0 && (
         <div className="flex min-h-0 w-full flex-col overflow-hidden rounded-lg bg-neutral-900" style={{height:'56%'}}>
           <div data-native-guide data-guide-tiles={tiledGuides.tileCount} className="min-h-0 flex-1" />
@@ -613,46 +664,87 @@ export function useShootingTracks({
         </div>
       )}
       {!active.bindings.length && (
-        <div className="self-center text-center text-sm text-neutral-400">
+        <div className="m-auto text-center text-sm text-neutral-400">
           No references at {timelineTimecode(time, fps)}
           <p className="mt-1 text-xs">Drag media from the Library onto + Reference.</p>
         </div>
       )}
-      {[...monitorBindings, ...upcoming].flatMap((b) => {
-        const r = b.region;
-        if (tiledGuides?.videoSlots.has(r.id)) return [];
-        if (r.kind !== 'media')
-          return (
-            <p className="self-center text-white" key={r.id}>
-              {title(b)}
-            </p>
-          );
-        return r.assetIds.map((id) => {
-          const a = byId.get(id);
-          return (
-            <div
-              key={r.id + id}
-              data-reference-region={r.id}
-              className="relative flex min-h-0 min-w-0 items-center justify-center overflow-hidden rounded-lg bg-neutral-900"
-              style={{
-                display: r.inFrame > frame ? 'none' : undefined,
-                width: active.bindings.length === 1 && r.assetIds.length === 1 ? '100%' : '46%',
-                height: nativeGuides && active.bindings.length > 4 ? '29%' : active.bindings.length > 2 ? '45%' : '94%',
-              }}
-            >
-              {a?.kind === 'image' ? (
-                <img src={a.url} className="h-full w-full object-contain" alt={a.name} />
-              ) : (
-                nativeGuides ? (a?.kind === 'video' && <div data-native-guide style={{width:'100%',height:'calc(100% - 32px)',alignSelf:'flex-start'}} />) :
-                a && <Guide asset={a} at={r.inFrame > frame ? r.sourceIn : b.sourceIn} running={running && r.inFrame <= frame} muted={silent} />
-              )}
-              <span className="absolute bottom-1 left-1 max-w-full truncate rounded bg-black/80 px-2 py-1 text-xs text-white">
-                {b.track.label} · {a?.name}
-              </span>
+      {mediaEntries.length > 0 && (
+        <div
+          className="grid min-h-0 flex-1 gap-1.5"
+          style={{
+            gridTemplateColumns: `repeat(${mediaGridCols}, minmax(0, 1fr))`,
+            gridAutoRows: activeMediaCount <= 3 ? 'minmax(0, 1fr)' : 'minmax(84px, 1fr)',
+          }}
+        >
+          {mediaEntries.map(({ b, r, id, asset: a }) => {
+            const hidden = r.inFrame > frame;
+            return (
+              <div
+                key={r.id + id}
+                data-reference-region={r.id}
+                className="group flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-neutral-800/80 bg-neutral-900"
+                style={{ display: hidden ? 'none' : undefined }}
+              >
+                <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black/70">
+                  {a?.kind === 'image' ? (
+                    <button
+                      type="button"
+                      onClick={() => setInspectRef({ url: a.url, name: a.name, trackLabel: b.track.label, color: b.track.color })}
+                      className="flex h-full w-full cursor-zoom-in items-center justify-center focus:outline-none focus:ring-1 focus:ring-teal-400"
+                      title={`${b.track.label} · ${a.name} (Click to inspect full size)`}
+                    >
+                      <img src={a.url} className="h-full w-full object-contain transition group-hover:scale-[1.02]" alt={a.name} />
+                    </button>
+                  ) : (
+                    nativeGuides ? (a?.kind === 'video' && <div data-native-guide style={{width:'100%',height:'100%',alignSelf:'flex-start'}} />) :
+                    a && <Guide asset={a} at={r.inFrame > frame ? r.sourceIn : b.sourceIn} running={running && r.inFrame <= frame} muted={silent} />
+                  )}
+                </div>
+                {showLabels && (
+                  <div
+                    className="flex shrink-0 items-center gap-1.5 border-t border-neutral-800/80 bg-neutral-950/95 px-1.5 py-0.5 text-[10px] text-neutral-300"
+                    title={`${b.track.label} · ${a?.name ?? ''}`}
+                  >
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: b.track.color }} />
+                    <span className="truncate font-medium text-neutral-200">{b.track.label}</span>
+                    {a?.name && <span className="truncate text-neutral-400">· {a.name}</span>}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {inspectRef && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Reference preview: ${inspectRef.name}`}
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/85 p-6 backdrop-blur-sm"
+          onClick={() => setInspectRef(null)}
+        >
+          <div className="flex max-h-full max-w-5xl flex-col overflow-hidden rounded-xl border border-neutral-700 bg-neutral-950 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-4 border-b border-neutral-800 px-3 py-2 text-xs">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: inspectRef.color }} />
+                <span className="font-semibold text-white">{inspectRef.trackLabel}</span>
+                <span className="truncate text-neutral-400">{inspectRef.name}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectRef(null)}
+                className="rounded border border-neutral-700 bg-neutral-900 px-2.5 py-1 text-xs font-medium text-neutral-200 hover:bg-neutral-800 hover:text-white"
+              >
+                Close
+              </button>
             </div>
-          );
-        });
-      })}
+            <div className="flex min-h-0 flex-1 items-center justify-center bg-black p-3">
+              <img src={inspectRef.url} alt={inspectRef.name} className="max-h-[78vh] max-w-full object-contain" />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
   const options = assets.filter((a) => a.kind !== 'archive');
