@@ -19,6 +19,7 @@ import {
   type UpscaleTargetResolution,
 } from '../models/clipUpscale';
 import {UpscaleCompareCanvas} from './UpscaleCompareCanvas';
+import {TimelineAgentPanel} from './TimelineAgentPanel';
 import {nativeLiveSegments} from '../models/macMonitor';
 import {DirectMonitor} from './DirectMonitor';
 import {directPlaybackPlan} from '../models/directPlayback';
@@ -563,6 +564,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const [snapGuideTime, setSnapGuideTime] = useState<number | null>(null);
   const [selectedGapId, setSelectedGapId] = useState<string | null>(null);
   const [gapPopoverOpen, setGapPopoverOpen] = useState(false);
+  const [agentOpen, setAgentOpen] = useState(false);
   const [gapInsertSec, setGapInsertSec] = useState(5);
   const [gapSplitCrossing, setGapSplitCrossing] = useState(true);
   const [shuttleSpeed, setShuttleSpeed] = useState<number>(0);
@@ -2950,6 +2952,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         <button type="button" className={button} aria-label="Add title" title="Add title / lyric at playhead" onClick={()=>addTitleAt(playhead)}><Type size={12}/><span className="hidden sm:inline">+ Title</span></button>
         <button type="button" data-testid="add-adjustment-btn" className={button} aria-label="Add adjustment layer" title="Add Adjustment Layer (color/LUT grade across all clips underneath)" onClick={()=>addAdjustmentAt(playhead)}><Palette size={12} className="text-teal-300"/><span className="hidden sm:inline">+ Adj</span></button>
         <button type="button" className={`${button} ${inspectorOpen&&rightPanelMode==='ai-gen'?'border-violet-400 bg-violet-500/20 text-violet-100':''}`} aria-label="AI Generate at Playhead" title="Generate AI clip at playhead" onClick={()=>{setInspectorOpen(true);setRightPanelMode(m=>m==='ai-gen'?'inspector':'ai-gen');}}><Sparkles size={12} className="text-violet-300"/><span className="hidden sm:inline">AI Gen</span></button>
+        <button type="button" data-testid="open-timeline-agent-btn" className={`${button} ${agentOpen?'border-teal-400 bg-teal-500/20 text-teal-100':''}`} aria-label="AI Timeline Co-Pilot" title="AI Timeline Co-Pilot — plan transitions, LUTs, gaps & audits with 1-Undo preview" onClick={()=>setAgentOpen(true)}><Sparkles size={12} className="text-teal-300"/><span className="hidden sm:inline">Co-Pilot</span></button>
         </>}
         <button type="button" className={button} aria-label="Add marker" aria-keyshortcuts="M" title="Add marker at playhead (M)" onClick={()=>addMarkerAt(playhead)}><Flag size={12}/><span className="hidden sm:inline">Marker</span></button>
         {(inPoint!==null||outPoint!==null)&&<span data-testid="io-loop-badge" className="inline-flex items-center gap-1 rounded-md border border-teal-400/50 bg-teal-500/15 px-1.5 py-0.5 font-mono text-[10px] text-teal-100">
@@ -3569,5 +3572,22 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       </div>}
       <button type="button" className={button} onClick={()=>setContextMenu(null)}>Close menu</button>
     </div>}
+    {agentOpen&&<TimelineAgentPanel
+      sequence={sequence}
+      assets={assets}
+      playhead={playhead}
+      onClose={()=>setAgentOpen(false)}
+      onApplySequence={res=>{
+        if(res.appliedCount>0){
+          commit(res.sequence);
+          setEditNotice(`Co-Pilot applied ${res.appliedCount} action${res.appliedCount===1?'':'s'}: ${res.summaries.join(' · ')}`);
+        }else if(res.lowResClipIds.length){
+          setSelectedIds(res.lowResClipIds);
+          setInspectorOpen(true);
+          setRightPanelMode('inspector');
+          setEditNotice(`Co-Pilot selected ${res.lowResClipIds.length} low-res clip${res.lowResClipIds.length===1?'':'s'} for upscaling.`);
+        }
+      }}
+    />}
   </div>;
 }

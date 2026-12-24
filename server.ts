@@ -23,6 +23,7 @@ import {saveSeedArchive,seedJobLog,readSeedGlb} from './providers/seed3d-archive
 import { installProviders } from './providers/service';
 import {installH3Enhancer} from './providers/h3-ir';
 import {installPromptEnhancer} from './providers/prompt-enhancer';
+import {installTimelineAgent} from './providers/timeline-agent';
 import {installProductionLibrary} from './providers/production-library';
 import {renderScratch} from './providers/desktop-render-scratch';
 import {installProductionExport} from './providers/production-export';
@@ -288,6 +289,7 @@ async function startServer() {
   app.use(express.urlencoded({ limit: '1mb', extended: false }));
   installH3Enhancer(app);
   await installPromptEnhancer(app, dataDir);
+  await installTimelineAgent(app, dataDir);
   app.use('/library', express.static(getProjectLibraryDir(defaultProjectId)));
   app.use('/projects/:projectId/library', (req, res, next) => {
     const projectId = safeProjectId(req.params.projectId);

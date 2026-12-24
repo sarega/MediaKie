@@ -1,7 +1,7 @@
 {
   "name": "kai-media-studio",
   "private": true,
-  "version": "2.21.0",
+  "version": "2.22.0",
   "type": "module",
   "scripts": {
     "dev": "tsx watch --clear-screen=false --exclude 'data/**' --exclude 'dist/**' server.ts",
@@ -24,7 +24,7 @@
     "check:reference-sheets": "node --import tsx scripts/check-reference-sheets.ts && node --import tsx scripts/check-named-sequences.ts",
     "check:production": "node --import tsx scripts/check-production.ts && npm run check:reference-sheets && npm run check:library",
     "check:layers": "node --experimental-websocket scripts/check-layers.mjs",
-    "check:shooting": "node --import tsx scripts/check-shooting.ts && node --import tsx scripts/check-cinema-presets.ts && node --import tsx scripts/check-prompt-and-phase-c.ts && node --import tsx scripts/check-ripple-gap.ts && node --import tsx scripts/check-lut-and-adj.ts",
+    "check:shooting": "node --import tsx scripts/check-shooting.ts && node --import tsx scripts/check-cinema-presets.ts && node --import tsx scripts/check-prompt-and-phase-c.ts && node --import tsx scripts/check-ripple-gap.ts && node --import tsx scripts/check-lut-and-adj.ts && node --import tsx scripts/check-timeline-agent.ts",
     "check:sequence": "npm run check:shooting && node --import tsx scripts/check-preview-contract.ts && node --import tsx scripts/check-clip-controls.ts && node --import tsx scripts/check-editor-layout.ts && node --import tsx scripts/check-editor-shortcuts.ts && node --import tsx scripts/check-sequence.ts && node --import tsx scripts/check-timeline-frames.ts && node --import tsx scripts/check-media-audio.ts && node --import tsx scripts/check-background-preview.ts && npm run check:layers",
     "check:dec17": "node --import tsx scripts/check-dec17-kie.ts",
     "check:dec24": "node --import tsx scripts/check-dec24.ts",

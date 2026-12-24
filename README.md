@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.21.0`
+Current version: `2.22.0`
 
 ## What is included
 
@@ -130,6 +130,11 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.22.0 — 2026-12-24
+- **Pro-NLE Group 3: Agentic Timeline Co-Pilot** (`src/models/timelineAgent.ts`, `providers/timeline-agent.ts`, `src/components/TimelineAgentPanel.tsx`, `SequenceEditor.tsx`):
+  - Added **`Co-Pilot`** button in the timeline toolbar opening an interactive Thai/English AI Timeline Co-Pilot with **mandatory Preview Plan / Diff** and **1-Undo atomic apply** (never mutates silently and never triggers paid generations automatically).
+  - Supports **Instant 0-credit local parsing** for common editorial commands (e.g. Zoom Blur on all cuts, Kodak 2383 LUT across timeline, +5s ripple gap, titles, ripple close all gaps, read-only 4K/2K low-res clip audit) AND **Multi-Engine LLM planning** (`/api/timeline-agent/plan`) reusing **Kie · DeepSeek**, **Kie · Gemini Flash**, or **Local Ollama / Gemma** with strict JSON action sanitization (`scripts/check-timeline-agent.ts`).
 
 ### 2.21.0 — 2026-12-24
 - **Pro-NLE Group 2: Adjustment Layers, `.cube` 3D LUT Import & Real-Time GPU Transitions** (`src/models/cubeLut.ts`, `colorPresets.ts`, `compositor.m`, `monitor.rs`, `production-export.ts`, `SequenceEditor.tsx`):
