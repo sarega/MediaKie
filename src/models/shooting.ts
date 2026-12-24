@@ -50,12 +50,27 @@ export interface ReferenceTrack {
   locked: boolean;
   regions: ReferenceRegion[];
 }
+export interface ShootingDirectorState {
+  modality?: 'video' | 'image';
+  modelId?: string;
+  resolution?: string;
+  spanSec?: number;
+  fineSpan?: boolean;
+  target?: 'V1' | 'V2';
+  directionText?: string;
+  promptOverride?: string | null;
+  cinemaOverride?: Settings;
+  excludedIds?: string[];
+  enhanceEngine?: 'kie-deepseek' | 'kie-gemini' | 'local';
+  enhanceStyle?: 'tight' | 'cinematic' | 'vivid';
+}
 export interface ShootingPlan {
   version: 1;
   fps: number;
   durationFrames: number;
   tracks: ReferenceTrack[];
   defaults?: Settings;
+  directorState?: ShootingDirectorState;
 }
 export const emptyPlan = (fps: number): ShootingPlan => ({ version: 1, fps, durationFrames: 300 * fps, tracks: [] });
 export const referenceIds = (plan?: ShootingPlan) =>
@@ -70,6 +85,22 @@ const settingsOK = (s: Settings) =>
     ([k, v]) =>
       validId(k) && (Number.isFinite(v) || typeof v === 'boolean' || (typeof v === 'string' && v.length <= 1000)),
   );
+const validDirectorState = (d: ShootingDirectorState): boolean => {
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return false;
+  if (d.modality !== undefined && d.modality !== 'video' && d.modality !== 'image') return false;
+  if (d.modelId !== undefined && (typeof d.modelId !== 'string' || d.modelId.length > 200)) return false;
+  if (d.resolution !== undefined && (typeof d.resolution !== 'string' || d.resolution.length > 40)) return false;
+  if (d.spanSec !== undefined && (typeof d.spanSec !== 'number' || !Number.isFinite(d.spanSec) || d.spanSec <= 0 || d.spanSec > 300)) return false;
+  if (d.fineSpan !== undefined && typeof d.fineSpan !== 'boolean') return false;
+  if (d.target !== undefined && d.target !== 'V1' && d.target !== 'V2') return false;
+  if (d.directionText !== undefined && (typeof d.directionText !== 'string' || d.directionText.length > 20000)) return false;
+  if (d.promptOverride !== undefined && d.promptOverride !== null && (typeof d.promptOverride !== 'string' || d.promptOverride.length > 20000)) return false;
+  if (d.cinemaOverride !== undefined && !settingsOK(d.cinemaOverride)) return false;
+  if (d.excludedIds !== undefined && (!Array.isArray(d.excludedIds) || d.excludedIds.length > 500 || !d.excludedIds.every((id) => typeof id === 'string' && id.length <= 200))) return false;
+  if (d.enhanceEngine !== undefined && !['kie-deepseek', 'kie-gemini', 'local'].includes(d.enhanceEngine)) return false;
+  if (d.enhanceStyle !== undefined && !['tight', 'cinematic', 'vivid'].includes(d.enhanceStyle)) return false;
+  return true;
+};
 export function validPlan(p: ShootingPlan, fps: number, assets: ProductionAsset[]) {
   if (
     !p ||
@@ -78,7 +109,8 @@ export function validPlan(p: ShootingPlan, fps: number, assets: ProductionAsset[
     !Number.isSafeInteger(p.durationFrames) ||
     p.durationFrames < 1 ||
     !Array.isArray(p.tracks) ||
-    (p.defaults !== undefined && !settingsOK(p.defaults))
+    (p.defaults !== undefined && !settingsOK(p.defaults)) ||
+    (p.directorState !== undefined && !validDirectorState(p.directorState))
   )
     return false;
   const seen = new Set<string>();

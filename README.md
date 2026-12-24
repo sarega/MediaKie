@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.30.0`
+Current version: `2.31.0`
 
 ## What is included
 
@@ -130,6 +130,9 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.31.0 — 2026-12-24
+- **Persist All Shooting Mode Settings with Project (`directorState`)**: Saved every Shooting Director parameter (`modality`, `modelId`, `resolution`, `spanSec`, `fineSpan`, `target`, `directionText`, `promptOverride`, `cinemaOverride`, `excludedIds`, `enhanceEngine`, `enhanceStyle`) directly into `sequence.shooting.directorState` (`src/models/shooting.ts`, `ShootingTracks.tsx`, `ShootingDirectorPanel.tsx`). All Shooting prompts, Cinema Presets, model/resolution selections, and exclusions now persist per scene when saving the project, survive restarts and scene switches, and travel inside `.kaiproject.zip` transfers.
 
 ### 2.30.0 — 2026-12-24
 - **Shooting Mode: Seedance 2.6 / 2.6 Flash / 2.0 Fast, Resolution Picker, Explicit REF Badges & Concise Enhancer**:

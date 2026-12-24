@@ -14,6 +14,7 @@ import {
   type Binding,
   type ReferenceRegion as Region,
   type ReferenceTrack as Track,
+  type ShootingDirectorState,
   type ShootingPlan,
 } from '../models/shooting';
 import { ToggleSwitch } from '../ui/ToggleSwitch';
@@ -234,6 +235,14 @@ export function useShootingTracks({
       return;
     }
     report('');
+    save(next);
+  }
+  function updateDirectorState(changes: ShootingDirectorState) {
+    const next: ShootingPlan = {
+      ...plan,
+      directorState: { ...(plan.directorState || {}), ...changes },
+    };
+    if (!validPlan(next, fps, assets)) return;
     save(next);
   }
   function patch(t: Track, changes: Partial<Track>) {
@@ -880,6 +889,7 @@ export function useShootingTracks({
           logs={director.logs}
           onGenerate={director.onGenerate}
           onInsertTakeAsset={director.onInsertTakeAsset}
+          onUpdateDirectorState={updateDirectorState}
           onAddRegion={(role, region) => {
             if (current && !current.locked) {
               patch(current, { regions: [...current.regions, region] });

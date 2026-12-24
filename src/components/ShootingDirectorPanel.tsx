@@ -1,11 +1,11 @@
 // B4: Shooting Director Panel — Text/Settings/State authoring, Live Compiled Plan,
 // Media Manifest with per-take exclusion, Cost Estimate, Generate, Retake, and Use Take.
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, RotateCcw, Sparkles } from 'lucide-react';
 import { createLocalId } from '../lib/localId';
 import type { ProductionAsset, ProductionSequence } from '../models/assets';
 import type { GenerationLog } from '../types';
-import type { ReferenceRegion, ReferenceTrack, ShootingPlan } from '../models/shooting';
+import type { ReferenceRegion, ReferenceTrack, ShootingDirectorState, ShootingPlan } from '../models/shooting';
 import { listShootingCapabilities, type ShootingModality } from '../models/shootingModels';
 import { compileShootingPlan } from '../models/shootingCompiler';
 import { summarizeCinemaSettings, type CinemaSettings } from '../models/cinemaPresets';
@@ -36,6 +36,7 @@ type Props = {
   selectedTrack?: ReferenceTrack;
   logs?: GenerationLog[];
   onAddRegion: (trackRole: ReferenceTrack['role'], region: ReferenceRegion) => void;
+  onUpdateDirectorState?: (state: ShootingDirectorState) => void;
   onGenerate?: (prompt: string, image?: string, video?: string, params?: Record<string, any>) => Promise<void>;
   onInsertTakeAsset?: (assetId: string, anchorSec: number, target: TakeSnapshot['target']) => boolean;
 };
@@ -50,15 +51,17 @@ export function ShootingDirectorPanel({
   selectedTrack,
   logs = [],
   onAddRegion,
+  onUpdateDirectorState,
   onGenerate,
   onInsertTakeAsset,
 }: Props) {
-  const [modality, setModality] = useState<ShootingModality>('video');
+  const savedDir = plan.directorState;
+  const [modality, setModality] = useState<ShootingModality>(() => savedDir?.modality || 'video');
   const capabilities = useMemo(() => listShootingCapabilities(modality), [modality]);
-  const [modelId, setModelId] = useState(capabilities[0]?.logicalId || 'happywan/video-prime');
+  const [modelId, setModelId] = useState(() => savedDir?.modelId || capabilities[0]?.logicalId || 'happywan/video-prime');
   const activeCap = capabilities.find((c) => c.logicalId === modelId) || capabilities[0];
   const resolutionChoices = activeCap?.supportedResolutions?.length ? activeCap.supportedResolutions : [sequence.resolution];
-  const [resolution, setResolution] = useState<string>(() => activeCap?.defaultResolution || resolutionChoices[0] || sequence.resolution);
+  const [resolution, setResolution] = useState<string>(() => savedDir?.resolution || activeCap?.defaultResolution || resolutionChoices[0] || sequence.resolution);
   useEffect(() => {
     if (!capabilities.some((c) => c.logicalId === modelId) && capabilities[0]) {
       setModelId(capabilities[0].logicalId);
@@ -71,22 +74,96 @@ export function ShootingDirectorPanel({
     }
   }, [activeCap, resolution]);
 
-  const [spanSec, setSpanSec] = useState(5);
-  const [fineSpan, setFineSpan] = useState(false);
-  const [directionText, setDirectionText] = useState('');
-  const [target, setTarget] = useState<TakeSnapshot['target']>('V1');
-  const [excludedIds, setExcludedIds] = useState<string[]>([]);
+  const [spanSec, setSpanSec] = useState(() => savedDir?.spanSec ?? 5);
+  const [fineSpan, setFineSpan] = useState(() => savedDir?.fineSpan ?? false);
+  const [directionText, setDirectionText] = useState(() => savedDir?.directionText ?? '');
+  const [target, setTarget] = useState<TakeSnapshot['target']>(() => savedDir?.target ?? 'V1');
+  const [excludedIds, setExcludedIds] = useState<string[]>(() => savedDir?.excludedIds ?? []);
   const [parentTakeId, setParentTakeId] = useState<string | undefined>(undefined);
-  const [showPrompt, setShowPrompt] = useState(false);
+  const [showPrompt, setShowPrompt] = useState(() => Boolean(savedDir?.promptOverride));
   const [showCinemaModal, setShowCinemaModal] = useState(false);
-  const [cinemaOverride, setCinemaOverride] = useState<CinemaSettings>({});
-  const [promptOverride, setPromptOverride] = useState<string | null>(null);
-  const [enhanceEngine, setEnhanceEngine] = useState<'kie-deepseek' | 'kie-gemini' | 'local'>('kie-deepseek');
-  const [enhanceStyle, setEnhanceStyle] = useState<'tight' | 'cinematic' | 'vivid'>('tight');
+  const [cinemaOverride, setCinemaOverride] = useState<CinemaSettings>(() => savedDir?.cinemaOverride ?? {});
+  const [promptOverride, setPromptOverride] = useState<string | null>(() => savedDir?.promptOverride ?? null);
+  const [enhanceEngine, setEnhanceEngine] = useState<'kie-deepseek' | 'kie-gemini' | 'local'>(() => savedDir?.enhanceEngine ?? 'kie-deepseek');
+  const [enhanceStyle, setEnhanceStyle] = useState<'tight' | 'cinematic' | 'vivid'>(() => savedDir?.enhanceStyle ?? 'tight');
   const [enhancing, setEnhancing] = useState(false);
   const [enhanceNotice, setEnhanceNotice] = useState<{ kind: 'ok' | 'blocked' | 'error'; text: string } | null>(null);
 
+  // Re-hydrate from saved project plan whenever projectId or sequenceId switches
+  const hydratedKeyRef = useRef(`${projectId}:${sequenceId}`);
+  const lastSavedJsonRef = useRef(JSON.stringify(plan.directorState || null));
   useEffect(() => {
+    const key = `${projectId}:${sequenceId}`;
+    if (hydratedKeyRef.current === key) return;
+    hydratedKeyRef.current = key;
+    const d = plan.directorState;
+    const nextMod = d?.modality || 'video';
+    const nextCaps = listShootingCapabilities(nextMod);
+    const nextModel = d?.modelId && nextCaps.some((c) => c.logicalId === d.modelId) ? d.modelId : nextCaps[0]?.logicalId || 'happywan/video-prime';
+    const nextCap = nextCaps.find((c) => c.logicalId === nextModel) || nextCaps[0];
+    setModality(nextMod);
+    setModelId(nextModel);
+    setResolution(d?.resolution || nextCap?.defaultResolution || sequence.resolution);
+    setSpanSec(d?.spanSec ?? 5);
+    setFineSpan(d?.fineSpan ?? false);
+    setDirectionText(d?.directionText ?? '');
+    setTarget(d?.target ?? 'V1');
+    setExcludedIds(d?.excludedIds ?? []);
+    setCinemaOverride(d?.cinemaOverride ?? {});
+    setPromptOverride(d?.promptOverride ?? null);
+    setShowPrompt(Boolean(d?.promptOverride));
+    if (d?.enhanceEngine) setEnhanceEngine(d.enhanceEngine);
+    setEnhanceStyle(d?.enhanceStyle ?? 'tight');
+    lastSavedJsonRef.current = JSON.stringify(d || null);
+  }, [projectId, sequenceId, plan.directorState, sequence.resolution]);
+
+  // Persist every Shooting Director setting into project's sequence.shooting.directorState
+  const currentDirectorState: ShootingDirectorState = useMemo(
+    () => ({
+      modality,
+      modelId,
+      resolution,
+      spanSec,
+      fineSpan,
+      target,
+      directionText,
+      promptOverride,
+      cinemaOverride,
+      excludedIds,
+      enhanceEngine,
+      enhanceStyle,
+    }),
+    [modality, modelId, resolution, spanSec, fineSpan, target, directionText, promptOverride, cinemaOverride, excludedIds, enhanceEngine, enhanceStyle],
+  );
+  const latestDirectorRef = useRef(currentDirectorState);
+  latestDirectorRef.current = currentDirectorState;
+  const onUpdateDirectorRef = useRef(onUpdateDirectorState);
+  onUpdateDirectorRef.current = onUpdateDirectorState;
+
+  useEffect(() => {
+    if (!onUpdateDirectorRef.current) return;
+    const serialized = JSON.stringify(currentDirectorState);
+    if (serialized === lastSavedJsonRef.current) return;
+    const timer = setTimeout(() => {
+      if (serialized === lastSavedJsonRef.current) return;
+      lastSavedJsonRef.current = serialized;
+      onUpdateDirectorRef.current?.(currentDirectorState);
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [currentDirectorState]);
+
+  useEffect(() => {
+    return () => {
+      const serialized = JSON.stringify(latestDirectorRef.current);
+      if (serialized !== lastSavedJsonRef.current) {
+        lastSavedJsonRef.current = serialized;
+        onUpdateDirectorRef.current?.(latestDirectorRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (savedDir?.enhanceEngine) return;
     fetch('/api/prompt-enhancer/config')
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
