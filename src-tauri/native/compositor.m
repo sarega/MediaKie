@@ -569,15 +569,25 @@ double mk_gpu_frame_ms(void) { return atomic_load(&lastGpuFrameMs); }
 
 static CMTime mkTime(double sec) { return CMTimeMakeWithSeconds(sec, 60000); }
 
-// A pool lane may be reused after its previous segment ends. Video and its
-// embedded audio use the same edit range, including rate changes.
-static AVMutableCompositionTrack *lane(AVMutableComposition *q, NSMutableArray *pool, AVMediaType kind, CMTime offset) {
-    for (AVMutableCompositionTrack *track in pool)
-        if (CMTimeCompare(CMTimeRangeGetEnd(track.timeRange), offset) <= 0) return track;
-    if (pool.count >= 8) return nil;
-    AVMutableCompositionTrack *track = [q addMutableTrackWithMediaType:kind preferredTrackID:kCMPersistentTrackID_Invalid];
-    if (track) [pool addObject:track];
-    return track;
+// A pool lane may be reused after its previous segment ends. For video cuts,
+// alternate A/B lanes so consecutive clips never force a single VTDecompressionSession
+// to switch formats right on a cut boundary (which can freeze or drop Clip 2 frames).
+static AVMutableCompositionTrack *lane(AVMutableComposition *q, NSMutableArray *pool, AVMediaType kind, CMTime offset, AVMutableCompositionTrack *avoid) {
+    AVMutableCompositionTrack *fallback = nil;
+    for (AVMutableCompositionTrack *track in pool) {
+        if (CMTimeCompare(CMTimeRangeGetEnd(track.timeRange), offset) <= 0) {
+            if (!avoid || track != avoid) return track;
+            if (!fallback) fallback = track;
+        }
+    }
+    if (pool.count < 8) {
+        AVMutableCompositionTrack *track = [q addMutableTrackWithMediaType:kind preferredTrackID:kCMPersistentTrackID_Invalid];
+        if (track) {
+            [pool addObject:track];
+            return track;
+        }
+    }
+    return fallback;
 }
 
 // Keep the lane mapping and live visual state with the player item. Updating
@@ -656,6 +666,7 @@ AVPlayerItem *mkMixedItemWithConfig(NSArray *clips, NSArray *titles, double pict
     NSArray *byTime = [indexed sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"offset" ascending:YES]]];
 
     double maxVisualEnd = pictureDuration;
+    AVMutableCompositionTrack *lastVideoTrack = nil;
     for (NSDictionary *clip in byTime) {
         NSString *file = clip[@"file"];
         NSDictionary *s = clip[@"style"];
@@ -681,9 +692,10 @@ AVPlayerItem *mkMixedItemWithConfig(NSArray *clips, NSArray *titles, double pict
             CMTimeRange vRange = CMTimeRangeGetIntersection(range, src.timeRange);
             if (CMTIMERANGE_IS_EMPTY(vRange) || CMTimeGetSeconds(vRange.duration) <= 0.001) return nil;
             CMTimeRange vInserted = CMTimeRangeMake(offset, vRange.duration);
-            AVMutableCompositionTrack *track = lane(q, videos, AVMediaTypeVideo, offset);
+            AVMutableCompositionTrack *track = lane(q, videos, AVMediaTypeVideo, offset, lastVideoTrack);
             if (!track || ![track insertTimeRange:vRange ofTrack:src atTime:offset error:NULL]) return nil;
-            if (rate != 1 || CMTimeCompare(vRange.duration, mkTime(span)) != 0) [track scaleTimeRange:vInserted toDuration:mkTime(span)];
+            if (rate != 1) [track scaleTimeRange:vInserted toDuration:mkTime(span)];
+            lastVideoTrack = track;
             NSMutableDictionary *entry = [clip mutableCopy];
             entry[@"track"] = @(track.trackID);
             if (!CGAffineTransformIsIdentity(src.preferredTransform)) {
@@ -706,7 +718,7 @@ AVPlayerItem *mkMixedItemWithConfig(NSArray *clips, NSArray *titles, double pict
         CMTimeRange aRange = CMTimeRangeGetIntersection(range, src.timeRange);
         if (CMTIMERANGE_IS_EMPTY(aRange) || CMTimeGetSeconds(aRange.duration) <= 0.001) continue;
         CMTimeRange aInserted = CMTimeRangeMake(offset, aRange.duration);
-        AVMutableCompositionTrack *track = lane(q, audios, AVMediaTypeAudio, offset);
+        AVMutableCompositionTrack *track = lane(q, audios, AVMediaTypeAudio, offset, nil);
         if (!track || ![track insertTimeRange:aRange ofTrack:src atTime:offset error:NULL]) return nil;
         if (rate != 1) [track scaleTimeRange:aInserted toDuration:mkTime(span)];
         [rows addObject:@{@"track": track, @"clip": clip, @"index": clip[@"index"]}];

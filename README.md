@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.42.0`
+Current version: `2.42.1`
 
 ## What is included
 
@@ -130,6 +130,11 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.42.1 — 2026-12-24
+- **Fix Clip 2 Freeze When Scrubbing Across Cuts in Native Metal Player**:
+  - Updated `compositor.m` (`lane()`) to alternate A/B `AVMutableCompositionTrack` lanes for consecutive video clips so AVFoundation maintains a separate, pre-warmed hardware decoder across cuts instead of freezing on Clip 1's last frame when scrubbing into Clip 2.
+  - Restricted `scaleTimeRange:` to `rate != 1` clips only so normal-speed clips preserve exact 1:1 frame timestamp mapping during `←` / `→` frame stepping.
 
 ### 2.42.0 — 2026-12-24
 - **Crash-Free Rapid Arrow-Key Frame Stepping & Live `Auto Match Previous Clip` in macOS Metal Preview**:
