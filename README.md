@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.36.1`
+Current version: `2.36.2`
 
 ## What is included
 
@@ -130,6 +130,11 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.36.2 — 2026-12-24
+- **Shooting Mode Program Preview Audio**:
+  - Removed the hardcoded `muted` attribute on the Shooting Mode Program `<video>` monitor (`SequenceEditor.tsx`) so newly generated takes play with full audio immediately in Shooting Mode, respecting clip `volume`, clip `muted`, and V1 track mute state.
+  - Added an inline **`Audio` / `Muted`** toggle badge on the Shooting Mode Program monitor pane for quick muting when auditioning reference audio guides.
 
 ### 2.36.1 — 2026-12-24
 - **Hardened macOS Native AVFoundation / Metal Playback & Diagnostics**:

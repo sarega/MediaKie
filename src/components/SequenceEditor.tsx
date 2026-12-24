@@ -407,6 +407,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
 
   const [sceneBinCategory, setSceneBinCategory] = useState<SceneBinCategory>('all');
   const [shootingCanvasMode, setShootingCanvasMode] = useState<'program-refs' | 'split' | 'refs'>('program-refs');
+  const [directorProgramMuted, setDirectorProgramMuted] = useState(false);
   const [capturingFrame, setCapturingFrame] = useState(false);
   const sourceVideoRef = useRef<HTMLVideoElement>(null);
   const directorVideoRef = useRef<HTMLVideoElement>(null);
@@ -835,6 +836,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   };
   const timelineFrame=sequenceFrameAt(sequence.clips,playhead,sequence.fps);
   const timelineAsset=assets.find(a=>a.id===timelineFrame?.clip.assetId);
+  const directorProgramAudible = !directorProgramMuted && !timelineFrame?.clip.muted && isTrackAudible('V1', sequence.trackStates);
   const lastDirectorClipRef = useRef<{ clipId: string; playing: boolean }>({ clipId: '', playing: false });
   useEffect(() => {
     const el = directorVideoRef.current;
@@ -842,6 +844,8 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       lastDirectorClipRef.current = { clipId: '', playing: false };
       return;
     }
+    el.muted = !directorProgramAudible;
+    el.volume = Math.min(1, Math.max(0, timelineFrame.clip.volume ?? 1));
     const rate = clipSpeed(timelineFrame.clip);
     const clipChanged = lastDirectorClipRef.current.clipId !== timelineFrame.clip.id;
     const startedPlaying = guidePlaying && !lastDirectorClipRef.current.playing;
@@ -866,7 +870,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         el.currentTime = timelineFrame.sourceTime;
       }
     }
-  }, [shooting, guidePlaying, timelineFrame?.sourceTime, timelineFrame?.clip.id, timelineFrame?.clip.speed, timelineAsset?.url]);
+  }, [shooting, guidePlaying, directorProgramAudible, timelineFrame?.sourceTime, timelineFrame?.clip.id, timelineFrame?.clip.speed, timelineFrame?.clip.volume, timelineAsset?.url]);
   const timelineTransition=sequenceTransitionAt(sequence.clips,playhead,sequence.fps);
   const overlayFrames=overlayFramesAt(sequence.overlays,playhead,sequence.fps);
   const underlayFrames=overlayFrames.filter(f=>f.track<0);
@@ -2756,9 +2760,12 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                 {timelineAsset&&timelineFrame?(
                   timelineAsset.kind==='image'
                     ?<img src={timelineAsset.url} alt={timelineAsset.name} className="h-full w-full object-contain"/>
-                    :<video ref={directorVideoRef} key={'dir-'+timelineAsset.url} src={timelineAsset.url} muted playsInline preload="auto" onLoadedMetadata={e=>{e.currentTarget.currentTime=timelineFrame.sourceTime;if(guidePlaying){e.currentTarget.playbackRate=clipSpeed(timelineFrame.clip);void e.currentTarget.play().catch(()=>{});}}} className="h-full w-full object-contain"/>
+                    :<video ref={directorVideoRef} key={'dir-'+timelineAsset.url} src={timelineAsset.url} muted={!directorProgramAudible} playsInline preload="auto" onLoadedMetadata={e=>{e.currentTarget.muted=!directorProgramAudible;e.currentTarget.volume=Math.min(1,Math.max(0,timelineFrame.clip.volume??1));e.currentTarget.currentTime=timelineFrame.sourceTime;if(guidePlaying){e.currentTarget.playbackRate=clipSpeed(timelineFrame.clip);void e.currentTarget.play().catch(()=>{});}}} className="h-full w-full object-contain"/>
                 ):<div className="p-4 text-center text-xs text-neutral-500">No V1 shot at {timelineTimecode(playhead,sequence.fps)} · Ready to shoot</div>}
-                <span className="pointer-events-none absolute left-2 top-2 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-medium text-violet-200">Program · {timelineAsset?.name||'Gap'}</span>
+                <div className="absolute left-2 top-2 flex items-center gap-1.5">
+                  <span className="pointer-events-none rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-medium text-violet-200">Program · {timelineAsset?.name||'Gap'}</span>
+                  {timelineAsset?.kind==='video'&&<button type="button" onClick={()=>setDirectorProgramMuted(m=>!m)} aria-label={directorProgramMuted?'Unmute Program audio':'Mute Program audio'} title={directorProgramMuted?'Unmute Program audio':'Mute Program audio'} className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium transition ${directorProgramMuted?'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/50':'bg-black/75 text-neutral-200 hover:bg-neutral-800'}`}>{directorProgramMuted?<><VolumeX size={11}/>Muted</>:<><Volume2 size={11}/>Audio</>}</button>}
+                </div>
               </div>
               <div data-testid="director-refs-pane" className={`min-h-0 overflow-hidden ${shootingCanvasMode==='program-refs'?'flex-[35]':'flex-1'}`}>
                 {refs.monitor}
