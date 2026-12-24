@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.38.0`
+Current version: `2.38.1`
 
 ## What is included
 
@@ -130,6 +130,11 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.38.1 — 2026-12-24
+- **Strict Keyboard Shortcut Scoping (Prevent Accidental Browser Back on `Delete` / `Backspace`)**:
+  - Added a global non-text-input keyboard navigation guard in `App.tsx` that blocks `Backspace`, `⌘[`, `⌘]`, `Alt+←/→`, and `⌘←/→` (in Video Editor / Studio) from triggering macOS WKWebView / browser history Back/Forward navigation when focus is on `<select>`, `<button>`, sliders, or timeline elements.
+  - Tightened `SequenceEditor.tsx` shortcut containment in both Editing and Shooting Modes so `Delete` / `Backspace` and timeline editing keys stay strictly inside the active workspace without leaking to page navigation.
 
 ### 2.38.0 — 2026-12-24
 - **Shooting Mode Cross-Track Reference Drag, Drag-to-Reorder Tracks & Copy/Paste (`⌘C` / `⌘V`)**:

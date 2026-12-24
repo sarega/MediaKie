@@ -1380,6 +1380,35 @@ export default function App() {
     setSidebarOverlayOpen(false);
   }, [page]);
   useEffect(() => {
+    const isTextEditable = (el: EventTarget | null): boolean => {
+      if (!(el instanceof HTMLElement)) return false;
+      if (el.isContentEditable) return true;
+      if (el.tagName === 'TEXTAREA') return true;
+      if (el.getAttribute('role') === 'textbox') return true;
+      if (el.tagName === 'INPUT') {
+        const type = (el as HTMLInputElement).type.toLowerCase();
+        return !['button', 'submit', 'reset', 'checkbox', 'radio', 'range', 'file', 'color', 'image'].includes(type);
+      }
+      return false;
+    };
+    const preventAccidentalBrowserNav = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      const target = event.target ?? document.activeElement;
+      if (isTextEditable(target)) return;
+      // Prevent macOS WKWebView / browser Back/Forward navigation on Backspace, Alt+Arrows, Cmd+[ / ], or Cmd+Arrows in Studio/Editor.
+      if (
+        event.key === 'Backspace' ||
+        ((event.metaKey || event.ctrlKey) && (event.key === '[' || event.key === ']')) ||
+        (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) ||
+        ((page === 'Video Editor' || page === 'Studio') && (event.metaKey || event.ctrlKey) && (event.key === 'ArrowLeft' || event.key === 'ArrowRight'))
+      ) {
+        event.preventDefault();
+      }
+    };
+    window.addEventListener('keydown', preventAccidentalBrowserNav);
+    return () => window.removeEventListener('keydown', preventAccidentalBrowserNav);
+  }, [page]);
+  useEffect(() => {
     if (phoneLayout) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key === '\\') {

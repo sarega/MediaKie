@@ -2460,9 +2460,12 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   useLayoutEffect(()=>{
     shortcutHandler.current=(event)=>{
       const target=event.target instanceof Element?event.target:document.activeElement;
+      const isEditableText=Boolean(target?.closest('textarea,input:not([type="range"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]),[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="combobox"],[role="dialog"]'));
+      const isSelect=Boolean(target?.closest('select'));
       if(!shortcutsActive||event.defaultPrevented||event.isComposing||event.key==='Process'||event.keyCode===229||
         Array.from(document.querySelectorAll('[aria-modal="true"], dialog[open]')).some(dialog=>!dialog.closest('[hidden]')&&dialog.getClientRects().length>0)||
-        target?.closest('textarea,select,input:not([type="range"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]),[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="combobox"],[role="dialog"]'))return;
+        isEditableText||(isSelect&&event.key!=='Backspace'&&event.key!=='Delete'))return;
+      if(isSelect&&(event.key==='Backspace'||event.key==='Delete')){event.preventDefault();event.stopPropagation();return;}
       if(shooting&&event.key===' '&&target?.closest('button'))return;
       if(event.key==='Escape'&&previewSettingsOpen){event.preventDefault();event.stopPropagation();setPreviewSettingsOpen(false);previewSettingsButton.current?.focus();return;}
       if(event.key==='Escape'&&previewFullscreen){event.preventDefault();event.stopPropagation();exitPreviewFullscreen();return;}
@@ -2479,8 +2482,10 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       if(previewFullscreen&&!['fullscreen','play','previousFrame','nextFrame','previousTenFrames','nextTenFrames','shuttleBack','shuttlePause','shuttleForward'].includes(command))return;
       if(shooting&&['split','remove','copy','paste','cut','rippleTrimHead','rippleTrimTail'].includes(command)){
         if(command==='split'||command==='remove'){
-          event.preventDefault();
+          event.preventDefault();event.stopPropagation();
           if(!event.repeat)(command==='split'?refs.split:refs.remove)();
+        }else if(command==='cut'||command==='rippleTrimHead'||command==='rippleTrimTail'){
+          event.preventDefault();event.stopPropagation();
         }
         return;
       }
