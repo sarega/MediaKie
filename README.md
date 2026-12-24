@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.27.0`
+Current version: `2.28.0`
 
 ## What is included
 
@@ -130,6 +130,9 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.28.0 — 2026-12-24
+- **Project → Studio → Scenes → Edit / Shooting Hierarchy & Master Cut Assembly**: Linked Studio Board Scenes directly to per-scene timelines (`openSceneSequence`, `renameSceneWithSequence`, `createSceneAndSequence` in `namedSequences.ts`). Added **`Shoot Scene`** and **`Edit Scene`** buttons + clip/duration badges on every Scene card in Studio → Scenes, upgraded the Video Editor top-bar switcher into a clear **`Master / Scene / Edit`** switcher with **`+ New Scene`**, and added non-destructive **`Assemble Master Cut`** modal to stitch selected scenes in story order with violet scene boundary markers.
 
 ### 2.27.0 — 2026-12-24
 - **Cinema Presets, Prompt Enhancer & Final Prompt in Editing Mode (`Fill Gap / AI Gen`)**: Added the visual `CinemaPresetPicker` (lens, framing, camera movement, aperture, lighting), multi-engine `Enhance` button (`DeepSeek`, `Gemini Flash`, `Local LLM` with Refusal Guard & `@Image/@Video` tag preservation), and collapsible editable `Final Prompt` preview directly inside `TimelineGeneratePanel.tsx`, and wired `ExtendClipPanel.tsx` `AI Bridge Prompt` to `/api/prompt-enhancer/enhance`.

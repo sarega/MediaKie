@@ -1,7 +1,18 @@
 import {workspaceDialog} from '../ui/workspaceDialog';
 import {createLocalId} from '../lib/localId';
 import {SharedLibraryPicker} from './SharedLibraryPicker';
-import {sequenceIdentity,switchSequence,newSequence} from '../models/namedSequences';
+import {
+  MASTER_SEQUENCE_ID,
+  assembleMasterCut,
+  createSceneAndSequence,
+  listStudioSequences,
+  newSequence,
+  openSceneSequence,
+  renameSceneWithSequence,
+  sceneSequenceId,
+  sequenceIdentity,
+  switchSequence,
+} from '../models/namedSequences';
 import {ToggleSwitch,SelectionToggle} from '../ui/ToggleSwitch';
 import {decompositionModelId} from '../models/december';
 import React, {useEffect, useRef, useState} from 'react';
@@ -15,7 +26,7 @@ import {SequenceEditor} from './SequenceEditor';
 import {findLowResolutionClips, resolutionLabel, type LowResClipEntry} from '../models/clipUpscale';
 import {MediaThumbnail} from './MediaThumbnail';
 import {RevealInFinder} from './RevealInFinder';
-import {ArrowDown, ArrowUp, ChevronDown, Film, FolderOpen, PanelLeftOpen, Plus, Save, Settings as SettingsIcon, Sparkles, Trash2, X} from 'lucide-react';
+import {ArrowDown, ArrowUp, ChevronDown, Clapperboard, Film, FolderOpen, Layers, PanelLeftOpen, Plus, Save, Settings as SettingsIcon, Sparkles, Trash2, X} from 'lucide-react';
 
 const field = 'w-full rounded-lg border border-neutral-700/80 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-violet-500 focus:outline-none';
 const button = 'inline-flex items-center justify-center gap-1.5 rounded-lg border border-neutral-700/80 bg-neutral-900/80 px-2.5 py-1.5 text-xs font-medium text-neutral-200 hover:bg-neutral-800 disabled:opacity-40';
@@ -79,6 +90,8 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
   const [error,setError] = useState('');
   const [busy,setBusy] = useState(false);
   const [dirty,setDirty] = useState(false);
+  const [assembleModalOpen,setAssembleModalOpen] = useState(false);
+  const [assembleOrder,setAssembleOrder] = useState<string[]>([]);
   const [status,setStatus] = useState('');
   const desktopStorage=()=> (window as any).__MEDIAKIE_DESKTOP__?localStorage:sessionStorage;
   const [hardware,setHardware]=useState(false);
@@ -206,6 +219,38 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     if(!name)return;
     setStartShooting(shooting);
     change(newSequence(studio,createLocalId(),name));
+  };
+  const createSceneSession=async(shooting=false)=>{
+    const defaultTitle=`Scene ${studio.scenes.length+1}`;
+    const title=await workspaceDialog('New Scene','Creates a Scene on the Studio Board with its own empty timeline, reference tracks, and session bin.','Create Scene',defaultTitle);
+    if(!title)return;
+    setStartShooting(shooting);
+    change(createSceneAndSequence(studio,createLocalId(),title));
+    setTab('Edit');
+  };
+  const openSceneInWorkspace=(sceneId:string,shooting=false)=>{
+    setStartShooting(shooting);
+    change(openSceneSequence(studio,sceneId));
+    setTab('Edit');
+  };
+  const allSequences=listStudioSequences(studio);
+  const activeSeqEntry=allSequences.find(e=>e.isActive);
+  const openAssembleModal=()=>{
+    const candidates=allSequences.filter(e=>e.id!==MASTER_SEQUENCE_ID);
+    const defaultOrder=candidates.filter(e=>e.kind==='scene'&&e.clipCount>0).map(e=>e.id);
+    const fallbackOrder=defaultOrder.length?defaultOrder:candidates.filter(e=>e.clipCount>0).map(e=>e.id);
+    setAssembleOrder(fallbackOrder.length?fallbackOrder:candidates.map(e=>e.id));
+    setAssembleModalOpen(true);
+    setSequenceMenuOpen(false);
+  };
+  const runAssembleMaster=()=>{
+    if(!assembleOrder.length)return;
+    const result=assembleMasterCut(studio,assembleOrder,'Master Cut');
+    setStartShooting(false);
+    change(result.studio);
+    setAssembleModalOpen(false);
+    setTab('Edit');
+    setStatus(`Assembled ${result.assembledCount} scene(s) into Master Cut (${result.totalDurationSec.toFixed(1)}s)`);
   };
   const addSheet=()=>{
     if(sheets.length>=200)return;
@@ -353,7 +398,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
 
       {!editOnly && (
         <nav className="flex shrink-0 items-center gap-0.5 rounded-lg border border-neutral-800 bg-neutral-950/70 p-0.5" aria-label="Project workspace">
-          {['Overview','References','Board','Edit'].map(t=><button key={t} type="button" className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${tab===t?'bg-violet-600 text-white shadow-sm':'text-neutral-400 hover:text-neutral-100'}`} onClick={()=>setTab(t)}>{t}</button>)}
+          {([['Overview','Story'],['References','References'],['Board','Scenes'],['Edit','Edit']] as const).map(([key,label])=><button key={key} type="button" className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${tab===key?'bg-violet-600 text-white shadow-sm':'text-neutral-400 hover:text-neutral-100'}`} onClick={()=>setTab(key)}>{label}{key==='Board'&&studio.scenes.length>0?` (${studio.scenes.length})`:''}</button>)}
         </nav>
       )}
 
@@ -363,26 +408,48 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
             <button
               type="button"
               aria-expanded={sequenceMenuOpen}
-              title="Switch, create, or rename editing timeline"
+              title="Switch scene/timeline, create a new scene, or assemble Master Cut"
               onClick={()=>setSequenceMenuOpen(v=>!v)}
-              className="inline-flex h-7 items-center gap-1 rounded-lg border border-neutral-700/80 bg-neutral-950/80 px-2 text-xs font-medium text-neutral-200 hover:bg-neutral-800"
+              className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-violet-500/40 bg-neutral-950/90 px-2 text-xs font-medium text-neutral-100 hover:bg-neutral-800"
             >
               <Film size={12} className="shrink-0 text-violet-300"/>
-              <span className="max-w-[105px] truncate">{activeSequence.name}</span>
+              <span className={`rounded px-1 py-0.5 text-[9px] font-bold uppercase tracking-wider ${activeSeqEntry?.kind==='master'?'bg-amber-500/20 text-amber-200':activeSeqEntry?.kind==='scene'?'bg-teal-500/20 text-teal-200':'bg-violet-500/20 text-violet-200'}`}>
+                {activeSeqEntry?.kind==='master'?'Master':activeSeqEntry?.kind==='scene'?'Scene':'Edit'}
+              </span>
+              <span className="max-w-[120px] truncate">{activeSequence.name}</span>
+              {allSequences.length>1&&<span className="rounded-full bg-neutral-800 px-1.5 text-[10px] font-mono text-neutral-400">{allSequences.length}</span>}
               <ChevronDown size={12} className="shrink-0 text-neutral-400"/>
             </button>
-            <div data-monitor-popup className={sequenceMenuOpen ? 'absolute right-0 top-full z-40 mt-1.5 w-60 space-y-2 rounded-xl border border-neutral-700 bg-neutral-900 p-2.5 shadow-2xl' : 'hidden'}>
-              <label className="block text-[11px] font-medium text-neutral-400">
+            <div data-monitor-popup className={sequenceMenuOpen ? 'absolute right-0 top-full z-40 mt-1.5 w-72 space-y-2.5 rounded-xl border border-neutral-700 bg-neutral-900 p-2.5 shadow-2xl' : 'hidden'}>
+              <div className="space-y-1">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">Project Scenes &amp; Timelines ({allSequences.length})</p>
+                <div className="max-h-44 space-y-1 overflow-y-auto pr-0.5">
+                  {allSequences.map(entry=><button key={entry.id} type="button" disabled={busy||exportJob?.status==='rendering'}
+                    onClick={()=>{setStartShooting(false);change(switchSequence(studio,entry.id));setSequenceMenuOpen(false);}}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2 py-1.5 text-left text-xs transition-colors ${entry.isActive?'border-violet-400 bg-violet-500/20 text-white':'border-neutral-800 bg-neutral-950/60 text-neutral-300 hover:bg-neutral-800'}`}>
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-bold uppercase ${entry.kind==='master'?'bg-amber-500/20 text-amber-200':entry.kind==='scene'?'bg-teal-500/20 text-teal-200':'bg-neutral-800 text-neutral-400'}`}>
+                        {entry.kind==='master'?'Master':entry.kind==='scene'?'Scene':'Edit'}
+                      </span>
+                      <span className="truncate font-medium">{entry.name}</span>
+                    </span>
+                    <span className="shrink-0 font-mono text-[10px] text-neutral-400">{entry.clipCount}c · {entry.durationSec.toFixed(1)}s</span>
+                  </button>)}
+                </div>
+              </div>
+              <label className="sr-only">
                 Editing timeline
-                <select aria-label="Editing timeline" className="mt-1 w-full rounded-lg border border-neutral-700/80 bg-neutral-950 px-2 py-1.5 text-xs font-medium text-neutral-100" value={activeSequence.id} disabled={busy||exportJob?.status==='rendering'} onChange={e=>{setStartShooting(false);change(switchSequence(studio,e.target.value));}}>
+                <select aria-label="Editing timeline" value={activeSequence.id} disabled={busy||exportJob?.status==='rendering'} onChange={e=>{setStartShooting(false);change(switchSequence(studio,e.target.value));}}>
                   <option value={activeSequence.id}>{activeSequence.name}</option>
                   {studio.savedSequences?.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
                 </select>
               </label>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-2 gap-1.5 border-t border-neutral-800 pt-2">
+                <button type="button" className={`${button} border-teal-500/40 bg-teal-500/10 text-teal-200 hover:bg-teal-500/20`} disabled={busy||exportJob?.status==='rendering'||(studio.savedSequences?.length||0)>=99} onClick={()=>{void createSceneSession(false);setSequenceMenuOpen(false);}}>+ New Scene</button>
+                <button type="button" className={`${button} border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20`} disabled={busy||exportJob?.status==='rendering'||allSequences.filter(e=>e.id!==MASTER_SEQUENCE_ID).length<1} onClick={openAssembleModal}><Layers size={12}/>Assemble Master</button>
                 <button type="button" className={button} disabled={busy||exportJob?.status==='rendering'||(studio.savedSequences?.length||0)>=99} onClick={()=>{createSequence();setSequenceMenuOpen(false);}}>+ New edit</button>
                 <button type="button" className={button} disabled={busy||exportJob?.status==='rendering'||(studio.savedSequences?.length||0)>=99} onClick={()=>{createSequence(true);setSequenceMenuOpen(false);}}>+ New shooting</button>
-                <button type="button" className={button} disabled={busy||exportJob?.status==='rendering'} onClick={()=>{setSequenceName();setSequenceMenuOpen(false);}}>Rename session</button>
+                <button type="button" className={`${button} col-span-2`} disabled={busy||exportJob?.status==='rendering'} onClick={()=>{setSequenceName();setSequenceMenuOpen(false);}}>Rename current session</button>
               </div>
             </div>
           </div>
@@ -606,18 +673,29 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     </div>}
 
     {activeTab==='Board'&&<>
-      <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className={button} onClick={addScene}><Plus size={13}/>Scene</button>
-        <button type="button" className={checked.length?`${button} border-violet-500 bg-violet-600 text-white hover:bg-violet-500`:button} onClick={()=>void act(()=>generate(checked))}><Sparkles size={13}/>Generate selected ({checked.length})</button>
-        <button type="button" className={button} onClick={()=>void act(()=>generate(studio.shots.filter(s=>!s.approvedAssetId&&!logs.some(l=>l.productionShotId===s.id&&['generating','success'].includes(l.status))).map(s=>s.id)))}>Generate missing takes</button>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className={`${button} border-teal-500/40 bg-teal-500/15 text-teal-100 hover:bg-teal-500/25`} onClick={addScene}><Plus size={13}/>New Scene</button>
+          <button type="button" className={`${button} border-amber-500/40 bg-amber-500/15 text-amber-100 hover:bg-amber-500/25`} disabled={allSequences.filter(e=>e.id!==MASTER_SEQUENCE_ID).length<1} onClick={openAssembleModal}><Layers size={13}/>Assemble Master Cut</button>
+          <button type="button" className={checked.length?`${button} border-violet-500 bg-violet-600 text-white hover:bg-violet-500`:button} onClick={()=>void act(()=>generate(checked))}><Sparkles size={13}/>Generate selected ({checked.length})</button>
+          <button type="button" className={button} onClick={()=>void act(()=>generate(studio.shots.filter(s=>!s.approvedAssetId&&!logs.some(l=>l.productionShotId===s.id&&['generating','success'].includes(l.status))).map(s=>s.id)))}>Generate missing takes</button>
+        </div>
+        <p className="text-xs text-neutral-400">Each scene opens its own Edit / Shooting timeline. Use <strong>Assemble Master Cut</strong> to combine scenes into one story.</p>
       </div>
       <div className={`grid items-start gap-4 ${shot?'xl:grid-cols-[minmax(0,1fr)_360px]':''}`}>
         <div className="space-y-4">
-          {studio.scenes.map(scene=>{
+          {studio.scenes.map((scene,sceneIdx)=>{
             const sceneShots=studio.shots.filter(s=>s.sceneId===scene.id);
+            const linkedSeq=allSequences.find(e=>e.id===sceneSequenceId(scene.id));
             return <section key={scene.id} className="rounded-xl border border-neutral-800 bg-neutral-900/40 p-3.5">
               <div className="flex flex-wrap items-center gap-2">
-                <input aria-label="Scene title" className="min-w-32 flex-1 rounded-lg border border-transparent bg-transparent px-2 py-1 text-sm font-semibold text-neutral-100 hover:border-neutral-800 focus:border-violet-500 focus:bg-neutral-950 focus:outline-none" value={scene.title} onChange={e=>change({...studio,scenes:studio.scenes.map(s=>s.id===scene.id?{...s,title:e.target.value}:s)})}/>
+                <span className="rounded-md bg-neutral-800 px-2 py-0.5 font-mono text-[11px] font-semibold text-neutral-400">S{String(sceneIdx+1).padStart(2,'0')}</span>
+                <input aria-label="Scene title" className="min-w-32 flex-1 rounded-lg border border-transparent bg-transparent px-2 py-1 text-sm font-semibold text-neutral-100 hover:border-neutral-800 focus:border-violet-500 focus:bg-neutral-950 focus:outline-none" value={scene.title} onChange={e=>change(renameSceneWithSequence(studio,scene.id,e.target.value))}/>
+                <span className="rounded-full border border-neutral-800 bg-neutral-950/80 px-2 py-0.5 font-mono text-[10px] text-neutral-400">
+                  {linkedSeq&&linkedSeq.clipCount>0?`${linkedSeq.clipCount} clips · ${linkedSeq.durationSec.toFixed(1)}s`:'Empty timeline'}
+                </span>
+                <button type="button" className="inline-flex items-center gap-1 rounded-lg border border-teal-500/40 bg-teal-500/15 px-2.5 py-1.5 text-xs font-medium text-teal-100 hover:bg-teal-500/30" onClick={()=>openSceneInWorkspace(scene.id,true)} title="Open this scene in Shooting Mode with its own Reference Tracks & Scene Bin"><Clapperboard size={12}/>Shoot Scene</button>
+                <button type="button" className="inline-flex items-center gap-1 rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1.5 text-xs font-medium text-violet-100 hover:bg-violet-500/30" onClick={()=>openSceneInWorkspace(scene.id,false)} title="Open this scene in Video Editor"><Film size={12}/>Edit Scene</button>
                 <button type="button" className={button} onClick={()=>change({...studio,scenes:move(studio.scenes,scene.id,-1)})} aria-label="Move scene up"><ArrowUp size={12}/></button>
                 <button type="button" className={button} onClick={()=>change({...studio,scenes:move(studio.scenes,scene.id,1)})} aria-label="Move scene down"><ArrowDown size={12}/></button>
                 <button type="button" className="inline-flex items-center gap-1 rounded-lg bg-violet-600/20 px-2.5 py-1.5 text-xs font-medium text-violet-200 hover:bg-violet-600/35" onClick={()=>addShot(scene.id)}><Plus size={12}/>Shot</button>
@@ -738,5 +816,68 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
       onHistoryChanged={onHistoryChanged}
       onAppendApproved={orderedShots.some(s=>s.approvedAssetId) ? addApproved : undefined}/></div>}
     </fieldset>}
+
+    {assembleModalOpen && (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-label="Assemble Master Cut">
+        <div className="w-full max-w-lg space-y-4 rounded-2xl border border-neutral-700 bg-neutral-900 p-5 shadow-2xl">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="flex items-center gap-2 text-base font-semibold text-white"><Layers size={16} className="text-amber-300"/>Assemble Master Cut</h3>
+              <p className="mt-0.5 text-xs text-neutral-400">Combine your individual scene timelines in order into one Master Cut. Individual scenes remain intact.</p>
+            </div>
+            <button type="button" onClick={()=>setAssembleModalOpen(false)} aria-label="Close assemble modal" className="rounded-lg p-1.5 text-neutral-400 hover:bg-neutral-800 hover:text-white"><X size={16}/></button>
+          </div>
+          <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
+            {(() => {
+              const candidates = allSequences.filter(e => e.id !== MASTER_SEQUENCE_ID);
+              const ordered = [
+                ...assembleOrder.map(id => candidates.find(c => c.id === id)).filter((x): x is NonNullable<typeof x> => Boolean(x)),
+                ...candidates.filter(c => !assembleOrder.includes(c.id)),
+              ];
+              return ordered.map((entry) => {
+                const idx = assembleOrder.indexOf(entry.id);
+                const included = idx >= 0;
+                return (
+                  <div key={entry.id} className={`flex items-center gap-2 rounded-xl border p-2.5 text-xs ${included ? 'border-amber-500/50 bg-amber-500/10' : 'border-neutral-800 bg-neutral-950/60 opacity-70'}`}>
+                    <button
+                      type="button"
+                      aria-pressed={included}
+                      onClick={() => setAssembleOrder(prev => included ? prev.filter(id => id !== entry.id) : [...prev, entry.id])}
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${included ? 'border-amber-400 bg-amber-500 text-neutral-950' : 'border-neutral-700 bg-neutral-900 text-neutral-300 hover:bg-neutral-800'}`}
+                    >
+                      {included ? `#${idx + 1} Included` : 'Include'}
+                    </button>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className={`rounded px-1 py-0.5 text-[9px] font-bold uppercase ${entry.kind === 'scene' ? 'bg-teal-500/20 text-teal-200' : 'bg-neutral-800 text-neutral-400'}`}>{entry.kind === 'scene' ? 'Scene' : 'Edit'}</span>
+                        <span className="truncate font-medium text-neutral-100">{entry.name}</span>
+                      </div>
+                      <p className="mt-0.5 font-mono text-[10px] text-neutral-400">{entry.clipCount} clip(s) · {entry.durationSec.toFixed(1)}s</p>
+                    </div>
+                    {included && (
+                      <div className="flex items-center gap-1">
+                        <button type="button" disabled={idx === 0} aria-label={`Move ${entry.name} up`} onClick={() => setAssembleOrder(prev => { const n = [...prev]; [n[idx - 1], n[idx]] = [n[idx], n[idx - 1]]; return n; })} className={button}><ArrowUp size={12}/></button>
+                        <button type="button" disabled={idx === assembleOrder.length - 1} aria-label={`Move ${entry.name} down`} onClick={() => setAssembleOrder(prev => { const n = [...prev]; [n[idx + 1], n[idx]] = [n[idx], n[idx + 1]]; return n; })} className={button}><ArrowDown size={12}/></button>
+                      </div>
+                    )}
+                  </div>
+                );
+              });
+            })()}
+          </div>
+          <div className="flex items-center justify-between gap-2 border-t border-neutral-800 pt-3">
+            <span className="font-mono text-xs text-neutral-300">
+              {assembleOrder.length} selected · Total {allSequences.filter(e => assembleOrder.includes(e.id)).reduce((sum, e) => sum + e.durationSec, 0).toFixed(1)}s
+            </span>
+            <div className="flex items-center gap-2">
+              <button type="button" className={button} onClick={()=>setAssembleModalOpen(false)}>Cancel</button>
+              <button type="button" disabled={!assembleOrder.length} onClick={runAssembleMaster} className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-semibold text-neutral-950 hover:bg-amber-400 disabled:opacity-40">
+                <Layers size={13}/>Assemble into Master Cut
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    )}
   </section>;
 }
