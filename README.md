@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.17.0`
+Current version: `2.17.1`
 
 ## What is included
 
@@ -130,6 +130,9 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.17.1 — 2026-12-24
+- **Fix Timeline Video Thumbnail Flicker on Playhead Scrub**: Kept video track filmstrip tiles anchored to their own tile timestamps instead of re-fetching and remounting the tile under the playhead (`SequenceEditor.tsx`), and retained the previous loaded image underneath during transitions in `TimelineFrameImage.tsx` so thumbnails stay completely steady while scrubbing.
 
 ### 2.17.0 — 2026-12-24
 - **Visual Cinema Camera, Lens & Lighting Presets for Shooting Mode** (`src/models/cinemaPresets.ts`, `src/components/CinemaPresetPicker.tsx`):

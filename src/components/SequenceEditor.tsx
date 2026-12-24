@@ -3053,22 +3053,20 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                             const local=asset.url.startsWith('/library/')||asset.url.startsWith('/projects/')||asset.url.startsWith('/shared-library/');
                             const mixed=readyPreview&&typeof previewJob.url==='string'&&previewJob.url.endsWith('/media');
                             const videoUrl=asset.url;
-                            const exact=!playing&&timelineFrame?.clip.id===clip.id&&settledPlayhead>=tile.timelineTime&&settledPlayhead<tile.timelineTime+tile.width/zoom;
-                            const exactTimeline=Math.floor(settledPlayhead*sequence.fps+1e-6)/sequence.fps;
-                            const sampleTimeline=Math.max(displayOffset,Math.min(displayOffset+span-0.000001,exact?Math.max(tile.timelineTime,exactTimeline):tile.timelineTime));
+                            const sampleTimeline=Math.max(displayOffset,Math.min(displayOffset+span-0.000001,tile.timelineTime));
                             const clipTime=sampleTimeline-displayOffset;
                             const sampleSource=clipSourceTime(clip,clipTime,sequence.fps);
-                            const coarse=desktop&&!exact&&!mixed;
+                            const coarse=desktop&&!mixed;
                             const step=Math.max(1,Math.round(72*sequence.fps/zoom))/sequence.fps*clipSpeed(clip);
                             const level=step>=5?5:step>=1?1:step>=0.25?0.25:0;
                             const time=coarse&&level?Math.max(clip.start,Math.floor(sampleSource/level)*level):sampleSource;
-                            const tileMode=desktop&&!mixed?(exact||!level?'&tile=frame':'&tile=1'):'';
+                            const tileMode=desktop&&!mixed?(!level?'&tile=frame':'&tile=1'):'';
                             const endpoint=mixed?previewJob.url.replace(/\/media$/,'/clip-frame')+'?clip='+index+'&time='+clipTime.toFixed(6):local?`/api/media/frame?url=${encodeURIComponent(asset.url)}&time=${time.toFixed(6)}${tileMode}`:undefined;
                             return <span key={tile.frame+'-'+tile.sourceTime.toFixed(6)} data-frame-time={sampleTimeline} data-source-time={sampleSource} data-frame-endpoint={endpoint}
                               title={`Timeline ${timelineTimecode(sampleTimeline,sequence.fps)} · Source ${sampleSource.toFixed(3)} s`} className="absolute inset-y-0 overflow-hidden border-r border-black/60 bg-neutral-800"
                               style={{left:tile.left,width:tile.width}}>
                               {asset.kind==='image'?<img src={asset.url} alt="" draggable={false} style={{transform:clipFlipTransform(clip)}} className="absolute inset-0 h-full w-full object-cover"/>:
-                                <TimelineFrameImage key={videoUrl+'-'+time.toFixed(6)+'-'+endpoint} endpoint={endpoint} videoUrl={videoUrl} time={time} transform={clipFlipTransform(clip)} transformedEndpoint={mixed}/>}
+                                <TimelineFrameImage key={videoUrl} endpoint={endpoint} videoUrl={videoUrl} time={time} transform={clipFlipTransform(clip)} transformedEndpoint={mixed}/>}
                             </span>;
                           })}
                         </span>
