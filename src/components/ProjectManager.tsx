@@ -1,15 +1,21 @@
-import React,{useEffect,useState} from 'react';
-import {LayoutGrid,List,Search,Folder,MoreHorizontal} from 'lucide-react';
+import React,{useEffect,useRef,useState} from 'react';
+import {LayoutGrid,List,Search,Folder,MoreHorizontal,Upload,Download,ShieldCheck,AlertTriangle,Archive as ArchiveIcon} from 'lucide-react';
 import type {Project} from '../types';
 import {ProjectArchives} from './ProjectArchives';
 
 type Stats={id:string;assets:number;generations:number;sessions:number;external:number;error?:boolean};
+type InspectResult={
+  name:string;originProjectId:string;exportedAt:string|null;hasChecksum:boolean;
+  packageKind:'portable'|'legacy-backup';files:number;assets:number;generations:number;sessions:number;
+  warnings:string[];missingMedia:string[];
+  existingMatch:{id:string;name:string;updatedAt:string;matchBy:'origin'|'name'}|null;
+};
 type Props={
   projects:Project[];current:string;create:()=>void;open:(id:string)=>void;
   rename:(p:Project)=>void;backup:(p:Project)=>void;clear:(p:Project)=>void;
   changed:(id:string,removed:boolean)=>Promise<void>;consolidated:(id:string)=>Promise<void>;
 };
-const button='rounded-lg border border-neutral-700 px-3 py-2 text-xs font-medium hover:bg-neutral-800 disabled:opacity-50';
+const button='inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 px-3 py-2 text-xs font-medium hover:bg-neutral-800 disabled:opacity-50';
 export function ProjectManager(p:Props){
   const [query,setQuery]=useState('');
   const [sort,setSort]=useState('recent');
@@ -20,6 +26,8 @@ export function ProjectManager(p:Props){
   const [busy,setBusy]=useState('');
   const [notice,setNotice]=useState('');
   const [more,setMore]=useState('');
+  const [pendingImport,setPendingImport]=useState<{file:File;info:InspectResult;mode:'new'|'replace'}|null>(null);
+  const importInputRef=useRef<HTMLInputElement>(null);
   useEffect(()=>{
     const controller=new AbortController();
     fetch('/api/project-overview',{signal:controller.signal}).then(r=>r.json()).then(data=>{
@@ -41,6 +49,69 @@ export function ProjectManager(p:Props){
     }catch(e:any){setNotice('');setError(e.message);}
     finally{setBusy('');}
   }
+  async function exportPackage(project:Project){
+    if(busy)return;
+    setBusy('export:'+project.id);setError('');setNotice(`Packaging “${project.name}” (consolidating media & verifying checksums)…`);
+    try{
+      if([localStorage,sessionStorage].some(store=>store.getItem('mediakie-studio-draft:'+project.id)))
+        throw Error('Save your Video Editor or Shooting draft before exporting the project package.');
+      const response=await fetch('/api/projects/'+encodeURIComponent(project.id)+'/export');
+      if(!response.ok){
+        const payload=await response.json().catch(()=>({}));
+        throw Error(payload.error||'Unable to export project package.');
+      }
+      const blob=await response.blob();
+      const disposition=response.headers.get('content-disposition')||'';
+      const matched=disposition.match(/filename\*?=(?:UTF-8''|"?)([^";]+)/i);
+      const filename=matched?decodeURIComponent(matched[1].replace(/"$/,'')):`${project.name}-${new Date().toISOString().slice(0,10)}.kaiproject.zip`;
+      const url=URL.createObjectURL(blob);
+      const a=document.createElement('a');
+      a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),30000);
+      setNotice(`Exported portable package “${filename}” (${(blob.size/1048576).toFixed(1)} MB) — ready to import on another computer.`);
+    }catch(e:any){setNotice('');setError(e.message);}
+    finally{setBusy('');}
+  }
+  async function commitImport(file:File,mode:'new'|'replace',targetProjectId?:string,allowMissing=false){
+    setBusy('import');setError('');setNotice(mode==='replace'?'Updating existing project from package…':'Importing project package…');
+    try{
+      if(mode==='replace'&&targetProjectId&&[localStorage,sessionStorage].some(store=>store.getItem('mediakie-studio-draft:'+targetProjectId)))
+        throw Error('Save or close the unsaved draft in the target project before updating it.');
+      const params=new URLSearchParams({mode});
+      if(mode==='replace'&&targetProjectId)params.set('targetProjectId',targetProjectId);
+      if(allowMissing)params.set('allowMissing','1');
+      const response=await fetch('/api/project-archives/import?'+params.toString(),{
+        method:'POST',headers:{'Content-Type':'application/zip'},body:file,
+      });
+      const result=await response.json();
+      if(!response.ok)throw Error(result.error||'Unable to import project package.');
+      setPendingImport(null);
+      await p.changed(result.project.id,false);
+      const extra=result.missingMedia?.length?` (${result.missingMedia.length} external file(s) missing from legacy backup)`:'';
+      setNotice(result.replaced
+        ?`Updated existing project “${result.project.name}” from package.${extra}`
+        :`Imported “${result.project.name}” into Workspace.${extra}`);
+    }catch(e:any){setNotice('');setError(e.message);}
+    finally{setBusy('');}
+  }
+  async function handleSelectImportFile(file:File){
+    if(busy)return;
+    setBusy('inspect');setError('');setNotice('Inspecting project package…');
+    try{
+      const response=await fetch('/api/project-archives/inspect',{
+        method:'POST',headers:{'Content-Type':'application/zip'},body:file,
+      });
+      const info:InspectResult=await response.json();
+      if(!response.ok)throw Error((info as any).error||'This ZIP is not a valid Kai Media Studio project package.');
+      if(info.existingMatch||info.warnings.length>0){
+        setPendingImport({file,info,mode:'new'});
+        setNotice('');
+        setBusy('');
+        return;
+      }
+      await commitImport(file,'new',undefined,false);
+    }catch(e:any){setNotice('');setError(e.message);setBusy('');}
+  }
   const term=query.trim().toLowerCase();
   const visible=p.projects.filter(item=>item.name.toLowerCase().includes(term)).sort((a,b)=>{
     const name=a.name.localeCompare(b.name,undefined,{numeric:true});
@@ -52,9 +123,63 @@ export function ProjectManager(p:Props){
   });
   return <section className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h2 className="text-lg font-semibold">Projects &amp; archives</h2>
-      <button className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-500" onClick={p.create}>+ New project</button>
+      <div>
+        <h2 className="text-lg font-semibold">Projects</h2>
+        <p className="text-xs text-neutral-400">Export a portable <code className="text-neutral-300">.kaiproject.zip</code> to move work between computers, or import one below.</p>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <input hidden ref={importInputRef} type="file" accept=".zip,.kaiproject.zip,application/zip" onChange={e=>{const zip=e.target.files?.[0];e.target.value='';if(zip)void handleSelectImportFile(zip);}}/>
+        <button type="button" className={button+' border-violet-500/50 bg-violet-500/10 text-violet-200 hover:bg-violet-500/20'} disabled={!!busy} onClick={()=>importInputRef.current?.click()}>
+          <Upload size={14}/>{busy==='inspect'||busy==='import'?'Importing…':'Import Project…'}
+        </button>
+        <button type="button" className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-500" onClick={p.create}>+ New project</button>
+      </div>
     </div>
+
+    {pendingImport&&<div className="rounded-xl border border-violet-500/50 bg-violet-500/10 p-4 space-y-3" role="region" aria-label="Import project package options">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+            {pendingImport.info.hasChecksum?<ShieldCheck size={16} className="text-emerald-400"/>:<AlertTriangle size={16} className="text-amber-400"/>}
+            <span>Import “{pendingImport.info.name}”</span>
+            <span className="rounded-full border border-neutral-700 bg-neutral-900/80 px-2 py-0.5 text-[11px] font-normal text-neutral-300">
+              {pendingImport.info.hasChecksum?'Verified Portable Package':'Legacy Backup ZIP'}
+            </span>
+          </h3>
+          <p className="mt-1 text-xs text-neutral-300">
+            {pendingImport.info.files} files · {pendingImport.info.assets} assets · {pendingImport.info.generations} generations · {pendingImport.info.sessions} timeline session(s)
+            {pendingImport.info.exportedAt?` · Exported ${new Date(pendingImport.info.exportedAt).toLocaleString()}`:''}
+          </p>
+        </div>
+      </div>
+      {pendingImport.info.warnings.length>0&&<ul className="space-y-1 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-200">
+        {pendingImport.info.warnings.map((w,idx)=><li key={idx}>• {w}</li>)}
+      </ul>}
+      {pendingImport.info.existingMatch&&<div className="space-y-2">
+        <p className="text-xs text-neutral-200">
+          This computer already has a matching project: <strong>“{pendingImport.info.existingMatch.name}”</strong>
+          {pendingImport.info.existingMatch.matchBy==='origin'?' (same project origin)':' (same name)'}. Choose how to import:
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" aria-pressed={pendingImport.mode==='new'} onClick={()=>setPendingImport({...pendingImport,mode:'new'})}
+            className={`rounded-lg border px-3 py-2 text-xs font-medium ${pendingImport.mode==='new'?'border-violet-400 bg-violet-600 text-white':'border-neutral-700 bg-neutral-900 text-neutral-300 hover:bg-neutral-800'}`}>
+            Import as New Project (keep existing)
+          </button>
+          <button type="button" aria-pressed={pendingImport.mode==='replace'} onClick={()=>setPendingImport({...pendingImport,mode:'replace'})}
+            className={`rounded-lg border px-3 py-2 text-xs font-medium ${pendingImport.mode==='replace'?'border-amber-400 bg-amber-600 text-white':'border-neutral-700 bg-neutral-900 text-neutral-300 hover:bg-neutral-800'}`}>
+            Update Existing “{pendingImport.info.existingMatch.name}”
+          </button>
+        </div>
+      </div>}
+      <div className="flex flex-wrap justify-end gap-2 pt-1">
+        <button type="button" className={button} disabled={!!busy} onClick={()=>setPendingImport(null)}>Cancel</button>
+        <button type="button" className="rounded-lg bg-violet-600 px-4 py-2 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-50" disabled={!!busy}
+          onClick={()=>void commitImport(pendingImport.file,pendingImport.mode,pendingImport.info.existingMatch?.id,pendingImport.info.missingMedia.length>0)}>
+          {pendingImport.mode==='replace'?'Confirm Update':'Confirm Import'}
+        </button>
+      </div>
+    </div>}
+
     <div className="flex flex-wrap items-center gap-2">
       <label className="flex min-w-44 flex-1 items-center gap-2 rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2">
         <Search size={16} className="text-neutral-400"/><input type="search" aria-label="Search projects and archives" placeholder="Search projects and archives…" value={query} onChange={e=>setQuery(e.target.value)} className="min-w-0 flex-1 bg-transparent text-sm"/>
@@ -62,11 +187,11 @@ export function ProjectManager(p:Props){
       <select aria-label="Sort projects and archives" className={button+' bg-neutral-900'} value={sort} onChange={e=>setSort(e.target.value)}>
         <option value="recent">Recently updated</option><option value="created">Newest created</option><option value="oldest">Oldest updated</option><option value="name">Name A–Z</option><option value="reverse">Name Z–A</option>
       </select>
-      {['List','Grid'].map((v,i)=><button key={v} aria-pressed={grid===!!i} onClick={()=>{setGrid(!!i);localStorage.setItem('kai-project-view',v.toLowerCase());}} className={button+' flex items-center gap-2 '+(grid===!!i?'bg-violet-500/20 text-violet-200 border-violet-400':'')}>{i?<LayoutGrid size={15}/>:<List size={15}/>}{v}</button>)}
+      {['List','Grid'].map((v,i)=><button key={v} aria-pressed={grid===!!i} onClick={()=>{setGrid(!!i);localStorage.setItem('kai-project-view',v.toLowerCase());}} className={button+(grid===!!i?' bg-violet-500/20 text-violet-200 border-violet-400':'')}>{i?<LayoutGrid size={15}/>:<List size={15}/>}{v}</button>)}
     </div>
-    <ProjectArchives target={target} clearTarget={()=>setTarget(null)} onChanged={p.changed} term={term} sort={sort} grid={grid}/>
+
     <div><h3 className="font-medium">Workspace · {visible.length} / {p.projects.length}</h3>
-      <p className="text-xs text-neutral-400 mt-1">Consolidate copies linked media into this project. Imported copies stay independent of the original.</p></div>
+      <p className="text-xs text-neutral-400 mt-1">Export Package automatically bundles linked media into a single portable file. Consolidate copies linked media directly into this project.</p></div>
     {notice&&<p role="status" className="text-sm text-violet-200">{notice}</p>}
     {error&&<p role="alert" className="text-sm text-red-300">{error}</p>}
     {!visible.length&&<p className="py-6 text-center text-neutral-400">No matching projects</p>}
@@ -80,21 +205,27 @@ export function ProjectManager(p:Props){
               <p className="mt-1 text-xs text-neutral-400" title={'Created '+new Date(item.createdAt).toLocaleString()}>Updated {new Date(item.updatedAt).toLocaleString()}</p>
             </div>
             <div className="text-xs leading-5 text-neutral-300 flex-1 basis-56">{info&&!info.error?<><p>{info.assets} assets · {info.generations} generations · {info.sessions} sessions</p>
-              <span className={info.external?'text-amber-300':'text-emerald-400'}>{info.external?info.external+(info.external===1?' linked file':' linked files'):'No external library links'}</span></>:'Details unavailable'}</div>
+              <span className={info.external?'text-amber-300':'text-emerald-400'}>{info.external?info.external+(info.external===1?' linked file':' linked files'):'Self-contained (no external links)'}</span></>:'Details unavailable'}</div>
             <div className="flex flex-wrap items-center gap-2">
               <button className={button+' text-violet-200'} onClick={()=>p.open(item.id)}>Open</button>
+              <button className={button} disabled={!!busy} title="Export a self-contained .kaiproject.zip to move to another computer" onClick={()=>void exportPackage(item)}>
+                <Download size={13}/>{busy==='export:'+item.id?'Packaging…':'Export Package'}
+              </button>
               <button className={button} disabled={!!busy} onClick={()=>void consolidate(item)}>{busy===item.id?'Checking…':'Consolidate'}</button>
-              <button className={button} disabled={!!busy} onClick={()=>setTarget(item)}>Archive project…</button>
               <button aria-label={'More actions for '+item.name} aria-expanded={more===item.id} className={button} onClick={()=>setMore(more===item.id?'':item.id)}><MoreHorizontal size={16}/></button>
             </div>
           </div>
           {more===item.id&&<div className="mt-3 flex flex-wrap justify-end gap-2 border-t border-neutral-800 pt-3">
             <button className={button} onClick={()=>p.rename(item)}>Rename</button>
-            <button className={button} onClick={()=>p.backup(item)}>Export backup</button>
+            <button className={button} disabled={!!busy} title="Compress into data/archives and optionally remove from active workspace" onClick={()=>{setMore('');setTarget(item);}}>
+              <ArchiveIcon size={13}/>Archive to cold storage…
+            </button>
             <button className={button+' text-red-300'} disabled={!!busy} onClick={()=>p.clear(item)}>Clear generations</button>
           </div>}
         </article>;
       })}
     </div>
+
+    <ProjectArchives target={target} clearTarget={()=>setTarget(null)} onChanged={p.changed} term={term} sort={sort} grid={grid}/>
   </section>;
 }

@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.24.1`
+Current version: `2.25.0`
 
 ## What is included
 
@@ -130,6 +130,10 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.25.0 — 2026-12-24
+- **Unified Portable Project Transfer (`.kaiproject.zip`) & Smart Import**: Replaced the legacy raw project backup ZIP with a self-contained, auto-consolidated, SHA-256 verified portable package (`GET /api/projects/:id/export`) that automatically bundles linked Shared Library / cross-project media and sanitizes stale `generating` entries so projects transfer cleanly across computers. Added `POST /api/project-archives/inspect` and smart `POST /api/project-archives/import` supporting both `Import as New Project` and atomic `Update Existing Project` (matched by `originProjectId` or name), plus `.cube` LUT file support and legacy backup compatibility.
+- **Clearer Projects & Video Editor Separation**: Consolidated all Project Transfer (`Export Package`, top-bar `Import Project…`) and Cold Storage (`Local Archives · Cold Storage`, collapsible) actions in `Projects`, while separating `Save project` and renaming the Video Editor export menu to `Export Video` strictly for rendered movies (`MP4`, `ProRes LT`, and `Delivery ZIP`).
 
 ### 2.24.1 — 2026-12-24
 - **Fix Smooth Playback in Shooting Mode Director Monitor**: Replaced per-frame `currentTime` seeking during Shooting Mode playback with continuous hardware-decoded `video.play()` + `preload="auto"` and drift-only resync (>0.28s), eliminating stutter and frame skipping while preserving frame-accurate scrubbing when paused.

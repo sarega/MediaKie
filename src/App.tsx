@@ -1272,7 +1272,7 @@ export default function App() {
   const handleExportProject = (project: Project) => {
     const link = document.createElement('a');
     link.href = projectApiUrl(`/api/projects/${encodeURIComponent(project.id)}/export`);
-    link.download = `${project.name}-backup.zip`;
+    link.download = `${project.name}-${new Date().toISOString().slice(0,10)}.kaiproject.zip`;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -1642,7 +1642,7 @@ export default function App() {
         {['Home','Library','Projects'].includes(page) && <div data-testid="collection-page" className="studio-scroll overflow-y-auto overflow-x-hidden min-h-0 flex-1 p-4 sm:p-6">
           <div className="flex items-center justify-between mb-5 gap-2"><h1 className="text-xl sm:text-2xl font-semibold tracking-tight">{page === 'Home' ? 'What will you create today?' : page}</h1>{!phoneLayout&&<button className="rounded-lg border border-neutral-800 bg-neutral-900/70 px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800" onClick={()=>openPane('right')}>Activity · {activeJobCount}</button>}</div>
           {page === 'Home' && <div className={"grid gap-4 mb-10 "+(phoneLayout?"grid-cols-2":"sm:grid-cols-2 xl:grid-cols-4")}>{(['Image','Video','Audio','3D'] as const).map(item=><button key={item} className={"text-left rounded-2xl border border-violet-500/20 bg-gradient-to-br from-violet-500/15 to-neutral-900 "+(phoneLayout?"p-4":"p-7")} onClick={()=>openCreationSection(item.toLowerCase() as StudioSection)}><h2 className="text-xl">{visited.has(item)?'Resume':'Create'} {item}</h2><p className="text-sm text-neutral-400 mt-2">{item==='Image'?'Explore a visual idea, edit or build a reference.':item==='Video'?'Bring a scene or still image to life.':item==='3D'?'Generate a 3D model from photos or texture a GLB mesh.':'Turn a script into directed speech.'}</p></button>)}</div>}
-          {page === 'Home' && <section className="mb-8"><div className="flex justify-between mb-3"><h2 className="text-neutral-300">Your projects</h2><button className="text-violet-300 text-sm" onClick={()=>setProjectDialog({mode:'create',name:'New project'})}>+ New project</button></div><div className="flex gap-3 flex-wrap">{projects.map(p=><button key={p.id} className={`rounded-lg border px-4 py-3 text-sm ${p.id===currentProjectId?'border-violet-500 text-violet-200':'border-neutral-800'}`} onClick={()=>setCurrentProjectId(p.id)}>{p.name}</button>)}</div></section>}
+          {page === 'Home' && <section className="mb-8"><div className="flex flex-wrap items-center justify-between gap-2 mb-3"><h2 className="text-neutral-300">Your projects</h2><div className="flex items-center gap-3"><button className="text-neutral-400 hover:text-neutral-200 text-xs" onClick={()=>navigateWorkspace('Projects')}>Manage · Import / Export →</button><button className="text-violet-300 text-sm" onClick={()=>setProjectDialog({mode:'create',name:'New project'})}>+ New project</button></div></div><div className="flex gap-3 flex-wrap">{projects.map(p=><button key={p.id} className={`rounded-lg border px-4 py-3 text-sm ${p.id===currentProjectId?'border-violet-500 text-violet-200':'border-neutral-800'}`} onClick={()=>setCurrentProjectId(p.id)}>{p.name}</button>)}</div></section>}
           {page==='Projects'&&<ProjectManager projects={projects} current={currentProjectId||''}
             create={()=>setProjectDialog({mode:'create',name:'New project'})}
             open={id=>{setCurrentProjectId(id);navigateWorkspace('Home');}}

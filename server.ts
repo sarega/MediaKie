@@ -663,31 +663,7 @@ async function startServer() {
     res.json({ project: next });
   });
 
-  app.get('/api/projects/:projectId/export', async (req, res) => {
-    const projectId = safeProjectId(req.params.projectId);
-    if (!projectId) return res.status(400).json({ error: 'Invalid project id' });
-
-    const project = await readJson(getProjectMetaPath(projectId), null);
-    if (!project?.id) return res.status(404).json({ error: 'Project not found' });
-
-    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kai-media-studio-export-'));
-    const archivePath = path.join(tempDir, 'project.zip');
-    try {
-      await withHistoryWrite(projectId, async () => {
-        await productionLibrary.reconcile(projectId);
-        const layers = await fs.stat(layerFile(projectId)).catch(() => null);
-        await writeArchive(archivePath,['project.json','history.json','production.json','library',...(layers?['layers.json']:[])].map(name=>path.join(getProjectDir(projectId),name)));
-      });
-      const filename = `${safeDownloadFilename(project.name)}-backup.zip`;
-      res.download(archivePath, filename, async () => {
-        await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
-      });
-    } catch (error) {
-      await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
-      console.error('Project export error:', error);
-      if (!res.headersSent) res.status(500).json({ error: 'Unable to export project backup.' });
-    }
-  });
+  // Portable project export (GET /api/projects/:projectId/export) is handled by installArchives in providers/project-archive.ts.
 
   app.post('/api/projects/:projectId/export-selection', async (req, res) => {
     const projectId = safeProjectId(req.params.projectId);

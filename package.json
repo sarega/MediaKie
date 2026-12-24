@@ -1,7 +1,7 @@
 {
   "name": "kai-media-studio",
   "private": true,
-  "version": "2.24.1",
+  "version": "2.25.0",
   "type": "module",
   "scripts": {
     "dev": "tsx watch --clear-screen=false --exclude 'data/**' --exclude 'dist/**' server.ts",
@@ -20,7 +20,7 @@
     "test": "npm run check:shooting && npm run check:providers && npm run check:kie-api && npm run check:generation && npm run check:polling && npm run check:credits && npm run check:catalog && npm run check:media && npm run check:h3-ir && npm run check:production && npm run check:layers && npm run check:dec17 && npm run check:dec24 && node --import tsx scripts/check-result-remix.ts && npm run check:mobile && npm run check:seed3d",
     "check:media": "node --import tsx scripts/check-media-workflows.ts && node --import tsx scripts/check-happywan-upload.ts && node --import tsx scripts/check-workspace-state.ts && node --import tsx scripts/check-generation-recipe.ts",
     "check:h3-ir": "node --import tsx scripts/check-h3-ir.ts",
-    "check:library": "npm run build && node scripts/check-production-library.mjs && node scripts/check-shared-library.mjs",
+    "check:library": "npm run build && node scripts/check-production-library.mjs && node scripts/check-shared-library.mjs && node scripts/check-project-transfer.mjs",
     "check:reference-sheets": "node --import tsx scripts/check-reference-sheets.ts && node --import tsx scripts/check-named-sequences.ts",
     "check:production": "node --import tsx scripts/check-production.ts && npm run check:reference-sheets && npm run check:library",
     "check:layers": "node --experimental-websocket scripts/check-layers.mjs",

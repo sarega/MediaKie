@@ -292,8 +292,13 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     {!assets.length&&<p className="col-span-full p-2 text-xs text-neutral-500">Import references in Library first.</p>}
   </div>;
   const hasSequenceMedia = studio.sequence.clips.length > 0 || studio.sequence.audio.length > 0 || (studio.sequence.overlays?.length ?? 0) > 0 || (studio.sequence.titles?.length ?? 0) > 0;
-  const exportButtons=<>{(window as any).__MEDIAKIE_DESKTOP__&&<div className="flex items-center gap-2 text-xs" title="MP4 only · retries with software if unavailable">Hardware MP4 (beta)<ToggleSwitch label="Hardware MP4 encoding" checked={hardware} onChange={setHardware}/></div>}{[['standard','Export MP4 + audio'],['high','Export MP4 High Quality'],['prores-lt','Export ProRes LT (.mov)']].map(([profile,label])=><button key={profile} type="button" className={button} disabled={busy||!data||!hasSequenceMedia||exportJob?.status==='rendering'} onClick={()=>void act(()=>exportSequence(false,profile))}>{label}</button>)}</>;
-  const projectActions=<><button type="button" className={dirty?`${button} border-violet-500 bg-violet-600 text-white hover:bg-violet-500`:button} disabled={busy||!data} onClick={()=>void act(save)}><Save size={12}/>Save project</button><button type="button" className={button} disabled={busy} onClick={()=>{if(!dirty||window.confirm('Discard unsaved studio edits and reload?')){desktopStorage().removeItem(draftKey);void load();}}}>Reload</button>{editOnly&&<>{exportButtons}<button type="button" className={button} disabled={busy||!data||!hasSequenceMedia} onClick={()=>void act(()=>exportSequence(true))}>Delivery ZIP</button></>}</>;
+  const exportButtons=<>{(window as any).__MEDIAKIE_DESKTOP__&&<div className="flex items-center justify-between gap-2 text-xs text-neutral-300" title="MP4 only · retries with software if unavailable"><span>Hardware MP4 (beta)</span><ToggleSwitch label="Hardware MP4 encoding" checked={hardware} onChange={setHardware}/></div>}{[['standard','Export MP4 + audio'],['high','Export MP4 High Quality'],['prores-lt','Export ProRes LT (.mov)']].map(([profile,label])=><button key={profile} type="button" className={button} disabled={busy||!data||!hasSequenceMedia||exportJob?.status==='rendering'} onClick={()=>void act(()=>exportSequence(false,profile))}>{label}</button>)}</>;
+  const videoExportMenu=<div data-monitor-popup className="absolute right-0 top-full z-40 mt-1.5 grid w-60 gap-1.5 rounded-xl border border-neutral-700 bg-neutral-900 p-2.5 shadow-2xl">
+    <p className="px-0.5 text-[10px] font-semibold uppercase tracking-wide text-neutral-400">Render edited video</p>
+    {exportButtons}
+    <div className="my-0.5 border-t border-neutral-800"/>
+    <button type="button" className={button} disabled={busy||!data||!hasSequenceMedia} title="Download rendered video together with delivery assets" onClick={()=>void act(()=>exportSequence(true))}>Delivery ZIP (video + assets)</button>
+  </div>;
 
   const shotTakes = shot ? assets.filter(a=>a.generationLogId&&logs.some(l=>l.id===a.generationLogId&&l.productionShotId===shot.id)) : [];
   const shotThumb = shot ? assets.find(a=>a.id===(shot.approvedAssetId||shot.storyboardAssetId)) : undefined;
@@ -398,36 +403,22 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
 
         <span className="hidden 2xl:inline truncate text-[11px] text-neutral-400" role="status">{status}</span>
 
-        {editOnly ? (
+        <button type="button" className={dirty?`${button} h-7 border-violet-500 bg-violet-600 text-white hover:bg-violet-500`:`${button} h-7`} disabled={busy||!data} onClick={()=>void act(save)}>
+          <Save size={12}/>
+          <span className={activeTab==='Edit'?'hidden lg:inline':''}>Save project</span>
+        </button>
+
+        {activeTab==='Edit' ? (
           <details className="relative" onKeyDown={e=>{if(e.key==='Escape'){e.currentTarget.open=false;e.currentTarget.querySelector('summary')?.focus();}}}>
-            <summary className="inline-flex h-7 cursor-pointer list-none items-center gap-1 rounded-lg bg-violet-600 px-2.5 text-xs font-medium text-white hover:bg-violet-500">
-              <span>Export</span>
+            <summary className="inline-flex h-7 cursor-pointer list-none items-center gap-1 rounded-lg bg-violet-600 px-2.5 text-xs font-medium text-white hover:bg-violet-500" title="Render and export the edited movie">
+              <Film size={12}/>
+              <span>Export Video</span>
               <ChevronDown size={12}/>
             </summary>
-            <div data-monitor-popup className="absolute right-0 top-full z-40 mt-1.5 grid w-56 gap-1.5 rounded-xl border border-neutral-700 bg-neutral-900 p-2 shadow-2xl">{projectActions}</div>
+            {videoExportMenu}
           </details>
         ) : (
-          <>
-            <button type="button" className={dirty?`${button} h-7 border-violet-500 bg-violet-600 text-white hover:bg-violet-500`:`${button} h-7`} disabled={busy||!data} onClick={()=>void act(save)}>
-              <Save size={12}/>
-              <span className={activeTab==='Edit'?'hidden lg:inline':''}>Save project</span>
-            </button>
-            {activeTab==='Edit' ? (
-              <details className="relative" onKeyDown={e=>{if(e.key==='Escape'){e.currentTarget.open=false;e.currentTarget.querySelector('summary')?.focus();}}}>
-                <summary className="inline-flex h-7 cursor-pointer list-none items-center gap-1 rounded-lg bg-violet-600 px-2.5 text-xs font-medium text-white hover:bg-violet-500">
-                  <span>Export</span>
-                  <ChevronDown size={12}/>
-                </summary>
-                <div data-monitor-popup className="absolute right-0 top-full z-40 mt-1.5 grid w-56 gap-1.5 rounded-xl border border-neutral-700 bg-neutral-900 p-2 shadow-2xl">
-                  {exportButtons}
-                  <button type="button" className={button} disabled={busy||!data||!hasSequenceMedia} onClick={()=>void act(()=>exportSequence(true))}>Delivery ZIP</button>
-                  <button type="button" className={button} disabled={busy} onClick={()=>{if(!dirty||window.confirm('Discard unsaved studio edits and reload?')){desktopStorage().removeItem(draftKey);void load();}}}>Reload</button>
-                </div>
-              </details>
-            ) : (
-              <button type="button" className={`${button} h-7`} disabled={busy} onClick={()=>{if(!dirty||window.confirm('Discard unsaved studio edits and reload?')){desktopStorage().removeItem(draftKey);void load();}}}>Reload</button>
-            )}
-          </>
+          <button type="button" className={`${button} h-7`} disabled={busy} onClick={()=>{if(!dirty||window.confirm('Discard unsaved studio edits and reload?')){desktopStorage().removeItem(draftKey);void load();}}}>Reload</button>
         )}
 
         {appBar && (
