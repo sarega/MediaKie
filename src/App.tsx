@@ -25,7 +25,7 @@ import {imageDestination, imageInputRole, type ImageInputRole} from './models/im
 import { AudioWorkspace } from './components/AudioWorkspace';
 import { ActivityLog } from './components/ActivityLog';
 import { SettingsModal } from './components/SettingsModal';
-import { MobileAccessModal } from './components/MobileAccessModal';
+import { MobileAccessModal, LanApprovalToast } from './components/MobileAccessModal';
 import { GenerationLog, AIModel, Project } from './types';
 import {useModelManager,enabledModels,modelIsEnabled} from './models/modelManager';
 import { MODEL_REGISTRY as SUPPORTED_MODELS, resolveModel, parametersFor } from './models/registry';
@@ -1884,6 +1884,7 @@ export default function App() {
         </div>
       </div>}
       {showMobileQr && <MobileAccessModal onClose={() => setShowMobileQr(false)} />}
+      <LanApprovalToast />
       <SettingsModal
         isOpen={showSettings}
         autoplayVideos={autoplayVideos}

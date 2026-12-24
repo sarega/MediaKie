@@ -36,6 +36,15 @@ export function installDesktopSession(app: Express, port: number) {
       res.status(400).json({ error: e?.message || 'Unable to update LAN sharing' });
     }
   });
+  app.post('/api/desktop/sharing/approve', express.json({ limit: '4kb' }), async (req, res) => {
+    if (res.locals.remoteAccess) return res.sendStatus(403);
+    const id = typeof req.body?.id === 'string' ? req.body.id : '';
+    const allow = Boolean(req.body?.allow);
+    if (!id) return res.status(400).json({ error: 'Missing request id' });
+    const result = access.approve(id, allow);
+    if (!result.ok) return res.status(404).json(result);
+    res.json(result);
+  });
   return (server: Server) => {
     process.stdin.once('end', async () => {
       access.stop();

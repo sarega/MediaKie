@@ -1,27 +1,135 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Copy, QrCode, RefreshCw, Smartphone, Wifi, X } from 'lucide-react';
+import { Check, Copy, Laptop, QrCode, RefreshCw, ShieldCheck, Smartphone, Wifi, X } from 'lucide-react';
 import { generateQrCode } from '../lib/qrcode';
 import { ToggleSwitch } from '../ui/ToggleSwitch';
+
+export interface PendingLanRequest {
+  id: string;
+  label: string;
+  ip: string;
+  createdAt: number;
+}
 
 interface SharingState {
   enabled: boolean;
   host: string;
+  localHost?: string;
   addresses: string[];
+  pin?: string;
   password: string;
   pairUrl: string;
   clients: number;
+  pendingRequests?: PendingLanRequest[];
 }
 
 type Props = {
   onClose: () => void;
 };
 
+function formatPin(pin?: string) {
+  if (!pin || pin.length !== 6) return pin || '';
+  return `${pin.slice(0, 3)} ${pin.slice(3)}`;
+}
+
+async function respondToLanRequest(id: string, allow: boolean) {
+  await fetch('/api/desktop/sharing/approve', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id, allow }),
+  });
+}
+
+/**
+ * Floating host-Mac notification banner whenever another Mac/device clicks
+ * "Request Access from Host Mac" on the LAN pairing page.
+ */
+export function LanApprovalToast() {
+  const [requests, setRequests] = useState<PendingLanRequest[]>([]);
+  const [busyId, setBusyId] = useState('');
+
+  useEffect(() => {
+    if (!(window as any).__MEDIAKIE_DESKTOP__) return;
+    let alive = true;
+    const poll = async () => {
+      try {
+        const res = await fetch('/api/desktop/sharing');
+        if (!res.ok) return;
+        const data: SharingState = await res.json();
+        if (alive) setRequests(data.enabled && data.pendingRequests ? data.pendingRequests : []);
+      } catch {
+        /* ignore transient errors */
+      }
+    };
+    void poll();
+    const timer = setInterval(() => void poll(), 2500);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, []);
+
+  if (!requests.length) return null;
+
+  const handle = async (id: string, allow: boolean) => {
+    setBusyId(id);
+    try {
+      await respondToLanRequest(id, allow);
+      setRequests((prev) => prev.filter((r) => r.id !== id));
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed bottom-4 right-4 z-[140] w-80 space-y-2"
+    >
+      {requests.map((req) => (
+        <div
+          key={req.id}
+          className="rounded-xl border border-teal-500/50 bg-neutral-900/95 p-3.5 text-xs text-neutral-100 shadow-2xl backdrop-blur"
+        >
+          <div className="flex items-start gap-2.5">
+            <ShieldCheck size={16} className="mt-0.5 shrink-0 text-teal-400" />
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold text-white">LAN Access Request</p>
+              <p className="mt-0.5 text-neutral-300">
+                <strong>{req.label}</strong> <span className="font-mono text-neutral-400">({req.ip})</span> wants to connect.
+              </p>
+            </div>
+          </div>
+          <div className="mt-3 flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={busyId === req.id}
+              onClick={() => void handle(req.id, false)}
+              className="rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs font-medium text-neutral-300 hover:bg-neutral-700 disabled:opacity-50"
+            >
+              Deny
+            </button>
+            <button
+              type="button"
+              disabled={busyId === req.id}
+              onClick={() => void handle(req.id, true)}
+              className="rounded-lg bg-teal-400 px-3.5 py-1.5 text-xs font-semibold text-neutral-950 hover:bg-teal-300 disabled:opacity-50"
+            >
+              Allow
+            </button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function MobileAccessModal({ onClose }: Props) {
   const [state, setState] = useState<SharingState | null>(null);
   const [selectedIp, setSelectedIp] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [copied, setCopied] = useState<'url' | 'code' | ''>('');
+  const [copied, setCopied] = useState<'url' | 'local' | 'pin' | ''>('');
 
   const load = async () => {
     setError('');
@@ -40,7 +148,7 @@ export function MobileAccessModal({ onClose }: Props) {
 
   useEffect(() => {
     void load();
-    const timer = setInterval(() => void load(), 5000);
+    const timer = setInterval(() => void load(), 2500);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -71,8 +179,14 @@ export function MobileAccessModal({ onClose }: Props) {
     }
   };
 
+  const handleApprove = async (id: string, allow: boolean) => {
+    await respondToLanRequest(id, allow);
+    await load();
+  };
+
   const activeHost = state?.enabled ? (selectedIp ? `${selectedIp}:48362` : state.host) : '';
   const activeUrl = activeHost ? `http://${activeHost}/` : '';
+  const localUrl = state?.enabled && state.localHost ? `http://${state.localHost}/` : '';
   const activePairUrl = activeHost && state?.password ? `http://${activeHost}/pair/${state.password}` : '';
 
   const qr = useMemo(() => {
@@ -84,7 +198,7 @@ export function MobileAccessModal({ onClose }: Props) {
     }
   }, [activePairUrl]);
 
-  const copyText = async (value: string, kind: 'url' | 'code') => {
+  const copyText = async (value: string, kind: 'url' | 'local' | 'pin') => {
     try {
       await navigator.clipboard.writeText(value);
       setCopied(kind);
@@ -93,6 +207,8 @@ export function MobileAccessModal({ onClose }: Props) {
       /* clipboard may be unavailable */
     }
   };
+
+  const pending = state?.pendingRequests || [];
 
   return (
     <div
@@ -105,11 +221,11 @@ export function MobileAccessModal({ onClose }: Props) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-md space-y-4 rounded-2xl border border-neutral-700 bg-neutral-900 p-5 text-xs text-neutral-200 shadow-2xl">
+      <div className="max-h-[90vh] w-full max-w-md space-y-3.5 overflow-y-auto rounded-2xl border border-neutral-700 bg-neutral-900 p-5 text-xs text-neutral-200 shadow-2xl">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <QrCode size={16} className="text-teal-300" />
-            <h3 className="text-sm font-semibold text-white">Connect Mobile / LAN (QR Code)</h3>
+            <h3 className="text-sm font-semibold text-white">Connect Another Mac / Mobile (LAN)</h3>
           </div>
           <button
             type="button"
@@ -129,8 +245,8 @@ export function MobileAccessModal({ onClose }: Props) {
             </div>
             <p className="text-[11px] text-neutral-400">
               {state?.enabled
-                ? `Active on port 48362 · ${state.clients} connected device${state.clients === 1 ? '' : 's'}`
-                : 'Turn ON to connect from iPhone, iPad, or another computer on the same Wi-Fi.'}
+                ? `Active on port 48362 · ${state.clients} connected device${state.clients === 1 ? '' : 's'} (7-day login)`
+                : 'Turn ON to connect from another Mac, iPhone, or iPad on the same Wi-Fi.'}
             </p>
           </div>
           <ToggleSwitch
@@ -141,6 +257,26 @@ export function MobileAccessModal({ onClose }: Props) {
           />
         </div>
 
+        {pending.length > 0 && (
+          <div className="space-y-2 rounded-xl border border-teal-500/50 bg-teal-500/10 p-3">
+            <p className="flex items-center gap-1.5 font-semibold text-teal-200">
+              <ShieldCheck size={14} /> Waiting for Approval ({pending.length})
+            </p>
+            {pending.map((req) => (
+              <div key={req.id} className="flex items-center justify-between gap-2 rounded-lg border border-neutral-800 bg-neutral-950/80 p-2">
+                <div className="min-w-0">
+                  <div className="truncate font-medium text-white">{req.label}</div>
+                  <div className="font-mono text-[10px] text-neutral-400">{req.ip}</div>
+                </div>
+                <div className="flex shrink-0 gap-1.5">
+                  <button type="button" onClick={() => void handleApprove(req.id, false)} className="rounded border border-neutral-700 px-2 py-1 text-[11px] text-neutral-300 hover:bg-neutral-800">Deny</button>
+                  <button type="button" onClick={() => void handleApprove(req.id, true)} className="rounded bg-teal-400 px-2.5 py-1 text-[11px] font-semibold text-neutral-950 hover:bg-teal-300">Allow</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
         {error && (
           <p role="alert" className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-rose-200">
             {error}
@@ -149,11 +285,69 @@ export function MobileAccessModal({ onClose }: Props) {
 
         {state?.enabled && qr && (
           <div className="space-y-3">
-            <div className="flex flex-col items-center gap-2 rounded-xl border border-neutral-800 bg-neutral-950/80 p-4">
-              <div className="rounded-xl bg-white p-2.5 shadow-lg">
+            {/* 6-digit PIN + Mac Browser URL */}
+            <div className="space-y-2.5 rounded-xl border border-neutral-800 bg-neutral-950/70 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                    <Laptop size={11} className="text-teal-300" /> Another Mac / Browser · 6-Digit PIN
+                  </div>
+                  <div className="mt-1 font-mono text-2xl font-bold tracking-[0.22em] text-teal-300">
+                    {formatPin(state.pin) || state.password}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void copyText(state.pin || state.password, 'pin')}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-[11px] text-neutral-200 hover:bg-neutral-700"
+                >
+                  {copied === 'pin' ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+                  {copied === 'pin' ? 'Copied' : 'Copy PIN'}
+                </button>
+              </div>
+              <p className="text-[11px] text-neutral-400">
+                Or open the URL below on your other Mac and click <strong>Request Access</strong> — no typing needed!
+              </p>
+
+              {localUrl && (
+                <div className="flex items-center justify-between gap-2 border-t border-neutral-800 pt-2">
+                  <div className="min-w-0">
+                    <div className="text-[10px] uppercase tracking-wider text-neutral-500">Mac Bookmark URL (.local)</div>
+                    <div className="truncate font-mono text-xs text-neutral-100">{localUrl}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void copyText(localUrl, 'local')}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2 py-1 text-[11px] text-neutral-200 hover:bg-neutral-700"
+                  >
+                    {copied === 'local' ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+                    {copied === 'local' ? 'Copied' : 'Copy URL'}
+                  </button>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-2 border-t border-neutral-800 pt-2">
+                <div className="min-w-0">
+                  <div className="text-[10px] uppercase tracking-wider text-neutral-500">IP URL (or Instant Link)</div>
+                  <div className="truncate font-mono text-xs text-neutral-100">{activeUrl}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void copyText(activePairUrl, 'url')}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2 py-1 text-[11px] text-neutral-200 hover:bg-neutral-700"
+                >
+                  {copied === 'url' ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+                  {copied === 'url' ? 'Copied' : 'Copy Instant Link'}
+                </button>
+              </div>
+            </div>
+
+            {/* QR Code for Mobile */}
+            <div className="flex flex-col items-center gap-2 rounded-xl border border-neutral-800 bg-neutral-950/80 p-3.5">
+              <div className="rounded-xl bg-white p-2 shadow-lg">
                 <svg
                   viewBox={`0 0 ${qr.size} ${qr.size}`}
-                  className="h-52 w-52"
+                  className="h-44 w-44"
                   shapeRendering="crispEdges"
                   role="img"
                   aria-label="QR code for instant mobile login"
@@ -190,37 +384,6 @@ export function MobileAccessModal({ onClose }: Props) {
                 </div>
               </div>
             )}
-
-            <div className="grid gap-2 rounded-xl border border-neutral-800 bg-neutral-950/60 p-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-[10px] uppercase tracking-wider text-neutral-500">URL</div>
-                  <div className="truncate font-mono text-xs text-neutral-100">{activeUrl}</div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void copyText(activePairUrl, 'url')}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2 py-1 text-[11px] text-neutral-200 hover:bg-neutral-700"
-                >
-                  {copied === 'url' ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
-                  {copied === 'url' ? 'Copied' : 'Copy QR Link'}
-                </button>
-              </div>
-              <div className="flex items-center justify-between gap-2 border-t border-neutral-800 pt-2">
-                <div className="min-w-0">
-                  <div className="text-[10px] uppercase tracking-wider text-neutral-500">Manual Access Code</div>
-                  <div className="truncate font-mono text-xs text-teal-300">{state.password}</div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void copyText(state.password, 'code')}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2 py-1 text-[11px] text-neutral-200 hover:bg-neutral-700"
-                >
-                  {copied === 'code' ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
-                  {copied === 'code' ? 'Copied' : 'Copy Code'}
-                </button>
-              </div>
-            </div>
 
             <div className="flex items-center justify-between text-[11px] text-neutral-500">
               <span>Trusted Wi-Fi only · HTTP unencrypted</span>

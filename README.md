@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.28.0`
+Current version: `2.29.0`
 
 ## What is included
 
@@ -130,6 +130,9 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.29.0 — 2026-12-24
+- **Effortless Mac-to-Mac LAN Access (6-Digit PIN, One-Click Host Approval & `403 Forbidden` Fix)**: Upgraded `providers/desktop-sharing.ts`, `providers/desktop.ts`, and `MobileAccessModal.tsx` so connecting from another Mac's browser no longer hits `403 Forbidden` (now accepts dynamic private IPv4 and macOS Bonjour `scutil --get LocalHostName` `.local` hosts on port `48362`). Added **One-Click Request Access** (`POST /pair-request` → floating **Allow / Deny** toast on Host Mac via `POST /api/desktop/sharing/approve` → auto-login with zero typing), a human-friendly **6-digit PIN** (`123 456`) with brute-force rate limiting, and **7-day persistent LAN sessions**.
 
 ### 2.28.0 — 2026-12-24
 - **Project → Studio → Scenes → Edit / Shooting Hierarchy & Master Cut Assembly**: Linked Studio Board Scenes directly to per-scene timelines (`openSceneSequence`, `renameSceneWithSequence`, `createSceneAndSequence` in `namedSequences.ts`). Added **`Shoot Scene`** and **`Edit Scene`** buttons + clip/duration badges on every Scene card in Studio → Scenes, upgraded the Video Editor top-bar switcher into a clear **`Master / Scene / Edit`** switcher with **`+ New Scene`**, and added non-destructive **`Assemble Master Cut`** modal to stitch selected scenes in story order with violet scene boundary markers.
