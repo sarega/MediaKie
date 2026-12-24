@@ -56,11 +56,20 @@ export function ShootingDirectorPanel({
   const [modality, setModality] = useState<ShootingModality>('video');
   const capabilities = useMemo(() => listShootingCapabilities(modality), [modality]);
   const [modelId, setModelId] = useState(capabilities[0]?.logicalId || 'happywan/video-prime');
+  const activeCap = capabilities.find((c) => c.logicalId === modelId) || capabilities[0];
+  const resolutionChoices = activeCap?.supportedResolutions?.length ? activeCap.supportedResolutions : [sequence.resolution];
+  const [resolution, setResolution] = useState<string>(() => activeCap?.defaultResolution || resolutionChoices[0] || sequence.resolution);
   useEffect(() => {
     if (!capabilities.some((c) => c.logicalId === modelId) && capabilities[0]) {
       setModelId(capabilities[0].logicalId);
     }
   }, [capabilities, modelId]);
+  useEffect(() => {
+    if (!activeCap?.supportedResolutions?.length) return;
+    if (!activeCap.supportedResolutions.includes(resolution)) {
+      setResolution(activeCap.defaultResolution || activeCap.supportedResolutions[0]);
+    }
+  }, [activeCap, resolution]);
 
   const [spanSec, setSpanSec] = useState(5);
   const [fineSpan, setFineSpan] = useState(false);
@@ -73,6 +82,7 @@ export function ShootingDirectorPanel({
   const [cinemaOverride, setCinemaOverride] = useState<CinemaSettings>({});
   const [promptOverride, setPromptOverride] = useState<string | null>(null);
   const [enhanceEngine, setEnhanceEngine] = useState<'kie-deepseek' | 'kie-gemini' | 'local'>('kie-deepseek');
+  const [enhanceStyle, setEnhanceStyle] = useState<'tight' | 'cinematic' | 'vivid'>('tight');
   const [enhancing, setEnhancing] = useState(false);
   const [enhanceNotice, setEnhanceNotice] = useState<{ kind: 'ok' | 'blocked' | 'error'; text: string } | null>(null);
 
@@ -121,14 +131,14 @@ export function ShootingDirectorPanel({
         assets,
         sequenceId,
         ratio: sequence.ratio,
-        resolution: sequence.resolution,
+        resolution,
         requestRange: [startFrame, endFrame],
         modelId,
         directionText,
         excludedAssetIds: excludedIds,
         overrideSettings: Object.keys(cinemaOverride).length ? cinemaOverride : undefined,
       }),
-    [plan, assets, sequenceId, sequence.ratio, sequence.resolution, startFrame, endFrame, modelId, directionText, excludedIds, cinemaOverride],
+    [plan, assets, sequenceId, sequence.ratio, resolution, startFrame, endFrame, modelId, directionText, excludedIds, cinemaOverride],
   );
   const activeSettings = compiled.segments[0]?.settings ?? {};
   const cinemaBadges = useMemo(() => summarizeCinemaSettings(activeSettings), [activeSettings]);
@@ -155,7 +165,7 @@ export function ShootingDirectorPanel({
           modelName: compiled.capability.name,
           maxChars: compiled.capability.maxPromptChars,
           requiredTags,
-          style: 'cinematic',
+          style: enhanceStyle,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -421,7 +431,7 @@ export function ShootingDirectorPanel({
           ))}
         </select>
 
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="grid grid-cols-3 gap-1.5">
           <label className="text-[11px] text-neutral-400">
             <span className="flex items-center justify-between gap-1">
               <span>Span (s)</span>
@@ -438,7 +448,7 @@ export function ShootingDirectorPanel({
                 }}
                 className={`rounded border px-1 text-[9px] font-semibold ${fineSpan ? 'border-amber-400/60 bg-amber-500/20 text-amber-200' : 'border-neutral-700 bg-neutral-900 text-neutral-400 hover:text-neutral-200'}`}
               >
-                {fineSpan ? 'Fine 0.1s' : '1s Snap'}
+                {fineSpan ? '0.1s' : '1s'}
               </button>
             </span>
             <input
@@ -458,6 +468,14 @@ export function ShootingDirectorPanel({
                 setSpanSec(val);
               }}
             />
+          </label>
+          <label className="text-[11px] text-neutral-400">
+            Resolution
+            <select aria-label="Generation resolution" className={inp} value={resolution} onChange={(e) => setResolution(e.target.value)}>
+              {resolutionChoices.map((resOpt) => (
+                <option key={resOpt} value={resOpt}>{resOpt}</option>
+              ))}
+            </select>
           </label>
           {modality === 'video' && (
             <label className="text-[11px] text-neutral-400">
@@ -487,11 +505,21 @@ export function ShootingDirectorPanel({
           </div>
           {compiled.manifest.length > 0 && (
             <ul className="max-h-28 space-y-1 overflow-y-auto rounded border border-neutral-800 bg-neutral-950/70 p-1.5 text-[11px]">
-              {compiled.manifest.map((m) => (
+              {compiled.manifest.map((m) => {
+                const slotBadge = m.slotId === 'first_frame' ? '1ST FRAME'
+                  : m.slotId === 'last_frame' ? 'LAST FRAME'
+                    : m.kind === 'video' ? 'REF VID'
+                      : m.kind === 'audio' ? 'REF AUD'
+                        : 'REF IMG';
+                const badgeCls = m.slotId === 'first_frame' || m.slotId === 'last_frame'
+                  ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+                  : 'border-teal-500/40 bg-teal-500/15 text-teal-200';
+                return (
                 <li key={`${m.assetId}-${m.sourceIn}`} className="flex items-center justify-between gap-1">
-                  <span className="truncate">
-                    <span className="mr-1 font-mono text-teal-300">{m.tag || m.status}</span>
-                    {m.assetName}
+                  <span className="flex min-w-0 items-center gap-1 truncate">
+                    <span className={`shrink-0 rounded border px-1 py-0.5 font-mono text-[9px] font-semibold ${badgeCls}`}>{slotBadge}</span>
+                    {m.tag && <span className="shrink-0 font-mono text-teal-300">{m.tag}</span>}
+                    <span className="truncate">{m.assetName}</span>
                   </span>
                   {m.status !== 'preview-only' && (
                     <button
@@ -503,7 +531,8 @@ export function ShootingDirectorPanel({
                     </button>
                   )}
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
         </div>
@@ -534,6 +563,17 @@ export function ShootingDirectorPanel({
               <option value="kie-deepseek">Kie · DeepSeek</option>
               <option value="kie-gemini">Kie · Gemini Flash</option>
               <option value="local">Local (Ollama / Gemma)</option>
+            </select>
+            <select
+              aria-label="Prompt enhancer style"
+              className="min-h-7 rounded-md border border-neutral-700 bg-neutral-900 px-1.5 py-0.5 text-[11px] text-neutral-200"
+              value={enhanceStyle}
+              onChange={(e) => setEnhanceStyle(e.target.value as 'tight' | 'cinematic' | 'vivid')}
+              title="Tight = 1–2 short sentences · Cinematic = 2–4 sentences · Vivid = rich detail"
+            >
+              <option value="tight">Tight</option>
+              <option value="cinematic">Cinematic</option>
+              <option value="vivid">Vivid</option>
             </select>
             <button
               type="button"
@@ -611,7 +651,7 @@ export function ShootingDirectorPanel({
         >
           {compiled.status === 'blocked'
             ? 'Blocked — resolve issues above'
-            : `Generate ${modality === 'image' ? 'Board' : 'Take'}${compiled.costEstimate.credits !== null ? ` (~${compiled.costEstimate.credits} cr)` : ''}`}
+            : `Generate ${modality === 'image' ? 'Board' : 'Take'} · ${resolution}${compiled.costEstimate.credits !== null ? ` (~${compiled.costEstimate.credits} cr)` : ''}`}
         </button>
       </div>
 

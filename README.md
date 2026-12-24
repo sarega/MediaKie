@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.29.0`
+Current version: `2.30.0`
 
 ## What is included
 
@@ -130,6 +130,13 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.30.0 — 2026-12-24
+- **Shooting Mode: Seedance 2.6 / 2.6 Flash / 2.0 Fast, Resolution Picker, Explicit REF Badges & Concise Enhancer**:
+  - Added `bytedance/seedance-2-6-flash`, `bytedance/seedance-2-6`, and `bytedance/seedance-2-fast` (with verified `@Image/@Video/@Audio` multi-reference support and resolutions `480P/720P/1080P/4K`) to `src/models/shootingModels.ts`, and clarified `Kling 4.5 Preview (First/Last Frame)`.
+  - Added per-take **Resolution selector** (`480P`, `720P`, `1080P`, `4K` per model) in `ShootingDirectorPanel.tsx` and displayed the active resolution on the Generate button so drafts can be generated at `480P` even in a `720p`+ project.
+  - Added explicit color-coded slot badges (`REF IMG`, `REF VID`, `REF AUD`, `1ST FRAME`, `LAST FRAME`) on the Shooting Media Manifest so users can verify whether timeline images are sent as reference images vs first/last frames.
+  - Tightened `providers/prompt-enhancer.ts` lengths (`Tight` 1–2 sentences, `Cinematic` 2–4 focused sentences) and added a `Tight / Cinematic / Vivid` style picker in `ShootingDirectorPanel.tsx`.
 
 ### 2.29.0 — 2026-12-24
 - **Effortless Mac-to-Mac LAN Access (6-Digit PIN, One-Click Host Approval & `403 Forbidden` Fix)**: Upgraded `providers/desktop-sharing.ts`, `providers/desktop.ts`, and `MobileAccessModal.tsx` so connecting from another Mac's browser no longer hits `403 Forbidden` (now accepts dynamic private IPv4 and macOS Bonjour `scutil --get LocalHostName` `.local` hosts on port `48362`). Added **One-Click Request Access** (`POST /pair-request` → floating **Allow / Deny** toast on Host Mac via `POST /api/desktop/sharing/approve` → auto-login with zero typing), a human-friendly **6-digit PIN** (`123 456`) with brute-force rate limiting, and **7-day persistent LAN sessions**.

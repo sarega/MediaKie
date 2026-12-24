@@ -72,10 +72,10 @@ export function buildEnhanceSystemPrompt(opts: {
 }): string {
   const styleGuide =
     opts.style === 'tight'
-      ? 'Keep the prompt concise, punchy, and direct (1–3 sentences).'
+      ? 'Keep the prompt very concise, punchy, and direct: 1–2 sentences (under 300 characters). No filler.'
       : opts.style === 'vivid'
-        ? 'Expand visual detail richly: atmosphere, textures, camera motion, lighting falloff, and physical realism.'
-        : 'Refine into fluent, natural cinematography language suitable for AI video/image generation.';
+        ? 'Expand visual detail richly (4–6 sentences): atmosphere, textures, camera motion, lighting falloff, and physical realism.'
+        : 'Refine into crisp, focused cinematography language (2–4 sentences, ~350–650 characters max) suitable for AI video/image generation. Avoid redundant adjectives or overly long paragraphs.';
   const tagRule = opts.requiredTags?.length
     ? `CRITICAL: You MUST preserve these exact reference tags verbatim: ${opts.requiredTags.join(', ')}. Never rename, translate, or drop them.`
     : '';
