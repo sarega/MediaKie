@@ -187,6 +187,73 @@ export function moveV1ClipOffset(clips:SequenceClip[],clipId:string,targetOffset
   }
   return next;
 }
+export function reorderV1Clip(clips:SequenceClip[],clipId:string,targetIndex:number):SequenceClip[] {
+  const fromIdx=clips.findIndex(c=>c.id===clipId);
+  if(fromIdx<0||clips[fromIdx].locked)return clips;
+  const clamped=Math.max(0,Math.min(clips.length-1,targetIndex));
+  if(clamped===fromIdx)return clips;
+  const list=clips.map(c=>({...c}));
+  const [moved]=list.splice(fromIdx,1);
+  // Clear explicit gap offset and transition on the moved clip so reordered clips pack cleanly
+  delete moved.offset;
+  delete moved.transitionIn;
+  list.splice(clamped,0,moved);
+  // Clear stale explicit offsets/transitions that would invert order or sit on index 0
+  if(list[0]){
+    delete list[0].transitionIn;
+    if(list[0].offset!==undefined&&fromIdx===0)delete list[0].offset;
+  }
+  // Ensure no clip after the swap keeps a stale explicit offset earlier than its predecessor
+  for(let i=1;i<list.length;i++){
+    if(i===clamped||i===clamped+1||i===fromIdx){
+      delete list[i].offset;
+    }
+  }
+  return list;
+}
+export function moveV1ClipToOverlay(sequence:ProductionSequence,clipId:string,targetOffset:number,targetTrack:number):ProductionSequence {
+  const clip=sequence.clips.find(c=>c.id===clipId);
+  if(!clip||clip.locked)return sequence;
+  const fps=sequence.fps||24;
+  const snappedOffset=Math.max(0,Math.round(targetOffset*fps)/fps);
+  const {offset:_o,transitionIn:_t,...base}=clip;
+  const nextOverlay:SequenceOverlay={
+    ...base,
+    offset:snappedOffset,
+    track:targetTrack,
+    opacity:1,
+  };
+  const nextClips=sequence.clips.filter(c=>c.id!==clipId);
+  if(nextClips[0]?.transitionIn){
+    nextClips[0]={...nextClips[0],transitionIn:undefined};
+  }
+  return {
+    ...sequence,
+    clips:nextClips,
+    overlays:[...(sequence.overlays||[]),nextOverlay],
+  };
+}
+export function moveOverlayClipToV1(sequence:ProductionSequence,overlayId:string,insertIndex:number,targetOffset?:number):ProductionSequence {
+  const ov=(sequence.overlays||[]).find(c=>c.id===overlayId);
+  if(!ov||ov.locked)return sequence;
+  const fps=sequence.fps||24;
+  const {offset:_o,track:_tr,opacity:_op,...base}=ov;
+  const nextClip:SequenceClip={...base};
+  const nextClips=sequence.clips.map(c=>({...c}));
+  const idx=Math.max(0,Math.min(nextClips.length,insertIndex));
+  if(targetOffset!==undefined&&idx===nextClips.length){
+    const layout=sequenceLayout(nextClips,fps);
+    const tailEnd=layout.length?layout[layout.length-1].offset+layout[layout.length-1].duration:0;
+    const snapped=Math.max(tailEnd,Math.round(Math.max(0,targetOffset)*fps)/fps);
+    if(snapped>tailEnd+0.5/fps)nextClip.offset=snapped;
+  }
+  nextClips.splice(idx,0,nextClip);
+  return {
+    ...sequence,
+    clips:nextClips,
+    overlays:(sequence.overlays||[]).filter(c=>c.id!==overlayId),
+  };
+}
 export function expandLinkedSelection(sequence:Pick<ProductionSequence,'clips'|'overlays'|'audio'|'titles'>,ids:Iterable<string>):string[] {
   const set=new Set(ids);
   const allItems:Array<{id:string;groupId?:string}>=[...sequence.clips,...(sequence.overlays||[]),...sequence.audio,...(sequence.titles||[])];

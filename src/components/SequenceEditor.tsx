@@ -49,7 +49,7 @@ import {readMediaMetadata} from '../models/mediaMetadata';
 import {RevealInFinder} from './RevealInFinder';
 import type {GenerationLog} from '../types';
 import {TimelineGeneratePanel} from './TimelineGeneratePanel';
-import {activeTitlesAt,applyClipSpeedWithRipple,audioTrackCountFor,audioTrackIndex,clipDuration,clipMotionTransformAt,clipOpacityAt,clipSpeed,clipSourceTime,clipFlipTransform,clipTransformAt,computeMultiMoveMinDelta,expandLinkedSelection,exportTitlesToSrt,findSnapTime,insertClipAtPlayhead,insertClipIntoGap,insertGapAtPlayhead,isTrackAudible,linkClips,moveSelectedClips,moveV1ClipOffset,overlayFrameAt,overlayFramesAt,overlayTrackCountFor,overlayTrackIndex,removeTransformKeyframeAt,rippleCloseGap,rippleTrimClipAtPlayhead,selectClipsFromTime,sequenceDuration,sequenceGaps,sequenceLayout,sequenceFrameAt,sequenceTransitionAt,timelineTotalDuration,trimClip,splitSequence,timelineTimecode,timelineRuler,preservesLockedClips,timelineFilmstrip,sequenceSceneMarkers,underlayTrackCountFor,unlinkClips,upsertTransformKeyframe,videoTrackKey,type TimelineGap} from '../models/sequence';
+import {activeTitlesAt,applyClipSpeedWithRipple,audioTrackCountFor,audioTrackIndex,clipDuration,clipMotionTransformAt,clipOpacityAt,clipSpeed,clipSourceTime,clipFlipTransform,clipTransformAt,computeMultiMoveMinDelta,expandLinkedSelection,exportTitlesToSrt,findSnapTime,insertClipAtPlayhead,insertClipIntoGap,insertGapAtPlayhead,isTrackAudible,linkClips,moveOverlayClipToV1,moveSelectedClips,moveV1ClipOffset,moveV1ClipToOverlay,overlayFrameAt,overlayFramesAt,overlayTrackCountFor,overlayTrackIndex,removeTransformKeyframeAt,reorderV1Clip,rippleCloseGap,rippleTrimClipAtPlayhead,selectClipsFromTime,sequenceDuration,sequenceGaps,sequenceLayout,sequenceFrameAt,sequenceTransitionAt,timelineTotalDuration,trimClip,splitSequence,timelineTimecode,timelineRuler,preservesLockedClips,timelineFilmstrip,sequenceSceneMarkers,underlayTrackCountFor,unlinkClips,upsertTransformKeyframe,videoTrackKey,type TimelineGap} from '../models/sequence';
 import {applyFitToGap,resolveHybridGuideAudioBus,resolveHybridPlaybackFrame,type PlaybackPreviewMode} from '../models/shootingPhaseC';
 import type {TimelineGenJob} from '../models/timelineGenerate';
 import {
@@ -819,10 +819,23 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const transformStageRef = useRef<HTMLDivElement>(null);
   const [audioDrag, setAudioDrag] = useState<{ id: string; offset: number; track: number } | null>(null);
   const audioDragStart = useRef<{ id: string; clientX: number; clientY: number; origOffset: number; origTrack: number; moved: boolean } | null>(null);
-  const [overlayDrag, setOverlayDrag] = useState<{ id: string; offset: number; track: number } | null>(null);
+  const [overlayDrag, setOverlayDrag] = useState<{ id: string; offset: number; track: number; toV1Index?: number | null; v1SeamTime?: number | null } | null>(null);
   const overlayDragStart = useRef<{ id: string; clientX: number; clientY: number; origOffset: number; origTrack: number; moved: boolean } | null>(null);
-  const [v1Drag, setV1Drag] = useState<{ id: string; offset: number } | null>(null);
-  const v1DragStart = useRef<{ id: string; clientX: number; origOffset: number; minOffset: number; moved: boolean } | null>(null);
+  const [v1Drag, setV1Drag] = useState<{ id: string; offset: number; reorderIndex: number | null; seamTime: number | null; targetOverlayTrack: number | null } | null>(null);
+  const v1DragStart = useRef<{ id: string; origIndex: number; clientX: number; clientY: number; origOffset: number; minOffset: number; moved: boolean } | null>(null);
+  const findVideoLaneAtY = (clientY: number): { kind: 'V1' } | { kind: 'overlay'; trackIndex: number } | null => {
+    const nodes = Array.from(document.querySelectorAll<HTMLElement>('[data-video-track-key]'));
+    for (const node of nodes) {
+      const rect = node.getBoundingClientRect();
+      if (clientY >= rect.top && clientY <= rect.bottom) {
+        const key = node.dataset.videoTrackKey;
+        if (key === 'V1') return { kind: 'V1' };
+        const rawIdx = node.dataset.overlayTrackIndex;
+        if (rawIdx !== undefined && rawIdx !== '') return { kind: 'overlay', trackIndex: Number(rawIdx) };
+      }
+    }
+    return null;
+  };
 
   const [multiDrag, setMultiDrag] = useState<{ ids: Set<string>; delta: number } | null>(null);
   const multiDragStart = useRef<{ anchorId: string; anchorOrigOffset: number; anchorSpan: number; clientX: number; ids: Set<string>; minDelta: number; moved: boolean } | null>(null);
@@ -3536,12 +3549,14 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
             </div>}
             <div className="h-7 border-b border-neutral-800 bg-neutral-950/30"/>
             {(()=>{
+              const previewV1Clips=speedPreview?sequence.clips.map(c=>c.id===speedPreview.clipId?{...c,speed:speedPreview.speed}:c):sequence.clips;
+              const v1Layout=sequenceLayout(previewV1Clips,sequence.fps);
               const renderOverlayLane=(trackIdx:number)=>{
                 const trackKey=videoTrackKey(trackIdx);
                 const isBelow=trackIdx<0;
-                const clipsOnTrack=(sequence.overlays||[]).filter(ov=>(overlayDrag?.id===ov.id?overlayDrag.track:overlayTrackIndex(ov))===trackIdx);
-                const trackOrder=[...Array.from({length:overlayTracks},(_,i)=>overlayTracks-1-i),...Array.from({length:underlayTracks},(_,i)=>-(i+1))];
-                return <div key={trackKey} className="relative h-16 border-b border-neutral-800 bg-neutral-950/40" data-copy-lane={`v${trackIdx}`} data-testid={trackIdx===0?'overlay-track':`video-track-${trackKey}`} onDragOver={e=>e.preventDefault()} onDrop={e=>drop(e,undefined,0,true,trackIdx)}>
+                const clipsOnTrack=(sequence.overlays||[]).filter(ov=>(overlayDrag?.id===ov.id&&overlayDrag.toV1Index==null?overlayDrag.track:overlayTrackIndex(ov))===trackIdx);
+                const isV1DropTarget=v1Drag?.targetOverlayTrack===trackIdx;
+                return <div key={trackKey} className={`relative h-16 border-b border-neutral-800 transition ${isV1DropTarget?'bg-teal-500/20 ring-1 ring-inset ring-teal-400':'bg-neutral-950/40'}`} data-video-track-key={trackKey} data-overlay-track-index={trackIdx} data-copy-lane={`v${trackIdx}`} data-testid={trackIdx===0?'overlay-track':`video-track-${trackKey}`} onDragOver={e=>e.preventDefault()} onDrop={e=>drop(e,undefined,0,true,trackIdx)}>
                   {!clipsOnTrack.length&&!aiGenJobs.some(j=>j.status==='generating'&&j.targetTrack===trackKey)&&<span className="pointer-events-none absolute left-3 top-5 text-[11px] text-neutral-600">{isBelow?`Drop background video or image onto ${trackKey} (Below V1)`:`Drop B-Roll video or image onto ${trackKey}`}</span>}
                   {aiGenJobs.filter(j=>j.status==='generating'&&j.targetTrack===trackKey).map(j=><div key={'ph-'+trackKey+'-'+j.requestId} data-testid="timeline-gen-placeholder" style={{left:j.anchorTime*zoom,width:Math.max(72,j.durationHint*zoom)}} className="pointer-events-none absolute inset-y-2 z-20 flex items-center gap-1 overflow-hidden rounded-md border border-dashed border-violet-400 bg-violet-950/75 px-2 text-[11px] text-violet-200 animate-pulse"><Sparkles size={11} className="shrink-0"/><span className="truncate">Generating… {timelineTimecode(j.anchorTime,sequence.fps)}</span></div>)}
                   {clipsOnTrack.map(ov=>{
@@ -3569,9 +3584,19 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                           d.moved=true;
                           const snapped=findSnapTime(d.origOffset+dx/zoom,snapTargetsFor(ov.id,true),zoom,sequence.fps,snapEnabled,span);
                           setSnapGuideTime(snapped.snappedTo);
-                          const origPos=trackOrder.indexOf(d.origTrack);
-                          const nextPos=origPos>=0?Math.max(0,Math.min(trackOrder.length-1,origPos+Math.round(dy/64))):0;
-                          setOverlayDrag({id:ov.id,offset:snapped.time,track:trackOrder[nextPos]??d.origTrack});
+                          const hoveredLane=findVideoLaneAtY(e.clientY);
+                          if(hoveredLane?.kind==='V1'){
+                            const center=snapped.time+span/2;
+                            let insertIdx=0;
+                            for(const item of v1Layout){
+                              if(item.offset+item.duration/2<center)insertIdx++;
+                            }
+                            const seamTime=insertIdx===0?0:v1Layout[insertIdx-1].offset+v1Layout[insertIdx-1].duration;
+                            setOverlayDrag({id:ov.id,offset:snapped.time,track:d.origTrack,toV1Index:insertIdx,v1SeamTime:seamTime});
+                          }else{
+                            const nextTrack=hoveredLane?.kind==='overlay'?hoveredLane.trackIndex:d.origTrack;
+                            setOverlayDrag({id:ov.id,offset:snapped.time,track:nextTrack,toV1Index:null,v1SeamTime:null});
+                          }
                         }}
                         onPointerUp={e=>{
                           if(multiDragStart.current?.anchorId===ov.id){
@@ -3582,7 +3607,16 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                           const finalDrag=overlayDrag?.id===ov.id?overlayDrag:null;
                           overlayDragStart.current=null;setOverlayDrag(null);setSnapGuideTime(null);
                           if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);
-                          if(d.moved&&finalDrag){patch(ov,{offset:finalDrag.offset,track:finalDrag.track});select(ov.id);}
+                          if(d.moved&&finalDrag){
+                            if(finalDrag.toV1Index!=null){
+                              const nextSeq=moveOverlayClipToV1(sequence,ov.id,finalDrag.toV1Index,finalDrag.offset);
+                              if(nextSeq!==sequence)commit(nextSeq);
+                              select(ov.id);
+                            }else{
+                              patch(ov,{offset:finalDrag.offset,track:finalDrag.track});
+                              select(ov.id);
+                            }
+                          }
                         }}
                         onLostPointerCapture={()=>{overlayDragStart.current=null;setOverlayDrag(null);multiDragStart.current=null;setMultiDrag(null);setSnapGuideTime(null);}}
                         aria-label={`Select ${trackKey} clip: ${asset?.name||'Unavailable media'}`}
@@ -3605,11 +3639,12 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                   })}
                 </div>;
               };
-              const previewV1Clips=speedPreview?sequence.clips.map(c=>c.id===speedPreview.clipId?{...c,speed:speedPreview.speed}:c):sequence.clips;
-              const v1Layout=sequenceLayout(previewV1Clips,sequence.fps);
+              const v1InsertionSeam=v1Drag?.seamTime??overlayDrag?.v1SeamTime??null;
+              const isV1HoveredFromOverlay=overlayDrag?.toV1Index!=null;
               return <>
                 {Array.from({length:overlayTracks},(_,i)=>overlayTracks-1-i).map(renderOverlayLane)}
-                <div className="relative h-24 border-b border-neutral-800 bg-neutral-950/50" data-copy-lane="main" data-testid="video-track" onDragOver={e=>e.preventDefault()} onDrop={e=>drop(e)}>
+                <div className={`relative h-24 border-b border-neutral-800 transition ${isV1HoveredFromOverlay?'bg-teal-500/20 ring-1 ring-inset ring-teal-400':'bg-neutral-950/50'}`} data-video-track-key="V1" data-copy-lane="main" data-testid="video-track" onDragOver={e=>e.preventDefault()} onDrop={e=>drop(e)}>
+                  {v1InsertionSeam!==null&&<div aria-hidden="true" data-testid="v1-reorder-seam" style={{left:Math.max(0,v1InsertionSeam*zoom-1)}} className="pointer-events-none absolute inset-y-0 z-30 w-1 rounded-full bg-teal-300 shadow-[0_0_10px_rgba(45,212,191,0.9)]"/>}
                   {v1Gaps.map(gap=>{
                     const gapWidth=Math.max(8,gap.duration*zoom-2);
                     const isSelectedGap=selectedGapId===gap.id;
@@ -3660,16 +3695,35 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                           if(e.button!==0||clip.locked)return;
                           e.currentTarget.setPointerCapture(e.pointerId);
                           if(tryStartMultiDrag(clip.id,offset,span,e.clientX))return;
-                          v1DragStart.current={id:clip.id,clientX:e.clientX,origOffset:offset,minOffset,moved:false};
+                          v1DragStart.current={id:clip.id,origIndex:index,clientX:e.clientX,clientY:e.clientY,origOffset:offset,minOffset,moved:false};
                         }}
                         onPointerMove={e=>{
                           if(multiDragStart.current?.anchorId===clip.id&&e.currentTarget.hasPointerCapture(e.pointerId)){updateMultiDrag(e.clientX);return;}
                           const d=v1DragStart.current;if(!d||d.id!==clip.id||!e.currentTarget.hasPointerCapture(e.pointerId))return;
-                          const dx=e.clientX-d.clientX;
-                          if(!d.moved&&Math.abs(dx)<5)return;
+                          const dx=e.clientX-d.clientX, dy=e.clientY-d.clientY;
+                          if(!d.moved&&Math.abs(dx)<5&&Math.abs(dy)<6)return;
                           d.moved=true;
-                          const rawTarget=Math.max(d.minOffset,d.origOffset+dx/zoom);
+                          const rawTarget=Math.max(0,d.origOffset+dx/zoom);
                           const snapped=findSnapTime(rawTarget,snapTargetsFor(clip.id,true),zoom,sequence.fps,snapEnabled,span);
+                          const hoveredLane=findVideoLaneAtY(e.clientY);
+                          if(hoveredLane?.kind==='overlay'){
+                            setSnapGuideTime(snapped.snappedTo);
+                            setV1Drag({id:clip.id,offset:snapped.time,reorderIndex:null,seamTime:null,targetOverlayTrack:hoveredLane.trackIndex});
+                            return;
+                          }
+                          // Determine if the user dragged past another V1 clip's midpoint to reorder/swap clips!
+                          const others=v1Layout.filter(item=>item.clip.id!==clip.id);
+                          const dragCenter=rawTarget+span/2;
+                          let insertIdx=0;
+                          for(const item of others){
+                            if(item.offset+item.duration/2<dragCenter)insertIdx++;
+                          }
+                          if(insertIdx!==d.origIndex){
+                            const seamTime=insertIdx===0?0:others[insertIdx-1].offset+others[insertIdx-1].duration;
+                            setSnapGuideTime(null);
+                            setV1Drag({id:clip.id,offset:rawTarget,reorderIndex:insertIdx,seamTime,targetOverlayTrack:null});
+                            return;
+                          }
                           let clamped=Math.max(d.minOffset,snapped.time);
                           // Default: snap V1 gap length to whole seconds (1s, 2s, 3s, 5s...) for clean AI generation fill.
                           // Hold Option/Alt while dragging for sub-second frame-accurate gap sizing.
@@ -3677,7 +3731,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                             clamped=d.minOffset+Math.max(1,Math.round(clamped-d.minOffset));
                           }
                           setSnapGuideTime(clamped===snapped.time?snapped.snappedTo:null);
-                          setV1Drag({id:clip.id,offset:clamped});
+                          setV1Drag({id:clip.id,offset:clamped,reorderIndex:null,seamTime:null,targetOverlayTrack:null});
                         }}
                         onPointerUp={e=>{
                           if(multiDragStart.current?.anchorId===clip.id){
@@ -3689,9 +3743,19 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                           v1DragStart.current=null;setV1Drag(null);setSnapGuideTime(null);
                           if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);
                           if(d.moved&&finalDrag){
-                            const nextClips=moveV1ClipOffset(sequence.clips,clip.id,finalDrag.offset,sequence.fps);
-                            if(nextClips!==sequence.clips)commit({...sequence,clips:nextClips});
-                            select(clip.id);
+                            if(finalDrag.targetOverlayTrack!==null){
+                              const nextSeq=moveV1ClipToOverlay(sequence,clip.id,finalDrag.offset,finalDrag.targetOverlayTrack);
+                              if(nextSeq!==sequence)commit(nextSeq);
+                              select(clip.id);
+                            }else if(finalDrag.reorderIndex!==null){
+                              const nextClips=reorderV1Clip(sequence.clips,clip.id,finalDrag.reorderIndex);
+                              if(nextClips!==sequence.clips)commit({...sequence,clips:nextClips});
+                              select(clip.id);
+                            }else{
+                              const nextClips=moveV1ClipOffset(sequence.clips,clip.id,finalDrag.offset,sequence.fps);
+                              if(nextClips!==sequence.clips)commit({...sequence,clips:nextClips});
+                              select(clip.id);
+                            }
                           }
                         }}
                         onLostPointerCapture={()=>{v1DragStart.current=null;setV1Drag(null);multiDragStart.current=null;setMultiDrag(null);setSnapGuideTime(null);}}

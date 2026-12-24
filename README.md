@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.40.0`
+Current version: `2.41.0`
 
 ## What is included
 
@@ -130,6 +130,11 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.41.0 — 2026-12-24
+- **Video Editor Free Clip Reorder / Swap on V1 & Cross-Track `V1 ↔ V2 / V3 / V-1` Drag**:
+  - Unlocked V1 horizontal dragging (`reorderV1Clip` in `sequence.ts` & `SequenceEditor.tsx`): dragging any V1 clip left or right past another clip's midpoint now displays a glowing teal insertion seam and cleanly swaps/reorders clips instead of pushing downstream clips forward.
+  - Enabled seamless vertical cross-track dragging between `V1` and all overlay/underlay video tracks (`V2`, `V3`, `V-1`) via `moveV1ClipToOverlay` and `moveOverlayClipToV1` with live target-track highlighting and V1 insertion seam preview.
 
 ### 2.40.0 — 2026-12-24
 - **First-Class Timeline `Prompt` Track in Shooting Mode**:
