@@ -113,8 +113,15 @@ assert.equal(detectPromptRefusal('Dramatic 85mm close-up in rain with neon rim l
 // 2. Phase C1 (S13): Rhythm-Preserving Fit to Gap
 // =========================================================================
 
-// Duration selection: exact first, else shortest >= target, never Auto
-const d30 = planFitToGapDuration({ gapStartSec: 0, gapEndSec: 4.8, fps: 30, supportedDurations: [4, 5, 10] });
+// Duration selection: default snaps to whole seconds (5s -> 150 frames at 30fps); finePrecision=true keeps 4.8s = 144 frames
+const d30Snapped = planFitToGapDuration({ gapStartSec: 0, gapEndSec: 4.8, fps: 30, supportedDurations: [4, 5, 10] });
+assert.equal(d30Snapped.snappedToWholeSecond, true);
+assert.equal(d30Snapped.gapDurationSec, 5);
+assert.equal(d30Snapped.gapFrames, 150);
+assert.equal(d30Snapped.recommendedDurationSec, 5);
+
+const d30 = planFitToGapDuration({ gapStartSec: 0, gapEndSec: 4.8, fps: 30, supportedDurations: [4, 5, 10], finePrecision: true });
+assert.equal(d30.snappedToWholeSecond, false);
 assert.equal(d30.gapFrames, 144);
 assert.equal(d30.recommendedDurationSec, 5);
 assert.equal(d30.needsStretchOrSplit, false);

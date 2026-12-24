@@ -14,28 +14,64 @@ export interface GapDurationPlan {
   gapDurationSec: number;
   recommendedDurationSec: number | null;
   needsStretchOrSplit: boolean;
+  snappedToWholeSecond: boolean;
   reason?: string;
 }
 
 /**
+ * Snaps a gap's target duration to whole seconds by default (matching AI video generation units),
+ * or preserves exact frame precision when finePrecision (Option/Alt) is active.
+ */
+export function snapGapDurationForGeneration(input: {
+  rawGapSec: number;
+  fps: number;
+  finePrecision?: boolean;
+}): { durationSec: number; frames: number; snappedToWholeSecond: boolean } {
+  const fps = Math.max(1, input.fps || 24);
+  if (input.rawGapSec <= 0) return { durationSec: 0, frames: 0, snappedToWholeSecond: false };
+  if (input.finePrecision) {
+    const frames = Math.max(1, Math.round(input.rawGapSec * fps));
+    return { durationSec: frames / fps, frames, snappedToWholeSecond: false };
+  }
+  const wholeSec = Math.max(1, Math.round(input.rawGapSec));
+  return { durationSec: wholeSec, frames: Math.round(wholeSec * fps), snappedToWholeSecond: true };
+}
+
+/**
  * C1: Pick the best supported model duration for a gap [A, B) without Auto duration.
- * Prefers exact match, then shortest supported duration >= gap length.
+ * Defaults to whole-second snapping (convenient for AI generation); set finePrecision=true
+ * (e.g. holding Option/Alt) for exact sub-second frame precision.
  */
 export function planFitToGapDuration(input: {
   gapStartSec: number;
   gapEndSec: number;
   fps: number;
   supportedDurations?: number[];
+  finePrecision?: boolean;
 }): GapDurationPlan {
   const fps = Math.max(1, input.fps || 24);
   const startFrame = Math.round(input.gapStartSec * fps);
   const endFrame = Math.round(input.gapEndSec * fps);
-  const gapFrames = Math.max(0, endFrame - startFrame);
-  const gapDurationSec = gapFrames / fps;
+  const rawFrames = Math.max(0, endFrame - startFrame);
 
-  if (gapFrames <= 0) {
-    return { gapFrames: 0, gapDurationSec: 0, recommendedDurationSec: null, needsStretchOrSplit: false, reason: 'Gap has 0 frames.' };
+  if (rawFrames <= 0) {
+    return {
+      gapFrames: 0,
+      gapDurationSec: 0,
+      recommendedDurationSec: null,
+      needsStretchOrSplit: false,
+      snappedToWholeSecond: false,
+      reason: 'Gap has 0 frames.',
+    };
   }
+
+  const snapped = snapGapDurationForGeneration({
+    rawGapSec: rawFrames / fps,
+    fps,
+    finePrecision: input.finePrecision,
+  });
+  const gapFrames = snapped.frames;
+  const gapDurationSec = snapped.durationSec;
 
   const sorted = [...new Set((input.supportedDurations || []).filter((d) => Number.isFinite(d) && d > 0))].sort((a, b) => a - b);
   if (!sorted.length) {
@@ -44,22 +80,36 @@ export function planFitToGapDuration(input: {
       gapDurationSec,
       recommendedDurationSec: Math.ceil(gapDurationSec),
       needsStretchOrSplit: false,
+      snappedToWholeSecond: snapped.snappedToWholeSecond,
     };
   }
 
   const exact = sorted.find((d) => Math.abs(d - gapDurationSec) < 1e-6);
   if (exact !== undefined) {
-    return { gapFrames, gapDurationSec, recommendedDurationSec: exact, needsStretchOrSplit: false };
+    return {
+      gapFrames,
+      gapDurationSec,
+      recommendedDurationSec: exact,
+      needsStretchOrSplit: false,
+      snappedToWholeSecond: snapped.snappedToWholeSecond,
+    };
   }
   const shortestLongEnough = sorted.find((d) => d >= gapDurationSec - 1e-6);
   if (shortestLongEnough !== undefined) {
-    return { gapFrames, gapDurationSec, recommendedDurationSec: shortestLongEnough, needsStretchOrSplit: false };
+    return {
+      gapFrames,
+      gapDurationSec,
+      recommendedDurationSec: shortestLongEnough,
+      needsStretchOrSplit: false,
+      snappedToWholeSecond: snapped.snappedToWholeSecond,
+    };
   }
   return {
     gapFrames,
     gapDurationSec,
     recommendedDurationSec: sorted.at(-1) ?? null,
     needsStretchOrSplit: true,
+    snappedToWholeSecond: snapped.snappedToWholeSecond,
     reason: `Longest supported duration (${sorted.at(-1)}s) is shorter than gap (${gapDurationSec.toFixed(2)}s). Stretch or split into multiple shots.`,
   };
 }

@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.18.0`
+Current version: `2.18.1`
 
 ## What is included
 
@@ -130,6 +130,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.18.1 — 2026-12-24
+- **Whole-Second Gap Snapping & Rhythm-Preserving Fill-Gap (Editing + Shooting)**:
+  - Dragging a V1 clip to open or resize a gap now snaps gap length to **whole seconds** (`1s, 2s, 3s, 5s…`) by default so AI video clips drop in at `1.0×` speed with zero awkward retiming; hold **`Option (Alt)`** while dragging for sub-second frame-accurate gap sizing.
+  - Wired `applyFitToGap` directly into `SequenceEditor` Fill-Gap insertion so filled gaps preserve downstream clip rhythm automatically.
+  - Added a **`1s Snap` / `Fine 0.1s` (Option)** precision toggle to Shooting Mode's Span control (`ShootingDirectorPanel.tsx`) and `snapGapDurationForGeneration` in `shootingPhaseC.ts`.
 
 ### 2.18.0 — 2026-12-24
 - **Multi-Engine Prompt Enhancer with Refusal Guard** (`providers/prompt-enhancer.ts`, `SettingsModal.tsx`, `ShootingDirectorPanel.tsx`):

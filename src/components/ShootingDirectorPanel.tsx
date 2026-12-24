@@ -63,6 +63,7 @@ export function ShootingDirectorPanel({
   }, [capabilities, modelId]);
 
   const [spanSec, setSpanSec] = useState(5);
+  const [fineSpan, setFineSpan] = useState(false);
   const [directionText, setDirectionText] = useState('');
   const [target, setTarget] = useState<TakeSnapshot['target']>('V1');
   const [excludedIds, setExcludedIds] = useState<string[]>([]);
@@ -422,15 +423,40 @@ export function ShootingDirectorPanel({
 
         <div className="grid grid-cols-2 gap-1.5">
           <label className="text-[11px] text-neutral-400">
-            Span (s)
+            <span className="flex items-center justify-between gap-1">
+              <span>Span (s)</span>
+              <button
+                type="button"
+                aria-pressed={fineSpan}
+                title="Default snaps to whole seconds (1s) for AI generation. Toggle Fine (or hold Option) for 0.1s precision."
+                onClick={() => {
+                  setFineSpan((v) => {
+                    const next = !v;
+                    if (!next) setSpanSec((s) => Math.max(1, Math.round(s)));
+                    return next;
+                  });
+                }}
+                className={`rounded border px-1 text-[9px] font-semibold ${fineSpan ? 'border-amber-400/60 bg-amber-500/20 text-amber-200' : 'border-neutral-700 bg-neutral-900 text-neutral-400 hover:text-neutral-200'}`}
+              >
+                {fineSpan ? 'Fine 0.1s' : '1s Snap'}
+              </button>
+            </span>
             <input
               type="number"
-              min={1}
+              min={fineSpan ? 0.5 : 1}
               max={45}
-              step={1}
+              step={fineSpan ? 0.1 : 1}
               className={inp}
               value={spanSec}
-              onChange={(e) => setSpanSec(Math.max(1, Math.min(45, Number(e.target.value) || 5)))}
+              onKeyDown={(e) => {
+                if (e.altKey && !fineSpan) setFineSpan(true);
+              }}
+              onChange={(e) => {
+                const raw = Number(e.target.value);
+                if (!Number.isFinite(raw)) return;
+                const val = fineSpan ? Math.max(0.5, Math.min(45, +raw.toFixed(2))) : Math.max(1, Math.min(45, Math.round(raw)));
+                setSpanSec(val);
+              }}
             />
           </label>
           {modality === 'video' && (
