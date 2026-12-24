@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import type { ProductionAsset } from '../src/models/assets';
+import { emptyPlan, type ShootingPlan } from '../src/models/shooting';
+import {
+  SHOOTING_CAPABILITIES,
+  buildShootingSubmitParams,
+  resolveShootingRegistryModel,
+} from '../src/models/shootingModels';
+import { compileShootingPlan } from '../src/models/shootingCompiler';
+import { MODEL_REGISTRY, validateParameters } from '../src/models/registry';
+
+const imgAsset: ProductionAsset = {
+  id: 'img-1',
+  kind: 'image',
+  role: 'character',
+  name: 'Hero Portrait.png',
+  url: '/projects/p1/library/hero.png',
+  createdAt: '2026-12-24T00:00:00Z',
+  source: 'imported',
+  tags: ['hero'],
+  metadata: { width: 1024, height: 1024 },
+};
+
+const plan: ShootingPlan = {
+  ...emptyPlan(24),
+  tracks: [
+    {
+      id: 'trk-char',
+      label: 'Hero',
+      role: 'Character',
+      color: '#2dd4bf',
+      mute: false,
+      solo: false,
+      locked: false,
+      regions: [
+        {
+          id: 'reg-1',
+          kind: 'media',
+          assetIds: ['img-1'],
+          sourceIn: 0,
+          inFrame: 0,
+          outFrame: 240,
+          usage: 'reference',
+        },
+      ],
+    },
+  ],
+};
+
+// Verify EVERY model in SHOOTING_CAPABILITIES resolves to a real MODEL_REGISTRY entry and produces valid submit params.
+for (const cap of SHOOTING_CAPABILITIES) {
+  const regModel = resolveShootingRegistryModel(cap);
+  assert.ok(
+    MODEL_REGISTRY.some((m) => m.logicalId === regModel.logicalId),
+    `Expected ${cap.logicalId} to resolve to a valid MODEL_REGISTRY.logicalId`,
+  );
+
+  // Skip reference attachment for First/Last-only models (maxImages === 0)
+  const testPlan = cap.maxImages === 0 ? emptyPlan(24) : plan;
+  const targetRes = cap.supportedResolutions?.[0] || '720p';
+  const compiled = compileShootingPlan({
+    plan: testPlan,
+    assets: [imgAsset],
+    sequenceId: 'seq-1',
+    ratio: '16:9',
+    resolution: targetRes,
+    requestRange: [0, 120],
+    modelId: cap.logicalId,
+    directionText: 'Hero walks slowly toward the camera under neon rain',
+  });
+
+  const submitParams = buildShootingSubmitParams({
+    capability: compiled.capability,
+    payload: compiled.payload,
+    requestId: 'shoot-test-' + cap.logicalId,
+  });
+
+  // Must carry __studioModel so App.handleGenerate NEVER falls back to LTX or another active tab model!
+  assert.equal(submitParams.__studioModel, regModel.logicalId);
+  assert.equal(submitParams.__policy, 'manual');
+  assert.equal(submitParams.__provider, 'kie');
+  assert.equal(submitParams.endpoint, undefined, 'Raw endpoint must not leak into provider params');
+  assert.equal(submitParams.model, undefined, 'Raw logical model must not leak into provider params');
+
+  if (cap.logicalId === 'wan/3-0-video') {
+    assert.equal(submitParams.resolution, '480p');
+    assert.deepEqual(submitParams.reference_image_urls, ['/projects/p1/library/hero.png']);
+    assert.equal(submitParams.duration, 5);
+  }
+  if (cap.logicalId === 'happywan/video-prime') {
+    assert.equal(submitParams.resolution, '480P');
+    assert.equal(submitParams.reference_task_type, 'reference');
+    assert.deepEqual(submitParams.reference_image_urls, ['/projects/p1/library/hero.png']);
+  }
+  if (cap.logicalId === 'pixverse/v7-fusion') {
+    assert.equal(submitParams.quality, '480p');
+    assert.deepEqual(submitParams.reference_image_urls, ['/projects/p1/library/hero.png']);
+  }
+  if (cap.logicalId === 'bytedance/seedance-2-fast') {
+    assert.equal(submitParams.resolution, '480p');
+    assert.deepEqual(submitParams.reference_image_urls, ['/projects/p1/library/hero.png']);
+  }
+  if (cap.logicalId === 'bytedance/seedance-2-6-flash' || cap.logicalId === 'bytedance/seedance-2-6') {
+    assert.equal(submitParams.resolution, '720p');
+    assert.deepEqual(submitParams.reference_image_urls, ['/projects/p1/library/hero.png']);
+  }
+
+  // Validate against MODEL_REGISTRY's exact parameter validator (throws if any param is invalid)
+  assert.doesNotThrow(
+    () => validateParameters(regModel, submitParams),
+    `validateParameters failed for ${cap.logicalId} | params=${JSON.stringify(submitParams)}`,
+  );
+}
+
+console.log(`Shooting Mode submit routing & per-model parameter validation passed for all ${SHOOTING_CAPABILITIES.length} models`);

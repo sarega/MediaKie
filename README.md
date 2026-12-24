@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.31.0`
+Current version: `2.32.0`
 
 ## What is included
 
@@ -130,6 +130,9 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.32.0 — 2026-12-24
+- **Fix Shooting Mode Model Routing & Per-Model Parameter Validation**: Added `registryModelId` and `buildShootingSubmitParams()` in `src/models/shootingModels.ts` and wired it into `ShootingDirectorPanel.tsx` (plus fixed `__studioModel` routing in `ExtendClipPanel.tsx` and `SequenceEditor.tsx` upscale). Shooting Mode now passes the exact `__studioModel` logicalId (never falling back to an unrelated Video tab model like LTX), populates `defaultsFor(model)`, maps exact resolution/quality casing (`480p` vs `480P` vs `quality` for PixVerse V7), sets `reference_task_type: 'reference'` on HappyWan, and filters file keys to each model's exact schema. Added `scripts/check-shooting-submit.ts` validating every Shooting model against `MODEL_REGISTRY`'s `validateParameters`.
 
 ### 2.31.0 — 2026-12-24
 - **Persist All Shooting Mode Settings with Project (`directorState`)**: Saved every Shooting Director parameter (`modality`, `modelId`, `resolution`, `spanSec`, `fineSpan`, `target`, `directionText`, `promptOverride`, `cinemaOverride`, `excludedIds`, `enhanceEngine`, `enhanceStyle`) directly into `sequence.shooting.directorState` (`src/models/shooting.ts`, `ShootingTracks.tsx`, `ShootingDirectorPanel.tsx`). All Shooting prompts, Cinema Presets, model/resolution selections, and exclusions now persist per scene when saving the project, survive restarts and scene switches, and travel inside `.kaiproject.zip` transfers.

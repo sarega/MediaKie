@@ -12,6 +12,7 @@ import {
 } from '../models/clipExtend';
 import { ToggleSwitch } from '../ui/ToggleSwitch';
 import { createLocalId } from '../lib/localId';
+import { MODEL_REGISTRY, defaultsFor } from '../models/registry';
 
 interface Props {
   ctx: ExtendContext;
@@ -205,12 +206,18 @@ export function ExtendClipPanel({
         lastFrameUrl,
         bridgeToNext,
       });
+      const regModel = MODEL_REGISTRY.find((m) => m.id === payload.modelId);
+      if (!regModel) throw new Error(`Extend model "${payload.modelId}" not found in model registry.`);
       const requestId = 'extend-' + createLocalId();
       setPendingRequestId(requestId);
       await onGenerate(payload.prompt, undefined, undefined, {
-        model: payload.modelId,
+        ...defaultsFor(regModel),
         ...payload.settings,
         requestId,
+        __layerRequestId: requestId,
+        __studioModel: regModel.logicalId,
+        __policy: 'manual',
+        __provider: 'kie',
       });
     } catch (e: any) {
       setError(e?.message || 'Unable to start extend generation');

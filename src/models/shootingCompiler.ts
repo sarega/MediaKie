@@ -73,7 +73,7 @@ export interface CompileShootingInput {
   assets: ProductionAsset[];
   sequenceId: string;
   ratio: '16:9' | '9:16' | '1:1';
-  resolution: SequenceResolution;
+  resolution: string;
   requestRange: [number, number];
   modelId: string;
   directionText?: string;

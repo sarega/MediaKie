@@ -19,6 +19,7 @@ import {
   type UpscaleTargetResolution,
 } from '../models/clipUpscale';
 import {UpscaleCompareCanvas} from './UpscaleCompareCanvas';
+import {MODEL_REGISTRY,defaultsFor} from '../models/registry';
 import {ExtendClipPanel} from './ExtendClipPanel';
 import {inspectExtendContext,insertExtendedClipAfter} from '../models/clipExtend';
 import {TimelineAgentPanel} from './TimelineAgentPanel';
@@ -224,9 +225,14 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     const model=asset.kind==='video'?'video/upscale':'topaz/image-upscale';
     setUpscaleJobs(old=>({...old,[clip.id]:{requestId,model,resolution:target,status:'upscaling'}}));
     setEditNotice(`Upscaling ${asset.name} → ${resolutionLabel(target)} (${model})…`);
+    const regModel=MODEL_REGISTRY.find(m=>m.id===model);
+    if(!regModel){
+      setUpscaleJobs(old=>({...old,[clip.id]:{requestId,model,resolution:target,status:'failed',error:`Model ${model} unavailable`}}));
+      return;
+    }
     const params=asset.kind==='video'
-      ?{model,video_url:asset.url,resolution:upscaleApiParamFor(target),requestId}
-      :{model,image_url:asset.url,upscale_factor:target==='2160p'?'4':'2',requestId};
+      ?{...defaultsFor(regModel),video_url:asset.url,resolution:upscaleApiParamFor(target),requestId,__layerRequestId:requestId,__studioModel:regModel.logicalId,__policy:'manual',__provider:'kie'}
+      :{...defaultsFor(regModel),image_url:asset.url,upscale_factor:target==='2160p'?'4':'2',requestId,__layerRequestId:requestId,__studioModel:regModel.logicalId,__policy:'manual',__provider:'kie'};
     try{
       await onGenerate('',undefined,undefined,params);
     }catch(e:any){

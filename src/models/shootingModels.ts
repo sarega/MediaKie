@@ -1,10 +1,13 @@
 // B1: Shooting Mode Provider Capability Matrix & Golden Payload Verifier.
 // Matches docs/SHOOTING_MODELS.md. Every limit is enforced explicitly (never silent truncation).
+import { MODEL_REGISTRY, defaultsFor, type RegistryModel } from './registry';
 
 export type ShootingModality = 'video' | 'image';
 
 export interface ShootingModelCapability {
   logicalId: string;
+  /** Exact `model.id` inside `MODEL_REGISTRY` for routing `__studioModel` & parameter schemas. */
+  registryModelId: string;
   provider: string;
   name: string;
   endpoint: string;
@@ -37,6 +40,7 @@ export interface ShootingModelCapability {
 export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
   {
     logicalId: 'happywan/video-prime',
+    registryModelId: 'happywan/video-prime',
     provider: 'Kie',
     name: 'HappyWan Video Prime',
     endpoint: 'market/happywan/video-prime',
@@ -65,6 +69,7 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
   },
   {
     logicalId: 'wan/3-0-video',
+    registryModelId: 'wan/3-0-video',
     provider: 'Kie',
     name: 'Wan 3.0 Video',
     endpoint: 'market/wan/3-0-video',
@@ -84,8 +89,8 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     tagPrefix: '',
     tagNames: { image: 'Image', video: 'Video', audio: 'Audio' },
     supportedDurations: [5, 10, 15],
-    supportedResolutions: ['480P', '720P', '1080P'],
-    defaultResolution: '720P',
+    supportedResolutions: ['480p', '720p', '1080p'],
+    defaultResolution: '720p',
     maxPromptChars: 3000,
     creditsPerOutputSec: 3,
     creditsPerInputVideoSec: 0.5,
@@ -93,6 +98,7 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
   },
   {
     logicalId: 'nano-banana-2.1',
+    registryModelId: 'nano-banana-2-1',
     provider: 'Google',
     name: 'Nano Banana 2.1',
     endpoint: 'market/google/nanobanana-2-1',
@@ -115,6 +121,7 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
   },
   {
     logicalId: 'bytedance/seedance-2-6-flash',
+    registryModelId: 'bytedance/seedance-2-6-flash',
     provider: 'Kie',
     name: 'Seedance 2.6 Flash',
     endpoint: 'market/bytedance/seedance-2-6-flash',
@@ -133,8 +140,8 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     tagPrefix: '@',
     tagNames: { image: 'Image', video: 'Video', audio: 'Audio' },
     supportedDurations: [4, 5, 6, 8, 10, 12, 15],
-    supportedResolutions: ['720P', '1080P'],
-    defaultResolution: '720P',
+    supportedResolutions: ['720p', '1080p'],
+    defaultResolution: '720p',
     maxPromptChars: 3000,
     creditsPerOutputSec: 27.5,
     creditsPerInputVideoSec: 16.5,
@@ -142,6 +149,7 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
   },
   {
     logicalId: 'bytedance/seedance-2-6',
+    registryModelId: 'bytedance/seedance-2-6',
     provider: 'Kie',
     name: 'Seedance 2.6',
     endpoint: 'market/bytedance/seedance-2-6',
@@ -160,8 +168,8 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     tagPrefix: '@',
     tagNames: { image: 'Image', video: 'Video', audio: 'Audio' },
     supportedDurations: [4, 5, 6, 8, 10, 12, 15],
-    supportedResolutions: ['720P', '1080P', '4K'],
-    defaultResolution: '720P',
+    supportedResolutions: ['720p', '1080p', '4k'],
+    defaultResolution: '720p',
     maxPromptChars: 3000,
     creditsPerOutputSec: 66.5,
     creditsPerInputVideoSec: 40.5,
@@ -169,6 +177,7 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
   },
   {
     logicalId: 'bytedance/seedance-2-fast',
+    registryModelId: 'bytedance/seedance-2-fast',
     provider: 'Kie',
     name: 'Seedance 2.0 Fast',
     endpoint: 'market/bytedance/seedance-2-fast',
@@ -187,8 +196,8 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     tagPrefix: '@',
     tagNames: { image: 'Image', video: 'Video', audio: 'Audio' },
     supportedDurations: [4, 5, 6, 8, 10, 12, 15],
-    supportedResolutions: ['480P', '720P'],
-    defaultResolution: '480P',
+    supportedResolutions: ['480p', '720p'],
+    defaultResolution: '480p',
     maxPromptChars: 3000,
     creditsPerOutputSec: 11.7,
     creditsPerInputVideoSec: 6.8,
@@ -196,6 +205,7 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
   },
   {
     logicalId: 'seedance/2-5',
+    registryModelId: 'bytedance/seedance-2-5',
     provider: 'Kie',
     name: 'Seedance 2.5',
     endpoint: 'seedance/2-5-reference',
@@ -214,14 +224,15 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     tagPrefix: '',
     tagNames: { image: 'Image', video: 'Video', audio: 'Audio' },
     supportedDurations: [5, 10],
-    supportedResolutions: ['480P', '720P', '1080P'],
-    defaultResolution: '480P',
+    supportedResolutions: ['480p', '720p', '1080p'],
+    defaultResolution: '480p',
     maxPromptChars: 3000,
     creditsPerOutputSec: 3.5,
     nativeFields: ['aspect_ratio', 'duration', 'resolution'],
   },
   {
     logicalId: 'pixverse/v7-fusion',
+    registryModelId: 'pixverse-v7/reference-to-video',
     provider: 'Kie',
     name: 'PixVerse V7 Fusion',
     endpoint: 'market/pixverse/v7-reference-to-video',
@@ -240,15 +251,16 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     tagPrefix: '@',
     tagNames: { image: 'Image', video: 'Video', audio: 'Audio' },
     supportedDurations: [5, 8],
-    supportedResolutions: ['540p', '720p', '1080p'],
+    supportedResolutions: ['480p', '720p', '1080p', '2k'],
     defaultResolution: '720p',
     maxPromptChars: 2500,
     creditsPerOutputSec: 3,
     creditsPerInputVideoSec: 1,
-    nativeFields: ['aspect_ratio', 'duration'],
+    nativeFields: ['aspect_ratio', 'duration', 'quality'],
   },
   {
     logicalId: 'kling/4-5-preview',
+    registryModelId: 'kling-4.5-preview/image-to-video',
     provider: 'Kie',
     name: 'Kling 4.5 Preview (First/Last Frame)',
     endpoint: 'market/kling/v4-5-preview-image-to-video',
@@ -350,4 +362,124 @@ export function buildVerifiedShootingPayload(params: {
   }
 
   return { ok: mismatches.length === 0, mismatches, body };
+}
+
+export function resolveShootingRegistryModel(capability: ShootingModelCapability): RegistryModel {
+  const found =
+    MODEL_REGISTRY.find((m) => m.id === capability.registryModelId) ||
+    MODEL_REGISTRY.find((m) => m.logicalId === capability.logicalId);
+  if (!found) {
+    throw new Error(`Shooting model "${capability.name}" (${capability.registryModelId}) is not in MODEL_REGISTRY.`);
+  }
+  return found;
+}
+
+/**
+ * Converts a verified Shooting payload into exact `MODEL_REGISTRY`-compliant
+ * parameters for `App.handleGenerate`, including `__studioModel`, exact
+ * resolution/quality casing, duration clamping, and filtered file keys.
+ */
+export function buildShootingSubmitParams(params: {
+  capability: ShootingModelCapability;
+  payload: Record<string, unknown>;
+  requestId: string;
+}): Record<string, unknown> {
+  const { capability, payload, requestId } = params;
+  const regModel = resolveShootingRegistryModel(capability);
+  const out: Record<string, unknown> = { ...defaultsFor(regModel) };
+  const modelParams = regModel.params || [];
+  const paramByKey = new Map(modelParams.map((p) => [p.key, p]));
+
+  const matchOption = (key: string, raw: unknown): unknown => {
+    const cfg = paramByKey.get(key);
+    if (!cfg || raw === undefined || raw === null || raw === '') return undefined;
+    if (cfg.options?.length) {
+      const target = String(raw).trim().toLowerCase();
+      const exact = cfg.options.find((o) => String(o.value).toLowerCase() === target);
+      if (exact) return exact.value;
+      return undefined;
+    }
+    return raw;
+  };
+
+  // Resolution / Quality (e.g. PixVerse V7 uses `quality` instead of `resolution`)
+  if (payload.resolution !== undefined) {
+    if (paramByKey.has('resolution')) {
+      const matched = matchOption('resolution', payload.resolution);
+      if (matched !== undefined) out.resolution = matched;
+    } else if (paramByKey.has('quality')) {
+      const matched = matchOption('quality', payload.resolution);
+      if (matched !== undefined) out.quality = matched;
+    }
+  }
+
+  // Aspect ratio
+  if (payload.aspect_ratio !== undefined && paramByKey.has('aspect_ratio')) {
+    const matched = matchOption('aspect_ratio', payload.aspect_ratio);
+    if (matched !== undefined) out.aspect_ratio = matched;
+  }
+
+  // Duration
+  if (payload.duration !== undefined && paramByKey.has('duration')) {
+    const durCfg = paramByKey.get('duration')!;
+    const rawNum = Number(payload.duration);
+    if (durCfg.options?.length) {
+      const exact = durCfg.options.find((o) => Number(o.value) === rawNum || String(o.value) === String(payload.duration));
+      if (exact) {
+        out.duration = exact.value;
+      } else if (Number.isFinite(rawNum)) {
+        const sorted = [...durCfg.options].sort((a, b) => Math.abs(Number(a.value) - rawNum) - Math.abs(Number(b.value) - rawNum));
+        if (sorted[0]) out.duration = sorted[0].value;
+      }
+    } else if (Number.isFinite(rawNum)) {
+      const min = durCfg.min ?? 1;
+      const max = durCfg.max ?? 45;
+      out.duration = Math.max(min, Math.min(max, Math.round(rawNum)));
+    }
+  }
+
+  // Reference & Frame media inputs (only attach keys declared on the target model)
+  const hasRefImages = Array.isArray(payload.reference_image_urls) && payload.reference_image_urls.length > 0;
+  const hasRefVideos = Array.isArray(payload.reference_video_urls) && payload.reference_video_urls.length > 0;
+  const hasRefAudios = Array.isArray(payload.reference_audio_urls) && payload.reference_audio_urls.length > 0;
+
+  if (typeof payload.first_frame_url === 'string' && payload.first_frame_url && (paramByKey.has('first_frame_url') || regModel.imageInputKey === 'first_frame_url')) {
+    out.first_frame_url = payload.first_frame_url;
+  }
+  if (typeof payload.last_frame_url === 'string' && payload.last_frame_url && paramByKey.has('last_frame_url')) {
+    out.last_frame_url = payload.last_frame_url;
+  }
+  if (hasRefImages) {
+    if (paramByKey.has('reference_image_urls') || regModel.imageInputKey === 'reference_image_urls') {
+      out.reference_image_urls = payload.reference_image_urls;
+    } else if (paramByKey.has('image_urls') || regModel.imageInputKey === 'image_urls') {
+      out.image_urls = payload.reference_image_urls;
+    } else if (paramByKey.has('image_input') || regModel.imageInputKey === 'image_input') {
+      out.image_input = payload.reference_image_urls;
+    }
+  }
+  if (hasRefVideos && (paramByKey.has('reference_video_urls') || regModel.videoInputKey === 'reference_video_urls')) {
+    out.reference_video_urls = payload.reference_video_urls;
+  }
+  if (hasRefAudios && paramByKey.has('reference_audio_urls')) {
+    out.reference_audio_urls = payload.reference_audio_urls;
+  }
+  if (Array.isArray(payload.image_input) && payload.image_input.length > 0) {
+    const imgKey = regModel.imageInputKey || (paramByKey.has('image_input') ? 'image_input' : 'image_urls');
+    out[imgKey] = payload.image_input;
+  }
+
+  // HappyWan requires explicit reference_task_type when using references
+  if (paramByKey.has('reference_task_type') && (hasRefImages || hasRefVideos || hasRefAudios)) {
+    out.reference_task_type = 'reference';
+  }
+
+  return {
+    ...out,
+    requestId,
+    __layerRequestId: requestId,
+    __studioModel: regModel.logicalId,
+    __policy: 'manual',
+    __provider: 'kie',
+  };
 }

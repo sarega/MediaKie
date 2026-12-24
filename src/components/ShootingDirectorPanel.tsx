@@ -6,7 +6,7 @@ import { createLocalId } from '../lib/localId';
 import type { ProductionAsset, ProductionSequence } from '../models/assets';
 import type { GenerationLog } from '../types';
 import type { ReferenceRegion, ReferenceTrack, ShootingDirectorState, ShootingPlan } from '../models/shooting';
-import { listShootingCapabilities, type ShootingModality } from '../models/shootingModels';
+import { buildShootingSubmitParams, listShootingCapabilities, type ShootingModality } from '../models/shootingModels';
 import { compileShootingPlan } from '../models/shootingCompiler';
 import { summarizeCinemaSettings, type CinemaSettings } from '../models/cinemaPresets';
 import { CinemaPresetPicker } from './CinemaPresetPicker';
@@ -294,10 +294,12 @@ export function ShootingDirectorPanel({
     saveShootingTakeStore(projectId, nextStore);
     setParentTakeId(undefined);
     try {
-      await onGenerate(effectivePrompt, undefined, undefined, {
-        ...effectivePlan.payload,
+      const submitParams = buildShootingSubmitParams({
+        capability: effectivePlan.capability,
+        payload: effectivePlan.payload,
         requestId,
       });
+      await onGenerate(effectivePrompt, undefined, undefined, submitParams);
     } catch (e: any) {
       const failed: ShootingTakeStore = {
         ...nextStore,
