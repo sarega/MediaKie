@@ -1450,6 +1450,9 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   };
   const select=(id:string,event?:{metaKey?:boolean;ctrlKey?:boolean;shiftKey?:boolean;altKey?:boolean})=>{
     if(event&&suppressGroupClick.current)return;
+    if(event?.shiftKey||event?.metaKey||event?.ctrlKey){
+      try{window.getSelection()?.removeAllRanges();}catch{}
+    }
     setContextMenu(null);setLibraryPreview(null);setPreviewMode('timeline');setSelectedGapId(null);
     setInspectorOpen(true);
     const toggle=event?.metaKey||event?.ctrlKey;
@@ -1478,6 +1481,26 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       }else ids=[...new Set([...ids,...validSelectedIds])];
     }
     if(!ids.length)clearSelection();else setSelectedIds(ids);
+  };
+  const selectTrackClips=(trackKey:string)=>{
+    try{window.getSelection()?.removeAllRanges();}catch{}
+    let ids:string[]=[];
+    if(trackKey==='V1'){
+      ids=sequence.clips.filter(c=>!c.locked).map(c=>c.id);
+    }else if(trackKey.startsWith('A')){
+      ids=sequence.audio.filter(c=>!c.locked&&`A${audioTrackIndex(c)+1}`===trackKey).map(c=>c.id);
+    }else{
+      ids=(sequence.overlays||[]).filter(c=>!c.locked&&videoTrackKey(overlayTrackIndex(c))===trackKey).map(c=>c.id);
+    }
+    if(!ids.length){
+      setEditNotice(`No unlocked clips on ${trackKey}.`);
+      return;
+    }
+    setContextMenu(null);setLibraryPreview(null);setPreviewMode('timeline');setSelectedGapId(null);
+    setSelectedIds(ids);
+    setInspectorOpen(true);
+    setRightPanelMode('inspector');
+    setEditNotice(`Selected ${ids.length} clip${ids.length>1?'s':''} on ${trackKey} — Inspector changes apply to all selected.`);
   };
   // Capture Option-drags before the regular move/trim handlers can move the source.
   const copyStart=useRef<{clip:SequenceClip;audio:boolean;x:number;y:number;offset:number;span:number;pointer:number;scroll:number}|null>(null);
@@ -1685,13 +1708,27 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   };
 
   const patch = (clip:SequenceClip,changes:Partial<SequenceClip>&{opacity?:number;offset?:number;track?:number;eqPreset?:AudioEqPreset}) => {
+    const singleOnly = 'start' in changes || 'end' in changes || 'offset' in changes || 'track' in changes || 'keyframes' in changes || 'upscale' in changes;
+    const isBatch = !singleOnly && activeSelectedSet.size > 1 && activeSelectedSet.has(clip.id);
+    const targetIds = isBatch ? activeSelectedSet : new Set([clip.id]);
+    const visualKeys = new Set(['color','scale','x','y','flipX','flipY','opacity','motion','transitionIn','matchPrevious']);
+    const audioOnlyKeys = new Set(['eqPreset']);
+    const visualChanges: Record<string, any> = {};
+    const audioChanges: Record<string, any> = {};
+    for (const [k, v] of Object.entries(changes)) {
+      if (!audioOnlyKeys.has(k)) visualChanges[k] = v;
+      if (!visualKeys.has(k)) audioChanges[k] = v;
+    }
+    const hasVisualPatch = Object.keys(visualChanges).length > 0;
+    const hasAudioPatch = Object.keys(audioChanges).length > 0;
+    const shouldApply = (item: SequenceClip) => targetIds.has(item.id) && (!isBatch || !item.locked || 'locked' in changes);
     const changed=commit({
       ...sequence,
-      clips:sequence.clips.map(item=>item.id===clip.id?{...item,...changes}:item),
-      overlays:(sequence.overlays||[]).map(item=>item.id===clip.id?{...item,...changes}:item),
-      audio:sequence.audio.map(item=>item.id===clip.id?{...item,...changes}:item),
+      clips:hasVisualPatch?sequence.clips.map(item=>shouldApply(item)?{...item,...visualChanges}:item):sequence.clips,
+      overlays:hasVisualPatch?(sequence.overlays||[]).map(item=>shouldApply(item)?{...item,...visualChanges}:item):(sequence.overlays||[]),
+      audio:hasAudioPatch?sequence.audio.map(item=>shouldApply(item)?{...item,...audioChanges}:item):sequence.audio,
     });
-    if(changed&&('speed' in changes||'volume' in changes||'flipX' in changes||'flipY' in changes||'scale' in changes||'x' in changes||'y' in changes||'fadeIn' in changes||'fadeOut' in changes||'muted' in changes||'transitionIn' in changes||'opacity' in changes||'color' in changes||'motion' in changes||'keyframes' in changes||'eqPreset' in changes)){
+    if(changed&&('speed' in changes||'pitchSemitones' in changes||'volume' in changes||'flipX' in changes||'flipY' in changes||'scale' in changes||'x' in changes||'y' in changes||'fadeIn' in changes||'fadeOut' in changes||'muted' in changes||'transitionIn' in changes||'opacity' in changes||'color' in changes||'motion' in changes||'keyframes' in changes||'eqPreset' in changes)){
       setLibraryPreview(null);setPreviewMode('timeline');
     }
     return changed;
@@ -1741,9 +1778,25 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     }
   };
   const applyColorPatch = (clip: SequenceClip, changes: Partial<ClipColor>) => {
-    const merged: ClipColor = { ...(clip.color || {}), ...changes };
-    if (!('preset' in changes) && merged.preset) merged.preset = undefined;
-    patch(clip, { color: hasClipColor(merged) ? merged : undefined });
+    const isBatch = activeSelectedSet.size > 1 && activeSelectedSet.has(clip.id);
+    const mergeFor = (item: SequenceClip): ClipColor | undefined => {
+      const merged: ClipColor = { ...(item.color || {}), ...changes };
+      if (!('preset' in changes) && merged.preset) merged.preset = undefined;
+      return hasClipColor(merged) ? merged : undefined;
+    };
+    if (!isBatch) {
+      patch(clip, { color: mergeFor(clip) });
+      return;
+    }
+    const changed = commit({
+      ...sequence,
+      clips: sequence.clips.map((item) => (activeSelectedSet.has(item.id) && !item.locked ? { ...item, color: mergeFor(item) } : item)),
+      overlays: (sequence.overlays || []).map((item) => (activeSelectedSet.has(item.id) && !item.locked ? { ...item, color: mergeFor(item) } : item)),
+    });
+    if (changed) {
+      setLibraryPreview(null);
+      setPreviewMode('timeline');
+    }
   };
   const applyColorToAllV1 = (sourceColor?: ClipColor) => {
     const nextColor = sourceColor && hasClipColor(sourceColor) ? structuredClone(sourceColor) : undefined;
@@ -2104,11 +2157,15 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     </div>
   );
 
-  const inspector=selected&&<aside aria-label="Clip inspector" className="studio-scroll h-full min-h-0 min-w-0 space-y-2.5 overflow-y-auto rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3">
+  const inspector=selected&&<aside aria-label="Clip inspector" className="studio-scroll select-none h-full min-h-0 min-w-0 space-y-2.5 overflow-y-auto rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3">
     <div className="flex items-center justify-between gap-2 border-b border-neutral-800 pb-2">
-      <h3 className="truncate text-sm font-semibold text-neutral-100">{preview?.name||'Clip details'}</h3>
+      <h3 className="truncate text-sm font-semibold text-neutral-100">{activeSelectedSet.size>1?`${activeSelectedSet.size} clips selected`:(preview?.name||'Clip details')}</h3>
       <button type="button" className="rounded p-1 text-neutral-400 hover:bg-neutral-800 hover:text-white" aria-label="Close clip inspector" onClick={()=>setInspectorOpen(false)}>×</button>
     </div>
+    {activeSelectedSet.size>1&&<div data-testid="batch-edit-banner" className="flex items-center justify-between gap-2 rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1.5 text-[11px] text-violet-100">
+      <span>Batch editing <strong>{activeSelectedSet.size}</strong> selected clips</span>
+      <button type="button" onClick={()=>setSelectedIds([selected.id])} className="shrink-0 rounded border border-violet-400/50 px-1.5 py-0.5 text-[10px] hover:bg-violet-500/25">Single clip</button>
+    </div>}
     {isVisualClip&&<div role="group" aria-label="Inspector section" className="grid grid-cols-2 rounded-lg border border-neutral-800 bg-neutral-950/80 p-0.5 text-[11px]">
       <button type="button" aria-pressed={inspectorTab==='edit'} onClick={()=>setInspectorTab('edit')} className={`rounded-md py-1 font-medium transition-colors ${inspectorTab==='edit'?'bg-violet-600 text-white':'text-neutral-400 hover:text-neutral-200'}`}>Edit</button>
       <button type="button" aria-pressed={inspectorTab==='color'} onClick={()=>setInspectorTab('color')} className={`inline-flex items-center justify-center gap-1 rounded-md py-1 font-medium transition-colors ${inspectorTab==='color'?'bg-violet-600 text-white':'text-neutral-400 hover:text-neutral-200'}`}>
@@ -2366,6 +2423,34 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       <label className="block text-xs text-neutral-200">Pan <span className="float-right tabular-nums">{selected.audioPan?Math.abs(selected.audioPan)+(selected.audioPan<0?' L':' R'):'Center'}</span>
         <input className="block w-full h-6 accent-violet-500" aria-label="Audio pan" type="range" min={-100} max={100} step={1} value={selected.audioPan??0} disabled={selected.locked} onDoubleClick={()=>patch(selected,{audioPan:0})} onChange={e=>patch(selected,{audioPan:Number(e.target.value)})}/>
       </label>
+      <div className="space-y-1.5 border-t border-neutral-800/80 pt-2">
+        <label className="block text-xs text-neutral-200">
+          Pitch shift
+          <span className="float-right font-mono tabular-nums text-violet-200">
+            {(selected.pitchSemitones??0)===0?'0 st (Original)':`${(selected.pitchSemitones??0)>0?'+':''}${selected.pitchSemitones} st`}
+          </span>
+          <input
+            aria-label="Audio pitch shift"
+            data-testid="audio-pitch-slider"
+            className="mt-0.5 block h-6 w-full accent-violet-500"
+            type="range"
+            min={-12}
+            max={12}
+            step={0.5}
+            value={selected.pitchSemitones??0}
+            disabled={selected.locked}
+            onDoubleClick={()=>{if(!selected.locked)patch(selected,{pitchSemitones:0});}}
+            onChange={e=>patch(selected,{pitchSemitones:Number(e.target.value)})}
+          />
+        </label>
+        <div className="flex flex-wrap items-center gap-1">
+          {[-12,-5,-2,0,2,5,12].map(st=><button key={st} type="button" disabled={selected.locked} aria-pressed={(selected.pitchSemitones??0)===st}
+            onClick={()=>patch(selected,{pitchSemitones:st})}
+            className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${(selected.pitchSemitones??0)===st?'border-violet-400 bg-violet-500/25 text-violet-100':'border-neutral-800 bg-neutral-900 text-neutral-400 hover:text-neutral-200'}`}>
+            {st>0?`+${st}`:st}st
+          </button>)}
+        </div>
+      </div>
       {isVisualClip&&<div className="space-y-2 pt-1">
         <div className="flex items-center justify-between gap-2 text-xs">
           <span className="text-neutral-300">Mute clip</span>
@@ -2381,21 +2466,41 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         </div>}
       </div>}
       {selectedAudio&&<>
+        <div className="space-y-1.5 border-t border-neutral-800/80 pt-2">
+          <ClipValueSlider
+            key={selectedAudio.id+'-audio-speed'}
+            label="Audio speed"
+            value={clipSpeed(selectedAudio)}
+            range={clipSpeedRange}
+            centerNormal
+            unit="×"
+            disabled={selectedAudio.locked}
+            onCommit={spd=>patch(selectedAudio,{speed:spd})}
+            detail={spd=>`Timeline duration · ${clipDuration({...selectedAudio,speed:spd},sequence.fps).toFixed(2)} s`}
+          />
+          <div className="flex flex-wrap items-center gap-1">
+            {[0.5,0.75,1,1.5,2].map(preset=><button key={preset} type="button" disabled={selectedAudio.locked} aria-pressed={Math.abs(clipSpeed(selectedAudio)-preset)<0.005}
+              onClick={()=>patch(selectedAudio,{speed:preset})}
+              className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${Math.abs(clipSpeed(selectedAudio)-preset)<0.005?'border-violet-400 bg-violet-500/25 text-violet-100':'border-neutral-800 bg-neutral-900 text-neutral-400 hover:text-neutral-200'}`}>
+              {preset}×
+            </button>)}
+          </div>
+        </div>
         <div className="grid grid-cols-2 gap-2 pt-1">
-          <label className="text-[11px] text-neutral-400">Offset (s)<input className={`${field} mt-1 block w-full font-mono`} type="number" min={0} step={0.1} value={selectedAudio.offset} onChange={e=>commit({...sequence,audio:sequence.audio.map(c=>c.id===selected.id?{...c,offset:Math.max(0,Number(e.target.value))}:c)})}/></label>
+          <label className="text-[11px] text-neutral-400">Offset (s)<input className={`${field} mt-1 block w-full font-mono select-text`} type="number" min={0} step={0.1} value={selectedAudio.offset} onChange={e=>commit({...sequence,audio:sequence.audio.map(c=>c.id===selected.id?{...c,offset:Math.max(0,Number(e.target.value))}:c)})}/></label>
           <label className="text-[11px] text-neutral-400">Track<select aria-label="Audio track" className={`${field} mt-1 block w-full`} value={audioTrackIndex(selectedAudio)} onChange={e=>commit({...sequence,audio:sequence.audio.map(c=>c.id===selected.id?{...c,track:Number(e.target.value)}:c)})}>{Array.from({length:trackCount},(_,i)=><option key={i} value={i}>A{i+1}{i===0?' (Master)':''}</option>)}</select></label>
         </div>
         <label className="block text-[11px] text-neutral-400">
           Audio EQ
-          <select aria-label="Audio EQ" className={`${field} mt-1 block w-full`} value={selectedAudio.eqPreset||'flat'} onChange={e=>commit({...sequence,audio:sequence.audio.map(c=>c.id===selected.id?{...c,eqPreset:e.target.value as AudioEqPreset}:c)})}>
+          <select aria-label="Audio EQ" className={`${field} mt-1 block w-full`} value={selectedAudio.eqPreset||'flat'} onChange={e=>patch(selectedAudio,{eqPreset:e.target.value as AudioEqPreset})}>
             <option value="flat">Flat (Original)</option>
             <option value="voice">Voice Clarity</option>
             <option value="bass">Warm Bass</option>
             <option value="radio">Radio / Lo-Fi</option>
           </select>
         </label>
-        {fadeFields(selectedAudio,audioFadeLimit(selectedAudio),0.001)}
-        <div className="flex items-center justify-between gap-2 pt-1 text-xs"><span>Mute</span><ToggleSwitch label="Mute" checked={!!selectedAudio.muted} onChange={muted=>commit({...sequence,audio:sequence.audio.map(c=>c.id===selected.id?{...c,muted}:c)})}/></div>
+        {fadeFields(selectedAudio,Math.max(0.01,clipDuration(selectedAudio,sequence.fps)),0.001)}
+        <div className="flex items-center justify-between gap-2 pt-1 text-xs"><span>Mute</span><ToggleSwitch label="Mute" checked={!!selectedAudio.muted} onChange={muted=>patch(selectedAudio,{muted})}/></div>
         {preview&&<button type="button" className={`${button} w-full justify-center`} disabled={Boolean(mvToolBusy)} aria-label="Detect beats" onClick={()=>void detectBeatsForAudio(selectedAudio,preview)}>
           <Flag size={12}/>{mvToolBusy==='Detecting beats…'?'Detecting beats…':'Detect beats → Markers'}
         </button>}
@@ -3448,23 +3553,23 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           {Array.from({length:overlayTracks},(_,i)=>overlayTracks-1-i).map(trackIdx=>{
             const key=videoTrackKey(trackIdx);
             const st=sequence.trackStates?.[key];
-            return <div key={key} className="flex h-16 flex-col justify-center gap-1 border-b border-neutral-800 px-2">
+            return <div key={key} data-testid={`track-header-${key}`} title={`Double-click to select all clips on ${key}`} onDoubleClick={()=>selectTrackClips(key)} className="flex h-16 cursor-pointer flex-col justify-center gap-1 border-b border-neutral-800 px-2 hover:bg-neutral-800/40">
               <div className="flex items-center justify-between gap-1">
                 <span className="font-mono font-semibold text-indigo-300">{key}</span>
                 <span className="text-[10px] text-neutral-500">{trackIdx===0?'B-Roll':'Overlay'}</span>
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1" onDoubleClick={e=>e.stopPropagation()}>
                 <button type="button" aria-label={`Mute ${key} track`} aria-pressed={!!st?.muted} onClick={()=>toggleTrackState(key,'muted')} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${st?.muted?'bg-rose-500/30 text-rose-200 ring-1 ring-rose-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>M</button>
                 <button type="button" aria-label={`Solo ${key} track`} aria-pressed={!!st?.solo} onClick={()=>toggleTrackState(key,'solo')} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${st?.solo?'bg-amber-500/30 text-amber-200 ring-1 ring-amber-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>S</button>
               </div>
             </div>;
           })}
-          <div className="flex h-24 flex-col justify-center gap-1 border-b border-neutral-800 px-2">
+          <div data-testid="track-header-V1" title="Double-click to select all clips on V1" onDoubleClick={()=>selectTrackClips('V1')} className="flex h-24 cursor-pointer flex-col justify-center gap-1 border-b border-neutral-800 px-2 hover:bg-neutral-800/40">
             <div className="flex items-center justify-between gap-1">
               <span className="font-mono font-semibold text-neutral-200">V1</span>
               <span className="text-[10px] text-neutral-500">Video</span>
             </div>
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1" onDoubleClick={e=>e.stopPropagation()}>
               <button type="button" aria-label="Mute V1 track" aria-pressed={!!sequence.trackStates?.['V1']?.muted} onClick={()=>toggleTrackState('V1','muted')} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${sequence.trackStates?.['V1']?.muted?'bg-rose-500/30 text-rose-200 ring-1 ring-rose-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>M</button>
               <button type="button" aria-label="Solo V1 track" aria-pressed={!!sequence.trackStates?.['V1']?.solo} onClick={()=>toggleTrackState('V1','solo')} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${sequence.trackStates?.['V1']?.solo?'bg-amber-500/30 text-amber-200 ring-1 ring-amber-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>S</button>
             </div>
@@ -3472,12 +3577,12 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           {Array.from({length:underlayTracks},(_,i)=>-(i+1)).map(trackIdx=>{
             const key=videoTrackKey(trackIdx);
             const st=sequence.trackStates?.[key];
-            return <div key={key} className="flex h-16 flex-col justify-center gap-1 border-b border-neutral-800 px-2">
+            return <div key={key} data-testid={`track-header-${key}`} title={`Double-click to select all clips on ${key}`} onDoubleClick={()=>selectTrackClips(key)} className="flex h-16 cursor-pointer flex-col justify-center gap-1 border-b border-neutral-800 px-2 hover:bg-neutral-800/40">
               <div className="flex items-center justify-between gap-1">
                 <span className="font-mono font-semibold text-emerald-300">{key}</span>
                 <span className="text-[10px] text-neutral-500">Below</span>
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1" onDoubleClick={e=>e.stopPropagation()}>
                 <button type="button" aria-label={`Mute ${key} track`} aria-pressed={!!st?.muted} onClick={()=>toggleTrackState(key,'muted')} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${st?.muted?'bg-rose-500/30 text-rose-200 ring-1 ring-rose-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>M</button>
                 <button type="button" aria-label={`Solo ${key} track`} aria-pressed={!!st?.solo} onClick={()=>toggleTrackState(key,'solo')} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${st?.solo?'bg-amber-500/30 text-amber-200 ring-1 ring-amber-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>S</button>
               </div>
@@ -3486,12 +3591,12 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           {Array.from({length:trackCount},(_,index)=>{
             const key=`A${index+1}`;
             const st=sequence.trackStates?.[key];
-            return <div key={key} className="flex h-16 flex-col justify-center gap-1 border-b border-neutral-800 px-2">
+            return <div key={key} data-testid={`track-header-${key}`} title={`Double-click to select all clips on ${key}`} onDoubleClick={()=>selectTrackClips(key)} className="flex h-16 cursor-pointer flex-col justify-center gap-1 border-b border-neutral-800 px-2 hover:bg-neutral-800/40">
               <div className="flex items-center justify-between gap-1">
                 <span className="font-mono font-semibold text-neutral-200">{key}</span>
                 <span className="text-[10px] text-neutral-500">{index===0?'Master':'Audio'}</span>
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1" onDoubleClick={e=>e.stopPropagation()}>
                 <button type="button" aria-label={`Mute track ${key}`} aria-pressed={!!st?.muted} onClick={()=>toggleTrackState(key,'muted')} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${st?.muted?'bg-rose-500/30 text-rose-200 ring-1 ring-rose-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>M</button>
                 <button type="button" aria-label={`Solo track ${key}`} aria-pressed={!!st?.solo} onClick={()=>toggleTrackState(key,'solo')} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${st?.solo?'bg-amber-500/30 text-amber-200 ring-1 ring-amber-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>S</button>
               </div>
@@ -3675,6 +3780,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                         onClick={e=>{if(overlayDragStart.current?.moved||multiDragStart.current?.moved){e.stopPropagation();return;}select(ov.id,e);}}
                         onContextMenu={e=>{e.preventDefault();if(!activeSelectedSet.has(ov.id))select(ov.id);setContextMenu({x:Math.max(8,Math.min(e.clientX,window.innerWidth-250)),y:Math.max(8,Math.min(e.clientY,window.innerHeight-420))});}}
                         onPointerDown={e=>{
+                          if(e.shiftKey)e.preventDefault();
                           if(e.button!==0||ov.locked)return;
                           e.currentTarget.setPointerCapture(e.pointerId);
                           if(tryStartMultiDrag(ov.id,ov.offset,span,e.clientX))return;
@@ -3796,6 +3902,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                         onDrop={event=>drop(event,clip.id)}
                         onContextMenu={e=>{e.preventDefault();if(!activeSelectedSet.has(clip.id))select(clip.id);setContextMenu({x:Math.max(8,Math.min(e.clientX,window.innerWidth-250)),y:Math.max(8,Math.min(e.clientY,window.innerHeight-420))});}}
                         onPointerDown={e=>{
+                          if(e.shiftKey)e.preventDefault();
                           if(e.button!==0||clip.locked)return;
                           e.currentTarget.setPointerCapture(e.pointerId);
                           if(tryStartMultiDrag(clip.id,offset,span,e.clientX))return;
@@ -3929,7 +4036,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                   const asset=assets.find(a=>a.id===clip.assetId);
                   const multiDelta=multiDrag?.ids.has(clip.id)?multiDrag.delta:0;
                   const displayOffset=Math.max(0,(audioDrag?.id===clip.id?audioDrag.offset:clip.offset)+multiDelta);
-                  const clipLen=Math.max(0.01,clip.end-clip.start);
+                  const clipLen=Math.max(0.01,clipDuration(clip,sequence.fps));
                   const widthPx=Math.max(1,clipLen*zoom);
                   const audible=trackAudible&&!clip.muted;
                   const dragging=audioDrag?.id===clip.id;
@@ -3939,6 +4046,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                       onClick={e=>{if(audioDragStart.current?.moved||multiDragStart.current?.moved){e.stopPropagation();return;}select(clip.id,e);}}
                       onContextMenu={e=>{e.preventDefault();if(!activeSelectedSet.has(clip.id))select(clip.id);setContextMenu({x:Math.max(8,Math.min(e.clientX,window.innerWidth-250)),y:Math.max(8,Math.min(e.clientY,window.innerHeight-420))});}}
                       onPointerDown={e=>{
+                        if(e.shiftKey)e.preventDefault();
                         if(e.button!==0||clip.locked)return;
                         e.currentTarget.setPointerCapture(e.pointerId);
                         if(tryStartMultiDrag(clip.id,clip.offset,clipLen,e.clientX))return;
@@ -3976,7 +4084,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                       {asset?.url&&<span className="pointer-events-none absolute inset-0 opacity-75"><AudioWaveform url={asset.url} start={clip.start} end={clip.end} sourceDuration={asset.metadata.duration} muted={!audible}/></span>}
                       <span className="relative z-10 flex items-center gap-1 truncate drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
                         {clip.groupId&&<Link2 size={10} className="shrink-0 text-violet-300" aria-label="Linked"/>}{clip.locked?'🔒 ':''}{!trackAudible||clip.muted?<VolumeX size={11} className="shrink-0 text-amber-300"/>:null}
-                        <span className="truncate">{asset?.name}{!clip.muted&&clip.volume!==1?` · 🔊${Math.round(clip.volume*100)}%`:''} {clip.muted?'(muted)':''}</span>
+                        <span className="truncate">{asset?.name}{clipSpeed(clip)!==1?` · ${clipSpeed(clip)}×`:''}{(clip.pitchSemitones??0)!==0?` · ${(clip.pitchSemitones??0)>0?'+':''}${clip.pitchSemitones}st`:''}{!clip.muted&&clip.volume!==1?` · 🔊${Math.round(clip.volume*100)}%`:''} {clip.muted?'(muted)':''}</span>
                       </span>
                     </button>
                     {!dragging&&<AudioFades clip={clip} left={displayOffset*zoom} width={widthPx} selected={selected?.id===clip.id} apply={changes=>patch(clip,changes)}/>}

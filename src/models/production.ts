@@ -29,9 +29,10 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
     for (const c of clips) {
       if(c?.locked!==undefined&&typeof c.locked!=='boolean')fail();
       if(c?.audioPan!==undefined&&!validClipParameter(c.audioPan,clipColorBipolarRange))fail();
+      if(c?.pitchSemitones!==undefined&&(!Number.isFinite(c.pitchSemitones)||c.pitchSemitones<-12||c.pitchSemitones>12))fail();
       if(c?.groupId!==undefined&&!text(c.groupId,100))fail();
       if(c?.matchPrevious!==undefined&&typeof c.matchPrevious!=='boolean')fail();
-      if(c?.speed!==undefined&&(!validClipParameter(c.speed,clipSpeedRange)||audio))fail();
+      if(c?.speed!==undefined&&!validClipParameter(c.speed,clipSpeedRange))fail();
       if(c?.flipX!==undefined&&(typeof c.flipX!=='boolean'||audio))fail();
       if(c?.flipY!==undefined&&(typeof c.flipY!=='boolean'||audio))fail();
       if(!audio&&c?.muted!==undefined&&typeof c.muted!=='boolean')fail();

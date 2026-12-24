@@ -44,7 +44,7 @@ export function sequenceDuration(clips:SequenceClip[],fps=24){
 export function timelineTotalDuration(sequence:Pick<ProductionSequence,'clips'|'audio'|'overlays'|'titles'|'fps'>){
   const video=sequenceDuration(sequence.clips,sequence.fps);
   const audioEnd=sequence.audio.reduce((max,clip)=>{
-    const span=Math.max(0,clip.end-clip.start);
+    const span=clipDuration(clip,sequence.fps);
     const end=Math.round((clip.offset+span)*sequence.fps)/sequence.fps;
     return Math.max(max,end);
   },0);

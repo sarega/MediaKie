@@ -3,7 +3,7 @@ import {fpsFfmpegString} from '../src/models/timebase';
 import {renderPreviewRanges,type RangeMetrics} from './preview-ranges';
 import {previewStageKeys} from './preview-stages';
 import {planTimelineAudio,panFilter} from './timeline-audio';
-import {tempo} from './tempo';
+import {tempoAndPitch} from './tempo';
 import {liveMatch,matchSeamManual} from './live-match';
 import {writeArchive} from './portable-zip';
 import type {Express} from 'express';
@@ -301,7 +301,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
         const midTime=(layout[i]?.offset??0)+duration/2;
         const colorFilter=clipColorFfmpegFilter(mergeClipColors(c.color,activeAdjustmentsAt(q.adjustments,midTime)));
         const clipFile=path.join(temporary,`clip-${i}.${ext}`);
-        const key=job.previewKey?createHash('sha256').update(JSON.stringify([speed>2?'proxy-v9':'proxy-v8',fingerprints[c.assetId],c.start,c.end,effectiveVolume,c.audioPan??0,speed,!!c.flipX,!!c.flipY,c.scale??1,c.x??0,c.y??0,fi,fo,colorFilter,c.motion||'none',c.keyframes||null,scale,width,height,q.fps])).digest('hex'):undefined;
+        const key=job.previewKey?createHash('sha256').update(JSON.stringify([speed>2?'proxy-v9':'proxy-v8',fingerprints[c.assetId],c.start,c.end,effectiveVolume,c.audioPan??0,c.pitchSemitones??0,speed,!!c.flipX,!!c.flipY,c.scale??1,c.x??0,c.y??0,fi,fo,colorFilter,c.motion||'none',c.keyframes||null,scale,width,height,q.fps])).digest('hex'):undefined;
         if(key&&await proxyCache.restore(key,clipFile)){job.proxyHits=(job.proxyHits||0)+1;job.progress=Math.max(job.progress,clipEndPct);continue;}
         if(key)job.proxyMisses=(job.proxyMisses||0)+1;
         const info=JSON.parse((await run(ffprobe,['-v','error','-protocol_whitelist','file,pipe','-show_streams','-of','json',file],options)).stdout);
@@ -313,7 +313,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
         const vMotion=hasKf?keyframeTransformFilter(c.keyframes!,even(width),even(height),q.fps):motionFilter(c,duration,even(width),even(height),q.fps);
         const args=['-y','-v','error','-nostdin', ...(job.previewKey?['-threads','2','-filter_threads','2']:[]), ...(asset.kind==='image'?['-loop','1']:['-ss',String(c.start)]),'-t',String(sourceDuration),'-protocol_whitelist','file,pipe','-i',file];
         if(!audio)args.push('-f','lavfi','-i','anullsrc=r=48000:cl=stereo');
-        args.push('-t',String(duration),'-vf',`trim=duration=${sourceDuration},`+canvas(even(width),even(height))+flips(c)+vTransform+`,${conformFilter(q.fps,speed)}`+vMotion+colorFilter+vFades, '-af',`${audio?'atrim=duration='+sourceDuration+',asetpts=PTS-STARTPTS,'+tempo(speed)+aFades:''}volume=${effectiveVolume}${panFilter(c.audioPan)},apad`, '-map','0:v:0','-map',audio?'0:a:0':'1:a:0',...encode,...(job.previewKey?['-threads','2']:[]),clipFile);
+        args.push('-t',String(duration),'-vf',`trim=duration=${sourceDuration},`+canvas(even(width),even(height))+flips(c)+vTransform+`,${conformFilter(q.fps,speed)}`+vMotion+colorFilter+vFades, '-af',`${audio?'atrim=duration='+sourceDuration+',asetpts=PTS-STARTPTS,'+tempoAndPitch(speed,c.pitchSemitones??0)+aFades:''}volume=${effectiveVolume}${panFilter(c.audioPan)},apad`, '-map','0:v:0','-map',audio?'0:a:0':'1:a:0',...encode,...(job.previewKey?['-threads','2']:[]),clipFile);
         await runFfmpeg(args,{start:clipStartPct,end:clipEndPct,durationSec:duration,stage:`Rendering V1 clip ${i+1}/${q.clips.length}…`});
         if(key&&!job.controller.signal.aborted)await proxyCache.remember(key,clipFile).catch(()=>{});
         job.progress=Math.max(job.progress,clipEndPct);
@@ -461,7 +461,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
           if(!ovKey||!(await proxyCache.restore(ovKey,ovFile))){
             const ovArgs=['-y','-v','error','-nostdin',...(job.previewKey?['-threads','2','-filter_threads','2']:[]),...(asset.kind==='image'?['-loop','1']:['-ss',String(ov.start)]),'-t',String(sourceDuration),'-protocol_whitelist','file,pipe','-i',file];
             if(!hasAudio)ovArgs.push('-f','lavfi','-i','anullsrc=r=48000:cl=stereo');
-            ovArgs.push('-t',String(ovDur),'-vf',`trim=duration=${sourceDuration},`+canvas(even(width),even(height))+flips(ov)+ovTransform+`,${conformFilter(q.fps,speed)}`+ovMotion+ovColorFilter,'-af',`${hasAudio?'atrim=duration='+sourceDuration+',asetpts=PTS-STARTPTS,'+tempo(speed)+aFades:''}volume=${effectiveVolume}${panFilter(ov.audioPan)},apad`,'-map','0:v:0','-map',hasAudio?'0:a:0':'1:a:0',...intermediateEncode,...(job.previewKey?['-threads','2']:[]),ovFile);
+            ovArgs.push('-t',String(ovDur),'-vf',`trim=duration=${sourceDuration},`+canvas(even(width),even(height))+flips(ov)+ovTransform+`,${conformFilter(q.fps,speed)}`+ovMotion+ovColorFilter,'-af',`${hasAudio?'atrim=duration='+sourceDuration+',asetpts=PTS-STARTPTS,'+tempoAndPitch(speed,ov.pitchSemitones??0)+aFades:''}volume=${effectiveVolume}${panFilter(ov.audioPan)},apad`,'-map','0:v:0','-map',hasAudio?'0:a:0':'1:a:0',...intermediateEncode,...(job.previewKey?['-threads','2']:[]),ovFile);
             await runFfmpeg(ovArgs,{start:ovStartPct,end:ovEndPct,durationSec:ovDur,stage:`Rendering video layer ${oi+1}/${overlays.length}…`});
             if(ovKey&&!job.controller.signal.aborted)await proxyCache.remember(ovKey,ovFile).catch(()=>{});
           }

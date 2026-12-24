@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.46.0`
+Current version: `2.47.0`
 
 ## What is included
 
@@ -130,6 +130,13 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.47.0 — 2026-12-24
+- **Batch Multi-Clip Editing, Double-Click Track Select-All, Highlight Fix & Audio Speed + Pitch Shift**:
+  - **Batch-Edit All Selected Clips** (`SequenceEditor.tsx`): when multiple clips are selected (`Shift+Click` range, `⌘+Click` toggle, or track select-all), editing Look Presets, Film LUTs / `.cube`, Tone & Color sliders, Visual FX, Volume, Pan, Mute, Speed, Pitch Shift, Audio EQ, Fades, and Transform in the Clip Inspector now applies to **all unlocked selected clips together** (with a `Batch editing N selected clips` banner at the top of the Inspector).
+  - **Double-Click Track Header to Select All Clips**: double-clicking any track header (`V1`, `V2..V5`, `B1..B2`, `A1..A16`) immediately selects all unlocked clips on that track.
+  - **Eliminated Accidental Text Highlighting**: added `select-none` on the Clip Inspector panel and cleared browser text selection on `Shift+Click` / `⌘+Click` so multi-selecting clips never highlights Inspector text in blue.
+  - **Audio Speed (`0.25×`–`4×`) & Pitch Shift (`-12` to `+12` semitones)** (`assets.ts`, `production.ts`, `sequence.ts`, `providers/tempo.ts`, `providers/desktop-audio.ts`, `providers/timeline-audio.ts`, `providers/production-export.ts`, `realtimeMix.ts`, `sequencePreview.ts`, `directPlayback.ts`, `SequenceEditor.tsx`): added independent Pitch Shift (using FFmpeg `asetrate` + `aresample` + `atempo` duration compensation) and Audio Speed across live 48 kHz desktop playback, timeline clip bar sizing, and MP4 export.
 
 ### 2.46.0 — 2026-12-24
 - **Non-Destructive Scene & Timeline Versioning (`Duplicate` in Project Scenes & Timelines)**:

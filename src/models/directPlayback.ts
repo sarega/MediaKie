@@ -107,6 +107,7 @@ export function directPlaybackPlan(q: ProductionSequence, assets: ProductionAsse
     const key = 'A' + (audioTrackIndex(c) + 1);
     if (!retainSilent && (c.muted || !isTrackAudible(key, q.trackStates))) continue;
     if (!retainSilent && c.eqPreset && c.eqPreset !== 'flat') fallback = 'Audio EQ';
+    if (!retainSilent && (c.pitchSemitones ?? 0) !== 0) fallback = 'Audio pitch';
     add(c, c.offset, clipDuration(c, q.fps), key, 0);
   }
   if (!retainSilent && q.titles?.length) fallback = 'Titles';

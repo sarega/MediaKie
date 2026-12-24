@@ -5,7 +5,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import type { Express } from 'express';
 import {eq} from './timeline-audio';
-import { tempo } from './tempo';
+import { tempoAndPitch } from './tempo';
 const run = promisify(execFile);
 const pcmBytes = (duration:number) => Math.round(duration*48000)*4;
 const budget = 512 * 1024 * 1024;
@@ -32,13 +32,14 @@ export function installRetime(app: Express, home: string, resolve: (url: string)
           e.rate <= 8 &&
           Number.isFinite(e.duration) &&
           e.duration > 0 && (!mixer || pcmBytes(e.duration)>0) &&
+          (e.pitch === undefined || (Number.isFinite(e.pitch) && e.pitch >= -12 && e.pitch <= 12)) &&
           e.start + e.rate * e.duration <= 86400,
       )
     )
       return res.sendStatus(400);
     // Identical edits share one mapped PCM file even if used on many tracks.
     const requested = new Map<string,number>();
-    for(const e of entries)requested.set(JSON.stringify([e.url,e.start,e.rate,e.duration,mixer?eq(e.eq):null]),
+    for(const e of entries)requested.set(JSON.stringify([e.url,e.start,e.rate,e.pitch??0,e.duration,mixer?eq(e.eq):null]),
       (mixer?pcmBytes(e.duration):e.duration*192000)+4096);
     if([...requested.values()].reduce((n,size)=>n+size,0)>budget)return res.sendStatus(mixer?413:400);
     const cancel = new AbortController();
@@ -61,21 +62,22 @@ export function installRetime(app: Express, home: string, resolve: (url: string)
       for(const key of spans.keys())if(!cached.has(key))spans.delete(key);
       const keys: (string | null)[] = [];
       const slices:{skip:number;frames:number}[]=[];
-      for (const { url, start, rate, duration,eq:preset } of entries) {
+      for (const { url, start, rate, duration, eq: preset, pitch = 0 } of entries) {
         signal.throwIfAborted();
         const source = resolve(url);
         if (!source || !(mixer?/\.(mp4|m4v|mov|wav|mp3|m4a|aac|flac|ogg|webm|mkv|aiff?)$/i:/\.(mp4|m4v|mov)$/i).test(source)) throw Error('Invalid source');
         const stat = await fs.lstat(source);
         if (!stat.isFile()) throw Error('Invalid source');
+        const safePitch = Number.isFinite(pitch) ? Math.max(-12, Math.min(12, pitch)) : 0;
         const key =
           createHash('sha256')
-            .update(JSON.stringify([mixer?['mix1',eq(preset),stat.ctimeMs]:rate > 2 ? 'speed-v2' : 'speed-v1', source, stat.mtimeMs, stat.size, start, rate, duration]))
+            .update(JSON.stringify([mixer?['mix2',eq(preset),safePitch,stat.ctimeMs]:[rate > 2 ? 'speed-v2' : 'speed-v1', safePitch], source, stat.mtimeMs, stat.size, start, rate, duration]))
             .digest('hex') + (mixer?'.pcm':'.wav');
-        const identity=JSON.stringify([source,stat.size,stat.mtimeMs,stat.ctimeMs,eq(preset)]);
+        const identity=JSON.stringify([source,stat.size,stat.mtimeMs,stat.ctimeMs,eq(preset),safePitch]);
         const frames=pcmBytes(duration)/4;
         const slice={skip:0,frames};
         slices.push(slice);
-        if(mixer&&rate===1&&req.body.slices===true){
+        if(mixer&&rate===1&&safePitch===0&&req.body.slices===true){
           let found=false;
           for(const [name,span] of spans){
             if(span.source!==identity||cached.get(name)?.size!==span.frames*4)continue;
@@ -155,7 +157,7 @@ export function installRetime(app: Express, home: string, resolve: (url: string)
               '-map',
               '0:a:0',
               '-af',
-              'atrim=duration=' + rate * duration + ',asetpts=PTS-STARTPTS,' + tempo(rate) + (mixer?eq(preset)+'aresample=48000,apad,atrim=end_sample='+pcmBytes(duration)/4:'apad'),
+              'atrim=duration=' + rate * duration + ',asetpts=PTS-STARTPTS,' + tempoAndPitch(rate, safePitch) + (mixer?eq(preset)+'aresample=48000,apad,atrim=end_sample='+pcmBytes(duration)/4:'apad'),
               '-ar',
               '48000',
               '-ac',

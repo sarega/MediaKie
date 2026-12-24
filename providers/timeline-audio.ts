@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type {ProductionSequence, SequenceAudio, AudioEqPreset} from '../src/models/assets';
-import {audioTrackIndex,isTrackAudible} from '../src/models/sequence';
+import {audioTrackIndex,clipSpeed,isTrackAudible} from '../src/models/sequence';
+import {tempoAndPitch} from './tempo';
 
 type Input = {args:string[]; filter:string};
 type Overlay = {file:string; offset:number; volume:number};
@@ -17,11 +18,14 @@ export const eq=(preset?:AudioEqPreset)=>{
   return '';
 };
 function source(a:SequenceAudio,file:string):Input {
-  const span=Math.max(.01,a.end-a.start);
-  const fi=Math.min(span,Math.max(0,a.fadeIn??0)),fo=Math.min(span,Math.max(0,a.fadeOut??0));
-  const fades=(fi?`afade=t=in:st=0:d=${fi},`:'')+(fo?`afade=t=out:st=${span-fo}:d=${fo},`:'');
-  return {args:['-ss',String(a.start),'-t',String(span),'-protocol_whitelist','file,pipe','-i',file],
-    filter:`asetpts=PTS-STARTPTS,${fades}${eq(a.eqPreset)}volume=${a.volume},${format}${panFilter(a.audioPan)}${delay(a.offset)}`};
+  const sourceSpan=Math.max(.01,a.end-a.start);
+  const speed=clipSpeed(a);
+  const outSpan=Math.max(.01,sourceSpan/speed);
+  const pitch=a.pitchSemitones??0;
+  const fi=Math.min(outSpan,Math.max(0,a.fadeIn??0)),fo=Math.min(outSpan,Math.max(0,a.fadeOut??0));
+  const fades=(fi?`afade=t=in:st=0:d=${fi},`:'')+(fo?`afade=t=out:st=${Math.max(0,outSpan-fo)}:d=${fo},`:'');
+  return {args:['-ss',String(a.start),'-t',String(sourceSpan),'-protocol_whitelist','file,pipe','-i',file],
+    filter:`atrim=duration=${sourceSpan},asetpts=PTS-STARTPTS,${tempoAndPitch(speed,pitch)}${fades}${eq(a.eqPreset)}volume=${a.volume},${format}${panFilter(a.audioPan)}${delay(a.offset)}`};
 }
 function bus(inputs:Input[],args:string[],filters:string[],first:number,name:string){
   const labels=inputs.map(({args:input,filter},i)=>{

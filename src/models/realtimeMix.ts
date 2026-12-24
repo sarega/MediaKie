@@ -11,12 +11,12 @@ export function pictureSequence(q:ProductionSequence):ProductionSequence{
 }
 export function realtimeMix(q:ProductionSequence,assets:ProductionAsset[]){
   const sources=new Map(assets.map(a=>[a.id,a]));
-  const stems:{url:string;start:number;duration:number;rate:number;offset:number;eq:string;bus:number;fadeIn:number;fadeOut:number;incoming:number;outgoing:number}[]=[];
+  const stems:{url:string;start:number;duration:number;rate:number;pitch:number;offset:number;eq:string;bus:number;fadeIn:number;fadeOut:number;incoming:number;outgoing:number}[]=[];
   const controls:number[][]=[];
   function add(c:SequenceClip,offset:number,duration:number,track:string,bus=0,incoming=0,outgoing=0){
     const asset=sources.get(c.assetId);
     if(!asset||asset.kind==='image')return;
-    stems.push({url:asset.url,start:c.start,rate:clipSpeed(c),duration,offset,bus,incoming,outgoing,
+    stems.push({url:asset.url,start:c.start,rate:clipSpeed(c),pitch:c.pitchSemitones??0,duration,offset,bus,incoming,outgoing,
       fadeIn:Math.min(duration,c.fadeIn??0),fadeOut:Math.min(duration,c.fadeOut??0),eq:(c as SequenceAudio).eqPreset??'flat'});
     controls.push([c.muted||!isTrackAudible(track,q.trackStates)?0:c.volume,c.audioPan??0]);
   }
@@ -25,7 +25,7 @@ export function realtimeMix(q:ProductionSequence,assets:ProductionAsset[]){
   for(const c of q.overlays??[])add(c,c.offset,clipDuration(c,q.fps),videoTrackKey(overlayTrackIndex(c)));
   for(const c of q.audio){
     const index=audioTrackIndex(c);
-    add(c,c.offset,c.end-c.start,'A'+(1+index),index===0?1:2);
+    add(c,c.offset,clipDuration(c,q.fps),'A'+(1+index),index===0?1:2);
   }
   return {stems:JSON.stringify(stems),controls:JSON.stringify({values:controls,duck:!!q.audioMix?.duckMusicUnderVoice})};
 }
