@@ -68,6 +68,32 @@ export function TimelineGeneratePanel({
   const [resolution, setResolution] = useState('');
   const [duration, setDuration] = useState<string>('5');
   const [audioEnabled, setAudioEnabled] = useState(true);
+  const [extraParams, setExtraParams] = useState<Record<string, any>>({});
+  const [showModelParams, setShowModelParams] = useState(false);
+
+  const extraModelParams = useMemo(() => {
+    const handled = new Set([
+      'resolution', 'quality', 'duration', 'aspect_ratio', 'aspectRatio',
+      'audio', 'generate_audio', 'generate_audio_switch', 'sound', 'keep_original_sound',
+      'reference_task_type', 'return_last_frame', 'nsfw_checker', 'enable_safety_checker',
+      'watermark', 'model', 'generationType', 'generation_type',
+    ]);
+    return (model?.params || []).filter((p) => p.type !== 'file' && !handled.has(p.key));
+  }, [model?.logicalId]);
+
+  useEffect(() => {
+    setPromptOverride(null);
+    setEnhanceNotice(null);
+    const init: Record<string, any> = {};
+    for (const p of extraModelParams) {
+      if (['enable_prompt_expansion', 'prompt_extend', 'prompt_optimizer'].includes(p.key)) {
+        init[p.key] = false;
+      } else if (p.defaultValue !== undefined) {
+        init[p.key] = p.defaultValue;
+      }
+    }
+    setExtraParams(init);
+  }, [model?.logicalId, mode]);
 
   const [capturedStart, setCapturedStart] = useState<CapturedRefFrame | null>(null);
   const [capturedEnd, setCapturedEnd] = useState<CapturedRefFrame | null>(null);
@@ -113,7 +139,7 @@ export function TimelineGeneratePanel({
   const effectivePrompt = (promptOverride ?? compiledFinalPrompt).trim();
 
   async function runEnhancePrompt() {
-    if (enhancing || !effectivePrompt) return;
+    if (enhancing || !compiledFinalPrompt.trim()) return;
     setEnhancing(true);
     setEnhanceNotice(null);
     try {
@@ -126,7 +152,7 @@ export function TimelineGeneratePanel({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          prompt: effectivePrompt,
+          prompt: compiledFinalPrompt.trim(),
           engine: enhanceEngine,
           modelName: model?.name,
           requiredTags,
@@ -142,14 +168,17 @@ export function TimelineGeneratePanel({
           text: `Enhanced with ${data.model || enhanceEngine}${data.missingTags?.length ? ` (preserved: ${data.missingTags.join(', ')})` : ''}`,
         });
       } else if (data.blocked) {
+        setPromptOverride(null);
+        setShowFinalPrompt(true);
         setEnhanceNotice({
           kind: 'blocked',
-          text: data.reason || 'LLM safety filter refused this prompt. Original prompt preserved.',
+          text: 'LLM safety filter refused enhancement — using your exact Direct + Technical prompt instead.',
         });
       } else {
+        setPromptOverride(null);
         setEnhanceNotice({
           kind: 'error',
-          text: data.error || 'Prompt enhancer failed. Check Settings → Prompt Enhancer.',
+          text: data.error || 'Prompt enhancer failed. Using your exact prompt.',
         });
       }
     } catch (e: any) {
@@ -353,6 +382,7 @@ export function TimelineGeneratePanel({
         resolution: resolution || undefined,
         aspectRatio: sequence.ratio,
         audio: supportsAudioToggle(model) ? audioEnabled : undefined,
+        extraParams,
       });
 
       const job = createTimelineGenJob({
@@ -392,9 +422,10 @@ export function TimelineGeneratePanel({
       resolution: resolution || undefined,
       aspectRatio: sequence.ratio,
       audio: supportsAudioToggle(model) ? audioEnabled : undefined,
+      extraParams,
     });
     return estimateCost(model, 'kie', p, selectedVideos[0]?.duration ? 'video' : undefined, selectedVideos[0]?.duration);
-  }, [model, mode, capturedStart?.url, startResolved?.asset.url, capturedEnd?.url, refImages, selectedVideos, duration, resolution, sequence.ratio, audioEnabled]);
+  }, [model, mode, capturedStart?.url, startResolved?.asset.url, capturedEnd?.url, refImages, selectedVideos, duration, resolution, sequence.ratio, audioEnabled, extraParams]);
 
   const submitDisabled = !canGenerate || !model || !effectivePrompt || submitting || capturing
     || (mode === 'start-frame' && !capturedStart && !startResolved)
@@ -731,6 +762,87 @@ export function TimelineGeneratePanel({
               @Video{i + 1}
             </button>
           ))}
+        </div>
+      )}
+
+      {/* MODEL-SPECIFIC PARAMETERS (same schema as Video Gen) */}
+      {extraModelParams.length > 0 && (
+        <div className="space-y-1.5 rounded-lg border border-neutral-800 bg-neutral-950/60 p-2">
+          <button
+            type="button"
+            onClick={() => setShowModelParams((v) => !v)}
+            aria-expanded={showModelParams}
+            className="flex w-full items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-neutral-300 hover:text-white"
+          >
+            <span>{showModelParams ? '▾' : '▸'} Model Parameters ({extraModelParams.length})</span>
+            <span className="font-normal normal-case text-neutral-500">Same as Video Gen</span>
+          </button>
+          {showModelParams && (
+            <div className="space-y-2 pt-1">
+              {extraModelParams.map((p) => {
+                const val = extraParams[p.key] ?? p.defaultValue ?? '';
+                if (p.type === 'boolean') {
+                  return (
+                    <div key={p.key} className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="text-neutral-300">{p.label}</span>
+                      <ToggleSwitch
+                        label={p.label}
+                        checked={Boolean(val)}
+                        onChange={(checked) => setExtraParams((old) => ({ ...old, [p.key]: checked }))}
+                      />
+                    </div>
+                  );
+                }
+                if (p.options?.length) {
+                  return (
+                    <label key={p.key} className="block space-y-0.5 text-[11px]">
+                      <span className="text-neutral-400">{p.label}</span>
+                      <select
+                        className={`${field} w-full`}
+                        value={String(val)}
+                        onChange={(e) => {
+                          const opt = p.options?.find((o) => String(o.value) === e.target.value);
+                          setExtraParams((old) => ({ ...old, [p.key]: opt ? opt.value : e.target.value }));
+                        }}
+                      >
+                        {p.options.map((o) => (
+                          <option key={String(o.value)} value={String(o.value)}>{o.label}</option>
+                        ))}
+                      </select>
+                    </label>
+                  );
+                }
+                if (p.type === 'number') {
+                  return (
+                    <label key={p.key} className="block space-y-0.5 text-[11px]">
+                      <span className="text-neutral-400">{p.label}</span>
+                      <input
+                        type="number"
+                        className={`${field} w-full`}
+                        min={p.min}
+                        max={p.max}
+                        step={p.step ?? 1}
+                        value={val === '' || val === undefined ? '' : Number(val)}
+                        onChange={(e) => setExtraParams((old) => ({ ...old, [p.key]: e.target.value === '' ? '' : Number(e.target.value) }))}
+                      />
+                    </label>
+                  );
+                }
+                return (
+                  <label key={p.key} className="block space-y-0.5 text-[11px]">
+                    <span className="text-neutral-400">{p.label}</span>
+                    <input
+                      type="text"
+                      className={`${field} w-full`}
+                      placeholder={p.placeholder || ''}
+                      value={String(val)}
+                      onChange={(e) => setExtraParams((old) => ({ ...old, [p.key]: e.target.value }))}
+                    />
+                  </label>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 

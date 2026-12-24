@@ -343,8 +343,10 @@ export async function captureFullResFrame(
 const EXCLUDED_MODEL_IDS = new Set([
   'video/upscale', 'grok-imagine/video-upscale', 'grok-imagine/video-extend',
   'veo/extend', 'veo/get-1080p-video', 'veo/get-4k-video',
-  'bytedance/seedance-2-5-draft', 'google/gemini-omni-flash-1-2-extend',
+  'bytedance/seedance-2-5-draft', 'kling-4.5-preview/draft-to-video',
+  'google/gemini-omni-flash-1-2-extend',
   'omnihuman-1-5', 'omnihuman-2-0', 'longcat/avatar-1-6',
+  'kling/ai-avatar-pro', 'kling/ai-avatar-standard',
   'ltx/2-5-fast-audio-to-video', 'volcengine-video-to-video-lip-sync',
 ]);
 
@@ -354,11 +356,11 @@ const PURE_REF_ONLY_IDS = new Set([
 ]);
 
 const PREFERRED_ORDER: Record<TimelineGenMode, string[]> = {
-  'start-frame': ['wan/3-0-video', 'kling-4.5-preview/image-to-video', 'pixverse-v7/image-to-video', 'happywan/video', 'kling/2-6-image-to-video', 'magi-2/image-to-video', 'veo-3.1'],
-  'fill-gap': ['wan/3-0-video', 'kling-4.5-preview/image-to-video', 'pixverse-v7/image-to-video', 'happywan/video', 'kling/2-6-image-to-video', 'magi-2/image-to-video', 'veo-3.1'],
-  'ref-images': ['pixverse-v7/reference-to-video', 'happywan/video', 'wan/3-0-video', 'magi-2/reference-to-video', 'kling-4.0/flash-reference-to-video', 'veo-3.1'],
-  'ref-videos': ['happywan/video', 'pixverse-v7/reference-to-video', 'wan/3-0-video', 'magi-2/reference-to-video', 'kling-4.0/flash-reference-to-video', 'bytedance/seedance-2-5'],
-  'mixed': ['happywan/video', 'pixverse-v7/reference-to-video', 'wan/3-0-video', 'magi-2/reference-to-video', 'kling-4.0/flash-reference-to-video', 'bytedance/seedance-2-5'],
+  'start-frame': ['wan/3-0-video', 'bytedance/seedance-2-6-flash', 'bytedance/seedance-2-6', 'bytedance/seedance-2-fast', 'kling-4.5-preview/image-to-video', 'pixverse-v7/image-to-video', 'happywan/video', 'kling/2-6-image-to-video', 'magi-2/image-to-video', 'veo-3.1'],
+  'fill-gap': ['wan/3-0-video', 'bytedance/seedance-2-6-flash', 'bytedance/seedance-2-6', 'bytedance/seedance-2-fast', 'kling-4.5-preview/image-to-video', 'pixverse-v7/image-to-video', 'happywan/video', 'kling/2-6-image-to-video', 'magi-2/image-to-video', 'veo-3.1'],
+  'ref-images': ['bytedance/seedance-2-6-flash', 'bytedance/seedance-2-6', 'pixverse-v7/reference-to-video', 'happywan/video', 'wan/3-0-video', 'magi-2/reference-to-video', 'kling-4.0/flash-reference-to-video', 'veo-3.1'],
+  'ref-videos': ['bytedance/seedance-2-6-flash', 'bytedance/seedance-2-6', 'happywan/video', 'pixverse-v7/reference-to-video', 'wan/3-0-video', 'magi-2/reference-to-video', 'kling-4.0/flash-reference-to-video', 'bytedance/seedance-2-5'],
+  'mixed': ['bytedance/seedance-2-6-flash', 'bytedance/seedance-2-6', 'happywan/video', 'pixverse-v7/reference-to-video', 'wan/3-0-video', 'magi-2/reference-to-video', 'kling-4.0/flash-reference-to-video', 'bytedance/seedance-2-5'],
 };
 
 const hasParam = (model: AIModel, pattern: RegExp) => Boolean(model.params?.some(p => pattern.test(p.key)));
@@ -375,9 +377,9 @@ export function timelineGenModels(mode: TimelineGenMode, registry: RegistryModel
       return m.category === 'image-to-video' || ['happywan/video', 'happywan/video-prime'].includes(m.id);
     }
     if (mode === 'start-frame') {
-      if (PURE_REF_ONLY_IDS.has(m.id)) return false;
+      if (PURE_REF_ONLY_IDS.has(m.id) || m.id === 'pixverse-v6/transition') return false;
       if (['wan/3-0-video', 'wan/3-0-video-prime'].includes(m.id)) return m.category === 'image-to-video';
-      if (['bytedance/seedance-2-5', 'bytedance/seedance-2-5-flash'].includes(m.id)) return m.category === 'image-to-video';
+      if (['bytedance/seedance-2-5', 'bytedance/seedance-2-5-flash', 'bytedance/seedance-2-6', 'bytedance/seedance-2-6-flash', 'bytedance/seedance-2-fast'].includes(m.id)) return m.category === 'image-to-video';
       return m.category === 'image-to-video' || ['happywan/video', 'happywan/video-prime'].includes(m.id);
     }
     if (mode === 'ref-images') {
@@ -427,18 +429,25 @@ export function buildTimelineGenInput(
     resolution?: string;
     aspectRatio?: string;
     audio?: boolean;
+    extraParams?: Record<string, any>;
   },
 ): Record<string, any> {
   const defaults = Object.fromEntries(
     (model.params || []).filter(p => p.type !== 'file' && p.defaultValue !== undefined && p.defaultValue !== '').map(p => [p.key, p.defaultValue]),
   );
-  const params: Record<string, any> = { ...defaults };
+  // Keep provider-side silent prompt rewriting OFF by default in Timeline Gen so the
+  // model follows the user's exact written prompt (can still be enabled via extraParams).
+  for (const rewriteKey of ['enable_prompt_expansion', 'prompt_extend', 'prompt_optimizer']) {
+    if (rewriteKey in defaults) defaults[rewriteKey] = false;
+  }
+  const params: Record<string, any> = { ...defaults, ...(opts.extraParams || {}) };
 
   // Parameter choices matching model options/types
   const resParam = model.params?.find(p => p.key === 'resolution' || p.key === 'quality');
   if (resParam && opts.resolution) {
     const opt = resParam.options?.find(o => String(o.value).toLowerCase() === String(opts.resolution).toLowerCase());
     if (opt) params[resParam.key] = opt.value;
+    else if (resParam.options?.length) params[resParam.key] = resParam.defaultValue ?? resParam.options[0].value;
     else params[resParam.key] = opts.resolution;
   }
 
@@ -510,11 +519,31 @@ export function buildTimelineGenInput(
     return params;
   }
 
-  if (['pixverse-v7/reference-to-video', 'magi-2/reference-to-video', 'bytedance/seedance-2-5', 'bytedance/seedance-2-5-flash'].includes(model.id)) {
+  if (['pixverse-v7/reference-to-video', 'magi-2/reference-to-video'].includes(model.id)) {
     if (refImgs.length) params.reference_image_urls = refImgs;
     if (refVids.length) {
       params.reference_video_urls = refVids.map(v => v.url);
       params.__sourceVideoMetadata = refVids.map(v => ({ duration: Math.max(3, v.duration || 5) }));
+    }
+    return params;
+  }
+
+  if (['bytedance/seedance-2-5', 'bytedance/seedance-2-5-flash', 'bytedance/seedance-2-6', 'bytedance/seedance-2-6-flash', 'bytedance/seedance-2-fast'].includes(model.id)) {
+    const isFrameMode = mode === 'start-frame' || mode === 'fill-gap';
+    if (isFrameMode) {
+      if (opts.startFrameUrl) params.first_frame_url = opts.startFrameUrl;
+      if (opts.endFrameUrl) params.last_frame_url = opts.endFrameUrl;
+      delete params.reference_image_urls;
+      delete params.reference_video_urls;
+      delete params.reference_audio_urls;
+    } else {
+      delete params.first_frame_url;
+      delete params.last_frame_url;
+      if (refImgs.length) params.reference_image_urls = refImgs;
+      if (refVids.length) {
+        params.reference_video_urls = refVids.map(v => v.url);
+        params.__sourceVideoMetadata = refVids.map(v => ({ duration: Math.max(3, v.duration || 5) }));
+      }
     }
     return params;
   }

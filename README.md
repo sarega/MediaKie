@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.43.1`
+Current version: `2.44.0`
 
 ## What is included
 
@@ -130,6 +130,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.44.0 — 2026-12-24
+- **Editing Mode `TimelineGeneratePanel` Full Model Parameters & Exact Prompt Fidelity**:
+  - Disabled provider-side silent prompt rewriting (`enable_prompt_expansion`, `prompt_extend`, `prompt_optimizer`) by default in `buildTimelineGenInput` (`timelineGenerate.ts`) so Wan 2.5/2.6/2.7 and Hailuo follow your exact written prompt instead of secretly rewriting it.
+  - Added a collapsible **`Model Parameters (Same as Video Gen)`** section inside `TimelineGeneratePanel.tsx` exposing each model's full parameter schema (`mode`, `negative_prompt`, `camera_fixed`, `fixed_lens`, `prompt_extend`, `seed`, `hdr`, etc.) using `ToggleSwitch` and selects.
+  - Fixed `Seedance 2.5` / `2.5 Flash` / `2.6` / `2.6 Flash` / `2.0 Fast` Start Frame (`first_frame_url`) mapping, clamped `Kling 4.5` resolution to valid options, excluded lip-sync/transition-only models from Start Frame mode, and auto-reset `promptOverride` on model/mode change or enhancer refusal.
 
 ### 2.43.1 — 2026-12-24
 - **Eliminate 1-Frame Black Flash When Scrubbing Across Cuts**:
