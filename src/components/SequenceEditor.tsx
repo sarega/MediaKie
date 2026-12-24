@@ -20,6 +20,7 @@ import {
 } from '../models/clipUpscale';
 import {UpscaleCompareCanvas} from './UpscaleCompareCanvas';
 import {TimelineAgentPanel} from './TimelineAgentPanel';
+import {SCENE_BIN_CATEGORIES,assetMatchesSceneCategory,tagForSceneCategory,type SceneBinCategory} from '../models/sceneBin';
 import {nativeLiveSegments} from '../models/macMonitor';
 import {DirectMonitor} from './DirectMonitor';
 import {directPlaybackPlan} from '../models/directPlayback';
@@ -50,6 +51,7 @@ import {applyFitToGap,resolveHybridGuideAudioBus,resolveHybridPlaybackFrame,type
 import type {TimelineGenJob} from '../models/timelineGenerate';
 import {
   ArrowRightFromLine,
+  Camera,
   Check,
   ClipboardPaste,
   Copy,
@@ -358,7 +360,11 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           'X-File-Name': encodeURIComponent(file.name),
           'X-Library-Revision': String(current.revision),
         };
-        if (folderName) headers['X-Asset-Tags'] = encodeURIComponent(JSON.stringify([`folder:${folderName}`]));
+        const tags: string[] = [];
+        if (folderName) tags.push(`folder:${folderName}`);
+        const catTag = tagForSceneCategory(sceneBinCategory);
+        if (catTag) tags.push(catTag);
+        if (tags.length) headers['X-Asset-Tags'] = encodeURIComponent(JSON.stringify(tags));
         const res = await fetch(base + '/assets/import', {
           method: 'POST',
           headers,
@@ -387,6 +393,50 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     ...(sequence.overlays || []).map(c => c.assetId),
     ...sequence.audio.map(c => c.assetId),
   ]);
+
+  const [sceneBinCategory, setSceneBinCategory] = useState<SceneBinCategory>('all');
+  const [shootingCanvasMode, setShootingCanvasMode] = useState<'program-refs' | 'split' | 'refs'>('program-refs');
+  const [capturingFrame, setCapturingFrame] = useState(false);
+  const sourceVideoRef = useRef<HTMLVideoElement>(null);
+  const directorVideoRef = useRef<HTMLVideoElement>(null);
+
+  const captureFrameToSceneBin = async (sourceUrl: string, timeSec: number, baseName: string, category: SceneBinCategory = sceneBinCategory) => {
+    if (capturingFrame || binBusy) return;
+    setCapturingFrame(true);
+    setEditNotice('');
+    try {
+      const frameRes = await fetch(`/api/media/frame?url=${encodeURIComponent(sourceUrl)}&time=${Math.max(0, timeSec).toFixed(6)}&full=1`);
+      if (!frameRes.ok) throw new Error('Could not extract frame from video.');
+      const blob = await frameRes.blob();
+      const safeName = `${baseName.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 40)}_${Math.round(timeSec * sequence.fps)}f.png`;
+      const base = `/api/projects/${encodeURIComponent(projectId)}`;
+      const prodRes = await fetch(base + '/production');
+      const current: ProductionLibrary = await prodRes.json();
+      if (!prodRes.ok) throw new Error((current as any).error || 'Unable to read project library');
+      const tags = ['captured-frame'];
+      const catTag = tagForSceneCategory(category === 'all' ? 'character' : category);
+      if (catTag) tags.push(catTag);
+      const res = await fetch(base + '/assets/import', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'image/png',
+          'X-File-Name': encodeURIComponent(safeName),
+          'X-Library-Revision': String(current.revision),
+          'X-Asset-Tags': encodeURIComponent(JSON.stringify(tags)),
+        },
+        body: blob,
+      });
+      const next = await res.json();
+      if (!res.ok) throw new Error(next.error || 'Could not save captured frame');
+      for (const a of next.assets) if (!current.assets.some((item) => item.id === a.id)) pendingImports.current.add(a.id);
+      onAssetsChanged?.(next);
+      setEditNotice(`Captured frame "${safeName}" into Scene Bin (${category === 'all' ? 'Cast' : category}).`);
+    } catch (e: any) {
+      setEditNotice(e?.message || 'Frame capture failed.');
+    } finally {
+      setCapturingFrame(false);
+    }
+  };
 
   const sessionIds = new Set(sequence.binAssetIds ?? assets.map(a=>a.id));
   const pendingImports = useRef(new Set<string>());
@@ -544,7 +594,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   </dl>;
   const attachedGlobalIds = new Set(assets.map(a=>a.globalAssetId||a.id));
   const folderTags=[...new Set(assets.flatMap(a=>a.tags.filter(t=>t.startsWith('folder:'))))].sort();
-  const matches = assets.filter(asset=>(binScope!=='session'||sessionIds.has(asset.id)) && (kind==='all'||asset.kind===kind) &&
+  const matches = assets.filter(asset=>(binScope!=='session'||sessionIds.has(asset.id)) && (binScope!=='session'||assetMatchesSceneCategory(asset,sceneBinCategory)) && (kind==='all'||asset.kind===kind) &&
     (sourceFilter==='all'||(sourceFilter==='generated'&&asset.source==='generated')||(sourceFilter==='imported'&&asset.source==='imported')||(sourceFilter.startsWith('folder:')&&asset.tags.includes(sourceFilter))) &&
     [asset.name,asset.modelName,filename(asset),asset.kind,asset.source,...asset.tags].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
     .sort((a,b)=>sort==='filename'?filename(a).localeCompare(filename(b),undefined,{numeric:true}):sort==='oldest'?a.createdAt.localeCompare(b.createdAt):b.createdAt.localeCompare(a.createdAt));
@@ -774,6 +824,13 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   };
   const timelineFrame=sequenceFrameAt(sequence.clips,playhead,sequence.fps);
   const timelineAsset=assets.find(a=>a.id===timelineFrame?.clip.assetId);
+  useEffect(() => {
+    const el = directorVideoRef.current;
+    if (!shooting || !el || !timelineFrame) return;
+    if (el.readyState >= 1 && Math.abs(el.currentTime - timelineFrame.sourceTime) > 0.02) {
+      el.currentTime = timelineFrame.sourceTime;
+    }
+  }, [shooting, timelineFrame?.sourceTime, timelineAsset?.url]);
   const timelineTransition=sequenceTransitionAt(sequence.clips,playhead,sequence.fps);
   const overlayFrames=overlayFramesAt(sequence.overlays,playhead,sequence.fps);
   const underlayFrames=overlayFrames.filter(f=>f.track<0);
@@ -2465,7 +2522,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault();void importFilesToBin(e.dataTransfer.files);}}}
       className="flex min-h-0 min-w-0 shrink-0 flex-col gap-2 overflow-hidden rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-2.5" style={panelLayout.stacked?{maxHeight:260}:{width:panelLayout.libraryWidth}}>
       <div className="flex items-center justify-between gap-1.5">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-300">Project Library</h3>
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-300">{shooting&&binScope==='session'?'Scene Bin':'Project Library'}</h3>
         <div className="flex items-center gap-1">
           <input ref={binUploadRef} type="file" multiple accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.webm,.mp3,.wav,.ogg,.flac,.m4a" className="hidden" onChange={e=>void importFilesToBin(e.target.files)}/>
           <input ref={binFolderRef} type="file" multiple {...({webkitdirectory:'',directory:''} as React.InputHTMLAttributes<HTMLInputElement>)} className="hidden" onChange={e=>void importFilesToBin(e.target.files)}/>
@@ -2479,10 +2536,17 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
 
       {/* 2-Scope Switcher: Project vs Shared (NO <nav> tag inside editOnly) */}
       <div role="group" aria-label="Library scope in bin" className="grid grid-cols-3 rounded-lg border border-neutral-800 bg-neutral-950/80 p-0.5 text-[11px]">
-        <button type="button" aria-pressed={binScope==='session'} onClick={()=>setBinScope('session')} className={`rounded-md py-1 font-medium transition-colors ${binScope==='session'?'bg-violet-600 text-white':'text-neutral-400 hover:text-neutral-200'}`}>Session</button>
+        <button type="button" aria-pressed={binScope==='session'} onClick={()=>setBinScope('session')} className={`rounded-md py-1 font-medium transition-colors ${binScope==='session'?'bg-violet-600 text-white':'text-neutral-400 hover:text-neutral-200'}`}>{shooting?'Scene':'Session'}</button>
         <button type="button" aria-pressed={binScope==='project'} onClick={()=>setBinScope('project')} className={`rounded-md py-1 font-medium transition-colors ${binScope==='project'?'bg-violet-600 text-white':'text-neutral-400 hover:text-neutral-200'}`}>Project ({assets.length})</button>
         <button type="button" aria-pressed={binScope==='shared'} onClick={()=>setBinScope('shared')} className={`rounded-md py-1 font-medium transition-colors ${binScope==='shared'?'bg-violet-600 text-white':'text-neutral-400 hover:text-neutral-200'}`}>Shared</button>
       </div>
+      {binScope==='session'&&<div role="group" aria-label="Scene Bin categories" data-testid="scene-bin-categories" className="flex flex-wrap items-center gap-1">
+        {SCENE_BIN_CATEGORIES.map(cat=><button key={cat.id} type="button" aria-pressed={sceneBinCategory===cat.id} onClick={()=>setSceneBinCategory(cat.id)}
+          className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors ${sceneBinCategory===cat.id?'border-teal-400 bg-teal-500/20 text-teal-100':'border-neutral-800 bg-neutral-950/70 text-neutral-400 hover:text-neutral-200'}`}>
+          {cat.label}
+        </button>)}
+        {!sequence.binAssetIds&&<button type="button" title="Start a clean Scene Bin containing only assets used in this scene" onClick={()=>{const used=[...timelineAssetIds];commit({...sequence,binAssetIds:used});setEditNotice(`Isolated Scene Bin to ${used.length} active scene asset(s).`);}} className="ml-auto rounded border border-neutral-700 px-1.5 py-0.5 text-[9px] text-neutral-400 hover:text-white">Isolate Scene</button>}
+      </div>}
 
       <div className="flex shrink-0 flex-wrap gap-1">
         <div className="relative min-w-0 flex-1 basis-full">
@@ -2593,7 +2657,32 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
             />;
           }
           return null;
-        })() || (shooting&&!libraryPreview?refs.monitor:libraryPreview?<div className="flex h-full min-h-0 w-full flex-col" data-testid="library-source-preview"><div className="flex items-center justify-between gap-2 bg-neutral-900 px-3 py-1.5 text-xs"><span className="truncate font-medium">Source · {libraryPreview.name}</span><button type="button" className={button} onClick={()=>{setLibraryPreview(null);setPreviewMode('timeline');}}>Back to timeline</button></div>{libraryPreview.kind==='image'?<img src={libraryPreview.url} alt={libraryPreview.name} className="min-h-0 w-full flex-1 object-contain"/>:libraryPreview.kind==='audio'?<audio key={libraryPreview.id} src={libraryPreview.url} controls className="m-auto w-full max-w-md"/>:<video key={libraryPreview.id} src={libraryPreview.url} controls playsInline preload="metadata" className="min-h-0 w-full flex-1 object-contain" onError={()=>setPreviewError('Cannot play this source. Check that the media file is available.')}/>}</div>:previewMode==='timeline' ? nativeProxy&&!canvasEditMode?<MacMonitor mixer={mixer} rendered recipe={nativeProxyRecipe} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={playhead} duration={proxyDuration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={fallbackPlayback}/>:native&&!canvasEditMode?<MacMonitor mixer={activeTrimPreview?undefined:mixer} gains={liveGains} fullscreen={previewFullscreen} quality={previewQuality} recipe={audioOnly?'[]':activeTrimPreview?.recipe??liveRecipe} titles={audioOnly||activeTrimPreview?undefined:liveTitles} pictureDuration={audioOnly?0:activeTrimPreview?.duration??pictureDuration} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={playhead} duration={activeTrimPreview?.duration??duration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={fallbackPlayback}/>:direct&&!canvasEditMode?<DirectMonitor layers={matched.layers} time={playhead} playing={playing} fps={sequence.fps} duration={duration} ratio={sequence.ratio} tick={setPlayhead} end={()=>setPlaying(false)} fail={reason=>{setPlaying(false);setDirectFailure(reason);}}/>:(readyPreview&&!canvasEditMode)?<div className="relative h-full min-h-0 w-full">
+        })() || (shooting&&!libraryPreview?<div data-testid="director-monitor-canvas" className="flex h-full min-h-0 w-full flex-col bg-neutral-950">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-neutral-800 bg-neutral-900/90 px-2.5 py-1 text-[11px]">
+            <div role="group" aria-label="Director monitor layout" className="inline-flex items-center gap-0.5 rounded-md border border-neutral-800 bg-neutral-950 p-0.5">
+              {([['program-refs','Program + Refs'],['split','Split Compare'],['refs','Refs Board']] as const).map(([m,lbl])=><button key={m} type="button" aria-pressed={shootingCanvasMode===m} onClick={()=>setShootingCanvasMode(m)} className={`rounded px-2 py-0.5 text-[10px] font-medium ${shootingCanvasMode===m?'bg-teal-600/30 text-teal-100 ring-1 ring-teal-400/50':'text-neutral-400 hover:text-white'}`}>{lbl}</button>)}
+            </div>
+            <div className="flex items-center gap-1.5">
+              {timelineAsset?.kind==='video'&&timelineFrame&&<button type="button" data-testid="capture-timeline-frame-btn" disabled={capturingFrame||binBusy} onClick={()=>void captureFrameToSceneBin(timelineAsset.url,timelineFrame.sourceTime,timelineAsset.name)} className="inline-flex items-center gap-1 rounded-md border border-teal-500/50 bg-teal-500/15 px-2 py-0.5 text-[10px] font-medium text-teal-100 hover:bg-teal-500/30 disabled:opacity-40"><Camera size={11}/>{capturingFrame?'Capturing…':'Capture Frame → Bin'}</button>}
+              <span className="font-mono text-[10px] text-neutral-400">{timelineTimecode(playhead,sequence.fps)}</span>
+            </div>
+          </div>
+          {shootingCanvasMode==='refs'?<div className="min-h-0 flex-1 overflow-hidden">{refs.monitor}</div>:(
+            <div className={shootingCanvasMode==='split'?'grid min-h-0 flex-1 grid-cols-2 divide-x divide-neutral-800 overflow-hidden':'flex min-h-0 flex-1 flex-col divide-y divide-neutral-800 overflow-hidden'}>
+              <div data-testid="director-program-pane" className={`relative flex min-h-0 items-center justify-center overflow-hidden bg-black ${shootingCanvasMode==='program-refs'?'flex-[65]':'flex-1'}`}>
+                {timelineAsset&&timelineFrame?(
+                  timelineAsset.kind==='image'
+                    ?<img src={timelineAsset.url} alt={timelineAsset.name} className="h-full w-full object-contain"/>
+                    :<video ref={directorVideoRef} key={'dir-'+timelineAsset.url} src={timelineAsset.url} muted playsInline preload="metadata" onLoadedMetadata={e=>{e.currentTarget.currentTime=timelineFrame.sourceTime;}} className="h-full w-full object-contain"/>
+                ):<div className="p-4 text-center text-xs text-neutral-500">No V1 shot at {timelineTimecode(playhead,sequence.fps)} · Ready to shoot</div>}
+                <span className="pointer-events-none absolute left-2 top-2 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-medium text-violet-200">Program · {timelineAsset?.name||'Gap'}</span>
+              </div>
+              <div data-testid="director-refs-pane" className={`min-h-0 overflow-hidden ${shootingCanvasMode==='program-refs'?'flex-[35]':'flex-1'}`}>
+                {refs.monitor}
+              </div>
+            </div>
+          )}
+        </div>:libraryPreview?<div className="flex h-full min-h-0 w-full flex-col" data-testid="library-source-preview"><div className="flex items-center justify-between gap-2 bg-neutral-900 px-3 py-1.5 text-xs"><span className="truncate font-medium">Source · {libraryPreview.name}</span><div className="flex items-center gap-1.5">{libraryPreview.kind==='video'&&<button type="button" data-testid="capture-source-frame-btn" disabled={capturingFrame||binBusy} onClick={()=>void captureFrameToSceneBin(libraryPreview.url,sourceVideoRef.current?.currentTime||0,libraryPreview.name)} className="inline-flex items-center gap-1 rounded-md border border-teal-500/50 bg-teal-500/15 px-2 py-1 text-[11px] font-medium text-teal-100 hover:bg-teal-500/30 disabled:opacity-40"><Camera size={12}/>{capturingFrame?'Capturing…':'Capture Frame → Bin'}</button>}<button type="button" className={button} onClick={()=>{setLibraryPreview(null);setPreviewMode('timeline');}}>Back to timeline</button></div></div>{libraryPreview.kind==='image'?<img src={libraryPreview.url} alt={libraryPreview.name} className="min-h-0 w-full flex-1 object-contain"/>:libraryPreview.kind==='audio'?<audio key={libraryPreview.id} src={libraryPreview.url} controls className="m-auto w-full max-w-md"/>:<video ref={sourceVideoRef} key={libraryPreview.id} src={libraryPreview.url} controls playsInline preload="metadata" className="min-h-0 w-full flex-1 object-contain" onError={()=>setPreviewError('Cannot play this source. Check that the media file is available.')}/>}</div>:previewMode==='timeline' ? nativeProxy&&!canvasEditMode?<MacMonitor mixer={mixer} rendered recipe={nativeProxyRecipe} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={playhead} duration={proxyDuration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={fallbackPlayback}/>:native&&!canvasEditMode?<MacMonitor mixer={activeTrimPreview?undefined:mixer} gains={liveGains} fullscreen={previewFullscreen} quality={previewQuality} recipe={audioOnly?'[]':activeTrimPreview?.recipe??liveRecipe} titles={audioOnly||activeTrimPreview?undefined:liveTitles} pictureDuration={audioOnly?0:activeTrimPreview?.duration??pictureDuration} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={playhead} duration={activeTrimPreview?.duration??duration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={fallbackPlayback}/>:direct&&!canvasEditMode?<DirectMonitor layers={matched.layers} time={playhead} playing={playing} fps={sequence.fps} duration={duration} ratio={sequence.ratio} tick={setPlayhead} end={()=>setPlaying(false)} fail={reason=>{setPlaying(false);setDirectFailure(reason);}}/>:(readyPreview&&!canvasEditMode)?<div className="relative h-full min-h-0 w-full">
           <video key={previewJob.id} ref={player} data-testid="sequence-player" className="h-full min-h-0 w-full object-contain" controls={!previewFullscreen} controlsList="nofullscreen" playsInline preload="auto" src={previewJob.url}
           onLoadedMetadata={event=>{const media=event.currentTarget;
             if(player.current!==media||previewInput.current.signature!==previewSignature){media.pause();return;}

@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.23.0`
+Current version: `2.24.0`
 
 ## What is included
 
@@ -130,6 +130,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.24.0 — 2026-12-24
+- **Director's Shooting Room Upgrade** (`src/models/sceneBin.ts`, `SequenceEditor.tsx`, `scripts/check-scene-bin.ts`):
+  - **Categorized Scene Bin**: Filter and import scene-specific assets by **`All · Cast · Location · Props · Ref V/A`** (with 1-click **Isolate Scene** to separate the current scene's bin from the full Project Library).
+  - **In-Place `Capture Frame → Bin`**: Capture a full-resolution PNG frame directly from either the **Timeline Program Monitor** or any **Source Video Reference** straight into the Scene Bin + Project Library without leaving Shooting Mode.
+  - **Director's Monitor Canvas (`Program + Refs` / `Split Compare` / `Refs Board`)**: View the **current V1 Timeline shot at playhead** live alongside the **Active Continuity Reference Strip** (or side-by-side Split Compare) so directors always see shot continuity while directing.
 
 ### 2.23.0 — 2026-12-24
 - **Shooting Mode Phase C2 Complete (`Editing / Hybrid / Animatic` Preview Switcher + Guide Audio Mute)** (`SequenceEditor.tsx`):

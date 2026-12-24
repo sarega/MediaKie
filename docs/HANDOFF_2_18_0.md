@@ -22,6 +22,7 @@
 | **2.21.0** | **Adjustment Layers, `.cube` LUT & GPU Transitions (Group 2)** | Added **`.cube` 3D/1D LUT parser + 4 Film LUTs** (`cubeLut.ts`), **Adjustment Layers (`+ Adj` / `ADJ` lane)** merged into Metal GPU (`directPlayback.ts`), Web Preview, and FFmpeg Export (`production-export.ts`), plus 4 new real-time Metal GPU + FFmpeg transitions (**Dip to White, Slide Left/Right, Zoom Blur**) in `compositor.m` & `monitor.rs` (`scripts/check-lut-and-adj.ts`). |
 | **2.22.0** | **Agentic Timeline Co-Pilot (Group 3)** | Added **`Co-Pilot`** (`timelineAgent.ts`, `providers/timeline-agent.ts`, `TimelineAgentPanel.tsx`) with Thai/EN instant 0-credit planner + Multi-Engine LLM planner (Kie DeepSeek/Gemini + Local Gemma), strict action sanitization, mandatory Preview Plan / Diff, 1-Undo atomic apply, and read-only 4K/2K audit (`scripts/check-timeline-agent.ts`). |
 | **2.23.0** | **Phase C2 Complete (`Editing / Hybrid / Animatic`)** | Wired `Editing | Hybrid | Animatic` preview mode switcher + `Guide 🔊 / 🔇` bus mute directly into `SequenceEditor.tsx` preview canvas, closing out all planned Shooting Mode Phase A–C code deliverables. |
+| **2.24.0** | **Director's Shooting Room** | Added Categorized **Scene Bin** (`Cast / Location / Props / Ref V/A` + `Isolate Scene` in `sceneBin.ts`), **In-Place Capture Frame → Bin** from Timeline & Video Refs, and **Director's Monitor Canvas** (`Program + Refs` / `Split Compare` / `Refs Board` in `SequenceEditor.tsx`). |
 
 ---
 
