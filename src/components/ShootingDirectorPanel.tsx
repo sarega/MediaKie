@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, CheckCircle2, Loader2, RotateCcw, Sparkles } from 'lucide-react';
 import { ToggleSwitch } from '../ui/ToggleSwitch';
 import { createLocalId } from '../lib/localId';
+import { timelineTimecode } from '../models/sequence';
 import type { ProductionAsset, ProductionSequence } from '../models/assets';
 import type { GenerationLog } from '../types';
 import type { ReferenceRegion, ReferenceTrack, ShootingDirectorState, ShootingPlan } from '../models/shooting';
@@ -95,6 +96,9 @@ export function ShootingDirectorPanel({
   const autoInsertedRef = useRef(new Set<string>());
   const [enhancing, setEnhancing] = useState(false);
   const [enhanceNotice, setEnhanceNotice] = useState<{ kind: 'ok' | 'blocked' | 'error'; text: string } | null>(null);
+  const [promptResetNotice, setPromptResetNotice] = useState<{ previousText: string; fromRange: string } | null>(null);
+  const overrideContextRef = useRef<string>('');
+  const lastSubmittedShotRef = useRef<{ startFrame: number; endFrame: number; directionText: string } | null>(null);
 
   // Re-hydrate from saved project plan whenever projectId or sequenceId switches
   const hydratedKeyRef = useRef(`${projectId}:${sequenceId}`);
@@ -267,6 +271,41 @@ export function ShootingDirectorPanel({
   const toggleExclude = (assetId: string) =>
     setExcludedIds((old) => (old.includes(assetId) ? old.filter((id) => id !== assetId) : [...old, assetId]));
 
+  const compiledContextKey = `${startFrame}:${endFrame}:${compiled.compiledPrompt}`;
+  useEffect(() => {
+    // Auto-clear stale enhanced/custom override whenever the playhead moves or
+    // references/direction/cinema settings change, so an old shot's prompt never
+    // haunts a new shot.
+    if (promptOverride !== null) {
+      if (!overrideContextRef.current) {
+        overrideContextRef.current = compiledContextKey;
+      } else if (overrideContextRef.current !== compiledContextKey) {
+        overrideContextRef.current = '';
+        setPromptOverride(null);
+        setEnhanceNotice(null);
+      }
+    }
+  }, [compiledContextKey, promptOverride]);
+
+  useEffect(() => {
+    // Once a shot has been submitted for [startFrame, endFrame] and the user moves
+    // the playhead past that take's range, clear the already-used direction text
+    // automatically so the next shot starts clean.
+    const last = lastSubmittedShotRef.current;
+    if (!last || !last.directionText.trim()) return;
+    const movedOutside = startFrame >= last.endFrame || startFrame < last.startFrame - Math.round(plan.fps);
+    if (movedOutside && directionText === last.directionText) {
+      lastSubmittedShotRef.current = null;
+      setDirectionText('');
+      setPromptOverride(null);
+      setEnhanceNotice(null);
+      setPromptResetNotice({
+        previousText: last.directionText,
+        fromRange: `${timelineTimecode(last.startFrame / plan.fps, plan.fps)}–${timelineTimecode(last.endFrame / plan.fps, plan.fps)}`,
+      });
+    }
+  }, [startFrame, directionText, plan.fps]);
+
   const effectivePrompt = promptOverride !== null ? promptOverride : compiled.compiledPrompt;
 
   const enhanceCompiledPrompt = async (engineOverride?: 'kie-deepseek' | 'kie-gemini' | 'local') => {
@@ -281,7 +320,7 @@ export function ShootingDirectorPanel({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          prompt: effectivePrompt,
+          prompt: compiled.compiledPrompt,
           engine,
           modelName: compiled.capability.name,
           maxChars: compiled.capability.maxPromptChars,
@@ -291,6 +330,7 @@ export function ShootingDirectorPanel({
       });
       const data = await res.json().catch(() => ({}));
       if (data.ok && typeof data.enhancedPrompt === 'string') {
+        overrideContextRef.current = compiledContextKey;
         setPromptOverride(data.enhancedPrompt);
         setShowPrompt(true);
         setEnhanceNotice({
@@ -298,14 +338,19 @@ export function ShootingDirectorPanel({
           text: `Enhanced with ${data.model}${data.missingTags?.length ? ` (preserved tags: ${data.missingTags.join(', ')})` : ''}`,
         });
       } else if (data.blocked) {
+        // Immediately drop any old override so the user's fresh Direct + Technical
+        // prompt (direction + camera/lens + refs) is sent cleanly without LLM censoring.
+        setPromptOverride(null);
+        setShowPrompt(true);
         setEnhanceNotice({
           kind: 'blocked',
-          text: data.reason || 'LLM safety filter refused this prompt. Original prompt preserved.',
+          text: 'LLM safety filter refused enhancement — switched to your Direct + Technical prompt (camera/lens + refs intact). You can Generate directly without Enhance.',
         });
       } else {
+        setPromptOverride(null);
         setEnhanceNotice({
           kind: 'error',
-          text: data.reason || data.error || 'Prompt enhancement unavailable.',
+          text: data.reason || data.error || 'Prompt enhancement unavailable. Using Direct + Technical prompt.',
         });
       }
     } catch (e: any) {
@@ -354,6 +399,9 @@ export function ShootingDirectorPanel({
         requestId,
       });
       await onGenerate(effectivePrompt, undefined, undefined, submitParams);
+      if (directionText.trim()) {
+        lastSubmittedShotRef.current = { startFrame, endFrame, directionText };
+      }
     } catch (e: any) {
       const failed: ShootingTakeStore = {
         ...nextStore,
@@ -637,14 +685,75 @@ export function ShootingDirectorPanel({
           </div>
         )}
 
-        <textarea
-          rows={2}
-          aria-label="Director note for take"
-          className={inp}
-          placeholder="Short direction for this take (references & settings auto-attached)…"
-          value={directionText}
-          onChange={(e) => setDirectionText(e.target.value)}
-        />
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-1 text-[10px] text-neutral-400">
+            <span>Shot direction (at {timelineTimecode(startFrame / plan.fps, plan.fps)})</span>
+            <div className="flex items-center gap-1">
+              {directionText.trim() && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onAddRegion('Direction', {
+                        id: createLocalId(),
+                        kind: 'text',
+                        text: directionText.trim(),
+                        inFrame: startFrame,
+                        outFrame: endFrame,
+                      });
+                      setDirectionText('');
+                      setPromptOverride(null);
+                      setEnhanceNotice(null);
+                    }}
+                    title="Save this direction onto a timeline Direction track for the current Shoot Span so it only applies during this shot"
+                    className="rounded border border-teal-500/40 bg-teal-500/15 px-1.5 py-0.5 text-[10px] font-medium text-teal-200 hover:bg-teal-500/30"
+                  >
+                    Pin to timeline
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDirectionText('');
+                      setPromptOverride(null);
+                      setEnhanceNotice(null);
+                    }}
+                    className="rounded border border-neutral-700 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:text-white"
+                  >
+                    Clear
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+          <textarea
+            rows={2}
+            aria-label="Director note for take"
+            className={inp}
+            placeholder="Short direction for this take (auto-combines with camera/lens & active refs)…"
+            value={directionText}
+            onChange={(e) => {
+              setDirectionText(e.target.value);
+              setPromptOverride(null);
+              setEnhanceNotice(null);
+              setPromptResetNotice(null);
+            }}
+          />
+          {promptResetNotice && (
+            <div className="flex items-center justify-between gap-2 rounded border border-teal-500/35 bg-teal-950/30 px-2 py-1 text-[10px] text-teal-200">
+              <span>Cleared previous take prompt ({promptResetNotice.fromRange}) for new shot.</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setDirectionText(promptResetNotice.previousText);
+                  setPromptResetNotice(null);
+                }}
+                className="shrink-0 rounded border border-teal-400/40 px-1.5 py-0.5 text-[10px] font-medium text-teal-100 hover:bg-teal-500/20"
+              >
+                Restore
+              </button>
+            </div>
+          )}
+        </div>
 
         {/* Media Manifest */}
         <div className="space-y-1">
@@ -735,6 +844,23 @@ export function ShootingDirectorPanel({
               {enhancing ? 'Enhancing…' : 'Enhance'}
             </button>
           </div>
+          <div className="flex items-center justify-between gap-2 px-0.5 text-[10px]">
+            <span className={promptOverride !== null ? 'font-medium text-violet-300' : 'font-medium text-teal-300'}>
+              {promptOverride !== null ? 'Prompt: Enhanced / Custom' : 'Prompt: Direct + Technical (No LLM)'}
+            </span>
+            {promptOverride !== null && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPromptOverride(null);
+                  setEnhanceNotice(null);
+                }}
+                className="rounded border border-neutral-700 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:text-white"
+              >
+                Use Direct + Technical
+              </button>
+            )}
+          </div>
           {enhanceNotice && (
             <div
               role="status"
@@ -786,7 +912,10 @@ export function ShootingDirectorPanel({
               aria-label="Compiled prompt for this take"
               className="w-full rounded border border-neutral-800 bg-neutral-950 p-2 font-mono text-[10px] text-neutral-200 focus:border-teal-400 focus:outline-none"
               value={effectivePrompt}
-              onChange={(e) => setPromptOverride(e.target.value)}
+              onChange={(e) => {
+                overrideContextRef.current = compiledContextKey;
+                setPromptOverride(e.target.value);
+              }}
             />
           )}
         </div>

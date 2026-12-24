@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.38.1`
+Current version: `2.39.0`
 
 ## What is included
 
@@ -130,6 +130,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.39.0 — 2026-12-24
+- **Shooting Mode Timeline-Scoped Prompt Reset & Direct + Technical Refusal Fallback**:
+  - Fixed stale enhanced prompts (`promptOverride`) carrying over across shots in `ShootingDirectorPanel.tsx`: any playhead move, direction edit, reference change, or cinema preset change now automatically resets `promptOverride` so previous takes never bleed into new shots, and **Enhance** always enhances the fresh `compiledPrompt` at the current playhead.
+  - Added automatic post-take prompt reset: after submitting a take for `[startFrame, endFrame]`, moving the playhead past that span clears the already-used direction text automatically (with a 1-click **Restore** button) and added **`Pin to timeline`** to store per-shot prompts directly on a `Direction` track bounded to that shot's time span.
+  - When LLM enhancement is refused/blocked, immediately clears any old override and switches to **Direct + Technical (No LLM)** (your direction + camera/lens settings + active reference tags) ready to Generate directly.
 
 ### 2.38.1 — 2026-12-24
 - **Strict Keyboard Shortcut Scoping (Prevent Accidental Browser Back on `Delete` / `Backspace`)**:
