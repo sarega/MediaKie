@@ -26,6 +26,7 @@ import {MediaSourcePicker} from './MediaSourcePicker';
 import {MediaThumbnail} from './MediaThumbnail';
 import {appendImageValues} from '../models/imageInputs';
 import {freshDraft,remixDraft} from '../models/creationDraft';
+import {applyNoMusicNegativePrompt,applySceneRulesToPrompt} from '../models/sceneRules';
 
 interface Props {
   projectId: string | null;
@@ -89,6 +90,14 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const [provider,setProvider] = useState('kie');
   const selectedModel = useMemo(()=>({...baseModel,params:parametersFor(baseModel,policy==='manual'?provider as ProviderId:undefined)}),[baseModel,policy,provider]);
   const [showControls, setShowControls] = useState(true);
+  const [noMusic, setNoMusic] = useState<boolean>(() => {
+    try { return localStorage.getItem('mediakie:video-no-music') === 'true'; } catch { return false; }
+  });
+  const toggleNoMusic = (next: boolean) => {
+    setNoMusic(next);
+    try { localStorage.setItem('mediakie:video-no-music', String(next)); } catch {}
+  };
+  const isVideoSection = sectionForModel(selectedModel) === 'video';
   const [mobilePanel,setMobilePanel]=useState<MobilePanel>('create');
   const outputPanelRef=useRef<HTMLElement>(null);
   // Once the user submits a new job, show the result/progress tab on phones.
@@ -300,14 +309,21 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     const imageB64 = !happyWan && fileData?.type === 'image' ? fileData.b64 : undefined;
     const videoB64 = !happyWan && fileData?.type === 'video' ? fileData.b64 : undefined;
     
-    const common={...generationParams,__workflow:workflow,__policy:policy,__provider:provider,__sourceDuration:fileData?.duration,...(pricedMedia?.params === generationParams ? pricedMedia.metadata : {}),__sourceWidth:fileData?.width,__sourceHeight:fileData?.height};
+    const effectiveNoMusic = isVideoSection && noMusic;
+    const baseCommon = applyNoMusicNegativePrompt(
+      {...generationParams,__workflow:workflow,__policy:policy,__provider:provider,__sourceDuration:fileData?.duration,...(pricedMedia?.params === generationParams ? pricedMedia.metadata : {}),__sourceWidth:fileData?.width,__sourceHeight:fileData?.height},
+      selectedModel,
+      effectiveNoMusic,
+    );
+    const applyAudioGuard = (text: string) =>
+      effectiveNoMusic ? applySceneRulesToPrompt(text, { noMusic: true }, { includePrefix: false }) : text;
     if(!isMiniMaxH3||h3PromptMode==='original'){
-      try{await onGenerate(isSeed3d(selectedModel.id)?'':prompt,imageB64,videoB64,{...common,...(isMiniMaxH3?{__h3PromptMode:'original'}:{})});}catch(error:any){setReferenceError(error.message||'Generation could not be started.');}return;
+      try{await onGenerate(isSeed3d(selectedModel.id)?'':applyAudioGuard(prompt),imageB64,videoB64,{...baseCommon,...(isMiniMaxH3?{__h3PromptMode:'original'}:{})});}catch(error:any){setReferenceError(error.message||'Generation could not be started.');}return;
     }
     try{
       const compiled=await compileH3Prompt();
-      if(h3PromptMode==='compare')await onGenerate(prompt,imageB64,videoB64,{...common,__h3PromptMode:'original',__h3PairId:compiled.id});
-      await onGenerate(compiled.prompt,imageB64,videoB64,{...common,__h3PromptMode:'enhanced',__h3OriginalPrompt:prompt,__h3PairId:compiled.id,__h3Plan:compiled.plan});
+      if(h3PromptMode==='compare')await onGenerate(applyAudioGuard(prompt),imageB64,videoB64,{...baseCommon,__h3PromptMode:'original',__h3PairId:compiled.id});
+      await onGenerate(applyAudioGuard(compiled.prompt),imageB64,videoB64,{...baseCommon,__h3PromptMode:'enhanced',__h3OriginalPrompt:prompt,__h3PairId:compiled.id,__h3Plan:compiled.plan});
     }catch{/* Error is shown beside the controls; no generation is submitted with a stale prompt. */}
   };
 
@@ -849,7 +865,16 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                   }
                 }}
               />
-            </div></>}
+            </div>
+            {isVideoSection && (
+              <div data-testid="video-no-music-row" className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-950/15 px-2.5 py-1.5 text-xs">
+                <div className="min-w-0">
+                  <span className="font-semibold text-amber-100">No Music</span>
+                  <span className="ml-1.5 text-[11px] text-amber-300/75">Dialogue &amp; foley only</span>
+                </div>
+                <ToggleSwitch label="No Music (Dialogue and foley only)" checked={noMusic} onChange={toggleNoMusic} />
+              </div>
+            )}</>}
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" aria-expanded={showInputSettings} aria-controls={inputSettingsId}
               className="rounded-lg border border-neutral-700 px-3 py-1.5 text-xs text-neutral-200"

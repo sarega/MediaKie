@@ -1,6 +1,7 @@
 // B1: Shooting Mode Provider Capability Matrix & Golden Payload Verifier.
 // Matches docs/SHOOTING_MODELS.md. Every limit is enforced explicitly (never silent truncation).
 import { MODEL_REGISTRY, defaultsFor, type RegistryModel } from './registry';
+import { applyNoMusicNegativePrompt } from './sceneRules';
 
 export type ShootingModality = 'video' | 'image';
 
@@ -385,8 +386,9 @@ export function buildShootingSubmitParams(params: {
   capability: ShootingModelCapability;
   payload: Record<string, unknown>;
   requestId: string;
+  noMusic?: boolean;
 }): Record<string, unknown> {
-  const { capability, payload, requestId } = params;
+  const { capability, payload, requestId, noMusic } = params;
   const regModel = resolveShootingRegistryModel(capability);
   const out: Record<string, unknown> = { ...defaultsFor(regModel) };
   for (const k of ['enable_prompt_expansion', 'prompt_extend', 'prompt_optimizer']) {
@@ -480,8 +482,9 @@ export function buildShootingSubmitParams(params: {
     out.reference_task_type = 'reference';
   }
 
+  const finalOut = applyNoMusicNegativePrompt(out, regModel, noMusic);
   return {
-    ...out,
+    ...finalOut,
     __layerRequestId: requestId,
     __studioModel: regModel.logicalId,
     __policy: 'manual',

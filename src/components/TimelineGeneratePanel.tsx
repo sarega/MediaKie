@@ -20,6 +20,12 @@ import { MediaSourcePicker } from './MediaSourcePicker';
 import { TimelineFrameImage } from './TimelineFrameImage';
 import { CinemaPresetPicker } from './CinemaPresetPicker';
 import { formatCinemaTechnicalPrompt, summarizeCinemaSettings, type CinemaSettings } from '../models/cinemaPresets';
+import { SceneRulesCard } from './SceneRulesCard';
+import {
+  applyNoMusicNegativePrompt,
+  applySceneRulesToPrompt,
+  type SceneRules,
+} from '../models/sceneRules';
 
 const field = 'rounded-lg border border-neutral-700/80 bg-neutral-950 px-2 py-1.5 text-xs text-neutral-100 focus:border-violet-500 focus:outline-none';
 const btn = 'inline-flex items-center justify-center gap-1 rounded-lg border border-neutral-700/80 bg-neutral-900/90 px-2 py-1.5 text-xs text-neutral-200 hover:bg-neutral-800 disabled:opacity-40';
@@ -39,14 +45,35 @@ type Props = {
   onClearGap?: () => void;
   onSwitchToInspector?: () => void;
   onClose: () => void;
+  embeddedInShooting?: boolean;
+  initialMode?: TimelineGenMode;
+  sceneRules?: SceneRules;
+  onChangeSceneRules?: (next: SceneRules) => void;
 };
 
 export function TimelineGeneratePanel({
   projectId, assets, sequence, playhead, selectedGap, jobs, canGenerate,
   onSubmitJob, onInsertJob, onSeek, onDismissJob, onClearGap, onSwitchToInspector, onClose,
+  embeddedInShooting = false, initialMode, sceneRules: externalSceneRules, onChangeSceneRules,
 }: Props) {
   const { disabledIds } = useModelManager();
-  const [mode, setMode] = useState<TimelineGenMode>(() => selectedGap ? 'fill-gap' : 'start-frame');
+  const [mode, setMode] = useState<TimelineGenMode>(() => selectedGap ? 'fill-gap' : (initialMode || 'start-frame'));
+  const [localSceneRules, setLocalSceneRules] = useState<SceneRules>(() => {
+    try {
+      const savedNoMusic = localStorage.getItem('mediakie:video-no-music') === 'true';
+      return savedNoMusic ? { noMusic: true } : {};
+    } catch {
+      return {};
+    }
+  });
+  const activeSceneRules = externalSceneRules ?? localSceneRules;
+  const updateSceneRules = (next: SceneRules) => {
+    try {
+      if (next.noMusic !== undefined) localStorage.setItem('mediakie:video-no-music', String(Boolean(next.noMusic)));
+    } catch {}
+    if (onChangeSceneRules) onChangeSceneRules(next);
+    else setLocalSceneRules(next);
+  };
   const [targetTrack, setTargetTrack] = useState<TimelineGenTarget>('V1');
   const [autoInsert, setAutoInsert] = useState(true);
   const [anchorLocked, setAnchorLocked] = useState(false);
@@ -137,9 +164,15 @@ export function TimelineGeneratePanel({
     if (tech.cameraLine) parts.push(tech.cameraLine);
     if (tech.lookLine) parts.push(tech.lookLine);
     if (tech.customTechLine) parts.push(tech.customTechLine);
-    return parts.join('\n');
-  }, [prompt, cinemaSettings]);
-  const effectivePrompt = (promptOverride ?? compiledFinalPrompt).trim();
+    return applySceneRulesToPrompt(parts.join('\n'), activeSceneRules, { includePrefix: true });
+  }, [prompt, cinemaSettings, activeSceneRules]);
+  const effectivePrompt = useMemo(
+    () =>
+      promptOverride !== null
+        ? applySceneRulesToPrompt(promptOverride, activeSceneRules, { includePrefix: false })
+        : compiledFinalPrompt.trim(),
+    [promptOverride, compiledFinalPrompt, activeSceneRules],
+  );
 
   async function runEnhancePrompt() {
     if (enhancing || !compiledFinalPrompt.trim()) return;
@@ -376,17 +409,21 @@ export function TimelineGeneratePanel({
       if (mode === 'ref-videos' && !selectedVideos.length) throw new Error('Select at least one video clip from the timeline.');
       if (mode === 'mixed' && !refImages.length && !selectedVideos.length) throw new Error('Add reference images or select timeline video clips.');
 
-      const params = buildTimelineGenInput(model, mode, {
-        startFrameUrl: startUrl,
-        endFrameUrl: endUrl,
-        refImageUrls: mode === 'ref-images' || mode === 'mixed' ? refImages.map(r => r.url) : undefined,
-        refVideos: mode === 'ref-videos' || mode === 'mixed' ? selectedVideos : undefined,
-        duration: durParam ? (durParam.options ? duration : Number(duration) || 5) : undefined,
-        resolution: resolution || undefined,
-        aspectRatio: sequence.ratio,
-        audio: supportsAudioToggle(model) ? audioEnabled : undefined,
-        extraParams,
-      });
+      const params = applyNoMusicNegativePrompt(
+        buildTimelineGenInput(model, mode, {
+          startFrameUrl: startUrl,
+          endFrameUrl: endUrl,
+          refImageUrls: mode === 'ref-images' || mode === 'mixed' ? refImages.map(r => r.url) : undefined,
+          refVideos: mode === 'ref-videos' || mode === 'mixed' ? selectedVideos : undefined,
+          duration: durParam ? (durParam.options ? duration : Number(duration) || 5) : undefined,
+          resolution: resolution || undefined,
+          aspectRatio: sequence.ratio,
+          audio: supportsAudioToggle(model) ? audioEnabled : undefined,
+          extraParams,
+        }),
+        model,
+        activeSceneRules.noMusic,
+      );
 
       const job = createTimelineGenJob({
         anchorTime: mode === 'fill-gap' ? gapResolved.gapStart : anchorTime,
@@ -416,18 +453,22 @@ export function TimelineGeneratePanel({
 
   const previewParams = useMemo(() => {
     if (!model) return null;
-    return buildTimelineGenInput(model, mode, {
-      startFrameUrl: capturedStart?.url || (startResolved ? `<exact frame @ ${timelineTimecode(startResolved.timelineTime, sequence.fps)}>` : undefined),
-      endFrameUrl: capturedEnd?.url || (mode === 'fill-gap' && endResolved ? `<exact frame @ ${timelineTimecode(endResolved.timelineTime, sequence.fps)}>` : undefined),
-      refImageUrls: mode === 'ref-images' || mode === 'mixed' ? refImages.map(r => r.url) : undefined,
-      refVideos: mode === 'ref-videos' || mode === 'mixed' ? selectedVideos : undefined,
-      duration: durParam ? (durParam.options ? duration : Number(duration) || 5) : undefined,
-      resolution: resolution || undefined,
-      aspectRatio: sequence.ratio,
-      audio: supportsAudioToggle(model) ? audioEnabled : undefined,
-      extraParams,
-    });
-  }, [model, mode, capturedStart?.url, startResolved, capturedEnd?.url, endResolved, refImages, selectedVideos, duration, durParam, resolution, sequence.ratio, sequence.fps, audioEnabled, extraParams]);
+    return applyNoMusicNegativePrompt(
+      buildTimelineGenInput(model, mode, {
+        startFrameUrl: capturedStart?.url || (startResolved ? `<exact frame @ ${timelineTimecode(startResolved.timelineTime, sequence.fps)}>` : undefined),
+        endFrameUrl: capturedEnd?.url || (mode === 'fill-gap' && endResolved ? `<exact frame @ ${timelineTimecode(endResolved.timelineTime, sequence.fps)}>` : undefined),
+        refImageUrls: mode === 'ref-images' || mode === 'mixed' ? refImages.map(r => r.url) : undefined,
+        refVideos: mode === 'ref-videos' || mode === 'mixed' ? selectedVideos : undefined,
+        duration: durParam ? (durParam.options ? duration : Number(duration) || 5) : undefined,
+        resolution: resolution || undefined,
+        aspectRatio: sequence.ratio,
+        audio: supportsAudioToggle(model) ? audioEnabled : undefined,
+        extraParams,
+      }),
+      model,
+      activeSceneRules.noMusic,
+    );
+  }, [model, mode, capturedStart?.url, startResolved, capturedEnd?.url, endResolved, refImages, selectedVideos, duration, durParam, resolution, sequence.ratio, sequence.fps, audioEnabled, extraParams, activeSceneRules.noMusic]);
 
   const previewCost = useMemo(() => {
     if (!model || !previewParams) return null;
@@ -463,23 +504,38 @@ export function TimelineGeneratePanel({
   ];
 
   return (
-    <aside aria-label="AI Generate at Playhead" data-testid="timeline-ai-gen-panel" className="studio-scroll flex h-full min-h-0 flex-col gap-2.5 overflow-y-auto rounded-xl border border-violet-500/35 bg-neutral-900/80 p-3 text-xs">
-      {/* Header & Switcher */}
-      <div className="flex items-center justify-between gap-2 border-b border-neutral-800 pb-2">
-        <div className="inline-flex rounded-lg border border-neutral-800 bg-neutral-950 p-0.5" role="tablist" aria-label="Right panel mode">
-          {onSwitchToInspector && (
-            <button type="button" role="tab" aria-selected={false} onClick={onSwitchToInspector} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-neutral-400 hover:text-neutral-200">
-              <Sliders size={11} />Details
+    <aside
+      aria-label={embeddedInShooting ? 'Shooting Fit Gap Generator' : 'AI Generate at Playhead'}
+      data-testid={embeddedInShooting ? 'shooting-fit-gap-panel' : 'timeline-ai-gen-panel'}
+      className={
+        embeddedInShooting
+          ? 'flex flex-col gap-2.5 text-xs'
+          : 'studio-scroll flex h-full min-h-0 flex-col gap-2.5 overflow-y-auto rounded-xl border border-violet-500/35 bg-neutral-900/80 p-3 text-xs'
+      }
+    >
+      {/* Header & Switcher (hidden when embedded inside Shooting Mode Fit Gap tab) */}
+      {!embeddedInShooting && (
+        <div className="flex items-center justify-between gap-2 border-b border-neutral-800 pb-2">
+          <div className="inline-flex rounded-lg border border-neutral-800 bg-neutral-950 p-0.5" role="tablist" aria-label="Right panel mode">
+            {onSwitchToInspector && (
+              <button type="button" role="tab" aria-selected={false} onClick={onSwitchToInspector} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-neutral-400 hover:text-neutral-200">
+                <Sliders size={11} />Details
+              </button>
+            )}
+            <button type="button" role="tab" aria-selected={true} className="inline-flex items-center gap-1 rounded-md bg-violet-600 px-2 py-1 text-[11px] font-semibold text-white">
+              <Sparkles size={11} />AI Gen
             </button>
-          )}
-          <button type="button" role="tab" aria-selected={true} className="inline-flex items-center gap-1 rounded-md bg-violet-600 px-2 py-1 text-[11px] font-semibold text-white">
-            <Sparkles size={11} />AI Gen
+          </div>
+          <button type="button" aria-label="Close AI Generate panel" onClick={onClose} className="rounded-md p-1 text-neutral-400 hover:bg-neutral-800 hover:text-white">
+            <X size={14} />
           </button>
         </div>
-        <button type="button" aria-label="Close AI Generate panel" onClick={onClose} className="rounded-md p-1 text-neutral-400 hover:bg-neutral-800 hover:text-white">
-          <X size={14} />
-        </button>
-      </div>
+      )}
+
+      {/* Scene Rules & No Music Switch (standalone Editing Mode; in Shooting Mode this card sits above the tabs) */}
+      {!embeddedInShooting && (
+        <SceneRulesCard rules={activeSceneRules} onChange={updateSceneRules} compact />
+      )}
 
       {/* Playhead Anchor & Track Target */}
       <div className="space-y-2 rounded-lg border border-neutral-800 bg-neutral-950/70 p-2">

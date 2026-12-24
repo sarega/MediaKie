@@ -11,6 +11,11 @@ import {
 } from './shootingModels';
 import { estimateCost } from './registry';
 import { formatCinemaTechnicalPrompt } from './cinemaPresets';
+import {
+  composeSceneRuleLines,
+  resolveTrackMentions,
+  type SceneRules,
+} from './sceneRules';
 
 export type PlanStatus = 'blocked' | 'review' | 'ready';
 
@@ -85,6 +90,7 @@ export interface CompileShootingInput {
   lastFrameAssetId?: string;
   excludedAssetIds?: string[];
   overrideSettings?: Record<string, string | number | boolean>;
+  sceneRules?: SceneRules;
 }
 
 export function compileShootingPlan(input: CompileShootingInput): GenerationPlan {
@@ -101,6 +107,7 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
     lastFrameAssetId,
     excludedAssetIds = [],
     overrideSettings,
+    sceneRules,
   } = input;
 
   const capability = getShootingCapability(modelId);
@@ -414,15 +421,20 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
     }
   }
 
-  // 4. Deterministic Compiled Prompt (fixed order: Look & Lighting -> Cinematography -> Identities/Tags -> Action/Timing -> Custom Technical -> Sound)
+  // 4. Deterministic Compiled Prompt (3-layer order: Scene Rules -> Look & Lighting -> Track/Tag References -> Shot Action (with @TrackName resolution) -> Cinema Technical -> Audio/Dialogue -> No Music Audio Guard)
   const promptParts: string[] = [];
+  const { prefixLines: scenePrefixLines, audioLine: noMusicAudioLine } = composeSceneRuleLines(sceneRules);
+  if (scenePrefixLines.length) {
+    promptParts.push(resolveTrackMentions(scenePrefixLines.join(' '), allManifest));
+  }
+
   const firstSettings = segments[0]?.settings ?? {};
   const formattedCinema = formatCinemaTechnicalPrompt(firstSettings);
   if (formattedCinema.lookLine) promptParts.push(formattedCinema.lookLine);
 
   const tagRefs = allManifest
     .filter((m) => m.status === 'included' && m.roleSlot === 'reference')
-    .map((m) => `${m.tag} (${m.roles.join('/')}: ${m.trackLabels.join(', ')})`);
+    .map((m) => `${m.tag} = ${m.trackLabels.join(', ')} (${m.roles.join('/')})`);
   if (tagRefs.length) promptParts.push(`References: ${tagRefs.join('; ')}.`);
 
   const trimmedDirection = directionText.trim();
@@ -430,7 +442,7 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
     seg.texts.some((t) => t.role === 'Direction' && t.text.trim() === trimmedDirection),
   );
   if (trimmedDirection && !trackTextMatchesDirection) {
-    promptParts.push(trimmedDirection);
+    promptParts.push(resolveTrackMentions(trimmedDirection, allManifest));
   }
 
   for (const seg of segments) {
@@ -438,7 +450,10 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
     if (segTexts.length) {
       const prefix = segments.length > 1 ? `[+${seg.offsetSec.toFixed(1)}s] ` : '';
       promptParts.push(
-        `${prefix}${segTexts.map((t) => (t.label === 'Prompt' ? t.text : `${t.label}: ${t.text}`)).join(' ')}`,
+        resolveTrackMentions(
+          `${prefix}${segTexts.map((t) => (t.label === 'Prompt' ? t.text : `${t.label}: ${t.text}`)).join(' ')}`,
+          allManifest,
+        ),
       );
     }
   }
@@ -450,6 +465,7 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
     s.texts.filter((t) => t.role === 'Dialogue' || t.role === 'Sound').map((t) => `${t.label}: ${t.text}`),
   );
   if (soundTexts.length) promptParts.push(`Audio/Dialogue: ${soundTexts.join(' | ')}`);
+  if (noMusicAudioLine) promptParts.push(noMusicAudioLine);
 
   const compiledPrompt = promptParts.join('\n').trim() || 'Generate shot following active timeline references.';
   if (compiledPrompt.length > capability.maxPromptChars) {
@@ -483,6 +499,7 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
       capability,
       payload: verified.body,
       requestId: 'cost-preview',
+      noMusic: sceneRules?.noMusic,
     });
     const hasVideoRef = incVideos.length > 0;
     const est = estimateCost(

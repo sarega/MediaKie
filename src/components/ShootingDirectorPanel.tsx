@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, CheckCircle2, Loader2, RotateCcw, Sparkles } from 'lucide-react';
 import { ToggleSwitch } from '../ui/ToggleSwitch';
 import { createLocalId } from '../lib/localId';
-import { timelineTimecode } from '../models/sequence';
+import { timelineTimecode, type TimelineGap } from '../models/sequence';
 import type { ProductionAsset, ProductionSequence } from '../models/assets';
 import type { GenerationLog } from '../types';
 import type { ReferenceRegion, ReferenceTrack, ShootingDirectorState, ShootingPlan } from '../models/shooting';
@@ -12,6 +12,10 @@ import { buildShootingSubmitParams, listShootingCapabilities, type ShootingModal
 import { compileShootingPlan } from '../models/shootingCompiler';
 import { summarizeCinemaSettings, type CinemaSettings } from '../models/cinemaPresets';
 import { CinemaPresetPicker } from './CinemaPresetPicker';
+import { SceneRulesCard, type TrackChip } from './SceneRulesCard';
+import { applySceneRulesToPrompt, type SceneRules } from '../models/sceneRules';
+import { TimelineGeneratePanel } from './TimelineGeneratePanel';
+import type { TimelineGenJob, TimelineGenTarget } from '../models/timelineGenerate';
 import {
   compileRetakeFromSnapshot,
   createTakeFromPlan,
@@ -43,6 +47,14 @@ type Props = {
   onUpsertPromptRegion?: (text: string, inFrame: number, outFrame: number) => void;
   onGenerate?: (prompt: string, image?: string, video?: string, params?: Record<string, any>) => Promise<void>;
   onInsertTakeAsset?: (assetId: string, anchorSec: number, target: TakeSnapshot['target']) => boolean;
+  selectedGap?: TimelineGap | null;
+  v1GapsCount?: number;
+  onClearGap?: () => void;
+  aiGenJobs?: TimelineGenJob[];
+  onSubmitGapJob?: (job: TimelineGenJob, prompt: string, params: Record<string, any>) => Promise<void>;
+  onInsertGapJob?: (requestId: string, targetOverride?: TimelineGenTarget) => void;
+  onDismissGapJob?: (requestId: string) => void;
+  onSeek?: (time: number) => void;
 };
 
 export function ShootingDirectorPanel({
@@ -60,8 +72,21 @@ export function ShootingDirectorPanel({
   onUpsertPromptRegion,
   onGenerate,
   onInsertTakeAsset,
+  selectedGap,
+  v1GapsCount = 0,
+  onClearGap,
+  aiGenJobs = [],
+  onSubmitGapJob,
+  onInsertGapJob,
+  onDismissGapJob,
+  onSeek,
 }: Props) {
   const savedDir = plan.directorState;
+  const [panelTab, setPanelTab] = useState<'refs' | 'fit-gap'>('refs');
+  const [sceneRules, setSceneRules] = useState<SceneRules>(() => savedDir?.sceneRules ?? {});
+  useEffect(() => {
+    if (selectedGap) setPanelTab('fit-gap');
+  }, [selectedGap?.id]);
   const [modality, setModality] = useState<ShootingModality>(() => savedDir?.modality || 'video');
   const capabilities = useMemo(() => listShootingCapabilities(modality), [modality]);
   const [modelId, setModelId] = useState(() => savedDir?.modelId || capabilities[0]?.logicalId || 'happywan/video-prime');
@@ -128,6 +153,7 @@ export function ShootingDirectorPanel({
     setShowPrompt(Boolean(d?.promptOverride));
     if (d?.enhanceEngine) setEnhanceEngine(d.enhanceEngine);
     setEnhanceStyle(d?.enhanceStyle ?? 'tight');
+    setSceneRules(d?.sceneRules ?? {});
     lastSavedJsonRef.current = JSON.stringify(d || null);
   }, [projectId, sequenceId, plan.directorState, sequence.resolution]);
 
@@ -139,15 +165,16 @@ export function ShootingDirectorPanel({
       resolution,
       spanSec,
       fineSpan,
-      target,
+      target: target === 'Storyboard' ? 'V1' : target,
       directionText,
       promptOverride,
       cinemaOverride,
       excludedIds,
       enhanceEngine,
       enhanceStyle,
+      sceneRules,
     }),
-    [modality, modelId, resolution, spanSec, fineSpan, target, directionText, promptOverride, cinemaOverride, excludedIds, enhanceEngine, enhanceStyle],
+    [modality, modelId, resolution, spanSec, fineSpan, target, directionText, promptOverride, cinemaOverride, excludedIds, enhanceEngine, enhanceStyle, sceneRules],
   );
   const latestDirectorRef = useRef(currentDirectorState);
   latestDirectorRef.current = currentDirectorState;
@@ -330,11 +357,37 @@ export function ShootingDirectorPanel({
         directionText,
         excludedAssetIds: excludedIds,
         overrideSettings: Object.keys(cinemaOverride).length ? cinemaOverride : undefined,
+        sceneRules,
       }),
-    [plan, assets, sequenceId, sequence.ratio, resolution, startFrame, endFrame, modelId, directionText, excludedIds, cinemaOverride],
+    [plan, assets, sequenceId, sequence.ratio, resolution, startFrame, endFrame, modelId, directionText, excludedIds, cinemaOverride, sceneRules],
   );
   const activeSettings = compiled.segments[0]?.settings ?? {};
   const cinemaBadges = useMemo(() => summarizeCinemaSettings(activeSettings), [activeSettings]);
+  const activeTrackChips = useMemo<TrackChip[]>(() => {
+    const seen = new Map<string, TrackChip>();
+    for (const m of compiled.manifest) {
+      if (m.status !== 'included' || m.roleSlot !== 'reference' || !m.tag) continue;
+      for (const rawLabel of m.trackLabels) {
+        const label = rawLabel.trim();
+        if (!label) continue;
+        const key = label.toLowerCase();
+        if (!seen.has(key)) {
+          seen.set(key, { label, tag: m.tag, role: m.roles[0] || 'Ref' });
+        }
+      }
+    }
+    return [...seen.values()];
+  }, [compiled.manifest]);
+  const insertTrackMentionIntoPrompt = (label: string) => {
+    const mention = label.includes(' ') ? `@${label.replace(/\s+/g, '_')}` : `@${label}`;
+    const sep = directionText && !directionText.endsWith(' ') && !directionText.endsWith('\n') ? ' ' : '';
+    const nextVal = `${directionText}${sep}${mention} `;
+    setDirectionText(nextVal);
+    setPromptOverride(null);
+    setEnhanceNotice(null);
+    setPromptResetNotice(null);
+    syncPromptToTrack(nextVal);
+  };
 
   const toggleExclude = (assetId: string) =>
     setExcludedIds((old) => (old.includes(assetId) ? old.filter((id) => id !== assetId) : [...old, assetId]));
@@ -374,7 +427,13 @@ export function ShootingDirectorPanel({
     }
   }, [startFrame, directionText, plan.fps]);
 
-  const effectivePrompt = promptOverride !== null ? promptOverride : compiled.compiledPrompt;
+  const effectivePrompt = useMemo(
+    () =>
+      promptOverride !== null
+        ? applySceneRulesToPrompt(promptOverride, sceneRules, { includePrefix: false })
+        : compiled.compiledPrompt,
+    [promptOverride, compiled.compiledPrompt, sceneRules],
+  );
 
   const enhanceCompiledPrompt = async (engineOverride?: 'kie-deepseek' | 'kie-gemini' | 'local') => {
     const engine = engineOverride || enhanceEngine;
@@ -465,6 +524,7 @@ export function ShootingDirectorPanel({
         capability: effectivePlan.capability,
         payload: effectivePlan.payload,
         requestId,
+        noMusic: sceneRules.noMusic,
       });
       await onGenerate(effectivePrompt, undefined, undefined, submitParams);
       if (directionText.trim()) {
@@ -494,6 +554,68 @@ export function ShootingDirectorPanel({
       data-testid="shooting-director-panel"
       className="space-y-2.5 border-t border-neutral-800 pt-2.5 text-xs"
     >
+      {/* Mode Switcher: Shoot Refs (vertical tracks) vs Fit Gap (horizontal V1 continuity) */}
+      <div className="grid grid-cols-2 gap-1 rounded-lg border border-neutral-800 bg-neutral-950 p-0.5" role="tablist" aria-label="Shooting mode workflow">
+        <button
+          type="button"
+          role="tab"
+          data-testid="shooting-tab-refs"
+          aria-selected={panelTab === 'refs'}
+          onClick={() => setPanelTab('refs')}
+          className={`rounded-md px-2 py-1.5 text-[11px] font-semibold transition ${
+            panelTab === 'refs' ? 'bg-teal-600 text-white shadow' : 'text-neutral-400 hover:text-neutral-200'
+          }`}
+        >
+          Shoot Refs
+        </button>
+        <button
+          type="button"
+          role="tab"
+          data-testid="shooting-tab-fit-gap"
+          aria-selected={panelTab === 'fit-gap'}
+          onClick={() => setPanelTab('fit-gap')}
+          className={`inline-flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-semibold transition ${
+            panelTab === 'fit-gap' ? 'bg-violet-600 text-white shadow' : 'text-neutral-400 hover:text-neutral-200'
+          }`}
+        >
+          <span>Fit Gap</span>
+          {v1GapsCount > 0 && (
+            <span className="rounded-full bg-black/30 px-1.5 py-0.5 font-mono text-[9px] text-amber-200">
+              {v1GapsCount}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {/* Persistent Scene Rules (System Prompt) + No Music Master Switch (shared across Shoot Refs & Fit Gap) */}
+      <SceneRulesCard
+        rules={sceneRules}
+        onChange={setSceneRules}
+        trackChips={panelTab === 'refs' ? activeTrackChips : []}
+      />
+
+      {panelTab === 'fit-gap' && onSubmitGapJob && onInsertGapJob && onDismissGapJob && onSeek ? (
+        <TimelineGeneratePanel
+          embeddedInShooting
+          initialMode="fill-gap"
+          projectId={projectId}
+          assets={assets}
+          sequence={sequence}
+          playhead={frame / plan.fps}
+          selectedGap={selectedGap}
+          onClearGap={onClearGap}
+          jobs={aiGenJobs}
+          canGenerate={Boolean(onGenerate)}
+          onSubmitJob={onSubmitGapJob}
+          onInsertJob={onInsertGapJob}
+          onDismissJob={onDismissGapJob}
+          onSeek={onSeek}
+          onClose={() => setPanelTab('refs')}
+          sceneRules={sceneRules}
+          onChangeSceneRules={setSceneRules}
+        />
+      ) : (
+      <>
       {/* Visual Cinema Camera & Lens Presets Bar */}
       <div className="space-y-1.5 rounded-lg border border-teal-500/35 bg-teal-950/20 p-2">
         <div className="flex items-center justify-between gap-2">
@@ -801,6 +923,23 @@ export function ShootingDirectorPanel({
               syncPromptToTrack(val);
             }}
           />
+          {activeTrackChips.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1 pt-0.5" data-testid="shooting-track-mention-chips">
+              <span className="text-[9px] uppercase tracking-wider text-neutral-500">Cite track:</span>
+              {activeTrackChips.map((tc) => (
+                <button
+                  key={tc.label}
+                  type="button"
+                  onClick={() => insertTrackMentionIntoPrompt(tc.label)}
+                  title={`Click to insert @${tc.label} — auto-resolves to ${tc.tag} (${tc.label})`}
+                  className="inline-flex items-center gap-1 rounded border border-teal-500/40 bg-teal-500/15 px-1.5 py-0.5 font-mono text-[10px] text-teal-200 hover:bg-teal-500/30"
+                >
+                  <span>@{tc.label}</span>
+                  <span className="text-[9px] text-teal-300/70">→ {tc.tag}</span>
+                </button>
+              ))}
+            </div>
+          )}
           {promptResetNotice && (
             <div className="flex items-center justify-between gap-2 rounded border border-teal-500/35 bg-teal-950/30 px-2 py-1 text-[10px] text-teal-200">
               <span>Cleared previous take prompt ({promptResetNotice.fromRange}) for new shot.</span>
@@ -840,7 +979,12 @@ export function ShootingDirectorPanel({
                   <span className="flex min-w-0 items-center gap-1 truncate">
                     <span className={`shrink-0 rounded border px-1 py-0.5 font-mono text-[9px] font-semibold ${badgeCls}`}>{slotBadge}</span>
                     {m.tag && <span className="shrink-0 font-mono text-teal-300">{m.tag}</span>}
-                    <span className="truncate">{m.assetName}</span>
+                    {m.trackLabels.length > 0 && m.roleSlot === 'reference' && (
+                      <span className="shrink-0 rounded bg-neutral-800 px-1 py-0.5 font-mono text-[9px] text-amber-200">
+                        @{m.trackLabels[0]}
+                      </span>
+                    )}
+                    <span className="truncate text-neutral-400">{m.assetName}</span>
                   </span>
                   {m.status !== 'preview-only' && (
                     <button
@@ -1004,6 +1148,7 @@ export function ShootingDirectorPanel({
                     capability: compiled.capability,
                     payload: compiled.payload,
                     requestId: 'preview',
+                    noMusic: sceneRules.noMusic,
                   });
                   const cleanInput: Record<string, unknown> = { prompt: effectivePrompt };
                   for (const [k, v] of Object.entries(rawParams)) {
@@ -1159,6 +1304,8 @@ export function ShootingDirectorPanel({
             setCinemaOverride({});
           }}
         />
+      )}
+      </>
       )}
     </section>
   );

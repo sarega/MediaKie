@@ -4,7 +4,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createLocalId } from '../lib/localId';
 import type { ProductionAsset, ReferenceSheet } from '../models/assets';
 import { readMediaMetadata } from '../models/mediaMetadata';
-import { findSnapTime, timelineTimecode } from '../models/sequence';
+import { findSnapTime, timelineTimecode, type TimelineGap } from '../models/sequence';
+import type { TimelineGenJob, TimelineGenTarget } from '../models/timelineGenerate';
 import {
   editRegion,
   indexPlan,
@@ -48,6 +49,13 @@ type Props = {
     logs?: GenerationLog[];
     onGenerate?: (prompt: string, image?: string, video?: string, params?: Record<string, any>) => Promise<void>;
     onInsertTakeAsset?: (assetId: string, anchorSec: number, target: 'Storyboard' | 'V1' | 'V2') => boolean;
+    selectedGap?: TimelineGap | null;
+    v1GapsCount?: number;
+    onClearGap?: () => void;
+    aiGenJobs?: TimelineGenJob[];
+    onSubmitGapJob?: (job: TimelineGenJob, prompt: string, params: Record<string, any>) => Promise<void>;
+    onInsertGapJob?: (requestId: string, targetOverride?: TimelineGenTarget) => void;
+    onDismissGapJob?: (requestId: string) => void;
   };
 };
 
@@ -201,6 +209,8 @@ export function useShootingTracks({
   const [trackDropTarget, setTrackDropTarget] = useState<{ id: string; position: 'above' | 'below' } | null>(null);
   const [copiedRegion, setCopiedRegion] = useState<{ region: Region; sourceTrackLabel: string } | null>(null);
   const [clipboardNotice, setClipboardNotice] = useState('');
+  const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
+  const [editingTrackDraft, setEditingTrackDraft] = useState('');
   useEffect(() => {
     if (!inspectRef) return;
     const onKey = (e: KeyboardEvent) => {
@@ -597,7 +607,7 @@ export function useShootingTracks({
         return (
           <div
             key={t.id}
-            draggable={!t.locked}
+            draggable={!t.locked && editingTrackId !== t.id}
             onDragStart={(e) => {
               if (t.locked) {
                 e.preventDefault();
@@ -649,18 +659,69 @@ export function useShootingTracks({
             >
               ⋮⋮
             </span>
-            <button
-              className="h-full min-w-0 flex-1 truncate px-1 text-left text-xs text-white"
-              title={t.label}
-              onClick={() => choose(t.id)}
-            >
-              {t.label}
-              {height(t) > 32 && (
-                <span className="block truncate text-[10px] text-neutral-400">
-                  {t.role} {t.mute ? 'M' : ''} {t.solo ? 'S' : ''} {t.locked ? '🔒' : ''}
-                </span>
-              )}
-            </button>
+            {editingTrackId === t.id ? (
+              <input
+                aria-label={'Rename ' + t.label}
+                data-testid="ref-track-rename-input"
+                autoFocus
+                maxLength={80}
+                value={editingTrackDraft}
+                onChange={(e) => setEditingTrackDraft(e.target.value)}
+                onClick={(e) => e.stopPropagation()}
+                onPointerDown={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === 'Enter') {
+                    const nextLabel = editingTrackDraft.trim();
+                    if (nextLabel && nextLabel !== t.label) patch(t, { label: nextLabel });
+                    setEditingTrackId(null);
+                  } else if (e.key === 'Escape') {
+                    setEditingTrackId(null);
+                  }
+                }}
+                onBlur={() => {
+                  const nextLabel = editingTrackDraft.trim();
+                  if (nextLabel && nextLabel !== t.label) patch(t, { label: nextLabel });
+                  setEditingTrackId(null);
+                }}
+                className="mx-1 h-7 min-w-0 flex-1 rounded border border-teal-400 bg-neutral-950 px-1.5 text-xs text-white focus:outline-none"
+              />
+            ) : (
+              <button
+                className="h-full min-w-0 flex-1 truncate px-1 text-left text-xs text-white"
+                title={`${t.label} — Double-click to rename · Mention @${t.label} in prompt`}
+                onClick={() => choose(t.id)}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  if (t.locked) return;
+                  setEditingTrackId(t.id);
+                  setEditingTrackDraft(t.label);
+                }}
+              >
+                {t.label}
+                {height(t) > 32 && (
+                  <span className="block truncate text-[10px] text-neutral-400">
+                    {t.role} {t.mute ? 'M' : ''} {t.solo ? 'S' : ''} {t.locked ? '🔒' : ''}
+                  </span>
+                )}
+              </button>
+            )}
+            {!t.locked && editingTrackId !== t.id && (
+              <button
+                type="button"
+                aria-label={'Rename ' + t.label}
+                title={`Rename track (use @${t.label} in prompt)`}
+                className="h-full w-5 shrink-0 text-[10px] text-neutral-500 hover:text-teal-300"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  choose(t.id);
+                  setEditingTrackId(t.id);
+                  setEditingTrackDraft(t.label);
+                }}
+              >
+                ✎
+              </button>
+            )}
             <button
               aria-label={'Collapse ' + t.label}
               aria-expanded={height(t) > 32}
@@ -1328,6 +1389,14 @@ export function useShootingTracks({
           onUpdateDirectorState={updateDirectorState}
           onFitTracksToSpan={fitActiveTracksToSpan}
           onUpsertPromptRegion={upsertPromptRegion}
+          selectedGap={director.selectedGap}
+          v1GapsCount={director.v1GapsCount}
+          onClearGap={director.onClearGap}
+          aiGenJobs={director.aiGenJobs}
+          onSubmitGapJob={director.onSubmitGapJob}
+          onInsertGapJob={director.onInsertGapJob}
+          onDismissGapJob={director.onDismissGapJob}
+          onSeek={seek}
           onAddRegion={(role, region) => {
             if (current && !current.locked) {
               patch(current, { regions: [...current.regions, region] });

@@ -1,4 +1,5 @@
 import type { ProductionAsset } from './assets';
+import { validSceneRules, type SceneRules } from './sceneRules';
 
 export const referenceRoles = [
   'Character',
@@ -63,6 +64,7 @@ export interface ShootingDirectorState {
   excludedIds?: string[];
   enhanceEngine?: 'kie-deepseek' | 'kie-gemini' | 'local';
   enhanceStyle?: 'tight' | 'cinematic' | 'vivid';
+  sceneRules?: SceneRules;
 }
 export interface ShootingPlan {
   version: 1;
@@ -99,6 +101,7 @@ const validDirectorState = (d: ShootingDirectorState): boolean => {
   if (d.excludedIds !== undefined && (!Array.isArray(d.excludedIds) || d.excludedIds.length > 500 || !d.excludedIds.every((id) => typeof id === 'string' && id.length <= 200))) return false;
   if (d.enhanceEngine !== undefined && !['kie-deepseek', 'kie-gemini', 'local'].includes(d.enhanceEngine)) return false;
   if (d.enhanceStyle !== undefined && !['tight', 'cinematic', 'vivid'].includes(d.enhanceStyle)) return false;
+  if (d.sceneRules !== undefined && !validSceneRules(d.sceneRules)) return false;
   return true;
 };
 export function validPlan(p: ShootingPlan, fps: number, assets: ProductionAsset[]) {

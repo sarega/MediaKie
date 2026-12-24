@@ -28,7 +28,7 @@ import {nativeLiveSegments} from '../models/macMonitor';
 import {DirectMonitor} from './DirectMonitor';
 import {directPlaybackPlan} from '../models/directPlayback';
 import {useShootingTracks} from './ShootingTracks';
-import {convertPlan,emptyPlan,validPlan,referenceIds,trackColors} from '../models/shooting';
+import {convertPlan,emptyPlan,validPlan,referenceIds,trackColors,type ShootingPlan} from '../models/shooting';
 import {createLocalId} from '../lib/localId';
 import {ClipValueSlider} from './ClipValueSlider';
 import {clipBlurRange,clipColorBipolarRange,clipColorPositiveRange,clipFadeRange,clipHueRange,clipPanRange,clipScaleRange,clipSpeedRange,clipVolumeRange} from '../models/clipControls';
@@ -51,7 +51,7 @@ import type {GenerationLog} from '../types';
 import {TimelineGeneratePanel} from './TimelineGeneratePanel';
 import {activeTitlesAt,applyClipSpeedWithRipple,audioTrackCountFor,audioTrackIndex,clipDuration,clipMotionTransformAt,clipOpacityAt,clipSpeed,clipSourceTime,clipFlipTransform,clipTransformAt,computeMultiMoveMinDelta,expandLinkedSelection,exportTitlesToSrt,findSnapTime,insertClipAtPlayhead,insertClipIntoGap,insertGapAtPlayhead,isTrackAudible,linkClips,moveOverlayClipToV1,moveSelectedClips,moveV1ClipOffset,moveV1ClipToOverlay,overlayFrameAt,overlayFramesAt,overlayTrackCountFor,overlayTrackIndex,removeTransformKeyframeAt,reorderV1Clip,rippleCloseGap,rippleTrimClipAtPlayhead,selectClipsFromTime,sequenceDuration,sequenceGaps,sequenceLayout,sequenceFrameAt,sequenceTransitionAt,timelineTotalDuration,trimClip,splitSequence,timelineTimecode,timelineRuler,preservesLockedClips,timelineFilmstrip,sequenceSceneMarkers,underlayTrackCountFor,unlinkClips,upsertTransformKeyframe,videoTrackKey,type TimelineGap} from '../models/sequence';
 import {applyFitToGap,resolveHybridGuideAudioBus,resolveHybridPlaybackFrame,type PlaybackPreviewMode} from '../models/shootingPhaseC';
-import type {TimelineGenJob} from '../models/timelineGenerate';
+import type {TimelineGenJob,TimelineGenTarget} from '../models/timelineGenerate';
 import {
   ArrowRightFromLine,
   Camera,
@@ -1313,6 +1313,34 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     autoplay.current=true;setWaitingToPlay(true);
     if(!readyPreview)void startPreview();
   },[nativeProxyFailure]);
+  const handleInsertAiGenJob=(requestId:string,targetOverride?:TimelineGenTarget)=>{
+    const job=aiGenJobs.find(j=>j.requestId===requestId);
+    const asset=job?.assetId?assets.find(a=>a.id===job.assetId):undefined;
+    if(!job||!asset)return;
+    const tgt=targetOverride??job.targetTrack;
+    let nextSeq:typeof sequence,insertedId:string;
+    if(job.mode==='fill-gap'&&tgt==='V1'&&job.gapStart!==undefined){
+      const fit=job.gapEnd!==undefined?applyFitToGap({sequence,asset,gapStartSec:job.gapStart,gapEndSec:job.gapEnd,mode:'fit'}):null;
+      if(fit?.ok&&fit.sequence&&fit.insertedClip){nextSeq=fit.sequence;insertedId=fit.insertedClip.id;}
+      else{const fb=insertClipIntoGap(sequence,asset,job.gapStart,job.gapEnd);nextSeq=fb.sequence;insertedId=fb.insertedId;}
+    }else{
+      const res=insertClipAtPlayhead(sequence,asset,job.anchorTime,tgt);nextSeq=res.sequence;insertedId=res.insertedId;
+    }
+    if(commit(nextSeq)){
+      select(insertedId);setSelectedGapId(null);
+      setEditNotice(`Inserted generated clip on ${tgt} at ${timelineTimecode(job.anchorTime,sequence.fps)}`);
+      setAiGenJobs(old=>old.map(j=>j.requestId===requestId?{...j,status:'inserted',targetTrack:tgt,error:undefined}:j));
+    }
+  };
+  const handleSubmitAiGenJob=async(job:TimelineGenJob,genPrompt:string,params:Record<string,any>)=>{
+    if(!onGenerate)return;
+    setAiGenJobs(old=>[job,...old]);
+    try{await onGenerate(genPrompt,undefined,undefined,params);}
+    catch(e:any){setAiGenJobs(old=>old.map(j=>j.requestId===job.requestId?{...j,status:'failed',error:e?.message||'Generation failed'}:j));}
+  };
+  const updateSequenceSceneRules=(nextRules:NonNullable<NonNullable<ShootingPlan['directorState']>['sceneRules']>)=>{
+    commit({...sequence,shooting:{...plan,directorState:{...(plan.directorState||{}),sceneRules:nextRules}}});
+  };
   const refs=useShootingTracks({enabled:shooting,plan,assets,sheets,zoom,time:playhead,running:guidePlaying,
     clock:mac&&nativeGuideEnabled&&editorActive&&!libraryPreview?{duration,ratio:sequence.ratio,
       tick:(time:number)=>{
@@ -1329,6 +1357,13 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       sequence,
       logs,
       onGenerate,
+      selectedGap,
+      v1GapsCount:v1Gaps.length,
+      onClearGap:()=>setSelectedGapId(null),
+      aiGenJobs,
+      onSubmitGapJob:handleSubmitAiGenJob,
+      onInsertGapJob:handleInsertAiGenJob,
+      onDismissGapJob:id=>setAiGenJobs(old=>old.filter(j=>j.requestId!==id)),
       onInsertTakeAsset:(assetId,anchorSec,target)=>{
         const asset=assets.find(a=>a.id===assetId);
         if(!asset)return false;
@@ -3225,7 +3260,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
 
     {!previewFullscreen&&showInspector&&!panelLayout.stacked&&<EditorPanelDivider label="Resize Clip Inspector" orientation="vertical" direction={-1} value={panelLayout.inspectorWidth} min={editorInspectorMin} max={panelLayout.maxInspector} onChange={value=>{setPanelPrefs(current=>readEditorLayout({...current,inspectorWidth:value,libraryWidth:panelLayout.libraryWidth||current.inspectorWidth}));}} onReset={()=>resetPanel('inspectorWidth')}/>}
     {!previewFullscreen&&showInspector&&<div data-testid="editor-inspector-panel" className="min-h-0 min-w-0 shrink-0" style={panelLayout.stacked?{height:Math.min(300,panelLayout.upperHeight)}:{width:panelLayout.inspectorWidth}}>
-      {shooting?refs.inspector:libraryPreview?<aside aria-label="Source details" className="studio-scroll h-full min-h-0 space-y-2.5 overflow-y-auto rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3"><h3 className="truncate text-sm font-semibold text-neutral-100">{libraryPreview.name}</h3>{sourceDetails}<div className="border-t border-neutral-800 pt-2"><button type="button" disabled={binBusy} onClick={()=>{if('originProjectId' in libraryPreview){void attachSharedAsset(libraryPreview as SharedAsset).then(a=>{if(a&&!sessionIds.has(a.id))toggleSessionAsset(a);});}else toggleSessionAsset(libraryPreview);}} className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs font-medium text-red-200 hover:bg-red-500/20 disabled:opacity-40">{sessionIds.has(libraryPreview.id)?<><Trash2 size={12}/>Remove from session bin</>:<><Plus size={12}/>Add to session bin</>}</button>{timelineAssetIds.has(libraryPreview.id)&&<p className="mt-1 text-[11px] text-emerald-300">Timeline clips stay in place.</p>}</div></aside>:inspectorOpen&&(rightPanelMode==='ai-gen'?<TimelineGeneratePanel projectId={projectId} assets={assets} sequence={sequence} playhead={playhead} selectedGap={selectedGap} onClearGap={()=>setSelectedGapId(null)} jobs={aiGenJobs} canGenerate={Boolean(onGenerate)} onSeek={t=>{player.current?.pause();seek(t,true);}} onDismissJob={id=>setAiGenJobs(old=>old.filter(j=>j.requestId!==id))} onInsertJob={(requestId,targetOverride)=>{const job=aiGenJobs.find(j=>j.requestId===requestId);const asset=job?.assetId?assets.find(a=>a.id===job.assetId):undefined;if(!job||!asset)return;const tgt=targetOverride??job.targetTrack;let nextSeq:typeof sequence,insertedId:string;if(job.mode==='fill-gap'&&tgt==='V1'&&job.gapStart!==undefined){const fit=job.gapEnd!==undefined?applyFitToGap({sequence,asset,gapStartSec:job.gapStart,gapEndSec:job.gapEnd,mode:'fit'}):null;if(fit?.ok&&fit.sequence&&fit.insertedClip){nextSeq=fit.sequence;insertedId=fit.insertedClip.id;}else{const fb=insertClipIntoGap(sequence,asset,job.gapStart,job.gapEnd);nextSeq=fb.sequence;insertedId=fb.insertedId;}}else{const res=insertClipAtPlayhead(sequence,asset,job.anchorTime,tgt);nextSeq=res.sequence;insertedId=res.insertedId;}if(commit(nextSeq)){select(insertedId);setSelectedGapId(null);setEditNotice(`Inserted generated clip on ${tgt} at ${timelineTimecode(job.anchorTime,sequence.fps)}`);setAiGenJobs(old=>old.map(j=>j.requestId===requestId?{...j,status:'inserted',targetTrack:tgt,error:undefined}:j));}}} onSubmitJob={async(job,genPrompt,params)=>{if(!onGenerate)return;setAiGenJobs(old=>[job,...old]);try{await onGenerate(genPrompt,undefined,undefined,params);}catch(e:any){setAiGenJobs(old=>old.map(j=>j.requestId===job.requestId?{...j,status:'failed',error:e?.message||'Generation failed'}:j));}}} onSwitchToInspector={()=>setRightPanelMode('inspector')} onClose={()=>setRightPanelMode('inspector')}/>:(adjustmentInspector||titleInspector||inspector))}
+      {shooting?refs.inspector:libraryPreview?<aside aria-label="Source details" className="studio-scroll h-full min-h-0 space-y-2.5 overflow-y-auto rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3"><h3 className="truncate text-sm font-semibold text-neutral-100">{libraryPreview.name}</h3>{sourceDetails}<div className="border-t border-neutral-800 pt-2"><button type="button" disabled={binBusy} onClick={()=>{if('originProjectId' in libraryPreview){void attachSharedAsset(libraryPreview as SharedAsset).then(a=>{if(a&&!sessionIds.has(a.id))toggleSessionAsset(a);});}else toggleSessionAsset(libraryPreview);}} className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs font-medium text-red-200 hover:bg-red-500/20 disabled:opacity-40">{sessionIds.has(libraryPreview.id)?<><Trash2 size={12}/>Remove from session bin</>:<><Plus size={12}/>Add to session bin</>}</button>{timelineAssetIds.has(libraryPreview.id)&&<p className="mt-1 text-[11px] text-emerald-300">Timeline clips stay in place.</p>}</div></aside>:inspectorOpen&&(rightPanelMode==='ai-gen'?<TimelineGeneratePanel projectId={projectId} assets={assets} sequence={sequence} playhead={playhead} selectedGap={selectedGap} onClearGap={()=>setSelectedGapId(null)} jobs={aiGenJobs} canGenerate={Boolean(onGenerate)} onSeek={t=>{player.current?.pause();seek(t,true);}} onDismissJob={id=>setAiGenJobs(old=>old.filter(j=>j.requestId!==id))} onInsertJob={handleInsertAiGenJob} onSubmitJob={handleSubmitAiGenJob} sceneRules={plan.directorState?.sceneRules} onChangeSceneRules={updateSequenceSceneRules} onSwitchToInspector={()=>setRightPanelMode('inspector')} onClose={()=>setRightPanelMode('inspector')}/>:(adjustmentInspector||titleInspector||inspector))}
     </div>}
     </div>
 

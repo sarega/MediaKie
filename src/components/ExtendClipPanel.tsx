@@ -14,6 +14,7 @@ import { ToggleSwitch } from '../ui/ToggleSwitch';
 import { createLocalId } from '../lib/localId';
 import { MODEL_REGISTRY, defaultsFor } from '../models/registry';
 import { captureFullResFrame } from '../models/timelineGenerate';
+import { applyNoMusicNegativePrompt, applySceneRulesToPrompt } from '../models/sceneRules';
 
 interface Props {
   ctx: ExtendContext;
@@ -44,6 +45,9 @@ export function ExtendClipPanel({
   const [bridgeModelId, setBridgeModelId] = useState<string>(bridgeModels[0]?.id || BRIDGE_EXTEND_MODEL_IDS[0]);
   const [durationSec, setDurationSec] = useState<number>(ctx.nativeCandidate?.modelId === 'grok-imagine/video-extend' ? 6 : 5);
   const [prompt, setPrompt] = useState<string>(() => buildDefaultExtendPrompt(ctx, Boolean(ctx.nextAsset && !ctx.nativeCandidate)));
+  const [noMusic, setNoMusic] = useState<boolean>(() => {
+    try { return localStorage.getItem('mediakie:video-no-music') === 'true'; } catch { return false; }
+  });
   const [enhancing, setEnhancing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -160,11 +164,18 @@ export function ExtendClipPanel({
         if (k in cleanDefaults) cleanDefaults[k] = false;
       }
       if (cleanDefaults.seed === 0 || cleanDefaults.seed === -1) delete cleanDefaults.seed;
+      const finalPrompt = noMusic
+        ? applySceneRulesToPrompt(payload.prompt, { noMusic: true }, { includePrefix: false })
+        : payload.prompt;
+      const finalSettings = applyNoMusicNegativePrompt(
+        { ...cleanDefaults, ...payload.settings },
+        regModel,
+        noMusic,
+      );
       const requestId = 'extend-' + createLocalId();
       setPendingRequestId(requestId);
-      await onGenerate(payload.prompt, undefined, undefined, {
-        ...cleanDefaults,
-        ...payload.settings,
+      await onGenerate(finalPrompt, undefined, undefined, {
+        ...finalSettings,
         __layerRequestId: requestId,
         __studioModel: regModel.logicalId,
         __policy: 'manual',
@@ -311,6 +322,18 @@ export function ExtendClipPanel({
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           className="w-full rounded-lg border border-neutral-700 bg-neutral-900 p-2 text-xs text-neutral-100 focus:border-violet-500 focus:outline-none"
+        />
+      </div>
+
+      <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-950/15 px-2.5 py-1.5 text-[11px]">
+        <span className="font-medium text-amber-100">No Music <span className="text-[10px] text-amber-300/75">(Foley &amp; Dialogue only)</span></span>
+        <ToggleSwitch
+          label="No Music (Foley and dialogue only)"
+          checked={noMusic}
+          onChange={(checked) => {
+            setNoMusic(checked);
+            try { localStorage.setItem('mediakie:video-no-music', String(checked)); } catch {}
+          }}
         />
       </div>
 

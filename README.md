@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.44.3`
+Current version: `2.45.0`
 
 ## What is included
 
@@ -130,6 +130,14 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.45.0 — 2026-12-24
+- **Shooting Mode `Fit Gap` Tab, Persistent `Scene Rules` (System Prompt), Global `No Music` Switch & `@TrackName` References**:
+  - Added a dedicated **`Shoot Refs` | `Fit Gap`** tab switcher inside Shooting Mode (`ShootingDirectorPanel.tsx`, `ShootingTracks.tsx`, `SequenceEditor.tsx`): `Shoot Refs` handles vertical Reference Tracks + Prompt Track, while `Fit Gap` embeds the full horizontal First/Last Frame & Gap Fill generator (with live V1 gap badge count, exact final-frame capture, 49 start-frame models, real `MODEL_REGISTRY` pricing, and `applyFitToGap` insertion).
+  - Created a shared 3-layer **`Scene Rules` (System Prompt) + `No Music`** engine (`src/models/sceneRules.ts`, `src/components/SceneRulesCard.tsx`):
+    - Persistent per-scene **`Scene Rules`** saved inside `sequence.shooting.directorState.sceneRules` (never wiped on playhead movement) with 1-click **`One-Shot (No Cut)`**, **`1st-Person POV`**, **`Strict Continuity`** toggles and a constant scene directives box — automatically shared across Shooting Mode (`Shoot Refs` + `Fit Gap`) and Editing Mode (`AI Gen`).
+    - Global **`No Music (Foley & Dialogue Only)`** `ToggleSwitch` across Shooting Mode, Editing Mode (`TimelineGeneratePanel`), Extend Clip (`ExtendClipPanel`), and standalone Video Gen (`MediaWorkspace`): appends a protected trailing audio guard after any LLM enhancement AND auto-injects anti-music terms into `negative_prompt` on models that support it (`Wan 2.5 / 2.6 / 2.7`).
+  - Added **Inline Reference Track Rename** directly in the Shooting Mode track headers (`ShootingTracks.tsx`: double-click track name or click `✎`) plus **`@TrackName` Mention Resolution** (`resolveTrackMentions` in `sceneRules.ts` & `shootingCompiler.ts`) and 1-click `@TrackName → Image1` chips under the Prompt & Scene Rules boxes — citing `@Pam` automatically binds to whichever reference clip is active on track `Pam` at the playhead (`Image1 (Pam)` or `@Image1 (Pam)`).
 
 ### 2.44.3 — 2026-12-24
 - **Fix Shooting Mode Credit Estimator Parity With Video Gen (`MODEL_REGISTRY` Single Source of Truth)**:
