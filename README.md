@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.41.0`
+Current version: `2.42.0`
 
 ## What is included
 
@@ -130,6 +130,11 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.42.0 — 2026-12-24
+- **Crash-Free Rapid Arrow-Key Frame Stepping & Live `Auto Match Previous Clip` in macOS Metal Preview**:
+  - Eliminated the `dispatch_sync(queue, ^{})` deadlock inside `cancelAllPendingVideoCompositionRequests` (`compositor.m`), stopped missing cut-boundary frames from fatally failing `AVPlayerItem`, and added `[player.currentItem cancelPendingSeeks]` (`monitor.m`) so holding or rapidly tapping `←` / `→` to step frame-by-frame across cuts never crashes or freezes the macOS app.
+  - Enabled **`Auto Match Previous Clip`** (`useLiveMatches` → `nativeLiveSegments`) in macOS Native Metal live preview (previously disabled when `useNative` was true), so micro-zoom/crop seams between consecutive AI-generated clips are automatically aligned live during editing as well as on export, with live matched scale percentage (`e.g. 101.3%`) shown in the Clip Inspector.
 
 ### 2.41.0 — 2026-12-24
 - **Video Editor Free Clip Reorder / Swap on V1 & Cross-Track `V1 ↔ V2 / V3 / V-1` Drag**:

@@ -120,6 +120,7 @@ static void seek(void) {
         player.currentItem.preferredForwardBufferDuration=rapidScrub?0.05:0.35;
     }
     uint64_t key=++seekID;
+    [player.currentItem cancelPendingSeeks];
     [player seekToTime:at(target+lead+.001) toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:^(BOOL ok){
         if (key!=seekID) return;
         seeking=NO;

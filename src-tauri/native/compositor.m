@@ -455,8 +455,9 @@ double mk_gpu_frame_ms(void) { return atomic_load(&lastGpuFrameMs); }
 }
 - (void)renderContextChanged:(AVVideoCompositionRenderContext *)change {}
 - (void)cancelAllPendingVideoCompositionRequests {
+    // Increment atomic epoch without blocking the AVFoundation/main thread;
+    // queued blocks observe the stale epoch and call finishCancelledRequest immediately.
     atomic_fetch_add(&epoch, 1);
-    dispatch_sync(queue, ^{});
 }
 - (CIImage *)cachedStillImage:(NSString *)file {
     if (!file) return nil;
@@ -523,8 +524,8 @@ double mk_gpu_frame_ms(void) { return atomic_load(&lastGpuFrameMs); }
             } else {
                 CVPixelBufferRef source = [request sourceFrameByTrackID:[clip[@"track"] intValue]];
                 if (!source) {
-                    [request finishWithError:[NSError errorWithDomain:@"MediaKie.MissingFrame" code:1 userInfo:nil]];
-                    return;
+                    if (key != atomic_load(&self->epoch)) { [request finishCancelledRequest]; return; }
+                    continue;
                 }
                 im = [CIImage imageWithCVPixelBuffer:source];
             }

@@ -978,8 +978,8 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const directPlan=React.useMemo(()=>desktop?directPlaybackPlan(picture,assets,useNative):{layers:[],fallback:''},[desktop,picture,assets,useNative]);
   const liveEligible=desktop&&directEnabled&&(!!directPlan.layers.length||Boolean(picture.titles?.length))&&!directPlan.fallback&&!directFailure;
   // Native audio parameters stay independent from picture routing.
-  const matched=useLiveMatches(directPlan.layers,sequence,timelineFrame?.clip.id,projectId,revision,!useNative&&liveEligible&&editorActive&&!shooting);
-  const nativeRecipe=React.useMemo(()=>useNative&&liveEligible?nativeLiveSegments(directPlan.layers,sequence.fps,sequence.ratio,picture.titles):null,[useNative,liveEligible,directPlan.layers,sequence.fps,sequence.ratio,picture.titles]);
+  const matched=useLiveMatches(directPlan.layers,sequence,timelineFrame?.clip.id,projectId,revision,liveEligible&&editorActive&&!shooting);
+  const nativeRecipe=React.useMemo(()=>useNative&&liveEligible?nativeLiveSegments(matched.layers,sequence.fps,sequence.ratio,picture.titles):null,[useNative,liveEligible,matched.layers,sequence.fps,sequence.ratio,picture.titles]);
   const liveTitles=React.useMemo(()=>JSON.stringify((picture.titles??[]).map(t=>({
     text:t.text,offset:t.offset,duration:t.duration,style:t.style,
     ...(t.fontSize!==undefined?{fontSize:t.fontSize}:{}),
@@ -2303,7 +2303,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       {(['start','end'] as const).map(edge=><label key={edge} className="block text-xs text-neutral-300">Trim {edge}<input aria-label={`Trim ${edge} of ${preview?.name||'clip'}`} className="mt-1 w-full accent-violet-500" disabled={selected.locked} type="range" step={clipSpeed(selected)/sequence.fps}
         min={edge==='start'?0:selected.start+clipSpeed(selected)/sequence.fps} max={edge==='start'?Math.max(0,selected.end-clipSpeed(selected)/sequence.fps):preview?.metadata.duration||selected.end} value={selected[edge]}
         onChange={event=>patch(selected,trimClip(selected,edge,Number(event.target.value),preview?.metadata.duration||selected.end,sequence.fps))}/></label>)}
-      {selectedIndex>0&&preview?.kind==='video'&&<div className="border-t border-neutral-800/80 pt-2 text-xs"><div className="flex items-center justify-between gap-2"><span className="text-neutral-300">Auto Match Previous Clip</span><ToggleSwitch label="Auto Match Previous Clip" disabled={selected.locked} checked={selected.matchPrevious!==false} onChange={matchPrevious=>patch(selected,{matchPrevious})}/></div><span className="mt-1 block text-[11px] text-neutral-500">Applies to Play Timeline and Export when cut frames match.</span></div>}
+      {selectedIndex>0&&preview?.kind==='video'&&(()=>{const matchedLayer=matched.layers.find(l=>l.clip.id===selected.id);const autoPct=matchedLayer?.autoScale&&Math.abs(matchedLayer.autoScale-1)>0.0005?Math.round(matchedLayer.autoScale*1000)/10:null;return <div className="border-t border-neutral-800/80 pt-2 text-xs"><div className="flex items-center justify-between gap-2"><span className="text-neutral-300">Auto Match Previous Clip</span><ToggleSwitch label="Auto Match Previous Clip" disabled={selected.locked} checked={selected.matchPrevious!==false} onChange={matchPrevious=>patch(selected,{matchPrevious})}/></div><span className="mt-1 block text-[11px] text-neutral-500">{autoPct!==null?`Live auto-scale matched: ${autoPct}% (seam aligned with previous clip).`:'Automatically aligns micro-zoom/crop seam with previous clip in Live Preview & Export.'}</span></div>;})()}
     </div>
     {!selectedAudio&&preview&&(preview.kind==='video'||preview.kind==='image')&&(()=>{
       const u=selected.upscale;
