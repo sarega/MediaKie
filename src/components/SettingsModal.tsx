@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import type { AppTheme } from '../types';
 import { jsonRequest } from '../generation/client';
 import { ModelManager } from './ModelManager';
+import { StorageSettingsPanel } from './StorageSettingsPanel';
 interface Props {
     isOpen: boolean;
     autoplayVideos: boolean;
@@ -26,7 +27,7 @@ export function SettingsModal({ isOpen, autoplayVideos, theme, onClose, onSaveSe
         }).catch(()=>{if(!controller.signal.aborted)setVersionStatus('unavailable');});
         return ()=>controller.abort();
     },[isOpen]);
-    const [tab,setTab]=useState<'general'|'models'>('general');
+    const [tab,setTab]=useState<'general'|'storage'|'models'>('general');
     const [config, setConfig] = useState<any>(null);
     const [kie, setKie] = useState('');
     const [hfId, setHfId] = useState('');
@@ -94,9 +95,9 @@ export function SettingsModal({ isOpen, autoplayVideos, theme, onClose, onSaveSe
  <p role="status" className={'mt-1 text-xs '+(versionStatus==='ready'&&serverVersion===appVersion?'text-emerald-300':'text-amber-300')}>{versionStatus==='checking'?'Checking running server…':versionStatus==='unavailable'?'Could not verify server version. The server may need updating.':serverVersion===appVersion?'App and server versions match.':'Version mismatch. Refresh the app or restart the updated server.'}</p>
  </section>
  <div className="mb-4 flex shrink-0 gap-2 border-b border-neutral-800 pb-3" role="group" aria-label="Settings sections">
- {([{id:'general',label:'General & Providers'},{id:'models',label:'Model Manager'}] as const).map(t=><button key={t.id} type="button" aria-pressed={tab===t.id} onClick={()=>setTab(t.id)} className={'rounded-lg px-4 py-2 text-sm '+(tab===t.id?'bg-violet-500/20 text-violet-200':'text-neutral-400 hover:bg-neutral-800')}>{t.label}</button>)}
+ {([{id:'general',label:'General & Providers'},{id:'storage',label:'Storage & Paths'},{id:'models',label:'Model Manager'}] as const).map(t=><button key={t.id} type="button" aria-pressed={tab===t.id} onClick={()=>setTab(t.id)} className={'rounded-lg px-4 py-2 text-sm '+(tab===t.id?'bg-violet-500/20 text-violet-200':'text-neutral-400 hover:bg-neutral-800')}>{t.label}</button>)}
  </div>
- <div className="min-h-0 overflow-y-auto space-y-6 pr-1">{tab==='models'?<ModelManager/>:<>{error && <p role="alert" className="text-red-300">{error}</p>}{!config ? <p className="text-neutral-400">Loading provider settings…</p> : <>
+ <div className="min-h-0 overflow-y-auto space-y-6 pr-1">{tab==='models'?<ModelManager/>:tab==='storage'?<StorageSettingsPanel/>:<>{error && <p role="alert" className="text-red-300">{error}</p>}{!config ? <p className="text-neutral-400">Loading provider settings…</p> : <>
  <section><h3 className="font-semibold mb-3">Providers</h3><p className="text-xs text-neutral-500 mb-4">Secrets are stored on this computer’s server, never returned to the browser. Leave fields empty to retain existing credentials.</p>
  {(['kie', 'higgsfield'] as const).map(id => <div key={id} className="rounded-xl border border-neutral-800 p-4 mb-3"><div className="flex justify-between"><h4>{id === 'kie' ? 'Kie.ai' : 'Higgsfield'}</h4><span className="text-xs text-neutral-400">{config.providers.find((p: any) => p.id === id)?.configured ? 'Credentials configured' : 'Not configured'}</span></div>
  {id === 'kie' ? <label className="block mt-3 text-xs text-neutral-400">API key<input type="password" autoComplete="new-password" className={field} value={kie} onChange={e => setKie(e.target.value)}/></label> : <div className="grid sm:grid-cols-2 gap-3 mt-3"><label className="text-xs text-neutral-400">Key ID<input type="password" autoComplete="new-password" className={field} value={hfId} onChange={e => setHfId(e.target.value)}/></label><label className="text-xs text-neutral-400">Key secret<input type="password" autoComplete="new-password" className={field} value={hfSecret} onChange={e => setHfSecret(e.target.value)}/></label></div>}
@@ -112,6 +113,6 @@ export function SettingsModal({ isOpen, autoplayVideos, theme, onClose, onSaveSe
   {llmConfig.engine==='local'&&<div className="grid sm:grid-cols-2 gap-3"><label className="block text-xs text-neutral-400">Local OpenAI-compatible URL<input className={field} value={llmConfig.localBaseUrl} onChange={e=>setLlmConfig({...llmConfig,localBaseUrl:e.target.value})} placeholder="http://127.0.0.1:11434/v1"/></label><label className="block text-xs text-neutral-400">Local model (e.g. gemma3, qwen2.5)<input className={field} value={llmConfig.localModel} onChange={e=>setLlmConfig({...llmConfig,localModel:e.target.value})} placeholder="gemma3"/></label></div>}
  </section>
  <section className="flex flex-wrap gap-6 text-sm"><label>Theme<select className={field} value={appearance} onChange={e => setAppearance(e.target.value as AppTheme)}><option value="dark">Dark</option><option value="light">Light</option></select></label><div className="flex items-center gap-2"><ToggleSwitch label="Autoplay video results" checked={autoplay} onChange={setAutoplay}/>Autoplay video results</div></section>
- </>}</>}</div><div className="flex shrink-0 justify-end gap-3 mt-5 pt-4 border-t border-neutral-800"><button onClick={onClose} className="px-4 py-2 text-neutral-400">{tab==='models'?'Close':'Cancel'}</button>{tab==='general'&&<button onClick={save} disabled={!config || saving} className="px-4 py-2 bg-violet-600 rounded-lg disabled:opacity-50">{saving ? 'Saving…' : 'Save settings'}</button>}</div>
+ </>}</>}</div><div className="flex shrink-0 justify-end gap-3 mt-5 pt-4 border-t border-neutral-800"><button onClick={onClose} className="px-4 py-2 text-neutral-400">{tab==='general'?'Cancel':'Close'}</button>{tab==='general'&&<button onClick={save} disabled={!config || saving} className="px-4 py-2 bg-violet-600 rounded-lg disabled:opacity-50">{saving ? 'Saving…' : 'Save settings'}</button>}</div>
  </div></div>;
 }

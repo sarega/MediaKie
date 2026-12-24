@@ -26,6 +26,7 @@ import {installPromptEnhancer} from './providers/prompt-enhancer';
 import {installTimelineAgent} from './providers/timeline-agent';
 import {installProductionLibrary} from './providers/production-library';
 import {renderScratch} from './providers/desktop-render-scratch';
+import {installStorageInfo, resolveStoragePaths} from './providers/storage-info';
 import {installProductionExport} from './providers/production-export';
 
 const desktop=process.env.MEDIAKIE_DESKTOP==='1';
@@ -212,10 +213,11 @@ async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT || 3000);
   const desktopReady=desktop?installDesktopSession(app,PORT):undefined;
-  const dataDir = path.join(process.cwd(), 'data');
+  const storagePaths = resolveStoragePaths(process.cwd(), process.env.MEDIAKIE_CACHE_DIR);
+  const dataDir = storagePaths.dataDir;
   const legacyLibraryDir = path.join(dataDir, 'library');
   const legacyHistoryPath = path.join(dataDir, 'history.json');
-  const projectsDir = path.join(dataDir, 'projects');
+  const projectsDir = storagePaths.projectsDir;
   const defaultProjectId = 'default';
 
   const getProjectDir = (projectId: string) => path.join(projectsDir, projectId);
@@ -458,7 +460,12 @@ async function startServer() {
   const libraryErrors = (handler: (req: any, res: any) => Promise<any>) => (req: any, res: any) => {
     handler(req, res).catch((error: any) => res.status(error.status || 500).json({error: error.message || 'Unable to update project library'}));
   };
-  installProductionExport(app, {scratch:desktop?await renderScratch(process.cwd()):undefined,cacheDir:path.join(process.cwd(),'.render-preview-cache'),projectId:safeProjectId,libraryDir:getProjectLibraryDir,libraryUrl:libraryUrlFor,resolveFile:resolveLocalLibraryFile,lock:withHistoryWrite,reconcile:productionLibrary.reconcile,write:productionLibrary.write});
+  const scratchSession = desktop
+    ? await renderScratch(storagePaths.customCacheDir || process.cwd())
+    : undefined;
+  storagePaths.activeScratchSession = scratchSession;
+  installStorageInfo(app, storagePaths);
+  installProductionExport(app, {scratch:scratchSession,cacheDir:storagePaths.previewCacheDir,projectId:safeProjectId,libraryDir:getProjectLibraryDir,libraryUrl:libraryUrlFor,resolveFile:resolveLocalLibraryFile,lock:withHistoryWrite,reconcile:productionLibrary.reconcile,write:productionLibrary.write});
 
   installArchives(app,{
     dataDir,lock:withHistoryWrite,reconcile:productionLibrary.reconcile,
@@ -518,8 +525,8 @@ async function startServer() {
 
   const metrics=desktop&&process.env.MK_TILE_METRICS==='1'?tileMetrics():undefined;
   if(metrics)app.get('/api/desktop/filmstrip-metrics',(_req,res)=>{res.setHeader('Cache-Control','no-store');res.json(metrics);});
-  if(desktop)installRetime(app,dataDir,resolveLocalLibraryFile);
-  const thumbnailFor = createThumbnailer(path.join(dataDir, 'thumbnails'),metrics);
+  if(desktop)installRetime(app,storagePaths.customCacheDir || dataDir,resolveLocalLibraryFile);
+  const thumbnailFor = createThumbnailer(storagePaths.thumbnailsDir,metrics);
   if(desktop)app.post('/api/desktop/filmstrip',async(req,res)=>{
     const {url,times}=req.body??{};
     if(typeof url!=='string'||!Array.isArray(times)||!times.length||times.length>48||
@@ -529,7 +536,7 @@ async function startServer() {
     await Promise.allSettled(times.map(time=>thumbnailFor(source,time,'frame',()=>!res.destroyed)));
     res.sendStatus(204);
   });
-  const analyzeScenes = createSceneAnalyzer(path.join(dataDir, 'scene-analysis'));
+  const analyzeScenes = createSceneAnalyzer(storagePaths.sceneAnalysisDir);
   app.get('/api/media/thumbnail', async (req, res) => {
     const url = typeof req.query.url === 'string' ? req.query.url : '';
     const projectId = url.match(/^\/projects\/([^/]+)\/library\//)?.[1] || defaultProjectId;

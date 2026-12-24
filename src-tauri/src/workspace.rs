@@ -168,6 +168,44 @@ pub fn first_run(home: &Path, runtime: &Path) -> io::Result<bool> {
     }
 }
 
+pub fn choose_initial_workspace(default_new_workspace: &Path) -> Option<PathBuf> {
+    let answer = MessageDialog::new()
+        .set_title("Welcome to Kai Media Studio")
+        .set_description(format!(
+            "Choose where to store your projects and media library.\n\n• Choose Folder… — pick any folder on your Mac or external drive (create a new folder or open an existing Kai Media Studio workspace directly).\n• Use Default — use {}.\n\nYou can change both Workspace and Cache folders anytime in Settings → Storage & Paths.",
+            default_new_workspace.display()
+        ))
+        .set_buttons(MessageButtons::YesNoCancelCustom(
+            "Choose Folder…".into(),
+            "Use Default".into(),
+            "Quit".into(),
+        ))
+        .show();
+    match answer {
+        MessageDialogResult::Custom(ref label) if label == "Choose Folder…" => {
+            let mut dialog = FileDialog::new().set_title("Choose Kai Media Studio Workspace Folder");
+            if let Some(parent) = default_new_workspace.parent().filter(|p| p.is_dir()) {
+                dialog = dialog.set_directory(parent);
+            }
+            let picked = dialog.pick_folder()?;
+            let (normalized, _) = super::storage::normalize_workspace_dir(&picked);
+            Some(normalized)
+        }
+        MessageDialogResult::Yes => {
+            let picked = FileDialog::new()
+                .set_title("Choose Kai Media Studio Workspace Folder")
+                .pick_folder()?;
+            let (normalized, _) = super::storage::normalize_workspace_dir(&picked);
+            Some(normalized)
+        }
+        MessageDialogResult::Custom(ref label) if label == "Use Default" => {
+            Some(default_new_workspace.to_path_buf())
+        }
+        MessageDialogResult::No => Some(default_new_workspace.to_path_buf()),
+        _ => None,
+    }
+}
+
 pub fn report(error: &io::Error) {
     MessageDialog::new()
         .set_level(MessageLevel::Error)

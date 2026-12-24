@@ -8,6 +8,8 @@ use std::{
 
 pub struct Surface {
     pub data: PathBuf,
+    pub audio_cache: PathBuf,
+    pub render_scratch: PathBuf,
     pub smoke: bool,
     pub owner: Mutex<String>,
 }
@@ -156,7 +158,7 @@ fn validate_titles(titles: &Value) -> Result<(), String> {
     Ok(())
 }
 
-fn media(root: &Path, url: &str) -> Result<PathBuf, String> {
+fn media(root: &Path, scratch_root: &Path, url: &str) -> Result<PathBuf, String> {
     let parts: Vec<_> = url.split('/').collect();
     let (dir, file) = match parts.as_slice() {
         ["", "library", file] => (root.join("projects/default/library"), file),
@@ -178,11 +180,7 @@ fn media(root: &Path, url: &str) -> Result<PathBuf, String> {
                 id.len() == 6 && id.bytes().all(|b| b.is_ascii_alphanumeric())
             }) =>
         {
-            let scratch = root
-                .parent()
-                .ok_or("Invalid preview workspace")?
-                .join(".render-scratch")
-                .join(session);
+            let scratch = scratch_root.join(session);
             let marker = scratch.join(".kai-render-v1");
             if marker.canonicalize().ok().as_ref() != Some(&marker)
                 || std::fs::read_to_string(&marker).ok().as_deref() != Some(*session)
@@ -280,7 +278,7 @@ pub fn monitor(
                         if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
                             return Err("Invalid stem key".into());
                         }
-                        let path = state.data.join("desktop-audio").join(key);
+                        let path = state.audio_cache.join(key);
                         if !path.is_file() || path.canonicalize().ok().as_ref() != Some(&path) {
                             return Err("Missing stem".into());
                         }
@@ -356,7 +354,10 @@ pub fn monitor(
                     validate_style(style)?;
                 }
                 if !resolved.contains_key(&c.url) {
-                    resolved.insert(c.url.clone(), media(&state.data, &c.url)?);
+                    resolved.insert(
+                        c.url.clone(),
+                        media(&state.data, &state.render_scratch, &c.url)?,
+                    );
                 }
                 let file = &resolved[&c.url];
                 let audio = if let Some(key) = c.retimed {
@@ -364,7 +365,7 @@ pub fn monitor(
                     if stem.len() != 64 || !stem.bytes().all(|b| b.is_ascii_hexdigit()) {
                         return Err("Invalid audio key".into());
                     }
-                    let path = state.data.join("desktop-audio").join(key);
+                    let path = state.audio_cache.join(key);
                     if !path.is_file() || path.canonicalize().ok().as_ref() != Some(&path) {
                         return Err("Missing cached audio".into());
                     }
@@ -518,21 +519,22 @@ mod tests {
             .join(format!("mediakie-preview-{}-{stamp}", std::process::id()));
         let data = home.join("data");
         let session = "session-01234567-89ab-cdef-0123-456789abcdef";
-        let scratch = home.join(".render-scratch").join(session);
+        let scratch_root = home.join(".render-scratch");
+        let scratch = scratch_root.join(session);
         let preview = scratch.join("studio-preview-AbC123");
         fs::create_dir_all(&data).unwrap();
         fs::create_dir_all(&preview).unwrap();
         let file = preview.join("preview.mp4");
         let url = format!("/desktop-preview/{session}/studio-preview-AbC123/preview.mp4");
         fs::write(&file, b"fixture").unwrap();
-        assert!(media(&data, &url).is_err());
+        assert!(media(&data, &scratch_root, &url).is_err());
         fs::write(scratch.join(".kai-render-v1"), session).unwrap();
-        assert_eq!(media(&data, &url).unwrap(), file);
-        assert!(media(&data, &url.replace("preview.mp4", "clip-0.mp4")).is_err());
-        assert!(media(&data, &url.replace("studio-preview-AbC123", "..")).is_err());
+        assert_eq!(media(&data, &scratch_root, &url).unwrap(), file);
+        assert!(media(&data, &scratch_root, &url.replace("preview.mp4", "clip-0.mp4")).is_err());
+        assert!(media(&data, &scratch_root, &url.replace("studio-preview-AbC123", "..")).is_err());
         fs::remove_file(&file).unwrap();
         symlink(scratch.join(".kai-render-v1"), &file).unwrap();
-        assert!(media(&data, &url).is_err());
+        assert!(media(&data, &scratch_root, &url).is_err());
         fs::remove_dir_all(&home).unwrap();
     }
 }

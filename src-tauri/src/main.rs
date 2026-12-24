@@ -7,7 +7,10 @@ use std::{
     io::{self, BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{mpsc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Mutex,
+    },
     thread,
     time::Duration,
 };
@@ -15,10 +18,12 @@ use tauri::{webview::NewWindowResponse, Manager, WebviewUrl, WebviewWindowBuilde
 
 #[cfg(target_os = "macos")]
 mod monitor;
+mod storage;
 #[cfg(target_os = "macos")]
 mod tray;
 mod workspace;
 const PORT: u16 = 48361;
+pub(crate) static RESTARTING: AtomicBool = AtomicBool::new(false);
 fn executable(runtime: &Path, name: &str) -> PathBuf {
     runtime.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
 }
@@ -54,7 +59,13 @@ fn lock_home(home: &Path) -> io::Result<File> {
         .map_err(|_| io::Error::other("This Kai Media Studio workspace is already open. Close the other copy and reopen the app."))?;
     Ok(lock)
 }
-fn launch(runtime: &Path, home: &Path, port: u16, lock: File) -> io::Result<(Service, String)> {
+fn launch(
+    runtime: &Path,
+    home: &Path,
+    cache_dir: Option<&Path>,
+    port: u16,
+    lock: File,
+) -> io::Result<(Service, String)> {
     let mut command = Command::new(executable(runtime, "node"));
     command
         .arg(runtime.join("server.cjs"))
@@ -70,6 +81,12 @@ fn launch(runtime: &Path, home: &Path, port: u16, lock: File) -> io::Result<(Ser
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
+    if let Some(cache) = cache_dir {
+        fs::create_dir_all(cache)?;
+        command.env("MEDIAKIE_CACHE_DIR", cache);
+    } else {
+        command.env_remove("MEDIAKIE_CACHE_DIR");
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -105,6 +122,226 @@ fn launch(runtime: &Path, home: &Path, port: u16, lock: File) -> io::Result<(Ser
 
 #[derive(Default)]
 struct PreviewFullscreen(Mutex<bool>);
+
+struct AppStorageState {
+    config_dir: PathBuf,
+    active_workspace: PathBuf,
+    active_cache: Option<PathBuf>,
+    default_new_workspace: PathBuf,
+}
+
+fn expand_tilde(app: &tauri::AppHandle, raw: &str) -> PathBuf {
+    let trimmed = raw.trim();
+    if trimmed == "~" {
+        if let Ok(home) = app.path().home_dir() {
+            return home;
+        }
+    } else if let Some(rest) = trimmed.strip_prefix("~/") {
+        if let Ok(home) = app.path().home_dir() {
+            return home.join(rest);
+        }
+    }
+    PathBuf::from(trimmed)
+}
+
+fn default_new_workspace_dir(app: &tauri::AppHandle, config_dir: &Path) -> PathBuf {
+    if let Ok(home) = app.path().home_dir() {
+        let movies = home.join("Movies");
+        if movies.is_dir() {
+            return movies.join("Kai Media Studio");
+        }
+        let documents = home.join("Documents");
+        if documents.is_dir() {
+            return documents.join("Kai Media Studio");
+        }
+        return home.join("Kai Media Studio");
+    }
+    config_dir.to_path_buf()
+}
+
+#[tauri::command]
+fn get_storage_config(state: tauri::State<AppStorageState>) -> Result<serde_json::Value, String> {
+    let saved = storage::load(&state.config_dir);
+    let active_ws = state.active_workspace.to_string_lossy().into_owned();
+    let active_cache = state
+        .active_cache
+        .as_ref()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let saved_ws = saved.workspace_dir.unwrap_or_else(|| active_ws.clone());
+    let saved_cache = saved.cache_dir.unwrap_or_default();
+    let restart_pending = saved_ws != active_ws || saved_cache != active_cache;
+    Ok(serde_json::json!({
+        "configDir": state.config_dir.to_string_lossy(),
+        "activeWorkspaceDir": active_ws,
+        "activeCacheDir": active_cache,
+        "savedWorkspaceDir": saved_ws,
+        "savedCacheDir": saved_cache,
+        "defaultNewWorkspaceDir": state.default_new_workspace.to_string_lossy(),
+        "isUsingApplicationSupport": state.active_workspace == state.config_dir,
+        "restartPending": restart_pending,
+    }))
+}
+
+#[tauri::command]
+async fn pick_folder(
+    app: tauri::AppHandle,
+    title: Option<String>,
+    default_path: Option<String>,
+) -> Result<Option<String>, String> {
+    let resolved_default = default_path
+        .as_deref()
+        .map(|raw| expand_tilde(&app, raw))
+        .filter(|p| p.is_dir());
+    let (tx, rx) = mpsc::channel();
+    let dialog_title = title.unwrap_or_else(|| "Choose Folder".into());
+    app.run_on_main_thread(move || {
+        let mut dialog = rfd::FileDialog::new().set_title(&dialog_title);
+        if let Some(dir) = resolved_default {
+            dialog = dialog.set_directory(dir);
+        }
+        let picked = dialog
+            .pick_folder()
+            .map(|p| p.to_string_lossy().into_owned());
+        let _ = tx.send(picked);
+    })
+    .map_err(|e| e.to_string())?;
+    rx.recv().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn inspect_workspace_folder(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<storage::FolderInspection, String> {
+    let expanded = expand_tilde(&app, &path);
+    Ok(storage::inspect_folder(&expanded))
+}
+
+#[tauri::command]
+fn open_folder(
+    app: tauri::AppHandle,
+    state: tauri::State<AppStorageState>,
+    path: String,
+) -> Result<(), String> {
+    let target = expand_tilde(&app, &path);
+    if !target.exists()
+        && (target == state.active_workspace
+            || state.active_cache.as_ref().is_some_and(|c| c == &target))
+    {
+        fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+    }
+    if !target.is_dir() {
+        return Err(format!("Folder does not exist: {}", target.display()));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("/usr/bin/open")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("explorer.exe")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        Command::new("xdg-open")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn save_storage_config(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppStorageState>,
+    workspace_dir: String,
+    cache_dir: Option<String>,
+    copy_existing: bool,
+) -> Result<serde_json::Value, String> {
+    let raw_ws = workspace_dir.trim();
+    if raw_ws.is_empty() {
+        return Err("Workspace folder path is required.".into());
+    }
+    let expanded_ws = expand_tilde(&app, raw_ws);
+    if !expanded_ws.is_absolute() {
+        return Err("Workspace folder must be an absolute path.".into());
+    }
+    let (target_ws, adjusted_from_data) = storage::normalize_workspace_dir(&expanded_ws);
+
+    let target_cache = cache_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|raw| expand_tilde(&app, raw));
+    if let Some(ref c) = target_cache {
+        if !c.is_absolute() {
+            return Err("Cache folder must be an absolute path.".into());
+        }
+    }
+
+    let config_dir = state.config_dir.clone();
+    let active_workspace = state.active_workspace.clone();
+    let active_cache = state.active_cache.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        fs::create_dir_all(&target_ws)
+            .map_err(|e| format!("Cannot access workspace folder {}: {e}", target_ws.display()))?;
+        if let Some(ref c) = target_cache {
+            fs::create_dir_all(c)
+                .map_err(|e| format!("Cannot access cache folder {}: {e}", c.display()))?;
+        }
+        let copy_summary = if target_ws != active_workspace {
+            storage::copy_workspace_data(&active_workspace, &target_ws, copy_existing)
+                .map_err(|e| format!("Failed to copy workspace data: {e}"))?
+        } else {
+            storage::CopySummary::default()
+        };
+
+        let next_cfg = storage::StorageConfig {
+            workspace_dir: Some(target_ws.to_string_lossy().into_owned()),
+            cache_dir: target_cache
+                .as_ref()
+                .map(|c| c.to_string_lossy().into_owned()),
+            configured: true,
+        };
+        storage::save(&config_dir, &next_cfg)
+            .map_err(|e| format!("Failed to save storage configuration: {e}"))?;
+
+        let restart_required = target_ws != active_workspace || target_cache != active_cache;
+        Ok(serde_json::json!({
+            "ok": true,
+            "workspaceDir": target_ws.to_string_lossy(),
+            "cacheDir": target_cache.as_ref().map(|c| c.to_string_lossy().into_owned()).unwrap_or_default(),
+            "adjustedFromDataDir": adjusted_from_data,
+            "copiedProjects": copy_summary.copied_projects,
+            "copiedSettings": copy_summary.copied_settings,
+            "filesCopied": copy_summary.files_copied,
+            "bytesCopied": copy_summary.bytes_copied,
+            "restartRequired": restart_required,
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn restart_app(app: tauri::AppHandle) -> Result<(), String> {
+    RESTARTING.store(true, Ordering::SeqCst);
+    if let Some(state) = app.try_state::<Mutex<Option<Service>>>() {
+        if let Ok(mut guard) = state.lock() {
+            guard.take();
+        }
+    }
+    app.restart();
+}
 
 #[tauri::command]
 fn preview_fullscreen(
@@ -241,10 +478,24 @@ fn main() {
     #[cfg(target_os = "macos")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         monitor::monitor,
-        preview_fullscreen
+        preview_fullscreen,
+        get_storage_config,
+        pick_folder,
+        inspect_workspace_folder,
+        open_folder,
+        save_storage_config,
+        restart_app
     ]);
     #[cfg(not(target_os = "macos"))]
-    let builder = builder.invoke_handler(tauri::generate_handler![preview_fullscreen]);
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        preview_fullscreen,
+        get_storage_config,
+        pick_folder,
+        inspect_workspace_folder,
+        open_folder,
+        save_storage_config,
+        restart_app
+    ]);
     let app = builder
         .setup(move |app| {
             let bundled = app
@@ -267,17 +518,78 @@ fn main() {
             } else {
                 bundled
             };
-            let home = if smoke {
+            let config_dir = app.path().app_data_dir()?;
+            let default_new_workspace = default_new_workspace_dir(app.handle(), &config_dir);
+            let is_cli_import = std::env::args_os().any(|arg| arg == "--import-data");
+            let (mut home, mut cache_dir) = if smoke {
                 fs::create_dir_all(&workspace)?;
                 let handle = app.handle().clone();
                 thread::spawn(move || {
                     thread::sleep(Duration::from_secs(if endurance { 2100 } else { 300 }));
                     handle.exit(2);
                 });
-                workspace
+                (workspace, None)
             } else {
-                app.path().app_data_dir()?
+                let resolved = storage::resolve_startup_paths(&config_dir, &default_new_workspace);
+                if resolved.needs_first_run && !is_cli_import {
+                    let Some(chosen) = workspace::choose_initial_workspace(&default_new_workspace)
+                    else {
+                        std::process::exit(0);
+                    };
+                    let _ = storage::save(
+                        &config_dir,
+                        &storage::StorageConfig {
+                            workspace_dir: Some(chosen.to_string_lossy().into_owned()),
+                            cache_dir: None,
+                            configured: true,
+                        },
+                    );
+                    (chosen, None)
+                } else {
+                    (resolved.workspace_dir, resolved.cache_dir)
+                }
             };
+            // If a custom folder (e.g. external drive) is disconnected, let the user pick another folder instead of failing cryptically.
+            if !smoke && !is_cli_import && fs::create_dir_all(&home).is_err() {
+                let retry_pick = rfd::MessageDialog::new()
+                    .set_level(rfd::MessageLevel::Warning)
+                    .set_title("Workspace Folder Unavailable")
+                    .set_description(format!(
+                        "Could not open workspace folder:\n{}\n\nIf it is on an external drive, reconnect the drive and relaunch, or choose OK to pick another folder.",
+                        home.display()
+                    ))
+                    .set_buttons(rfd::MessageButtons::OkCancel)
+                    .show()
+                    == rfd::MessageDialogResult::Ok;
+                if retry_pick {
+                    if let Some(picked) = rfd::FileDialog::new()
+                        .set_title("Choose Kai Media Studio Workspace Folder")
+                        .pick_folder()
+                    {
+                        let (normalized, _) = storage::normalize_workspace_dir(&picked);
+                        home = normalized;
+                        let _ = storage::save(
+                            &config_dir,
+                            &storage::StorageConfig {
+                                workspace_dir: Some(home.to_string_lossy().into_owned()),
+                                cache_dir: cache_dir
+                                    .as_ref()
+                                    .map(|c| c.to_string_lossy().into_owned()),
+                                configured: true,
+                            },
+                        );
+                    } else {
+                        std::process::exit(0);
+                    }
+                } else {
+                    std::process::exit(0);
+                }
+            }
+            if let Some(ref c) = cache_dir {
+                if fs::create_dir_all(c).is_err() {
+                    cache_dir = None;
+                }
+            }
             let lock = lock_home(&home).unwrap_or_else(|err| {
                 if !smoke {
                     workspace::report(&err);
@@ -298,7 +610,7 @@ fn main() {
                 }
                 std::process::exit(if result.is_ok() { 0 } else { 1 });
             }
-            if !smoke || smoke_first_run {
+            if smoke_first_run {
                 match workspace::first_run(&home, &runtime) {
                     Ok(true) => {}
                     Ok(false) => std::process::exit(0),
@@ -308,21 +620,50 @@ fn main() {
                     }
                 }
             }
-            let (service, key) = launch(&runtime, &home, port, lock).inspect_err(|error| {
-                if !smoke {
-                    workspace::report(error);
-                }
-            })?;
+            let (service, key) =
+                launch(&runtime, &home, cache_dir.as_deref(), port, lock).inspect_err(|error| {
+                    if !smoke {
+                        workspace::report(error);
+                    }
+                })?;
+            let canon_home = home.canonicalize()?;
+            let canon_data = canon_home.join("data");
+            let canon_cache = cache_dir
+                .as_ref()
+                .and_then(|c| c.canonicalize().ok());
             #[cfg(target_os = "macos")]
             app.manage(monitor::Surface {
                 smoke,
-                data: home.canonicalize()?.join("data"),
+                audio_cache: canon_cache
+                    .as_ref()
+                    .map(|c| c.join("desktop-audio"))
+                    .unwrap_or_else(|| canon_data.join("desktop-audio")),
+                render_scratch: canon_cache
+                    .as_ref()
+                    .map(|c| c.join(".render-scratch"))
+                    .unwrap_or_else(|| canon_home.join(".render-scratch")),
+                data: canon_data,
                 owner: Mutex::new(String::new()),
+            });
+            app.manage(AppStorageState {
+                config_dir: config_dir.clone(),
+                active_workspace: home.clone(),
+                active_cache: cache_dir.clone(),
+                default_new_workspace,
             });
             app.manage(Mutex::new(Some(service)));
             #[cfg(target_os = "macos")]
             if !smoke || std::env::args_os().any(|s| s == "--server-only") {
-                return tray::setup(app.handle(), runtime, home, key, port, smoke);
+                return tray::setup(
+                    app.handle(),
+                    runtime,
+                    home,
+                    config_dir,
+                    cache_dir,
+                    key,
+                    port,
+                    smoke,
+                );
             }
             studio(app.handle(), port, key, smoke)?;
             Ok(())
@@ -364,7 +705,7 @@ mod tests {
             .port();
         let lock = lock_home(&dir).unwrap();
         assert!(workspace::prepare(&dir, &runtime, || workspace::Choice::Empty).unwrap());
-        let (mut service, key) = launch(&runtime, &dir, port, lock).unwrap();
+        let (mut service, key) = launch(&runtime, &dir, None, port, lock).unwrap();
         assert!(lock_home(&dir).is_err());
         let request = |path: &str, cookie: &str| {
             let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -439,7 +780,7 @@ mod tests {
         let copy_file = dest.join("data/projects/default/project.json");
         let original = fs::read(source.join("projects/default/project.json")).unwrap();
         assert_eq!(fs::read(&copy_file).unwrap(), original);
-        let (reopened, _) = launch(&runtime, &dest, port, lock).unwrap();
+        let (reopened, _) = launch(&runtime, &dest, None, port, lock).unwrap();
         drop(reopened);
         fs::write(copy_file, b"independent").unwrap();
         assert_eq!(

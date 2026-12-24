@@ -12,6 +12,8 @@ struct Panel {
     port: u16,
     runtime: PathBuf,
     home: PathBuf,
+    config_dir: PathBuf,
+    cache_dir: Option<PathBuf>,
     login: PathBuf,
     key: Mutex<Option<String>>,
     keep: CheckMenuItem<tauri::Wry>,
@@ -87,7 +89,9 @@ fn refresh(a: &AppHandle) -> ResultT {
     p.lan.set_enabled(running)?;
     p.lan.set_checked(lan)?;
     p.copy.set_enabled(lan)?;
-    p.keep.set_checked(p.home.join("keep-server").exists())?;
+    p.keep.set_checked(
+        p.config_dir.join("keep-server").exists() || p.home.join("keep-server").exists(),
+    )?;
     p.auto.set_checked(p.login.exists())?;
     Ok(())
 }
@@ -96,7 +100,13 @@ fn start(a: &AppHandle) -> ResultT {
     let state = a.state::<Server>();
     let mut guard = state.lock().unwrap();
     if guard.is_none() {
-        let (s, key) = launch(&p.runtime, &p.home, p.port, lock_home(&p.home)?)?;
+        let (s, key) = launch(
+            &p.runtime,
+            &p.home,
+            p.cache_dir.as_deref(),
+            p.port,
+            lock_home(&p.home)?,
+        )?;
         *guard = Some(s);
         *p.key.lock().unwrap() = Some(key);
     }
@@ -198,11 +208,14 @@ fn action(a: &AppHandle, id: &str) -> ResultT {
                 .spawn()?;
         }
         "keep" => {
-            let flag = p.home.join("keep-server");
+            let flag = p.config_dir.join("keep-server");
+            let legacy = p.home.join("keep-server");
             if p.keep.is_checked()? {
+                fs::create_dir_all(&p.config_dir)?;
                 fs::write(flag, b"1")?
             } else {
-                fs::remove_file(flag)?
+                let _ = fs::remove_file(flag);
+                let _ = fs::remove_file(legacy);
             }
         }
         "login" => login(&p.login, p.auto.is_checked()?)?,
@@ -258,6 +271,8 @@ pub fn setup(
     a: &AppHandle,
     runtime: PathBuf,
     home: PathBuf,
+    config_dir: PathBuf,
+    cache_dir: Option<PathBuf>,
     key: String,
     port: u16,
     smoke: bool,
@@ -269,6 +284,8 @@ pub fn setup(
         port,
         runtime,
         home,
+        config_dir,
+        cache_dir,
         key: Mutex::new(Some(key)),
         login: a
             .path()
@@ -372,6 +389,9 @@ pub fn event(a: &AppHandle, e: &RunEvent) {
         RunEvent::ExitRequested {
             api, code: None, ..
         } => {
+            if RESTARTING.load(std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
             if a.state::<Server>().lock().unwrap().is_none() {
                 api.prevent_exit();
             } else if p.keep.is_checked().unwrap_or(false) {
