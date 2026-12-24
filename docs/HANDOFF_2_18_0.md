@@ -18,6 +18,7 @@
 | **2.18.0** | **Multi-Engine Prompt Enhancer + Phase C1/C2** | Opt-in Prompt Enhancer (`providers/prompt-enhancer.ts`, `SettingsModal.tsx`, `ShootingDirectorPanel.tsx`) switching between **Kie · DeepSeek** (`deepseek-v4-1-flash`), **Kie · Gemini Flash** (`gemini-3-8-flash`), and **Local Ollama / LM Studio** (default `gemma3`) with **Refusal Guard** + Manual Prompt Override/Reset (`S09`). Phase C1 Fit-to-Gap (`planFitToGapDuration`, `applyFitToGap`) and C2 Animatic/Hybrid Playback + Export Isolation (`src/models/shootingPhaseC.ts`, `scripts/check-prompt-and-phase-c.ts`). |
 | **2.18.1** | **Whole-Second Gap Snapping** | Default 1s snap for V1 gap dragging (hold `Option` for sub-second precision), Shooting Mode `1s Snap / Fine 0.1s` toggle, and wired `applyFitToGap` directly into `SequenceEditor` Fill-Gap. |
 | **2.19.0** | **Pro-NLE Ripple Insert/Close Gap** | Added **`+ Gap`** (`insertGapAtPlayhead`) and **`Close Gap (Ripple)`** (`rippleCloseGap`) across V1, Overlays, Titles, Audio (A1–A16), Markers & Shooting Tracks in 1 Undo while skipping 🔒 Locked tracks (e.g. BGM), plus track-lock-aware `Select →` (`scripts/check-ripple-gap.ts`). |
+| **2.20.0** | **Pro-NLE Long-Take Feel (Group 1)** | Added **`J/K/L` Shuttle (1×–4×)**, **`Q/W` Ripple Trim Head/Tail** (`rippleTrimClipAtPlayhead`), **`I/O` Loop Range (`Opt+X` clear)**, **`Shift+←/→` (±10f)** with Thai layout fallback, and **Cursor-Anchored Pinch / `Opt+Scroll` Zoom + `Shift+Scroll` Pan** (`editorShortcuts.ts`, `SequenceEditor.tsx`). |
 
 ---
 

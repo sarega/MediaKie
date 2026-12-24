@@ -43,7 +43,7 @@ import {readMediaMetadata} from '../models/mediaMetadata';
 import {RevealInFinder} from './RevealInFinder';
 import type {GenerationLog} from '../types';
 import {TimelineGeneratePanel} from './TimelineGeneratePanel';
-import {activeTitlesAt,audioTrackCountFor,audioTrackIndex,clipDuration,clipMotionTransformAt,clipOpacityAt,clipSpeed,clipSourceTime,clipFlipTransform,clipTransformAt,computeMultiMoveMinDelta,expandLinkedSelection,exportTitlesToSrt,findSnapTime,insertClipAtPlayhead,insertClipIntoGap,insertGapAtPlayhead,isTrackAudible,linkClips,moveSelectedClips,moveV1ClipOffset,overlayFrameAt,overlayFramesAt,overlayTrackCountFor,overlayTrackIndex,removeTransformKeyframeAt,rippleCloseGap,selectClipsFromTime,sequenceDuration,sequenceGaps,sequenceLayout,sequenceFrameAt,sequenceTransitionAt,timelineTotalDuration,trimClip,splitSequence,timelineTimecode,timelineRuler,preservesLockedClips,timelineFilmstrip,sequenceSceneMarkers,underlayTrackCountFor,unlinkClips,upsertTransformKeyframe,videoTrackKey,type TimelineGap} from '../models/sequence';
+import {activeTitlesAt,audioTrackCountFor,audioTrackIndex,clipDuration,clipMotionTransformAt,clipOpacityAt,clipSpeed,clipSourceTime,clipFlipTransform,clipTransformAt,computeMultiMoveMinDelta,expandLinkedSelection,exportTitlesToSrt,findSnapTime,insertClipAtPlayhead,insertClipIntoGap,insertGapAtPlayhead,isTrackAudible,linkClips,moveSelectedClips,moveV1ClipOffset,overlayFrameAt,overlayFramesAt,overlayTrackCountFor,overlayTrackIndex,removeTransformKeyframeAt,rippleCloseGap,rippleTrimClipAtPlayhead,selectClipsFromTime,sequenceDuration,sequenceGaps,sequenceLayout,sequenceFrameAt,sequenceTransitionAt,timelineTotalDuration,trimClip,splitSequence,timelineTimecode,timelineRuler,preservesLockedClips,timelineFilmstrip,sequenceSceneMarkers,underlayTrackCountFor,unlinkClips,upsertTransformKeyframe,videoTrackKey,type TimelineGap} from '../models/sequence';
 import {applyFitToGap} from '../models/shootingPhaseC';
 import type {TimelineGenJob} from '../models/timelineGenerate';
 import {
@@ -540,7 +540,97 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const [gapPopoverOpen, setGapPopoverOpen] = useState(false);
   const [gapInsertSec, setGapInsertSec] = useState(5);
   const [gapSplitCrossing, setGapSplitCrossing] = useState(true);
+  const [shuttleSpeed, setShuttleSpeed] = useState<number>(0);
+  const [inPoint, setInPoint] = useState<number | null>(null);
+  const [outPoint, setOutPoint] = useState<number | null>(null);
+  const [loopInOut, setLoopInOut] = useState(true);
+  const playheadRef = useRef(0);
+  playheadRef.current = playhead;
   const selectedGap: TimelineGap | null = selectedGapId ? v1Gaps.find(g => g.id === selectedGapId) || null : null;
+
+  // J / K / L Shuttle driver (handles reverse -1×/-2×/-4× and fast-forward 2×/4× smoothly)
+  useEffect(() => {
+    if (shuttleSpeed === 0 || shuttleSpeed === 1) return;
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      const cur = playheadRef.current;
+      let next = cur + dt * shuttleSpeed;
+      const hasLoop = loopInOut && inPoint !== null && outPoint !== null && outPoint > inPoint + 0.05;
+      if (hasLoop && shuttleSpeed > 0 && next >= outPoint!) {
+        next = inPoint!;
+      } else if (hasLoop && shuttleSpeed < 0 && next <= inPoint!) {
+        next = outPoint!;
+      } else if (next <= 0) {
+        seek(0, true);
+        setShuttleSpeed(0);
+        return;
+      } else if (next >= duration) {
+        seek(duration, true);
+        setShuttleSpeed(0);
+        return;
+      }
+      seek(next, true);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [shuttleSpeed, duration, inPoint, outPoint, loopInOut]);
+
+  // Loop normal 1× playback within [In, Out] range when both are marked
+  useEffect(() => {
+    if (!playing || !loopInOut || inPoint === null || outPoint === null || outPoint <= inPoint + 0.05) return;
+    if (playhead >= outPoint - 0.5 / sequence.fps) {
+      seek(inPoint, true);
+    }
+  }, [playhead, playing, loopInOut, inPoint, outPoint, sequence.fps]);
+
+  const stopShuttle = () => setShuttleSpeed(0);
+  const stepShuttle = (dir: -1 | 1) => {
+    if (dir === 1) {
+      if (shuttleSpeed === 0) {
+        setShuttleSpeed(1);
+        if (!playing) void playTimeline();
+      } else if (shuttleSpeed < 0) {
+        const next = shuttleSpeed === -4 ? -2 : shuttleSpeed === -2 ? -1 : 0;
+        setShuttleSpeed(next);
+      } else {
+        player.current?.pause();
+        setPlaying(false);
+        setShuttleSpeed(shuttleSpeed === 1 ? 2 : 4);
+      }
+    } else {
+      player.current?.pause();
+      setPlaying(false);
+      if (shuttleSpeed > 1) {
+        const next = shuttleSpeed === 4 ? 2 : 1;
+        setShuttleSpeed(next);
+        if (next === 1) void playTimeline();
+      } else if (shuttleSpeed === 1) {
+        setShuttleSpeed(0);
+      } else {
+        setShuttleSpeed(shuttleSpeed === 0 ? -1 : shuttleSpeed === -1 ? -2 : -4);
+      }
+    }
+  };
+
+  const runRippleTrim = (edge: 'head' | 'tail') => {
+    stopShuttle();
+    player.current?.pause();
+    setPlaying(false);
+    const res = rippleTrimClipAtPlayhead(sequence, playhead, edge);
+    if (!res.ok) {
+      if (res.reason) setEditNotice(res.reason);
+      return;
+    }
+    if (!commit(res.sequence)) return;
+    seek(res.newPlayhead, true);
+    setEditNotice(
+      `Ripple trimmed ${edge} (${res.trimmedSec.toFixed(2)}s)${res.skippedLockedCount ? ` · ${res.skippedLockedCount} locked track stayed put` : ''}.`,
+    );
+  };
 
   const runInsertGapAtPlayhead = (seconds: number, openAiFill = false) => {
     const res = insertGapAtPlayhead(sequence, playhead, seconds, gapSplitCrossing);
@@ -2070,15 +2160,15 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       }
       const command=editorShortcut(event);
       if(!command)return;
-      if(previewFullscreen&&!['fullscreen','play','previousFrame','nextFrame'].includes(command))return;
-      if(shooting&&['split','remove','copy','paste','cut'].includes(command)){
+      if(previewFullscreen&&!['fullscreen','play','previousFrame','nextFrame','previousTenFrames','nextTenFrames','shuttleBack','shuttlePause','shuttleForward'].includes(command))return;
+      if(shooting&&['split','remove','copy','paste','cut','rippleTrimHead','rippleTrimTail'].includes(command)){
         if(command==='split'||command==='remove'){
           event.preventDefault();
           if(!event.repeat)(command==='split'?refs.split:refs.remove)();
         }
         return;
       }
-      const stepping=command==='previousFrame'||command==='nextFrame';
+      const stepping=command==='previousFrame'||command==='nextFrame'||command==='previousTenFrames'||command==='nextTenFrames';
       if(stepping&&target?.closest('input[type="range"]:not([aria-label="Timeline playhead"]),[role="slider"],[role="separator"],[aria-label^="Drag trim "]'))return;
       event.preventDefault();event.stopPropagation();
       const zooming=command==='zoomIn'||command==='zoomOut';
@@ -2086,17 +2176,42 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       switch(command){
         case 'fullscreen':togglePreviewFullscreen();break;
         case 'zoomIn':case 'zoomOut':changeZoom(zoom*(command==='zoomIn'?1.25:0.8));break;
-        case 'play':void playTimeline();break;
-        case 'undo':undo();break;
-        case 'redo':undo(true);break;
-        case 'split':split();break;
+        case 'play':stopShuttle();void playTimeline();break;
+        case 'shuttleBack':stepShuttle(-1);break;
+        case 'shuttlePause':stopShuttle();player.current?.pause();setPlaying(false);break;
+        case 'shuttleForward':stepShuttle(1);break;
+        case 'rippleTrimHead':runRippleTrim('head');break;
+        case 'rippleTrimTail':runRippleTrim('tail');break;
+        case 'markIn':{
+          const q=Math.round(playhead*sequence.fps)/sequence.fps;
+          setInPoint(q);
+          if(outPoint!==null&&outPoint<=q)setOutPoint(null);
+          setEditNotice(`Marked In at ${timelineTimecode(q,sequence.fps)} (press O for Out, Opt+X to clear).`);
+          break;
+        }
+        case 'markOut':{
+          const q=Math.round(playhead*sequence.fps)/sequence.fps;
+          setOutPoint(q);
+          if(inPoint!==null&&inPoint>=q)setInPoint(null);
+          setEditNotice(`Marked Out at ${timelineTimecode(q,sequence.fps)} (looping I–O range).`);
+          break;
+        }
+        case 'clearInOut':
+          setInPoint(null);setOutPoint(null);
+          setEditNotice('Cleared In / Out range.');
+          break;
+        case 'undo':stopShuttle();undo();break;
+        case 'redo':stopShuttle();undo(true);break;
+        case 'split':stopShuttle();split();break;
         case 'marker':addMarkerAt(playhead);break;
         case 'copy':copy();break;
         case 'cut':if(selected&&!selected.locked){copy();remove();}break;
         case 'paste':paste();break;
-        case 'remove':remove();break;
+        case 'remove':stopShuttle();remove();break;
         case 'previousFrame':case 'nextFrame':
-          player.current?.pause();seek(playhead+(command==='previousFrame'?-1:1)/sequence.fps,true);break;
+          stopShuttle();player.current?.pause();setPlaying(false);seek(playhead+(command==='previousFrame'?-1:1)/sequence.fps,true);break;
+        case 'previousTenFrames':case 'nextTenFrames':
+          stopShuttle();player.current?.pause();setPlaying(false);seek(playhead+(command==='previousTenFrames'?-10:10)/sequence.fps,true);break;
       }
     };
   });
@@ -2745,6 +2860,12 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         <button type="button" className={`${button} ${inspectorOpen&&rightPanelMode==='ai-gen'?'border-violet-400 bg-violet-500/20 text-violet-100':''}`} aria-label="AI Generate at Playhead" title="Generate AI clip at playhead" onClick={()=>{setInspectorOpen(true);setRightPanelMode(m=>m==='ai-gen'?'inspector':'ai-gen');}}><Sparkles size={12} className="text-violet-300"/><span className="hidden sm:inline">AI Gen</span></button>
         </>}
         <button type="button" className={button} aria-label="Add marker" aria-keyshortcuts="M" title="Add marker at playhead (M)" onClick={()=>addMarkerAt(playhead)}><Flag size={12}/><span className="hidden sm:inline">Marker</span></button>
+        {(inPoint!==null||outPoint!==null)&&<span data-testid="io-loop-badge" className="inline-flex items-center gap-1 rounded-md border border-teal-400/50 bg-teal-500/15 px-1.5 py-0.5 font-mono text-[10px] text-teal-100">
+          <button type="button" aria-pressed={loopInOut} title="Toggle I–O Loop playback" onClick={()=>setLoopInOut(v=>!v)} className={loopInOut?'font-semibold text-teal-200':'text-neutral-400 line-through'}>
+            I–O {inPoint!==null?timelineTimecode(inPoint,sequence.fps):'0:00'}→{outPoint!==null?timelineTimecode(outPoint,sequence.fps):'end'}
+          </button>
+          <button type="button" aria-label="Clear In Out range" title="Clear In / Out (Opt+X)" onClick={()=>{setInPoint(null);setOutPoint(null);}} className="text-teal-300 hover:text-white">×</button>
+        </span>}
         {markers.length>0&&<>
           <button type="button" className={button} aria-label="Previous marker" disabled={!markers.some(m=>m.time<playhead-1/sequence.fps/2)} onClick={()=>{const m=markers.filter(x=>x.time<playhead-1/sequence.fps/2).at(-1);if(m){player.current?.pause();seek(m.time,true);setActiveMarkerId(m.id);}}}>‹ Marker</button>
           <button type="button" className={button} aria-label="Next marker" disabled={!markers.some(m=>m.time>playhead+1/sequence.fps/2)} onClick={()=>{const m=markers.find(x=>x.time>playhead+1/sequence.fps/2);if(m){player.current?.pause();seek(m.time,true);setActiveMarkerId(m.id);}}}>Marker ›</button>
@@ -2766,8 +2887,9 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       </header>
       {/* Pinned Time Ruler (stays fixed when scrolling tracks vertically) */}
       <div data-testid="timeline-ruler-bar" className="flex border-b border-neutral-800 bg-neutral-900/95">
-        <div className="flex h-7 w-24 shrink-0 items-center justify-center border-r border-neutral-800 px-2 font-mono text-[10px] tabular-nums text-violet-200 sm:w-28">
-          {timelineTimecode(playhead,sequence.fps)}
+        <div className="flex h-7 w-24 shrink-0 items-center justify-center gap-1 border-r border-neutral-800 px-2 font-mono text-[10px] tabular-nums text-violet-200 sm:w-28">
+          <span>{timelineTimecode(playhead,sequence.fps)}</span>
+          {shuttleSpeed!==0&&shuttleSpeed!==1&&<span data-testid="shuttle-badge" className="rounded bg-amber-500/25 px-1 text-[9px] font-bold text-amber-200">{shuttleSpeed<0?`◀◀${Math.abs(shuttleSpeed)}×`:`▶▶${shuttleSpeed}×`}</span>}
         </div>
         <div ref={rulerScroll} className="min-w-0 flex-1 overflow-x-hidden">
           <div data-testid="timeline-ruler" className="relative h-7 select-none bg-neutral-900/80" style={{width:canvasWidth}}
@@ -2776,6 +2898,11 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
             onPointerUp={e=>{setSnapGuideTime(null);if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);}}
             onLostPointerCapture={()=>setSnapGuideTime(null)}>
             {ruler.ticks.map(time=><div key={time} className="pointer-events-none absolute inset-y-0 border-l border-neutral-700" style={{left:time*zoom}}><span className="ml-1 whitespace-nowrap font-mono text-[10px] text-neutral-400">{timelineTimecode(time,ruler.step%1!==0?sequence.fps:undefined)}</span></div>)}
+            {(inPoint!==null||outPoint!==null)&&<div data-testid="timeline-io-range" className="pointer-events-none absolute inset-y-0 z-[12] border-x-2 border-teal-400 bg-teal-400/20"
+              style={{
+                left:(inPoint??0)*zoom,
+                width:Math.max(4,((outPoint??duration)-(inPoint??0))*zoom),
+              }}/>}
             <input aria-label="Timeline playhead" className="pointer-events-none absolute inset-y-0 left-0 z-10 h-full opacity-0" style={{width:Math.max(1,duration*zoom)}} type="range" min={0} max={duration||1} step={1/sequence.fps} value={playhead} onChange={e=>{const raw=Number(e.target.value);const snapped=findSnapTime(raw,snapTargetsFor(undefined,false),zoom,sequence.fps,snapEnabled);seek(snapped.time);}}/>
             {markers.map(marker=>{
               const pinColor=marker.color==='rose'?'bg-rose-400':marker.color==='emerald'?'bg-emerald-400':marker.color==='sky'?'bg-sky-400':marker.color==='violet'?'bg-violet-400':'bg-amber-400';
@@ -2863,7 +2990,36 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           })}
           {trackCount<16&&<div className="flex h-8 items-center border-b border-neutral-800/60 px-2"><button type="button" aria-label="Add audio track" className="inline-flex w-full items-center justify-center gap-1 rounded border border-neutral-700/80 bg-neutral-800/70 px-1.5 py-0.5 text-[10px] font-medium text-neutral-300 hover:border-neutral-600 hover:text-white" onClick={()=>commit({...sequence,audioTrackCount:Math.min(16,trackCount+1)})}><Plus size={10}/>Audio track</button></div>}
         </div>
-        <div ref={timelineScroll} onScroll={e=>{const element=e.currentTarget;if(rulerScroll.current)rulerScroll.current.scrollLeft=element.scrollLeft;setViewport({left:element.scrollLeft,width:element.clientWidth});}} className="min-w-0 flex-1 overflow-x-auto">
+        <div ref={timelineScroll}
+          onWheel={e=>{
+            const el=e.currentTarget;
+            // Trackpad pinch-zoom (ctrlKey) or Option/Alt + wheel zooms anchored under cursor
+            if(e.ctrlKey||e.altKey){
+              e.preventDefault();
+              const rect=el.getBoundingClientRect();
+              const mouseX=Math.max(0,e.clientX-rect.left);
+              const anchorTime=(el.scrollLeft+mouseX)/zoom;
+              const factor=Math.exp(-e.deltaY*0.004);
+              const nextZoom=Math.max(minZoom,Math.min(maxZoom,zoom*factor));
+              if(Math.abs(nextZoom-zoom)>0.01){
+                changeZoom(nextZoom);
+                requestAnimationFrame(()=>{
+                  if(!timelineScroll.current)return;
+                  const targetLeft=Math.max(0,anchorTime*nextZoom-mouseX);
+                  timelineScroll.current.scrollLeft=targetLeft;
+                  if(rulerScroll.current)rulerScroll.current.scrollLeft=targetLeft;
+                });
+              }
+              return;
+            }
+            // Shift + vertical wheel pans timeline horizontally
+            if(e.shiftKey&&Math.abs(e.deltaY)>Math.abs(e.deltaX)){
+              e.preventDefault();
+              el.scrollLeft+=e.deltaY;
+              if(rulerScroll.current)rulerScroll.current.scrollLeft=el.scrollLeft;
+            }
+          }}
+          onScroll={e=>{const element=e.currentTarget;if(rulerScroll.current)rulerScroll.current.scrollLeft=element.scrollLeft;setViewport({left:element.scrollLeft,width:element.clientWidth});}} className="min-w-0 flex-1 overflow-x-auto">
           <div ref={timelineCanvas} data-testid="timeline-canvas"
             onPointerDownCapture={beginCopy} onPointerMoveCapture={e=>updateCopy(e)}
             onPointerUpCapture={e=>updateCopy(e,true)} onPointerCancelCapture={cancelCopy} className="relative min-h-52" style={{width:canvasWidth}}

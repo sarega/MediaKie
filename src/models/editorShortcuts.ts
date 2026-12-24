@@ -1,11 +1,21 @@
-export type EditorCommand='play'|'undo'|'redo'|'copy'|'cut'|'paste'|'split'|'remove'|'previousFrame'|'nextFrame'|'marker'|'fullscreen'|'zoomIn'|'zoomOut';
+export type EditorCommand=
+  |'play'|'undo'|'redo'|'copy'|'cut'|'paste'|'split'|'remove'
+  |'previousFrame'|'nextFrame'|'previousTenFrames'|'nextTenFrames'
+  |'marker'|'fullscreen'|'zoomIn'|'zoomOut'
+  |'shuttleBack'|'shuttlePause'|'shuttleForward'
+  |'rippleTrimHead'|'rippleTrimTail'
+  |'markIn'|'markOut'|'clearInOut';
 type KeyEvent=Pick<KeyboardEvent,'key'|'code'|'metaKey'|'ctrlKey'|'altKey'|'shiftKey'|'isComposing'>;
 
 // Accept the standard logical keys plus physical keys under non-Latin keyboard layouts.
 export function editorShortcut(event:KeyEvent):EditorCommand|undefined{
-  if(event.isComposing||event.altKey)return;
+  if(event.isComposing)return;
   const key=event.key.toLowerCase();
   const letter=/^[a-z]$/.test(key)?key:/^Key[A-Z]$/.test(event.code)?event.code.slice(3).toLowerCase():key;
+  if(event.altKey){
+    if(!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&letter==='x')return 'clearInOut';
+    return;
+  }
   if(event.metaKey||event.ctrlKey){
     if(letter==='z')return event.shiftKey?'redo':'undo';
     if(letter==='y'&&!event.shiftKey)return 'redo';
@@ -15,27 +25,41 @@ export function editorShortcut(event:KeyEvent):EditorCommand|undefined{
     switch(letter){case 'c':return 'copy';case 'x':return 'cut';case 'v':return 'paste';case 'b':return 'split';}
     return;
   }
-  if(event.shiftKey)return;
+  if(event.shiftKey){
+    if(key==='arrowleft')return 'previousTenFrames';
+    if(key==='arrowright')return 'nextTenFrames';
+    return;
+  }
   if(key===' '||key==='spacebar'||event.code==='Space')return 'play';
   if(key==='arrowleft')return 'previousFrame';
   if(key==='arrowright')return 'nextFrame';
   if(key==='delete'||key==='backspace')return 'remove';
-  if(letter==='f')return 'fullscreen';
-  if(letter==='s')return 'split';
-  if(letter==='m')return 'marker';
+  switch(letter){
+    case 'f':return 'fullscreen';
+    case 's':return 'split';
+    case 'm':return 'marker';
+    case 'j':return 'shuttleBack';
+    case 'k':return 'shuttlePause';
+    case 'l':return 'shuttleForward';
+    case 'q':return 'rippleTrimHead';
+    case 'w':return 'rippleTrimTail';
+    case 'i':return 'markIn';
+    case 'o':return 'markOut';
+  }
 }
 
 export const editorShortcutHelp=[
   ['Space','Play / Pause'],
+  ['J / K / L','Shuttle reverse / pause / forward (1×–4×)'],
+  ['Q / W','Ripple trim head / tail to playhead'],
+  ['I / O (Opt+X)','Mark In / Out loop range (Clear)'],
   ['⌘ / Ctrl + Z','Undo'],
   ['⌘ / Ctrl + Shift + Z or Ctrl + Y','Redo'],
   ['S or ⌘ / Ctrl + B','Split at playhead'],
   ['M','Add marker at playhead'],
-  ['⌘ / Ctrl + X','Cut clip'],
-  ['⌘ / Ctrl + C','Copy clip'],
-  ['⌘ / Ctrl + V','Paste clip'],
+  ['⌘ / Ctrl + X / C / V','Cut / Copy / Paste clip'],
   ['Delete / Backspace','Remove clip'],
-  ['← / →','Previous / Next frame'],
+  ['← / → (Shift ±10f)','Previous / Next frame'],
   ['F / Esc','Full screen preview / Exit'],
-  ['⌘ / Ctrl + ← / →','Zoom timeline out / in'],
+  ['⌘/Ctrl + ←/→ or Opt+Scroll','Zoom timeline (under cursor)'],
 ] as const;

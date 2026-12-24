@@ -33,5 +33,18 @@ for(const modifier of [{metaKey:true},{ctrlKey:true}]){
  assert.equal(match('ArrowLeft',modifier),'zoomOut');
  assert.equal(match('ArrowRight',modifier),'zoomIn');
 }
-assert.equal(editorShortcutHelp.length,12);
-console.log('Video Editor shortcut bindings: Mac/Windows, Thai keyboard fallback, native modifiers and IME guards passed.');
+// Pro-NLE J/K/L, Q/W, I/O, Opt+X, Shift+Arrows (including Thai keyboard fallback)
+assert.equal(match('j'),'shuttleBack');
+assert.equal(match('่',{code:'KeyJ'}),'shuttleBack');
+assert.equal(match('k'),'shuttlePause');
+assert.equal(match('l'),'shuttleForward');
+assert.equal(match('q'),'rippleTrimHead');
+assert.equal(match('ๆ',{code:'KeyQ'}),'rippleTrimHead');
+assert.equal(match('w'),'rippleTrimTail');
+assert.equal(match('i'),'markIn');
+assert.equal(match('o'),'markOut');
+assert.equal(match('x',{altKey:true}),'clearInOut');
+assert.equal(match('ArrowLeft',{shiftKey:true}),'previousTenFrames');
+assert.equal(match('ArrowRight',{shiftKey:true}),'nextTenFrames');
+assert.equal(editorShortcutHelp.length,13);
+console.log('Video Editor shortcut bindings: Mac/Windows, Thai keyboard fallback, J/K/L, Q/W, I/O, native modifiers and IME guards passed.');

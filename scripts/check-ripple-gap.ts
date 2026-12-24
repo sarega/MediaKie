@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   insertGapAtPlayhead,
   rippleCloseGap,
+  rippleTrimClipAtPlayhead,
   selectClipsFromTime,
   sequenceGaps,
   sequenceLayout,
@@ -111,4 +112,26 @@ const closedA2 = closed.sequence.audio.filter((a) => a.track === 1);
 assert.equal(closedA2[0].offset, 0);
 assert.equal(closedA2[0].end, 20);
 
-console.log('Pro-NLE Ripple Insert Gap, Ripple Close Gap, Track Lock isolation, and Select Forward passed.');
+// 4. Q / W Ripple Trim Head & Tail at Playhead (respects Locked BGM)
+const trimHead = rippleTrimClipAtPlayhead(seq, 2, 'head');
+assert.equal(trimHead.ok, true);
+assert.equal(trimHead.trimmedSec, 2);
+assert.equal(trimHead.newPlayhead, 0);
+const headLayout = sequenceLayout(trimHead.sequence.clips, 30);
+assert.equal(headLayout[0].clip.start, 2);
+assert.equal(headLayout[0].duration, 4);
+assert.equal(headLayout[1].offset, 4); // shifted left by -2s
+assert.equal(trimHead.sequence.titles?.[0].offset, 4); // Title at 6s shifted to 4s
+assert.equal(trimHead.sequence.audio.find((a) => a.id === 'bgm-1')?.offset, 0); // Locked BGM untouched
+
+const trimTail = rippleTrimClipAtPlayhead(seq, 4, 'tail');
+assert.equal(trimTail.ok, true);
+assert.equal(trimTail.trimmedSec, 2);
+assert.equal(trimTail.newPlayhead, 4);
+const tailLayout = sequenceLayout(trimTail.sequence.clips, 30);
+assert.equal(tailLayout[0].clip.end, 4);
+assert.equal(tailLayout[1].offset, 4); // shifted left by -2s
+assert.equal(trimTail.sequence.titles?.[0].offset, 4);
+assert.equal(trimTail.sequence.audio.find((a) => a.id === 'bgm-1')?.offset, 0); // Locked BGM untouched
+
+console.log('Pro-NLE Ripple Insert Gap, Ripple Close Gap, Q/W Ripple Trim, Track Lock isolation, and Select Forward passed.');

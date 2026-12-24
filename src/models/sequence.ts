@@ -912,3 +912,107 @@ export function rippleCloseGap(
     skippedLockedCount,
   };
 }
+
+export interface RippleTrimResult {
+  ok: boolean;
+  sequence: ProductionSequence;
+  trimmedSec: number;
+  newPlayhead: number;
+  movedCount: number;
+  skippedLockedCount: number;
+  reason?: string;
+}
+
+/**
+ * Pro-NLE Q / W Ripple Trim at Playhead:
+ * - 'head' (Q): trims the head of the V1 clip under playhead to playhead and ripples unlocked downstream tracks left.
+ * - 'tail' (W): trims the tail of the V1 clip under playhead to playhead and ripples unlocked downstream tracks left.
+ * Locked tracks (e.g. continuous BGM) remain untouched.
+ */
+export function rippleTrimClipAtPlayhead(
+  sequence: ProductionSequence,
+  playheadSec: number,
+  edge: 'head' | 'tail',
+): RippleTrimResult {
+  const fps = Math.max(1, sequence.fps || 24);
+  const eps = 0.5 / fps;
+  const qPlayhead = Math.max(0, Math.round(playheadSec * fps) / fps);
+
+  if (isTrackLocked('V1', sequence.trackStates)) {
+    return { ok: false, sequence, trimmedSec: 0, newPlayhead: qPlayhead, movedCount: 0, skippedLockedCount: 1, reason: 'V1 track is locked.' };
+  }
+
+  const layout = sequenceLayout(sequence.clips, fps);
+  const hitIdx = layout.findIndex((item) => qPlayhead > item.offset + eps && qPlayhead < item.offset + item.duration - eps);
+  if (hitIdx < 0) {
+    return { ok: false, sequence, trimmedSec: 0, newPlayhead: qPlayhead, movedCount: 0, skippedLockedCount: 0, reason: 'Place playhead inside a V1 clip to ripple trim.' };
+  }
+
+  const hit = layout[hitIdx];
+  if (hit.clip.locked) {
+    return { ok: false, sequence, trimmedSec: 0, newPlayhead: qPlayhead, movedCount: 0, skippedLockedCount: 1, reason: 'Clip is locked.' };
+  }
+
+  const speed = clipSpeed(hit.clip);
+  const rel = qPlayhead - hit.offset;
+  const splitSource = clipSourceTime(hit.clip, rel, fps);
+  const minClipDur = 1 / fps;
+
+  if (edge === 'head') {
+    const trimmedSec = Math.round(rel * fps) / fps;
+    const remainingSec = hit.duration - trimmedSec;
+    if (trimmedSec < minClipDur || remainingSec < minClipDur) {
+      return { ok: false, sequence, trimmedSec: 0, newPlayhead: qPlayhead, movedCount: 0, skippedLockedCount: 0, reason: 'Trim range too short.' };
+    }
+    const trimmedClip: SequenceClip = {
+      ...hit.clip,
+      start: splitSource,
+      transitionIn: undefined,
+      // Shift clip keyframes left by trimmedSec
+      ...(hit.clip.keyframes?.length
+        ? {
+            keyframes: hit.clip.keyframes
+              .map((kf) => ({ ...kf, time: +(kf.time - trimmedSec).toFixed(4) }))
+              .filter((kf) => kf.time >= -1e-4 && kf.time <= remainingSec + 1e-4)
+              .map((kf) => ({ ...kf, time: Math.max(0, kf.time) })),
+          }
+        : {}),
+    };
+    const clipsWithTrim = sequence.clips.map((c, idx) => (idx === hitIdx ? trimmedClip : c));
+    // Now ripple downstream tracks starting at >= hit.offset + hit.duration - eps left by trimmedSec
+    // (V1 clips after hitIdx automatically close up unless they had an explicit offset, which rippleCloseGap shifts!)
+    const closed = rippleCloseGap({ ...sequence, clips: clipsWithTrim }, hit.offset + remainingSec, hit.offset + hit.duration);
+    return {
+      ok: true,
+      sequence: closed.sequence,
+      trimmedSec,
+      newPlayhead: hit.offset,
+      movedCount: closed.movedCount + 1,
+      skippedLockedCount: closed.skippedLockedCount,
+    };
+  }
+
+  // edge === 'tail' (W)
+  const trimmedSec = Math.round((hit.offset + hit.duration - qPlayhead) * fps) / fps;
+  const remainingSec = hit.duration - trimmedSec;
+  if (trimmedSec < minClipDur || remainingSec < minClipDur || splitSource <= hit.clip.start + minClipDur * speed) {
+    return { ok: false, sequence, trimmedSec: 0, newPlayhead: qPlayhead, movedCount: 0, skippedLockedCount: 0, reason: 'Trim range too short.' };
+  }
+  const trimmedClip: SequenceClip = {
+    ...hit.clip,
+    end: splitSource,
+    ...(hit.clip.keyframes?.length
+      ? { keyframes: hit.clip.keyframes.filter((kf) => kf.time <= remainingSec + 1e-4) }
+      : {}),
+  };
+  const clipsWithTrim = sequence.clips.map((c, idx) => (idx === hitIdx ? trimmedClip : c));
+  const closed = rippleCloseGap({ ...sequence, clips: clipsWithTrim }, qPlayhead, hit.offset + hit.duration);
+  return {
+    ok: true,
+    sequence: closed.sequence,
+    trimmedSec,
+    newPlayhead: qPlayhead,
+    movedCount: closed.movedCount + 1,
+    skippedLockedCount: closed.skippedLockedCount,
+  };
+}

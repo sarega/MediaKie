@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.19.0`
+Current version: `2.20.0`
 
 ## What is included
 
@@ -130,6 +130,13 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.20.0 — 2026-12-24
+- **Pro-NLE Long-Take Editing Feel (Group 1)** (`src/models/editorShortcuts.ts`, `src/models/sequence.ts`, `SequenceEditor.tsx`):
+  - **`J / K / L` Shuttle Playback** (1×/2×/4× forward & reverse with live shuttle badge `◀◀2× / ▶▶4×`) + **`Shift + ←/→`** (±10 frame jump), with full Thai keyboard layout fallback.
+  - **`Q / W` Ripple Trim Head / Tail** (`rippleTrimClipAtPlayhead`): trims the V1 clip under the playhead and ripples all unlocked downstream tracks left in 1 atomic Undo while keeping 🔒 Locked tracks (e.g. continuous BGM / room tone) untouched.
+  - **`I / O` In & Out Loop Range (`Option+X` to clear)**: highlights the marked splice inspection range on the Time Ruler and loops playback continuously across `[In, Out]` with a toggleable `I–O` pill in the toolbar.
+  - **Cursor-Anchored Pinch / `Option + Scroll` Timeline Zoom** & **`Shift + Scroll` Horizontal Pan**: zooms directly under the mouse cursor without jumping away from the cut point.
 
 ### 2.19.0 — 2026-12-24
 - **Pro-NLE Ripple Insert Gap, Ripple Close Gap & Track-Lock Aware Select Forward** (`src/models/sequence.ts`, `SequenceEditor.tsx`, `scripts/check-ripple-gap.ts`):
