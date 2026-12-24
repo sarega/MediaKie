@@ -409,6 +409,59 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const [shootingCanvasMode, setShootingCanvasMode] = useState<'program-refs' | 'split' | 'refs'>('program-refs');
   const [directorProgramMuted, setDirectorProgramMuted] = useState(false);
   const [capturingFrame, setCapturingFrame] = useState(false);
+  const [matchingSeam, setMatchingSeam] = useState(false);
+  const [seamMatchNote, setSeamMatchNote] = useState('');
+  const runManualSeamMatch = async (clipIndex: number) => {
+    if (matchingSeam || clipIndex <= 0) return;
+    const prevClip = sequence.clips[clipIndex - 1];
+    const currClip = sequence.clips[clipIndex];
+    if (!prevClip || !currClip) return;
+    setMatchingSeam(true);
+    setSeamMatchNote('');
+    try {
+      const miniSeq = {
+        ratio: sequence.ratio,
+        resolution: sequence.resolution,
+        fps: sequence.fps,
+        clips: [prevClip, currClip],
+        audio: [],
+      };
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sequence/match-seam`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sequence: miniSeq, revision }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Seam match failed');
+      if (!data.applyScale || Math.abs(data.applyScale - 1) < 0.0015) {
+        setSeamMatchNote('Seam already aligned (< 0.2% difference).');
+        return;
+      }
+      if (data.target === 'previous') {
+        if (prevClip.locked) {
+          setSeamMatchNote(`Clip ${clipIndex} needs zoom to ${(Math.round((prevClip.scale ?? 1) * data.applyScale * 1000) / 10)}% but is locked.`);
+          return;
+        }
+        const nextScale = Math.min(2.5, Math.max(1, +((prevClip.scale ?? 1) * data.applyScale).toFixed(4)));
+        const nextClips = sequence.clips.map((c) => (c.id === prevClip.id ? { ...c, scale: nextScale } : c));
+        commit({ ...sequence, clips: nextClips });
+        setSeamMatchNote(`Zoomed Prev Clip (#${clipIndex}) IN → ${(nextScale * 100).toFixed(1)}% to match Clip #${clipIndex + 1} (no black borders, ${data.improvementPct}% tighter).`);
+      } else {
+        if (currClip.locked) {
+          setSeamMatchNote(`Clip #${clipIndex + 1} is locked.`);
+          return;
+        }
+        const nextScale = Math.min(2.5, Math.max(1, +((currClip.scale ?? 1) * data.applyScale).toFixed(4)));
+        const nextClips = sequence.clips.map((c) => (c.id === currClip.id ? { ...c, scale: nextScale } : c));
+        commit({ ...sequence, clips: nextClips });
+        setSeamMatchNote(`Zoomed This Clip (#${clipIndex + 1}) IN → ${(nextScale * 100).toFixed(1)}% to match Clip #${clipIndex} (${data.improvementPct}% tighter).`);
+      }
+    } catch (e: any) {
+      setSeamMatchNote(e?.message || 'Could not match seam.');
+    } finally {
+      setMatchingSeam(false);
+    }
+  };
   const sourceVideoRef = useRef<HTMLVideoElement>(null);
   const directorVideoRef = useRef<HTMLVideoElement>(null);
 
@@ -2303,7 +2356,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       {(['start','end'] as const).map(edge=><label key={edge} className="block text-xs text-neutral-300">Trim {edge}<input aria-label={`Trim ${edge} of ${preview?.name||'clip'}`} className="mt-1 w-full accent-violet-500" disabled={selected.locked} type="range" step={clipSpeed(selected)/sequence.fps}
         min={edge==='start'?0:selected.start+clipSpeed(selected)/sequence.fps} max={edge==='start'?Math.max(0,selected.end-clipSpeed(selected)/sequence.fps):preview?.metadata.duration||selected.end} value={selected[edge]}
         onChange={event=>patch(selected,trimClip(selected,edge,Number(event.target.value),preview?.metadata.duration||selected.end,sequence.fps))}/></label>)}
-      {selectedIndex>0&&preview?.kind==='video'&&(()=>{const matchedLayer=matched.layers.find(l=>l.clip.id===selected.id);const autoPct=matchedLayer?.autoScale&&Math.abs(matchedLayer.autoScale-1)>0.0005?Math.round(matchedLayer.autoScale*1000)/10:null;return <div className="border-t border-neutral-800/80 pt-2 text-xs"><div className="flex items-center justify-between gap-2"><span className="text-neutral-300">Auto Match Previous Clip</span><ToggleSwitch label="Auto Match Previous Clip" disabled={selected.locked} checked={selected.matchPrevious!==false} onChange={matchPrevious=>patch(selected,{matchPrevious})}/></div><span className="mt-1 block text-[11px] text-neutral-500">{autoPct!==null?`Live auto-scale matched: ${autoPct}% (seam aligned with previous clip).`:'Automatically aligns micro-zoom/crop seam with previous clip in Live Preview & Export.'}</span></div>;})()}
+      {selectedIndex>0&&preview?.kind==='video'&&(()=>{const matchedLayer=matched.layers.find(l=>l.clip.id===selected.id);const autoPct=matchedLayer?.autoScale&&Math.abs(matchedLayer.autoScale-1)>0.0005?Math.round(matchedLayer.autoScale*1000)/10:null;return <div className="space-y-1.5 border-t border-neutral-800/80 pt-2 text-xs"><div className="flex items-center justify-between gap-2"><span className="text-neutral-300">Auto Match Previous Clip</span><ToggleSwitch label="Auto Match Previous Clip" disabled={selected.locked} checked={selected.matchPrevious!==false} onChange={matchPrevious=>patch(selected,{matchPrevious})}/></div><div className="flex items-center gap-1.5"><button type="button" data-testid="match-seam-now-btn" disabled={matchingSeam||selected.locked} onClick={()=>void runManualSeamMatch(selectedIndex)} className="inline-flex min-h-7 flex-1 items-center justify-center gap-1 rounded-md border border-teal-500/50 bg-teal-500/15 px-2 py-1 text-[11px] font-medium text-teal-100 hover:bg-teal-500/30 disabled:opacity-40">{matchingSeam?'Matching seam…':'Match Seam Now (Auto-Zoom)'}</button></div><span className="block text-[11px] text-neutral-500">{seamMatchNote||(autoPct!==null?`Live auto-scale matched: ${autoPct}% (seam aligned with previous clip).`:'Compares cut frames (up to ±25%) and zooms the wider clip IN so neither clip gets black borders.')}</span></div>;})()}
     </div>
     {!selectedAudio&&preview&&(preview.kind==='video'||preview.kind==='image')&&(()=>{
       const u=selected.upscale;

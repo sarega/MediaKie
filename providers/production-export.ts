@@ -4,7 +4,7 @@ import {renderPreviewRanges,type RangeMetrics} from './preview-ranges';
 import {previewStageKeys} from './preview-stages';
 import {planTimelineAudio,panFilter} from './timeline-audio';
 import {tempo} from './tempo';
-import {liveMatch} from './live-match';
+import {liveMatch,matchSeamManual} from './live-match';
 import {writeArchive} from './portable-zip';
 import type {Express} from 'express';
 import fs from 'node:fs/promises';
@@ -122,6 +122,18 @@ export function installProductionExport(app:Express,d:Dependencies) {
     res.once('close',()=>control.abort());
     const value=await liveMatch(await binary('ffmpeg'),sequence.ratio,sequence.fps,a,b,files,scale,control.signal);
     res.json({scale:value});
+  }));
+  app.post('/api/projects/:projectId/sequence/match-seam',route(async(req,res,id)=>{
+    const {sequence,revision}=req.body;
+    if(!sequence||sequence.clips?.length!==2)throw Error('Two clips are required to match seam');
+    const {studio,assets}=await snapshot(id,revision,'',sequence,()=>false);
+    const [a,b]=studio.sequence.clips;
+    const files=await Promise.all([a,b].map(c=>trustedFile(assets.find(asset=>asset.id===c.assetId&&asset.kind==='video')?.url||'',id)));
+    if(res.destroyed)return;
+    const control=new AbortController();
+    res.once('close',()=>control.abort());
+    const result=await matchSeamManual(await binary('ffmpeg'),sequence.ratio,sequence.fps,a,b,files,control.signal);
+    res.json(result);
   }));
   const render = async (job:ExportJob,saved:Awaited<ReturnType<typeof snapshot>>,temporary:string) => {
     const {studio,assets,files,fingerprints}=saved;const q=studio.sequence;const videoDuration=sequenceDuration(q.clips,q.fps);const total=timelineTotalDuration(q);

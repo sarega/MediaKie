@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.42.1`
+Current version: `2.43.0`
 
 ## What is included
 
@@ -130,6 +130,11 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.43.0 — 2026-12-24
+- **1-Click Bidirectional `Match Seam Now (Auto-Zoom)` in Clip Inspector**:
+  - Added wide-range (`0.80×–1.25×`) zero-mean normalized seam matching (`matchSeamDetailed` in `providers/sequence-match.ts`, `matchSeamManual` in `providers/live-match.ts`, and `POST /api/projects/:id/sequence/match-seam` in `providers/production-export.ts`) that handles lighting/exposure drift and automatically detects which side of the cut is wider.
+  - When Clip 2 is already more zoomed-in than Clip 1, automatically **zooms Clip 1 IN** instead of shrinking Clip 2 (preventing black borders); when Clip 2 is wider, **zooms Clip 2 IN** — committing exact 0.1%-precision scale with full Undo support via the new **`Match Seam Now (Auto-Zoom)`** button in `SequenceEditor.tsx`.
 
 ### 2.42.1 — 2026-12-24
 - **Fix Clip 2 Freeze When Scrubbing Across Cuts in Native Metal Player**:
