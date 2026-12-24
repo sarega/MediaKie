@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.33.0`
+Current version: `2.33.1`
 
 ## What is included
 
@@ -130,6 +130,9 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.33.1 — 2026-12-24
+- **Fix Home Page & Activity Trash Delete Button on macOS Desktop**: Replaced `window.confirm(...)` in `handleDeleteLogs` (`src/App.tsx`) with `workspaceDialog(...)` so clicking the Trash icon or `Delete selected` on the Home page opens a real confirmation modal instead of silently returning `false` in macOS WKWebView.
 
 ### 2.33.0 — 2026-12-24
 - **Seamless 1-Click Save Project (Eliminate "Library changed in another tab" 409 Loop)**: Updated `ProductionStudio.tsx` so whenever Library assets change in the background (new generations, imports, exports, or Shared Library attachments), `data.revision` stays automatically synced and `save()` transparently fetches the latest revision and retries on HTTP 409 — eliminating the dead-end `"Library changed in another tab. Reload the library and try again"` error while preserving all unsaved edits.

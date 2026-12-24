@@ -665,7 +665,8 @@ export default function App() {
     const message = selectedLogs.length === 1
       ? 'Delete this item and its saved local media? This cannot be undone.'
       : `Delete ${selectedLogs.length} selected items and their saved local media? This cannot be undone.`;
-    if (!window.confirm(message)) return false;
+    const title = selectedLogs.length === 1 ? 'Delete generation?' : `Delete ${selectedLogs.length} generations?`;
+    if (!(await workspaceDialog(title, message, 'Delete', undefined, 'Cancel'))) return false;
     selectedLogs.forEach((log) => cancelledLogKeysRef.current.add(logKey(projectId, log.id)));
 
     try {
