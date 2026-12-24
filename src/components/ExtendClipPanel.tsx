@@ -13,6 +13,7 @@ import {
 import { ToggleSwitch } from '../ui/ToggleSwitch';
 import { createLocalId } from '../lib/localId';
 import { MODEL_REGISTRY, defaultsFor } from '../models/registry';
+import { captureFullResFrame } from '../models/timelineGenerate';
 
 interface Props {
   ctx: ExtendContext;
@@ -24,63 +25,6 @@ interface Props {
   onAssetsChanged?: (lib: any) => void;
   onInsertExtended: (asset: ProductionAsset, durationSec: number) => void;
   onClose: () => void;
-}
-
-async function captureFrameDataUrl(videoUrl: string, atSec: number): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const v = document.createElement('video');
-    v.crossOrigin = 'anonymous';
-    v.muted = true;
-    v.playsInline = true;
-    v.preload = 'auto';
-    let settled = false;
-    const cleanup = () => {
-      v.pause();
-      v.removeAttribute('src');
-      v.load();
-    };
-    const finish = (err?: Error, dataUrl?: string) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      cleanup();
-      if (err) reject(err);
-      else resolve(dataUrl || '');
-    };
-    const timer = setTimeout(() => finish(new Error('Timed out capturing video frame')), 12000);
-    v.onloadedmetadata = () => {
-      const target = Math.max(0, Math.min(Number.isFinite(v.duration) ? Math.max(0, v.duration - 0.04) : atSec, atSec));
-      v.currentTime = target;
-    };
-    v.onseeked = () => {
-      try {
-        const w = v.videoWidth || 1280;
-        const h = v.videoHeight || 720;
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx2d = canvas.getContext('2d');
-        if (!ctx2d) throw new Error('Canvas unavailable');
-        ctx2d.drawImage(v, 0, 0, w, h);
-        finish(undefined, canvas.toDataURL('image/png'));
-      } catch (e: any) {
-        finish(e instanceof Error ? e : new Error(String(e)));
-      }
-    };
-    v.onerror = () => finish(new Error('Failed to load video for frame capture'));
-    v.src = videoUrl;
-  });
-}
-
-async function archiveFramePng(projectId: string, dataUrl: string): Promise<string> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/references/archive`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ dataUrl }),
-  });
-  const data = await res.json();
-  if (!res.ok || !data?.url) throw new Error(data?.error || 'Failed to archive frame');
-  return data.url;
 }
 
 export function ExtendClipPanel({
@@ -188,11 +132,14 @@ export function ExtendClipPanel({
       let firstFrameUrl: string | undefined;
       let lastFrameUrl: string | undefined;
       if (mode === 'bridge') {
-        const tailData = await captureFrameDataUrl(ctx.asset.url, ctx.tailSourceTime);
-        firstFrameUrl = await archiveFramePng(projectId, tailData);
+        const tailCap = await captureFullResFrame(projectId, ctx.asset, ctx.tailSourceTime, {
+          flipX: ctx.clip.flipX,
+          flipY: ctx.clip.flipY,
+        });
+        firstFrameUrl = tailCap.url;
         if (bridgeToNext && ctx.nextAsset) {
-          const headData = await captureFrameDataUrl(ctx.nextAsset.url, ctx.nextHeadSourceTime);
-          lastFrameUrl = await archiveFramePng(projectId, headData);
+          const headCap = await captureFullResFrame(projectId, ctx.nextAsset, ctx.nextHeadSourceTime);
+          lastFrameUrl = headCap.url;
         }
       }
       const payload = buildExtendGenerationPayload({
@@ -208,10 +155,15 @@ export function ExtendClipPanel({
       });
       const regModel = MODEL_REGISTRY.find((m) => m.id === payload.modelId);
       if (!regModel) throw new Error(`Extend model "${payload.modelId}" not found in model registry.`);
+      const cleanDefaults: Record<string, any> = { ...defaultsFor(regModel) };
+      for (const k of ['enable_prompt_expansion', 'prompt_extend', 'prompt_optimizer']) {
+        if (k in cleanDefaults) cleanDefaults[k] = false;
+      }
+      if (cleanDefaults.seed === 0 || cleanDefaults.seed === -1) delete cleanDefaults.seed;
       const requestId = 'extend-' + createLocalId();
       setPendingRequestId(requestId);
       await onGenerate(payload.prompt, undefined, undefined, {
-        ...defaultsFor(regModel),
+        ...cleanDefaults,
         ...payload.settings,
         __layerRequestId: requestId,
         __studioModel: regModel.logicalId,

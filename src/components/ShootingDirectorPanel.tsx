@@ -87,6 +87,7 @@ export function ShootingDirectorPanel({
   const [excludedIds, setExcludedIds] = useState<string[]>(() => savedDir?.excludedIds ?? []);
   const [parentTakeId, setParentTakeId] = useState<string | undefined>(undefined);
   const [showPrompt, setShowPrompt] = useState(() => Boolean(savedDir?.promptOverride));
+  const [showPayloadJson, setShowPayloadJson] = useState(false);
   const [showCinemaModal, setShowCinemaModal] = useState(false);
   const [cinemaOverride, setCinemaOverride] = useState<CinemaSettings>(() => savedDir?.cinemaOverride ?? {});
   const [promptOverride, setPromptOverride] = useState<string | null>(() => savedDir?.promptOverride ?? null);
@@ -979,6 +980,37 @@ export function ShootingDirectorPanel({
                 setPromptOverride(e.target.value);
               }}
             />
+          )}
+        </div>
+
+        <div className="space-y-1 rounded border border-neutral-800 bg-neutral-950/70 p-1.5">
+          <button
+            type="button"
+            data-testid="shooting-inspect-payload"
+            onClick={() => setShowPayloadJson((v) => !v)}
+            className="flex w-full items-center justify-between text-[10px] font-medium text-neutral-300 hover:text-white"
+          >
+            <span>Inspect Exact API Payload (JSON)</span>
+            <span className="font-mono text-[9px] text-teal-300">{showPayloadJson ? 'Hide' : 'Show'}</span>
+          </button>
+          {showPayloadJson && (
+            <pre
+              data-testid="shooting-payload-json"
+              className="studio-scroll max-h-48 overflow-auto rounded border border-neutral-800 bg-black/70 p-2 font-mono text-[10px] leading-relaxed text-emerald-200 whitespace-pre-wrap break-all"
+            >
+              {JSON.stringify(
+                {
+                  endpoint: 'POST /api/v1/jobs/createTask',
+                  model: compiled.capability.modelId,
+                  input: {
+                    ...compiled.payload,
+                    prompt: effectivePrompt,
+                  },
+                },
+                null,
+                2,
+              )}
+            </pre>
           )}
         </div>
 

@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.44.1`
+Current version: `2.44.2`
 
 ## What is included
 
@@ -130,6 +130,13 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.44.2 — 2026-12-24
+- **Transparent Exact API Payload Inspector, Fixed-Seed Removal & Seedance 2.6 Start-Frame Unlock**:
+  - Added expandable **`Inspect Exact API Payload (JSON)`** directly above the Generate button in both Editing Mode (`TimelineGeneratePanel.tsx`) and Shooting Mode (`ShootingDirectorPanel.tsx`), displaying the exact `POST /api/v1/jobs/createTask` `model` and `input` (including exact `prompt`, start/end frame key, duration, resolution, and extra params) before spending credits, plus rendered the submitted prompt on every job card in the Editing Mode queue.
+  - Stripped default `seed: 0` / `-1` from `buildTimelineGenInput` (`timelineGenerate.ts`), `TimelineGeneratePanel.tsx`, and `ExtendClipPanel.tsx` so models like `Wan 3.0 Video` and `PixVerse V6` generate with random seeds instead of locking to fixed `seed: 0`.
+  - Unlocked `Seedance 2.6`, `Seedance 2.6 Flash`, and `Seedance 2.0 Fast` in Editing Mode **Start Frame** and **Fill Gap** workflows (`timelineGenerate.ts`).
+  - Upgraded `ExtendClipPanel.tsx` to use exact server-side `captureFullResFrame` (reverse-EOF final frame PNG) and disable silent provider prompt rewriting (`enable_prompt_expansion` / `prompt_extend` / `prompt_optimizer`).
 
 ### 2.44.1 — 2026-12-24
 - **Exact Final-Frame Extraction (Zero Missing Frames) & Safe Seam-Match Guard**:

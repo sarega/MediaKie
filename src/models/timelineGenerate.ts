@@ -378,12 +378,14 @@ export function timelineGenModels(mode: TimelineGenMode, registry: RegistryModel
       if (!supportsEndFrame(m)) return false;
       if (['wan/3-0-video', 'wan/3-0-video-prime'].includes(m.id)) return m.category === 'image-to-video';
       if (['bytedance/seedance-2-5', 'bytedance/seedance-2-5-flash'].includes(m.id)) return m.category === 'image-to-video';
+      if (['bytedance/seedance-2-6', 'bytedance/seedance-2-6-flash', 'bytedance/seedance-2-fast'].includes(m.id)) return true;
       return m.category === 'image-to-video' || ['happywan/video', 'happywan/video-prime'].includes(m.id);
     }
     if (mode === 'start-frame') {
       if (PURE_REF_ONLY_IDS.has(m.id) || m.id === 'pixverse-v6/transition') return false;
       if (['wan/3-0-video', 'wan/3-0-video-prime'].includes(m.id)) return m.category === 'image-to-video';
-      if (['bytedance/seedance-2-5', 'bytedance/seedance-2-5-flash', 'bytedance/seedance-2-6', 'bytedance/seedance-2-6-flash', 'bytedance/seedance-2-fast'].includes(m.id)) return m.category === 'image-to-video';
+      if (['bytedance/seedance-2-5', 'bytedance/seedance-2-5-flash'].includes(m.id)) return m.category === 'image-to-video';
+      if (['bytedance/seedance-2-6', 'bytedance/seedance-2-6-flash', 'bytedance/seedance-2-fast'].includes(m.id)) return true;
       return m.category === 'image-to-video' || ['happywan/video', 'happywan/video-prime'].includes(m.id);
     }
     if (mode === 'ref-images') {
@@ -437,14 +439,17 @@ export function buildTimelineGenInput(
   },
 ): Record<string, any> {
   const defaults = Object.fromEntries(
-    (model.params || []).filter(p => p.type !== 'file' && p.defaultValue !== undefined && p.defaultValue !== '').map(p => [p.key, p.defaultValue]),
+    (model.params || []).filter(p => p.type !== 'file' && p.defaultValue !== undefined && p.defaultValue !== '' && !(p.key === 'seed' && (p.defaultValue === 0 || p.defaultValue === -1))).map(p => [p.key, p.defaultValue]),
   );
   // Keep provider-side silent prompt rewriting OFF by default in Timeline Gen so the
   // model follows the user's exact written prompt (can still be enabled via extraParams).
   for (const rewriteKey of ['enable_prompt_expansion', 'prompt_extend', 'prompt_optimizer']) {
     if (rewriteKey in defaults) defaults[rewriteKey] = false;
   }
-  const params: Record<string, any> = { ...defaults, ...(opts.extraParams || {}) };
+  const cleanExtra = Object.fromEntries(
+    Object.entries(opts.extraParams || {}).filter(([k, v]) => v !== '' && v !== undefined && !(k === 'seed' && (v === 0 || v === -1))),
+  );
+  const params: Record<string, any> = { ...defaults, ...cleanExtra };
 
   // Parameter choices matching model options/types
   const resParam = model.params?.find(p => p.key === 'resolution' || p.key === 'quality');

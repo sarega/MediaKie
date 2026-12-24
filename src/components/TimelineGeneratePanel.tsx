@@ -70,6 +70,7 @@ export function TimelineGeneratePanel({
   const [audioEnabled, setAudioEnabled] = useState(true);
   const [extraParams, setExtraParams] = useState<Record<string, any>>({});
   const [showModelParams, setShowModelParams] = useState(false);
+  const [showPayloadJson, setShowPayloadJson] = useState(false);
 
   const extraModelParams = useMemo(() => {
     const handled = new Set([
@@ -88,6 +89,8 @@ export function TimelineGeneratePanel({
     for (const p of extraModelParams) {
       if (['enable_prompt_expansion', 'prompt_extend', 'prompt_optimizer'].includes(p.key)) {
         init[p.key] = false;
+      } else if (p.key === 'seed' && (p.defaultValue === 0 || p.defaultValue === -1)) {
+        // Leave seed unset (random) unless user explicitly enters a number
       } else if (p.defaultValue !== undefined) {
         init[p.key] = p.defaultValue;
       }
@@ -411,21 +414,38 @@ export function TimelineGeneratePanel({
     }
   }
 
-  const previewCost = useMemo(() => {
+  const previewParams = useMemo(() => {
     if (!model) return null;
-    const p = buildTimelineGenInput(model, mode, {
-      startFrameUrl: capturedStart?.url || startResolved?.asset.url,
-      endFrameUrl: capturedEnd?.url,
-      refImageUrls: refImages.map(r => r.url),
-      refVideos: selectedVideos,
+    return buildTimelineGenInput(model, mode, {
+      startFrameUrl: capturedStart?.url || (startResolved ? `<exact frame @ ${timelineTimecode(startResolved.timelineTime, sequence.fps)}>` : undefined),
+      endFrameUrl: capturedEnd?.url || (mode === 'fill-gap' && endResolved ? `<exact frame @ ${timelineTimecode(endResolved.timelineTime, sequence.fps)}>` : undefined),
+      refImageUrls: mode === 'ref-images' || mode === 'mixed' ? refImages.map(r => r.url) : undefined,
+      refVideos: mode === 'ref-videos' || mode === 'mixed' ? selectedVideos : undefined,
       duration: durParam ? (durParam.options ? duration : Number(duration) || 5) : undefined,
       resolution: resolution || undefined,
       aspectRatio: sequence.ratio,
       audio: supportsAudioToggle(model) ? audioEnabled : undefined,
       extraParams,
     });
-    return estimateCost(model, 'kie', p, selectedVideos[0]?.duration ? 'video' : undefined, selectedVideos[0]?.duration);
-  }, [model, mode, capturedStart?.url, startResolved?.asset.url, capturedEnd?.url, refImages, selectedVideos, duration, resolution, sequence.ratio, audioEnabled, extraParams]);
+  }, [model, mode, capturedStart?.url, startResolved, capturedEnd?.url, endResolved, refImages, selectedVideos, duration, durParam, resolution, sequence.ratio, sequence.fps, audioEnabled, extraParams]);
+
+  const previewCost = useMemo(() => {
+    if (!model || !previewParams) return null;
+    return estimateCost(model, 'kie', previewParams, selectedVideos[0]?.duration ? 'video' : undefined, selectedVideos[0]?.duration);
+  }, [model, previewParams, selectedVideos]);
+
+  const previewApiPayload = useMemo(() => {
+    if (!model || !previewParams) return null;
+    const kieModelId = model.mappings?.find(m => m.provider === 'kie')?.modelId || model.id;
+    return {
+      endpoint: 'POST /api/v1/jobs/createTask',
+      model: kieModelId,
+      input: {
+        prompt: effectivePrompt,
+        ...previewParams,
+      },
+    };
+  }, [model, previewParams, effectivePrompt]);
 
   const submitDisabled = !canGenerate || !model || !effectivePrompt || submitting || capturing
     || (mode === 'start-frame' && !capturedStart && !startResolved)
@@ -1020,6 +1040,28 @@ export function TimelineGeneratePanel({
 
       {error && <p role="alert" className="rounded bg-red-500/10 p-1.5 text-[11px] text-red-300">{error}</p>}
 
+      {previewApiPayload && (
+        <div className="space-y-1 rounded-lg border border-neutral-800 bg-neutral-950/70 p-2">
+          <button
+            type="button"
+            data-testid="timeline-gen-inspect-payload"
+            onClick={() => setShowPayloadJson(v => !v)}
+            className="flex w-full items-center justify-between text-[10px] font-medium text-neutral-300 hover:text-white"
+          >
+            <span>Inspect Exact API Payload (JSON)</span>
+            <span className="font-mono text-[9px] text-violet-300">{showPayloadJson ? 'Hide' : 'Show'}</span>
+          </button>
+          {showPayloadJson && (
+            <pre
+              data-testid="timeline-gen-payload-json"
+              className="studio-scroll max-h-48 overflow-auto rounded border border-neutral-800 bg-black/70 p-2 font-mono text-[10px] leading-relaxed text-emerald-200 whitespace-pre-wrap break-all"
+            >
+              {JSON.stringify(previewApiPayload, null, 2)}
+            </pre>
+          )}
+        </div>
+      )}
+
       <button
         type="button"
         data-testid="timeline-gen-submit"
@@ -1067,6 +1109,11 @@ export function TimelineGeneratePanel({
                   <button type="button" onClick={() => onDismissJob(j.requestId)} aria-label="Dismiss job" className="text-neutral-500 hover:text-white"><Plus className="rotate-45" size={11} /></button>
                 </div>
               </div>
+              {j.prompt && (
+                <p className="line-clamp-2 rounded bg-neutral-900/80 px-1.5 py-1 font-mono text-[10px] text-neutral-300" title={j.prompt}>
+                  {j.prompt}
+                </p>
+              )}
               {j.error && <p className="text-[10px] text-red-300">{j.error}</p>}
             </div>
           ))}
