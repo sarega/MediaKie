@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.43.0`
+Current version: `2.43.1`
 
 ## What is included
 
@@ -130,6 +130,10 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.43.1 — 2026-12-24
+- **Eliminate 1-Frame Black Flash When Scrubbing Across Cuts**:
+  - Held the final source frame across tiny `< 0.25s` container/track duration deficits at clip tails in `compositor.m` and added an adjacent-clip cut-boundary frame fallback in `startVideoCompositionRequest`, so stepping `←` / `→` across clip seams never flashes a black frame.
 
 ### 2.43.0 — 2026-12-24
 - **1-Click Bidirectional `Match Seam Now (Auto-Zoom)` in Clip Inspector**:

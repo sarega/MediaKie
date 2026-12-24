@@ -525,7 +525,21 @@ double mk_gpu_frame_ms(void) { return atomic_load(&lastGpuFrameMs); }
                 CVPixelBufferRef source = [request sourceFrameByTrackID:[clip[@"track"] intValue]];
                 if (!source) {
                     if (key != atomic_load(&self->epoch)) { [request finishCancelledRequest]; return; }
-                    continue;
+                    // At an exact cut boundary where the outgoing track ended 1 frame early,
+                    // fall back to an adjacent clip on the same z-lane that already has a decoded frame.
+                    double clipZ = [s[@"z"] doubleValue];
+                    double frameTol = fps > 0 ? (1.5 / fps) : 0.08;
+                    for (NSDictionary *alt in inst.layers) {
+                        if (alt == clip || [alt[@"style"][@"image"] boolValue]) continue;
+                        if (fabs([alt[@"style"][@"z"] doubleValue] - clipZ) > 0.01) continue;
+                        double altStart = [alt[@"offset"] doubleValue];
+                        double altEnd = altStart + [alt[@"duration"] doubleValue];
+                        if (t >= altStart - frameTol && t <= altEnd + frameTol) {
+                            source = [request sourceFrameByTrackID:[alt[@"track"] intValue]];
+                            if (source) break;
+                        }
+                    }
+                    if (!source) continue;
                 }
                 im = [CIImage imageWithCVPixelBuffer:source];
             }
@@ -694,7 +708,25 @@ AVPlayerItem *mkMixedItemWithConfig(NSArray *clips, NSArray *titles, double pict
             CMTimeRange vInserted = CMTimeRangeMake(offset, vRange.duration);
             AVMutableCompositionTrack *track = lane(q, videos, AVMediaTypeVideo, offset, lastVideoTrack);
             if (!track || ![track insertTimeRange:vRange ofTrack:src atTime:offset error:NULL]) return nil;
-            if (rate != 1) [track scaleTimeRange:vInserted toDuration:mkTime(span)];
+            if (rate != 1) {
+                [track scaleTimeRange:vInserted toDuration:mkTime(span)];
+            } else {
+                // If the source MP4 video track is 1-2 frames shorter than the rounded clip span,
+                // hold the final decoded frame across the tiny tail so scrubbing across the cut
+                // never flashes a 1-frame black gap.
+                CMTime targetDur = mkTime(span);
+                CMTime deficit = CMTimeSubtract(targetDur, vRange.duration);
+                double deficitSec = CMTimeGetSeconds(deficit);
+                if (deficitSec > 0.001 && deficitSec < 0.25) {
+                    CMTime sliceDur = CMTimeMinimum(vRange.duration, mkTime(1.0 / 30.0));
+                    CMTime tailStart = CMTimeSubtract(CMTimeRangeGetEnd(vRange), sliceDur);
+                    CMTime tailInsertAt = CMTimeAdd(offset, vRange.duration);
+                    if (CMTimeGetSeconds(sliceDur) > 0.001 &&
+                        [track insertTimeRange:CMTimeRangeMake(tailStart, sliceDur) ofTrack:src atTime:tailInsertAt error:NULL]) {
+                        [track scaleTimeRange:CMTimeRangeMake(tailInsertAt, sliceDur) toDuration:deficit];
+                    }
+                }
+            }
             lastVideoTrack = track;
             NSMutableDictionary *entry = [clip mutableCopy];
             entry[@"track"] = @(track.trackID);
