@@ -89,8 +89,27 @@ export function TimelineGeneratePanel({
   const [anchorLocked, setAnchorLocked] = useState(false);
   const [lockedTime, setLockedTime] = useState(playhead);
 
+  const [capturedStart, setCapturedStart] = useState<CapturedRefFrame | null>(null);
+  const [capturedEnd, setCapturedEnd] = useState<CapturedRefFrame | null>(null);
+  const [skipEndFrame, setSkipEndFrame] = useState(false);
+
   const anchorTime = mode === 'fill-gap' && selectedGap ? selectedGap.start : (anchorLocked ? lockedTime : playhead);
-  const models = useMemo(() => timelineGenModels(mode, MODEL_REGISTRY, disabledIds), [mode, disabledIds]);
+  const gapResolved = useMemo(
+    () => resolveGapFrames(sequence, assets, anchorTime, selectedGap),
+    [sequence, assets, anchorTime, selectedGap],
+  );
+  const startResolved = useMemo(
+    () => mode === 'fill-gap' ? gapResolved.startFrame : resolveTimelineFrameAt(sequence, assets, anchorTime, 'before'),
+    [mode, gapResolved.startFrame, sequence, assets, anchorTime],
+  );
+  const endResolved = useMemo(
+    () => mode === 'fill-gap' ? gapResolved.endFrame : null,
+    [mode, gapResolved.endFrame],
+  );
+  const effectiveEndResolved = skipEndFrame ? null : endResolved;
+  const hasEndFrame = Boolean(capturedEnd || effectiveEndResolved);
+  const modelListMode: TimelineGenMode = mode === 'fill-gap' && !hasEndFrame ? 'start-frame' : mode;
+  const models = useMemo(() => timelineGenModels(modelListMode, MODEL_REGISTRY, disabledIds), [modelListMode, disabledIds]);
   const [modelId, setModelId] = useState(() => models[0]?.logicalId || '');
   const model = models.find(m => m.logicalId === modelId) || models[0];
 
@@ -135,8 +154,6 @@ export function TimelineGeneratePanel({
     setExtraParams(init);
   }, [model?.logicalId, mode]);
 
-  const [capturedStart, setCapturedStart] = useState<CapturedRefFrame | null>(null);
-  const [capturedEnd, setCapturedEnd] = useState<CapturedRefFrame | null>(null);
   const [refImages, setRefImages] = useState<CapturedRefFrame[]>([]);
   const [selectedVideoIds, setSelectedVideoIds] = useState<string[]>([]);
   const [pickerOpen, setPickerOpen] = useState<'ref-image' | 'start-frame' | 'end-frame' | false>(false);
@@ -151,6 +168,7 @@ export function TimelineGeneratePanel({
     setTargetTrack('V1');
     setCapturedStart(null);
     setCapturedEnd(null);
+    setSkipEndFrame(false);
     setError('');
   }, [selectedGap?.id]);
 
@@ -242,11 +260,6 @@ export function TimelineGeneratePanel({
     }
   }, [models, modelId]);
 
-  const gapResolved = useMemo(
-    () => resolveGapFrames(sequence, assets, anchorTime, selectedGap),
-    [sequence, assets, anchorTime, selectedGap],
-  );
-
   useEffect(() => {
     if (!model) return;
     const resP = model.params?.find(p => p.key === 'resolution' || p.key === 'quality');
@@ -293,19 +306,14 @@ export function TimelineGeneratePanel({
   }, [embeddedInShooting, externalDurationSec, model?.logicalId]);
 
   // Clear stale start/end frame previews when anchor or gap changes
-  const startResolved = useMemo(
-    () => mode === 'fill-gap' ? gapResolved.startFrame : resolveTimelineFrameAt(sequence, assets, anchorTime, 'before'),
-    [mode, gapResolved.startFrame, sequence, assets, anchorTime],
-  );
-  const endResolved = useMemo(
-    () => mode === 'fill-gap' ? gapResolved.endFrame : null,
-    [mode, gapResolved.endFrame],
-  );
   useEffect(() => {
     setCapturedStart(null);
   }, [startResolved?.clip.id, Math.round((startResolved?.sourceTime || 0) * sequence.fps)]);
   useEffect(() => {
-    if (mode === 'fill-gap') setCapturedEnd(null);
+    if (mode === 'fill-gap') {
+      setCapturedEnd(null);
+      setSkipEndFrame(false);
+    }
   }, [mode, endResolved?.clip.id, Math.round((endResolved?.sourceTime || 0) * sequence.fps)]);
 
   // Unique video clips currently on timeline (V1 + V2) for Ref Videos / Mixed
@@ -427,25 +435,25 @@ export function TimelineGeneratePanel({
           startUrl = cap.url;
         }
       }
-      if (mode === 'fill-gap' && !endUrl && endResolved) {
-        if (endResolved.asset.kind === 'image' && !endResolved.clip.flipX && !endResolved.clip.flipY) {
-          endUrl = endResolved.asset.url;
+      if (mode === 'fill-gap' && !endUrl && effectiveEndResolved) {
+        if (effectiveEndResolved.asset.kind === 'image' && !effectiveEndResolved.clip.flipX && !effectiveEndResolved.clip.flipY) {
+          endUrl = effectiveEndResolved.asset.url;
         } else {
-          const cap = await captureFullResFrame(projectId, endResolved.asset, endResolved.sourceTime, {
-            flipX: endResolved.clip.flipX,
-            flipY: endResolved.clip.flipY,
+          const cap = await captureFullResFrame(projectId, effectiveEndResolved.asset, effectiveEndResolved.sourceTime, {
+            flipX: effectiveEndResolved.clip.flipX,
+            flipY: effectiveEndResolved.clip.flipY,
           });
           endUrl = cap.url;
         }
       }
       if ((mode === 'start-frame' || mode === 'fill-gap') && !startUrl) throw new Error('Start frame unavailable.');
-      if (mode === 'fill-gap' && !endUrl) throw new Error('End frame unavailable — need a following clip or pick an End Frame.');
       if (mode === 'ref-images' && !refImages.length) throw new Error('Capture or add at least one reference image.');
       if (mode === 'ref-videos' && !selectedVideos.length) throw new Error('Select at least one video clip from the timeline.');
       if (mode === 'mixed' && !refImages.length && !selectedVideos.length) throw new Error('Add reference images or select timeline video clips.');
 
+      const effectiveGenMode: TimelineGenMode = mode === 'fill-gap' && !endUrl ? 'start-frame' : mode;
       const params = applyNoMusicNegativePrompt(
-        buildTimelineGenInput(model, mode, {
+        buildTimelineGenInput(model, effectiveGenMode, {
           startFrameUrl: startUrl,
           endFrameUrl: endUrl,
           refImageUrls: mode === 'ref-images' || mode === 'mixed' ? refImages.map(r => r.url) : undefined,
@@ -460,16 +468,17 @@ export function TimelineGeneratePanel({
         activeSceneRules.noMusic,
       );
 
+      const isRealGap = mode === 'fill-gap' && Boolean(gapResolved.gap);
       const job = createTimelineGenJob({
         anchorTime: mode === 'fill-gap' ? gapResolved.gapStart : anchorTime,
         targetTrack,
-        mode,
+        mode: isRealGap ? 'fill-gap' : effectiveGenMode,
         modelId: model.logicalId,
         modelName: model.name,
         prompt: effectivePrompt,
         durationHint: Math.max(1, Number(duration) || (gapResolved.gapDuration > 0 ? gapResolved.gapDuration : 5)),
         autoInsert,
-        ...(mode === 'fill-gap' ? { gapStart: gapResolved.gapStart, gapEnd: gapResolved.gapEnd } : {}),
+        ...(isRealGap ? { gapStart: gapResolved.gapStart, gapEnd: gapResolved.gapEnd } : {}),
       });
 
       await onSubmitJob(job, effectivePrompt, {
@@ -488,10 +497,11 @@ export function TimelineGeneratePanel({
 
   const previewParams = useMemo(() => {
     if (!model) return null;
+    const effectiveMode: TimelineGenMode = mode === 'fill-gap' && !hasEndFrame ? 'start-frame' : mode;
     return applyNoMusicNegativePrompt(
-      buildTimelineGenInput(model, mode, {
+      buildTimelineGenInput(model, effectiveMode, {
         startFrameUrl: capturedStart?.url || (startResolved ? `<exact frame @ ${timelineTimecode(startResolved.timelineTime, sequence.fps)}>` : undefined),
-        endFrameUrl: capturedEnd?.url || (mode === 'fill-gap' && endResolved ? `<exact frame @ ${timelineTimecode(endResolved.timelineTime, sequence.fps)}>` : undefined),
+        endFrameUrl: capturedEnd?.url || (mode === 'fill-gap' && effectiveEndResolved ? `<exact frame @ ${timelineTimecode(effectiveEndResolved.timelineTime, sequence.fps)}>` : undefined),
         refImageUrls: mode === 'ref-images' || mode === 'mixed' ? refImages.map(r => r.url) : undefined,
         refVideos: mode === 'ref-videos' || mode === 'mixed' ? selectedVideos : undefined,
         duration: durParam ? (durParam.options ? duration : Number(duration) || 5) : undefined,
@@ -503,7 +513,7 @@ export function TimelineGeneratePanel({
       model,
       activeSceneRules.noMusic,
     );
-  }, [model, mode, capturedStart?.url, startResolved, capturedEnd?.url, endResolved, refImages, selectedVideos, duration, durParam, resolution, sequence.ratio, sequence.fps, audioEnabled, extraParams, activeSceneRules.noMusic]);
+  }, [model, mode, hasEndFrame, capturedStart?.url, startResolved, capturedEnd?.url, effectiveEndResolved, refImages, selectedVideos, duration, durParam, resolution, sequence.ratio, sequence.fps, audioEnabled, extraParams, activeSceneRules.noMusic]);
 
   const previewCost = useMemo(() => {
     if (!model || !previewParams) return null;
@@ -524,8 +534,7 @@ export function TimelineGeneratePanel({
   }, [model, previewParams, effectivePrompt]);
 
   const submitDisabled = !canGenerate || !model || !effectivePrompt || submitting || capturing
-    || (mode === 'start-frame' && !capturedStart && !startResolved)
-    || (mode === 'fill-gap' && ((!capturedStart && !startResolved) || (!capturedEnd && !endResolved)))
+    || ((mode === 'start-frame' || mode === 'fill-gap') && !capturedStart && !startResolved)
     || (mode === 'ref-images' && !refImages.length)
     || (mode === 'ref-videos' && !selectedVideos.length)
     || (mode === 'mixed' && !refImages.length && !selectedVideos.length);
@@ -690,43 +699,63 @@ export function TimelineGeneratePanel({
               )}
             </div>
 
-            {/* End Frame (First frame of following clip) */}
+            {/* End Frame (Optional — First frame of following clip, or omit for open-ended continuation) */}
             <div className="space-y-1 rounded border border-neutral-800 bg-neutral-900/60 p-1.5">
               <div className="flex items-center justify-between gap-1">
-                <span className="text-[10px] font-semibold text-sky-300">End Frame</span>
+                <span className="text-[10px] font-semibold text-sky-300">End <span className="font-normal text-neutral-400">(opt)</span></span>
                 <div className="flex gap-0.5">
-                  <button type="button" title="Capture end frame" className="rounded border border-neutral-700 px-1 py-0.5 text-[9px] text-neutral-300 hover:bg-neutral-800" disabled={!endResolved || capturing} onClick={() => void captureResolvedFrame(endResolved, 'end')}>Cap</button>
-                  <button type="button" title="Pick end frame from Library" className="rounded border border-neutral-700 px-1 py-0.5 text-[9px] text-neutral-300 hover:bg-neutral-800" onClick={() => setPickerOpen('end-frame')}>Lib</button>
+                  <button type="button" title="Capture end frame" className="rounded border border-neutral-700 px-1 py-0.5 text-[9px] text-neutral-300 hover:bg-neutral-800" disabled={!endResolved || capturing} onClick={() => { setSkipEndFrame(false); void captureResolvedFrame(endResolved, 'end'); }}>Cap</button>
+                  <button type="button" title="Pick end frame from Library" className="rounded border border-neutral-700 px-1 py-0.5 text-[9px] text-neutral-300 hover:bg-neutral-800" onClick={() => { setSkipEndFrame(false); setPickerOpen('end-frame'); }}>Lib</button>
                 </div>
               </div>
               {capturedEnd ? (
                 <div className="relative overflow-hidden rounded border border-sky-500/40 bg-black">
                   <img src={capturedEnd.previewUrl} alt="Captured end frame" className="h-16 w-full object-contain" />
-                  <button type="button" onClick={() => setCapturedEnd(null)} className="absolute right-0.5 top-0.5 rounded bg-black/80 px-1 text-[9px] text-neutral-300 hover:text-white">×</button>
+                  <button type="button" title="Remove end frame" onClick={() => { setCapturedEnd(null); setSkipEndFrame(true); }} className="absolute right-0.5 top-0.5 rounded bg-black/80 px-1 text-[9px] text-neutral-300 hover:text-white">×</button>
                 </div>
-              ) : endResolved ? (
-                <div className="overflow-hidden rounded border border-neutral-800 bg-black">
-                  {endResolved.asset.kind === 'image' ? (
-                    <img src={endResolved.asset.url} alt={endResolved.label} className="h-16 w-full object-contain" />
+              ) : effectiveEndResolved ? (
+                <div className="relative overflow-hidden rounded border border-neutral-800 bg-black">
+                  {effectiveEndResolved.asset.kind === 'image' ? (
+                    <img src={effectiveEndResolved.asset.url} alt={effectiveEndResolved.label} className="h-16 w-full object-contain" />
                   ) : (
                     <div className="relative h-16 w-full overflow-hidden">
                       <TimelineFrameImage
-                        endpoint={framePreviewEndpoint(endResolved, false)}
-                        videoUrl={endResolved.asset.url}
-                        time={endResolved.sourceTime}
+                        endpoint={framePreviewEndpoint(effectiveEndResolved, false)}
+                        videoUrl={effectiveEndResolved.asset.url}
+                        time={effectiveEndResolved.sourceTime}
                       />
                     </div>
                   )}
-                  <div className="truncate bg-neutral-900/90 px-1 py-0.5 text-[9px] text-neutral-400">Head · {endResolved.sourceTime.toFixed(2)}s</div>
+                  <button
+                    type="button"
+                    data-testid="skip-end-frame-btn"
+                    title="Skip end frame (generate from Start Frame only)"
+                    onClick={() => setSkipEndFrame(true)}
+                    className="absolute right-0.5 top-0.5 rounded bg-black/80 px-1 text-[9px] text-neutral-300 hover:text-white"
+                  >
+                    Skip
+                  </button>
+                  <div className="truncate bg-neutral-900/90 px-1 py-0.5 text-[9px] text-neutral-400">Head · {effectiveEndResolved.sourceTime.toFixed(2)}s</div>
+                </div>
+              ) : skipEndFrame && endResolved ? (
+                <div className="flex h-16 flex-col items-center justify-center gap-1 rounded border border-dashed border-teal-500/40 bg-teal-950/20 p-1 text-center text-[9px] text-teal-200">
+                  <span>Start-frame only</span>
+                  <button type="button" onClick={() => setSkipEndFrame(false)} className="rounded border border-teal-500/40 px-1.5 py-0.5 text-[9px] text-teal-100 hover:bg-teal-500/20">
+                    Restore End
+                  </button>
                 </div>
               ) : (
-                <p className="flex h-16 items-center justify-center rounded border border-dashed border-neutral-800 p-1 text-center text-[9px] text-neutral-500">No following clip</p>
+                <p className="flex h-16 items-center justify-center rounded border border-dashed border-teal-500/35 bg-teal-950/15 p-1 text-center text-[9px] text-teal-200/90">
+                  No End Frame · Continue from Start ✓
+                </p>
               )}
             </div>
           </div>
           {!gapResolved.gap && (
             <p className="text-[10px] text-neutral-400">
-              Tip: Drag a trailing V1 clip right to open a gap, then click the gap to auto-fill between its last and first frames.
+              {hasEndFrame
+                ? 'Start → End bridge ready. Click Skip on End Frame to continue freely from Start Frame only.'
+                : 'Ready to continue/extend from the last frame (no End Frame needed). Drag a trailing clip right anytime to create a gap with an End Frame.'}
             </p>
           )}
         </div>
@@ -1196,7 +1225,15 @@ export function TimelineGeneratePanel({
         className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-violet-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-violet-500 disabled:opacity-40"
       >
         <Sparkles size={13} />
-        {submitting ? 'Submitting…' : capturing ? 'Capturing frame…' : mode === 'fill-gap' ? `Fill Gap at ${timelineTimecode(gapResolved.gapStart, sequence.fps)}` : `Generate at ${timelineTimecode(anchorTime, sequence.fps)}`}
+        {submitting
+          ? 'Submitting…'
+          : capturing
+            ? 'Capturing frame…'
+            : mode === 'fill-gap'
+              ? hasEndFrame
+                ? `Fill Gap (Start → End) at ${timelineTimecode(gapResolved.gapStart, sequence.fps)}`
+                : `Continue from Last Frame at ${timelineTimecode(gapResolved.gapStart, sequence.fps)}`
+              : `Generate at ${timelineTimecode(anchorTime, sequence.fps)}`}
       </button>
 
       {previewCost && (

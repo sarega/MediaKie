@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.45.2`
+Current version: `2.45.3`
 
 ## What is included
 
@@ -130,6 +130,10 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.45.3 — 2026-12-24
+- **Optional End Frame in `Fit Gap / Continue` (Open-Ended Last-Frame Continuation Without End Frame)**:
+  - Removed the hard End Frame requirement in `Fit Gap` mode (`TimelineGeneratePanel.tsx`, `ShootingDirectorPanel.tsx`): when there is no following clip (or when the user clicks **`Skip`** on the End Frame preview), `Fit Gap / Continue` seamlessly generates directly from the Start Frame (exact last frame of the previous clip) using all 49 Start-Frame I2V models, with clear `Continue from Last Frame` vs `Fill Gap (Start → End)` submit labels and live JSON payload reflection.
 
 ### 2.45.2 — 2026-12-24
 - **Unified Two-Way Shoot Duration & Draggable Timeline `Shoot · Xs` Bracket Handle**:

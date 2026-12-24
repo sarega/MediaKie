@@ -1,7 +1,7 @@
 {
   "name": "kai-media-studio",
   "private": true,
-  "version": "2.45.2",
+  "version": "2.45.3",
   "type": "module",
   "scripts": {
     "dev": "tsx watch --clear-screen=false --exclude 'data/**' --exclude 'dist/**' server.ts",

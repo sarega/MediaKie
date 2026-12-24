@@ -591,7 +591,7 @@ export function ShootingDirectorPanel({
             panelTab === 'fit-gap' ? 'bg-violet-600 text-white shadow' : 'text-neutral-400 hover:text-neutral-200'
           }`}
         >
-          <span>Fit Gap</span>
+          <span>Fit Gap / Continue</span>
           {v1GapsCount > 0 && (
             <span className="rounded-full bg-black/30 px-1.5 py-0.5 font-mono text-[9px] text-amber-200">
               {v1GapsCount}
