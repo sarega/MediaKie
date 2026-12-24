@@ -40,6 +40,7 @@ type Props = {
   onAddRegion: (trackRole: ReferenceTrack['role'], region: ReferenceRegion) => void;
   onUpdateDirectorState?: (state: ShootingDirectorState) => void;
   onFitTracksToSpan?: (startFrame: number, endFrame: number) => void;
+  onUpsertPromptRegion?: (text: string, inFrame: number, outFrame: number) => void;
   onGenerate?: (prompt: string, image?: string, video?: string, params?: Record<string, any>) => Promise<void>;
   onInsertTakeAsset?: (assetId: string, anchorSec: number, target: TakeSnapshot['target']) => boolean;
 };
@@ -56,6 +57,7 @@ export function ShootingDirectorPanel({
   onAddRegion,
   onUpdateDirectorState,
   onFitTracksToSpan,
+  onUpsertPromptRegion,
   onGenerate,
   onInsertTakeAsset,
 }: Props) {
@@ -249,6 +251,71 @@ export function ShootingDirectorPanel({
   const startFrame = Math.max(0, Math.min(plan.durationFrames - 1, frame));
   const endFrame = Math.min(plan.durationFrames, startFrame + Math.max(1, Math.round(spanSec * plan.fps)));
 
+  // Resolve the active Prompt Track region at the current playhead.
+  const promptTrack = useMemo(
+    () =>
+      plan.tracks.find((t) => t.role === 'Direction' && t.label === 'Prompt') ??
+      plan.tracks.find((t) => t.role === 'Direction' && t.regions.every((r) => r.kind === 'text')),
+    [plan.tracks],
+  );
+  const activePromptRegion = useMemo(() => {
+    if (!promptTrack) return undefined;
+    const hit = promptTrack.regions.find((r) => r.kind === 'text' && r.inFrame <= startFrame && r.outFrame > startFrame);
+    return hit && hit.kind === 'text' ? hit : undefined;
+  }, [promptTrack, startFrame]);
+
+  // Live-sync Shot Direction box with the Prompt Track whenever playhead enters
+  // a different prompt clip or moves into an empty gap.
+  const lastPromptRegionKeyRef = useRef<string>('__init__');
+  const promptSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    const nextKey = activePromptRegion ? `${activePromptRegion.id}:${activePromptRegion.text}` : `empty:${promptTrack ? 'hasTrack' : 'noTrack'}`;
+    if (lastPromptRegionKeyRef.current === '__init__') {
+      lastPromptRegionKeyRef.current = nextKey;
+      if (activePromptRegion && activePromptRegion.text !== directionText) {
+        setDirectionText(activePromptRegion.text);
+      }
+      return;
+    }
+    const prevRegionId = lastPromptRegionKeyRef.current.split(':')[0];
+    const nextRegionId = activePromptRegion ? activePromptRegion.id : 'empty';
+    if (prevRegionId !== nextRegionId) {
+      if (promptSyncTimerRef.current) {
+        clearTimeout(promptSyncTimerRef.current);
+        promptSyncTimerRef.current = null;
+      }
+      lastPromptRegionKeyRef.current = nextKey;
+      if (activePromptRegion) {
+        setDirectionText(activePromptRegion.text);
+        setPromptOverride(null);
+        setEnhanceNotice(null);
+        setPromptResetNotice(null);
+      } else if (promptTrack) {
+        // Playhead moved off a Prompt Track clip into an empty gap -> clear for next shot!
+        setDirectionText('');
+        setPromptOverride(null);
+        setEnhanceNotice(null);
+      }
+    } else if (activePromptRegion && nextKey !== lastPromptRegionKeyRef.current) {
+      lastPromptRegionKeyRef.current = nextKey;
+    }
+  }, [activePromptRegion, promptTrack]);
+
+  useEffect(() => {
+    return () => {
+      if (promptSyncTimerRef.current) clearTimeout(promptSyncTimerRef.current);
+    };
+  }, []);
+
+  const syncPromptToTrack = (text: string) => {
+    if (!onUpsertPromptRegion) return;
+    if (promptSyncTimerRef.current) clearTimeout(promptSyncTimerRef.current);
+    promptSyncTimerRef.current = setTimeout(() => {
+      promptSyncTimerRef.current = null;
+      onUpsertPromptRegion(text, startFrame, endFrame);
+    }, 150);
+  };
+
   const compiled = useMemo(
     () =>
       compileShootingPlan({
@@ -400,6 +467,11 @@ export function ShootingDirectorPanel({
       });
       await onGenerate(effectivePrompt, undefined, undefined, submitParams);
       if (directionText.trim()) {
+        if (promptSyncTimerRef.current) {
+          clearTimeout(promptSyncTimerRef.current);
+          promptSyncTimerRef.current = null;
+        }
+        onUpsertPromptRegion?.(directionText.trim(), startFrame, endFrame);
         lastSubmittedShotRef.current = { startFrame, endFrame, directionText };
       }
     } catch (e: any) {
@@ -687,41 +759,29 @@ export function ShootingDirectorPanel({
 
         <div className="space-y-1">
           <div className="flex items-center justify-between gap-1 text-[10px] text-neutral-400">
-            <span>Shot direction (at {timelineTimecode(startFrame / plan.fps, plan.fps)})</span>
+            <span className={activePromptRegion ? 'font-medium text-violet-300' : 'text-teal-300'}>
+              {activePromptRegion
+                ? `Prompt Track · ${timelineTimecode(activePromptRegion.inFrame / plan.fps, plan.fps)}–${timelineTimecode(activePromptRegion.outFrame / plan.fps, plan.fps)}`
+                : `New Prompt · ${timelineTimecode(startFrame / plan.fps, plan.fps)}–${timelineTimecode(endFrame / plan.fps, plan.fps)}`}
+            </span>
             <div className="flex items-center gap-1">
               {directionText.trim() && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onAddRegion('Direction', {
-                        id: createLocalId(),
-                        kind: 'text',
-                        text: directionText.trim(),
-                        inFrame: startFrame,
-                        outFrame: endFrame,
-                      });
-                      setDirectionText('');
-                      setPromptOverride(null);
-                      setEnhanceNotice(null);
-                    }}
-                    title="Save this direction onto a timeline Direction track for the current Shoot Span so it only applies during this shot"
-                    className="rounded border border-teal-500/40 bg-teal-500/15 px-1.5 py-0.5 text-[10px] font-medium text-teal-200 hover:bg-teal-500/30"
-                  >
-                    Pin to timeline
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDirectionText('');
-                      setPromptOverride(null);
-                      setEnhanceNotice(null);
-                    }}
-                    className="rounded border border-neutral-700 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:text-white"
-                  >
-                    Clear
-                  </button>
-                </>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (promptSyncTimerRef.current) {
+                      clearTimeout(promptSyncTimerRef.current);
+                      promptSyncTimerRef.current = null;
+                    }
+                    setDirectionText('');
+                    setPromptOverride(null);
+                    setEnhanceNotice(null);
+                    onUpsertPromptRegion?.('', startFrame, endFrame);
+                  }}
+                  className="rounded border border-neutral-700 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:text-white"
+                >
+                  Clear
+                </button>
               )}
             </div>
           </div>
@@ -729,13 +789,15 @@ export function ShootingDirectorPanel({
             rows={2}
             aria-label="Director note for take"
             className={inp}
-            placeholder="Short direction for this take (auto-combines with camera/lens & active refs)…"
+            placeholder="Type shot prompt here — auto-saved to the Prompt Track for this time span…"
             value={directionText}
             onChange={(e) => {
-              setDirectionText(e.target.value);
+              const val = e.target.value;
+              setDirectionText(val);
               setPromptOverride(null);
               setEnhanceNotice(null);
               setPromptResetNotice(null);
+              syncPromptToTrack(val);
             }}
           />
           {promptResetNotice && (

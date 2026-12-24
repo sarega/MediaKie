@@ -422,15 +422,21 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
     .map((m) => `${m.tag} (${m.roles.join('/')}: ${m.trackLabels.join(', ')})`);
   if (tagRefs.length) promptParts.push(`References: ${tagRefs.join('; ')}.`);
 
-  if (directionText.trim()) {
-    promptParts.push(directionText.trim());
+  const trimmedDirection = directionText.trim();
+  const trackTextMatchesDirection = segments.some((seg) =>
+    seg.texts.some((t) => t.role === 'Direction' && t.text.trim() === trimmedDirection),
+  );
+  if (trimmedDirection && !trackTextMatchesDirection) {
+    promptParts.push(trimmedDirection);
   }
 
   for (const seg of segments) {
     const segTexts = seg.texts.filter((t) => t.role !== 'Dialogue' && t.role !== 'Sound');
     if (segTexts.length) {
       const prefix = segments.length > 1 ? `[+${seg.offsetSec.toFixed(1)}s] ` : '';
-      promptParts.push(`${prefix}${segTexts.map((t) => `${t.label}: ${t.text}`).join(' ')}`);
+      promptParts.push(
+        `${prefix}${segTexts.map((t) => (t.label === 'Prompt' ? t.text : `${t.label}: ${t.text}`)).join(' ')}`,
+      );
     }
   }
 

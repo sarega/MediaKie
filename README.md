@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.39.0`
+Current version: `2.40.0`
 
 ## What is included
 
@@ -130,6 +130,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.40.0 — 2026-12-24
+- **First-Class Timeline `Prompt` Track in Shooting Mode**:
+  - Typing a shot prompt in `ShootingDirectorPanel.tsx` now automatically creates and live-updates a time-bounded `✎ Prompt` clip on a dedicated **`Prompt` Track** (`ShootingTracks.tsx`) spanning the current Shoot Span alongside your Reference Set.
+  - Scrubbing or moving the Playhead automatically switches the Shot Direction box to whichever Prompt clip is active under the playhead (and clears to empty on gaps so Set 1, Set 2, and Set 3 prompts never bleed into each other).
+  - Prompt clips can be dragged, trimmed, split, copied/pasted (`⌘C`/`⌘V`), and aligned with references via `Align refs to Xs span`, while `shootingCompiler.ts` cleanly compiles the active Prompt clip without duplicate text or redundant prefixes.
 
 ### 2.39.0 — 2026-12-24
 - **Shooting Mode Timeline-Scoped Prompt Reset & Direct + Technical Refusal Fallback**:

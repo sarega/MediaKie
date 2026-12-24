@@ -294,6 +294,62 @@ export function useShootingTracks({
       update(nextTracks, Math.max(plan.durationFrames, spanEnd));
     }
   }
+  function upsertPromptRegion(text: string, inFrame: number, outFrame: number) {
+    const trimmed = text.trim();
+    const promptTrack =
+      tracks.find((t) => t.role === 'Direction' && t.label === 'Prompt') ??
+      tracks.find((t) => t.role === 'Direction' && t.regions.every((r) => r.kind === 'text'));
+    if (promptTrack) {
+      if (promptTrack.locked) {
+        report('Prompt track is locked.');
+        return;
+      }
+      const existing = promptTrack.regions.find((r) => r.kind === 'text' && r.inFrame <= inFrame && r.outFrame > inFrame);
+      if (existing && existing.kind === 'text') {
+        if (!trimmed) {
+          patch(promptTrack, { regions: promptTrack.regions.filter((r) => r.id !== existing.id) });
+          return;
+        }
+        if (existing.text === text) return;
+        patch(promptTrack, {
+          regions: promptTrack.regions.map((r) => (r.id === existing.id ? { ...r, text } : r)),
+        });
+        return;
+      }
+      if (!trimmed) return;
+      const nextAfter = promptTrack.regions
+        .filter((r) => r.inFrame > inFrame)
+        .sort((a, b) => a.inFrame - b.inFrame)[0];
+      const safeOut = Math.max(inFrame + 1, nextAfter ? Math.min(outFrame, nextAfter.inFrame) : outFrame);
+      const newRegion: Region = {
+        id: createLocalId(),
+        kind: 'text',
+        text,
+        inFrame,
+        outFrame: safeOut,
+      };
+      const nextTracks = tracks.map((t) =>
+        t.id === promptTrack.id
+          ? { ...t, regions: [...t.regions, newRegion].sort((a, b) => a.inFrame - b.inFrame) }
+          : t,
+      );
+      update(nextTracks, Math.max(plan.durationFrames, safeOut));
+      return;
+    }
+    if (!trimmed) return;
+    const safeOut = Math.max(inFrame + 1, outFrame);
+    const newTrack: Track = {
+      id: createLocalId(),
+      label: 'Prompt',
+      role: 'Direction',
+      color: '#c4b5fd',
+      mute: false,
+      solo: false,
+      locked: false,
+      regions: [{ id: createLocalId(), kind: 'text', text, inFrame, outFrame: safeOut }],
+    };
+    update([newTrack, ...tracks], Math.max(plan.durationFrames, safeOut));
+  }
   function patch(t: Track, changes: Partial<Track>) {
     if (t.locked && changes.locked !== false) return;
     const next = { ...t, ...changes };
@@ -746,7 +802,7 @@ export function useShootingTracks({
       >
         <span className="sticky left-0 inline-flex max-w-full items-center gap-2 truncate px-3">
           {a?.kind === 'image' && <img draggable={false} src={a.url} className="h-8 w-10 object-cover" alt="" />}
-          {a?.kind === 'video' ? '▶ ' : a?.kind === 'audio' ? '♫ ' : ''}
+          {a?.kind === 'video' ? '▶ ' : a?.kind === 'audio' ? '♫ ' : r.kind === 'text' ? '✎ ' : ''}
           {label(r)}
         </span>
         {!t.locked &&
@@ -1271,6 +1327,7 @@ export function useShootingTracks({
           onInsertTakeAsset={director.onInsertTakeAsset}
           onUpdateDirectorState={updateDirectorState}
           onFitTracksToSpan={fitActiveTracksToSpan}
+          onUpsertPromptRegion={upsertPromptRegion}
           onAddRegion={(role, region) => {
             if (current && !current.locked) {
               patch(current, { regions: [...current.regions, region] });
