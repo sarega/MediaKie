@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.26.0`
+Current version: `2.27.0`
 
 ## What is included
 
@@ -130,6 +130,9 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.27.0 — 2026-12-24
+- **Cinema Presets, Prompt Enhancer & Final Prompt in Editing Mode (`Fill Gap / AI Gen`)**: Added the visual `CinemaPresetPicker` (lens, framing, camera movement, aperture, lighting), multi-engine `Enhance` button (`DeepSeek`, `Gemini Flash`, `Local LLM` with Refusal Guard & `@Image/@Video` tag preservation), and collapsible editable `Final Prompt` preview directly inside `TimelineGeneratePanel.tsx`, and wired `ExtendClipPanel.tsx` `AI Bridge Prompt` to `/api/prompt-enhancer/enhance`.
 
 ### 2.26.0 — 2026-12-24
 - **Metal GPU Real-Time Speed (`0.1×–8×`) & Auto-Ripple Speed**: Removed unnecessary FFmpeg fallback guards in `macMonitor.ts`, `directPlayback.ts`, and `monitor.rs` so multi-clip timelines (`layer.match`), extended video speed (`0.1×–8×`), and audio speed run natively on macOS Metal GPU (`scaleTimeRange`) with zero FFmpeg proxy re-renders. Added live 60fps visual clip stretch while dragging the Speed slider, quick speed presets (`0.5×–2×`), and an optional **Ripple downstream on speed** toggle (`applyClipSpeedWithRipple`) to keep overlays, audio, titles, and adjustments in sync.

@@ -158,15 +158,19 @@ export function ExtendClipPanel({
       const instruction = bridgeToNext && ctx.nextAsset
         ? `Write a single concise, cinematic video continuation prompt that seamlessly extends the previous shot and bridges into the next shot. Previous shot prompt: "${ctx.sourcePrompt || 'not recorded'}". Next shot prompt: "${ctx.nextPrompt || 'not recorded'}". Current draft: "${prompt}". Maintain identical character identity, lighting, camera momentum, and lens continuity.`
         : `Write a single concise, cinematic video extension prompt that continues the ongoing action and camera movement naturally from the end of this shot without any cut. Previous shot prompt: "${ctx.sourcePrompt || 'not recorded'}". Current draft: "${prompt}".`;
-      const res = await fetch('/api/prompt-enhance', {
+      const res = await fetch('/api/prompt-enhancer/enhance', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: instruction, mode: 'video', style: 'cinematic' }),
+        body: JSON.stringify({ prompt: instruction, style: 'cinematic' }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || 'Prompt enhancer failed');
-      const nextText = String(data?.enhanced || data?.prompt || '').trim();
-      if (nextText) setPrompt(nextText);
+      const data = await res.json().catch(() => ({}));
+      if (data.blocked) {
+        setError(data.reason || 'LLM safety filter refused this prompt. Original prompt preserved.');
+      } else if (data.ok && typeof data.enhancedPrompt === 'string' && data.enhancedPrompt.trim()) {
+        setPrompt(data.enhancedPrompt.trim());
+      } else {
+        throw new Error(data?.error || 'Prompt enhancer failed');
+      }
     } catch (e: any) {
       setError(e?.message || 'Unable to generate AI bridge prompt');
     } finally {

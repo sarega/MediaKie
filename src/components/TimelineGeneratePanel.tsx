@@ -18,6 +18,8 @@ import {
 import { ToggleSwitch } from '../ui/ToggleSwitch';
 import { MediaSourcePicker } from './MediaSourcePicker';
 import { TimelineFrameImage } from './TimelineFrameImage';
+import { CinemaPresetPicker } from './CinemaPresetPicker';
+import { formatCinemaTechnicalPrompt, summarizeCinemaSettings, type CinemaSettings } from '../models/cinemaPresets';
 
 const field = 'rounded-lg border border-neutral-700/80 bg-neutral-950 px-2 py-1.5 text-xs text-neutral-100 focus:border-violet-500 focus:outline-none';
 const btn = 'inline-flex items-center justify-center gap-1 rounded-lg border border-neutral-700/80 bg-neutral-900/90 px-2 py-1.5 text-xs text-neutral-200 hover:bg-neutral-800 disabled:opacity-40';
@@ -56,6 +58,13 @@ export function TimelineGeneratePanel({
   const model = models.find(m => m.logicalId === modelId) || models[0];
 
   const [prompt, setPrompt] = useState('');
+  const [cinemaSettings, setCinemaSettings] = useState<CinemaSettings>({});
+  const [cinemaPickerOpen, setCinemaPickerOpen] = useState(false);
+  const [promptOverride, setPromptOverride] = useState<string | null>(null);
+  const [showFinalPrompt, setShowFinalPrompt] = useState(false);
+  const [enhanceEngine, setEnhanceEngine] = useState<'kie-deepseek' | 'kie-gemini' | 'local'>('kie-deepseek');
+  const [enhancing, setEnhancing] = useState(false);
+  const [enhanceNotice, setEnhanceNotice] = useState<{ kind: 'ok' | 'blocked' | 'error'; text: string } | null>(null);
   const [resolution, setResolution] = useState('');
   const [duration, setDuration] = useState<string>('5');
   const [audioEnabled, setAudioEnabled] = useState(true);
@@ -78,6 +87,77 @@ export function TimelineGeneratePanel({
     setCapturedEnd(null);
     setError('');
   }, [selectedGap?.id]);
+
+  // Load default prompt enhancer engine from server settings
+  useEffect(() => {
+    fetch('/api/prompt-enhancer/config')
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.engine && ['kie-deepseek', 'kie-gemini', 'local'].includes(d.engine)) {
+          setEnhanceEngine(d.engine);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const cinemaBadges = useMemo(() => summarizeCinemaSettings(cinemaSettings), [cinemaSettings]);
+  const compiledFinalPrompt = useMemo(() => {
+    const parts: string[] = [];
+    if (prompt.trim()) parts.push(prompt.trim());
+    const tech = formatCinemaTechnicalPrompt(cinemaSettings);
+    if (tech.cameraLine) parts.push(tech.cameraLine);
+    if (tech.lookLine) parts.push(tech.lookLine);
+    if (tech.customTechLine) parts.push(tech.customTechLine);
+    return parts.join('\n');
+  }, [prompt, cinemaSettings]);
+  const effectivePrompt = (promptOverride ?? compiledFinalPrompt).trim();
+
+  async function runEnhancePrompt() {
+    if (enhancing || !effectivePrompt) return;
+    setEnhancing(true);
+    setEnhanceNotice(null);
+    try {
+      const requiredTags: string[] = [];
+      if (model && usesNamedRefTags(model)) {
+        refImages.forEach((_, i) => requiredTags.push(`@Image${i + 1}`));
+        selectedVideos.forEach((_, i) => requiredTags.push(`@Video${i + 1}`));
+      }
+      const res = await fetch('/api/prompt-enhancer/enhance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: effectivePrompt,
+          engine: enhanceEngine,
+          modelName: model?.name,
+          requiredTags,
+          style: 'cinematic',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data.ok && typeof data.enhancedPrompt === 'string') {
+        setPromptOverride(data.enhancedPrompt);
+        setShowFinalPrompt(true);
+        setEnhanceNotice({
+          kind: 'ok',
+          text: `Enhanced with ${data.model || enhanceEngine}${data.missingTags?.length ? ` (preserved: ${data.missingTags.join(', ')})` : ''}`,
+        });
+      } else if (data.blocked) {
+        setEnhanceNotice({
+          kind: 'blocked',
+          text: data.reason || 'LLM safety filter refused this prompt. Original prompt preserved.',
+        });
+      } else {
+        setEnhanceNotice({
+          kind: 'error',
+          text: data.error || 'Prompt enhancer failed. Check Settings → Prompt Enhancer.',
+        });
+      }
+    } catch (e: any) {
+      setEnhanceNotice({ kind: 'error', text: e?.message || 'Unable to reach prompt enhancer.' });
+    } finally {
+      setEnhancing(false);
+    }
+  }
 
   // Keep selected model & default params in sync when mode switches
   useEffect(() => {
@@ -281,13 +361,13 @@ export function TimelineGeneratePanel({
         mode,
         modelId: model.logicalId,
         modelName: model.name,
-        prompt: prompt.trim(),
+        prompt: effectivePrompt,
         durationHint: Math.max(1, Number(duration) || (gapResolved.gapDuration > 0 ? gapResolved.gapDuration : 5)),
         autoInsert,
         ...(mode === 'fill-gap' ? { gapStart: gapResolved.gapStart, gapEnd: gapResolved.gapEnd } : {}),
       });
 
-      await onSubmitJob(job, prompt.trim(), {
+      await onSubmitJob(job, effectivePrompt, {
         ...params,
         __studioModel: model.logicalId,
         __layerRequestId: job.requestId,
@@ -316,7 +396,7 @@ export function TimelineGeneratePanel({
     return estimateCost(model, 'kie', p, selectedVideos[0]?.duration ? 'video' : undefined, selectedVideos[0]?.duration);
   }, [model, mode, capturedStart?.url, startResolved?.asset.url, capturedEnd?.url, refImages, selectedVideos, duration, resolution, sequence.ratio, audioEnabled]);
 
-  const submitDisabled = !canGenerate || !model || !prompt.trim() || submitting || capturing
+  const submitDisabled = !canGenerate || !model || !effectivePrompt || submitting || capturing
     || (mode === 'start-frame' && !capturedStart && !startResolved)
     || (mode === 'fill-gap' && ((!capturedStart && !startResolved) || (!capturedEnd && !endResolved)))
     || (mode === 'ref-images' && !refImages.length)
@@ -654,17 +734,147 @@ export function TimelineGeneratePanel({
         </div>
       )}
 
-      <label className="block space-y-1">
-        <span className="text-[11px] font-medium text-neutral-400">Prompt</span>
+      {/* CINEMA TECHNICAL PRESETS */}
+      <div className="space-y-1.5 rounded-lg border border-neutral-800 bg-neutral-950/60 p-2">
+        <div className="flex items-center justify-between gap-1.5">
+          <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+            <Camera size={11} className="text-violet-300" /> Cinema Presets
+          </span>
+          <div className="flex items-center gap-1">
+            {cinemaBadges.length > 0 && (
+              <button
+                type="button"
+                onClick={() => { setCinemaSettings({}); setPromptOverride(null); }}
+                className="rounded border border-neutral-700 px-1.5 py-0.5 text-[10px] text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
+              >
+                Clear
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setCinemaPickerOpen(true)}
+              className="rounded border border-violet-500/40 bg-violet-500/15 px-2 py-0.5 text-[10px] font-medium text-violet-200 hover:bg-violet-500/25"
+            >
+              {cinemaBadges.length ? 'Edit Lens / Lighting' : '+ Lens / Camera / Lighting'}
+            </button>
+          </div>
+        </div>
+        {cinemaBadges.length > 0 ? (
+          <div className="flex flex-wrap gap-1">
+            {cinemaBadges.map((b) => (
+              <span key={b.key} className="rounded-md border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 text-[10px] text-violet-200">
+                {b.label}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <p className="text-[10px] text-neutral-500">Optional: add lens, framing, camera move &amp; lighting into the final prompt.</p>
+        )}
+      </div>
+
+      {/* PROMPT + AI ENHANCER */}
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-1">
+          <span className="text-[11px] font-medium text-neutral-400">Prompt</span>
+          <div className="flex items-center gap-1">
+            <select
+              aria-label="Prompt enhancer engine"
+              value={enhanceEngine}
+              onChange={(e) => setEnhanceEngine(e.target.value as 'kie-deepseek' | 'kie-gemini' | 'local')}
+              className="rounded border border-neutral-700 bg-neutral-950 px-1.5 py-0.5 text-[10px] text-neutral-300"
+            >
+              <option value="kie-deepseek">DeepSeek</option>
+              <option value="kie-gemini">Gemini Flash</option>
+              <option value="local">Local LLM</option>
+            </select>
+            <button
+              type="button"
+              disabled={enhancing || !effectivePrompt}
+              onClick={() => void runEnhancePrompt()}
+              className="inline-flex items-center gap-1 rounded border border-violet-500/50 bg-violet-500/15 px-2 py-0.5 text-[10px] font-medium text-violet-200 hover:bg-violet-500/25 disabled:opacity-40"
+              title="Enhance prompt with cinematic detail while preserving @Image/@Video tags"
+            >
+              <Wand2 size={10} />
+              {enhancing ? 'Enhancing…' : 'Enhance'}
+            </button>
+          </div>
+        </div>
         <textarea
           aria-label="Timeline generation prompt"
-          rows={4}
+          rows={3}
           className={`${field} w-full resize-y`}
           placeholder="Describe motion, camera angle, and what happens next at this cut..."
           value={prompt}
-          onChange={e => setPrompt(e.target.value)}
+          onChange={(e) => { setPrompt(e.target.value); if (promptOverride !== null) setPromptOverride(null); }}
         />
-      </label>
+        {enhanceNotice && (
+          <p
+            role="status"
+            className={`rounded px-2 py-1 text-[10px] ${
+              enhanceNotice.kind === 'ok'
+                ? 'border border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                : enhanceNotice.kind === 'blocked'
+                  ? 'border border-amber-500/30 bg-amber-500/10 text-amber-200'
+                  : 'border border-red-500/30 bg-red-500/10 text-red-200'
+            }`}
+          >
+            {enhanceNotice.text}
+          </p>
+        )}
+
+        {/* FINAL PROMPT PREVIEW */}
+        <div className="rounded-lg border border-neutral-800 bg-neutral-950/70 p-2">
+          <div className="flex items-center justify-between gap-1">
+            <button
+              type="button"
+              onClick={() => setShowFinalPrompt((v) => !v)}
+              aria-expanded={showFinalPrompt}
+              className="text-[10px] font-semibold text-neutral-300 hover:text-white"
+            >
+              {showFinalPrompt ? '▾' : '▸'} Final Prompt ({effectivePrompt.length} chars){promptOverride !== null ? ' · Enhanced/Edited' : cinemaBadges.length ? ' · +Technical' : ''}
+            </button>
+            {promptOverride !== null && (
+              <button
+                type="button"
+                onClick={() => { setPromptOverride(null); setEnhanceNotice(null); }}
+                className="text-[10px] text-amber-300 hover:text-amber-200"
+              >
+                Reset to auto
+              </button>
+            )}
+          </div>
+          {showFinalPrompt && (
+            <textarea
+              aria-label="Final compiled prompt"
+              rows={4}
+              value={promptOverride ?? compiledFinalPrompt}
+              onChange={(e) => setPromptOverride(e.target.value)}
+              placeholder="Final prompt sent to the model (combines your prompt + Cinema Presets)..."
+              className={`${field} mt-1.5 w-full resize-y font-mono text-[11px] text-violet-100`}
+            />
+          )}
+        </div>
+      </div>
+
+      {cinemaPickerOpen && (
+        <CinemaPresetPicker
+          initialSettings={cinemaSettings}
+          spanSec={Math.max(1, Number(duration) || 5)}
+          onClose={() => setCinemaPickerOpen(false)}
+          onApplyOverride={(next) => {
+            setCinemaSettings(next);
+            setPromptOverride(null);
+            setShowFinalPrompt(true);
+            setCinemaPickerOpen(false);
+          }}
+          onAddToTimeline={(next) => {
+            setCinemaSettings(next);
+            setPromptOverride(null);
+            setShowFinalPrompt(true);
+            setCinemaPickerOpen(false);
+          }}
+        />
+      )}
 
       <div className="grid grid-cols-2 gap-2">
         {durParam && (
