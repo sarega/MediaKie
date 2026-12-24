@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.17.1`
+Current version: `2.18.0`
 
 ## What is included
 
@@ -130,6 +130,16 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.18.0 — 2026-12-24
+- **Multi-Engine Prompt Enhancer with Refusal Guard** (`providers/prompt-enhancer.ts`, `SettingsModal.tsx`, `ShootingDirectorPanel.tsx`):
+  - Added opt-in **Enhance Prompt** in Shooting Mode with 3 switchable engines: **Kie · DeepSeek** (`deepseek-v4-1-flash` via `/openai/v1/responses`), **Kie · Gemini Flash** (`gemini-3-8-flash` via `/gemini-3-8-flash-openai/v1/chat/completions`, both reusing existing `KIE_API_KEY`), and **Local (Ollama / LM Studio)** (default `gemma3`, configurable URL/model, offline & uncensored).
+  - Added **Refusal Guard**: if a cloud LLM refuses a mature/action/horror prompt or returns a policy block, the original compiled prompt is never overwritten, a warning is shown, and a 1-click **Retry with Local (Gemma / Ollama)** shortcut is offered.
+  - Added **Manual Compiled Prompt Override + Reset** per take (`S09`) while preserving required reference tags (`@Image1/@Video1/@Audio1`) and model character limits.
+- **Shooting Mode Phase C1 & C2 Core** (`src/models/shootingPhaseC.ts`, `scripts/check-prompt-and-phase-c.ts`):
+  - **C1 (`S13`) Rhythm-Preserving Fit to Gap**: `planFitToGapDuration` and `applyFitToGap` (`fit` with exact `speed = D × fps / N`, `trim` with tail warning, and `adjust-gap` with locked-clip protection) guaranteeing zero downstream drift.
+  - **C2 (`S14`) Animatic & Hybrid Playback + Export Isolation**: `resolveHybridPlaybackFrame`, `resolveHybridGuideAudioBus` (separate mutable guide bus), and `stripShootingGuidesForExport` so Shooting guides never leak into Final Export.
+- **Handoff Documentation**: Added `docs/HANDOFF_2_18_0.md` summarizing completed work from `2.14.0`–`2.18.0` and remaining real-world QA / Windows / Phase D items.
 
 ### 2.17.1 — 2026-12-24
 - **Fix Timeline Video Thumbnail Flicker on Playhead Scrub**: Kept video track filmstrip tiles anchored to their own tile timestamps instead of re-fetching and remounting the tile under the playhead (`SequenceEditor.tsx`), and retained the previous loaded image underneath during transitions in `TimelineFrameImage.tsx` so thumbnails stay completely steady while scrubbing.

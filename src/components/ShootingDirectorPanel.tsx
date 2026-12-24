@@ -1,7 +1,7 @@
 // B4: Shooting Director Panel — Text/Settings/State authoring, Live Compiled Plan,
 // Media Manifest with per-take exclusion, Cost Estimate, Generate, Retake, and Use Take.
 import React, { useEffect, useMemo, useState } from 'react';
-import { Camera } from 'lucide-react';
+import { Camera, RotateCcw, Sparkles } from 'lucide-react';
 import { createLocalId } from '../lib/localId';
 import type { ProductionAsset, ProductionSequence } from '../models/assets';
 import type { GenerationLog } from '../types';
@@ -70,6 +70,21 @@ export function ShootingDirectorPanel({
   const [showPrompt, setShowPrompt] = useState(false);
   const [showCinemaModal, setShowCinemaModal] = useState(false);
   const [cinemaOverride, setCinemaOverride] = useState<CinemaSettings>({});
+  const [promptOverride, setPromptOverride] = useState<string | null>(null);
+  const [enhanceEngine, setEnhanceEngine] = useState<'kie-deepseek' | 'kie-gemini' | 'local'>('kie-deepseek');
+  const [enhancing, setEnhancing] = useState(false);
+  const [enhanceNotice, setEnhanceNotice] = useState<{ kind: 'ok' | 'blocked' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    fetch('/api/prompt-enhancer/config')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.engine && ['kie-deepseek', 'kie-gemini', 'local'].includes(d.engine)) {
+          setEnhanceEngine(d.engine);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   // Quick authoring inputs for text / settings / state regions
   const [authorMode, setAuthorMode] = useState<'none' | 'text' | 'settings' | 'state'>('none');
@@ -120,11 +135,62 @@ export function ShootingDirectorPanel({
   const toggleExclude = (assetId: string) =>
     setExcludedIds((old) => (old.includes(assetId) ? old.filter((id) => id !== assetId) : [...old, assetId]));
 
+  const effectivePrompt = promptOverride !== null ? promptOverride : compiled.compiledPrompt;
+
+  const enhanceCompiledPrompt = async (engineOverride?: 'kie-deepseek' | 'kie-gemini' | 'local') => {
+    const engine = engineOverride || enhanceEngine;
+    setEnhancing(true);
+    setEnhanceNotice(null);
+    try {
+      const requiredTags = compiled.manifest
+        .filter((m) => m.status === 'included' && m.tag)
+        .map((m) => m.tag);
+      const res = await fetch('/api/prompt-enhancer/enhance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: effectivePrompt,
+          engine,
+          modelName: compiled.capability.name,
+          maxChars: compiled.capability.maxPromptChars,
+          requiredTags,
+          style: 'cinematic',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data.ok && typeof data.enhancedPrompt === 'string') {
+        setPromptOverride(data.enhancedPrompt);
+        setShowPrompt(true);
+        setEnhanceNotice({
+          kind: 'ok',
+          text: `Enhanced with ${data.model}${data.missingTags?.length ? ` (preserved tags: ${data.missingTags.join(', ')})` : ''}`,
+        });
+      } else if (data.blocked) {
+        setEnhanceNotice({
+          kind: 'blocked',
+          text: data.reason || 'LLM safety filter refused this prompt. Original prompt preserved.',
+        });
+      } else {
+        setEnhanceNotice({
+          kind: 'error',
+          text: data.reason || data.error || 'Prompt enhancement unavailable.',
+        });
+      }
+    } catch (e: any) {
+      setEnhanceNotice({ kind: 'error', text: e?.message || 'Prompt enhancement failed.' });
+    } finally {
+      setEnhancing(false);
+    }
+  };
+
   const submitPlan = async () => {
     if (compiled.status === 'blocked' || !onGenerate) return;
     const requestId = 'shoot-' + createLocalId();
+    const effectivePlan = promptOverride !== null
+      ? { ...compiled, compiledPrompt: effectivePrompt, payload: { ...compiled.payload, prompt: effectivePrompt } }
+      : compiled;
     const { snapshot, job } = createTakeFromPlan({
-      plan: compiled,
+      plan: effectivePlan,
       projectId,
       directionText,
       target: modality === 'image' ? 'Storyboard' : target,
@@ -140,8 +206,8 @@ export function ShootingDirectorPanel({
     saveShootingTakeStore(projectId, nextStore);
     setParentTakeId(undefined);
     try {
-      await onGenerate(compiled.compiledPrompt, undefined, undefined, {
-        ...compiled.payload,
+      await onGenerate(effectivePrompt, undefined, undefined, {
+        ...effectivePlan.payload,
         requestId,
       });
     } catch (e: any) {
@@ -430,14 +496,85 @@ export function ShootingDirectorPanel({
           </ul>
         )}
 
-        <button type="button" className={`${btn} w-full`} onClick={() => setShowPrompt((v) => !v)}>
-          {showPrompt ? 'Hide compiled prompt' : 'Preview compiled prompt'}
-        </button>
-        {showPrompt && (
-          <pre className="max-h-32 overflow-y-auto whitespace-pre-wrap rounded border border-neutral-800 bg-neutral-950 p-2 font-mono text-[10px] text-neutral-300">
-            {compiled.compiledPrompt}
-          </pre>
-        )}
+        {/* Prompt Preview, Manual Override & Opt-In Multi-Engine LLM Enhancer */}
+        <div className="space-y-1.5 rounded border border-neutral-800 bg-neutral-950/60 p-1.5">
+          <div className="flex flex-wrap items-center gap-1">
+            <select
+              aria-label="Prompt enhancer engine"
+              className="min-h-7 min-w-0 flex-1 rounded-md border border-neutral-700 bg-neutral-900 px-1.5 py-0.5 text-[11px] text-neutral-200"
+              value={enhanceEngine}
+              onChange={(e) => setEnhanceEngine(e.target.value as 'kie-deepseek' | 'kie-gemini' | 'local')}
+            >
+              <option value="kie-deepseek">Kie · DeepSeek</option>
+              <option value="kie-gemini">Kie · Gemini Flash</option>
+              <option value="local">Local (Ollama / Gemma)</option>
+            </select>
+            <button
+              type="button"
+              data-testid="shooting-enhance-btn"
+              disabled={enhancing}
+              onClick={() => void enhanceCompiledPrompt()}
+              className="inline-flex min-h-7 items-center gap-1 rounded-md border border-violet-400/50 bg-violet-500/20 px-2 py-0.5 text-[11px] font-medium text-violet-100 hover:bg-violet-500/35 disabled:opacity-40"
+            >
+              <Sparkles className="h-3 w-3" />
+              {enhancing ? 'Enhancing…' : 'Enhance'}
+            </button>
+          </div>
+          {enhanceNotice && (
+            <div
+              role="status"
+              className={`rounded border px-2 py-1 text-[10px] ${
+                enhanceNotice.kind === 'ok'
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+                  : enhanceNotice.kind === 'blocked'
+                    ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                    : 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+              }`}
+            >
+              <div>{enhanceNotice.text}</div>
+              {enhanceNotice.kind === 'blocked' && enhanceEngine !== 'local' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEnhanceEngine('local');
+                    void enhanceCompiledPrompt('local');
+                  }}
+                  className="mt-1 rounded border border-amber-400/50 bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-100 hover:bg-amber-500/30"
+                >
+                  Retry with Local (Gemma / Ollama)
+                </button>
+              )}
+            </div>
+          )}
+          <div className="flex items-center gap-1">
+            <button type="button" className={`${btn} flex-1`} onClick={() => setShowPrompt((v) => !v)}>
+              {showPrompt ? 'Hide prompt' : promptOverride !== null ? 'Edit custom prompt' : 'Preview / Edit prompt'}
+            </button>
+            {promptOverride !== null && (
+              <button
+                type="button"
+                title="Reset prompt override to compiled timeline prompt"
+                onClick={() => {
+                  setPromptOverride(null);
+                  setEnhanceNotice(null);
+                }}
+                className="inline-flex min-h-7 items-center gap-1 rounded-md border border-neutral-700 bg-neutral-900 px-2 text-[10px] text-neutral-300 hover:text-white"
+              >
+                <RotateCcw className="h-3 w-3" /> Reset
+              </button>
+            )}
+          </div>
+          {showPrompt && (
+            <textarea
+              rows={4}
+              data-testid="shooting-compiled-prompt"
+              aria-label="Compiled prompt for this take"
+              className="w-full rounded border border-neutral-800 bg-neutral-950 p-2 font-mono text-[10px] text-neutral-200 focus:border-teal-400 focus:outline-none"
+              value={effectivePrompt}
+              onChange={(e) => setPromptOverride(e.target.value)}
+            />
+          )}
+        </div>
 
         <button
           type="button"
