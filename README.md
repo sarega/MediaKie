@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.44.0`
+Current version: `2.44.1`
 
 ## What is included
 
@@ -130,6 +130,11 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.44.1 — 2026-12-24
+- **Exact Final-Frame Extraction (Zero Missing Frames) & Safe Seam-Match Guard**:
+  - Fixed `extractFullResFramePng` (`providers/thumbnails.ts`) where `-sseof -0.3 / -1.0` fallback extracted a frame 0.25–1.0 seconds (6–30 frames) *before* the end of the video, causing visible jump cuts when generating a continuation from the last frame. Replaced with `-sseof -1.5 -vf reverse -frames:v 1` and wired `lastFrame: true` for untrimmed clip tails across `server.ts`, `timelineGenerate.ts`, and `SequenceEditor.tsx` so the exact literal final decoded frame is always extracted.
+  - Tightened `matchSeamDetailed` (`providers/sequence-match.ts`) to `0.88×–1.14×` with a strict confidence threshold (`improvementPct >= 8%`, `bestError < 0.65`) and added a `data.confident` guard in `SequenceEditor.tsx` so `Match Seam Now` never over-zooms unrelated frames.
 
 ### 2.44.0 — 2026-12-24
 - **Editing Mode `TimelineGeneratePanel` Full Model Parameters & Exact Prompt Fidelity**:

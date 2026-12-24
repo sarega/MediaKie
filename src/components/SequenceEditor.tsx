@@ -433,7 +433,11 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Seam match failed');
-      if (!data.applyScale || Math.abs(data.applyScale - 1) < 0.0015) {
+      if (!data.confident) {
+        setSeamMatchNote('Cut frames differ too much to auto-zoom safely (no zoom applied). Adjust Scale manually if needed.');
+        return;
+      }
+      if (!data.applyScale || Math.abs(data.applyScale - 1) < 0.002) {
         setSeamMatchNote('Seam already aligned (< 0.2% difference).');
         return;
       }
@@ -470,13 +474,13 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     timeSec: number,
     baseName: string,
     category: SceneBinCategory = sceneBinCategory,
-    options?: { addToRefTrack?: boolean },
+    options?: { addToRefTrack?: boolean; lastFrame?: boolean },
   ) => {
     if (capturingFrame || binBusy) return;
     setCapturingFrame(true);
     setEditNotice('');
     try {
-      const frameRes = await fetch(`/api/media/frame?url=${encodeURIComponent(sourceUrl)}&time=${Math.max(0, timeSec).toFixed(6)}&full=1`);
+      const frameRes = await fetch(`/api/media/frame?url=${encodeURIComponent(sourceUrl)}&time=${Math.max(0, timeSec).toFixed(6)}&full=1${options?.lastFrame ? '&last=1' : ''}`);
       if (!frameRes.ok) throw new Error('Could not extract frame from video.');
       const blob = await frameRes.blob();
       const safeName = `${baseName.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 40)}_${Math.round(timeSec * sequence.fps)}f.png`;
@@ -979,7 +983,9 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     if(!candidate)return null;
     const asset=assets.find(x=>x.id===candidate!.clip.assetId);
     if(!asset||asset.kind!=='video')return null;
-    return {asset,sourceTime:Math.max(candidate.clip.start,candidate.clip.end-0.04),isLastFrame:true};
+    const assetDur=asset.metadata?.duration;
+    const isUntrimmedTail=Boolean(assetDur&&assetDur>0.2&&candidate.clip.end>=assetDur-0.08);
+    return {asset,sourceTime:Math.max(candidate.clip.start,candidate.clip.end-0.04),isLastFrame:true,exactLastFrame:isUntrimmedTail};
   },[timelineAsset,timelineFrame,sequence.clips,sequence.fps,playhead,assets]);
   const directorProgramAudible = !directorProgramMuted && !timelineFrame?.clip.muted && isTrackAudible('V1', sequence.trackStates);
   const lastDirectorClipRef = useRef<{ clipId: string; playing: boolean }>({ clipId: '', playing: false });
@@ -2901,8 +2907,8 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
             </div>
             <div className="flex items-center gap-1.5">
               {shootingCaptureSource&&<>
-                <button type="button" data-testid="capture-to-ref-track-btn" disabled={capturingFrame||binBusy} onClick={()=>void captureFrameToSceneBin(shootingCaptureSource.asset.url,shootingCaptureSource.sourceTime,shootingCaptureSource.asset.name,sceneBinCategory,{addToRefTrack:true})} title={shootingCaptureSource.isLastFrame?`Capture last frame of "${shootingCaptureSource.asset.name}" and place on a Reference track at playhead`:'Capture current frame and place on a Reference track at playhead'} className="inline-flex items-center gap-1 rounded-md border border-violet-500/60 bg-violet-500/20 px-2 py-0.5 text-[10px] font-semibold text-violet-100 hover:bg-violet-500/35 disabled:opacity-40"><Camera size={11}/>{capturingFrame?'Capturing…':shootingCaptureSource.isLastFrame?'Last Frame → Ref Track':'Capture → Ref Track'}</button>
-                <button type="button" data-testid="capture-timeline-frame-btn" disabled={capturingFrame||binBusy} onClick={()=>void captureFrameToSceneBin(shootingCaptureSource.asset.url,shootingCaptureSource.sourceTime,shootingCaptureSource.asset.name)} title="Save frame to Scene Bin only" className="inline-flex items-center gap-1 rounded-md border border-teal-500/50 bg-teal-500/15 px-2 py-0.5 text-[10px] font-medium text-teal-100 hover:bg-teal-500/30 disabled:opacity-40">{shootingCaptureSource.isLastFrame?'Last Frame → Bin':'→ Bin'}</button>
+                <button type="button" data-testid="capture-to-ref-track-btn" disabled={capturingFrame||binBusy} onClick={()=>void captureFrameToSceneBin(shootingCaptureSource.asset.url,shootingCaptureSource.sourceTime,shootingCaptureSource.asset.name,sceneBinCategory,{addToRefTrack:true,lastFrame:'exactLastFrame' in shootingCaptureSource && Boolean(shootingCaptureSource.exactLastFrame)})} title={shootingCaptureSource.isLastFrame?`Capture last frame of "${shootingCaptureSource.asset.name}" and place on a Reference track at playhead`:'Capture current frame and place on a Reference track at playhead'} className="inline-flex items-center gap-1 rounded-md border border-violet-500/60 bg-violet-500/20 px-2 py-0.5 text-[10px] font-semibold text-violet-100 hover:bg-violet-500/35 disabled:opacity-40"><Camera size={11}/>{capturingFrame?'Capturing…':shootingCaptureSource.isLastFrame?'Last Frame → Ref Track':'Capture → Ref Track'}</button>
+                <button type="button" data-testid="capture-timeline-frame-btn" disabled={capturingFrame||binBusy} onClick={()=>void captureFrameToSceneBin(shootingCaptureSource.asset.url,shootingCaptureSource.sourceTime,shootingCaptureSource.asset.name,sceneBinCategory,{lastFrame:'exactLastFrame' in shootingCaptureSource && Boolean(shootingCaptureSource.exactLastFrame)})} title="Save frame to Scene Bin only" className="inline-flex items-center gap-1 rounded-md border border-teal-500/50 bg-teal-500/15 px-2 py-0.5 text-[10px] font-medium text-teal-100 hover:bg-teal-500/30 disabled:opacity-40">{shootingCaptureSource.isLastFrame?'Last Frame → Bin':'→ Bin'}</button>
               </>}
               <span className="font-mono text-[10px] text-neutral-400">{timelineTimecode(playhead,sequence.fps)}</span>
             </div>

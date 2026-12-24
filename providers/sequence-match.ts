@@ -87,8 +87,8 @@ export function matchSeamDetailed(previous: Buffer, current: Buffer): DetailedSe
   let bestError = baselineError;
   let bestScale = 1;
 
-  // Coarse pass: 0.80 to 1.25 step 0.01
-  for (let s = 80; s <= 125; s++) {
+  // Coarse pass: 0.88 to 1.14 step 0.01 (realistic AI crop/zoom drift without wild false matches)
+  for (let s = 88; s <= 114; s++) {
     const candidate = s / 100;
     const err = scoreScale(candidate);
     if (err < bestError) {
@@ -96,9 +96,9 @@ export function matchSeamDetailed(previous: Buffer, current: Buffer): DetailedSe
       bestScale = candidate;
     }
   }
-  // Fine pass: +-0.015 step 0.001
-  const fineMin = Math.max(0.78, bestScale - 0.015);
-  const fineMax = Math.min(1.28, bestScale + 0.015);
+  // Fine pass: +-0.012 step 0.001
+  const fineMin = Math.max(0.86, bestScale - 0.012);
+  const fineMax = Math.min(1.16, bestScale + 0.012);
   for (let candidate = fineMin; candidate <= fineMax + 1e-6; candidate += 0.001) {
     const err = scoreScale(candidate);
     if (err < bestError) {
@@ -108,7 +108,7 @@ export function matchSeamDetailed(previous: Buffer, current: Buffer): DetailedSe
   }
 
   const improvementPct = baselineError > 1e-6 ? ((baselineError - bestError) / baselineError) * 100 : 0;
-  const confident = Math.abs(bestScale - 1) >= 0.002 && improvementPct >= 2.0 && bestError < 1.1;
+  const confident = Math.abs(bestScale - 1) >= 0.003 && improvementPct >= 8.0 && bestError < 0.65;
   const target: 'previous' | 'current' = bestScale < 1 ? 'previous' : 'current';
   const applyScale = bestScale < 1 ? +(1 / bestScale).toFixed(4) : +bestScale.toFixed(4);
   return {

@@ -551,7 +551,7 @@ async function startServer() {
     if(!source||!Number.isFinite(time)||time<0||time>3600)return res.status(400).json({error:'A local video and valid frame time are required'});
     if(req.query.full==='1'){
       try{
-        const {buffer}=await extractFullResFramePng(source,time);
+        const {buffer}=await extractFullResFramePng(source,time,{lastFrame:req.query.last==='1'});
         res.setHeader('Cache-Control','private, no-cache');
         res.setHeader('Content-Type','image/png');
         return res.send(buffer);
@@ -576,6 +576,7 @@ async function startServer() {
     const { buffer, width, height } = await extractFullResFramePng(source, time, {
       flipX: Boolean(req.body?.flipX),
       flipY: Boolean(req.body?.flipY),
+      lastFrame: Boolean(req.body?.lastFrame),
     });
     const archivedUrl = await productionLibrary.archiveReference(id, buffer, 'image/png');
     res.json({ url: archivedUrl, width, height });

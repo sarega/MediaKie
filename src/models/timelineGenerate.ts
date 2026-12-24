@@ -222,15 +222,19 @@ export async function captureFullResFrame(
 
   // Primary path for local video assets: exact server-side FFmpeg lossless full-resolution PNG extraction.
   if (asset.kind === 'video' && asset.url.startsWith('/') && typeof fetch === 'function') {
+    const safeTime = Math.max(0, Number.isFinite(sourceTime) ? sourceTime : 0);
+    const assetDur = asset.metadata?.duration;
+    const isExactTail = Boolean(assetDur && assetDur > 0.2 && safeTime >= assetDur - 0.08);
     try {
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/capture-frame`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           url: asset.url,
-          time: Math.max(0, Number.isFinite(sourceTime) ? sourceTime : 0),
+          time: safeTime,
           flipX: Boolean(flip?.flipX),
           flipY: Boolean(flip?.flipY),
+          lastFrame: isExactTail,
         }),
       });
       if (res.ok) {

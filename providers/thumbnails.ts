@@ -75,33 +75,57 @@ export function createSceneAnalyzer(cacheDirectory:string) {
 }
 
 // Extract an exact full-resolution lossless PNG frame at `time` (no downscaling).
+// When `options.lastFrame` is true (or when `time` is at/past EOF), uses
+// `-sseof -1.5 -vf reverse -frames:v 1` to guarantee the literal final decoded
+// frame of the video with zero frames skipped.
 export async function extractFullResFramePng(
   source:string,
   time:number,
-  flip?:{flipX?:boolean;flipY?:boolean},
+  flip?:{flipX?:boolean;flipY?:boolean;lastFrame?:boolean},
 ):Promise<{buffer:Buffer;width:number;height:number}> {
   if(!Number.isFinite(time)||time<0||time>3600)throw new Error('Invalid frame timestamp');
   const stat=await fs.stat(source);
   if(!stat.isFile()||!/\.(mp4|mov|webm|mkv|m4v)$/i.test(source))throw new Error('Unsupported local video');
   const binary=await ffmpeg();
-  const vf=[flip?.flipX?'hflip':'',flip?.flipY?'vflip':''].filter(Boolean).join(',');
-  const vfArgs=vf?['-vf',vf]:[];
+  const baseVf=[flip?.flipX?'hflip':'',flip?.flipY?'vflip':''].filter(Boolean);
+  const vfArgs=baseVf.length?['-vf',baseVf.join(',')]:[];
   const execOpts={encoding:'buffer' as const,timeout:20000,maxBuffer:64*1024*1024};
-  const preSeek=Math.max(0,time-1);
-  const postSeek=Math.max(0,time-preSeek);
-  let {stdout}=await run(binary,[
-    '-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file,pipe',
-    '-ss',preSeek.toFixed(6),'-i',source,'-ss',postSeek.toFixed(6),
-    '-frames:v','1',...vfArgs,'-f','image2pipe','-vcodec','png','pipe:1',
-  ],execOpts);
+
+  const extractExactLastFrame=async():Promise<Buffer>=>{
+    const revFilter=[...baseVf,'reverse'].join(',');
+    for(const windowSec of ['-1.5','-4.0']){
+      try{
+        const {stdout}=await run(binary,[
+          '-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file,pipe',
+          '-sseof',windowSec,'-i',source,'-vf',revFilter,'-frames:v','1',
+          '-f','image2pipe','-vcodec','png','pipe:1',
+        ],execOpts);
+        if(stdout&&stdout.length>=24&&stdout[0]===0x89&&stdout[1]===0x50&&stdout[2]===0x4e&&stdout[3]===0x47){
+          return stdout;
+        }
+      }catch{ /* try wider window */ }
+    }
+    return Buffer.alloc(0);
+  };
+
+  let stdout:Buffer=Buffer.alloc(0);
+  if(flip?.lastFrame){
+    stdout=await extractExactLastFrame();
+  }
   if(!stdout||stdout.length<24){
-    for(const eof of ['-0.05','-0.3','-1.0']){
+    const preSeek=Math.max(0,time-1);
+    const postSeek=Math.max(0,time-preSeek);
+    try{
       ({stdout}=await run(binary,[
         '-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file,pipe',
-        '-sseof',eof,'-i',source,'-frames:v','1',...vfArgs,'-f','image2pipe','-vcodec','png','pipe:1',
+        '-ss',preSeek.toFixed(6),'-i',source,'-ss',postSeek.toFixed(6),
+        '-frames:v','1',...vfArgs,'-f','image2pipe','-vcodec','png','pipe:1',
       ],execOpts));
-      if(stdout&&stdout.length>=24&&stdout[0]===0x89&&stdout[1]===0x50)break;
-    }
+    }catch{ stdout=Buffer.alloc(0); }
+  }
+  if(!stdout||stdout.length<24){
+    // Requested timestamp is at or past the final frame PTS: grab the exact literal last frame.
+    stdout=await extractExactLastFrame();
   }
   if(!stdout||stdout.length<24){
     ({stdout}=await run(binary,[
