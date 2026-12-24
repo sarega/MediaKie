@@ -12,7 +12,7 @@ import {
   autoPickTimelineFrames, buildTimelineGenInput, captureFullResFrame,
   createTimelineGenJob, resolveGapFrames, resolveTimelineFrameAt, supportsAudioToggle,
   supportsEndFrame, timelineGenModels, usesNamedRefTags,
-  type CapturedRefFrame, type TimelineGenJob, type TimelineGenMode,
+  type CapturedRefFrame, type ResolvedTimelineFrame, type TimelineGenJob, type TimelineGenMode,
   type TimelineGenTarget, type TimelineVideoRef,
 } from '../models/timelineGenerate';
 import { ToggleSwitch } from '../ui/ToggleSwitch';
@@ -29,6 +29,13 @@ import {
 
 const field = 'rounded-lg border border-neutral-700/80 bg-neutral-950 px-2 py-1.5 text-xs text-neutral-100 focus:border-violet-500 focus:outline-none';
 const btn = 'inline-flex items-center justify-center gap-1 rounded-lg border border-neutral-700/80 bg-neutral-900/90 px-2 py-1.5 text-xs text-neutral-200 hover:bg-neutral-800 disabled:opacity-40';
+
+function framePreviewEndpoint(resolved: ResolvedTimelineFrame, isTail = false): string | undefined {
+  if (resolved.asset.kind !== 'video' || !resolved.asset.url.startsWith('/')) return undefined;
+  const assetDur = resolved.asset.metadata?.duration;
+  const useExactLast = Boolean(isTail && assetDur && assetDur > 0.2 && resolved.sourceTime >= assetDur - 0.12);
+  return `/api/media/frame?url=${encodeURIComponent(resolved.asset.url)}&time=${Math.max(0, resolved.sourceTime).toFixed(6)}&full=1${useExactLast ? '&last=1' : ''}`;
+}
 
 type Props = {
   projectId: string;
@@ -641,7 +648,11 @@ export function TimelineGeneratePanel({
                     <img src={startResolved.asset.url} alt={startResolved.label} className="h-16 w-full object-contain" />
                   ) : (
                     <div className="relative h-16 w-full overflow-hidden">
-                      <TimelineFrameImage videoUrl={startResolved.asset.url} time={startResolved.sourceTime} />
+                      <TimelineFrameImage
+                        endpoint={framePreviewEndpoint(startResolved, true)}
+                        videoUrl={startResolved.asset.url}
+                        time={startResolved.sourceTime}
+                      />
                     </div>
                   )}
                   <div className="truncate bg-neutral-900/90 px-1 py-0.5 text-[9px] text-neutral-400">Tail · {startResolved.sourceTime.toFixed(2)}s</div>
@@ -671,7 +682,11 @@ export function TimelineGeneratePanel({
                     <img src={endResolved.asset.url} alt={endResolved.label} className="h-16 w-full object-contain" />
                   ) : (
                     <div className="relative h-16 w-full overflow-hidden">
-                      <TimelineFrameImage videoUrl={endResolved.asset.url} time={endResolved.sourceTime} />
+                      <TimelineFrameImage
+                        endpoint={framePreviewEndpoint(endResolved, false)}
+                        videoUrl={endResolved.asset.url}
+                        time={endResolved.sourceTime}
+                      />
                     </div>
                   )}
                   <div className="truncate bg-neutral-900/90 px-1 py-0.5 text-[9px] text-neutral-400">Head · {endResolved.sourceTime.toFixed(2)}s</div>
@@ -719,7 +734,11 @@ export function TimelineGeneratePanel({
                 <img src={startResolved.asset.url} alt={startResolved.label} className="h-24 w-full object-contain" />
               ) : (
                 <div className="relative h-24 w-full overflow-hidden">
-                  <TimelineFrameImage videoUrl={startResolved.asset.url} time={startResolved.sourceTime} />
+                  <TimelineFrameImage
+                    endpoint={framePreviewEndpoint(startResolved, true)}
+                    videoUrl={startResolved.asset.url}
+                    time={startResolved.sourceTime}
+                  />
                 </div>
               )}
               <div className="flex items-center justify-between bg-neutral-900/90 px-2 py-1 text-[10px] text-neutral-300">

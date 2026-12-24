@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.45.0`
+Current version: `2.45.1`
 
 ## What is included
 
@@ -130,6 +130,11 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.45.1 — 2026-12-24
+- **Fix Black Start Frame Preview in `Fit Gap` & Whole-Second Gap Drag Snapping (`⌘` for Fine)**:
+  - Fixed `TimelineGeneratePanel.tsx` (`Fit Gap` Start/End Frame previews & `Start Frame` preview) to pass server-side FFmpeg `endpoint` (`/api/media/frame?url=...&full=1&last=1` on untrimmed clip tails) to `TimelineFrameImage`, eliminating black tail frames caused by WKWebView `<video>` end-of-file seeking.
+  - Made dragging V1 clips or multi-selected/linked clip groups (`SequenceEditor.tsx`) snap opened gap widths to exact whole seconds (`1s, 2s, 3s, 4s, 5s…`) by default for clean AI video generation, while holding **`⌘ Command`** (or **`⌥ Option`**) switches smoothly to frame-accurate fine dragging (and aligned Shooting Mode reference track snapping to support `⌘ Command` / `⌥ Option` as well).
 
 ### 2.45.0 — 2026-12-24
 - **Shooting Mode `Fit Gap` Tab, Persistent `Scene Rules` (System Prompt), Global `No Music` Switch & `@TrackName` References**:

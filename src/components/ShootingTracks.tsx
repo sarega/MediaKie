@@ -809,11 +809,11 @@ export function useShootingTracks({
             snap,
             g.edge === 'move' ? (original.outFrame - original.inFrame) / fps : 0,
           );
-          // When Snap is ON (and Option is not held), also snap to clean whole seconds so 20s lands on exact 20.00s
+          // Default snaps reference edges to whole seconds; hold ⌘ Command or ⌥ Option for fine precision
           let targetSec = snapped.time;
-          if (snap && !e.altKey && snapped.snappedTo === null) {
+          if (snap && !e.metaKey && !e.altKey && snapped.snappedTo === null) {
             const nearestWhole = Math.round(rawSec);
-            if (Math.abs(rawSec - nearestWhole) * zoom <= 10) {
+            if (Math.abs(rawSec - nearestWhole) * zoom <= 14) {
               targetSec = Math.max(0, nearestWhole);
             }
           }

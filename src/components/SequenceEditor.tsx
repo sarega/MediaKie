@@ -1601,16 +1601,26 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     };
     return true;
   };
-  const updateMultiDrag = (clientX: number): boolean => {
+  const updateMultiDrag = (clientX: number, fineDrag = false): boolean => {
     const d = multiDragStart.current;
     if (!d) return false;
     const dx = clientX - d.clientX;
     if (!d.moved && Math.abs(dx) < 4) return true;
     d.moved = true;
     const rawTarget = d.anchorOrigOffset + dx / zoom;
-    const snapped = findSnapTime(rawTarget, snapTargetsFor(d.ids, true), zoom, sequence.fps, snapEnabled, d.anchorSpan);
-    const delta = Math.max(d.minDelta, Math.round((snapped.time - d.anchorOrigOffset) * sequence.fps) / sequence.fps);
-    setSnapGuideTime(delta > d.minDelta + 1e-6 ? snapped.snappedTo : null);
+    const snapped = findSnapTime(rawTarget, snapTargetsFor(d.ids, true), zoom, sequence.fps, snapEnabled && !fineDrag, d.anchorSpan);
+    let delta = Math.max(d.minDelta, Math.round(((fineDrag ? rawTarget : snapped.time) - d.anchorOrigOffset) * sequence.fps) / sequence.fps);
+    // Default: snap dragged gap width from previous clip to whole seconds (1s, 2s, 3s, 5s...) for clean AI generation.
+    // Hold ⌘ Command or ⌥ Option while dragging for fine frame-by-frame positioning.
+    if (!fineDrag) {
+      const gapFromPrev = delta - d.minDelta;
+      if (gapFromPrev > 0.15) {
+        delta = d.minDelta + Math.max(1, Math.round(gapFromPrev));
+      } else if (gapFromPrev >= 0) {
+        delta = d.minDelta;
+      }
+    }
+    setSnapGuideTime(!fineDrag && delta > d.minDelta + 1e-6 ? snapped.snappedTo : null);
     setMultiDrag({ ids: d.ids, delta });
     return true;
   };
@@ -3581,7 +3591,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                       titleDragStart.current={id:t.id,mode:'move',clientX:e.clientX,origOffset:t.offset,origDuration:t.duration,moved:false};
                     }}
                     onPointerMove={e=>{
-                      if(multiDragStart.current?.anchorId===t.id&&e.currentTarget.hasPointerCapture(e.pointerId)){updateMultiDrag(e.clientX);return;}
+                      if(multiDragStart.current?.anchorId===t.id&&e.currentTarget.hasPointerCapture(e.pointerId)){updateMultiDrag(e.clientX,e.metaKey||e.altKey);return;}
                       const d=titleDragStart.current;if(!d||d.id!==t.id||!e.currentTarget.hasPointerCapture(e.pointerId))return;
                       const dx=e.clientX-d.clientX;
                       if(!d.moved&&Math.abs(dx)<4)return;
@@ -3671,7 +3681,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                           overlayDragStart.current={id:ov.id,clientX:e.clientX,clientY:e.clientY,origOffset:ov.offset,origTrack:overlayTrackIndex(ov),moved:false};
                         }}
                         onPointerMove={e=>{
-                          if(multiDragStart.current?.anchorId===ov.id&&e.currentTarget.hasPointerCapture(e.pointerId)){updateMultiDrag(e.clientX);return;}
+                          if(multiDragStart.current?.anchorId===ov.id&&e.currentTarget.hasPointerCapture(e.pointerId)){updateMultiDrag(e.clientX,e.metaKey||e.altKey);return;}
                           const d=overlayDragStart.current;if(!d||d.id!==ov.id||!e.currentTarget.hasPointerCapture(e.pointerId))return;
                           const dx=e.clientX-d.clientX, dy=e.clientY-d.clientY;
                           if(!d.moved&&Math.abs(dx)<4&&Math.abs(dy)<4)return;
@@ -3792,17 +3802,18 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                           v1DragStart.current={id:clip.id,origIndex:index,clientX:e.clientX,clientY:e.clientY,origOffset:offset,minOffset,moved:false};
                         }}
                         onPointerMove={e=>{
-                          if(multiDragStart.current?.anchorId===clip.id&&e.currentTarget.hasPointerCapture(e.pointerId)){updateMultiDrag(e.clientX);return;}
+                          if(multiDragStart.current?.anchorId===clip.id&&e.currentTarget.hasPointerCapture(e.pointerId)){updateMultiDrag(e.clientX,e.metaKey||e.altKey);return;}
                           const d=v1DragStart.current;if(!d||d.id!==clip.id||!e.currentTarget.hasPointerCapture(e.pointerId))return;
                           const dx=e.clientX-d.clientX, dy=e.clientY-d.clientY;
                           if(!d.moved&&Math.abs(dx)<5&&Math.abs(dy)<6)return;
                           d.moved=true;
+                          const fineDrag=e.metaKey||e.altKey;
                           const rawTarget=Math.max(0,d.origOffset+dx/zoom);
-                          const snapped=findSnapTime(rawTarget,snapTargetsFor(clip.id,true),zoom,sequence.fps,snapEnabled,span);
+                          const snapped=findSnapTime(rawTarget,snapTargetsFor(clip.id,true),zoom,sequence.fps,snapEnabled&&!fineDrag,span);
                           const hoveredLane=findVideoLaneAtY(e.clientY);
                           if(hoveredLane?.kind==='overlay'){
-                            setSnapGuideTime(snapped.snappedTo);
-                            setV1Drag({id:clip.id,offset:snapped.time,reorderIndex:null,seamTime:null,targetOverlayTrack:hoveredLane.trackIndex});
+                            setSnapGuideTime(fineDrag?null:snapped.snappedTo);
+                            setV1Drag({id:clip.id,offset:fineDrag?rawTarget:snapped.time,reorderIndex:null,seamTime:null,targetOverlayTrack:hoveredLane.trackIndex});
                             return;
                           }
                           // Determine if the user dragged past another V1 clip's midpoint to reorder/swap clips!
@@ -3818,13 +3829,18 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                             setV1Drag({id:clip.id,offset:rawTarget,reorderIndex:insertIdx,seamTime,targetOverlayTrack:null});
                             return;
                           }
-                          let clamped=Math.max(d.minOffset,snapped.time);
-                          // Default: snap V1 gap length to whole seconds (1s, 2s, 3s, 5s...) for clean AI generation fill.
-                          // Hold Option/Alt while dragging for sub-second frame-accurate gap sizing.
-                          if(snapEnabled&&!e.altKey&&snapped.snappedTo===null&&clamped>d.minOffset+0.05){
-                            clamped=d.minOffset+Math.max(1,Math.round(clamped-d.minOffset));
+                          let clamped=Math.max(d.minOffset,fineDrag?rawTarget:snapped.time);
+                          // Default: snap V1 gap width to exact whole seconds (1s, 2s, 3s, 5s...) for clean AI generation fill.
+                          // Hold ⌘ Command or ⌥ Option while dragging for fine frame-accurate gap sizing.
+                          if(!fineDrag){
+                            const gapLen=Math.max(0,clamped-d.minOffset);
+                            if(gapLen>0.15){
+                              clamped=d.minOffset+Math.max(1,Math.round(gapLen));
+                            }else if(gapLen>0){
+                              clamped=d.minOffset;
+                            }
                           }
-                          setSnapGuideTime(clamped===snapped.time?snapped.snappedTo:null);
+                          setSnapGuideTime(!fineDrag&&clamped===snapped.time?snapped.snappedTo:null);
                           setV1Drag({id:clip.id,offset:clamped,reorderIndex:null,seamTime:null,targetOverlayTrack:null});
                         }}
                         onPointerUp={e=>{
@@ -3929,7 +3945,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                         audioDragStart.current={id:clip.id,clientX:e.clientX,clientY:e.clientY,origOffset:clip.offset,origTrack:audioTrackIndex(clip),moved:false};
                       }}
                       onPointerMove={e=>{
-                        if(multiDragStart.current?.anchorId===clip.id&&e.currentTarget.hasPointerCapture(e.pointerId)){updateMultiDrag(e.clientX);return;}
+                        if(multiDragStart.current?.anchorId===clip.id&&e.currentTarget.hasPointerCapture(e.pointerId)){updateMultiDrag(e.clientX,e.metaKey||e.altKey);return;}
                         const d=audioDragStart.current;if(!d||d.id!==clip.id||!e.currentTarget.hasPointerCapture(e.pointerId))return;
                         const dx=e.clientX-d.clientX,dy=e.clientY-d.clientY;
                         if(!d.moved&&Math.abs(dx)<4&&Math.abs(dy)<4)return;
