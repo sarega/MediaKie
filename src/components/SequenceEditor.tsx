@@ -827,10 +827,22 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   useEffect(() => {
     const el = directorVideoRef.current;
     if (!shooting || !el || !timelineFrame) return;
-    if (el.readyState >= 1 && Math.abs(el.currentTime - timelineFrame.sourceTime) > 0.02) {
-      el.currentTime = timelineFrame.sourceTime;
+    const rate = clipSpeed(timelineFrame.clip);
+    if (guidePlaying) {
+      if (el.playbackRate !== rate) el.playbackRate = rate;
+      if (el.readyState >= 1 && Math.abs(el.currentTime - timelineFrame.sourceTime) > 0.28) {
+        el.currentTime = timelineFrame.sourceTime;
+      }
+      if (el.paused) {
+        void el.play().catch(() => {});
+      }
+    } else {
+      if (!el.paused) el.pause();
+      if (el.readyState >= 1 && Math.abs(el.currentTime - timelineFrame.sourceTime) > 0.02) {
+        el.currentTime = timelineFrame.sourceTime;
+      }
     }
-  }, [shooting, timelineFrame?.sourceTime, timelineAsset?.url]);
+  }, [shooting, guidePlaying, timelineFrame?.sourceTime, timelineFrame?.clip.id, timelineAsset?.url]);
   const timelineTransition=sequenceTransitionAt(sequence.clips,playhead,sequence.fps);
   const overlayFrames=overlayFramesAt(sequence.overlays,playhead,sequence.fps);
   const underlayFrames=overlayFrames.filter(f=>f.track<0);
@@ -2673,7 +2685,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                 {timelineAsset&&timelineFrame?(
                   timelineAsset.kind==='image'
                     ?<img src={timelineAsset.url} alt={timelineAsset.name} className="h-full w-full object-contain"/>
-                    :<video ref={directorVideoRef} key={'dir-'+timelineAsset.url} src={timelineAsset.url} muted playsInline preload="metadata" onLoadedMetadata={e=>{e.currentTarget.currentTime=timelineFrame.sourceTime;}} className="h-full w-full object-contain"/>
+                    :<video ref={directorVideoRef} key={'dir-'+timelineAsset.url} src={timelineAsset.url} muted playsInline preload="auto" onLoadedMetadata={e=>{e.currentTarget.currentTime=timelineFrame.sourceTime;if(guidePlaying){e.currentTarget.playbackRate=clipSpeed(timelineFrame.clip);void e.currentTarget.play().catch(()=>{});}}} className="h-full w-full object-contain"/>
                 ):<div className="p-4 text-center text-xs text-neutral-500">No V1 shot at {timelineTimecode(playhead,sequence.fps)} · Ready to shoot</div>}
                 <span className="pointer-events-none absolute left-2 top-2 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-medium text-violet-200">Program · {timelineAsset?.name||'Gap'}</span>
               </div>

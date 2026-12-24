@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.24.0`
+Current version: `2.24.1`
 
 ## What is included
 
@@ -130,6 +130,9 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.24.1 — 2026-12-24
+- **Fix Smooth Playback in Shooting Mode Director Monitor**: Replaced per-frame `currentTime` seeking during Shooting Mode playback with continuous hardware-decoded `video.play()` + `preload="auto"` and drift-only resync (>0.28s), eliminating stutter and frame skipping while preserving frame-accurate scrubbing when paused.
 
 ### 2.24.0 — 2026-12-24
 - **Director's Shooting Room Upgrade** (`src/models/sceneBin.ts`, `SequenceEditor.tsx`, `scripts/check-scene-bin.ts`):
