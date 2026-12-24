@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.16.1`
+Current version: `2.17.0`
 
 ## What is included
 
@@ -130,6 +130,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.17.0 — 2026-12-24
+- **Visual Cinema Camera, Lens & Lighting Presets for Shooting Mode** (`src/models/cinemaPresets.ts`, `src/components/CinemaPresetPicker.tsx`):
+  - Added an interactive **Cinema Camera & Lens** bar and spacious visual preset picker modal inside `ShootingDirectorPanel` with custom SVG optical illustrations across 5 categories: **Lens & Optics** (14/24/35/50/85/135mm, 40mm Anamorphic, 100mm Macro FOV cones), **Shot Framing** (ECU/CU/MCU/MS/WS/EWS), **Camera Move** (Static, Dolly In/Out, Orbit, Lateral Track, Handheld, Crane Up, Low Angle), **Aperture / DOF** (f/1.4–f/11 iris diagrams), and **Lighting & Film Look** (Golden Hour, Rembrandt, Neon, Soft Overcast, Backlit Haze, 35mm Kodak Film), plus 1-click **Quick Cinema Looks** bundles.
+  - Upgraded `compileShootingPlan` to translate technical settings into natural cinematography prose (`Cinematography:` and `Look & Lighting:`) while preserving custom `key: value` settings, `LENS_CHANGE` warnings, and 100% deterministic zero-LLM compilation.
+  - Supports both **Apply to Current Take** (instant override) and **Add to Timeline Track** (persists as a `settings` region on the `Camera` track).
 
 ### 2.16.1 — 2026-12-24
 - **Cleaner Top Bar**: Removed the in-app **QR** buttons from the top bars; Mobile / LAN QR Code access remains available directly from the macOS Menu Bar (**Show Mobile QR Code & URL**).

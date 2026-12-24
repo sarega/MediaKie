@@ -7,6 +7,7 @@ import {
   getShootingCapability,
   type ShootingModelCapability,
 } from './shootingModels';
+import { formatCinemaTechnicalPrompt } from './cinemaPresets';
 
 export type PlanStatus = 'blocked' | 'review' | 'ready';
 
@@ -395,13 +396,11 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
     }
   }
 
-  // 4. Deterministic Compiled Prompt (fixed order: Look -> Identities/Tags -> Action/Timing -> Camera/Light -> Sound)
+  // 4. Deterministic Compiled Prompt (fixed order: Look & Lighting -> Cinematography -> Identities/Tags -> Action/Timing -> Custom Technical -> Sound)
   const promptParts: string[] = [];
   const firstSettings = segments[0]?.settings ?? {};
-  const lookBits = Object.entries(firstSettings)
-    .filter(([k]) => /look|style|lighting|color|temp/i.test(k))
-    .map(([k, v]) => `${k}: ${v}`);
-  if (lookBits.length) promptParts.push(`Look: ${lookBits.join(', ')}.`);
+  const formattedCinema = formatCinemaTechnicalPrompt(firstSettings);
+  if (formattedCinema.lookLine) promptParts.push(formattedCinema.lookLine);
 
   const tagRefs = allManifest
     .filter((m) => m.status === 'included' && m.roleSlot === 'reference')
@@ -420,10 +419,8 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
     }
   }
 
-  const techBits = Object.entries(firstSettings)
-    .filter(([k]) => !/look|style|lighting|color|temp/i.test(k))
-    .map(([k, v]) => `${k}: ${v}`);
-  if (techBits.length) promptParts.push(`Technical: ${techBits.join(', ')}.`);
+  if (formattedCinema.cameraLine) promptParts.push(formattedCinema.cameraLine);
+  if (formattedCinema.customTechLine) promptParts.push(formattedCinema.customTechLine);
 
   const soundTexts = segments.flatMap((s) =>
     s.texts.filter((t) => t.role === 'Dialogue' || t.role === 'Sound').map((t) => `${t.label}: ${t.text}`),

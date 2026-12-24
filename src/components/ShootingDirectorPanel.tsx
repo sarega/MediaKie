@@ -1,12 +1,15 @@
 // B4: Shooting Director Panel — Text/Settings/State authoring, Live Compiled Plan,
 // Media Manifest with per-take exclusion, Cost Estimate, Generate, Retake, and Use Take.
 import React, { useEffect, useMemo, useState } from 'react';
+import { Camera } from 'lucide-react';
 import { createLocalId } from '../lib/localId';
 import type { ProductionAsset, ProductionSequence } from '../models/assets';
 import type { GenerationLog } from '../types';
 import type { ReferenceRegion, ReferenceTrack, ShootingPlan } from '../models/shooting';
 import { listShootingCapabilities, type ShootingModality } from '../models/shootingModels';
 import { compileShootingPlan } from '../models/shootingCompiler';
+import { summarizeCinemaSettings, type CinemaSettings } from '../models/cinemaPresets';
+import { CinemaPresetPicker } from './CinemaPresetPicker';
 import {
   compileRetakeFromSnapshot,
   createTakeFromPlan,
@@ -65,6 +68,8 @@ export function ShootingDirectorPanel({
   const [excludedIds, setExcludedIds] = useState<string[]>([]);
   const [parentTakeId, setParentTakeId] = useState<string | undefined>(undefined);
   const [showPrompt, setShowPrompt] = useState(false);
+  const [showCinemaModal, setShowCinemaModal] = useState(false);
+  const [cinemaOverride, setCinemaOverride] = useState<CinemaSettings>({});
 
   // Quick authoring inputs for text / settings / state regions
   const [authorMode, setAuthorMode] = useState<'none' | 'text' | 'settings' | 'state'>('none');
@@ -105,9 +110,12 @@ export function ShootingDirectorPanel({
         modelId,
         directionText,
         excludedAssetIds: excludedIds,
+        overrideSettings: Object.keys(cinemaOverride).length ? cinemaOverride : undefined,
       }),
-    [plan, assets, sequenceId, sequence.ratio, sequence.resolution, startFrame, endFrame, modelId, directionText, excludedIds],
+    [plan, assets, sequenceId, sequence.ratio, sequence.resolution, startFrame, endFrame, modelId, directionText, excludedIds, cinemaOverride],
   );
+  const activeSettings = compiled.segments[0]?.settings ?? {};
+  const cinemaBadges = useMemo(() => summarizeCinemaSettings(activeSettings), [activeSettings]);
 
   const toggleExclude = (assetId: string) =>
     setExcludedIds((old) => (old.includes(assetId) ? old.filter((id) => id !== assetId) : [...old, assetId]));
@@ -155,6 +163,49 @@ export function ShootingDirectorPanel({
       data-testid="shooting-director-panel"
       className="space-y-2.5 border-t border-neutral-800 pt-2.5 text-xs"
     >
+      {/* Visual Cinema Camera & Lens Presets Bar */}
+      <div className="space-y-1.5 rounded-lg border border-teal-500/35 bg-teal-950/20 p-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-teal-200">
+            <Camera className="h-3.5 w-3.5 text-teal-300" />
+            Cinema Camera & Lens
+          </span>
+          <button
+            type="button"
+            data-testid="open-cinema-presets-btn"
+            onClick={() => setShowCinemaModal(true)}
+            className="min-h-7 rounded-md border border-teal-400/60 bg-teal-500/20 px-2 py-0.5 text-[11px] font-semibold text-teal-100 hover:bg-teal-500/35"
+          >
+            Choose Lens / Look
+          </button>
+        </div>
+        {cinemaBadges.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-1">
+            {cinemaBadges.map((b) => (
+              <span
+                key={b.key}
+                className="rounded-md border border-teal-500/40 bg-neutral-950/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-teal-200"
+              >
+                {b.label}
+              </span>
+            ))}
+            {Object.keys(cinemaOverride).length > 0 && (
+              <button
+                type="button"
+                onClick={() => setCinemaOverride({})}
+                className="ml-auto text-[10px] text-neutral-400 hover:text-white"
+              >
+                Reset
+              </button>
+            )}
+          </div>
+        ) : (
+          <p className="text-[11px] text-neutral-400">
+            ยังไม่ได้ตั้งค่าเลนส์/กล้อง — กด Choose Lens / Look เพื่อเลือกพร้อมภาพประกอบ
+          </p>
+        )}
+      </div>
+
       {/* Quick Region Authoring (Text / Technical Settings / Continuity State) */}
       <div className="space-y-1.5 rounded-lg border border-neutral-800 bg-neutral-950/70 p-2">
         <div className="flex items-center justify-between">
@@ -470,6 +521,25 @@ export function ShootingDirectorPanel({
             })}
           </ul>
         </div>
+      )}
+
+      {showCinemaModal && (
+        <CinemaPresetPicker
+          initialSettings={activeSettings}
+          spanSec={spanSec}
+          onClose={() => setShowCinemaModal(false)}
+          onApplyOverride={(next) => setCinemaOverride(next)}
+          onAddToTimeline={(next) => {
+            onAddRegion('Camera', {
+              id: createLocalId(),
+              inFrame: startFrame,
+              outFrame: endFrame,
+              kind: 'settings',
+              values: next,
+            });
+            setCinemaOverride({});
+          }}
+        />
       )}
     </section>
   );
