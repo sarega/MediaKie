@@ -95,9 +95,18 @@ export async function extractFullResFramePng(
     '-frames:v','1',...vfArgs,'-f','image2pipe','-vcodec','png','pipe:1',
   ],execOpts);
   if(!stdout||stdout.length<24){
+    for(const eof of ['-0.05','-0.3','-1.0']){
+      ({stdout}=await run(binary,[
+        '-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file,pipe',
+        '-sseof',eof,'-i',source,'-frames:v','1',...vfArgs,'-f','image2pipe','-vcodec','png','pipe:1',
+      ],execOpts));
+      if(stdout&&stdout.length>=24&&stdout[0]===0x89&&stdout[1]===0x50)break;
+    }
+  }
+  if(!stdout||stdout.length<24){
     ({stdout}=await run(binary,[
       '-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file,pipe',
-      '-sseof','-0.05','-i',source,'-frames:v','1',...vfArgs,'-f','image2pipe','-vcodec','png','pipe:1',
+      '-ss','0','-i',source,'-frames:v','1',...vfArgs,'-f','image2pipe','-vcodec','png','pipe:1',
     ],execOpts));
   }
   if(!stdout||stdout.length<24||stdout[0]!==0x89||stdout[1]!==0x50||stdout[2]!==0x4e||stdout[3]!==0x47){

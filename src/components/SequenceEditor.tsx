@@ -28,7 +28,7 @@ import {nativeLiveSegments} from '../models/macMonitor';
 import {DirectMonitor} from './DirectMonitor';
 import {directPlaybackPlan} from '../models/directPlayback';
 import {useShootingTracks} from './ShootingTracks';
-import {convertPlan,emptyPlan,validPlan,referenceIds} from '../models/shooting';
+import {convertPlan,emptyPlan,validPlan,referenceIds,trackColors} from '../models/shooting';
 import {createLocalId} from '../lib/localId';
 import {ClipValueSlider} from './ClipValueSlider';
 import {clipBlurRange,clipColorBipolarRange,clipColorPositiveRange,clipFadeRange,clipHueRange,clipPanRange,clipScaleRange,clipSpeedRange,clipVolumeRange} from '../models/clipControls';
@@ -412,7 +412,13 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const sourceVideoRef = useRef<HTMLVideoElement>(null);
   const directorVideoRef = useRef<HTMLVideoElement>(null);
 
-  const captureFrameToSceneBin = async (sourceUrl: string, timeSec: number, baseName: string, category: SceneBinCategory = sceneBinCategory) => {
+  const captureFrameToSceneBin = async (
+    sourceUrl: string,
+    timeSec: number,
+    baseName: string,
+    category: SceneBinCategory = sceneBinCategory,
+    options?: { addToRefTrack?: boolean },
+  ) => {
     if (capturingFrame || binBusy) return;
     setCapturingFrame(true);
     setEditNotice('');
@@ -440,9 +446,66 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       });
       const next = await res.json();
       if (!res.ok) throw new Error(next.error || 'Could not save captured frame');
-      for (const a of next.assets) if (!current.assets.some((item) => item.id === a.id)) pendingImports.current.add(a.id);
+      const createdAssets = (next.assets as ProductionAsset[]).filter((a) => !current.assets.some((item) => item.id === a.id));
+      for (const a of createdAssets) pendingImports.current.add(a.id);
       onAssetsChanged?.(next);
-      setEditNotice(`Captured frame "${safeName}" into Scene Bin (${category === 'all' ? 'Cast' : category}).`);
+      const created = createdAssets[0];
+      if (options?.addToRefTrack && created) {
+        const basePlan = sequence.shooting ?? emptyPlan(sequence.fps);
+        const fps = basePlan.fps || sequence.fps;
+        const inFrame = Math.max(0, Math.round(playhead * fps));
+        const spanSec = Math.max(1, basePlan.directorState?.spanSec ?? 15);
+        const outFrame = inFrame + Math.max(fps, Math.round(spanSec * fps));
+        const newRegion = {
+          id: createLocalId(),
+          kind: 'media' as const,
+          assetIds: [created.id],
+          sourceIn: 0,
+          usage: 'reference' as const,
+          inFrame,
+          outFrame,
+        };
+        const overlaps = (t: (typeof basePlan.tracks)[number]) =>
+          t.regions.some((r) => r.inFrame < outFrame && r.outFrame > inFrame);
+        const targetTrack =
+          basePlan.tracks.find((t) => !t.locked && t.regions.length === 0) ??
+          basePlan.tracks.find((t) => !t.locked && !overlaps(t) && t.regions.every((r) => r.kind === 'media'));
+        let targetLabel = '';
+        let nextTracks: typeof basePlan.tracks;
+        if (targetTrack) {
+          targetLabel = targetTrack.label;
+          nextTracks = basePlan.tracks.map((t) =>
+            t.id === targetTrack.id
+              ? { ...t, regions: [...t.regions, newRegion].sort((a, b) => a.inFrame - b.inFrame) }
+              : t,
+          );
+        } else {
+          targetLabel = `Reference ${basePlan.tracks.length + 1}`;
+          nextTracks = [
+            ...basePlan.tracks,
+            {
+              id: createLocalId(),
+              label: targetLabel,
+              role: 'Other' as const,
+              color: trackColors[basePlan.tracks.length % trackColors.length],
+              mute: false,
+              solo: false,
+              locked: false,
+              regions: [newRegion],
+            },
+          ];
+        }
+        const nextPlan = {
+          ...basePlan,
+          durationFrames: Math.max(basePlan.durationFrames, outFrame + 10 * fps),
+          tracks: nextTracks,
+        };
+        const nextBinIds = sequence.binAssetIds ? [...new Set([...sequence.binAssetIds, created.id])] : sequence.binAssetIds;
+        commit({ ...sequence, shooting: nextPlan, ...(nextBinIds ? { binAssetIds: nextBinIds } : {}) });
+        setEditNotice(`Captured frame "${safeName}" → placed on "${targetLabel}" (${timelineTimecode(inFrame / fps, fps)}–${timelineTimecode(outFrame / fps, fps)}).`);
+      } else {
+        setEditNotice(`Captured frame "${safeName}" into Scene Bin (${category === 'all' ? 'Cast' : category}).`);
+      }
     } catch (e: any) {
       setEditNotice(e?.message || 'Frame capture failed.');
     } finally {
@@ -836,6 +899,22 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   };
   const timelineFrame=sequenceFrameAt(sequence.clips,playhead,sequence.fps);
   const timelineAsset=assets.find(a=>a.id===timelineFrame?.clip.assetId);
+  const shootingCaptureSource=React.useMemo(()=>{
+    if(timelineAsset?.kind==='video'&&timelineFrame){
+      return {asset:timelineAsset,sourceTime:timelineFrame.sourceTime,isLastFrame:false};
+    }
+    const layout=sequenceLayout(sequence.clips,sequence.fps);
+    let candidate: (typeof layout)[number] | undefined;
+    for(const item of layout){
+      const a=assets.find(x=>x.id===item.clip.assetId);
+      if(a?.kind!=='video')continue;
+      if(item.offset<=playhead+0.05)candidate=item;
+    }
+    if(!candidate)return null;
+    const asset=assets.find(x=>x.id===candidate!.clip.assetId);
+    if(!asset||asset.kind!=='video')return null;
+    return {asset,sourceTime:Math.max(candidate.clip.start,candidate.clip.end-0.04),isLastFrame:true};
+  },[timelineAsset,timelineFrame,sequence.clips,sequence.fps,playhead,assets]);
   const directorProgramAudible = !directorProgramMuted && !timelineFrame?.clip.muted && isTrackAudible('V1', sequence.trackStates);
   const lastDirectorClipRef = useRef<{ clipId: string; playing: boolean }>({ clipId: '', playing: false });
   useEffect(() => {
@@ -2750,7 +2829,10 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
               {([['program-refs','Program + Refs'],['split','Split Compare'],['refs','Refs Board']] as const).map(([m,lbl])=><button key={m} type="button" aria-pressed={shootingCanvasMode===m} onClick={()=>setShootingCanvasMode(m)} className={`rounded px-2 py-0.5 text-[10px] font-medium ${shootingCanvasMode===m?'bg-teal-600/30 text-teal-100 ring-1 ring-teal-400/50':'text-neutral-400 hover:text-white'}`}>{lbl}</button>)}
             </div>
             <div className="flex items-center gap-1.5">
-              {timelineAsset?.kind==='video'&&timelineFrame&&<button type="button" data-testid="capture-timeline-frame-btn" disabled={capturingFrame||binBusy} onClick={()=>void captureFrameToSceneBin(timelineAsset.url,timelineFrame.sourceTime,timelineAsset.name)} className="inline-flex items-center gap-1 rounded-md border border-teal-500/50 bg-teal-500/15 px-2 py-0.5 text-[10px] font-medium text-teal-100 hover:bg-teal-500/30 disabled:opacity-40"><Camera size={11}/>{capturingFrame?'Capturing…':'Capture Frame → Bin'}</button>}
+              {shootingCaptureSource&&<>
+                <button type="button" data-testid="capture-to-ref-track-btn" disabled={capturingFrame||binBusy} onClick={()=>void captureFrameToSceneBin(shootingCaptureSource.asset.url,shootingCaptureSource.sourceTime,shootingCaptureSource.asset.name,sceneBinCategory,{addToRefTrack:true})} title={shootingCaptureSource.isLastFrame?`Capture last frame of "${shootingCaptureSource.asset.name}" and place on a Reference track at playhead`:'Capture current frame and place on a Reference track at playhead'} className="inline-flex items-center gap-1 rounded-md border border-violet-500/60 bg-violet-500/20 px-2 py-0.5 text-[10px] font-semibold text-violet-100 hover:bg-violet-500/35 disabled:opacity-40"><Camera size={11}/>{capturingFrame?'Capturing…':shootingCaptureSource.isLastFrame?'Last Frame → Ref Track':'Capture → Ref Track'}</button>
+                <button type="button" data-testid="capture-timeline-frame-btn" disabled={capturingFrame||binBusy} onClick={()=>void captureFrameToSceneBin(shootingCaptureSource.asset.url,shootingCaptureSource.sourceTime,shootingCaptureSource.asset.name)} title="Save frame to Scene Bin only" className="inline-flex items-center gap-1 rounded-md border border-teal-500/50 bg-teal-500/15 px-2 py-0.5 text-[10px] font-medium text-teal-100 hover:bg-teal-500/30 disabled:opacity-40">{shootingCaptureSource.isLastFrame?'Last Frame → Bin':'→ Bin'}</button>
+              </>}
               <span className="font-mono text-[10px] text-neutral-400">{timelineTimecode(playhead,sequence.fps)}</span>
             </div>
           </div>

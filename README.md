@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.36.2`
+Current version: `2.37.0`
 
 ## What is included
 
@@ -130,6 +130,11 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.37.0 — 2026-12-24
+- **Shooting Mode 1-Click `Capture → Ref Track` & Full-Res Last-Frame Extraction**:
+  - Fixed `/api/media/frame?full=1` (`server.ts`, `providers/thumbnails.ts`) to call `extractFullResFramePng` with multi-step `-sseof` fallbacks (`-0.05s`, `-0.3s`, `-1.0s`), returning genuine lossless full-resolution PNG bytes so capturing the exact last frame of a generated video never fails or triggers `Unsupported or invalid media`.
+  - Added smart playhead resolution in Shooting Mode (`SequenceEditor.tsx`): when the playhead is parked at the end of a V1 clip (or on the gap right after it), the toolbar automatically targets that clip's last frame and offers **`Last Frame → Ref Track`** (or **`Capture → Ref Track`** inside a clip), which captures the full-res PNG, saves it to Library + Scene Bin, and drops it straight onto an empty/free Reference Track at the playhead (auto-creating a new Reference Track if needed) for the active Shoot Span.
 
 ### 2.36.2 — 2026-12-24
 - **Shooting Mode Program Preview Audio**:

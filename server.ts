@@ -549,6 +549,16 @@ async function startServer() {
     const source=resolveLocalLibraryFile(url,projectId);
     const time=typeof req.query.time==='string'&&req.query.time.trim()?Number(req.query.time):NaN;
     if(!source||!Number.isFinite(time)||time<0||time>3600)return res.status(400).json({error:'A local video and valid frame time are required'});
+    if(req.query.full==='1'){
+      try{
+        const {buffer}=await extractFullResFramePng(source,time);
+        res.setHeader('Cache-Control','private, no-cache');
+        res.setHeader('Content-Type','image/png');
+        return res.send(buffer);
+      }catch{
+        return res.status(404).json({error:'Frame preview unavailable'});
+      }
+    }
     const tile=desktop&&req.query.tile==='frame'?'frame':desktop&&req.query.tile==='1';
     try{res.setHeader('Cache-Control','private, no-cache');res.sendFile(await thumbnailFor(source,time,tile,()=>!res.destroyed));}
     catch{res.status(404).json({error:'Frame preview unavailable'});}
