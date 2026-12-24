@@ -1,5 +1,6 @@
 import {decemberModels} from './models/december';
 import {dec17Models,estimateDec17} from './models/dec17';
+import {dec24Models,estimateDec24} from './models/dec24';
 
 export type AppTheme = 'dark' | 'light';
 
@@ -115,6 +116,8 @@ export const estimateModelCredits = (
 ) => {
   const reviewed=estimateDec17(model,params,sourceVideoDurationSeconds);
   if(reviewed!==undefined)return reviewed;
+  const dec24Estimate=estimateDec24(model,params,sourceVideoDurationSeconds);
+  if(dec24Estimate!==undefined)return dec24Estimate;
   if (model.id === 'kie/image-upscale') {
     const width = Number(params.__sourceWidth), height = Number(params.__sourceHeight), factor = Number(params.upscale_factor ?? 2);
     if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0 || ![1,2,4,8].includes(factor)) return null;
@@ -1603,6 +1606,7 @@ export const SUPPORTED_MODELS: AIModel[] = [
   { id: 'google/gemini-omni-flash-1-1', name: 'Gemini Omni 1.1 Flash V2V', provider: 'Google', category: 'video-to-video', familyId: 'google-gemini-omni-flash-1-1', familyName: 'Gemini Omni 1.1 Flash', modeName: 'Video to Video', supportsImageUpload: true, supportsVideoUpload: true, requiresVideoInput: true, imageInputKey: 'image_urls', imageInputMode: 'array', params: geminiOmniFlash11Params, creditEstimator: geminiOmniEditEstimator },
   { id: 'volcengine-video-to-video-lip-sync', name: 'Volcengine Video-to-Video Lip Sync', provider: 'Bytedance', category: 'video-to-video', supportsVideoUpload: true, requiresVideoInput: true, videoInputKey: 'video_url', videoInputMode: 'single', params: volcengineLipSyncParams },
   ...dec17Models,
+  ...dec24Models,
 ];
 
 // Kie documents local inpainting and original-pixel bounding boxes.
@@ -1644,15 +1648,16 @@ for (const model of SUPPORTED_MODELS) {
 // This is the small, reviewed frontier of the Kie catalog. Add an entry here
 // whenever a model is added or re-priced, then run `npm run check:catalog`.
 export const KIE_CATALOG: KieCatalogEntry[] = [
+  ...dec24Models.map(m=>({id:m.id,category:m.category,sourceUrl:'https://kie.ai/pricing',verifiedAt:'2026-12-23',requiresCreditEstimate:!['omnihuman-1-5/human-identification','omnihuman-1-5/subject-detection'].includes(m.id)})),
   ...(['text-to-video','image-to-video','reference-to-video'] as const).map(mode=>({id:'pixverse-v7/'+mode,category:mode==='text-to-video'?'text-to-video' as const:'image-to-video' as const,sourceUrl:'https://kie.ai/pixverse-v7',verifiedAt:'2026-12-17',requiresCreditEstimate:true})),
   ...dec17Models.map(m=>({id:m.id,category:m.category,sourceUrl:'https://kie.ai/pricing',verifiedAt:'2026-12-17',requiresCreditEstimate:true})),
   {id:'happywan/video-prime',category:'text-to-video',sourceUrl:'https://kie.ai/happywan?model=happywan%2Fvideo-prime',verifiedAt:'2026-12-17',requiresCreditEstimate:true},
   {id:'wan/2-7-image',category:'image-edit',sourceUrl:'https://kie.ai/wan-2-7-image',verifiedAt:'2026-12-14',requiresCreditEstimate:true},
   {id:'wan/2-7-image-pro',category:'image-edit',sourceUrl:'https://kie.ai/wan-2-7-image',verifiedAt:'2026-12-14',requiresCreditEstimate:true},
   {id:'qwen2-1/image-to-image',category:'image-edit',sourceUrl:'https://kie.ai/qwen-image-2.1',verifiedAt:'2026-12-14',requiresCreditEstimate:true},
-  { id: 'kling-4.0/keyframe-to-video', category: 'text-to-video', sourceUrl: 'https://kie.ai/kling-4-0', verifiedAt: '2026-11-03', requiresCreditEstimate: true },
-  { id: 'kling-4.0/keyframe-to-video', category: 'image-to-video', sourceUrl: 'https://kie.ai/kling-4-0', verifiedAt: '2026-11-03', requiresCreditEstimate: true },
-  { id: 'kling-4.0/reference-to-video', category: 'image-to-video', sourceUrl: 'https://kie.ai/kling-4-0', verifiedAt: '2026-11-03', requiresCreditEstimate: true },
+  { id: 'kling-4.0/keyframe-to-video', category: 'text-to-video', sourceUrl: 'https://kie.ai/kling-4-0', verifiedAt: '2026-12-23', requiresCreditEstimate: true },
+  { id: 'kling-4.0/keyframe-to-video', category: 'image-to-video', sourceUrl: 'https://kie.ai/kling-4-0', verifiedAt: '2026-12-23', requiresCreditEstimate: true },
+  { id: 'kling-4.0/reference-to-video', category: 'image-to-video', sourceUrl: 'https://kie.ai/kling-4-0', verifiedAt: '2026-12-23', requiresCreditEstimate: true },
   { id: 'grok-imagine-image-2-0', category: 'text-to-image', sourceUrl: 'https://kie.ai/grok-imagine-image-2', verifiedAt: '2026-12-11', requiresCreditEstimate: true },
   { id: 'grok-imagine-image-2-0', category: 'image-to-image', sourceUrl: 'https://kie.ai/grok-imagine-image-2', verifiedAt: '2026-12-11', requiresCreditEstimate: true },
   { id: 'qwen3/text-to-image', category: 'text-to-image', sourceUrl: 'https://kie.ai/qwen-image-3', verifiedAt: '2026-12-11', requiresCreditEstimate: true },

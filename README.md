@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.15.2`
+Current version: `2.16.0`
 
 ## What is included
 
@@ -130,6 +130,18 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.16.0 — 2026-12-24
+- **23 Verified Kie API Endpoints** (`src/models/dec24.ts`, `scripts/check-dec24.ts`), preserving all existing user model preferences:
+  - **ByteDance Seed Audio 1.5 Suite**: `bytedance/seed-audio-1-5-audio-separation`, `bytedance/seed-audio-1-5-text-to-audio`, `bytedance/seed-audio-1-5-video-dubbing` (1.8 cr/s), and `bytedance/seed-audio-1-5-video-to-audio` (2.7 cr/s).
+  - **ByteDance Seedance**: `bytedance/seedance-2-6` (720p/1080p/4K), `bytedance/seedance-2-6-flash` (720p/1080p), `bytedance/seedance-2-fast` (480p/720p) with exact with-video vs no-video billing, and `bytedance/v1-pro-fast-image-to-video` (720p/1080p, 5s/10s).
+  - **ElevenLabs TTS / Dialogue**: `elevenlabs/text-to-dialogue-v3` (14 cr/1k chars, multi-turn `dialogue` JSON or prompt), `elevenlabs/text-to-speech-multilingual-v2` (12 cr/1k chars, 1,000-char minimum rounded up), `elevenlabs/text-to-speech-v4` (11.2 cr/1k chars), and `elevenlabs/text-to-speech-v4-turbo` (5.6 cr/1k chars).
+  - **Kling 4.5 & AI Avatar**: `kling-4.5-preview/draft-to-video` (44.2 cr/s 1080p, strict `draft_task_id`-only payload), `kling/ai-avatar-pro` (20.2 cr/s 1080p), and `kling/ai-avatar-standard` (10.1 cr/s 720p, up to 300s).
+  - **Muse Video 2.0**: `muse/video-2-0` (6 cr/s at 720p, 4–30s, `@Image1/@Video1/@Audio1` references).
+  - **Nano Banana 3 Segment & OmniHuman 1.5 Tools**: `nano-banana-3-segment` (4/6/9/18 cr per object at 1K/2K/4K/8K, `objects` array + optional `marked_image_url`), `omnihuman-1-5/human-identification`, and `omnihuman-1-5/subject-detection` (unlisted catalog pricing kept as unknown/`null`).
+  - **Seedream 5 Flash & 5 Pro Layers**: `seedream/5-flash-text-to-image` (3.24 cr), `seedream/5-flash-image-to-image` (3.24 cr), `seedream/5-flash-layer-decomposition` (3.24 cr/layer), and `seedream/5-pro-layer-decomposition` (7 cr/layer at 1K/1.5K, 14 cr/layer at 2K).
+  - Fixed `isKling45` in `src/models/dec17.ts` so `kling-4.5-preview/draft-to-video` is routed cleanly without being intercepted by T2V/I2V rules.
+  - Added mocked submit/poll, input validation, and pricing regression coverage in `npm run check:dec24` (zero paid generations).
 
 ### 2.15.2 — 2026-12-24
 - **Menu Bar QR Code Integration**: Updated the macOS Menu Bar item to **Show Mobile QR Code & URL** so enabling Local Network Access or clicking it immediately pops open the scannable QR Code modal and copies the direct auto-pair link; also added the **QR** button to the global top bar across all views.

@@ -1,5 +1,6 @@
 import type {AIModel, ModelParamConfig} from '../types';
 import {dec17Sources} from './dec17';
+import {dec24Sources} from './dec24';
 
 const select = (name: string, key: string, values: string[], defaultValue = values[0]): ModelParamConfig =>
   ({name, key, type:'select', options:values.map(value => ({label:value,value})), defaultValue});
@@ -135,6 +136,7 @@ export const veoTierIsRetired = (id: string, tier: unknown) =>
 
 export const decemberSources: Record<string,string> = {
   ...dec17Sources,
+  ...dec24Sources,
   'pixverse-v7/text-to-video':'market/pixverse/v7-text-to-video',
   'pixverse-v7/image-to-video':'market/pixverse/v7-image-to-video',
   'pixverse-v7/reference-to-video':'market/pixverse/v7-reference-to-video',

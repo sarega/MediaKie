@@ -4,7 +4,7 @@ export const speechId='ai-music-api/speech';
 export const seed3dImageId='bytedance/seed3d-3-0-image-to-3d';
 export const seed3dMeshId='bytedance/seed3d-3-0-mesh-to-texture';
 export const isSeed3d=(id:string)=>id===seed3dImageId||id===seed3dMeshId;
-export const isKling45=(id:string)=>id.startsWith('kling-4.5-preview/');
+export const isKling45=(id:string)=>id==='kling-4.5-preview/text-to-video'||id==='kling-4.5-preview/image-to-video';
 export const speechVersions=['V6_MINI','V6','V6_WILD','V6_1','V6_1_WILD'];
 export const geometryRanges:Record<string,[number,number]>={low:[10000,500000],medium:[30000,1000000],high:[30000,2000000],xhigh:[1500000,2500000],ultra:[2000000,3500000]};
 export const seed3dBaseRates:Record<string,number>={low:30.24,medium:38.88,high:73.44,xhigh:90.72,ultra:393.12};

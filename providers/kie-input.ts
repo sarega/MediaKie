@@ -1,5 +1,6 @@
 import {prepareDec17} from './kie-dec17';
 import {decemberModels, veoTierIsRetired} from '../src/models/december';
+import {validateDec24Input} from '../src/models/dec24';
 import {normalizeHappyWanInput} from '../src/models/happywan';
 import type { AIModel } from '../src/types';
 const assignModelImageInput = (inputPayload: Record<string, any>, model: AIModel, imageUrl: string) => {
@@ -584,6 +585,7 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
     if (selectedModel.id === 'volcengine-video-to-video-lip-sync' && !inputPayload.audio_url) {
         throw new Error('Volcengine Video-to-Video Lip Sync requires an audio file.');
     }
+    validateDec24Input(selectedModel, inputPayload, settings);
     if (isDecemberModel) {
         const id = selectedModel.id;
         const limits: Record<string, number> = {'nano-banana-3':14,'nano-banana-2-1':10,'minimax-h3/image-edit':16,
