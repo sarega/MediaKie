@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.44.2`
+Current version: `2.44.3`
 
 ## What is included
 
@@ -130,6 +130,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.44.3 — 2026-12-24
+- **Fix Shooting Mode Credit Estimator Parity With Video Gen (`MODEL_REGISTRY` Single Source of Truth)**:
+  - Replaced stale hardcoded prototype credit rates in `compileShootingPlan` (`src/models/shootingCompiler.ts`) with `estimateCost()` from `MODEL_REGISTRY` using the exact `buildShootingSubmitParams` payload (including resolution tier, duration, and reference video duration billing).
+  - Shooting Mode now matches Video Gen / Image Gen credit estimates 100% identically across all 9 models (e.g. `Wan 3.0 Video` 480p 20s = **160 cr** instead of the stale 60 cr; 720p 20s = 320 cr; 1080p 20s = 640 cr; `HappyWan`, `Seedance 2.5 / 2.6 / 2.6 Flash / 2.0 Fast`, `PixVerse V7`, `Kling 4.5`, and `Nano Banana 2.1` all reflect exact Kie resolution & input-video rates).
+  - Also stripped default `seed: 0` and silent prompt rewriting in `buildShootingSubmitParams` (`src/models/shootingModels.ts`) and fixed the Shooting Mode `Inspect Exact API Payload (JSON)` box (`ShootingDirectorPanel.tsx`) to display the exact `buildShootingSubmitParams` wire payload and `registryModelId`.
 
 ### 2.44.2 — 2026-12-24
 - **Transparent Exact API Payload Inspector, Fixed-Seed Removal & Seedance 2.6 Start-Frame Unlock**:

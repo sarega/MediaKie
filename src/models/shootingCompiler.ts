@@ -3,10 +3,13 @@
 import type { ProductionAsset, SequenceResolution } from './assets';
 import { indexPlan, type ReferenceRole, type ShootingPlan } from './shooting';
 import {
+  buildShootingSubmitParams,
   buildVerifiedShootingPayload,
   getShootingCapability,
+  resolveShootingRegistryModel,
   type ShootingModelCapability,
 } from './shootingModels';
+import { estimateCost } from './registry';
 import { formatCinemaTechnicalPrompt } from './cinemaPresets';
 
 export type PlanStatus = 'blocked' | 'review' | 'ready';
@@ -457,23 +460,7 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
     });
   }
 
-  // 5. Cost Estimate (explicitly Unknown when metadata or pricing is missing)
-  let credits: number | null = null;
-  let breakdown = 'Unknown pricing';
-  if (capability.fixedCredits !== undefined) {
-    credits = capability.fixedCredits;
-    breakdown = `${credits} cr (fixed)`;
-  } else if (capability.creditsPerOutputSec !== undefined && requestedDuration !== undefined) {
-    const outCost = capability.creditsPerOutputSec * requestedDuration;
-    const inCost = (capability.creditsPerInputVideoSec ?? 0) * totalVideoSec;
-    credits = +(outCost + inCost).toFixed(2);
-    breakdown =
-      inCost > 0
-        ? `${outCost.toFixed(1)} cr output (${requestedDuration}s) + ${inCost.toFixed(1)} cr ref video (${totalVideoSec.toFixed(1)}s)`
-        : `${outCost.toFixed(1)} cr (${requestedDuration}s)`;
-  }
-
-  // 6. Build & verify golden payload
+  // 5. Build & verify golden payload first so cost uses exact submit params
   const includedSlots = allManifest
     .filter((m) => m.status === 'included')
     .map((m) => ({ slotId: m.slotId, kind: m.kind, roleSlot: m.roleSlot, url: m.url }));
@@ -485,6 +472,47 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
     durationSec: requestedDuration,
     slots: includedSlots,
   });
+
+  // 6. Cost Estimate — single source of truth via MODEL_REGISTRY + estimateCost()
+  // (matches Video Gen / Image Gen mode 100%, including resolution tiers and input video billing)
+  let credits: number | null = null;
+  let breakdown = 'Unknown pricing';
+  try {
+    const regModel = resolveShootingRegistryModel(capability);
+    const submitParams = buildShootingSubmitParams({
+      capability,
+      payload: verified.body,
+      requestId: 'cost-preview',
+    });
+    const hasVideoRef = incVideos.length > 0;
+    const est = estimateCost(
+      regModel,
+      'kie',
+      submitParams,
+      hasVideoRef ? 'video' : undefined,
+      hasVideoRef ? totalVideoSec : undefined,
+    );
+    if (est.credits !== null && est.credits !== undefined) {
+      credits = +est.credits.toFixed(2);
+      const usdPart = est.usd != null ? ` ($${est.usd.toFixed(2)})` : '';
+      const resPart = String(submitParams.resolution || submitParams.quality || resolution || '');
+      if (capability.modality === 'video' && requestedDuration !== undefined) {
+        const durPart = hasVideoRef && totalVideoSec > 0
+          ? `${requestedDuration}s out + ${totalVideoSec.toFixed(1)}s ref video`
+          : `${requestedDuration}s`;
+        breakdown = `${credits} cr${usdPart} · ${durPart}${resPart ? ` · ${resPart}` : ''}`;
+      } else {
+        breakdown = `${credits} cr${usdPart}${resPart ? ` · ${resPart}` : ''}`;
+      }
+    } else {
+      breakdown = est.source || 'Unknown pricing';
+    }
+  } catch {
+    if (capability.fixedCredits !== undefined) {
+      credits = capability.fixedCredits;
+      breakdown = `${credits} cr (fixed)`;
+    }
+  }
 
   const hasBlocker = issues.some((i) => i.severity === 'blocker') || !verified.ok;
   const status: PlanStatus = hasBlocker ? 'blocked' : issues.length > 0 || credits === null ? 'review' : 'ready';

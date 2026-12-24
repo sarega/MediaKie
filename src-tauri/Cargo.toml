@@ -1,6 +1,6 @@
 [package]
 name = "mediakie"
-version = "2.44.2"
+version = "2.44.3"
 edition = "2021"
 
 [build-dependencies]

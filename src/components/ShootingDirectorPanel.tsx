@@ -999,14 +999,22 @@ export function ShootingDirectorPanel({
               className="studio-scroll max-h-48 overflow-auto rounded border border-neutral-800 bg-black/70 p-2 font-mono text-[10px] leading-relaxed text-emerald-200 whitespace-pre-wrap break-all"
             >
               {JSON.stringify(
-                {
-                  endpoint: 'POST /api/v1/jobs/createTask',
-                  model: compiled.capability.modelId,
-                  input: {
-                    ...compiled.payload,
-                    prompt: effectivePrompt,
-                  },
-                },
+                (() => {
+                  const rawParams = buildShootingSubmitParams({
+                    capability: compiled.capability,
+                    payload: compiled.payload,
+                    requestId: 'preview',
+                  });
+                  const cleanInput: Record<string, unknown> = { prompt: effectivePrompt };
+                  for (const [k, v] of Object.entries(rawParams)) {
+                    if (!k.startsWith('__') && v !== undefined && v !== '') cleanInput[k] = v;
+                  }
+                  return {
+                    endpoint: 'POST /api/v1/jobs/createTask',
+                    model: compiled.capability.registryModelId,
+                    input: cleanInput,
+                  };
+                })(),
                 null,
                 2,
               )}

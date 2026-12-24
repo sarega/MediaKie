@@ -389,6 +389,10 @@ export function buildShootingSubmitParams(params: {
   const { capability, payload, requestId } = params;
   const regModel = resolveShootingRegistryModel(capability);
   const out: Record<string, unknown> = { ...defaultsFor(regModel) };
+  for (const k of ['enable_prompt_expansion', 'prompt_extend', 'prompt_optimizer']) {
+    if (k in out) out[k] = false;
+  }
+  if (out.seed === 0 || out.seed === -1) delete out.seed;
   const modelParams = regModel.params || [];
   const paramByKey = new Map(modelParams.map((p) => [p.key, p]));
 
