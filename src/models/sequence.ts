@@ -721,9 +721,31 @@ export function insertGapAtPlayhead(
     return [a];
   });
 
-  // 5. Markers
+  // 5. Markers & Adjustment Layers
   const nextMarkers = sequence.markers
     ? sequence.markers.map((m) => (m.time >= qPlayhead - eps ? { ...m, time: Math.round((m.time + qGap) * fps) / fps } : m))
+    : undefined;
+  const nextAdjustments = sequence.adjustments
+    ? sequence.adjustments.flatMap((adj) => {
+        if (adj.locked) {
+          if (adj.offset + adj.duration > qPlayhead + eps) skippedLockedCount++;
+          return [adj];
+        }
+        if (splitCrossing && qPlayhead > adj.offset + eps && qPlayhead < adj.offset + adj.duration - eps) {
+          const leftDur = Math.max(0.1, Math.round((qPlayhead - adj.offset) * fps) / fps);
+          const rightDur = Math.max(0.1, Math.round((adj.offset + adj.duration - qPlayhead) * fps) / fps);
+          movedCount++;
+          return [
+            { ...adj, duration: leftDur },
+            { ...adj, id: createLocalId(), offset: Math.round((qPlayhead + qGap) * fps) / fps, duration: rightDur },
+          ];
+        }
+        if (adj.offset >= qPlayhead - eps) {
+          movedCount++;
+          return [{ ...adj, offset: Math.round((adj.offset + qGap) * fps) / fps }];
+        }
+        return [adj];
+      })
     : undefined;
 
   // 6. Shooting Reference Tracks (if present)
@@ -776,6 +798,7 @@ export function insertGapAtPlayhead(
       ...(nextTitles !== undefined ? { titles: nextTitles } : {}),
       audio: nextAudio,
       ...(nextMarkers !== undefined ? { markers: nextMarkers } : {}),
+      ...(nextAdjustments !== undefined ? { adjustments: nextAdjustments } : {}),
       ...(nextShooting !== undefined ? { shooting: nextShooting } : {}),
     },
     gapStart: qPlayhead,
@@ -868,10 +891,19 @@ export function rippleCloseGap(
     return { ...a, offset: Math.max(0, Math.round((a.offset - delta) * fps) / fps) };
   });
 
-  // 5. Markers
+  // 5. Markers & Adjustment Layers
   const nextMarkers = sequence.markers?.map((m) =>
     m.time >= qEnd - eps ? { ...m, time: Math.max(0, Math.round((m.time - delta) * fps) / fps) } : m,
   );
+  const nextAdjustments = sequence.adjustments?.map((adj) => {
+    if (adj.offset < qEnd - eps) return adj;
+    if (adj.locked) {
+      skippedLockedCount++;
+      return adj;
+    }
+    movedCount++;
+    return { ...adj, offset: Math.max(0, Math.round((adj.offset - delta) * fps) / fps) };
+  });
 
   // 6. Shooting Tracks
   let nextShooting = sequence.shooting;
@@ -903,6 +935,7 @@ export function rippleCloseGap(
       ...(nextTitles !== undefined ? { titles: nextTitles } : {}),
       audio: nextAudio,
       ...(nextMarkers !== undefined ? { markers: nextMarkers } : {}),
+      ...(nextAdjustments !== undefined ? { adjustments: nextAdjustments } : {}),
       ...(nextShooting !== undefined ? { shooting: nextShooting } : {}),
     },
     gapStart: qStart,

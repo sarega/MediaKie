@@ -27,7 +27,8 @@ import {convertPlan,emptyPlan,validPlan,referenceIds} from '../models/shooting';
 import {createLocalId} from '../lib/localId';
 import {ClipValueSlider} from './ClipValueSlider';
 import {clipBlurRange,clipColorBipolarRange,clipColorPositiveRange,clipFadeRange,clipHueRange,clipPanRange,clipScaleRange,clipSpeedRange,clipVolumeRange} from '../models/clipControls';
-import {COLOR_PRESETS,clipColorCssFilter,clipVignetteCss,hasClipColor} from '../models/colorPresets';
+import {COLOR_PRESETS,activeAdjustmentsAt,clipColorCssFilter,clipVignetteCss,hasClipColor,mergeClipColors} from '../models/colorPresets';
+import {BUILTIN_FILM_LUTS,parseCubeLut} from '../models/cubeLut';
 import {AudioWaveform} from './AudioWaveform';
 import {EditorPanelDivider} from './EditorPanelDivider';
 import {defaultEditorLayout,editorLayoutKey,editorLibraryMin,editorInspectorMin,editorUpperMin,readEditorLayout,resolveEditorLayout} from '../models/editorLayout';
@@ -487,9 +488,33 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const primaryId=validSelectedIds[0];
   const selectedTitle=sequence.titles?.find(t=>t.id===primaryId)??null;
   const selectedTitleId=selectedTitle?.id;
+  const [selectedAdjId,setSelectedAdjId]=useState<string|null>(null);
+  const selectedAdjustment=sequence.adjustments?.find(a=>a.id===selectedAdjId)??null;
   useEffect(()=>setAudition(null),[primaryId,projectId]);
   const selected=allClips.find(c=>c.id===primaryId);
-  useEffect(()=>{setSelectedIds([]);setSelectedGapId(null);},[projectId]);
+  useEffect(()=>{setSelectedIds([]);setSelectedGapId(null);setSelectedAdjId(null);},[projectId]);
+  const addAdjustmentAt=(atTime:number)=>{
+    const t=Math.max(0,Math.round(atTime*sequence.fps)/sequence.fps);
+    const next={id:createLocalId(),name:`Grade ${(sequence.adjustments?.length||0)+1}`,offset:t,duration:5,color:{contrast:16,saturation:8,temperature:10,preset:'cinematic'},opacity:1};
+    if(commit({...sequence,adjustments:[...(sequence.adjustments||[]),next]})){clearSelection();setSelectedAdjId(next.id);setInspectorOpen(true);setRightPanelMode('inspector');setEditNotice(`Added Adjustment Layer at ${timelineTimecode(t,sequence.fps)}.`);}
+  };
+  const patchAdjustment=(id:string,patchObj:Partial<NonNullable<typeof sequence.adjustments>[number]>)=>{
+    commit({...sequence,adjustments:(sequence.adjustments||[]).map(a=>a.id===id?{...a,...patchObj}:a)});
+  };
+  const removeAdjustment=(id:string)=>{
+    commit({...sequence,adjustments:(sequence.adjustments||[]).filter(a=>a.id!==id)});
+    if(selectedAdjId===id)setSelectedAdjId(null);
+  };
+  const handleCubeLutUpload=async(file:File,applyColor:(c:ClipColor)=>void)=>{
+    try{
+      const text=await file.text();
+      const parsed=parseCubeLut(text,file.name);
+      applyColor(parsed.previewColor);
+      setEditNotice(`Applied .cube LUT "${parsed.title}" (${parsed.size}³ ${parsed.kind.toUpperCase()}).`);
+    }catch(e:any){
+      setEditNotice(e?.message||'Could not parse .cube LUT file.');
+    }
+  };
   useEffect(()=>{if(validSelectedIds.length!==selectedIds.length)setSelectedIds(validSelectedIds);},[selectedIds,sequence]);
   const preview = assets.find(asset=>asset.id===selected?.assetId);
   const [shooting,setShooting]=useState(startShooting);
@@ -1813,6 +1838,23 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
             </button>;
           })}
         </div>
+        <div className="space-y-1.5 border-t border-neutral-800/80 pt-2">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-medium text-neutral-300">Film LUTs &amp; .cube</span>
+            <label className="cursor-pointer rounded border border-teal-500/40 bg-teal-500/15 px-1.5 py-0.5 text-[10px] font-medium text-teal-200 hover:bg-teal-500/25">
+              Import .cube
+              <input type="file" accept=".cube,.CUBE,text/plain" disabled={selected.locked} className="hidden" onChange={e=>{const f=e.target.files?.[0];if(f)void handleCubeLutUpload(f,c=>patch(selected,{color:c}));e.target.value='';}}/>
+            </label>
+          </div>
+          {selected.color?.lutName&&<div className="rounded border border-teal-500/30 bg-teal-950/30 px-2 py-1 text-[10px] text-teal-200">Active LUT: <span className="font-semibold">{selected.color.lutName}</span></div>}
+          <div className="grid grid-cols-2 gap-1">
+            {BUILTIN_FILM_LUTS.map(lut=><button key={lut.id} type="button" disabled={selected.locked} onClick={()=>patch(selected,{color:{...lut.color}})}
+              className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-left text-[10px] ${selected.color?.lutName===lut.name?'border-teal-400 bg-teal-500/20 text-teal-100':'border-neutral-800 bg-neutral-900/60 text-neutral-300 hover:border-neutral-600'}`}>
+              <span className="h-3 w-3 shrink-0 rounded-sm border border-white/20" style={{background:lut.swatch}}/>
+              <span className="truncate">{lut.name}</span>
+            </button>)}
+          </div>
+        </div>
       </div>
       <div className="space-y-2 rounded-lg border border-neutral-800/80 bg-neutral-950/50 p-2.5">
         <h4 className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">Tone & Color</h4>
@@ -1944,7 +1986,11 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
               <option value="none">Cut (None)</option>
               <option value="crossfade">Crossfade</option>
               <option value="fadeblack">Dip to Black</option>
+              <option value="fadewhite">Dip to White</option>
               <option value="wipeleft">Wipe Left</option>
+              <option value="slideleft">Slide / Whip Left</option>
+              <option value="slideright">Slide / Whip Right</option>
+              <option value="zoomblur">Zoom Blur (Long Take)</option>
             </select>
             <input aria-label="Transition duration" className={`${field} font-mono`} type="number" disabled={selected.locked||!selected.transitionIn} min={0.1} max={3} step={0.1} value={selected.transitionIn?.duration??0.5} onChange={e=>{
               const v=Number(e.target.value);
@@ -2089,6 +2135,49 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     </div>
     </>}
   </aside>;
+  const adjustmentInspector=selectedAdjustment&&<aside aria-label="Adjustment layer details" data-testid="adjustment-inspector" className="studio-scroll h-full min-h-0 space-y-2.5 overflow-y-auto rounded-xl border border-teal-500/35 bg-neutral-900/60 p-3 text-xs">
+    <div className="flex items-center justify-between gap-2">
+      <h3 className="flex items-center gap-1.5 truncate text-sm font-semibold text-teal-200"><Palette size={13}/>Adjustment Layer</h3>
+      <button type="button" className={button} onClick={()=>patchAdjustment(selectedAdjustment.id,{locked:!selectedAdjustment.locked})}>{selectedAdjustment.locked?'Unlock':'Lock'}</button>
+    </div>
+    <div className="space-y-2 rounded-lg border border-neutral-800/80 bg-neutral-950/50 p-2.5">
+      <label className="block text-[11px] text-neutral-400">Name<input className={`${field} mt-1 block w-full`} disabled={selectedAdjustment.locked} value={selectedAdjustment.name} onChange={e=>patchAdjustment(selectedAdjustment.id,{name:e.target.value})}/></label>
+      <div className="grid grid-cols-2 gap-1.5">
+        <label className="text-[11px] text-neutral-400">Offset (s)<input className={`${field} mt-1 block w-full font-mono`} type="number" disabled={selectedAdjustment.locked} min={0} step={0.5} value={selectedAdjustment.offset} onChange={e=>{const v=Number(e.target.value);if(Number.isFinite(v))patchAdjustment(selectedAdjustment.id,{offset:Math.max(0,v)});}}/></label>
+        <label className="text-[11px] text-neutral-400">Duration (s)<input className={`${field} mt-1 block w-full font-mono`} type="number" disabled={selectedAdjustment.locked} min={0.5} max={600} step={0.5} value={selectedAdjustment.duration} onChange={e=>{const v=Number(e.target.value);if(Number.isFinite(v))patchAdjustment(selectedAdjustment.id,{duration:Math.max(0.5,Math.min(600,v))});}}/></label>
+      </div>
+      <label className="block text-[11px] text-neutral-300">
+        <span className="flex justify-between"><span>Intensity</span><span className="font-mono text-teal-200">{Math.round((selectedAdjustment.opacity??1)*100)}%</span></span>
+        <input type="range" className="mt-0.5 w-full accent-teal-400" disabled={selectedAdjustment.locked} min={0} max={1} step={0.05} value={selectedAdjustment.opacity??1} onChange={e=>patchAdjustment(selectedAdjustment.id,{opacity:Number(e.target.value)})}/>
+      </label>
+      <div className="flex items-center justify-between pt-1 text-[11px]">
+        <span className="font-medium text-neutral-300">LUTs &amp; .cube</span>
+        <label className="cursor-pointer rounded border border-teal-500/40 bg-teal-500/15 px-1.5 py-0.5 text-[10px] font-medium text-teal-200 hover:bg-teal-500/25">
+          Import .cube
+          <input type="file" accept=".cube,.CUBE,text/plain" disabled={selectedAdjustment.locked} className="hidden" onChange={e=>{const f=e.target.files?.[0];if(f)void handleCubeLutUpload(f,c=>patchAdjustment(selectedAdjustment.id,{name:c.lutName||selectedAdjustment.name,color:c}));e.target.value='';}}/>
+        </label>
+      </div>
+      <div className="grid grid-cols-2 gap-1">
+        {BUILTIN_FILM_LUTS.map(lut=><button key={lut.id} type="button" disabled={selectedAdjustment.locked} onClick={()=>patchAdjustment(selectedAdjustment.id,{name:lut.name,color:{...lut.color}})}
+          className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-left text-[10px] ${selectedAdjustment.color?.lutName===lut.name?'border-teal-400 bg-teal-500/20 text-teal-100':'border-neutral-800 bg-neutral-900/60 text-neutral-300 hover:border-neutral-600'}`}>
+          <span className="h-3 w-3 shrink-0 rounded-sm border border-white/20" style={{background:lut.swatch}}/>
+          <span className="truncate">{lut.name}</span>
+        </button>)}
+      </div>
+      <div className="grid grid-cols-2 gap-1 pt-1">
+        {COLOR_PRESETS.slice(1,7).map(p=><button key={p.id} type="button" disabled={selectedAdjustment.locked} onClick={()=>patchAdjustment(selectedAdjustment.id,{color:{...p.values}})}
+          className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-left text-[10px] ${selectedAdjustment.color?.preset===p.id?'border-violet-400 bg-violet-500/20 text-violet-100':'border-neutral-800 bg-neutral-900/60 text-neutral-300 hover:border-neutral-600'}`}>
+          <span className="h-3 w-3 shrink-0 rounded-sm border border-white/20" style={{background:p.swatch}}/>
+          <span className="truncate">{p.name}</span>
+        </button>)}
+      </div>
+    </div>
+    <div className="flex gap-1.5">
+      <button type="button" className={button} onClick={()=>{const dup={...selectedAdjustment,id:createLocalId(),locked:false,offset:selectedAdjustment.offset+selectedAdjustment.duration};if(commit({...sequence,adjustments:[...(sequence.adjustments||[]),dup]}))setSelectedAdjId(dup.id);}}><Copy size={12}/>Duplicate</button>
+      <button type="button" className={`${button} ml-auto border-red-500/30 text-red-300 hover:bg-red-500/15`} disabled={selectedAdjustment.locked} onClick={()=>removeAdjustment(selectedAdjustment.id)}>Remove</button>
+    </div>
+  </aside>;
+
   const titleInspector=selectedTitle&&<aside aria-label="Clip inspector" data-testid="title-inspector" className="studio-scroll h-full min-h-0 min-w-0 space-y-2.5 overflow-y-auto rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3">
     <div className="flex items-center justify-between gap-2 border-b border-neutral-800 pb-2">
       <h3 className="flex items-center gap-1.5 truncate text-sm font-semibold text-amber-200"><Type size={14}/>Title &amp; Lyrics</h3>
@@ -2524,16 +2613,18 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
             const baseResolved=baseFrame?(transformDraft?.id===baseFrame.clip.id?{...baseFrame.clip,scale:transformDraft.scale,x:transformDraft.x,y:transformDraft.y}:baseFrame.clip.keyframes?.length||(baseFrame.clip.motion&&baseFrame.clip.motion!=='none')?{...baseFrame.clip,...baseAnimated}:baseFrame.clip):undefined;
             const inAsset=timelineTransition?assets.find(a=>a.id===timelineTransition.incoming.assetId):undefined;
             const outOpacity=baseFrame?clipOpacityAt(baseFrame.clip,baseRelTime,baseFrame.duration):1;
-            const transOutMult=timelineTransition?(timelineTransition.type==='crossfade'?1-timelineTransition.progress:timelineTransition.type==='fadeblack'?Math.max(0,1-timelineTransition.progress*2):1):1;
-            const baseColorFilter=bypassColorPreview?undefined:clipColorCssFilter(baseResolved?.color);
+            const activeAdjLayers=activeAdjustmentsAt(sequence.adjustments,playhead);
+            const effectiveBaseColor=mergeClipColors(baseResolved?.color,activeAdjLayers);
+            const transOutMult=timelineTransition?(timelineTransition.type==='crossfade'||timelineTransition.type==='zoomblur'?1-timelineTransition.progress:(timelineTransition.type==='fadeblack'||timelineTransition.type==='fadewhite')?Math.max(0,1-timelineTransition.progress*2):1):1;
+            const baseColorFilter=bypassColorPreview?undefined:clipColorCssFilter(effectiveBaseColor);
             const mediaStyle:React.CSSProperties|undefined=baseResolved?{
               transform:clipFlipTransform(baseResolved),
               opacity:outOpacity*transOutMult,
               ...(baseColorFilter?{filter:baseColorFilter}:{}),
             }:undefined;
-            const transInOpacity=timelineTransition?(timelineTransition.type==='crossfade'?timelineTransition.progress:timelineTransition.type==='fadeblack'?Math.max(0,(timelineTransition.progress-0.5)*2):1):0;
+            const transInOpacity=timelineTransition?(timelineTransition.type==='crossfade'||timelineTransition.type==='zoomblur'?timelineTransition.progress:(timelineTransition.type==='fadeblack'||timelineTransition.type==='fadewhite')?Math.max(0,(timelineTransition.progress-0.5)*2):1):0;
             const transInClipPath=timelineTransition?.type==='wipeleft'?`inset(0 0 0 ${Math.round((1-timelineTransition.progress)*100)}%)`:undefined;
-            const transInFilter=bypassColorPreview||!timelineTransition?undefined:clipColorCssFilter(timelineTransition.incoming.color);
+            const transInFilter=bypassColorPreview||!timelineTransition?undefined:clipColorCssFilter(mergeClipColors(timelineTransition.incoming.color,activeAdjLayers));
             const panTargetClip=overlayFrame?.clip ?? baseFrame?.clip;
             const panTiming=panTargetClip?clipTimingAtPlayhead(panTargetClip):{offset:0,duration:1,relTime:0};
             const activeOvRel=overlayFrame?Math.max(0,playhead-overlayFrame.offset):0;
@@ -2776,7 +2867,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
 
     {!previewFullscreen&&showInspector&&!panelLayout.stacked&&<EditorPanelDivider label="Resize Clip Inspector" orientation="vertical" direction={-1} value={panelLayout.inspectorWidth} min={editorInspectorMin} max={panelLayout.maxInspector} onChange={value=>{setPanelPrefs(current=>readEditorLayout({...current,inspectorWidth:value,libraryWidth:panelLayout.libraryWidth||current.inspectorWidth}));}} onReset={()=>resetPanel('inspectorWidth')}/>}
     {!previewFullscreen&&showInspector&&<div data-testid="editor-inspector-panel" className="min-h-0 min-w-0 shrink-0" style={panelLayout.stacked?{height:Math.min(300,panelLayout.upperHeight)}:{width:panelLayout.inspectorWidth}}>
-      {shooting?refs.inspector:libraryPreview?<aside aria-label="Source details" className="studio-scroll h-full min-h-0 space-y-2.5 overflow-y-auto rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3"><h3 className="truncate text-sm font-semibold text-neutral-100">{libraryPreview.name}</h3>{sourceDetails}<div className="border-t border-neutral-800 pt-2"><button type="button" disabled={binBusy} onClick={()=>{if('originProjectId' in libraryPreview){void attachSharedAsset(libraryPreview as SharedAsset).then(a=>{if(a&&!sessionIds.has(a.id))toggleSessionAsset(a);});}else toggleSessionAsset(libraryPreview);}} className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs font-medium text-red-200 hover:bg-red-500/20 disabled:opacity-40">{sessionIds.has(libraryPreview.id)?<><Trash2 size={12}/>Remove from session bin</>:<><Plus size={12}/>Add to session bin</>}</button>{timelineAssetIds.has(libraryPreview.id)&&<p className="mt-1 text-[11px] text-emerald-300">Timeline clips stay in place.</p>}</div></aside>:inspectorOpen&&(rightPanelMode==='ai-gen'?<TimelineGeneratePanel projectId={projectId} assets={assets} sequence={sequence} playhead={playhead} selectedGap={selectedGap} onClearGap={()=>setSelectedGapId(null)} jobs={aiGenJobs} canGenerate={Boolean(onGenerate)} onSeek={t=>{player.current?.pause();seek(t,true);}} onDismissJob={id=>setAiGenJobs(old=>old.filter(j=>j.requestId!==id))} onInsertJob={(requestId,targetOverride)=>{const job=aiGenJobs.find(j=>j.requestId===requestId);const asset=job?.assetId?assets.find(a=>a.id===job.assetId):undefined;if(!job||!asset)return;const tgt=targetOverride??job.targetTrack;let nextSeq:typeof sequence,insertedId:string;if(job.mode==='fill-gap'&&tgt==='V1'&&job.gapStart!==undefined){const fit=job.gapEnd!==undefined?applyFitToGap({sequence,asset,gapStartSec:job.gapStart,gapEndSec:job.gapEnd,mode:'fit'}):null;if(fit?.ok&&fit.sequence&&fit.insertedClip){nextSeq=fit.sequence;insertedId=fit.insertedClip.id;}else{const fb=insertClipIntoGap(sequence,asset,job.gapStart,job.gapEnd);nextSeq=fb.sequence;insertedId=fb.insertedId;}}else{const res=insertClipAtPlayhead(sequence,asset,job.anchorTime,tgt);nextSeq=res.sequence;insertedId=res.insertedId;}if(commit(nextSeq)){select(insertedId);setSelectedGapId(null);setEditNotice(`Inserted generated clip on ${tgt} at ${timelineTimecode(job.anchorTime,sequence.fps)}`);setAiGenJobs(old=>old.map(j=>j.requestId===requestId?{...j,status:'inserted',targetTrack:tgt,error:undefined}:j));}}} onSubmitJob={async(job,genPrompt,params)=>{if(!onGenerate)return;setAiGenJobs(old=>[job,...old]);try{await onGenerate(genPrompt,undefined,undefined,params);}catch(e:any){setAiGenJobs(old=>old.map(j=>j.requestId===job.requestId?{...j,status:'failed',error:e?.message||'Generation failed'}:j));}}} onSwitchToInspector={()=>setRightPanelMode('inspector')} onClose={()=>setRightPanelMode('inspector')}/>:(titleInspector||inspector))}
+      {shooting?refs.inspector:libraryPreview?<aside aria-label="Source details" className="studio-scroll h-full min-h-0 space-y-2.5 overflow-y-auto rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3"><h3 className="truncate text-sm font-semibold text-neutral-100">{libraryPreview.name}</h3>{sourceDetails}<div className="border-t border-neutral-800 pt-2"><button type="button" disabled={binBusy} onClick={()=>{if('originProjectId' in libraryPreview){void attachSharedAsset(libraryPreview as SharedAsset).then(a=>{if(a&&!sessionIds.has(a.id))toggleSessionAsset(a);});}else toggleSessionAsset(libraryPreview);}} className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs font-medium text-red-200 hover:bg-red-500/20 disabled:opacity-40">{sessionIds.has(libraryPreview.id)?<><Trash2 size={12}/>Remove from session bin</>:<><Plus size={12}/>Add to session bin</>}</button>{timelineAssetIds.has(libraryPreview.id)&&<p className="mt-1 text-[11px] text-emerald-300">Timeline clips stay in place.</p>}</div></aside>:inspectorOpen&&(rightPanelMode==='ai-gen'?<TimelineGeneratePanel projectId={projectId} assets={assets} sequence={sequence} playhead={playhead} selectedGap={selectedGap} onClearGap={()=>setSelectedGapId(null)} jobs={aiGenJobs} canGenerate={Boolean(onGenerate)} onSeek={t=>{player.current?.pause();seek(t,true);}} onDismissJob={id=>setAiGenJobs(old=>old.filter(j=>j.requestId!==id))} onInsertJob={(requestId,targetOverride)=>{const job=aiGenJobs.find(j=>j.requestId===requestId);const asset=job?.assetId?assets.find(a=>a.id===job.assetId):undefined;if(!job||!asset)return;const tgt=targetOverride??job.targetTrack;let nextSeq:typeof sequence,insertedId:string;if(job.mode==='fill-gap'&&tgt==='V1'&&job.gapStart!==undefined){const fit=job.gapEnd!==undefined?applyFitToGap({sequence,asset,gapStartSec:job.gapStart,gapEndSec:job.gapEnd,mode:'fit'}):null;if(fit?.ok&&fit.sequence&&fit.insertedClip){nextSeq=fit.sequence;insertedId=fit.insertedClip.id;}else{const fb=insertClipIntoGap(sequence,asset,job.gapStart,job.gapEnd);nextSeq=fb.sequence;insertedId=fb.insertedId;}}else{const res=insertClipAtPlayhead(sequence,asset,job.anchorTime,tgt);nextSeq=res.sequence;insertedId=res.insertedId;}if(commit(nextSeq)){select(insertedId);setSelectedGapId(null);setEditNotice(`Inserted generated clip on ${tgt} at ${timelineTimecode(job.anchorTime,sequence.fps)}`);setAiGenJobs(old=>old.map(j=>j.requestId===requestId?{...j,status:'inserted',targetTrack:tgt,error:undefined}:j));}}} onSubmitJob={async(job,genPrompt,params)=>{if(!onGenerate)return;setAiGenJobs(old=>[job,...old]);try{await onGenerate(genPrompt,undefined,undefined,params);}catch(e:any){setAiGenJobs(old=>old.map(j=>j.requestId===job.requestId?{...j,status:'failed',error:e?.message||'Generation failed'}:j));}}} onSwitchToInspector={()=>setRightPanelMode('inspector')} onClose={()=>setRightPanelMode('inspector')}/>:(adjustmentInspector||titleInspector||inspector))}
     </div>}
     </div>
 
@@ -2857,6 +2948,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         <div className="flex items-center gap-0.5">{editTools(true)}</div>
         <div className="h-4 w-px bg-neutral-800" aria-hidden="true"/>
         <button type="button" className={button} aria-label="Add title" title="Add title / lyric at playhead" onClick={()=>addTitleAt(playhead)}><Type size={12}/><span className="hidden sm:inline">+ Title</span></button>
+        <button type="button" data-testid="add-adjustment-btn" className={button} aria-label="Add adjustment layer" title="Add Adjustment Layer (color/LUT grade across all clips underneath)" onClick={()=>addAdjustmentAt(playhead)}><Palette size={12} className="text-teal-300"/><span className="hidden sm:inline">+ Adj</span></button>
         <button type="button" className={`${button} ${inspectorOpen&&rightPanelMode==='ai-gen'?'border-violet-400 bg-violet-500/20 text-violet-100':''}`} aria-label="AI Generate at Playhead" title="Generate AI clip at playhead" onClick={()=>{setInspectorOpen(true);setRightPanelMode(m=>m==='ai-gen'?'inspector':'ai-gen');}}><Sparkles size={12} className="text-violet-300"/><span className="hidden sm:inline">AI Gen</span></button>
         </>}
         <button type="button" className={button} aria-label="Add marker" aria-keyshortcuts="M" title="Add marker at playhead (M)" onClick={()=>addMarkerAt(playhead)}><Flag size={12}/><span className="hidden sm:inline">Marker</span></button>
@@ -2932,6 +3024,10 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
             <div><span className="font-mono font-semibold text-amber-300">T1</span> <span className="text-[10px] text-neutral-500">Titles</span></div>
             <button type="button" aria-label="Add title on T1" title="Add title at playhead" onClick={()=>addTitleAt(playhead)} className="rounded bg-neutral-800 px-1.5 py-0.5 text-[10px] text-amber-200 hover:bg-neutral-700">+</button>
           </div>
+          {(sequence.adjustments?.length||0)>0&&<div className="flex h-10 items-center justify-between gap-1 border-b border-neutral-800 px-2">
+            <div><span className="font-mono font-semibold text-teal-300">ADJ</span> <span className="text-[10px] text-neutral-500">Grade</span></div>
+            <button type="button" aria-label="Add adjustment layer" onClick={()=>addAdjustmentAt(playhead)} className="rounded bg-neutral-800 px-1.5 py-0.5 text-[10px] text-teal-200 hover:bg-neutral-700">+</button>
+          </div>}
           <div className="flex h-7 items-center gap-1 border-b border-neutral-800 bg-neutral-900/95 px-1.5">
             {overlayTracks<4&&<button type="button" data-testid="add-video-track-above" aria-label="Add video track above" title="Add new video track above V1" onClick={()=>commit({...sequence,overlayTrackCount:Math.min(4,overlayTracks+1)})} className="inline-flex flex-1 items-center justify-center gap-0.5 rounded border border-indigo-500/40 bg-indigo-500/10 px-1 py-0.5 text-[9px] font-medium text-indigo-200 hover:bg-indigo-500/20"><Plus size={9}/>Above</button>}
             {underlayTracks<2&&<button type="button" data-testid="add-video-track-below" aria-label="Add video track below" title="Add new video track below V1" onClick={()=>commit({...sequence,underlayTrackCount:Math.min(2,underlayTracks+1)})} className="inline-flex flex-1 items-center justify-center gap-0.5 rounded border border-emerald-500/40 bg-emerald-500/10 px-1 py-0.5 text-[9px] font-medium text-emerald-200 hover:bg-emerald-500/20"><Plus size={9}/>Below</button>}
@@ -3127,6 +3223,21 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                 </React.Fragment>;
               })}
             </div>
+            {(sequence.adjustments?.length||0)>0&&<div className="relative h-10 border-b border-neutral-800 bg-teal-950/20" data-testid="adjustment-track">
+              {(sequence.adjustments||[]).map(adj=>{
+                const widthPx=Math.max(24,adj.duration*zoom);
+                const isSelectedAdj=selectedAdjId===adj.id;
+                return <button key={adj.id} type="button" data-testid="timeline-adjustment-clip"
+                  onClick={e=>{e.stopPropagation();clearSelection();setSelectedAdjId(adj.id);setInspectorOpen(true);setRightPanelMode('inspector');}}
+                  style={{left:adj.offset*zoom,width:widthPx}}
+                  className={`absolute inset-y-1 overflow-hidden rounded-md border bg-teal-900/75 px-2 text-left text-[11px] text-teal-100 ${isSelectedAdj?'border-white ring-1 ring-white':'border-teal-400/60 hover:border-teal-300'}`}>
+                  <span className="flex items-center gap-1 truncate font-medium">
+                    {adj.locked?'🔒 ':''}<Palette size={10} className="shrink-0 text-teal-300"/>
+                    <span className="truncate">{adj.name}{adj.color.lutName?` · ${adj.color.lutName}`:''}</span>
+                  </span>
+                </button>;
+              })}
+            </div>}
             <div className="h-7 border-b border-neutral-800 bg-neutral-950/30"/>
             {(()=>{
               const renderOverlayLane=(trackIdx:number)=>{

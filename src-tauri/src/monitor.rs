@@ -43,7 +43,7 @@ fn validate_style(style: &Value) -> Result<(), String> {
         || ["transition", "outType"].iter().any(|k| {
             !matches!(
                 style[*k].as_str(),
-                Some("none" | "crossfade" | "wipeleft" | "fadeblack")
+                Some("none" | "crossfade" | "wipeleft" | "fadeblack" | "fadewhite" | "slideleft" | "slideright" | "zoomblur")
             )
         })
     {

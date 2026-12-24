@@ -157,3 +157,35 @@ export function clipColorFfmpegFilter(color?: ClipColor): string {
 
   return parts.length ? `,${parts.join(',')}` : '';
 }
+
+import type { SequenceAdjustmentLayer } from './assets';
+
+export function activeAdjustmentsAt(adjustments: SequenceAdjustmentLayer[] | undefined, timeSec: number): SequenceAdjustmentLayer[] {
+  if (!adjustments?.length) return [];
+  return adjustments.filter((a) => timeSec >= a.offset - 1e-6 && timeSec < a.offset + a.duration - 1e-6);
+}
+
+/**
+ * Merges a clip's own ClipColor with any active Adjustment Layers at the current time,
+ * scaling each adjustment layer by its opacity (0..1) and lutIntensity (0..100).
+ */
+export function mergeClipColors(base: ClipColor | undefined, layers: SequenceAdjustmentLayer[]): ClipColor | undefined {
+  if (!layers.length) return base;
+  const acc = normalizeClipColor(base);
+  for (const layer of layers) {
+    const scale = Math.max(0, Math.min(1, layer.opacity ?? 1)) * Math.max(0, Math.min(1, (layer.color.lutIntensity ?? 100) / 100));
+    if (scale <= 0) continue;
+    const add = normalizeClipColor(layer.color);
+    acc.exposure = normalizeClipParameter(acc.exposure + add.exposure * scale, clipColorBipolarRange);
+    acc.contrast = normalizeClipParameter(acc.contrast + add.contrast * scale, clipColorBipolarRange);
+    acc.saturation = normalizeClipParameter(acc.saturation + add.saturation * scale, clipColorBipolarRange);
+    acc.temperature = normalizeClipParameter(acc.temperature + add.temperature * scale, clipColorBipolarRange);
+    acc.tint = normalizeClipParameter(acc.tint + add.tint * scale, clipColorBipolarRange);
+    acc.hue = normalizeClipParameter(acc.hue + add.hue * scale, clipHueRange);
+    acc.vignette = normalizeClipParameter(acc.vignette + add.vignette * scale, clipColorPositiveRange);
+    acc.blur = normalizeClipParameter(acc.blur + add.blur * scale, clipBlurRange);
+    acc.sharpen = normalizeClipParameter(acc.sharpen + add.sharpen * scale, clipColorPositiveRange);
+    acc.grain = normalizeClipParameter(acc.grain + add.grain * scale, clipColorPositiveRange);
+  }
+  return acc;
+}

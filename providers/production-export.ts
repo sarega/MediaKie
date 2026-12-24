@@ -20,7 +20,7 @@ import {createThumbnailer} from './thumbnails';
 import {createPreviewClipCache} from './preview-cache';
 import {createRenderedPreviewCache} from './rendered-preview-cache';
 import {clipDuration,clipSpeed,clipSourceTime,isTrackAudible,overlayTrackIndex,sequenceDuration,sequenceLayout,timelineTotalDuration,videoTrackKey} from '../src/models/sequence';
-import {clipColorFfmpegFilter} from '../src/models/colorPresets';
+import {activeAdjustmentsAt,clipColorFfmpegFilter,mergeClipColors} from '../src/models/colorPresets';
 import {renderTitlePng} from './title-renderer';
 import type {SequenceClip, TransformKeyframe} from '../src/models/assets';
 import {previewRecipe,previewRecipeSignature,sequencePreviewProtocol,previewDurationMatches} from '../src/models/sequencePreview';
@@ -286,7 +286,8 @@ export function installProductionExport(app:Express,d:Dependencies) {
         previousScale=scale;
         const effectiveVolume=!v1Audible||c.muted?0:c.volume;
         const fi=Math.min(duration,Math.max(0,c.fadeIn??0)), fo=Math.min(duration,Math.max(0,c.fadeOut??0));
-        const colorFilter=clipColorFfmpegFilter(c.color);
+        const midTime=(layout[i]?.offset??0)+duration/2;
+        const colorFilter=clipColorFfmpegFilter(mergeClipColors(c.color,activeAdjustmentsAt(q.adjustments,midTime)));
         const clipFile=path.join(temporary,`clip-${i}.${ext}`);
         const key=job.previewKey?createHash('sha256').update(JSON.stringify([speed>2?'proxy-v9':'proxy-v8',fingerprints[c.assetId],c.start,c.end,effectiveVolume,c.audioPan??0,speed,!!c.flipX,!!c.flipY,c.scale??1,c.x??0,c.y??0,fi,fo,colorFilter,c.motion||'none',c.keyframes||null,scale,width,height,q.fps])).digest('hex'):undefined;
         if(key&&await proxyCache.restore(key,clipFile)){job.proxyHits=(job.proxyHits||0)+1;job.progress=Math.max(job.progress,clipEndPct);continue;}
@@ -378,7 +379,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
             const vNext=i===segFiles.length-1?'vout':`vx${i}`;
             const aNext=i===segFiles.length-1?'aout':`ax${i}`;
             if(td>0){
-              const xfName=segFiles[i].transitionType==='crossfade'?'fade':segFiles[i].transitionType;
+              const xfName=segFiles[i].transitionType==='crossfade'?'fade':segFiles[i].transitionType==='zoomblur'?'zoomin':segFiles[i].transitionType;
               if(!transitionPicture)tFilters.push(`[${vCur}][vi${i}]xfade=transition=${xfName}:duration=${td}:offset=${segFiles[i].offset}[${vNext}]`);
               tFilters.push(`[${aCur}][ai${i}]acrossfade=d=${td}:c1=tri:c2=tri[${aNext}]`);
             }else{
@@ -436,7 +437,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
           const ovTrackAudible=isTrackAudible(videoTrackKey(overlayTrackIndex(ov)),q.trackStates);
           const effectiveVolume=!ovTrackAudible||ov.muted?0:ov.volume;
           const fi=Math.min(ovDur,Math.max(0,ov.fadeIn??0)), fo=Math.min(ovDur,Math.max(0,ov.fadeOut??0));
-          const ovColorFilter=clipColorFfmpegFilter(ov.color);
+          const ovColorFilter=clipColorFfmpegFilter(mergeClipColors(ov.color,activeAdjustmentsAt(q.adjustments,ov.offset+ovDur/2)));
           const hasOvKf=Boolean(ov.keyframes?.length);
           const ovTransform=hasOvKf?'':transformFilter(ov,1,even(width),even(height));
           const ovMotion=hasOvKf?keyframeTransformFilter(ov.keyframes!,even(width),even(height),q.fps):motionFilter(ov,ovDur,even(width),even(height),q.fps);

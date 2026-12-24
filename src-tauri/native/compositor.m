@@ -365,12 +365,36 @@ static CIImage *blendImage(CIImage *canvas, CIImage *im, NSDictionary *clip, NSD
     if ([s[@"transition"] isEqual:@"wipeleft"]) {
         if (incoming <= 0) return canvas;
         im = [im imageByCroppingToRect:CGRectMake(w * (1 - incoming), 0, w * incoming, h)];
+    } else if ([s[@"transition"] isEqual:@"slideleft"]) {
+        if (incoming <= 0) return canvas;
+        double e = smooth(incoming);
+        im = [[im imageByApplyingTransform:CGAffineTransformMakeTranslation(w * (1 - e), 0)] imageByCroppingToRect:frame];
+    } else if ([s[@"transition"] isEqual:@"slideright"]) {
+        if (incoming <= 0) return canvas;
+        double e = smooth(incoming);
+        im = [[im imageByApplyingTransform:CGAffineTransformMakeTranslation(-w * (1 - e), 0)] imageByCroppingToRect:frame];
+    } else if ([s[@"transition"] isEqual:@"zoomblur"]) {
+        if (incoming <= 0) return canvas;
+        double e = smooth(incoming);
+        double zScale = 1.0 + (1.0 - e) * 0.28;
+        CGAffineTransform zt = CGAffineTransformIdentity;
+        zt = CGAffineTransformTranslate(zt, w / 2.0, h / 2.0);
+        zt = CGAffineTransformScale(zt, zScale, zScale);
+        zt = CGAffineTransformTranslate(zt, -w / 2.0, -h / 2.0);
+        im = [[im imageByApplyingTransform:zt] imageByCroppingToRect:frame];
+        double zBlur = sin(incoming * M_PI) * 10.0;
+        if (zBlur > 0.25) {
+            im = [[[im imageByClampingToExtent] imageByApplyingFilter:@"CIGaussianBlur" withInputParameters:@{@"inputRadius": @(zBlur)}] imageByCroppingToRect:frame];
+        }
+        alpha *= e;
+    } else if ([s[@"transition"] isEqual:@"fadewhite"]) {
+        alpha *= incoming * smooth(incoming / 0.8);
     } else if ([s[@"transition"] isEqual:@"fadeblack"]) {
         alpha *= incoming * smooth(incoming / 0.8);
     } else {
         alpha *= incoming;
     }
-    if ([s[@"outType"] isEqual:@"fadeblack"]) alpha *= outgoing * smooth((outgoing - 0.8) / 0.2);
+    if ([s[@"outType"] isEqual:@"fadeblack"] || [s[@"outType"] isEqual:@"fadewhite"]) alpha *= outgoing * smooth((outgoing - 0.8) / 0.2);
     if (alpha <= 0) return canvas;
     if (alpha < 1) {
         im = [im imageByApplyingFilter:@"CIColorMatrix" withInputParameters:@{
@@ -378,6 +402,13 @@ static CIImage *blendImage(CIImage *canvas, CIImage *im, NSDictionary *clip, NSD
         }];
     }
     CIImage *result = [im imageByCompositingOverImage:canvas];
+    if ([s[@"transition"] isEqual:@"fadewhite"] && incoming < 1) {
+        double flash = sin(incoming * M_PI);
+        if (flash > 0.01) {
+            CIImage *white = [[CIImage imageWithColor:[CIColor colorWithRed:1 green:1 blue:1 alpha:flash]] imageByCroppingToRect:frame];
+            result = [white imageByCompositingOverImage:result];
+        }
+    }
     if ([s[@"transition"] isEqual:@"fadeblack"] && incoming < 1) {
         // xfade uses Y=0 for black. Studio-range RGB zero corresponds to Y=16.
         double total = incoming * smooth(incoming / 0.8) + (1 - incoming) * smooth((0.2 - incoming) / 0.2);

@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.20.0`
+Current version: `2.21.0`
 
 ## What is included
 
@@ -130,6 +130,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.21.0 — 2026-12-24
+- **Pro-NLE Group 2: Adjustment Layers, `.cube` 3D LUT Import & Real-Time GPU Transitions** (`src/models/cubeLut.ts`, `colorPresets.ts`, `compositor.m`, `monitor.rs`, `production-export.ts`, `SequenceEditor.tsx`):
+  - **Real-Time Metal GPU & FFmpeg Transitions**: Added **Dip to White (`fadewhite`)**, **Slide / Whip Left (`slideleft`)**, **Slide / Whip Right (`slideright`)**, and **Zoom Blur (`zoomblur`)** across Live Metal GPU playback (`compositor.m`), Rust validator (`monitor.rs`), Web preview, and FFmpeg `xfade` export.
+  - **`.cube` 3D/1D LUT Import & Built-in Film LUTs**: Parse standard Adobe/DaVinci `.cube` files (`parseCubeLut`) + 4 built-in Film LUTs (*Kodak 2383 Print*, *Teal & Orange*, *Fuji Eterna Soft*, *Bleach Bypass*) directly inside both Clip Color Inspector and Adjustment Layer Inspector.
+  - **Adjustment Layers (`+ Adj`)**: Dedicated `ADJ` timeline lane that grades/applies LUTs across all clips underneath in real time (Metal GPU, Web Preview, and FFmpeg Export), with Intensity slider, Lock, Duplicate, and full Ripple Insert/Close Gap support (`scripts/check-lut-and-adj.ts`).
 
 ### 2.20.0 — 2026-12-24
 - **Pro-NLE Long-Take Editing Feel (Group 1)** (`src/models/editorShortcuts.ts`, `src/models/sequence.ts`, `SequenceEditor.tsx`):

@@ -52,6 +52,8 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
         const col=c.color;
         if(audio||!col||typeof col!=='object'||Array.isArray(col))fail();
         if(col.preset!==undefined&&(!text(col.preset,40)))fail();
+        if(col.lutName!==undefined&&(!text(col.lutName,120)))fail();
+        if(col.lutIntensity!==undefined&&!validClipParameter(col.lutIntensity,clipColorPositiveRange))fail();
         for(const k of ['exposure','contrast','saturation','temperature','tint'] as const)if(col[k]!==undefined&&!validClipParameter(col[k],clipColorBipolarRange))fail();
         if(col.hue!==undefined&&!validClipParameter(col.hue,clipHueRange))fail();
         for(const k of ['vignette','sharpen','grain'] as const)if(col[k]!==undefined&&!validClipParameter(col[k],clipColorPositiveRange))fail();
@@ -77,6 +79,14 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
   if(q.overlayTrackCount!==undefined&&(!Number.isInteger(q.overlayTrackCount)||q.overlayTrackCount<1||q.overlayTrackCount>8))fail();
   if(q.underlayTrackCount!==undefined&&(!Number.isInteger(q.underlayTrackCount)||q.underlayTrackCount<0||q.underlayTrackCount>2))fail();
   if(q.markers!==undefined&&(!Array.isArray(q.markers)||q.markers.length>500||q.markers.some(m=>!m||!text(m.id,100)||!m.id||!Number.isFinite(m.time)||m.time<0||m.time>14400||!text(m.label,200)||(m.color!==undefined&&!MARKER_COLORS.includes(m.color)))||new Set(q.markers.map(m=>m.id)).size!==q.markers.length))fail();
+  if(q.adjustments!==undefined){
+    if(!Array.isArray(q.adjustments)||q.adjustments.length>100)fail();
+    const adjIds=new Set<string>();
+    for(const a of q.adjustments){
+      if(!a||typeof a!=='object'||Array.isArray(a)||!text(a.id,100)||!a.id||adjIds.has(a.id)||!text(a.name,120)||!Number.isFinite(a.offset)||a.offset<0||a.offset>14400||!Number.isFinite(a.duration)||a.duration<0.1||a.duration>14400||(a.opacity!==undefined&&(!Number.isFinite(a.opacity)||a.opacity<0||a.opacity>1))||(a.locked!==undefined&&typeof a.locked!=='boolean')||!a.color||typeof a.color!=='object'||Array.isArray(a.color))fail();
+      adjIds.add(a.id);
+    }
+  }
   if(q.trackStates!==undefined&&(!q.trackStates||typeof q.trackStates!=='object'||Array.isArray(q.trackStates)||Object.keys(q.trackStates).length>40||Object.entries(q.trackStates).some(([k,v])=>!text(k,20)||!v||typeof v!=='object'||Array.isArray(v)||(v.muted!==undefined&&typeof v.muted!=='boolean')||(v.solo!==undefined&&typeof v.solo!=='boolean')||(v.locked!==undefined&&typeof v.locked!=='boolean')||(v.label!==undefined&&!text(v.label,100)))))fail();
   if(q.titles!==undefined){
     const hex=/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;

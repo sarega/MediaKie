@@ -19,6 +19,7 @@
 | **2.18.1** | **Whole-Second Gap Snapping** | Default 1s snap for V1 gap dragging (hold `Option` for sub-second precision), Shooting Mode `1s Snap / Fine 0.1s` toggle, and wired `applyFitToGap` directly into `SequenceEditor` Fill-Gap. |
 | **2.19.0** | **Pro-NLE Ripple Insert/Close Gap** | Added **`+ Gap`** (`insertGapAtPlayhead`) and **`Close Gap (Ripple)`** (`rippleCloseGap`) across V1, Overlays, Titles, Audio (A1–A16), Markers & Shooting Tracks in 1 Undo while skipping 🔒 Locked tracks (e.g. BGM), plus track-lock-aware `Select →` (`scripts/check-ripple-gap.ts`). |
 | **2.20.0** | **Pro-NLE Long-Take Feel (Group 1)** | Added **`J/K/L` Shuttle (1×–4×)**, **`Q/W` Ripple Trim Head/Tail** (`rippleTrimClipAtPlayhead`), **`I/O` Loop Range (`Opt+X` clear)**, **`Shift+←/→` (±10f)** with Thai layout fallback, and **Cursor-Anchored Pinch / `Opt+Scroll` Zoom + `Shift+Scroll` Pan** (`editorShortcuts.ts`, `SequenceEditor.tsx`). |
+| **2.21.0** | **Adjustment Layers, `.cube` LUT & GPU Transitions (Group 2)** | Added **`.cube` 3D/1D LUT parser + 4 Film LUTs** (`cubeLut.ts`), **Adjustment Layers (`+ Adj` / `ADJ` lane)** merged into Metal GPU (`directPlayback.ts`), Web Preview, and FFmpeg Export (`production-export.ts`), plus 4 new real-time Metal GPU + FFmpeg transitions (**Dip to White, Slide Left/Right, Zoom Blur**) in `compositor.m` & `monitor.rs` (`scripts/check-lut-and-adj.ts`). |
 
 ---
 

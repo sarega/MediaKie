@@ -1,4 +1,5 @@
 import type { ProductionAsset, ProductionSequence, SequenceClip } from './assets';
+import { activeAdjustmentsAt, mergeClipColors } from './colorPresets';
 import {
   audioTrackIndex,
   clipDuration,
@@ -47,10 +48,13 @@ export function directPlaybackPlan(q: ProductionSequence, assets: ProductionAsse
     if (!retainSilent && (clip.color?.grain || clip.color?.vignette || clip.color?.sharpen)) fallback = 'Detailed color effects';
     if (!retainSilent && clip.volume > 1 && !clip.muted && isTrackAudible(key, q.trackStates)) fallback = 'Audio boost';
     if ((clip.speed ?? 1) < 0.25 || (clip.speed ?? 1) > 4) fallback = 'Extended speed';
+    const mergedColor = q.adjustments?.length
+      ? mergeClipColors(clip.color, activeAdjustmentsAt(q.adjustments, at + duration / 2))
+      : clip.color;
     layers.push({
       id: key + '-' + clip.id,
       source,
-      clip,
+      clip: mergedColor === clip.color ? clip : { ...clip, color: mergedColor },
       opacity,
       at,
       end: at + duration,
