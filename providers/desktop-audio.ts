@@ -28,8 +28,8 @@ export function installRetime(app: Express, home: string, resolve: (url: string)
           Number.isFinite(e.start) &&
           e.start >= 0 &&
           Number.isFinite(e.rate) &&
-          e.rate >= (mixer?0.1:0.25) &&
-          e.rate <= (mixer?8:4) &&
+          e.rate >= 0.1 &&
+          e.rate <= 8 &&
           Number.isFinite(e.duration) &&
           e.duration > 0 && (!mixer || pcmBytes(e.duration)>0) &&
           e.start + e.rate * e.duration <= 86400,

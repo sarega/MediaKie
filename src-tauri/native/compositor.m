@@ -674,13 +674,15 @@ AVPlayerItem *mkMixedItemWithConfig(NSArray *clips, NSArray *titles, double pict
             sources[file] = asset;
         }
         CMTimeRange range = CMTimeRangeMake(mkTime([clip[@"start"] doubleValue]), mkTime(span * rate));
-        CMTimeRange inserted = CMTimeRangeMake(offset, range.duration);
         if (![s[@"audio"] boolValue]) {
             AVAssetTrack *src = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
             if (!src) return nil;
+            CMTimeRange vRange = CMTimeRangeGetIntersection(range, src.timeRange);
+            if (CMTIMERANGE_IS_EMPTY(vRange) || CMTimeGetSeconds(vRange.duration) <= 0.001) return nil;
+            CMTimeRange vInserted = CMTimeRangeMake(offset, vRange.duration);
             AVMutableCompositionTrack *track = lane(q, videos, AVMediaTypeVideo, offset);
-            if (!track || ![track insertTimeRange:range ofTrack:src atTime:offset error:NULL]) return nil;
-            if (rate != 1) [track scaleTimeRange:inserted toDuration:mkTime(span)];
+            if (!track || ![track insertTimeRange:vRange ofTrack:src atTime:offset error:NULL]) return nil;
+            if (rate != 1 || CMTimeCompare(vRange.duration, mkTime(span)) != 0) [track scaleTimeRange:vInserted toDuration:mkTime(span)];
             NSMutableDictionary *entry = [clip mutableCopy];
             entry[@"track"] = @(track.trackID);
             if (!CGAffineTransformIsIdentity(src.preferredTransform)) {
@@ -700,9 +702,12 @@ AVPlayerItem *mkMixedItemWithConfig(NSArray *clips, NSArray *titles, double pict
         }
         AVAssetTrack *src = [asset tracksWithMediaType:AVMediaTypeAudio].firstObject;
         if (!src) { if ([s[@"audio"] boolValue] || [audioFile isKindOfClass:NSString.class]) return nil; continue; }
+        CMTimeRange aRange = CMTimeRangeGetIntersection(range, src.timeRange);
+        if (CMTIMERANGE_IS_EMPTY(aRange) || CMTimeGetSeconds(aRange.duration) <= 0.001) continue;
+        CMTimeRange aInserted = CMTimeRangeMake(offset, aRange.duration);
         AVMutableCompositionTrack *track = lane(q, audios, AVMediaTypeAudio, offset);
-        if (!track || ![track insertTimeRange:range ofTrack:src atTime:offset error:NULL]) return nil;
-        if (rate != 1) [track scaleTimeRange:inserted toDuration:mkTime(span)];
+        if (!track || ![track insertTimeRange:aRange ofTrack:src atTime:offset error:NULL]) return nil;
+        if (rate != 1) [track scaleTimeRange:aInserted toDuration:mkTime(span)];
         [rows addObject:@{@"track": track, @"clip": clip, @"index": clip[@"index"]}];
     }
 

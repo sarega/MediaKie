@@ -30,7 +30,12 @@ void mkMixClock(double origin){audioOrigin=origin;}
 static _Atomic float peakL,peakR;
 static _Atomic bool muted;
 void mkMuteMix(BOOL value){muted=value;}
-BOOL mkMixAvailable(void){return !engine||engine.isRunning;}
+BOOL mkMixAvailable(void){
+    if(!engine)return YES;
+    if(engine.isRunning)return YES;
+    NSError *err=nil;
+    return [engine startAndReturnError:&err];
+}
 static BOOL validPCM(NSData *data,double duration){
     return duration>0 && duration<=86400 && data.length>0 && data.length==4*llround(duration*48000);
 }
@@ -120,7 +125,14 @@ BOOL mkStartMix(AVPlayerItem *item,NSArray *entries,NSDictionary *controls,doubl
     if(inUse==old)retired=storage;
     else if(!inUse)retired=nil;
     storage=buffers;
-    if(engine)return engine.isRunning;
+    if(engine){
+        if(engine.isRunning)return YES;
+        NSError *err=nil;
+        if([engine startAndReturnError:&err])return YES;
+        // Audio route changed (e.g. AirPods / Bluetooth / sleep-wake); rebuild the engine.
+        [engine stop];
+        engine=nil;
+    }
     if(buffers.count==1)return YES;
     if(@available(macOS 10.15,*)){}else{mkStopMix();return NO;}
     AVAudioFormat *format=[[AVAudioFormat alloc] initStandardFormatWithSampleRate:48000 channels:2];

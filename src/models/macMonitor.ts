@@ -9,6 +9,7 @@ export type MonitorPosition = {
   grid?: number[];
   peaks?:number[];
   droppedFrames?: number | null;
+  error?: string;
 };
 export function macMonitor() {
   const token = crypto.randomUUID();
@@ -17,7 +18,7 @@ export function macMonitor() {
       token,
       message: { op, ...payload },
     });
-    if (response.time === -3) throw Error('AVFoundation could not open the timeline');
+    if (response.time === -3) throw Error(response.error || 'AVFoundation could not open the timeline');
     return response;
   };
 }
@@ -116,7 +117,7 @@ export function nativeSegments(layers: PlaybackLayer[], fps: number, ratio: stri
       fps,
       ratio,
       audio: source.kind === 'audio',
-      gain: isImage ? 0 : volume,
+      gain: isImage ? 0 : Math.min(2, Math.max(0, volume)),
       rate,
       z,
       opacity: layer.opacity,

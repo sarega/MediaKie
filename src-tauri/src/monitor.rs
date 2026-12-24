@@ -82,7 +82,7 @@ fn validate_style(style: &Value) -> Result<(), String> {
         }
     }
     for (key, min, max) in [
-        ("gain", 0., 1.),
+        ("gain", 0., 2.),
         ("rate", 0.1, 8.),
         ("z", -4., 8.),
         ("opacity", 0., 1.),
@@ -214,6 +214,7 @@ extern "C" {
     fn mk_profile(values: *mut f64);
     fn mk_dropped_frames() -> i64;
     fn mk_gpu_frame_ms() -> f64;
+    fn mk_last_error() -> *const c_char;
     fn mk_monitor(
         view: *mut c_void,
         json: *const c_char,
@@ -395,7 +396,7 @@ pub fn monitor(
                 || gains.len() > 300
                 || gains
                     .iter()
-                    .any(|v| !v.as_f64().is_some_and(|g| (0.0..=1.0).contains(&g)))
+                    .any(|v| !v.as_f64().is_some_and(|g| (0.0..=2.0).contains(&g)))
             {
                 return Err("Invalid mixer gain".into());
             }
@@ -469,6 +470,16 @@ pub fn monitor(
     } else {
         json!({"time":time,"pts":pts,"gpuFrameMs":(unsafe { mk_gpu_frame_ms() } * 100.0).round() / 100.0})
     };
+    if time == -3.0 {
+        let err_ptr = unsafe { mk_last_error() };
+        if !err_ptr.is_null() {
+            if let Ok(msg) = unsafe { std::ffi::CStr::from_ptr(err_ptr) }.to_str() {
+                if !msg.is_empty() {
+                    response["error"] = json!(msg);
+                }
+            }
+        }
+    }
     if state.smoke && op == "status" {
         response["peaks"] = json!(unsafe { [mkMixPeak(0), mkMixPeak(1)] });
     }

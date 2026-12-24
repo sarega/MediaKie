@@ -34,6 +34,12 @@ extern BOOL mkUpdateStyles(AVPlayerItem *,NSArray *,NSArray *);
 extern AVPlayerItem *mkMixedItemWithConfig(NSArray *clips,NSArray *titles,double pictureDuration,double defaultFps,int reqFpsNum,int reqFpsDen,NSString *defaultRatio,NSString *quality);
 static BOOL monitorMuted;
 static BOOL playing, failed, seeking, refreshed, renderedPreview;
+static char lastError[512] = "";
+static void setLastError(const char *msg) {
+    if (!msg) { lastError[0] = '\0'; return; }
+    snprintf(lastError, sizeof(lastError), "%s", msg);
+}
+const char *mk_last_error(void) { return lastError; }
 static atomic_uint_fast64_t generation;
 static uint64_t seekID;
 static double completedAt;
@@ -82,7 +88,7 @@ static void reset(void) {
     [monitor removeFromSuperview];
     [surface removeFromSuperlayer];
     player=nil; surface=nil; output=nil; monitor=nil;
-    recipe=nil;pendingGains=nil;pendingStyles=nil;pendingTitles=nil;lead=0;target=0; playing=NO; failed=NO; seeking=NO;
+    recipe=nil;pendingGains=nil;pendingStyles=nil;pendingTitles=nil;lead=0;target=0; playing=NO; failed=NO; seeking=NO; setLastError(NULL);
 }
 
 static CMTime at(double seconds) { return CMTimeMakeWithSeconds(seconds,60000); }
@@ -118,7 +124,14 @@ static void seek(void) {
         if (key!=seekID) return;
         seeking=NO;
         completedAt=CACurrentMediaTime();
-        if (!ok) { failed=YES; return; }
+        if (!ok) {
+            if (player.status==AVPlayerStatusFailed || player.currentItem.status==AVPlayerItemStatusFailed) {
+                NSString *desc = player.currentItem.error.localizedDescription ?: player.error.localizedDescription ?: @"Seek failed";
+                setLastError(desc.UTF8String);
+                failed=YES;
+            }
+            return;
+        }
         if (playing && player.rate==0) resumePlayback();
     }];
 }
@@ -139,9 +152,16 @@ static AVComposition *compose(NSArray *clips) {
         CMTime offset=at([clip[@"offset"] doubleValue]);
         AVAssetTrack *v=[asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
         AVAssetTrack *a=[asset tracksWithMediaType:AVMediaTypeAudio].firstObject;
-        if(!v || !CGAffineTransformIsIdentity(v.preferredTransform) ||
-           ![video insertTimeRange:range ofTrack:v atTime:offset error:NULL])return nil;
-        if(a && [clip[@"audible"] boolValue] && ![audio insertTimeRange:range ofTrack:a atTime:offset error:NULL])return nil;
+        if(!v || !CGAffineTransformIsIdentity(v.preferredTransform))return nil;
+        CMTimeRange vRange=CMTimeRangeGetIntersection(range,v.timeRange);
+        if(CMTIMERANGE_IS_EMPTY(vRange)||CMTimeGetSeconds(vRange.duration)<=0.001)return nil;
+        if(![video insertTimeRange:vRange ofTrack:v atTime:offset error:NULL])return nil;
+        if(a && [clip[@"audible"] boolValue]){
+            CMTimeRange aRange=CMTimeRangeGetIntersection(range,a.timeRange);
+            if(!CMTIMERANGE_IS_EMPTY(aRange)&&CMTimeGetSeconds(aRange.duration)>0.001){
+                [audio insertTimeRange:aRange ofTrack:a atTime:offset error:NULL];
+            }
+        }
     }
     return [q copy];
 }
@@ -226,10 +246,27 @@ static void load(NSView *host,NSArray *clips,NSArray *titles,double picDuration,
             prepared=[AVPlayerItem playerItemWithAsset:asset];
         }else if(mixed){
             prepared=mkMixedItemWithConfig(clips,titlesCopy,picDuration,fps,fpsNum,fpsDen,ratioCopy,qualityCopy);
+        }else if(!composition){
+            // Straight-cut fast path declined (e.g. rotated preferredTransform or track mismatch).
+            // Automatically upgrade to the Metal compositor which supports transforms and mixed tracks.
+            NSMutableArray *upgraded=[NSMutableArray arrayWithCapacity:clips.count];
+            for(NSDictionary *c in clips){
+                NSMutableDictionary *e=[c mutableCopy];
+                e[@"style"]=@{
+                    @"fps":@(fps>0?fps:24.0),@"ratio":ratioCopy?:@"16:9",@"audio":@NO,@"image":@NO,
+                    @"gain":@([c[@"audible"] boolValue]?1.0:0.0),@"rate":@1.0,@"z":@0.0,@"opacity":@1.0,
+                    @"scale":@1.0,@"x":@0.0,@"y":@0.0,@"flipX":@NO,@"flipY":@NO,
+                    @"fadeIn":@0.0,@"fadeOut":@0.0,@"incoming":@0.0,@"outgoing":@0.0,
+                    @"transition":@"none",@"outType":@"none",
+                    @"exposure":@0.0,@"contrast":@0.0,@"saturation":@0.0,@"blur":@0.0,@"motion":@"none"
+                };
+                [upgraded addObject:e];
+            }
+            prepared=mkMixedItemWithConfig(upgraded,titlesCopy,picDuration,fps,fpsNum,fpsDen,ratioCopy,qualityCopy);
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             if(key!=generation)return;
-            if(!prepared&&!composition){failed=YES;return;}
+            if(!prepared&&!composition){setLastError("AVFoundation could not build composition for one or more clips");failed=YES;return;}
             AVPlayerItem *item=prepared?:[AVPlayerItem playerItemWithAsset:composition];
             // This surface admits only normal speed. Avoid lookahead for pitch correction.
             item.audioTimePitchAlgorithm=mixed?AVAudioTimePitchAlgorithmTimeDomain:AVAudioTimePitchAlgorithmVarispeed;
@@ -238,8 +275,8 @@ static void load(NSView *host,NSArray *clips,NSArray *titles,double picDuration,
                 output=newOutput();
                 [item addOutput:output];
             }
-            if(pendingGains&&!mkApplyGains(item,pendingGains)){failed=YES;return;}
-            if((pendingStyles||pendingTitles)&&!mkUpdateStyles(item,pendingStyles,pendingTitles)){failed=YES;return;}
+            if(pendingGains&&!mkApplyGains(item,pendingGains)){setLastError("Failed to apply audio gains");failed=YES;return;}
+            if((pendingStyles||pendingTitles)&&!mkUpdateStyles(item,pendingStyles,pendingTitles)){setLastError("Failed to apply live styles");failed=YES;return;}
             [player replaceCurrentItemWithPlayerItem:item];
             // Do not wait for the next UI poll to continue into an audio tail.
             pictureEndObserver=[NSNotificationCenter.defaultCenter
@@ -248,7 +285,7 @@ static void load(NSView *host,NSArray *clips,NSArray *titles,double picDuration,
                     if(key==generation&&playing&&!seeking&&!audioClock&&stems&&timelineEnd>pictureEnd)
                         runAudioClock(pictureEnd);
                 }];
-            if(stems&&!mkStartMix(item,stems,controls,lead)){failed=YES;return;}
+            if(stems&&!mkStartMix(item,stems,controls,lead)){setLastError("Live audio mixer could not start (check macOS audio output device)");failed=YES;return;}
             if(stems)mkMuteMix(monitorMuted);
             seek();
         });
@@ -407,7 +444,11 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t 
                 if(!playing&&!seeking&&!audioClock){
                     uint64_t key=++seekID;
                     [player seekToTime:at(target+lead+.001) toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:^(BOOL ok){
-                        if(key==seekID&&!ok)failed=YES;
+                        if(key==seekID&&!ok&&(player.status==AVPlayerStatusFailed||player.currentItem.status==AVPlayerItemStatusFailed)){
+                            NSString *desc = player.currentItem.error.localizedDescription ?: player.error.localizedDescription ?: @"Style seek failed";
+                            setLastError(desc.UTF8String);
+                            failed=YES;
+                        }
                     }];
                 }
             }
@@ -428,8 +469,14 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t 
             if(audioClock&&playing){target=hostSeconds()-tailOrigin;mkMixClock(INFINITY);}
             playing=NO;[player pause];
         }
-        if(stems&&playing&&!mkMixAvailable())return -3;
-        if(failed||player.status==AVPlayerStatusFailed||player.currentItem.status==AVPlayerItemStatusFailed)return -3;
+        if(stems&&playing&&!mkMixAvailable()){setLastError("Live audio engine stopped");return -3;}
+        if(failed||player.status==AVPlayerStatusFailed||player.currentItem.status==AVPlayerItemStatusFailed){
+            if(!lastError[0]){
+                NSString *desc = player.currentItem.error.localizedDescription ?: player.error.localizedDescription ?: @"AVPlayerItem failed";
+                setLastError(desc.UTF8String);
+            }
+            return -3;
+        }
         if(!audioClock&&playing&&!seeking&&stems&&timelineEnd>pictureEnd&&player.currentItem&&
            CMTimeGetSeconds(player.currentTime)-lead>=pictureEnd-.001)runAudioClock(pictureEnd);
         if(audioClock){

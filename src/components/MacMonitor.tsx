@@ -82,7 +82,8 @@ export function MacMonitor(props: Props) {
           }
           if(op==='restem'&&mixVersion!==audioGeneration)return;
           if(op==='open'){
-            const changed = (data.clips as any[]).filter((c) => c.audible && c.style && c.style.rate !== 1);
+            const hasMixerStems = Array.isArray(data.stems) && data.stems.length > 0;
+            const changed = hasMixerStems ? [] : (data.clips as any[]).filter((c) => c.audible && c.style && c.style.rate !== 1);
             if (changed.length) {
               if (opened) {
                 await call('close');
@@ -179,8 +180,16 @@ export function MacMonitor(props: Props) {
           p.tick(position);
         })
         .catch((error) => {
-          if (!closed && generation === epoch) current.current.fail(
-            error instanceof Error && error.message.startsWith('Live audio ')?error.message:'AVFoundation unavailable.');
+          const rawMessage = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+          if (error?.name === 'AbortError' || rawMessage === 'Superseded monitor') return;
+          if (!closed && generation === epoch) {
+            const detail = rawMessage.startsWith('Live audio ')
+              ? rawMessage
+              : rawMessage
+                ? `AVFoundation: ${rawMessage}.`
+                : 'AVFoundation unavailable.';
+            current.current.fail(detail);
+          }
         });
     };
     const layout = () => {

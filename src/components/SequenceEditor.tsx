@@ -878,7 +878,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   useEffect(()=>{setDirectFailure('');},[previewSignature,projectId]);
   useEffect(()=>{
     setNativeProxyFailure(null);setAudioFallback('');resumeFallback.current=false;
-  },[projectId,nativeOverride]);
+  },[projectId,nativeOverride,signature]);
   const directPlan=React.useMemo(()=>desktop?directPlaybackPlan(picture,assets,useNative):{layers:[],fallback:''},[desktop,picture,assets,useNative]);
   const liveEligible=desktop&&directEnabled&&(!!directPlan.layers.length||Boolean(picture.titles?.length))&&!directPlan.fallback&&!directFailure;
   // Native audio parameters stay independent from picture routing.
@@ -3053,7 +3053,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         </div>
       </div>
 
-      {audioFallback&&<p role="status" data-testid="audio-fallback" className="shrink-0 text-xs text-amber-300">{audioFallback}</p>}
+      {audioFallback&&<div role="status" data-testid="audio-fallback" className="flex shrink-0 items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-950/30 px-2.5 py-1 text-xs text-amber-200"><span className="truncate">{audioFallback}</span><button type="button" onClick={()=>{setNativeProxyFailure(null);setAudioFallback('');resumeFallback.current=false;}} className="shrink-0 rounded border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-100 hover:bg-amber-500/25">Retry Native</button></div>}
       {previewError&&<p role="alert" className="shrink-0 text-xs text-red-300">{previewError}</p>}
     </section>
 

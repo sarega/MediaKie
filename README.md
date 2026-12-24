@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.36.0`
+Current version: `2.36.1`
 
 ## What is included
 
@@ -130,6 +130,13 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.36.1 — 2026-12-24
+- **Hardened macOS Native AVFoundation / Metal Playback & Diagnostics**:
+  - Auto-upgraded straight-cut compositions with non-identity `preferredTransform` (rotated/scaled videos) to the Metal GPU compositor instead of failing (`monitor.m`).
+  - Clamped track `insertTimeRange` intersections against actual `AVAssetTrack.timeRange` in both `monitor.m` and `compositor.m` so slight container/metadata duration mismatches on AI-generated clips no longer fail composition load.
+  - Stopped treating interrupted/cancelled seeks as fatal playback errors, auto-restarted `AVAudioEngine` after macOS audio route changes (Bluetooth/AirPods/sleep-wake) in `timeline-mixer.m`, skipped redundant non-mixer WAV retime calls when the live PCM mixer is active, widened `desktop-audio.ts` retime rate bounds to `0.1–8×`, and raised `monitor.rs` style/gain validation to `0.0–2.0`.
+  - Exposed exact native errors via `mk_last_error()` (instead of hiding them behind `"AVFoundation unavailable."`), ignored harmless `Superseded monitor` races when switching between Shooting and Editing, auto-recovered Native Metal on timeline edits, and added a 1-click **`Retry Native`** button on the fallback banner.
 
 ### 2.36.0 — 2026-12-24
 - **Exact Shooting Mode Duration (`2–30s` Wan 3.0, `2–45s` HappyWan), Visual Shoot Span Band & 1-Click Track Alignment**:
