@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.18.1`
+Current version: `2.19.0`
 
 ## What is included
 
@@ -130,6 +130,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.19.0 — 2026-12-24
+- **Pro-NLE Ripple Insert Gap, Ripple Close Gap & Track-Lock Aware Select Forward** (`src/models/sequence.ts`, `SequenceEditor.tsx`, `scripts/check-ripple-gap.ts`):
+  - Added **`+ Gap`** (`Insert Gap at Playhead`) popover in the timeline toolbar with 1-click whole-second presets (`+3s / +5s / +8s / +10s` or custom seconds), **Split clips at playhead** toggle, and **`+Ns & AI Fill`** action. Atomically splits crossing unlocked clips and shifts all unlocked V1 clips, Overlays, Titles, Audio (A1–A16), Markers, and Shooting Reference Tracks right together in 1 Undo with zero sync drift — while **🔒 Locked tracks (e.g. BGM) stay untouched**.
+  - Added **`Close Gap (Ripple)`** on both the Gap Canvas and timeline gap pills to pull all unlocked downstream tracks back together in 1 Undo without breaking sync.
+  - Updated **`Select →` (`selectClipsFromTime`)** to automatically skip 🔒 Locked tracks and clips.
 
 ### 2.18.1 — 2026-12-24
 - **Whole-Second Gap Snapping & Rhythm-Preserving Fill-Gap (Editing + Shooting)**:

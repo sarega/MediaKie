@@ -58,6 +58,9 @@ export function timelineTotalDuration(sequence:Pick<ProductionSequence,'clips'|'
   },0);
   return Math.max(video,audioEnd,overlayEnd,titleEnd);
 }
+export function isTrackLocked(trackKey:string,trackStates?:Record<string,TrackState>){
+  return Boolean(trackStates?.[trackKey]?.locked);
+}
 export function isTrackAudible(trackKey:string,trackStates?:Record<string,TrackState>){
   if(!trackStates)return true;
   const anySolo=Object.values(trackStates).some(state=>Boolean(state?.solo));
@@ -192,13 +195,22 @@ export function expandLinkedSelection(sequence:Pick<ProductionSequence,'clips'|'
   if(groups.size){for(const item of allItems){if(item.groupId&&groups.has(item.groupId))set.add(item.id);}}
   return [...set];
 }
-export function selectClipsFromTime(sequence:Pick<ProductionSequence,'clips'|'overlays'|'audio'|'titles'|'fps'>,fromTime:number):string[] {
+export function selectClipsFromTime(sequence:Pick<ProductionSequence,'clips'|'overlays'|'audio'|'titles'|'fps'|'trackStates'>,fromTime:number):string[] {
   const fps=Math.max(1,sequence.fps||24);
   const eps=0.5/fps;
   const ids:string[]=[];
-  for(const item of sequenceLayout(sequence.clips,fps)){if(item.offset>=fromTime-eps)ids.push(item.clip.id);}
-  for(const ov of (sequence.overlays||[])){if(ov.offset>=fromTime-eps)ids.push(ov.id);}
-  for(const a of sequence.audio){if(a.offset>=fromTime-eps)ids.push(a.id);}
+  const v1Locked=isTrackLocked('V1',sequence.trackStates);
+  if(!v1Locked){
+    for(const item of sequenceLayout(sequence.clips,fps)){if(!item.clip.locked&&item.offset>=fromTime-eps)ids.push(item.clip.id);}
+  }
+  for(const ov of (sequence.overlays||[])){
+    const key=videoTrackKey(ov.track);
+    if(!ov.locked&&!isTrackLocked(key,sequence.trackStates)&&ov.offset>=fromTime-eps)ids.push(ov.id);
+  }
+  for(const a of sequence.audio){
+    const key=`A${audioTrackIndex(a)+1}`;
+    if(!a.locked&&!isTrackLocked(key,sequence.trackStates)&&a.offset>=fromTime-eps)ids.push(a.id);
+  }
   for(const t of (sequence.titles||[])){if(t.offset>=fromTime-eps)ids.push(t.id);}
   return expandLinkedSelection(sequence,ids);
 }
@@ -561,4 +573,342 @@ export function insertClipAtPlayhead(sequence:ProductionSequence,asset:Productio
     }
   }
   return {sequence:{...sequence,clips:nextClips},insertedId};
+}
+
+export interface RippleGapResult {
+  sequence: ProductionSequence;
+  gapStart: number;
+  gapEnd: number;
+  gapSeconds: number;
+  movedCount: number;
+  skippedLockedCount: number;
+}
+
+/**
+ * Pro-NLE Ripple Insert Gap at Playhead:
+ * Splits unlocked clips crossing the playhead (when splitCrossing=true) and shifts all unlocked
+ * V1 clips, Overlays, Titles, Audio (A1–A16), Markers, and Shooting Reference Regions forward
+ * by exact +gapSeconds in one atomic Undo step. Locked tracks/clips (e.g. BGM) remain untouched.
+ */
+export function insertGapAtPlayhead(
+  sequence: ProductionSequence,
+  playheadSec: number,
+  gapSeconds: number,
+  splitCrossing = true,
+): RippleGapResult {
+  const fps = Math.max(1, sequence.fps || 24);
+  const eps = 0.5 / fps;
+  const qPlayhead = Math.max(0, Math.round(playheadSec * fps) / fps);
+  const qGap = Math.max(1 / fps, Math.round(gapSeconds * fps) / fps);
+  const trackStates = sequence.trackStates;
+  let movedCount = 0;
+  let skippedLockedCount = 0;
+
+  // 1. V1 Clips
+  const v1Locked = isTrackLocked('V1', trackStates);
+  let workingV1 = [...sequence.clips];
+  if (!v1Locked) {
+    if (splitCrossing) {
+      const crossing = sequenceLayout(workingV1, fps).find(
+        (item) => !item.clip.locked && qPlayhead > item.offset + eps && qPlayhead < item.offset + item.duration - eps,
+      );
+      if (crossing) {
+        workingV1 = splitSequence(workingV1, qPlayhead, fps);
+      }
+    }
+    const v1Layout = sequenceLayout(workingV1, fps);
+    let prevEnd = 0;
+    let firstShifted = true;
+    workingV1 = v1Layout.map((item) => {
+      if (item.offset < qPlayhead - eps) {
+        prevEnd = item.offset + item.duration;
+        return item.clip;
+      }
+      if (item.clip.locked) {
+        skippedLockedCount++;
+        prevEnd = Math.max(prevEnd, item.offset + item.duration);
+        return item.clip;
+      }
+      movedCount++;
+      const desiredOffset = Math.round((item.offset + qGap) * fps) / fps;
+      const nextClip: SequenceClip = {
+        ...item.clip,
+        ...(firstShifted ? { transitionIn: undefined } : {}),
+        ...(desiredOffset > prevEnd + eps ? { offset: desiredOffset } : { offset: undefined }),
+      };
+      firstShifted = false;
+      prevEnd = desiredOffset + item.duration;
+      return nextClip;
+    });
+  } else {
+    skippedLockedCount += sequence.clips.length;
+  }
+
+  // 2. Overlays
+  const nextOverlays: typeof sequence.overlays = sequence.overlays
+    ? sequence.overlays.flatMap((ov) => {
+        const key = videoTrackKey(ov.track);
+        const locked = Boolean(ov.locked) || isTrackLocked(key, trackStates);
+        const dur = clipDuration(ov, fps);
+        if (locked) {
+          if (ov.offset + dur > qPlayhead + eps) skippedLockedCount++;
+          return [ov];
+        }
+        if (splitCrossing && qPlayhead > ov.offset + eps && qPlayhead < ov.offset + dur - eps) {
+          const splitSource = clipSourceTime(ov, qPlayhead - ov.offset, fps);
+          movedCount++;
+          return [
+            { ...ov, end: splitSource },
+            { ...ov, id: createLocalId(), start: splitSource, offset: Math.round((qPlayhead + qGap) * fps) / fps },
+          ];
+        }
+        if (ov.offset >= qPlayhead - eps) {
+          movedCount++;
+          return [{ ...ov, offset: Math.round((ov.offset + qGap) * fps) / fps }];
+        }
+        return [ov];
+      })
+    : undefined;
+
+  // 3. Titles
+  const nextTitles: typeof sequence.titles = sequence.titles
+    ? sequence.titles.flatMap((t) => {
+        const dur = Math.max(0.1, t.duration);
+        if (splitCrossing && qPlayhead > t.offset + eps && qPlayhead < t.offset + dur - eps) {
+          const leftDur = Math.max(0.1, Math.round((qPlayhead - t.offset) * fps) / fps);
+          const rightDur = Math.max(0.1, Math.round((t.offset + dur - qPlayhead) * fps) / fps);
+          movedCount++;
+          return [
+            { ...t, duration: leftDur },
+            { ...t, id: createLocalId(), offset: Math.round((qPlayhead + qGap) * fps) / fps, duration: rightDur },
+          ];
+        }
+        if (t.offset >= qPlayhead - eps) {
+          movedCount++;
+          return [{ ...t, offset: Math.round((t.offset + qGap) * fps) / fps }];
+        }
+        return [t];
+      })
+    : undefined;
+
+  // 4. Audio (A1–A16) — locked tracks (e.g. BGM) stay untouched!
+  const nextAudio = sequence.audio.flatMap((a) => {
+    const key = `A${audioTrackIndex(a) + 1}`;
+    const locked = Boolean(a.locked) || isTrackLocked(key, trackStates);
+    const dur = Math.max(0.01, a.end - a.start);
+    if (locked) {
+      if (a.offset + dur > qPlayhead + eps) skippedLockedCount++;
+      return [a];
+    }
+    if (splitCrossing && qPlayhead > a.offset + eps && qPlayhead < a.offset + dur - eps) {
+      const splitSource = a.start + (qPlayhead - a.offset);
+      movedCount++;
+      return [
+        { ...a, end: splitSource, fadeOut: undefined },
+        {
+          ...a,
+          id: createLocalId(),
+          start: splitSource,
+          offset: Math.round((qPlayhead + qGap) * fps) / fps,
+          fadeIn: undefined,
+        },
+      ];
+    }
+    if (a.offset >= qPlayhead - eps) {
+      movedCount++;
+      return [{ ...a, offset: Math.round((a.offset + qGap) * fps) / fps }];
+    }
+    return [a];
+  });
+
+  // 5. Markers
+  const nextMarkers = sequence.markers
+    ? sequence.markers.map((m) => (m.time >= qPlayhead - eps ? { ...m, time: Math.round((m.time + qGap) * fps) / fps } : m))
+    : undefined;
+
+  // 6. Shooting Reference Tracks (if present)
+  let nextShooting = sequence.shooting;
+  if (sequence.shooting) {
+    const sFps = sequence.shooting.fps || fps;
+    const qFrame = Math.round(qPlayhead * sFps);
+    const qGapFrames = Math.max(1, Math.round(qGap * sFps));
+    let maxFrame = sequence.shooting.durationFrames;
+    const nextTracks = sequence.shooting.tracks.map((track) => {
+      if (track.locked) {
+        skippedLockedCount++;
+        return track;
+      }
+      const nextRegions = track.regions.flatMap((r) => {
+        if (r.inFrame >= qFrame) {
+          const outFrame = r.outFrame + qGapFrames;
+          if (outFrame > maxFrame) maxFrame = outFrame;
+          movedCount++;
+          return [{ ...r, inFrame: r.inFrame + qGapFrames, outFrame }];
+        }
+        if (splitCrossing && r.inFrame < qFrame && r.outFrame > qFrame) {
+          const rightOut = r.outFrame + qGapFrames;
+          if (rightOut > maxFrame) maxFrame = rightOut;
+          movedCount++;
+          const rightRegion =
+            r.kind === 'media'
+              ? {
+                  ...r,
+                  id: createLocalId(),
+                  inFrame: qFrame + qGapFrames,
+                  outFrame: rightOut,
+                  sourceIn: r.sourceIn + (qFrame - r.inFrame) / sFps,
+                }
+              : { ...r, id: createLocalId(), inFrame: qFrame + qGapFrames, outFrame: rightOut };
+          return [{ ...r, outFrame: qFrame }, rightRegion];
+        }
+        return [r];
+      });
+      return { ...track, regions: nextRegions };
+    });
+    nextShooting = { ...sequence.shooting, durationFrames: maxFrame, tracks: nextTracks };
+  }
+
+  return {
+    sequence: {
+      ...sequence,
+      clips: workingV1,
+      ...(nextOverlays !== undefined ? { overlays: nextOverlays } : {}),
+      ...(nextTitles !== undefined ? { titles: nextTitles } : {}),
+      audio: nextAudio,
+      ...(nextMarkers !== undefined ? { markers: nextMarkers } : {}),
+      ...(nextShooting !== undefined ? { shooting: nextShooting } : {}),
+    },
+    gapStart: qPlayhead,
+    gapEnd: Math.round((qPlayhead + qGap) * fps) / fps,
+    gapSeconds: qGap,
+    movedCount,
+    skippedLockedCount,
+  };
+}
+
+/**
+ * Pro-NLE Ripple Close Gap:
+ * Pulls all unlocked V1 clips, Overlays, Titles, Audio (A1–A16), Markers, and Shooting Reference Regions
+ * starting at or after gapEndSec left by -(gapEndSec - gapStartSec) in one atomic Undo step.
+ */
+export function rippleCloseGap(
+  sequence: ProductionSequence,
+  gapStartSec: number,
+  gapEndSec: number,
+): RippleGapResult {
+  const fps = Math.max(1, sequence.fps || 24);
+  const eps = 0.5 / fps;
+  const qStart = Math.max(0, Math.round(gapStartSec * fps) / fps);
+  const qEnd = Math.max(qStart, Math.round(gapEndSec * fps) / fps);
+  const delta = Math.max(0, Math.round((qEnd - qStart) * fps) / fps);
+  if (delta < eps) {
+    return { sequence, gapStart: qStart, gapEnd: qEnd, gapSeconds: 0, movedCount: 0, skippedLockedCount: 0 };
+  }
+  const trackStates = sequence.trackStates;
+  let movedCount = 0;
+  let skippedLockedCount = 0;
+
+  // 1. V1 Clips
+  const v1Locked = isTrackLocked('V1', trackStates);
+  let nextV1 = sequence.clips;
+  if (!v1Locked) {
+    const v1Layout = sequenceLayout(sequence.clips, fps);
+    let prevEnd = 0;
+    nextV1 = v1Layout.map((item) => {
+      if (item.offset < qEnd - eps) {
+        prevEnd = item.offset + item.duration;
+        return item.clip;
+      }
+      if (item.clip.locked) {
+        skippedLockedCount++;
+        prevEnd = Math.max(prevEnd, item.offset + item.duration);
+        return item.clip;
+      }
+      movedCount++;
+      const desiredOffset = Math.max(prevEnd, Math.round((item.offset - delta) * fps) / fps);
+      const nextClip: SequenceClip = {
+        ...item.clip,
+        ...(desiredOffset > prevEnd + eps ? { offset: desiredOffset } : { offset: undefined }),
+      };
+      prevEnd = desiredOffset + item.duration;
+      return nextClip;
+    });
+  } else {
+    skippedLockedCount += sequence.clips.length;
+  }
+
+  // 2. Overlays
+  const nextOverlays = sequence.overlays?.map((ov) => {
+    const key = videoTrackKey(ov.track);
+    if (ov.offset < qEnd - eps) return ov;
+    if (ov.locked || isTrackLocked(key, trackStates)) {
+      skippedLockedCount++;
+      return ov;
+    }
+    movedCount++;
+    return { ...ov, offset: Math.max(0, Math.round((ov.offset - delta) * fps) / fps) };
+  });
+
+  // 3. Titles
+  const nextTitles = sequence.titles?.map((t) => {
+    if (t.offset < qEnd - eps) return t;
+    movedCount++;
+    return { ...t, offset: Math.max(0, Math.round((t.offset - delta) * fps) / fps) };
+  });
+
+  // 4. Audio
+  const nextAudio = sequence.audio.map((a) => {
+    const key = `A${audioTrackIndex(a) + 1}`;
+    if (a.offset < qEnd - eps) return a;
+    if (a.locked || isTrackLocked(key, trackStates)) {
+      skippedLockedCount++;
+      return a;
+    }
+    movedCount++;
+    return { ...a, offset: Math.max(0, Math.round((a.offset - delta) * fps) / fps) };
+  });
+
+  // 5. Markers
+  const nextMarkers = sequence.markers?.map((m) =>
+    m.time >= qEnd - eps ? { ...m, time: Math.max(0, Math.round((m.time - delta) * fps) / fps) } : m,
+  );
+
+  // 6. Shooting Tracks
+  let nextShooting = sequence.shooting;
+  if (sequence.shooting) {
+    const sFps = sequence.shooting.fps || fps;
+    const qEndFrame = Math.round(qEnd * sFps);
+    const deltaFrames = Math.round(delta * sFps);
+    const nextTracks = sequence.shooting.tracks.map((track) => {
+      if (track.locked) {
+        skippedLockedCount++;
+        return track;
+      }
+      const nextRegions = track.regions.map((r) => {
+        if (r.inFrame < qEndFrame) return r;
+        movedCount++;
+        const shift = Math.min(r.inFrame, deltaFrames);
+        return { ...r, inFrame: r.inFrame - shift, outFrame: r.outFrame - shift };
+      });
+      return { ...track, regions: nextRegions };
+    });
+    nextShooting = { ...sequence.shooting, tracks: nextTracks };
+  }
+
+  return {
+    sequence: {
+      ...sequence,
+      clips: nextV1,
+      ...(nextOverlays !== undefined ? { overlays: nextOverlays } : {}),
+      ...(nextTitles !== undefined ? { titles: nextTitles } : {}),
+      audio: nextAudio,
+      ...(nextMarkers !== undefined ? { markers: nextMarkers } : {}),
+      ...(nextShooting !== undefined ? { shooting: nextShooting } : {}),
+    },
+    gapStart: qStart,
+    gapEnd: qEnd,
+    gapSeconds: delta,
+    movedCount,
+    skippedLockedCount,
+  };
 }

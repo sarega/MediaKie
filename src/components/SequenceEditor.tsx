@@ -43,7 +43,7 @@ import {readMediaMetadata} from '../models/mediaMetadata';
 import {RevealInFinder} from './RevealInFinder';
 import type {GenerationLog} from '../types';
 import {TimelineGeneratePanel} from './TimelineGeneratePanel';
-import {activeTitlesAt,audioTrackCountFor,audioTrackIndex,clipDuration,clipMotionTransformAt,clipOpacityAt,clipSpeed,clipSourceTime,clipFlipTransform,clipTransformAt,computeMultiMoveMinDelta,expandLinkedSelection,exportTitlesToSrt,findSnapTime,insertClipAtPlayhead,insertClipIntoGap,isTrackAudible,linkClips,moveSelectedClips,moveV1ClipOffset,overlayFrameAt,overlayFramesAt,overlayTrackCountFor,overlayTrackIndex,removeTransformKeyframeAt,selectClipsFromTime,sequenceDuration,sequenceGaps,sequenceLayout,sequenceFrameAt,sequenceTransitionAt,timelineTotalDuration,trimClip,splitSequence,timelineTimecode,timelineRuler,preservesLockedClips,timelineFilmstrip,sequenceSceneMarkers,underlayTrackCountFor,unlinkClips,upsertTransformKeyframe,videoTrackKey,type TimelineGap} from '../models/sequence';
+import {activeTitlesAt,audioTrackCountFor,audioTrackIndex,clipDuration,clipMotionTransformAt,clipOpacityAt,clipSpeed,clipSourceTime,clipFlipTransform,clipTransformAt,computeMultiMoveMinDelta,expandLinkedSelection,exportTitlesToSrt,findSnapTime,insertClipAtPlayhead,insertClipIntoGap,insertGapAtPlayhead,isTrackAudible,linkClips,moveSelectedClips,moveV1ClipOffset,overlayFrameAt,overlayFramesAt,overlayTrackCountFor,overlayTrackIndex,removeTransformKeyframeAt,rippleCloseGap,selectClipsFromTime,sequenceDuration,sequenceGaps,sequenceLayout,sequenceFrameAt,sequenceTransitionAt,timelineTotalDuration,trimClip,splitSequence,timelineTimecode,timelineRuler,preservesLockedClips,timelineFilmstrip,sequenceSceneMarkers,underlayTrackCountFor,unlinkClips,upsertTransformKeyframe,videoTrackKey,type TimelineGap} from '../models/sequence';
 import {applyFitToGap} from '../models/shootingPhaseC';
 import type {TimelineGenJob} from '../models/timelineGenerate';
 import {
@@ -537,7 +537,38 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [snapGuideTime, setSnapGuideTime] = useState<number | null>(null);
   const [selectedGapId, setSelectedGapId] = useState<string | null>(null);
+  const [gapPopoverOpen, setGapPopoverOpen] = useState(false);
+  const [gapInsertSec, setGapInsertSec] = useState(5);
+  const [gapSplitCrossing, setGapSplitCrossing] = useState(true);
   const selectedGap: TimelineGap | null = selectedGapId ? v1Gaps.find(g => g.id === selectedGapId) || null : null;
+
+  const runInsertGapAtPlayhead = (seconds: number, openAiFill = false) => {
+    const res = insertGapAtPlayhead(sequence, playhead, seconds, gapSplitCrossing);
+    if (!commit(res.sequence)) return;
+    setGapPopoverOpen(false);
+    clearSelection();
+    const newGaps = sequenceGaps(res.sequence.clips, res.sequence.fps);
+    const created = newGaps.find((g) => Math.abs(g.start - res.gapStart) < 1 / res.sequence.fps);
+    if (created) setSelectedGapId(created.id);
+    seek(res.gapStart, true);
+    if (openAiFill) {
+      setInspectorOpen(true);
+      setRightPanelMode('ai-gen');
+    }
+    setEditNotice(
+      `Inserted ${res.gapSeconds.toFixed(res.gapSeconds % 1 === 0 ? 0 : 1)}s gap at ${timelineTimecode(res.gapStart, res.sequence.fps)} (${res.movedCount} shifted${res.skippedLockedCount ? `, ${res.skippedLockedCount} locked stayed put` : ''}).`,
+    );
+  };
+
+  const runRippleCloseGap = (gap: TimelineGap) => {
+    const res = rippleCloseGap(sequence, gap.start, gap.end);
+    if (!commit(res.sequence)) return;
+    setSelectedGapId(null);
+    seek(gap.start, true);
+    setEditNotice(
+      `Closed ${res.gapSeconds.toFixed(res.gapSeconds % 1 === 0 ? 0 : 1)}s gap (ripple: ${res.movedCount} shifted${res.skippedLockedCount ? `, ${res.skippedLockedCount} locked stayed put` : ''}).`,
+    );
+  };
   const [canvasEditMode, setCanvasEditMode] = useState(false);
   const [transformDraft, setTransformDraft] = useState<{ id: string; scale: number; x: number; y: number; snapX?: boolean; snapY?: boolean } | null>(null);
   const canvasDrag = useRef<{ mode: 'move' | 'scale'; id: string; startX: number; startY: number; origScale: number; origX: number; origY: number; cx: number; cy: number; startDist: number; w: number; h: number; moved: boolean } | null>(null);
@@ -2544,7 +2575,10 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                 <Sparkles className="h-7 w-7 text-violet-400"/>
                 <p className="text-xs font-medium text-neutral-200">Gap · {timelineTimecode(activeGap.start,sequence.fps)} → {timelineTimecode(activeGap.end,sequence.fps)} ({activeGap.duration.toFixed(2)}s)</p>
                 <p className="max-w-xs text-[11px] text-neutral-500">Bridge this space automatically using the last frame of the previous clip and the first frame of the next clip.</p>
-                <button type="button" onClick={()=>{clearSelection();setSelectedGapId(activeGap.id);setInspectorOpen(true);setRightPanelMode('ai-gen');}} className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-500"><Sparkles size={13}/>Fill Gap with AI</button>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button type="button" onClick={()=>{clearSelection();setSelectedGapId(activeGap.id);setInspectorOpen(true);setRightPanelMode('ai-gen');}} className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-500"><Sparkles size={13}/>Fill Gap with AI</button>
+                  <button type="button" data-testid="canvas-ripple-close-gap" onClick={()=>runRippleCloseGap(activeGap)} className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-1.5 text-xs font-medium text-neutral-200 hover:bg-neutral-800">Close Gap (Ripple)</button>
+                </div>
               </div>;
             }
             if(sequence.audio.length>0){
@@ -2651,9 +2685,42 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         </button>
         {shooting?<><button className={button} onClick={refs.addTrack}>+ Reference track</button>
           <span className="text-xs text-teal-300">{plan.tracks.length} tracks · {refs.count} active</span></>:<>
-        <button type="button" data-testid="select-forward-btn" className={button} disabled={!sequence.clips.length&&!sequence.audio.length&&!(sequence.overlays?.length)&&!(sequence.titles?.length)} aria-label="Select forward from playhead" title="Select all video & audio clips from playhead forward to move together" onClick={selectForwardFromPlayhead}>
+        <button type="button" data-testid="select-forward-btn" className={button} disabled={!sequence.clips.length&&!sequence.audio.length&&!(sequence.overlays?.length)&&!(sequence.titles?.length)} aria-label="Select forward from playhead" title="Select all unlocked video & audio clips from playhead forward to move together" onClick={selectForwardFromPlayhead}>
           <ArrowRightFromLine size={12}/><span className="hidden sm:inline">Select →</span>
         </button>
+        <div className="relative">
+          <button type="button" data-testid="insert-gap-btn" aria-expanded={gapPopoverOpen} aria-label="Insert ripple gap at playhead" title="Insert a whole-second gap at playhead, rippling all unlocked tracks together (locked tracks like BGM stay put)" onClick={()=>setGapPopoverOpen(v=>!v)} className={`${button} ${gapPopoverOpen?'border-teal-400 bg-teal-500/20 text-teal-100':''}`}>
+            <Plus size={12}/><span className="hidden sm:inline">Gap</span>
+          </button>
+          {gapPopoverOpen&&<div data-testid="insert-gap-popover" role="dialog" aria-label="Insert ripple gap at playhead" className="absolute left-0 top-full z-[90] mt-1.5 w-64 space-y-2.5 rounded-xl border border-neutral-700 bg-neutral-950 p-3 text-xs shadow-2xl">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-teal-200">Insert Gap at Playhead</span>
+              <button type="button" onClick={()=>setGapPopoverOpen(false)} className="text-neutral-400 hover:text-white">✕</button>
+            </div>
+            <div className="grid grid-cols-4 gap-1">
+              {[3,5,8,10].map(sec=><button key={sec} type="button" aria-pressed={gapInsertSec===sec} onClick={()=>setGapInsertSec(sec)} className={`rounded-md border py-1 font-mono text-[11px] font-semibold ${gapInsertSec===sec?'border-teal-400 bg-teal-500/25 text-teal-100':'border-neutral-800 bg-neutral-900 text-neutral-300 hover:border-neutral-600'}`}>+{sec}s</button>)}
+            </div>
+            <label className="flex items-center justify-between gap-2 text-[11px] text-neutral-300">
+              <span>Duration (seconds)</span>
+              <input type="number" min={1} max={60} step={1} value={gapInsertSec} onChange={e=>setGapInsertSec(Math.max(1,Math.min(60,Math.round(Number(e.target.value)||5))))} className="w-16 rounded border border-neutral-700 bg-neutral-900 px-2 py-1 text-right font-mono text-white"/>
+            </label>
+            <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-300">
+              <span>Split clips at playhead</span>
+              <ToggleSwitch label="Split clips at playhead" checked={gapSplitCrossing} onChange={setGapSplitCrossing}/>
+            </div>
+            <p className="text-[10px] leading-snug text-neutral-400">
+              Shifts all unlocked tracks (V1, overlays, titles, audio &amp; guides) right together. Lock (🔒) BGM tracks to keep them in place.
+            </p>
+            <div className="flex gap-1.5">
+              <button type="button" data-testid="confirm-insert-gap-btn" onClick={()=>runInsertGapAtPlayhead(gapInsertSec,false)} className="flex-1 rounded-lg border border-teal-500/60 bg-teal-600/25 px-2 py-1.5 text-[11px] font-semibold text-teal-100 hover:bg-teal-600/40">
+                Insert +{gapInsertSec}s
+              </button>
+              <button type="button" data-testid="confirm-insert-gap-ai-btn" onClick={()=>runInsertGapAtPlayhead(gapInsertSec,true)} className="flex-1 rounded-lg bg-violet-600 px-2 py-1.5 text-[11px] font-semibold text-white hover:bg-violet-500">
+                +{gapInsertSec}s &amp; AI Fill
+              </button>
+            </div>
+          </div>}
+        </div>
         {activeSelectedSet.size>=2&&<button type="button" data-testid="link-clips-btn" className={`${button} border-violet-400/70 bg-violet-500/20 text-violet-100`} aria-label="Link selected clips" title="Link selected video & audio clips together (⌘/Ctrl+G)" onClick={linkSelected}>
           <Link2 size={12}/><span className="hidden sm:inline">Link ({activeSelectedSet.size})</span>
         </button>}
@@ -2987,12 +3054,21 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                       onClick={e=>{e.stopPropagation();clearSelection();setSelectedGapId(gap.id);seek(gap.start);}}
                     >
                       <span className="truncate px-1 font-mono text-[10px] text-neutral-300">Gap · {gap.duration.toFixed(1)}s</span>
-                      {gapWidth>=54&&<button type="button" data-testid="gap-fill-ai-btn"
-                        aria-label={`Fill gap of ${gap.duration.toFixed(1)}s with AI`}
-                        onClick={e=>{e.stopPropagation();clearSelection();setSelectedGapId(gap.id);seek(gap.start);setInspectorOpen(true);setRightPanelMode('ai-gen');}}
-                        className="inline-flex items-center gap-1 rounded bg-violet-600 px-1.5 py-0.5 text-[10px] font-semibold text-white shadow hover:bg-violet-500">
-                        <Sparkles size={10}/>Fill Gap
-                      </button>}
+                      {gapWidth>=54&&<div className="flex items-center gap-1">
+                        <button type="button" data-testid="gap-fill-ai-btn"
+                          aria-label={`Fill gap of ${gap.duration.toFixed(1)}s with AI`}
+                          onClick={e=>{e.stopPropagation();clearSelection();setSelectedGapId(gap.id);seek(gap.start);setInspectorOpen(true);setRightPanelMode('ai-gen');}}
+                          className="inline-flex items-center gap-1 rounded bg-violet-600 px-1.5 py-0.5 text-[10px] font-semibold text-white shadow hover:bg-violet-500">
+                          <Sparkles size={10}/>Fill
+                        </button>
+                        {gapWidth>=110&&<button type="button" data-testid="gap-ripple-close-btn"
+                          aria-label={`Ripple close gap of ${gap.duration.toFixed(1)}s`}
+                          title="Close gap and pull all unlocked tracks back in sync"
+                          onClick={e=>{e.stopPropagation();runRippleCloseGap(gap);}}
+                          className="inline-flex items-center rounded border border-neutral-600 bg-neutral-900/90 px-1.5 py-0.5 text-[10px] font-medium text-neutral-200 hover:bg-neutral-800">
+                          Close
+                        </button>}
+                      </div>}
                     </div>;
                   })}
                   {v1Layout.map(({clip,offset,duration:span,transitionInDuration},index)=>{

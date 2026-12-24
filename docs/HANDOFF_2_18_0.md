@@ -16,6 +16,8 @@
 | **2.17.0** | **Visual Cinema Presets** | Interactive Camera/Lens/Framing/Move/Aperture/Lighting preset modal with inline SVG optical diagrams (`cinemaPresets.ts`, `CinemaPresetPicker.tsx`) and natural-language cinematography compilation. |
 | **2.17.1** | **Timeline Filmstrip Stability** | Eliminated playhead-scrub video thumbnail flicker (`SequenceEditor.tsx`, `TimelineFrameImage.tsx`) while preserving `&tile=frame` frame accuracy at fine zoom levels. |
 | **2.18.0** | **Multi-Engine Prompt Enhancer + Phase C1/C2** | Opt-in Prompt Enhancer (`providers/prompt-enhancer.ts`, `SettingsModal.tsx`, `ShootingDirectorPanel.tsx`) switching between **Kie · DeepSeek** (`deepseek-v4-1-flash`), **Kie · Gemini Flash** (`gemini-3-8-flash`), and **Local Ollama / LM Studio** (default `gemma3`) with **Refusal Guard** + Manual Prompt Override/Reset (`S09`). Phase C1 Fit-to-Gap (`planFitToGapDuration`, `applyFitToGap`) and C2 Animatic/Hybrid Playback + Export Isolation (`src/models/shootingPhaseC.ts`, `scripts/check-prompt-and-phase-c.ts`). |
+| **2.18.1** | **Whole-Second Gap Snapping** | Default 1s snap for V1 gap dragging (hold `Option` for sub-second precision), Shooting Mode `1s Snap / Fine 0.1s` toggle, and wired `applyFitToGap` directly into `SequenceEditor` Fill-Gap. |
+| **2.19.0** | **Pro-NLE Ripple Insert/Close Gap** | Added **`+ Gap`** (`insertGapAtPlayhead`) and **`Close Gap (Ripple)`** (`rippleCloseGap`) across V1, Overlays, Titles, Audio (A1–A16), Markers & Shooting Tracks in 1 Undo while skipping 🔒 Locked tracks (e.g. BGM), plus track-lock-aware `Select →` (`scripts/check-ripple-gap.ts`). |
 
 ---
 
