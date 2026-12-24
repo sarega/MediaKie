@@ -110,9 +110,11 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
   const requestedDuration =
     capability.modality === 'video'
       ? input.durationSec ??
-        capability.supportedDurations?.find((d) => d >= rawDurationSec - 1e-6) ??
-        capability.supportedDurations?.at(-1) ??
-        Math.max(1, Math.round(rawDurationSec))
+        (capability.durationRange
+          ? Math.max(capability.durationRange.min, Math.min(capability.durationRange.max, Math.round(rawDurationSec)))
+          : capability.supportedDurations?.find((d) => d >= rawDurationSec - 1e-6) ??
+            capability.supportedDurations?.at(-1) ??
+            Math.max(1, Math.round(rawDurationSec)))
       : undefined;
 
   const byId = new Map(assets.map((a) => [a.id, a]));
@@ -122,6 +124,19 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
 
   const issues: PlanIssue[] = [];
   const warningCodes = new Set<string>();
+
+  if (
+    capability.modality === 'video' &&
+    requestedDuration !== undefined &&
+    Math.abs(requestedDuration - rawDurationSec) > 0.5
+  ) {
+    warningCodes.add('duration_clamped');
+    issues.push({
+      severity: 'warning',
+      code: 'duration_clamped',
+      message: `${capability.name} will generate ${requestedDuration}s (your span is ${+rawDurationSec.toFixed(1)}s${capability.durationRange ? `; model supports ${capability.durationRange.min}–${capability.durationRange.max}s` : capability.supportedDurations ? `; model supports ${capability.supportedDurations.join('/')}s` : ''}).`,
+    });
+  }
 
   // 1. Build segment summaries & detect mid-range changes (SUBJECT / LOCATION / LENS)
   const segments: CompiledSegmentSummary[] = rawSegments.map((seg) => {

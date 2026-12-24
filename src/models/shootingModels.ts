@@ -28,6 +28,8 @@ export interface ShootingModelCapability {
   tagPrefix: '' | '@';
   tagNames: { image: string; video: string; audio: string };
   supportedDurations?: number[];
+  /** Continuous integer second range for models that accept any integer duration between min and max. */
+  durationRange?: { min: number; max: number };
   supportedResolutions?: readonly string[];
   defaultResolution?: string;
   maxPromptChars: number;
@@ -59,7 +61,7 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     firstLastMutuallyExclusiveWithRefs: true,
     tagPrefix: '',
     tagNames: { image: 'Image', video: 'Video', audio: 'Audio' },
-    supportedDurations: [5, 10, 15],
+    durationRange: { min: 2, max: 45 },
     supportedResolutions: ['480P', '720P', '1080P', '4K'],
     defaultResolution: '720P',
     maxPromptChars: 4000,
@@ -88,7 +90,7 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     firstLastMutuallyExclusiveWithRefs: true,
     tagPrefix: '',
     tagNames: { image: 'Image', video: 'Video', audio: 'Audio' },
-    supportedDurations: [5, 10, 15],
+    durationRange: { min: 2, max: 30 },
     supportedResolutions: ['480p', '720p', '1080p'],
     defaultResolution: '720p',
     maxPromptChars: 3000,
@@ -139,7 +141,7 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     firstLastMutuallyExclusiveWithRefs: false,
     tagPrefix: '@',
     tagNames: { image: 'Image', video: 'Video', audio: 'Audio' },
-    supportedDurations: [4, 5, 6, 8, 10, 12, 15],
+    durationRange: { min: 4, max: 15 },
     supportedResolutions: ['720p', '1080p'],
     defaultResolution: '720p',
     maxPromptChars: 3000,
@@ -167,7 +169,7 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     firstLastMutuallyExclusiveWithRefs: false,
     tagPrefix: '@',
     tagNames: { image: 'Image', video: 'Video', audio: 'Audio' },
-    supportedDurations: [4, 5, 6, 8, 10, 12, 15],
+    durationRange: { min: 4, max: 15 },
     supportedResolutions: ['720p', '1080p', '4k'],
     defaultResolution: '720p',
     maxPromptChars: 3000,
@@ -195,7 +197,7 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     firstLastMutuallyExclusiveWithRefs: false,
     tagPrefix: '@',
     tagNames: { image: 'Image', video: 'Video', audio: 'Audio' },
-    supportedDurations: [4, 5, 6, 8, 10, 12, 15],
+    durationRange: { min: 4, max: 15 },
     supportedResolutions: ['480p', '720p'],
     defaultResolution: '480p',
     maxPromptChars: 3000,
@@ -223,7 +225,7 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     firstLastMutuallyExclusiveWithRefs: false,
     tagPrefix: '',
     tagNames: { image: 'Image', video: 'Video', audio: 'Audio' },
-    supportedDurations: [5, 10],
+    durationRange: { min: 4, max: 15 },
     supportedResolutions: ['480p', '720p', '1080p'],
     defaultResolution: '480p',
     maxPromptChars: 3000,
@@ -274,7 +276,7 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     firstLastMutuallyExclusiveWithRefs: true,
     tagPrefix: '',
     tagNames: { image: 'Image', video: 'Video', audio: 'Audio' },
-    supportedDurations: [5, 10],
+    durationRange: { min: 3, max: 45 },
     supportedResolutions: ['480p', '1080p'],
     defaultResolution: '480p',
     maxPromptChars: 2500,

@@ -38,6 +38,7 @@ type Props = {
   logs?: GenerationLog[];
   onAddRegion: (trackRole: ReferenceTrack['role'], region: ReferenceRegion) => void;
   onUpdateDirectorState?: (state: ShootingDirectorState) => void;
+  onFitTracksToSpan?: (startFrame: number, endFrame: number) => void;
   onGenerate?: (prompt: string, image?: string, video?: string, params?: Record<string, any>) => Promise<void>;
   onInsertTakeAsset?: (assetId: string, anchorSec: number, target: TakeSnapshot['target']) => boolean;
 };
@@ -53,6 +54,7 @@ export function ShootingDirectorPanel({
   logs = [],
   onAddRegion,
   onUpdateDirectorState,
+  onFitTracksToSpan,
   onGenerate,
   onInsertTakeAsset,
 }: Props) {
@@ -619,6 +621,22 @@ export function ShootingDirectorPanel({
           )}
         </div>
 
+        {onFitTracksToSpan && plan.tracks.length > 0 && (
+          <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-400">
+            <span>
+              Output: <strong className="font-mono text-violet-200">{compiled.durationSec}s</strong> · {resolution}
+            </span>
+            <button
+              type="button"
+              onClick={() => onFitTracksToSpan(startFrame, endFrame)}
+              title="Extend unlocked reference/lens tracks active at the playhead to cover the exact Shoot Span"
+              className="rounded border border-teal-500/40 bg-teal-500/15 px-2 py-0.5 text-[10px] font-medium text-teal-200 hover:bg-teal-500/25"
+            >
+              Align refs to {spanSec}s span
+            </button>
+          </div>
+        )}
+
         <textarea
           rows={2}
           aria-label="Director note for take"
@@ -798,7 +816,7 @@ export function ShootingDirectorPanel({
           ) : compiled.status === 'blocked' ? (
             'Blocked — resolve issues above'
           ) : (
-            `Generate ${modality === 'image' ? 'Board' : 'Take'} · ${resolution}${compiled.costEstimate.credits !== null ? ` (~${compiled.costEstimate.credits} cr)` : ''}`
+            `Generate ${modality === 'image' ? 'Board' : 'Take'} · ${modality === 'video' ? `${compiled.durationSec}s · ` : ''}${resolution}${compiled.costEstimate.credits !== null ? ` (~${compiled.costEstimate.credits} cr)` : ''}`
           )}
         </button>
       </div>

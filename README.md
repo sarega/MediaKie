@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.35.0`
+Current version: `2.36.0`
 
 ## What is included
 
@@ -130,6 +130,11 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.36.0 — 2026-12-24
+- **Exact Shooting Mode Duration (`2–30s` Wan 3.0, `2–45s` HappyWan), Visual Shoot Span Band & 1-Click Track Alignment**:
+  - Updated `shootingModels.ts` and `shootingCompiler.ts` with continuous `durationRange` (`2–30s` for Wan 3.0, `2–45s` for HappyWan, `4–15s` for Seedance 2.6 / 2.0 Fast, `3–45s` for Kling 4.5) so setting `Span = 20s` genuinely generates `20s` on Wan 3.0 instead of silently capping at `15s`, and warns explicitly whenever a model's max duration clamps the span.
+  - Displayed exact output duration (`Generate Take · 20s · 480p`) directly on the Generate button and added a translucent **`Shoot · Xs`** band across Shooting reference lanes, whole-second edge snapping when dragging reference regions, and a 1-click **`Align refs to Xs span`** button to prevent accidental mid-range lens/reference mismatches.
 
 ### 2.35.0 — 2026-12-24
 - **Shooting Mode Auto-Insert, Live Progress Spinner, Duplicate-Submit Guard & Truly Smooth Video Playback**:

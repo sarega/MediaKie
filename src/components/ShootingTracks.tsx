@@ -245,6 +245,31 @@ export function useShootingTracks({
     if (!validPlan(next, fps, assets)) return;
     save(next);
   }
+  function fitActiveTracksToSpan(spanStart: number, spanEnd: number) {
+    if (spanEnd <= spanStart) return;
+    let changed = false;
+    const nextTracks = tracks.map((t) => {
+      if (t.locked || t.mute) return t;
+      const hit = t.regions.find((r) => r.inFrame < spanEnd && r.outFrame > spanStart);
+      if (!hit) return t;
+      // Don't stretch fixed-duration video/audio beyond its sourceDuration
+      const maxOut =
+        hit.kind === 'media' && hit.sourceDuration !== undefined
+          ? hit.inFrame + Math.floor((hit.sourceDuration - hit.sourceIn) * fps + 1e-6)
+          : Infinity;
+      const desiredIn = Math.min(hit.inFrame, spanStart);
+      const desiredOut = Math.min(maxOut, Math.max(hit.outFrame, spanEnd));
+      if (desiredIn === hit.inFrame && desiredOut === hit.outFrame) return t;
+      changed = true;
+      return {
+        ...t,
+        regions: t.regions.map((r) => (r.id === hit.id ? { ...r, inFrame: desiredIn, outFrame: desiredOut } : r)),
+      };
+    });
+    if (changed) {
+      update(nextTracks, Math.max(plan.durationFrames, spanEnd));
+    }
+  }
   function patch(t: Track, changes: Partial<Track>) {
     if (t.locked && changes.locked !== false) return;
     const next = { ...t, ...changes };
@@ -465,15 +490,24 @@ export function useShootingTracks({
             return;
           }
           const anchor = g.edge === 'right' ? original.outFrame : original.inFrame;
+          const rawSec = anchor / fps + dx / zoom;
           const snapped = findSnapTime(
-            anchor / fps + dx / zoom,
+            rawSec,
             targets(original.id, true),
             zoom,
             fps,
             snap,
             g.edge === 'move' ? (original.outFrame - original.inFrame) / fps : 0,
           );
-          g.draft = editRegion(original, g.edge, Math.round(snapped.time * fps) - anchor, fps);
+          // When Snap is ON (and Option is not held), also snap to clean whole seconds so 20s lands on exact 20.00s
+          let targetSec = snapped.time;
+          if (snap && !e.altKey && snapped.snappedTo === null) {
+            const nearestWhole = Math.round(rawSec);
+            if (Math.abs(rawSec - nearestWhole) * zoom <= 10) {
+              targetSec = Math.max(0, nearestWhole);
+            }
+          }
+          g.draft = editRegion(original, g.edge, Math.round(targetSec * fps) - anchor, fps);
           setDrag(g.draft);
         }}
         onPointerUp={() => {
@@ -501,8 +535,23 @@ export function useShootingTracks({
       </button>
     );
   }
+  const spanSecPreview = Math.max(1, plan.directorState?.spanSec ?? 5);
+  const spanLeftPx = (frame / fps) * zoom;
+  const spanWidthPx = Math.max(4, spanSecPreview * zoom);
   const lanes = (
-    <>
+    <div className="relative">
+      {tracks.length > 0 && (
+        <div
+          aria-hidden="true"
+          data-testid="shooting-span-overlay"
+          style={{ left: spanLeftPx, width: spanWidthPx }}
+          className="pointer-events-none absolute inset-y-0 z-[15] border-x border-violet-400/60 bg-violet-500/10"
+        >
+          <span className="sticky top-0 inline-block rounded-br bg-violet-600/85 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-white">
+            Shoot · {spanSecPreview}s
+          </span>
+        </div>
+      )}
       {tracks.map((t) => (
         <div
           key={t.id}
@@ -530,7 +579,7 @@ export function useShootingTracks({
       >
         <span className="sticky left-3">Drop an image, video or audio guide to create a track</span>
       </div>
-    </>
+    </div>
   );
   const upcoming = running && !nativeGuides ? index.resolveAt(frame + fps).bindings.filter(b =>
     b.region.kind === 'media' && b.region.sourceDuration !== undefined && b.region.inFrame > frame
@@ -890,6 +939,7 @@ export function useShootingTracks({
           onGenerate={director.onGenerate}
           onInsertTakeAsset={director.onInsertTakeAsset}
           onUpdateDirectorState={updateDirectorState}
+          onFitTracksToSpan={fitActiveTracksToSpan}
           onAddRegion={(role, region) => {
             if (current && !current.locked) {
               patch(current, { regions: [...current.regions, region] });
