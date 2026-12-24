@@ -1,27 +1,84 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 const run = promisify(execFile);
+
+export type HardwareEncodeResult = {
+  codec: string;
+  label: string;
+  inputArgs: string[];
+  outputArgs: string[];
+};
+
+export function videoBitrateFor(width: number, height: number, high: boolean): string {
+  const maxDim = Math.max(width, height);
+  if (maxDim >= 3200) return high ? '50M' : '28M'; // 4K
+  if (maxDim >= 2200) return high ? '36M' : '18M'; // 1440p
+  if (maxDim >= 1600) return high ? '24M' : '12M'; // 1080p
+  return high ? '16M' : '8M'; // 720p and below
+}
+
 export async function hardwareEncode(
   binary: string,
   width: number,
   height: number,
   high: boolean,
   signal: AbortSignal,
-) {
+  profile: 'standard' | 'high' | 'prores-lt' = high ? 'high' : 'standard',
+): Promise<HardwareEncodeResult | null> {
+  if (profile === 'prores-lt') {
+    if (process.platform !== 'darwin' || signal.aborted) return null;
+    const outputArgs = ['-c:v', 'prores_videotoolbox', '-profile:v', 'lt', '-pix_fmt', 'yuv422p10le'];
+    try {
+      await run(
+        binary,
+        [
+          '-nostdin',
+          '-v',
+          'error',
+          '-f',
+          'lavfi',
+          '-i',
+          `color=s=${width}x${height}:r=30`,
+          '-frames:v',
+          '3',
+          ...outputArgs,
+          '-f',
+          'null',
+          '-',
+        ],
+        { signal, timeout: 8000, windowsHide: true },
+      );
+      return {
+        codec: 'prores_videotoolbox',
+        label: 'ProRes GPU (VideoToolbox)',
+        inputArgs: ['-hwaccel', 'videotoolbox'],
+        outputArgs,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   const candidates =
     process.platform === 'darwin'
-      ? ['h264_videotoolbox']
+      ? [{ codec: 'h264_videotoolbox', label: 'Apple GPU (VideoToolbox)', inputArgs: ['-hwaccel', 'videotoolbox'] }]
       : process.platform === 'win32'
-        ? ['h264_nvenc', 'h264_qsv', 'h264_amf']
+        ? [
+            { codec: 'h264_nvenc', label: 'NVIDIA NVENC', inputArgs: [] as string[] },
+            { codec: 'h264_qsv', label: 'Intel QSV', inputArgs: [] as string[] },
+            { codec: 'h264_amf', label: 'AMD AMF', inputArgs: [] as string[] },
+          ]
         : [];
-  for (const name of candidates) {
+
+  const bitrate = videoBitrateFor(width, height, high);
+  for (const candidate of candidates) {
     if (signal.aborted) break;
-    const args = [
+    const outputArgs = [
       '-c:v',
-      name,
-      ...(name === 'h264_videotoolbox' ? ['-allow_sw', '0'] : []),
+      candidate.codec,
+      ...(candidate.codec === 'h264_videotoolbox' ? ['-allow_sw', '0', '-realtime', '0'] : []),
       '-b:v',
-      high ? '24M' : '12M',
+      bitrate,
       '-pix_fmt',
       'yuv420p',
     ];
@@ -38,14 +95,19 @@ export async function hardwareEncode(
           `color=s=${width}x${height}:r=30`,
           '-frames:v',
           '3',
-          ...args,
+          ...outputArgs,
           '-f',
           'null',
           '-',
         ],
         { signal, timeout: 8000, windowsHide: true },
       );
-      return args;
+      return {
+        codec: candidate.codec,
+        label: candidate.label,
+        inputArgs: candidate.inputArgs,
+        outputArgs,
+      };
     } catch {
       /* Try the next adapter, then use the existing software path. */
     }

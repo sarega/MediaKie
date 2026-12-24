@@ -465,7 +465,7 @@ async function startServer() {
     : undefined;
   storagePaths.activeScratchSession = scratchSession;
   installStorageInfo(app, storagePaths);
-  installProductionExport(app, {scratch:scratchSession,cacheDir:storagePaths.previewCacheDir,projectId:safeProjectId,libraryDir:getProjectLibraryDir,libraryUrl:libraryUrlFor,resolveFile:resolveLocalLibraryFile,lock:withHistoryWrite,reconcile:productionLibrary.reconcile,write:productionLibrary.write});
+  installProductionExport(app, {scratch:scratchSession,cacheDir:storagePaths.previewCacheDir,sharedLibraryDir:path.join(storagePaths.sharedLibraryDir,'media'),projectId:safeProjectId,libraryDir:getProjectLibraryDir,libraryUrl:libraryUrlFor,resolveFile:resolveLocalLibraryFile,lock:withHistoryWrite,reconcile:productionLibrary.reconcile,write:productionLibrary.write});
 
   installArchives(app,{
     dataDir,lock:withHistoryWrite,reconcile:productionLibrary.reconcile,

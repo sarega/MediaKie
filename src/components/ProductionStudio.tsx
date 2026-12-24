@@ -96,10 +96,20 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
   const [assembleOrder,setAssembleOrder] = useState<string[]>([]);
   const [status,setStatus] = useState('');
   const desktopStorage=()=> (window as any).__MEDIAKIE_DESKTOP__?localStorage:sessionStorage;
-  const [hardware,setHardware]=useState(false);
+  const [hardware,setHardware]=useState(()=>{
+    if(!(window as any).__MEDIAKIE_DESKTOP__)return false;
+    try{const saved=localStorage.getItem('mediakie_hw_export');return saved===null?true:saved==='1';}catch{return true;}
+  });
+  const toggleHardware=(next:boolean)=>{
+    setHardware(next);
+    try{localStorage.setItem('mediakie_hw_export',next?'1':'0');}catch{}
+  };
   const [exportJob,setExportJob] = useState<any>(()=>{try{return JSON.parse(desktopStorage().getItem(`mediakie-render:${projectId}`)||'null');}catch{return null;}});
   const [cancelingExport,setCancelingExport] = useState(false);
   const [exportElapsedSec,setExportElapsedSec] = useState(0);
+  const canceledExportIdRef = useRef<string>('');
+  const exportMenuRef = useRef<HTMLDetailsElement>(null);
+  const closeExportMenu = () => { if (exportMenuRef.current) exportMenuRef.current.open = false; };
   const dirtyRef = useRef(false);
   const editCounter=useRef(0);
   const alive = useRef(true);
@@ -157,21 +167,42 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
   },[exportJob?.id,exportJob?.status,exportJob?.createdAt]);
   useEffect(()=>{
     if(exportJob?.status!=='rendering')return;
+    const jobId = exportJob.id;
     let active=true;let timer:ReturnType<typeof setTimeout>;
     const poll=async()=>{
+      if(!active || canceledExportIdRef.current===jobId)return;
       try {
-        const res=await fetch(`${base}/sequence/export/${exportJob.id}${(window as any).__MEDIAKIE_DESKTOP__?'?restore=1':''}`);
+        const res=await fetch(`${base}/sequence/export/${jobId}${(window as any).__MEDIAKIE_DESKTOP__?'?restore=1':''}`);
         const next=await res.json();if(!res.ok)throw new Error(next.error);
+        if(!active || canceledExportIdRef.current===jobId)return;
         const current=next.status==='completed'?await request('/production'):null;
-        if(!active)return;
+        if(!active || canceledExportIdRef.current===jobId)return;
         if(current){setData(current);setStatus('Export saved in Library');}
         setExportJob(next);
         if(next.status==='rendering')timer=setTimeout(poll,600);
         else if(next.status!=='completed')setError(next.error||'Export stopped');
-      }catch(e:any){if(active){setError(e.message);setExportJob({...exportJob,status:'failed',stage:'Failed'});}}
+      }catch(e:any){if(active && canceledExportIdRef.current!==jobId){setError(e.message);setExportJob({...exportJob,status:'failed',stage:'Failed'});}}
     };
     timer=setTimeout(poll,600);return()=>{active=false;clearTimeout(timer);};
   },[exportJob?.id,exportJob?.status]);
+  const cancelExport = async () => {
+    if (!exportJob || cancelingExport) return;
+    const jobId = exportJob.id;
+    canceledExportIdRef.current = jobId;
+    setCancelingExport(true);
+    closeExportMenu();
+    try {
+      await Promise.allSettled([
+        fetch(`${base}/sequence/export/${jobId}/cancel`, { method: 'POST' }),
+        fetch(`${base}/sequence/export/cancel-active`, { method: 'POST' }),
+      ]);
+    } catch {}
+    if (alive.current) {
+      setExportJob({ ...exportJob, status: 'canceled', stage: 'Canceled', error: 'Export canceled; no partial output was added.' });
+      setCancelingExport(false);
+      setStatus('Export canceled');
+    }
+  };
   useEffect(()=>{const handler=(e:BeforeUnloadEvent)=>{if(dirty){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',handler);return()=>window.removeEventListener('beforeunload',handler);},[dirty]);
   const change = (next:StudioData) => {++editCounter.current;dirtyRef.current=true;setStudio(next);setDirty(true);setStatus('Unsaved changes');};
   const save = async () => {
@@ -209,6 +240,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
   const [lowResPrompt,setLowResPrompt]=useState<{delivery:boolean;profile:string;items:LowResClipEntry[]}|null>(null);
   const [externalSelection,setExternalSelection]=useState<{ids:string[];nonce:number}|null>(null);
   const exportSequence = async (delivery=false,profile='standard',force=false) => {
+    closeExportMenu();
     if(!force&&!delivery){
       const lowRes=findLowResolutionClips(studio.sequence,assets);
       if(lowRes.length>0){
@@ -217,10 +249,13 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
       }
     }
     const saved=await save();
-    const response=await fetch(base+(delivery?'/sequence/delivery':'/sequence/export'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:saved.revision,profile,...(hardware&&profile!=='prores-lt'&&!delivery?{hardware:true}:{})})});
+    const response=await fetch(base+(delivery?'/sequence/delivery':'/sequence/export'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:saved.revision,profile,...(!delivery?{hardware}:{})})});
     if(!response.ok){const body=await response.json();throw new Error(body.error||'Export failed');}
     if(delivery){const blob=await response.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='production-delivery.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);setStatus('Delivery ZIP downloaded');}
-    else setExportJob(await response.json());
+    else {
+      canceledExportIdRef.current = '';
+      setExportJob(await response.json());
+    }
   };
   const assets = data?.assets || [];
   const activeSequence=sequenceIdentity(studio);
@@ -375,7 +410,22 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     {!assets.length&&<p className="col-span-full p-2 text-xs text-neutral-500">Import references in Library first.</p>}
   </div>;
   const hasSequenceMedia = studio.sequence.clips.length > 0 || studio.sequence.audio.length > 0 || (studio.sequence.overlays?.length ?? 0) > 0 || (studio.sequence.titles?.length ?? 0) > 0;
-  const exportButtons=<>{(window as any).__MEDIAKIE_DESKTOP__&&<div className="flex items-center justify-between gap-2 text-xs text-neutral-300" title="MP4 only · retries with software if unavailable"><span>Hardware MP4 (beta)</span><ToggleSwitch label="Hardware MP4 encoding" checked={hardware} onChange={setHardware}/></div>}{[['standard','Export MP4 + audio'],['high','Export MP4 High Quality'],['prores-lt','Export ProRes LT (.mov)']].map(([profile,label])=><button key={profile} type="button" className={button} disabled={busy||!data||!hasSequenceMedia||exportJob?.status==='rendering'} onClick={()=>void act(()=>exportSequence(false,profile))}>{label}</button>)}</>;
+  const exportButtons=<>
+    {exportJob?.status==='rendering'&&(
+      <div className="mb-1 space-y-1.5 rounded-lg border border-violet-500/40 bg-violet-950/40 p-2 text-[11px]">
+        <div className="flex items-center justify-between text-violet-200">
+          <span className="font-medium">Exporting · {exportJob.progress ?? 0}%</span>
+          <span className="font-mono text-neutral-400">{String(Math.floor(exportElapsedSec/60)).padStart(2,'0')}:{String(exportElapsedSec%60).padStart(2,'0')}</span>
+        </div>
+        <p className="truncate text-neutral-300">{exportJob.stage||'Rendering…'}</p>
+        <button type="button" disabled={cancelingExport} onClick={()=>void cancelExport()} className="w-full rounded-lg border border-rose-500/50 bg-rose-500/20 px-2.5 py-1.5 text-xs font-semibold text-rose-100 hover:bg-rose-500/30 disabled:opacity-50">
+          {cancelingExport?'Canceling…':'Cancel Current Export'}
+        </button>
+      </div>
+    )}
+    {(window as any).__MEDIAKIE_DESKTOP__&&<div className="flex items-center justify-between gap-2 text-xs text-neutral-300" title="Uses Apple VideoToolbox GPU Media Engine (auto-falls back to CPU if unavailable)"><span>GPU Hardware Encode</span><ToggleSwitch label="GPU Hardware Encode" checked={hardware} onChange={toggleHardware}/></div>}
+    {[['standard','Export MP4 + audio'],['high','Export MP4 High Quality'],['prores-lt','Export ProRes LT (.mov)']].map(([profile,label])=><button key={profile} type="button" className={button} disabled={busy||!data||!hasSequenceMedia||exportJob?.status==='rendering'} onClick={()=>void act(()=>exportSequence(false,profile))}>{label}</button>)}
+  </>;
   const videoExportMenu=<div data-monitor-popup className="absolute right-0 top-full z-40 mt-1.5 grid w-60 gap-1.5 rounded-xl border border-neutral-700 bg-neutral-900 p-2.5 shadow-2xl">
     <p className="px-0.5 text-[10px] font-semibold uppercase tracking-wide text-neutral-400">Render edited video</p>
     {exportButtons}
@@ -525,14 +575,27 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
         </button>
 
         {activeTab==='Edit' ? (
-          <details className="relative" onKeyDown={e=>{if(e.key==='Escape'){e.currentTarget.open=false;e.currentTarget.querySelector('summary')?.focus();}}}>
-            <summary className="inline-flex h-7 cursor-pointer list-none items-center gap-1 rounded-lg bg-violet-600 px-2.5 text-xs font-medium text-white hover:bg-violet-500" title="Render and export the edited movie">
-              <Film size={12}/>
-              <span>Export Video</span>
-              <ChevronDown size={12}/>
-            </summary>
-            {videoExportMenu}
-          </details>
+          exportJob?.status==='rendering' ? (
+            <div className="flex items-center gap-1">
+              <span className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-violet-500/50 bg-violet-600/25 px-2.5 text-xs font-medium text-violet-100">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-violet-300"/>
+                <span>Exporting {exportJob.progress ?? 0}%</span>
+              </span>
+              <button type="button" disabled={cancelingExport} onClick={()=>void cancelExport()} className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-500/60 bg-rose-600/25 px-2.5 text-xs font-semibold text-rose-100 hover:bg-rose-600/40 disabled:opacity-50" title="Stop current video export">
+                <X size={12}/>
+                <span>{cancelingExport?'Stopping…':'Cancel'}</span>
+              </button>
+            </div>
+          ) : (
+            <details ref={exportMenuRef} className="relative" onKeyDown={e=>{if(e.key==='Escape'){e.currentTarget.open=false;e.currentTarget.querySelector('summary')?.focus();}}}>
+              <summary className="inline-flex h-7 cursor-pointer list-none items-center gap-1 rounded-lg bg-violet-600 px-2.5 text-xs font-medium text-white hover:bg-violet-500" title="Render and export the edited movie">
+                <Film size={12}/>
+                <span>Export Video</span>
+                <ChevronDown size={12}/>
+              </summary>
+              {videoExportMenu}
+            </details>
+          )
         ) : (
           <button type="button" className={`${button} h-7`} disabled={busy} onClick={()=>{if(!dirty||window.confirm('Discard unsaved studio edits and reload?')){desktopStorage().removeItem(draftKey);void load();}}}>Reload</button>
         )}
@@ -564,8 +627,8 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     </header>
 
     {/* Conditional Export Progress / Result Strip (0px when idle) */}
-    {activeTab==='Edit' && exportJob && (
-      <div data-testid="export-status-bar" className="flex shrink-0 flex-wrap items-center gap-2.5 border-b border-neutral-800/80 bg-neutral-900/75 px-3 py-2 text-xs">
+    {exportJob && (
+      <div data-testid="export-status-bar" className="flex shrink-0 flex-wrap items-center gap-2.5 border-b border-neutral-800/80 bg-neutral-900/85 px-3 py-2 text-xs">
         {exportJob.status==='rendering'?(
           <>
             <span className="inline-flex items-center gap-1.5 rounded-md bg-violet-500/20 px-2 py-0.5 text-[11px] font-medium text-violet-200" role="status">
@@ -577,14 +640,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
             </div>
             <span className="truncate text-[11px] text-neutral-300">{cancelingExport?'Canceling render…':(exportJob.stage||'Rendering…')}</span>
             <span className="font-mono text-[11px] tabular-nums text-neutral-500">{String(Math.floor(exportElapsedSec/60)).padStart(2,'0')}:{String(exportElapsedSec%60).padStart(2,'0')}</span>
-            <button type="button" disabled={cancelingExport} onClick={async()=>{
-              setCancelingExport(true);
-              try{
-                await fetch(`${base}/sequence/export/${exportJob.id}/cancel`,{method:'POST'});
-              }catch{}
-              setExportJob({...exportJob,status:'canceled',stage:'Canceled',error:'Export canceled; no partial output was added.'});
-              setCancelingExport(false);
-            }} className="ml-auto inline-flex items-center gap-1 rounded-lg border border-rose-500/50 bg-rose-500/15 px-2.5 py-1 text-xs font-medium text-rose-200 hover:bg-rose-500/25 disabled:opacity-50">
+            <button type="button" disabled={cancelingExport} onClick={()=>void cancelExport()} className="ml-auto inline-flex items-center gap-1 rounded-lg border border-rose-500/50 bg-rose-500/20 px-3 py-1 text-xs font-semibold text-rose-100 hover:bg-rose-500/35 disabled:opacity-50">
               {cancelingExport?'Canceling…':'Cancel render'}
             </button>
           </>
@@ -594,14 +650,14 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
               {exportJob.status==='completed'&&exportJob.url?(exportJob.profile==='prores-lt'?'ProRes LT saved to Project Library':'MP4 saved to Project Library'):exportJob.status==='canceled'?'Render canceled':`Render failed · ${exportJob.progress ?? 0}%`}
             </span>
             {exportJob.status==='completed'&&exportJob.url&&<><RevealInFinder url={exportJob.url} projectId={projectId} className={button}/><a href={exportJob.url} download className="text-xs text-violet-300 underline hover:text-violet-200">Download a copy</a></>}
-            {exportJob.encoder&&<span>{exportJob.encoder}</span>}
+            {exportJob.encoder&&<span className="text-neutral-400">{exportJob.encoder}</span>}
             <button type="button" onClick={()=>{setExportJob(null);setError('');}} className="ml-auto rounded px-2 py-0.5 text-[11px] text-neutral-400 hover:bg-neutral-800 hover:text-white">Dismiss</button>
           </>
         )}
       </div>
     )}
 
-    {lowResPrompt&&<div role="dialog" aria-modal="true" aria-label="Low-resolution clips before export" data-testid="low-res-export-dialog" className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+    {lowResPrompt&&<div data-monitor-popup role="dialog" aria-modal="true" aria-label="Low-resolution clips before export" data-testid="low-res-export-dialog" className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
       <div className="w-full max-w-md space-y-3 rounded-2xl border border-amber-500/40 bg-neutral-900 p-4 text-xs shadow-2xl">
         <div className="flex items-start justify-between gap-2">
           <div>

@@ -29,13 +29,14 @@ const run = promisify(execFile);
 type Dependencies = {
   scratch?:string;
   cacheDir?:string;
+  sharedLibraryDir?:string;
   projectId:(raw:unknown)=>string|null; libraryDir:(id:string)=>string; libraryUrl:(id:string,file:string)=>string;
   resolveFile:(url:string,id:string)=>string|null; lock:<T>(id:string,task:()=>Promise<T>)=>Promise<T>;
   reconcile:(id:string)=>Promise<ProductionLibrary>; write:(id:string,data:ProductionLibrary)=>Promise<void>;
 };
-type ExportJob = RangeMetrics & {playhead?:number;transitionRanges?:RangeMetrics;audioReused?:boolean;hardware?:boolean;encoder?:string;profile?: 'standard'|'high'|'prores-lt';id:string; projectId:string; status:'rendering'|'completed'|'failed'|'canceled'; progress:number; stage?:string; error?:string; url?:string; assetId?:string; previewKey?:string; previewProtocol?:number; recipeSignature?:string; renderedDuration?:number; nativePreviewUrl?:string; previewDir?:string; createdAt?:number; lastUsedAt?:number; previewBytes?:number; clipDurations?:number[]; baseReused?:boolean;pictureReused?:boolean;proxyHits?:number; proxyMisses?:number; controller:AbortController; activeChild?:ChildProcess;};
+type ExportJob = RangeMetrics & {playhead?:number;transitionRanges?:RangeMetrics;audioReused?:boolean;hardware?:boolean;encoder?:string;profile?: 'standard'|'high'|'prores-lt';id:string; projectId:string; status:'rendering'|'completed'|'failed'|'canceled'; progress:number; stage?:string; error?:string; url?:string; assetId?:string; previewKey?:string; previewProtocol?:number; recipeSignature?:string; renderedDuration?:number; nativePreviewUrl?:string; previewDir?:string; createdAt?:number; lastUsedAt?:number; previewBytes?:number; clipDurations?:number[]; baseReused?:boolean;pictureReused?:boolean;proxyHits?:number; proxyMisses?:number; controller:AbortController; activeChild?:ChildProcess; activeChildren?:Set<ChildProcess>;};
 const publicJob = (job: ExportJob) => {
-  const {controller:_c, previewDir:_p, activeChild:_a, ...rest} = job;
+  const {controller:_c, previewDir:_p, activeChild:_a, activeChildren:_ac, ...rest} = job;
   return rest;
 };
 const killChildHard = (child?: ChildProcess) => {
@@ -43,9 +44,45 @@ const killChildHard = (child?: ChildProcess) => {
   try { child.kill('SIGTERM'); } catch {}
   const killer = setTimeout(() => {
     if (child.exitCode === null) { try { child.kill('SIGKILL'); } catch {} }
-  }, 1200);
+  }, 600);
   killer.unref?.();
 };
+const killAllJobChildren = (job: ExportJob) => {
+  killChildHard(job.activeChild);
+  job.activeChild = undefined;
+  if (job.activeChildren) {
+    for (const child of job.activeChildren) killChildHard(child);
+    job.activeChildren.clear();
+  }
+};
+const cleanFfmpegError = (raw: string) => {
+  const lines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('frame=') && !l.startsWith('out_time'));
+  return lines.slice(-2).join(' · ').slice(0, 220);
+};
+async function runPool<T>(items: T[], concurrency: number, signal: AbortSignal, worker: (item: T, index: number) => Promise<void>) {
+  if (!items.length) return;
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  let nextIndex = 0;
+  let firstError: unknown = null;
+  const runWorker = async () => {
+    while (true) {
+      if (firstError || signal.aborted) return;
+      const i = nextIndex++;
+      if (i >= items.length) return;
+      try {
+        await worker(items[i], i);
+      } catch (err) {
+        if (!firstError) firstError = err;
+        return;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: limit }, runWorker));
+  if (firstError) throw firstError;
+}
 
 export function installProductionExport(app:Express,d:Dependencies) {
   const useRanges=process.env.MEDIAKIE_FULL_PREVIEW!=='1';
@@ -55,7 +92,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
     shuttingDown=true;
     for(const job of jobs.values())if(job.status==='rendering'){
       job.controller.abort();
-      killChildHard(job.activeChild);
+      killAllJobChildren(job);
     }
     await Promise.allSettled([...inFlight]);
     await Promise.allSettled([...jobs.values()].filter(job=>job.previewDir).map(job=>fs.rm(job.previewDir!,{recursive:true,force:true})));
@@ -86,9 +123,14 @@ export function installProductionExport(app:Express,d:Dependencies) {
     }
   };
   const binary = async (name:string) => process.env[`${name.toUpperCase()}_PATH`] || await fs.access(`/opt/homebrew/bin/${name}`).then(()=>`/opt/homebrew/bin/${name}`).catch(()=>name);
-  const trustedFile = async (url:string,id:string) => {
+  const trustedFile = async (url:string,id:string,assetName?:string) => {
     const file=d.resolveFile(url,id);const stat=file&&await fs.lstat(file).catch(()=>null);
-    if(!file || path.dirname(file)!==d.libraryDir(id) || !stat?.isFile() || stat.isSymbolicLink())throw new Error('Export requires regular media files saved in this project Library');
+    const inProjectLib=Boolean(file && path.dirname(file)===d.libraryDir(id));
+    const inSharedLib=Boolean(file && d.sharedLibraryDir && path.dirname(file)===d.sharedLibraryDir);
+    if(!file || (!inProjectLib && !inSharedLib) || !stat?.isFile() || stat.isSymbolicLink()){
+      const label=assetName?` "${assetName}"`:'';
+      throw new Error(`Missing or unreadable media file${label} (${path.basename(url||'') || 'unknown'}). Consolidate or re-import the project media before exporting.`);
+    }
     return file;
   };
   const snapshot = async (id:string,revision:unknown,temporary:string,sequence?:unknown,prepare?:(studio:ProductionStudio,fingerprints:Record<string,string>)=>boolean|Promise<boolean>) => d.lock(id,async()=>{
@@ -101,9 +143,14 @@ export function installProductionExport(app:Express,d:Dependencies) {
     const ids=[...new Set([...studio.sequence.clips,...studio.sequence.audio,...(studio.sequence.overlays||[])].map(c=>c.assetId))];
     const assets=data.assets.filter(a=>ids.includes(a.id));const files=new Map<string,string>();
     const fingerprints:Record<string,string>={};const sources=new Map<string,string>();
-    for(const a of assets){const source=await trustedFile(a.url,id);const stat=await fs.stat(source);sources.set(a.id,source);fingerprints[a.id]=JSON.stringify([source,stat.size,stat.mtimeMs,stat.ctimeMs,a.kind]);}
+    for(const a of assets){const source=await trustedFile(a.url,id,a.name);const stat=await fs.stat(source);sources.set(a.id,source);fingerprints[a.id]=JSON.stringify([source,stat.size,stat.mtimeMs,stat.ctimeMs,a.kind]);}
     if(!prepare||await prepare(studio,fingerprints)){
-      for(const [i,a] of assets.entries()){const source=sources.get(a.id)!;const target=path.join(temporary,`source-${i}${path.extname(source)}`);await fs.copyFile(source,target,fs.constants.COPYFILE_FICLONE);files.set(a.id,target);}
+      await runPool(assets.map((a,i)=>({a,i})), 8, new AbortController().signal, async ({a,i})=>{
+        const source=sources.get(a.id)!;
+        const target=path.join(temporary,`source-${i}${path.extname(source)}`);
+        await fs.copyFile(source,target,fs.constants.COPYFILE_FICLONE);
+        files.set(a.id,target);
+      });
     }
     return {studio:structuredClone(studio),assets,files,fingerprints};
   });
@@ -140,16 +187,19 @@ export function installProductionExport(app:Express,d:Dependencies) {
     const size=job.previewKey?(d.scratch&&process.platform==='darwin'?720:360):q.resolution==='2160p'?2160:q.resolution==='1440p'?1440:q.resolution==='1080p'?1080:720;const [width,height]=q.ratio==='9:16'?[size,Math.round(size*16/9)]:q.ratio==='1:1'?[size,size]:[Math.round(size*16/9),size];
     const even=(n:number)=>Math.round(n/2)*2;
     const ffmpeg=await binary('ffmpeg');const ffprobe=await binary('ffprobe');const options={signal:job.controller.signal,timeout:30*60*1000,maxBuffer:2*1024*1024};
-    const runFfmpeg = (args: string[], track?: { start: number; end: number; durationSec: number; stage?: string; watchAudio?:boolean }) => new Promise<void>((resolve, reject) => {
+    const runFfmpeg = (args: string[], track?: { start: number; end: number; durationSec: number; stage?: string; watchAudio?:boolean; onFraction?: (frac: number) => void }) => new Promise<void>((resolve, reject) => {
       if (job.controller.signal.aborted) { reject(new Error('Render canceled')); return; }
-      if (track?.stage) job.stage = track.stage;
+      if (track?.stage && !track.onFraction) job.stage = track.stage;
       const finalArgs = track && track.durationSec > 0
         ? ['-progress', 'pipe:1', '-nostats', ...args]
         : args;
       const child = spawn(ffmpeg, finalArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
-      if(process.env.MEDIAKIE_DESKTOP==='1'&&child.pid){
+      // Throttle only background previews so explicit user exports get full Apple Silicon Performance cores.
+      if(process.env.MEDIAKIE_DESKTOP==='1'&&job.previewKey&&child.pid){
         try{os.setPriority(child.pid,os.constants.priority.PRIORITY_BELOW_NORMAL);}catch{/* Process already exited or priority unavailable. */}
       }
+      if (!job.activeChildren) job.activeChildren = new Set();
+      job.activeChildren.add(child);
       job.activeChild = child;
       let stderrTail = '';
       let stdoutBuf = '';
@@ -158,7 +208,14 @@ export function installProductionExport(app:Express,d:Dependencies) {
       const timer = setTimeout(() => { killChildHard(child); }, 30 * 60 * 1000);
       timer.unref?.();
       let lastTime=-1,stalled=false;
-      const watchdog=track?.watchAudio?setTimeout(()=>{stalled=true;killChildHard(child);},job.previewKey?45000:180000):undefined;
+      const stallMs = track?.watchAudio
+        ? (job.previewKey ? 45000 : 180000)
+        : track && track.durationSec > 0
+          ? (job.previewKey ? 45000 : 90000)
+          : 0;
+      const watchdog = stallMs > 0
+        ? setTimeout(()=>{ stalled=true; killChildHard(child); }, stallMs)
+        : undefined;
       watchdog?.unref();
       child.stdout?.on('data', (chunk: Buffer) => {
         if (!track || track.durationSec <= 0) return;
@@ -171,28 +228,42 @@ export function installProductionExport(app:Express,d:Dependencies) {
             if (Number.isFinite(us) && us >= 0) {
               if(us>lastTime){lastTime=us;watchdog?.refresh();}
               const frac = Math.max(0, Math.min(1, (us / 1_000_000) / track.durationSec));
-              job.progress = Math.max(job.progress, Math.round(track.start + (track.end - track.start) * frac));
+              if (track.onFraction) {
+                track.onFraction(frac);
+              } else {
+                job.progress = Math.max(job.progress, Math.round(track.start + (track.end - track.start) * frac));
+              }
             }
+          } else if (line.startsWith('frame=')) {
+            const frameNum = Number(line.slice(6).trim());
+            if (Number.isFinite(frameNum) && frameNum > 0) watchdog?.refresh();
           }
         }
       });
       child.stderr?.on('data', (chunk: Buffer) => {
-        stderrTail = (stderrTail + chunk.toString('utf8')).slice(-1200);
+        stderrTail = (stderrTail + chunk.toString('utf8')).slice(-1600);
       });
       child.on('error', (err) => {
         clearTimeout(timer);clearTimeout(watchdog);
         job.controller.signal.removeEventListener('abort', onAbort);
+        job.activeChildren?.delete(child);
         if (job.activeChild === child) job.activeChild = undefined;
         reject(err);
       });
       child.on('close', (code, signal) => {
         clearTimeout(timer);clearTimeout(watchdog);
         job.controller.signal.removeEventListener('abort', onAbort);
+        job.activeChildren?.delete(child);
         if (job.activeChild === child) job.activeChild = undefined;
         if (job.controller.signal.aborted) { reject(new Error('Render canceled')); return; }
-        if(stalled){reject(Object.assign(Error(track?.stage),{code:'AUDIO_STALL'}));return;}
+        if(stalled){
+          const stallCode = track?.watchAudio ? 'AUDIO_STALL' : 'RENDER_STALL';
+          const detail = cleanFfmpegError(stderrTail);
+          reject(Object.assign(Error(`${track?.stage || 'FFmpeg render'}${detail ? ' (' + detail + ')' : ''}`),{code:stallCode}));
+          return;
+        }
         if (code === 0) resolve();
-        else reject(new Error(stderrTail.trim() || `FFmpeg exited with code ${code ?? signal}`));
+        else reject(new Error(cleanFfmpegError(stderrTail) || `FFmpeg exited with code ${code ?? signal}`));
       });
     });
     const prores=job.profile==='prores-lt', high=job.profile==='high';
@@ -207,13 +278,19 @@ export function installProductionExport(app:Express,d:Dependencies) {
     const hasTransitions=layout.some((item,i)=>i>0&&item.transitionInDuration>0);
     // Use fast near-lossless intermediate encoding when later compositing passes will re-encode the video.
     const v1IsFinalVideo=!hasTransitions&&!hasOverlaysPass&&!hasTitlesPass;
-    const intermediateEncode=prores
-      ?['-c:v','prores_ks','-profile:v','lt','-pix_fmt','yuv422p10le','-c:a',audioCodec,'-ar','48000','-ac','2']
-      :['-c:v','libx264','-preset','ultrafast','-crf',job.previewKey?'26':high?'14':'18','-pix_fmt','yuv420p','-c:a',segmentAudio,'-ar','48000','-ac','2'];
-    const accelerated=job.hardware?await hardwareEncode(ffmpeg,even(width),even(height),high,job.controller.signal):null;
-    if(job.hardware)job.encoder=accelerated?.[1]??'libx264 (fallback)';
+    const accelerated=job.hardware?await hardwareEncode(ffmpeg,even(width),even(height),high,job.controller.signal,job.profile||'standard'):null;
+    if(job.hardware){
+      job.encoder=accelerated?accelerated.label:(prores?'CPU ProRes (fallback)':'CPU libx264 (fallback)');
+    }else if(!job.previewKey){
+      job.encoder=prores?'CPU ProRes':'CPU libx264';
+    }
+    const hwDecodeInputArgs = accelerated?.inputArgs ?? [];
+    const intermediateVideoEncode=prores
+      ?(accelerated?.outputArgs ?? ['-c:v','prores_ks','-profile:v','lt','-pix_fmt','yuv422p10le'])
+      :(accelerated?.outputArgs ?? ['-c:v','libx264','-preset','ultrafast','-crf',job.previewKey?'26':high?'14':'18','-pix_fmt','yuv420p']);
+    const intermediateEncode=[...intermediateVideoEncode,'-c:a',segmentAudio,'-ar','48000','-ac','2'];
     let verifying=false;
-    const finalVideoEncode=accelerated??(prores
+    const finalVideoEncode=accelerated?.outputArgs??(prores
       ?['-c:v','prores_ks','-profile:v','lt','-pix_fmt','yuv422p10le']
       :['-c:v','libx264','-preset',job.previewKey?'ultrafast':high?'fast':'veryfast','-crf',job.previewKey?'26':high?'16':'20','-pix_fmt','yuv420p']);
     const finalEncode=[...finalVideoEncode,'-c:a',segmentAudio,'-ar','48000','-ac','2'];
@@ -275,14 +352,23 @@ export function installProductionExport(app:Express,d:Dependencies) {
     const v1Audible=isTrackAudible('V1',q.trackStates);
     const scales:number[]=[];
     let previousScale=1;
+    const probeHasAudioCache = new Map<string, Promise<boolean>>();
+    const hasAudioStream = (assetId: string, file: string, kind: string) => {
+      if (kind !== 'video') return Promise.resolve(false);
+      let cachedProbe = probeHasAudioCache.get(assetId);
+      if (!cachedProbe) {
+        cachedProbe = run(ffprobe,['-v','error','-protocol_whitelist','file,pipe','-show_streams','-of','json',file],options)
+          .then(({stdout}) => Boolean(JSON.parse(stdout).streams?.some((s:any)=>s.codec_type==='audio')));
+        probeHasAudioCache.set(assetId, cachedProbe);
+      }
+      return cachedProbe;
+    };
+    const clipConcurrency = job.previewKey ? 1 : Math.min(4, Math.max(2, Math.floor(os.cpus().length / 2)));
     try{
-      job.stage=q.clips.length?`Rendering V1 clips (0/${q.clips.length})…`:'Preparing timeline…';
+      // Step 1: Precompute auto-match scales sequentially (fast 192x192 grayscale seam checks)
       for(const [i,c] of q.clips.entries()) {
-        const asset=assets.find(a=>a.id===c.assetId)!;const file=files.get(c.assetId)!;const duration=clipDuration(c,q.fps),sourceDuration=c.end-c.start,speed=clipSpeed(c);
         if(job.controller.signal.aborted)throw new Error('Render canceled');
-        const clipStartPct=Math.round((i/Math.max(1,q.clips.length))*50);
-        const clipEndPct=Math.round(((i+1)/Math.max(1,q.clips.length))*50);
-        job.stage=`Rendering V1 clip ${i+1}/${q.clips.length}…`;
+        const asset=assets.find(a=>a.id===c.assetId)!;
         let scale=1;
         const contiguousWithPrev=i>0&&Math.abs(layout[i].offset-(layout[i-1].offset+layout[i-1].duration)+layout[i].transitionInDuration)<1/q.fps;
         if(contiguousWithPrev&&c.matchPrevious!==false&&asset.kind==='video'&&assets.find(a=>a.id===q.clips[i-1].assetId)?.kind==='video'&&q.clips[i-1].assetId!==c.assetId){
@@ -296,28 +382,57 @@ export function installProductionExport(app:Express,d:Dependencies) {
         }
         scales.push(scale);
         previousScale=scale;
+      }
+
+      // Step 2: Encode V1 clips (parallel workers for fast desktop exports, serial for background preview)
+      const clipFracs = new Array<number>(q.clips.length).fill(0);
+      const clipWeights = q.clips.map(c => Math.max(0.25, clipDuration(c, q.fps)));
+      const totalClipWeight = clipWeights.reduce((a, b) => a + b, 0) || 1;
+      let completedClips = 0;
+      const updateV1Progress = () => {
+        let doneWeight = 0;
+        for (let k = 0; k < clipFracs.length; k++) doneWeight += clipFracs[k] * clipWeights[k];
+        job.progress = Math.max(job.progress, Math.min(50, Math.round((doneWeight / totalClipWeight) * 50)));
+        if (q.clips.length) {
+          const modeHint = !job.previewKey && clipConcurrency > 1 ? ` · ${clipConcurrency}× parallel` : '';
+          job.stage = `Rendering V1 clips (${completedClips}/${q.clips.length}${modeHint})…`;
+        }
+      };
+      job.stage=q.clips.length?`Rendering V1 clips (0/${q.clips.length}${!job.previewKey&&clipConcurrency>1?` · ${clipConcurrency}× parallel`:''})…`:'Preparing timeline…';
+
+      await runPool(q.clips.map((c,i)=>({c,i})), clipConcurrency, job.controller.signal, async ({c,i}) => {
+        if(job.controller.signal.aborted)throw new Error('Render canceled');
+        const asset=assets.find(a=>a.id===c.assetId)!;const file=files.get(c.assetId)!;const duration=clipDuration(c,q.fps),sourceDuration=c.end-c.start,speed=clipSpeed(c);
+        const scale=scales[i]??1;
         const effectiveVolume=!v1Audible||c.muted?0:c.volume;
         const fi=Math.min(duration,Math.max(0,c.fadeIn??0)), fo=Math.min(duration,Math.max(0,c.fadeOut??0));
         const midTime=(layout[i]?.offset??0)+duration/2;
         const colorFilter=clipColorFfmpegFilter(mergeClipColors(c.color,activeAdjustmentsAt(q.adjustments,midTime)));
         const clipFile=path.join(temporary,`clip-${i}.${ext}`);
         const key=job.previewKey?createHash('sha256').update(JSON.stringify([speed>2?'proxy-v9':'proxy-v8',fingerprints[c.assetId],c.start,c.end,effectiveVolume,c.audioPan??0,c.pitchSemitones??0,speed,!!c.flipX,!!c.flipY,c.scale??1,c.x??0,c.y??0,fi,fo,colorFilter,c.motion||'none',c.keyframes||null,scale,width,height,q.fps])).digest('hex'):undefined;
-        if(key&&await proxyCache.restore(key,clipFile)){job.proxyHits=(job.proxyHits||0)+1;job.progress=Math.max(job.progress,clipEndPct);continue;}
+        if(key&&await proxyCache.restore(key,clipFile)){
+          job.proxyHits=(job.proxyHits||0)+1;
+          clipFracs[i]=1;completedClips++;updateV1Progress();
+          return;
+        }
         if(key)job.proxyMisses=(job.proxyMisses||0)+1;
-        const info=JSON.parse((await run(ffprobe,['-v','error','-protocol_whitelist','file,pipe','-show_streams','-of','json',file],options)).stdout);
-        const audio=asset.kind==='video'&&info.streams?.some((s:any)=>s.codec_type==='audio');
+        const audio=await hasAudioStream(c.assetId,file,asset.kind);
         const vFades=(fi>0?`,fade=t=in:st=0:d=${fi}`:'')+(fo>0?`,fade=t=out:st=${Math.max(0,duration-fo)}:d=${fo}`:'');
         const aFades=audio&&effectiveVolume>0?(fi>0?`afade=t=in:st=0:d=${fi},`:'')+(fo>0?`afade=t=out:st=${Math.max(0,duration-fo)}:d=${fo},`:''):'';
         const hasKf=Boolean(c.keyframes?.length);
         const vTransform=hasKf?'':transformFilter(c,scale,even(width),even(height));
         const vMotion=hasKf?keyframeTransformFilter(c.keyframes!,even(width),even(height),q.fps):motionFilter(c,duration,even(width),even(height),q.fps);
-        const args=['-y','-v','error','-nostdin', ...(job.previewKey?['-threads','2','-filter_threads','2']:[]), ...(asset.kind==='image'?['-loop','1']:['-ss',String(c.start)]),'-t',String(sourceDuration),'-protocol_whitelist','file,pipe','-i',file];
+        const args=['-y','-v','error','-nostdin', ...(job.previewKey?['-threads','2','-filter_threads','2']:[]), ...(asset.kind==='video'?hwDecodeInputArgs:[]), ...(asset.kind==='image'?['-loop','1']:['-ss',String(c.start)]),'-t',String(sourceDuration),'-protocol_whitelist','file,pipe','-i',file];
         if(!audio)args.push('-f','lavfi','-i','anullsrc=r=48000:cl=stereo');
         args.push('-t',String(duration),'-vf',`trim=duration=${sourceDuration},`+canvas(even(width),even(height))+flips(c)+vTransform+`,${conformFilter(q.fps,speed)}`+vMotion+colorFilter+vFades, '-af',`${audio?'atrim=duration='+sourceDuration+',asetpts=PTS-STARTPTS,'+tempoAndPitch(speed,c.pitchSemitones??0)+aFades:''}volume=${effectiveVolume}${panFilter(c.audioPan)},apad`, '-map','0:v:0','-map',audio?'0:a:0':'1:a:0',...encode,...(job.previewKey?['-threads','2']:[]),clipFile);
-        await runFfmpeg(args,{start:clipStartPct,end:clipEndPct,durationSec:duration,stage:`Rendering V1 clip ${i+1}/${q.clips.length}…`});
+        await runFfmpeg(args,{
+          start:0,end:50,durationSec:duration,
+          stage:`Clip ${i+1}/${q.clips.length} (${asset.name})`,
+          onFraction:(frac)=>{ clipFracs[i]=frac; updateV1Progress(); },
+        });
         if(key&&!job.controller.signal.aborted)await proxyCache.remember(key,clipFile).catch(()=>{});
-        job.progress=Math.max(job.progress,clipEndPct);
-      }
+        clipFracs[i]=1;completedClips++;updateV1Progress();
+      });
       const makeGapSegment=async(name:string,dSec:number)=>{
         const safeDur=Math.max(1/q.fps,dSec);
         const gapFile=path.join(temporary,`${name}.${ext}`);
@@ -440,10 +555,17 @@ export function installProductionExport(app:Express,d:Dependencies) {
       let compositedVideo=videoOnly;
       const ovFiles:string[]=[];
       if(overlays.length){
-        for(const [oi,ov] of overlays.entries()){
+        const ovFilesByIndex = new Array<string>(overlays.length);
+        const ovAudioByIndex = new Array<{file:string;offset:number;volume:number;fadeIn:number;fadeOut:number;span:number}|undefined>(overlays.length);
+        const ovFracs = new Array<number>(overlays.length).fill(0);
+        let ovDone = 0;
+        const updateOvProgress = () => {
+          const avg = ovFracs.reduce((a, b) => a + b, 0) / overlays.length;
+          job.progress = Math.max(job.progress, 58 + Math.round(avg * 14));
+          job.stage = `Rendering video layers (${ovDone}/${overlays.length})…`;
+        };
+        await runPool(overlays.map((ov,oi)=>({ov,oi})), clipConcurrency, job.controller.signal, async ({ov,oi}) => {
           if(job.controller.signal.aborted)throw new Error('Render canceled');
-          const ovStartPct=58+Math.round((oi/overlays.length)*14);
-          const ovEndPct=58+Math.round(((oi+1)/overlays.length)*14);
           const asset=assets.find(a=>a.id===ov.assetId)!, file=files.get(ov.assetId)!;
           const ovDur=clipDuration(ov,q.fps), sourceDuration=ov.end-ov.start, speed=clipSpeed(ov);
           const ovTrackAudible=isTrackAudible(videoTrackKey(overlayTrackIndex(ov)),q.trackStates);
@@ -454,21 +576,22 @@ export function installProductionExport(app:Express,d:Dependencies) {
           const ovTransform=hasOvKf?'':transformFilter(ov,1,even(width),even(height));
           const ovMotion=hasOvKf?keyframeTransformFilter(ov.keyframes!,even(width),even(height),q.fps):motionFilter(ov,ovDur,even(width),even(height),q.fps);
           const ovFile=path.join(temporary,`ov-${oi}.${ext}`);
-          const info=JSON.parse((await run(ffprobe,['-v','error','-protocol_whitelist','file,pipe','-show_streams','-of','json',file],options)).stdout);
-          const hasAudio=asset.kind==='video'&&info.streams?.some((s:any)=>s.codec_type==='audio');
+          const hasAudio=await hasAudioStream(ov.assetId,file,asset.kind);
           const aFades=hasAudio&&effectiveVolume>0?(fi>0?`afade=t=in:st=0:d=${fi},`:'')+(fo>0?`afade=t=out:st=${Math.max(0,ovDur-fo)}:d=${fo},`:''):'';
           const ovKey=job.previewKey?createHash('sha256').update(JSON.stringify([speed>2?'proxy-v9-ov':'proxy-v8-ov',fingerprints[ov.assetId],ov.start,ov.end,effectiveVolume,ov.audioPan??0,speed,!!ov.flipX,!!ov.flipY,ov.scale??1,ov.x??0,ov.y??0,fi,fo,ovColorFilter,ov.motion||'none',ov.keyframes||null,width,height,q.fps])).digest('hex'):undefined;
           if(!ovKey||!(await proxyCache.restore(ovKey,ovFile))){
-            const ovArgs=['-y','-v','error','-nostdin',...(job.previewKey?['-threads','2','-filter_threads','2']:[]),...(asset.kind==='image'?['-loop','1']:['-ss',String(ov.start)]),'-t',String(sourceDuration),'-protocol_whitelist','file,pipe','-i',file];
+            const ovArgs=['-y','-v','error','-nostdin',...(job.previewKey?['-threads','2','-filter_threads','2']:[]),...(asset.kind==='video'?hwDecodeInputArgs:[]),...(asset.kind==='image'?['-loop','1']:['-ss',String(ov.start)]),'-t',String(sourceDuration),'-protocol_whitelist','file,pipe','-i',file];
             if(!hasAudio)ovArgs.push('-f','lavfi','-i','anullsrc=r=48000:cl=stereo');
             ovArgs.push('-t',String(ovDur),'-vf',`trim=duration=${sourceDuration},`+canvas(even(width),even(height))+flips(ov)+ovTransform+`,${conformFilter(q.fps,speed)}`+ovMotion+ovColorFilter,'-af',`${hasAudio?'atrim=duration='+sourceDuration+',asetpts=PTS-STARTPTS,'+tempoAndPitch(speed,ov.pitchSemitones??0)+aFades:''}volume=${effectiveVolume}${panFilter(ov.audioPan)},apad`,'-map','0:v:0','-map',hasAudio?'0:a:0':'1:a:0',...intermediateEncode,...(job.previewKey?['-threads','2']:[]),ovFile);
-            await runFfmpeg(ovArgs,{start:ovStartPct,end:ovEndPct,durationSec:ovDur,stage:`Rendering video layer ${oi+1}/${overlays.length}…`});
+            await runFfmpeg(ovArgs,{start:58,end:72,durationSec:ovDur,stage:`Video layer ${oi+1}/${overlays.length} (${asset.name})`,onFraction:(f)=>{ovFracs[oi]=f;updateOvProgress();}});
             if(ovKey&&!job.controller.signal.aborted)await proxyCache.remember(ovKey,ovFile).catch(()=>{});
           }
-          job.progress=Math.max(job.progress,ovEndPct);
-          ovFiles.push(ovFile);
-          if(hasAudio&&effectiveVolume>0)overlayAudioTracks.push({file:ovFile,offset:ov.offset,volume:1,fadeIn:0,fadeOut:0,span:ovDur});
-        }
+          ovFracs[oi]=1;ovDone++;updateOvProgress();
+          ovFilesByIndex[oi]=ovFile;
+          if(hasAudio&&effectiveVolume>0)ovAudioByIndex[oi]={file:ovFile,offset:ov.offset,volume:1,fadeIn:0,fadeOut:0,span:ovDur};
+        });
+        ovFiles.push(...ovFilesByIndex);
+        for(const item of ovAudioByIndex)if(item)overlayAudioTracks.push(item);
       }
       const ranged=stages&&!job.pictureReused&&(hasTitlesPass||hasOverlaysPass)
         ?await renderRanges(videoOnly,ovFiles):undefined;
@@ -627,16 +750,28 @@ export function installProductionExport(app:Express,d:Dependencies) {
       job.status='completed';job.progress=100;job.stage='Completed';
     }catch(e:any){
       if(accelerated&&e.code!=='AUDIO_STALL'&&!verifying&&!job.controller.signal.aborted){
-        // Rebuild every segment with the same codec before concat. No output was published.
-        job.hardware=false;job.encoder='libx264 (fallback)';job.progress=0;
+        // Rebuild every segment with software encoder if hardware session failed or stalled.
+        killAllJobChildren(job);
+        job.hardware=false;job.encoder=prores?'CPU ProRes (fallback)':'CPU libx264 (fallback)';job.progress=0;job.stage='Hardware encoder unavailable — retrying with CPU…';
         await render(job,saved,temporary);
         return;
       }
       job.status=job.controller.signal.aborted?'canceled':'failed';
       job.stage=job.status==='canceled'?'Canceled':'Failed';
-      job.error=e.code==='AUDIO_STALL'?e.message+' Audio processing stopped advancing. Retry the render.':e.code==='ENOENT'?'FFmpeg / ffprobe unavailable. Install them or configure FFMPEG_PATH and FFPROBE_PATH.':job.status==='canceled'?'Export canceled; no partial output was added.':'Local render failed. Check media decoding and FFmpeg availability; no partial output was added.';
+      const detail=typeof e?.message==='string'&&e.message.trim()?e.message.trim().slice(0,220):'';
+      job.error=e.code==='AUDIO_STALL'
+        ? `${e.message} Audio processing stopped advancing. Retry the render.`
+        : e.code==='RENDER_STALL'
+          ? `Render stalled at ${e.message}. Check that the source clip plays cleanly, then retry.`
+          : e.code==='ENOENT'
+            ? 'FFmpeg / ffprobe unavailable. Install them or configure FFMPEG_PATH and FFPROBE_PATH.'
+            : job.status==='canceled'
+              ? 'Export canceled; no partial output was added.'
+              : detail
+                ? `Local render failed: ${detail}`
+                : 'Local render failed. Check media decoding and FFmpeg availability; no partial output was added.';
     }
-    finally{killChildHard(job.activeChild);job.activeChild=undefined;await fs.rm(temporary,{recursive:true,force:true});if(job.previewDir&&job.status!=='completed'){await fs.rm(job.previewDir,{recursive:true,force:true});job.previewDir=undefined;}}
+    finally{killAllJobChildren(job);await fs.rm(temporary,{recursive:true,force:true});if(job.previewDir&&job.status!=='completed'){await fs.rm(job.previewDir,{recursive:true,force:true});job.previewDir=undefined;}}
   };
   app.get('/api/projects/:projectId/sequence/preview-capabilities',route(async(_req,res,_id)=>{
     res.setHeader('Cache-Control','no-store');res.json({previewProtocol:sequencePreviewProtocol});
@@ -659,7 +794,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
         cached=previewKey?[...jobs.values()].find(j=>j.projectId===id&&j.previewKey===previewKey&&!j.controller.signal.aborted&&['rendering','completed'].includes(j.status)):undefined;
         // Only the current recipe may finish publishing, including on Undo.
         for(const existing of active())if(existing.projectId===id&&existing.previewKey&&existing!==cached){
-          existing.controller.abort();killChildHard(existing.activeChild);
+          existing.controller.abort();killAllJobChildren(existing);
         }
         if(cached?.status==='completed'&&(!cached.previewDir||!(await fs.stat(path.join(cached.previewDir,'preview.mp4')).catch(()=>null))?.isFile())){
           jobs.delete(cached.id);previewExtractors.delete(cached.id);cached=undefined;
@@ -677,7 +812,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
           await fs.rm(previewDir,{recursive:true,force:true});
         }
         if(active().length>=2||active().some(j=>j.projectId===id))throw Object.assign(new Error('A local render is already running. Wait or cancel it first.'),{status:409,retryAfter:2});
-        job={playhead:Number.isFinite(req.body?.playhead)?req.body.playhead:0,hardware:process.env.MEDIAKIE_DESKTOP==='1'&&!isPreview&&profile!=='prores-lt'&&req.body?.hardware===true,id:randomUUID(),projectId:id,status:'rendering',progress:0,stage:'Starting render…',profile,previewKey,previewProtocol:isPreview?sequencePreviewProtocol:undefined,recipeSignature:isPreview?previewRecipeSignature(studio.sequence):undefined,createdAt:Date.now(),controller:new AbortController()};
+        job={playhead:Number.isFinite(req.body?.playhead)?req.body.playhead:0,hardware:process.env.MEDIAKIE_DESKTOP==='1'&&!isPreview&&req.body?.hardware!==false,id:randomUUID(),projectId:id,status:'rendering',progress:0,stage:'Starting render…',profile,previewKey,previewProtocol:isPreview?sequencePreviewProtocol:undefined,recipeSignature:isPreview?previewRecipeSignature(studio.sequence):undefined,createdAt:Date.now(),controller:new AbortController(),activeChildren:new Set()};
         jobs.set(job.id,job);return true;
       });
       if(cached){cached.lastUsedAt=Date.now();res.json(publicJob(cached));await fs.rm(temporary,{recursive:true,force:true});return;}
@@ -731,6 +866,20 @@ export function installProductionExport(app:Express,d:Dependencies) {
     const file=await previewExtractors.get(job.id)!(path.join(job.previewDir,`clip-${index}.mp4`),time);
     res.setHeader('Cache-Control','private, max-age=3600');res.sendFile(file);
   }));
+  app.post('/api/projects/:projectId/sequence/export/cancel-active',route(async(_req,res,id)=>{
+    let canceled=0;
+    for(const job of jobs.values()){
+      if(job.projectId===id&&!job.previewKey&&job.status==='rendering'){
+        job.status='canceled';
+        job.stage='Canceled';
+        job.error='Export canceled; no partial output was added.';
+        job.controller.abort();
+        killAllJobChildren(job);
+        canceled++;
+      }
+    }
+    res.json({ok:true,canceled});
+  }));
   app.post('/api/projects/:projectId/sequence/export/:jobId/cancel',route(async(req,res,id)=>{
     const job=jobs.get(req.params.jobId);
     if(!job||job.projectId!==id){res.json({ok:true,status:'canceled'});return;}
@@ -739,7 +888,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
       job.stage='Canceled';
       job.error='Export canceled; no partial output was added.';
       job.controller.abort();
-      killChildHard(job.activeChild);
+      killAllJobChildren(job);
     }
     res.json({ok:true,...publicJob(job)});
   }));
