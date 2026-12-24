@@ -5,12 +5,14 @@ import {
   MASTER_SEQUENCE_ID,
   assembleMasterCut,
   createSceneAndSequence,
+  duplicateSequence,
   listStudioSequences,
   newSequence,
   openSceneSequence,
   renameSceneWithSequence,
   sceneSequenceId,
   sequenceIdentity,
+  suggestDuplicateName,
   switchSequence,
 } from '../models/namedSequences';
 import {ToggleSwitch,SelectionToggle} from '../ui/ToggleSwitch';
@@ -26,7 +28,7 @@ import {SequenceEditor} from './SequenceEditor';
 import {findLowResolutionClips, resolutionLabel, type LowResClipEntry} from '../models/clipUpscale';
 import {MediaThumbnail} from './MediaThumbnail';
 import {RevealInFinder} from './RevealInFinder';
-import {ArrowDown, ArrowUp, ChevronDown, Clapperboard, Film, FolderOpen, Layers, PanelLeftOpen, Plus, Save, Settings as SettingsIcon, Sparkles, Trash2, X} from 'lucide-react';
+import {ArrowDown, ArrowUp, ChevronDown, Clapperboard, Copy, Film, FolderOpen, Layers, PanelLeftOpen, Plus, Save, Settings as SettingsIcon, Sparkles, Trash2, X} from 'lucide-react';
 
 const field = 'w-full rounded-lg border border-neutral-700/80 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-violet-500 focus:outline-none';
 const button = 'inline-flex items-center justify-center gap-1.5 rounded-lg border border-neutral-700/80 bg-neutral-900/80 px-2.5 py-1.5 text-xs font-medium text-neutral-200 hover:bg-neutral-800 disabled:opacity-40';
@@ -242,6 +244,29 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     change(createSceneAndSequence(studio,createLocalId(),title));
     setTab('Edit');
   };
+  const duplicateSequenceSession=async(sourceId:string,sourceName:string,sourceKind:'scene'|'master'|'edit',baseStudio?:StudioData)=>{
+    const working=baseStudio||studio;
+    const existingNames=listStudioSequences(working).map(e=>e.name);
+    const suggested=suggestDuplicateName(sourceName,existingNames);
+    const chosen=await workspaceDialog(
+      `Duplicate "${sourceName}"`,
+      'Creates an independent new version with all clips, audio, titles, shooting reference tracks, and Scene Rules. The original version stays untouched.',
+      'Duplicate',
+      suggested,
+    );
+    if(!chosen)return;
+    const newId=createLocalId();
+    const next=duplicateSequence(working,sourceId,newId,chosen,{
+      asScene:sourceKind==='scene',
+      newSceneId:sourceKind==='scene'?createLocalId():undefined,
+      makeShotId:createLocalId,
+    });
+    if(next===working)return;
+    setStartShooting(false);
+    change(next);
+    setTab('Edit');
+    setStatus(`Duplicated "${sourceName}" → "${chosen}"`);
+  };
   const openSceneInWorkspace=(sceneId:string,shooting=false)=>{
     setStartShooting(shooting);
     change(openSceneSequence(studio,sceneId));
@@ -437,17 +462,27 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
               <div className="space-y-1">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">Project Scenes &amp; Timelines ({allSequences.length})</p>
                 <div className="max-h-44 space-y-1 overflow-y-auto pr-0.5">
-                  {allSequences.map(entry=><button key={entry.id} type="button" disabled={busy||exportJob?.status==='rendering'}
-                    onClick={()=>{setStartShooting(false);change(switchSequence(studio,entry.id));setSequenceMenuOpen(false);}}
-                    className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2 py-1.5 text-left text-xs transition-colors ${entry.isActive?'border-violet-400 bg-violet-500/20 text-white':'border-neutral-800 bg-neutral-950/60 text-neutral-300 hover:bg-neutral-800'}`}>
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <span className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-bold uppercase ${entry.kind==='master'?'bg-amber-500/20 text-amber-200':entry.kind==='scene'?'bg-teal-500/20 text-teal-200':'bg-neutral-800 text-neutral-400'}`}>
-                        {entry.kind==='master'?'Master':entry.kind==='scene'?'Scene':'Edit'}
+                  {allSequences.map(entry=><div key={entry.id} className={`flex items-center gap-1 rounded-lg border transition-colors ${entry.isActive?'border-violet-400 bg-violet-500/20 text-white':'border-neutral-800 bg-neutral-950/60 text-neutral-300 hover:bg-neutral-800'}`}>
+                    <button type="button" disabled={busy||exportJob?.status==='rendering'}
+                      onClick={()=>{setStartShooting(false);change(switchSequence(studio,entry.id));setSequenceMenuOpen(false);}}
+                      className="flex min-w-0 flex-1 items-center justify-between gap-2 px-2 py-1.5 text-left text-xs">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-bold uppercase ${entry.kind==='master'?'bg-amber-500/20 text-amber-200':entry.kind==='scene'?'bg-teal-500/20 text-teal-200':'bg-neutral-800 text-neutral-400'}`}>
+                          {entry.kind==='master'?'Master':entry.kind==='scene'?'Scene':'Edit'}
+                        </span>
+                        <span className="truncate font-medium">{entry.name}</span>
                       </span>
-                      <span className="truncate font-medium">{entry.name}</span>
-                    </span>
-                    <span className="shrink-0 font-mono text-[10px] text-neutral-400">{entry.clipCount}c · {entry.durationSec.toFixed(1)}s</span>
-                  </button>)}
+                      <span className="shrink-0 font-mono text-[10px] text-neutral-400">{entry.clipCount}c · {entry.durationSec.toFixed(1)}s</span>
+                    </button>
+                    <button type="button" data-testid={`duplicate-sequence-${entry.id}`}
+                      aria-label={`Duplicate ${entry.name}`}
+                      title={`Duplicate "${entry.name}" as a new version`}
+                      disabled={busy||exportJob?.status==='rendering'||(studio.savedSequences?.length||0)>=99}
+                      onClick={e=>{e.stopPropagation();setSequenceMenuOpen(false);void duplicateSequenceSession(entry.id,entry.name,entry.kind);}}
+                      className="mr-1 shrink-0 rounded p-1 text-neutral-400 hover:bg-neutral-700/80 hover:text-white disabled:opacity-40">
+                      <Copy size={11}/>
+                    </button>
+                  </div>)}
                 </div>
               </div>
               <label className="sr-only">
@@ -462,7 +497,8 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
                 <button type="button" className={`${button} border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20`} disabled={busy||exportJob?.status==='rendering'||allSequences.filter(e=>e.id!==MASTER_SEQUENCE_ID).length<1} onClick={openAssembleModal}><Layers size={12}/>Assemble Master</button>
                 <button type="button" className={button} disabled={busy||exportJob?.status==='rendering'||(studio.savedSequences?.length||0)>=99} onClick={()=>{createSequence();setSequenceMenuOpen(false);}}>+ New edit</button>
                 <button type="button" className={button} disabled={busy||exportJob?.status==='rendering'||(studio.savedSequences?.length||0)>=99} onClick={()=>{createSequence(true);setSequenceMenuOpen(false);}}>+ New shooting</button>
-                <button type="button" className={`${button} col-span-2`} disabled={busy||exportJob?.status==='rendering'} onClick={()=>{setSequenceName();setSequenceMenuOpen(false);}}>Rename current session</button>
+                <button type="button" data-testid="duplicate-current-sequence-btn" className={`${button} border-violet-500/40 bg-violet-500/10 text-violet-200 hover:bg-violet-500/20`} disabled={busy||exportJob?.status==='rendering'||(studio.savedSequences?.length||0)>=99} onClick={()=>{setSequenceMenuOpen(false);void duplicateSequenceSession(activeSequence.id,activeSequence.name,activeSeqEntry?.kind||'edit');}}><Copy size={11}/>Duplicate current</button>
+                <button type="button" className={button} disabled={busy||exportJob?.status==='rendering'} onClick={()=>{setSequenceName();setSequenceMenuOpen(false);}}>Rename current</button>
               </div>
             </div>
           </div>
@@ -709,6 +745,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
                 </span>
                 <button type="button" className="inline-flex items-center gap-1 rounded-lg border border-teal-500/40 bg-teal-500/15 px-2.5 py-1.5 text-xs font-medium text-teal-100 hover:bg-teal-500/30" onClick={()=>openSceneInWorkspace(scene.id,true)} title="Open this scene in Shooting Mode with its own Reference Tracks & Scene Bin"><Clapperboard size={12}/>Shoot Scene</button>
                 <button type="button" className="inline-flex items-center gap-1 rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1.5 text-xs font-medium text-violet-100 hover:bg-violet-500/30" onClick={()=>openSceneInWorkspace(scene.id,false)} title="Open this scene in Video Editor"><Film size={12}/>Edit Scene</button>
+                <button type="button" className={button} disabled={(studio.savedSequences?.length||0)>=99} onClick={()=>{const prepared=linkedSeq?studio:openSceneSequence(studio,scene.id);const targetSeqId=sceneSequenceId(scene.id);void duplicateSequenceSession(targetSeqId,scene.title,'scene',prepared);}} title="Duplicate this scene & timeline as a new version"><Copy size={12}/>Duplicate</button>
                 <button type="button" className={button} onClick={()=>change({...studio,scenes:move(studio.scenes,scene.id,-1)})} aria-label="Move scene up"><ArrowUp size={12}/></button>
                 <button type="button" className={button} onClick={()=>change({...studio,scenes:move(studio.scenes,scene.id,1)})} aria-label="Move scene down"><ArrowDown size={12}/></button>
                 <button type="button" className="inline-flex items-center gap-1 rounded-lg bg-violet-600/20 px-2.5 py-1.5 text-xs font-medium text-violet-200 hover:bg-violet-600/35" onClick={()=>addShot(scene.id)}><Plus size={12}/>Shot</button>

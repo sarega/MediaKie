@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.45.3`
+Current version: `2.46.0`
 
 ## What is included
 
@@ -130,6 +130,11 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.46.0 — 2026-12-24
+- **Non-Destructive Scene & Timeline Versioning (`Duplicate` in Project Scenes & Timelines)**:
+  - Added `duplicateSequence` and `suggestDuplicateName` (`src/models/namedSequences.ts`) to deep-clone any Scene, `Main edit`, `Master Cut`, or standalone edit — preserving all V1 clips/gaps, overlays, audio tracks, titles, adjustments, markers, session bin, shooting reference tracks, and `Scene Rules` with zero shared references to the original version.
+  - Added **Duplicate** controls across `ProductionStudio.tsx`: a per-item Copy icon on every row of **`Project Scenes & Timelines`**, a **`Duplicate current`** action button right next to `Rename current`, and a **`Duplicate`** button on every Scene card in **Studio → Board** — each prompting for a version name (auto-suggesting `(v2)`, `(v3)`, …) and switching straight to the new copy while keeping the original intact.
 
 ### 2.45.3 — 2026-12-24
 - **Optional End Frame in `Fit Gap / Continue` (Open-Ended Last-Frame Continuation Without End Frame)**:

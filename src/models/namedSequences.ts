@@ -56,6 +56,91 @@ export function newSequence(studio: ProductionStudio, id: string, name: string):
 }
 
 /**
+ * Generates a clean versioned copy name, e.g. "Scene 1" -> "Scene 1 (v2)",
+ * or "Main edit (v2)" -> "Main edit (v3)", avoiding collisions with existing names.
+ */
+export function suggestDuplicateName(sourceName: string, existingNames: string[]): string {
+  const clean = (sourceName || 'Edit').trim();
+  const base = clean.replace(/\s*\(v(\d+)\)\s*$/i, '').trim() || clean;
+  const taken = new Set(existingNames.map((n) => n.trim().toLowerCase()));
+  let version = 2;
+  const m = clean.match(/\s*\(v(\d+)\)\s*$/i);
+  if (m) version = Math.max(2, Number(m[1]) + 1);
+  while (taken.has(`${base} (v${version})`.toLowerCase()) && version < 999) {
+    version++;
+  }
+  return `${base} (v${version})`.slice(0, 200);
+}
+
+/**
+ * Deep-clones an existing scene or timeline (Main edit, Scene, Master Cut, or
+ * standalone edit) into a brand-new independent version so edits on the copy
+ * never affect the original. When duplicating a Studio Scene, also duplicates
+ * the linked Board scene entry & shots right after the source scene.
+ */
+export function duplicateSequence(
+  studio: ProductionStudio,
+  sourceId: string,
+  newId: string,
+  newName: string,
+  options?: { asScene?: boolean; newSceneId?: string; makeShotId?: () => string },
+): ProductionStudio {
+  const cleanName = newName.trim().slice(0, 200);
+  if (!cleanName || !newId || (studio.savedSequences?.length || 0) >= 99) return studio;
+
+  const active = sequenceIdentity(studio);
+  const sourceEntry =
+    active.id === sourceId
+      ? { id: active.id, name: active.name, sequence: studio.sequence }
+      : studio.savedSequences?.find((item) => item.id === sourceId);
+  if (!sourceEntry) return studio;
+
+  const clonedSequence: ProductionSequence = JSON.parse(JSON.stringify(sourceEntry.sequence));
+  const { kind, sceneId: sourceSceneId } = sequenceKindFor(sourceEntry.id, studio);
+
+  let nextScenes = studio.scenes;
+  let nextShots = studio.shots;
+  let targetId = newId;
+
+  if (kind === 'scene' && sourceSceneId && options?.asScene !== false && options?.newSceneId) {
+    targetId = sceneSequenceId(options.newSceneId);
+    const srcSceneIdx = studio.scenes.findIndex((s) => s.id === sourceSceneId);
+    const srcScene = srcSceneIdx >= 0 ? studio.scenes[srcSceneIdx] : undefined;
+    const dupScene = {
+      id: options.newSceneId,
+      title: cleanName,
+      notes: srcScene?.notes || '',
+    };
+    nextScenes = [...studio.scenes];
+    if (srcSceneIdx >= 0) nextScenes.splice(srcSceneIdx + 1, 0, dupScene);
+    else nextScenes.push(dupScene);
+
+    const srcShots = studio.shots.filter((sh) => sh.sceneId === sourceSceneId);
+    if (srcShots.length > 0 && options.makeShotId) {
+      const clonedShots = srcShots.map((sh) => ({
+        ...JSON.parse(JSON.stringify(sh)),
+        id: options.makeShotId!(),
+        sceneId: options.newSceneId!,
+      }));
+      nextShots = [...studio.shots, ...clonedShots];
+    }
+  }
+
+  if (targetId === active.id || studio.savedSequences?.some((v) => v.id === targetId)) {
+    return studio;
+  }
+
+  return {
+    ...studio,
+    scenes: nextScenes,
+    shots: nextShots,
+    activeSequence: { id: targetId, name: cleanName },
+    sequence: clonedSequence,
+    savedSequences: [...(studio.savedSequences || []), { ...active, sequence: studio.sequence }],
+  };
+}
+
+/**
  * Lists every sequence in the project (active + saved), ordered as:
  * 1. Master Cut(s)
  * 2. Scene timelines (following studio.scenes story order)
