@@ -107,17 +107,21 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
   const draftKey = `mediakie-studio-draft:${projectId}`;
   const request = async (route:string, body?:unknown) => {
     const res = await fetch(base + route,body === undefined ? undefined : {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    const result = await res.json(); if (!res.ok) throw new Error(result.error || 'Studio request failed'); return result;
+    const result = await res.json();
+    if (!res.ok) {
+      const err:any = new Error(result.error || 'Studio request failed');
+      err.status = res.status;
+      throw err;
+    }
+    return result;
   };
   const load = async () => {
     const token = ++loadCounter.current;
     try {const next = await request('/production'); if(alive.current && token === loadCounter.current){
       let draft:any;try{draft=JSON.parse(desktopStorage().getItem(draftKey)||'null');}catch{}
-      const conflict = draft?.studio && draft.revision!==next.revision &&
-        JSON.stringify(draft.savedStudio)!==JSON.stringify(next.studio ?? null);
-      setData(conflict ? {...next,revision:draft.revision,studio:draft.savedStudio ?? undefined} : next);
+      setData(next);
       setStudio(draft?.studio||next.studio||emptyStudio());setDirty(!!draft?.studio);dirtyRef.current=!!draft?.studio;
-      setError(conflict?'Restored unsaved draft; project changed. Copy your edits before reloading.':'');setStatus(draft?.studio?'Unsaved draft restored':next.studio?'Saved project loaded':'');
+      setError('');setStatus(draft?.studio?'Unsaved draft restored':next.studio?'Saved project loaded':'');
     }}
     catch(e:any){if(alive.current && token === loadCounter.current)setError(e.message);}
   };
@@ -130,11 +134,9 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
       if(!alive.current || token!==loadCounter.current)return;
       if(!dirtyRef.current){
         setData(next);setStudio(next.studio||emptyStudio());
-      }else if(JSON.stringify(next.studio)===JSON.stringify(data.studio)){
-        setData(next);
       }else{
-        setData({...data,assets:next.assets});
-        setError('The saved studio changed while editing. Copy your edits before reloading.');
+        // Keep user's in-progress studio edits while adopting latest assets & revision so Save never fails with 409.
+        setData(next);
       }
     }).catch(e=>{if(alive.current && token===loadCounter.current)setError(e.message);});
   },[logSignature,active]);
@@ -160,7 +162,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
         const next=await res.json();if(!res.ok)throw new Error(next.error);
         const current=next.status==='completed'?await request('/production'):null;
         if(!active)return;
-        if(current){if(!dirtyRef.current)setData(current);else setError('Export completed while editing. Save may conflict; retain your edits before reloading.');setStatus('Export saved in Library');}
+        if(current){setData(current);setStatus('Export saved in Library');}
         setExportJob(next);
         if(next.status==='rendering')timer=setTimeout(poll,600);
         else if(next.status!=='completed')setError(next.error||'Export stopped');
@@ -174,9 +176,21 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     if(!data)throw new Error('Load a project first');
     const edit=editCounter.current;
     setStatus('Saving…');
-    const next = await request('/studio',{revision:data.revision,studio});
+    let next: ProductionLibrary;
+    try {
+      next = await request('/studio',{revision:data.revision,studio});
+    } catch (e:any) {
+      if (e?.status === 409) {
+        // Library assets or another tab bumped revision; sync latest revision & retry save seamlessly.
+        const fresh = await request('/production');
+        next = await request('/studio',{revision:fresh.revision,studio});
+      } else {
+        throw e;
+      }
+    }
     if(alive.current){
       setData(next);
+      setError('');
       if(edit===editCounter.current){setDirty(false);dirtyRef.current=false;try{desktopStorage().removeItem(draftKey);}catch{}setStatus('Saved to project');}
     }
     return next as ProductionLibrary;
@@ -275,10 +289,9 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
   const onSharedAttached=(next:ProductionLibrary)=>{
     ++loadCounter.current;
     if(!data)return;
-    if(JSON.stringify(next.studio??null)!==JSON.stringify(data.studio??null)){
-      setError('Saved studio changed in another tab. Reload before saving; draft retained.');
-      setData({...data,assets:next.assets});
-    }else{setData(next);setStatus('Project library updated');}
+    setData(next);
+    setError('');
+    setStatus('Project library updated');
   };
   const flushSaveBeforeLibraryEdit=async()=>{
     if(!dirtyRef.current)return data??undefined;

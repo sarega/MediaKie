@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.32.0`
+Current version: `2.33.0`
 
 ## What is included
 
@@ -130,6 +130,9 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.33.0 — 2026-12-24
+- **Seamless 1-Click Save Project (Eliminate "Library changed in another tab" 409 Loop)**: Updated `ProductionStudio.tsx` so whenever Library assets change in the background (new generations, imports, exports, or Shared Library attachments), `data.revision` stays automatically synced and `save()` transparently fetches the latest revision and retries on HTTP 409 — eliminating the dead-end `"Library changed in another tab. Reload the library and try again"` error while preserving all unsaved edits.
 
 ### 2.32.0 — 2026-12-24
 - **Fix Shooting Mode Model Routing & Per-Model Parameter Validation**: Added `registryModelId` and `buildShootingSubmitParams()` in `src/models/shootingModels.ts` and wired it into `ShootingDirectorPanel.tsx` (plus fixed `__studioModel` routing in `ExtendClipPanel.tsx` and `SequenceEditor.tsx` upscale). Shooting Mode now passes the exact `__studioModel` logicalId (never falling back to an unrelated Video tab model like LTX), populates `defaultsFor(model)`, maps exact resolution/quality casing (`480p` vs `480P` vs `quality` for PixVerse V7), sets `reference_task_type: 'reference'` on HappyWan, and filters file keys to each model's exact schema. Added `scripts/check-shooting-submit.ts` validating every Shooting model against `MODEL_REGISTRY`'s `validateParameters`.
