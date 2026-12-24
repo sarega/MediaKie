@@ -196,6 +196,11 @@ export function useShootingTracks({
   const [error, report] = useState('');
   const [showLabels, setShowLabels] = useState(true);
   const [inspectRef, setInspectRef] = useState<{ url: string; name: string; trackLabel: string; color: string } | null>(null);
+  const [dragTargetTrackId, setDragTargetTrackId] = useState<string | null>(null);
+  const [draggingTrackId, setDraggingTrackId] = useState<string | null>(null);
+  const [trackDropTarget, setTrackDropTarget] = useState<{ id: string; position: 'above' | 'below' } | null>(null);
+  const [copiedRegion, setCopiedRegion] = useState<{ region: Region; sourceTrackLabel: string } | null>(null);
+  const [clipboardNotice, setClipboardNotice] = useState('');
   useEffect(() => {
     if (!inspectRef) return;
     const onKey = (e: KeyboardEvent) => {
@@ -205,7 +210,16 @@ export function useShootingTracks({
     return () => window.removeEventListener('keydown', onKey);
   }, [inspectRef]);
   const [drag, setDrag] = useState<Region>();
-  const gesture = useRef<{ x: number; scroll: number; edge: 'left' | 'right' | 'move'; draft?: Region }>();
+  const gesture = useRef<{
+    x: number;
+    y: number;
+    scroll: number;
+    edge: 'left' | 'right' | 'move';
+    sourceTrackId: string;
+    targetTrackId: string;
+    copy?: boolean;
+    draft?: Region;
+  }>();
   const current = tracks.find((t) => t.id === selection.track) ?? tracks[0];
   const region = current?.regions.find((r) => r.id === selection.region);
   const byId = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
@@ -400,6 +414,115 @@ export function useShootingTracks({
     list.splice(i + delta, 0, current);
     update(list);
   }
+  function reorderTrackById(sourceId: string, targetId: string, position: 'above' | 'below') {
+    if (sourceId === targetId) return;
+    const srcIndex = tracks.findIndex((t) => t.id === sourceId);
+    const dstIndex = tracks.findIndex((t) => t.id === targetId);
+    if (srcIndex < 0 || dstIndex < 0) return;
+    if (tracks[srcIndex].locked) {
+      report('Unlock the track before reordering.');
+      return;
+    }
+    const list = [...tracks];
+    const [moved] = list.splice(srcIndex, 1);
+    let insertAt = list.findIndex((t) => t.id === targetId);
+    if (position === 'below') insertAt += 1;
+    list.splice(insertAt, 0, moved);
+    update(list);
+  }
+  function isTrackCompatibleWithRegion(targetTrack: Track, r: Region) {
+    if (targetTrack.locked) return false;
+    if (!targetTrack.regions.length) return true;
+    return targetTrack.regions.every((existing) => existing.kind === r.kind);
+  }
+  function moveRegionAcrossTracks(sourceTrack: Track, targetTrack: Track, original: Region, draft: Region, copy: boolean) {
+    if (targetTrack.locked) {
+      report('Target track is locked.');
+      return;
+    }
+    if (!isTrackCompatibleWithRegion(targetTrack, draft)) {
+      report(`Cannot place a ${draft.kind} guide onto "${targetTrack.label}" (different track type).`);
+      return;
+    }
+    const overlap = targetTrack.regions.some((x) => x.inFrame < draft.outFrame && x.outFrame > draft.inFrame);
+    if (overlap) {
+      report(`Target range overlaps an existing guide on "${targetTrack.label}".`);
+      return;
+    }
+    const placed: Region = copy ? { ...draft, id: createLocalId() } : draft;
+    const nextTracks = tracks.map((tr) => {
+      if (tr.id === sourceTrack.id && !copy) {
+        return { ...tr, regions: tr.regions.filter((x) => x.id !== original.id) };
+      }
+      if (tr.id === targetTrack.id) {
+        return { ...tr, regions: [...tr.regions, placed].sort((a, b) => a.inFrame - b.inFrame) };
+      }
+      return tr;
+    });
+    update(nextTracks, Math.max(plan.durationFrames, placed.outFrame));
+    choose(targetTrack.id, placed.id);
+  }
+  const copySelectedRegion = () => {
+    if (!region || !current) return;
+    const cloned = JSON.parse(JSON.stringify(region)) as Region;
+    setCopiedRegion({ region: cloned, sourceTrackLabel: current.label });
+    setClipboardNotice(`Copied "${label(region)}" — select any compatible track and press ⌘V to paste.`);
+  };
+  const pasteCopiedRegion = (targetTrack = current) => {
+    if (!copiedRegion) return;
+    const src = copiedRegion.region;
+    const span = Math.max(1, src.outFrame - src.inFrame);
+    let dest = targetTrack;
+    if (!dest || dest.locked || !isTrackCompatibleWithRegion(dest, src)) {
+      dest = tracks.find((tr) => !tr.locked && isTrackCompatibleWithRegion(tr, src) && !tr.regions.some((x) => x.inFrame < frame + span && x.outFrame > frame));
+    }
+    if (!dest) {
+      report('Select an unlocked compatible reference track (or create a new track) to paste.');
+      return;
+    }
+    let startFrame = Math.max(0, frame);
+    // If playhead collides on destination track, place right after the blocking region
+    const blocker = dest.regions.find((x) => x.inFrame < startFrame + span && x.outFrame > startFrame);
+    if (blocker) startFrame = blocker.outFrame;
+    const pasted: Region = {
+      ...JSON.parse(JSON.stringify(src)),
+      id: createLocalId(),
+      inFrame: startFrame,
+      outFrame: startFrame + span,
+    };
+    const nextTracks = tracks.map((tr) =>
+      tr.id === dest!.id
+        ? { ...tr, regions: [...tr.regions, pasted].sort((a, b) => a.inFrame - b.inFrame) }
+        : tr,
+    );
+    update(nextTracks, Math.max(plan.durationFrames, pasted.outFrame));
+    choose(dest.id, pasted.id);
+    setClipboardNotice(`Pasted "${label(pasted)}" onto "${dest.label}" at ${timelineTimecode(startFrame / fps, fps)}.`);
+  };
+  useEffect(() => {
+    if (!enabled) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
+      if (!(e.metaKey || e.ctrlKey)) return;
+      const k = e.key.toLowerCase();
+      if (k === 'c' && region && current) {
+        e.preventDefault();
+        copySelectedRegion();
+      } else if (k === 'v' && copiedRegion) {
+        e.preventDefault();
+        pasteCopiedRegion(current);
+      } else if (k === 'd' && region && current && !current.locked) {
+        e.preventDefault();
+        add(current, {
+          ...editRegion(region, 'move', region.outFrame - region.inFrame, fps),
+          id: createLocalId(),
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [enabled, region, current, copiedRegion, frame, tracks, plan.durationFrames, fps]);
   const height = (t: Track) => (folded.includes(t.id) ? 32 : 56);
   const actions = {
     split,
@@ -412,34 +535,87 @@ export function useShootingTracks({
   if (!enabled) return { ...actions, nativeGuides, labels: null, lanes: null, monitor: null, inspector: null };
   const labels = (
     <>
-      {tracks.map((t) => (
-        <div
-          key={t.id}
-          style={{ height: height(t), borderLeft: '3px solid ' + t.color }}
-          className={'flex items-center border-b border-neutral-800 ' + (t === current ? 'bg-teal-900/60' : '')}
-        >
-          <button
-            className="h-full min-w-0 flex-1 truncate px-1 text-left text-xs text-white"
-            title={t.label}
-            onClick={() => choose(t.id)}
+      {tracks.map((t) => {
+        const isDropAbove = trackDropTarget?.id === t.id && trackDropTarget.position === 'above';
+        const isDropBelow = trackDropTarget?.id === t.id && trackDropTarget.position === 'below';
+        return (
+          <div
+            key={t.id}
+            draggable={!t.locked}
+            onDragStart={(e) => {
+              if (t.locked) {
+                e.preventDefault();
+                return;
+              }
+              e.dataTransfer.setData('application/x-mediakie-ref-track', t.id);
+              e.dataTransfer.effectAllowed = 'move';
+              setDraggingTrackId(t.id);
+            }}
+            onDragOver={(e) => {
+              if (!draggingTrackId || draggingTrackId === t.id) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'move';
+              const rect = e.currentTarget.getBoundingClientRect();
+              const position = e.clientY - rect.top < rect.height / 2 ? 'above' : 'below';
+              setTrackDropTarget({ id: t.id, position });
+            }}
+            onDragLeave={() => {
+              if (trackDropTarget?.id === t.id) setTrackDropTarget(null);
+            }}
+            onDrop={(e) => {
+              const sourceId = e.dataTransfer.getData('application/x-mediakie-ref-track') || draggingTrackId;
+              if (!sourceId || sourceId === t.id) return;
+              e.preventDefault();
+              e.stopPropagation();
+              const rect = e.currentTarget.getBoundingClientRect();
+              const position = e.clientY - rect.top < rect.height / 2 ? 'above' : 'below';
+              reorderTrackById(sourceId, t.id, position);
+              setDraggingTrackId(null);
+              setTrackDropTarget(null);
+            }}
+            onDragEnd={() => {
+              setDraggingTrackId(null);
+              setTrackDropTarget(null);
+            }}
+            style={{ height: height(t), borderLeft: '3px solid ' + t.color }}
+            className={
+              'flex items-center border-b border-neutral-800 transition ' +
+              (t === current ? 'bg-teal-900/60 ' : '') +
+              (draggingTrackId === t.id ? 'opacity-45 ' : '') +
+              (isDropAbove ? 'border-t-2 border-t-teal-400 ' : '') +
+              (isDropBelow ? 'border-b-2 border-b-teal-400 ' : '')
+            }
           >
-            {t.label}
-            {height(t) > 32 && (
-              <span className="block truncate text-[10px] text-neutral-400">
-                {t.role} {t.mute ? 'M' : ''} {t.solo ? 'S' : ''} {t.locked ? '🔒' : ''}
-              </span>
-            )}
-          </button>
-          <button
-            aria-label={'Collapse ' + t.label}
-            aria-expanded={height(t) > 32}
-            className="h-full w-7"
-            onClick={() => fold(height(t) > 32 ? [...folded, t.id] : folded.filter((id) => id !== t.id))}
-          >
-            {height(t) > 32 ? '−' : '+'}
-          </button>
-        </div>
-      ))}
+            <span
+              className={`flex h-full w-4 shrink-0 select-none items-center justify-center text-[10px] text-neutral-500 ${t.locked ? 'opacity-30' : 'cursor-grab hover:text-teal-300'}`}
+              title={t.locked ? 'Locked track' : 'Drag up or down to reorder track'}
+              aria-hidden="true"
+            >
+              ⋮⋮
+            </span>
+            <button
+              className="h-full min-w-0 flex-1 truncate px-1 text-left text-xs text-white"
+              title={t.label}
+              onClick={() => choose(t.id)}
+            >
+              {t.label}
+              {height(t) > 32 && (
+                <span className="block truncate text-[10px] text-neutral-400">
+                  {t.role} {t.mute ? 'M' : ''} {t.solo ? 'S' : ''} {t.locked ? '🔒' : ''}
+                </span>
+              )}
+            </button>
+            <button
+              aria-label={'Collapse ' + t.label}
+              aria-expanded={height(t) > 32}
+              className="h-full w-7"
+              onClick={() => fold(height(t) > 32 ? [...folded, t.id] : folded.filter((id) => id !== t.id))}
+            >
+              {height(t) > 32 ? '−' : '+'}
+            </button>
+          </div>
+        );
+      })}
       <button className="h-10 w-full bg-teal-950 text-xs text-teal-200" onClick={() => add()}>
         + Reference
       </button>
@@ -452,6 +628,7 @@ export function useShootingTracks({
     const cancel = () => {
       gesture.current = undefined;
       setDrag(undefined);
+      setDragTargetTrackId(null);
     };
     return (
       <button
@@ -486,17 +663,23 @@ export function useShootingTracks({
           const edge = (e.target as HTMLElement).dataset.edge;
           gesture.current = {
             x: e.clientX,
+            y: e.clientY,
             scroll: scroll(e.currentTarget),
             edge: edge === 'left' || edge === 'right' ? edge : 'move',
+            sourceTrackId: t.id,
+            targetTrackId: t.id,
           };
         }}
         onPointerMove={(e) => {
           const g = gesture.current;
           if (!g || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
           const dx = e.clientX - g.x + scroll(e.currentTarget) - g.scroll;
-          if (Math.abs(dx) < 2) {
+          const dy = e.clientY - g.y;
+          if (Math.abs(dx) < 2 && Math.abs(dy) < 6) {
             g.draft = undefined;
+            g.targetTrackId = t.id;
             setDrag(undefined);
+            setDragTargetTrackId(null);
             return;
           }
           const anchor = g.edge === 'right' ? original.outFrame : original.inFrame;
@@ -518,12 +701,45 @@ export function useShootingTracks({
             }
           }
           g.draft = editRegion(original, g.edge, Math.round(targetSec * fps) - anchor, fps);
+          g.copy = e.altKey;
+          if (g.edge === 'move') {
+            const laneNodes = Array.from(document.querySelectorAll<HTMLElement>('[data-ref-track-id]'));
+            let hoveredId = t.id;
+            for (const node of laneNodes) {
+              const rect = node.getBoundingClientRect();
+              if (e.clientY >= rect.top && e.clientY <= rect.bottom) {
+                hoveredId = node.dataset.refTrackId || t.id;
+                break;
+              }
+            }
+            const hoveredTrack = tracks.find((tr) => tr.id === hoveredId);
+            if (hoveredTrack && (hoveredTrack.id === t.id || isTrackCompatibleWithRegion(hoveredTrack, g.draft))) {
+              g.targetTrackId = hoveredTrack.id;
+              setDragTargetTrackId(hoveredTrack.id !== t.id ? hoveredTrack.id : null);
+            } else {
+              g.targetTrackId = t.id;
+              setDragTargetTrackId(null);
+            }
+          }
           setDrag(g.draft);
         }}
         onPointerUp={() => {
-          const draft = gesture.current?.draft;
+          const g = gesture.current;
+          const draft = g?.draft;
+          const targetTrackId = g?.targetTrackId ?? t.id;
+          const isCopy = Boolean(g?.copy);
           cancel();
-          if (draft) replace(t, draft);
+          if (!draft) return;
+          if (targetTrackId !== t.id) {
+            const destTrack = tracks.find((tr) => tr.id === targetTrackId);
+            if (destTrack) moveRegionAcrossTracks(t, destTrack, original, draft, isCopy);
+          } else if (isCopy) {
+            const overlap = t.regions.some((x) => x.inFrame < draft.outFrame && x.outFrame > draft.inFrame);
+            if (!overlap) add(t, { ...draft, id: createLocalId() });
+            else replace(t, draft);
+          } else {
+            replace(t, draft);
+          }
         }}
         onPointerCancel={cancel}
         onLostPointerCapture={cancel}
@@ -567,11 +783,12 @@ export function useShootingTracks({
           key={t.id}
           {...drop(t)}
           data-testid="reference-lane"
+          data-ref-track-id={t.id}
           style={{ height: height(t) }}
           className={
-            'relative border-b border-neutral-800 ' +
+            'relative border-b border-neutral-800 transition ' +
             (t.mute ? 'opacity-50 ' : '') +
-            (t === current ? 'bg-teal-950/25' : '')
+            (dragTargetTrackId === t.id ? 'bg-teal-500/20 ring-1 ring-inset ring-teal-400 ' : t === current ? 'bg-teal-950/25' : '')
           }
           onPointerDown={(e) => {
             e.stopPropagation();
@@ -795,6 +1012,11 @@ export function useShootingTracks({
           {error}
         </p>
       )}
+      {clipboardNotice && (
+        <p role="status" className="text-[11px] text-teal-300">
+          {clipboardNotice}
+        </p>
+      )}
       <select className={input} aria-label="Reference source" value={key} onChange={(e) => setSource(e.target.value)}>
         {!options.length && <option value="">Import media into Library</option>}
         {sheets
@@ -817,6 +1039,16 @@ export function useShootingTracks({
         <button className={button} disabled={!key} onClick={() => void place(key, frame)}>
           New track
         </button>
+        {copiedRegion && (
+          <button
+            className="min-h-8 rounded border border-teal-500/50 bg-teal-500/15 px-2 text-xs text-teal-100 hover:bg-teal-500/30 disabled:opacity-40"
+            disabled={current?.locked}
+            onClick={() => pasteCopiedRegion(current)}
+            title={`Paste "${label(copiedRegion.region)}" onto "${current?.label ?? 'track'}" at playhead (⌘V)`}
+          >
+            Paste ref (⌘V)
+          </button>
+        )}
       </div>
       {current && (
         <section key={current.id} className="space-y-2 border-t border-neutral-700 pt-2">
@@ -874,6 +1106,13 @@ export function useShootingTracks({
                     onClick={split}
                   >
                     Split
+                  </button>
+                  <button
+                    className={button}
+                    onClick={copySelectedRegion}
+                    title="Copy reference region (⌘C) to paste onto another track"
+                  >
+                    Copy (⌘C)
                   </button>
                   <button
                     className={button}

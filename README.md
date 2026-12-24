@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.37.1`
+Current version: `2.38.0`
 
 ## What is included
 
@@ -130,6 +130,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.38.0 — 2026-12-24
+- **Shooting Mode Cross-Track Reference Drag, Drag-to-Reorder Tracks & Copy/Paste (`⌘C` / `⌘V`)**:
+  - Enabled dragging Reference regions vertically across compatible Reference tracks (with live teal drop-target lane highlighting and `Option/Alt`-drag to duplicate across tracks) in `ShootingTracks.tsx`.
+  - Added drag-and-drop track reordering (`⋮⋮` grip handle + top/bottom insertion indicator) directly on the Reference track header column so tracks can be grouped and reordered effortlessly.
+  - Added Reference region **Copy (`⌘C`)**, **Paste (`⌘V`)** across compatible tracks at playhead (with auto-shift if overlapping), and **Duplicate (`⌘D`)**, plus inline **`Copy (⌘C)`** and **`Paste ref (⌘V)`** buttons in the Shooting inspector.
 
 ### 2.37.1 — 2026-12-24
 - **Unobstructed Shooting Mode Reference Monitor & Click-to-Zoom Lightbox**:
