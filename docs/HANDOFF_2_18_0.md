@@ -21,6 +21,7 @@
 | **2.20.0** | **Pro-NLE Long-Take Feel (Group 1)** | Added **`J/K/L` Shuttle (1×–4×)**, **`Q/W` Ripple Trim Head/Tail** (`rippleTrimClipAtPlayhead`), **`I/O` Loop Range (`Opt+X` clear)**, **`Shift+←/→` (±10f)** with Thai layout fallback, and **Cursor-Anchored Pinch / `Opt+Scroll` Zoom + `Shift+Scroll` Pan** (`editorShortcuts.ts`, `SequenceEditor.tsx`). |
 | **2.21.0** | **Adjustment Layers, `.cube` LUT & GPU Transitions (Group 2)** | Added **`.cube` 3D/1D LUT parser + 4 Film LUTs** (`cubeLut.ts`), **Adjustment Layers (`+ Adj` / `ADJ` lane)** merged into Metal GPU (`directPlayback.ts`), Web Preview, and FFmpeg Export (`production-export.ts`), plus 4 new real-time Metal GPU + FFmpeg transitions (**Dip to White, Slide Left/Right, Zoom Blur**) in `compositor.m` & `monitor.rs` (`scripts/check-lut-and-adj.ts`). |
 | **2.22.0** | **Agentic Timeline Co-Pilot (Group 3)** | Added **`Co-Pilot`** (`timelineAgent.ts`, `providers/timeline-agent.ts`, `TimelineAgentPanel.tsx`) with Thai/EN instant 0-credit planner + Multi-Engine LLM planner (Kie DeepSeek/Gemini + Local Gemma), strict action sanitization, mandatory Preview Plan / Diff, 1-Undo atomic apply, and read-only 4K/2K audit (`scripts/check-timeline-agent.ts`). |
+| **2.23.0** | **Phase C2 Complete (`Editing / Hybrid / Animatic`)** | Wired `Editing | Hybrid | Animatic` preview mode switcher + `Guide 🔊 / 🔇` bus mute directly into `SequenceEditor.tsx` preview canvas, closing out all planned Shooting Mode Phase A–C code deliverables. |
 
 ---
 
@@ -40,9 +41,9 @@
 
 ## 3. Remaining Open Items (Next Session Queue)
 
-### A. UI Wiring Follow-Up for Phase C1 / C2 (Optional Polish)
-- [ ] Wire `applyFitToGap` (`Fit / Trim / Adjust Gap` selector) directly into `SequenceEditor` gap-click / `ShootingDirectorPanel` "Use Take into Gap" action.
-- [ ] Wire `PlaybackPreviewMode` (`Editing / Animatic / Hybrid`) toggle + Guide Audio Mute button into `SequenceEditor` preview toolbar using `resolveHybridPlaybackFrame` & `resolveHybridGuideAudioBus`.
+### A. UI Wiring Follow-Up for Phase C1 / C2 (Completed in 2.18.1 & 2.23.0!)
+- [x] Wire `applyFitToGap` directly into `SequenceEditor` Fill-Gap + whole-second gap snapping (`2.18.1`) + Pro-NLE Ripple Insert/Close Gap (`2.19.0`).
+- [x] Wire `PlaybackPreviewMode` (`Editing / Hybrid / Animatic`) toggle + Guide Audio Mute button into `SequenceEditor` (`2.23.0`).
 
 ### B. Real-World QA & Hardware Verification (from `MIGRATION_HANDOFF_2_13_4.md` & `SHOOTING_PLAN.md`)
 - [ ] **A.5.8 Mac Real-Production Baseline**: Measure on a real production project copy (Trim → Play immediate p95 ≤ 150 ms, 25 fps re-check, Metal GPU frame time & RSS).

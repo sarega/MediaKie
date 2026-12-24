@@ -46,7 +46,7 @@ import {RevealInFinder} from './RevealInFinder';
 import type {GenerationLog} from '../types';
 import {TimelineGeneratePanel} from './TimelineGeneratePanel';
 import {activeTitlesAt,audioTrackCountFor,audioTrackIndex,clipDuration,clipMotionTransformAt,clipOpacityAt,clipSpeed,clipSourceTime,clipFlipTransform,clipTransformAt,computeMultiMoveMinDelta,expandLinkedSelection,exportTitlesToSrt,findSnapTime,insertClipAtPlayhead,insertClipIntoGap,insertGapAtPlayhead,isTrackAudible,linkClips,moveSelectedClips,moveV1ClipOffset,overlayFrameAt,overlayFramesAt,overlayTrackCountFor,overlayTrackIndex,removeTransformKeyframeAt,rippleCloseGap,rippleTrimClipAtPlayhead,selectClipsFromTime,sequenceDuration,sequenceGaps,sequenceLayout,sequenceFrameAt,sequenceTransitionAt,timelineTotalDuration,trimClip,splitSequence,timelineTimecode,timelineRuler,preservesLockedClips,timelineFilmstrip,sequenceSceneMarkers,underlayTrackCountFor,unlinkClips,upsertTransformKeyframe,videoTrackKey,type TimelineGap} from '../models/sequence';
-import {applyFitToGap} from '../models/shootingPhaseC';
+import {applyFitToGap,resolveHybridGuideAudioBus,resolveHybridPlaybackFrame,type PlaybackPreviewMode} from '../models/shootingPhaseC';
 import type {TimelineGenJob} from '../models/timelineGenerate';
 import {
   ArrowRightFromLine,
@@ -565,6 +565,8 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const [selectedGapId, setSelectedGapId] = useState<string | null>(null);
   const [gapPopoverOpen, setGapPopoverOpen] = useState(false);
   const [agentOpen, setAgentOpen] = useState(false);
+  const [playbackPreviewMode, setPlaybackPreviewMode] = useState<PlaybackPreviewMode>('editing');
+  const [guideAudioMuted, setGuideAudioMuted] = useState(false);
   const [gapInsertSec, setGapInsertSec] = useState(5);
   const [gapSplitCrossing, setGapSplitCrossing] = useState(true);
   const [shuttleSpeed, setShuttleSpeed] = useState<number>(0);
@@ -2774,18 +2776,34 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
               </div>}
               {!canvasEditMode&&panTargetClip&&!panTargetClip.locked&&<button type="button" data-canvas-ui="1" aria-label="Edit on canvas" onClick={()=>{select(panTargetClip.id);setCanvasEditMode(true);}} className="absolute right-2 top-2 z-20 inline-flex items-center gap-1 rounded-md border border-neutral-700/80 bg-black/75 px-2 py-1 text-[11px] font-medium text-neutral-200 backdrop-blur-sm hover:border-violet-400 hover:text-white"><Move size={11}/>Transform</button>}
               <div className="pointer-events-none absolute bottom-2 left-2 z-20 rounded-md bg-black/75 px-2.5 py-1 text-[11px] text-neutral-300 backdrop-blur-sm">{preparing?`Background preview · ${previewJob?.progress||0}%`:`Timeline · ${playhead.toFixed(2)} / ${duration.toFixed(2)} s · ${overlayAsset?.name||baseAsset?.name}${bypassColorPreview?' · Original (Before)':''}`}</div>
+              {playbackPreviewMode==='animatic'&&(()=>{
+                const gf=resolveHybridPlaybackFrame({sequence,plan,assets,timeSec:playhead,mode:'animatic'});
+                if(gf.source!=='shooting-guide'||!gf.assetUrl)return null;
+                return <div data-testid="animatic-guide-overlay" className="pointer-events-none absolute inset-0 z-25 flex items-center justify-center bg-black/95">
+                  {gf.assetKind==='video'?<video key={'an-'+gf.assetUrl} src={gf.assetUrl} muted playsInline preload="metadata" onLoadedMetadata={e=>{e.currentTarget.currentTime=gf.sourceTimeSec;}} className="h-full w-full object-contain"/>:<img src={gf.assetUrl} alt={gf.label||'Animatic guide'} className="h-full w-full object-contain"/>}
+                  <span className="absolute left-2 top-2 rounded-md border border-amber-400/50 bg-amber-950/85 px-2 py-0.5 text-[11px] font-medium text-amber-200">Animatic Guide · {gf.label} (not exported)</span>
+                </div>;
+              })()}
             </div>;
           })()
           :(()=>{
             const activeGap=v1Gaps.find(g=>playhead>=g.start-0.5/sequence.fps&&playhead<=g.end+0.5/sequence.fps);
+            const hybridGuide=playbackPreviewMode!=='editing'?resolveHybridPlaybackFrame({sequence,plan,assets,timeSec:playhead,mode:playbackPreviewMode}):null;
+            const hybridAudio=playbackPreviewMode!=='editing'?resolveHybridGuideAudioBus({plan,assets,timeSec:playhead,mode:playbackPreviewMode,guideAudioMuted}):[];
             if(activeGap){
-              return <div className="relative flex h-full min-h-0 w-full flex-col items-center justify-center gap-2.5 bg-black p-6 text-center text-neutral-300" data-testid="timeline-gap-canvas">
+              return <div className="relative flex h-full min-h-0 w-full flex-col items-center justify-center gap-2.5 overflow-hidden bg-black p-6 text-center text-neutral-300" data-testid="timeline-gap-canvas">
+                {hybridGuide?.source==='shooting-guide'&&hybridGuide.assetUrl&&<>
+                  {hybridGuide.assetKind==='video'?<video key={'hy-'+hybridGuide.assetUrl} src={hybridGuide.assetUrl} muted playsInline preload="metadata" onLoadedMetadata={e=>{e.currentTarget.currentTime=hybridGuide.sourceTimeSec;}} className="pointer-events-none absolute inset-0 h-full w-full object-contain opacity-85"/>:<img src={hybridGuide.assetUrl} alt={hybridGuide.label||'Hybrid guide'} className="pointer-events-none absolute inset-0 h-full w-full object-contain opacity-85"/>}
+                  <span data-testid="hybrid-guide-badge" className="absolute left-2 top-2 z-20 rounded-md border border-teal-400/50 bg-teal-950/85 px-2 py-0.5 text-[11px] font-medium text-teal-200">{playbackPreviewMode==='animatic'?'Animatic':'Hybrid'} Guide · {hybridGuide.label} (excluded from export){hybridAudio.length?` · 🔊 ${hybridAudio[0].label}`:''}</span>
+                </>}
+                <div className="relative z-10 flex flex-col items-center gap-2 rounded-xl bg-black/70 px-4 py-3 backdrop-blur-sm">
                 <Sparkles className="h-7 w-7 text-violet-400"/>
                 <p className="text-xs font-medium text-neutral-200">Gap · {timelineTimecode(activeGap.start,sequence.fps)} → {timelineTimecode(activeGap.end,sequence.fps)} ({activeGap.duration.toFixed(2)}s)</p>
-                <p className="max-w-xs text-[11px] text-neutral-500">Bridge this space automatically using the last frame of the previous clip and the first frame of the next clip.</p>
+                <p className="max-w-xs text-[11px] text-neutral-400">Bridge this space automatically using the last frame of the previous clip and the first frame of the next clip.</p>
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <button type="button" onClick={()=>{clearSelection();setSelectedGapId(activeGap.id);setInspectorOpen(true);setRightPanelMode('ai-gen');}} className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-500"><Sparkles size={13}/>Fill Gap with AI</button>
                   <button type="button" data-testid="canvas-ripple-close-gap" onClick={()=>runRippleCloseGap(activeGap)} className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-1.5 text-xs font-medium text-neutral-200 hover:bg-neutral-800">Close Gap (Ripple)</button>
+                </div>
                 </div>
               </div>;
             }
@@ -2882,6 +2900,15 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           {['Editing','Shooting'].map((mode,i)=><button key={mode} type="button" aria-pressed={shooting===!!i} onClick={()=>switchMode(!!i)}
             className="min-h-8 rounded-md px-3 font-semibold text-neutral-400 aria-pressed:bg-teal-800 aria-pressed:text-white">{mode}</button>)}
         </div>
+        {plan.tracks.length>0&&<div role="group" aria-label="Preview playback mode" data-testid="hybrid-mode-switcher" className="inline-flex items-center gap-0.5 rounded-lg border border-neutral-800 bg-neutral-950 p-0.5 text-[11px]">
+          {(['editing','hybrid','animatic'] as const).map(m=><button key={m} type="button" aria-pressed={playbackPreviewMode===m} onClick={()=>setPlaybackPreviewMode(m)}
+            title={m==='editing'?'Editing: show real timeline clips only':m==='hybrid'?'Hybrid: show Shooting guides inside V1 gaps (excluded from export)':'Animatic: preview Shooting Board/Guides across full timeline'}
+            className={`min-h-7 rounded-md px-2 capitalize font-medium ${playbackPreviewMode===m?'bg-amber-500/25 text-amber-100 ring-1 ring-amber-400/50':'text-neutral-400 hover:text-white'}`}>{m}</button>)}
+          {playbackPreviewMode!=='editing'&&<button type="button" data-testid="guide-audio-mute-btn" aria-pressed={guideAudioMuted} onClick={()=>setGuideAudioMuted(v=>!v)} title={guideAudioMuted?'Guide audio muted (click to unmute)':'Mute Shooting guide audio bus'}
+            className={`min-h-7 rounded-md px-1.5 text-[10px] font-semibold ${guideAudioMuted?'bg-rose-500/25 text-rose-200':'text-teal-300 hover:bg-neutral-800'}`}>
+            {guideAudioMuted?'Guide 🔇':'Guide 🔊'}
+          </button>}
+        </div>}
         <div className="flex items-center gap-0.5">
           <button type="button" className={iconBtn} disabled={!history.current.past.length} aria-label="Undo" aria-keyshortcuts="Meta+Z Control+Z" title="Undo (⌘/Ctrl+Z)" onClick={()=>undo()}><Undo2 size={14}/></button>
           <button type="button" className={iconBtn} disabled={!history.current.future.length} aria-label="Redo" aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z Control+Y Meta+Y" title="Redo (⌘/Ctrl+Shift+Z or Ctrl+Y)" onClick={()=>undo(true)}><Redo2 size={14}/></button>

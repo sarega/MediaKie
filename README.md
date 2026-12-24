@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.22.0`
+Current version: `2.23.0`
 
 ## What is included
 
@@ -130,6 +130,11 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.23.0 — 2026-12-24
+- **Shooting Mode Phase C2 Complete (`Editing / Hybrid / Animatic` Preview Switcher + Guide Audio Mute)** (`SequenceEditor.tsx`):
+  - Added a live **`Editing | Hybrid | Animatic`** preview mode switcher and **`Guide 🔊 / 🔇`** bus mute toggle whenever Shooting tracks exist.
+  - In **Hybrid** mode, Shooting Board/Guide media previews directly inside V1 gaps with an explicit `(excluded from export)` badge; in **Animatic** mode, full Shooting Board/Guides play across the timeline while Final Export remains strictly isolated from guides.
 
 ### 2.22.0 — 2026-12-24
 - **Pro-NLE Group 3: Agentic Timeline Co-Pilot** (`src/models/timelineAgent.ts`, `providers/timeline-agent.ts`, `src/components/TimelineAgentPanel.tsx`, `SequenceEditor.tsx`):
