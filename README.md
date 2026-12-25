@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.55.0`
+Current version: `2.56.0`
 
 ## What is included
 
@@ -130,6 +130,15 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.56.0 — 2026-12-25
+- **Shared Asset Library Cleanup (Scan & Purge Unused Shared Media)**:
+  - **Backend Scan & Cleanup APIs** (`providers/shared-library.ts`, `providers/production-library.ts`):
+    - Added `GET /api/shared-library/unused` to scan all Shared Asset Library entries (and stray unindexed files in `shared-library/media/`) strictly against currently available projects in `projects/` (archived projects are excluded). Protects every shared asset owned by, attached to (`globalAssetId`), or referenced by any active project's catalog, generation history, or `layers.json`. Aborts safely with HTTP `409` if any active project cannot be read.
+    - Added `POST /api/shared-library/cleanup` with server-side re-verification right before deletion (TOCTOU-safe) and clean `purge()` removal (removes index JSON + media file without leaving `.removed` tombstones so restoring an archived project later can re-index cleanly).
+  - **Cleanup UI in Shared Asset Library** (`src/components/SharedLibraryPicker.tsx`):
+    - Added a **Cleanup Unused** button in the Shared Asset Library header (`Library → All projects` and Studio Shared Library) that opens the interactive cleanup panel showing active project count, protected in-use count, unused count & total reclaimable size, per-item preview / `Reveal in Finder` / `SelectionToggle`, stray-file `ToggleSwitch`, and confirmed bulk deletion with live freed-space summary.
+  - Added automated regression suite `scripts/check-shared-cleanup.ts` wired into `npm run check:audit`.
 
 ### 2.55.0 — 2026-12-25
 - **Top Toolbar Credits in Studio & Video Editor + Reveal in Finder Everywhere**:

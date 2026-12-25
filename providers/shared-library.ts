@@ -103,5 +103,31 @@ export function createSharedLibrary(dir:string,resolve:(url:string,projectId:str
     }catch(error){await fs.unlink(marker).catch(()=>{});throw error;}
     return true;
   });
-  return {sync,list,read,localPath,link,mediaDir,update,remove};
+  const purge=async(id:string):Promise<{removed:boolean;freedBytes:number}>=>lock(id,async()=>{
+    const asset=await read(id);
+    if(!asset)return {removed:false,freedBytes:0};
+    const file=localPath(asset);
+    let freedBytes=0;
+    if(file){
+      const stat=await fs.lstat(file).catch(()=>null);
+      if(stat?.isFile()&&!stat.isSymbolicLink())freedBytes=stat.size;
+      await fs.unlink(file).catch((e:any)=>{if(e.code!=='ENOENT')throw e;});
+    }
+    await fs.unlink(fileFor(id)).catch((e:any)=>{if(e.code!=='ENOENT')throw e;});
+    await fs.unlink(fileFor(id)+'.removed').catch(()=>{});
+    return {removed:true,freedBytes};
+  });
+  const listMediaFiles=async():Promise<string[]>=>{
+    await ensure();
+    return (await fs.readdir(mediaDir)).filter(name=>/^shared_[a-f0-9]{64}\.[a-z0-9]{1,10}$/.test(name));
+  };
+  const purgeOrphanFile=async(filename:string):Promise<number>=>{
+    if(filename!==path.basename(filename)||!/^shared_[a-f0-9]{64}\.[a-z0-9]{1,10}$/.test(filename))return 0;
+    const full=path.join(mediaDir,filename);
+    const stat=await fs.lstat(full).catch(()=>null);
+    if(!stat?.isFile()||stat.isSymbolicLink())return 0;
+    await fs.unlink(full).catch((e:any)=>{if(e.code!=='ENOENT')throw e;});
+    return stat.size;
+  };
+  return {sync,list,read,localPath,link,mediaDir,update,remove,purge,listMediaFiles,purgeOrphanFile};
 }

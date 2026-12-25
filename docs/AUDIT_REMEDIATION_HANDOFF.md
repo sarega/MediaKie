@@ -139,3 +139,14 @@
   - เพิ่มปุ่ม Reveal in Finder ทั้งแบบไอคอนมุมการ์ดและปุ่มข้อความใน **Home** (`LibraryGallery.tsx`) และในหน้า **Result Inspector** (`App.tsx`)
   - เพิ่มปุ่มไอคอนมุมล่างซ้ายบนการ์ดใน **Asset Library** (`ProductionLibrary.tsx`) และ **Shared Asset Library** (`SharedLibraryPicker.tsx`), เพิ่มปุ่มบนแถบหัวของ `AssetPreviewModal.tsx`, และเพิ่มปุ่มใน Shared Library Bin ของ `SequenceEditor.tsx`
 - **ผลเทสต์ยืนยัน:** `npm run lint` (0 errors), `npm run check:shooting` ✅, `npm run check:audit` ✅, `npm run desktop:build` ✅
+
+---
+
+## Shared Library Cleanup (`v2.56.0`, 2026-12-25) ✅ DONE & VERIFIED
+
+- [x] **Scan & Cleanup Unused Shared Assets** (`providers/shared-library.ts`, `providers/production-library.ts`, `src/components/SharedLibraryPicker.tsx`):
+  - เพิ่ม `GET /api/shared-library/unused` สแกน Shared Asset Library เทียบกับโปรเจกต์ที่เปิดใช้งานได้อยู่ปัจจุบันเท่านั้น (ไม่นับโปรเจกต์ที่ Archive ไปแล้ว) โดยปกป้องทุกแอสเซทที่ยังมีโปรเจกต์ใดโปรเจกต์หนึ่งใช้อยู่ (ทั้งของเดิมในโปรเจกต์, ที่ attach ข้ามโปรเจกต์ผ่าน `globalAssetId`, generation inputs, และ `layers.json`) รวมถึงตรวจจับไฟล์ตกค้างใน `shared-library/media/`
+  - เพิ่ม `POST /api/shared-library/cleanup` ที่ re-scan ยืนยันฝั่งเซิร์ฟเวอร์อีกรอบก่อนลบจริง (กัน TOCTOU) และลบทั้ง index + ไฟล์จริงโดยไม่ทิ้ง `.removed` tombstone (เผื่ออนาคต restore โปรเจกต์จาก Archive กลับมาจะได้ sync ใหม่ได้ปกติ)
+  - เพิ่มปุ่ม **Cleanup Unused** ใน Shared Asset Library (`Library → All projects`) แสดงจำนวนโปรเจกต์ที่สแกน, จำนวนไฟล์ที่ปกป้องไว้, รายการไฟล์ที่ไม่ได้ใช้พร้อมขนาดพื้นที่ที่จะคืนได้, ปุ่ม Preview / Reveal in Finder, `SelectionToggle` เลือก/ยกเลิกได้, และยืนยันก่อนลบจริง
+- [x] **Regression Test**: เพิ่ม `scripts/check-shared-cleanup.ts` และผูกเข้า `npm run check:audit`
+- **ผลเทสต์ยืนยัน:** `npm run lint` (0 errors), `npm run check:shooting` ✅, `npm run check:audit` ✅, `npm run desktop:build` ✅

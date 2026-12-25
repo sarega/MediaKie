@@ -7,7 +7,7 @@ import os from 'node:os';
 import {createHash, randomUUID} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {ASSET_ROLES, localMediaUrls, studioAssetIds, type ProductionAsset, type ProductionLibrary} from '../src/models/assets';
+import {ASSET_ROLES, localMediaUrls, studioAssetIds, type ProductionAsset, type ProductionLibrary, type SharedAsset} from '../src/models/assets';
 import {createSharedLibrary,sharedId} from './shared-library';
 import {extractAudioFromVideo} from './media-audio';
 import {validateStudio} from '../src/models/production';
@@ -200,6 +200,100 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       await handler(req, res, id);
     } catch (error: any) {res.status(error.status || 500).json({error: error.status ? error.message : 'Unable to update production library. Original metadata retained.'});}
   };
+  const scanUnusedShared = async () => {
+    const projects = await d.listProjects();
+    const names = new Map(projects.map(project => [project.id, project.name]));
+    const activeSharedIds = new Set<string>();
+    const activeSharedUrls = new Set<string>();
+    const sharedUrlRe = /\/shared-library\/(shared_[a-f0-9]{64})\.[a-z0-9]{1,10}/g;
+    const collectSharedUrlsFromText = (text: string) => {
+      sharedUrlRe.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = sharedUrlRe.exec(text))) {
+        activeSharedUrls.add(match[0]);
+        activeSharedIds.add(match[1]);
+      }
+    };
+
+    for (const project of projects) {
+      let catalog: ProductionLibrary;
+      try {
+        catalog = await d.lock(project.id, () => reconcile(project.id));
+      } catch (error: any) {
+        throw new LibraryError(
+          `Cannot safely scan shared library because active project "${project.name}" could not be read: ${error?.message || 'Library unavailable'}`,
+          409,
+        );
+      }
+      for (const item of catalog.assets) {
+        activeSharedIds.add(sharedId(project.id, item));
+        if (item.globalAssetId) activeSharedIds.add(item.globalAssetId);
+        if (typeof item.url === 'string' && item.url.startsWith('/shared-library/')) {
+          activeSharedUrls.add(item.url);
+        }
+      }
+      const layersPath = path.join(d.projectDir(project.id), 'layers.json');
+      const layersRaw = await fs.readFile(layersPath, 'utf8').catch(() => '');
+      if (layersRaw) collectSharedUrlsFromText(layersRaw);
+    }
+
+    const references = await d.inputReferences();
+    if (references.length) collectSharedUrlsFromText(JSON.stringify(references));
+
+    const allShared = await shared.list();
+    const indexedMediaNames = new Set<string>();
+    const unused: Array<SharedAsset & { sizeBytes: number; fileExists: boolean }> = [];
+    let inUseCount = 0;
+    let totalUnusedBytes = 0;
+
+    for (const asset of allShared) {
+      const file = shared.localPath(asset);
+      if (file) indexedMediaNames.add(path.basename(file));
+      const inUse = activeSharedIds.has(asset.id) || (typeof asset.url === 'string' && activeSharedUrls.has(asset.url));
+      if (inUse) {
+        inUseCount++;
+        continue;
+      }
+      const stat = file ? await fs.lstat(file).catch(() => null) : null;
+      const fileExists = Boolean(stat?.isFile() && !stat.isSymbolicLink());
+      const sizeBytes = fileExists && stat ? stat.size : 0;
+      totalUnusedBytes += sizeBytes;
+      unused.push({
+        ...asset,
+        originProjectName: names.get(asset.originProjectId) || asset.originProjectName,
+        sizeBytes,
+        fileExists,
+      });
+    }
+
+    const mediaFiles = await shared.listMediaFiles();
+    const orphanFiles: Array<{ filename: string; sizeBytes: number }> = [];
+    let orphanFilesBytes = 0;
+    for (const filename of mediaFiles) {
+      if (indexedMediaNames.has(filename)) continue;
+      const url = '/shared-library/' + filename;
+      if (activeSharedUrls.has(url)) continue;
+      const stat = await fs.lstat(path.join(shared.mediaDir, filename)).catch(() => null);
+      if (!stat?.isFile() || stat.isSymbolicLink()) continue;
+      orphanFilesBytes += stat.size;
+      orphanFiles.push({ filename, sizeBytes: stat.size });
+    }
+
+    return {
+      scannedAt: new Date().toISOString(),
+      activeProjectCount: projects.length,
+      activeProjects: projects.map(p => ({ id: p.id, name: p.name })),
+      totalSharedCount: allShared.length,
+      inUseCount,
+      unusedCount: unused.length,
+      totalUnusedBytes,
+      orphanFilesCount: orphanFiles.length,
+      orphanFilesBytes,
+      orphanFiles,
+      unused,
+    };
+  };
+
   app.get('/api/shared-library',async(_req,res)=>{
     try {
       const projects=await d.listProjects();
@@ -212,6 +306,65 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       const assets=await shared.list();
       res.json({assets:assets.map(asset=>({...asset,originProjectName:names.get(asset.originProjectId)||asset.originProjectName})),warnings});
     }catch(error:any){res.status(500).json({error:error.message||'Unable to load shared library'});}
+  });
+  app.get('/api/shared-library/unused', async (_req, res) => {
+    try {
+      const report = await scanUnusedShared();
+      res.json(report);
+    } catch (error: any) {
+      res.status(error?.status || 500).json({ error: error?.message || 'Unable to scan unused shared assets' });
+    }
+  });
+  app.post('/api/shared-library/cleanup', async (req, res) => {
+    try {
+      const rawIds: unknown = req.body?.assetIds;
+      const includeOrphanFiles = Boolean(req.body?.includeOrphanFiles);
+      const requestedIds = Array.isArray(rawIds)
+        ? [...new Set(rawIds.filter((v): v is string => typeof v === 'string' && /^shared_[a-f0-9]{64}$/.test(v)))]
+        : [];
+      if (!requestedIds.length && !includeOrphanFiles) {
+        return res.status(400).json({ error: 'Select at least one unused shared asset to remove.' });
+      }
+      // Re-scan active projects server-side before deleting to prevent any TOCTOU deletion of an in-use asset.
+      const report = await scanUnusedShared();
+      const unusedIdSet = new Set(report.unused.map(a => a.id));
+      const removedIds: string[] = [];
+      const skippedInUseIds: string[] = [];
+      let freedBytes = 0;
+
+      for (const id of requestedIds) {
+        if (!unusedIdSet.has(id)) {
+          skippedInUseIds.push(id);
+          continue;
+        }
+        const result = await shared.purge(id);
+        if (result.removed) {
+          removedIds.push(id);
+          freedBytes += result.freedBytes;
+        }
+      }
+
+      let removedOrphanFilesCount = 0;
+      if (includeOrphanFiles) {
+        for (const orphan of report.orphanFiles) {
+          const bytes = await shared.purgeOrphanFile(orphan.filename);
+          if (bytes >= 0) {
+            removedOrphanFilesCount++;
+            freedBytes += bytes;
+          }
+        }
+      }
+
+      res.json({
+        removedCount: removedIds.length,
+        removedIds,
+        skippedInUseIds,
+        removedOrphanFilesCount,
+        freedBytes,
+      });
+    } catch (error: any) {
+      res.status(error?.status || 500).json({ error: error?.message || 'Unable to clean up unused shared assets' });
+    }
   });
   app.delete('/api/shared-library/:assetId',async(req,res)=>{
     try {

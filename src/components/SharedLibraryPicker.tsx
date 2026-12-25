@@ -2,7 +2,7 @@ import {workspaceDialog} from '../ui/workspaceDialog';
 import {useHiddenAssets} from '../ui/useHiddenAssets';
 import {RevealInFinder} from './RevealInFinder';
 import React, { useEffect, useState, useRef } from 'react';
-import { Check, Maximize2, Plus, RefreshCw, Search, Upload } from 'lucide-react';
+import { Check, Maximize2, Plus, RefreshCw, Search, Trash2, Upload, X } from 'lucide-react';
 import {
   ASSET_ROLES,
   type ProductionLibrary,
@@ -10,8 +10,30 @@ import {
   type SharedAsset,
 } from '../models/assets';
 import { MediaThumbnail } from './MediaThumbnail';
-import { SelectionToggle } from '../ui/ToggleSwitch';
+import { SelectionToggle, ToggleSwitch } from '../ui/ToggleSwitch';
 import { AssetPreviewModal } from './AssetPreviewModal';
+
+type UnusedSharedAsset = SharedAsset & { sizeBytes: number; fileExists: boolean };
+type UnusedSharedReport = {
+  scannedAt: string;
+  activeProjectCount: number;
+  activeProjects: { id: string; name: string }[];
+  totalSharedCount: number;
+  inUseCount: number;
+  unusedCount: number;
+  totalUnusedBytes: number;
+  orphanFilesCount: number;
+  orphanFilesBytes: number;
+  unused: UnusedSharedAsset[];
+};
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
 
 type GridDensity = 'large' | 'medium' | 'compact';
 
@@ -64,6 +86,12 @@ export function SharedLibraryPicker({
   const [name, setName] = useState('');
   const [editRole, setEditRole] = useState<SharedAsset['role']>('other');
   const [tags, setTags] = useState('');
+  const [cleanupOpen, setCleanupOpen] = useState(false);
+  const [cleanupScanning, setCleanupScanning] = useState(false);
+  const [cleanupDeleting, setCleanupDeleting] = useState(false);
+  const [cleanupReport, setCleanupReport] = useState<UnusedSharedReport | null>(null);
+  const [cleanupSelected, setCleanupSelected] = useState<string[]>([]);
+  const [cleanupIncludeOrphans, setCleanupIncludeOrphans] = useState(true);
 
   useEffect(() => {
     if (attachedIds) setLocalAttachedIds(new Set(attachedIds));
@@ -237,6 +265,69 @@ export function SharedLibraryPicker({
       await load();
     }catch(e:any){setError(e.message);}finally{setBusy(false);}
   };
+
+  const scanUnused = async (keepStatus = false) => {
+    setCleanupOpen(true);
+    setCleanupScanning(true);
+    setError('');
+    if (!keepStatus) setStatus('');
+    try {
+      const report: UnusedSharedReport = await request('/api/shared-library/unused');
+      setCleanupReport(report);
+      setCleanupSelected(report.unused.map((a) => a.id));
+      setCleanupIncludeOrphans(report.orphanFilesCount > 0);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setCleanupScanning(false);
+    }
+  };
+
+  const cleanupSelectedBytes = (cleanupReport?.unused || [])
+    .filter((a) => cleanupSelected.includes(a.id))
+    .reduce((sum, a) => sum + (a.sizeBytes || 0), 0)
+    + (cleanupIncludeOrphans ? cleanupReport?.orphanFilesBytes || 0 : 0);
+
+  const runCleanup = async () => {
+    if (!cleanupReport) return;
+    const includeOrphans = cleanupIncludeOrphans && cleanupReport.orphanFilesCount > 0;
+    if (!cleanupSelected.length && !includeOrphans) return;
+    const parts: string[] = [];
+    if (cleanupSelected.length) parts.push(`${cleanupSelected.length} unused shared asset${cleanupSelected.length === 1 ? '' : 's'}`);
+    if (includeOrphans) parts.push(`${cleanupReport.orphanFilesCount} stray media file${cleanupReport.orphanFilesCount === 1 ? '' : 's'}`);
+    const confirmed = await workspaceDialog(
+      'Delete unused shared assets?',
+      `Permanently remove ${parts.join(' and ')} (${formatBytes(cleanupSelectedBytes)}) from Shared Asset Library? Assets used by any currently active project are protected and will not be touched.`,
+      'Delete permanently',
+    );
+    if (!confirmed) return;
+    setCleanupDeleting(true);
+    setError('');
+    try {
+      const result = await request('/api/shared-library/cleanup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          assetIds: cleanupSelected,
+          includeOrphanFiles: includeOrphans,
+        }),
+      });
+      const removedTotal = (result.removedCount || 0) + (result.removedOrphanFilesCount || 0);
+      const skippedNote = result.skippedInUseIds?.length
+        ? ` (${result.skippedInUseIds.length} skipped because they are now in use)`
+        : '';
+      setStatus(
+        `Cleaned up ${removedTotal} unused item${removedTotal === 1 ? '' : 's'} · freed ${formatBytes(result.freedBytes || 0)}${skippedNote}.`,
+      );
+      setSelected((ids) => ids.filter((id) => !(result.removedIds || []).includes(id)));
+      await load();
+      await scanUnused(true);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setCleanupDeleting(false);
+    }
+  };
   const projects = [
     ...new Map((data?.assets || []).map((a) => [a.originProjectId, a.originProjectName])),
   ];
@@ -315,6 +406,16 @@ export function SharedLibraryPicker({
           Import from Finder
         </button>
         <button type="button" className={button} aria-pressed={visibility.showing} onClick={()=>{setSelected([]);visibility.setShowing(!visibility.showing);}}>{visibility.showing?'Back to assets':'Hidden assets'}</button>
+        <button
+          type="button"
+          data-testid="shared-cleanup-scan-btn"
+          disabled={busy || cleanupScanning || cleanupDeleting}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/20 disabled:opacity-40"
+          onClick={() => void scanUnused()}
+        >
+          <Trash2 size={13} />
+          {cleanupScanning ? 'Scanning…' : 'Cleanup Unused'}
+        </button>
         <button type="button" disabled={busy} className={button} onClick={() => void load()}>
           <RefreshCw size={13} />
           Refresh
@@ -325,6 +426,187 @@ export function SharedLibraryPicker({
           </button>
         )}
       </header>
+
+      {cleanupOpen && (
+        <section
+          data-testid="shared-cleanup-panel"
+          aria-label="Unused shared assets cleanup"
+          className="space-y-3 rounded-xl border border-amber-500/35 bg-neutral-900/90 p-4"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-amber-200">Unused Shared Assets Cleanup</h3>
+              <p className="mt-0.5 text-xs text-neutral-400">
+                Scans Shared Asset Library against currently available projects only (archived projects are excluded). Assets referenced by any active project are protected and never deleted.
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={cleanupScanning || cleanupDeleting}
+                className={button}
+                onClick={() => void scanUnused()}
+              >
+                <RefreshCw size={12} />
+                {cleanupScanning ? 'Scanning…' : 'Rescan'}
+              </button>
+              <button
+                type="button"
+                disabled={cleanupDeleting}
+                className={button}
+                aria-label="Close cleanup panel"
+                onClick={() => setCleanupOpen(false)}
+              >
+                <X size={13} />
+                Close
+              </button>
+            </div>
+          </div>
+
+          {cleanupScanning && !cleanupReport ? (
+            <p className="py-4 text-center text-xs text-neutral-400">
+              Scanning active projects and shared media…
+            </p>
+          ) : cleanupReport ? (
+            <>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="rounded-md border border-neutral-700/80 bg-neutral-950/70 px-2.5 py-1 text-neutral-300">
+                  Active projects: <strong className="text-neutral-100">{cleanupReport.activeProjectCount}</strong>
+                </span>
+                <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-emerald-200">
+                  Protected (in use): <strong>{cleanupReport.inUseCount}</strong>
+                </span>
+                <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-amber-200">
+                  Unused: <strong>{cleanupReport.unusedCount}</strong> ({formatBytes(cleanupReport.totalUnusedBytes)})
+                </span>
+                {cleanupReport.orphanFilesCount > 0 && (
+                  <span className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-rose-200">
+                    Stray media files: <strong>{cleanupReport.orphanFilesCount}</strong> ({formatBytes(cleanupReport.orphanFilesBytes)})
+                  </span>
+                )}
+              </div>
+
+              {cleanupReport.unusedCount === 0 && cleanupReport.orphanFilesCount === 0 ? (
+                <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-200">
+                  All shared assets are currently used by active projects. Nothing to clean up.
+                </p>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center gap-2 rounded-lg border border-neutral-800 bg-neutral-950/60 p-2.5 text-xs">
+                    <button
+                      type="button"
+                      disabled={cleanupDeleting || !cleanupReport.unused.length}
+                      className={button}
+                      onClick={() => setCleanupSelected(cleanupReport.unused.map((a) => a.id))}
+                    >
+                      Select all ({cleanupReport.unused.length})
+                    </button>
+                    <button
+                      type="button"
+                      disabled={cleanupDeleting || !cleanupSelected.length}
+                      className={button}
+                      onClick={() => setCleanupSelected([])}
+                    >
+                      Clear
+                    </button>
+                    {cleanupReport.orphanFilesCount > 0 && (
+                      <div className="ml-1 flex items-center gap-2">
+                        <span className="text-neutral-300">
+                          Include {cleanupReport.orphanFilesCount} stray file{cleanupReport.orphanFilesCount === 1 ? '' : 's'}
+                        </span>
+                        <ToggleSwitch
+                          checked={cleanupIncludeOrphans}
+                          onChange={setCleanupIncludeOrphans}
+                          disabled={cleanupDeleting}
+                          label={`Include ${cleanupReport.orphanFilesCount} stray file${cleanupReport.orphanFilesCount === 1 ? '' : 's'}`}
+                        />
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      data-testid="shared-cleanup-delete-btn"
+                      disabled={
+                        cleanupDeleting ||
+                        cleanupScanning ||
+                        (!cleanupSelected.length && !(cleanupIncludeOrphans && cleanupReport.orphanFilesCount > 0))
+                      }
+                      onClick={() => void runCleanup()}
+                      className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-red-500/50 bg-red-600/80 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-40"
+                    >
+                      <Trash2 size={13} />
+                      {cleanupDeleting
+                        ? 'Deleting…'
+                        : `Delete selected (${cleanupSelected.length}${cleanupIncludeOrphans && cleanupReport.orphanFilesCount > 0 ? ` + ${cleanupReport.orphanFilesCount} stray` : ''} · ${formatBytes(cleanupSelectedBytes)})`}
+                    </button>
+                  </div>
+
+                  {cleanupReport.unused.length > 0 && (
+                    <ul className="studio-scroll max-h-72 space-y-1.5 overflow-y-auto pr-1">
+                      {cleanupReport.unused.map((asset) => {
+                        const checked = cleanupSelected.includes(asset.id);
+                        return (
+                          <li
+                            key={asset.id}
+                            className={`flex items-center gap-2.5 rounded-lg border p-2 text-xs transition-colors ${
+                              checked
+                                ? 'border-amber-500/40 bg-amber-500/5'
+                                : 'border-neutral-800 bg-neutral-950/60'
+                            }`}
+                          >
+                            <SelectionToggle
+                              checked={checked}
+                              disabled={cleanupDeleting}
+                              label={`Select unused asset ${asset.name}`}
+                              onChange={(next) =>
+                                setCleanupSelected((ids) =>
+                                  next ? [...ids, asset.id] : ids.filter((id) => id !== asset.id),
+                                )
+                              }
+                            />
+                            <button
+                              type="button"
+                              onClick={() => open(asset)}
+                              className="shrink-0 overflow-hidden rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-400"
+                              aria-label={`Preview ${asset.name}`}
+                            >
+                              <MediaThumbnail
+                                url={asset.url}
+                                type={asset.kind}
+                                alt={asset.name}
+                                duration={asset.metadata?.duration}
+                                className="h-11 w-16 object-cover"
+                              />
+                            </button>
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate font-medium text-neutral-100" title={asset.name}>
+                                {asset.name}
+                              </p>
+                              <p className="truncate text-[11px] text-neutral-400">
+                                {asset.kind} · Origin: {asset.originProjectName}
+                              </p>
+                            </div>
+                            <span className="shrink-0 font-mono text-[11px] tabular-nums text-neutral-300">
+                              {asset.fileExists ? formatBytes(asset.sizeBytes) : 'Missing file'}
+                            </span>
+                            {asset.available && (
+                              <RevealInFinder
+                                compact
+                                projectId={projectId}
+                                url={asset.url}
+                                className="grid h-7 w-7 shrink-0 place-items-center rounded-md border border-neutral-700/80 bg-neutral-900 text-neutral-300 hover:border-violet-400 hover:text-violet-200"
+                              />
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </>
+              )}
+            </>
+          ) : null}
+        </section>
+      )}
 
       {/* Filter Bar */}
       <div className="flex flex-col gap-2.5 rounded-xl border border-neutral-800/80 bg-neutral-900/50 p-3">
