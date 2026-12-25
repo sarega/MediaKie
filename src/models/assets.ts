@@ -136,7 +136,7 @@ export interface ProductionStudio {
 }
 export const emptyStudio = (): ProductionStudio => ({brief:'', look:'', defaultReferenceAssetIds:[], scenes:[], shots:[], sequence:{clips:[],audio:[],ratio:'16:9',resolution:'720p',fps:24}});
 export function studioAssetIds(studio?: ProductionStudio): string[] {
-  return studio ? [...studio.defaultReferenceAssetIds, ...(studio.referenceSheets||[]).flatMap(s=>s.assetIds), ...studio.shots.flatMap(s => [...s.referenceAssetIds, ...Object.keys(s.takeNotes||{}), s.storyboardAssetId, s.approvedAssetId].filter(Boolean) as string[]), ...[studio.sequence, ...(studio.savedSequences || []).map(s=>s.sequence)].flatMap(q=>[...referenceIds(q.shooting), ...[...q.clips, ...q.audio, ...(q.overlays||[])].map(c=>c.assetId)])] : [];
+  return studio ? [...studio.defaultReferenceAssetIds, ...(studio.referenceSheets||[]).flatMap(s=>s.assetIds), ...studio.shots.flatMap(s => [...s.referenceAssetIds, ...Object.keys(s.takeNotes||{}), s.storyboardAssetId, s.approvedAssetId].filter(Boolean) as string[]), ...[studio.sequence, ...(studio.savedSequences || []).map(s=>s.sequence)].flatMap(q=>[...referenceIds(q.shooting), ...[...q.clips, ...q.audio, ...(q.overlays||[])].flatMap(c=>[c.assetId, c.upscale?.originalAssetId, c.upscale?.upscaledAssetId].filter(Boolean) as string[])])] : [];
 }
 export function localMediaUrls(value: unknown): string[] {
   if (typeof value === 'string') return value.startsWith('/library/') || value.startsWith('/projects/') ? [value] : [];

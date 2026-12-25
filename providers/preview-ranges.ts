@@ -4,6 +4,7 @@ import path from 'node:path';
 import type {ProductionSequence} from '../src/models/assets';
 import {clipDuration,overlayTrackIndex,sequenceLayout,timelineTotalDuration} from '../src/models/sequence';
 import {previewRecipe,sequencePreviewProtocol} from '../src/models/sequencePreview';
+import {fpsFfmpegString,fpsRational} from '../src/models/timebase';
 import type {createPreviewClipCache} from './preview-cache';
 import {renderTitlePng} from './title-renderer';
 
@@ -20,6 +21,7 @@ export type RangeMetrics={
 // windows. Local source positions allow an identical rippled window to move.
 export function previewRanges(q:ProductionSequence,inputs:Record<string,string>,scales:number[],width:number,height:number,stage='composite'){
   const {fps}=q;
+  const gop=fpsRational(fps).nominal;
   const recipe=previewRecipe(q);
   const end=Math.round(timelineTotalDuration(q)*fps);
   const layout=sequenceLayout(q.clips,fps);
@@ -33,8 +35,8 @@ export function previewRanges(q:ProductionSequence,inputs:Record<string,string>,
   }));
   const titles=(recipe.titles??[]).map(({offset,...t})=>({offset,length:t.duration,picture:t}));
   const ranges=[];
-  for(let start=0;start<end;start+=fps){
-    const stop=Math.min(end,start+fps);
+  for(let start=0;start<end;start+=gop){
+    const stop=Math.min(end,start+gop);
     const base=layers.filter(l=>l.start<stop&&l.start+l.length>start).map(l=>[
       l.start-start,l.picture,l.transition&&l.start+l.transition>start?[l.type,l.transition]:null,
     ]);
@@ -71,14 +73,16 @@ function transitionInputs(o:Options,start:number,stop:number,args:string[],filte
   }
   let cursor=origin,count=0;
   const append=(source:string,skip:number,length:number,overlap=0,type='crossfade')=>{
+    const fpsStr=fpsFfmpegString(fps);
     args.push('-threads','2','-ss',String(skip/fps),'-i',source);
     const id=count++;
-    filters.push(`[${id}:v]fps=${fps},trim=end_frame=${length},setpts=PTS-STARTPTS,format=yuv420p[s${id}]`);
+    filters.push(`[${id}:v]fps=${fpsStr},trim=end_frame=${length},setpts=PTS-STARTPTS,format=yuv420p[s${id}]`);
     if(id){
+      const xfadeType=type==='crossfade'?'fade':type==='zoomblur'?'zoomin':type;
       const join=overlap
-        ?`xfade=transition=${type==='crossfade'?'fade':type}:duration=${overlap/fps}:offset=${(cursor-origin-overlap)/fps}`
+        ?`xfade=transition=${xfadeType}:duration=${overlap/fps}:offset=${(cursor-origin-overlap)/fps}`
         :'concat=n=2:v=1:a=0';
-      filters.push(`[chain${id-1}][s${id}]${join},fps=${fps}[chain${id}]`);
+      filters.push(`[chain${id-1}][s${id}]${join},fps=${fpsStr}[chain${id}]`);
     }else filters.push('[s0]null[chain0]');
     cursor+=length-overlap;
   };
@@ -135,22 +139,24 @@ export async function renderPreviewRanges(o:Options){
     while(hi+1<ranges.length&&!ready.has(hi+1)&&hi-lo+1<limit)hi++;
     const start=ranges[lo].start,stop=ranges[hi].stop;
     const frames=stop-start;
+    const fpsStr=fpsFfmpegString(fps);
+    const gop=fpsRational(fps).nominal;
     const args=[...common,'-filter_complex_threads','2'];
     const filters:string[]=[];
     if(o.joined){
       args.push('-ss',String(start/fps),'-i',o.joined);
-      filters.push(`[0:v]fps=${fps},setpts=PTS-STARTPTS,format=yuv420p[v1]`);
+      filters.push(`[0:v]fps=${fpsStr},setpts=PTS-STARTPTS,format=yuv420p[v1]`);
     }else transitionInputs(o,start,stop,args,filters);
     let base='v1',index=0;
     function layer(source:string,offset:number,length:number,fi=0,fo=0,opacity=1,png=false){
       const from=Math.ceil(offset*fps-1e-7),to=Math.ceil((offset+length)*fps-1e-7);
       if(from>=stop||to<=start)return;
       const skip=Math.max(0,start-from);
-      if(png)args.push('-loop','1','-framerate',String(fps),'-t',String(frames/fps));
+      if(png)args.push('-loop','1','-framerate',fpsStr,'-t',String(frames/fps));
       else args.push('-ss',String(skip/fps));
       args.push('-i',source);
       const id=++index;
-      const steps=[`fps=${fps}`,`setpts=PTS-STARTPTS+${skip}`,'format=yuva420p'];
+      const steps=[`fps=${fpsStr}`,`setpts=PTS-STARTPTS+${skip}`,'format=yuva420p'];
       if(fi)steps.push(`fade=t=in:st=0:d=${Math.min(fi,length)}:alpha=1`);
       if(fo)steps.push(`fade=t=out:st=${Math.max(0,length-fo)}:d=${Math.min(fo,length)}:alpha=1`);
       if(opacity<0.999)steps.push(`colorchannelmixer=aa=${opacity}`);
@@ -161,7 +167,7 @@ export async function renderPreviewRanges(o:Options){
     }
     const under=overlays.some(v=>overlayTrackIndex(v)<0&&v.offset*fps<stop&&(v.offset+clipDuration(v,fps))*fps>start);
     if(under){
-      filters.push(`color=black:s=${width}x${height}:r=${fps}:d=${frames/fps}[black]`);
+      filters.push(`color=black:s=${width}x${height}:r=${fpsStr}:d=${frames/fps}[black]`);
       base='black';
       overlays.forEach((v,j)=>{if(overlayTrackIndex(v)<0)layer(o.overlayFiles[j],v.offset,clipDuration(v,fps),v.fadeIn,v.fadeOut,v.opacity);});
       const visible=layout.filter(l=>l.offset*fps<stop&&(l.offset+l.duration)*fps>start)
@@ -181,7 +187,7 @@ export async function renderPreviewRanges(o:Options){
       layer(png,t.offset,t.duration,t.fadeIn,t.fadeOut,1,true);
     }
     await o.run([...args,'-filter_complex',filters.join(';'),'-map',`[${base}]`,'-an','-frames:v',String(frames),
-      ...o.encode,'-threads','2','-g',String(fps),'-sc_threshold','0','-f','segment','-segment_time','1',
+      ...o.encode,'-threads','2','-g',String(gop),'-sc_threshold','0','-f','segment','-segment_time',String(gop/fps),
       '-reset_timestamps','1','-segment_start_number',String(lo),path.join(dir,`${prefix}-%d.mp4`)]);
     metrics.rangeEncodedFrames+=frames;
     for(let j=lo;j<=hi;j++)done(j);

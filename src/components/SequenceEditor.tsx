@@ -194,7 +194,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     return()=>{observer.disconnect();window.removeEventListener('resize',measure);};
   },[Boolean(headerSlot),previewFullscreen]);
   const [probed,setProbed]=useState<{id:string;data:ProductionAsset['metadata']}|null>(null);
-  const [clipboard,setClipboard]=useState<SequenceClip|null>(null);
+  const [clipboard,setClipboard]=useState<{kind:'v1'|'overlay'|'audio';clip:SequenceClip}|null>(null);
   const [contextMenu,setContextMenu]=useState<{x:number;y:number}|null>(null);
   const [editNotice,setEditNotice]=useState('');
   const [inspectorOpen,setInspectorOpen]=useState(true);
@@ -238,6 +238,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const [upscaleBatchElapsedSec,setUpscaleBatchElapsedSec]=useState(0);
   const latestSequenceRef=useRef(sequence);
   latestSequenceRef.current=sequence;
+  const latestCommitRef=useRef<(next:Sequence)=>boolean>(()=>false);
   const handledUpscaleRequests=useRef(new Set<string>());
   const dispatchUpscaleRequest=async(assetUrl:string,kind:'video'|'image',modelId:string,target:UpscaleTargetResolution,requestId:string)=>{
     if(!onGenerate)throw new Error('Generation handler unavailable');
@@ -373,7 +374,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
             const imported:ProductionAsset|undefined=body.asset||body.assets?.at(-1);
             if(body.assets&&body.revision!==undefined)onAssetsChanged?.(body);
             if(!imported)throw new Error('Missing imported upscale asset');
-            commit(stageAssetUpscaleReview(latestSequenceRef.current,item.clipIds,imported.id,item.modelId,item.resolution));
+            latestCommitRef.current(stageAssetUpscaleReview(latestSequenceRef.current,item.clipIds,imported.id,item.modelId,item.resolution));
             setUpscaleBatch(old=>old.map(x=>x.id===item.id?{...x,status:'ready'}:x));
             setUpscaleJobs(old=>{
               const copy={...old};
@@ -420,7 +421,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
             const imported:ProductionAsset|undefined=body.asset||body.assets?.at(-1);
             if(body.assets&&body.revision!==undefined)onAssetsChanged?.(body);
             if(!imported)throw new Error('Missing imported upscale asset');
-            commit(stageClipUpscaleReview(latestSequenceRef.current,clipId,imported.id,job.model,job.resolution));
+            latestCommitRef.current(stageClipUpscaleReview(latestSequenceRef.current,clipId,imported.id,job.model,job.resolution));
             setUpscaleJobs(old=>{const next={...old};delete next[clipId];return next;});
             setEditNotice(`Upscale ready (${resolutionLabel(job.resolution)}). Click Review to wipe-compare & approve.`);
           }catch(e:any){
@@ -859,7 +860,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const [nativeGuideEnabled,setNativeGuideEnabled]=useState(true);
   const [guidePlaying,setGuidePlaying]=useState(false);
   const plan=React.useMemo(()=>sequence.shooting??emptyPlan(sequence.fps),[sequence.shooting,sequence.fps]);
-  const showInspector=shooting||Boolean(libraryPreview||(inspectorOpen&&(rightPanelMode==='ai-gen'||selected||selectedTitle)));
+  const showInspector=shooting||Boolean(libraryPreview||(inspectorOpen&&(rightPanelMode==='ai-gen'||selected||selectedTitle||selectedAdjustment)));
   const panelLayout=resolveEditorLayout(layoutMetrics.width,layoutMetrics.height,layoutMetrics.toolbar,layoutMetrics.timelineHeader,panelPrefs,libraryOpen,showInspector);
   const resizePanel=(key:keyof typeof panelPrefs,value:number)=>setPanelPrefs(current=>readEditorLayout({...current,[key]:value}));
   const resetPanel=(key:keyof typeof panelPrefs)=>resizePanel(key,defaultEditorLayout[key]);
@@ -1031,7 +1032,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const transformStageRef = useRef<HTMLDivElement>(null);
   const [audioDrag, setAudioDrag] = useState<{ id: string; offset: number; track: number } | null>(null);
   const audioDragStart = useRef<{ id: string; clientX: number; clientY: number; origOffset: number; origTrack: number; moved: boolean } | null>(null);
-  const [overlayDrag, setOverlayDrag] = useState<{ id: string; offset: number; track: number; toV1Index?: number | null; v1SeamTime?: number | null } | null>(null);
+  const [overlayDrag, setOverlayDrag] = useState<{ id: string; offset: number; track: number; dy?: number; toV1Index?: number | null; v1SeamTime?: number | null } | null>(null);
   const overlayDragStart = useRef<{ id: string; clientX: number; clientY: number; origOffset: number; origTrack: number; moved: boolean } | null>(null);
   const [v1Drag, setV1Drag] = useState<{ id: string; offset: number; reorderIndex: number | null; seamTime: number | null; targetOverlayTrack: number | null } | null>(null);
   const v1DragStart = useRef<{ id: string; origIndex: number; clientX: number; clientY: number; origOffset: number; minOffset: number; moved: boolean } | null>(null);
@@ -1347,6 +1348,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     recordedSequence.current=JSON.stringify(next);
     setHistoryVersion(v=>v+1);onChange(next);return true;
   };
+  latestCommitRef.current=commit;
   useEffect(()=>{
     const pendingJobs=aiGenJobs.filter(j=>j.status==='generating');
     if(!pendingJobs.length||!logs.length)return;
@@ -1600,7 +1602,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     .some(item => activeSelectedSet.has(item.id) && Boolean(item.groupId));
 
   const clearSelection=()=>{
-    setSelectedIds([]);setSelectedGapId(null);setContextMenu(null);setCanvasEditMode(false);
+    setSelectedIds([]);setSelectedGapId(null);setSelectedAdjId(null);setContextMenu(null);setCanvasEditMode(false);
     setPreviewMode('timeline');
   };
   const select=(id:string,event?:{metaKey?:boolean;ctrlKey?:boolean;shiftKey?:boolean;altKey?:boolean})=>{
@@ -1608,7 +1610,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     if(event?.shiftKey||event?.metaKey||event?.ctrlKey){
       try{window.getSelection()?.removeAllRanges();}catch{}
     }
-    setContextMenu(null);setLibraryPreview(null);setPreviewMode('timeline');setSelectedGapId(null);
+    setContextMenu(null);setLibraryPreview(null);setPreviewMode('timeline');setSelectedGapId(null);setSelectedAdjId(null);
     setInspectorOpen(true);
     const toggle=event?.metaKey||event?.ctrlKey;
     let ids=event?.altKey?[id]:expandLinkedSelection(sequence,[id]);
@@ -2036,6 +2038,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       setContextMenu(null);
       return;
     }
+    if(selectedAdjustment&&!selectedAdjustment.locked){removeAdjustment(selectedAdjustment.id);setContextMenu(null);return;}
     if(selectedTitle&&!selectedTitle.locked){removeTitle(selectedTitle.id);return;}
     if(selected&&!selected.locked){
       commit({...sequence,clips:sequence.clips.filter(c=>c.id!==selected.id),overlays:(sequence.overlays||[]).filter(c=>c.id!==selected.id),audio:sequence.audio.filter(c=>c.id!==selected.id)});
@@ -2043,23 +2046,31 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     }
     setContextMenu(null);
   };
-  const copy=()=>{if(selected){setClipboard(structuredClone(selected));setEditNotice('Clip copied. Paste inserts at the playhead.');}setContextMenu(null);};
+  const copy=()=>{
+    if(selected){
+      const kind=sequence.clips.some(c=>c.id===selected.id)?'v1':sequence.audio.some(c=>c.id===selected.id)?'audio':'overlay';
+      setClipboard({kind,clip:structuredClone(selected)});
+      setEditNotice('Clip copied. Paste inserts at the playhead.');
+    }
+    setContextMenu(null);
+  };
   const paste=()=>{
-    if(!clipboard||!assets.some(a=>a.id===clipboard.assetId))return;
-    const clip={...clipboard,id:createLocalId(),locked:false};
-    const clipAsset=assets.find(a=>a.id===clipboard.assetId);
+    if(!clipboard||!assets.some(a=>a.id===clipboard.clip.assetId))return;
+    const clip={...clipboard.clip,id:createLocalId(),locked:false};
+    const clipAsset=assets.find(a=>a.id===clipboard.clip.assetId);
     let pasted=false;
-    if(clipAsset?.kind==='audio'||('muted' in clipboard&&'offset' in clipboard&&!('opacity' in clipboard)&&!sequence.overlays?.some(o=>o.id===clipboard.id))){
-      pasted=commit({...sequence,audio:[...sequence.audio,{...clip,offset:playhead,muted:Boolean((clipboard as any).muted)}]});
-    }else if('offset' in clipboard){
+    if(clipboard.kind==='audio'||clipAsset?.kind==='audio'){
+      pasted=commit({...sequence,audio:[...sequence.audio,{...clip,offset:playhead,muted:Boolean((clip as any).muted)}]});
+    }else if(clipboard.kind==='overlay'){
       pasted=commit({...sequence,overlays:[...(sequence.overlays||[]),{...(clip as SequenceOverlay),offset:playhead}]});
     }else{
+      const {offset:_ignoredOffset,...v1Clip}=clip;
       const layout=sequenceLayout(sequence.clips,sequence.fps);
       const boundary=layout.findIndex(c=>Math.abs(c.offset-playhead)<1e-6);
       const inside=layout.findIndex(c=>playhead>c.offset&&playhead<c.offset+c.duration-1e-6);
       const clips=inside>=0&&boundary<0?splitSequence(sequence.clips,playhead,sequence.fps):[...sequence.clips];
-      if(clips===sequence.clips){setEditNotice('Paste at a clip boundary, or unlock the clip before inserting inside it.');setContextMenu(null);return;}
-      clips.splice(boundary>=0?boundary:inside>=0?inside+1:clips.length,0,{...clip,transitionIn:undefined});
+      if(clips===sequence.clips&&inside>=0&&boundary<0){setEditNotice('Paste at a clip boundary, or unlock the clip before inserting inside it.');setContextMenu(null);return;}
+      clips.splice(boundary>=0?boundary:inside>=0?inside+1:clips.length,0,{...v1Clip,transitionIn:undefined});
       pasted=commit({...sequence,clips});
     }
     if(pasted){setSelectedIds([clip.id]);setInspectorOpen(true);setLibraryPreview(null);}
@@ -4039,18 +4050,22 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
               const renderOverlayLane=(trackIdx:number)=>{
                 const trackKey=videoTrackKey(trackIdx);
                 const isBelow=trackIdx<0;
-                const clipsOnTrack=(sequence.overlays||[]).filter(ov=>(overlayDrag?.id===ov.id&&overlayDrag.toV1Index==null?overlayDrag.track:overlayTrackIndex(ov))===trackIdx);
+                // Keep dragged overlay mounted in its original lane so WebKit/Tauri
+                // never drops pointer capture mid-drag; reparent only on pointerUp.
+                const clipsOnTrack=(sequence.overlays||[]).filter(ov=>overlayTrackIndex(ov)===trackIdx);
                 const isV1DropTarget=v1Drag?.targetOverlayTrack===trackIdx;
-                return <div key={trackKey} className={`relative h-16 border-b border-neutral-800 transition ${isV1DropTarget?'bg-teal-500/20 ring-1 ring-inset ring-teal-400':'bg-neutral-950/40'}`} data-video-track-key={trackKey} data-overlay-track-index={trackIdx} data-copy-lane={`v${trackIdx}`} data-testid={trackIdx===0?'overlay-track':`video-track-${trackKey}`} onDragOver={e=>e.preventDefault()} onDrop={e=>drop(e,undefined,0,true,trackIdx)}>
+                const isOverlayDropTarget=overlayDrag!=null&&overlayDrag.toV1Index==null&&overlayDrag.track===trackIdx&&overlayDragStart.current?.origTrack!==trackIdx;
+                return <div key={trackKey} className={`relative h-16 border-b border-neutral-800 transition ${isV1DropTarget?'bg-teal-500/20 ring-1 ring-inset ring-teal-400':isOverlayDropTarget?'bg-indigo-500/20 ring-1 ring-inset ring-indigo-400':'bg-neutral-950/40'}`} data-video-track-key={trackKey} data-overlay-track-index={trackIdx} data-copy-lane={`v${trackIdx}`} data-testid={trackIdx===0?'overlay-track':`video-track-${trackKey}`} onDragOver={e=>e.preventDefault()} onDrop={e=>drop(e,undefined,0,true,trackIdx)}>
                   {!clipsOnTrack.length&&!aiGenJobs.some(j=>j.status==='generating'&&j.targetTrack===trackKey)&&<span className="pointer-events-none absolute left-3 top-5 text-[11px] text-neutral-600">{isBelow?`Drop background video or image onto ${trackKey} (Below V1)`:`Drop B-Roll video or image onto ${trackKey}`}</span>}
                   {aiGenJobs.filter(j=>j.status==='generating'&&j.targetTrack===trackKey).map(j=><div key={'ph-'+trackKey+'-'+j.requestId} data-testid="timeline-gen-placeholder" style={{left:j.anchorTime*zoom,width:Math.max(72,j.durationHint*zoom)}} className="pointer-events-none absolute inset-y-2 z-20 flex items-center gap-1 overflow-hidden rounded-md border border-dashed border-violet-400 bg-violet-950/75 px-2 text-[11px] text-violet-200 animate-pulse"><Sparkles size={11} className="shrink-0"/><span className="truncate">Generating… {timelineTimecode(j.anchorTime,sequence.fps)}</span></div>)}
                   {clipsOnTrack.map(ov=>{
                     const asset=assets.find(a=>a.id===ov.assetId);
                     const span=clipDuration(ov,sequence.fps);
                     const multiDelta=multiDrag?.ids.has(ov.id)?multiDrag.delta:0;
-                    const displayOffset=Math.max(0,(overlayDrag?.id===ov.id?overlayDrag.offset:ov.offset)+multiDelta);
+                    const draggingOv=overlayDrag?.id===ov.id;
+                    const displayOffset=Math.max(0,(draggingOv?overlayDrag.offset:ov.offset)+multiDelta);
                     const widthPx=Math.max(1,span*zoom-2);
-                    const isSelectedOv=selected?.id===ov.id||activeSelectedSet.has(ov.id);
+                    const isSelectedOv=draggingOv||selected?.id===ov.id||activeSelectedSet.has(ov.id);
                     return <React.Fragment key={ov.id}>
                       <button data-testid="timeline-overlay-clip" data-clip-id={ov.id} aria-pressed={activeSelectedSet.has(ov.id)}
                         onClick={e=>{if(overlayDragStart.current?.moved||multiDragStart.current?.moved){e.stopPropagation();return;}select(ov.id,e);}}
@@ -4078,10 +4093,10 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                               if(item.offset+item.duration/2<center)insertIdx++;
                             }
                             const seamTime=insertIdx===0?0:v1Layout[insertIdx-1].offset+v1Layout[insertIdx-1].duration;
-                            setOverlayDrag({id:ov.id,offset:snapped.time,track:d.origTrack,toV1Index:insertIdx,v1SeamTime:seamTime});
+                            setOverlayDrag({id:ov.id,offset:snapped.time,track:d.origTrack,dy,toV1Index:insertIdx,v1SeamTime:seamTime});
                           }else{
                             const nextTrack=hoveredLane?.kind==='overlay'?hoveredLane.trackIndex:d.origTrack;
-                            setOverlayDrag({id:ov.id,offset:snapped.time,track:nextTrack,toV1Index:null,v1SeamTime:null});
+                            setOverlayDrag({id:ov.id,offset:snapped.time,track:nextTrack,dy,toV1Index:null,v1SeamTime:null});
                           }
                         }}
                         onPointerUp={e=>{
@@ -4106,7 +4121,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                         }}
                         onLostPointerCapture={()=>{overlayDragStart.current=null;setOverlayDrag(null);multiDragStart.current=null;setMultiDrag(null);setSnapGuideTime(null);}}
                         aria-label={`Select ${trackKey} clip: ${asset?.name||'Unavailable media'}`}
-                        style={{left:displayOffset*zoom,width:widthPx}}
+                        style={{left:displayOffset*zoom,width:widthPx,...(draggingOv?{transform:`translateY(${overlayDrag.dy??0}px)`,zIndex:25}:{})}}
                         className={`absolute inset-y-2 overflow-hidden rounded-md border px-2 text-left text-xs touch-none ${isBelow?'bg-emerald-950/90 text-emerald-100':'bg-indigo-950/90 text-indigo-100'} ${isSelectedOv?'border-white ring-1 ring-white':isBelow?'border-emerald-500/75':'border-indigo-500/75'} ${ov.locked?'':'cursor-grab active:cursor-grabbing'}`}>
                         <span className="flex items-center gap-1 truncate font-medium">
                           {ov.groupId&&<Link2 size={10} className="shrink-0 text-violet-300" aria-label="Linked"/>}{ov.locked?'🔒 ':''}{(ov.muted||!isTrackAudible(trackKey,sequence.trackStates))&&<VolumeX size={11} className="shrink-0 text-amber-300"/>}{hasClipColor(ov.color)&&<Palette size={10} className="shrink-0 text-amber-300" aria-label="Color graded"/>}

@@ -51,12 +51,6 @@ const plan: ShootingPlan = {
 
 // Verify EVERY model in SHOOTING_CAPABILITIES resolves to a real MODEL_REGISTRY entry and produces valid submit params.
 for (const cap of SHOOTING_CAPABILITIES) {
-  const regModel = resolveShootingRegistryModel(cap);
-  assert.ok(
-    MODEL_REGISTRY.some((m) => m.logicalId === regModel.logicalId),
-    `Expected ${cap.logicalId} to resolve to a valid MODEL_REGISTRY.logicalId`,
-  );
-
   // Skip reference attachment for First/Last-only models (maxImages === 0)
   const testPlan = cap.maxImages === 0 ? emptyPlan(24) : plan;
   const targetRes = cap.supportedResolutions?.[0] || '720p';
@@ -70,6 +64,11 @@ for (const cap of SHOOTING_CAPABILITIES) {
     modelId: cap.logicalId,
     directionText: 'Hero walks slowly toward the camera under neon rain',
   });
+  const regModel = resolveShootingRegistryModel(cap, compiled.payload);
+  assert.ok(
+    MODEL_REGISTRY.some((m) => m.logicalId === regModel.logicalId),
+    `Expected ${cap.logicalId} to resolve to a valid MODEL_REGISTRY.logicalId`,
+  );
 
   const submitParams = buildShootingSubmitParams({
     capability: compiled.capability,
@@ -108,6 +107,16 @@ for (const cap of SHOOTING_CAPABILITIES) {
     assert.deepEqual(submitParams.reference_image_urls, ['/projects/p1/library/hero.png']);
   }
 
+  if (cap.logicalId === 'nano-banana-2.1') {
+    assert.equal(regModel.category, 'image-to-image');
+    assert.deepEqual(submitParams.image_input, ['/projects/p1/library/hero.png']);
+    assert.equal(submitParams.image_urls, undefined);
+  }
+  if (cap.logicalId === 'kling/4-5-preview') {
+    assert.equal(compiled.status, 'blocked');
+    assert.ok(compiled.issues.some((i) => i.code === 'MISSING_FIRST_FRAME'));
+  }
+
   // Validate against MODEL_REGISTRY's exact parameter validator (throws if any param is invalid)
   assert.doesNotThrow(
     () => validateParameters(regModel, submitParams),
@@ -126,7 +135,65 @@ for (const cap of SHOOTING_CAPABILITIES) {
     assert.equal(kieWire.requestId, undefined);
     assert.deepEqual(kieWire.reference_image_urls, ['/projects/p1/library/hero.png']);
   }
+  if (cap.logicalId === 'nano-banana-2.1') {
+    const kieWire = prepareKieInput(regModel, { prompt: 'Hero portrait in neon rain', ...wireSettings });
+    assert.deepEqual(kieWire.image_input, ['/projects/p1/library/hero.png']);
+    assert.equal(kieWire.image_urls, undefined);
+  }
 }
+
+// Verify HappyWan Video Prime estimates credits accurately when a reference video is active
+const vidAsset: ProductionAsset = {
+  id: 'vid-1',
+  kind: 'video',
+  role: 'video',
+  name: 'Action Ref.mp4',
+  url: '/projects/p1/library/action.mp4',
+  createdAt: '2026-12-24T00:00:00Z',
+  source: 'imported',
+  tags: ['ref'],
+  metadata: { width: 1280, height: 720, duration: 5, fps: 24 },
+};
+const happyWanCompiled = compileShootingPlan({
+  plan: {
+    ...emptyPlan(24),
+    tracks: [
+      {
+        id: 'trk-vid',
+        label: 'Action',
+        role: 'Motion',
+        color: '#38bdf8',
+        mute: false,
+        solo: false,
+        locked: false,
+        regions: [{ id: 'reg-v1', kind: 'media', assetIds: ['vid-1'], sourceIn: 0, inFrame: 0, outFrame: 120, usage: 'reference' }],
+      },
+    ],
+  },
+  assets: [vidAsset],
+  sequenceId: 'seq-1',
+  ratio: '16:9',
+  resolution: '720p',
+  requestRange: [0, 120],
+  modelId: 'happywan/video-prime',
+  directionText: 'Continue action sequence',
+});
+assert.equal(happyWanCompiled.costEstimate.unknown, false, 'HappyWan Video Prime with ref video must compute known credits');
+assert.ok((happyWanCompiled.costEstimate.credits ?? 0) > 0);
+
+// Verify PixVerse V7 Fusion blocks when zero image/video refs are active
+const pixNoRef = compileShootingPlan({
+  plan: emptyPlan(24),
+  assets: [],
+  sequenceId: 'seq-1',
+  ratio: '16:9',
+  resolution: '720p',
+  requestRange: [0, 120],
+  modelId: 'pixverse/v7-fusion',
+  directionText: 'No reference provided',
+});
+assert.equal(pixNoRef.status, 'blocked');
+assert.ok(pixNoRef.issues.some((i) => i.code === 'MISSING_MEDIA_REF'));
 
 // Verify DeepSeek Responses API reasoning blocks and <think> tags are stripped cleanly
 const leakedDeepSeekResponse = {

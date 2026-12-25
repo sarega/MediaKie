@@ -10,7 +10,7 @@ import { useModelManager } from '../models/modelManager';
 import { clipDuration, overlayTrackCountFor, sequenceLayout, timelineTimecode, underlayTrackCountFor, type TimelineGap } from '../models/sequence';
 import {
   autoPickTimelineFrames, buildTimelineGenInput, captureFullResFrame,
-  createTimelineGenJob, resolveGapFrames, resolveTimelineFrameAt, supportsAudioToggle,
+  createTimelineGenJob, minPositiveDurationFor, resolveGapFrames, resolveTimelineFrameAt, supportsAudioToggle,
   supportsEndFrame, timelineGenModels, usesNamedRefTags,
   type CapturedRefFrame, type ResolvedTimelineFrame, type TimelineGenJob, type TimelineGenMode,
   type TimelineGenTarget, type TimelineVideoRef,
@@ -271,7 +271,7 @@ export function TimelineGeneratePanel({
         const nearest = [...durP.options].sort((a, b) => Math.abs(Number(a.value) - gapResolved.gapDuration) - Math.abs(Number(b.value) - gapResolved.gapDuration))[0];
         nextDurStr = String(nearest.value);
       } else {
-        const min = durP.min ?? 1, max = durP.max ?? 45;
+        const min = minPositiveDurationFor(model), max = durP.max ?? 45;
         nextDurStr = String(Math.max(min, Math.min(max, Math.round(gapResolved.gapDuration))));
       }
     } else if (embeddedInShooting && externalDurationSec && durP) {
@@ -279,7 +279,7 @@ export function TimelineGeneratePanel({
         const nearest = [...durP.options].sort((a, b) => Math.abs(Number(a.value) - externalDurationSec) - Math.abs(Number(b.value) - externalDurationSec))[0];
         nextDurStr = String(nearest.value);
       } else {
-        const min = durP.min ?? 1, max = durP.max ?? 45;
+        const min = minPositiveDurationFor(model), max = durP.max ?? 45;
         nextDurStr = String(Math.max(min, Math.min(max, Math.round(externalDurationSec))));
       }
     }
@@ -297,7 +297,7 @@ export function TimelineGeneratePanel({
     if (!embeddedInShooting || !externalDurationSec || !model) return;
     const durP = model.params?.find(p => p.key === 'duration');
     if (!durP) return;
-    let matched = String(Math.max(durP.min ?? 1, Math.min(durP.max ?? 45, Math.round(externalDurationSec))));
+    let matched = String(Math.max(minPositiveDurationFor(model), Math.min(durP.max ?? 45, Math.round(externalDurationSec))));
     if (durP.options?.length) {
       const nearest = [...durP.options].sort((a, b) => Math.abs(Number(a.value) - externalDurationSec) - Math.abs(Number(b.value) - externalDurationSec))[0];
       if (nearest) matched = String(nearest.value);
@@ -936,9 +936,9 @@ export function TimelineGeneratePanel({
                 if (p.type === 'boolean') {
                   return (
                     <div key={p.key} className="flex items-center justify-between gap-2 text-[11px]">
-                      <span className="text-neutral-300">{p.label}</span>
+                      <span className="text-neutral-300">{p.name}</span>
                       <ToggleSwitch
-                        label={p.label}
+                        label={p.name}
                         checked={Boolean(val)}
                         onChange={(checked) => setExtraParams((old) => ({ ...old, [p.key]: checked }))}
                       />
@@ -948,7 +948,7 @@ export function TimelineGeneratePanel({
                 if (p.options?.length) {
                   return (
                     <label key={p.key} className="block space-y-0.5 text-[11px]">
-                      <span className="text-neutral-400">{p.label}</span>
+                      <span className="text-neutral-400">{p.name}</span>
                       <select
                         className={`${field} w-full`}
                         value={String(val)}
@@ -967,7 +967,7 @@ export function TimelineGeneratePanel({
                 if (p.type === 'number') {
                   return (
                     <label key={p.key} className="block space-y-0.5 text-[11px]">
-                      <span className="text-neutral-400">{p.label}</span>
+                      <span className="text-neutral-400">{p.name}</span>
                       <input
                         type="number"
                         className={`${field} w-full`}
@@ -982,11 +982,11 @@ export function TimelineGeneratePanel({
                 }
                 return (
                   <label key={p.key} className="block space-y-0.5 text-[11px]">
-                    <span className="text-neutral-400">{p.label}</span>
+                    <span className="text-neutral-400">{p.name}</span>
                     <input
                       type="text"
                       className={`${field} w-full`}
-                      placeholder={p.placeholder || ''}
+                      placeholder={p.description || ''}
                       value={String(val)}
                       onChange={(e) => setExtraParams((old) => ({ ...old, [p.key]: e.target.value }))}
                     />

@@ -239,7 +239,11 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
       if (!existing.trackLabels.includes(trackLabel)) existing.trackLabels.push(trackLabel);
       return;
     }
-    const clipDurationSec = asset.kind === 'image' ? 0 : Math.max(0, +(sourceOut - sourceIn).toFixed(3));
+    const rawClipDur = Math.max(0, sourceOut - sourceIn);
+    const clipDurationSec =
+      asset.kind === 'image'
+        ? 0
+        : +(rawClipDur > 0 ? rawClipDur : Math.max(0, Number(asset.metadata?.duration) || 0)).toFixed(3);
     let status: MediaManifestEntry['status'] = 'included';
     let reason: string | undefined;
     if (usage === 'preview') {
@@ -336,7 +340,28 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
       code: 'FIRST_LAST_CONFLICT',
       severity: 'blocker',
       message: `${capability.name} cannot combine First/Last frames with reference media.`,
-      suggestion: 'Choose either First/Last frames or reference media, or switch to Seedance 2.5.',
+      suggestion: 'Choose either First/Last frames or reference media.',
+    });
+  }
+  if (
+    capability.supportsFirstLast &&
+    capability.maxImages === 0 &&
+    capability.maxVideos === 0 &&
+    !includedFirstLast.some((m) => m.roleSlot === 'first')
+  ) {
+    issues.push({
+      code: 'MISSING_FIRST_FRAME',
+      severity: 'blocker',
+      message: `${capability.name} requires a First Frame image.`,
+      suggestion: 'Use the "Fit Gap / Continue" tab to generate with Start/End Frames, or switch to a multimodal reference model.',
+    });
+  }
+  if (capability.logicalId === 'pixverse/v7-fusion' && incImages.length + incVideos.length === 0) {
+    issues.push({
+      code: 'MISSING_MEDIA_REF',
+      severity: 'blocker',
+      message: `${capability.name} requires at least one reference image or video.`,
+      suggestion: 'Add an image or video Reference Track covering this span, or switch to a text-to-video model.',
     });
   }
   if (incImages.length > capability.maxImages) {
@@ -494,7 +519,7 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
   let credits: number | null = null;
   let breakdown = 'Unknown pricing';
   try {
-    const regModel = resolveShootingRegistryModel(capability);
+    const regModel = resolveShootingRegistryModel(capability, verified.body);
     const submitParams = buildShootingSubmitParams({
       capability,
       payload: verified.body,
@@ -502,10 +527,13 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
       noMusic: sceneRules?.noMusic,
     });
     const hasVideoRef = incVideos.length > 0;
+    const costParams = hasVideoRef
+      ? { ...submitParams, __sourceVideoMetadata: incVideos.map((v) => ({ duration: v.clipDurationSec })) }
+      : submitParams;
     const est = estimateCost(
       regModel,
       'kie',
-      submitParams,
+      costParams,
       hasVideoRef ? 'video' : undefined,
       hasVideoRef ? totalVideoSec : undefined,
     );

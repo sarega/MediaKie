@@ -423,6 +423,15 @@ export const supportsEndFrame = (model: AIModel) => hasParam(model, /last_frame|
 export const usesNamedRefTags = (model: AIModel) => model.id === 'pixverse-v7/reference-to-video';
 export const supportsAudioToggle = (model: AIModel) => hasParam(model, /^(audio|generate_audio|generate_audio_switch|sound|keep_original_sound)$/);
 
+export function minPositiveDurationFor(model: AIModel): number {
+  const durParam = model.params?.find(p => p.key === 'duration');
+  if (durParam?.min !== undefined && durParam.min >= 1) return durParam.min;
+  if (model.id.includes('seedance')) return 4;
+  if (model.id.startsWith('happywan/') || model.id === 'wan/3-0-video') return 2;
+  if (model.id.startsWith('kling') || model.id.startsWith('pixverse-v7/')) return 3;
+  return 1;
+}
+
 export function buildTimelineGenInput(
   model: AIModel,
   mode: TimelineGenMode,
@@ -467,8 +476,10 @@ export function buildTimelineGenInput(
       params.duration = opt ? opt.value : durParam.options[0].value;
     } else {
       const rawDur = Number(opts.duration);
-      const min = durParam.min ?? 1, max = durParam.max ?? 60;
-      params.duration = Number.isFinite(rawDur) ? Math.max(min, Math.min(max, Math.round(rawDur))) : durParam.defaultValue;
+      const min = minPositiveDurationFor(model), max = durParam.max ?? 60;
+      params.duration = Number.isFinite(rawDur)
+        ? (rawDur === -1 && durParam.min === -1 ? -1 : Math.max(min, Math.min(max, Math.round(rawDur))))
+        : durParam.defaultValue;
     }
   }
 

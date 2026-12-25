@@ -223,7 +223,7 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     maxTotalVideoSec: 30,
     maxTotalAudioSec: 30,
     supportsFirstLast: true,
-    firstLastMutuallyExclusiveWithRefs: false,
+    firstLastMutuallyExclusiveWithRefs: true,
     tagPrefix: '',
     tagNames: { image: 'Image', video: 'Video', audio: 'Audio' },
     durationRange: { min: 4, max: 15 },
@@ -245,8 +245,8 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     maxImages: 30,
     maxVideos: 5,
     maxAudio: 5,
-    minClipSec: 1,
-    maxClipSec: 15,
+    minClipSec: 3,
+    maxClipSec: 30,
     maxTotalVideoSec: 30,
     maxTotalAudioSec: 30,
     supportsFirstLast: false,
@@ -367,9 +367,19 @@ export function buildVerifiedShootingPayload(params: {
   return { ok: mismatches.length === 0, mismatches, body };
 }
 
-export function resolveShootingRegistryModel(capability: ShootingModelCapability): RegistryModel {
+export function resolveShootingRegistryModel(
+  capability: ShootingModelCapability,
+  payload?: Record<string, unknown>,
+): RegistryModel {
+  const wantsImageToImage = Boolean(
+    payload &&
+      (payload.workflow === 'image-to-image' ||
+        (Array.isArray(payload.image_input) && payload.image_input.length > 0)),
+  );
+  const byId = MODEL_REGISTRY.filter((m) => m.id === capability.registryModelId);
   const found =
-    MODEL_REGISTRY.find((m) => m.id === capability.registryModelId) ||
+    (wantsImageToImage ? byId.find((m) => m.category === 'image-to-image') : undefined) ||
+    byId[0] ||
     MODEL_REGISTRY.find((m) => m.logicalId === capability.logicalId);
   if (!found) {
     throw new Error(`Shooting model "${capability.name}" (${capability.registryModelId}) is not in MODEL_REGISTRY.`);
@@ -389,7 +399,7 @@ export function buildShootingSubmitParams(params: {
   noMusic?: boolean;
 }): Record<string, unknown> {
   const { capability, payload, requestId, noMusic } = params;
-  const regModel = resolveShootingRegistryModel(capability);
+  const regModel = resolveShootingRegistryModel(capability, payload);
   const out: Record<string, unknown> = { ...defaultsFor(regModel) };
   for (const k of ['enable_prompt_expansion', 'prompt_extend', 'prompt_optimizer']) {
     if (k in out) out[k] = false;
@@ -440,9 +450,14 @@ export function buildShootingSubmitParams(params: {
         if (sorted[0]) out.duration = sorted[0].value;
       }
     } else if (Number.isFinite(rawNum)) {
-      const min = durCfg.min ?? 1;
+      const positiveMin =
+        capability.durationRange?.min ??
+        (durCfg.min !== undefined && durCfg.min >= 1 ? durCfg.min : 1);
       const max = durCfg.max ?? 45;
-      out.duration = Math.max(min, Math.min(max, Math.round(rawNum)));
+      out.duration =
+        rawNum === -1 && durCfg.min === -1
+          ? -1
+          : Math.max(positiveMin, Math.min(max, Math.round(rawNum)));
     }
   }
 

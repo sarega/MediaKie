@@ -456,6 +456,12 @@ async function startServer() {
       const histories = await Promise.all(ids.map(async projectId => (await readHistory(projectId)).map((log: any) => ({...log, projectId}))));
       return [...providerService.inputReferences(), ...histories.flat()];
     },
+    fetchRemote: async (url: string) => {
+      const response = await fetchRemoteUrl(url);
+      if (!response.ok) throw Object.assign(new Error(`Failed to fetch media (${response.status})`), { status: 422 });
+      const buffer = await readResponseBuffer(response);
+      return { buffer, contentType: response.headers.get('content-type') || undefined };
+    },
   });
   const libraryErrors = (handler: (req: any, res: any) => Promise<any>) => (req: any, res: any) => {
     handler(req, res).catch((error: any) => res.status(error.status || 500).json({error: error.message || 'Unable to update project library'}));

@@ -26,7 +26,15 @@ export function readMediaMetadata(url:string, kind:'audio'|'video'): Promise<{du
 
 export async function pricingMediaMetadata(id:string, params:Record<string,any>) {
   const audio = ['longcat/avatar-1-6','omnihuman-2-0'].includes(id) && typeof params.audio_url === 'string' && params.audio_url;
-  const videos = (isHappyWan(id) || id === 'bytedance/seedance-2-5' || id==='pixverse-v7/reference-to-video') && Array.isArray(params.reference_video_urls)
+  const videos = (
+    isHappyWan(id) ||
+    id === 'bytedance/seedance-2-5' ||
+    id === 'bytedance/seedance-2-6' ||
+    id === 'bytedance/seedance-2-6-flash' ||
+    id === 'bytedance/seedance-2-fast' ||
+    id === 'wan/3-0-video' ||
+    id === 'pixverse-v7/reference-to-video'
+  ) && Array.isArray(params.reference_video_urls)
     ? params.reference_video_urls.filter((url:unknown):url is string => typeof url === 'string' && !!url) : [];
   const [audioMetadata,videoMetadata] = await Promise.all([
     audio ? readMediaMetadata(audio,'audio') : undefined,

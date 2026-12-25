@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.48.0`
+Current version: `2.51.0`
 
 ## What is included
 
@@ -130,6 +130,14 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.51.0 — 2026-12-25
+- **Audit Remediation Wave 1 (P0 Critical Fixes — Editing, Shooting, Export & Upscale)**:
+  - **AI Upscale & Extend Clip Import Endpoint**: implemented `POST /api/projects/:projectId/assets/import-url` (`providers/production-library.ts`, `server.ts`) supporting local project/shared files and SSRF-checked remote URLs with automatic role sanitization and lock-safe concurrent imports; updated `studioAssetIds()` (`src/models/assets.ts`) to protect both `upscale.originalAssetId` and `upscale.upscaledAssetId` from deletion; eliminated stale `commit` closure in async upscale handlers (`SequenceEditor.tsx`).
+  - **Export Fades, Overlay PiP/PNG Alpha & NTSC FPS**: fixed `fade=t=in/out` ordering before `setpts=+offset/TB` for overlays and titles so offset fades render visibly instead of disappearing (`providers/production-export.ts`); added RGBA alpha-preserving intermediate (`utvideo -pix_fmt rgba` + transparent padding + `alphaextract`/`alphamerge`) for V2–V5 PiP/transparent overlays while preserving VideoToolbox GPU speed for full-screen opaque B-roll; fixed NTSC fractional FPS (`23.976` / `29.97` / `59.94`) integer GOP windowing and `zoomblur → zoomin` xfade mapping (`providers/preview-ranges.ts`, `providers/production-export.ts`).
+  - **Shooting Mode Submit, Pricing & Fit Gap Model Parameters**: fixed `Nano Banana 2.1` to resolve the `image-to-image` registry entry (`image_input`) when reference images are active (`src/models/shootingModels.ts`); added `MISSING_FIRST_FRAME` (`Kling 4.5 Preview`) and `MISSING_MEDIA_REF` (`PixVerse V7 Fusion`) blockers and aligned `Seedance 2.5` / `PixVerse V7` capability limits (`src/models/shootingCompiler.ts`, `src/models/shootingModels.ts`); added Seedance 2.6 / 2.6 Flash / 2.0 Fast / Wan 3.0 to `pricingMediaMetadata` (`src/models/mediaMetadata.ts`) and passed `__sourceVideoMetadata` with duration fallback for `HappyWan Video Prime` cost estimation; fixed blank Model Parameters labels (`p.label → p.name`) and short-gap duration clamping against `min: -1` (`TimelineGeneratePanel.tsx`, `src/models/timelineGenerate.ts`).
+  - **Editing Core & FPS Cadence**: fixed Adjustment Layer Inspector visibility, selection isolation, and `Delete`/`Backspace` removal; kept dragged overlays mounted in their original lane during cross-track vertical drag so WebKit/Tauri preserves pointer capture; stored explicit lane kind (`v1`/`overlay`/`audio`) in clipboard so Copy/Paste of post-gap V1 clips never lands on wrong tracks (`SequenceEditor.tsx`); fixed `inspectCadence` closest-rate matching (`src/models/timelineClock.ts`) so 30fps/24fps are not mis-suggested as 29.97/23.976.
+  - Added end-to-end regression suite `scripts/check-wave1-p0.ts` and handoff log `docs/AUDIT_REMEDIATION_HANDOFF.md`.
 
 ### 2.48.0 — 2026-12-24
 - **Background Batch AI Upscale, Pre-Flight Credit & Time Estimator, Model Picker & Live Progress Bar**:

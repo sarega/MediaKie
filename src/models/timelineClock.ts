@@ -24,7 +24,11 @@ export function inspectCadence(q:ProductionSequence,assets:ProductionAsset[]){
   const ranked=[...weights].sort((a,b)=>b[1]-a[1]);
   const dominant=ranked[0]?.[0];
   const suggested=!unknown && ranked.length && ranked[0][1]>(ranked[1]?.[1]??0)
-    ?timelineRates.find(rate=>Math.abs(rate-dominant)<.05):undefined;
+    ?timelineRates
+      .map(rate=>({rate,diff:Math.abs(rate-dominant)}))
+      .filter(item=>item.diff<.05)
+      .sort((a,b)=>a.diff-b.diff)[0]?.rate
+    :undefined;
   return {rates:ranked.map(([fps])=>fps),unknown,conforming,suggested};
 }
 

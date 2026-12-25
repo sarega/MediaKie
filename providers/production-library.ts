@@ -59,6 +59,7 @@ type Dependencies = {
   resolveFile: (url: string, id: string) => string | null;
   hideJobs: (id: string, logIds: string[]) => Promise<void>;
   inputReferences: () => Promise<any[]>;
+  fetchRemote?: (url: string) => Promise<{buffer: Buffer; contentType?: string}>;
 };
 
 function generationName(log:any, index:number, count:number) {
@@ -367,6 +368,141 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     if (error?.type === 'entity.too.large') return res.status(413).json({error:'Media exceeds the 250 MB import limit'});
     next(error);
   });
+  const detectImportMime = (buffer: Buffer, hintedMime?: string, extHint?: string): string | null => {
+    const cleanHint = hintedMime?.split(';')[0].trim().toLowerCase() || '';
+    const mappedHint = ({'image/jpg':'image/jpeg','audio/x-m4a':'audio/mp4','audio/wave':'audio/wav','audio/vnd.wave':'audio/wav'} as Record<string,string>)[cleanHint] || cleanHint;
+    if (mappedHint && formats[mappedHint] && validMedia(buffer, mappedHint)) return mappedHint;
+    const ext = (extHint || '').replace(/^\./, '').toLowerCase();
+    const byExt: Record<string, string> = {
+      png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif',
+      mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm',
+      mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', flac: 'audio/flac', m4a: 'audio/mp4',
+    };
+    if (byExt[ext] && validMedia(buffer, byExt[ext])) return byExt[ext];
+    for (const candidate of Object.keys(formats)) {
+      if (validMedia(buffer, candidate)) return candidate;
+    }
+    return null;
+  };
+  app.post('/api/projects/:projectId/assets/import-url', route(async (req, res, id) => {
+    const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+    if (!rawUrl) throw new LibraryError('Media URL is required');
+    const rawName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const safeName = (rawName || 'Imported media').slice(0, 200);
+    const rawRole = typeof req.body?.role === 'string' ? req.body.role.trim() : '';
+    const rawSource = req.body?.source === 'generated' ? 'generated' : 'imported';
+    const rawTags = Array.isArray(req.body?.tags)
+      ? [...new Set<string>(req.body.tags.filter((t: unknown): t is string => typeof t === 'string').map((t: string) => t.trim().slice(0, 40)).filter(Boolean))].slice(0, 12)
+      : [];
+
+    const existingProjectFile = localFile(rawUrl, id);
+    if (existingProjectFile) {
+      const stat = await fs.lstat(existingProjectFile).catch(() => null);
+      if (!stat?.isFile() || stat.isSymbolicLink()) throw new LibraryError('Local media file not found', 404);
+      res.json(await d.lock(id, async () => {
+        const data = await reconcile(id);
+        const existing = data.assets.find(a => a.url === rawUrl);
+        if (existing) {
+          const needsMeta = !existing.metadata?.width || (existing.kind === 'video' && !existing.metadata?.duration);
+          const refreshedMeta = needsMeta ? await metadata(existingProjectFile, existing.metadata?.mimeType).catch(() => existing.metadata) : existing.metadata;
+          const nextName = rawName ? safeName : existing.name;
+          const nextTags = rawTags.length ? [...new Set([...existing.tags, ...rawTags])].slice(0, 30) : existing.tags;
+          const changed = nextName !== existing.name || refreshedMeta !== existing.metadata || nextTags.length !== existing.tags.length;
+          if (!changed) return {...data, asset: existing};
+          const updated: ProductionAsset = {
+            ...existing,
+            name: nextName,
+            customName: existing.customName || Boolean(rawName && nextName !== existing.name),
+            tags: nextTags,
+            metadata: refreshedMeta,
+          };
+          const next = {...data, revision: data.revision + 1, assets: data.assets.map(a => a.id === existing.id ? updated : a)};
+          await write(id, next);
+          return {...next, asset: updated};
+        }
+        const head = Buffer.alloc(Math.min(64, stat.size));
+        const fh = await fs.open(existingProjectFile, 'r');
+        try { await fh.read(head, 0, head.length, 0); } finally { await fh.close(); }
+        const mime = detectImportMime(head, undefined, path.extname(existingProjectFile));
+        if (!mime || !formats[mime]) throw new LibraryError('Unsupported or invalid local media file');
+        const format = formats[mime];
+        const defaultRole = format.kind === 'video' ? 'video' : format.kind === 'audio' ? 'music' : 'other';
+        const role = (ASSET_ROLES as readonly string[]).includes(rawRole) ? (rawRole as ProductionAsset['role']) : defaultRole;
+        const asset: ProductionAsset = {
+          id: `a_${randomUUID()}`,
+          name: safeName,
+          kind: format.kind,
+          role,
+          tags: rawTags,
+          url: rawUrl,
+          source: rawSource,
+          createdAt: new Date().toISOString(),
+          metadata: await metadata(existingProjectFile, mime),
+        };
+        const next = {...data, revision: data.revision + 1, assets: [asset, ...data.assets]};
+        await write(id, next);
+        return {...next, asset};
+      }));
+      return;
+    }
+
+    let buffer: Buffer;
+    let hintedMime: string | undefined;
+    let extHint = '';
+    const otherLocal = d.resolveFile(rawUrl, id);
+    if (otherLocal) {
+      const stat = await fs.lstat(otherLocal).catch(() => null);
+      if (!stat?.isFile() || stat.isSymbolicLink()) throw new LibraryError('Local media file not found', 404);
+      if (stat.size > MAX_IMPORT_BYTES) throw new LibraryError('Media exceeds the 250 MB import limit', 413);
+      buffer = await fs.readFile(otherLocal);
+      extHint = path.extname(otherLocal);
+    } else if (/^https?:\/\//i.test(rawUrl)) {
+      if (!d.fetchRemote) throw new LibraryError('Remote media import is not configured', 501);
+      const fetched = await d.fetchRemote(rawUrl);
+      buffer = fetched.buffer;
+      hintedMime = fetched.contentType;
+      try { extHint = path.extname(new URL(rawUrl).pathname); } catch {}
+    } else {
+      throw new LibraryError('A valid local library or HTTP(S) media URL is required');
+    }
+
+    if (!buffer.length || buffer.length > MAX_IMPORT_BYTES) {
+      throw new LibraryError('Media exceeds the 250 MB import limit', 413);
+    }
+    const mime = detectImportMime(buffer, hintedMime, extHint);
+    if (!mime || !formats[mime]) {
+      throw new LibraryError('Unsupported or invalid media. Use PNG/JPEG/WebP/GIF, MP4/MOV/WebM or MP3/WAV/OGG/FLAC/M4A.');
+    }
+    const format = formats[mime];
+    const defaultRole = format.kind === 'video' ? 'video' : format.kind === 'audio' ? 'music' : 'other';
+    const role = (ASSET_ROLES as readonly string[]).includes(rawRole) ? (rawRole as ProductionAsset['role']) : defaultRole;
+
+    res.json(await d.lock(id, async () => {
+      const data = await reconcile(id);
+      const filename = `${randomUUID()}.${format.ext}`;
+      const file = path.join(d.libraryDir(id), filename);
+      try {
+        await fs.writeFile(file, buffer, {flag: 'wx'});
+        const asset: ProductionAsset = {
+          id: `a_${randomUUID()}`,
+          name: safeName,
+          kind: format.kind,
+          role,
+          tags: rawTags,
+          url: d.libraryUrl(id, filename),
+          source: rawSource,
+          createdAt: new Date().toISOString(),
+          metadata: await metadata(file, mime),
+        };
+        const next = {...data, revision: data.revision + 1, assets: [asset, ...data.assets]};
+        await write(id, next);
+        return {...next, asset};
+      } catch (error) {
+        await fs.unlink(file).catch(() => {});
+        throw error;
+      }
+    }));
+  }));
   app.post('/api/projects/:projectId/assets/:assetId/extract-audio', route(async (req, res, id) => {
     const assetId = String(req.params.assetId || '').trim();
     if (!assetId) throw new LibraryError('Asset ID required');
