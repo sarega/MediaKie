@@ -143,19 +143,27 @@ export function resolveTrackMentions(
   }
   if (byTrack.size === 0) return text;
 
-  // Match longest track names first so "@Pam Close" resolves before "@Pam"
-  const targets = [...byTrack.values()].sort((a, b) => b.trackLabel.length - a.trackLabel.length);
-  let out = text;
-  for (const target of targets) {
+  // Single-pass alternation sorted longest-first so "@Pam Close" matches before "@Pam"
+  // and resolved tags (e.g. "@Image1 (Pam)") are never re-replaced by another track named "Image1".
+  const variantMap = new Map<string, string>();
+  const allVariants: string[] = [];
+  for (const target of byTrack.values()) {
     const label = target.trackLabel;
-    // Allow matching exact label or underscore variant for multi-word track names (@Hotel Room or @Hotel_Room)
+    const replacement = `${target.tags.join(', ')} (${label})`;
     const variants = [label];
     if (label.includes(' ')) variants.push(label.replace(/\s+/g, '_'));
-    const replacement = `${target.tags.join(', ')} (${label})`;
-    for (const variant of variants) {
-      const pattern = new RegExp(`@${escapeRegExp(variant)}(?=$|[\\s,.;:!?()\\[\\]"'’])`, 'gi');
-      out = out.replace(pattern, replacement);
+    for (const v of variants) {
+      const k = v.toLowerCase();
+      if (!variantMap.has(k)) {
+        variantMap.set(k, replacement);
+        allVariants.push(v);
+      }
     }
   }
-  return out;
+  allVariants.sort((a, b) => b.length - a.length);
+  const pattern = new RegExp(
+    `@(${allVariants.map(escapeRegExp).join('|')})(?=$|[\\s,.;:!?()\\[\\]"'’])`,
+    'gi',
+  );
+  return text.replace(pattern, (match, group: string) => variantMap.get(group.toLowerCase()) ?? match);
 }

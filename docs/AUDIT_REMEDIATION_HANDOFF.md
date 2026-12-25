@@ -17,7 +17,7 @@
 |---|---|---|---|---|
 | **Wave 1** | **P0 (Critical / Blocker)** | แก้จุดพังทันทีและจุดเสียเครดิตฟรี (Upscale/Extend `/assets/import-url`, Export Fade/Alpha/NTSC, Shooting Submit/Pricing/Params, Editing Inspector/Drag/Copy-Paste/FPS Cadence) | ✅ **v2.51.0 — เสร็จสิ้น, Build `.app` & ตรวจผ่านแล้ว** | 2026-12-25 |
 | **Wave 2** | **P1 (High / Parity & Stability)** | แบ่งเป็น 3 Sub-waves: **2A** Export Reliability (✅ v2.52.0) · **2B** Effects & Native Metal Parity (✅ v2.53.0) · **2C** Editing & Shooting Stability (✅ v2.53.0) | ✅ **v2.52.0–v2.53.0 — เสร็จสิ้นครบทั้ง Wave 2, Build `.app` & ตรวจผ่านแล้ว** | 2026-12-25 |
-| **Wave 3** | **P2 (Hardening & CI Coverage)** | ผูกเทสต์ทั้งหมดเข้า `npm test`, เพิ่ม E2E Parity Tests, ล้าง Dead Code (`clypra`), ปรับปรุง 4K Keyframe `zoompan` | ⬜ **รอดำเนินการ** | — |
+| **Wave 3** | **P2 (Hardening & CI Coverage)** | ผูกเทสต์ทั้งหมดเข้า `npm test`, เพิ่ม E2E Parity Tests, ล้าง Dead Code (`clypra`), ปรับปรุง 4K Keyframe `zoompan`, Payload Inspector & Single-Pass `@TrackName` | ✅ **v2.54.0 — เสร็จสิ้น, Build `.app` & ตรวจผ่านแล้ว** | 2026-12-25 |
 
 ---
 
@@ -115,10 +115,16 @@
 
 ---
 
-## Wave 3 — P2: Hardening, Test Wiring & Cleanup ⬜ PENDING
+## Wave 3 — P2: Hardening, Test Wiring & Cleanup ✅ DONE & VERIFIED (`v2.54.0`, 2026-12-25)
 
-- [ ] ผูก `npm run check:sequence`, `scripts/check-clip-upscale.ts`, `scripts/check-shooting-b.ts`, `scripts/check-wave1-p0.ts` เข้า `npm test` ใน `package.json`
-- [ ] เพิ่ม Regression Tests สำหรับ Wave 2 (Stall watchdog, Clear cache recovery, ProRes LT `yuv422p10le`, Thai `/api/download`, Identity LUT 1D/3D, Adjustment Layer partial-clip + cache invalidation, `MacMonitor` pause→style, Track Lock `A1`, `sceneRules.ts`)
-- [ ] ล้าง Dead Code (`src/components/ClypraEditorHost.tsx`, `src/editor/clypra/*`, `VITE_USE_CLYPRA_EDITOR`)
-- [ ] ปรับ `keyframeTransformFilter` ให้ไม่ต้อง `pad=6*iw` ที่ 4K (แก้ปัญหา `zoompan` clamp `z <= 10` และ RAM spike)
-- [ ] ปรับ Payload JSON Inspector ให้แสดง wire JSON ใกล้เคียงจริงและซ่อน `__*` internal keys
+- [x] ผูก `scripts/check-clip-upscale.ts`, `scripts/check-shooting-b.ts` เข้า `npm run check:shooting` และเพิ่ม `npm run check:audit` (`check-wave1-p0`, `check-wave2a-export`, `check-wave2b-2c`, `check-wave3-hardening`) เข้าทั้ง `npm run check:sequence` และ `npm test` ใน `package.json`
+- [x] เพิ่ม Regression Tests สำหรับ Wave 3 (`scripts/check-wave3-hardening.ts`: `sceneRules.ts`, single-pass `resolveTrackMentions`, 3.0× keyframe export, dead-code removal check)
+- [x] ล้าง Dead Code (`src/components/ClypraEditorHost.tsx`, `src/editor/clypra/*`, `VITE_USE_CLYPRA_EDITOR` ใน `src/vite-env.d.ts`)
+- [x] ปรับ `keyframeTransformFilter` (`providers/production-export.ts`) ให้ใช้ `padMult = 1` เมื่อ `minS >= 1` (ไม่ชน clamp `z <= 10` และไม่ pad 23K×13K ที่ 4K) และจำกัด working width `<= 7680px` เมื่อซูมออก `< 1.0×`
+- [x] ปรับ Payload JSON Inspector (`TimelineGeneratePanel.tsx`, `ShootingDirectorPanel.tsx`) ให้แสดง wire `mapping.modelId`, ซ่อน `__*` internal keys, รวม multi-video duration ใน credit estimate, และแก้ `resolveTrackMentions` (`src/models/sceneRules.ts`) เป็น single-pass alternation ไม่ซ้อนทับชื่อแทร็ก
+- **ไฟล์ที่แก้/ลบ/เพิ่ม (Wave 3):** Modified: `package.json`, `src-tauri/Cargo.toml`, `README.md`, `providers/production-export.ts`, `src/models/sceneRules.ts`, `src/components/TimelineGeneratePanel.tsx`, `src/components/ShootingDirectorPanel.tsx`, `src/vite-env.d.ts`, `docs/AUDIT_REMEDIATION_HANDOFF.md` · Deleted: `src/components/ClypraEditorHost.tsx`, `src/editor/clypra/*` · Added: `scripts/check-wave3-hardening.ts`
+- **ผลเทสต์ยืนยัน:** `npm run lint` (0 errors), `npm run check:shooting` ✅, `npm run check:audit` ✅, `npm run desktop:build` ✅
+
+---
+
+> **สถานะรวมทั้ง 3 Waves:** ✅ **Wave 1 (`v2.51.0`) · Wave 2A (`v2.52.0`) · Wave 2B+2C (`v2.53.0`) · Wave 3 (`v2.54.0`) เสร็จสิ้นครบทุกชุด ตรวจเทสต์ผ่านทั้งหมด Build ลง `/Applications/Kai Media Studio.app` และ Push ขึ้น `origin/main` เรียบร้อยแล้ว**

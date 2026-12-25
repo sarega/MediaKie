@@ -8,7 +8,7 @@ import { timelineTimecode, type TimelineGap } from '../models/sequence';
 import type { ProductionAsset, ProductionSequence } from '../models/assets';
 import type { GenerationLog } from '../types';
 import type { ReferenceRegion, ReferenceTrack, ShootingDirectorState, ShootingPlan } from '../models/shooting';
-import { buildShootingSubmitParams, listShootingCapabilities, type ShootingModality } from '../models/shootingModels';
+import { buildShootingSubmitParams, listShootingCapabilities, resolveShootingRegistryModel, type ShootingModality } from '../models/shootingModels';
 import { compileShootingPlan } from '../models/shootingCompiler';
 import { summarizeCinemaSettings, type CinemaSettings } from '../models/cinemaPresets';
 import { CinemaPresetPicker } from './CinemaPresetPicker';
@@ -1172,9 +1172,20 @@ export function ShootingDirectorPanel({
                   for (const [k, v] of Object.entries(rawParams)) {
                     if (!k.startsWith('__') && v !== undefined && v !== '') cleanInput[k] = v;
                   }
+                  const regModel = (() => {
+                    try {
+                      return resolveShootingRegistryModel(compiled.capability, compiled.payload);
+                    } catch {
+                      return null;
+                    }
+                  })();
+                  const wireModelId =
+                    regModel?.mappings?.find((m) => m.provider === 'kie')?.modelId ||
+                    regModel?.id ||
+                    compiled.capability.registryModelId;
                   return {
                     endpoint: 'POST /api/v1/jobs/createTask',
-                    model: compiled.capability.registryModelId,
+                    model: wireModelId,
                     input: cleanInput,
                   };
                 })(),

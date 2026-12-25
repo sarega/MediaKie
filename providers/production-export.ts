@@ -350,7 +350,9 @@ export function installProductionExport(app:Express,d:Dependencies) {
       const sorted=[...keyframes].sort((a,b)=>a.time-b.time);
       if(!sorted.length)return '';
       const minS=Math.max(0.25,Math.min(...sorted.map(k=>k.scale)));
-      const padMult=minS<0.55?6:4;
+      // Use minimal padding: 1x when never zooming out (<1x), else minimal integer multiplier capped at 4x.
+      // Cap padded buffer width to <= 7680px so 4K keyframe exports never allocate 23K×13K (~850 MB/frame) buffers.
+      const padMult=minS>=1?1:Math.min(4,Math.max(2,Math.ceil(1/minS)));
       const piecewise=(getValue:(k:TransformKeyframe)=>number)=>{
         if(sorted.length===1)return getValue(sorted[0]).toFixed(5);
         const last=sorted[sorted.length-1];
@@ -367,7 +369,13 @@ export function installProductionExport(app:Express,d:Dependencies) {
       const sExpr=piecewise(k=>k.scale);
       const xExpr=piecewise(k=>k.x/100);
       const yExpr=piecewise(k=>k.y/100);
-      return `,pad=${padMult}*iw:${padMult}*ih:(ow-iw)/2:(oh-ih)/2:black,zoompan=z='${padMult}*(${sExpr})':x='max(0,min(iw-iw/zoom,iw/2-(iw/zoom)/2-(${xExpr})*(iw/zoom)))':y='max(0,min(ih-ih/zoom,ih/2-(ih/zoom)/2-(${yExpr})*(ih/zoom)))':d=1:s=${w}x${h}:fps=${fpsFfmpegString(fps)}`;
+      const maxPaddedW=7680;
+      const preScale=padMult>1&&w*padMult>maxPaddedW
+        ?`,scale=${even(Math.floor(maxPaddedW/padMult))}:${even(Math.floor((maxPaddedW/padMult)*h/w))}`
+        :'';
+      const padStep=padMult>1?`,pad=${padMult}*iw:${padMult}*ih:(ow-iw)/2:(oh-ih)/2:black`:'';
+      const zExpr=padMult>1?`${padMult}*(${sExpr})`:`(${sExpr})`;
+      return `${preScale}${padStep},zoompan=z='${zExpr}':x='max(0,min(iw-iw/zoom,iw/2-(iw/zoom)/2-(${xExpr})*(iw/zoom)))':y='max(0,min(ih-ih/zoom,ih/2-(ih/zoom)/2-(${yExpr})*(ih/zoom)))':d=1:s=${w}x${h}:fps=${fpsFfmpegString(fps)}`;
     };
     const frame=async(index:number,tail:boolean,scale=1)=>{
       const clip=q.clips[index], file=files.get(clip.assetId)!;

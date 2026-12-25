@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.53.0`
+Current version: `2.54.0`
 
 ## What is included
 
@@ -130,6 +130,13 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.54.0 — 2026-12-25
+- **Audit Remediation Wave 3 (Hardening, Test Wiring & Dead-Code Cleanup — Full Audit Complete)**:
+  - **4K Keyframe `zoompan` Optimization** (`providers/production-export.ts`): eliminated unnecessary `4×`/`6×` padding when keyframes never zoom out below `1.0×` (1× memory footprint at 4K and full `1.0×–3.0×` zoom range without hitting FFmpeg `zoompan`'s `z <= 10` clamp), and capped padded working buffers to `<= 7680px` width when zooming out (`scale < 1.0`).
+  - **Payload JSON Inspector & Single-Pass `@TrackName` Mentions** (`TimelineGeneratePanel.tsx`, `ShootingDirectorPanel.tsx`, `src/models/sceneRules.ts`): stripped internal `__*` keys from Fit Gap Payload JSON Inspector and summed multi-video durations for credit estimation; displayed resolved Kie wire `mapping.modelId` in Shoot Refs Payload Inspector; converted `resolveTrackMentions` to single-pass regex alternation so colliding track names never double-replace.
+  - **Dead-Code Removal & CI Test Wiring** (`package.json`, `src/vite-env.d.ts`): removed unused `ClypraEditorHost.tsx` and `src/editor/clypra/*` (~414 lines); wired `check-shooting-b.ts`, `check-clip-upscale.ts`, and `npm run check:audit` (`check-wave1-p0`, `check-wave2a-export`, `check-wave2b-2c`, `check-wave3-hardening`) into `npm run check:shooting`, `npm run check:sequence`, and `npm test`.
+  - Updated `docs/AUDIT_REMEDIATION_HANDOFF.md` marking all 3 Waves complete.
 
 ### 2.53.0 — 2026-12-25
 - **Audit Remediation Wave 2B & 2C (Effects & Native Metal Preview Parity + Editing & Shooting Stability)**:

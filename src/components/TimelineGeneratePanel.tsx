@@ -517,19 +517,21 @@ export function TimelineGeneratePanel({
 
   const previewCost = useMemo(() => {
     if (!model || !previewParams) return null;
-    return estimateCost(model, 'kie', previewParams, selectedVideos[0]?.duration ? 'video' : undefined, selectedVideos[0]?.duration);
+    const totalVideoDur = selectedVideos.reduce((sum, v) => sum + (v.duration || 0), 0);
+    return estimateCost(model, 'kie', previewParams, totalVideoDur > 0 ? 'video' : undefined, totalVideoDur > 0 ? totalVideoDur : undefined);
   }, [model, previewParams, selectedVideos]);
 
   const previewApiPayload = useMemo(() => {
     if (!model || !previewParams) return null;
     const kieModelId = model.mappings?.find(m => m.provider === 'kie')?.modelId || model.id;
+    const cleanInput: Record<string, unknown> = { prompt: effectivePrompt };
+    for (const [k, v] of Object.entries(previewParams)) {
+      if (!k.startsWith('__') && v !== undefined && v !== '') cleanInput[k] = v;
+    }
     return {
       endpoint: 'POST /api/v1/jobs/createTask',
       model: kieModelId,
-      input: {
-        prompt: effectivePrompt,
-        ...previewParams,
-      },
+      input: cleanInput,
     };
   }, [model, previewParams, effectivePrompt]);
 
