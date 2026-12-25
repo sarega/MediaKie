@@ -121,7 +121,7 @@ console.log('Phase 3 color presets, CSS/FFmpeg filter builders and split color p
 const mot={id:'m1',assetId:'red',start:0,end:2,volume:1,motion:'zoom-in' as const};
 assert.equal(clipMotionTransformAt(mot,0,2).scale,1);
 assert.ok(clipMotionTransformAt(mot,2,2).scale>1.15,'zoom-in interpolates scale up to ~1.16');
-assert.ok(clipMotionTransformAt({...mot,motion:'pan-left'},2,2).x<-5,'pan-left shifts x negative over duration');
+assert.ok(clipMotionTransformAt({...mot,motion:'pan-left'},2,2).x>5,'pan-left moves camera left (image shifts +x, matching Native Metal & FFmpeg Export)');
 const titlesFixture=[
   {id:'t1',text:'สวัสดี MV',offset:1,duration:3,style:'lyric-pill' as const,fadeIn:0.5,fadeOut:0.5},
   {id:'t0',text:'Opening',offset:0,duration:1,style:'center-title' as const},

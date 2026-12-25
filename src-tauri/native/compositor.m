@@ -317,7 +317,9 @@ static CIImage *blendImage(CIImage *canvas, CIImage *im, NSDictionary *clip, NSD
         }];
     }
     if (blur > 0) {
-        im = [[im imageByClampingToExtent] imageByApplyingGaussianBlurWithSigma:blur];
+        CGRect preBlurExtent = CGRectIsInfinite(im.extent) ? frame : CGRectIntersection(im.extent, frame);
+        if (CGRectIsEmpty(preBlurExtent)) preBlurExtent = frame;
+        im = [[[im imageByClampingToExtent] imageByApplyingGaussianBlurWithSigma:blur] imageByCroppingToRect:preBlurExtent];
     }
     if (sharpen > 0) {
         im = [im imageByApplyingFilter:@"CISharpenLuminance" withInputParameters:@{
@@ -491,6 +493,7 @@ double mk_gpu_frame_ms(void) { return atomic_load(&lastGpuFrameMs); }
     if (!rendered) return nil;
     NSUInteger bytes = (NSUInteger)(size.width * size.height * 4.0);
     if (titleCache.count >= 64 || cacheBytes + bytes > 128u * 1024u * 1024u) {
+        [imageCache removeAllObjects];
         [titleCache removeAllObjects];
         cacheBytes = 0;
     }
@@ -634,7 +637,11 @@ BOOL mkApplyGains(AVPlayerItem *item, NSArray *gains) {
         double in = fmax([s[@"fadeIn"] doubleValue], [s[@"incoming"] doubleValue]);
         double out = fmax([s[@"fadeOut"] doubleValue], [s[@"outgoing"] doubleValue]);
         float gain = gains ? [gains[[row[@"index"] unsignedIntegerValue]] floatValue] : [s[@"gain"] floatValue];
-        if (in + out > span + 0.00001) return NO;
+        if (in + out > span && in + out > 0) {
+            double k = span / (in + out);
+            in *= k;
+            out *= k;
+        }
         if (in > 0) [p setVolumeRampFromStartVolume:0 toEndVolume:gain timeRange:CMTimeRangeMake(offset, mkTime(in))];
         else [p setVolume:gain atTime:offset];
         if (out > 0) [p setVolumeRampFromStartVolume:gain toEndVolume:0 timeRange:CMTimeRangeMake(CMTimeAdd(offset, mkTime(span - out)), mkTime(out))];

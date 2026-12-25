@@ -3,14 +3,18 @@ import type {SequenceAudio} from '../models/assets';
 import {clipFadeRange} from '../models/clipControls';
 
 type Edge='fadeIn'|'fadeOut';
+function audioTimelineSpan(clip:SequenceAudio){
+  const speed=Number.isFinite(clip.speed)&&clip.speed!>0?clip.speed!:1;
+  return Math.max(0.01,(clip.end-clip.start)/speed);
+}
 export function audioFadeLimit(clip:SequenceAudio){
-  return Math.min(clipFadeRange.max,Math.floor((clip.end-clip.start)*1000+1e-6)/1000);
+  return Math.min(clipFadeRange.max,Math.floor(audioTimelineSpan(clip)*1000+1e-6)/1000);
 }
 
 export function AudioFades({clip,left,width,selected,apply}:{clip:SequenceAudio;left:number;width:number;selected:boolean;apply:(changes:Partial<SequenceAudio>)=>void}){
   const drag=useRef<{edge:Edge;x:number;initial:number;value:number}|null>(null);
   const [draft,setDraft]=useState<{edge:Edge;value:number}|null>(null);
-  const span=clip.end-clip.start;
+  const span=audioTimelineSpan(clip);
   const max=audioFadeLimit(clip);
   const clamp=(v:number)=>Math.min(max,Math.max(0,Math.round(v*1000)/1000));
   const value=(edge:Edge)=>draft?.edge===edge?draft.value:Math.min(span,clip[edge]??0);

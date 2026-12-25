@@ -298,7 +298,7 @@ export function insertExtendedClipAfter(
 
   const nextAudio = sequence.audio.map((a) => {
     if (a.offset < insertAtSec - eps) return a;
-    const key = `A${audioTrackIndex(a)}`;
+    const key = `A${audioTrackIndex(a) + 1}`;
     if (a.locked || isTrackLocked(key, sequence.trackStates)) return a;
     movedDownstream++;
     return { ...a, offset: Math.round((a.offset + safeDur) * fps) / fps };

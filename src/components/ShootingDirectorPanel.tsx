@@ -243,7 +243,7 @@ export function ShootingDirectorPanel({
 
   useEffect(() => {
     if (!logs.length || !store.jobs.length) return;
-    const nextJobs = reconcileTakeJobs(store.jobs, logs, assets);
+    const nextJobs = reconcileTakeJobs(store.jobs, logs, assets, 15_000);
     const changed = nextJobs.some((j, i) => j !== store.jobs[i]);
     if (changed) {
       const next = { ...store, jobs: nextJobs };
@@ -1264,11 +1264,22 @@ export function ShootingDirectorPanel({
                             assets,
                             sequenceId,
                             ratio: sequence.ratio,
-                            resolution: sequence.resolution,
+                            resolution: resolution || sequence.resolution,
                           },
                         });
+                        setModality(retake.plan.capability.modality);
                         setModelId(retake.plan.capability.logicalId);
                         setDirectionText(snap.directionText);
+                        setPromptOverride(null);
+                        setExcludedIds(
+                          snap.manifest.filter((m) => m.status === 'excluded').map((m) => m.assetId),
+                        );
+                        const snapSpanSec = Math.max(
+                          1,
+                          Math.round(((snap.requestRange[1] - snap.requestRange[0]) / Math.max(1, snap.fps)) * 10) / 10,
+                        );
+                        setSpanSec(snapSpanSec);
+                        onSeek?.(snap.anchorFrame / Math.max(1, snap.fps));
                         setParentTakeId(snap.snapshotId);
                       }}
                     >

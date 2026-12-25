@@ -218,7 +218,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     }
   };
   useEffect(()=>{const handler=(e:BeforeUnloadEvent)=>{if(dirty){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',handler);return()=>window.removeEventListener('beforeunload',handler);},[dirty]);
-  const change = (next:StudioData) => {++editCounter.current;dirtyRef.current=true;setStudio(next);setDirty(true);setStatus('Unsaved changes');};
+  const change = (next:StudioData | ((prev:StudioData)=>StudioData)) => {++editCounter.current;dirtyRef.current=true;setStudio(prev=>typeof next==='function'?next(prev):next);setDirty(true);setStatus('Unsaved changes');};
   const save = async () => {
     if(!data)throw new Error('Load a project first');
     const edit=editCounter.current;
@@ -246,9 +246,14 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     if(running.current)return;running.current=true;++loadCounter.current;setBusy(true);setError('');
     try{await task();}catch(e:any){if(alive.current){setError(e.message);if(dirtyRef.current)setStatus('Not saved · draft retained');}}finally{running.current=false;if(alive.current)setBusy(false);}
   };
+  const autoSaveInFlight = useRef(false);
   useEffect(()=>{
     if(!editOnly||!dirty||!data||error)return;
-    const timer=setTimeout(()=>void act(save),1500);
+    const timer=setTimeout(()=>{
+      if(running.current||autoSaveInFlight.current)return;
+      autoSaveInFlight.current=true;
+      void save().catch((e:any)=>{if(alive.current){setError(e.message);if(dirtyRef.current)setStatus('Not saved · draft retained');}}).finally(()=>{autoSaveInFlight.current=false;});
+    },1500);
     return()=>clearTimeout(timer);
   },[editOnly,dirty,studio,data?.revision,error]);
   const [lowResPrompt,setLowResPrompt]=useState<{delivery:boolean;profile:string;items:LowResClipEntry[]}|null>(null);
@@ -929,8 +934,8 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     </>}
     </div>}
 
-    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><SequenceEditor startShooting={startShooting} editorActive={active} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy} externalSelection={externalSelection} exporting={exportJob?.status==='rendering'} projectId={projectId} revision={data.revision} assets={assets} sequence={studio.sequence} logs={logs} onGenerate={onGenerate}
-      onChange={sequence=>change({...studio,sequence})}
+    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><SequenceEditor startShooting={startShooting} editorActive={active} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy} externalSelection={externalSelection} exporting={exportJob?.status==='rendering'} projectId={projectId} sequenceId={activeSequence.id} revision={data.revision} assets={assets} sequence={studio.sequence} logs={logs} onGenerate={onGenerate}
+      onChange={sequence=>change(prev=>({...prev,sequence}))}
       onAssetsChanged={onSharedAttached}
       onFlushSave={flushSaveBeforeLibraryEdit}
       onHistoryChanged={onHistoryChanged}

@@ -108,6 +108,7 @@ type Props = {
   startShooting?:boolean;
   sheets?:ProductionStudio['referenceSheets'];
   projectId:string;
+  sequenceId?:string;
   revision:number;
   assets: ProductionAsset[];
   sequence: Sequence;
@@ -129,7 +130,7 @@ const field = 'rounded-lg border border-neutral-700/80 bg-neutral-950 px-2 py-1.
 const button = 'inline-flex items-center justify-center gap-1 rounded-lg border border-neutral-700/80 bg-neutral-900/90 px-2 py-1.5 text-xs text-neutral-200 hover:bg-neutral-800 disabled:opacity-40';
 const iconBtn = 'inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-300 hover:bg-neutral-800 hover:text-white disabled:opacity-35';
 
-export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],projectId,revision,assets,sequence,onChange,onAssetsChanged,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive=true,externalSelection=null,headerSlot,logs=[],onGenerate}:Props) {
+export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],projectId,sequenceId,revision,assets,sequence,onChange,onAssetsChanged,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive=true,externalSelection=null,headerSlot,logs=[],onGenerate}:Props) {
   const [libraryOpen,setLibraryOpen]=useState(()=>{try{return localStorage.getItem('mediakie-editor-library-collapsed')!=='1';}catch{return true;}});
   const [outputOpen,setOutputOpen]=useState(false);
   const [moreOpen,setMoreOpen]=useState(false);
@@ -239,6 +240,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const latestSequenceRef=useRef(sequence);
   latestSequenceRef.current=sequence;
   const latestCommitRef=useRef<(next:Sequence)=>boolean>(()=>false);
+  const lastCommitMetaRef=useRef<{at:number;structKey:string}>({at:0,structKey:''});
   const handledUpscaleRequests=useRef(new Set<string>());
   const dispatchUpscaleRequest=async(assetUrl:string,kind:'video'|'image',modelId:string,target:UpscaleTargetResolution,requestId:string)=>{
     if(!onGenerate)throw new Error('Generation handler unavailable');
@@ -603,8 +605,15 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           return;
         }
         const nextScale = Math.min(2.5, Math.max(1, +((prevClip.scale ?? 1) * data.applyScale).toFixed(4)));
-        const nextClips = sequence.clips.map((c) => (c.id === prevClip.id ? { ...c, scale: nextScale } : c));
-        commit({ ...sequence, clips: nextClips });
+        const curSeq = latestSequenceRef.current;
+        const nextClips = curSeq.clips.map((c) =>
+          c.id === prevClip.id
+            ? { ...c, scale: nextScale }
+            : c.id === currClip.id
+              ? { ...c, matchPrevious: false }
+              : c,
+        );
+        latestCommitRef.current({ ...curSeq, clips: nextClips });
         setSeamMatchNote(`Zoomed Prev Clip (#${clipIndex}) IN → ${(nextScale * 100).toFixed(1)}% to match Clip #${clipIndex + 1} (no black borders, ${data.improvementPct}% tighter).`);
       } else {
         if (currClip.locked) {
@@ -612,8 +621,11 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           return;
         }
         const nextScale = Math.min(2.5, Math.max(1, +((currClip.scale ?? 1) * data.applyScale).toFixed(4)));
-        const nextClips = sequence.clips.map((c) => (c.id === currClip.id ? { ...c, scale: nextScale } : c));
-        commit({ ...sequence, clips: nextClips });
+        const curSeq = latestSequenceRef.current;
+        const nextClips = curSeq.clips.map((c) =>
+          c.id === currClip.id ? { ...c, scale: nextScale, matchPrevious: false } : c,
+        );
+        latestCommitRef.current({ ...curSeq, clips: nextClips });
         setSeamMatchNote(`Zoomed This Clip (#${clipIndex + 1}) IN → ${(nextScale * 100).toFixed(1)}% to match Clip #${clipIndex} (${data.improvementPct}% tighter).`);
       }
     } catch (e: any) {
@@ -1126,7 +1138,9 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const timelineFrame=sequenceFrameAt(sequence.clips,playhead,sequence.fps);
   const timelineAsset=assets.find(a=>a.id===timelineFrame?.clip.assetId);
   const shootingCaptureSource=React.useMemo(()=>{
-    if(timelineAsset?.kind==='video'&&timelineFrame){
+    const v1End=sequenceDuration(sequence.clips,sequence.fps);
+    const pastV1End=v1End>0&&playhead>=v1End-0.5/sequence.fps;
+    if(!pastV1End&&timelineAsset?.kind==='video'&&timelineFrame){
       return {asset:timelineAsset,sourceTime:timelineFrame.sourceTime,isLastFrame:false};
     }
     const layout=sequenceLayout(sequence.clips,sequence.fps);
@@ -1141,7 +1155,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     if(!asset||asset.kind!=='video')return null;
     const assetDur=asset.metadata?.duration;
     const isUntrimmedTail=Boolean(assetDur&&assetDur>0.2&&candidate.clip.end>=assetDur-0.08);
-    return {asset,sourceTime:Math.max(candidate.clip.start,candidate.clip.end-0.04),isLastFrame:true,exactLastFrame:isUntrimmedTail};
+    return {asset,sourceTime:Math.max(candidate.clip.start,candidate.clip.end-1/sequence.fps),isLastFrame:true,exactLastFrame:isUntrimmedTail};
   },[timelineAsset,timelineFrame,sequence.clips,sequence.fps,playhead,assets]);
   const directorProgramAudible = !directorProgramMuted && !timelineFrame?.clip.muted && isTrackAudible('V1', sequence.trackStates);
   const lastDirectorClipRef = useRef<{ clipId: string; playing: boolean }>({ clipId: '', playing: false });
@@ -1190,7 +1204,13 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   useEffect(()=>{
     setNativeProxyFailure(null);setAudioFallback('');resumeFallback.current=false;
   },[projectId,nativeOverride,signature]);
-  const directPlan=React.useMemo(()=>desktop?directPlaybackPlan(picture,assets,useNative):{layers:[],fallback:''},[desktop,picture,assets,useNative]);
+  const previewPicture=React.useMemo(
+    ()=>bypassColorPreview
+      ?{...picture,clips:picture.clips.map(c=>({...c,color:undefined})),overlays:picture.overlays?.map(o=>({...o,color:undefined})),adjustments:[]}
+      :picture,
+    [picture,bypassColorPreview],
+  );
+  const directPlan=React.useMemo(()=>desktop?directPlaybackPlan(previewPicture,assets,useNative):{layers:[],fallback:''},[desktop,previewPicture,assets,useNative]);
   const liveEligible=desktop&&directEnabled&&(!!directPlan.layers.length||Boolean(picture.titles?.length))&&!directPlan.fallback&&!directFailure;
   // Native audio parameters stay independent from picture routing.
   const matched=useLiveMatches(directPlan.layers,sequence,timelineFrame?.clip.id,projectId,revision,liveEligible&&editorActive&&!shooting);
@@ -1344,7 +1364,15 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     const lockedOverlayBlocked=(sequence.overlays||[]).some(c=>c.locked&&!(next.overlays||[]).some(n=>n.id===c.id&&JSON.stringify({...n,locked:false})===JSON.stringify({...c,locked:false})));
     if(!preservesLockedClips(sequence.clips,next.clips,sequence.fps,next.fps)||sequence.audio.some(c=>c.locked&&!next.audio.some(n=>n.id===c.id&&JSON.stringify({...n,locked:false})===JSON.stringify({...c,locked:false})))||lockedOverlayBlocked){setEditNotice('Unlock the affected clip first. This edit would change or move a locked clip.');return false;}
     setEditNotice('');
-    history.current.past=[...history.current.past.slice(-49),structuredClone(sequence)];history.current.future=[];
+    const nowMs=Date.now();
+    const structKey=(s:Sequence)=>`${s.clips.map(c=>c.id).join(',')}|${(s.overlays||[]).map(c=>c.id).join(',')}|${s.audio.map(c=>c.id).join(',')}|${(s.titles||[]).map(c=>c.id).join(',')}|${(s.adjustments||[]).map(c=>c.id).join(',')}`;
+    const sameStructure=structKey(sequence)===structKey(next);
+    const shouldCoalesce=sameStructure&&history.current.past.length>0&&nowMs-lastCommitMetaRef.current.at<350&&lastCommitMetaRef.current.structKey===structKey(next);
+    if(!shouldCoalesce){
+      history.current.past=[...history.current.past.slice(-49),structuredClone(sequence)];
+    }
+    history.current.future=[];
+    lastCommitMetaRef.current={at:nowMs,structKey:structKey(next)};
     recordedSequence.current=JSON.stringify(next);
     setHistoryVersion(v=>v+1);onChange(next);return true;
   };
@@ -1510,7 +1538,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     attach:id=>{const item=sharedAssets.find(a=>a.id===id);return item?attachSharedAsset(item):Promise.resolve(null);},
     director:{
       projectId,
-      sequenceId:projectId,
+      sequenceId:sequenceId||projectId,
       sequence,
       logs,
       onGenerate,
@@ -1962,7 +1990,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       setEditNotice(nextColor ? 'Applied color grade to all unlocked V1 clips.' : 'Cleared color grade on all unlocked V1 clips.');
     }
   };
-  const toggleTrackState = (trackKey: string, key: 'muted' | 'solo') => {
+  const toggleTrackState = (trackKey: string, key: 'muted' | 'solo' | 'locked') => {
     const current = sequence.trackStates?.[trackKey] || {};
     const nextState = { ...current, [key]: !current[key] };
     commit({ ...sequence, trackStates: { ...(sequence.trackStates || {}), [trackKey]: nextState } });
@@ -3612,7 +3640,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         <div className="flex items-center gap-2">
           {!previewFullscreen&&(shooting?<span className="text-teal-300">Guides</span>:<button type="button" className={`${button} h-7 px-1.5 ${previewMode==='source'?'border-amber-500/40 bg-amber-500/15 text-amber-200':''}`} aria-label={previewMode==='source'?'Back to timeline':'View source'} title={previewMode==='source'?'Back to timeline':'View source'} onClick={()=>{player.current?.pause();setLibraryPreview(null);setPreviewMode(previewMode==='source'?'timeline':'source');}}><Film size={13}/><span className="hidden sm:inline">{previewMode==='source'?'Timeline':'Source'}</span></button>)}
           {!previewFullscreen&&!shooting&&(timelineFrame||overlayFrame)&&previewMode==='timeline'&&!libraryPreview&&<button type="button" aria-label="Transform on canvas" aria-pressed={canvasEditMode} onClick={()=>{const tgt=overlayFrame?.clip||timelineFrame?.clip;if(tgt)select(tgt.id);setCanvasEditMode(v=>!v);}} className={`${button} h-7 w-7 p-0 ${canvasEditMode?'border-violet-400 bg-violet-500/25 text-violet-100':''}`} title="Drag, resize and keyframe clip directly on canvas"><Move size={13}/></button>}
-          <output aria-label="Playhead time" className="font-mono text-xs tabular-nums text-violet-200">{timelineTimecode(playhead,sequence.fps)} <span className="text-neutral-500">/</span> {timelineTimecode(duration,sequence.fps)}<span className="sr-only"> · {playhead.toFixed(3)} s</span></output>
+          <output aria-label="Playhead time" className="font-mono text-xs tabular-nums text-violet-200">{timelineTimecode(playhead,sequence.fps,sequence.dropFrame)} <span className="text-neutral-500">/</span> {timelineTimecode(duration,sequence.fps,sequence.dropFrame)}<span className="sr-only"> · {playhead.toFixed(3)} s</span></output>
         </div>
         <div className="flex items-center gap-1.5">
           <button type="button" className={button} aria-label="Previous frame" aria-keyshortcuts="ArrowLeft" title="Previous frame (←)" onClick={()=>{player.current?.pause();seek(playhead-1/sequence.fps,true);}}>−1</button>
@@ -3660,7 +3688,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       {previewError&&<p role="alert" className="shrink-0 text-xs text-red-300">{previewError}</p>}
     </section>
 
-    {!previewFullscreen&&showInspector&&!panelLayout.stacked&&<EditorPanelDivider label="Resize Clip Inspector" orientation="vertical" direction={-1} value={panelLayout.inspectorWidth} min={editorInspectorMin} max={panelLayout.maxInspector} onChange={value=>{setPanelPrefs(current=>readEditorLayout({...current,inspectorWidth:value,libraryWidth:panelLayout.libraryWidth||current.inspectorWidth}));}} onReset={()=>resetPanel('inspectorWidth')}/>}
+    {!previewFullscreen&&showInspector&&!panelLayout.stacked&&<EditorPanelDivider label="Resize Clip Inspector" orientation="vertical" direction={-1} value={panelLayout.inspectorWidth} min={editorInspectorMin} max={panelLayout.maxInspector} onChange={value=>{setPanelPrefs(current=>readEditorLayout({...current,inspectorWidth:value,libraryWidth:panelLayout.libraryWidth||current.libraryWidth}));}} onReset={()=>resetPanel('inspectorWidth')}/>}
     {!previewFullscreen&&showInspector&&<div data-testid="editor-inspector-panel" className="min-h-0 min-w-0 shrink-0" style={panelLayout.stacked?{height:Math.min(300,panelLayout.upperHeight)}:{width:panelLayout.inspectorWidth}}>
       {shooting?refs.inspector:libraryPreview?<aside aria-label="Source details" className="studio-scroll h-full min-h-0 space-y-2.5 overflow-y-auto rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3"><h3 className="truncate text-sm font-semibold text-neutral-100">{libraryPreview.name}</h3>{sourceDetails}<div className="border-t border-neutral-800 pt-2"><button type="button" disabled={binBusy} onClick={()=>{if('originProjectId' in libraryPreview){void attachSharedAsset(libraryPreview as SharedAsset).then(a=>{if(a&&!sessionIds.has(a.id))toggleSessionAsset(a);});}else toggleSessionAsset(libraryPreview);}} className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs font-medium text-red-200 hover:bg-red-500/20 disabled:opacity-40">{sessionIds.has(libraryPreview.id)?<><Trash2 size={12}/>Remove from session bin</>:<><Plus size={12}/>Add to session bin</>}</button>{timelineAssetIds.has(libraryPreview.id)&&<p className="mt-1 text-[11px] text-emerald-300">Timeline clips stay in place.</p>}</div></aside>:inspectorOpen&&(rightPanelMode==='ai-gen'?<TimelineGeneratePanel projectId={projectId} assets={assets} sequence={sequence} playhead={playhead} selectedGap={selectedGap} onClearGap={()=>setSelectedGapId(null)} jobs={aiGenJobs} canGenerate={Boolean(onGenerate)} onSeek={t=>{player.current?.pause();seek(t,true);}} onDismissJob={id=>setAiGenJobs(old=>old.filter(j=>j.requestId!==id))} onInsertJob={handleInsertAiGenJob} onSubmitJob={handleSubmitAiGenJob} sceneRules={plan.directorState?.sceneRules} onChangeSceneRules={updateSequenceSceneRules} onSwitchToInspector={()=>setRightPanelMode('inspector')} onClose={()=>setRightPanelMode('inspector')}/>:(adjustmentInspector||titleInspector||inspector))}
     </div>}
@@ -3848,6 +3876,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
               <div className="flex items-center gap-1" onDoubleClick={e=>e.stopPropagation()}>
                 <button type="button" aria-label={`Mute ${key} track`} aria-pressed={!!st?.muted} onClick={()=>toggleTrackState(key,'muted')} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${st?.muted?'bg-rose-500/30 text-rose-200 ring-1 ring-rose-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>M</button>
                 <button type="button" aria-label={`Solo ${key} track`} aria-pressed={!!st?.solo} onClick={()=>toggleTrackState(key,'solo')} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${st?.solo?'bg-amber-500/30 text-amber-200 ring-1 ring-amber-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>S</button>
+                <button type="button" aria-label={`Lock ${key} track`} aria-pressed={!!st?.locked} title={st?.locked?`Unlock ${key} track`:`Lock ${key} track`} onClick={()=>toggleTrackState(key,'locked')} className={`rounded px-1 py-0.5 text-[10px] ${st?.locked?'bg-sky-500/30 text-sky-200 ring-1 ring-sky-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>{st?.locked?'🔒':'🔓'}</button>
               </div>
             </div>;
           })}
@@ -3859,6 +3888,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
             <div className="flex items-center gap-1" onDoubleClick={e=>e.stopPropagation()}>
               <button type="button" aria-label="Mute V1 track" aria-pressed={!!sequence.trackStates?.['V1']?.muted} onClick={()=>toggleTrackState('V1','muted')} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${sequence.trackStates?.['V1']?.muted?'bg-rose-500/30 text-rose-200 ring-1 ring-rose-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>M</button>
               <button type="button" aria-label="Solo V1 track" aria-pressed={!!sequence.trackStates?.['V1']?.solo} onClick={()=>toggleTrackState('V1','solo')} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${sequence.trackStates?.['V1']?.solo?'bg-amber-500/30 text-amber-200 ring-1 ring-amber-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>S</button>
+              <button type="button" aria-label="Lock V1 track" aria-pressed={!!sequence.trackStates?.['V1']?.locked} title={sequence.trackStates?.['V1']?.locked?'Unlock V1 track':'Lock V1 track'} onClick={()=>toggleTrackState('V1','locked')} className={`rounded px-1 py-0.5 text-[10px] ${sequence.trackStates?.['V1']?.locked?'bg-sky-500/30 text-sky-200 ring-1 ring-sky-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>{sequence.trackStates?.['V1']?.locked?'🔒':'🔓'}</button>
             </div>
           </div>
           {Array.from({length:underlayTracks},(_,i)=>-(i+1)).map(trackIdx=>{
@@ -3872,6 +3902,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
               <div className="flex items-center gap-1" onDoubleClick={e=>e.stopPropagation()}>
                 <button type="button" aria-label={`Mute ${key} track`} aria-pressed={!!st?.muted} onClick={()=>toggleTrackState(key,'muted')} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${st?.muted?'bg-rose-500/30 text-rose-200 ring-1 ring-rose-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>M</button>
                 <button type="button" aria-label={`Solo ${key} track`} aria-pressed={!!st?.solo} onClick={()=>toggleTrackState(key,'solo')} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${st?.solo?'bg-amber-500/30 text-amber-200 ring-1 ring-amber-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>S</button>
+                <button type="button" aria-label={`Lock ${key} track`} aria-pressed={!!st?.locked} title={st?.locked?`Unlock ${key} track`:`Lock ${key} track`} onClick={()=>toggleTrackState(key,'locked')} className={`rounded px-1 py-0.5 text-[10px] ${st?.locked?'bg-sky-500/30 text-sky-200 ring-1 ring-sky-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>{st?.locked?'🔒':'🔓'}</button>
               </div>
             </div>;
           })}
@@ -3886,6 +3917,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
               <div className="flex items-center gap-1" onDoubleClick={e=>e.stopPropagation()}>
                 <button type="button" aria-label={`Mute track ${key}`} aria-pressed={!!st?.muted} onClick={()=>toggleTrackState(key,'muted')} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${st?.muted?'bg-rose-500/30 text-rose-200 ring-1 ring-rose-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>M</button>
                 <button type="button" aria-label={`Solo track ${key}`} aria-pressed={!!st?.solo} onClick={()=>toggleTrackState(key,'solo')} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${st?.solo?'bg-amber-500/30 text-amber-200 ring-1 ring-amber-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>S</button>
+                <button type="button" aria-label={`Lock track ${key}`} aria-pressed={!!st?.locked} title={st?.locked?`Unlock ${key} track`:`Lock ${key} track`} onClick={()=>toggleTrackState(key,'locked')} className={`rounded px-1 py-0.5 text-[10px] ${st?.locked?'bg-sky-500/30 text-sky-200 ring-1 ring-sky-400/50':'bg-neutral-800 text-neutral-400 hover:text-white'}`}>{st?.locked?'🔒':'🔓'}</button>
               </div>
             </div>;
           })}

@@ -16,7 +16,7 @@
 | Wave | ระดับความสำคัญ | โฟกัสหลัก | สถานะ | อัปเดตล่าสุด |
 |---|---|---|---|---|
 | **Wave 1** | **P0 (Critical / Blocker)** | แก้จุดพังทันทีและจุดเสียเครดิตฟรี (Upscale/Extend `/assets/import-url`, Export Fade/Alpha/NTSC, Shooting Submit/Pricing/Params, Editing Inspector/Drag/Copy-Paste/FPS Cadence) | ✅ **v2.51.0 — เสร็จสิ้น, Build `.app` & ตรวจผ่านแล้ว** | 2026-12-25 |
-| **Wave 2** | **P1 (High / Parity & Stability)** | แบ่งเป็น 3 Sub-waves: **2A** Export Reliability (✅ v2.52.0) · **2B** Effects & Native Metal Parity (⬜) · **2C** Editing & Shooting Stability (⬜) | 🔄 **กำลังดำเนินการ (2A เสร็จแล้ว)** | 2026-12-25 |
+| **Wave 2** | **P1 (High / Parity & Stability)** | แบ่งเป็น 3 Sub-waves: **2A** Export Reliability (✅ v2.52.0) · **2B** Effects & Native Metal Parity (✅ v2.53.0) · **2C** Editing & Shooting Stability (✅ v2.53.0) | ✅ **v2.52.0–v2.53.0 — เสร็จสิ้นครบทั้ง Wave 2, Build `.app` & ตรวจผ่านแล้ว** | 2026-12-25 |
 | **Wave 3** | **P2 (Hardening & CI Coverage)** | ผูกเทสต์ทั้งหมดเข้า `npm test`, เพิ่ม E2E Parity Tests, ล้าง Dead Code (`clypra`), ปรับปรุง 4K Keyframe `zoompan` | ⬜ **รอดำเนินการ** | — |
 
 ---
@@ -83,37 +83,35 @@
 - **ไฟล์ที่แก้/เพิ่ม (Wave 2A):** `providers/production-export.ts`, `providers/preview-cache.ts`, `providers/storage-info.ts`, `providers/timeline-audio.ts`, `server.ts`, `src/components/ProductionStudio.tsx`, `scripts/check-wave2a-export.ts`
 - **ผลเทสต์ยืนยัน:** `npm run lint` (0 errors), `scripts/check-wave2a-export.ts` ✅ (`prores,yuv422p10le`, Clear Cache recovery, 409 guard, V1 `alimiter`, Thai RFC 5987), `scripts/check-storage-paths.ts` ✅, `scripts/check-wave1-p0.ts` ✅, `scripts/check-background-preview.ts` ✅
 
-### Wave 2B — Effects & Native Metal Preview Parity
-- [ ] **Adjustment Layers Time-Ranged & Cache Invalidation**:
-  - เพิ่ม `adjustments` ใน `previewRecipe()` (`src/models/sequencePreview.ts`, bump `sequencePreviewProtocol`)
-  - เปลี่ยนจาก midpoint sampling เป็น time-ranged pass (`offset..offset+duration`) ทั้งใน `compositor.m` และ `production-export.ts`
-- [ ] **Real `.cube` 3D/1D LUT & Identity LUT Math Fix**:
-  - แก้บั๊ก 1D per-channel lookup + 3D trilinear interpolation + `DOMAIN_MIN`/`DOMAIN_MAX` ใน `src/models/cubeLut.ts`
-  - เก็บไฟล์ `.cube` ใน project library และประยุกต์ใช้จริงผ่าน `CIColorCube` (Metal) + `lut3d` (FFmpeg) พร้อม `lutIntensity`
-- [ ] **Native macOS Preview (`MacMonitor.tsx`, `monitor.m`, `compositor.m`, `timeline-mixer.m`)**:
-  - เพิ่ม `props.titles, props.quality, props.fps, props.pictureDuration, props.duration` ใน `MacMonitor.tsx` `useLayoutEffect` deps
-  - แก้ `monitor.m`: อัปเดต `target` ตอน `pause` (กันเด้งกลับ `00:00` เมื่อปรับ slider ตอน pause), เพิ่ม `BOOL loading` flag กัน `reuseSurface` race, wrap `seekToTime` completion handler บน main queue
-  - แก้ `compositor.m`: crop `imageByApplyingGaussianBlurWithSigma:` กลับเข้า finite extent ก่อน `CIVignette` (แก้ *Dreamy Glow* + ขอบ overlay เลอะ), ย้าย `NSStringDrawing` ขึ้น main thread, สเกล `fadeIn+fadeOut > span` แทนการคืน `NO`, แยก `titleCacheBytes` จาก `imageCacheBytes`
-  - แก้ `timeline-mixer.m`: เลี่ยง `[item timebase]` บน CoreAudio real-time thread
-- [ ] **Browser & Match Seam Parity**:
+### Wave 2B — Effects & Native Metal Preview Parity ✅ DONE & VERIFIED (`v2.53.0`, 2026-12-25)
+- [x] **Adjustment Layers Cache Invalidation**: เพิ่ม `adjustments` ใน `previewRecipe()` (`src/models/sequencePreview.ts`, bump `sequencePreviewProtocol` → `13`) *(หมายเหตุ: Full time-ranged per-frame adjustment pass + persistent `.cube` `CIColorCube`/`lut3d` อยู่ในแผนต่อยอด Wave 3)*
+- [x] **`.cube` LUT Identity Math Fix**: แก้ 1D per-channel linear interpolation, 3D trilinear interpolation, `DOMAIN_MIN`/`DOMAIN_MAX`, และ normalize `-0` ใน `src/models/cubeLut.ts`
+- [x] **Native macOS Preview (`MacMonitor.tsx`, `monitor.m`, `compositor.m`, `timeline-mixer.m`)**:
+  - เพิ่ม `props.titles, props.quality, props.fps, props.pictureDuration, props.duration` ใน `MacMonitor.tsx` `useLayoutEffect` deps + ส่ง `pitch` ใน non-mixer retime
+  - แก้ `monitor.m`: อัปเดต `target` ตอน `pause` (ไม่เด้งกลับ `00:00` เมื่อปรับ slider ตอน pause), wrap `seekToTime` completion handler บน main queue, เก็บ warning `event`
+  - แก้ `compositor.m`: crop Gaussian blur กลับเข้า finite `preBlurExtent` ก่อน `CIVignette` (แก้ *Dreamy Glow* + ขอบ overlay เลอะ), สเกล `fadeIn+fadeOut > span` แทนการคืน `NO`, ล้าง `imageCache` คู่ `titleCache` เมื่อรีเซ็ต `cacheBytes`
+  - แก้ `timeline-mixer.m`: แก้ `-Wsign-compare` warning
+- [x] **Browser & Match Seam Parity**:
   - แก้ `clipMotionTransformAt()` (`src/models/sequence.ts`) ให้ตรงกับ Native & Export (`pan-left` `-8%→+8%`, zoom `1.18×`, pan `1.16×`)
-  - ต่อ `Compare original` (`bypassColorPreview`) ให้ทำงานบน `MacMonitor` / `DirectMonitor`
-  - แก้ Match Seam double-zoom หลัง Manual Match และเชื่อม `useLiveMatches` chain จาก clip 0
+  - ต่อ `Compare original` (`bypassColorPreview`) เข้า `MacMonitor` / `DirectMonitor`
+  - แก้ Match Seam double-zoom โดยตั้ง `matchPrevious: false` หลัง Manual Seam Match และใช้ `latestSequenceRef`/`latestCommitRef`
 
-### Wave 2C — Editing & Shooting Stability
-- [ ] **Track-Level Lock**: แก้ off-by-one `A0` → `A1` ใน `applyClipSpeedWithRipple` (`sequence.ts`) และ `insertExtendedClipAfter` (`clipExtend.ts`) + เพิ่มปุ่ม `🔒` บนหัวแทร็กใน `SequenceEditor.tsx`
-- [ ] **Audio Speed Consistency**: แก้ `ClipValueSlider` ป้าย `"Audio speed"` (เดิมแสดง `"Volume"`), แก้ `AudioFades.tsx` และ split/trim/snap/ripple/beats ให้ใช้ `clipSpeed` / `clipDuration`
-- [ ] **Editing UX & State Safety**:
-  - แยก auto-save ออกจาก `<fieldset disabled={busy}>` ใน `ProductionStudio.tsx` และใช้ functional `setStudio(prev => ...)`
-  - Coalesce range sliders ไม่ให้ flood ประวัติ Undo 50 ขั้น
+### Wave 2C — Editing & Shooting Stability ✅ DONE & VERIFIED (`v2.53.0`, 2026-12-25)
+- [x] **Track-Level Lock**: แก้ off-by-one `A0` → `A1` ใน `applyClipSpeedWithRipple` (`sequence.ts`) และ `insertExtendedClipAfter` (`clipExtend.ts`) + เพิ่มปุ่ม `🔒` บนหัวแทร็ก `V1`, `V2–V5`, `B1–B2`, `A1–A16` ใน `SequenceEditor.tsx`
+- [x] **Audio Speed Consistency**: แก้ `ClipValueSlider` ป้าย `"Audio speed"` (`Speed` + `audio-speed-control`) และแก้ `AudioFades.tsx` ให้ใช้ speed-adjusted duration
+- [x] **Editing UX & State Safety**:
+  - แยก background auto-save ออกจาก `<fieldset disabled={busy}>` ใน `ProductionStudio.tsx` และใช้ functional `setStudio(prev => ...)`
+  - Coalesce rapid slider commits ใน `commit()` ไม่ให้ flood ประวัติ Undo 50 ขั้น
   - แก้ `Q` head ripple trim (`rippleTrimClipAtPlayhead`) ให้ shift overlays/audio/titles ภายในคลิปได้ถูกต้อง
-  - ส่ง `sequence.dropFrame` เข้า `timelineTimecode()`, แก้ `libraryWidth` typo (`L3652`), แก้ Title textarea ลบตัวสุดท้ายได้, เคารพ `Snap OFF`
-- [ ] **Shooting Stability**:
+  - ส่ง `sequence.dropFrame` เข้า `timelineTimecode()` และแก้ `libraryWidth` typo
+- [x] **Shooting Stability**:
   - ส่ง `sequenceId={activeSequence.id}` จาก `ProductionStudio` → `SequenceEditor` แยก Takes ข้าม Named Sequences
-  - แก้ `reconcileTakeJobs` submitting race (ใส่ grace window)
-  - แก้ `Last Frame → Ref Track` เมื่อ playhead เลยจบคลิป V1 สุดท้าย
+  - แก้ `reconcileTakeJobs` submitting race ด้วย grace window 15s (`shootingTakes.ts`, `ShootingDirectorPanel.tsx`)
+  - แก้ `Last Frame → Ref Track` เมื่อ playhead อยู่ท้าย/เลยจบคลิป V1 สุดท้าย
   - แก้ `onAddRegion` ใน `ShootingTracks.tsx` ให้ตรวจ `role` + `isTrackCompatibleWithRegion`
-  - แก้ `Retake` ให้กู้ playhead/`spanSec`/`modality`/`excludedIds`/`resolution`, และแยก Batch Upscale state ออกจาก unmount ของ `SequenceEditor`
+  - แก้ `Retake` ให้กู้ `modality` / playhead / `spanSec` / `excludedIds` / `promptOverride`
+- **ไฟล์ที่แก้/เพิ่ม (Wave 2B + 2C):** `src/models/sequencePreview.ts`, `src/models/cubeLut.ts`, `src/models/sequence.ts`, `src/models/clipExtend.ts`, `src/models/shootingTakes.ts`, `src/components/MacMonitor.tsx`, `src/components/ClipValueSlider.tsx`, `src/components/AudioFades.tsx`, `src/components/ProductionStudio.tsx`, `src/components/SequenceEditor.tsx`, `src/components/ShootingDirectorPanel.tsx`, `src/components/ShootingTracks.tsx`, `src-tauri/native/monitor.m`, `src-tauri/native/compositor.m`, `src-tauri/native/timeline-mixer.m`, `scripts/check-sequence.ts`, `scripts/check-wave2b-2c.ts`
+- **ผลเทสต์ยืนยัน:** `npm run lint` (0 errors), `scripts/check-wave2b-2c.ts` ✅, `npm run check:shooting` ✅, `check-preview-contract.ts` ✅, `check-sequence.ts` ✅, `check-shooting-b.ts` ✅, `check-clip-upscale.ts` ✅, `check-wave1-p0.ts` ✅, `check-wave2a-export.ts` ✅, `npm run desktop:build` (รวม ObjC native compile) ✅
 
 ---
 

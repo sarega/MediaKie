@@ -1473,8 +1473,12 @@ export function useShootingTracks({
           onDismissGapJob={director.onDismissGapJob}
           onSeek={seek}
           onAddRegion={(role, region) => {
-            if (current && !current.locked) {
-              patch(current, { regions: [...current.regions, region] });
+            const targetTrack =
+              (current && !current.locked && current.role === role && isTrackCompatibleWithRegion(current, region)
+                ? current
+                : tracks.find((t) => !t.locked && t.role === role && isTrackCompatibleWithRegion(t, region))) || null;
+            if (targetTrack) {
+              patch(targetTrack, { regions: [...targetTrack.regions, region] });
             } else {
               const id = createLocalId();
               update([

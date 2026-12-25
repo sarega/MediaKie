@@ -122,18 +122,20 @@ static void seek(void) {
     uint64_t key=++seekID;
     [player.currentItem cancelPendingSeeks];
     [player seekToTime:at(target+lead+.001) toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:^(BOOL ok){
-        if (key!=seekID) return;
-        seeking=NO;
-        completedAt=CACurrentMediaTime();
-        if (!ok) {
-            if (player.status==AVPlayerStatusFailed || player.currentItem.status==AVPlayerItemStatusFailed) {
-                NSString *desc = player.currentItem.error.localizedDescription ?: player.error.localizedDescription ?: @"Seek failed";
-                setLastError(desc.UTF8String);
-                failed=YES;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (key!=seekID) return;
+            seeking=NO;
+            completedAt=CACurrentMediaTime();
+            if (!ok) {
+                if (player.status==AVPlayerStatusFailed || player.currentItem.status==AVPlayerItemStatusFailed) {
+                    NSString *desc = player.currentItem.error.localizedDescription ?: player.error.localizedDescription ?: @"Seek failed";
+                    setLastError(desc.UTF8String);
+                    failed=YES;
+                }
+                return;
             }
-            return;
-        }
-        if (playing && player.rate==0) resumePlayback();
+            if (playing && player.rate==0) resumePlayback();
+        });
     }];
 }
 
@@ -283,6 +285,7 @@ static void load(NSView *host,NSArray *clips,NSArray *titles,double picDuration,
             pictureEndObserver=[NSNotificationCenter.defaultCenter
                 addObserverForName:AVPlayerItemDidPlayToEndTimeNotification object:item
                 queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *event){
+                    (void)event;
                     if(key==generation&&playing&&!seeking&&!audioClock&&stems&&timelineEnd>pictureEnd)
                         runAudioClock(pictureEnd);
                 }];
@@ -445,11 +448,13 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t 
                 if(!playing&&!seeking&&!audioClock){
                     uint64_t key=++seekID;
                     [player seekToTime:at(target+lead+.001) toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:^(BOOL ok){
-                        if(key==seekID&&!ok&&(player.status==AVPlayerStatusFailed||player.currentItem.status==AVPlayerItemStatusFailed)){
-                            NSString *desc = player.currentItem.error.localizedDescription ?: player.error.localizedDescription ?: @"Style seek failed";
-                            setLastError(desc.UTF8String);
-                            failed=YES;
-                        }
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            if(key==seekID&&!ok&&(player.status==AVPlayerStatusFailed||player.currentItem.status==AVPlayerItemStatusFailed)){
+                                NSString *desc = player.currentItem.error.localizedDescription ?: player.error.localizedDescription ?: @"Style seek failed";
+                                setLastError(desc.UTF8String);
+                                failed=YES;
+                            }
+                        });
                     }];
                 }
             }
@@ -468,6 +473,10 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t 
             else if(player.currentItem)resumePlayback();
         }else if([op isEqual:@"pause"]){
             if(audioClock&&playing){target=hostSeconds()-tailOrigin;mkMixClock(INFINITY);}
+            else if(!audioClock&&player.currentItem){
+                double cur=CMTimeGetSeconds(player.currentTime);
+                if(isfinite(cur))target=fmax(0.0,cur-lead);
+            }
             playing=NO;[player pause];
         }
         if(stems&&playing&&!mkMixAvailable()){setLastError("Live audio engine stopped");return -3;}

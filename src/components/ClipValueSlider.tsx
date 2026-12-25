@@ -24,9 +24,11 @@ export function ClipValueSlider({onPreview,label,value,range,disabled,onCommit,d
    pointer.current=null;
    commit(fromSlider(Number(event.currentTarget.value)));
  };
- return <div className="space-y-1 text-xs" data-testid={label==='Clip speed'?'clip-speed-control':'clip-volume-control'}>
+ const isSpeed = label.toLowerCase().includes('speed');
+ const testId = label === 'Clip speed' ? 'clip-speed-control' : isSpeed ? 'audio-speed-control' : 'clip-volume-control';
+ return <div className="space-y-1 text-xs" data-testid={testId}>
    <div className="flex flex-wrap items-center justify-between gap-1">
-     <span className="font-medium text-neutral-200">{label==='Clip speed'?'Speed':'Volume'}</span>
+     <span className="font-medium text-neutral-200">{isSpeed ? 'Speed' : 'Volume'}</span>
      <div className="flex items-center gap-1">
        <input type="number" aria-label={label+' value'} min={display(range.min)} max={display(range.max)} step={display(range.step)} disabled={disabled}
          className="w-[4.25rem] min-w-0 rounded border border-neutral-700 bg-neutral-950 px-1.5 py-1 text-right tabular-nums"

@@ -402,10 +402,10 @@ export function clipMotionTransformAt(clip:SequenceClip,relativeTime:number,tota
   const baseScale=clip.scale??1, baseX=clip.x??0, baseY=clip.y??0;
   if(!clip.motion||clip.motion==='none')return {scale:baseScale,x:baseX,y:baseY};
   const p=Math.max(0,Math.min(1,relativeTime/Math.max(0.01,totalDuration)));
-  if(clip.motion==='zoom-in')return {scale:baseScale*(1+0.16*p),x:baseX,y:baseY};
-  if(clip.motion==='zoom-out')return {scale:baseScale*(1.16-0.16*p),x:baseX,y:baseY};
-  if(clip.motion==='pan-left')return {scale:baseScale*1.14,x:baseX+(6-12*p),y:baseY};
-  return {scale:baseScale*1.14,x:baseX+(-6+12*p),y:baseY};
+  if(clip.motion==='zoom-in')return {scale:baseScale*(1+0.18*p),x:baseX,y:baseY};
+  if(clip.motion==='zoom-out')return {scale:baseScale*(1.18-0.18*p),x:baseX,y:baseY};
+  if(clip.motion==='pan-left')return {scale:baseScale*1.16,x:baseX+(-8+16*p),y:baseY};
+  return {scale:baseScale*1.16,x:baseX+(8-16*p),y:baseY};
 }
 export function clipTransformAt(clip:SequenceClip,relativeTime:number,totalDuration:number){
   if(!clip.keyframes?.length)return clipMotionTransformAt(clip,relativeTime,totalDuration);
@@ -1079,14 +1079,16 @@ export function rippleTrimClipAtPlayhead(
         : {}),
     };
     const clipsWithTrim = sequence.clips.map((c, idx) => (idx === hitIdx ? trimmedClip : c));
-    // Now ripple downstream tracks starting at >= hit.offset + hit.duration - eps left by trimmedSec
-    // (V1 clips after hitIdx automatically close up unless they had an explicit offset, which rippleCloseGap shifts!)
-    const closed = rippleCloseGap({ ...sequence, clips: clipsWithTrim }, hit.offset + remainingSec, hit.offset + hit.duration);
+    // Shift downstream non-V1 tracks starting at >= qPlayhead left by trimmedSec so synced overlays/audio/titles
+    // inside the retained half of the trimmed clip stay locked to the picture.
+    const postLayout = sequenceLayout(clipsWithTrim, fps);
+    const actualTailDelta = Math.max(0, Math.round((hit.offset + hit.duration - (postLayout[hitIdx].offset + postLayout[hitIdx].duration)) * fps) / fps);
+    const closed = rippleCloseGap({ ...sequence, clips: clipsWithTrim }, postLayout[hitIdx].offset, postLayout[hitIdx].offset + actualTailDelta);
     return {
       ok: true,
       sequence: closed.sequence,
       trimmedSec,
-      newPlayhead: hit.offset,
+      newPlayhead: postLayout[hitIdx].offset,
       movedCount: closed.movedCount + 1,
       skippedLockedCount: closed.skippedLockedCount,
     };
@@ -1195,7 +1197,7 @@ export function applyClipSpeedWithRipple(
 
   const nextAudio = sequence.audio.map((a) => {
     if (a.offset < oldEnd - eps) return a;
-    const key = `A${audioTrackIndex(a)}`;
+    const key = `A${audioTrackIndex(a) + 1}`;
     if (a.locked || isTrackLocked(key, sequence.trackStates)) {
       skippedLocked++;
       return a;

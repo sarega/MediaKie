@@ -69,17 +69,50 @@ export function parseCubeLut(text: string, fallbackName = 'Custom LUT'): ParsedC
     throw new Error(`Invalid .cube LUT: expected ${expected} RGB entries, found ${entries.length}.`);
   }
 
-  // Sample neutral gray ramp (0.25, 0.5, 0.75) + saturated primaries to estimate ClipColor for instant preview
+  // Sample neutral gray ramp (0.25, 0.5, 0.75) + saturated primaries using exact
+  // per-channel 1D linear or 3D trilinear interpolation (with domain normalization)
+  // so identity LUTs of any size (1D, 2×2×2, 32³, 33³, 64³) produce zero bias.
+  const normDomain = (v: number, ch: 0 | 1 | 2) => {
+    const span = domainMax[ch] - domainMin[ch];
+    return span > 1e-6 ? clamp((v - domainMin[ch]) / span, 0, 1) : clamp(v, 0, 1);
+  };
+  const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
   const sample3d = (ri: number, gi: number, bi: number): [number, number, number] => {
+    const nr = normDomain(ri, 0);
+    const ng = normDomain(gi, 1);
+    const nb = normDomain(bi, 2);
     if (kind === '1d') {
-      const idx = clamp(Math.round(((ri + gi + bi) / 3) * (size - 1)), 0, size - 1);
-      return entries[idx];
+      const sampleCh = (u: number, ch: 0 | 1 | 2) => {
+        const pos = u * (size - 1);
+        const i0 = clamp(Math.floor(pos), 0, size - 1);
+        const i1 = clamp(Math.ceil(pos), 0, size - 1);
+        const f = pos - i0;
+        return lerp(entries[i0]?.[ch] ?? u, entries[i1]?.[ch] ?? u, f);
+      };
+      return [sampleCh(nr, 0), sampleCh(ng, 1), sampleCh(nb, 2)];
     }
-    const r = clamp(Math.round(ri * (size - 1)), 0, size - 1);
-    const g = clamp(Math.round(gi * (size - 1)), 0, size - 1);
-    const b = clamp(Math.round(bi * (size - 1)), 0, size - 1);
-    // Standard .cube order: red varies fastest, then green, then blue
-    return entries[r + g * size + b * size * size] ?? [ri, gi, bi];
+    const rx = nr * (size - 1);
+    const gx = ng * (size - 1);
+    const bx = nb * (size - 1);
+    const r0 = clamp(Math.floor(rx), 0, size - 1), r1 = clamp(Math.ceil(rx), 0, size - 1), rf = rx - r0;
+    const g0 = clamp(Math.floor(gx), 0, size - 1), g1 = clamp(Math.ceil(gx), 0, size - 1), gf = gx - g0;
+    const b0 = clamp(Math.floor(bx), 0, size - 1), b1 = clamp(Math.ceil(bx), 0, size - 1), bf = bx - b0;
+    const at = (r: number, g: number, b: number) => entries[r + g * size + b * size * size] ?? [nr, ng, nb];
+    const c000 = at(r0, g0, b0), c100 = at(r1, g0, b0);
+    const c010 = at(r0, g1, b0), c110 = at(r1, g1, b0);
+    const c001 = at(r0, g0, b1), c101 = at(r1, g0, b1);
+    const c011 = at(r0, g1, b1), c111 = at(r1, g1, b1);
+    const out: [number, number, number] = [0, 0, 0];
+    for (let ch = 0; ch < 3; ch++) {
+      const c00 = lerp(c000[ch], c100[ch], rf);
+      const c10 = lerp(c010[ch], c110[ch], rf);
+      const c01 = lerp(c001[ch], c101[ch], rf);
+      const c11 = lerp(c011[ch], c111[ch], rf);
+      const c0 = lerp(c00, c10, gf);
+      const c1 = lerp(c01, c11, gf);
+      out[ch] = lerp(c0, c1, bf);
+    }
+    return out;
   };
 
   const low = sample3d(0.25, 0.25, 0.25);
@@ -87,17 +120,18 @@ export function parseCubeLut(text: string, fallbackName = 'Custom LUT'): ParsedC
   const high = sample3d(0.75, 0.75, 0.75);
   const luma = ([r, g, b]: [number, number, number]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 
+  const round0 = (n: number) => Math.round(n) || 0;
   const midLuma = luma(mid);
-  const exposure = Math.round(clamp((midLuma - 0.5) * 140, -100, 100));
+  const exposure = round0(clamp((midLuma - 0.5) * 140, -100, 100));
   const spread = luma(high) - luma(low);
-  const contrast = Math.round(clamp((spread - 0.5) * 160, -100, 100));
-  const temperature = Math.round(clamp((mid[0] - mid[2]) * 180, -100, 100));
-  const tint = Math.round(clamp(((mid[0] + mid[2]) / 2 - mid[1]) * 180, -100, 100));
+  const contrast = round0(clamp((spread - 0.5) * 160, -100, 100));
+  const temperature = round0(clamp((mid[0] - mid[2]) * 180, -100, 100));
+  const tint = round0(clamp(((mid[0] + mid[2]) / 2 - mid[1]) * 180, -100, 100));
 
   // Estimate saturation from pure red & blue corners
   const redOut = sample3d(0.85, 0.2, 0.2);
   const redChroma = Math.max(...redOut) - Math.min(...redOut);
-  const saturation = Math.round(clamp((redChroma - 0.65) * 140, -100, 100));
+  const saturation = round0(clamp((redChroma - 0.65) * 140, -100, 100));
 
   return {
     title,

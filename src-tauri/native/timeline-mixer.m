@@ -37,7 +37,7 @@ BOOL mkMixAvailable(void){
     return [engine startAndReturnError:&err];
 }
 static BOOL validPCM(NSData *data,double duration){
-    return duration>0 && duration<=86400 && data.length>0 && data.length==4*llround(duration*48000);
+    return duration>0 && duration<=86400 && data.length>0 && data.length==(NSUInteger)(4*llround(duration*48000));
 }
 float mkMixPeak(int channel){return channel?peakR:peakL;}
 static inline float ramp(int64_t sample,int64_t span){

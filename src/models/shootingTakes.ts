@@ -125,18 +125,24 @@ export function reconcileTakeJobs(
   jobs: TakeJobRecord[],
   logs: GenerationLog[],
   assets: ProductionAsset[] = [],
+  submittingGraceMs = 0,
 ): TakeJobRecord[] {
   const byRequestId = new Map<string, GenerationLog>();
   for (const log of logs) {
     const rid = log.settingsSnapshot?.requestId || log.id;
     if (typeof rid === 'string' && rid) byRequestId.set(rid, log);
   }
+  const now = Date.now();
   return jobs.map((job) => {
     if (job.status === 'inserted' || job.status === 'failed') return job;
     const match = byRequestId.get(job.requestId);
     if (!match) {
-      // Submitting without log acknowledgement becomes 'unknown' — never auto-resubmits!
+      // Submitting without log acknowledgement becomes 'unknown' after the optional grace window — never auto-resubmits!
       if (job.status === 'submitting') {
+        const ageMs = now - Date.parse(job.updatedAt);
+        if (submittingGraceMs > 0 && Number.isFinite(ageMs) && ageMs >= 0 && ageMs < submittingGraceMs) {
+          return job;
+        }
         return transitionTakeJob(job, 'unknown', { errorMessage: 'Missing server acknowledgement; reconcile before retrying.' });
       }
       return job;

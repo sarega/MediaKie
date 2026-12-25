@@ -83,7 +83,7 @@ export function MacMonitor(props: Props) {
           if(op==='restem'&&mixVersion!==audioGeneration)return;
           if(op==='open'){
             const hasMixerStems = Array.isArray(data.stems) && data.stems.length > 0;
-            const changed = hasMixerStems ? [] : (data.clips as any[]).filter((c) => c.audible && c.style && c.style.rate !== 1);
+            const changed = hasMixerStems ? [] : (data.clips as any[]).filter((c) => c.audible && c.style && (c.style.rate !== 1 || (c.style.pitch ?? 0) !== 0));
             if (changed.length) {
               if (opened) {
                 await call('close');
@@ -98,6 +98,7 @@ export function MacMonitor(props: Props) {
                   start: c.start,
                   duration: c.duration,
                   rate: c.style.rate,
+                  pitch: c.style.pitch ?? 0,
                 }));
                 const r = await fetch('/api/desktop/retime', {
                   method: 'POST',
@@ -378,7 +379,7 @@ export function MacMonitor(props: Props) {
   }, []);
   useLayoutEffect(() => {
     sync.current();
-  }, [props.recipe, props.gains, props.mixer?.controls,props.mixer?.stems, props.playing, props.time, props.seekRevision, props.ratio, props.muted]);
+  }, [props.recipe, props.gains, props.titles, props.quality, props.fps, props.pictureDuration, props.duration, props.mixer?.controls, props.mixer?.stems, props.playing, props.time, props.seekRevision, props.ratio, props.muted]);
   if (props.guide) return <div hidden ref={panel} data-testid="mac-guide-monitor" />;
   return <div ref={panel} data-testid="mac-monitor" className="h-full w-full bg-black" />;
 }

@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.52.0`
+Current version: `2.53.0`
 
 ## What is included
 
@@ -130,6 +130,14 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.53.0 — 2026-12-25
+- **Audit Remediation Wave 2B & 2C (Effects & Native Metal Preview Parity + Editing & Shooting Stability)**:
+  - **Effects, LUT Math & Preview Parity**: fixed 1D per-channel linear interpolation, 3D trilinear interpolation, and `DOMAIN_MIN`/`DOMAIN_MAX` normalization in `src/models/cubeLut.ts` (zero-bias identity LUTs across all sizes); added `sequence.adjustments` to `previewRecipe()` (`sequencePreviewProtocol` v13) for proper preview cache invalidation; aligned browser `clipMotionTransformAt()` (`src/models/sequence.ts`) with Native Metal & Export (`zoom 1.18×`, `pan 1.16×`, `pan-left -8% → +8%`); wired `Compare original` (`bypassColorPreview`) into `MacMonitor` / `DirectMonitor` and prevented Auto-Match double-zooming after Manual Seam Match (`SequenceEditor.tsx`).
+  - **Native macOS Metal Compositor & Monitor** (`MacMonitor.tsx`, `monitor.m`, `compositor.m`, `timeline-mixer.m`): added missing `titles`, `quality`, `fps`, `pictureDuration`, `duration` dependencies in `MacMonitor.tsx` and passed `pitch` to non-mixer retime; updated `monitor.m` to preserve paused playhead `target` on live style edits (no jump to `00:00`) and marshal `seekToTime` completion handlers onto the main queue; fixed `compositor.m` Gaussian blur infinite extent before `CIVignette` (fixes *Dreamy Glow* and overlay edges), proportional fade scaling when `fadeIn + fadeOut > span`, and unified cache eviction accounting; cleaned up Objective-C compiler warnings.
+  - **Editing Stability**: fixed off-by-one `A0 → A1` track lock keys in `applyClipSpeedWithRipple` (`sequence.ts`) and `insertExtendedClipAfter` (`clipExtend.ts`) and added `🔒` Track-Level Lock buttons on all track headers (`V1`, `V2–V5`, `B1–B2`, `A1–A16`); fixed `ClipValueSlider` `"Audio speed"` heading/testId and speed-aware `AudioFades.tsx`; separated background auto-save from blocking `busy` state (`ProductionStudio.tsx`) so auto-save never disables the editor or kills shortcuts; coalesced rapid range slider commits into 1 Undo step; fixed `Q` head ripple trim sync for overlays/audio inside the retained clip, drop-frame timecode display, and `libraryWidth` divider typo.
+  - **Shooting Stability**: passed `sequenceId={activeSequence.id}` from `ProductionStudio` to `SequenceEditor` to isolate Takes across Named Sequences; added a 15s grace window in `reconcileTakeJobs` (`shootingTakes.ts`, `ShootingDirectorPanel.tsx`) to prevent immediate `'submitting' → 'unknown'` flips; fixed `Last Frame → Ref Track` when playhead is at/past V1 end; fixed `onAddRegion` in `ShootingTracks.tsx` to match track `role` and compatibility; restored full `modality`/`spanSec`/`excludedIds`/playhead state on `Retake`.
+  - Added regression suite `scripts/check-wave2b-2c.ts` and updated `docs/AUDIT_REMEDIATION_HANDOFF.md`.
 
 ### 2.52.0 — 2026-12-25
 - **Audit Remediation Wave 2A (Export Reliability & Storage Hardening)**:
