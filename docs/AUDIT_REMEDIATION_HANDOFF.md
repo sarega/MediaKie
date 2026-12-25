@@ -128,3 +128,14 @@
 ---
 
 > **สถานะรวมทั้ง 3 Waves:** ✅ **Wave 1 (`v2.51.0`) · Wave 2A (`v2.52.0`) · Wave 2B+2C (`v2.53.0`) · Wave 3 (`v2.54.0`) เสร็จสิ้นครบทุกชุด ตรวจเทสต์ผ่านทั้งหมด Build ลง `/Applications/Kai Media Studio.app` และ Push ขึ้น `origin/main` เรียบร้อยแล้ว**
+
+---
+
+## Post-Audit Polish — Toolbar Credits & Reveal in Finder (`v2.55.0`, 2026-12-25) ✅ DONE & VERIFIED
+
+- [x] **Top Toolbar Credits in Studio & Video Editor** (`src/App.tsx`, `src/components/ProductionStudio.tsx`): ส่ง `credits`, `isLoadingCredits`, `creditError`, `onRefreshCredits` เข้า `ProductionStudio` `appBar` bridge และแสดงปุ่มเครดิต Kie (`Wallet` + ยอดเครดิตที่คลิกรีเฟรชได้) บนทูลบาร์ด้านบนในโหมด Studio และ Video Editor เหมือนหน้าอื่นๆ
+- [x] **Reveal in Finder ครบทั้ง Home, Asset Library, Shared Library, Preview Modal และ Video Editor Shared Bin** (`src/components/RevealInFinder.tsx`, `src/components/LibraryGallery.tsx`, `src/App.tsx`, `src/components/ProductionLibrary.tsx`, `src/components/SharedLibraryPicker.tsx`, `src/components/AssetPreviewModal.tsx`, `src/components/SequenceEditor.tsx`, `server.ts`):
+  - ปรับปรุง `RevealInFinder.tsx` ให้รองรับ URL แบบ same-origin/query string, เพิ่มไอคอน `FolderOpen` ชัดเจน, `stopPropagation()`, และ decode ชื่อไฟล์ URL-encoded ใน `server.ts` (`resolveLibraryFile`)
+  - เพิ่มปุ่ม Reveal in Finder ทั้งแบบไอคอนมุมการ์ดและปุ่มข้อความใน **Home** (`LibraryGallery.tsx`) และในหน้า **Result Inspector** (`App.tsx`)
+  - เพิ่มปุ่มไอคอนมุมล่างซ้ายบนการ์ดใน **Asset Library** (`ProductionLibrary.tsx`) และ **Shared Asset Library** (`SharedLibraryPicker.tsx`), เพิ่มปุ่มบนแถบหัวของ `AssetPreviewModal.tsx`, และเพิ่มปุ่มใน Shared Library Bin ของ `SequenceEditor.tsx`
+- **ผลเทสต์ยืนยัน:** `npm run lint` (0 errors), `npm run check:shooting` ✅, `npm run check:audit` ✅, `npm run desktop:build` ✅

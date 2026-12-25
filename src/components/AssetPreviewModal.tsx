@@ -13,11 +13,13 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { ASSET_ROLES, type AssetRole, type ProductionAsset, type SharedAsset } from '../models/assets';
+import { RevealInFinder } from './RevealInFinder';
 import { Seed3dPreview } from './Seed3dPreview';
 
 type AnyAsset = ProductionAsset | SharedAsset;
 
 type Props = {
+  projectId?: string;
   asset: AnyAsset;
   assets?: AnyAsset[];
   onSelectAsset?: (asset: AnyAsset) => void;
@@ -55,6 +57,7 @@ const kindLabel = (kind: AnyAsset['kind']) =>
   kind === 'archive' ? '3D Model' : kind === 'image' ? 'Image' : kind === 'video' ? 'Video' : 'Audio';
 
 export function AssetPreviewModal({
+  projectId,
   asset,
   assets,
   onSelectAsset,
@@ -318,6 +321,8 @@ export function AssetPreviewModal({
                 </button>
               </div>
             )}
+
+            {projectId && <RevealInFinder url={asset.url} projectId={projectId} className={pillBtn} />}
 
             <button
               type="button"

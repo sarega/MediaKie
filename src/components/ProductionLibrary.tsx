@@ -607,6 +607,12 @@ export function ProductionLibrary({
                         label={`Select ${asset.name}`}
                         className="absolute left-2.5 top-2.5 z-10 shadow-md"
                       />
+                      <RevealInFinder
+                        compact
+                        url={asset.url}
+                        projectId={projectId}
+                        className="absolute bottom-2 left-2 z-10 flex h-7 w-7 items-center justify-center rounded-md border border-neutral-700/80 bg-black/75 text-neutral-200 shadow-md backdrop-blur-sm hover:border-violet-400 hover:text-violet-200"
+                      />
                       <button
                         type="button"
                         onClick={() => open(asset)}
@@ -721,7 +727,7 @@ export function ProductionLibrary({
                         <RevealInFinder
                           url={asset.url}
                           projectId={projectId}
-                          className="rounded-lg border border-neutral-700/80 bg-neutral-900 px-2.5 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700/80 bg-neutral-900 px-2.5 py-1.5 text-xs text-neutral-200 hover:bg-neutral-800"
                         />
                         <button
                           type="button"
@@ -744,6 +750,7 @@ export function ProductionLibrary({
 
           {detail && (
             <AssetPreviewModal
+              projectId={projectId}
               asset={detail}
               assets={matches}
               onSelectAsset={(next) => open(next as ProductionAsset)}
@@ -892,7 +899,7 @@ export function ProductionLibrary({
                   <RevealInFinder
                     url={detail.url}
                     projectId={projectId}
-                    className="rounded-lg bg-neutral-800 px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-700"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-800 px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-700"
                   />
                 </>
               )}

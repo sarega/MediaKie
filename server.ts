@@ -361,6 +361,13 @@ async function startServer() {
   };
 
   const resolveLibraryFile = (mediaUrl: string, projectId = defaultProjectId) => {
+    const decodeBasename = (raw: string) => {
+      try {
+        return path.basename(decodeURIComponent(raw));
+      } catch {
+        return path.basename(raw);
+      }
+    };
     if (mediaUrl.startsWith('/shared-library/')) {
       const name=mediaUrl.slice('/shared-library/'.length);
       if(!/^shared_[a-f0-9]{64}\.[a-z0-9]{1,10}$/.test(name))return null;
@@ -371,10 +378,10 @@ async function startServer() {
       if (!match) return null;
       const matchedProjectId = safeProjectId(match[1]);
       if (!matchedProjectId) return null;
-      return path.join(getProjectLibraryDir(matchedProjectId), path.basename(match[2]));
+      return path.join(getProjectLibraryDir(matchedProjectId), decodeBasename(match[2]));
     }
     if (mediaUrl.startsWith('/library/')) {
-      return path.join(getProjectLibraryDir(projectId), path.basename(mediaUrl));
+      return path.join(getProjectLibraryDir(projectId), decodeBasename(mediaUrl));
     }
     return null;
   };

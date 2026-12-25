@@ -3331,6 +3331,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                       <p className="truncate text-[11px] text-neutral-200" title={asset.name}>{asset.name}</p>
                       <p className="truncate text-[10px] text-neutral-500">{asset.originProjectName}</p>
                     </div>
+                    <RevealInFinder compact url={asset.url} projectId={projectId} className="grid h-6 w-6 shrink-0 place-items-center rounded border border-neutral-800 text-[11px] text-neutral-400 hover:bg-neutral-800 hover:text-white" />
                     <button type="button" disabled={binBusy} className="grid h-6 w-6 shrink-0 place-items-center rounded bg-violet-600/25 text-violet-200 hover:bg-violet-600 hover:text-white disabled:opacity-40" title={shooting?"Attach & create reference":"Attach & add to timeline"} aria-label={`Add ${asset.name} to ${shooting?"references":"timeline"}`} onClick={()=>shooting?refs.fromBin("shared:"+asset.id):void addSharedAt(asset)}><Plus size={12}/></button>
                   </div>
                 </li>;

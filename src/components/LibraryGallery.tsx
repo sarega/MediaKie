@@ -4,8 +4,10 @@ import React, {useEffect, useMemo, useState} from 'react';
 import {Check, Download, Trash2, X} from 'lucide-react';
 import type {GenerationLog} from '../types';
 import {MediaThumbnail} from './MediaThumbnail';
+import {RevealInFinder} from './RevealInFinder';
 
 type LibraryGalleryProps = {
+  projectId: string;
   logs: GenerationLog[];
   onRemix?: (log: GenerationLog,url:string,role:ResultRemixRole,video?:HTMLVideoElement|null) => void;
   onRegenerate?: (log:GenerationLog)=>void;
@@ -16,7 +18,7 @@ type LibraryGalleryProps = {
   onExport: (ids: string[]) => void;
 };
 
-export function LibraryGallery({logs, onRemix, onRegenerate, onInspect, onAnimate, onReference, onDelete, onExport}: LibraryGalleryProps) {
+export function LibraryGallery({projectId, logs, onRemix, onRegenerate, onInspect, onAnimate, onReference, onDelete, onExport}: LibraryGalleryProps) {
   const [type, setType] = useState('all');
   const [status, setStatus] = useState('all');
   const [search, setSearch] = useState('');
@@ -67,12 +69,25 @@ export function LibraryGallery({logs, onRemix, onRegenerate, onInspect, onAnimat
         const displayedLog = {...log, mediaUrl: url};
         return <article key={log.id} className={`relative overflow-hidden rounded-xl border bg-neutral-900 ${isSelected ? 'border-violet-400 ring-2 ring-violet-500/25' : 'border-neutral-800'}`}>
           {selecting && <button onClick={() => toggle(log.id)} aria-label={`Select ${log.modelName}`} aria-pressed={isSelected} className={`absolute left-3 top-3 z-10 flex h-7 w-7 items-center justify-center rounded-full border shadow-lg ${isSelected ? 'border-violet-300 bg-violet-500 text-white' : 'border-neutral-500 bg-black/70 text-transparent'}`}><Check size={16}/></button>}
-          {!selecting && <button onClick={() => void onDelete([log.id])} aria-label={`Delete ${log.modelName} item`} title="Delete item" className="absolute right-3 top-3 z-10 flex h-8 w-8 items-center justify-center rounded-full border border-neutral-700 bg-black/75 text-neutral-300 shadow-lg hover:border-red-400 hover:text-red-300"><Trash2 size={15}/></button>}
+          {!selecting && (
+            <div className="absolute right-3 top-3 z-10 flex items-center gap-1.5">
+              {url && (
+                <RevealInFinder
+                  compact
+                  url={url}
+                  projectId={projectId}
+                  className="flex h-8 w-8 items-center justify-center rounded-full border border-neutral-700 bg-black/75 text-neutral-200 shadow-lg hover:border-violet-400 hover:text-violet-200"
+                />
+              )}
+              <button onClick={() => void onDelete([log.id])} aria-label={`Delete ${log.modelName} item`} title="Delete item" className="flex h-8 w-8 items-center justify-center rounded-full border border-neutral-700 bg-black/75 text-neutral-300 shadow-lg hover:border-red-400 hover:text-red-300"><Trash2 size={15}/></button>
+            </div>
+          )}
           <button onClick={() => selecting ? toggle(log.id) : onInspect(displayedLog)} className="block w-full text-left hover:bg-neutral-800" aria-label={selecting ? `Toggle ${log.modelName} selection` : `Open ${log.modelName} result`}>
             <MediaThumbnail url={url} type={log.type} status={log.status} alt={log.prompt}/><div className="p-3"><div className="flex items-center gap-2"><p className="min-w-0 flex-1 truncate text-sm">{log.prompt || log.modelName}</p>{log.h3PromptMode&&<span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] ${log.h3PromptMode==='enhanced'?'bg-violet-500/15 text-violet-300':'bg-neutral-800 text-neutral-400'}`}>{log.h3PromptMode==='enhanced'?'H3 Enhanced':'Original'}</span>}</div><p className="mt-1 text-xs text-neutral-500">{log.modelName} · {new Date(log.timestamp).toLocaleString()} · {log.status === 'success' ? 'Completed' : log.normalizedStatus || log.status}</p></div>
           </button>
           {!selecting && onRemix && url && log.status==='success' && (log.type==='image'||log.type==='video') && <button onClick={()=>onRemix(displayedLog,url,log.type==='image'?'image':'first')} className="m-2 rounded bg-violet-600 px-3 py-2 text-xs text-white">{log.type==='image'?'Remix Image':'Remix Video'}</button>}
           {!selecting && onRegenerate && log.type!=='text' && log.status!=='generating' && <button onClick={()=>onRegenerate(log)} className="m-2 rounded bg-neutral-800 px-3 py-2 text-xs text-neutral-200">Regenerate</button>}
+          {!selecting && url && <RevealInFinder url={url} projectId={projectId} className="m-2 inline-flex items-center gap-1.5 rounded border border-neutral-700/80 bg-neutral-800/90 px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-700" />}
           {!selecting && url && log.type === 'image'  && <div className="flex gap-2 border-t border-neutral-800 p-2"><button onClick={() => onAnimate(displayedLog)} className="flex-1 rounded-lg bg-violet-500/15 py-2 text-xs text-violet-200">Animate → I2V</button><button onClick={() => onReference(displayedLog)} className="flex-1 rounded-lg bg-neutral-800 py-2 text-xs text-neutral-300">Use as reference</button></div>}
         </article>;
       })}</div>}

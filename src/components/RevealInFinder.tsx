@@ -1,13 +1,66 @@
 import React from 'react';
+import { FolderOpen } from 'lucide-react';
 
-export function RevealInFinder({url,projectId,className,compact}:{url:string;projectId:string;className?:string;compact?:boolean}) {
-  if(!/^\/(?:shared-library\/|library\/|projects\/[^/]+\/library\/)/.test(url))return null;
-  const label=/Win/.test(navigator.platform)?"Show in Explorer":"Reveal in Finder";
-  const reveal=async()=>{
+export function normalizeLocalLibraryUrl(url: string): string | null {
+  if (!url || typeof url !== 'string') return null;
+  let pathname = url;
+  if (/^https?:\/\//i.test(url)) {
     try {
-      const response=await fetch('/api/reveal-file',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url,projectId})});
-      if(!response.ok)throw new Error((await response.json()).error||'Unable to reveal file in Finder.');
-    }catch(error){window.alert(error instanceof Error?error.message:'Unable to reveal file in Finder.');}
+      const parsed = new URL(url);
+      if (typeof window !== 'undefined' && parsed.origin !== window.location.origin) {
+        return null;
+      }
+      pathname = parsed.pathname;
+    } catch {
+      return null;
+    }
+  } else {
+    pathname = url.split(/[?#]/)[0];
+  }
+  return /^\/(?:shared-library\/|library\/|projects\/[^/]+\/library\/)/.test(pathname) ? pathname : null;
+}
+
+export function RevealInFinder({
+  url,
+  projectId,
+  className,
+  compact,
+}: {
+  url: string;
+  projectId: string;
+  className?: string;
+  compact?: boolean;
+}) {
+  const localPath = normalizeLocalLibraryUrl(url);
+  if (!localPath) return null;
+  const label = /Win/.test(navigator.platform) ? 'Show in Explorer' : 'Reveal in Finder';
+  const reveal = async (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    try {
+      const apiUrl = new URL('/api/reveal-file', window.location.href).toString();
+      const response = await fetch(apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: localPath, projectId }),
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || 'Unable to reveal file in Finder.');
+      }
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Unable to reveal file in Finder.');
+    }
   };
-  return <button type="button" className={className} title={label} aria-label={label} onClick={()=>void reveal()}>{compact?'↗':label}</button>;
+  return (
+    <button
+      type="button"
+      className={className}
+      title={label}
+      aria-label={label}
+      onClick={(event) => void reveal(event)}
+    >
+      <FolderOpen size={compact ? 12 : 13} className="shrink-0" />
+      {!compact && <span>{label}</span>}
+    </button>
+  );
 }

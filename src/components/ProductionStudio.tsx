@@ -28,7 +28,7 @@ import {SequenceEditor} from './SequenceEditor';
 import {findLowResolutionClips, resolutionLabel, type LowResClipEntry} from '../models/clipUpscale';
 import {MediaThumbnail} from './MediaThumbnail';
 import {RevealInFinder} from './RevealInFinder';
-import {ArrowDown, ArrowUp, ChevronDown, Clapperboard, Copy, Film, FolderOpen, Layers, PanelLeftOpen, Plus, Save, Settings as SettingsIcon, Sparkles, Trash2, X} from 'lucide-react';
+import {ArrowDown, ArrowUp, ChevronDown, Clapperboard, Copy, Film, FolderOpen, Layers, PanelLeftOpen, Plus, Save, Settings as SettingsIcon, Sparkles, Trash2, Wallet, X} from 'lucide-react';
 
 const field = 'w-full rounded-lg border border-neutral-700/80 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-violet-500 focus:outline-none';
 const button = 'inline-flex items-center justify-center gap-1.5 rounded-lg border border-neutral-700/80 bg-neutral-900/80 px-2.5 py-1.5 text-xs font-medium text-neutral-200 hover:bg-neutral-800 disabled:opacity-40';
@@ -38,6 +38,10 @@ type AppBarBridge = {
   onSelectProject: (id: string | null) => void;
   onNewProject: () => void;
   onToggleSidebar: () => void;
+  credits: number | null;
+  isLoadingCredits: boolean;
+  creditError: string | null;
+  onRefreshCredits: () => void;
   activeJobCount: number;
   hasGeneratingLogs: boolean;
   onOpenActivity: () => void;
@@ -621,6 +625,16 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
 
         {appBar && (
           <>
+            <button
+              type="button"
+              onClick={appBar.onRefreshCredits}
+              aria-label="Refresh Kie credit balance"
+              title={appBar.creditError || 'Refresh Kie credit balance'}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-neutral-800 bg-neutral-950/70 px-2 text-xs text-neutral-300 hover:bg-neutral-800"
+            >
+              <Wallet className="h-3 w-3 text-violet-300" />
+              <span className="font-mono tabular-nums">{appBar.isLoadingCredits ? '…' : appBar.creditError ? '—' : `${appBar.credits ?? '—'} cr`}</span>
+            </button>
             <button
               type="button"
               onClick={appBar.onOpenActivity}

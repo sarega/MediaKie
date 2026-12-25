@@ -483,6 +483,14 @@ export function SharedLibraryPicker({
                       In project
                     </span>
                   )}
+                  {a.available && (
+                    <RevealInFinder
+                      compact
+                      projectId={projectId}
+                      url={a.url}
+                      className="absolute bottom-2 left-2 z-10 flex h-7 w-7 items-center justify-center rounded-md border border-neutral-700/80 bg-black/75 text-neutral-200 shadow-md backdrop-blur-sm hover:border-violet-400 hover:text-violet-200"
+                    />
+                  )}
                   <button
                     type="button"
                     className="block w-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-400"
@@ -558,6 +566,7 @@ export function SharedLibraryPicker({
 
       {detail && (
         <AssetPreviewModal
+          projectId={projectId}
           asset={detail}
           assets={matches}
           onSelectAsset={(next) => open(next as SharedAsset)}

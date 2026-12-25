@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.54.0`
+Current version: `2.55.0`
 
 ## What is included
 
@@ -130,6 +130,14 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.55.0 — 2026-12-25
+- **Top Toolbar Credits in Studio & Video Editor + Reveal in Finder Everywhere**:
+  - **Studio & Video Editor Top Bar Credits** (`src/App.tsx`, `src/components/ProductionStudio.tsx`): forwarded `credits`, `isLoadingCredits`, `creditError`, and `onRefreshCredits` into `ProductionStudio`'s `appBar` bridge so the clickable Kie credit balance (`Wallet` + balance) is always visible on the top toolbar in both Studio and Video Editor modes, matching all other pages.
+  - **Reveal in Finder in Home, Asset Library, Shared Library & Preview Modal** (`src/components/RevealInFinder.tsx`, `src/components/LibraryGallery.tsx`, `src/App.tsx`, `src/components/ProductionLibrary.tsx`, `src/components/SharedLibraryPicker.tsx`, `src/components/AssetPreviewModal.tsx`, `src/components/SequenceEditor.tsx`, `server.ts`):
+    - Added a `FolderOpen` icon to `RevealInFinder`, normalized same-origin/query-string local library URLs via `normalizeLocalLibraryUrl()`, stopped click propagation on cards, and safely `decodeURIComponent`-decoded filenames in `server.ts` `resolveLibraryFile()`.
+    - Added both quick-access thumbnail icon buttons and labeled **Reveal in Finder** buttons to **Home** (`LibraryGallery`) cards and the Home **Result Inspector** dialog.
+    - Added quick-access thumbnail icon buttons on **Asset Library** (`ProductionLibrary`) and **Shared Asset Library** (`SharedLibraryPicker`) cards, added a **Reveal in Finder** button directly in the `AssetPreviewModal` top bar, and added compact **Reveal in Finder** buttons to the Video Editor's **Shared Library** bin.
 
 ### 2.54.0 — 2026-12-25
 - **Audit Remediation Wave 3 (Hardening, Test Wiring & Dead-Code Cleanup — Full Audit Complete)**:
