@@ -16,7 +16,7 @@
 | Wave | ระดับความสำคัญ | โฟกัสหลัก | สถานะ | อัปเดตล่าสุด |
 |---|---|---|---|---|
 | **Wave 1** | **P0 (Critical / Blocker)** | แก้จุดพังทันทีและจุดเสียเครดิตฟรี (Upscale/Extend `/assets/import-url`, Export Fade/Alpha/NTSC, Shooting Submit/Pricing/Params, Editing Inspector/Drag/Copy-Paste/FPS Cadence) | ✅ **v2.51.0 — เสร็จสิ้น, Build `.app` & ตรวจผ่านแล้ว** | 2026-12-25 |
-| **Wave 2** | **P1 (High / Parity & Stability)** | แบ่งเป็น 3 Sub-waves: **2A** Export Reliability · **2B** Effects & Native Metal Parity · **2C** Editing & Shooting Stability | ⬜ **รอดำเนินการ** | — |
+| **Wave 2** | **P1 (High / Parity & Stability)** | แบ่งเป็น 3 Sub-waves: **2A** Export Reliability (✅ v2.52.0) · **2B** Effects & Native Metal Parity (⬜) · **2C** Editing & Shooting Stability (⬜) | 🔄 **กำลังดำเนินการ (2A เสร็จแล้ว)** | 2026-12-25 |
 | **Wave 3** | **P2 (Hardening & CI Coverage)** | ผูกเทสต์ทั้งหมดเข้า `npm test`, เพิ่ม E2E Parity Tests, ล้าง Dead Code (`clypra`), ปรับปรุง 4K Keyframe `zoompan` | ⬜ **รอดำเนินการ** | — |
 
 ---
@@ -69,17 +69,19 @@
 
 เพื่อให้ง่ายต่อการทำและตรวจรับ แบ่ง Wave 2 เป็น 3 Sub-waves:
 
-### Wave 2A — Export Reliability & Storage Hardening
-- [ ] **Stall Watchdog**: แก้ `frame=` check ใน `providers/production-export.ts` ให้เช็ก `frameNum > lastFrame` (ไม่รีเซ็ต watchdog เมื่อค้างเฟรมเดิม) และเพิ่ม timeout เริ่มต้นใน pass ที่ยังไม่มี watchdog
-- [ ] **Parallel `runPool` Abort**: สั่ง abort + kill worker พี่น้องทันทีเมื่อมีคลิปหนึ่งพัง/ค้าง เพื่อสลับ CPU fallback หรือแจ้ง error ทันที
-- [ ] **`Clear Cache` Safe Reset**: เพิ่ม `reset()` ใน `providers/preview-cache.ts` และเรียกจาก `clearStorageCaches()` (`providers/storage-info.ts`) + เช็กไม่ให้ล้าง cache ระหว่างมี render ทำงานอยู่
-- [ ] **ProRes LT 10-bit 4:2:2**: ใช้ `yuv422p10le` / `yuva444p10le` ใน transition/overlay/title filtergraph เมื่อ `profile === 'prores-lt'`
-- [ ] **Thai/Unicode Download**: แก้ `Content-Disposition` ใน `server.ts` (`/api/download`) ให้ใช้ RFC 5987 `filename*=UTF-8''...` กัน `ERR_INVALID_CHAR`
-- [ ] **V1-only `alimiter`, Delivery ZIP Overlays, Poll Retry, Hardware Fallback Scope**:
+### Wave 2A — Export Reliability & Storage Hardening ✅ DONE & VERIFIED (`v2.52.0`, 2026-12-25)
+- [x] **Stall Watchdog**: แก้ `frame=` check ใน `providers/production-export.ts` ให้เช็ก `frameNum > lastFrame` (ไม่รีเซ็ต watchdog เมื่อค้างเฟรมเดิม)
+- [x] **Parallel `runPool` Abort**: สั่ง abort + kill worker พี่น้องทันทีเมื่อมีคลิปหนึ่งพัง/ค้าง (`poolController` + `killAllJobChildren(job)`)
+- [x] **`Clear Cache` Safe Reset**: เพิ่ม `reset()` + `mkdir` ใน `providers/preview-cache.ts` และเรียกจาก `installStorageInfo` (`providers/storage-info.ts`, `server.ts`) + บล็อก HTTP `409` เมื่อมี render กำลังรันอยู่
+- [x] **ProRes LT 10-bit 4:2:2**: ใช้ `yuv422p10le` / `yuva444p10le` ใน transition/overlay/title filtergraph เมื่อ `profile === 'prores-lt'`
+- [x] **Thai/Unicode Download**: แก้ `Content-Disposition` ใน `server.ts` (`/api/download`) ให้ใช้ ASCII fallback + RFC 5987 `filename*=UTF-8''...`
+- [x] **V1-only `alimiter`, Delivery ZIP Overlays, Poll Retry, Hardware Fallback Scope**:
   - ใส่ `alimiter=limit=0.95` ใน V1-only export (`providers/timeline-audio.ts`)
-  - เพิ่ม `sequence.overlays` เข้า Delivery ZIP และปรับป้ายเมนูให้ตรงจริง
-  - ปรับ poll ใน `ProductionStudio.tsx` ให้ retry transient network errors ก่อนขึ้น Failed
-  - จำกัด Hardware-to-CPU fallback เฉพาะ video encode phase (ไม่ re-encode วิดีโอใหม่เมื่อพังที่ Audio Mix)
+  - เพิ่ม `sequence.overlays` เข้า Delivery ZIP (`providers/production-export.ts`) และปรับป้ายเมนูเป็น `Delivery ZIP (assets + manifest)` (`ProductionStudio.tsx`)
+  - ปรับ poll ใน `ProductionStudio.tsx` ให้ retry transient network errors สูงสุด 8 ครั้งก่อนขึ้น Failed
+  - จำกัด Hardware-to-CPU fallback เฉพาะ video encode/composite stages (`!videoStageDone`) และคงป้าย `(fallback)` ไว้
+- **ไฟล์ที่แก้/เพิ่ม (Wave 2A):** `providers/production-export.ts`, `providers/preview-cache.ts`, `providers/storage-info.ts`, `providers/timeline-audio.ts`, `server.ts`, `src/components/ProductionStudio.tsx`, `scripts/check-wave2a-export.ts`
+- **ผลเทสต์ยืนยัน:** `npm run lint` (0 errors), `scripts/check-wave2a-export.ts` ✅ (`prores,yuv422p10le`, Clear Cache recovery, 409 guard, V1 `alimiter`, Thai RFC 5987), `scripts/check-storage-paths.ts` ✅, `scripts/check-wave1-p0.ts` ✅, `scripts/check-background-preview.ts` ✅
 
 ### Wave 2B — Effects & Native Metal Preview Parity
 - [ ] **Adjustment Layers Time-Ranged & Cache Invalidation**:

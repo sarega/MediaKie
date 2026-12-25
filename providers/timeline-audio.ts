@@ -66,7 +66,7 @@ export function planTimelineAudio(q:ProductionSequence,files:Map<string,string>,
     mix.push('-filter_complex',filters.join(';'),'-map','0:v:0','-map','[audio]');
   }else{
     mix.push('-map','0:v:0','-map','1:a:0');
-    if(q.audioMix?.normalizeLoudness)mix.push('-af',loudness);
+    mix.push('-af','alimiter=limit=0.95:level=false:latency=1'+(q.audioMix?.normalizeLoudness?','+loudness:''));
   }
   return {duck,mix};
 }

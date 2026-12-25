@@ -35,10 +35,16 @@ export function createPreviewClipCache(maxBytes=512*1024*1024,maxEntries=200,per
    if(entries.get(key)===entry){entries.delete(key);entries.set(key,entry);if(persistentDirectory){const now=new Date();await fs.utimes(entry.file,now,now).catch(()=>{});}}
    return true;
   },
+  reset(){
+   entries.clear();
+   bytes=0;
+   directory=undefined;
+  },
   async remember(key:string,source:string){
    if(persistentDirectory){if(!/^[a-f0-9]{64}$/.test(key))return;await initialize();}
    const stat=await fs.stat(source);if(stat.size>maxBytes||entries.has(key))return;
-   const dir=await initialize();
+   let dir=await initialize();
+   if(persistentDirectory)await fs.mkdir(dir,{recursive:true,mode:0o700});
    const temporary=path.join(dir,'.pending-'+randomUUID()+'.mp4');
    const target=path.join(dir,persistentDirectory?key+'.mp4':randomUUID()+'.mp4');
    try{

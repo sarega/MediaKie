@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.51.0`
+Current version: `2.52.0`
 
 ## What is included
 
@@ -130,6 +130,14 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.52.0 — 2026-12-25
+- **Audit Remediation Wave 2A (Export Reliability & Storage Hardening)**:
+  - **Monotonic Stall Watchdog & Fast Parallel Abort** (`providers/production-export.ts`): fixed `frame=` watchdog check to require strictly increasing `frameNum > lastFrame` so frozen FFmpeg processes trigger the stall watchdog instead of resetting it every 500ms; linked `runPool` with a pool-scoped `AbortController` + immediate child termination on first error so sibling 4K encodes stop immediately instead of running to completion.
+  - **ProRes LT 10-bit 4:2:2 Preservation & Scoped Hardware Fallback** (`providers/production-export.ts`): kept `yuv422p10le` / `yuva444p10le` across transition, overlay, and title filtergraphs when exporting `prores-lt` (no longer downgraded to 8-bit `yuv420p`); scoped hardware-to-CPU fallback strictly to video encode/composite stages (never re-encoding video on audio mix / `ENOENT` / `ENOSPC` failures) and preserved the `(fallback)` encoder label.
+  - **Safe Clear Cache Reset** (`providers/preview-cache.ts`, `providers/storage-info.ts`, `server.ts`): added `reset()` and directory re-creation on `createPreviewClipCache` so preview caching recovers cleanly after clicking Clear Cache; guarded `/api/storage/clear-cache` with HTTP `409` while a local render is active.
+  - **Audio Limiter, Thai Downloads, Delivery ZIP Overlays & Poll Retries** (`providers/timeline-audio.ts`, `providers/production-export.ts`, `server.ts`, `src/components/ProductionStudio.tsx`): enabled `alimiter=limit=0.95` on V1-only exports to prevent clipping when clip volume > 1.0; fixed `/api/download` `Content-Disposition` with RFC 5987 UTF-8 encoding for Thai/Unicode filenames; included `sequence.overlays` in Delivery ZIP and clarified UI label; added up to 8 transient network error retries during export status polling.
+  - Added regression suite `scripts/check-wave2a-export.ts` and updated `docs/AUDIT_REMEDIATION_HANDOFF.md`.
 
 ### 2.51.0 — 2026-12-25
 - **Audit Remediation Wave 1 (P0 Critical Fixes — Editing, Shooting, Export & Upscale)**:

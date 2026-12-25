@@ -470,7 +470,10 @@ async function startServer() {
     ? await renderScratch(storagePaths.customCacheDir || process.cwd())
     : undefined;
   storagePaths.activeScratchSession = scratchSession;
-  installStorageInfo(app, storagePaths);
+  installStorageInfo(app, storagePaths, {
+    isBusy: () => (app.locals.renderCount?.() ?? 0) > 0,
+    onClearCache: () => app.locals.resetPreviewCaches?.(),
+  });
   installProductionExport(app, {scratch:scratchSession,cacheDir:storagePaths.previewCacheDir,sharedLibraryDir:path.join(storagePaths.sharedLibraryDir,'media'),projectId:safeProjectId,libraryDir:getProjectLibraryDir,libraryUrl:libraryUrlFor,resolveFile:resolveLocalLibraryFile,lock:withHistoryWrite,reconcile:productionLibrary.reconcile,write:productionLibrary.write});
 
   installArchives(app,{
@@ -925,7 +928,8 @@ async function startServer() {
       }
 
       const filename = safeDownloadFilename(req.query.filename);
-      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      const asciiFallback = filename.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_') || 'download';
+      res.setHeader('Content-Disposition', `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
 
       if (targetUrl.startsWith('/library/') || targetUrl.startsWith('/projects/') || targetUrl.startsWith('/shared-library/')) {
         const filePath = resolveLibraryFile(targetUrl, defaultProjectId);

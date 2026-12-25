@@ -62,25 +62,43 @@ const cleanFfmpegError = (raw: string) => {
     .filter((l) => l && !l.startsWith('frame=') && !l.startsWith('out_time'));
   return lines.slice(-2).join(' · ').slice(0, 220);
 };
-async function runPool<T>(items: T[], concurrency: number, signal: AbortSignal, worker: (item: T, index: number) => Promise<void>) {
+async function runPool<T>(
+  items: T[],
+  concurrency: number,
+  signal: AbortSignal,
+  worker: (item: T, index: number, poolSignal: AbortSignal) => Promise<void>,
+  onAbort?: () => void,
+) {
   if (!items.length) return;
   const limit = Math.max(1, Math.min(concurrency, items.length));
+  const poolController = new AbortController();
+  const forwardAbort = () => poolController.abort();
+  if (signal.aborted) poolController.abort();
+  else signal.addEventListener('abort', forwardAbort, { once: true });
   let nextIndex = 0;
   let firstError: unknown = null;
   const runWorker = async () => {
     while (true) {
-      if (firstError || signal.aborted) return;
+      if (firstError || poolController.signal.aborted) return;
       const i = nextIndex++;
       if (i >= items.length) return;
       try {
-        await worker(items[i], i);
+        await worker(items[i], i, poolController.signal);
       } catch (err) {
-        if (!firstError) firstError = err;
+        if (!firstError) {
+          firstError = err;
+          poolController.abort();
+          onAbort?.();
+        }
         return;
       }
     }
   };
-  await Promise.all(Array.from({ length: limit }, runWorker));
+  try {
+    await Promise.all(Array.from({ length: limit }, runWorker));
+  } finally {
+    signal.removeEventListener('abort', forwardAbort);
+  }
   if (firstError) throw firstError;
 }
 
@@ -103,6 +121,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
   const proxyCache=createPreviewClipCache(512*1024*1024,200,d.cacheDir&&path.join(d.cacheDir,'clips'));
   const rangeCache=createPreviewClipCache(1024*1024*1024,4096,d.cacheDir&&path.join(d.cacheDir,'ranges'));
   const renderedCache=d.cacheDir?createRenderedPreviewCache(path.join(d.cacheDir,'timelines')):undefined;
+  app.locals.resetPreviewCaches=()=>{proxyCache.reset();rangeCache.reset();};
   const attachPreview=(job:ExportJob)=>{
     job.url=`/api/projects/${job.projectId}/sequence/export/${job.id}/media`;
     if(d.scratch)job.nativePreviewUrl=`/desktop-preview/${path.basename(d.scratch)}/${path.basename(job.previewDir!)}/preview.mp4`;
@@ -207,7 +226,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
       job.controller.signal.addEventListener('abort', onAbort, { once: true });
       const timer = setTimeout(() => { killChildHard(child); }, 30 * 60 * 1000);
       timer.unref?.();
-      let lastTime=-1,stalled=false;
+      let lastTime=-1,lastFrame=-1,stalled=false;
       const stallMs = track?.watchAudio
         ? (job.previewKey ? 45000 : 180000)
         : track && track.durationSec > 0
@@ -236,7 +255,10 @@ export function installProductionExport(app:Express,d:Dependencies) {
             }
           } else if (line.startsWith('frame=')) {
             const frameNum = Number(line.slice(6).trim());
-            if (Number.isFinite(frameNum) && frameNum > 0) watchdog?.refresh();
+            if (Number.isFinite(frameNum) && frameNum > lastFrame) {
+              lastFrame = frameNum;
+              watchdog?.refresh();
+            }
           }
         }
       });
@@ -281,9 +303,12 @@ export function installProductionExport(app:Express,d:Dependencies) {
     const accelerated=job.hardware?await hardwareEncode(ffmpeg,even(width),even(height),high,job.controller.signal,job.profile||'standard'):null;
     if(job.hardware){
       job.encoder=accelerated?accelerated.label:(prores?'CPU ProRes (fallback)':'CPU libx264 (fallback)');
-    }else if(!job.previewKey){
+    }else if(!job.previewKey&&!job.encoder){
       job.encoder=prores?'CPU ProRes':'CPU libx264';
     }
+    const pixFmt=prores?'yuv422p10le':'yuv420p';
+    const alphaPixFmt=prores?'yuva444p10le':'yuva420p';
+    let videoStageDone=false;
     const hwDecodeInputArgs = accelerated?.inputArgs ?? [];
     const intermediateVideoEncode=prores
       ?(accelerated?.outputArgs ?? ['-c:v','prores_ks','-profile:v','lt','-pix_fmt','yuv422p10le'])
@@ -434,7 +459,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
         });
         if(key&&!job.controller.signal.aborted)await proxyCache.remember(key,clipFile).catch(()=>{});
         clipFracs[i]=1;completedClips++;updateV1Progress();
-      });
+      }, () => killAllJobChildren(job));
       const makeGapSegment=async(name:string,dSec:number)=>{
         const safeDur=Math.max(1/q.fps,dSec);
         const gapFile=path.join(temporary,`${name}.${ext}`);
@@ -499,7 +524,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
           for(const seg of segFiles)tArgs.push('-i',seg.file);
           const tFilters:string[]=[];
           for(let i=0;i<segFiles.length;i++){
-            if(!transitionPicture)tFilters.push(`[${i}:v]settb=AVTB,fps=${fpsFfmpegString(q.fps)},format=yuv420p[vi${i}]`);
+            if(!transitionPicture)tFilters.push(`[${i}:v]settb=AVTB,fps=${fpsFfmpegString(q.fps)},format=${pixFmt}[vi${i}]`);
             tFilters.push(`[${i}:a]asetpts=PTS-STARTPTS[ai${i}]`);
           }
           let vCur='vi0', aCur='ai0';
@@ -614,7 +639,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
           ovFilesByIndex[oi]=ovFile;
           ovHasAlphaByIndex[oi]=ovNeedsAlpha;
           if(hasAudio&&effectiveVolume>0)ovAudioByIndex[oi]={file:ovFile,offset:ov.offset,volume:1,fadeIn:0,fadeOut:0,span:ovDur};
-        });
+        }, () => killAllJobChildren(job));
         ovFiles.push(...ovFilesByIndex);
         ovHasAlpha.push(...ovHasAlphaByIndex);
         for(const item of ovAudioByIndex)if(item)overlayAudioTracks.push(item);
@@ -637,7 +662,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
           // Apply local-time fades & opacity BEFORE offsetting PTS to timeline position.
           const ovSteps=[
             'setpts=PTS-STARTPTS',
-            needsAlpha?'format=yuva420p':'',
+            needsAlpha?`format=${alphaPixFmt}`:'',
             fi>0?`fade=t=in:st=0:d=${fi}:alpha=1`:'',
             fo>0?`fade=t=out:st=${Math.max(0,ovDur-fo)}:d=${fo}:alpha=1`:'',
             op<0.999?`colorchannelmixer=aa=${op}`:'',
@@ -653,7 +678,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
           compArgs.push('-f','lavfi','-i',`color=c=black:s=${even(width)}x${even(height)}:r=${fpsFfmpegString(q.fps)}:d=${Math.max(1/q.fps,total)}`);
           compArgs.push('-i',videoOnly);
           for(const f of ovFiles)compArgs.push('-i',f);
-          compFilters.push(`[0:v]settb=AVTB,fps=${fpsFfmpegString(q.fps)},format=yuv420p[base0]`);
+          compFilters.push(`[0:v]settb=AVTB,fps=${fpsFfmpegString(q.fps)},format=${pixFmt}[base0]`);
           for(const {ov,oi} of underlays)appendOverlayStep(oi+2,ov,`und${oi}`,Boolean(ovHasAlpha[oi]));
           if(layout.length){
             const v1Enable=layout.map(item=>`between(t,${item.offset},${item.offset+item.duration})`).join('+');
@@ -666,7 +691,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
         }else{
           compArgs.push('-i',videoOnly);
           for(const f of ovFiles)compArgs.push('-i',f);
-          compFilters.push(`[0:v]settb=AVTB,fps=${fpsFfmpegString(q.fps)},format=yuv420p[base0]`);
+          compFilters.push(`[0:v]settb=AVTB,fps=${fpsFfmpegString(q.fps)},format=${pixFmt}[base0]`);
           for(const {ov,oi} of topOverlays)appendOverlayStep(oi+1,ov,`ovl${oi}`,Boolean(ovHasAlpha[oi]));
         }
         compositedVideo=path.join(temporary,`composited.${ext}`);
@@ -686,13 +711,13 @@ export function installProductionExport(app:Express,d:Dependencies) {
         }
         if(renderedTitles.length){
           const tArgs=['-y','-v','error','-nostdin','-i',compositedVideo];
-          const tFilters:string[]=[`[0:v]settb=AVTB,fps=${fpsFfmpegString(q.fps)},format=yuv420p[tb0]`];
+          const tFilters:string[]=[`[0:v]settb=AVTB,fps=${fpsFfmpegString(q.fps)},format=${pixFmt}[tb0]`];
           for(const [ti,{title:t,file}] of renderedTitles.entries()){
             tArgs.push('-loop','1','-t',String(t.duration),'-i',file);
             const fi=Math.min(t.duration,Math.max(0,t.fadeIn??0)), fo=Math.min(t.duration,Math.max(0,t.fadeOut??0));
             const steps=[
               'setpts=PTS-STARTPTS',
-              'format=yuva420p',
+              `format=${alphaPixFmt}`,
               fi>0?`fade=t=in:st=0:d=${fi}:alpha=1`:'',
               fo>0?`fade=t=out:st=${Math.max(0,t.duration-fo)}:d=${fo}:alpha=1`:'',
               `setpts=PTS+${t.offset}/TB`,
@@ -709,6 +734,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
       job.progress=Math.max(job.progress,89);
       if(stages&&!job.pictureReused&&compositedVideo!==videoOnly&&!job.controller.signal.aborted)
         await proxyCache.remember(stages.composite,compositedVideo).catch(()=>{});
+      videoStageDone=true;
       const mixed=path.join(temporary,`final.${ext}`);
       const {duck,mix}=planTimelineAudio(q,files,overlayAudioTracks,total,temporary);
       const common=['-y','-v','error','-nostdin'];
@@ -778,7 +804,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
       });
       job.status='completed';job.progress=100;job.stage='Completed';
     }catch(e:any){
-      if(accelerated&&e.code!=='AUDIO_STALL'&&!verifying&&!job.controller.signal.aborted){
+      if(accelerated&&e.code!=='AUDIO_STALL'&&e.code!=='ENOENT'&&e.code!=='ENOSPC'&&!videoStageDone&&!verifying&&!job.controller.signal.aborted){
         // Rebuild every segment with software encoder if hardware session failed or stalled.
         killAllJobChildren(job);
         job.hardware=false;job.encoder=prores?'CPU ProRes (fallback)':'CPU libx264 (fallback)';job.progress=0;job.stage='Hardware encoder unavailable — retrying with CPU…';
@@ -926,6 +952,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
     try{
       const saved=await snapshot(id,req.body?.revision,temporary);const {studio,assets,files}=saved;const manifest:any={schemaVersion:1,projectId:id,studio,assets,files:[]};
       for(const [i,c] of studio.sequence.clips.entries()){const a=assets.find(a=>a.id===c.assetId)!;const shot=studio.shots.find(s=>s.id===c.shotId);const name=`${String(i+1).padStart(3,'0')}-${(shot?.title||a.name).replace(/[^\p{L}\p{N}_-]/gu,'_').slice(0,70)}${path.extname(files.get(a.id)!)}`;await fs.copyFile(files.get(a.id)!,path.join(temporary,name));manifest.files.push({file:name,clip:c,assetId:a.id});}
+      for(const [i,ov] of (studio.sequence.overlays||[]).entries()){const a=assets.find(a=>a.id===ov.assetId)!;const name=`overlay-${String(i+1).padStart(3,'0')}-${a.name.replace(/[^\p{L}\p{N}_-]/gu,'_').slice(0,60)}${path.extname(files.get(a.id)!)}`;await fs.copyFile(files.get(a.id)!,path.join(temporary,name));manifest.files.push({file:name,overlay:ov,assetId:a.id});}
       for(const [i,c] of studio.sequence.audio.entries()){const a=assets.find(a=>a.id===c.assetId)!;const name=`audio-${i+1}${path.extname(files.get(a.id)!)}`;await fs.copyFile(files.get(a.id)!,path.join(temporary,name));manifest.files.push({file:name,audio:c,assetId:a.id});}
       await fs.writeFile(path.join(temporary,'manifest.json'),JSON.stringify(manifest,null,2));
       await writeArchive(archive,['manifest.json',...manifest.files.map((f:any)=>f.file)].map(name=>path.join(temporary,name)));

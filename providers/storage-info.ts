@@ -177,7 +177,11 @@ export async function clearStorageCaches(paths: StoragePaths) {
   };
 }
 
-export function installStorageInfo(app: Express, paths: StoragePaths) {
+export function installStorageInfo(
+  app: Express,
+  paths: StoragePaths,
+  hooks?: { isBusy?: () => boolean; onClearCache?: () => void },
+) {
   app.get('/api/storage/info', async (_req, res) => {
     try {
       res.setHeader('Cache-Control', 'no-store');
@@ -190,7 +194,12 @@ export function installStorageInfo(app: Express, paths: StoragePaths) {
   app.post('/api/storage/clear-cache', async (_req, res) => {
     try {
       res.setHeader('Cache-Control', 'no-store');
-      res.json(await clearStorageCaches(paths));
+      if (hooks?.isBusy?.()) {
+        return res.status(409).json({ error: 'A local export or preview render is currently running. Wait or cancel it before clearing cache.' });
+      }
+      const result = await clearStorageCaches(paths);
+      hooks?.onClearCache?.();
+      res.json(result);
     } catch (error: any) {
       res.status(500).json({ error: error?.message || 'Unable to clear cache' });
     }

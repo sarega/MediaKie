@@ -169,11 +169,17 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     if(exportJob?.status!=='rendering')return;
     const jobId = exportJob.id;
     let active=true;let timer:ReturnType<typeof setTimeout>;
+    let consecutiveNetErrors=0;
     const poll=async()=>{
       if(!active || canceledExportIdRef.current===jobId)return;
       try {
         const res=await fetch(`${base}/sequence/export/${jobId}${(window as any).__MEDIAKIE_DESKTOP__?'?restore=1':''}`);
-        const next=await res.json();if(!res.ok)throw new Error(next.error);
+        const next=await res.json();
+        if(!res.ok){
+          const err=Object.assign(new Error(next.error||'Export stopped'),{fatal:res.status>=400&&res.status<500});
+          throw err;
+        }
+        consecutiveNetErrors=0;
         if(!active || canceledExportIdRef.current===jobId)return;
         const current=next.status==='completed'?await request('/production'):null;
         if(!active || canceledExportIdRef.current===jobId)return;
@@ -181,7 +187,15 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
         setExportJob(next);
         if(next.status==='rendering')timer=setTimeout(poll,600);
         else if(next.status!=='completed')setError(next.error||'Export stopped');
-      }catch(e:any){if(active && canceledExportIdRef.current!==jobId){setError(e.message);setExportJob({...exportJob,status:'failed',stage:'Failed'});}}
+      }catch(e:any){
+        if(!active || canceledExportIdRef.current===jobId)return;
+        if(!e?.fatal && consecutiveNetErrors<8){
+          consecutiveNetErrors++;
+          timer=setTimeout(poll,Math.min(3000,600*consecutiveNetErrors));
+          return;
+        }
+        setError(e.message);setExportJob({...exportJob,status:'failed',stage:'Failed'});
+      }
     };
     timer=setTimeout(poll,600);return()=>{active=false;clearTimeout(timer);};
   },[exportJob?.id,exportJob?.status]);
@@ -430,7 +444,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     <p className="px-0.5 text-[10px] font-semibold uppercase tracking-wide text-neutral-400">Render edited video</p>
     {exportButtons}
     <div className="my-0.5 border-t border-neutral-800"/>
-    <button type="button" className={button} disabled={busy||!data||!hasSequenceMedia} title="Download rendered video together with delivery assets" onClick={()=>void act(()=>exportSequence(true))}>Delivery ZIP (video + assets)</button>
+    <button type="button" className={button} disabled={busy||!data||!hasSequenceMedia} title="Download original clip, overlay, and audio source files with edit manifest JSON" onClick={()=>void act(()=>exportSequence(true))}>Delivery ZIP (assets + manifest)</button>
   </div>;
 
   const shotTakes = shot ? assets.filter(a=>a.generationLogId&&logs.some(l=>l.id===a.generationLogId&&l.productionShotId===shot.id)) : [];
