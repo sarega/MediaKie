@@ -48,7 +48,6 @@ type Props = {
     sequence: ProductionSequence;
     logs?: GenerationLog[];
     onGenerate?: (prompt: string, image?: string, video?: string, params?: Record<string, any>) => Promise<void>;
-    onInsertTakeAsset?: (assetId: string, anchorSec: number, target: 'Storyboard' | 'V1' | 'V2') => boolean;
     selectedGap?: TimelineGap | null;
     v1GapsCount?: number;
     onClearGap?: () => void;
@@ -1460,7 +1459,6 @@ export function useShootingTracks({
           selectedTrack={current}
           logs={director.logs}
           onGenerate={director.onGenerate}
-          onInsertTakeAsset={director.onInsertTakeAsset}
           onUpdateDirectorState={updateDirectorState}
           onFitTracksToSpan={fitActiveTracksToSpan}
           onUpsertPromptRegion={upsertPromptRegion}

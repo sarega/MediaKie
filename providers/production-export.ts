@@ -1,3 +1,4 @@
+import {compSequence,crossesTakeCut} from '../src/models/takeStack';
 import {conformFilter} from '../src/models/timelineClock';
 import {fpsFfmpegString} from '../src/models/timebase';
 import {renderPreviewRanges,type RangeMetrics} from './preview-ranges';
@@ -155,8 +156,12 @@ export function installProductionExport(app:Express,d:Dependencies) {
   const snapshot = async (id:string,revision:unknown,temporary:string,sequence?:unknown,prepare?:(studio:ProductionStudio,fingerprints:Record<string,string>)=>boolean|Promise<boolean>) => d.lock(id,async()=>{
     const data=await d.reconcile(id);
     if(revision!==data.revision)throw Object.assign(new Error('Project changed. Reload before exporting.'),{status:409});
-    const studio=sequence===undefined?data.studio:{...(data.studio||{brief:'',look:'',defaultReferenceAssetIds:[],scenes:[],shots:[]}),sequence} as ProductionStudio;
-    if(!studio)throw new Error('Save a sequence first');validateStudio(studio,data.assets);
+    const original=sequence===undefined?data.studio:{...(data.studio||{brief:'',look:'',defaultReferenceAssetIds:[],scenes:[],shots:[]}),sequence} as ProductionStudio;
+    if(!original)throw new Error('Save a sequence first');
+    validateStudio(original,data.assets);
+    const studio={...original,sequence:compSequence(original.sequence)};
+    if(studio.sequence!==original.sequence)validateStudio(studio,data.assets);
+    if(crossesTakeCut(studio.sequence))throw new Error('Shorten the transition or move the take cut out of the transition before rendering.');
     if(!studio.sequence.clips.length&&!studio.sequence.audio.length&&!(studio.sequence.overlays?.length)&&!(studio.sequence.titles?.length))throw new Error('Add clips before exporting');
     if(timelineTotalDuration(studio.sequence)>3600)throw new Error('Local export supports up to 60 minutes');
     const ids=[...new Set([...studio.sequence.clips,...studio.sequence.audio,...(studio.sequence.overlays||[])].map(c=>c.assetId))];
@@ -444,7 +449,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
         const midTime=(layout[i]?.offset??0)+duration/2;
         const colorFilter=clipColorFfmpegFilter(mergeClipColors(c.color,activeAdjustmentsAt(q.adjustments,midTime)));
         const clipFile=path.join(temporary,`clip-${i}.${ext}`);
-        const key=job.previewKey?createHash('sha256').update(JSON.stringify([speed>2?'proxy-v9':'proxy-v8',fingerprints[c.assetId],c.start,c.end,effectiveVolume,c.audioPan??0,c.pitchSemitones??0,speed,!!c.flipX,!!c.flipY,c.scale??1,c.x??0,c.y??0,fi,fo,colorFilter,c.motion||'none',c.keyframes||null,scale,width,height,q.fps])).digest('hex'):undefined;
+        const key=job.previewKey?createHash('sha256').update(JSON.stringify([speed>2?'proxy-v9':'proxy-v8',fingerprints[c.assetId],c.start,c.end,...(c.takePart?[duration]:[]),effectiveVolume,c.audioPan??0,c.pitchSemitones??0,speed,!!c.flipX,!!c.flipY,c.scale??1,c.x??0,c.y??0,fi,fo,colorFilter,c.motion||'none',c.keyframes||null,scale,width,height,q.fps])).digest('hex'):undefined;
         if(key&&await proxyCache.restore(key,clipFile)){
           job.proxyHits=(job.proxyHits||0)+1;
           clipFracs[i]=1;completedClips++;updateV1Progress();

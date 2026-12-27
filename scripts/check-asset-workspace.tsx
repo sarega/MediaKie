@@ -14,7 +14,7 @@ window.fetch=async(url,options)=>{
   if(path==='/api/shared-library/hero'&&options?.method==='DELETE'){master=false;return Response.json({removed:true});}
   if(path.endsWith('/production'))return Response.json({schemaVersion:1,revision:1,assets:[{...item,url:'/library/hero.png'}]});
   if(path.endsWith('/assets/delete-many')){deleted=true;return Response.json({schemaVersion:1,revision:2,assets:[],logs:[]});}
-  if(path==='/api/reveal-file'){shows++;return Response.json({ok:true});}
+  if(new URL(path,window.location.href).pathname==='/api/reveal-file'){shows++;return Response.json({ok:true});}
   if(path==='/api/project-archives')return Response.json({items:stored?[archive]:[]});
   if(path.endsWith('/archive')){stored=true;return Response.json(archive);}
   if(path.endsWith('/remove-original')){removed=true;return Response.json({removed:true});}

@@ -1,3 +1,5 @@
+import {occupied} from './takeStack';
+import type {ShootingPlan,ShootingDirectorState} from './shooting';
 // B3: Immutable TakeSnapshot, Job Lifecycle, Reload Recovery & Retake Diffs.
 // Separates frozen input snapshots from mutable job polling state so polling
 // never pollutes Undo history and duplicate/delayed callbacks never double-insert.
@@ -20,6 +22,11 @@ export type TakeJobStatus =
   | 'unknown';
 
 export interface TakeSnapshot {
+  shotId?:string;
+  placement?:string;
+  autoPlace?:boolean;
+  versionId?:string;
+  bundle?:{sharedAssetIds?:string[];plan:ShootingPlan;director:ShootingDirectorState;ratio:ProductionSequence['ratio'];compiled:string;parameters:Record<string,unknown>};
   snapshotId: string;
   requestId: string;
   parentTakeId?: string;
@@ -41,6 +48,9 @@ export interface TakeSnapshot {
 }
 
 export interface TakeJobRecord {
+  held?:boolean;
+  outputFps?:number;
+  outputFrames?:number;
   snapshotId: string;
   requestId: string;
   status: TakeJobStatus;
@@ -53,6 +63,8 @@ export interface TakeJobRecord {
 }
 
 export interface ShootingTakeStore {
+  migrated?:boolean;
+  versions?:import('./shootingBundles').BundleVersion[];
   snapshots: TakeSnapshot[];
   jobs: TakeJobRecord[];
 }
@@ -105,10 +117,10 @@ export function createTakeFromPlan(params: {
 export function transitionTakeJob(
   job: TakeJobRecord,
   nextStatus: TakeJobStatus,
-  patch: Partial<Pick<TakeJobRecord, 'outputAssetIds' | 'insertedClipIds' | 'actualCredits' | 'errorCode' | 'errorMessage'>> = {},
+  patch: Partial<Pick<TakeJobRecord, 'outputAssetIds' | 'insertedClipIds' | 'actualCredits' | 'outputFps' | 'outputFrames' | 'errorCode' | 'errorMessage'>> = {},
 ): TakeJobRecord {
   // Never re-insert an already-inserted take on duplicate/delayed poll responses.
-  if (job.status === 'inserted' && (nextStatus === 'ready' || nextStatus === 'pending' || nextStatus === 'inserted')) {
+  if (job.status === 'inserted' || (job.status === 'ready' && nextStatus !== 'inserted' && nextStatus !== 'ready')) {
     return job;
   }
   return {
@@ -117,6 +129,12 @@ export function transitionTakeJob(
     status: nextStatus,
     updatedAt: new Date().toISOString(),
   };
+}
+
+export function failSubmission(store:ShootingTakeStore,requestId:string,errorMessage:string):ShootingTakeStore{
+  const jobs=store.jobs.map(j=>j.requestId===requestId&&(j.status==='submitting'||j.status==='unknown')
+    ?transitionTakeJob(j,'failed',{errorMessage}):j);
+  return jobs.some((j,i)=>j!==store.jobs[i])?{...store,jobs}:store;
 }
 
 // Reconcile persisted jobs against server GenerationLog entries by requestId
@@ -147,23 +165,26 @@ export function reconcileTakeJobs(
       }
       return job;
     }
+    if (job.status === 'ready' && match.status!=='success')return job;
     if (match.status === 'failed') {
-      return transitionTakeJob(job, 'failed', { errorMessage: match.error || 'Generation failed' });
+      return transitionTakeJob(job, 'failed', { errorMessage: String(match.error || 'Generation failed').replace(/https?:\/\/\S+/g,'[URL]') });
     }
     if (match.status === 'generating') {
-      return job.status === 'pending' ? job : transitionTakeJob(job, 'pending');
+      return job.status === 'pending' ? job : transitionTakeJob(job, 'pending',{errorMessage:undefined});
     }
     if (match.status === 'success') {
       const credits = typeof match.finalCost?.credits === 'number' ? match.finalCost.credits : undefined;
-      const matchedAsset = assets.find(
-        (a) => a.generationLogId === match.id || (match.mediaUrl && a.url === match.mediaUrl),
-      );
+      const matchedAsset = assets.find(a=>a.generationLogId===match.id&&(!a.outputIndex||a.url===match.mediaUrl))
+        ?? assets.find(a=>a.generationLogId===match.id)
+        ?? assets.find(a=>!a.generationLogId && match.mediaUrl && a.url===match.mediaUrl);
       const nextOutputIds = matchedAsset ? [matchedAsset.id] : job.outputAssetIds;
-      if (job.status === 'ready' && job.outputAssetIds[0] === nextOutputIds[0]) {
+      const outputFps=matchedAsset?.metadata?.fps;
+      const outputFrames=outputFps&&matchedAsset?.metadata?.duration?Math.round(outputFps*matchedAsset.metadata.duration):undefined;
+      if (job.status === 'ready' && job.outputAssetIds[0] === nextOutputIds[0] && job.outputFrames===outputFrames && job.actualCredits===credits) {
         return job;
       }
       return transitionTakeJob(job, 'ready', {
-        actualCredits: credits,
+        errorMessage:undefined,actualCredits: credits,outputFps,outputFrames,
         outputAssetIds: nextOutputIds,
       });
     }
@@ -183,6 +204,8 @@ export function validateTakeInsertion(
   if (snapshot.sequenceId !== currentSequenceId) {
     return { ok: false, reason: 'Take belongs to a different sequence; switch sequence first.' };
   }
+  if(snapshot.target==='Storyboard')return {ok:false,reason:'Board candidate only'};
+  if(occupied(sequence,snapshot.target,snapshot.anchorFrame/snapshot.fps,snapshot.requestRange[1]/snapshot.fps))return {ok:false,reason:'Target occupied'};
   const trackKey = snapshot.target === 'V1' ? 'V1' : snapshot.target === 'V2' ? 'V2' : null;
   if (trackKey && sequence.trackStates?.[trackKey]?.locked) {
     return { ok: false, reason: `Target track ${trackKey} is locked.` };
@@ -227,18 +250,4 @@ export function loadShootingTakeStore(projectId: string): ShootingTakeStore {
     /* ignore storage errors */
   }
   return { snapshots: [], jobs: [] };
-}
-
-export function saveShootingTakeStore(projectId: string, store: ShootingTakeStore) {
-  try {
-    localStorage.setItem(
-      `mediakie-shooting-takes-${projectId}`,
-      JSON.stringify({
-        snapshots: store.snapshots.slice(0, 100),
-        jobs: store.jobs.slice(0, 100),
-      }),
-    );
-  } catch {
-    /* ignore storage quota errors */
-  }
 }

@@ -173,6 +173,33 @@ try {
   assert.equal(scanRes.payload.orphanFilesCount, 1);
   assert.equal(scanRes.payload.orphanFilesBytes, 1024);
 
+  // A saved setup keeps its local inputs as well as shared masters whose
+  // local attachment is temporarily missing. Neither one is on a timeline.
+  const saved=await invoke('PUT /api/projects/:projectId/studio',{
+    params:{projectId:'proj-active'},body:{revision:attachRes.payload.revision,studio:{...emptyStudio(),shootingTakes:{
+      snapshots:[{snapshotId:'take',requestId:'job',sequenceId:'main',shotId:'s',target:'V1',fps:24,anchorFrame:0,requestRange:[0,120],
+        directionText:'shot',compiledPrompt:'shot',manifest:[{assetId:'a-active-only'}],
+        bundle:{sharedAssetIds:[archivedOnlyMaster.id],director:{},ratio:'16:9',plan:{version:1,fps:24,durationFrames:120,tracks:[]}}}],
+      jobs:[{snapshotId:'take',requestId:'job',status:'ready',outputAssetIds:[attachRes.payload.attached[sharedUsedMaster.id]],insertedClipIds:[]}],
+    }}}
+  });
+  assert.equal(saved.status,200);
+  const pinnedScan=await invoke('GET /api/shared-library/unused');
+  assert.equal(pinnedScan.payload.unusedCount,0);
+  const protectedResult=await invoke('POST /api/shared-library/cleanup',{body:{assetIds:[archivedOnlyMaster.id]}});
+  assert.equal(protectedResult.payload.removedCount,0);
+  for(const id of ['a-active-only',attachRes.payload.attached[sharedUsedMaster.id]]){
+    const denied=await invoke('POST /api/projects/:projectId/assets/delete-many',{
+      params:{projectId:'proj-active'},body:{revision:saved.payload.revision,assetIds:[id]},
+    });
+    assert.equal(denied.status,409);
+    assert.match(denied.payload.error,/Shooting bundles/);
+  }
+  const cleared=await invoke('PUT /api/projects/:projectId/studio',{
+    params:{projectId:'proj-active'},body:{revision:saved.payload.revision,studio:emptyStudio()},
+  });
+  assert.equal(cleared.status,200);
+
   // 5. Attempt to cleanup ALL 3 IDs (including 2 in-use!) + stray orphan file
   const cleanupRes = await invoke('POST /api/shared-library/cleanup', {
     body: {

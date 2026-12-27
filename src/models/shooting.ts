@@ -52,6 +52,8 @@ export interface ReferenceTrack {
   regions: ReferenceRegion[];
 }
 export interface ShootingDirectorState {
+  firstFrameAssetId?:string;
+  lastFrameAssetId?:string;
   modality?: 'video' | 'image';
   modelId?: string;
   resolution?: string;
@@ -76,7 +78,8 @@ export interface ShootingPlan {
 }
 export const emptyPlan = (fps: number): ShootingPlan => ({ version: 1, fps, durationFrames: 300 * fps, tracks: [] });
 export const referenceIds = (plan?: ShootingPlan) =>
-  plan?.tracks.flatMap((t) => t.regions.flatMap((r) => (r.kind === 'media' ? r.assetIds : []))) ?? [];
+  [...(plan?.tracks.flatMap(t=>t.regions.flatMap(r=>r.kind==='media'?r.assetIds:[]))??[]),
+    ...[plan?.directorState?.firstFrameAssetId,plan?.directorState?.lastFrameAssetId].filter((v):v is string=>!!v)];
 
 const validId = (s: unknown): s is string => typeof s === 'string' && !!s.trim() && s.length <= 100;
 const settingsOK = (s: Settings) =>
@@ -89,6 +92,7 @@ const settingsOK = (s: Settings) =>
   );
 const validDirectorState = (d: ShootingDirectorState): boolean => {
   if (!d || typeof d !== 'object' || Array.isArray(d)) return false;
+  if ([d.firstFrameAssetId,d.lastFrameAssetId].some(id=>id!==undefined&&!validId(id)))return false;
   if (d.modality !== undefined && d.modality !== 'video' && d.modality !== 'image') return false;
   if (d.modelId !== undefined && (typeof d.modelId !== 'string' || d.modelId.length > 200)) return false;
   if (d.resolution !== undefined && (typeof d.resolution !== 'string' || d.resolution.length > 40)) return false;
@@ -104,7 +108,7 @@ const validDirectorState = (d: ShootingDirectorState): boolean => {
   if (d.sceneRules !== undefined && !validSceneRules(d.sceneRules)) return false;
   return true;
 };
-export function validPlan(p: ShootingPlan, fps: number, assets: ProductionAsset[]) {
+export function validPlan(p: ShootingPlan, fps: number, assets: ProductionAsset[], allowMissing = false) {
   if (
     !p ||
     p.version !== 1 ||
@@ -119,6 +123,9 @@ export function validPlan(p: ShootingPlan, fps: number, assets: ProductionAsset[
   const seen = new Set<string>();
   const unique = (id: string) => validId(id) && !seen.has(id) && seen.add(id);
   const byId = new Map(assets.map((a) => [a.id, a]));
+  for(const id of [p.directorState?.firstFrameAssetId,p.directorState?.lastFrameAssetId]){
+    if(id&&byId.get(id)?.kind!=='image'&&!(allowMissing&&!byId.has(id)))return false;
+  }
   return p.tracks.every(
     (t) =>
       t &&
@@ -160,7 +167,8 @@ export function validPlan(p: ShootingPlan, fps: number, assets: ProductionAsset[
           return false;
         return r.assetIds.every((id) => {
           const a = byId.get(id);
-          if (!a || a.kind === 'archive') return false;
+          if (!a)return allowMissing&&validId(id);
+          if (a.kind === 'archive') return false;
           if (a.kind === 'image') return r.sourceIn === 0 && r.sourceDuration === undefined;
           const d = r.sourceDuration;
           return (

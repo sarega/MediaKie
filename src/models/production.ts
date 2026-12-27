@@ -5,6 +5,129 @@ import {MODEL_REGISTRY, defaultsFor, validateParameters, estimateCost, type Prov
 import {clipBlurRange,clipColorBipolarRange,clipColorPositiveRange,clipFadeRange,clipHueRange,clipPanRange,clipScaleRange,clipSpeedRange,clipVolumeRange,validClipParameter} from './clipControls';
 import {prepareKieInput} from '../../providers/kie-input';
 
+const validTakeId = (id: unknown) => typeof id === 'string' && id.length > 0 && id.length <= 200;
+const validFrame = (n: number) => Number.isSafeInteger(n) && n >= 0;
+
+function validTakeStore(store: NonNullable<ProductionStudio['shootingTakes']>, assets: ProductionAsset[]) {
+  if (
+    !store ||
+    !Array.isArray(store.snapshots) ||
+    !Array.isArray(store.jobs) ||
+    (store.versions !== undefined && !Array.isArray(store.versions))
+  )
+    return false;
+  const byTake = new Map<string, string>();
+  for (const s of store.snapshots) {
+    if (
+      !s ||
+      !validTakeId(s.snapshotId) ||
+      !validTakeId(s.requestId) ||
+      !validTakeId(s.sequenceId) ||
+      byTake.has(s.snapshotId) ||
+      !['V1', 'V2', 'Storyboard'].includes(s.target) ||
+      !(SUPPORTED_FPS as readonly number[]).includes(s.fps) ||
+      !Array.isArray(s.requestRange) ||
+      !validFrame(s.anchorFrame) ||
+      s.anchorFrame !== s.requestRange[0] ||
+      !validFrame(s.requestRange[1]) ||
+      s.requestRange[1] <= s.anchorFrame ||
+      !Array.isArray(s.manifest) ||
+      s.manifest.some((m) => !m || !validTakeId(m.assetId) || 'url' in m) ||
+      typeof s.compiledPrompt !== 'string' ||
+      typeof s.directionText !== 'string'
+    )
+      return false;
+    if (
+      s.bundle !== undefined &&
+      (!s.bundle ||
+        !validTakeId(s.shotId) ||
+        !['16:9', '9:16', '1:1'].includes(s.bundle.ratio) ||
+        (s.bundle.sharedAssetIds !== undefined &&
+          (!Array.isArray(s.bundle.sharedAssetIds) || !s.bundle.sharedAssetIds.every(validTakeId))) ||
+        !validPlan(s.bundle.plan, s.fps, assets, true) ||
+        !s.bundle.director ||
+        s.bundle.plan.durationFrames < s.requestRange[1])
+    )
+      return false;
+    byTake.set(s.snapshotId, s.requestId);
+  }
+  const seen = new Set<string>();
+  for (const j of store.jobs) {
+    if (
+      !j ||
+      !validTakeId(j.requestId) ||
+      seen.has(j.requestId) ||
+      byTake.get(j.snapshotId) !== j.requestId ||
+      !['prepared', 'submitting', 'pending', 'ready', 'inserted', 'failed', 'unknown'].includes(j.status) ||
+      !Array.isArray(j.outputAssetIds) ||
+      !j.outputAssetIds.every(validTakeId) ||
+      !Array.isArray(j.insertedClipIds) ||
+      !j.insertedClipIds.every(validTakeId)
+    )
+      return false;
+    seen.add(j.requestId);
+  }
+  const ids = new Set<string>();
+  for (const v of store.versions ?? []) {
+    if (
+      !v ||
+      !validTakeId(v.id) ||
+      ids.has(v.id) ||
+      !byTake.has(v.parentTakeId) ||
+      !validTakeId(v.shotId) ||
+      !validTakeId(v.sequenceId) ||
+      !validFrame(v.anchorFrame) ||
+      !v.plan ||
+      !(SUPPORTED_FPS as readonly number[]).includes(v.plan.fps) ||
+      !validPlan(v.plan, v.plan.fps, assets, true)
+    )
+      return false;
+    ids.add(v.id);
+  }
+  return true;
+}
+
+function validStack(stack: import('./takeStack').Stack, media: Map<string, ProductionAsset>) {
+  if (
+    !stack ||
+    !validTakeId(stack.shotId) ||
+    !(SUPPORTED_FPS as readonly number[]).includes(stack.fps) ||
+    (stack.duration !== undefined &&
+      (!Number.isFinite(stack.duration) ||
+        Math.max(1, Math.round(stack.duration * stack.fps)) !== stack.frames ||
+        stack.duration <= 0)) ||
+    !validFrame(stack.frames) ||
+    !stack.frames ||
+    !Array.isArray(stack.comps)
+  )
+    return false;
+  const ids = new Set<string>();
+  for (const comp of stack.comps) {
+    if (!comp || !validTakeId(comp.id) || ids.has(comp.id) || !Array.isArray(comp.segments)) return false;
+    ids.add(comp.id);
+    let cursor = 0;
+    for (const part of comp.segments) {
+      const asset = media.get(part?.assetId);
+      if (
+        !part ||
+        !validTakeId(part.takeId) ||
+        asset?.kind !== 'video' ||
+        part.startFrame !== cursor ||
+        !validFrame(part.endFrame) ||
+        part.endFrame <= cursor ||
+        !validFrame(part.sourceInFrame) ||
+        !validFrame(part.sourceFrames) ||
+        part.sourceInFrame + part.endFrame - cursor > part.sourceFrames ||
+        (asset.metadata.duration && part.sourceFrames > Math.round(asset.metadata.duration * stack.fps))
+      )
+        return false;
+      cursor = part.endFrame;
+    }
+    if (cursor !== stack.frames) return false;
+  }
+  return ids.has(stack.active);
+}
+
 export function validateStudio(value: unknown, assets: ProductionAsset[]): asserts value is ProductionStudio {
   const s = value as ProductionStudio;
   const fail = () => {throw new Error('Invalid studio data. Reload before saving.');};
@@ -19,6 +142,8 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
   if(s.shots.some(shot=>shot.referenceSheetIds!==undefined&&!validSheetIds(shot.referenceSheetIds)))fail();
   if (s.activeSequence !== undefined && (!s.activeSequence || !text(s.activeSequence.id,100) || !s.activeSequence.id || !text(s.activeSequence.name,200) || !s.activeSequence.name.trim())) fail();
   if (s.savedSequences !== undefined && (!s.activeSequence || !Array.isArray(s.savedSequences) || s.savedSequences.length > 99 || s.savedSequences.some(v=>!v || !text(v.id,100) || !v.id || !text(v.name,200) || !v.name.trim()) || new Set([s.activeSequence?.id,...s.savedSequences.map(v=>v.id)]).size!==s.savedSequences.length+1)) fail();
+  if(s.shootingTakes!==undefined&&!validTakeStore(s.shootingTakes,assets))fail();
+  const media=new Map(assets.map(a=>[a.id,a]));
   for (const q of [s.sequence,...(s.savedSequences||[]).map(v=>v.sequence)]) {
   if (!q || !['16:9','9:16','1:1'].includes(q.ratio) || !['720p','1080p','1440p','2160p'].includes(q.resolution) || !(SUPPORTED_FPS as readonly number[]).includes(q.fps) || (q.dropFrame!==undefined&&typeof q.dropFrame!=='boolean') || !Array.isArray(q.clips) || !Array.isArray(q.audio) || q.clips.length > 2000 || q.audio.length > 600) fail();
   if(q.binAssetIds!==undefined&&(!Array.isArray(q.binAssetIds)||q.binAssetIds.some(id=>!text(id,200))||new Set(q.binAssetIds).size!==q.binAssetIds.length))fail();
@@ -27,6 +152,10 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
     if (overlay && q.overlays !== undefined && (!Array.isArray(q.overlays) || q.overlays.length > 500)) fail();
     if (new Set(clips.map(c => c.id)).size !== clips.length) fail();
     for (const c of clips) {
+      if(c?.takePart!==undefined&&(!c.takePart||audio||c.takeStack||!validTakeId(c.takePart.clipId)||!validFrame(c.takePart.frames)||!c.takePart.frames||
+        !validFrame(c.takePart.fullFrames)||c.takePart.fullFrames<c.takePart.frames||c.takePart.fullFrames>14400*q.fps/clipSpeedRange.min||
+        Math.abs((c.end-c.start)*q.fps/(c.speed??1)-c.takePart.frames)>1.01))fail();
+      if(c?.takeStack!==undefined&&(audio||!validStack(c.takeStack,media)))fail();
       if(c?.locked!==undefined&&typeof c.locked!=='boolean')fail();
       if(c?.audioPan!==undefined&&!validClipParameter(c.audioPan,clipColorBipolarRange))fail();
       if(c?.pitchSemitones!==undefined&&(!Number.isFinite(c.pitchSemitones)||c.pitchSemitones<-12||c.pitchSemitones>12))fail();
@@ -111,7 +240,7 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
     if(!m||typeof m!=='object'||Array.isArray(m)||(m.duckMusicUnderVoice!==undefined&&typeof m.duckMusicUnderVoice!=='boolean')||(m.normalizeLoudness!==undefined&&typeof m.normalizeLoudness!=='boolean')||(m.duckAmountDb!==undefined&&(!Number.isFinite(m.duckAmountDb)||m.duckAmountDb<-24||m.duckAmountDb>-3)))fail();
   }
   }
-  if (studioAssetIds(s).some(id => !assets.some(a => a.id === id))) fail();
+  if (studioAssetIds(s).some(id => !media.has(id))) fail();
   if (s.shots.some(shot => shot.storyboardAssetId && assets.find(a => a.id === shot.storyboardAssetId)?.kind !== 'image')) fail();
   if (s.shots.some(shot => shot.approvedAssetId && assets.find(a => a.id === shot.approvedAssetId)?.kind === 'audio')) fail();
   if (s.shots.some(shot => shot.inheritReferences!==undefined&&typeof shot.inheritReferences!=='boolean' || shot.takeNotes && (typeof shot.takeNotes!=='object'||Array.isArray(shot.takeNotes)||Object.keys(shot.takeNotes).length>1000||Object.entries(shot.takeNotes).some(([id,note])=>!assets.some(a=>a.id===id)||!text(note,2000))))) fail();

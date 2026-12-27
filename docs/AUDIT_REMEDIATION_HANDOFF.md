@@ -150,3 +150,67 @@
   - เพิ่มปุ่ม **Cleanup Unused** ใน Shared Asset Library (`Library → All projects`) แสดงจำนวนโปรเจกต์ที่สแกน, จำนวนไฟล์ที่ปกป้องไว้, รายการไฟล์ที่ไม่ได้ใช้พร้อมขนาดพื้นที่ที่จะคืนได้, ปุ่ม Preview / Reveal in Finder, `SelectionToggle` เลือก/ยกเลิกได้, และยืนยันก่อนลบจริง
 - [x] **Regression Test**: เพิ่ม `scripts/check-shared-cleanup.ts` และผูกเข้า `npm run check:audit`
 - **ผลเทสต์ยืนยัน:** `npm run lint` (0 errors), `npm run check:shooting` ✅, `npm run check:audit` ✅, `npm run desktop:build` ✅
+
+## Shooting follow-up · Take Stack, Bundle, Version และ Comping
+
+ฐานตรวจ v2.56.0 · `a32a187` · **พัฒนาระยะ A–C และติดตั้ง [v2.57.0](#shooting-v2570) บน Mac แล้ว**
+[ข้อกำหนดและเกณฑ์รับงาน](SHOOTING_BUNDLE_SPEC.md) · [Prompt สั่งแก้](SHOOTING_BUNDLE_PROMPT.md)
+
+ผู้ใช้ต้องการให้การเจนซ้ำซ้อนในช็อตเดิม ทุก Take เปิดดูชุดข้อมูลต้นทางได้หลังตัดต่อ และเลือกช่วงจากหลาย Take ให้แสดงเป็นคลิปเดียวได้ เปลี่ยนเกณฑ์ Auto-insert ของ SHOOTING_PRD S11 สำหรับช็อตที่มีตัวตนอยู่แล้ว ให้เพิ่ม Take ผ่าน shotId แม้พื้นที่นั้นมีคลิปของช็อตเอง ห้ามแทรกแบบ ripple
+
+| ID | ระดับ | หลักฐานจากฐานตรวจ | งานที่ต้องปิด |
+|---|---|---|---|
+| ST01 | P0 | จำลอง validateTakeInsertion + insertClipAtPlayhead ที่วินาที 3 บน V1 ยาว 10s ได้ 3+5+7s | ป้องกันการแบ่งหรือเลื่อนคลิปเดิม ตรวจพื้นที่ทั้งช่วงสำหรับช็อตใหม่ |
+| ST02 | P0 | จำลอง Storyboard ผ่าน validation เมื่อ V2 ล็อก และ SequenceEditor แปลงเป็น V2 | เก็บภาพเป็น Board candidate เลือกใช้เอง |
+| ST03 | P0 | ตรวจโค้ด ShootingDirectorPanel และ SequenceEditor พบลูปใช้ sequence เดิม และ catch เขียน nextStore เก่า | ทดสอบงานพร้อมกัน ล้มเหลวช้า และ callback ซ้ำก่อนแก้ |
+| ST04 | P1 | shootingTakes เก็บ localStorage 100 รายการ ข้อมูล Retake ไม่ครบ | เก็บ Bundle และสื่อในโปรเจกต์ รองรับ migration และ cleanup |
+| ST05 | P1 | fingerprint ใช้ resolution ปัจจุบันทั้งคู่ และ effect ข้าม logs ว่าง ไม่มี timer ตรวจ grace โดยตรง | แยกงานซ้ำจาก Take ใหม่ กู้สถานะโดยไม่ส่งซ้ำ |
+| ST06 | Feature | ข้อกำหนดใหม่จากผู้ใช้ | New Bundle, Version อิสระ, Comp หลายช่วง และผล Preview/Export ตรงกัน |
+
+ผลเดิมบนฐานตรวจ — check:shooting และ Chrome fixture SHOOTING ผ่าน ชุดรวมหมดเวลาที่ ASSET_WORKSPACE ก่อนถึง Shooting ไม่ได้เรียก API จริง ST03–05 เป็นผลอ่านโค้ด ยังไม่ได้ยืนยันทุกกรณีด้วยการใช้งานจริง
+
+### ผลดำเนินการ ST01–06 · 26 ธันวาคม 2026 UTC
+
+ทำงานบน `main` ฐาน `a32a187` ด้วยโปรเจกต์ทดสอบ สื่อสังเคราะห์ และตัวจำลองการส่งงาน ตรวจทั้งข้อมูลที่เซฟและผลเรนเดอร์จริง
+
+| ID | ระยะ | ผลในเครื่อง | สิ่งที่ตรวจยืนยัน |
+|---|---|---|---|
+| ST01 | A | ผ่าน | V1 ยาว 10 วินาที รับผล 5 วินาทีที่วินาที 3 แล้วยังคงคลิปเดิม 10 วินาที ตรวจช่วงว่างทั้งช่วง ล็อก V1/V2 ย้ายคลิปและเปลี่ยน Sequence ผลที่วางไม่ได้เก็บใน Takes และการแทรกปกติของ Editing ยังทำงาน |
+| ST02 | A | ผ่าน | สร้าง Image / Board ขณะ V2 ล็อก ไม่มีคลิปใหม่ใน V1 หรือ V2 มีตัวเลือก Use as Board, Use as Reference และ Use as First Frame ทดสอบเลือก First Frame ใน Chrome |
+| ST03 | A | ผ่าน | รับผลสำเร็จสองงานพร้อมกันโดยคำนวณบน Sequence ล่าสุด แล้วจำลองการปฏิเสธงานที่สามล่าช้าและ callback ซ้ำ งานที่สำเร็จยังอยู่ครบ ตรวจทั้งกรณีคนละช็อตและช็อตเดียวกัน |
+| ST04 | A/B | ผ่าน | เซฟก่อนส่งทุกครั้ง จำลองดิสก์เต็มแล้วไม่เรียกผู้ให้บริการ ย้ายข้อมูลเดิมครั้งเดียวโดยคงต้นฉบับ ตรวจ 124 รายการหลัง restart เซิร์ฟเวอร์และใน production.json ภายใน ZIP ตรวจการป้องกันลบสื่อใน Library, History และ Shared Cleanup ทั้งตอนสแกนและก่อนลบ |
+| ST05 | A | ผ่าน | ตรวจงานซ้ำจาก shotId, ช่วง, prompt, model, ratio, resolution, พารามิเตอร์และ refs ที่บันทึกจริง กดซ้ำทันทีเรียกตัวจำลองครั้งเดียว ทดสอบ logs ว่างก่อนและหลัง grace 15 วินาที มี Check status สำหรับงาน Unknown หรือรอ asset และไม่มีการส่งซ้ำอัตโนมัติ |
+| ST06 | B/C | ผ่าน | สี่ Take ที่เวลา 5–10 วินาทีเหลือคลิปเดียว คลิปที่ Trim จาก 10 เหลือ 3 วินาทียังเปิดต้นทาง 240 เฟรมได้ แก้ New Bundle และ Relink แล้วต้นทางเดิมคงอยู่ ทดสอบ Split, Duplicate, Undo/Redo, ลากช่วง, ขยับขอบด้วยคีย์บอร์ด, เปิด Bundle จากช่วง T2, Take สั้น, FPS/Speed และภาพเสียงจากไฟล์จริง |
+
+### หลักการทำงานและไฟล์
+
+- **ระยะ A** `src/models/shootingTakes.ts`, `src/models/shootingBundles.ts`, `src/models/shooting.ts`, `src/models/assets.ts`, `src/models/production.ts`, `src/components/ProductionStudio.tsx`, `src/components/TakeProject.tsx`, `src/components/ProductionLibrary.tsx` และ `providers/production-library.ts` เก็บ snapshot และงานในโปรเจกต์ แยกสถานะงานออกจากประวัติ Undo อ้างสื่อด้วย ID และคุ้มครองต้นทางรวมถึง Take ที่ไม่ได้ใช้ใน Comp
+- **ระยะ B** `src/models/takeStack.ts`, `src/components/ShootingDirectorPanel.tsx`, `src/components/ShootingTracks.tsx` และ `src/components/SequenceEditor.tsx` ผูกคลิปกับช็อตผ่าน ID ถาวร ตามลำดับที่กดเจน ไม่เปลี่ยนเลข Take ตามลำดับที่ผลกลับมา เก็บ snapshot ใหม่ทุกครั้ง แม้ใช้ prompt เดิม ส่วน New Bundle สร้างฉบับที่แก้และเปิดซ้ำได้ในช็อตเดิม
+- **ระยะ C** `src/components/TakeLanes.tsx`, `src/models/takeStack.ts`, `src/models/sequence.ts`, `src/models/sequencePreview.ts`, `src/components/SequenceEditor.tsx` และ `providers/production-export.ts` เก็บ Comp ต่อคลิป ใช้ช่วงเฟรม [เริ่ม, สิ้นสุด) ก่อน Trim/Speed แปลงเฉพาะสำเนาสำหรับเล่นและส่งออก แทร็กเสียงภายนอกยังอยู่ตำแหน่งเดิม
+
+### วิธีทดลอง
+
+1. ใน Shooting เปิด Auto-insert แล้วเจนวิดีโอในพื้นที่ว่าง จากนั้นใช้ **Generate New Take** ตรงช็อตเดิมหลายครั้ง หรือตั้งต้นจาก **Retake** ในประวัติ คลิปแรกและ Comp ที่เลือกจะคงอยู่จนกว่าจะเปลี่ยนเอง
+2. ใน Editing เลือกคลิปแล้วกด **Takes (N) · Comp** คลิก lane เพื่อใช้ทั้งช่วงที่มี หรือลากเลือกบางช่วง กด **Preview** เพื่อดู Take เดี่ยว ใช้ From / To และ **Use range** เพื่อระบุเฟรม ขยับขอบด้วยเมาส์หรือลูกศร ใช้ **Duplicate Comp** ก่อนลองแบบใหม่
+3. กด **Open in Shooting** จากคลิป หรือกดช่วงในแถบ Comp เพื่อดู Take นั้นโดยตรง ดู **Original prompt & inputs** แล้วกด **New Bundle** เพื่อเก็บฉบับแก้ไข กด **New shot at playhead** เมื่อต้องการแยกช็อตจริง ๆ และ **Live tracks** เพื่อกลับไปแทร็กปัจจุบัน
+
+### คำสั่งตรวจรับและหลักฐาน
+
+- `npm run lint` ผ่านด้วย TypeScript ใน repo และ `git diff --check` ผ่าน
+- `npm run check:production` ผ่าน รวม build, restart, ZIP, การป้องกันลบ และการเรนเดอร์ชุด Production เดิม มีคำเตือน Vite เรื่องขนาด JavaScript chunk
+- `npm run check:shooting` และ `npm run check:audit` ผ่านในชุด `npm run check:sequence` เพิ่ม `scripts/check-shooting-stack.ts`, `scripts/check-take-export.ts`, `scripts/check-shared-cleanup.ts` และ `scripts/check-production-library.mjs` ลงในการตรวจรับผ่าน scripts ใน `package.json`
+- `BROWSER_FIXTURE=SHOOTING npm run check:layers`, `BROWSER_FIXTURE=SEQUENCE_EDITOR npm run check:layers` และ `BROWSER_FIXTURE=TAKE_STACK npm run check:layers` ผ่าน รวมถึง Chrome ครบ 13 ชุดใน `npm run check:sequence` เพิ่ม `scripts/check-take-stack-ui.tsx` และลงทะเบียนใน `scripts/check-layers.mjs`
+- ใน `scripts/check-take-export.ts` สร้างวิดีโอ 5 ไฟล์ที่แยกกันด้วยสีและความถี่เสียง ใช้ T1 [0,48), T3 [48,144), T5 [144,192), T2 [192,240) ที่ 24 fps ทั้ง Preview และ Export ได้ภาพตรงครบ 240 เฟรม ตรวจเสียงก่อนและหลังจุดตัด 47/48, 143/144 และ 191/192 พร้อมจุดในช่วงแรกและสุดท้าย โปรเจกต์ยังเก็บคลิปเดียว
+
+**กรณีที่เคยไม่ผ่านและแก้แล้ว** การรวมช่วงติดกันเคยแก้ Comp ต้นฉบับตามสำเนา แก้การอัปเดตให้สร้างข้อมูลใหม่ แยก Undo ของแต่ละการเลือกและกันคีย์ลัด Timeline ดักปุ่มลูกศรของจุดตัด แก้การเขียน Prompt ล่าช้าทับฉบับแก้ไข และปรับ mock ใน `scripts/check-asset-workspace.tsx` ให้รองรับ URL เต็มของ Reveal in Finder โดยไม่เปลี่ยนพฤติกรรม Finder จริง
+
+**ขอบเขต** ใช้ Hard Cut พร้อมเสียงของ Take ที่เลือก ถ้าจุดตัดอยู่ในทรานซิชันเดิมให้เลื่อนจุดตัดหรือย่อทรานซิชันก่อน เพื่อคงเวลาเดิมของช็อตถัดไป ยังไม่รวม Source slip, การเลือกเสียงแยก และ Dissolve ระหว่าง Take รายการเก่าแสดงข้อมูลเท่าที่เคยบันทึกไว้และระบุ Legacy เมื่อขาด setup ไม่ได้เรียกผู้ให้บริการที่คิดเครดิต ทดสอบ cleanup เฉพาะในพื้นที่จำลอง
+
+### Shooting v2.57.0
+
+27 ธันวาคม 2026 · อัปจาก v2.56.0 สำหรับ macOS Apple Silicon โดยใช้ bundle ID เดิม `studio.mediakie.desktop` และบันทึกการเปลี่ยนแปลงใน [README Update log](../README.md#update-log)
+
+- **Build และติดตั้งแล้ว** `npm run desktop:build` สร้างแอป arm64 ตรวจลายเซ็นด้วย `codesign --verify --deep --strict` และทดสอบแพ็กเกจด้วย `node scripts/desktop/verify-package.mjs` ผ่าน สำรองแอปเดิมเป็น ZIP ตรวจไฟล์หลังแตกกลับ แล้วติดตั้งทับที่ `/Applications/Kai Media Studio.app` ตรวจไฟล์ตรงกับ build และเปิดด้วย `--smoke-test` สำเร็จ
+- **ผลทดสอบเวอร์ชันนี้** `npm run lint`, `npm run check:sequence`, `npm run check:production` และ `npm run desktop:test` ผ่าน รวม Chrome 13 ชุด, Rust 7 รายการ และการกู้คืนหลังการเรนเดอร์หยุดกลางคัน
+- **ทดสอบใน WKWebView** ใช้สำเนาแอปที่ติดตั้งกับข้อมูลชั่วคราวและวิดีโอสังเคราะห์สองไฟล์ ยืนยัน `/api/app-version` เป็น `2.57.0` สลับ Comp ไป T2 เปิดช่วงนั้นใน Shooting เห็นต้นทาง 120 เฟรม สร้าง New Bundle และอ่านไฟล์โปรเจกต์กลับได้ parent เป็น T2 โดยคลิปเดียวบนไทม์ไลน์ยังตัดไว้จากวินาที 1 ถึง 4
+- **ขอบเขตการติดตั้ง** ใช้ลายเซ็น ad hoc สำหรับเครื่องนี้ ยังไม่ได้ทำ Apple notarization, ทดสอบ Windows หรือส่งงานเจนจริง การตรวจภาพเสียงรายเฟรมข้างต้นใช้ไฟล์ Preview และ Export จาก FFmpeg

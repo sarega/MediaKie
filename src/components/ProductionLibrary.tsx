@@ -19,7 +19,7 @@ import {
   Send,
   Frame,
 } from 'lucide-react';
-import { ASSET_ROLES, studioAssetIds, type ProductionAsset, type ProductionLibrary as LibraryData } from '../models/assets';
+import { ASSET_ROLES, bundleAssetIds, studioAssetIds, type ProductionAsset, type ProductionLibrary as LibraryData } from '../models/assets';
 import { RevealInFinder } from './RevealInFinder';
 import type { GenerationLog } from '../types';
 import { MediaThumbnail } from './MediaThumbnail';
@@ -86,6 +86,7 @@ export function ProductionLibrary({
   });
   const [dragActive, setDragActive] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
+  const bundleUsedIds = useMemo(()=>bundleAssetIds(data?.studio),[data?.studio]);
   const studioUsedIds = useMemo(() => new Set(studioAssetIds(data?.studio)), [data?.studio]);
   const [detail, setDetail] = useState<ProductionAsset | null>(null);
   const [name, setName] = useState('');
@@ -212,6 +213,10 @@ export function ProductionLibrary({
   };
 
   const remove = async (ids: string[]) => {
+    if(ids.some(id=>bundleUsedIds.has(id))){
+      setError('Selection includes media saved in a Shooting bundle.');
+      return;
+    }
     if (
       !data ||
       !ids.length ||
@@ -589,7 +594,8 @@ export function ProductionLibrary({
             <div className={`grid ${GRID_CLASSES[density]}`}>
               {matches.map((asset) => {
                 const isSelected = selected.includes(asset.id);
-                const inUse = studioUsedIds.has(asset.id);
+                const inBundle = bundleUsedIds.has(asset.id);
+                const inUse = inBundle || studioUsedIds.has(asset.id);
                 const log = asset.generationLogId ? logsById.get(asset.generationLogId) : undefined;
                 const timestamp = log?.timestamp || asset.createdAt;
                 return (
@@ -631,7 +637,7 @@ export function ProductionLibrary({
                             data-testid="library-in-use-badge"
                             className="pointer-events-none absolute bottom-2 right-2 rounded bg-emerald-950/90 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300 ring-1 ring-emerald-500/40"
                           >
-                            In timeline
+                            {inBundle ? 'In Shooting bundle' : 'In timeline'}
                           </span>
                         )}
                         <span
@@ -733,7 +739,7 @@ export function ProductionLibrary({
                           type="button"
                           data-testid="library-remove-asset"
                           disabled={busy || inUse}
-                          title={inUse ? 'Used in timeline or Studio — remove from timeline first' : 'Remove from project'}
+                          title={inBundle ? 'Saved in a Shooting bundle' : inUse ? 'Used in timeline or Studio — remove from timeline first' : 'Remove from project'}
                           aria-label={`Remove ${asset.name} from project`}
                           onClick={() => void remove([asset.id])}
                           className="rounded-lg border border-neutral-700/80 bg-neutral-900 px-2.5 py-1.5 text-xs text-red-300 hover:border-red-500/40 hover:bg-red-500/15 disabled:opacity-35"

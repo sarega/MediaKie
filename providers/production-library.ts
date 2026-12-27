@@ -7,7 +7,7 @@ import os from 'node:os';
 import {createHash, randomUUID} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {ASSET_ROLES, localMediaUrls, studioAssetIds, type ProductionAsset, type ProductionLibrary, type SharedAsset} from '../src/models/assets';
+import {ASSET_ROLES, localMediaUrls, bundleAssetIds, studioAssetIds, type ProductionAsset, type ProductionLibrary, type SharedAsset} from '../src/models/assets';
 import {createSharedLibrary,sharedId} from './shared-library';
 import {extractAudioFromVideo} from './media-audio';
 import {validateStudio} from '../src/models/production';
@@ -188,8 +188,9 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
   };
   const protectedUrls = async (id: string) => (await read(id)).assets.map(a => a.url);
   const assertStudioUnused = (data: ProductionLibrary, assets: ProductionAsset[]) => {
-    const used = new Set(studioAssetIds(data.studio));
-    if (assets.some(a => used.has(a.id))) throw new LibraryError('Media is used by the Board or saved sequence. Remove its references there first.', 409);
+    const used = new Set([...studioAssetIds(data.studio),...bundleAssetIds(data.studio)]);
+    const pendingOutputs=new Set(data.studio?.shootingTakes?.jobs.map(j=>j.requestId));
+    if (assets.some(a => used.has(a.id)||a.generationLogId&&pendingOutputs.has(a.generationLogId))) throw new LibraryError('Media is used by the Board or saved sequence, including Shooting bundles. Remove its references there first.', 409);
   };
 
   const route = (handler: (req: Request, res: Response, id: string) => Promise<unknown>) => async (req: Request, res: Response) => {
@@ -231,6 +232,11 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
         if (typeof item.url === 'string' && item.url.startsWith('/shared-library/')) {
           activeSharedUrls.add(item.url);
         }
+      }
+      // Keep an attached master while a historical bundle is waiting for a
+      // local relink. Both dry-run and the pre-delete rescan use this set.
+      for(const s of catalog.studio?.shootingTakes?.snapshots??[]){
+        for(const id of s.bundle?.sharedAssetIds??[])activeSharedIds.add(id);
       }
       const layersPath = path.join(d.projectDir(project.id), 'layers.json');
       const layersRaw = await fs.readFile(layersPath, 'utf8').catch(() => '');
@@ -432,7 +438,7 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       try {validateStudio(req.body?.studio, data.assets);} catch (error: any) {throw new LibraryError(error.message);}
       // Keep the pre-Shooting metadata intact for older builds. Never replace an earlier backup.
       const incoming:ProductionLibrary['studio']=req.body.studio;
-      if(incoming.sequence.shooting||incoming.savedSequences?.some(s=>s.sequence.shooting)){
+      if(incoming.shootingTakes||incoming.sequence.shooting||incoming.savedSequences?.some(s=>s.sequence.shooting)){
         try{
           await fs.writeFile(path.join(d.projectDir(id),'production.before-shooting.json'),JSON.stringify(data),{flag:'wx',mode:0o600});
         }catch(error:any){if(error.code!=='EEXIST')throw error;}

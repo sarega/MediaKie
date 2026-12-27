@@ -1,3 +1,6 @@
+import {TakeContext,type TakeProject} from './TakeProject';
+import {loadShootingTakeStore,reconcileTakeJobs} from '../models/shootingTakes';
+import {compSequence,migrateTakes} from '../models/takeStack';
 import {workspaceDialog} from '../ui/workspaceDialog';
 import {createLocalId} from '../lib/localId';
 import {SharedLibraryPicker} from './SharedLibraryPicker';
@@ -222,8 +225,28 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     }
   };
   useEffect(()=>{const handler=(e:BeforeUnloadEvent)=>{if(dirty){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',handler);return()=>window.removeEventListener('beforeunload',handler);},[dirty]);
-  const change = (next:StudioData | ((prev:StudioData)=>StudioData)) => {++editCounter.current;dirtyRef.current=true;setStudio(prev=>typeof next==='function'?next(prev):next);setDirty(true);setStatus('Unsaved changes');};
-  const save = async () => {
+  // Synchronous draft for callbacks that finish in the same React batch.
+  // A pre-submit save must include the last prompt edit and every earlier job.
+  const latestStudio=useRef(studio);
+  latestStudio.current=studio;
+  const change = (next:StudioData | ((prev:StudioData)=>StudioData)) => {
+    const prev=latestStudio.current;
+    const value=typeof next==='function'?next(prev):{...next,shootingTakes:prev.shootingTakes};
+    if(value===prev)return;
+    ++editCounter.current;
+    dirtyRef.current=true;
+    latestStudio.current=value;
+    setStudio(value);
+    setDirty(true);
+    setStatus('Unsaved changes');
+  };
+  const saveQueue=useRef(Promise.resolve());
+  const save = () => {
+    const result=saveQueue.current.then(()=>persist(latestStudio.current));
+    saveQueue.current=result.then(()=>{},()=>{});
+    return result;
+  };
+  const persist = async (studio:StudioData) => {
     if(!data)throw new Error('Load a project first');
     const edit=editCounter.current;
     setStatus('Saving…');
@@ -246,13 +269,69 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     }
     return next as ProductionLibrary;
   };
+  // Once the user switches sequence, finishing jobs remain available but
+  // must never silently insert when that sequence is opened later.
+  const activeSequenceId = sequenceIdentity(studio).id;
+  const legacy = React.useMemo(() => loadShootingTakeStore(projectId), [projectId]);
+  const takeStore = React.useMemo(
+    () => migrateTakes(studio.shootingTakes, legacy, projectId),
+    [studio.shootingTakes, legacy, projectId],
+  );
+  const updateTakes: TakeProject['update'] = async (fn, flush = false) => {
+    if (!alive.current) {
+      if (flush) throw new Error('Project closed before submission.');
+      return;
+    }
+    const prev = migrateTakes(latestStudio.current.shootingTakes, legacy, projectId);
+    const next = fn(prev);
+    if (next === prev) return;
+    change((old) => ({ ...old, shootingTakes: next }));
+    if (flush) {
+      await save();
+      if (!alive.current) throw new Error('Project closed before submission.');
+    }
+  };
+  const refreshTakes = async () => {
+    try {
+      const [next, history] = await Promise.all([request('/production'), request('/history')]);
+      if (!alive.current) return;
+      setData(next);
+      await updateTakes((current) => ({
+        ...current,
+        jobs: reconcileTakeJobs(current.jobs, history.logs ?? [], next.assets, 15000),
+      }));
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+  useEffect(() => {
+    if (!data || !takeStore.snapshots.length) return;
+    const reconcile = () =>
+      void updateTakes((current) => {
+        const jobs = reconcileTakeJobs(current.jobs, logs, data.assets, 15000).map((j, i) => {
+          if (j.held || j.status === 'inserted' || j.status === 'failed') return j;
+          const snap =
+            current.snapshots[i]?.snapshotId === j.snapshotId
+              ? current.snapshots[i]
+              : current.snapshots.find((s) => s.snapshotId === j.snapshotId);
+          return snap && snap.sequenceId !== activeSequenceId ? { ...j, held: true } : j;
+        });
+        return jobs.some((j, i) => j !== current.jobs[i]) ? { ...current, jobs } : current;
+      });
+    if (!studio.shootingTakes?.migrated) void updateTakes((current) => ({ ...current }));
+    reconcile();
+    if (takeStore.jobs.some((j) => j.status === 'submitting')) {
+      const timer = setInterval(reconcile, 1000);
+      return () => clearInterval(timer);
+    }
+  }, [takeStore, logs, data, studio.shootingTakes, activeSequenceId]);
   const act = async (task:()=>Promise<unknown>) => {
     if(running.current)return;running.current=true;++loadCounter.current;setBusy(true);setError('');
     try{await task();}catch(e:any){if(alive.current){setError(e.message);if(dirtyRef.current)setStatus('Not saved · draft retained');}}finally{running.current=false;if(alive.current)setBusy(false);}
   };
   const autoSaveInFlight = useRef(false);
   useEffect(()=>{
-    if(!editOnly||!dirty||!data||error)return;
+    if((!editOnly&&!studio.shootingTakes)||!dirty||!data||error)return;
     const timer=setTimeout(()=>{
       if(running.current||autoSaveInFlight.current)return;
       autoSaveInFlight.current=true;
@@ -265,7 +344,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
   const exportSequence = async (delivery=false,profile='standard',force=false) => {
     closeExportMenu();
     if(!force&&!delivery){
-      const lowRes=findLowResolutionClips(studio.sequence,assets);
+      const lowRes=findLowResolutionClips(compSequence(studio.sequence),assets);
       if(lowRes.length>0){
         setLowResPrompt({delivery,profile,items:lowRes});
         return;
@@ -948,12 +1027,12 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     </>}
     </div>}
 
-    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><SequenceEditor startShooting={startShooting} editorActive={active} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy} externalSelection={externalSelection} exporting={exportJob?.status==='rendering'} projectId={projectId} sequenceId={activeSequence.id} revision={data.revision} assets={assets} sequence={studio.sequence} logs={logs} onGenerate={onGenerate}
-      onChange={sequence=>change(prev=>({...prev,sequence}))}
+    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><TakeContext.Provider value={{store:takeStore,update:updateTakes,refresh:refreshTakes}}><SequenceEditor startShooting={startShooting} editorActive={active} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy} externalSelection={externalSelection} exporting={exportJob?.status==='rendering'} projectId={projectId} sequenceId={activeSequence.id} revision={data.revision} assets={assets} sequence={studio.sequence} logs={logs} onGenerate={onGenerate}
+      onChange={sequence=>change(prev=>sequenceIdentity(prev).id===activeSequence.id?{...prev,sequence}:prev)}
       onAssetsChanged={onSharedAttached}
       onFlushSave={flushSaveBeforeLibraryEdit}
       onHistoryChanged={onHistoryChanged}
-      onAppendApproved={orderedShots.some(s=>s.approvedAssetId) ? addApproved : undefined}/></div>}
+      onAppendApproved={orderedShots.some(s=>s.approvedAssetId) ? addApproved : undefined}/></TakeContext.Provider></div>}
     </fieldset>}
 
     {assembleModalOpen && (

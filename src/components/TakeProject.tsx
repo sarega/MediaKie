@@ -1,0 +1,17 @@
+import React from 'react';
+import type { ShootingTakeStore, TakeSnapshot } from '../models/shootingTakes';
+
+export type TakeProject = {
+  store: ShootingTakeStore;
+  update: (fn: (prev: ShootingTakeStore) => ShootingTakeStore, flush?: boolean) => Promise<void>;
+  refresh: () => Promise<void>;
+};
+export const TakeContext = React.createContext<TakeProject | null>(null);
+export const ShotContext = React.createContext<{
+  source?: TakeSnapshot;
+  version?: import('../models/shootingBundles').BundleVersion;
+  open: (takeId: string, mode?: 'new' | 'restore' | 'independent', versionId?: string) => void;
+  savePlan: (plan: import('../models/shooting').ShootingPlan) => void;
+  place: (snapshot: TakeSnapshot) => boolean;
+  close: () => void;
+}>({ open: () => {}, savePlan: () => {}, place: () => false, close: () => {} });

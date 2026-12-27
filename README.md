@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.56.0`
+Current version: `2.57.0`
 
 ## What is included
 
@@ -130,6 +130,14 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.57.0 — 2026-12-27
+
+- **Shooting take stacks** keep retakes at the same shot without pushing later clips or replacing the current edit. The first video can auto-insert into a free range. Still images stay in Takes until you choose how to use them.
+- **Open in Shooting** restores the original prompt, model settings, image, audio and video references from a selected clip or comp segment, even after a trim or split. **New Bundle** saves an editable version in the same shot. **New shot at playhead** starts an independent shot.
+- **Takes · Comp** lets you audition a take, click to use its available portion, drag a range, or adjust cuts by frame. Duplicate the comp to try another edit. Preview and export use the same hard cuts and matching take audio.
+- **Project recovery** saves each bundle before submission, checks late results by request ID, imports available legacy history, and protects saved references and unused takes from cleanup. Missing inputs can be relinked in a new version.
+- See the [Shooting audit and test results](docs/AUDIT_REMEDIATION_HANDOFF.md#shooting-v2570) and [Shooting workflow](docs/SHOOTING_BUNDLE_SPEC.md).
 
 ### 2.56.0 — 2026-12-25
 - **Shared Asset Library Cleanup (Scan & Purge Unused Shared Media)**:

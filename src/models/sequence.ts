@@ -27,12 +27,15 @@ export function timelineRuler(duration:number,zoom:number,fps?:number,viewport?:
 
 export const clipSpeed=(clip:SequenceClip)=>clip.speed??1;
 export function clipDuration(clip:SequenceClip,fps=24){
+  if(clip.takePart)return clip.takePart.frames/fps;
   const span=Math.max(0,clip.end-clip.start);
   return span?Math.max(1,Math.round(span/clipSpeed(clip)*fps+1e-6))/fps:0;
 }
 export function effectiveTransitionDuration(prev:SequenceClip,next:SequenceClip,fps=24){
   if(!next.transitionIn||!Number.isFinite(next.transitionIn.duration)||next.transitionIn.duration<=0)return 0;
-  const maxSpan=Math.min(clipDuration(prev,fps),clipDuration(next,fps))*0.45;
+  // A comp is one edit even when playback expands it into smaller pieces.
+  const span=(c:SequenceClip)=>c.takePart?c.takePart.fullFrames/fps:clipDuration(c,fps);
+  const maxSpan=Math.min(span(prev),span(next))*0.45;
   const quantized=Math.round(Math.min(next.transitionIn.duration,maxSpan)*fps)/fps;
   return quantized>=1/fps?quantized:0;
 }

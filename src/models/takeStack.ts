@@ -1,0 +1,365 @@
+import type { ProductionAsset, ProductionSequence, SequenceClip } from './assets';
+import { clipDuration, clipSpeed, clipTransformAt, sequenceLayout, upsertTransformKeyframe } from './sequence';
+import { createLocalId } from '../lib/localId';
+import type { ShootingTakeStore, TakeSnapshot } from './shootingTakes';
+
+export interface Segment {
+  startFrame: number;
+  endFrame: number;
+  sourceInFrame: number;
+  sourceFrames: number;
+  takeId: string;
+  assetId: string;
+}
+export interface Comp {
+  id: string;
+  segments: Segment[];
+}
+export interface Stack {
+  shotId: string;
+  fps: number;
+  frames: number;
+  duration?: number;
+  active: string;
+  comps: Comp[];
+}
+// Keep the original (unrounded) end of a shot. A short alternative can only
+// own full source intervals, including after a speed or project fps change.
+export function availableFrames(stack: Stack, seconds: number) {
+  if (seconds + 1e-6 >= (stack.duration ?? stack.frames / stack.fps))
+    return Math.max(stack.frames, Math.round(seconds * stack.fps));
+  return Math.max(0, Math.min(stack.frames - 1, Math.floor(seconds * stack.fps + 1e-6)));
+}
+// Number by submission order per shot. Failed and pending requests keep their
+// place so delayed results never renumber a take already used in a comp.
+export function takeNumbers(store: ShootingTakeStore) {
+  const counts = new Map<string, number>();
+  const numbers = new Map<string, number>();
+  for (let i = store.snapshots.length - 1; i >= 0; i--) {
+    const snap = store.snapshots[i];
+    if (!snap.shotId || snap.target === 'Storyboard') continue;
+    const n = (counts.get(snap.shotId) ?? 0) + 1;
+    counts.set(snap.shotId, n);
+    numbers.set(snap.snapshotId, n);
+  }
+  return numbers;
+}
+export function activeComp(stack: Stack) {
+  return stack.comps.find((c) => c.id === stack.active)!;
+}
+export function swipe(
+  stack: Stack,
+  takeId: string,
+  assetId: string,
+  available: number,
+  start: number,
+  end: number,
+): Stack {
+  const lo = Math.max(0, Math.round(start)),
+    hi = Math.min(stack.frames, Math.floor(available), Math.round(end));
+  if (!(hi > lo)) return stack;
+  const parts: Segment[] = [];
+  for (const s of activeComp(stack).segments) {
+    if (s.endFrame <= lo || s.startFrame >= hi) {
+      parts.push(s);
+      continue;
+    }
+    if (s.startFrame < lo) parts.push({ ...s, endFrame: lo });
+    if (s.endFrame > hi) parts.push({ ...s, startFrame: hi, sourceInFrame: s.sourceInFrame + hi - s.startFrame });
+  }
+  parts.push({ takeId, assetId, startFrame: lo, endFrame: hi, sourceInFrame: lo, sourceFrames: Math.floor(available) });
+  parts.sort((a, b) => a.startFrame - b.startFrame);
+  const segments: Segment[] = [];
+  for (const s of parts) {
+    const prev = segments.at(-1);
+    if (
+      prev &&
+      prev.takeId === s.takeId &&
+      prev.assetId === s.assetId &&
+      prev.endFrame === s.startFrame &&
+      prev.sourceInFrame + prev.endFrame - prev.startFrame === s.sourceInFrame
+    )
+      segments[segments.length - 1] = { ...prev, endFrame: s.endFrame };
+    else segments.push(s);
+  }
+  return { ...stack, comps: stack.comps.map((c) => (c.id === stack.active ? { ...c, segments } : c)) };
+}
+
+export function cutBounds(stack: Stack, index: number) {
+  const comp = activeComp(stack);
+  const left = comp.segments[index - 1],
+    right = comp.segments[index];
+  if (!left || !right) return;
+  const min = Math.max(left.startFrame + 1, right.startFrame - right.sourceInFrame);
+  const max = Math.min(right.endFrame - 1, left.startFrame + left.sourceFrames - left.sourceInFrame);
+  return { min, max };
+}
+
+// Slide the shared edge, maintaining each take's source alignment.
+export function moveCut(stack: Stack, index: number, frame: number): Stack {
+  const bounds = cutBounds(stack, index);
+  if (!bounds || !Number.isFinite(frame)) return stack;
+  const { min, max } = bounds;
+  const comp = activeComp(stack);
+  const left = comp.segments[index - 1],
+    right = comp.segments[index];
+  const cut = Math.max(min, Math.min(max, Math.round(frame)));
+  if (cut === right.startFrame) return stack;
+  const segments = comp.segments.slice();
+  segments[index - 1] = { ...left, endFrame: cut };
+  segments[index] = { ...right, startFrame: cut, sourceInFrame: right.sourceInFrame + cut - right.startFrame };
+  return { ...stack, comps: stack.comps.map((c) => (c.id === stack.active ? { ...c, segments } : c)) };
+}
+
+// Resolve only a playback copy. Sample frame i at clip.start + i * speed / fps.
+// Quantize absolute cut points, not the individual source durations: rounding
+// each piece separately makes the next shot drift on a retimed clip.
+function expand<T extends SequenceClip>(clip: T, fps: number, overlay: boolean): T[] {
+  const stack = clip.takeStack;
+  if (!stack) return [clip];
+  const speed = clipSpeed(clip),
+    total = Math.round(clipDuration(clip, fps) * fps);
+  let cursor = 0;
+  const out: T[] = [];
+  for (const s of activeComp(stack).segments) {
+    const until =
+      s.endFrame === stack.frames
+        ? total
+        : Math.min(total, Math.ceil(((s.endFrame / stack.fps - clip.start) * fps) / speed - 1e-6));
+    if (until <= cursor) continue;
+    const start = Math.max(0, clip.start + (cursor * speed) / fps + (s.sourceInFrame - s.startFrame) / stack.fps);
+    const untilSource = s.endFrame === stack.frames ? clip.end : Math.min(clip.end, s.endFrame / stack.fps);
+    const end = Math.min(
+      untilSource + (s.sourceInFrame - s.startFrame) / stack.fps,
+      start + ((until - cursor) * speed) / fps,
+    );
+    const from = cursor / fps,
+      to = until / fps;
+    let keyframes = clip.keyframes;
+    if ((cursor || until < total) && (keyframes?.length || (clip.motion && clip.motion !== 'none'))) {
+      const cutKeys = (keyframes ?? [])
+        .filter((k) => k.time > from && k.time < to)
+        .map((k) => ({ ...k, time: k.time - from }));
+      const at = (t: number) => ({ time: t - from, ...clipTransformAt(clip, t, total / fps) });
+      keyframes = upsertTransformKeyframe(upsertTransformKeyframe(cutKeys, at(from), fps), at(to), fps);
+    }
+    const assetId =
+      clip.upscale?.status === 'approved' && clip.upscale.originalAssetId === s.assetId ? clip.assetId : s.assetId;
+    out.push({
+      ...clip,
+      takeStack: undefined,
+      takePart: { clipId: clip.id, frames: until - cursor, fullFrames: total },
+      id: cursor ? clip.id.slice(0, 80) + '-seg-' + cursor : clip.id,
+      assetId,
+      start,
+      end,
+      keyframes,
+      transitionIn: cursor ? undefined : clip.transitionIn,
+      matchPrevious: cursor ? false : clip.matchPrevious,
+      fadeIn: cursor ? undefined : clip.fadeIn,
+      fadeOut: until === total ? clip.fadeOut : undefined,
+      offset: overlay ? (clip.offset ?? 0) + from : cursor ? undefined : clip.offset,
+    } as T);
+    cursor = until;
+    if (cursor === total) break;
+  }
+  return out;
+}
+export function compSequence(q: ProductionSequence): ProductionSequence {
+  if (![...q.clips, ...(q.overlays ?? [])].some((c) => c.takeStack)) return q;
+  return {
+    ...q,
+    clips: q.clips.flatMap((c) => expand(c, q.fps, false)),
+    overlays: q.overlays?.flatMap((c) => expand(c, q.fps, true)),
+  };
+}
+// A transition crossing a comp cut needs a multi-source blend. Reject that
+// edit explicitly instead of shortening the overlap and moving later shots.
+export function crossesTakeCut(q: ProductionSequence) {
+  if (!q.clips.some((c) => c.transitionIn) || !q.clips.some((c) => c.takeStack || c.takePart)) return false;
+  const layout = sequenceLayout(compSequence(q).clips, q.fps);
+  return layout.some((x, i) => i > 0 && x.transitionInDuration > Math.min(x.duration, layout[i - 1].duration) + 1e-6);
+}
+export function occupied(q: ProductionSequence, target: string, start: number, end: number) {
+  const spans =
+    target === 'V1'
+      ? sequenceLayout(q.clips, q.fps)
+      : (q.overlays ?? []).filter((o) => !o.track).map((o) => ({ offset: o.offset, duration: clipDuration(o, q.fps) }));
+  return spans.some((x) => x.offset < end - 1e-6 && x.offset + x.duration > start + 1e-6);
+}
+export function placementKey(q: ProductionSequence) {
+  return JSON.stringify([
+    q.fps,
+    q.ratio,
+    ...[...q.clips, ...(q.overlays ?? [])].map((c) => [
+      c.id,
+      c.assetId,
+      c.start,
+      c.end,
+      c.speed,
+      c.offset,
+      (c as any).track,
+      c.transitionIn,
+    ]),
+  ]);
+}
+function firstStack(snapshot: TakeSnapshot, asset: ProductionAsset, fps: number): Stack {
+  const frames = Math.max(1, Math.round((asset.metadata.duration ?? 0) * fps));
+  const segment: Segment = {
+    takeId: snapshot.snapshotId,
+    assetId: asset.id,
+    startFrame: 0,
+    endFrame: frames,
+    sourceInFrame: 0,
+    sourceFrames: frames,
+  };
+  return {
+    shotId: snapshot.shotId ?? snapshot.snapshotId,
+    fps,
+    frames,
+    duration: asset.metadata.duration,
+    active: '1',
+    comps: [{ id: '1', segments: [segment] }],
+  };
+}
+
+// A generated video can also enter the edit via the bin (e.g. after a
+// collision). Only bind new instances, never reinterpret an existing edit.
+export function linkTakeClips(
+  previous: ProductionSequence,
+  next: ProductionSequence,
+  store: ShootingTakeStore,
+  assets: ProductionAsset[],
+) {
+  const oldIds = new Set([...previous.clips, ...(previous.overlays ?? [])].map((c) => c.id));
+  const added = (c: SequenceClip) => !c.takeStack && !oldIds.has(c.id);
+  if (!store.jobs.length || ![...next.clips, ...(next.overlays ?? [])].some(added)) return next;
+  const byId = new Map(store.snapshots.map((s) => [s.snapshotId, s]));
+  const bindings = new Map(
+    store.jobs.filter((j) => j.outputAssetIds.length).map((j) => [j.outputAssetIds[0], byId.get(j.snapshotId)]),
+  );
+  const link = <T extends SequenceClip>(clip: T): T => {
+    if (!added(clip)) return clip;
+    const source = bindings.get(clip.assetId);
+    const asset = assets.find((a) => a.id === clip.assetId);
+    if (!source?.bundle || asset?.kind !== 'video' || !asset.metadata.duration) return clip;
+    return { ...clip, takeStack: firstStack(source, asset, next.fps) };
+  };
+  return { ...next, clips: next.clips.map(link), overlays: next.overlays?.map(link) };
+}
+export function placeTakes(
+  q: ProductionSequence,
+  store: ShootingTakeStore,
+  assets: ProductionAsset[],
+  seqId: string,
+  manual?: string,
+) {
+  let next = q;
+  if (!manual && !store.jobs.some((j) => j.status === 'ready' && j.outputAssetIds.length))
+    return { sequence: q, store };
+  const jobs = store.jobs.slice();
+  const jobIndices = new Map(jobs.map((j, i) => [j.snapshotId, i]));
+  const key = placementKey(q);
+  for (const snapshot of [...store.snapshots].reverse()) {
+    const i = jobIndices.get(snapshot.snapshotId) ?? -1,
+      job = jobs[i];
+    if (!job || snapshot.sequenceId !== seqId || snapshot.target === 'Storyboard') continue;
+    if (job.status !== 'ready' && !(manual === snapshot.snapshotId && job.status === 'inserted')) continue;
+    const id = snapshot.shotId ?? snapshot.snapshotId;
+    const existing = [...next.clips, ...(next.overlays ?? [])].filter((c) => c.takeStack?.shotId === id);
+    const asset = assets.find((a) => a.id === job.outputAssetIds[0]);
+    const seconds = Number(asset?.metadata.duration);
+    if (!asset || asset.kind !== 'video' || !(seconds > 0)) continue;
+    if (manual && manual !== snapshot.snapshotId) continue;
+    if (existing.length) {
+      jobs[i] = { ...job, status: 'inserted', insertedClipIds: existing.map((c) => c.id) };
+      continue;
+    }
+    if (!manual && (!snapshot.autoPlace || snapshot.placement !== key || job.held)) {
+      if (!job.held) jobs[i] = { ...job, held: true };
+      continue;
+    }
+    const offset = Math.round((snapshot.anchorFrame / snapshot.fps) * q.fps) / q.fps;
+    const target = snapshot.target;
+    const frames = Math.round(seconds * q.fps);
+    if (
+      !frames ||
+      q.trackStates?.[target]?.locked ||
+      occupied(
+        next,
+        target,
+        offset,
+        offset + Math.max(frames / q.fps, (snapshot.requestRange[1] - snapshot.anchorFrame) / snapshot.fps),
+      )
+    ) {
+      if (!job.held) jobs[i] = { ...job, held: true };
+      continue;
+    }
+    const clip: SequenceClip = {
+      id: createLocalId(),
+      assetId: asset.id,
+      start: 0,
+      end: seconds,
+      offset,
+      volume: 1,
+      takeStack: firstStack(snapshot, asset, q.fps),
+    };
+    if (target === 'V1') {
+      const layout = sequenceLayout(next.clips, q.fps);
+      const index = layout.findIndex((x) => x.offset > offset);
+      const result = [...next.clips];
+      if (index >= 0 && layout[index].clip.transitionIn) continue;
+      result.splice(index < 0 ? result.length : index, 0, clip);
+      const after = sequenceLayout(result, q.fps);
+      if (layout.some((x, n) => Math.abs(after[index >= 0 && n >= index ? n + 1 : n].offset - x.offset) > 1e-6))
+        continue;
+      next = { ...next, clips: result };
+    } else
+      next = {
+        ...next,
+        overlays: [...(next.overlays ?? []), { ...clip, offset, track: 0, opacity: 1 }],
+        overlayTrackCount: Math.max(1, next.overlayTrackCount ?? 0),
+      };
+    jobs[i] = { ...job, status: 'inserted', insertedClipIds: [clip.id] };
+  }
+  return { sequence: next, store: jobs.some((j, i) => j !== store.jobs[i]) ? { ...store, jobs } : store };
+}
+export function migrateTakes(
+  current: ShootingTakeStore | undefined,
+  legacy: ShootingTakeStore,
+  projectId: string,
+): ShootingTakeStore {
+  if (current?.migrated) return current;
+  const ids = new Set(current?.snapshots.map((s) => s.snapshotId));
+  const snapshots = legacy.snapshots
+    .filter((s) => {
+      if (
+        !s?.snapshotId ||
+        !s.requestId ||
+        s.projectId !== projectId ||
+        !Array.isArray(s.manifest) ||
+        !Array.isArray(s.requestRange) ||
+        ids.has(s.snapshotId)
+      )
+        return false;
+      ids.add(s.snapshotId);
+      return true;
+    })
+    .map((s) => ({
+      ...s,
+      autoPlace: false,
+      manifest: s.manifest.map((m) => {
+        const { url, ...safe } = m as typeof m & { url?: string };
+        return safe;
+      }),
+    }));
+  return {
+    ...current,
+    migrated: true,
+    snapshots: [...(current?.snapshots ?? []), ...snapshots],
+    jobs: [
+      ...(current?.jobs ?? []),
+      ...legacy.jobs.filter((j) => snapshots.some((s) => s.snapshotId === j?.snapshotId)),
+    ],
+  };
+}

@@ -203,8 +203,18 @@ try {
   const priorRevision=data.revision;
   const guideSave=await studioSave();assert.equal(guideSave.status,200);data=guideSave.body;
   assert.equal((await remove([guideId])).status,409,'Reference track protects its asset');
+  const snapshots=Array.from({length:124},(_,i)=>({
+    snapshotId:'take-'+i,requestId:'request-'+i,projectId:'project',sequenceId:'main',shotId:'one-shot',
+    target:'Storyboard',fps:24,anchorFrame:0,requestRange:[0,120],compiledPrompt:'Frame '+i,directionText:'Frame '+i,
+    manifest:[{assetId:guideId}],bundle:{plan:studio.sequence.shooting,director:{},compiled:'Frame '+i,ratio:'16:9',parameters:{}},
+  }));
+  studio.shootingTakes={migrated:true,snapshots,jobs:snapshots.map(({snapshotId,requestId})=>({
+    snapshotId,requestId,status:'ready',outputAssetIds:[storyboard.id],insertedClipIds:[],
+  }))};
+  const takesSave=await studioSave();assert.equal(takesSave.status,200);data=takesSave.body;
   await stop();await start();data=(await request(api+'/production')).body;
   assert.deepEqual(data.studio.sequence.shooting,studio.sequence.shooting);
+  assert.deepEqual(data.studio.shootingTakes,studio.shootingTakes,'All 124 takes survive a server restart');
   const prior=JSON.parse(await readFile(path.join(path.dirname(libraryFile),'production.before-shooting.json'),'utf8'));
   assert.equal(prior.revision,priorRevision);
   assert.equal(prior.studio.sequence.shooting,undefined);
@@ -213,7 +223,12 @@ try {
   assert.match((await run('unzip',['-p',backupFile,'production.json'])).stdout,/shot-7/);
 
   assert.deepEqual(JSON.parse((await run('unzip',['-p',backupFile,'production.json'])).stdout).studio.sequence.shooting,studio.sequence.shooting);
+  assert.deepEqual(JSON.parse((await run('unzip',['-p',backupFile,'production.json'])).stdout).studio.shootingTakes,studio.shootingTakes);
   delete studio.sequence.shooting;
+  data=(await studioSave()).body;
+  assert.equal((await request(api+'/history/late-take',{},'DELETE')).status,409,'Frozen bundles protect media after removing live tracks');
+  assert.equal((await request(api+'/history',{},'DELETE')).status,409,'Clearing history protects frozen references');
+  delete studio.shootingTakes;
   data=(await studioSave()).body;
   try {
     await access('/opt/homebrew/bin/ffmpeg');

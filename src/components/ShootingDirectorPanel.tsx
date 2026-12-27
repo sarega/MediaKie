@@ -1,3 +1,7 @@
+import { ShotContext, TakeContext } from './TakeProject';
+import { bundlePlan, missingInputs, relinkInput, sameRequest, snapshotParameters } from '../models/shootingBundles';
+import { placementKey, takeNumbers } from '../models/takeStack';
+import { referenceIds,validPlan } from '../models/shooting';
 // B4: Shooting Director Panel — Text/Settings/State authoring, Live Compiled Plan,
 // Media Manifest with per-take exclusion, Cost Estimate, Generate, Retake, and Use Take.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -17,14 +21,9 @@ import { applySceneRulesToPrompt, type SceneRules } from '../models/sceneRules';
 import { TimelineGeneratePanel } from './TimelineGeneratePanel';
 import type { TimelineGenJob, TimelineGenTarget } from '../models/timelineGenerate';
 import {
-  compileRetakeFromSnapshot,
   createTakeFromPlan,
-  loadShootingTakeStore,
-  reconcileTakeJobs,
-  saveShootingTakeStore,
+  failSubmission,
   transitionTakeJob,
-  validateTakeInsertion,
-  type ShootingTakeStore,
   type TakeSnapshot,
 } from '../models/shootingTakes';
 
@@ -46,7 +45,6 @@ type Props = {
   onFitTracksToSpan?: (startFrame: number, endFrame: number) => void;
   onUpsertPromptRegion?: (text: string, inFrame: number, outFrame: number) => void;
   onGenerate?: (prompt: string, image?: string, video?: string, params?: Record<string, any>) => Promise<void>;
-  onInsertTakeAsset?: (assetId: string, anchorSec: number, target: TakeSnapshot['target']) => boolean;
   selectedGap?: TimelineGap | null;
   v1GapsCount?: number;
   onClearGap?: () => void;
@@ -71,7 +69,6 @@ export function ShootingDirectorPanel({
   onFitTracksToSpan,
   onUpsertPromptRegion,
   onGenerate,
-  onInsertTakeAsset,
   selectedGap,
   v1GapsCount = 0,
   onClearGap,
@@ -81,7 +78,30 @@ export function ShootingDirectorPanel({
   onDismissGapJob,
   onSeek,
 }: Props) {
+  const project = React.useContext(TakeContext);
+  const shot = React.useContext(ShotContext);
+  const store = project?.store ?? { jobs: [], snapshots: [], versions: [] };
+  const parentTakeId = shot.source?.snapshotId;
+  const independent = !!shot.version && shot.version.shotId !== shot.source?.shotId;
+  const bundleHeader = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    bundleHeader.current?.scrollIntoView({ block: 'nearest' });
+  }, [parentTakeId]);
+  const ratio = shot.source?.bundle?.ratio ?? sequence.ratio;
   const savedDir = plan.directorState;
+  const [firstFrameAssetId, setFirstFrame] = useState(savedDir?.firstFrameAssetId);
+  const [lastFrameAssetId, setLastFrame] = useState(savedDir?.lastFrameAssetId);
+  const [notice, setNotice] = useState('');
+  const [permittedRepeat, setPermittedRepeat] = useState(false);
+  const submitting = useRef(false);
+  const [liveShot, setLiveShot] = useState<{ id: string; frame: number; target: string }>();
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [panelTab, setPanelTab] = useState<'refs' | 'fit-gap'>('refs');
   const [sceneRules, setSceneRules] = useState<SceneRules>(() => savedDir?.sceneRules ?? {});
   useEffect(() => {
@@ -110,7 +130,7 @@ export function ShootingDirectorPanel({
   const [directionText, setDirectionText] = useState(() => savedDir?.directionText ?? '');
   const [target, setTarget] = useState<TakeSnapshot['target']>(() => savedDir?.target ?? 'V1');
   const [excludedIds, setExcludedIds] = useState<string[]>(() => savedDir?.excludedIds ?? []);
-  const [parentTakeId, setParentTakeId] = useState<string | undefined>(undefined);
+
   const [showPrompt, setShowPrompt] = useState(() => Boolean(savedDir?.promptOverride));
   const [showPayloadJson, setShowPayloadJson] = useState(false);
   const [showCinemaModal, setShowCinemaModal] = useState(false);
@@ -121,7 +141,6 @@ export function ShootingDirectorPanel({
   const [autoInsertTakes, setAutoInsertTakes] = useState(true);
   const [justQueued, setJustQueued] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
-  const autoInsertedRef = useRef(new Set<string>());
   const [enhancing, setEnhancing] = useState(false);
   const [enhanceNotice, setEnhanceNotice] = useState<{ kind: 'ok' | 'blocked' | 'error'; text: string } | null>(null);
   const [promptResetNotice, setPromptResetNotice] = useState<{ previousText: string; fromRange: string } | null>(null);
@@ -147,6 +166,9 @@ export function ShootingDirectorPanel({
     setFineSpan(d?.fineSpan ?? false);
     setDirectionText(d?.directionText ?? '');
     setTarget(d?.target ?? 'V1');
+    setFirstFrame(d?.firstFrameAssetId);
+    setLastFrame(d?.lastFrameAssetId);
+    setLiveShot(undefined);
     setExcludedIds(d?.excludedIds ?? []);
     setCinemaOverride(d?.cinemaOverride ?? {});
     setPromptOverride(d?.promptOverride ?? null);
@@ -174,7 +196,7 @@ export function ShootingDirectorPanel({
       }
     }
     return {
-      modality,
+      modality,firstFrameAssetId,lastFrameAssetId,
       modelId,
       resolution,
       spanSec,
@@ -188,7 +210,7 @@ export function ShootingDirectorPanel({
       enhanceStyle,
       sceneRules,
     };
-  }, [modality, modelId, resolution, spanSec, fineSpan, target, directionText, promptOverride, cinemaOverride, excludedIds, enhanceEngine, enhanceStyle, sceneRules]);
+  }, [modality, firstFrameAssetId,lastFrameAssetId,modelId, resolution, spanSec, fineSpan, target, directionText, promptOverride, cinemaOverride, excludedIds, enhanceEngine, enhanceStyle, sceneRules]);
   const latestDirectorRef = useRef(currentDirectorState);
   latestDirectorRef.current = currentDirectorState;
   const onUpdateDirectorRef = useRef(onUpdateDirectorState);
@@ -236,51 +258,6 @@ export function ShootingDirectorPanel({
   const [stateField, setStateField] = useState('glass');
   const [stateVal, setStateVal] = useState('half-full');
 
-  const [store, setStore] = useState<ShootingTakeStore>(() => loadShootingTakeStore(projectId));
-  useEffect(() => {
-    setStore(loadShootingTakeStore(projectId));
-  }, [projectId]);
-
-  useEffect(() => {
-    if (!logs.length || !store.jobs.length) return;
-    const nextJobs = reconcileTakeJobs(store.jobs, logs, assets, 15_000);
-    const changed = nextJobs.some((j, i) => j !== store.jobs[i]);
-    if (changed) {
-      const next = { ...store, jobs: nextJobs };
-      setStore(next);
-      saveShootingTakeStore(projectId, next);
-    }
-  }, [logs, assets, store, projectId]);
-
-  // Auto-insert newly completed takes into the timeline when Auto-Insert is ON
-  useEffect(() => {
-    if (!autoInsertTakes || !onInsertTakeAsset) return;
-    const readyToInsert = store.jobs.filter(
-      (j) => j.status === 'ready' && j.outputAssetIds[0] && !autoInsertedRef.current.has(j.snapshotId),
-    );
-    if (!readyToInsert.length) return;
-    let updatedJobs = store.jobs;
-    let didUpdate = false;
-    for (const job of readyToInsert) {
-      const snap = store.snapshots.find((s) => s.snapshotId === job.snapshotId);
-      if (!snap) continue;
-      const check = validateTakeInsertion(snap, job, sequenceId, sequence);
-      if (!check.ok) continue;
-      autoInsertedRef.current.add(job.snapshotId);
-      if (onInsertTakeAsset(job.outputAssetIds[0], snap.anchorFrame / snap.fps, snap.target)) {
-        updatedJobs = updatedJobs.map((j) =>
-          j.snapshotId === job.snapshotId ? transitionTakeJob(j, 'inserted') : j,
-        );
-        didUpdate = true;
-      }
-    }
-    if (didUpdate) {
-      const next = { ...store, jobs: updatedJobs };
-      setStore(next);
-      saveShootingTakeStore(projectId, next);
-    }
-  }, [autoInsertTakes, store, sequenceId, sequence, onInsertTakeAsset, projectId]);
-
   // Tick elapsed seconds while any take is actively generating
   const hasActiveJobs = store.jobs.some((j) => j.status === 'submitting' || j.status === 'pending');
   useEffect(() => {
@@ -289,7 +266,7 @@ export function ShootingDirectorPanel({
     return () => clearInterval(timer);
   }, [hasActiveJobs]);
 
-  const startFrame = Math.max(0, Math.min(plan.durationFrames - 1, frame));
+  const startFrame = Math.max(0, Math.min(plan.durationFrames - 1, shot.version?.anchorFrame??shot.source?.anchorFrame??frame));
   const endFrame = Math.min(plan.durationFrames, startFrame + Math.max(1, Math.round(spanSec * plan.fps)));
 
   // Resolve the active Prompt Track region at the current playhead.
@@ -309,11 +286,15 @@ export function ShootingDirectorPanel({
   // a different prompt clip or moves into an empty gap.
   const lastPromptRegionKeyRef = useRef<string>('__init__');
   const promptSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // A director autosave can complete before the debounced Prompt track write.
+  // Always use the track callback bound to the latest plan, not the typing render.
+  const upsertRef=useRef(onUpsertPromptRegion);
+  upsertRef.current=onUpsertPromptRegion;
   useEffect(() => {
     const nextKey = activePromptRegion ? `${activePromptRegion.id}:${activePromptRegion.text}` : `empty:${promptTrack ? 'hasTrack' : 'noTrack'}`;
     if (lastPromptRegionKeyRef.current === '__init__') {
       lastPromptRegionKeyRef.current = nextKey;
-      if (activePromptRegion && activePromptRegion.text !== directionText) {
+      if (!shot.source && activePromptRegion && activePromptRegion.text !== directionText) {
         setDirectionText(activePromptRegion.text);
       }
       return;
@@ -353,7 +334,7 @@ export function ShootingDirectorPanel({
     if (promptSyncTimerRef.current) clearTimeout(promptSyncTimerRef.current);
     promptSyncTimerRef.current = setTimeout(() => {
       promptSyncTimerRef.current = null;
-      onUpsertPromptRegion(text, startFrame, endFrame);
+      upsertRef.current?.(text, startFrame, endFrame);
     }, 150);
   };
 
@@ -363,7 +344,8 @@ export function ShootingDirectorPanel({
         plan,
         assets,
         sequenceId,
-        ratio: sequence.ratio,
+        ratio,
+        ...(modality==='video'?{firstFrameAssetId,lastFrameAssetId}:{}),
         resolution,
         requestRange: [startFrame, endFrame],
         modelId,
@@ -372,7 +354,7 @@ export function ShootingDirectorPanel({
         overrideSettings: Object.keys(cinemaOverride).length ? cinemaOverride : undefined,
         sceneRules,
       }),
-    [plan, assets, sequenceId, sequence.ratio, resolution, startFrame, endFrame, modelId, directionText, excludedIds, cinemaOverride, sceneRules],
+    [plan, assets, sequenceId, ratio, modality,firstFrameAssetId,lastFrameAssetId,resolution, startFrame, endFrame, modelId, directionText, excludedIds, cinemaOverride, sceneRules],
   );
   const activeSettings = compiled.segments[0]?.settings ?? {};
   const cinemaBadges = useMemo(() => summarizeCinemaSettings(activeSettings), [activeSettings]);
@@ -500,73 +482,256 @@ export function ShootingDirectorPanel({
     }
   };
 
-  const currentFingerprint = `${sequenceId}|${modelId}|${resolution}|${startFrame}-${endFrame}|${effectivePrompt.trim()}`;
-  const isDuplicateActive = store.snapshots.some((snap) => {
-    const job = store.jobs.find((j) => j.snapshotId === snap.snapshotId);
-    if (!job || (job.status !== 'submitting' && job.status !== 'pending')) return false;
-    const snapFp = `${snap.sequenceId}|${snap.modelId}|${resolution}|${snap.requestRange[0]}-${snap.requestRange[1]}|${snap.compiledPrompt.trim()}`;
-    return snapFp === currentFingerprint;
-  });
-
+  const activeShotId =
+    shot.version?.shotId ??
+    shot.source?.shotId ??
+    (liveShot?.frame === startFrame && liveShot.target === target ? liveShot.id : undefined);
+  const missing = useMemo(() => missingInputs(plan, assets), [plan, assets]);
+  const params = useMemo(() => {
+    if (compiled.status === 'blocked') return;
+    try {
+      return buildShootingSubmitParams({
+        capability: compiled.capability,
+        payload: compiled.payload,
+        requestId: 'preview',
+        noMusic: sceneRules.noMusic,
+      });
+    } catch {
+      return;
+    }
+  }, [compiled, sceneRules.noMusic]);
+  const safeParams = useMemo(() => (params ? snapshotParameters(params, compiled) : {}), [params, compiled]);
+  const jobsById = useMemo(
+    () => new Map<string, import('../models/shootingTakes').TakeJobRecord>(store.jobs.map((j) => [j.snapshotId, j])),
+    [store.jobs],
+  );
+  const duplicate =
+    !!activeShotId &&
+    store.snapshots.some((snap) => {
+      const job = jobsById.get(snap.snapshotId);
+      return (
+        job &&
+        ['pending', 'submitting', 'unknown'].includes(job.status) &&
+        sameRequest(snap, activeShotId, compiled, resolution, ratio, effectivePrompt, safeParams)
+      );
+    });
+  const isDuplicateActive = duplicate && !permittedRepeat;
+  const frameConflict =
+    modality === 'video' && !!(firstFrameAssetId || lastFrameAssetId) && !activeCap.supportsFirstLast;
+  const blocked =
+    frameConflict || !onGenerate || !project || !params || compiled.status === 'blocked' || !!missing.length;
   const submitPlan = async () => {
-    if (compiled.status === 'blocked' || !onGenerate || isDuplicateActive || justQueued) return;
+    if (blocked || isDuplicateActive || justQueued || submitting.current || !params || !project || !onGenerate) return;
+    submitting.current = true;
     setJustQueued(true);
-    setTimeout(() => setJustQueued(false), 1500);
+    setNotice('');
+    setPermittedRepeat(false);
     const requestId = 'shoot-' + createLocalId();
-    const effectivePlan = promptOverride !== null
-      ? { ...compiled, compiledPrompt: effectivePrompt, payload: { ...compiled.payload, prompt: effectivePrompt } }
-      : compiled;
+    const shotId = activeShotId ?? createLocalId();
+    setLiveShot({ id: shotId, frame: startFrame, target });
     const { snapshot, job } = createTakeFromPlan({
-      plan: effectivePlan,
+      plan: { ...compiled, compiledPrompt: effectivePrompt },
       projectId,
       directionText,
       target: modality === 'image' ? 'Storyboard' : target,
       requestId,
       parentTakeId,
     });
-    const submittingJob = transitionTakeJob(job, 'submitting');
-    const nextStore: ShootingTakeStore = {
-      snapshots: [snapshot, ...store.snapshots],
-      jobs: [submittingJob, ...store.jobs],
+    snapshot.shotId = shotId;
+    snapshot.versionId = shot.version?.id;
+    snapshot.autoPlace = modality === 'video' && autoInsertTakes && (!shot.source || independent);
+    snapshot.placement = placementKey(sequence);
+    const frozenPlan = bundlePlan(plan, snapshot.requestRange, currentDirectorState);
+    const pinned = new Set(referenceIds(frozenPlan));
+    snapshot.bundle = {
+      plan: frozenPlan,
+      sharedAssetIds: assets.flatMap((a) => (a.globalAssetId && pinned.has(a.id) ? [a.globalAssetId] : [])),
+      director: structuredClone(currentDirectorState),
+      ratio,
+      compiled: compiled.compiledPrompt,
+      parameters: safeParams,
     };
-    setStore(nextStore);
-    saveShootingTakeStore(projectId, nextStore);
-    setParentTakeId(undefined);
     try {
-      const submitParams = buildShootingSubmitParams({
-        capability: effectivePlan.capability,
-        payload: effectivePlan.payload,
-        requestId,
-        noMusic: sceneRules.noMusic,
-      });
-      await onGenerate(effectivePrompt, undefined, undefined, submitParams);
+      if (promptSyncTimerRef.current) clearTimeout(promptSyncTimerRef.current);
       if (directionText.trim()) {
-        if (promptSyncTimerRef.current) {
-          clearTimeout(promptSyncTimerRef.current);
-          promptSyncTimerRef.current = null;
-        }
         onUpsertPromptRegion?.(directionText.trim(), startFrame, endFrame);
         lastSubmittedShotRef.current = { startFrame, endFrame, directionText };
       }
+      // Persist before invoking the paid callback. Never replace jobs added
+      // during the wait and never retry a request from a polling effect.
+      await project.update(
+        (current) => ({
+          ...current,
+          snapshots: [snapshot, ...current.snapshots],
+          jobs: [transitionTakeJob(job, 'submitting'), ...current.jobs],
+        }),
+        true,
+      );
+      await onGenerate(effectivePrompt, undefined, undefined, { ...params, __layerRequestId: requestId });
     } catch (e: any) {
-      const failed: ShootingTakeStore = {
-        ...nextStore,
-        jobs: nextStore.jobs.map((j) =>
-          j.requestId === requestId ? transitionTakeJob(j, 'failed', { errorMessage: e?.message || 'Submit failed' }) : j,
-        ),
-      };
-      setStore(failed);
-      saveShootingTakeStore(projectId, failed);
+      const errorMessage = String(e?.message || 'Submit failed').replace(/https?:\/\/\S+/g, '[URL]');
+      await project.update((current) => failSubmission(current, requestId, errorMessage));
+      if (mounted.current) setNotice(errorMessage);
+    } finally {
+      setTimeout(() => {
+        submitting.current = false;
+        if (mounted.current) setJustQueued(false);
+      }, 750);
     }
   };
-
-  const seqSnapshots = store.snapshots.filter((s) => s.sequenceId === sequenceId);
+  const onTimeline = [...sequence.clips, ...(sequence.overlays ?? [])];
+  const seqSnapshots = store.snapshots.filter(
+    (s) => s.sequenceId === sequenceId || (s.shotId === shot.source?.shotId && !!s.shotId),
+  );
+  const versions = (store.versions ?? []).filter((v) => v.sequenceId === sequenceId);
+  const source = shot.source;
+  const numbers = useMemo(() => takeNumbers(store), [store]);
+  const takeLabel = (snap: TakeSnapshot) =>
+    snap.target === 'Storyboard' ? 'Board' : numbers.has(snap.snapshotId) ? 'T' + numbers.get(snap.snapshotId) : 'Take';
+  const addBoard = (snap: TakeSnapshot, id: string, usage: 'preview' | 'reference') => {
+    const start = Math.round((snap.anchorFrame * plan.fps) / snap.fps);
+    const end = Math.max(start + 1, Math.round((snap.requestRange[1] * plan.fps) / snap.fps));
+    const next: ShootingPlan = {
+      ...plan,
+      durationFrames: Math.max(plan.durationFrames, end),
+      tracks: [
+        ...plan.tracks,
+        {
+          id: createLocalId(),
+          role: 'Storyboard',
+          label: usage === 'preview' ? 'Board' : 'Reference',
+          mute: false,
+          solo: false,
+          locked: false,
+          color: '#2dd4bf',
+          regions: [
+            { id: createLocalId(), kind: 'media', usage, inFrame: start, outFrame: end, sourceIn: 0, assetIds: [id] },
+          ],
+        },
+      ],
+    };
+    shot.savePlan(next);
+    setNotice('Added a new ' + (usage === 'preview' ? 'Board' : 'reference') + ' track. Existing tracks preserved.');
+  };
 
   return (
     <section
       data-testid="shooting-director-panel"
       className="space-y-2.5 border-t border-neutral-800 pt-2.5 text-xs"
     >
+      {source && (
+        <div
+          ref={bundleHeader}
+          data-testid="open-bundle"
+          className="space-y-2 rounded-lg border border-teal-700 bg-teal-950/30 p-2"
+        >
+          <strong className="text-teal-200">
+            {takeLabel(source)} ·{' '}
+            {shot.version ? 'Bundle v' + (versions.findIndex((v) => v.id === shot.version?.id) + 1) : 'Working copy'}
+          </strong>
+          <p>
+            Original {source.anchorFrame}–{source.requestRange[1]}f · {source.fps} fps · {ratio} ·{' '}
+            {source.bundle?.director.resolution}
+          </p>
+          <p className="text-neutral-300">
+            {independent
+              ? 'New shot at frame ' + shot.version?.anchorFrame + '.'
+              : 'Generation stays at the original shot.'}{' '}
+            {shot.version ? 'Edits save to this version.' : 'Use New Bundle to keep a separate draft.'}
+          </p>
+          <div className="flex flex-wrap gap-1">
+            <button className={btn} onClick={() => shot.open(source.snapshotId, 'new')}>
+              New Bundle
+            </button>
+            <button className={btn} onClick={() => shot.open(source.snapshotId)}>
+              Restore Setup
+            </button>
+            <button className={btn} onClick={() => shot.open(source.snapshotId, 'independent')}>
+              New shot at playhead
+            </button>
+            <button className={btn} onClick={shot.close}>
+              Live tracks
+            </button>
+          </div>
+          <details>
+            <summary className="cursor-pointer">Original prompt &amp; inputs</summary>
+            <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all text-[11px]">
+              {JSON.stringify(
+                {
+                  direction: source.directionText,
+                  compiled: source.bundle?.compiled,
+                  sent: source.compiledPrompt,
+                  refs: source.manifest,
+                  settings: source.bundle?.parameters,
+                },
+                null,
+                2,
+              )}
+            </pre>
+          </details>
+        </div>
+      )}
+      {versions.length > 0 && (
+        <select
+          className={inp}
+          aria-label="Bundle versions"
+          value={shot.version?.id ?? ''}
+          onChange={(e) => {
+            const v = versions.find((v) => v.id === e.target.value);
+            if (v) shot.open(v.parentTakeId, 'restore', v.id);
+          }}
+        >
+          <option value="" disabled>
+            Open a Bundle version…
+          </option>
+          {versions.map((v, i) => (
+            <option key={v.id} value={v.id}>
+              v{i + 1} · {v.plan.directorState?.directionText || v.parentTakeId}
+            </option>
+          ))}
+        </select>
+      )}
+      {missing.map((id) => (
+        <label key={id} className="block text-amber-200">
+          Missing reference · {id}
+          <select
+            aria-label={'Relink ' + id}
+            className={inp}
+            value=""
+            onChange={(e) => {
+              const asset = assets.find((a) => a.id === e.target.value);
+              if (!asset) return;
+              const next = relinkInput(plan, id, asset);
+              if (!validPlan(next, next.fps, assets, true)) {
+                setNotice('Choose compatible media with sufficient duration.');
+                return;
+              }
+              if (firstFrameAssetId === id) setFirstFrame(asset.id);
+              if (lastFrameAssetId === id) setLastFrame(asset.id);
+              setNotice('');
+              setExcludedIds(next.directorState?.excludedIds ?? []);
+              shot.savePlan(next);
+            }}
+          >
+            <option value="">Relink…</option>
+            {assets
+              .filter(
+                (a) =>
+                  a.kind === (source?.manifest.find((m) => m.assetId === id)?.kind ?? a.kind) && a.kind !== 'archive',
+              )
+              .map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+          </select>
+        </label>
+      ))}
+      {notice && (
+        <p role="status" className="text-amber-200">
+          {notice}
+        </p>
+      )}
       {/* Mode Switcher: Shoot Refs (vertical tracks) vs Fit Gap (horizontal V1 continuity) */}
       <div className="grid grid-cols-2 gap-1 rounded-lg border border-neutral-800 bg-neutral-950 p-0.5" role="tablist" aria-label="Shooting mode workflow">
         <button
@@ -1196,22 +1361,69 @@ export function ShootingDirectorPanel({
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-400">
-          <span>Auto-insert into timeline when done</span>
-          <ToggleSwitch label="Auto-insert takes" checked={autoInsertTakes} onChange={setAutoInsertTakes} />
-        </div>
-
+        {frameConflict && (
+          <p role="alert" className="text-amber-200">
+            Choose a model that supports first / last frame, or remove those frames.
+          </p>
+        )}
+        {modality === 'video' && (
+          <details open={!!firstFrameAssetId || !!lastFrameAssetId}>
+            <summary className="cursor-pointer text-neutral-300">First / last frame</summary>
+            {[true, false].map((first) => (
+              <label key={String(first)} className="block">
+                {first ? 'First frame' : 'Last frame'}
+                <select
+                  className={inp}
+                  value={(first ? firstFrameAssetId : lastFrameAssetId) ?? ''}
+                  onChange={(e) => (first ? setFirstFrame : setLastFrame)(e.target.value || undefined)}
+                >
+                  <option value="">None</option>
+                  {assets
+                    .filter((a) => a.kind === 'image')
+                    .map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            ))}
+          </details>
+        )}
+        {modality === 'image' ? (
+          <p>Board candidates stay in Takes.</p>
+        ) : source && !independent ? (
+          <p className="text-teal-200">New take in this stack · current comp stays active</p>
+        ) : (
+          <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-400">
+            <span>Auto-insert first take in free space</span>
+            <ToggleSwitch label="Auto-insert takes" checked={autoInsertTakes} onChange={setAutoInsertTakes} />
+          </div>
+        )}
+        {!source && activeShotId && (
+          <div className="flex items-center justify-between gap-2 text-teal-200">
+            <span>Same shot · new take</span>
+            <button className={btn} onClick={() => setLiveShot(undefined)}>
+              New shot
+            </button>
+          </div>
+        )}
+        {isDuplicateActive && (
+          <button className={btn} onClick={() => setPermittedRepeat(true)}>
+            Allow another identical take
+          </button>
+        )}
         <button
           type="button"
           data-testid="shooting-generate-btn"
-          disabled={!onGenerate || compiled.status === 'blocked' || isDuplicateActive || justQueued}
+          disabled={blocked || isDuplicateActive || justQueued}
           onClick={() => void submitPlan()}
           className="inline-flex min-h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-500 disabled:opacity-50"
         >
           {isDuplicateActive ? (
             <>
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              <span>Generating this take… (change frame/prompt to queue another)</span>
+              <span>Check existing request before repeating</span>
             </>
           ) : justQueued ? (
             <>
@@ -1221,7 +1433,7 @@ export function ShootingDirectorPanel({
           ) : compiled.status === 'blocked' ? (
             'Blocked — resolve issues above'
           ) : (
-            `Generate ${modality === 'image' ? 'Board' : 'Take'} · ${modality === 'video' ? `${compiled.durationSec}s · ` : ''}${resolution}${compiled.costEstimate.credits !== null ? ` (~${compiled.costEstimate.credits} cr)` : ''}`
+            `Generate ${modality === 'image' ? 'Board' : activeShotId ? 'New Take' : 'Take'} · ${modality === 'video' ? `${compiled.durationSec}s · ` : ''}${resolution}${compiled.costEstimate.credits !== null ? ` (~${compiled.costEstimate.credits} cr)` : ''}`
           )}
         </button>
       </div>
@@ -1239,16 +1451,26 @@ export function ShootingDirectorPanel({
             )}
           </div>
           <ul className="max-h-40 space-y-1.5 overflow-y-auto">
-            {seqSnapshots.slice(0, 12).map((snap) => {
-              const job = store.jobs.find((j) => j.snapshotId === snap.snapshotId);
-              const status = job?.status ?? 'unknown';
+            {seqSnapshots.map((snap) => {
+              const job = jobsById.get(snap.snapshotId);
+              const linked = onTimeline.some((c) => c.takeStack?.shotId === (snap.shotId ?? snap.snapshotId));
+              const status =
+                job?.status === 'inserted' && !linked && snap.shotId ? 'ready' : (job?.status ?? 'unknown');
               const readyAssetId = job?.outputAssetIds[0];
               const isRunning = status === 'submitting' || status === 'pending';
-              const elapsedSec = isRunning ? Math.max(0, Math.floor((nowTick - Date.parse(snap.createdAt)) / 1000)) : 0;
+              const elapsedSec = isRunning
+                ? Math.max(0, Math.floor((nowTick - Date.parse(snap.createdAt)) / 1000))
+                : 0;
               return (
-                <li key={snap.snapshotId} className={`space-y-1 rounded border p-1.5 text-[11px] ${isRunning ? 'border-violet-500/40 bg-violet-950/20' : status === 'inserted' ? 'border-emerald-500/30 bg-neutral-900/80' : 'border-neutral-800 bg-neutral-900/80'}`}>
+                <li
+                  key={snap.snapshotId}
+                  className={`space-y-1 rounded border p-1.5 text-[11px] ${isRunning ? 'border-violet-500/40 bg-violet-950/20' : status === 'inserted' ? 'border-emerald-500/30 bg-neutral-900/80' : 'border-neutral-800 bg-neutral-900/80'}`}
+                >
                   <div className="flex items-center justify-between gap-1">
-                    <span className="truncate font-medium text-neutral-200">{snap.directionText || snap.modelId}</span>
+                    <span className="shrink-0 font-mono text-teal-300">{takeLabel(snap)}</span>
+                    <span className="min-w-0 flex-1 truncate font-medium text-neutral-200">
+                      {snap.directionText || snap.modelId}
+                    </span>
                     {isRunning ? (
                       <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10px] text-violet-300">
                         <Loader2 className="h-3 w-3 animate-spin" />
@@ -1256,68 +1478,99 @@ export function ShootingDirectorPanel({
                       </span>
                     ) : status === 'inserted' ? (
                       <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10px] text-emerald-300">
-                        <CheckCircle2 className="h-3 w-3" /> In Timeline
+                        <CheckCircle2 className="h-3 w-3" /> {linked ? 'In stack' : 'In Timeline'}
                       </span>
                     ) : (
-                      <span className={`shrink-0 font-mono text-[10px] uppercase ${status === 'failed' ? 'text-rose-300' : 'text-teal-300'}`}>{status}</span>
+                      <span
+                        className={`shrink-0 font-mono text-[10px] uppercase ${status === 'failed' ? 'text-rose-300' : 'text-teal-300'}`}
+                      >
+                        {status}
+                      </span>
                     )}
                   </div>
-                  <div className="flex flex-wrap gap-1">
-                    <button
-                      type="button"
-                      className={btn}
-                      onClick={() => {
-                        const retake = compileRetakeFromSnapshot({
-                          parent: snap,
-                          newDirectionText: snap.directionText,
-                          compileInput: {
-                            plan,
-                            assets,
-                            sequenceId,
-                            ratio: sequence.ratio,
-                            resolution: resolution || sequence.resolution,
-                          },
-                        });
-                        setModality(retake.plan.capability.modality);
-                        setModelId(retake.plan.capability.logicalId);
-                        setDirectionText(snap.directionText);
-                        setPromptOverride(null);
-                        setExcludedIds(
-                          snap.manifest.filter((m) => m.status === 'excluded').map((m) => m.assetId),
-                        );
-                        const snapSpanSec = Math.max(
-                          1,
-                          Math.round(((snap.requestRange[1] - snap.requestRange[0]) / Math.max(1, snap.fps)) * 10) / 10,
-                        );
-                        setSpanSec(snapSpanSec);
-                        onSeek?.(snap.anchorFrame / Math.max(1, snap.fps));
-                        setParentTakeId(snap.snapshotId);
-                      }}
-                    >
-                      Retake
-                    </button>
-                    {status === 'ready' && readyAssetId && onInsertTakeAsset && (
-                      <button
-                        type="button"
-                        className={`${btn} border-emerald-500/50 bg-emerald-500/20 text-emerald-100`}
-                        onClick={() => {
-                          if (!job) return;
-                          const check = validateTakeInsertion(snap, job, sequenceId, sequence);
-                          if (!check.ok) return;
-                          if (onInsertTakeAsset(readyAssetId, snap.anchorFrame / snap.fps, snap.target)) {
-                            const next: ShootingTakeStore = {
-                              ...store,
-                              jobs: store.jobs.map((j) =>
-                                j.snapshotId === snap.snapshotId ? transitionTakeJob(j, 'inserted') : j,
-                              ),
-                            };
-                            setStore(next);
-                            saveShootingTakeStore(projectId, next);
-                          }
-                        }}
-                      >
-                        Use Take
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="text-neutral-400">
+                      {timelineTimecode(snap.anchorFrame / snap.fps, snap.fps)} · {snap.bundle?.director.resolution}
+                      {source?.snapshotId === snap.snapshotId ? ' · Open' : ''}
+                    </span>
+                    {snap.bundle ? (
+                      <>
+                        <button type="button" className={btn} onClick={() => shot.open(snap.snapshotId)}>
+                          Retake
+                        </button>
+                        <button className={btn} onClick={() => shot.open(snap.snapshotId, 'new')}>
+                          New Bundle
+                        </button>
+                      </>
+                    ) : (
+                      <details>
+                        <summary>Legacy · incomplete setup</summary>
+                        <p>{snap.compiledPrompt}</p>
+                        {snap.manifest.map((m) => (
+                          <p key={m.assetId + m.tag}>
+                            {m.assetName} · {m.status}
+                          </p>
+                        ))}
+                      </details>
+                    )}
+                    {(status === 'unknown' || (status === 'ready' && !readyAssetId)) && (
+                      <button className={btn} onClick={() => void project?.refresh()}>
+                        Check status
                       </button>
+                    )}
+                    {job?.errorMessage && <p className="w-full text-amber-200">{job.errorMessage}</p>}
+                    {status === 'ready' &&
+                      readyAssetId &&
+                      (snap.target === 'Storyboard' ? (
+                        <>
+                          <button className={btn} onClick={() => addBoard(snap, readyAssetId, 'preview')}>
+                            Use as Board
+                          </button>
+                          <button className={btn} onClick={() => addBoard(snap, readyAssetId, 'reference')}>
+                            Use as Reference
+                          </button>
+                          <button
+                            className={btn}
+                            onClick={() => {
+                              setFirstFrame(readyAssetId);
+                              setModality('video');
+                            }}
+                          >
+                            Use as First Frame
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          className={btn}
+                          onClick={() =>
+                            setNotice(
+                              shot.place(snap)
+                                ? 'Take placed.'
+                                : 'Take kept. Check free space, media duration and track locks.',
+                            )
+                          }
+                        >
+                          Use Take
+                        </button>
+                      ))}
+                    {readyAssetId && (
+                      <details className="w-full">
+                        <summary className="cursor-pointer">Preview</summary>
+                        {snap.target === 'Storyboard' ? (
+                          <img
+                            loading="lazy"
+                            alt="Board candidate"
+                            src={assets.find((a) => a.id === readyAssetId)?.url}
+                          />
+                        ) : (
+                          <video
+                            className="w-full"
+                            controls
+                            preload="none"
+                            src={assets.find((a) => a.id === readyAssetId)?.url}
+                          />
+                        )}
+                      </details>
                     )}
                   </div>
                 </li>
