@@ -9,6 +9,8 @@ export type TakeProject = {
 export const TakeContext = React.createContext<TakeProject | null>(null);
 export const ShotContext = React.createContext<{
   source?: TakeSnapshot;
+  session?: import('../models/sessionShooting').SessionShot;
+  keepPrompt?: (text:string)=>boolean;
   version?: import('../models/shootingBundles').BundleVersion;
   open: (takeId: string, mode?: 'new' | 'restore' | 'independent', versionId?: string) => void;
   savePlan: (plan: import('../models/shooting').ShootingPlan) => void;

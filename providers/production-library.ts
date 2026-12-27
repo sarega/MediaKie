@@ -438,6 +438,12 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       try {validateStudio(req.body?.studio, data.assets);} catch (error: any) {throw new LibraryError(error.message);}
       // Keep the pre-Shooting metadata intact for older builds. Never replace an earlier backup.
       const incoming:ProductionLibrary['studio']=req.body.studio;
+      if(incoming.sequence.session||incoming.savedSequences?.some(s=>s.sequence.session)){
+        // Preserve the last pre-session edit separately from the older Shooting backup.
+        try{
+          await fs.writeFile(path.join(d.projectDir(id),'production.before-sessions.json'),JSON.stringify(data),{flag:'wx',mode:0o600});
+        }catch(error:any){if(error.code!=='EEXIST')throw error;}
+      }
       if(incoming.shootingTakes||incoming.sequence.shooting||incoming.savedSequences?.some(s=>s.sequence.shooting)){
         try{
           await fs.writeFile(path.join(d.projectDir(id),'production.before-shooting.json'),JSON.stringify(data),{flag:'wx',mode:0o600});

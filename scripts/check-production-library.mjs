@@ -243,6 +243,37 @@ try {
     studio.sequence.audio=[{id:'audio1',assetId:audio.id,start:0,end:1,offset:0.5,volume:0.25,muted:false}];
     data=(await studioSave()).body;assert.equal((await remove([video.id])).status,409,'Saved sequence protects source media');
     const savedTimeline=structuredClone(data.studio.sequence);
+    {
+      const {tsImport}=await import('tsx/esm/api');
+      const {applySession,planSession}=await tsImport('../src/models/sessionCommands.ts',import.meta.url);
+      const apply=cmd=>studio.sequence=applySession(studio.sequence,planSession(studio.sequence,data.assets,cmd));
+      const clipId='clip1';
+      apply({op:'bundle.make',clipId});
+      apply({op:'prompt.save',clipId,text:'ฟังเสียงกุญแจ'});
+      apply({op:'audio.adopt',audioId:'audio1',department:'Dialogue',text:'พรุ่งนี้'});
+      const reply=await fetch(base+api+'/sequence/radio-play',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({revision:data.revision,sequence:studio.sequence,from:24000,to:48000,monitor:'dialogue'})});
+      assert.equal(reply.status,200);
+      const wav=Buffer.from(await reply.arrayBuffer());
+      assert.equal(wav.length-wav.indexOf('data')-8,24000*4);
+      const imported=await importMedia(wav,'audio/wav',data.revision,'Cue reference.wav');
+      assert.equal(imported.status,200);data=imported.body;
+      const ref=data.assets[0];
+      apply({op:'media.range',clipId,assetId:ref.id,range:{from:24000,to:48000},before:0,after:0});
+      apply({op:'bundle.version',clipId});
+      apply({op:'media.remove',clipId,id:studio.sequence.clips[0].bundle.draft.media.at(-1).id});
+      const sessionSave=await studioSave();
+      assert.equal(sessionSave.status,200);data=sessionSave.body;
+      assert.equal((await remove([ref.id])).status,409,'A reference only used by a saved bundle version must survive deletion');
+      await stop();await start();data=(await request(api+'/production')).body;
+      assert.deepEqual(data.studio.sequence,studio.sequence,'Real restart lost the session or cue');
+      assert.deepEqual(JSON.parse(await readFile(path.join(path.dirname(libraryFile),'production.before-sessions.json'),'utf8')).studio.sequence,savedTimeline);
+      studio.sequence=structuredClone(savedTimeline);
+      data=(await studioSave()).body;
+      assert.equal((await remove([ref.id])).status,200);
+      data=(await request(api+'/production')).body;
+      console.log('Shot sessions: HTTP range WAV, version-only reference, guard, restart and pre-session backup passed.');
+    }
     await stop();await start();
     data=(await request(api+'/production')).body;
     assert.deepEqual(data.studio.sequence,savedTimeline,'Timeline saved through the autosave API survives server restart');

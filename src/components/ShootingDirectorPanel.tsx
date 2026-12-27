@@ -81,7 +81,7 @@ export function ShootingDirectorPanel({
   const project = React.useContext(TakeContext);
   const shot = React.useContext(ShotContext);
   const store = project?.store ?? { jobs: [], snapshots: [], versions: [] };
-  const parentTakeId = shot.source?.snapshotId;
+  const parentTakeId = shot.session?.bundle.parentTakeId ?? shot.source?.snapshotId;
   const independent = !!shot.version && shot.version.shotId !== shot.source?.shotId;
   const bundleHeader = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -266,7 +266,7 @@ export function ShootingDirectorPanel({
     return () => clearInterval(timer);
   }, [hasActiveJobs]);
 
-  const startFrame = Math.max(0, Math.min(plan.durationFrames - 1, shot.version?.anchorFrame??shot.source?.anchorFrame??frame));
+  const startFrame = Math.max(0, Math.min(plan.durationFrames - 1, shot.session?.anchorFrame??shot.version?.anchorFrame??shot.source?.anchorFrame??frame));
   const endFrame = Math.min(plan.durationFrames, startFrame + Math.max(1, Math.round(spanSec * plan.fps)));
 
   // Resolve the active Prompt Track region at the current playhead.
@@ -483,6 +483,7 @@ export function ShootingDirectorPanel({
   };
 
   const activeShotId =
+    shot.session?.bundle.shotId ??
     shot.version?.shotId ??
     shot.source?.shotId ??
     (liveShot?.frame === startFrame && liveShot.target === target ? liveShot.id : undefined);
@@ -518,8 +519,10 @@ export function ShootingDirectorPanel({
   const isDuplicateActive = duplicate && !permittedRepeat;
   const frameConflict =
     modality === 'video' && !!(firstFrameAssetId || lastFrameAssetId) && !activeCap.supportsFirstLast;
+  const session = shot.session?.bundle ?? shot.source?.bundle?.session;
+  const restricted = session?.draft.media.some(link=>link.range?.localOnly&&compiled.manifest.some(m=>m.assetId===link.assetId&&m.status==='included'));
   const blocked =
-    frameConflict || !onGenerate || !project || !params || compiled.status === 'blocked' || !!missing.length;
+    restricted || frameConflict || !onGenerate || !project || !params || compiled.status === 'blocked' || !!missing.length;
   const submitPlan = async () => {
     if (blocked || isDuplicateActive || justQueued || submitting.current || !params || !project || !onGenerate) return;
     submitting.current = true;
@@ -544,6 +547,7 @@ export function ShootingDirectorPanel({
     const frozenPlan = bundlePlan(plan, snapshot.requestRange, currentDirectorState);
     const pinned = new Set(referenceIds(frozenPlan));
     snapshot.bundle = {
+      ...(session?{session:structuredClone({...session,shotId,versions:[]})}:{}),
       plan: frozenPlan,
       sharedAssetIds: assets.flatMap((a) => (a.globalAssetId && pinned.has(a.id) ? [a.globalAssetId] : [])),
       director: structuredClone(currentDirectorState),
@@ -619,6 +623,16 @@ export function ShootingDirectorPanel({
       data-testid="shooting-director-panel"
       className="space-y-2.5 border-t border-neutral-800 pt-2.5 text-xs"
     >
+      {session&&<div data-testid="session-shooting" className="space-y-2 rounded-lg border border-teal-700 bg-teal-950/40 p-2">
+        <strong className="text-teal-200">Shot Bundle · {session.draft.prompts.length} prompts · {session.draft.audio.length} audio lanes</strong>
+        <p className="text-neutral-300">{shot.session?'Working copy. Generation freezes this setup. The scene plan stays intact.':'Saved with this take.'}</p>
+        {session.draft.audio.map(a=><p key={a.id} className="truncate">{a.cue.department} · {a.cue.takes.length} takes · {a.cue.guide?'Guide':'Mix'}</p>)}
+        {restricted&&<p role="alert" className="text-amber-300">Local voice guide. Return it to Preview before submitting.</p>}
+        {shot.session&&<div className="flex flex-wrap gap-1">
+          <button className={btn} disabled={!directionText.trim()} onClick={()=>{if(shot.keepPrompt?.(directionText))setNotice('Saved a new prompt in the Bundle.')}}>Keep direction as prompt</button>
+          <button className={btn} onClick={shot.close}>Back to Bundle</button>
+        </div>}
+      </div>}
       {source && (
         <div
           ref={bundleHeader}

@@ -1,4 +1,5 @@
 import type {ProductionStudio} from './assets';
+import {audioTrackKey} from './sessionPlayback';
 import {hasClipColor,normalizeClipColor} from './colorPresets';
 import {audioTrackIndex,isTrackAudible,overlayTrackIndex,sequenceDuration,timelineTotalDuration,videoTrackKey} from './sequence';
 type Sequence=ProductionStudio['sequence'];
@@ -16,7 +17,7 @@ export function previewRecipe(sequence:Sequence){
   ...(sequence.titles?.length?{titles:sequence.titles.map(t=>({text:t.text,offset:t.offset,duration:t.duration,style:t.style,fontSize:t.fontSize??36,color:t.color||'#ffffff',bgColor:t.bgColor||'#000000',bgOpacity:t.bgOpacity??0.65,x:t.x??0,y:t.y??0,fadeIn:t.fadeIn??0,fadeOut:t.fadeOut??0}))}:{}),
   ...(sequence.adjustments?.length?{adjustments:sequence.adjustments.map(a=>({offset:a.offset,duration:a.duration,opacity:a.opacity??1,color:normalizeClipColor(a.color)}))}:{}),
   ...((sequence.audioMix?.duckMusicUnderVoice||sequence.audioMix?.normalizeLoudness)?{audioMix:{duckMusicUnderVoice:!!sequence.audioMix.duckMusicUnderVoice,normalizeLoudness:!!sequence.audioMix.normalizeLoudness}}:{}),
-  audio:sequence.audio.filter(c=>!c.muted&&isTrackAudible('A'+(audioTrackIndex(c)+1),sequence.trackStates)).map(c=>({assetId:c.assetId,audioPan:c.audioPan??0,...((c.speed??1)!==1?{speed:c.speed}:{}),...(c.pitchSemitones?{pitchSemitones:c.pitchSemitones}:{}),track:audioTrackIndex(c),start:c.start,end:c.end,volume:c.volume,offset:c.offset,fadeIn:c.fadeIn??0,fadeOut:c.fadeOut??0,...(c.eqPreset&&c.eqPreset!=='flat'?{eqPreset:c.eqPreset}:{})})),
+  audio:sequence.audio.filter(c=>!c.muted&&isTrackAudible(audioTrackKey(c),sequence.trackStates)).map(c=>({...(c.audioPart?{department:c.audioPart.department}:{}),assetId:c.assetId,audioPan:c.audioPan??0,...((c.speed??1)!==1?{speed:c.speed}:{}),...(c.pitchSemitones?{pitchSemitones:c.pitchSemitones}:{}),track:audioTrackIndex(c),start:c.start,end:c.end,volume:c.volume,offset:c.offset,fadeIn:c.fadeIn??0,fadeOut:c.fadeOut??0,...(c.eqPreset&&c.eqPreset!=='flat'?{eqPreset:c.eqPreset}:{})})),
  };
 }
 

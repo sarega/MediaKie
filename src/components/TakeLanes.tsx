@@ -11,7 +11,7 @@ export function stackRows(stack: Stack, store: ShootingTakeStore, assets: Produc
   const numbers = takeNumbers(store);
   const outputs = new Map(store.jobs.map((j) => [j.snapshotId, j.outputAssetIds[0]]));
   const catalog = new Map(assets.map((a) => [a.id, a]));
-  return store.snapshots
+  const generated=store.snapshots
     .filter((s) => (s.shotId ?? s.snapshotId) === stack.shotId && s.target !== 'Storyboard')
     .reverse()
     .flatMap((s) => {
@@ -28,6 +28,12 @@ export function stackRows(stack: Stack, store: ShootingTakeStore, assets: Produc
           ]
         : [];
     });
+  const imported=(stack.imports??[]).flatMap((item,i)=>{
+    const asset=catalog.get(item.assetId);
+    return asset?.kind==='video'&&asset.metadata.duration?[{id:item.id,number:i+1,asset,
+      prompt:asset.name,frames:availableFrames(stack,asset.metadata.duration)}]:[];
+  });
+  return [...imported,...generated.map(r=>({...r,number:r.number+imported.length}))];
 }
 
 type Row = ReturnType<typeof stackRows>[number];
@@ -51,7 +57,8 @@ export function SwipeLane({
   change,
   range,
   trim,
-}: EditProps & { row: Row; range: Window; trim?: Window }) {
+  onRange,
+}: EditProps & { row: Row; range: Window; trim?: Window; onRange?:(start:number,end:number)=>void }) {
   const index = row.number - 1;
   const anchor = useRef<number | null>(null);
   const [draft, setDraft] = useState<Window>();
@@ -61,7 +68,8 @@ export function SwipeLane({
     width: pct((end - start) / span),
   });
   function apply(start: number, end: number) {
-    change(swipe(stack, row.id, row.asset.id, row.frames, start, end));
+    if(onRange)onRange(start,Math.min(row.frames,end));
+    else change(swipe(stack, row.id, row.asset.id, row.frames, start, end));
   }
   return (
     <button

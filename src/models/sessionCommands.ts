@@ -1,0 +1,743 @@
+import { createLocalId as uid } from '../lib/localId';
+import {
+  emptyStudio,
+  type ProductionAsset,
+  type ProductionSequence,
+  type SequenceAudio,
+  type SequenceClip,
+} from './assets';
+import { validateStudio } from './production';
+import { clipSpeed, isTrackLocked, sequenceLayout } from './sequence';
+import { audioSampleToFrame } from './timebase';
+import { referenceIds } from './shooting';
+import { activeComp, occupied, swipe, type Stack } from './takeStack';
+import type { ShootingTakeStore, TakeSnapshot } from './shootingTakes';
+import { audioTrackKey, rangeInputs, windowAudio } from './sessionPlayback';
+import {
+  AUDIO_RATE,
+  cueSpan,
+  pictureClips,
+  pictureLocation,
+  sample,
+  seconds,
+  inspectSession,
+  sceneEnd,
+  type Beat,
+  type BundleContent,
+  type Department,
+  type Direction,
+  type LinkRole,
+  type PromptAsset,
+  type SceneReference,
+  type ShotBundle,
+  type Span,
+  type VoiceProfile,
+} from './productionSession';
+
+interface CueEdit {
+  department?: Department;
+  text?: string;
+  performance?: string;
+  guide?: boolean;
+  speakerId?: string;
+  beatId?: string;
+  offset?: number;
+  volume?: number;
+  muted?: boolean;
+}
+type ClipTarget = { clipId: string };
+type AudioTarget = { clipId?: string; audioId: string };
+export type SessionCommand =
+  | { op: 'scene.context'; value: Direction }
+  | { op: 'voice.save'; voice: Omit<VoiceProfile, 'track' | 'id'> & { id?: string } }
+  | { op: 'beat.save'; beat: Omit<Beat, 'id'> & { id?: string } }
+  | { op: 'beat.remove'; id: string }
+  | { op: 'shot.add'; assetId: string; beatId?: string; range: Span }
+  | (ClipTarget &
+      (
+        | { op: 'bundle.make'; audioIds?: string[]; takeId?: string }
+        | { op: 'bundle.unpack' }
+        | { op: 'bundle.version' }
+        | { op: 'bundle.fork'; offset: number }
+        | { op: 'bundle.restore'; versionId: string }
+        | { op: 'bundle.context'; value: Direction }
+        | { op: 'bundle.original'; muted: boolean }
+        | { op: 'media.add'; assetId: string; role: LinkRole }
+        | { op: 'media.range'; assetId: string; range: Span; before: number; after: number }
+        | { op: 'media.role'; id: string; role: LinkRole }
+        | { op: 'media.remove'; id: string }
+        | { op: 'picture.add'; assetId: string }
+        | { op: 'prompt.save'; text: string; id?: string; role?: LinkRole }
+        | { op: 'prompt.reuse'; sourceClipId: string; id: string }
+        | { op: 'prompt.select'; id: string; revisionId: string }
+        | { op: 'prompt.role'; id: string; role: LinkRole }
+        | { op: 'prompt.remove'; id: string }
+      ))
+  | ({ op: 'audio.add'; clipId?: string; assetId: string; department: Department; offset: number } & CueEdit)
+  | ({ op: 'audio.adopt'; audioId: string; department: Department } & CueEdit)
+  | (AudioTarget &
+      (
+        | ({ op: 'audio.edit' } & CueEdit)
+        | { op: 'audio.trim'; source: Span }
+        | { op: 'audio.remove' }
+        | { op: 'take.add'; assetId: string }
+        | { op: 'take.remove'; id: string }
+        | { op: 'comp.use'; takeId: string; range: Span; sourceIn?: number }
+        | { op: 'comp.duplicate' }
+        | { op: 'comp.select'; id: string }
+      ));
+
+export class SessionError extends Error {
+  constructor(
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+function check(condition: unknown, message: string, code = 'invalid'): asserts condition {
+  if (!condition) throw new SessionError(code, message);
+}
+function assetFor(assets: ProductionAsset[], id: string, kind?: ProductionAsset['kind']) {
+  const asset = assets.find((a) => a.id === id && a.kind !== 'archive');
+  check(
+    asset && (!kind || asset.kind === kind),
+    'Select an available ' + (kind ?? 'media') + ' asset.',
+    'missing-asset',
+  );
+  return asset;
+}
+function lengthOf(asset: ProductionAsset) {
+  const duration = asset.metadata.duration;
+  check(
+    Number.isFinite(duration) && duration > 0 && duration <= 14400,
+    'Source duration unavailable or over four hours.',
+  );
+  return duration;
+}
+function requireSpan(range: Span, max = 14400 * AUDIO_RATE) {
+  check(
+    range &&
+      Number.isSafeInteger(range.from) &&
+      Number.isSafeInteger(range.to) &&
+      range.from >= 0 &&
+      range.to > range.from &&
+      range.to <= max,
+    'Select a positive range within the source.',
+    'range',
+  );
+}
+function unlocked(q: ProductionSequence, track: string, c?: SequenceClip) {
+  check(
+    !c?.locked && !isTrackLocked(track, q.trackStates),
+    'Unlock the selected clip and ' + track + ' before editing.',
+    'locked',
+  );
+}
+function stackFor(shotId: string, takeId: string, assetId: string, fps: number, frames: number): Stack {
+  return {
+    shotId,
+    fps,
+    frames,
+    active: '1',
+    comps: [
+      {
+        id: '1',
+        segments: [{ startFrame: 0, endFrame: frames, sourceInFrame: 0, sourceFrames: frames, takeId, assetId }],
+      },
+    ],
+  };
+}
+function newPrompt(text: string, role: LinkRole = 'Source'): PromptAsset {
+  check(text.trim(), 'Enter a prompt first.');
+  const active = uid();
+  return { id: uid(), role, active, revisions: [{ id: active, text }] };
+}
+function newBundle(clip: SequenceClip, asset: ProductionAsset, fps: number, take?: TakeSnapshot, beatId?: string) {
+  const shotId = clip.takeStack?.shotId ?? take?.shotId ?? uid();
+  const prompt = take?.directionText || take?.compiledPrompt;
+  const references = [
+    ...new Set([...(take?.manifest ?? []).map((m) => m.assetId), ...referenceIds(take?.bundle?.plan)]),
+  ];
+  // Keep preview-only and omitted media out of provider bindings when
+  // making an editable session from an existing take.
+  const inherited = structuredClone(take?.bundle?.session?.draft);
+  const links = references.map((assetId) => {
+    const matches = take.manifest.filter((m) => m.assetId === assetId);
+    const role: LinkRole = matches.length && !matches.some((m) => m.status === 'included') ? 'Guide' : 'Reference';
+    return { id: uid(), assetId, role };
+  });
+  const bundle: ShotBundle = {
+    schema: 1,
+    id: uid(),
+    shotId,
+    parentTakeId: take?.snapshotId,
+    draft: {
+      media: [
+        { id: uid(), assetId: asset.id, role: take ? 'Output' : asset.kind === 'image' ? 'Reference' : 'Source' },
+        ...links,
+      ],
+      prompts: prompt?.trim() ? [newPrompt(prompt)] : [],
+      audio: [],
+      context: {},
+      muteOriginal: false,
+      beatId,
+    },
+    versions: [],
+  };
+  if (inherited) {
+    inherited.media = [
+      ...inherited.media,
+      ...bundle.draft.media.filter((m) => !inherited.media.some((old) => old.assetId === m.assetId)),
+    ];
+    inherited.beatId = beatId ?? inherited.beatId;
+    bundle.draft = inherited;
+  }
+  let takeStack = clip.takeStack;
+  if (!takeStack && asset.kind === 'video' && asset.metadata.duration) {
+    const duration = lengthOf(asset),
+      id = take?.snapshotId ?? uid();
+    takeStack = {
+      ...stackFor(shotId, id, asset.id, fps, Math.max(1, Math.round(duration * fps))),
+      duration,
+      imports: take ? [] : [{ id, assetId: asset.id }],
+    };
+  }
+  return { bundle, takeStack };
+}
+
+export function sceneReference(q: ProductionSequence, span: Span, before: number, after: number): SceneReference {
+  requireSpan(span, sceneEnd(q));
+  check(
+    Number.isSafeInteger(before) &&
+      Number.isSafeInteger(after) &&
+      before >= 0 &&
+      after >= 0 &&
+      before <= span.from &&
+      span.to + after <= sceneEnd(q),
+    'Handles must fit inside the scene.',
+    'range',
+  );
+  const inputs = rangeInputs(q, { from: span.from - before, to: span.to + after }, 'dialogue');
+  check(inputs.length, 'No audible Scene dialogue or voice in this range.', 'empty-range');
+  const cues = q.audio.filter((a) => inputs.some((i) => i.audioPart?.clipId === a.id));
+  return {
+    ...span,
+    sceneId: q.session.id,
+    before,
+    after,
+    cueIds: [...new Set(cues.map((a) => a.cue.id))],
+    sources: [...new Set(inputs.map((i) => i.assetId))],
+    localOnly: cues.some((a) => q.session.voices.find((v) => v.id === a.cue.speakerId)?.permission !== 'provider'),
+  };
+}
+
+function asCue(a: SequenceAudio, asset: ProductionAsset, department: Department): SequenceAudio {
+  const id = uid(),
+    takeId = uid(),
+    samples = sample(lengthOf(asset));
+  return {
+    ...a,
+    cue: {
+      id,
+      department,
+      text: '',
+      performance: '',
+      guide: false,
+      stack: stackFor(id, takeId, asset.id, AUDIO_RATE, samples),
+      takes: [{ id: takeId, assetId: asset.id, samples }],
+    },
+  };
+}
+function availableTrack(q: ProductionSequence, department: Department) {
+  const preferred = department === 'Music' ? 0 : department === 'Dialogue' || department === 'Voice' ? 1 : 2;
+  const track = Array.from({ length: 16 }, (_, i) => (preferred + i) % 16).find(
+    (i) =>
+      !q.session.voices.some((v) => v.track === i) &&
+      !q.trackStates?.['A' + (i + 1)]?.locked &&
+      q.audio.every((a) => (a.track ?? 0) !== i || (a.cue?.department === department && !a.cue.speakerId)),
+  );
+  check(track !== undefined, 'No free audio track. Choose a speaker or free an audio track.');
+  return track;
+}
+function editCue(q: ProductionSequence, a: SequenceAudio, patch: CueEdit, local: boolean): SequenceAudio {
+  const cue = { ...a.cue };
+  for (const key of ['department', 'text', 'performance', 'guide', 'speakerId', 'beatId'] as const) {
+    if (key in patch) Object.assign(cue, { [key]: patch[key] });
+  }
+  const speaker = q.session.voices.find((v) => v.id === cue.speakerId);
+  if ('speakerId' in patch && cue.speakerId) check(speaker, 'Choose a voice in this scene.');
+  if ('beatId' in patch && cue.beatId)
+    check(
+      q.session.beats.some((b) => b.id === cue.beatId),
+      'Choose a beat in this scene.',
+    );
+  const track =
+    speaker?.track ?? (!local && a.cue.speakerId && !cue.speakerId ? availableTrack(q, cue.department) : a.track);
+  if (!local) unlocked(q, 'A' + (1 + (track ?? 0)));
+  if (patch.offset !== undefined)
+    check(Number.isSafeInteger(patch.offset) && patch.offset >= 0, 'Time must be positive.', 'range');
+  return {
+    ...a,
+    cue,
+    track,
+    offset: patch.offset === undefined ? a.offset : seconds(patch.offset),
+    volume: patch.volume ?? a.volume,
+    muted: patch.muted ?? a.muted,
+  };
+}
+function changeCue(
+  q: ProductionSequence,
+  a: SequenceAudio,
+  cmd: Extract<SessionCommand, AudioTarget>,
+  assets: ProductionAsset[],
+  local: boolean,
+) {
+  if (!local) unlocked(q, audioTrackKey(a), a);
+  if (cmd.op === 'audio.adopt') {
+    check(!a.cue, 'This clip is already a cue.');
+    return editCue(q, asCue(a, assetFor(assets, a.assetId, 'audio'), cmd.department), cmd, local);
+  }
+  check(a.cue, 'Make this audio a cue first.');
+  if (cmd.op === 'audio.remove') return;
+  if (cmd.op === 'audio.edit') return editCue(q, a, cmd, local);
+  const cue = { ...a.cue },
+    stack = cue.stack;
+  switch (cmd.op) {
+    case 'audio.trim':
+      requireSpan(cmd.source, stack.frames);
+      return { ...a, start: seconds(cmd.source.from), end: seconds(cmd.source.to) };
+    case 'take.add': {
+      const asset = assetFor(assets, cmd.assetId, 'audio');
+      check(!cue.takes.some((t) => t.assetId === asset.id), 'This take is already in the lane.');
+      cue.takes = [...cue.takes, { id: uid(), assetId: asset.id, samples: sample(lengthOf(asset)) }];
+      break;
+    }
+    case 'take.remove':
+      check(
+        cue.takes.some((t) => t.id === cmd.id) &&
+          cue.takes[0].id !== cmd.id &&
+          !stack.comps.some((c) => c.segments.some((s) => s.takeId === cmd.id)),
+        'Keep the original and any takes still used by a comp.',
+        'in-use',
+      );
+      cue.takes = cue.takes.filter((t) => t.id !== cmd.id);
+      break;
+    case 'comp.use': {
+      const take = cue.takes.find((t) => t.id === cmd.takeId);
+      check(take, 'Choose an audio take.');
+      requireSpan(cmd.range, stack.frames);
+      const sourceIn = cmd.sourceIn ?? cmd.range.from;
+      requireSpan({ from: sourceIn, to: sourceIn + cmd.range.to - cmd.range.from }, take.samples);
+      cue.stack = swipe(stack, take.id, take.assetId, take.samples, cmd.range.from, cmd.range.to, sourceIn);
+      break;
+    }
+    case 'comp.select':
+      check(
+        stack.comps.some((c) => c.id === cmd.id),
+        'Choose an existing comp.',
+      );
+      cue.stack = { ...stack, active: cmd.id };
+      break;
+    case 'comp.duplicate': {
+      const id = uid();
+      cue.stack = { ...stack, active: id, comps: [...stack.comps, { ...activeComp(stack), id }] };
+      break;
+    }
+  }
+  return { ...a, cue };
+}
+
+function changeAudio(
+  q: ProductionSequence,
+  items: SequenceAudio[],
+  cmd: Extract<SessionCommand, AudioTarget | { op: 'audio.add' }>,
+  assets: ProductionAsset[],
+  local: boolean,
+) {
+  if (cmd.op === 'audio.add') {
+    const asset = assetFor(assets, cmd.assetId, 'audio');
+    const track =
+      q.session.voices.find((v) => v.id === cmd.speakerId)?.track ?? (local ? 0 : availableTrack(q, cmd.department));
+    const a = asCue(
+      { id: uid(), assetId: asset.id, track, start: 0, end: lengthOf(asset), volume: 1, muted: false, offset: 0 },
+      asset,
+      cmd.department,
+    );
+    return [...items, editCue(q, a, cmd, local)];
+  }
+  const a = items.find((a) => a.id === cmd.audioId);
+  check(a, 'Select a cue first.', 'missing-cue');
+  const changed = changeCue(q, a, cmd, assets, local);
+  return items.flatMap((item) => (item === a ? (changed ? [changed] : []) : [item]));
+}
+function addShot(
+  q: ProductionSequence,
+  cmd: Extract<SessionCommand, { op: 'shot.add' }>,
+  assets: ProductionAsset[],
+  store?: ShootingTakeStore,
+  template?: SequenceClip,
+) {
+  unlocked(q, 'V1');
+  const asset = assetFor(assets, cmd.assetId);
+  check(asset.kind === 'image' || asset.kind === 'video', 'Choose a picture or storyboard still.');
+  requireSpan(cmd.range);
+  const from = audioSampleToFrame(cmd.range.from, q.fps),
+    to = audioSampleToFrame(cmd.range.to, q.fps);
+  check(to > from, 'Select at least one picture frame.');
+  const offset = from / q.fps,
+    duration = (to - from) / q.fps;
+  check(!occupied(q, 'V1', offset, to / q.fps), 'V1 is occupied. Shorten the beat or choose a gap.', 'occupied');
+  if (asset.kind === 'video' && !template)
+    check(Math.round(lengthOf(asset) * q.fps) >= to - from, 'The source does not cover this beat.');
+  const clip: SequenceClip = {
+    id: uid(),
+    assetId: asset.id,
+    offset,
+    start: template?.start ?? 0,
+    end: template?.end ?? Math.min(duration, asset.metadata.duration || duration),
+    volume: template?.volume ?? 1,
+    muted: template?.muted,
+    speed: template?.speed,
+  };
+  const source = store?.snapshots.find(
+    (s) => store.jobs.find((j) => j.snapshotId === s.snapshotId)?.outputAssetIds[0] === asset.id,
+  );
+  Object.assign(clip, newBundle(clip, asset, q.fps, source?.bundle ? source : undefined, cmd.beatId));
+  const old = sequenceLayout(q.clips, q.fps);
+  const index = old.findIndex((c) => c.offset > offset);
+  const clips = q.clips.slice();
+  clips.splice(index < 0 ? clips.length : index, 0, clip);
+  const layout = sequenceLayout(clips, q.fps);
+  check(
+    old.every((c) => Math.abs(c.offset - layout.find((v) => v.clip.id === c.clip.id).offset) < 1e-6) &&
+      Math.abs(layout.find((v) => v.clip.id === clip.id).offset - offset) < 1e-6,
+    'This would shift another edit.',
+    'occupied',
+  );
+  return { ...q, clips };
+}
+function changeSession(
+  input: ProductionSequence,
+  cmd: SessionCommand,
+  assets: ProductionAsset[],
+  store?: ShootingTakeStore,
+): ProductionSequence {
+  const scene = input.session ?? { schema: 1 as const, id: uid(), context: {}, voices: [], beats: [] };
+  let q = { ...input, session: scene };
+  switch (cmd.op) {
+    case 'scene.context':
+      return { ...q, session: { ...scene, context: cmd.value } };
+    case 'voice.save': {
+      const old = scene.voices.find((v) => v.id === cmd.voice.id);
+      check(!cmd.voice.id || old, 'Voice profile not found.');
+      const free = Array.from({ length: 16 }, (_, i) => (i + 1) % 16).find(
+        (n) =>
+          !q.audio.some((a) => (a.track ?? 0) === n) &&
+          !scene.voices.some((v) => v.track === n) &&
+          !q.trackStates?.['A' + (n + 1)]?.locked &&
+          !q.trackStates?.['A' + (n + 1)]?.label,
+      );
+      const track = old?.track ?? free;
+      check(track !== undefined, 'No free voice track. Free an A track first.');
+      const key = 'A' + (track + 1);
+      unlocked(q, key);
+      const voice = { ...cmd.voice, name: cmd.voice.name.trim(), id: old?.id ?? uid(), track };
+      check(voice.name, 'Give the speaker a name.');
+      return {
+        ...q,
+        session: {
+          ...scene,
+          voices: old ? scene.voices.map((v) => (v === old ? voice : v)) : [...scene.voices, voice],
+        },
+        audioTrackCount: Math.max(q.audioTrackCount ?? 1, track + 1),
+        trackStates: { ...q.trackStates, [key]: { ...q.trackStates?.[key], label: voice.name.slice(0, 40) } },
+      };
+    }
+    case 'beat.save': {
+      requireSpan(cmd.beat);
+      const beat = { ...cmd.beat, id: cmd.beat.id ?? uid(), label: cmd.beat.label.trim() };
+      check(beat.label, 'Name the beat.');
+      check(!cmd.beat.id || scene.beats.some((b) => b.id === beat.id), 'Beat not found.');
+      return {
+        ...q,
+        session: {
+          ...scene,
+          beats: [...scene.beats.filter((b) => b.id !== beat.id), beat].sort((a, b) => a.from - b.from),
+        },
+      };
+    }
+    case 'beat.remove':
+      check(
+        !q.audio.some((a) => a.cue?.beatId === cmd.id) &&
+          !pictureClips(q).some(
+            (c) => c.bundle?.draft.beatId === cmd.id || c.bundle?.draft.audio.some((a) => a.cue.beatId === cmd.id),
+          ),
+        'This beat still has cues or shots attached.',
+        'in-use',
+      );
+      return { ...q, session: { ...scene, beats: scene.beats.filter((b) => b.id !== cmd.id) } };
+    case 'shot.add':
+      return addShot(q, cmd, assets, store);
+  }
+  const clipId = 'clipId' in cmd ? cmd.clipId : undefined;
+  const loc = clipId ? pictureLocation(q, clipId) : undefined;
+  if (clipId) check(loc, 'Select a picture on the timeline.', 'missing-shot');
+  if (loc) unlocked(q, loc.track, loc.clip);
+  if (!loc) {
+    check('audioId' in cmd || cmd.op === 'audio.add', 'Select a shot first.', 'missing-shot');
+    return { ...q, audio: changeAudio(q, q.audio, cmd, assets, false) };
+  }
+  const clip = { ...loc.clip };
+  if (cmd.op === 'bundle.make') {
+    check(!clip.bundle, 'This shot already has a Bundle.');
+    const take = cmd.takeId ? store?.snapshots.find((s) => s.snapshotId === cmd.takeId) : undefined;
+    if (cmd.takeId)
+      check(
+        take?.bundle &&
+          (take.shotId === clip.takeStack?.shotId ||
+            store.jobs.some((j) => j.snapshotId === take.snapshotId && j.outputAssetIds.includes(clip.assetId))),
+        'The selected take is unavailable for this shot.',
+      );
+    Object.assign(clip, newBundle(clip, assetFor(assets, clip.assetId), q.fps, take));
+    const toMove = new Set(cmd.audioIds);
+    const audio = q.audio.filter((a) => toMove.has(a.id));
+    check(audio.length === toMove.size, 'One of the selected cues is no longer available.');
+    clip.bundle.draft.audio = [
+      ...clip.bundle.draft.audio,
+      ...audio.map((a) => {
+        unlocked(q, audioTrackKey(a), a);
+        const range = cueSpan(a);
+        check(
+          range.from >= sample(loc.offset) && range.to <= sample(loc.offset + loc.duration),
+          'This sound crosses a picture cut. Keep it on the Scene or trim it before bundling.',
+          'outside-shot',
+        );
+        const cue = a.cue ? a : asCue(a, assetFor(assets, a.assetId, 'audio'), a.track ? 'Dialogue' : 'Music');
+        return {
+          ...cue,
+          groupId: undefined,
+          offset: seconds(sample(clip.start) + Math.round((range.from - sample(loc.offset)) * clipSpeed(clip))),
+          speed: clipSpeed(a) / clipSpeed(clip),
+        };
+      }),
+    ];
+    if (audio.length) q = { ...q, audio: q.audio.filter((a) => !toMove.has(a.id)) };
+  } else {
+    check(clip.bundle, 'Make a Bundle for this shot first.', 'missing-bundle');
+    const b = { ...clip.bundle, draft: { ...clip.bundle.draft } };
+    clip.bundle = b;
+    const d = b.draft;
+    const saveVersion = () => {
+      b.versions = [
+        ...b.versions,
+        {
+          id: uid(),
+          content: structuredClone(loc.clip.bundle.draft),
+          pictureId: loc.clip.assetId,
+          picture: structuredClone(loc.clip.takeStack),
+        },
+      ];
+    };
+    switch (cmd.op) {
+      case 'bundle.original':
+        d.muteOriginal = cmd.muted;
+        break;
+      case 'bundle.context':
+        d.context = cmd.value;
+        break;
+      case 'bundle.version':
+        saveVersion();
+        break;
+      case 'bundle.fork': {
+        const next = addShot(
+          q,
+          { op: 'shot.add', assetId: clip.assetId, range: { from: cmd.offset, to: cmd.offset + sample(loc.duration) } },
+          assets,
+          undefined,
+          clip,
+        );
+        const created = next.clips.find((c) => !q.clips.includes(c));
+        const fork = created.bundle;
+        fork.parentTakeId = b.parentTakeId;
+        fork.draft = structuredClone(d);
+        // The fork shares the immutable sources. Its first video is an
+        // import, so later generated takes can only join the new stack.
+        return next;
+      }
+      case 'bundle.restore': {
+        const v = b.versions.find((v) => v.id === cmd.versionId);
+        check(v, 'Saved version unavailable.');
+        saveVersion();
+        b.draft = structuredClone(v.content);
+        const restored = assetFor(assets, v.pictureId);
+        check(
+          !restored.metadata.duration || clip.end <= restored.metadata.duration + 0.001,
+          'Trim the shot to fit the saved picture first.',
+        );
+        clip.assetId = v.pictureId;
+        clip.takeStack = structuredClone(v.picture);
+        break;
+      }
+      case 'bundle.unpack': {
+        check(d.audio.length, 'There are no audio lanes to unpack.');
+        const assigned: SequenceAudio[] = [];
+        const opened = d.audio.flatMap((a) => {
+          const instance = windowAudio(a, clip, loc.offset);
+          if (!instance) return [];
+          const track =
+            scene.voices.find((v) => v.id === a.cue.speakerId)?.track ??
+            availableTrack({ ...q, audio: [...q.audio, ...assigned] }, a.cue.department);
+          unlocked(q, 'A' + (track + 1));
+          const cue = { ...instance, track, id: uid() };
+          assigned.push(cue);
+          return [cue];
+        });
+        check(opened.length, 'No audio inside the visible shot.');
+        saveVersion();
+        q = { ...q, audio: [...q.audio, ...opened] };
+        d.audio = [];
+        break;
+      }
+      case 'media.add':
+        assetFor(assets, cmd.assetId);
+        check(
+          !d.media.some((m) => m.assetId === cmd.assetId && m.role === cmd.role),
+          'This asset already has that role.',
+        );
+        d.media = [...d.media, { id: uid(), assetId: cmd.assetId, role: cmd.role }];
+        break;
+      case 'media.range': {
+        const asset = assetFor(assets, cmd.assetId, 'audio');
+        const r = sceneReference(q, cmd.range, cmd.before, cmd.after);
+        check(
+          Math.abs(sample(lengthOf(asset)) - (r.to - r.from + r.before + r.after)) <= 1,
+          'The bounce length does not match this range.',
+        );
+        d.media = [...d.media, { id: uid(), assetId: asset.id, role: r.localOnly ? 'Guide' : 'Reference', range: r }];
+        break;
+      }
+      case 'media.role':
+      case 'media.remove': {
+        const m = d.media.find((m) => m.id === cmd.id);
+        check(m, 'Media link unavailable.');
+        if (cmd.op === 'media.remove') d.media = d.media.filter((x) => x !== m);
+        else {
+          check(
+            !m.range?.localOnly || cmd.role !== 'Reference',
+            'This bounce uses a local voice. Check permission and bounce again.',
+          );
+          d.media = d.media.map((x) => (x === m ? { ...m, role: cmd.role } : x));
+        }
+        break;
+      }
+      case 'picture.add': {
+        const asset = assetFor(assets, cmd.assetId, 'video');
+        lengthOf(asset);
+        const st = clip.takeStack;
+        if (!st) {
+          check(clip.end <= lengthOf(asset), 'The video does not cover the visible shot. Trim the picture first.');
+          saveVersion();
+          const take = store?.snapshots.find(
+            (s) =>
+              s.shotId === b.shotId &&
+              store.jobs.some((j) => j.snapshotId === s.snapshotId && j.outputAssetIds.includes(asset.id)),
+          );
+          const id = take?.snapshotId ?? uid(),
+            duration = lengthOf(asset);
+          clip.assetId = asset.id;
+          clip.takeStack = {
+            ...stackFor(b.shotId, id, asset.id, q.fps, Math.max(1, Math.round(duration * q.fps))),
+            duration,
+            imports: take ? [] : [{ id, assetId: asset.id }],
+          };
+          d.media = [...d.media, { id: uid(), assetId: asset.id, role: take ? 'Output' : 'Source' }];
+          break;
+        }
+        check(!st.imports?.some((i) => i.assetId === asset.id), 'Picture take already present.');
+        clip.takeStack = { ...st, imports: [...(st.imports ?? []), { id: uid(), assetId: asset.id }] };
+        break;
+      }
+      case 'prompt.save': {
+        if (!cmd.id) d.prompts = [...d.prompts, newPrompt(cmd.text, cmd.role)];
+        else {
+          const p = d.prompts.find((p) => p.id === cmd.id);
+          check(p && cmd.text.trim(), 'Select a prompt and enter text.');
+          const active = uid();
+          d.prompts = d.prompts.map((x) =>
+            x === p
+              ? { ...p, active, revisions: [...p.revisions, { id: active, parentId: p.active, text: cmd.text }] }
+              : x,
+          );
+        }
+        break;
+      }
+      case 'prompt.reuse': {
+        const p = pictureLocation(q, cmd.sourceClipId)?.clip.bundle?.draft.prompts.find((p) => p.id === cmd.id);
+        check(p && !d.prompts.some((x) => x.id === p.id), 'Choose another prompt.');
+        d.prompts = [...d.prompts, structuredClone(p)];
+        break;
+      }
+      case 'prompt.role':
+      case 'prompt.select':
+      case 'prompt.remove': {
+        const p = d.prompts.find((p) => p.id === cmd.id);
+        check(p, 'Prompt unavailable.');
+        if (cmd.op === 'prompt.remove') d.prompts = d.prompts.filter((x) => x !== p);
+        else
+          d.prompts = d.prompts.map((x) =>
+            x === p ? (cmd.op === 'prompt.role' ? { ...x, role: cmd.role } : { ...x, active: cmd.revisionId }) : x,
+          );
+        break;
+      }
+      default:
+        d.audio = changeAudio(q, d.audio, cmd, assets, true);
+    }
+  }
+  return {
+    ...q,
+    clips: q.clips.map((c) => (c === loc.clip ? clip : c)),
+    overlays: q.overlays?.map((c) => (c === loc.clip ? { ...c, ...clip } : c)),
+  };
+}
+
+// A plan freezes all generated IDs. Applying the same plan twice, applying after
+// another edit, or undoing across an intervening edit is a conflict, never a merge.
+export function planSession(
+  q: ProductionSequence,
+  assets: ProductionAsset[],
+  command: SessionCommand,
+  store?: ShootingTakeStore,
+) {
+  const next = changeSession(q, structuredClone(command), assets, store);
+  validateStudio({ ...emptyStudio(), sequence: next }, assets);
+  const before = inspectSession(q),
+    after = inspectSession(next);
+  return {
+    schema: 1 as const,
+    requestId: uid(),
+    op: command.op,
+    base: JSON.stringify(q),
+    result: JSON.stringify(next),
+    cost: 0,
+    externalCalls: 0,
+    changes: {
+      before,
+      after,
+      added: after.assets.filter((id) => !before.assets.includes(id)),
+      removed: before.assets.filter((id) => !after.assets.includes(id)),
+    },
+  };
+}
+export function applySession(
+  q: ProductionSequence,
+  plan: ReturnType<typeof planSession>,
+  reverse = false,
+): ProductionSequence {
+  check(
+    JSON.stringify(q) === (reverse ? plan.result : plan.base),
+    'Timeline has changed. Review and plan again.',
+    'stale-revision',
+  );
+  return JSON.parse(reverse ? plan.base : plan.result);
+}

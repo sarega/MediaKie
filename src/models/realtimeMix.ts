@@ -1,5 +1,6 @@
 import type {ProductionSequence,ProductionAsset,SequenceClip,SequenceAudio} from './assets';
-import {audioTrackIndex,clipDuration,clipSpeed,isTrackAudible,overlayTrackIndex,sequenceLayout,videoTrackKey} from './sequence';
+import {audioBus,audioTrackKey} from './sessionPlayback';
+import {clipDuration,clipSpeed,isTrackAudible,overlayTrackIndex,sequenceLayout,videoTrackKey} from './sequence';
 
 // A fixed picture recipe keeps preview jobs stable while the mixer changes.
 export function pictureSequence(q:ProductionSequence):ProductionSequence{
@@ -24,8 +25,7 @@ export function realtimeMix(q:ProductionSequence,assets:ProductionAsset[]){
   layout.forEach((v,i)=>add(v.clip,v.offset,v.duration,'V1',0,v.transitionInDuration,layout[i+1]?.transitionInDuration));
   for(const c of q.overlays??[])add(c,c.offset,clipDuration(c,q.fps),videoTrackKey(overlayTrackIndex(c)));
   for(const c of q.audio){
-    const index=audioTrackIndex(c);
-    add(c,c.offset,clipDuration(c,q.fps),'A'+(1+index),index===0?1:2);
+    add(c,c.offset,clipDuration(c,q.fps),audioTrackKey(c),audioBus(c));
   }
   return {stems:JSON.stringify(stems),controls:JSON.stringify({values:controls,duck:!!q.audioMix?.duckMusicUnderVoice})};
 }

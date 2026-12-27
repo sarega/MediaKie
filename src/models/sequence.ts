@@ -28,6 +28,7 @@ export function timelineRuler(duration:number,zoom:number,fps?:number,viewport?:
 export const clipSpeed=(clip:SequenceClip)=>clip.speed??1;
 export function clipDuration(clip:SequenceClip,fps=24){
   if(clip.takePart)return clip.takePart.frames/fps;
+  if((clip as SequenceAudio).cue||(clip as SequenceAudio).audioPart)return Math.max(0,clip.end-clip.start)/clipSpeed(clip);
   const span=Math.max(0,clip.end-clip.start);
   return span?Math.max(1,Math.round(span/clipSpeed(clip)*fps+1e-6))/fps:0;
 }
@@ -47,6 +48,7 @@ export function sequenceDuration(clips:SequenceClip[],fps=24){
 export function timelineTotalDuration(sequence:Pick<ProductionSequence,'clips'|'audio'|'overlays'|'titles'|'fps'>){
   const video=sequenceDuration(sequence.clips,sequence.fps);
   const audioEnd=sequence.audio.reduce((max,clip)=>{
+    if(clip.cue?.guide)return max;
     const span=clipDuration(clip,sequence.fps);
     const end=Math.round((clip.offset+span)*sequence.fps)/sequence.fps;
     return Math.max(max,end);
@@ -763,6 +765,9 @@ export function insertGapAtPlayhead(
 
   // 4. Audio (A1–A16) — locked tracks (e.g. BGM) stay untouched!
   const nextAudio = sequence.audio.flatMap((a) => {
+    // Scene performances only move when their own timing is edited. The
+    // picture insert may cross a word without splitting that word.
+    if (a.cue) return [a];
     const key = `A${audioTrackIndex(a) + 1}`;
     const locked = Boolean(a.locked) || isTrackLocked(key, trackStates);
     const dur = Math.max(0.01, a.end - a.start);
@@ -952,7 +957,7 @@ export function rippleCloseGap(
   // 4. Audio
   const nextAudio = sequence.audio.map((a) => {
     const key = `A${audioTrackIndex(a) + 1}`;
-    if (a.offset < qEnd - eps) return a;
+    if (a.cue || a.offset < qEnd - eps) return a;
     if (a.locked || isTrackLocked(key, trackStates)) {
       skippedLockedCount++;
       return a;
@@ -1199,7 +1204,7 @@ export function applyClipSpeedWithRipple(
   });
 
   const nextAudio = sequence.audio.map((a) => {
-    if (a.offset < oldEnd - eps) return a;
+    if (a.cue || a.offset < oldEnd - eps) return a;
     const key = `A${audioTrackIndex(a) + 1}`;
     if (a.locked || isTrackLocked(key, sequence.trackStates)) {
       skippedLocked++;

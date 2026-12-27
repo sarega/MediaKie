@@ -26,7 +26,7 @@ export interface TakeSnapshot {
   placement?:string;
   autoPlace?:boolean;
   versionId?:string;
-  bundle?:{sharedAssetIds?:string[];plan:ShootingPlan;director:ShootingDirectorState;ratio:ProductionSequence['ratio'];compiled:string;parameters:Record<string,unknown>};
+  bundle?:{session?:import('./productionSession').ShotBundle;sharedAssetIds?:string[];plan:ShootingPlan;director:ShootingDirectorState;ratio:ProductionSequence['ratio'];compiled:string;parameters:Record<string,unknown>};
   snapshotId: string;
   requestId: string;
   parentTakeId?: string;

@@ -1,5 +1,6 @@
 import type { ProductionAsset, ProductionSequence, SequenceClip } from './assets';
 import { clipDuration, clipSpeed, clipTransformAt, sequenceLayout, upsertTransformKeyframe } from './sequence';
+import { projectSession } from './sessionPlayback';
 import { createLocalId } from '../lib/localId';
 import type { ShootingTakeStore, TakeSnapshot } from './shootingTakes';
 
@@ -16,6 +17,7 @@ export interface Comp {
   segments: Segment[];
 }
 export interface Stack {
+  imports?:{id:string;assetId:string}[];
   shotId: string;
   fps: number;
   frames: number;
@@ -54,9 +56,10 @@ export function swipe(
   available: number,
   start: number,
   end: number,
+  sourceIn = Math.max(0,Math.round(start)),
 ): Stack {
   const lo = Math.max(0, Math.round(start)),
-    hi = Math.min(stack.frames, Math.floor(available), Math.round(end));
+    hi = Math.min(stack.frames, lo + Math.floor(available) - sourceIn, Math.round(end));
   if (!(hi > lo)) return stack;
   const parts: Segment[] = [];
   for (const s of activeComp(stack).segments) {
@@ -67,7 +70,7 @@ export function swipe(
     if (s.startFrame < lo) parts.push({ ...s, endFrame: lo });
     if (s.endFrame > hi) parts.push({ ...s, startFrame: hi, sourceInFrame: s.sourceInFrame + hi - s.startFrame });
   }
-  parts.push({ takeId, assetId, startFrame: lo, endFrame: hi, sourceInFrame: lo, sourceFrames: Math.floor(available) });
+  parts.push({ takeId, assetId, startFrame: lo, endFrame: hi, sourceInFrame: sourceIn, sourceFrames: Math.floor(available) });
   parts.sort((a, b) => a.startFrame - b.startFrame);
   const segments: Segment[] = [];
   for (const s of parts) {
@@ -165,7 +168,8 @@ function expand<T extends SequenceClip>(clip: T, fps: number, overlay: boolean):
   }
   return out;
 }
-export function compSequence(q: ProductionSequence): ProductionSequence {
+export function compSequence(input: ProductionSequence): ProductionSequence {
+  const q = projectSession(input);
   if (![...q.clips, ...(q.overlays ?? [])].some((c) => c.takeStack)) return q;
   return {
     ...q,

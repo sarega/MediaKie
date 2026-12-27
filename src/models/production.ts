@@ -1,3 +1,4 @@
+import {validSession} from './sessionValidation';
 import {SUPPORTED_FPS} from './timebase';
 import {validPlan} from './shooting';
 import {type ProductionStudio, type ProductionAsset, AUDIO_EQ_PRESETS, CLIP_MOTIONS, CLIP_TRANSITIONS, MARKER_COLORS, SHEET_KINDS, TITLE_STYLES, studioAssetIds} from './assets';
@@ -49,6 +50,11 @@ function validTakeStore(store: NonNullable<ProductionStudio['shootingTakes']>, a
         s.bundle.plan.durationFrames < s.requestRange[1])
     )
       return false;
+    if(s.bundle?.session!==undefined){
+      const session=s.bundle.session;
+      if(!session||session.shotId!==s.shotId||session.versions?.length!==0||
+        !validSession({clips:[{id:'frozen',assetId:'snapshot',volume:1,start:0,end:1,bundle:session}],audio:[],fps:24,resolution:'720p',ratio:'16:9'},new Map(assets.map(a=>[a.id,a])),validStack))return false;
+    }
     byTake.set(s.snapshotId, s.requestId);
   }
   const seen = new Set<string>();
@@ -91,6 +97,9 @@ function validStack(stack: import('./takeStack').Stack, media: Map<string, Produ
   if (
     !stack ||
     !validTakeId(stack.shotId) ||
+    (stack.imports !== undefined && (!Array.isArray(stack.imports) || stack.imports.length>600 ||
+      stack.imports.some(t=>!t||!validTakeId(t.id)||media.get(t.assetId)?.kind!=='video') ||
+      new Set(stack.imports.map(t=>t.id)).size!==stack.imports.length)) ||
     !(SUPPORTED_FPS as readonly number[]).includes(stack.fps) ||
     (stack.duration !== undefined &&
       (!Number.isFinite(stack.duration) ||
@@ -205,6 +214,7 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
       if (overlay && (c as any).opacity!==undefined && (!Number.isFinite((c as any).opacity) || (c as any).opacity<0 || (c as any).opacity>1)) fail();
     }
   }
+  if(!validSession(q,media,validStack))fail();
   if(q.audioTrackCount!==undefined&&(!Number.isInteger(q.audioTrackCount)||q.audioTrackCount<1||q.audioTrackCount>16))fail();
   if(q.overlayTrackCount!==undefined&&(!Number.isInteger(q.overlayTrackCount)||q.overlayTrackCount<1||q.overlayTrackCount>8))fail();
   if(q.underlayTrackCount!==undefined&&(!Number.isInteger(q.underlayTrackCount)||q.underlayTrackCount<0||q.underlayTrackCount>2))fail();

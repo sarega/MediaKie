@@ -1,0 +1,117 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
+import { pictureClips } from '../../models/productionSession';
+import { BundleInspector } from './BundleInspector';
+import { RadioPlay } from './RadioPlay';
+import { btn, SessionContext, type SessionProps } from './controls';
+
+type Props = Omit<SessionProps, 'listen' | 'importAudio'> & {
+  onImport: (lib: import('../../models/assets').ProductionLibrary) => void;
+  active: boolean;
+};
+export function ProductionSessionPanel(props: Props) {
+  const [message, notice] = useState('');
+  const root = useRef<HTMLElement>(null);
+  const { sequence: q, selectedIds, mode, projectId, revision, active } = props;
+  const visual = pictureClips(q).find((c) => selectedIds.includes(c.id));
+  const current = useRef(q);
+  current.current = q;
+  const latestRevision = useRef(revision);
+  latestRevision.current = revision;
+  const request = useRef<AbortController>();
+  const base = '/api/projects/' + encodeURIComponent(projectId);
+  useEffect(() => () => request.current?.abort(), [projectId, q, mode]);
+  useEffect(() => {
+    if (!active) root.current?.querySelectorAll('audio').forEach((a) => a.pause());
+  }, [active]);
+  useEffect(() => {
+    notice('');
+    root.current?.scrollTo(0, 0);
+  }, [mode, visual?.id]);
+  const listen: SessionProps['listen'] = async (span, monitor) => {
+    request.current?.abort();
+    const control = new AbortController();
+    request.current = control;
+    const res = await fetch(base + '/sequence/radio-play', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: control.signal,
+      body: JSON.stringify({ revision, sequence: q, monitor, ...span }),
+    });
+    if (!res.ok) throw Error((await res.json()).error || 'Unable to render scene audio.');
+    const blob = await res.blob();
+    if (q !== current.current) throw Error('Scene changed. Listen again.');
+    return blob;
+  };
+  const importAudio: SessionProps['importAudio'] = async (blob, name) => {
+    const res = await fetch(base + '/assets/import', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'audio/wav',
+        'X-Library-Revision': String(latestRevision.current),
+        'X-File-Name': encodeURIComponent(name),
+        'X-Asset-Tags': encodeURIComponent(JSON.stringify(['scene-dialogue'])),
+      },
+      body: blob,
+    });
+    const library = await res.json();
+    if (!res.ok) throw Error(library.error || 'Could not keep the audio reference.');
+    props.onImport(library);
+    if (q !== current.current) throw Error('The scene changed. The WAV is in the Library. Bounce again to link it.');
+    return library.assets[0];
+  };
+  const run: SessionProps['run'] = (cmd, extra) => {
+    try {
+      notice('');
+      return props.run(cmd, extra);
+    } catch (e) {
+      notice(e.message || 'Cannot apply this change.');
+    }
+  };
+  return (
+    <SessionContext.Provider value={{ ...props, run, listen, importAudio, notice }}>
+      <aside
+        ref={root}
+        data-testid="production-session"
+        aria-label={mode === 'radio' ? 'Radio Play' : 'Shot Bundle'}
+        onPlayCapture={(event) => {
+          props.stop();
+          root.current?.querySelectorAll('audio').forEach((a) => {
+            if (a !== event.target) a.pause();
+          });
+        }}
+        className="studio-scroll h-full min-h-0 space-y-2 overflow-y-auto rounded-xl border border-neutral-800 bg-neutral-950/80 px-2.5 pb-4 text-xs text-neutral-200"
+      >
+        <div className="sticky top-0 z-10 space-y-1 bg-neutral-950 py-2">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-teal-100">{mode === 'radio' ? 'Radio Play' : 'Shot Bundle'}</h3>
+            <button className={btn} aria-label="Close session inspector" onClick={props.close}>
+              <X size={15} />
+            </button>
+          </div>
+          {message && (
+            <button
+              role="status"
+              className="w-full break-words rounded-md bg-amber-900/40 p-2 text-left text-xs text-amber-100"
+              onClick={() => notice('')}
+            >
+              {message}
+            </button>
+          )}
+        </div>
+        {mode === 'radio' ? (
+          <RadioPlay />
+        ) : visual ? (
+          <BundleInspector key={visual.id} clip={visual} />
+        ) : (
+          <div className="space-y-2">
+            <p>Select a picture on the timeline, or place a storyboard in Radio Play.</p>
+            <button className={btn} onClick={() => props.switchPanel('radio')}>
+              Radio Play
+            </button>
+          </div>
+        )}
+      </aside>
+    </SessionContext.Provider>
+  );
+}

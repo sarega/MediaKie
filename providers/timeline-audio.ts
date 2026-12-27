@@ -1,6 +1,8 @@
 import path from 'node:path';
 import type {ProductionSequence, SequenceAudio, AudioEqPreset} from '../src/models/assets';
-import {audioTrackIndex,clipSpeed,isTrackAudible} from '../src/models/sequence';
+import {clipSpeed} from '../src/models/sequence';
+import {audioBus,audible} from '../src/models/sessionPlayback';
+import {sample,type Span} from '../src/models/productionSession';
 import {tempoAndPitch} from './tempo';
 
 type Input = {args:string[]; filter:string};
@@ -18,14 +20,15 @@ export const eq=(preset?:AudioEqPreset)=>{
   return '';
 };
 function source(a:SequenceAudio,file:string):Input {
-  const sourceSpan=Math.max(.01,a.end-a.start);
+  const sourceSpan=a.audioPart?a.end-a.start:Math.max(.01,a.end-a.start);
   const speed=clipSpeed(a);
-  const outSpan=Math.max(.01,sourceSpan/speed);
+  const outSpan=sourceSpan/speed;
   const pitch=a.pitchSemitones??0;
   const fi=Math.min(outSpan,Math.max(0,a.fadeIn??0)),fo=Math.min(outSpan,Math.max(0,a.fadeOut??0));
   const fades=(fi?`afade=t=in:st=0:d=${fi},`:'')+(fo?`afade=t=out:st=${Math.max(0,outSpan-fo)}:d=${fo},`:'');
+  const trim=a.audioPart?'aresample=48000,atrim=end_sample='+sample(sourceSpan):'atrim=duration='+sourceSpan;
   return {args:['-ss',String(a.start),'-t',String(sourceSpan),'-protocol_whitelist','file,pipe','-i',file],
-    filter:`atrim=duration=${sourceSpan},asetpts=PTS-STARTPTS,${tempoAndPitch(speed,pitch)}${fades}${eq(a.eqPreset)}volume=${a.volume},${format}${panFilter(a.audioPan)}${delay(a.offset)}`};
+    filter:`${trim},asetpts=PTS-STARTPTS,${tempoAndPitch(speed,pitch)}${fades}${eq(a.eqPreset)}volume=${a.volume},${format}${panFilter(a.audioPan)}${delay(a.offset)}`};
 }
 function bus(inputs:Input[],args:string[],filters:string[],first:number,name:string){
   const labels=inputs.map(({args:input,filter},i)=>{
@@ -41,9 +44,9 @@ function bus(inputs:Input[],args:string[],filters:string[],first:number,name:str
 // Keep the sidechain and program mix in independent graphs. Neither branch
 // can block the other when a voice clip ends before the music or vice versa.
 export function planTimelineAudio(q:ProductionSequence,files:Map<string,string>,overlays:Overlay[],total:number,temporary:string){
-  const tracks=q.audio.filter(a=>!a.muted&&isTrackAudible('A'+(audioTrackIndex(a)+1),q.trackStates)&&a.offset<total);
-  const music:Input[]=[],voice:Input[]=[];
-  for(const a of tracks)(audioTrackIndex(a)===0?music:voice).push(source(a,files.get(a.assetId)!));
+  const tracks=q.audio.filter(a=>audible(a,q)&&a.offset<total);
+  const music:Input[]=[],voice:Input[]=[],effects:Input[]=[];
+  for(const a of tracks)[effects,music,voice][audioBus(a)].push(source(a,files.get(a.assetId)!));
   const duck:string[]=[];
   let inputs=[...music,...voice];
   if(q.audioMix?.duckMusicUnderVoice&&music.length&&voice.length){
@@ -56,6 +59,7 @@ export function planTimelineAudio(q:ProductionSequence,files:Map<string,string>,
     duck.push('-filter_complex',filters.join(';'),'-map','[ducked]','-t',String(total),'-c:a','pcm_f32le',file);
     inputs=[{args:['-i',file],filter:'asetpts=PTS-STARTPTS,'+format},...voice];
   }
+  inputs.push(...effects);
   for(const a of overlays)inputs.push({args:['-i',a.file],filter:`asetpts=PTS-STARTPTS,volume=${a.volume},${format}${delay(a.offset)}`});
   const mix:string[]=[];
   const loudness='loudnorm=I=-14:TP=-1.5:LRA=11';
@@ -69,4 +73,14 @@ export function planTimelineAudio(q:ProductionSequence,files:Map<string,string>,
     mix.push('-af','alimiter=limit=0.95:level=false:latency=1'+(q.audioMix?.normalizeLoudness?','+loudness:''));
   }
   return {duck,mix};
+}
+
+// No embedded picture tracks or delivery processing in the radio monitor.
+// Pad silence at the end of a beat, then crop the mixed performance once.
+export function radioArguments(audio:SequenceAudio[],files:Map<string,string>,range:Span,file:string){
+  const args=['-nostdin','-v','error','-filter_complex_threads','2'];
+  const filters:string[]=[];
+  bus(audio.map(a=>source(a,files.get(a.assetId)!)),args,filters,0,'scene');
+  filters.push('[scene]apad,atrim=start_sample='+range.from+':end_sample='+range.to+',asetpts=PTS-STARTPTS[portion]');
+  return [...args,'-filter_complex',filters.join(';'),'-map','[portion]','-ar','48000','-ac','2','-c:a','pcm_s16le',file];
 }

@@ -3,7 +3,9 @@ import {conformFilter} from '../src/models/timelineClock';
 import {fpsFfmpegString} from '../src/models/timebase';
 import {renderPreviewRanges,type RangeMetrics} from './preview-ranges';
 import {previewStageKeys} from './preview-stages';
-import {planTimelineAudio,panFilter} from './timeline-audio';
+import {AUDIO_RATE,sceneEnd} from '../src/models/productionSession';
+import {rangeInputs} from '../src/models/sessionPlayback';
+import {planTimelineAudio,panFilter,radioArguments} from './timeline-audio';
 import {tempoAndPitch} from './tempo';
 import {liveMatch,matchSeamManual} from './live-match';
 import {writeArchive} from './portable-zip';
@@ -182,6 +184,40 @@ export function installProductionExport(app:Express,d:Dependencies) {
     try{const id=d.projectId(req.params.projectId);if(!id)throw new Error('Invalid project');await handler(req,res,id);}
     catch(e:any){res.status(e.status||400).json({error:e.message||'Export failed',...(e.retryAfter?{retryAfter:e.retryAfter}:{})});}
   };
+  // Listen without committing or exporting a movie. Resolve only trusted
+  // project media, never client paths. Nothing is added to the library here.
+  app.post('/api/projects/:projectId/sequence/radio-play',route(async(req,res,id)=>{
+    const {sequence,revision,from,to,monitor}=req.body??{};
+    if(!sequence||!['radio','dialogue','final'].includes(monitor)||!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||
+      from<0||to<=from||to>14400*AUDIO_RATE||to-from>1200*AUDIO_RATE)throw Error('Choose a range of up to 20 minutes.');
+    const scratch=await fs.mkdtemp(path.join(d.scratch??os.tmpdir(),'studio-radio-'));
+    const abort=new AbortController();
+    res.once('close',()=>abort.abort());
+    try {
+      const {audio,files}=await d.lock(id,async()=>{
+        const data=await d.reconcile(id);
+        if(data.revision!==revision)throw Object.assign(Error('Project changed. Refresh before listening.'),{status:409});
+        const studio={brief:'',look:'',defaultReferenceAssetIds:[],scenes:[],shots:[],sequence};
+        validateStudio(studio,data.assets);
+        if(to>sceneEnd(sequence))throw Error('Range extends beyond the scene.');
+        const audio=rangeInputs(sequence,{from,to},monitor);
+        if(!audio.length)throw Error('No audible audio in the chosen range.');
+        validateStudio({...studio,sequence:{...sequence,clips:[],overlays:[],audio}},data.assets);
+        const files=new Map<string,string>();
+        for(const assetId of new Set(audio.map(a=>a.assetId))){
+          const asset=data.assets.find(a=>a.id===assetId)!;
+          const source=await trustedFile(asset.url,id,asset.name);
+          const target=path.join(scratch,'audio-'+files.size+path.extname(source));
+          await fs.copyFile(source,target,fs.constants.COPYFILE_FICLONE);
+          files.set(assetId,target);
+        }
+        return {audio,files};
+      });
+      const wav=path.join(scratch,'monitor.wav');
+      await run(await binary('ffmpeg'),radioArguments(audio,files,{from,to},wav),{signal:abort.signal,timeout:120000});
+      res.set('Cache-Control','no-store').type('audio/wav').send(await fs.readFile(wav));
+    } finally {await fs.rm(scratch,{recursive:true,force:true});}
+  }));
   if(process.env.MEDIAKIE_DESKTOP==='1')app.post('/api/projects/:projectId/sequence/live-match',route(async(req,res,id)=>{
     const {sequence,revision,scale}=req.body;
     if(!sequence||sequence.clips?.length!==2||!Number.isFinite(scale)||Math.abs(scale-1)>.016)throw Error('Invalid match input');
