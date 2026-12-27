@@ -1,0 +1,258 @@
+{
+  "date": "2026-12-27",
+  "host": "macOS 15.7.7, Apple M1, 8 GiB",
+  "input": {
+    "codec": "H.264",
+    "size": "1920x1080",
+    "fps": 30,
+    "duration": 12,
+    "gop": 90,
+    "sha256": "9a18432499b733881ee0f07307cda7bb4c25794b3288f4788caed47d8ea55d09"
+  },
+  "monitorBefore": "f39d966:src-tauri/native/monitor.m",
+  "monitorBeforeSha256": "f528465f23c9f097b65bcb47e37492cc940cacd04e85698c72a322980e36f4b5",
+  "monitorAfterSha256": "d1ef3801ea1576e19cddbcaeb50b798242e5f9e98461e4c65ab98cf2ca528ff5",
+  "readerAfterSha256": "7fd9bf73547a0e368b3bf01f5035dcdfbe53e894bb85f1f8b816c857676a1139",
+  "order": [
+    "before",
+    "after",
+    "after",
+    "before",
+    "before",
+    "after"
+  ],
+  "rows": [
+    {
+      "hz": 30,
+      "step": 1,
+      "start": 29,
+      "requests": 90,
+      "before": {
+        "frames": {
+          "trials": [
+            90,
+            90,
+            90
+          ],
+          "median": 90
+        },
+        "maxGapMs": {
+          "trials": [
+            39,
+            39,
+            39
+          ],
+          "median": 39
+        },
+        "releaseMs": {
+          "trials": [
+            1,
+            2,
+            2
+          ],
+          "median": 2
+        }
+      },
+      "after": {
+        "frames": {
+          "trials": [
+            90,
+            90,
+            90
+          ],
+          "median": 90
+        },
+        "maxGapMs": {
+          "trials": [
+            39,
+            39,
+            47
+          ],
+          "median": 39
+        },
+        "releaseMs": {
+          "trials": [
+            3,
+            4,
+            3
+          ],
+          "median": 3
+        }
+      }
+    },
+    {
+      "hz": 30,
+      "step": -1,
+      "start": 119,
+      "requests": 90,
+      "before": {
+        "frames": {
+          "trials": [
+            36,
+            35,
+            35
+          ],
+          "median": 35
+        },
+        "maxGapMs": {
+          "trials": [
+            1027,
+            1088,
+            1018
+          ],
+          "median": 1027
+        },
+        "releaseMs": {
+          "trials": [
+            10,
+            10,
+            10
+          ],
+          "median": 10
+        }
+      },
+      "after": {
+        "frames": {
+          "trials": [
+            85,
+            84,
+            85
+          ],
+          "median": 85
+        },
+        "maxGapMs": {
+          "trials": [
+            79,
+            80,
+            77
+          ],
+          "median": 79
+        },
+        "releaseMs": {
+          "trials": [
+            52,
+            50,
+            50
+          ],
+          "median": 50
+        }
+      }
+    },
+    {
+      "hz": 60,
+      "step": 2,
+      "start": 64,
+      "requests": 120,
+      "before": {
+        "frames": {
+          "trials": [
+            120,
+            120,
+            120
+          ],
+          "median": 120
+        },
+        "maxGapMs": {
+          "trials": [
+            23,
+            24,
+            25
+          ],
+          "median": 24
+        },
+        "releaseMs": {
+          "trials": [
+            1,
+            2,
+            2
+          ],
+          "median": 2
+        }
+      },
+      "after": {
+        "frames": {
+          "trials": [
+            120,
+            120,
+            120
+          ],
+          "median": 120
+        },
+        "maxGapMs": {
+          "trials": [
+            23,
+            26,
+            24
+          ],
+          "median": 24
+        },
+        "releaseMs": {
+          "trials": [
+            2,
+            2,
+            3
+          ],
+          "median": 2
+        }
+      }
+    },
+    {
+      "hz": 60,
+      "step": -2,
+      "start": 304,
+      "requests": 120,
+      "before": {
+        "frames": {
+          "trials": [
+            11,
+            11,
+            11
+          ],
+          "median": 11
+        },
+        "maxGapMs": {
+          "trials": [
+            713,
+            712,
+            713
+          ],
+          "median": 713
+        },
+        "releaseMs": {
+          "trials": [
+            138,
+            132,
+            131
+          ],
+          "median": 132
+        }
+      },
+      "after": {
+        "frames": {
+          "trials": [
+            115,
+            115,
+            115
+          ],
+          "median": 115
+        },
+        "maxGapMs": {
+          "trials": [
+            88,
+            87,
+            89
+          ],
+          "median": 88
+        },
+        "releaseMs": {
+          "trials": [
+            95,
+            93,
+            94
+          ],
+          "median": 94
+        }
+      }
+    }
+  ]
+}

@@ -6,7 +6,14 @@ import { contextKeys, sample, seconds, type Direction, type Span } from '../../m
 import type { ShootingTakeStore } from '../../models/shootingTakes';
 
 export interface SessionProps {
-  mode: 'bundle' | 'radio';
+  mode: 'bundle' | 'radio' | 'continuity' | 'script' | 'story' | 'delivery';
+  studio?: import('../../models/assets').ProductionStudio;
+  onChangeStudio?: (next: import('../../models/assets').ProductionStudio, clipId?: string) => void;
+  gapLeft?: string;
+  flush?: () => Promise<import('../../models/assets').ProductionLibrary>;
+  submitContinuation?: (r: import('../../models/continuity').Continuation, frames: Blob[]) => Promise<void>;
+  logs?: import('../../types').GenerationLog[];
+  submitSound?: (request: import('../../models/soundPlan').SoundRequest, confirmed: boolean) => Promise<void>;
   projectId: string;
   revision: number;
   sequence: ProductionSequence;
@@ -24,7 +31,7 @@ export interface SessionProps {
   close: () => void;
   shoot: (id: string) => void;
   picture: (id: string) => void;
-  switchPanel: (mode: 'bundle' | 'radio') => void;
+  switchPanel: (mode: SessionProps['mode']) => void;
 }
 type SessionUI = SessionProps & { notice: (s: string) => void };
 export const SessionContext = React.createContext<SessionUI>(null);
@@ -117,7 +124,12 @@ export function RangeFields({
 }) {
   return (
     <div className="grid grid-cols-2 gap-2">
-      <ClockInput label={prefix + ' in'} unit={unit} value={value.from} change={(from) => change({ ...value, from })} />
+      <ClockInput
+        label={prefix + ' in'}
+        unit={unit}
+        value={value.from}
+        change={(from) => change({ ...value, from })}
+      />
       <ClockInput label={prefix + ' out'} unit={unit} value={value.to} change={(to) => change({ ...value, to })} />
     </div>
   );
@@ -151,22 +163,78 @@ export function MediaSelect({
     </select>
   );
 }
-export function ContextEditor({ clipId }: { key?: string; clipId?: string }) {
+export function ContextEditor({
+  clipId,
+  level,
+  id,
+}: {
+  key?: string;
+  clipId?: string;
+  level?: 'story' | 'act' | 'beat';
+  id?: string;
+}) {
   const { sequence: q, run } = useSession();
   const d = [...q.clips, ...(q.overlays ?? [])].find((c) => c.id === clipId)?.bundle?.draft;
-  const [value, set] = useState<Direction>(d?.context ?? q.session?.context ?? {});
+  const base =
+    level === 'beat'
+      ? q.session?.beats.find((v) => v.id === id)?.context
+      : level
+        ? q.session?.[level]
+        : (d?.context ?? q.session?.context);
+  const [value, set] = useState<Direction>(base ?? {});
+  const [locks, lock] = useState(d?.lockedContext ?? []);
+  const [excluded, exclude] = useState(d?.excludedContext ?? []);
   return (
     <div className={card}>
-      <h4 className="font-semibold">{d ? 'Shot overrides' : 'Scene direction'}</h4>
+      <h4 className="font-semibold">{d ? 'Shot overrides' : level ? level + ' direction' : 'Scene direction'}</h4>
       <p className={hint}>
         {d
           ? 'Leave a field empty to inherit the scene direction.'
           : 'These details follow shots into Shooting. Each shot can override them.'}
       </p>
       {contextKeys.map((key) => (
-        <label className="block capitalize" key={key}>
-          {key}
+        <div className="space-y-1 capitalize" key={key}>
+          <div className={row}>
+            <span className="mr-auto">{key}</span>
+            {d && (
+              <select
+                aria-label={key + ' behavior'}
+                className="min-h-8 rounded border border-neutral-700 bg-neutral-950 px-1 text-[11px]"
+                value={
+                  locks.includes(key)
+                    ? 'lock'
+                    : excluded.includes(key)
+                      ? 'exclude'
+                      : value[key]
+                        ? 'override'
+                        : 'inherit'
+                }
+                onChange={(e) => {
+                  const mode = e.target.value;
+                  lock([...locks.filter((k) => k !== key), ...(mode === 'lock' ? [key] : [])]);
+                  exclude([...excluded.filter((k) => k !== key), ...(mode === 'exclude' ? [key] : [])]);
+                  if (mode === 'inherit' || mode === 'exclude') set({ ...value, [key]: '' });
+                  else if (!value[key])
+                    set({
+                      ...value,
+                      [key]:
+                        q.session?.beats.find((v) => v.id === d.beatId)?.context?.[key] ||
+                        q.session?.context[key] ||
+                        q.session?.act?.[key] ||
+                        q.session?.story?.[key] ||
+                        '',
+                    });
+                }}
+              >
+                <option value="inherit">Inherit</option>
+                <option value="override">Override</option>
+                <option value="exclude">Exclude</option>
+                <option value="lock">Lock</option>
+              </select>
+            )}
+          </div>
           <input
+            disabled={excluded.includes(key) || (locks.includes(key) && !!value[key])}
             aria-label={key}
             className={input}
             maxLength={1000}
@@ -174,13 +242,19 @@ export function ContextEditor({ clipId }: { key?: string; clipId?: string }) {
             value={value[key] ?? ''}
             onChange={(e) => set({ ...value, [key]: e.target.value })}
           />
-        </label>
+        </div>
       ))}
       <button
         className={primary}
         onClick={() => {
           const clean = Object.fromEntries(Object.entries(value as Direction).filter(([, v]) => v.trim()));
-          run(d ? { op: 'bundle.context', clipId, value: clean } : { op: 'scene.context', value: clean });
+          run(
+            d
+              ? { op: 'bundle.context', clipId, value: clean, locked: locks, excluded }
+              : level
+                ? { op: 'direction.set', level, id, value: clean }
+                : { op: 'scene.context', value: clean },
+          );
         }}
       >
         Save direction

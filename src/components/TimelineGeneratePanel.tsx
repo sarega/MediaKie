@@ -49,6 +49,7 @@ type Props = {
   onInsertJob: (requestId: string, targetOverride?: TimelineGenTarget) => void;
   onSeek: (time: number) => void;
   onDismissJob: (requestId: string) => void;
+  onContinuity?: () => void;
   onClearGap?: () => void;
   onSwitchToInspector?: () => void;
   onClose: () => void;
@@ -62,7 +63,7 @@ type Props = {
 
 export function TimelineGeneratePanel({
   projectId, assets, sequence, playhead, selectedGap, jobs, canGenerate,
-  onSubmitJob, onInsertJob, onSeek, onDismissJob, onClearGap, onSwitchToInspector, onClose,
+  onSubmitJob, onInsertJob, onSeek, onDismissJob, onClearGap, onContinuity, onSwitchToInspector, onClose,
   embeddedInShooting = false, initialMode, sceneRules: externalSceneRules, onChangeSceneRules,
   externalDurationSec, onDurationSecChange,
 }: Props) {
@@ -631,6 +632,7 @@ export function TimelineGeneratePanel({
         </div>
       </div>
 
+      {onContinuity&&sequence.clips.length>0&&<button type="button" onClick={onContinuity} className="min-h-9 rounded-md border border-teal-700 bg-teal-950 px-2 py-1 font-semibold text-teal-100">Continue Shot / Fit the Gap · Bundle</button>}
       {/* Mode Selector */}
       <div className="grid grid-cols-5 gap-1" role="group" aria-label="Generation mode">
         {([

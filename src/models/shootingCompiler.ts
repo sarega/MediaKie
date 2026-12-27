@@ -17,6 +17,9 @@ import {
   type SceneRules,
 } from './sceneRules';
 
+export {compileContinuation} from './continuity';
+export {planSound,buildSoundPayload} from './soundPlan';
+
 export type PlanStatus = 'blocked' | 'review' | 'ready';
 
 export interface PlanIssue {

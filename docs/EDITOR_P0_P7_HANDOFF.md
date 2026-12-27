@@ -1,5 +1,7 @@
 # ส่งต่อ Kai Media Studio • งานตัดต่อและ Preview P0–P7
 
+> **27 ธันวาคม 2026** ดู [การแก้ Preview ตอนลาก Playhead ย้อนกลับ](benchmarks/A5_REVERSE_SCRUB.md) สำหรับผลวัดก่อนและหลังแก้ การทดสอบ Snap และข้อจำกัดของ 4K บน Mac
+
 > เริ่มที่ [ส่งต่อ 2.13.4 • Migration และ AVFoundation](MIGRATION_HANDOFF_2_13_4.md) สำหรับคิวงานปัจจุบัน หมายเลข build และ Git ด้านล่างเป็นประวัติตามวันที่
 
 บันทึก 22 ธันวาคม 2026 เวลาไทย • MediaKie บน macOS • เวอร์ชัน 2.13.3 • Preview protocol 12

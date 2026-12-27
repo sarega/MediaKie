@@ -7,16 +7,16 @@
 | งาน | สถานะ | เจ้าของ / หลักฐาน | งานถัดไป |
 |---|---|---|---|
 | BASE | ส่งมอบแล้ว | MediaKie 5d4401c · [Audit](../AUDIT_REMEDIATION_HANDOFF.md#shooting-v2570) | รักษาเวลาคลิป การเปิดต้นทาง และ Comp เดิม |
-| DOC | ปรับตามงานจริง | [PRD 0.2](PRD.md), [สัญญาข้อมูล](ARCHITECTURE.md) | ส่งต่อ Cloud ตาม [HANDOFF](HANDOFF.md) |
+| DOC | ปรับตามงานจริง | [PRD 0.2](PRD.md), [สัญญาข้อมูล](ARCHITECTURE.md) | รับช่วง P6 ตาม [HANDOFF](HANDOFF.md) |
 | P0 | ผ่านชุดเทคนิค | Codex · 9fa8d6a | ใช้ command เดิมในงานต่อไป |
 | P1 | ผ่านชุดเทคนิค | Codex · 9fa8d6a | ลองกับช็อตของผู้กำกับ |
 | P2 | ผ่านชุดเทคนิค รอประเมินการแสดง | Codex · 9fa8d6a · [Pilot](PILOT.md) | ทดสอบการฟังจริงเมื่อกำหนดเสียงและงบ |
-| P3 | พร้อมสำรวจ | ยังไม่ได้เลือก provider | P3.1 ตรวจโมเดลเสียง ภาษาไทย เงื่อนไขสื่อ ราคาและสิทธิ์ |
-| P4 | หลัง P1–P3 | งานอนาคต | Continuity และ Fit the Gap |
-| P5 | หลัง P0–P4 | งานอนาคต | แลก ProductionPackage กับ PromptPrim |
-| P6 | หลัง P0–P5 | งานอนาคต | CLI และ Agent |
-| P7 | หลัง P2–P5 | งานอนาคต | Compound และ Story |
-| P8 | หลัง P3 และ P7 | งานอนาคต | Mix และส่งโพสต์ |
+| P3 | ผ่านเครื่องและ mock | Codex · [ตารางโมเดล](SOUND_MODELS.md) และ Kanya บน macOS | ลองบริการจริงหลังยืนยันสิทธิ์และงบ |
+| P4 | ผ่านชุดเทคนิค | Codex · PNG จาก Comp, Bridge และ Continue Shot | ให้ผู้กำกับประเมินภาพและเสียงข้ามรอยต่อ |
+| P5 | ผ่านชุดเทคนิค | Codex · [ตัวอย่าง PromptPrim](production-package.example.json), Manual, HTTP restart | ทดลองกับสำเนาบทจริง |
+| P6 | ผ่านชุดเทคนิค (CLI/Fixture) | Gemini · `mediakie-cli`, `sessionAgent`, `agent-runtime` | ทดสอบกับ Codex CLI เมื่อติดตั้งในเครื่อง |
+| P7 | ผ่านชุดเทคนิค | Gemini · `storyHierarchy`, `StoryAssembly`, 24 & 30000/1001 fps | ทดลองตัดต่อหลายฉากกับสื่อจริง |
+| P8 | ผ่านชุดเทคนิคและ FFmpeg | Gemini · `postDelivery`, `post-delivery`, Null test & Archive | ให้ฝ่ายโพสต์/ผู้กำกับตรวจฟัง stems และ M&E จริง |
 
 สถานะงานใช้ พร้อมเริ่ม → กำลังทำ → รอตรวจ → ผ่าน หรือ ติดขัดพร้อมเหตุผล หากเงื่อนไขเปลี่ยนให้เปิดรายการใหม่อ้างงานเดิม ระบุชื่อผู้ทำและขอบเขตไฟล์ก่อนเริ่มเพื่อกันแก้ชนกัน
 
@@ -31,6 +31,9 @@
 | D05 | คำสั่งภายในพร้อมใช้ | คำสั่งชุดเดียวสำหรับ UI และ Agent ใช้ตัวเชื่อม Codex ภายหลัง | P0 ส่งคำสั่งแรกและ P6 ทดสอบสิทธิ์ |
 | D06 | ตามคำสั่งผู้กำกับ | เรียง P0 ข้อมูล → P1 Bundle → P2 Scene ก่อนเชื่อมแอปภายนอก | เมื่อจบ P3.1 |
 | D07 | ใช้แล้วใน P1–P2 | ใช้สื่อที่มีอยู่และ WAV ที่ bounce จาก Comp ตรึง snapshot ก่อน Generate ไม่เพิ่ม provider ในรอบนี้ | เมื่อมีผลตรวจเรื่องโมเดลและสิทธิ์ |
+| D08 | ใช้ใน P3 | Guide ใช้เสียงระบบได้ โมเดลตามชนิดงาน ชี้แจงการส่งไฟล์และค่าใช้จ่ายก่อนเรียก แยก Kie กับ ElevenLabs direct | ทบทวนเมื่อมีผลทดสอบคิดเงินจริง |
+| D09 | ใช้ใน P4 | สกัดภาพ PNG จาก Comp ที่เลือกและให้ตัดสินค่าที่ขัดกันก่อนส่ง วาง Bridge ปิดเสียงต้นฉบับและคงตำแหน่งช็อตเดิม | ทบทวนหลัง Pilot |
+| D10 | ใช้ใน P5 | หนึ่งต้นฉบับต่อ Sequence รับ revision กับการใช้บทในแต่ละช็อตคนละขั้น เก็บไฟล์ใน Library และไม่เรียกเครื่องมือจากบท | ทบทวนเมื่อเชื่อมสองทาง |
 
 ## 2026-12-27 +07 · DOC-01 · เริ่มแผน
 
@@ -61,6 +64,80 @@
 - `npm run desktop:prepare` และ `npm run desktop:test` ผ่านบน macOS รวม Rust 7 กรณีและการกู้ backend ที่ถูกหยุดระหว่าง render ยังไม่ได้ตรวจ Windows, อุปกรณ์เสียงจริง หรือลงแอปทับเครื่อง
 - ตรวจโครงสร้างตัวอย่าง ProductionPackage v1 สองฉากเทียบข้อกำหนดใน schema ของ PromptPrim มี dialogue, sound, audioIntent และ source IDs ยังไม่มีช่วงตัวอย่างเสียงรายการแสดงที่พร้อมใช้ใน Editor ไม่มีการเปลี่ยนแปลง PromptPrim
 - ค่าใช้บริการจริง 0 ไม่มีงาน provider ค้าง ส่งต่อโค้ดผ่าน Git แยกจากการย้ายโปรเจกต์หนังและข้อมูลส่วนตัว รุ่นแอปยังคง 2.57.0 การรับรองคุณภาพการแสดงและสิทธิ์ใช้เสียงจริงรอรอบผู้กำกับ
+
+## 2026-12-27 19:55 +07 · P3–P5 · Codex · Local
+
+ฐาน `main` ที่ `f39d966` งานรอบนี้อยู่ใน checkout ในเครื่อง ยังไม่ได้ commit หรือ push ไม่มีการแก้ PromptPrim ต้นทาง ข้อมูลโปรเจกต์ผู้กำกับ หรือการติดตั้งทับใน Applications
+
+- P3 · D08 เพิ่ม [แผนงานเสียง](../../src/models/soundPlan.ts), [Sound Studio](../../src/components/session/SoundStudio.tsx), [server งานเสียง](../../providers/session-sound.ts) และการสกัดสื่อจากช็อตก่อนส่ง ใช้ไกด์ในเครื่องได้ และทดสอบสัญญา Kie 4 เส้นทางกับ ElevenLabs direct 2 เส้นทางด้วย mock ผลลัพธ์ที่เป็นเสียงไม่เปลี่ยน Comp ภาพ ส่วน Lip sync เป็นภาพอีก Take
+- P4 · D09 เพิ่ม [ระบบต่อช็อต](../../src/models/continuity.ts) และ [หน้าเปรียบเทียบ](../../src/components/session/Continuity.tsx) อ่านภาพและค่าเทคนิคจาก Take ที่เฟรมขอบ รับมือค่าที่ขัดกัน ตรึงคำสั่งและ PNG และระบุ Outdated ตามช็อตและ cue ที่เกี่ยวข้อง
+- P5 · D10 เพิ่ม [ตัวตรวจไฟล์](../../src/models/productionPackage.ts), [การจับคู่และรับ revision](../../src/models/scriptImport.ts), [หน้า Script](../../src/components/session/ProductionScript.tsx) และป้องกันการเขียนทับ Session เมื่ออีกหน้าต่างแก้ฉากระหว่างบันทึก เก็บ override, Prompt เก่าและ Take เดิมไว้
+
+### ผลตรวจ
+
+| คำสั่งหรือ fixture | ผลที่พบ |
+|---|---|
+| `npm run lint`, `git diff --check` | ผ่าน |
+| `npm run check:sessions` | ผ่านทั้ง P0–P5 รวมคำขอผิดสิทธิ์ การเปลี่ยน cue การเปลี่ยนเฉพาะภาพ และทดสอบบทซ้ำ ขัดแย้ง Relink, mapping และ Undo |
+| [check-radio-play.ts](../../scripts/check-radio-play.ts) | Kanya สร้างไกด์ภาษาไทย 1.146229 วินาทีจริง ตรวจวิดีโอไม่มีเสียง สกัดเสียงเดิมโดยไม่มีบท Scene และอ่าน PNG สีแดงที่ต้นช็อตกับสีน้ำเงินที่กรอบสุดท้ายจาก Take ที่เลือกไว้เฟรมเดียว |
+| [check-continuity.ts](../../scripts/check-continuity.ts) | ช่องว่างวินาที 4–7 รับผลยาว 4.75 วินาทีด้วยความเร็ว 4.75/3 เท่า รักษาตำแหน่ง 0, 4, 7 และเสียงเดิม ตรวจแสงขัดกัน สถานะเสื้อผ้าตรงขอบ Take และการเปิด Reference กลับเข้า Shooting |
+| [check-production-library.mjs](../../scripts/check-production-library.mjs) | ทดสอบ HTTP จริงในโปรเจกต์ชั่วคราว เปิด server ใหม่แล้วบทและสื่ออยู่ครบ ป้องกันลบไฟล์ที่ใช้เฉพาะในบท เพิ่มรอบตรวจ Kanya ได้ WAV 168,882 ไบต์หลัง restart ปฏิเสธ revision เก่าและคำขอซ้ำ |
+| `npm run check:sequence` และ `npm test` | ผ่านรวมหน้าจอ 14 ชุด ชุดรวมรอบแรก Seed3D หมดเวลารอ แยกทดสอบผ่าน แล้วรันทั้งสองคำสั่งซ้ำผ่านโดยไม่แก้เงื่อนไขเวลา |
+| `npm run desktop:prepare`, `npm run desktop:test` | macOS arm64, Node 24.22.1 ผ่าน Rust 7 รายการและการตรวจ runtime กับการกู้คืนหลังขัดจังหวะ ProRes |
+| `node_modules/.bin/tauri build --bundles app`, `node scripts/desktop/verify-package.mjs` | สร้าง `src-tauri/target/release/bundle/macos/Kai Media Studio.app` 2.57.0 ตรวจลายเซ็นแบบ ad hoc และเปิดสำเนาในพื้นที่ทดสอบแยกผ่าน ไม่ได้ notarize ไม่ได้ติดตั้ง ไม่ได้ตรวจ Windows |
+
+ไม่มีการเรียกผู้ให้บริการจริง ใช้เครดิต 0 ไม่มี job ภายนอกค้าง ยังไม่รับรองคุณภาพการแสดง การลิปซิงก์ภาษาไทย เสียงรั่วระหว่าง stem หรือราคาเก็บจริง รายละเอียดข้อจำกัดอยู่ใน [SOUND_MODELS](SOUND_MODELS.md)
+
+ใช้ Undo สำหรับแผนที่เพิ่งรับ ถ้าต้องย้อนระดับโปรเจกต์ ให้เก็บสำเนาโฟลเดอร์โปรเจกต์ก่อนแล้วดูหัวข้อการกู้ข้อมูลใน [ARCHITECTURE](ARCHITECTURE.md) สำเนา `production.before-sessions.json` เป็นจุดก่อนมี Session ครั้งแรก งานที่ทำภายหลังอาจไม่อยู่ในสำเนานั้น
+
+งานถัดไป P6 ตรวจ CLI ใน fixture โดยให้แผนและผลจาก Agent ตรงกับ UI ผ่านเกณฑ์งบ การป้องกันคำขอซ้ำ และการกู้สถานะหลัง restart ดู [HANDOFF](HANDOFF.md)
+
+## 2026-12-27 22:49 +07 · P6–P8 · Gemini · Local
+
+ฐาน `main` ที่ `f39d966` (v2.57.0) รักษางาน P3–P5 และงานแก้ Reverse Scrub ทั้งหมดใน working tree ไว้ครบ ไม่มีการ commit, push, bump version หรือติดตั้งทับ Applications ไม่มีการเรียกผู้ให้บริการจริง ใช้เครดิต 0 ไม่มีงานภายนอกค้าง
+
+- **P3–P5 (ยืนยันฐาน)**: ตรวจเทียบ PRD และ Roadmap พร้อมรัน `npm run lint`, `npm run check:sessions` (รวม Kanya macOS voice guide 1.146229s) และ `git diff --check` ผ่านครบ
+- **P6 · CLI & Agent**: เพิ่ม [sessionAgent.ts](../../src/models/sessionAgent.ts), [agent-runtime.ts](../../providers/agent-runtime.ts), [mediakie-cli.ts](../../scripts/mediakie-cli.ts) และ [check-agent-cli.ts](../../scripts/check-agent-cli.ts) ใช้คำสั่ง `planSession`/`applySession` ชุดเดียวกับ UI รองรับ `inspect`, `validate`, `plan`, `apply`, `undo`, `status`, `recover` พร้อม schema v1, JSON output, exit codes 0/1/2/3/4, แยกสิทธิ์ 7 ระดับ, `agent-ledger.json` + atomic file lock กันงานแย่งงบ, idempotency, unknown/variable cost guard และ crash recovery ที่ห้าม retry งานสถานะ `dispatched`/`unknown` (หมายเหตุ: เครื่องนี้ไม่ได้ติดตั้ง `codex` CLI จึงทดสอบผ่าน subprocess CLI `mediakie-cli` โดยตรง)
+- **P7 · Scene → Compound → Act → Story**: เพิ่ม [storyHierarchy.ts](../../src/models/storyHierarchy.ts), [StoryAssembly.tsx](../../src/components/session/StoryAssembly.tsx), [check-story-hierarchy.ts](../../scripts/check-story-hierarchy.ts) และเชื่อม `studio.story` เข้ากับ [assets.ts](../../src/models/assets.ts) และ [production.ts](../../src/models/production.ts) รองรับการใช้ Scene ซ้ำในหลาย Act, แยก Shared vs Copy fork, ป้องกันวงอ้างอิง, nested trim, unpack, render-in-place cache + invalidation เฉพาะส่วนที่พึ่งพา, drill-down Story → Shot Bundle และย้อนกลับ, และการ flatten แบบ zero-drift ที่ 24 fps และ 30000/1001 fps (29.97) บนนาฬิกา 48 kHz
+- **P8 · Mixing & Post Delivery**: เพิ่ม [postDelivery.ts](../../src/models/postDelivery.ts), [post-delivery.ts](../../providers/post-delivery.ts), [PostDeliveryPanel.tsx](../../src/components/session/PostDeliveryPanel.tsx), ปลายทาง `POST /api/projects/:projectId/sequence/post-delivery` ใน [production-export.ts](../../providers/production-export.ts), [check-post-delivery.ts](../../scripts/check-post-delivery.ts) และ [check-vp-e2e.ts](../../scripts/check-vp-e2e.ts)
+
+### ผลตรวจ P6–P8 และ Mac Build
+
+| คำสั่งหรือ fixture | ผลที่พบ |
+|---|---|
+| `npm run check:agent` | ผ่าน: ทดสอบ "ทำเฉพาะเสียงไกด์และ Animatic" พร้อมข้อความ Prompt Injection แฝงในบท → 0 งานวิดีโอ / 0 เครดิต, เลื่อน Speaker B +24,000 samples ที่ 48 kHz ตรงกับ UI ทุกบิต, Undo คืนสภาพเดิม, ตรวจสิทธิ์/stale revision/idempotency/unknown cost/concurrent budget race/crash recovery |
+| `npm run check:story` | ผ่าน: หลาย Scene ใช้ซ้ำในหลาย Act, cycle guard, targeted cache invalidation, shared vs copy fork, nested trim, drill-down/up, unpack, save/reopen, 24 fps และ 30000/1001 fps ข้าม 20 รอยตัดความคลาดเคลื่อน 0 samples |
+| `npm run check:post` | ผ่านด้วย FFmpeg จริง: 6 WAV (`stem-DX`, `stem-FX`, `stem-MX`, `stem-ME`, `full-mix-pre-master`, `full-mix-master`) 48 kHz stereo 192,000 samples ตรงกันทุกไฟล์; Null test รวม stems เทียบ `full-mix-pre-master` ได้ `maxErr = 2.79e-9`, `rmsErr = 6.18e-10` (tolerance `1e-4`); M&E มี FX `-37.0 dB` และ MX `-40.7 dB`, DX `-200.0 dB`, Guide `-137.1 dB`; เตือนและกันเสียงกล้องที่ยังไม่แยกออกจาก M&E; ลบโฟลเดอร์ต้นทางแล้วเปิด Portable Archive ในโปรเจกต์ใหม่ผ่านครบ |
+| `node --import tsx scripts/check-vp-e2e.ts` | ผ่านครบเส้นทาง บท PromptPrim v1 → ไกด์+Animatic (CLI) → Bundle → Bridge ปิดเสียงต้นฉบับ → Scene → Act → Story (360f) → 6 stems 48 kHz → เปิด Archive ในโปรเจกต์แยก |
+| `npm run lint`, `npm run build`, `git diff --check` | ผ่านทั้งหมด |
+| `npm test` | ผ่าน 100% (1m35s) รวม P0–P8, Shooting, Audit, Production HTTP, Chrome UI 14 ชุด, Mobile และ Seed3D |
+| `npm run desktop:prepare`, `npm run desktop:test`, `tauri build --bundles app`, `verify-package.mjs` | ผ่านบน macOS arm64 (Node 24.22.1): สร้าง `src-tauri/target/release/bundle/macos/Kai Media Studio.app` (168.20 MiB, v2.57.0, ad-hoc signed) และตรวจการเปิดในพื้นที่แยกผ่าน ไม่ได้ notarize ไม่ได้ติดตั้งทับ Applications ไม่ได้ตรวจ Windows |
+
+จุดกู้คืน: งานทั้งหมดอยู่ใน working tree ยังไม่ commit สามารถตรวจด้วย `git status` และย้อนเฉพาะไฟล์ได้ งานถัดไปคือให้ผู้กำกับทดลองใช้งานจริงและประเมินคุณภาพเสียง/ภาพ/ต้นทุนกับผู้ให้บริการจริงตาม [PILOT.md](PILOT.md) และ [SOUND_MODELS.md](SOUND_MODELS.md)
+
+## 2026-12-28 00:05 +07 · P7–P8 Integration Audit · Gemini · Local
+
+ปิดช่องว่างการเชื่อมต่อเข้ากับแอปหลักตามผล Integration Audit ครบทั้ง 4 จุด:
+1. เชื่อม **P7 (`StoryAssembly`)** และ **P8 (`PostDeliveryPanel`)** เข้ากับ [SequenceEditor.tsx](../../src/components/SequenceEditor.tsx), [ProductionStudio.tsx](../../src/components/ProductionStudio.tsx) และ [ProductionSessionPanel.tsx](../../src/components/session/ProductionSessionPanel.tsx) ผ่านปุ่ม `Story` (`open-story`) และ `Delivery` (`open-delivery`) บนแถบ Timeline
+2. เพิ่มปลายทางจริง `POST /api/projects/:projectId/sequence/compound-render` ใน [production-export.ts](../../providers/production-export.ts) พร้อมปุ่ม **Render in place / Re-render cache** ใน [StoryAssembly.tsx](../../src/components/session/StoryAssembly.tsx) เพื่อเรนเดอร์แคช WAV จริงเข้า Library และผูก revision/hash ต้นทาง
+3. อัปเกรด `POST /api/projects/:projectId/sequence/post-delivery` และ [PostDeliveryPanel.tsx](../../src/components/session/PostDeliveryPanel.tsx) ให้ทำ `flattenHierarchy(studio, active.id)` อัตโนมัติเมื่อ Sequence ปัจจุบันมี Compound/Act/Story ซ้อนอยู่ พร้อมรวม `studioAssetIds` ทั้งหมดเข้าใน Portable Archive
+4. เพิ่มชุดตรวจ [check-p7-p8-integration.ts](../../scripts/check-p7-p8-integration.ts) (ผ่าน HTTP จริง: `compound-render` + `post-delivery` บน Story ที่มี `studio.sequence` ว่างแต่มี Act/Scenes ซ้อนอยู่ 8s = 384,000 samples) และเพิ่มการตรวจหน้าจอ Chrome จริงใน [check-session-ui.tsx](../../scripts/check-session-ui.tsx) (`BROWSER_FIXTURE=SESSION_UI npm run check:layers` ผ่าน)
+
+## 2026-12-28 01:09 +07 · P7–P8 · Codex · แก้หลังตรวจการใช้งานจริงในเครื่อง
+
+- Render in place นับจากต้นฉากที่เลือก ตัดเวลานำของฉากก่อนออก ฉากเสียงใช้ WAV ฉากภาพใช้ MP4 พร้อมเสียง Timeline อ่านแคชเมื่อเนื้อหาและ FPS ตรงกัน แคชเดิมต้องกด Re-render cache หนึ่งครั้ง ระหว่างนั้นใช้ต้นฉบับ
+- Story ที่มีแต่ Act และ Scene ซ้อนกันเล่นและส่งออกได้ Open Shot Bundle เลือกคลิปปลายทาง Back up คืนตำแหน่งระหว่างอยู่ใน Editor เก็บโครงสร้างที่แก้ต่อได้แยกจากภาพและเสียงที่ใช้ส่งออก เพื่อป้องกันคลิปซ้ำเมื่อเปิด archive
+- ทดสอบ HTTP และ FFmpeg กับสองฉาก ฉากที่สองเริ่มวินาที 4 ได้ WAV ยาว 192,000 samples ที่ 48 kHz และเมื่อเพิ่มภาพได้ MP4 ยาว 4 วินาที ตรวจสีเฟรมและเสียงของหนัง 8 วินาที ไม่มีเสียงไกด์ปน เปิด ZIP หลังลบต้นทางจำลองได้ครบ 6 stems ยาว 384,000 samples ต่อไฟล์ จำลองการแก้โปรเจกต์ระหว่างเรนเดอร์ได้ HTTP 409 และไม่บันทึกแคชทับ
+- ผ่าน npm run check:sequence, npm test, npm run check:post และ npm run lint รวมการทดสอบ Chrome เปิด Bundle ย้อนกลับและโหลดข้อมูลที่บันทึกไว้ใหม่ Mac transport ผ่านการเล่นฉากซ้ำข้ามรอยต่อและย้อนมาหยุดที่วินาที 1 (nestedStoryPlayback) ตรวจ verify-package และ codesign ผ่าน
+- desktop:scrub ผ่าน 5 กรณี เล่นต่อได้ ไม่เปลี่ยนงานและไม่สร้าง preview job เพิ่ม UHD ลากย้อนต่อเนื่อง 60 Hz ได้ 118/120 เฟรมจากแคช ช่องว่างสูงสุด 34 ms หลังปล่อยใช้ 492 ms จึงยังมีความหน่วงบางกรณี
+- Build v2.57.0 ใน src-tauri/target/release/bundle/macos เท่านั้น ยังไม่ได้แทนที่แอปใน Applications หรือเผยแพร่ ยังต้องลองกับฟุตเทจจริง ไม่เรียกบริการเสียเงิน
+
+## 2026-12-28 · v2.58.0 · Mac release
+
+- รวม P3–P8, Story playback, Render in place, Delivery และการปรับ reverse scrub อัปเดต README และเวอร์ชัน npm กับ Cargo จาก 2.57.0
+- ผ่าน npm run lint, npm run check:sessions และ scripts/check-vp-e2e.ts ตั้งแต่ Script ถึงการเปิด archive ในโปรเจกต์แยก พร้อม 6 stems ที่ 48 kHz
+- Build และติดตั้งทับ /Applications/Kai Media Studio.app ตรวจเวอร์ชัน 2.58.0 และเปรียบเทียบไฟล์กับ build แล้ว ผ่าน verify-package, codesign --deep --strict และ --smoke-test จาก Applications เปิดแอปใหม่แล้ว ใช้ลายเซ็น ad hoc สำหรับเครื่องนี้
+- ไม่ได้ทดสอบผู้ให้บริการเสียเงินจริงหรือฟุตเทจของผู้ใช้ โปรเจกต์เดิมที่มี compound cache ให้กด Re-render cache เมื่อต้องการใช้แคชใหม่
 
 ## แม่แบบเพิ่มท้ายเมื่อจบช่วงงาน
 

@@ -1,3 +1,7 @@
+import { applyProductionImport, relinkScript, bindScript, scriptEntry, type EditScript } from './scriptImport';
+import { assertContinuation, placeContinuation, type Continuation } from './continuity';
+import { cueStamp } from './soundPlan';
+import { planSound, soundOutputs, soundStale, type SoundRequest } from './soundPlan';
 import { createLocalId as uid } from '../lib/localId';
 import {
   emptyStudio,
@@ -48,6 +52,14 @@ interface CueEdit {
 type ClipTarget = { clipId: string };
 type AudioTarget = { clipId?: string; audioId: string };
 export type SessionCommand =
+  | EditScript
+  | { op: 'continuity.request'; request: Continuation }
+  | { op: 'continuity.place'; id: string; assetId: string }
+  | { op: 'continuity.discard'; id: string }
+  | { op: 'direction.set'; level: 'story' | 'act' | 'beat'; id?: string; value: Direction }
+  | { op: 'sound.request'; request: SoundRequest }
+  | { op: 'sound.discard'; id: string }
+  | { op: 'sound.place'; id: string; assetId: string; department: Department; asTake: boolean }
   | { op: 'scene.context'; value: Direction }
   | { op: 'voice.save'; voice: Omit<VoiceProfile, 'track' | 'id'> & { id?: string } }
   | { op: 'beat.save'; beat: Omit<Beat, 'id'> & { id?: string } }
@@ -60,7 +72,7 @@ export type SessionCommand =
         | { op: 'bundle.version' }
         | { op: 'bundle.fork'; offset: number }
         | { op: 'bundle.restore'; versionId: string }
-        | { op: 'bundle.context'; value: Direction }
+        | { op: 'bundle.context'; value: Direction; locked?: (keyof Direction)[]; excluded?: (keyof Direction)[] }
         | { op: 'bundle.original'; muted: boolean }
         | { op: 'media.add'; assetId: string; role: LinkRole }
         | { op: 'media.range'; assetId: string; range: Span; before: number; after: number }
@@ -226,6 +238,7 @@ export function sceneReference(q: ProductionSequence, span: Span, before: number
     sceneId: q.session.id,
     before,
     after,
+    cueVersions: cues.map(cueStamp),
     cueIds: [...new Set(cues.map((a) => a.cue.id))],
     sources: [...new Set(inputs.map((i) => i.assetId))],
     localOnly: cues.some((a) => q.session.voices.find((v) => v.id === a.cue.speakerId)?.permission !== 'provider'),
@@ -358,7 +371,8 @@ function changeAudio(
   if (cmd.op === 'audio.add') {
     const asset = assetFor(assets, cmd.assetId, 'audio');
     const track =
-      q.session.voices.find((v) => v.id === cmd.speakerId)?.track ?? (local ? 0 : availableTrack(q, cmd.department));
+      q.session.voices.find((v) => v.id === cmd.speakerId)?.track ??
+      (local ? 0 : availableTrack(q, cmd.department));
     const a = asCue(
       { id: uid(), assetId: asset.id, track, start: 0, end: lengthOf(asset), volume: 1, muted: false, offset: 0 },
       asset,
@@ -423,9 +437,182 @@ function changeSession(
   assets: ProductionAsset[],
   store?: ShootingTakeStore,
 ): ProductionSequence {
-  const scene = input.session ?? { schema: 1 as const, id: uid(), context: {}, voices: [], beats: [] };
+  const scene: NonNullable<ProductionSequence['session']> = input.session ?? {
+    schema: 1 as const,
+    id: uid(),
+    context: {},
+    voices: [],
+    beats: [],
+  };
   let q = { ...input, session: scene };
   switch (cmd.op) {
+    case 'script.import':
+      return { ...q, session: { ...scene, script: applyProductionImport(q, cmd) } };
+    case 'script.relink':
+      return {
+        ...q,
+        session: {
+          ...scene,
+          script: relinkScript(scene.script, cmd.refId, cmd.assetId ? assetFor(assets, cmd.assetId) : undefined),
+        },
+      };
+    case 'script.beat': {
+      const { scene: source, shot, target, context } = scriptEntry(scene.script, cmd.slot);
+      check(
+        !scene.beats.some((b) => b.script?.slot === cmd.slot),
+        'A Beat already exists for this shot. Edit it in Radio Play.',
+      );
+      return changeSession(
+        q,
+        {
+          op: 'beat.save',
+          beat: {
+            ...cmd.range,
+            script: target,
+            context,
+            label: (shot.description || shot.dialogue || source.title || shot.shotId).slice(0, 200),
+            intent: shot.generationIntent || source.narrativePurpose || shot.action,
+          },
+        },
+        assets,
+        store,
+      );
+    }
+    case 'script.cue': {
+      const { shot, target } = scriptEntry(scene.script, cmd.slot);
+      const department = ({ dialogue: 'Dialogue', narration: 'Voice', sound: 'SFX', music: 'Music' } as const)[
+        cmd.line
+      ];
+      check(department && shot[cmd.line]?.trim(), 'Choose a script line.');
+      const spoken = department === 'Dialogue' || department === 'Voice';
+      if (spoken) check(cmd.speakerId, 'Confirm the voice before placing a line.');
+      const beatId = scene.beats.find((b) => b.script?.slot === cmd.slot)?.id;
+      const next = changeSession(
+        q,
+        {
+          op: 'audio.add',
+          text: shot[cmd.line],
+          assetId: cmd.assetId,
+          offset: cmd.offset,
+          guide: cmd.guide,
+          department,
+          beatId,
+          speakerId: spoken ? cmd.speakerId : undefined,
+        },
+        assets,
+        store,
+      );
+      next.audio.at(-1).cue.script = { ...target, line: cmd.line, text: shot[cmd.line] };
+      return next;
+    }
+    case 'script.storyboard': {
+      const beatId = scene.beats.find((b) => b.script?.slot === cmd.slot)?.id;
+      const next = addShot(q, { op: 'shot.add', assetId: cmd.assetId, range: cmd.range, beatId }, assets, store);
+      const clipId = next.clips.find((c) => !q.clips.some((x) => x.id === c.id)).id;
+      return changeSession(
+        next,
+        { op: 'script.bind', clipId, slot: cmd.slot, direction: cmd.direction },
+        assets,
+        store,
+      );
+    }
+    case 'direction.set': {
+      if (cmd.level === 'beat') {
+        check(
+          scene.beats.some((b) => b.id === cmd.id),
+          'Missing beat.',
+        );
+        return {
+          ...q,
+          session: {
+            ...scene,
+            beats: scene.beats.map((b) => (b.id === cmd.id ? { ...b, context: cmd.value } : b)),
+          },
+        };
+      }
+      return { ...q, session: { ...scene, [cmd.level]: cmd.value } };
+    }
+    case 'continuity.request': {
+      const r = cmd.request;
+      assertContinuation(q, r, assets, store);
+      check(!scene.continuity?.some((c) => c.id === r.id), 'Duplicate continuity request.');
+      return { ...q, session: { ...scene, continuity: [r, ...(scene.continuity ?? [])] } };
+    }
+    case 'continuity.discard':
+      check(!q.clips.some((c) => c.bundle?.draft.continuationId === cmd.id), 'This plan belongs to a placed shot.');
+      return { ...q, session: { ...scene, continuity: scene.continuity?.filter((r) => r.id !== cmd.id) } };
+    case 'continuity.place': {
+      const r = scene.continuity?.find((c) => c.id === cmd.id);
+      check(r, 'Choose a saved continuity plan.');
+      const asset = assetFor(assets, cmd.assetId, 'video');
+      const { sequence, clip } = placeContinuation(q, r, asset, assets, store);
+      const { bundle, takeStack } = newBundle(clip, asset, q.fps);
+      const d = bundle.draft;
+      d.muteOriginal = true;
+      d.continuationId = r.id;
+      d.context = structuredClone(r.context);
+      d.frameIds = [...r.frameIds];
+      d.lockedContext = Object.keys(r.context).filter(
+        (k) =>
+          r.origins[k] === 'lock' ||
+          q.clips.find((c) => c.id === r.leftId)?.bundle?.draft.lockedContext?.includes(k as keyof Direction),
+      ) as (keyof Direction)[];
+      d.excludedContext = Object.keys(r.choices).filter(
+        (k) => r.choices[k].use === 'exclude',
+      ) as (keyof Direction)[];
+      d.media = [
+        { id: uid(), assetId: asset.id, role: 'Output' },
+        ...r.frameIds.map((assetId) => ({ id: uid(), assetId, role: 'Reference' as const })),
+      ];
+      d.prompts = [newPrompt(r.direction)];
+      Object.assign(clip, { bundle, takeStack });
+      return sequence;
+    }
+    case 'sound.request': {
+      const r = cmd.request;
+      const verified = planSound(q, assets, r, r.id);
+      check(JSON.stringify(r) === JSON.stringify(verified), 'Sound inputs changed. Review again.');
+      check(!scene.soundRequests?.some((x) => x.id === r.id), 'This job already exists.');
+      return { ...q, session: { ...scene, soundRequests: [verified, ...(scene.soundRequests ?? [])] } };
+    }
+    case 'sound.discard':
+      return { ...q, session: { ...scene, soundRequests: scene.soundRequests?.filter((x) => x.id !== cmd.id) } };
+    case 'sound.place': {
+      const r = scene.soundRequests?.find((x) => x.id === cmd.id);
+      check(r && !soundStale(q, r), 'This request is outdated. Open the result in Library to use it elsewhere.');
+      const result = soundOutputs(r, assets).find((x) => x.id === cmd.assetId);
+      check(result, 'No matching result in the Library.');
+      const clipId = r.clipId,
+        assetId = result.id;
+      if (result.kind === 'video') return changeSession(q, { op: 'picture.add', clipId, assetId }, assets, store);
+      const lanes = clipId ? pictureLocation(q, clipId).clip.bundle.draft.audio : q.audio;
+      if (cmd.asTake) {
+        check(r.audioId && r.mode !== 'guide', 'Choose an existing cue for a replacement take.');
+        return changeSession(q, { op: 'take.add', clipId, audioId: r.audioId, assetId }, assets, store);
+      }
+      check(
+        !lanes.some((a) => a.cue?.takes.some((t) => t.assetId === assetId)),
+        'This result is already in the scene or shot.',
+      );
+      const next = changeSession(
+        q,
+        {
+          op: 'audio.add',
+          assetId,
+          clipId,
+          department: cmd.department,
+          offset: r.offset,
+          guide: r.mode === 'guide',
+          speakerId: ['Dialogue', 'Voice'].includes(cmd.department) ? r.speakerId : undefined,
+          text: r.text,
+        },
+        assets,
+        store,
+      );
+      if (r.script)
+        (clipId ? pictureLocation(next, clipId).clip.bundle.draft.audio : next.audio).at(-1).cue.script = r.script;
+      return next;
+    }
     case 'scene.context':
       return { ...q, session: { ...scene, context: cmd.value } };
     case 'voice.save': {
@@ -456,7 +643,12 @@ function changeSession(
     }
     case 'beat.save': {
       requireSpan(cmd.beat);
-      const beat = { ...cmd.beat, id: cmd.beat.id ?? uid(), label: cmd.beat.label.trim() };
+      const beat = {
+        ...scene.beats.find((x) => x.id === cmd.beat.id),
+        ...cmd.beat,
+        id: cmd.beat.id ?? uid(),
+        label: cmd.beat.label.trim(),
+      };
       check(beat.label, 'Name the beat.');
       check(!cmd.beat.id || scene.beats.some((b) => b.id === beat.id), 'Beat not found.');
       return {
@@ -540,11 +732,25 @@ function changeSession(
       ];
     };
     switch (cmd.op) {
+      case 'script.bind': {
+        const work = structuredClone(d);
+        bindScript(work, scene.script, cmd.slot, cmd.direction);
+        b.draft = work;
+        break;
+      }
       case 'bundle.original':
         d.muteOriginal = cmd.muted;
         break;
       case 'bundle.context':
+        for (const k of d.lockedContext ?? [])
+          check(
+            (cmd.locked && !cmd.locked.includes(k)) ||
+              (cmd.value[k] === d.context[k] && !cmd.excluded?.includes(k)),
+            'Unlock ' + k + ' before changing it.',
+          );
         d.context = cmd.value;
+        if (cmd.locked) d.lockedContext = cmd.locked;
+        if (cmd.excluded) d.excludedContext = cmd.excluded;
         break;
       case 'bundle.version':
         saveVersion();
@@ -552,7 +758,11 @@ function changeSession(
       case 'bundle.fork': {
         const next = addShot(
           q,
-          { op: 'shot.add', assetId: clip.assetId, range: { from: cmd.offset, to: cmd.offset + sample(loc.duration) } },
+          {
+            op: 'shot.add',
+            assetId: clip.assetId,
+            range: { from: cmd.offset, to: cmd.offset + sample(loc.duration) },
+          },
           assets,
           undefined,
           clip,
@@ -614,7 +824,10 @@ function changeSession(
           Math.abs(sample(lengthOf(asset)) - (r.to - r.from + r.before + r.after)) <= 1,
           'The bounce length does not match this range.',
         );
-        d.media = [...d.media, { id: uid(), assetId: asset.id, role: r.localOnly ? 'Guide' : 'Reference', range: r }];
+        d.media = [
+          ...d.media,
+          { id: uid(), assetId: asset.id, role: r.localOnly ? 'Guide' : 'Reference', range: r },
+        ];
         break;
       }
       case 'media.role':

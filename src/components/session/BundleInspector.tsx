@@ -1,3 +1,7 @@
+import { sourceStatus } from '../../models/scriptImport';
+import { bounceChanged } from '../../models/soundPlan';
+import { continuityChanges } from '../../models/continuity';
+import { SoundStudio } from './SoundStudio';
 import React, { useState } from 'react';
 import type { SequenceClip } from '../../models/assets';
 import { activeComp } from '../../models/takeStack';
@@ -54,7 +58,7 @@ function RolePicker({
   );
 }
 function Media({ clip }: { clip: SequenceClip }) {
-  const { assets, run, attach, notice, picture, store } = useSession();
+  const { assets, run, attach, notice, picture, store, sequence } = useSession();
   const [id, pick] = useState(''),
     [role, assign] = useState<LinkRole>('Reference'),
     [over, setOver] = useState(false);
@@ -141,8 +145,8 @@ function Media({ clip }: { clip: SequenceClip }) {
         )}
       </div>
       <p className={hint}>
-        References enter Shooting. Guides stay in preview. Source, output and final links document the shot. Use Audio
-        for the mix.
+        References enter Shooting. Guides stay in preview. Source, output and final links document the shot. Use
+        Audio for the mix.
       </p>
       {d.media.map((m) => {
         const a = assets.find((x) => x.id === m.assetId);
@@ -159,6 +163,7 @@ function Media({ clip }: { clip: SequenceClip }) {
               <p className={hint}>
                 {time(m.range.from)} – {time(m.range.to)} · {m.range.cueIds.length} cues
                 {m.range.localOnly ? ' · Local' : ''}
+                {bounceChanged(sequence, m.range) && ' · Outdated · bounce again'}
               </p>
             )}
             {a?.kind === 'audio' && <audio controls className="h-8 w-full" preload="none" src={a.url} />}
@@ -316,12 +321,14 @@ function Sound({ clip }: { clip: SequenceClip }) {
     );
   return (
     <div className="space-y-2">
+      <SoundStudio clipId={clipId} />
       <CueList items={audio} open={open} />
       {audio.length > 0 && (
         <details>
           <summary className="cursor-pointer py-1 text-xs">Unpack to timeline</summary>
           <p className={hint}>
-            Save this version, then move the visible sound to scene tracks. The picture, prompts and refs stay linked.
+            Save this version, then move the visible sound to scene tracks. The picture, prompts and refs stay
+            linked.
           </p>
           <button className={btn} onClick={() => run({ op: 'bundle.unpack', clipId })}>
             Unpack sound
@@ -335,7 +342,7 @@ function Sound({ clip }: { clip: SequenceClip }) {
 }
 const tabs = ['Media', 'Audio', 'Prompts', 'Versions'] as const;
 export function BundleInspector({ clip }: { key?: string; clip: SequenceClip }) {
-  const { run, sequence: q, assets, shoot, store, selectedIds, playhead } = useSession();
+  const { run, sequence: q, assets, shoot, store, switchPanel, selectedIds, playhead } = useSession();
   const [tab, set] = useState<(typeof tabs)[number]>('Media');
   const b = clip.bundle,
     clipId = clip.id;
@@ -356,7 +363,10 @@ export function BundleInspector({ clip }: { key?: string; clip: SequenceClip }) 
           Keep the full picture, alternate sound, references and prompt revisions together through trims and cuts.
         </p>
         {original && <p className="text-teal-200">Includes this take’s saved direction and references.</p>}
-        <button className={primary} onClick={() => run({ op: 'bundle.make', clipId, takeId: original?.snapshotId })}>
+        <button
+          className={primary}
+          onClick={() => run({ op: 'bundle.make', clipId, takeId: original?.snapshotId })}
+        >
           Make Bundle
         </button>
         {audioIds.length > 0 && (
@@ -385,6 +395,19 @@ export function BundleInspector({ clip }: { key?: string; clip: SequenceClip }) 
           To Shooting ↗
         </button>
       </div>
+      {b.draft.script && (
+        <button className={btn + ' w-full break-words'} onClick={() => switchPanel('script')}>
+          Script · {b.draft.script.shotId} · {sourceStatus(q.session?.script, b.draft.script)}
+        </button>
+      )}
+      {q.clips.includes(clip) && (
+        <button className={btn + ' w-full text-teal-200'} onClick={() => switchPanel('continuity')}>
+          Continue Shot / Fit the Gap
+        </button>
+      )}
+      {q.session?.continuity?.some(
+        (r) => r.id === b.draft.continuationId && continuityChanges(q, r, store).length > 0,
+      ) && <p className="text-amber-300">Outdated · source picture or performance changed</p>}
       <Tabs items={tabs} value={tab} onChange={set} />
       {tab === 'Audio' ? (
         <Sound clip={clip} />
@@ -402,18 +425,24 @@ export function BundleInspector({ clip }: { key?: string; clip: SequenceClip }) 
               New Bundle at playhead
             </button>
           </div>
-          <p className={hint}>Choose a gap on V1 to start an independent shot using this media, sound and direction.</p>
           <p className={hint}>
-            Restoring saves the current draft first. Scene tracks stay in place, including sound you already unpacked.
+            Choose a gap on V1 to start an independent shot using this media, sound and direction.
+          </p>
+          <p className={hint}>
+            Restoring saves the current draft first. Scene tracks stay in place, including sound you already
+            unpacked.
           </p>
           {b.versions
             .map((v, i) => (
               <div className={card} key={v.id}>
                 <strong>Version {i + 1}</strong>
                 <p className={hint}>
-                  {v.content.audio.length} lanes · {v.content.media.length} assets · {v.content.prompts.length} prompts
+                  {v.content.audio.length} lanes · {v.content.media.length} assets · {v.content.prompts.length}{' '}
+                  prompts
                 </p>
-                {v.content.prompts[0] && <p className="line-clamp-2 break-words">{promptText(v.content.prompts[0])}</p>}
+                {v.content.prompts[0] && (
+                  <p className="line-clamp-2 break-words">{promptText(v.content.prompts[0])}</p>
+                )}
                 <button className={btn} onClick={() => run({ op: 'bundle.restore', clipId, versionId: v.id })}>
                   Restore v{i + 1}
                 </button>

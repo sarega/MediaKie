@@ -2,6 +2,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { SequenceEditor } from '../../src/components/SequenceEditor';
+import { placeCompound } from '../../src/models/storyHierarchy';
 import { emptyStudio, type ProductionSequence } from '../../src/models/assets';
 const fixture = (window as any).fixture;
 if (fixture.direct && !(window as any).__MEDIAKIE_DESKTOP__) (window as any).__MEDIAKIE_DESKTOP__ = true;
@@ -103,6 +104,97 @@ async function play(key: string) {
   record('pauseToPaint', now() - pause);
   await sleep(40);
 }
+// Synthetic events have no system pointer, so emulate capture on the same
+// ruler/handle while retaining the editor's real layout and media elements.
+function playheadPointer(part: string) {
+  const range = query('[aria-label="Timeline playhead"]') as HTMLInputElement;
+  const canvas = query('[data-testid="timeline-canvas"]')!;
+  const zoom = parseFloat(range.style.width) / Number(range.max);
+  const handle = query('[data-testid="timeline-' + part + '"]') as HTMLElement;
+  let captured = false;
+  handle.setPointerCapture = () => { captured = true; };
+  handle.hasPointerCapture = () => captured;
+  handle.releasePointerCapture = () => { captured = false; };
+  const pointer = (type: string, time: number) =>
+    handle.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0,
+      clientX: canvas.getBoundingClientRect().left + zoom * time }));
+  return { pointer, range, captured: () => captured };
+}
+
+async function scrubTest() {
+  let changes = 0;
+  show(sequence(2), () => { changes++; });
+  const native = () => query('[data-testid="mac-monitor"]') as HTMLElement | null;
+  const pts = () => Number(native()?.dataset.pts);
+  await until(() => pts() === 0, 'initial native frame', 8000);
+  // AVPlayer can already be ready while the WKWebView is still occluded.
+  // Wait for a real paint before timing the first pointer movement.
+  await paint();
+  const monitor = native()!;
+  const runs = [];
+  const snapToggle = query('[data-testid="snap-toggle"]') as HTMLButtonElement;
+  for (const [part, start, end, finish, snap] of [
+    ['ruler', 5, 11, 'pointerup', true],
+    ['playhead-handle', 11, 5, 'pointerup', true],
+    ['playhead-line', 18, 12, 'pointercancel', true],
+    ['playhead-line', 18, 12, 'pointerup', false],
+    ['playhead-handle', 12, 6, 'lostpointercapture', true],
+  ] as const) {
+    metrics.step = 'scrub ' + part + ' ' + finish;
+    if (snapToggle.getAttribute('aria-pressed') !== String(snap)) snapToggle.click();
+    await until(() => snapToggle.getAttribute('aria-pressed') === String(snap), 'snap mode');
+    const { pointer, range, captured } = playheadPointer(part);
+    pointer('pointerdown', start);
+    await until(() => Math.abs(pts() - start) < 0.035, 'scrub start', 3500);
+    let previous = pts(), last = now(), gap = 0, observed = 0, gapAt = 0;
+    let moves = 0, uiGap = 0, lastMove = now(), lastX = Number(range.value), heldAtCut = 0;
+    const observe = new MutationObserver(() => {
+      const frame = pts();
+      if (!Number.isFinite(frame) || frame === previous) return;
+      observed++;
+      previous = frame;
+      if (now() - last > gap) gapAt = frame;
+      gap = Math.max(gap, now() - last);
+      last = now();
+    });
+    observe.observe(monitor, { attributes: true, attributeFilter: ['data-pts'] });
+    for (let k = 1; k <= 120; k++) {
+      pointer('pointermove', start + (end - start) * k / 120);
+      await sleep(16);
+      if (Number(range.value) === 15 && query('[data-testid="timeline-snap-guide"]')) heldAtCut++;
+      if (Number(range.value) !== lastX) {
+        uiGap = Math.max(uiGap, now() - lastMove);
+        lastMove = now();
+        lastX = Number(range.value);
+        moves++;
+      }
+    }
+    observe.disconnect();
+    const release = now();
+    gap = Math.max(gap, release - last);
+    pointer(finish, finish === 'pointerup' ? end : 0);
+    await until(() => Number(native()?.dataset.observedAt) > release &&
+      Math.abs(Number(range.value) - end) < 0.035 && Math.abs(pts() - Number(range.value)) < 0.001, 'final frame', 4000);
+    const settle = now() - release;
+    await sleep(180);
+    if (captured() || native() !== monitor || Math.abs(pts() - end) > 0.035 || changes || jobCount)
+      throw Error('Scrub moved after release, lost the monitor or changed the edit');
+    // data-pts is sampled asynchronously. The native probe checks cadence
+    // and pixel identity without losing frames between JS status polls.
+    if (moves < 30 || uiGap > 1000) throw Error('Playhead input stalled on ' + part + ' for ' + Math.round(uiGap) + ' ms');
+    if (end < start && observed < 10) throw Error('Drag did not deliver reverse previews');
+    if (start > 15 && (heldAtCut > 0) !== snap) throw Error('Unexpected snap across cut');
+    runs.push({ part, start, end, finish, snap, heldAtCut, moves, maxInputGapMs: Math.round(uiGap),
+      statusSamples: observed, maxStatusGapMs: Math.round(gap), gapAt, releaseMs: Math.round(settle) });
+  }
+  (query('[aria-label="Play timeline"]') as HTMLElement).click();
+  await until(() => pts() > 6.04 && pts() < 6.8, 'play after scrub', 4000);
+  (query('[aria-label="Pause timeline"]') as HTMLElement).click();
+  await until(() => query('[aria-label="Play timeline"]'), 'pause after scrub', 4000);
+  metrics.summary = { runs, changes, previewJobs: jobCount, resumed: true };
+  metrics.done = true;
+}
+
 async function transportTest() {
   const q=sequence(2);
   const native=()=>query('[data-testid="mac-monitor"]') as HTMLElement | null;
@@ -151,6 +243,26 @@ async function transportTest() {
     const a=values.slice().sort((x,y)=>x-y);
     return [name,{n:a.length,median:a[Math.floor(a.length/2)],p95:a[Math.ceil(.95*a.length)-1],max:a.at(-1)}];
   }));
+  metrics.step='nested Story transport';
+  const studio=emptyStudio();
+  studio.activeSequence={id:'story',name:'Story'};
+  studio.sequence=sequence(0);
+  const child=sequence(1);
+  child.clips[0].end=3;
+  studio.savedSequences=[{id:'child',name:'Three seconds',sequence:child}];
+  const first=placeCompound(studio,{parentSequenceId:'story',childSequenceId:'child'});
+  const nested=placeCompound(first.studio,{parentSequenceId:'story',childSequenceId:'child'}).studio;
+  flushSync(()=>root.render(<SequenceEditor key="story" {...fixture} sequenceId="story" studio={nested}
+    sequence={nested.sequence} onChange={()=>{metrics.error='Transport mutated the parent';}} />));
+  await until(()=>native() && pts()===0 && query('[data-testid="timeline-compound"]'),'story native monitor',8000);
+  input('Timeline playhead',2.8);
+  await until(()=>Math.abs(pts()-2.8)<.001,'seek before nested cut',5000);
+  click('Play timeline');
+  await until(()=>pts()>3.1,'play through nested cut',5000);
+  input('Timeline playhead',1);
+  await until(()=>query('[aria-label="Play timeline"]') && Math.abs(pts()-1)<.001,'reverse seek from second placement',5000);
+  if(jobCount||metrics.error)throw Error(metrics.error||'Unexpected story render');
+  Object.assign(metrics,{nestedStoryPlayback:true});
   metrics.done=true;
 }
 async function editorTest() {
@@ -258,20 +370,70 @@ async function editorTest() {
     if (current !== before || !native()) throw Error('Cancelled trim changed the timeline');
     Object.assign(metrics, { trimDragDwellMs: 200, noCommitDuringDrag: true, cancelPreservedTimeline: true });
   }
-  show({ ...q, overlays: [{ ...q.clips[0], id: 'ov', offset: 1, end: 3, opacity: 0.5 }] });
+  // Metal now handles overlays and grading. Check the decoded position
+  // after each recipe change, then exercise an actual layer-limit fallback.
+  const overlay = { ...q.clips[0], id: 'ov', offset: 1, end: 3, opacity: 0.5 };
+  const boosted = { ...q, clips: q.clips.map(c => ({ ...c, volume: 1.5 })) };
+  const verifyNative = async (step: string, edit: ProductionSequence, time: number) => {
+    metrics.step = step;
+    show(edit);
+    await paint();
+    input('Timeline playhead', time);
+    await until(() => Math.abs(Number(native()?.dataset.pts) - time) < .035, step, 5000);
+    if (jobCount) throw Error('Unexpected render during ' + step);
+  };
+  await verifyNative('overlay', { ...q, overlays: [overlay] }, 2);
+  await verifyNative('temperature', { ...q, clips: q.clips.map(c => ({ ...c, color: { temperature: 10 } })) }, 1.5);
+  await verifyNative('native gain', boosted, 1);
+  metrics.step = 'layer limit';
+  show({ ...q, overlayTrackCount: 4, overlays: Array.from({length: 8}, (_, i) => ({ ...overlay, id: 'ov' + i, track: i % 4 })) });
   await paint();
-  if (native() || query('[data-testid="direct-monitor"]')) throw Error('Mixed overlay should use a rendered preview');
-  show({ ...q, clips: q.clips.map((c) => ({ ...c, color: { temperature: 10 } })) });
+  if (native() || query('[data-testid="direct-monitor"]') || !query('[data-testid="timeline-scrub-preview"]'))
+    throw Error('Nine simultaneous video layers should use the scrub preview');
+  const verifyWebScrub = async (step: string, selector: string) => {
+    metrics.step = step;
+    const { pointer, range, captured } = playheadPointer('ruler');
+    const at = (time: number) => {
+      const videos = Array.from(document.querySelectorAll<HTMLVideoElement>(selector))
+        .filter(v => v.style.visibility !== 'hidden');
+      return videos.length === 2 && videos.every((v, i) => v.paused && !v.seeking &&
+        v.readyState >= 1 && Math.abs(v.currentTime - (time - i * overlay.offset)) < .01);
+    };
+    const checkLayers = async (time: number) => {
+      try { await until(() => at(time), step, 5000); }
+      catch {
+        const layers = Array.from(document.querySelectorAll<HTMLVideoElement>('video')).map(v =>
+          [v.dataset.testid, v.style.visibility, v.readyState, v.paused, v.seeking, v.currentTime, v.error?.code]);
+        throw Error(step + ' expected ' + time + ', got ' + range.value + ' ' + JSON.stringify(layers));
+      }
+    };
+    pointer('pointerdown', 3);
+    await checkLayers(3);
+    for (let i = 1; i <= 12; i++) {
+      pointer('pointermove', 3 - i / 10);
+      await paint();
+    }
+    pointer('pointermove', 1.7);
+    pointer('pointerup', 1.6);
+    await checkLayers(1.6);
+    await sleep(120);
+    if (captured() || Number(range.value) !== 1.6 || !at(1.6)) throw Error('Stale frame after ' + step);
+  };
+  show({ ...q, overlays: [overlay] });
   await paint();
-  if (native() || query('[data-testid="direct-monitor"]')) throw Error('Unsupported native effect should use a rendered preview');
   click('Native Mac video monitor');
   await paint();
   if (!query('[data-testid="direct-monitor"]')) throw Error('Explicit WebView fallback failed');
+  await verifyWebScrub('WebView direct', '[data-testid="direct-monitor"] video');
+  // Gain above unity requires a rendered preview with the WebView player.
+  show({ ...boosted, overlays: [overlay] });
+  await paint();
+  if (native() || query('[data-testid="direct-monitor"]') || !query('[data-testid="timeline-scrub-preview"]'))
+    throw Error('WebView boost fallback failed');
+  await verifyWebScrub('WebView unrendered', '[data-testid="timeline-scrub-preview"] video');
   click('Native Mac video monitor');
   await paint();
-  show({ ...q, clips: q.clips.map((c) => ({ ...c, volume: 1.5 })) });
-  await paint();
-  if (native() || query('[data-testid="direct-monitor"]')) throw Error('Proxy fallback failed');
+  if (!native()) throw Error('Native monitor was not restored');
   if (jobCount) throw Error('Unexpected preview request');
   metrics.summary = Object.fromEntries(
     Object.entries(samples).map(([name, v]) => {
@@ -832,6 +994,7 @@ async function previewFullscreenTest() {
 async function measure() {
   localStorage.setItem('mediakie-background-preview', '0');
   if ((window as any).filmstrip) return filmstripTest();
+  if ((window as any).scrubTest) return scrubTest();
   if ((window as any).transportTest) return transportTest();
   if ((window as any).previewFullscreenTest) return previewFullscreenTest();
   if ((window as any).editorTest) return editorTest();

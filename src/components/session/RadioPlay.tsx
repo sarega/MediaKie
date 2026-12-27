@@ -1,3 +1,4 @@
+import { SoundStudio } from './SoundStudio';
 import React, { useEffect, useRef, useState } from 'react';
 import { cueSpan, pictureClips, sample, sceneEnd, seconds, type Span } from '../../models/productionSession';
 import { AddAudio, CueEditor, CueList } from './AudioCues';
@@ -237,6 +238,10 @@ function Beats({
           <>
             <h4 className="break-words font-semibold">{selected.label}</h4>
             <p className={hint}>{selected.intent}</p>
+            <details>
+              <summary className="cursor-pointer py-2">Beat direction</summary>
+              <ContextEditor key={selected.id + JSON.stringify(selected.context)} level="beat" id={selected.id} />
+            </details>
             <div className={row}>
               <button
                 className={btn}
@@ -381,10 +386,19 @@ export function RadioPlay() {
     <div className="space-y-2">
       <Monitor range={range} />
       <Tabs items={tabs} value={tab} onChange={set} />
+      {tab === 'Cues' && <SoundStudio key={cue?.id || 'scene'} initialCue={cue?.id} />}
       {tab === 'Voices' ? (
         <Profiles />
       ) : tab === 'Context' ? (
-        <ContextEditor key={JSON.stringify(q.session?.context)} />
+        <>
+          <ContextEditor key={JSON.stringify(q.session?.context)} />
+          {(['story', 'act'] as const).map((level) => (
+            <details key={level}>
+              <summary className="cursor-pointer p-2 capitalize">{level} defaults</summary>
+              <ContextEditor key={JSON.stringify(q.session?.[level])} level={level} />
+            </details>
+          ))}
+        </>
       ) : (
         <>
           <details open={tab === 'Beats' || undefined} className={card}>

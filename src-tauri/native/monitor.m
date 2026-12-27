@@ -4,6 +4,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <QuartzCore/QuartzCore.h>
 #import <stdatomic.h>
+#import "reverse-scrub.h"
 
 @interface MKMonitorView : NSView
 @end
@@ -28,6 +29,11 @@ static AVPlayerLayer *surface;
 static AVPlayerItemVideoOutput *output;
 static MKMonitorView *monitor;
 static double target,lead;
+static double timelineFPS, queuedTime, scrubPTS;
+static BOOL scrubQueued;
+static double waitForReaderUntil;
+static MKReverseScrub *reverseScrub;
+static CALayer *scrubLayer;
 static NSArray *recipe,*pendingGains,*pendingStyles,*pendingTitles;
 extern BOOL mkApplyGains(AVPlayerItem *,NSArray *);
 extern BOOL mkUpdateStyles(AVPlayerItem *,NSArray *,NSArray *);
@@ -75,7 +81,22 @@ long long mk_dropped_frames(void) {
 
 int mk_is_muted(void) { return NSThread.isMainThread && player.muted; }
 
+static void hideScrubFrame(void) {
+    [scrubLayer removeFromSuperlayer];
+    scrubLayer = nil;
+}
+
+static void finishScrub(void) {
+    if (scrubQueued) target = queuedTime;
+    scrubQueued = NO;
+    waitForReaderUntil = 0;
+    [reverseScrub cancel];
+    reverseScrub = nil;
+}
+
 static void reset(void) {
+    finishScrub();
+    hideScrubFrame();
     if(pictureEndObserver){
         [NSNotificationCenter.defaultCenter removeObserver:pictureEndObserver];
         pictureEndObserver=nil;
@@ -101,6 +122,8 @@ static void resumePlayback(void) {
 // Empty sequences and audio beyond the last picture have no video PTS.
 // Run those intervals on the same host clock used by the audio source.
 static void runAudioClock(double position){
+    finishScrub();
+    hideScrubFrame();
     [player pause];
     ++seekID;seeking=NO;
     audioClock=YES;target=position;surface.hidden=YES;
@@ -108,6 +131,8 @@ static void runAudioClock(double position){
     mkMixClock(playing?tailOrigin:INFINITY);
 }
 static void seek(void) {
+    scrubQueued = NO;
+    waitForReaderUntil = 0;
     if(stems&&timelineEnd>pictureEnd&&target>=pictureEnd){runAudioClock(target);return;}
     audioClock=NO;surface.hidden=NO;mkMixClock(NAN);
     if (!player.currentItem) return;
@@ -125,6 +150,7 @@ static void seek(void) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (key!=seekID) return;
             seeking=NO;
+            hideScrubFrame();
             completedAt=CACurrentMediaTime();
             if (!ok) {
                 if (player.status==AVPlayerStatusFailed || player.currentItem.status==AVPlayerItemStatusFailed) {
@@ -132,11 +158,83 @@ static void seek(void) {
                     setLastError(desc.UTF8String);
                     failed=YES;
                 }
-                return;
+                if (failed || !scrubQueued) return;
             }
+            if (ok && !playing && reverseScrub)
+                [reverseScrub remember:output itemTime:player.currentTime target:target];
             if (playing && player.rate==0) resumePlayback();
+            // Give AVPlayerLayer a chance to present the completed frame.
+            // An explicit seek, a cache hit or a new item supersedes this job.
+            if (scrubQueued) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                if (key == seekID && scrubQueued) {
+                    target = queuedTime;
+                    seek();
+                }
+            });
         });
     }];
+}
+
+// Never restart a slow GOP decode for each pointer event. Keep one seek
+// running and one replaceable destination. Release, keyboard and transport
+// commands always request the exact frame from AVPlayer.
+static void scrub(double next) {
+    double previous = scrubQueued ? queuedTime : target;
+    if (audioClock || !player.currentItem || (stems && next >= pictureEnd)) {
+        target = next;
+        seek();
+        return;
+    }
+    if (!reverseScrub && timelineFPS > 0 && timelineFPS <= 240) {
+        // Metal can otherwise report completion while still showing the
+        // preceding frame, especially if Play follows pointer-up immediately.
+        if (player.currentItem.videoComposition) player.currentItem.seekingWaitsForVideoCompositionRendering = YES;
+        reverseScrub = [[MKReverseScrub alloc] initWithItem:player.currentItem fps:timelineFPS origin:lead];
+    }
+    id image = [reverseScrub imageAt:next previous:previous pts:&scrubPTS];
+    if (image) {
+        waitForReaderUntil = 0;
+        ++seekID;
+        if (seeking) {
+            [player.currentItem cancelPendingSeeks];
+            seeking = NO;
+        }
+        scrubQueued = NO;
+        target = next;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        if (!scrubLayer) {
+            scrubLayer = [CALayer layer];
+            scrubLayer.contentsGravity = kCAGravityResizeAspect;
+            scrubLayer.backgroundColor = NSColor.blackColor.CGColor;
+            scrubLayer.frame = monitor.bounds;
+            [monitor.layer addSublayer:scrubLayer];
+        }
+        scrubLayer.contents = image;
+        [CATransaction commit];
+    } else if (seeking) {
+        queuedTime = next;
+        scrubQueued = next != target;
+        return;
+    } else if (reverseScrub.readingReverse && (!waitForReaderUntil || CACurrentMediaTime() < waitForReaderUntil)) {
+        // On UHD a second concurrent decode of the same GOP halves throughput.
+        // Give the reader a bounded head start while the pointer keeps moving.
+        if (!waitForReaderUntil) waitForReaderUntil = CACurrentMediaTime() + .4;
+        queuedTime = next;
+        scrubQueued = YES;
+        ++seekID;
+    } else {
+        target = next;
+        seek();
+        return;
+    }
+    // A stationary pointer should show full detail even before mouse-up.
+    uint64_t key = seekID;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        if (key != seekID || !reverseScrub || playing) return;
+        if (scrubQueued) target = queuedTime;
+        seek();
+    });
 }
 
 static AVComposition *compose(NSArray *clips) {
@@ -280,6 +378,10 @@ static void load(NSView *host,NSArray *clips,NSArray *titles,double picDuration,
             }
             if(pendingGains&&!mkApplyGains(item,pendingGains)){setLastError("Failed to apply audio gains");failed=YES;return;}
             if((pendingStyles||pendingTitles)&&!mkUpdateStyles(item,pendingStyles,pendingTitles)){setLastError("Failed to apply live styles");failed=YES;return;}
+            // During an async edit swap, the old surface can remain visible.
+            // Never carry its samples into the replacement composition.
+            finishScrub();
+            hideScrubFrame();
             [player replaceCurrentItemWithPlayerItem:item];
             // Do not wait for the next UI poll to continue into an audio tail.
             pictureEndObserver=[NSNotificationCenter.defaultCenter
@@ -391,6 +493,11 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t 
             int fpsDen=[m[@"fpsDen"] intValue];
             NSString *ratio=[m[@"ratio"] isKindOfClass:NSString.class]?m[@"ratio"]:nil;
             NSString *quality=[m[@"quality"] isKindOfClass:NSString.class]?m[@"quality"]:@"full";
+            finishScrub();
+            hideScrubFrame();
+            // Pointer targets use the editor's frame grid (for example
+            // 23.976). Video composition still uses the exact 24000/1001.
+            timelineFPS = fps > 0 ? fps : (fpsDen > 0 ? (double)fpsNum / fpsDen : 0);
             load(host,m[@"clips"],titles,picDuration,fps,fpsNum,fpsDen,ratio,quality);
             monitorMuted=NO;
             stems=m[@"stems"];controls=m[@"controls"];
@@ -414,6 +521,7 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t 
             monitor.frame=NSMakeRect(NSMinX(content)+[m[@"x"] doubleValue]*sx,
                 host.isFlipped?NSMinY(content)+y:NSMaxY(content)-y-h,[m[@"w"] doubleValue]*sx,h);
             surface.frame=monitor.bounds;
+            scrubLayer.frame=monitor.bounds;
             if([m[@"traceLayout"] boolValue]) NSLog(@"monitor host %@ content %@ actual %@ viewport %@x%@",
                 NSStringFromRect(host.bounds),NSStringFromRect(content),NSStringFromRect([monitor convertRect:monitor.bounds toView:nil]),m[@"viewport"],m[@"viewportHeight"]);
             [CATransaction commit];
@@ -443,9 +551,13 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t 
             if(styles && styles.count!=recipe.count)return -3;
             if(styles)pendingStyles=[styles copy];
             if(titles)pendingTitles=[titles copy];
+            BOOL wasScrubbing = reverseScrub != nil || scrubQueued;
+            finishScrub();
+            hideScrubFrame();
             if(player.currentItem){
                 if(!mkUpdateStyles(player.currentItem,styles,titles))return -3;
-                if(!playing&&!seeking&&!audioClock){
+                if(wasScrubbing && !playing && !audioClock) seek();
+                else if(!playing&&!seeking&&!audioClock){
                     uint64_t key=++seekID;
                     [player seekToTime:at(target+lead+.001) toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:^(BOOL ok){
                         dispatch_async(dispatch_get_main_queue(), ^{
@@ -465,12 +577,22 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t 
             player.muted=stems!=nil||monitorMuted;
             if(stems)mkMuteMix(monitorMuted);
         }else if([op isEqual:@"seek"]){
-            target=[m[@"time"] doubleValue];seek();
+            double next = [m[@"time"] doubleValue];
+            if (!playing && [m[@"scrubbing"] boolValue]) scrub(next);
+            else {
+                BOOL inFlight = reverseScrub && seeking && target == next;
+                finishScrub();
+                target = next;
+                if (!inFlight) seek();
+            }
         }else if([op isEqual:@"play"]){
+            BOOL needsSeek = scrubQueued || (scrubLayer && !seeking);
+            finishScrub();
+            if (needsSeek) seek();
             playBegan=CACurrentMediaTime();
             playing=YES;
             if(audioClock)runAudioClock(target);
-            else if(player.currentItem)resumePlayback();
+            else if(player.currentItem && !seeking)resumePlayback();
         }else if([op isEqual:@"pause"]){
             if(audioClock&&playing){target=hostSeconds()-tailOrigin;mkMixClock(INFINITY);}
             else if(!audioClock&&player.currentItem){
@@ -493,6 +615,10 @@ double mk_monitor(void *raw, const char *json, double *pts, int *label, uint8_t 
             double position=playing?hostSeconds()-tailOrigin:target;
             *pts=position;
             return position;
+        }
+        if (scrubLayer && !seeking) {
+            *pts = scrubPTS;
+            return target;
         }
         if(seeking||(output&&!surface.readyForDisplay)||player.currentItem.status!=AVPlayerItemStatusReadyToPlay)return -2;
         CMTime time=player.currentTime,display=kCMTimeInvalid;

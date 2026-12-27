@@ -48,7 +48,15 @@ export function kieAdapter(key: () => string) {
                 outputs = mediaUrls(Array.isArray(detail) ? detail : detail?.data?.result_urls || detail?.resultUrls || detail?.result_urls);
             }
             const credits = data.creditsConsumed;
-            return { taskId: data.taskId || '', status, outputs, ...(lastFrameUrl?{lastFrameUrl}:{}), text: typeof result === 'string' ? result : JSON.stringify(result), error: status === 'failed' ? (data.failMsg || 'Kie generation failed') : undefined,
+            let stemKinds:string[]|undefined;
+            if(mapping?.modelId==='bytedance/seed-audio-1-5-audio-separation'){
+                try {
+                    const object=typeof result==='string'?JSON.parse(result):result;
+                    const kinds=object?.resultObject?.layers_data;
+                    if(Array.isArray(kinds)&&kinds.length===outputs.length&&kinds.every(k=>['speaker','sfx','bgm'].includes(k)))stemKinds=kinds;
+                } catch { /* Unlabelled stems stay available for manual routing. */ }
+            }
+            return { taskId: data.taskId || '', status, outputs, ...(stemKinds?{stemKinds}:{}), ...(lastFrameUrl?{lastFrameUrl}:{}), text: typeof result === 'string' ? result : JSON.stringify(result), error: status === 'failed' ? (data.failMsg || 'Kie generation failed') : undefined,
                 ...(status === 'completed' && typeof credits === 'number' && Number.isFinite(credits) && credits >= 0 ? {finalCost:{credits,usd:credits*0.005,kind:'final' as const,source:'Kie recordInfo creditsConsumed'}} : {}) };
         },
         submit: async (mapping, input) => {

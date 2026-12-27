@@ -1,4 +1,6 @@
+import { placeCompound } from '../src/models/storyHierarchy';
 import React from 'react';
+import example from '../docs/virtual-production/production-package.example.json' with { type: 'json' };
 import { createRoot } from 'react-dom/client';
 import { ProductionStudio } from '../src/components/ProductionStudio';
 import { emptyStudio, type ProductionLibrary } from '../src/models/assets';
@@ -23,6 +25,9 @@ for (const a of data.assets) {
     a.url =
       'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="teal"/></svg>';
 }
+let guides = 0,
+  bridges = 0;
+const frames: string[] = [];
 let key = 0,
   error = '',
   monitors: string[] = [],
@@ -34,6 +39,7 @@ globalThis.fetch = async (url, init) => {
   if (String(url).endsWith('/production')) return Response.json(data);
   if (String(url).endsWith('/studio')) {
     const payload = JSON.parse(String(init.body));
+    if (payload.revision !== data.revision) return Response.json({ error: 'Revision changed' }, { status: 409 });
     try {
       validateStudio(payload.studio, data.assets);
     } catch (e) {
@@ -42,6 +48,30 @@ globalThis.fetch = async (url, init) => {
     }
     data.studio = payload.studio;
     data.revision++;
+    return Response.json(data);
+  }
+  if (String(url).endsWith('/sequence/sound-options'))
+    return Response.json({ voices: [{ name: 'Kanya', locale: 'th_TH' }], direct: false });
+  if (String(url).endsWith('/sequence/shot-source')) {
+    const { material, revision } = JSON.parse(String(init.body));
+    check(revision === data.revision, 'Stale frame revision');
+    frames.push(material);
+    const png = Uint8Array.from(
+      atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X7Z0AAAAASUVORK5CYII='),
+      (v) => v.charCodeAt(0),
+    );
+    return new Response(png, { headers: { 'Content-Type': 'image/png' } });
+  }
+  if (String(url).endsWith('/sequence/sound')) {
+    const { revision, requestId } = JSON.parse(String(init.body));
+    const req = data.studio.sequence.session.soundRequests.find((x) => x.id === requestId);
+    check(
+      revision === data.revision && req?.mode === 'guide' && req.text === 'กลับมาหรือยัง',
+      'Unverified or unsaved guide',
+    );
+    data.assets.unshift(media('sound_' + requestId, 'audio', 2));
+    data.revision++;
+    guides++;
     return Response.json(data);
   }
   if (String(url).endsWith('/sequence/radio-play')) {
@@ -68,7 +98,10 @@ globalThis.fetch = async (url, init) => {
   if (String(url).endsWith('/assets/import')) {
     if (new Headers(init.headers).get('X-Library-Revision') !== String(data.revision))
       return Response.json({ error: 'Stale library revision' }, { status: 409 });
-    const a = media('bounce', 'audio', ((init.body as Blob).size - 44) / 192000);
+    const a =
+      (init.body as Blob).type === 'image/png'
+        ? media('frame-' + data.revision, 'image')
+        : media('bounce', 'audio', ((init.body as Blob).size - 44) / 192000);
     data.assets.unshift(a);
     data.revision++;
     return Response.json(data);
@@ -114,10 +147,36 @@ function render(reload = true) {
       <ProductionStudio
         active
         editOnly
-        projectId="session-ui"
+        projectId={data.studio.story?'session-story-ui':'session-ui'}
         logs={logs}
         onGenerate={async (prompt, _, __, params) => {
           const id = params.__layerRequestId;
+          const bridge = data.studio.sequence.session?.continuity?.find((r) => r.id === id);
+          if (bridge) {
+            check(bridge.frameIds.length === 2 && prompt === bridge.prompt, 'Bridge not saved before submission');
+            check(
+              params.first_frame_url === data.assets.find((a) => a.id === bridge.frameIds[0]).url &&
+                params.last_frame_url === data.assets.find((a) => a.id === bridge.frameIds[1]).url,
+              'Submitted wrong images',
+            );
+            bridges++;
+            data.assets.push({
+              ...media('generated-bridge', 'video', 5),
+              url: SEQUENCE_PREVIEW_URL,
+              generationLogId: id,
+              source: 'generated',
+            });
+            logs = [
+              {
+                id,
+                status: 'success',
+                mediaUrl: SEQUENCE_PREVIEW_URL,
+                type: 'video',
+              } as import('../src/types').GenerationLog,
+            ];
+            render(false);
+            return;
+          }
           const take = data.studio.shootingTakes?.snapshots.find((s) => s.requestId === id);
           if (
             !take?.bundle?.session ||
@@ -206,7 +265,9 @@ async function run() {
   await click('Make Bundle');
   const transfer = new DataTransfer();
   transfer.setData('application/x-mediakie-asset', 'still');
-  get('bundle-drop').dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }));
+  get('bundle-drop').dispatchEvent(
+    new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }),
+  );
   await until(() => label('Role of still'), 'Drop failed');
   await change('Role of still', 'Guide');
   await change('Bundle asset', 'angle');
@@ -273,6 +334,143 @@ async function run() {
     data.studio.shootingTakes.snapshots[0].bundle.session.draft.audio[0].assetId === 'fx',
     'Unpack changed frozen take',
   );
+  await click('Script');
+  await click('Manual');
+  await change('Manual script', 'มายา | กลับมาหรือยัง | มองออกไปนอกหน้าต่าง');
+  await click('Inspect script');
+  noOverflow();
+  await click('Accept script revision');
+  await until(() => label('Script shot'), 'Missing script');
+  get('sound-studio').querySelector('summary').click();
+  await until(() => label('Mac voice')?.value === 'Kanya', 'Missing Thai voice');
+  check(label('Sound script').value === 'กลับมาหรือยัง', 'Script line not passed to sound');
+  await click('Review sound request');
+  noOverflow();
+  await click('Make guide');
+  await until(() => guides === 1, 'No saved guide');
+  const prefix = (s: string) => [...pane().querySelectorAll('button')].find((b) => b.textContent.startsWith(s));
+  await until(() => prefix('Add as guide'), 'No guide returned');
+  prefix('Add as guide').click();
+  await wait();
+  await click('Save project');
+  await until(
+    () => data.studio.sequence.audio.some((a) => a.cue?.guide && a.assetId.startsWith('sound_')),
+    'Guide was not placed',
+  );
+  check(
+    !compSequence(data.studio.sequence).audio.some((a) => a.assetId.startsWith('sound_')),
+    'Guide leaked to final',
+  );
+  await change('Script shot in', '12');
+  await change('Script shot out', '16');
+  await click('Create Beat at range');
+  await change('Storyboard or video', 'camera');
+  await click('Place new Bundle');
+  await until(() => pane().innerText.includes('Current'), 'No linked Bundle');
+  await click('Save project');
+  await until(() => data.studio.sequence.clips.length === 3, 'Storyboard not saved');
+  await click('Close session inspector');
+  (host.querySelectorAll('[data-testid=timeline-clip]')[1] as HTMLElement).click();
+  await click('Bundle');
+  await click('Continue Shot / Fit the Gap');
+  await until(() => button('Fit the Gap')?.ariaPressed === 'true', 'No open gap');
+  await change('Next shot direction', 'Bridge the two looks');
+  await click('Review frames & prompt');
+  await until(() => button('Generate shot'), 'Frame previews missing');
+  check(
+    frames.join(',') === 'last,first' && !bridges && button('Generate shot').disabled,
+    'Unconfirmed provider or wrong edges',
+  );
+  noOverflow();
+  await click('Allow frames and charges');
+  await click('Generate shot');
+  await until(() => bridges === 1, 'Missing bridge job');
+  await until(() => prefix('Place muted Bundle'), 'Bridge result missing');
+  prefix('Place muted Bundle').click();
+  await wait();
+  await click('Save project');
+  await until(() => data.studio.sequence.clips.length === 4, 'Bridge not placed');
+  check(
+    data.studio.sequence.clips[3].offset === 12 && data.studio.sequence.clips[2].bundle.draft.muteOriginal,
+    'Bridge changed neighboring shot',
+  );
+  data.studio = emptyStudio();
+  render();
+  await until(() => get('open-script') && !pane(), 'Fresh project unavailable');
+  await click('Script');
+  const loadPackage = async () => {
+    const t = new DataTransfer();
+    t.items.add(new File([JSON.stringify(example)], 'test.json', { type: 'application/json' }));
+    const f = label('Production package file');
+    f.files = t.files;
+    f.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait();
+  };
+  await loadPackage();
+  await until(() => get('package-preview')?.innerText.includes('2 scenes'), 'Package preview missing');
+  noOverflow();
+  await click('Accept script revision');
+  await change('Relink ' + example.assets[0].name, 'A');
+  await click('Save project');
+  await until(() => data.studio.sequence.session?.script?.links[0]?.assetId === 'A', 'No relink');
+  await loadPackage();
+  await until(
+    () => get('package-preview')?.textContent.includes('Already imported'),
+    'Repeated package duplicated',
+  );
+  check(calls === 1 && guides === 1 && bridges === 1, 'Unexpected submissions');
+  await change('Relink ' + example.assets[0].name, 'B');
+  data.studio = structuredClone(data.studio);
+  data.studio.sequence.session.context.lighting = 'second editor';
+  data.revision++;
+  await click('Save project');
+  await until(() => host.innerText.includes('saved scene changed'), 'Conflicting server edit was not detected');
+  check(
+    data.studio.sequence.session.script.links[0]?.assetId === 'A' &&
+      data.studio.sequence.session.context.lighting === 'second editor',
+    'Conflicting server edit was overwritten',
+  );
+  await click('Story');
+  await until(() => get('story-assembly'), 'Story Assembly panel did not open from main editor');
+  check(pane().querySelectorAll('input[type=checkbox]').length === 0, 'Small square checkbox forbidden in StoryAssembly');
+  noOverflow();
+  await click('Delivery');
+  await until(() => get('post-delivery-panel'), 'Post Delivery panel did not open from main editor');
+  check(
+    pane().innerText.includes('DX (Dialogue)') &&
+      pane().innerText.includes('FX (Foley/SFX)') &&
+      pane().innerText.includes('MX (Music)'),
+    'Post Delivery stem routing missing',
+  );
+  check(pane().querySelectorAll('input[type=checkbox]').length === 0, 'Small square checkbox forbidden in PostDeliveryPanel');
+  noOverflow();
+  phase='nested story navigation';
+  (window as any).__MEDIAKIE_DESKTOP__=true;
+  const nested=emptyStudio();
+  nested.activeSequence={id:'story_test',name:'Test Story'};
+  nested.savedSequences=[{id:'scene_test',name:'Child',sequence:{
+    ...emptyStudio().sequence,clips:[{id:'shot_test',assetId:'camera',start:0,end:4,volume:1,muted:true}]
+  }}];
+  data.studio=placeCompound(nested,{parentSequenceId:'story_test',childSequenceId:'scene_test',offsetFrames:0}).studio;
+  data.revision++;
+  render();
+  await until(()=>get('timeline-compound'),'Missing nested placement');
+  check(!button('Play timeline')?.disabled && Number(label('Timeline playhead').max)===4,'Story playback unavailable');
+  await until(()=>get('direct-player'),'No active compound player');
+  await click('Play timeline');
+  await until(()=>Number(label('Timeline playhead').value)>.08 && !!get('direct-monitor'),'Compound did not play');
+  await click('Pause timeline');
+  await change('Timeline playhead','2');
+  await until(()=>Math.abs((get('direct-player') as HTMLVideoElement)?.currentTime-2)<.02,'Compound scrub did not seek child');
+  await click('Story');
+  await click('Open Shot Bundle');
+  await until(()=>button('Make Bundle'),'Did not select the shot after switching sequences');
+  await click('Story');
+  await click('Back up');
+  await until(()=>get('timeline-compound') && Number(label('Timeline playhead').value)===2,'Return lost story position');
+  await until(()=>data.studio.activeSequence?.id==='story_test' && data.studio.story?.breadcrumb?.length===1,'Story navigation not saved');
+  render();
+  await until(()=>get('timeline-compound'),'Story lost on reload');
   root.unmount();
 }
 void run().then(

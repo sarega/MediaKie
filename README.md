@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.57.0`
+Current version: `2.58.0`
 
 ## What is included
 
@@ -130,6 +130,13 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.58.0 — 2026-12-28
+
+- **Virtual production** adds audio-first shot sessions, sound planning, continuity controls, production package import and local agent commands. Live provider acceptance remains pending.
+- **Story editing** plays nested Scenes and Acts, opens the selected Shot Bundle and restores the parent playhead on return. Render in place now caches just the selected duration as MP4 or WAV. Re-render older caches once to enable cached playback.
+- **Delivery** exports the full Story from source media and keeps editable nested sequences in the portable archive alongside six aligned audio stems.
+- **Mac timeline** improves backward scrubbing and playhead drag handling. UHD playback can still take time to settle after release.
 
 ### 2.57.0 — 2026-12-27
 

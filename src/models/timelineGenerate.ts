@@ -1,3 +1,5 @@
+import {compSequence} from './takeStack';
+import {shotSequence} from './soundPlan';
 import { createLocalId } from '../lib/localId';
 import type { AIModel } from '../types';
 import type { ProductionAsset, ProductionStudio, SequenceClip, SequenceOverlay } from './assets';
@@ -59,6 +61,15 @@ export interface ResolvedGapFrames {
   gapDuration: number;
 }
 
+// Resolve on the same flattened frame grid as preview and export, but retain
+// the original clip identity for the editor, including after a split.
+export function compFrame(q:ProductionStudio['sequence'],clip:SequenceClip,relative:number){
+ const layout=sequenceLayout(compSequence(shotSequence(q,clip)).clips,q.fps);
+ const frame=Math.max(0,Math.floor(relative*q.fps+1e-6));
+ const selected=layout.find(x=>frame<Math.round((x.offset+x.duration)*q.fps))??layout.at(-1);
+ if(!selected)return;
+ return {assetId:selected.clip.assetId, sourceTime:clipSourceTime(selected.clip,frame/q.fps-selected.offset,q.fps)};
+}
 export function resolveGapFrames(
   sequence: ProductionStudio['sequence'],
   assets: ProductionAsset[],
@@ -74,10 +85,11 @@ export function resolveGapFrames(
     : gaps.find(g => playhead >= g.start - eps && playhead <= g.end + eps) || null;
 
   const toFrame = (clip: SequenceClip, offset: number, dur: number, atEnd: boolean): ResolvedTimelineFrame | null => {
-    const asset = assets.find(a => a.id === clip.assetId);
-    if (!asset || (asset.kind !== 'video' && asset.kind !== 'image')) return null;
     const rel = atEnd ? Math.max(0, dur - 1 / fps) : 0;
-    const sourceTime = asset.kind === 'image' ? 0 : clipSourceTime(clip, rel, fps);
+    const pos=compFrame(sequence,clip,rel);
+    const asset = assets.find(a=>a.id===pos?.assetId);
+    if (!asset || (asset.kind !== 'video' && asset.kind !== 'image')) return null;
+    const sourceTime=asset.kind==='image'?0:pos.sourceTime;
     return {
       clip,
       asset,
@@ -136,10 +148,11 @@ export function resolveTimelineFrameAt(
       chosen = layout.find(item => item.offset >= raw - eps) || layout.at(-1);
     }
     if (chosen) {
-      const asset = assets.find(a => a.id === chosen!.clip.assetId);
+      const pos = compFrame(sequence, chosen.clip, Math.max(0, Math.min(chosen.duration - 1 / fps, t - chosen.offset)));
+      const asset = assets.find(a => a.id === pos?.assetId);
       if (asset && (asset.kind === 'video' || asset.kind === 'image')) {
         const clampedT = Math.max(chosen.offset, Math.min(chosen.offset + chosen.duration, t));
-        const sourceTime = asset.kind === 'image' ? 0 : clipSourceTime(chosen.clip, Math.max(0, Math.min(chosen.duration - 1 / fps, clampedT - chosen.offset)), fps);
+        const sourceTime = asset.kind === 'image' ? 0 : pos.sourceTime;
         return { clip: chosen.clip, asset, sourceTime, timelineTime: clampedT, label: `${asset.name} · V1` };
       }
     }
@@ -149,14 +162,15 @@ export function resolveTimelineFrameAt(
     return raw >= ov.offset - eps && raw <= ov.offset + d + eps;
   });
   for (const ov of overlays) {
-    const asset = assets.find(a => a.id === ov.assetId);
-    if (!asset || (asset.kind !== 'video' && asset.kind !== 'image')) continue;
     const d = clipDuration(ov, fps);
     const local = Math.max(0, Math.min(d - 1 / fps, raw - ov.offset));
+    const pos = compFrame(sequence, ov, local);
+    const asset = assets.find(a => a.id === pos?.assetId);
+    if (!asset || (asset.kind !== 'video' && asset.kind !== 'image')) continue;
     return {
       clip: ov,
       asset,
-      sourceTime: asset.kind === 'image' ? 0 : clipSourceTime(ov, local, fps),
+      sourceTime: asset.kind === 'image' ? 0 : pos.sourceTime,
       timelineTime: raw,
       label: `${asset.name} · V2`,
     };
@@ -177,10 +191,11 @@ export function autoPickTimelineFrames(
   const results: { asset: ProductionAsset; sourceTime: number; timelineTime: number; label: string; flipX?: boolean; flipY?: boolean }[] = [];
   const seen = new Set<string>();
   const addFrom = (item: (typeof layout)[number], relTime: number) => {
-    const asset = assets.find(a => a.id === item.clip.assetId);
-    if (!asset || (asset.kind !== 'video' && asset.kind !== 'image')) return;
     const clampedRel = Math.max(0, Math.min(Math.max(0, item.duration - 1 / fps), relTime));
-    const sourceTime = asset.kind === 'image' ? 0 : clipSourceTime(item.clip, clampedRel, fps);
+    const pos = compFrame(sequence, item.clip, clampedRel);
+    const asset = assets.find(a => a.id === pos?.assetId);
+    if (!asset || (asset.kind !== 'video' && asset.kind !== 'image')) return;
+    const sourceTime = asset.kind === 'image' ? 0 : pos.sourceTime;
     const key = `${asset.id}:${Math.round(sourceTime * 10)}`;
     if (seen.has(key)) return;
     seen.add(key);

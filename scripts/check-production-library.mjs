@@ -262,17 +262,55 @@ try {
       apply({op:'media.range',clipId,assetId:ref.id,range:{from:24000,to:48000},before:0,after:0});
       apply({op:'bundle.version',clipId});
       apply({op:'media.remove',clipId,id:studio.sequence.clips[0].bundle.draft.media.at(-1).id});
+      const pack=JSON.parse(await readFile(new URL('../docs/virtual-production/production-package.example.json',import.meta.url),'utf8'));
+      apply({op:'script.import',input:{pack}});
+      const audioRef=await importMedia(wav,'audio/wav',data.revision,'Linked script.wav');
+      assert.equal(audioRef.status,200); data=audioRef.body;
+      const linked=data.assets[0];
+      apply({op:'script.relink',refId:pack.assets[0].id,assetId:linked.id});
+      apply({op:'script.bind',slot:studio.sequence.session.script.slots[1].id,clipId,direction:true});
+      const {planSound}=await tsImport('../src/models/soundPlan.ts',import.meta.url);
+      const {voices}= (await request(api+'/sequence/sound-options')).body;
+      const voice=voices.find(v=>v.locale==='th_TH')??voices[0];
+      let guide;
+      if(voice){
+        guide=planSound(studio.sequence,data.assets,{mode:'guide',text:voice.locale==='th_TH'?'เสียงฝน':'Rain',voice:voice.name,offset:0,duration:0,department:'Voice'});
+        apply({op:'sound.request',request:guide});
+      }
       const sessionSave=await studioSave();
       assert.equal(sessionSave.status,200);data=sessionSave.body;
+      if(guide){
+        const sound=revision=>request(api+'/sequence/sound',{revision,requestId:guide.id});
+        assert.notEqual((await sound(data.revision-1)).status,200,'Stale guide request must fail');
+        const made=await sound(data.revision);
+        assert.equal(made.status,200,made.body.error);data=made.body;
+        const output=data.assets.find(a=>a.id==='sound_'+guide.id);
+        assert(output?.metadata.duration>0);
+        apply({op:'sound.place',id:guide.id,assetId:output.id,department:'Voice',asTake:false});
+        const saved=await studioSave();assert.equal(saved.status,200,saved.body.error);data=saved.body;
+      }
       assert.equal((await remove([ref.id])).status,409,'A reference only used by a saved bundle version must survive deletion');
       await stop();await start();data=(await request(api+'/production')).body;
-      assert.deepEqual(data.studio.sequence,studio.sequence,'Real restart lost the session or cue');
+      assert.deepEqual(data.studio.sequence,studio.sequence,'Real restart lost the session, package or cue');
+      if(guide){
+        const kept=data.assets.filter(a=>a.id==='sound_'+guide.id);
+        assert.equal(kept.length,1);
+        const actual=Buffer.from(await (await fetch(base+kept[0].url)).arrayBuffer());
+        assert.equal(actual.subarray(0,4).toString(),'RIFF');
+        assert.equal((await remove([kept[0].id])).status,409,'A guide linked to a cue must survive deletion');
+        assert.notEqual((await request(api+'/sequence/sound',{revision:data.revision,requestId:guide.id})).status,200,'Repeated guide must not create a duplicate');
+        assert.equal((await request(api+'/production')).body.revision,data.revision);
+        console.log('HTTP guide verified after restart:',voice.name,actual.length,'bytes, duplicate rejected');
+      }
+      assert.equal((await remove([linked.id])).status,409,'A media link used only by the script must protect the asset after restart');
+      apply({op:'script.import',input:{pack}});
+      assert.deepEqual(studio.sequence,data.studio.sequence,'Replaying the same package after restart must be a no-op');
       assert.deepEqual(JSON.parse(await readFile(path.join(path.dirname(libraryFile),'production.before-sessions.json'),'utf8')).studio.sequence,savedTimeline);
       studio.sequence=structuredClone(savedTimeline);
       data=(await studioSave()).body;
-      assert.equal((await remove([ref.id])).status,200);
+      assert.equal((await remove([ref.id,linked.id,...(guide?['sound_'+guide.id]:[])])).status,200);
       data=(await request(api+'/production')).body;
-      console.log('Shot sessions: HTTP range WAV, version-only reference, guard, restart and pre-session backup passed.');
+      console.log('Shot sessions: HTTP range WAV, version-only reference, PromptPrim links, guard, restart and pre-session backup passed.');
     }
     await stop();await start();
     data=(await request(api+'/production')).body;

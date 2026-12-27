@@ -7,6 +7,7 @@ import {captureRemixFrame,resultRemixTarget,resultRemixSettings,type ResultRemix
 import {appVersion} from './models/appVersion';
 import {isPixverse7,pixverse7Kind,pixverse7FileType,pixverse7Media} from './models/pixverse7';
 import {validatePixverse7Media} from './models/mediaMetadata';
+import {soundModels} from './models/shootingModels';
 import {happyWanFileType,happyWanKind,isHappyWan} from './models/happywan';
 import {decompositionModelId,veoTierIsRetired} from './models/december';
 import {draftPricing,pricingMediaMetadata,readMediaMetadata,validateHappyWanMedia} from './models/mediaMetadata';
@@ -844,6 +845,7 @@ export default function App() {
         mediaUrl: localMediaUrls[0],
         mediaUrls: localMediaUrls,
         ...(type==='archive'?{resultStorageError:localMediaUrls.some(url=>/^https?:/.test(url))?(pollResult.taskData?.archiveError||'ZIP is not saved locally. Download before the link expires.'):undefined}:{}),
+        ...(pollResult.taskData?.stemKinds?{stemKinds:pollResult.taskData.stemKinds}:{}),
         ...(pollResult.taskData?.lastFrameUrl?{lastFrameUrl:pollResult.taskData.lastFrameUrl}:{}),
         pollingState: undefined,
         error: undefined,
@@ -1002,7 +1004,9 @@ export default function App() {
           const response=await fetch('/api/uploads/'+(isSeed3d(generationModel.id)?'seed3d':'kling45')+'/'+specialKind,{method:'POST',headers:{'Content-Type':type},body:blob});
           const payload=await response.json();if(!response.ok||!payload.url)throw new Error(payload.error||'Reference upload failed');return payload.url;
         }
-        const kind = pv7&&paramKey?pixverse7Kind(paramKey):happyWan && paramKey ? happyWanKind(paramKey) : undefined;
+        const soundFile = params?.__layerRequestId && [soundModels.soundtrack.model,soundModels.stems.model,soundModels.lips.model].some(id=>id===generationModel.id)
+          && (paramKey==='video_url'||paramKey==='audio_url');
+        const kind = soundFile?(paramKey==='video_url'?'video':'audio'):pv7&&paramKey?pixverse7Kind(paramKey):happyWan && paramKey ? happyWanKind(paramKey) : undefined;
         if (kind && /^(blob:|data:|\/library\/|\/projects\/)/.test(dataUrl)) {
           const source = await fetch(dataUrl);
           if (!source.ok) throw new Error('Unable to read reference media.');
@@ -1010,7 +1014,7 @@ export default function App() {
           const type = pv7?pixverse7FileType(kind,file.type,new URL(dataUrl,window.location.href).pathname):happyWanFileType(kind,file.type,new URL(dataUrl,window.location.href).pathname);
           if (!type) throw new Error(`Unsupported reference ${kind} format.`);
           if(pv7&&file.size>(kind==='image'&&generationModel.id.endsWith('/reference-to-video')?10:pixverse7Media[kind].maxMB)*1024*1024)throw new Error('PixVerse V7 reference file exceeds the size limit.');
-          const response = await fetch('/api/uploads/'+(pv7?'pixverse7':'happywan')+'/'+kind,{method:'POST',headers:{'Content-Type':type},body:file});
+          const response = await fetch('/api/uploads/'+(soundFile?'sound':pv7?'pixverse7':'happywan')+'/'+kind,{method:'POST',headers:{'Content-Type':type},body:file});
           if (response.status !== 404) {
             const result = await response.json();
             if (!response.ok || !result.url) throw new Error(result.error || 'Reference upload failed.');

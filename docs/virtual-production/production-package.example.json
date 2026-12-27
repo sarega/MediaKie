@@ -1,0 +1,292 @@
+{
+  "kind": "PromptPrimProductionPackage",
+  "schemaVersion": 1,
+  "packageId": "production:proj_1791184872129_r0qt3_import:chapter-a:1791184872061",
+  "projectId": "proj_1791184872129_r0qt3_import",
+  "chapterId": "chapter-a",
+  "documentId": "composerDocument:proj_1791184872129_r0qt3_import:chapter-a",
+  "sourceRevision": "rev-1",
+  "project": {
+    "id": "proj_1791184872129_r0qt3_import",
+    "title": "Reliability QA",
+    "bookId": "book-a"
+  },
+  "chapter": {
+    "id": "chapter-a",
+    "title": "Rain / ฝน",
+    "documentId": "composerDocument:proj_1791184872129_r0qt3_import:chapter-a"
+  },
+  "scenes": [
+    {
+      "sceneId": "scene-th",
+      "chapterId": "chapter-a",
+      "title": "ฝน",
+      "summary": "",
+      "location": "",
+      "time": "",
+      "mood": "",
+      "narrativePurpose": "",
+      "dialogue": "",
+      "participatingCharacters": [
+        "char-a"
+      ],
+      "locationRefs": [
+        "place-a"
+      ],
+      "sourceChapterId": "chapter-a",
+      "sourceDocumentId": "composerDocument:proj_1791184872129_r0qt3_import:chapter-a",
+      "sourceRevision": "rev-1",
+      "sourceParagraphIds": [
+        "p-th"
+      ],
+      "sourceParagraphChecksums": [
+        "1us50q7"
+      ],
+      "sourceTextFingerprint": "production_source_1hlb3rg",
+      "sourceTextRange": {
+        "from": 3,
+        "to": 19
+      },
+      "shots": [
+        {
+          "shotId": "shot-th",
+          "sceneId": "scene-th",
+          "description": "มายายืนริมแม่น้ำ",
+          "subject": "",
+          "action": "ยืน",
+          "environment": "",
+          "dialogue": "",
+          "narration": "",
+          "cameraShot": "",
+          "cameraAngle": "",
+          "cameraMovement": "",
+          "composition": "",
+          "lighting": "",
+          "mood": "",
+          "duration": null,
+          "visualPrompt": "River in rain",
+          "motionPrompt": "",
+          "videoPrompt": "",
+          "negativePrompt": "",
+          "sound": "",
+          "music": "",
+          "cameraIntent": "",
+          "audioIntent": "",
+          "generationIntent": "",
+          "characterRefs": [
+            "char-a"
+          ],
+          "locationRefs": [
+            "place-a"
+          ],
+          "propRefs": [],
+          "referenceAssets": [
+            {
+              "assetId": "asset_muux84my_12ckhbb",
+              "role": "audio"
+            }
+          ],
+          "sourceChapterId": "chapter-a",
+          "sourceDocumentId": "composerDocument:proj_1791184872129_r0qt3_import:chapter-a",
+          "sourceParagraphIds": [
+            "p-th"
+          ],
+          "sourceParagraphChecksums": [
+            "1us50q7"
+          ],
+          "sourceRevision": "rev-1",
+          "sourceTextFingerprint": "production_source_1hlb3rg",
+          "sourceTextRange": {
+            "from": 3,
+            "to": 19
+          },
+          "shotOverrides": {
+            "costume": "",
+            "appearance": "",
+            "props": "",
+            "location": "",
+            "lighting": "",
+            "mood": ""
+          },
+          "generationMetadata": {}
+        }
+      ]
+    },
+    {
+      "sceneId": "scene-en",
+      "chapterId": "chapter-a",
+      "title": "Rain",
+      "summary": "",
+      "location": "",
+      "time": "",
+      "mood": "",
+      "narrativePurpose": "",
+      "dialogue": "",
+      "participatingCharacters": [],
+      "locationRefs": [],
+      "sourceChapterId": "chapter-a",
+      "sourceDocumentId": "composerDocument:proj_1791184872129_r0qt3_import:chapter-a",
+      "sourceRevision": "rev-1",
+      "sourceParagraphIds": [
+        "p-en"
+      ],
+      "sourceParagraphChecksums": [
+        "4isn9l"
+      ],
+      "sourceTextFingerprint": "production_source_7fu4j0",
+      "sourceTextRange": {
+        "from": 23,
+        "to": 47
+      },
+      "shots": [
+        {
+          "shotId": "shot-en",
+          "sceneId": "scene-en",
+          "description": "Maya opens her umbrella.",
+          "subject": "",
+          "action": "opens umbrella",
+          "environment": "",
+          "dialogue": "",
+          "narration": "",
+          "cameraShot": "",
+          "cameraAngle": "",
+          "cameraMovement": "",
+          "composition": "",
+          "lighting": "",
+          "mood": "",
+          "duration": null,
+          "visualPrompt": "",
+          "motionPrompt": "",
+          "videoPrompt": "",
+          "negativePrompt": "",
+          "sound": "",
+          "music": "",
+          "cameraIntent": "",
+          "audioIntent": "",
+          "generationIntent": "",
+          "characterRefs": [],
+          "locationRefs": [],
+          "propRefs": [],
+          "referenceAssets": [],
+          "sourceChapterId": "chapter-a",
+          "sourceDocumentId": "composerDocument:proj_1791184872129_r0qt3_import:chapter-a",
+          "sourceParagraphIds": [
+            "p-en"
+          ],
+          "sourceParagraphChecksums": [
+            "4isn9l"
+          ],
+          "sourceRevision": "rev-1",
+          "sourceTextFingerprint": "production_source_7fu4j0",
+          "sourceTextRange": {
+            "from": 23,
+            "to": 47
+          },
+          "shotOverrides": {
+            "costume": "",
+            "appearance": "",
+            "props": "",
+            "location": "",
+            "lighting": "",
+            "mood": ""
+          },
+          "generationMetadata": {}
+        }
+      ]
+    }
+  ],
+  "entities": [
+    {
+      "id": "char-a",
+      "worldId": "world-a",
+      "type": "entity",
+      "subtype": "character",
+      "title": "มายา"
+    },
+    {
+      "id": "place-a",
+      "worldId": "world-a",
+      "type": "place",
+      "subtype": "",
+      "title": "River"
+    }
+  ],
+  "assets": [
+    {
+      "id": "asset_muux84my_12ckhbb",
+      "name": "message-message-a.wav",
+      "type": "audio",
+      "mimeType": "audio/wav",
+      "sizeBytes": 3244,
+      "checksum": ""
+    }
+  ],
+  "prompts": [
+    {
+      "shotId": "shot-th",
+      "visualPrompt": "River in rain",
+      "motionPrompt": "",
+      "videoPrompt": "",
+      "negativePrompt": ""
+    },
+    {
+      "shotId": "shot-en",
+      "visualPrompt": "",
+      "motionPrompt": "",
+      "videoPrompt": "",
+      "negativePrompt": ""
+    }
+  ],
+  "sourceTraceability": [
+    {
+      "shotId": "shot-th",
+      "sourceChapterId": "chapter-a",
+      "sourceDocumentId": "composerDocument:proj_1791184872129_r0qt3_import:chapter-a",
+      "sourceRevision": "rev-1",
+      "sourceParagraphIds": [
+        "p-th"
+      ],
+      "sourceParagraphChecksums": [
+        "1us50q7"
+      ],
+      "sourceTextFingerprint": "production_source_1hlb3rg",
+      "sourceTextRange": {
+        "from": 3,
+        "to": 19
+      }
+    },
+    {
+      "shotId": "shot-en",
+      "sourceChapterId": "chapter-a",
+      "sourceDocumentId": "composerDocument:proj_1791184872129_r0qt3_import:chapter-a",
+      "sourceRevision": "rev-1",
+      "sourceParagraphIds": [
+        "p-en"
+      ],
+      "sourceParagraphChecksums": [
+        "4isn9l"
+      ],
+      "sourceTextFingerprint": "production_source_7fu4j0",
+      "sourceTextRange": {
+        "from": 23,
+        "to": 47
+      }
+    }
+  ],
+  "generationIntent": [
+    {
+      "shotId": "shot-th",
+      "generationIntent": "",
+      "cameraIntent": "",
+      "audioIntent": "",
+      "duration": null
+    },
+    {
+      "shotId": "shot-en",
+      "generationIntent": "",
+      "cameraIntent": "",
+      "audioIntent": "",
+      "duration": null
+    }
+  ]
+}

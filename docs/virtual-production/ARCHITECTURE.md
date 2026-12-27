@@ -19,7 +19,7 @@
 - Picture ใช้ frame rate ของช็อต ช่วงเสียงใหม่ใช้จำนวนเต็มที่ 48,000 samples ต่อวินาที เวลาแบบช่วงรวมต้น ปลายเปิด `[from, to)` โครงคลิปของ Editor เดิมยังใช้วินาที แปลงเมื่อเข้าออกคำสั่งด้วย `sample` และ `seconds` ส่วนรอยต่อระหว่างเฟรมกับ sample ใช้ [timebase](../../src/models/timebase.ts)
 - ใช้ clipId ระบุตำแหน่งใช้งานเมื่อ Split หรือ Duplicate อาจมีหลายตำแหน่งอ้าง shotId เดียวกัน เมื่อแก้ draft ให้แทนที่เฉพาะตำแหน่งที่เลือก รักษาแหล่งและ Comp เต็มไว้ก่อน trim
 - Prompt มี ID และรายการ revision ที่ชี้กลับไปฉบับแม่ การเลือก revision เปลี่ยน active เท่านั้น การใช้ Prompt เดิมในอีกช็อตคัดลอกประวัติ ณ จุดนั้น แก้ต่อแยกกันได้
-- Context ของ Scene ถูกนำมาใช้ก่อน ค่าเฉพาะช็อตทับเป็นรายช่อง ล้างช่องแล้วบันทึกเพื่อกลับไปใช้ค่าของ Scene ส่วนการอนุมานความต่อเนื่องและการจัดการข้อขัดแย้งข้ามช็อตอยู่ P4
+- ค่าเริ่มต้นเรียงจาก Story → Act → Scene → Beat → Shot ช่องที่ไม่มีค่าใช้ค่าระดับก่อนหน้า Exclude กันค่านั้นออกจาก Prompt ส่วน Lock ตรึงค่าช็อตจนกว่าจะปลดล็อก เมื่อเลือก Comp ใน P4 ระบบอ่านข้อมูลของ Take ที่อยู่บนเฟรมขอบเพิ่มด้วย
 - การย้ายรอยตัดภาพ Gap, Ripple และ Speed รักษา Scene cue ไว้ เสียงที่เก็บใน Bundle เคลื่อนตามภาพ ถ้าต้องการให้คำพูดข้ามรอยตัด ให้วางเป็น Scene cue ตั้งแต่แรกหรือ Unpack เสียงออกมาก่อน
 
 ## คำสั่งภายใน
@@ -42,6 +42,23 @@ const undo = applySession(after, change, true);
 - กลุ่มคำสั่งจัดการ Scene ได้แก่ scene.context, voice.save, beat.save, beat.remove และ shot.add กลุ่ม Bundle ได้แก่ bundle.make, fork, version, restore, context, original, unpack รวมถึง media, prompt และ picture ดูรายการชนิดข้อมูลจริงก่อนเพิ่มคำสั่ง
 - กลุ่ม audio, take และ comp ใช้ได้ทั้งสองบริบท เมื่อส่ง clipId จะทำงานภายใน Bundle เมื่อไม่มี clipId จะทำกับ Scene การใช้ไฟล์แก้คำสั้น ๆ กำหนด `sourceIn: 0` สำหรับการเริ่มจากต้นไฟล์และกำหนด range เป็นตำแหน่งใน Comp ปฏิเสธช่วงเกินต้นฉบับ ไม่ยืดคำหรือเลื่อนเพื่อนบ้าน
 
+## P3–P5 · คำขอ บริบท และบทต้นทาง
+
+ข้อมูลใหม่ทั้งหมดเป็นฟิลด์ทางเลือกของ schema 1 โปรเจกต์ที่ไม่มี Session ยังใช้ได้ เก็บ `soundRequests`, `continuity` และ `script` กับ Sequence ที่กำลังทำงาน คำสั่งวางแผนด้านล่างไม่มีผลภายนอก การส่งที่ผู้ใช้ยืนยันเป็นขั้นตอนแยกหลังบันทึก
+
+| งาน | คำสั่งและขอบเขต | การย้อนกลับและตรวจผล |
+|---|---|---|
+| เสียง | [planSound](../../src/models/soundPlan.ts) ตรวจอายุอินพุต สิทธิ์ ประเภทไฟล์ ความยาว และต้นทุน `sound.request` เก็บ ID, รุ่น, Prompt, เสียงต้นฉบับ, Comp และผู้พูดที่ใช้ตามชนิดงาน | `sound.place` เพิ่ม lane, Take เสียง หรือ Take ภาพสำหรับ Lip sync ตามผลลัพธ์ `sound.discard` เอารายการคำขอออก การตัดต่อไม่ลบไฟล์ออกจาก Library |
+| ความต่อเนื่อง | `direction.set` แก้ Story, Act, Beat ส่วน `scene.context` และ `bundle.context` แก้ระดับฉากกับช็อต [compileContinuation](../../src/models/continuity.ts) ตรวจเฟรม เวลา สิทธิ์ล็อก ค่าเทคนิคและข้อขัดแย้ง | `continuity.request` เก็บ PNG ที่ตรวจแล้วในรูป ID และเก็บคำสั่งก่อนส่ง `continuity.place` ตรวจต้นทางและช่องว่างซ้ำก่อนแทรกบน V1 `continuity.discard` ใช้กับแผนที่ยังไม่ได้วาง |
+| รับบท | [inspectProductionPackage](../../src/models/productionPackage.ts) ตรวจ schema และความสอดคล้องระหว่างตาราง [planProductionImport](../../src/models/scriptImport.ts) แสดงความต่าง การผูกเดิม และสื่อที่ขาด | `script.import` แก้ครั้งเดียวผ่าน `planSession` และ `applySession` ใช้ `applySession(current, plan, true)` ได้เมื่อยังตรงกับผลของแผน ไฟล์เดิมไม่เพิ่ม revision |
+| จัดบทเข้าฉาก | `script.relink` จับคู่ ID สื่อกับ Library ตามชนิด `script.beat`, `script.cue`, `script.bind`, `script.storyboard` ใช้เวลาหรือเป้าหมายที่ผู้กำกับเลือก | การรับบทใหม่ไม่แตะคลิปหรือ Take การอัปเดต Bundle เพิ่ม revision ของ Prompt และรักษาค่าที่แก้เองกับ Lock ถ้าสื่อต้นทางเปลี่ยนให้ Relink แล้วตรวจ Guide ใหม่ก่อนเปลี่ยนเป็น Reference |
+
+[sessionSubmit](../../src/models/sessionSubmit.ts) เทียบแผนกับฉากที่บันทึกสำเร็จก่อนส่งงาน ใช้ request ID เดียวกันตลอดคำขอ Kie กับประวัติผลลัพธ์ ใบรับคำขอ ElevenLabs ที่ server กันการส่งซ้ำแม้ Undo แล้ว แยกการเกิดค่าใช้จ่ายออกจากการแก้ timeline การลองด้วย CLI ภายนอก การจำกัดงบหลายงาน และการตรวจสถานะข้ามการเปิดโปรแกรมเต็มรูปแบบเป็นขอบเขต P6
+
+[shot-source](../../providers/production-export.ts) ใช้ Comp และกริดเวลาเดียวกับ export ตัดเฉพาะภาพช็อตเดียวเป็น MP4 ไร้เสียง หรือเสียงต้นฉบับของช็อตเป็น WAV หรือภาพแรก/สุดท้ายเป็น PNG 720p ไม่พ่วงเสียง Scene, Title, Overlay และ Transition ของช็อตข้างเคียง เก็บ PNG เป็นไฟล์ Library เมื่อยืนยันเท่านั้น ถ้าหยุดกลางทางอาจเหลือ PNG ให้ตรวจใน Library การเปิด Bridge กลับเข้า Shooting ใช้กรอบเวลาเจนและ Reference ที่ตรึงไว้ ส่วนความเร็วตอนวางคำนวณจากความยาวผลจริงเทียบจำนวนเฟรมว่าง
+
+ข้อมูลบทใช้ [schema v1](production-package.schema.json) และ [fixture สองภาษา](production-package.example.json) ที่คัดจาก PromptPrim ใน `docs/` (ไฟล์ต้นทางที่ commit `fcfbb33d`) ทำงานได้โดยไม่เปิดแอปต้นทาง รับต้นฉบับหนึ่งบทต่อ Sequence อ้างด้วย projectId, chapterId และ documentId แยก ID ภายในจาก shotId ภายนอก เก็บ sourceTextRange เป็นตำแหน่งตัวอักษรเท่านั้น สื่อที่ไม่มีไฟล์เป็น Missing ส่วนการอ้าง ID ที่ไม่ได้ประกาศหรือชนิดไม่ตรงจะไม่ผ่านการตรวจ ข้อความทุกช่องเป็นข้อมูลสำหรับผู้กำกับ ไม่มีการเรียกเครื่องมือ การเปิด URL หรือการเขียนกลับ PromptPrim จากเนื้อหาในไฟล์
+
 ## เสียงที่ได้ยินและไฟล์ส่งออก
 
 [sessionPlayback](../../src/models/sessionPlayback.ts) เลือกเสียงจากแต่ละ Comp และตัดช่วงตามขอบคลิปก่อน [compSequence](../../src/models/takeStack.ts) ขยายภาพ จึงไม่ทำซ้ำเสียงเมื่อภาพมีหลาย cut ข้อมูลที่คำนวณเป็นสำเนาสำหรับ Preview, Native mixer และ Export ไม่บันทึกทับต้นฉบับ เสียง Music เข้า bus ดนตรี Dialogue และ Voice เข้า bus เสียงพูด Foley, SFX และ Ambience แยกจากตัวกระตุ้น ducking
@@ -57,8 +74,23 @@ const undo = applySession(after, change, true);
 
 เสียงที่ไม่มีผู้พูดหรือยังไม่ยืนยันการใช้กับ provider จะได้สถานะ local guide ในการ bounce ทั้งไฟล์ ถ้ามีหลายตัวละครต้องยืนยันครบก่อนสร้าง Reference ใหม่ สถานะนี้กำกับเส้นทาง Bundle → Shooting ผู้ใช้ต้องตรวจสิทธิ์ของไฟล์ที่นำเข้าแยกหรือแนบผ่านช่องทางอื่นเอง
 
+## P6–P8 · CLI/Agent, Story Hierarchy และ Post Delivery
+
+| ระยะ | โมดูลและสัญญาข้อมูล | การตรวจและกู้คืน |
+|---|---|---|
+| P6 · CLI & Agent | [sessionAgent.ts](../../src/models/sessionAgent.ts), [agent-runtime.ts](../../providers/agent-runtime.ts), [mediakie-cli.ts](../../scripts/mediakie-cli.ts) ใช้ `schemaVersion: 1` ผ่าน `planSession`/`applySession` เดียวกับ UI แยกสิทธิ์ `read`, `plan`, `draft.edit`, `media.send`, `credits.spend`, `approved.edit`, `publish` | บันทึกประวัติ, idempotency, งานค้าง และงบใน `agent-ledger.json` นอก `production.json` พร้อม lock แบบ atomic กันงานแย่งงบ ปฏิเสธเมื่อไม่ทราบต้นทุนหรือ revision เปลี่ยน และห้าม retry งานสถานะ `dispatched`/`unknown` จนกว่าจะ reconcile |
+| P7 · Story & Compound | [storyHierarchy.ts](../../src/models/storyHierarchy.ts) และ [StoryAssembly.tsx](../../src/components/session/StoryAssembly.tsx) เก็บ `studio.story` (`StoryGraph` schema 1) ต่อยอด `savedSequences` รองรับระดับ `scene`, `compound`, `act`, `story`, `CompoundPlacement`, `renderInPlace` cache และ `breadcrumb` | ตรวจวงอ้างอิงใน `validateStoryGraph` แยกการแก้ต้นฉบับร่วมจาก `forkCompoundCopy` รองรับ nested trim, `unpackCompound`, `drillDownToShot`/`navigateUp` และ flatten บน rational fps (24 และ 30000/1001 fps) ที่ 48 kHz โดยไม่สะสมความคลาดเคลื่อน |
+| P8 · Mixing & Post Delivery | [postDelivery.ts](../../src/models/postDelivery.ts), [post-delivery.ts](../../providers/post-delivery.ts), [PostDeliveryPanel.tsx](../../src/components/session/PostDeliveryPanel.tsx) และปลายทาง `POST /api/projects/:projectId/sequence/post-delivery` | จัดเส้นทาง DX, FX, MX, M&E, `full-mix-pre-master` และ `full-mix-master` ที่ 48 kHz stereo จำนวน sample เท่ากันทุกไฟล์ ปิด Guide จาก Final แจ้งเตือนและกันเสียงกล้องที่ยังไม่แยกออกจาก M&E ส่งออก ZIP พกพาพร้อม `delivery-manifest.json` และ SHA-256 เปิดคืนในโปรเจกต์แยกโดยไม่พึ่ง path เดิม |
+
 ## การเปิดคืนและกู้ข้อมูล
 
 เก็บ snapshot ของ production.json ก่อนบันทึก Session ครั้งแรกใน `production.before-sessions.json` ภายในโฟลเดอร์โปรเจกต์ โดยคงไฟล์ก่อน Shooting ของระบบเดิม การเปิดคืนให้ปิดแอป สำรองทั้งโฟลเดอร์ แล้วทดสอบเปลี่ยนชื่อไฟล์สำรองเป็น production.json ในสำเนา การคืน metadata ต้องใช้ไฟล์สื่อเดิมประกอบด้วย
 
 การถอด media link มีผลต่อ draft ที่เลือก การลบไฟล์จริงต้องตรวจทุก sequence, เวอร์ชัน, source ของเสียงที่ bounce, Take ที่ยังไม่ใช้ และ snapshot เดิม ผู้ดูแล Cloud ใช้ Git เพื่อย้ายโค้ดและเอกสาร หากย้ายหนังที่ตัดไว้ให้ใช้ระบบ export โปรเจกต์พร้อมสื่อแยกต่างหาก
+
+
+### P7–P8 · การเล่นและส่งออก Story ซ้อน
+
+- เก็บโครงสร้างจริงใน `studio.story` และ Sequence ต้นทางใน `savedSequences` ตัวเล่นใช้ `storyPlayback(studio, assets)` เพื่ออ่านแคชของ placement ที่ยังตรงกับต้นทาง ส่วนการส่งออกใช้ `storyPlayback(studio)` เพื่ออ่าน Take และ Comp จากต้นทางเสมอ แผนส่งเสียงใช้ข้อมูล Guide เดิมสำหรับรายงานการตัดออก
+- Render in place ย้ายจุดเริ่มของ placement เป้าหมายมาเป็นศูนย์ในสำเนาชั่วคราว รักษาช่วง trim ตาม fps ลูก สร้าง MP4 เมื่อมีภาพหรือ WAV เมื่อมีเฉพาะเสียง ตรวจ revision ก่อนบันทึกและระบุ `playbackFps` ใน cache ถ้าไม่มีฟิลด์นี้ตัวเล่นจะข้ามแคชเดิม
+- ZIP เก็บโครงสร้างที่แก้ต่อได้ ส่วนภาพและเสียงที่รวมทุก Scene แล้วใช้เฉพาะตอนเรนเดอร์ การเปลี่ยน Sequence เพื่อเปิด Shot ส่ง ID ที่ต้องเลือกให้ Editor ตัวใหม่หลัง mount

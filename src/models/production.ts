@@ -1,4 +1,5 @@
 import {validSession} from './sessionValidation';
+import {validateStoryGraph} from './storyHierarchy';
 import {SUPPORTED_FPS} from './timebase';
 import {validPlan} from './shooting';
 import {type ProductionStudio, type ProductionAsset, AUDIO_EQ_PRESETS, CLIP_MOTIONS, CLIP_TRANSITIONS, MARKER_COLORS, SHEET_KINDS, TITLE_STYLES, studioAssetIds} from './assets';
@@ -254,6 +255,7 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
   if (s.shots.some(shot => shot.storyboardAssetId && assets.find(a => a.id === shot.storyboardAssetId)?.kind !== 'image')) fail();
   if (s.shots.some(shot => shot.approvedAssetId && assets.find(a => a.id === shot.approvedAssetId)?.kind === 'audio')) fail();
   if (s.shots.some(shot => shot.inheritReferences!==undefined&&typeof shot.inheritReferences!=='boolean' || shot.takeNotes && (typeof shot.takeNotes!=='object'||Array.isArray(shot.takeNotes)||Object.keys(shot.takeNotes).length>1000||Object.entries(shot.takeNotes).some(([id,note])=>!assets.some(a=>a.id===id)||!text(note,2000))))) fail();
+  if (s.story !== undefined) validateStoryGraph(s, assets);
 }
 
 export function selectedReferenceSheets(studio:ProductionStudio,shot:ProductionStudio['shots'][number]){

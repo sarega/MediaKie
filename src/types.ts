@@ -1705,4 +1705,5 @@ export interface GenerationLog {
   error?: string;
   type: 'image' | 'video' | 'audio' | 'text' | 'archive';
   lastFrameUrl?: string;
+  stemKinds?: string[];
 }

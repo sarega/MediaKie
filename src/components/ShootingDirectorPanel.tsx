@@ -47,6 +47,7 @@ type Props = {
   onGenerate?: (prompt: string, image?: string, video?: string, params?: Record<string, any>) => Promise<void>;
   selectedGap?: TimelineGap | null;
   v1GapsCount?: number;
+  onContinuity?: () => void;
   onClearGap?: () => void;
   aiGenJobs?: TimelineGenJob[];
   onSubmitGapJob?: (job: TimelineGenJob, prompt: string, params: Record<string, any>) => Promise<void>;
@@ -71,7 +72,7 @@ export function ShootingDirectorPanel({
   onGenerate,
   selectedGap,
   v1GapsCount = 0,
-  onClearGap,
+  onClearGap, onContinuity,
   aiGenJobs = [],
   onSubmitGapJob,
   onInsertGapJob,
@@ -795,7 +796,7 @@ export function ShootingDirectorPanel({
           sequence={sequence}
           playhead={frame / plan.fps}
           selectedGap={selectedGap}
-          onClearGap={onClearGap}
+          onClearGap={onClearGap} onContinuity={onContinuity}
           jobs={aiGenJobs}
           canGenerate={Boolean(onGenerate)}
           onSubmitJob={onSubmitGapJob}

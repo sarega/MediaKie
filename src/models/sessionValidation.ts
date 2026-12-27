@@ -1,3 +1,5 @@
+import { validScriptDocument, validBinding, validScriptTarget, validScriptLine } from './scriptImport';
+import { soundModels } from './shootingModels';
 import type { ProductionAsset, ProductionSequence, SequenceAudio } from './assets';
 import { AUDIO_EQ_PRESETS } from './assets';
 import { clipSpeed } from './sequence';
@@ -44,8 +46,92 @@ export function validSession(
       scene.schema !== 1 ||
       !id(scene.id) ||
       !direction(scene.context) ||
+      (scene.script !== undefined && !validScriptDocument(scene.script, media)) ||
+      (scene.story !== undefined && !direction(scene.story)) ||
+      (scene.act !== undefined && !direction(scene.act)) ||
+      (scene.continuity !== undefined &&
+        (!list(scene.continuity, 500) ||
+          !scene.continuity.every(
+            (r) =>
+              id(r.leftId) &&
+              typeof r.bridge === 'boolean' &&
+              id(r.modelId) &&
+              within(r.seconds, 1, 60) &&
+              tick(r.startFrame) &&
+              tick(r.endFrame) &&
+              r.startFrame < r.endFrame &&
+              within(r.credits, 0, 1e7) &&
+              text(r.contextStamp, 1000000) &&
+              direction(r.context) &&
+              direction(r.origins) &&
+              text(r.prompt, 50000) &&
+              text(r.direction, 50000) &&
+              Array.isArray(r.edges) &&
+              r.edges.length === (r.bridge ? 2 : 1) &&
+              r.edges.every(
+                (e) =>
+                  e &&
+                  id(e.id) &&
+                  optionalId(e.takeId) &&
+                  media.has(e.assetId) &&
+                  within(e.sourceTime, 0, 14400) &&
+                  text(e.picture, 1000000),
+              ) &&
+              Array.isArray(r.frameIds) &&
+              r.edges.length === r.frameIds.length &&
+              r.frameIds.every((v) => media.get(v)?.kind === 'image') &&
+              Array.isArray(r.cues) &&
+              r.cues.length <= 1000 &&
+              r.cues.every((c) => c && text(c.id, 401) && !!c.id && text(c.stamp, 1000000)) &&
+              r.choices &&
+              typeof r.choices === 'object' &&
+              !Array.isArray(r.choices) &&
+              Object.entries(r.choices).every(
+                ([k, v]) =>
+                  contextKeys.includes(k as keyof Direction) &&
+                  v &&
+                  ['inherit', 'override', 'lock', 'exclude'].includes(v.use) &&
+                  (v.value === undefined || text(v.value, 1000)),
+              ) &&
+              r.params &&
+              typeof r.params === 'object' &&
+              !Array.isArray(r.params) &&
+              Object.values(r.params).every((v) => text(v, 10000) || typeof v === 'boolean' || Number.isFinite(v)),
+          ))) ||
+      (scene.soundRequests !== undefined &&
+        (!list(scene.soundRequests, 500) ||
+          !scene.soundRequests.every(
+            (r) =>
+              (r.script === undefined || validScriptLine(r.script)) &&
+              Object.hasOwn(soundModels, r.mode) &&
+              r.model === soundModels[r.mode].model &&
+              /^[a-zA-Z0-9_-]{1,100}$/.test(r.id) &&
+              tick(r.offset) &&
+              optionalId(r.audioId) &&
+              optionalId(r.clipId) &&
+              optionalId(r.speakerId) &&
+              optionalId(r.sourceId) &&
+              (!r.sourceId || (media.get(r.sourceId)?.kind === 'audio' && r.sourceIds?.includes(r.sourceId))) &&
+              within(r.duration, 0, 14400) &&
+              text(r.text, 5000) &&
+              text(r.cost, 200) &&
+              text(r.voice, 100) &&
+              departments.includes(r.department) &&
+              [r.picture, r.cue, r.profile].every((v) => v === undefined || text(v, 1000000)) &&
+              Array.isArray(r.sourceIds) &&
+              r.sourceIds.length <= 601 &&
+              r.sourceIds.every((id) => media.has(id)),
+          ))) ||
       !list(scene.beats, 1000) ||
-      !scene.beats.every((b) => span(b) && text(b.label, 200) && b.label.trim() && text(b.intent)) ||
+      !scene.beats.every(
+        (b) =>
+          (b.script === undefined || validScriptTarget(b.script)) &&
+          span(b) &&
+          text(b.label, 200) &&
+          b.label.trim() &&
+          text(b.intent) &&
+          (b.context === undefined || direction(b.context)),
+      ) ||
       !list(scene.voices, 16) ||
       new Set(scene.voices.map((v) => v.track)).size !== scene.voices.length ||
       !scene.voices.every(
@@ -79,6 +165,7 @@ export function validSession(
     if (
       !c ||
       !id(c.id) ||
+      (c.script !== undefined && !validScriptLine(c.script)) ||
       !optionalId(c.speakerId) ||
       !optionalId(c.beatId) ||
       !departments.includes(c.department) ||
@@ -138,7 +225,17 @@ export function validSession(
     if (
       !b ||
       !direction(b.context) ||
+      (b.script !== undefined && (!validBinding(b.script) || !direction(b.script.context))) ||
       !optionalId(b.beatId) ||
+      !optionalId(b.continuationId) ||
+      (b.frameIds !== undefined &&
+        (!Array.isArray(b.frameIds) ||
+          b.frameIds.length > 2 ||
+          !b.frameIds.every((x) => media.get(x)?.kind === 'image'))) ||
+      [b.lockedContext, b.excludedContext].some(
+        (keys) => keys !== undefined && (!Array.isArray(keys) || !keys.every((k) => contextKeys.includes(k))),
+      ) ||
+      b.lockedContext?.some((k) => !b.context[k] || b.excludedContext?.includes(k)) ||
       typeof b.muteOriginal !== 'boolean' ||
       !list(b.media) ||
       !list(b.prompts, 100) ||
@@ -162,6 +259,8 @@ export function validSession(
           (r.localOnly && m.role === 'Reference') ||
           !Array.isArray(r.cueIds) ||
           !r.cueIds.every(id) ||
+          (r.cueVersions !== undefined &&
+            (!Array.isArray(r.cueVersions) || !r.cueVersions.every((s) => text(s, 1000000)))) ||
           !Array.isArray(r.sources) ||
           !r.sources.every((s) => media.get(s)?.kind === 'audio'))
       )
@@ -172,7 +271,8 @@ export function validSession(
         return false;
       const seen = new Set<string>();
       for (const r of p.revisions) {
-        if (!text(r.text, 50000) || !r.text.trim() || (r.parentId !== undefined && !seen.has(r.parentId))) return false;
+        if (!text(r.text, 50000) || !r.text.trim() || (r.parentId !== undefined && !seen.has(r.parentId)))
+          return false;
         seen.add(r.id);
       }
     }

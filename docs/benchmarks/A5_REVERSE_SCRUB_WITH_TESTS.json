@@ -1,0 +1,285 @@
+{
+  "step": "scrub playhead-handle lostpointercapture",
+  "samples": {},
+  "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+  "error": "",
+  "done": true,
+  "summary": {
+    "runs": [
+      {
+        "part": "ruler",
+        "start": 5,
+        "end": 11,
+        "finish": "pointerup",
+        "snap": true,
+        "heldAtCut": 0,
+        "moves": 119,
+        "maxInputGapMs": 38,
+        "statusSamples": 12,
+        "maxStatusGapMs": 536,
+        "gapAt": 10.5,
+        "releaseMs": 28
+      },
+      {
+        "part": "playhead-handle",
+        "start": 11,
+        "end": 5,
+        "finish": "pointerup",
+        "snap": true,
+        "heldAtCut": 0,
+        "moves": 119,
+        "maxInputGapMs": 33,
+        "statusSamples": 102,
+        "maxStatusGapMs": 236,
+        "gapAt": 10.3,
+        "releaseMs": 104
+      },
+      {
+        "part": "playhead-line",
+        "start": 18,
+        "end": 12,
+        "finish": "pointercancel",
+        "snap": true,
+        "heldAtCut": 19,
+        "moves": 102,
+        "maxInputGapMs": 315,
+        "statusSamples": 83,
+        "maxStatusGapMs": 305,
+        "gapAt": 14.5,
+        "releaseMs": 39
+      },
+      {
+        "part": "playhead-line",
+        "start": 18,
+        "end": 12,
+        "finish": "pointerup",
+        "snap": false,
+        "heldAtCut": 0,
+        "moves": 117,
+        "maxInputGapMs": 33,
+        "statusSamples": 106,
+        "maxStatusGapMs": 241,
+        "gapAt": 17.3,
+        "releaseMs": 22
+      },
+      {
+        "part": "playhead-handle",
+        "start": 12,
+        "end": 6,
+        "finish": "lostpointercapture",
+        "snap": true,
+        "heldAtCut": 0,
+        "moves": 120,
+        "maxInputGapMs": 17,
+        "statusSamples": 106,
+        "maxStatusGapMs": 240,
+        "gapAt": 11.266666666666667,
+        "releaseMs": 11
+      }
+    ],
+    "changes": 0,
+    "previewJobs": 0,
+    "resumed": true
+  },
+  "nativeFrames": {
+    "direct": [
+      {
+        "frames": 90,
+        "cached": 0,
+        "releaseMs": 4,
+        "start": 29,
+        "maxGapMs": 38,
+        "continuousDrag": false,
+        "step": 1,
+        "requests": 90,
+        "hz": 30
+      },
+      {
+        "frames": 85,
+        "cached": 80,
+        "releaseMs": 48,
+        "start": 119,
+        "maxGapMs": 76,
+        "continuousDrag": false,
+        "step": -1,
+        "requests": 90,
+        "hz": 30
+      },
+      {
+        "frames": 120,
+        "cached": 0,
+        "releaseMs": 2,
+        "start": 64,
+        "maxGapMs": 23,
+        "continuousDrag": false,
+        "step": 2,
+        "requests": 120,
+        "hz": 60
+      },
+      {
+        "frames": 94,
+        "cached": 92,
+        "releaseMs": 95,
+        "start": 304,
+        "maxGapMs": 152,
+        "continuousDrag": false,
+        "step": -2,
+        "requests": 120,
+        "hz": 60
+      },
+      {
+        "frames": 120,
+        "cached": 0,
+        "releaseMs": null,
+        "start": 90,
+        "maxGapMs": 23,
+        "continuousDrag": true,
+        "step": 2,
+        "requests": 120,
+        "hz": 60
+      },
+      {
+        "frames": 119,
+        "cached": 119,
+        "releaseMs": 9,
+        "start": 330,
+        "maxGapMs": 34,
+        "continuousDrag": true,
+        "step": -2,
+        "requests": 120,
+        "hz": 60
+      }
+    ],
+    "cuts": [
+      {
+        "frames": 85,
+        "cached": 84,
+        "releaseMs": 56,
+        "start": 165,
+        "maxGapMs": 196,
+        "continuousDrag": false,
+        "step": -1,
+        "requests": 90,
+        "hz": 30
+      }
+    ],
+    "proxy": [
+      {
+        "frames": 85,
+        "cached": 84,
+        "releaseMs": 115,
+        "start": 165,
+        "maxGapMs": 198,
+        "continuousDrag": false,
+        "step": -1,
+        "requests": 90,
+        "hz": 30
+      }
+    ],
+    "mixed": [
+      {
+        "frames": 87,
+        "cached": 86,
+        "releaseMs": 57,
+        "start": 165,
+        "maxGapMs": 103,
+        "continuousDrag": false,
+        "step": -1,
+        "requests": 90,
+        "hz": 30
+      }
+    ],
+    "fractional": [
+      {
+        "frames": 83,
+        "cached": 82,
+        "releaseMs": 113,
+        "start": 2805,
+        "maxGapMs": 176,
+        "continuousDrag": false,
+        "step": -1,
+        "requests": 90,
+        "hz": 30
+      }
+    ],
+    "vfr": [
+      {
+        "frames": 72,
+        "cached": 69,
+        "releaseMs": 91,
+        "start": 165,
+        "maxGapMs": 117,
+        "continuousDrag": false,
+        "step": -1,
+        "requests": 90,
+        "hz": 30
+      }
+    ],
+    "uhd": [
+      {
+        "frames": 86,
+        "cached": 86,
+        "releaseMs": 493,
+        "start": 330,
+        "maxGapMs": 371,
+        "continuousDrag": false,
+        "step": -2,
+        "requests": 120,
+        "hz": 60
+      },
+      {
+        "frames": 90,
+        "cached": 0,
+        "releaseMs": null,
+        "start": 240,
+        "maxGapMs": 91,
+        "continuousDrag": true,
+        "step": 1,
+        "requests": 90,
+        "hz": 30
+      },
+      {
+        "frames": 90,
+        "cached": 90,
+        "releaseMs": 33,
+        "start": 330,
+        "maxGapMs": 35,
+        "continuousDrag": true,
+        "step": -1,
+        "requests": 90,
+        "hz": 30
+      },
+      {
+        "frames": 113,
+        "cached": 0,
+        "releaseMs": null,
+        "start": 90,
+        "maxGapMs": 37,
+        "continuousDrag": true,
+        "step": 2,
+        "requests": 120,
+        "hz": 60
+      },
+      {
+        "frames": 117,
+        "cached": 117,
+        "releaseMs": 497,
+        "start": 330,
+        "maxGapMs": 34,
+        "continuousDrag": true,
+        "step": -2,
+        "requests": 120,
+        "hz": 60
+      }
+    ]
+  },
+  "host": {
+    "os": [
+      "darwin",
+      "24.6.0",
+      "arm64"
+    ],
+    "cpu": "Apple M1",
+    "memory": 8589934592
+  }
+}

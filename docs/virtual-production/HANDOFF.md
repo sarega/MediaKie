@@ -1,12 +1,19 @@
-# รับช่วง MediaKie บน Cloud
+# รับช่วง MediaKie · Virtual Movie Production
 
-อัปเดต 27 ธันวาคม 2026 · ฐาน v2.57.0 ที่ 5d4401c · P0–P2 อยู่ใน 9fa8d6a · งานถัดไป **P3.1 ตรวจความสามารถของโมเดลเสียง** ควบคู่กับการให้ผู้กำกับลองฉากจริง
+อัปเดต 28 ธันวาคม 2026 · v2.58.0 · P0–P2 อยู่ใน 9fa8d6a · **P3–P8 และการแก้ Story รวมใน v2.58.0** · งานถัดไปคือการทดลองใช้งานจริงโดยผู้กำกับและการประเมินผู้ให้บริการจริงตามงบ
 
-[เป้าหมาย](PRD.md) · [ลำดับงาน](ROADMAP.md) · [ข้อมูลและคำสั่ง](ARCHITECTURE.md) · [วิธีทดลอง](PILOT.md) · [หลักฐานและข้อจำกัด](LOG.md)
+[เป้าหมาย](PRD.md) · [ลำดับงาน](ROADMAP.md) · [ข้อมูลและคำสั่ง](ARCHITECTURE.md) · [วิธีทดลอง](PILOT.md) · [หลักฐานและข้อจำกัด](LOG.md) · [โมเดลเสียงและสิทธิ์](SOUND_MODELS.md)
+
+## ทดลอง Story และส่งออกหลังแก้ 28 ธันวาคม 2026
+
+1. ทำ Scene สองฉากยาวฉากละ 4 วินาที ใส่ภาพและเสียงที่แยกออกจากกันได้ สร้าง Act เปล่าแล้วเพิ่มทั้งสองฉากใน Story → Add compound จากนั้นวาง Act ลงใน Story เปล่า
+2. กด Play ผ่านรอยต่อ ลากย้อนแล้วเปิด Story → Open Shot Bundle ตรวจชื่อคลิปและกด Story → Back up กลับทีละระดับ ตำแหน่ง Playhead ของ Sequence ที่เคยเปิดจะจำไว้ระหว่างใช้งาน Editor รอบนั้น
+3. ที่ Act กด Render in place ของฉากที่สอง ตรวจว่าไฟล์ยาว 4 วินาที จากนั้นเปลี่ยนช็อตต้นทาง กลับมาตรวจ Cache Outdated และกด Re-render cache แคชเก่าที่สร้างก่อนการแก้นี้ต้องเรนเดอร์ใหม่จึงจะใช้เล่นได้
+4. ใช้ Export MP4 สำหรับภาพยนตร์ และ Delivery สำหรับ ZIP พร้อม stems ตรวจว่าทั้งคู่ยาว 8 วินาที เปิด archive แยกจากต้นทางแล้วตรวจว่าแต่ละฉากปรากฏครั้งเดียว
 
 ## เริ่มใน checkout ใหม่
 
-ใช้ repo `sarega/MediaKie` สาขา `main` เปิด [AGENTS.md](../../AGENTS.md) และเช็ก HEAD ล่าสุด Cloud ไม่จำเป็นต้องมี PromptPrim, Tauri, API key หรือไฟล์ของเครื่องผู้กำกับเพื่อรันทดสอบ P0–P2 การตรวจเสียงต้องใช้ FFmpeg และ FFprobe ส่วนการตรวจหน้าจอต้องใช้ Chrome หรือ Chromium ซึ่งกำหนดผ่าน CHROME_BIN ได้
+ใช้ repo `sarega/MediaKie` สาขา `main` เปิด [AGENTS.md](../../AGENTS.md) และเช็ก HEAD ล่าสุด ไม่จำเป็นต้องเปิด PromptPrim หรือตั้ง API key สำหรับชุดทดสอบ P0–P5 การตรวจเสียงต้องใช้ FFmpeg และ FFprobe ส่วนการตรวจหน้าจอต้องใช้ Chrome หรือ Chromium ซึ่งกำหนดผ่าน CHROME_BIN ได้
 
 ```sh
 git status --short --branch
@@ -18,7 +25,7 @@ npm run check:sessions
 npm run build
 ```
 
-ผลแรกที่ควรเห็นคือ `Production sessions passed` และ `Radio Play and export passed` ใช้ Node 24 ในเครื่องที่ทดสอบ ถ้าจะเปิดใช้งานให้เริ่มด้วย `npm run dev` หรือ `npm start` หลัง build เพราะการฟัง Radio Play และการส่งออกต้องใช้ server ของ MediaKie
+ผลของ check:sessions ควรรวม `Script passed`, `Continuity passed`, `Sound plans passed`, `Production sessions passed`, `Boundary PNGs passed` และ `Radio Play and export passed` บน macOS ที่มีเสียงระบบจะได้ตรวจไฟล์ไกด์จริงเพิ่มด้วย ใช้ Node 24 ในเครื่องที่ทดสอบ ถ้าจะเปิดใช้งานให้เริ่มด้วย `npm run dev` หรือ `npm start` หลัง build เพราะการฟัง Radio Play และการส่งออกต้องใช้ server ของ MediaKie
 
 | งานที่แก้ | ชุดตรวจเพิ่ม |
 |---|---|
@@ -42,21 +49,62 @@ Git ส่งต่อ source, วิธีสร้างสื่อทดส�
 8. เลือก **Audio → Scene dialogue → shot** หรือ **Radio Play → Send dialogue to a shot** ระบุช่วงและ handles แล้ว **Bounce to Bundle** ตรวจว่า WAV เป็น Guide หรือ Reference ตามสิทธิ์และเปิด **To Shooting** เพื่อปรับสำเนาก่อนเจน การเปิดหน้าจอไม่เสียเครดิต
 9. เมื่อกลับ Editing ให้ลอง Split, Trim, Speed และ **Unpack sound** แล้ว Undo/Redo บันทึกและเปิดใหม่ ทดสอบด้วยสำเนาก่อนใช้งานโปรเจกต์จริง การ Restore เวอร์ชันที่มีเสียงหลัง Unpack จะยังเก็บแทร็ก Scene ที่คลายออกมาแล้ว ให้ตรวจการเปิดเสียงทั้งสองทางก่อนมิกซ์
 
-## งานค้างและเกณฑ์ส่งต่อ
+## ลองงาน P3–P5 ในเครื่อง
 
-- P2 การรับรองเชิงสร้างสรรค์ต้องใช้เสียงคนจริงที่ได้รับอนุญาตและการฟังแบบปิดชื่อวิธีผลิตตาม [Pilot](PILOT.md) การทดสอบโทนเสียงยืนยันเวลา การเลือกช่วงและการแยกเสียงเท่านั้น
-- P3.1 สำรวจ Voice Guide, TTS ภาษาไทย, speech-to-speech, lip sync, video-to-audio และ stem separation จากเอกสารผู้ให้บริการ ระบุวัน รุ่น อินพุต ความยาว การรับไฟล์ ราคา ข้อจำกัดและสิทธิ์ แยกโมเดลทำเสียงประกอบวิดีโอออกจากโมเดลสร้าง dialogue และรุ่นที่แยก stem จริง
-- P4 ต่อบริบทข้ามช็อตและ Fit the Gap, P5 แลก ProductionPackage กับ PromptPrim, P6 เปิด CLI/Agent ผ่านคำสั่งภายใน, P7–P8 ประกอบงานยาวและส่งแยก stem ดูรายละเอียดใน [ROADMAP](ROADMAP.md) ใช้ลำดับนี้แทนแผนก่อนวันที่ปรับ PRD 0.2
+เริ่มใน Video Editor ของโปรเจกต์ทดสอบใหม่ บน Mac เปิด `src-tauri/target/release/bundle/macos/Kai Media Studio.app` จาก checkout ที่ build แล้ว หรือใช้ `npm run dev` ตัวที่ติดตั้งใน Applications ยังเป็นรุ่นเดิม
 
-## Prompt สำหรับ Codex Cloud
+### จากบทไปหาเสียงและภาพ
+
+1. เปิด **Script → Manual** แล้วป้อนหนึ่งช็อตต่อบรรทัด เช่น `มายา | ฝนหยุดหรือยัง | เธอหันมองหน้าต่าง` หรือเริ่มจาก **Script → PromptPrim → Choose package…** เลือก [ตัวอย่างสองภาษา](production-package.example.json) ไฟล์นี้มีข้อมูลอ้างอิงแต่ไม่มีไฟล์เสียงจริง
+2. เปิด **Inspect script** สำหรับบทที่พิมพ์เอง หรือดู preview หลังเลือก JSON ตรวจ Shot ที่เปลี่ยน รายการที่หาย และลิงก์ไป Bundle เดิม กรณีแตกหรือรวม Shot ให้เลือกคู่ที่ต้องการสืบ ID หรือเก็บแยกแล้วผูกเองทีละ Bundle ระบบเสนอคู่ตามย่อหน้าต้นทางและรับการโยก ID แบบหนึ่งต่อหนึ่งเท่านั้น กด **Accept script revision** เพื่อนำเข้าครั้งเดียว
+3. ใน **References** จับคู่ไฟล์ Missing กับ Asset ชนิดเดียวกันใน Library หลังตรวจ ID และเนื้อหาแล้ว ไฟล์ที่จับคู่จะเข้าช็อตเป็น Guide จนเปลี่ยน Role เอง ถ้าลองนำเข้าซ้ำ ระบบควรแจ้ง **Already imported** การแก้บทภายนอกยังไม่เปลี่ยนคลิปในฉาก
+4. เลือกช็อตที่มี Dialogue หรือ Narration แล้วเปิด **Generate sound** หรือเข้า **Radio Play → Cues → Generate sound** เลือก **Voice guide** และเสียงไทยที่ติดตั้งใน macOS ตรวจข้อความใน **Review sound request → Make guide** ฟังแล้วเลือก **Add as guide** หากใช้ไฟล์ที่มีอยู่ให้สร้างผู้พูดใน Radio Play → Voices แล้วระบุเวลาและผู้พูดเองที่ **Use a Library recording**
+5. ตรวจเวลาแล้วกด **Create Beat at range** เลือกภาพนิ่งหรือวิดีโอแล้วกด **Place new Bundle** หรือเลือกคลิปที่มี Bundle แล้วกด **Link selected Bundle** เปิด **Use script direction** เมื่อต้องการเติมบริบทจากบท หลังรับบทใหม่ใช้ **Update selected Bundle** เพื่อดึง revision เพิ่มเข้ามา ดูประวัติใน Prompts ก่อนส่งต่อไป Shooting
+6. เปิด **Bundle → Audio → Generate sound** เพื่อทำเสียงเฉพาะช็อต เลือกเพิ่มเป็น lane หรือเป็น Take ทางเลือกของเสียงที่มีอยู่ แยกผลลัพธ์หลายไฟล์ไป Dialogue, SFX, Music แล้วฟังเทียบกับเสียงต้นฉบับ ปิด Original audio ถ้าไม่ต้องการให้ดังซ้อน อ่าน [ข้อจำกัดรายโมเดล](SOUND_MODELS.md) ก่อนยืนยันส่งออกไปภายนอก
+
+### ต่อช็อตและปิดช่องว่าง
+
+1. ใส่ค่าเริ่มต้น Story, Act และ Scene ใน Radio Play → Context ใส่ค่าของ Beat และเลือก Override, Lock หรือ Exclude ที่ Bundle ตรวจว่าค่าที่ต้องคงที่ข้าม Take ถูกล็อกไว้
+2. เลือกคลิปบน V1 แล้วเปิด **Bundle → Continue Shot / Fit the Gap** เลือก Continue สำหรับต่อท้าย หรือ Fit the Gap เมื่อมีที่ว่างระหว่างคลิปจริง หยุดแก้ก่อนหากการวางจะดันคลิปถัดไป
+3. ตรวจภาพปลายซ้ายและต้นขวา เลือกค่าที่ขัดกัน เช่น แสงอุ่นกับแสงเย็น ฟังเสียงรอบรอยตัดด้วย **Listen across cut** เมื่อมี cue การฟังนี้ไม่แนบเสียงไปกับโมเดลภาพ
+4. กรอกคำกำกับ เลือกโมเดลที่รองรับภาพขอบ กด **Review frames & prompt** แล้วตรวจภาพ คำสั่ง ระยะเวลาและราคา หยุดตรงนี้ได้โดยไม่ส่งงานภายนอก หากอนุมัติแล้วจึงยืนยันการส่ง รอผลและตรวจความเร็วที่ใช้ปรับให้พอดี กด **Place muted Bundle** ช็อตเชื่อมอยู่แยกบน V1 คงเสียงเดิมของ Scene และเปิดถ่ายซ้ำใน Shooting ได้
+5. ถ้าเห็น Outdated ให้ตรวจ revision ของบท เสียง ประวัติคำขอ Comp และตำแหน่งขอบเดิมก่อน เริ่มแผนใหม่เมื่อพร้อม ระบบไม่สร้างผลซ้ำเอง หากคำขอขาดการตอบกลับ ให้ดู Activity, Library และประวัติผู้ให้บริการก่อนส่งอีกครั้ง
+
+## ขอบเขตที่ยังต้องตรวจ
+
+- P2–P4 ยังต้องตรวจคุณภาพการแสดงจริง ภาษาไทย เสียงรั่ว ความเป็นธรรมชาติของรอยเชื่อม และค่าใช้จ่ายด้วยสื่อที่ได้รับสิทธิ์ตาม [Pilot](PILOT.md) การสร้าง WAV จริงในเครื่องและ mock เป็นหลักฐานด้านเวลาและการทำงานของระบบ
+- P5 รับไฟล์ทางเดียว หนึ่งแหล่งบทต่อ Sequence ไม่เขียนกลับไปยัง PromptPrim เริ่ม Sequence ใหม่เมื่อเปลี่ยนเอกสารหรือเปลี่ยนจาก Manual เป็น PromptPrim หากแก้ฉากเดียวกันคนละหน้าต่าง ระบบเก็บ draft และหยุดการบันทึกทับ ให้ตรวจความต่างก่อนกด Reload
+- งานถัดไปตาม [Roadmap](ROADMAP.md) คือให้ผู้กำกับทดลองใช้งานจริงครบเส้นทาง P3–P8 ด้วยสำเนาโปรเจกต์ และประเมินคุณภาพเสียงไทย/Lip Sync/Bridge/Stems บนผู้ให้บริการจริงตามงบใน [PILOT.md](PILOT.md) และ [SOUND_MODELS.md](SOUND_MODELS.md) รวมถึงทดสอบเชื่อม `codex` CLI เมื่อติดตั้งในเครื่อง
+
+## ตัวอย่างคำสั่ง CLI (P6) ที่ทดสอบแล้ว
+
+```sh
+# 1) อ่านสถานะโปรเจกต์และ Sequence (read-only)
+npm run cli -- inspect --project-dir /path/to/project
+
+# 2) ตรวจสอบความถูกต้องของ production.json และไฟล์ PromptPrim v1
+npm run cli -- validate --project-dir /path/to/project --package docs/virtual-production/production-package.example.json
+
+# 3) วางแผนแบบ dry-run "ทำเฉพาะเสียงไกด์และ Animatic" (ไม่เขียนไฟล์ ไม่เรียก provider)
+npm run cli -- plan --project-dir /path/to/project --intent guide-and-animatic --package docs/virtual-production/production-package.example.json --still still --guide-audio guide --actor director-cli --save
+
+# 4) วางแผนเลื่อน Speaker B เพิ่ม 0.5 วินาที (+24,000 samples ที่ 48 kHz) โดยคง A และภาพ
+npm run cli -- plan --project-dir /path/to/project --intent pause-speaker --speaker B --delta-samples 24000 --cue-index 0 --actor director-cli --save
+
+# 5) ยืนยันใช้แผน (ต้องระบุ planId, planHash, baseRevision, idempotencyKey และสิทธิ์)
+npm run cli -- apply --project-dir /path/to/project --plan <planId> --approve <planHash> --base-revision <rev> --idempotency-key <unique-key> --actor director-cli --permissions read,plan,draft.edit
+
+# 6) ย้อนกลับชุดคำสั่งที่เพิ่ง apply และตรวจสถานะงานค้าง/กู้คืน
+npm run cli -- undo --project-dir /path/to/project --apply <applyId> --actor director-cli --permissions read,plan,draft.edit
+npm run cli -- status --project-dir /path/to/project
+npm run cli -- recover --project-dir /path/to/project --reconcile <jobId> --outcome failed
+```
+
+## Prompt สำหรับรับช่วงรอบถัดไป (Pilot & Release Prep)
 
 ```text
-ทำงานใน repo MediaKie บน main ล่าสุด ตรวจ git status และ git log ก่อน
-อ่าน AGENTS.md และ docs/virtual-production/HANDOFF.md, LOG.md, ARCHITECTURE.md และ ROADMAP.md
-เริ่มจาก npm ci และ npm run check:sessions ถ้าขาด FFmpeg ให้ตรวจ environment ก่อนสรุปว่าเป็นบั๊ก
-รักษา P0–P2 และการอ่านงาน v2.57.0 โดยเฉพาะเสียง Scene ข้าม cut, การป้องกันสื่อทุก version และ Guide ที่ห้ามหลุดเข้า Final
-งานต่อไป P3.1 ตรวจโมเดลเสียงจากเอกสารจริง ทำตาราง capability และเสนอการทดสอบแบบ mock
-ถ้าไม่มีเครือข่ายให้แยกรายการที่ยังยืนยันไม่ได้ ระบุแหล่งและวันที่สำหรับสิ่งที่ยืนยันได้
-ยังไม่มีการอนุมัติค่าใช้จ่ายหรือให้ส่งไฟล์ผู้กำกับไปบริการภายนอกในงานสำรวจนี้
-รักษางานผู้อื่น บันทึกการตัดสินใจ คำสั่ง ผลจริง สิ่งที่ยังไม่ได้พิสูจน์ และจุดรับช่วงใหม่ใน LOG และ HANDOFF
+ทำงานใน MediaKie จากรุ่น v2.58.0 ซึ่งรวม P3–P8 แล้ว
+ตรวจ git status, git diff --stat และอ่าน docs/virtual-production/LOG.md และ HANDOFF.md
+รัน npm run lint, npm run check:sessions และ node --import tsx scripts/check-vp-e2e.ts เพื่อยืนยันสถานะ
+หากผู้กำกับพร้อมทดสอบจริง ให้ใช้สำเนาโปรเจกต์ตาม PILOT.md และ SOUND_MODELS.md
 ```

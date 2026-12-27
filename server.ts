@@ -1010,6 +1010,7 @@ async function startServer() {
     }
   });
 
+  app.post('/api/uploads/sound/:kind',happyWanUpload(providerService.kieKey,'sound'));
   app.post('/api/uploads/happywan/:kind',happyWanUpload(providerService.kieKey));
   app.post('/api/uploads/pixverse7/:kind',happyWanUpload(providerService.kieKey,'pixverse7'));
   app.post('/api/uploads/seed3d/:kind',happyWanUpload(providerService.kieKey,'seed3d'));

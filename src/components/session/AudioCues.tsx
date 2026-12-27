@@ -1,3 +1,4 @@
+import { lineChanged } from '../../models/scriptImport';
 import React, { useState } from 'react';
 import type { SequenceAudio } from '../../models/assets';
 import { activeComp } from '../../models/takeStack';
@@ -284,7 +285,16 @@ function Comp({ a, clipId }: { a: SequenceAudio; clipId?: string }) {
   );
 }
 
-export function CueEditor({ a, clipId, back }: { key?: string; a: SequenceAudio; clipId?: string; back: () => void }) {
+export function CueEditor({
+  a,
+  clipId,
+  back,
+}: {
+  key?: string;
+  a: SequenceAudio;
+  clipId?: string;
+  back: () => void;
+}) {
   const { run, sequence: q, assets, seek } = useSession();
   const c = a.cue;
   const [text, write] = useState(c.text),
@@ -324,6 +334,13 @@ export function CueEditor({ a, clipId, back }: { key?: string; a: SequenceAudio;
           <Role value={c.department} change={(department) => edit({ department })} />
           <Speaker id={c.speakerId} change={(speakerId) => edit({ speakerId })} />
         </div>
+        {c.script && (
+          <p className={lineChanged(q.session?.script, c.script) ? 'text-amber-200' : hint}>
+            {lineChanged(q.session?.script, c.script)
+              ? 'Outdated · script line changed. Recording retained.'
+              : 'Script · ' + c.script.shotId}
+          </p>
+        )}
         {!!q.session?.beats.length && (
           <select
             className={input}
@@ -369,7 +386,9 @@ export function CueEditor({ a, clipId, back }: { key?: string; a: SequenceAudio;
           </button>
         </div>
         {uses > 0 && (
-          <p className="text-xs text-amber-300">{uses} shots use a frozen copy. Bounce again to update their refs.</p>
+          <p className="text-xs text-amber-300">
+            {uses} shots use a frozen copy. Bounce again to update their refs.
+          </p>
         )}
         <Switch label="Guide only" value={c.guide} change={(guide) => edit({ guide })} />
         <Switch label="Mute lane" value={a.muted} change={(muted) => edit({ muted })} />

@@ -1,3 +1,7 @@
+import {macVoices,renderSound} from './session-sound';
+import {planSound,shotSequence} from '../src/models/soundPlan';
+import {pictureLocation} from '../src/models/productionSession';
+import {soundModels} from '../src/models/shootingModels';
 import {compSequence,crossesTakeCut} from '../src/models/takeStack';
 import {conformFilter} from '../src/models/timelineClock';
 import {fpsFfmpegString} from '../src/models/timebase';
@@ -9,6 +13,10 @@ import {planTimelineAudio,panFilter,radioArguments} from './timeline-audio';
 import {tempoAndPitch} from './tempo';
 import {liveMatch,matchSeamManual} from './live-match';
 import {writeArchive} from './portable-zip';
+import {createPortablePostArchive,renderPostDelivery} from './post-delivery';
+import {sequenceIdentity} from '../src/models/namedSequences';
+import {storyPlayback,flattenHierarchy,renderCompoundInPlace,updateSequenceById} from '../src/models/storyHierarchy';
+import {sessionAssetIds} from '../src/models/productionSession';
 import type {Express} from 'express';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -17,7 +25,7 @@ import {hardwareEncode} from './desktop-encode';
 import {randomUUID,createHash} from 'node:crypto';
 import {execFile,spawn,type ChildProcess} from 'node:child_process';
 import {promisify} from 'node:util';
-import type {ProductionLibrary, ProductionStudio} from '../src/models/assets';
+import {studioAssetIds, type ProductionLibrary, type ProductionStudio} from '../src/models/assets';
 import {validateStudio} from '../src/models/production';
 import {createThumbnailer} from './thumbnails';
 import {createPreviewClipCache} from './preview-cache';
@@ -37,7 +45,7 @@ type Dependencies = {
   resolveFile:(url:string,id:string)=>string|null; lock:<T>(id:string,task:()=>Promise<T>)=>Promise<T>;
   reconcile:(id:string)=>Promise<ProductionLibrary>; write:(id:string,data:ProductionLibrary)=>Promise<void>;
 };
-type ExportJob = RangeMetrics & {playhead?:number;transitionRanges?:RangeMetrics;audioReused?:boolean;hardware?:boolean;encoder?:string;profile?: 'standard'|'high'|'prores-lt';id:string; projectId:string; status:'rendering'|'completed'|'failed'|'canceled'; progress:number; stage?:string; error?:string; url?:string; assetId?:string; previewKey?:string; previewProtocol?:number; recipeSignature?:string; renderedDuration?:number; nativePreviewUrl?:string; previewDir?:string; createdAt?:number; lastUsedAt?:number; previewBytes?:number; clipDurations?:number[]; baseReused?:boolean;pictureReused?:boolean;proxyHits?:number; proxyMisses?:number; controller:AbortController; activeChild?:ChildProcess; activeChildren?:Set<ChildProcess>;};
+type ExportJob = RangeMetrics & {material?:'compound'|'audio'|'video'|'first'|'last';playhead?:number;transitionRanges?:RangeMetrics;audioReused?:boolean;hardware?:boolean;encoder?:string;profile?: 'standard'|'high'|'prores-lt';id:string; projectId:string; status:'rendering'|'completed'|'failed'|'canceled'; progress:number; stage?:string; error?:string; url?:string; assetId?:string; previewKey?:string; previewProtocol?:number; recipeSignature?:string; renderedDuration?:number; nativePreviewUrl?:string; previewDir?:string; createdAt?:number; lastUsedAt?:number; previewBytes?:number; clipDurations?:number[]; baseReused?:boolean;pictureReused?:boolean;proxyHits?:number; proxyMisses?:number; controller:AbortController; activeChild?:ChildProcess; activeChildren?:Set<ChildProcess>;};
 const publicJob = (job: ExportJob) => {
   const {controller:_c, previewDir:_p, activeChild:_a, activeChildren:_ac, ...rest} = job;
   return rest;
@@ -161,7 +169,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
     const original=sequence===undefined?data.studio:{...(data.studio||{brief:'',look:'',defaultReferenceAssetIds:[],scenes:[],shots:[]}),sequence} as ProductionStudio;
     if(!original)throw new Error('Save a sequence first');
     validateStudio(original,data.assets);
-    const studio={...original,sequence:compSequence(original.sequence)};
+    const studio={...original,sequence:sequence===undefined?storyPlayback(original):compSequence(original.sequence)};
     if(studio.sequence!==original.sequence)validateStudio(studio,data.assets);
     if(crossesTakeCut(studio.sequence))throw new Error('Shorten the transition or move the take cut out of the transition before rendering.');
     if(!studio.sequence.clips.length&&!studio.sequence.audio.length&&!(studio.sequence.overlays?.length)&&!(studio.sequence.titles?.length))throw new Error('Add clips before exporting');
@@ -814,6 +822,21 @@ export function installProductionExport(app:Express,d:Dependencies) {
       job.stage='Verifying & saving…';
       const info=JSON.parse((await run(ffprobe,['-v','error','-show_entries','format=duration:stream=codec_type,width,height,duration','-of','json',mixed],options)).stdout);
       if(!info.streams?.some((s:any)=>s.codec_type==='video') || Math.abs(Number(info.format?.duration)-total)>0.25)throw new Error('Rendered output failed duration verification');
+      if(job.material==='compound'){
+        await fs.copyFile(mixed,path.join(temporary,'compound.mp4'));
+        job.status='completed';return;
+      }
+      if(job.material){
+        const file=path.join(temporary,job.material==='video'?'shot.mp4':job.material==='audio'?'original.wav':'frame.png');
+        const frames=Math.round(total*q.fps);
+        const args=job.material==='video'?['-map','0:v:0','-an','-c:v','copy','-movflags','+faststart']:
+          job.material==='audio'?['-map','0:a:0','-vn','-ac','2','-ar','48000','-c:a','pcm_s16le']:
+          ['-vf','trim=start_frame='+(job.material==='first'?0:frames-1)+',setpts=PTS-STARTPTS','-frames:v','1','-an'];
+        await runFfmpeg([...common,'-i',mixed,...args,file]);
+        const bytes=(await fs.stat(file)).size;
+        if(!bytes||bytes>(job.material==='audio'?90:200)*1000000)throw Error('Shot reference is empty or exceeds the model size limit.');
+        job.status='completed';return;
+      }
       if(job.previewKey){
         const videoDuration=Number(info.streams.find((s:any)=>s.codec_type==='video')?.duration);
         if(!previewDurationMatches(videoDuration,total,q.fps))throw new Error('Preview video duration does not match the timeline');
@@ -875,8 +898,81 @@ export function installProductionExport(app:Express,d:Dependencies) {
                 ? `Local render failed: ${detail}`
                 : 'Local render failed. Check media decoding and FFmpeg availability; no partial output was added.';
     }
-    finally{killAllJobChildren(job);await fs.rm(temporary,{recursive:true,force:true});if(job.previewDir&&job.status!=='completed'){await fs.rm(job.previewDir,{recursive:true,force:true});job.previewDir=undefined;}}
+    finally{killAllJobChildren(job);if(!job.material)await fs.rm(temporary,{recursive:true,force:true});if(job.previewDir&&job.status!=='completed'){await fs.rm(job.previewDir,{recursive:true,force:true});job.previewDir=undefined;}}
   };
+  // Render a single visible comp to scratch. A reference never becomes a timeline export.
+  app.post('/api/projects/:projectId/sequence/shot-source',route(async(req,res,id)=>{
+    const {material,revision,sequence,clipId}=req.body??{};
+    if(!['audio','video','first','last'].includes(material)||!sequence)throw Error('Select a shot and reference type.');
+    const loc=pictureLocation(sequence,clipId);
+    if(!loc||loc.duration>360)throw Error('Choose a shot up to six minutes long.');
+    const q=shotSequence(sequence,loc.clip,material==='audio');
+    const tmp=await fs.mkdtemp(path.join(d.scratch??os.tmpdir(),'studio-shot-'));
+    const job:ExportJob={material,id:randomUUID(),projectId:id,status:'rendering',progress:0,controller:new AbortController(),activeChildren:new Set()};
+    res.once('close',()=>job.controller.abort());
+    try{
+      const saved=await snapshot(id,revision,tmp,q);
+      if(shuttingDown||app.locals.renderingProject(id))throw Error('Wait for the current render to finish.');
+      jobs.set(job.id,job);
+      const task=render(job,saved,tmp);
+      inFlight.add(task);
+      try{await task;}finally{inFlight.delete(task);}
+      if(job.status!=='completed')throw Error(job.error||'Unable to prepare this shot.');
+      const [name,type]=material==='audio'?['original.wav','audio/wav']:material==='video'?['shot.mp4','video/mp4']:['frame.png','image/png'];
+      res.set('Cache-Control','no-store').type(type).send(await fs.readFile(path.join(tmp,name)));
+    }finally{jobs.delete(job.id);await fs.rm(tmp,{recursive:true,force:true});}
+  }));
+  const directAllowed=(req:any)=>['::1','127.0.0.1','::ffff:127.0.0.1'].includes(req.socket?.remoteAddress)&&
+    /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(req.headers.host||'')&&Boolean(process.env.MEDIAKIE_ELEVENLABS_API_KEY);
+  app.get('/api/projects/:projectId/sequence/sound-options',route(async(req,res)=>{
+    res.set('Cache-Control','no-store').json({voices:await macVoices().catch(()=>[]),direct:directAllowed(req)});
+  }));
+  app.post('/api/projects/:projectId/sequence/sound',route(async(req,res,id)=>{
+    const {revision,requestId,confirm}=req.body??{};
+    const tmp=await fs.mkdtemp(path.join(d.scratch??os.tmpdir(),'studio-voice-'));
+    try {
+      const {r,source}=await d.lock(id,async()=>{
+        const data=await d.reconcile(id), q=data.studio?.sequence;
+        if(data.revision!==revision||!q)throw Error('Save and review this request again.');
+        const requested=q.session?.soundRequests?.find(x=>x.id===requestId);
+        if(!requested||!['guide','voice','effects'].includes(requested.mode))throw Error('Missing sound request.');
+        const r=planSound(q,data.assets,requested,requested.id);
+        if(JSON.stringify(requested)!==JSON.stringify(r))throw Error('Sound inputs changed.');
+        if(data.assets.some(a=>a.id==='sound_'+r.id))throw Error('This result is already in the Library.');
+        if(r.mode!=='guide'&&(!directAllowed(req)||confirm!==r.id))throw Error('Local confirmation and a server-side ElevenLabs key are required.');
+        const asset=data.assets.find(a=>a.id===r.sourceId);
+        const source=asset?await trustedFile(asset.url,id,asset.name):undefined;
+        if(source)await fs.copyFile(source,path.join(tmp,'recording'+path.extname(source)),fs.constants.COPYFILE_FICLONE);
+        if(r.mode!=='guide'){
+          // Keep a receipt even after a lost response, restart or undo. Never retry a paid request automatically.
+          const receipts=path.join(path.dirname(d.libraryDir(id)),'.sound-receipts');
+          await fs.mkdir(receipts,{recursive:true});
+          await fs.writeFile(path.join(receipts,createHash('sha256').update(id+'|'+r.id).digest('hex')),r.model,{flag:'wx'}).catch((e)=>{
+            if(e.code==='EEXIST')throw Error('Request already attempted. Check ElevenLabs history.');throw e;
+          });
+        }
+        return {r,source:source?path.join(tmp,'recording'+path.extname(source)):undefined};
+      });
+      const wav=await renderSound(r,tmp,await binary('ffmpeg'),source);
+      const duration=Number((await run(await binary('ffprobe'),['-v','error','-show_entries','format=duration','-of','csv=p=0',wav])).stdout.trim());
+      if(!(duration>0&&duration<=300))throw Error('Sound must be audible and no longer than five minutes.');
+      const bytes=(await fs.stat(wav)).size;
+      const library=await d.lock(id,async()=>{
+        const data=await d.reconcile(id);
+        if(data.assets.some(a=>a.id==='sound_'+r.id))return data;
+        const filename='sound-'+randomUUID()+'.wav', dest=path.join(d.libraryDir(id),filename);
+        await fs.copyFile(wav,dest,fs.constants.COPYFILE_EXCL);
+        const next:ProductionLibrary={...data,revision:data.revision+1,assets:[{
+          id:'sound_'+r.id,name:soundModels[r.mode].label+' · '+r.id.slice(0,8)+'.wav',modelName:r.model,
+          kind:'audio',role:r.mode==='effects'?'other':'voice',tags:[r.mode],createdAt:new Date().toISOString(),
+          url:d.libraryUrl(id,filename),source:'generated',metadata:{duration,bytes,mimeType:'audio/wav',codec:'pcm_s16le'}
+        },...data.assets]};
+        try{await d.write(id,next);}catch(e){await fs.unlink(dest).catch(()=>{});throw e;}
+        return next;
+      });
+      res.json(library);
+    }finally{await fs.rm(tmp,{recursive:true,force:true});}
+  }));
   app.get('/api/projects/:projectId/sequence/preview-capabilities',route(async(_req,res,_id)=>{
     res.setHeader('Cache-Control','no-store');res.json({previewProtocol:sequencePreviewProtocol});
   }));
@@ -995,6 +1091,143 @@ export function installProductionExport(app:Express,d:Dependencies) {
       killAllJobChildren(job);
     }
     res.json({ok:true,...publicJob(job)});
+  }));
+  app.post('/api/projects/:projectId/sequence/compound-render',route(async(req,res,id)=>{
+    const {revision,placementId}=req.body??{};
+    if(typeof placementId!=='string'||!placementId)throw new Error('Choose a compound placement to render in place.');
+    const temporary=await fs.mkdtemp(path.join(d.scratch??os.tmpdir(),'studio-compound-'));
+    try{
+      const {flat,renderStudio,picture,usedAssets,files}=await d.lock(id,async()=>{
+        const data=await d.reconcile(id);
+        if(revision!==data.revision)throw Object.assign(new Error('Project changed. Reload before rendering in place.'),{status:409});
+        const studio=data.studio;
+        if(!studio?.story)throw new Error('No story hierarchy found.');
+        validateStudio(studio,data.assets);
+        const placement=studio.story.placements.find(p=>p.id===placementId);
+        if(!placement)throw new Error('Compound placement not found.');
+        // Flatten only this placement (respecting nested trim & child compounds)
+        const parentEntry=placement.parentSequenceId===sequenceIdentity(studio).id?studio.sequence:studio.savedSequences?.find(s=>s.id===placement.parentSequenceId)?.sequence;
+        if(!parentEntry)throw new Error('Parent sequence not found.');
+        const tempStudio=updateSequenceById(
+          {...studio,story:{...studio.story,placements:[...studio.story.placements.filter(p=>p.parentSequenceId!==placement.parentSequenceId),{...placement,offsetFrames:0}]}},
+          placement.parentSequenceId,
+          {...structuredClone(parentEntry),clips:[],audio:[],overlays:[],titles:[],session:undefined,shooting:undefined,adjustments:[],trackStates:undefined},
+        );
+        const flat=flattenHierarchy(tempStudio,placement.parentSequenceId,undefined,{});
+        const picture=Boolean(flat.sequence.clips.length||flat.sequence.overlays?.length||flat.sequence.titles?.length);
+        const renderStudio={...tempStudio,sequence:flat.sequence};
+        validateStudio(renderStudio,data.assets);
+        const ids=[...new Set([...flat.sequence.clips,...flat.sequence.audio,...(flat.sequence.overlays||[])].map(c=>c.assetId).concat(sessionAssetIds(flat.sequence)))];
+        const usedAssets=data.assets.filter(a=>ids.includes(a.id));
+        const files=new Map<string,string>();
+        for(const [i,a] of usedAssets.entries()){
+          const source=await trustedFile(a.url,id,a.name);
+          const target=path.join(temporary,`src-${i}${path.extname(source)}`);
+          await fs.copyFile(source,target,fs.constants.COPYFILE_FICLONE);
+          files.set(a.id,target);
+        }
+        return {flat,renderStudio,picture,usedAssets,files};
+      });
+      // Rendering may take minutes. Allow autosave, then check the revision again before publishing.
+      let output:string;
+      if(picture){
+        const job:ExportJob={material:'compound',profile:'high',id:randomUUID(),projectId:id,status:'rendering',progress:0,controller:new AbortController(),activeChildren:new Set()};
+        if(shuttingDown||app.locals.renderingProject(id))throw Error('Wait for the current render to finish.');
+        res.once('close',()=>job.controller.abort());
+        jobs.set(job.id,job);
+        const task=render(job,{studio:renderStudio,assets:usedAssets,files,fingerprints:{}},temporary);
+        inFlight.add(task);
+        try{await task;}finally{inFlight.delete(task);jobs.delete(job.id);}
+        if(job.status!=='completed')throw Error(job.error||'Compound render failed.');
+        output=path.join(temporary,'compound.mp4');
+      }else{
+        const rendered=await renderPostDelivery({
+          projectId:id,sequence:flat.sequence,assets:usedAssets,files,outputDir:path.join(temporary,'out'),
+          includeMaster:false,ffmpegPath:await binary('ffmpeg'),ffprobePath:await binary('ffprobe'),
+        });
+        output=rendered.stems.find(s=>s.kind==='full-mix-pre-master')!.filePath;
+      }
+      const updated=await d.lock(id,async()=>{
+        const data=await d.reconcile(id);
+        if(!data.studio||data.revision!==revision)throw Object.assign(new Error('Project changed during render. Render again from the current edit.'),{status:409});
+        const studio=data.studio;
+        const placement=studio.story!.placements.find(p=>p.id===placementId)!;
+        const fileName=`compound-${randomUUID()}.${picture?'mp4':'wav'}`;
+        const destFile=path.join(d.libraryDir(id),fileName);
+        await fs.copyFile(output,destFile);
+        try{
+          const stat=await fs.stat(destFile);
+          const cacheAsset={
+            id:'cmp_cache_'+randomUUID().slice(0,12),
+            name:`Render in place · ${placement.label}`,
+            kind:picture?'video' as const:'audio' as const,
+            role:'other' as const,
+            tags:['compound-cache'],
+            url:d.libraryUrl(id,fileName),
+            source:'generated' as const,
+            createdAt:new Date().toISOString(),
+            metadata:{bytes:stat.size,mimeType:picture?'video/mp4':'audio/wav',duration:timelineTotalDuration(flat.sequence),codec:picture?'h264':'pcm_f32le'},
+          };
+          const nextAssets=[cacheAsset,...data.assets];
+          const nextStudio=renderCompoundInPlace(studio,placementId,cacheAsset.id,nextAssets);
+          nextStudio.story!.placements.find(p=>p.id===placementId)!.renderInPlace!.playbackFps=flat.fps;
+          validateStudio(nextStudio,nextAssets);
+          const nextData={...data,revision:data.revision+1,assets:nextAssets,studio:nextStudio};
+          await d.write(id,nextData);
+          return nextData;
+        }catch(error){await fs.unlink(destFile).catch(()=>{});throw error;}
+      });
+      res.json(updated);
+    }finally{await fs.rm(temporary,{recursive:true,force:true});}
+  }));
+  app.post('/api/projects/:projectId/sequence/post-delivery',route(async(req,res,id)=>{
+    const temporary=await fs.mkdtemp(path.join(d.scratch??os.tmpdir(),'studio-post-'));
+    const stemsDir=path.join(temporary,'stems');
+    const archive=path.join(temporary,'post-delivery.zip');
+    try{
+      const saved=await d.lock(id,async()=>{
+        const data=await d.reconcile(id);
+        if(req.body?.revision!==data.revision)throw Object.assign(new Error('Project changed. Reload before exporting.'),{status:409});
+        if(!data.studio)throw new Error('Save a sequence first');
+        validateStudio(data.studio,data.assets);
+        const active=sequenceIdentity(data.studio);
+        const hasNested=Boolean(data.studio.story?.placements.some(p=>p.parentSequenceId===active.id));
+        const effectiveSequence=hasNested?flattenHierarchy(data.studio,active.id).sequence:data.studio.sequence;
+        if(!effectiveSequence.clips.length&&!effectiveSequence.audio.length&&!(effectiveSequence.overlays?.length))throw new Error('Add clips or audio before exporting post delivery');
+        const ids=[...new Set([...studioAssetIds(data.studio),...effectiveSequence.clips.map(c=>c.assetId),...effectiveSequence.audio.map(c=>c.assetId),...(effectiveSequence.overlays||[]).map(c=>c.assetId),...sessionAssetIds(effectiveSequence)])];
+        const assets=data.assets.filter(a=>ids.includes(a.id));
+        const files=new Map<string,string>();
+        for(const [i,a] of assets.entries()){
+          const source=await trustedFile(a.url,id,a.name);
+          const target=path.join(temporary,`source-${i}${path.extname(source)}`);
+          await fs.copyFile(source,target,fs.constants.COPYFILE_FICLONE);
+          files.set(a.id,target);
+        }
+        return {studio:structuredClone(data.studio),effectiveSequence,resolved:storyPlayback(data.studio),assets,files};
+      });
+      const {studio,assets,files}=saved;
+      const rendered=await renderPostDelivery({
+        projectId:id,
+        sequence:saved.effectiveSequence,
+        resolved:saved.resolved,
+        assets,
+        files,
+        outputDir:stemsDir,
+        includeMaster:req.body?.includeMaster!==false,
+        ffmpegPath:await binary('ffmpeg'),
+        ffprobePath:await binary('ffprobe'),
+      });
+      await createPortablePostArchive({
+        projectId:id,
+        studio,
+        assets,
+        files,
+        stems:rendered.stems,
+        manifest:rendered.manifest,
+        archivePath:archive,
+      });
+      res.download(archive,'post-delivery-stems.zip',()=>{void fs.rm(temporary,{recursive:true,force:true});});
+    }catch(e){await fs.rm(temporary,{recursive:true,force:true});throw e;}
   }));
   app.post('/api/projects/:projectId/sequence/delivery',route(async(req,res,id)=>{
     const temporary=await fs.mkdtemp(path.join(d.scratch??os.tmpdir(),'studio-delivery-'));const archive=path.join(temporary,'delivery.zip');

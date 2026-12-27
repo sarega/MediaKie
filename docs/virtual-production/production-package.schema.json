@@ -1,0 +1,653 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:promptprim:production-package:1",
+  "title": "PromptPrim ProductionPackage v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "schemaVersion",
+    "packageId",
+    "projectId",
+    "chapterId",
+    "documentId",
+    "sourceRevision",
+    "project",
+    "chapter",
+    "scenes",
+    "entities",
+    "assets",
+    "prompts",
+    "sourceTraceability",
+    "generationIntent"
+  ],
+  "properties": {
+    "kind": {
+      "const": "PromptPrimProductionPackage"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "packageId": {
+      "type": "string"
+    },
+    "projectId": {
+      "type": "string"
+    },
+    "chapterId": {
+      "type": "string"
+    },
+    "documentId": {
+      "type": "string"
+    },
+    "sourceRevision": {
+      "type": "string"
+    },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "bookId"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "bookId": {
+          "type": "string"
+        }
+      }
+    },
+    "chapter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "documentId"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "documentId": {
+          "type": "string"
+        }
+      }
+    },
+    "scenes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/scene"
+      }
+    },
+    "entities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "worldId",
+          "type",
+          "subtype",
+          "title"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "worldId": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "subtype": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "assets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "type",
+          "mimeType",
+          "sizeBytes",
+          "checksum"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "number",
+            "minimum": 0
+          },
+          "checksum": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "prompts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "shotId",
+          "visualPrompt",
+          "motionPrompt",
+          "videoPrompt",
+          "negativePrompt"
+        ],
+        "properties": {
+          "shotId": {
+            "type": "string"
+          },
+          "visualPrompt": {
+            "type": "string"
+          },
+          "motionPrompt": {
+            "type": "string"
+          },
+          "videoPrompt": {
+            "type": "string"
+          },
+          "negativePrompt": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "sourceTraceability": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "shotId",
+          "sourceChapterId",
+          "sourceDocumentId",
+          "sourceRevision",
+          "sourceParagraphIds",
+          "sourceParagraphChecksums",
+          "sourceTextFingerprint",
+          "sourceTextRange"
+        ],
+        "properties": {
+          "shotId": {
+            "type": "string"
+          },
+          "sourceChapterId": {
+            "type": "string"
+          },
+          "sourceDocumentId": {
+            "type": "string"
+          },
+          "sourceRevision": {
+            "type": "string"
+          },
+          "sourceParagraphIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sourceParagraphChecksums": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sourceTextFingerprint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceTextRange": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "from",
+              "to"
+            ],
+            "properties": {
+              "from": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "to": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    "generationIntent": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "shotId",
+          "generationIntent",
+          "cameraIntent",
+          "audioIntent",
+          "duration"
+        ],
+        "properties": {
+          "shotId": {
+            "type": "string"
+          },
+          "generationIntent": {
+            "type": "string"
+          },
+          "cameraIntent": {
+            "type": "string"
+          },
+          "audioIntent": {
+            "type": "string"
+          },
+          "duration": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "exclusiveMinimum": 0
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "scene": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sceneId",
+        "chapterId",
+        "title",
+        "summary",
+        "location",
+        "time",
+        "mood",
+        "narrativePurpose",
+        "dialogue",
+        "participatingCharacters",
+        "locationRefs",
+        "sourceChapterId",
+        "sourceDocumentId",
+        "sourceRevision",
+        "sourceParagraphIds",
+        "sourceParagraphChecksums",
+        "sourceTextFingerprint",
+        "sourceTextRange",
+        "shots"
+      ],
+      "properties": {
+        "sceneId": {
+          "type": "string"
+        },
+        "chapterId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "location": {
+          "type": "string"
+        },
+        "time": {
+          "type": "string"
+        },
+        "mood": {
+          "type": "string"
+        },
+        "narrativePurpose": {
+          "type": "string"
+        },
+        "dialogue": {
+          "type": "string"
+        },
+        "participatingCharacters": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "locationRefs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sourceChapterId": {
+          "type": "string"
+        },
+        "sourceDocumentId": {
+          "type": "string"
+        },
+        "sourceRevision": {
+          "type": "string"
+        },
+        "sourceParagraphIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sourceParagraphChecksums": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sourceTextFingerprint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sourceTextRange": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "from",
+            "to"
+          ],
+          "properties": {
+            "from": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "to": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "shots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/shot"
+          }
+        }
+      }
+    },
+    "shot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "shotId",
+        "sceneId",
+        "description",
+        "subject",
+        "action",
+        "environment",
+        "dialogue",
+        "narration",
+        "cameraShot",
+        "cameraAngle",
+        "cameraMovement",
+        "composition",
+        "lighting",
+        "mood",
+        "visualPrompt",
+        "motionPrompt",
+        "videoPrompt",
+        "negativePrompt",
+        "sound",
+        "music",
+        "cameraIntent",
+        "audioIntent",
+        "generationIntent",
+        "duration",
+        "characterRefs",
+        "locationRefs",
+        "propRefs",
+        "referenceAssets",
+        "shotOverrides",
+        "generationMetadata",
+        "sourceChapterId",
+        "sourceDocumentId",
+        "sourceRevision",
+        "sourceParagraphIds",
+        "sourceParagraphChecksums",
+        "sourceTextFingerprint",
+        "sourceTextRange"
+      ],
+      "properties": {
+        "shotId": {
+          "type": "string"
+        },
+        "sceneId": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string"
+        },
+        "environment": {
+          "type": "string"
+        },
+        "dialogue": {
+          "type": "string"
+        },
+        "narration": {
+          "type": "string"
+        },
+        "cameraShot": {
+          "type": "string"
+        },
+        "cameraAngle": {
+          "type": "string"
+        },
+        "cameraMovement": {
+          "type": "string"
+        },
+        "composition": {
+          "type": "string"
+        },
+        "lighting": {
+          "type": "string"
+        },
+        "mood": {
+          "type": "string"
+        },
+        "visualPrompt": {
+          "type": "string"
+        },
+        "motionPrompt": {
+          "type": "string"
+        },
+        "videoPrompt": {
+          "type": "string"
+        },
+        "negativePrompt": {
+          "type": "string"
+        },
+        "sound": {
+          "type": "string"
+        },
+        "music": {
+          "type": "string"
+        },
+        "cameraIntent": {
+          "type": "string"
+        },
+        "audioIntent": {
+          "type": "string"
+        },
+        "generationIntent": {
+          "type": "string"
+        },
+        "duration": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0
+        },
+        "characterRefs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "locationRefs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "propRefs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "referenceAssets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "assetId",
+              "role"
+            ],
+            "properties": {
+              "assetId": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "shotOverrides": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "costume",
+            "appearance",
+            "props",
+            "location",
+            "lighting",
+            "mood"
+          ],
+          "properties": {
+            "costume": {
+              "type": "string"
+            },
+            "appearance": {
+              "type": "string"
+            },
+            "props": {
+              "type": "string"
+            },
+            "location": {
+              "type": "string"
+            },
+            "lighting": {
+              "type": "string"
+            },
+            "mood": {
+              "type": "string"
+            }
+          }
+        },
+        "generationMetadata": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {}
+        },
+        "sourceChapterId": {
+          "type": "string"
+        },
+        "sourceDocumentId": {
+          "type": "string"
+        },
+        "sourceRevision": {
+          "type": "string"
+        },
+        "sourceParagraphIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sourceParagraphChecksums": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sourceTextFingerprint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sourceTextRange": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "from",
+            "to"
+          ],
+          "properties": {
+            "from": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "to": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    }
+  }
+}

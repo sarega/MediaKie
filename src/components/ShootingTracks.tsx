@@ -50,7 +50,8 @@ type Props = {
     onGenerate?: (prompt: string, image?: string, video?: string, params?: Record<string, any>) => Promise<void>;
     selectedGap?: TimelineGap | null;
     v1GapsCount?: number;
-    onClearGap?: () => void;
+    onContinuity?: () => void;
+  onClearGap?: () => void;
     aiGenJobs?: TimelineGenJob[];
     onSubmitGapJob?: (job: TimelineGenJob, prompt: string, params: Record<string, any>) => Promise<void>;
     onInsertGapJob?: (requestId: string, targetOverride?: TimelineGenTarget) => void;
@@ -1464,7 +1465,7 @@ export function useShootingTracks({
           onUpsertPromptRegion={upsertPromptRegion}
           selectedGap={director.selectedGap}
           v1GapsCount={director.v1GapsCount}
-          onClearGap={director.onClearGap}
+          onClearGap={director.onClearGap} onContinuity={director.onContinuity}
           aiGenJobs={director.aiGenJobs}
           onSubmitGapJob={director.onSubmitGapJob}
           onInsertGapJob={director.onInsertGapJob}

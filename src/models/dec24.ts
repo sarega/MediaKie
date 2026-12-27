@@ -114,7 +114,7 @@ export const dec24Models: AIModel[] = [
       audioFormats,
     ],
     creditEstimator: { label: verified + ' (0.45 cr/s actual output audio)' },
-    description: 'Generates dialogue, SFX, ambience, or music from text prompts (up to 10,000 chars). Billed 0.45 credits/s on actual output length.',
+    description: 'Generates a mixed soundtrack with dialogue. Include exact spoken lines in double quotes (up to 10,000 chars). Billed 0.45 credits/s on actual output length.',
   },
   {
     id: 'bytedance/seed-audio-1-5-video-dubbing',
@@ -147,7 +147,7 @@ export const dec24Models: AIModel[] = [
     videoInputMode: 'single',
     params: [file('Reference audio (optional, up to 6)', 'reference_audio_urls', 'audio', 6), audioFormats],
     creditEstimator: { label: verified, sourceVideoDurationOnly: true, creditsPerSecond: 2.7 },
-    description: 'Generates synchronized soundtrack & foley matched to video action. Billed 2.7 credits/s matching video length.',
+    description: 'Generates a mixed soundtrack for a video. Include exact spoken lines in double quotes. Billed 2.7 credits/s matching video length.',
   },
 
   // --- ByteDance Seedance Series (4 endpoints) ---

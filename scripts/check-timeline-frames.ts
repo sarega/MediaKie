@@ -6,6 +6,73 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {createThumbnailer,createSceneAnalyzer} from '../providers/thumbnails';
 import {timelineFilmstrip,timelineRuler,sequenceSceneMarkers} from '../src/models/sequence';
+import {cancelMediaScrub,hasPendingMediaScrub,seekPreviewMedia} from '../src/models/scrubMedia';
+
+// A slow WebView decoder should finish its current seek, then go directly to
+// the newest target. A late seeked event must never undo a release or play.
+{
+  const writes:number[]=[];
+  let position=0;
+  const decoder=Object.assign(new EventTarget(),{paused:true,readyState:2,seeking:false});
+  const media=decoder as HTMLMediaElement;
+  Object.defineProperty(decoder,'currentTime',{
+    get:()=>position,
+    set:(time:number)=>{writes.push(time);position=time;decoder.seeking=true;},
+  });
+  const complete=()=>{decoder.seeking=false;decoder.dispatchEvent(new Event('seeked'));};
+  for(const time of [7,6,5,4])seekPreviewMedia(media,time,true);
+  assert.deepEqual(writes,[7]);
+  complete();
+  assert.deepEqual(writes,[7,4]);
+  seekPreviewMedia(media,3,true);
+  seekPreviewMedia(media,2,false);
+  complete();
+  assert.deepEqual(writes,[7,4,2]);
+  seekPreviewMedia(media,6,true);
+  seekPreviewMedia(media,5,true);
+  decoder.paused=false;
+  complete();
+  assert.equal(writes.at(-1),6);
+  decoder.paused=true;
+  seekPreviewMedia(media,1,true);
+  seekPreviewMedia(media,0,true);
+  cancelMediaScrub(media);
+  complete();
+  assert.deepEqual(writes,[7,4,2,6,1]);
+
+  // WKWebView can acknowledge an early seek with a reset to frame zero.
+  // Retry only the final destination, once, even if loadeddata also fires.
+  decoder.readyState=1;
+  seekPreviewMedia(media,3,true);
+  seekPreviewMedia(media,2.5,true);
+  seekPreviewMedia(media,2,false);
+  assert.equal(hasPendingMediaScrub(media),true);
+  assert.deepEqual(writes.slice(-2),[3,2]);
+  decoder.readyState=4;
+  position=0;
+  complete();
+  decoder.dispatchEvent(new Event('loadeddata'));
+  complete();
+  assert.deepEqual(writes.slice(-3),[3,2,2]);
+  assert.equal(hasPendingMediaScrub(media),false);
+  decoder.readyState=1;
+  seekPreviewMedia(media,1.5,false);
+  decoder.seeking=false;
+  decoder.readyState=2;
+  position=0;
+  decoder.dispatchEvent(new Event('loadeddata'));
+  assert.equal(position,1.5);
+  assert.equal(hasPendingMediaScrub(media),false);
+  complete();
+  decoder.readyState=1;
+  seekPreviewMedia(media,1,false);
+  cancelMediaScrub(media);
+  decoder.readyState=4;
+  position=0;
+  complete();
+  decoder.dispatchEvent(new Event('loadeddata'));
+  assert.equal(position,0);
+}
 
 const clip={id:'a',assetId:'video',start:0.5,end:2,volume:1};
 const fps=24,zoom=fps*80;

@@ -1,0 +1,29 @@
+# P3 · โมเดลเสียงสำหรับ Radio Play และ Shot Bundle
+
+ตรวจเอกสารผู้ให้บริการ 27 ธันวาคม 2026 และตรวจเส้นทางรับส่งด้วย fixture ใน MediaKie ฐาน `f39d966` ดู [วิธีลอง](HANDOFF.md) และ [ผลทดสอบ](LOG.md)
+
+## เลือกงาน
+
+| งานใน Generate sound | สิ่งที่ส่งและสิ่งที่ได้ | ภาษาและขีดจำกัด | ราคาที่ใช้แสดงก่อนส่ง | สิ่งที่ตรวจแล้ว |
+|---|---|---|---|---|
+| Voice guide · macOS `say` | ข้อความกับชื่อเสียงบน Mac → WAV 48 kHz stereo, Guide เปิดอยู่ | พบ Kanya ภาษาไทยในเครื่องทดสอบ รายชื่อขึ้นกับเสียงที่ติดตั้ง จำกัดข้อความในแอป 5,000 ตัวอักษรและผลลัพธ์ 300 วินาที | ไม่มีค่า API | สร้างและอ่าน WAV ภาษาไทยจริงด้วย Kanya ยืนยันว่า Guide ไม่ออก Final |
+| Dialogue · [Eleven v3 ผ่าน Kie](https://docs.kie.ai/market/elevenlabs/text-to-dialogue-v3) | ข้อความหนึ่งบทกับ Voice ID ในรายการ → เสียงหนึ่งผลลัพธ์ต่อคำขอ | [Eleven v3 รองรับไทย](https://elevenlabs.io/docs/help-center/other/what-languages-do-you-support) แอปจำกัดข้อความ 5,000 ตัวอักษร เลือก Sarah, Brian, Jessica หรือ Liam | [14 เครดิตต่อ 1,000 ตัวอักษร](https://kie.ai/elevenlabs%252Ftext-to-dialogue-v3) | ตรวจ payload ภาษาไทยและการผูก Take ผ่าน mock ยังไม่ได้ฟังสำเนียงของแต่ละเสียง |
+| Speech to speech · [ElevenLabs Voice Changer](https://elevenlabs.io/docs/api-reference/speech-to-speech/convert) | เสียงต้นฉบับทั้งไฟล์เป็น WAV mono กับ Voice ID ที่มีสิทธิ์ใช้ → เปลี่ยนเสียงด้วย `eleven_multilingual_sts_v2` | [สูงสุด 300 วินาที ต่ำกว่า 50 MB](https://elevenlabs.io/docs/help-center/product/core-capabilities/voice-changer/what-is-voice-changer) คุณภาพภาษาไทยยังไม่ยืนยัน | [USD 0.12 ต่อนาที](https://elevenlabs.io/pricing/api) | mock ตรวจ multipart และ model ID ยังไม่ประเมินการรักษาอารมณ์ |
+| Foley / SFX / ambience · [ElevenLabs Sound Effects](https://elevenlabs.io/docs/api-reference/text-to-sound-effects/convert) | คำบรรยายกับระยะเวลา → `eleven_text_to_sound_v2` แล้วแปลงเป็น WAV | 0.5–30 วินาที แอปจำกัด 450 ตัวอักษร ยังไม่ประเมินคำบรรยายไทย | [USD 0.12 ต่อนาที](https://elevenlabs.io/pricing/api) | mock ตรวจข้อความและเวลา จัดเข้าช่องเสียงได้ |
+| Video to audio · [Seed Audio 1.5 ผ่าน Kie](https://docs.kie.ai/market/bytedance/seed-audio-1-5-video-to-audio) | MP4 ไม่มีเสียงจาก Comp ภาพที่เลือกกับ Prompt ซึ่งมีคำพูดในเครื่องหมายคำพูดคู่ → soundtrack รวม | MP4/MOV 4–360 วินาที ≤200 MB, 12–60 fps, 407,696–2,086,876 พิกเซล ด้านละ 300–6,000 px สัดส่วน 0.4–2.5 แอปเรนเดอร์ 720p ยังไม่ได้ทดสอบเสียงไทยจริง | ประมาณ 2.7 เครดิตต่อวินาทีจาก [แค็ตตาล็อกในแอป](../../src/models/dec24.ts) | ตรวจ MP4 ไม่มีเสียงด้วย FFprobe และตรวจ payload จำลอง ปฏิเสธคำสั่งที่ไม่มีบทพูด |
+| Separate stems · [Seed Audio 1.5 ผ่าน Kie](https://docs.kie.ai/market/bytedance/seed-audio-1-5-audio-separation) | WAV เฉพาะเสียงเดิมของ Picture Comp หรือไฟล์เสียงที่เลือกทั้งไฟล์ → หลายผลลัพธ์ แนะนำ Dialogue, SFX, Music เมื่อมีป้ายกำกับตรงกัน | MP3/WAV 2–360 วินาที ≤90 MB ไม่มีผลทดสอบการแยกเสียงพูดไทยจริง | ประมาณ 9 เครดิตต่อนาที **รวมความยาวทุก stem** จาก [แค็ตตาล็อกในแอป](../../src/models/dec24.ts) ยอดรวมขึ้นกับจำนวนและความยาวจริง | ตรวจการแยกเสียงต้นฉบับด้วย FFmpeg และจำลองหลายผลลัพธ์ ข้อมูลชื่อแทร็กไม่ครบให้ผู้ใช้จัดเอง |
+| Lip sync · [Volcengine ผ่าน Kie](https://docs.kie.ai/market/volcengine/video-to-video-lip-sync) | Comp ภาพเงียบกับเสียงทั้งไฟล์ → Take ภาพใหม่ MP4 25 fps โหมด Lite | [วิดีโอ 360p–1080p](https://kie.ai/market/lip-sync) ผลลัพธ์ยาวตามเสียง ผู้ให้บริการอาจตัดหรือวนภาพ แอปขอภาพเริ่มที่ต้นไฟล์และความยาวเสียงตรงภาพภายในหนึ่งเฟรม ยังไม่ยืนยันรูปปากภาษาไทย | [8 เครดิตต่อวินาที](https://kie.ai/market/lip-sync) | ตรวจการปฏิเสธเวลาไม่ตรงและ payload สองอินพุตด้วย mock |
+
+หน้า Review แสดงราคาโดยประมาณ ยอดเรียกเก็บจริงอาจต่างออกไป ให้ตรวจอัตราปัจจุบันใน [Kie](https://kie.ai/pricing) หรือ [ElevenLabs](https://elevenlabs.io/pricing/api) ก่อนใช้งบจริง โดยเฉพาะ Seed Audio ทั้งสองรายการที่อ้างอัตราจากแค็ตตาล็อกของ MediaKie
+
+## สิทธิ์และการส่งสื่อ
+
+- เริ่มจากเสียงระบบหรือเสียงที่ได้รับสิทธิ์แล้ว Voice Profile ที่ตั้ง Local only จะไม่ส่งเสียงที่ผูกอยู่ผ่านคำสั่งเสียง ช่วงเสียงที่มีผู้พูดยังไม่ยืนยันสิทธิ์ใช้เป็น Guide ในเครื่องได้เท่านั้น ตรวจสิทธิ์สื่อทุกไฟล์และ Voice ID ก่อนกดยืนยัน โดยเฉพาะเสียงที่ฝังในวิดีโอ โปรแกรมยืนยันความเป็นเจ้าของแทนผู้ใช้ไม่ได้
+- งาน Kie ผ่านขั้นตอนประวัติและการส่งไฟล์ของแอป เก็บสื่ออ้างอิงในโปรเจกต์ก่อน ใช้ URL ชั่วคราวกับผู้ให้บริการ [คู่มืออัปโหลด](https://docs.kie.ai/file-upload-api/quickstart) ระบุ 24 ชั่วโมงสำหรับไฟล์อัปโหลด ระยะเวลานี้ไม่ได้รับรองการลบข้อมูลทุกประเภท ดู [เงื่อนไข](https://kie.ai/terms-of-use) และ [ความเป็นส่วนตัว](https://kie.ai/privacy-policy)
+- Speech to speech และ Foley ใช้บัญชี ElevenLabs แยก เปิดเฉพาะการเรียกจากเครื่องเดียวกันเมื่อ process ของ server มี `MEDIAKIE_ELEVENLABS_API_KEY` ให้ตั้งค่าผ่านการจัดการ secret ของเครื่อง ห้ามใส่ค่าใน JSON ของบท โปรเจกต์ Git หรือ frontend ดู [ข้อกำหนดการใช้เสียง](https://elevenlabs.io/use-policy) และ [เงื่อนไข Zero Retention](https://elevenlabs.io/docs/eleven-api/resources/zero-retention-mode) แอปไม่ได้เปิดโหมดนี้ให้โดยอัตโนมัติ
+- ทุกงานภายนอกต้องเปิดสวิตช์ยืนยันหลังตรวจอินพุตและราคา บันทึกคำขอก่อนส่ง การเปลี่ยนฉากระหว่างส่งจะยกเลิกการส่งที่ยังไม่เริ่ม หากผลไม่แน่นอนให้ดู Activity หรือประวัติผู้ให้บริการก่อนเริ่มคำขอใหม่ ฝั่ง ElevenLabs เก็บหลักฐานว่าเคยพยายามส่งแล้วนอกไฟล์โปรเจกต์เพื่อกันส่ง ID เดิมซ้ำ Undo ย้อนการตัดต่อได้ แต่คืนเครดิตไม่ได้
+- การเปลี่ยนเสียงไม่เปลี่ยน Comp ภาพ การสร้าง Lip sync ได้ภาพใหม่ให้เลือกเอง ภาพสำหรับงานเสียงใช้ช็อตเดี่ยวที่ความเร็ว 1× ตัด Scene audio, Overlay, Title และ Transition ออก ถ้าจะส่งเฉพาะบางช่วงเสียง ให้ทำไฟล์จากช่วงนั้นก่อน เลือกเสียงทั้งไฟล์แล้วตัดบนไทม์ไลน์อย่างเดียวไม่ได้ทำให้ไฟล์ต้นฉบับสั้นลง
+
+## ก่อนใช้งานจริง
+
+เริ่มจาก [Pilot](PILOT.md) บนสำเนางาน ใช้ผู้พูดที่ยินยอม วางงบต่อคำขอและยอดรวมก่อนเริ่ม บันทึกไฟล์ตัวอย่าง รุ่น ค่าใช้จ่ายจริง ระยะเวลา ความต่อเนื่องของอารมณ์ ความชัดของไทย จุดเหลื่อมภาพกับเสียง และเสียงรั่วระหว่าง stem แยกจากผลทดสอบโปรแกรมด้านบน การรับรองเสียงและผลส่งออก DX/FX/MX สำหรับโพสต์เต็มรูปแบบยังต้องทำใน P8

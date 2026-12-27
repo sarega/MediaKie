@@ -8,8 +8,9 @@ import { installProductionExport } from '../providers/production-export';
 import { emptyStudio, type ProductionLibrary, type ProductionSequence } from '../src/models/assets';
 import { pilot, pilotAssets, span, tones } from './production-session-fixture';
 import { applySession, planSession, type SessionCommand } from '../src/models/sessionCommands';
+import { planSound } from '../src/models/soundPlan';
 import { sample } from '../src/models/productionSession';
-import { compSequence } from '../src/models/takeStack';
+import { compSequence, swipe } from '../src/models/takeStack';
 const run = promisify(execFile);
 const ffmpeg =
   process.env.FFMPEG_PATH ||
@@ -202,10 +203,96 @@ try {
     for (const time of [0.2, 1.2, 1.7, 2.1, 3.7]) {
       assert(energy(audio, time, 2500) < 3, kind + ' embedded audio leaked');
       assert(energy(audio, time, tones.guide) < 3, kind + ' guide leaked');
-      assert(energy(audio, time, time === 1.2 ? tones.word : tones.B) > 100, kind + ' wrong dialogue take at ' + time);
+      assert(
+        energy(audio, time, time === 1.2 ? tones.word : tones.B) > 100,
+        kind + ' wrong dialogue take at ' + time,
+      );
       assert(energy(audio, time, time === 1.2 ? tones.B : tones.word) < 3, kind + ' doubled speech at ' + time);
     }
     assert(energy(audio, 2.1, tones.fx) > 100, kind + ' missing SFX');
+  }
+  const source = async (material: string) =>
+    call('POST', 'shot-source', { material, clipId, sequence: q, revision: data.revision });
+  const before = data.revision;
+  const picture = await source('video');
+  const movie = path.join(root, 'picture.mp4');
+  await fs.writeFile(movie, picture);
+  assert.equal(
+    (
+      await run(process.env.FFPROBE_PATH || 'ffprobe', [
+        '-v',
+        'error',
+        '-show_entries',
+        'stream=codec_type',
+        '-of',
+        'csv=p=0',
+        movie,
+      ])
+    ).stdout.trim(),
+    'video',
+  );
+  const embedded = await source('audio');
+  const original = embedded.subarray(embedded.indexOf(Buffer.from('data')) + 8);
+  assert(energy(original, 1.1, 2500) > 100 && energy(original, 1.1, tones.word) < 2);
+  await run(ffmpeg, [
+    '-v',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=blue:s=160x90:r=24:d=4',
+    '-c:v',
+    'libx264',
+    '-pix_fmt',
+    'yuv420p',
+    path.join(root, 'angle.mp4'),
+  ]);
+  edit({ op: 'picture.add', clipId, assetId: 'angle' });
+  const camera = q.clips[0],
+    stack = camera.takeStack;
+  camera.takeStack = swipe(stack, stack.imports.at(-1).id, 'angle', 96, 95, 96, 0);
+  for (const end of ['first', 'last']) {
+    const png = await source(end);
+    assert.equal(png.subarray(1, 4).toString(), 'PNG');
+    const file = path.join(root, end + '.png');
+    await fs.writeFile(file, png);
+    const { stdout: color } = await run(
+      ffmpeg,
+      ['-v', 'error', '-i', file, '-vf', 'scale=1:1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1'],
+      { encoding: 'buffer' },
+    );
+    assert(
+      end === 'first' ? color[0] > 190 && color[2] < 40 : color[0] < 40 && color[2] > 190,
+      'Wrong comp frame ' + end + ' ' + color.toString('hex'),
+    );
+  }
+  await assert.rejects(
+    call('POST', 'shot-source', { material: 'first', clipId, sequence: q, revision: data.revision - 1 }),
+    /409/,
+  );
+  console.log('Boundary PNGs passed · red first frame and blue one-frame comp at the tail.');
+  assert.equal(data.revision, before);
+  if (process.platform === 'darwin') {
+    const { voices } = await call('GET', 'sound-options', {});
+    const voice = voices.find((v) => v.locale === 'th_TH') ?? voices[0];
+    if (voice) {
+      const request = planSound(q, data.assets, {
+        mode: 'guide',
+        text: voice.locale === 'th_TH' ? 'สวัสดีครับ' : 'Testing guide',
+        voice: voice.name,
+        offset: 0,
+        department: 'Voice',
+        duration: 0,
+      });
+      edit({ op: 'sound.request', request });
+      data.studio.sequence = q;
+      const updated = await call('POST', 'sound', { requestId: request.id, revision: data.revision });
+      const guide = updated.assets[0];
+      assert(guide.metadata.duration > 0);
+      edit({ op: 'sound.place', id: request.id, assetId: guide.id, department: 'Voice', asTake: false });
+      assert(!compSequence(q).audio.some((a) => a.assetId === guide.id));
+      console.log('Local speech guide passed', voice.name, guide.metadata.duration);
+    }
   }
   console.log(
     'Radio Play and export passed · 72 s at 48 kHz, PCM-identical DX after picture trim and reload, 24000 sample move, exact guide bounce, picture mute, alternate word, effects, guide excluded in preview/export.',

@@ -18,6 +18,7 @@ type Props = {
   fps: number;
   time: number;
   seekRevision?: number;
+  scrubbing?: boolean;
   playing: boolean;
   tick: (n: number) => void;
   end: () => void;
@@ -39,6 +40,7 @@ export function MacMonitor(props: Props) {
       muted = false,
       playing = false,
       recipe = '',
+      formatKey = '',
       structureKey = '',
       stylesJson = '',
       titlesJson = '',
@@ -52,6 +54,7 @@ export function MacMonitor(props: Props) {
     let activeQuality: ConcretePreviewQuality = 'full';
     let seekRevision = current.current.seekRevision;
     let pendingHold = false;
+    let scrubbing = false;
     let tail = Promise.resolve();
     let preparing: AbortController | undefined;
     let opened = false,opening = false;
@@ -145,7 +148,9 @@ export function MacMonitor(props: Props) {
           }
           if (state.peaks) view.dataset.peaks=JSON.stringify(state.peaks);
           if (probe && op === 'status') view.dataset.muted = String(state.muted);
-          if (op === 'status' && state.pts >= 0 && view.isConnected) {
+          // A cached drag frame is already on the native layer when seek
+          // returns. Its sample time does not need a second IPC round trip.
+          if ((op === 'status' || (op === 'seek' && data.scrubbing)) && state.pts >= 0 && view.isConnected) {
             if (current.current.quality === 'auto' && playing && typeof (state as any).gpuFrameMs === 'number' && (state as any).gpuFrameMs > 0) {
               const nextQ = adaptive.observe((state as any).gpuFrameMs, current.current.fps);
               if (nextQ !== activeQuality) {
@@ -239,14 +244,18 @@ export function MacMonitor(props: Props) {
       const explicitSeek = seekRevision !== p.seekRevision;
       seekRevision = p.seekRevision;
       const nextTitles = p.titles ?? '[]';
-      const parsedClips = JSON.parse(p.recipe || '[]');
-      const isComposited = (parsedClips.length > 0 && 'style' in parsedClips[0]) || nextTitles !== '[]';
       const desiredQuality: ConcretePreviewQuality =
         p.quality === 'half' || p.quality === 'quarter' || p.quality === 'full'
           ? p.quality
           : activeQuality;
-      const rational = fpsRational(p.fps);
-      const nextStructure = isComposited
+      const reopenAudio = !!stems !== !!p.mixer || (opening && stems !== (p.mixer?.stems ?? ''));
+      const format = [p.pictureDuration, p.fps, p.ratio, desiredQuality].join('/');
+      // A moving playhead does not change the picture recipe. Avoid parsing
+      // and serializing every clip and style on each pointer event.
+      const unchanged = !reopenAudio && recipe === p.recipe && formatKey === format && titlesJson === nextTitles;
+      const parsedClips = unchanged ? [] : JSON.parse(p.recipe || '[]');
+      const isComposited = (parsedClips.length > 0 && 'style' in parsedClips[0]) || nextTitles !== '[]';
+      const nextStructure = unchanged ? structureKey : isComposited
         ? JSON.stringify({
             clips: parsedClips.map((c: any) => ({
               url: c.url, start: c.start, duration: c.duration, offset: c.offset, audible: c.audible,
@@ -259,13 +268,15 @@ export function MacMonitor(props: Props) {
             ratio: p.ratio,
             quality: desiredQuality,
           })
-        : p.recipe + (desiredQuality !== 'full' ? `|q:${desiredQuality}` : '');
-      const nextStyles = isComposited ? JSON.stringify(parsedClips.map((c: any) => c.style)) : '';
-      if (nextStructure !== structureKey || !!stems!==!!p.mixer || (opening&&stems!==(p.mixer?.stems??''))) {
+        : p.recipe + `|fps:${p.fps}|q:${desiredQuality}`;
+      const nextStyles = unchanged ? stylesJson : isComposited ? JSON.stringify(parsedClips.map((c: any) => c.style)) : '';
+      recipe = p.recipe;
+      formatKey = format;
+      if (nextStructure !== structureKey || reopenAudio) {
+        const rational = fpsRational(p.fps);
         preparing?.abort();
         epoch++;
         opening=true;
-        recipe = p.recipe;
         structureKey = nextStructure;
         stylesJson = nextStyles;
         titlesJson = nextTitles;
@@ -294,7 +305,6 @@ export function MacMonitor(props: Props) {
         });
       } else {
         if (isComposited && (nextStyles !== stylesJson || nextTitles !== titlesJson)) {
-          recipe = p.recipe;
           stylesJson = nextStyles;
           titlesJson = nextTitles;
           send('style', {
@@ -331,11 +341,15 @@ export function MacMonitor(props: Props) {
         if (hold) delete view.dataset.pts;
         else position = -1;
       }
-      if (position < 0 || (!playing && (position !== p.time || (explicitSeek && pendingHold)))) {
+      const dragging = !!p.scrubbing && !p.playing;
+      // The final request must reach AVPlayer even when release and the last
+      // preview have the same timestamp. The latter can be a RAM thumbnail.
+      if (position < 0 || (!playing && (position !== p.time || (scrubbing && !dragging) || (explicitSeek && pendingHold)))) {
         pendingHold = false;
         delete view.dataset.pts;
         position = p.time;
-        send('seek', { time: Math.min(p.time, Math.max(0, p.duration - 1 / p.fps)) });
+        scrubbing = dragging;
+        send('seek', { time: Math.min(p.time, Math.max(0, p.duration - 1 / p.fps)), scrubbing });
       }
       layout();
       if (p.playing && !playing) {
@@ -379,7 +393,7 @@ export function MacMonitor(props: Props) {
   }, []);
   useLayoutEffect(() => {
     sync.current();
-  }, [props.recipe, props.gains, props.titles, props.quality, props.fps, props.pictureDuration, props.duration, props.mixer?.controls, props.mixer?.stems, props.playing, props.time, props.seekRevision, props.ratio, props.muted]);
+  }, [props.recipe, props.gains, props.titles, props.quality, props.fps, props.pictureDuration, props.duration, props.mixer?.controls, props.mixer?.stems, props.playing, props.time, props.seekRevision, props.scrubbing, props.ratio, props.muted]);
   if (props.guide) return <div hidden ref={panel} data-testid="mac-guide-monitor" />;
   return <div ref={panel} data-testid="mac-monitor" className="h-full w-full bg-black" />;
 }

@@ -214,6 +214,53 @@ async function run() {
   await scrub(1);
   await until(()=>host.querySelector('[data-testid="timeline-scrub-preview"]')?.getAttribute('data-asset-id')==='blue','Scrub did not return to first clip');
   if(previewRequests>0||host.querySelector<HTMLInputElement>('[aria-label="Timeline playhead"]')?.max!=='5')throw new Error('Scrub requires a render or uses a clip duration instead of total duration');
+  // Synthetic capture on all three entry points. Move twice in one paint,
+  // then release while an older movement is still waiting for that paint.
+  const ruler=host.querySelector<HTMLElement>('[data-testid="timeline-ruler"]')!;
+  const range=host.querySelector<HTMLInputElement>('[aria-label="Timeline playhead"]')!;
+  const pixelsPerSecond=parseFloat(range.style.width)/Number(range.max);
+  const beforeDrag=data.revision;
+  canvas.getBoundingClientRect=()=>new DOMRect(0,0,1200,200);
+  for(const [where,finish] of [['ruler','pointerup'],['playhead-handle','pointercancel'],['playhead-line','lostpointercapture']]){
+    const handle=where==='ruler'?ruler:host.querySelector<HTMLElement>('[data-testid="timeline-'+where+'"]')!;
+    let captured=false;
+    handle.setPointerCapture=()=>{captured=true;};
+    handle.hasPointerCapture=()=>captured;
+    handle.releasePointerCapture=()=>{captured=false;};
+    const drag=(type:string,time:number)=>pointer(handle,type,time*pixelsPerSecond,5);
+    drag('pointerdown',4);
+    await until(()=>Number(range.value)===4,'Ruler did not start a scrub on '+where);
+    drag('pointermove',3.5);
+    drag('pointermove',2);
+    await until(()=>Number(range.value)===2,'Reverse drag did not follow the latest position on '+where);
+    drag('pointermove',finish==='pointerup'?1.5:1);
+    drag(finish,finish==='pointerup'?1:0);
+    await until(()=>Number(range.value)===1,'Release did not retain the final scrub on '+where);
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    if(captured||Number(range.value)!==1||host.querySelector('[data-testid="timeline-snap-guide"]'))throw Error('Late movement or capture remained on '+where);
+  }
+  const dragRuler=(type:string,time:number)=>pointer(ruler,type,time*pixelsPerSecond,5);
+  dragRuler('pointerdown',4);
+  await until(()=>Number(range.value)===4,'Ruler did not capture for blur');
+  dragRuler('pointermove',2);
+  window.dispatchEvent(new Event('blur'));
+  await until(()=>Number(range.value)===2,'Window blur lost the last pending movement');
+  dragRuler('pointerdown',1);
+  await until(()=>Number(range.value)===1,'Ruler did not start a new scrub after blur');
+  dragRuler('pointermove',3);
+  if(!shortcut('ArrowRight'))throw Error('Frame stepping inaccessible while dragging');
+  await until(()=>Math.abs(Number(range.value)-1-1/24)<.001,'Frame step lost to a stale movement');
+  dragRuler('pointerup',3);
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  if(Math.abs(Number(range.value)-1-1/24)>.001)throw Error('Drag overrode an explicit frame step');
+  if(!shortcut('j'))throw Error('Reverse shuttle shortcut inaccessible after scrub');
+  await until(()=>host.querySelector('[data-testid="shuttle-badge"]'),'Reverse shuttle did not start');
+  dragRuler('pointerdown',2);
+  await until(()=>!host.querySelector('[data-testid="shuttle-badge"]')&&Number(range.value)===2,'Shuttle retained control over the pointer');
+  dragRuler('pointerup',1);
+  await until(()=>Number(range.value)===1,'Pointer lost capture while stopping shuttle');
+  Reflect.deleteProperty(canvas,'getBoundingClientRect');
+  if(previewRequests||beforeDrag!==data.revision)throw Error('Scrubbing rendered a preview or changed the timeline');
   await click('1 frame');
   await until(()=>button('1 frame')?.getAttribute('aria-pressed')==='true','Frame zoom did not activate');
   await until(()=>host.querySelectorAll('[data-testid="timeline-filmstrip"] [data-frame-time]').length>1,'Filmstrip did not display frames');

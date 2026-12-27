@@ -387,6 +387,9 @@ pub fn monitor(
             message["traceLayout"] = json!(state.smoke);
         }
         "seek" => {
+            if message.get("scrubbing").is_some_and(|value| !value.is_boolean()) {
+                return Err("Invalid scrub state".into());
+            }
             if number("time")? < 0. {
                 return Err("Invalid time".into());
             }

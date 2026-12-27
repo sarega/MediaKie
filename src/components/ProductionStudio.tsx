@@ -1,3 +1,4 @@
+import {storyPlayback} from '../models/storyHierarchy';
 import {TakeContext,type TakeProject} from './TakeProject';
 import {loadShootingTakeStore,reconcileTakeJobs} from '../models/shootingTakes';
 import {compSequence,migrateTakes} from '../models/takeStack';
@@ -118,6 +119,9 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
   const exportMenuRef = useRef<HTMLDetailsElement>(null);
   const closeExportMenu = () => { if (exportMenuRef.current) exportMenuRef.current.open = false; };
   const dirtyRef = useRef(false);
+  // An asset import can advance the library while a scene is being reviewed.
+  // Only retry that case. A changed timeline in a second editor needs review.
+  const sceneBase=useRef<{revision:number;studio:StudioData|null}>();
   const editCounter=useRef(0);
   const alive = useRef(true);
   const running = useRef(false);
@@ -138,6 +142,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     const token = ++loadCounter.current;
     try {const next = await request('/production'); if(alive.current && token === loadCounter.current){
       let draft:any;try{draft=JSON.parse(desktopStorage().getItem(draftKey)||'null');}catch{}
+      sceneBase.current=draft?.studio&&'savedStudio' in draft?{revision:draft.revision,studio:draft.savedStudio}:{revision:next.revision,studio:next.studio??null};
       setData(next);
       setStudio(draft?.studio||next.studio||emptyStudio());setDirty(!!draft?.studio);dirtyRef.current=!!draft?.studio;
       setError('');setStatus(draft?.studio?'Unsaved draft restored':next.studio?'Saved project loaded':'');
@@ -152,16 +157,17 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     void request('/production').then(next=>{
       if(!alive.current || token!==loadCounter.current)return;
       if(!dirtyRef.current){
+        sceneBase.current={revision:next.revision,studio:next.studio??null};
         setData(next);setStudio(next.studio||emptyStudio());
       }else{
-        // Keep user's in-progress studio edits while adopting latest assets & revision so Save never fails with 409.
+        // Adopt new assets while preserving the draft and its saved base.
         setData(next);
       }
     }).catch(e=>{if(alive.current && token===loadCounter.current)setError(e.message);});
   },[logSignature,active]);
   useEffect(()=>{
     dirtyRef.current=dirty;
-    if(dirty&&data){try{desktopStorage().setItem(draftKey,JSON.stringify({revision:data.revision,savedStudio:data.studio??null,studio}));}catch{setError('Browser draft storage unavailable. Save before navigating away.');}}
+    if(dirty&&data){try{desktopStorage().setItem(draftKey,JSON.stringify({revision:sceneBase.current?.revision??data.revision,savedStudio:sceneBase.current?.studio??null,studio}));}catch{setError('Browser draft storage unavailable. Save before navigating away.');}}
   },[dirty,studio,data?.revision]);
   useEffect(()=>{try{if(exportJob)desktopStorage().setItem(`mediakie-render:${projectId}`,JSON.stringify(exportJob));else desktopStorage().removeItem(`mediakie-render:${projectId}`);}catch{}},[exportJob]);
   useEffect(()=>{
@@ -251,18 +257,27 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     const edit=editCounter.current;
     setStatus('Saving…');
     let next: ProductionLibrary;
+    const checkBase=(snapshot:ProductionLibrary)=>{
+      const base=sceneBase.current;
+      if(base&&snapshot.revision>base.revision&&(studio.story||base.studio?.story||snapshot.studio?.story||studio.sequence?.session||base.studio?.sequence?.session||snapshot.studio?.sequence?.session)
+        &&JSON.stringify(base.studio)!==JSON.stringify(snapshot.studio??null)
+        &&JSON.stringify(studio)!==JSON.stringify(snapshot.studio??null))
+        throw new Error('The saved scene changed in another editor. Draft retained. Review the other edits before reloading.');
+    };
+    checkBase(data);
     try {
-      next = await request('/studio',{revision:data.revision,studio});
+      next = await request('/studio',{revision:Math.max(data.revision,sceneBase.current?.revision??0),studio});
     } catch (e:any) {
       if (e?.status === 409) {
-        // Library assets or another tab bumped revision; sync latest revision & retry save seamlessly.
         const fresh = await request('/production');
+        checkBase(fresh);
         next = await request('/studio',{revision:fresh.revision,studio});
       } else {
         throw e;
       }
     }
     if(alive.current){
+      sceneBase.current={revision:next.revision,studio:next.studio??null};
       setData(next);
       setError('');
       if(edit===editCounter.current){setDirty(false);dirtyRef.current=false;try{desktopStorage().removeItem(draftKey);}catch{}setStatus('Saved to project');}
@@ -272,6 +287,25 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
   // Once the user switches sequence, finishing jobs remain available but
   // must never silently insert when that sequence is opened later.
   const activeSequenceId = sequenceIdentity(studio).id;
+  const storyPositions=useRef(new Map<string,number>());
+  const [storyTarget,setStoryTarget]=useState<{project:string;id:string;clipId?:string;time:number}|null>(null);
+  const changeStory=(next:StudioData, time:number, clipId?:string)=>{
+    // A long render may finish after navigation or further edits. Merge
+    // only its cache reference into the current graph, preserving the draft.
+    if(latestStudio.current!==studio){
+      const fresh=next.story?.placements.find(p=>p.renderInPlace &&
+        p.renderInPlace.assetId!==studio.story?.placements.find(old=>old.id===p.id)?.renderInPlace?.assetId);
+      if(fresh)change(prev=>prev.story?{...prev,story:{...prev.story,placements:prev.story.placements.map(p=>
+        p.id===fresh.id&&p.childSequenceId===fresh.childSequenceId?{...p,renderInPlace:fresh.renderInPlace}:p)}}:prev);
+      return;
+    }
+    const id=sequenceIdentity(next).id;
+    if(id!==activeSequenceId){
+      storyPositions.current.set(projectId+'/'+activeSequenceId,time);
+      setStoryTarget({project:projectId,id,clipId,time:storyPositions.current.get(projectId+'/'+id)??0});
+    }
+    change(()=>next);
+  };
   const legacy = React.useMemo(() => loadShootingTakeStore(projectId), [projectId]);
   const takeStore = React.useMemo(
     () => migrateTakes(studio.shootingTakes, legacy, projectId),
@@ -344,7 +378,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
   const exportSequence = async (delivery=false,profile='standard',force=false) => {
     closeExportMenu();
     if(!force&&!delivery){
-      const lowRes=findLowResolutionClips(compSequence(studio.sequence),assets);
+      const lowRes=findLowResolutionClips(storyPlayback(studio),assets);
       if(lowRes.length>0){
         setLowResPrompt({delivery,profile,items:lowRes});
         return;
@@ -511,7 +545,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     })}
     {!assets.length&&<p className="col-span-full p-2 text-xs text-neutral-500">Import references in Library first.</p>}
   </div>;
-  const hasSequenceMedia = studio.sequence.clips.length > 0 || studio.sequence.audio.length > 0 || (studio.sequence.overlays?.length ?? 0) > 0 || (studio.sequence.titles?.length ?? 0) > 0;
+  const hasSequenceMedia = !!studio.story?.placements.some(p=>p.parentSequenceId===activeSequenceId) || studio.sequence.clips.length > 0 || studio.sequence.audio.length > 0 || (studio.sequence.overlays?.length ?? 0) > 0 || (studio.sequence.titles?.length ?? 0) > 0;
   const exportButtons=<>
     {exportJob?.status==='rendering'&&(
       <div className="mb-1 space-y-1.5 rounded-lg border border-violet-500/40 bg-violet-950/40 p-2 text-[11px]">
@@ -1027,7 +1061,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     </>}
     </div>}
 
-    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><TakeContext.Provider value={{store:takeStore,update:updateTakes,refresh:refreshTakes}}><SequenceEditor startShooting={startShooting} editorActive={active} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy} externalSelection={externalSelection} exporting={exportJob?.status==='rendering'} projectId={projectId} sequenceId={activeSequence.id} revision={data.revision} assets={assets} sequence={studio.sequence} logs={logs} onGenerate={onGenerate}
+    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><TakeContext.Provider value={{store:takeStore,update:updateTakes,refresh:refreshTakes}}><SequenceEditor startShooting={startShooting} editorActive={active} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy} externalSelection={externalSelection} exporting={exportJob?.status==='rendering'} projectId={projectId} sequenceId={activeSequence.id} revision={data.revision} assets={assets} sequence={studio.sequence} studio={studio} onChangeStudio={changeStory} storyTarget={storyTarget?.project===projectId&&storyTarget.id===activeSequenceId?storyTarget:undefined} consumeStoryTarget={()=>setStoryTarget(null)} logs={logs} onGenerate={onGenerate}
       onChange={sequence=>change(prev=>sequenceIdentity(prev).id===activeSequence.id?{...prev,sequence}:prev)}
       onAssetsChanged={onSharedAttached}
       onFlushSave={flushSaveBeforeLibraryEdit}

@@ -506,3 +506,20 @@ export function buildShootingSubmitParams(params: {
     __provider: 'kie',
   };
 }
+
+// The sound routes and the existing picture routes have different inputs and
+// output contracts. Never present a soundtrack as separated dialogue or FX.
+export const soundModels = {
+  guide: { label: 'Voice guide', provider:'Mac', model:'say', output:'audio' },
+  dialogue: { label: 'Dialogue · Eleven v3', provider:'Kie', model:'elevenlabs/text-to-dialogue-v3', output:'audio' },
+  voice: { label: 'Speech to speech', provider:'ElevenLabs', model:'eleven_multilingual_sts_v2', output:'audio' },
+  effects: { label:'Foley / SFX / ambience', provider:'ElevenLabs', model:'eleven_text_to_sound_v2', output:'audio' },
+  soundtrack: { label:'Video to audio · Seed 1.5', provider:'Kie', model:'bytedance/seed-audio-1-5-video-to-audio', output:'audio' },
+  stems: { label:'Separate stems · Seed 1.5', provider:'Kie', model:'bytedance/seed-audio-1-5-audio-separation', output:'audio' },
+  lips: { label:'Lip sync · Volcengine', provider:'Kie', model:'volcengine-video-to-video-lip-sync', output:'video' },
+} as const;
+export type SoundMode=keyof typeof soundModels;
+export const soundVoices = [
+ ['Sarah','EXAVITQu4vr4xnSDxMaL'],['Brian','nPczCjzI2devNBz1zQrb'],
+ ['Jessica','cgSgspJ2msm6clMCkdW9'],['Liam','TX3LPaxmHKxFdv7VOQHJ'],
+] as const;

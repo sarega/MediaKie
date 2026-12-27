@@ -1,0 +1,405 @@
+import React, { useState, useEffect } from 'react';
+import { AudioLines } from 'lucide-react';
+import { jsonRequest } from '../../generation/client';
+import { soundModels, soundVoices, type SoundMode } from '../../models/shootingModels';
+import { planSound } from '../../models/shootingCompiler';
+import { soundOutputs, soundStale, type SoundRequest } from '../../models/soundPlan';
+import { departments, pictureLocation, sample, type Department } from '../../models/productionSession';
+import type { ProductionAsset } from '../../models/assets';
+import { useModelManager } from '../../models/modelManager';
+import { MODEL_REGISTRY } from '../../models/registry';
+import { btn, primary, card, row, hint, input, Switch, MediaSelect, time, useSession } from './controls';
+
+function Result({ r, asset, stem }: { key?: string; r: SoundRequest; asset: ProductionAsset; stem?: string }) {
+  const { sequence: q, run } = useSession();
+  const [bus, change] = useState<Department>(
+    stem === 'speaker' ? 'Dialogue' : stem === 'bgm' ? 'Music' : stem === 'sfx' ? 'SFX' : r.department,
+  );
+  const picture = asset.kind === 'video',
+    outdated = soundStale(q, r);
+  const clip = r.clipId ? pictureLocation(q, r.clipId)?.clip : undefined;
+  const lanes = clip ? clip.bundle?.draft.audio : q.audio;
+  const placed = picture
+    ? clip?.takeStack?.imports?.some((i) => i.assetId === asset.id)
+    : lanes?.some((a) => a.cue?.takes.some((t) => t.assetId === asset.id));
+  const add = (asTake: boolean) => run({ op: 'sound.place', id: r.id, assetId: asset.id, department: bus, asTake });
+  return (
+    <div className="space-y-1 border-t border-neutral-700 pt-2">
+      <p className="truncate">
+        {stem && stem + ' · '}
+        {asset.name} · {asset.metadata.duration?.toFixed(2)}s
+      </p>
+      {picture ? (
+        <video className="w-full" controls preload="none" src={asset.url} />
+      ) : (
+        <audio className="w-full h-9" controls preload="none" src={asset.url} />
+      )}
+      {!picture && !placed && (
+        <select
+          className={input}
+          aria-label="Result department"
+          value={bus}
+          onChange={(e) => change(e.target.value as Department)}
+        >
+          {departments.map((d) => (
+            <option key={d}>{d}</option>
+          ))}
+        </select>
+      )}
+      {placed ? (
+        <span className="text-teal-300">In session</span>
+      ) : (
+        <div className={row}>
+          <button className={btn} disabled={outdated} onClick={() => add(false)}>
+            {picture ? 'Add picture take' : r.mode === 'guide' ? 'Add as guide' : 'Add lane'} · {time(r.offset)}
+          </button>
+          {r.audioId && !picture && r.mode !== 'guide' && (
+            <button className={btn} disabled={outdated} onClick={() => add(true)}>
+              Add alternate take
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+function ResultList({ clipId }: { clipId?: string }) {
+  const { sequence: q, assets, logs, run } = useSession();
+  return (
+    <>
+      {q.session?.soundRequests
+        ?.filter((r) => r.clipId === clipId)
+        .map((r) => {
+          const log = logs?.find((l) => l.id === r.id);
+          const results = soundOutputs(r, assets);
+          return (
+            <div key={r.id} className={card}>
+              <div className={row}>
+                <strong>{soundModels[r.mode].label}</strong>
+                {soundStale(q, r) && <span className="text-amber-300">Outdated · review in Library</span>}
+              </div>
+              <p className="line-clamp-2 whitespace-pre-wrap break-words text-neutral-300">{r.text}</p>
+              <details>
+                <summary className="cursor-pointer py-1 text-neutral-400">Request · {r.id.slice(0, 8)}</summary>
+                <p className={hint + ' break-words'}>
+                  {[r.model, r.voice, r.cost, r.text, ...r.sourceIds].filter(Boolean).join(' · ')}
+                </p>
+                <button className={btn} onClick={() => run({ op: 'sound.discard', id: r.id })}>
+                  Remove record only
+                </button>
+              </details>
+              {!results.length && (
+                <p className={hint}>
+                  {log?.error ||
+                    (log?.status === 'generating'
+                      ? 'Generating…'
+                      : 'No local result yet. Check Activity or provider history before retrying.')}
+                </p>
+              )}
+              {results.map((a) => (
+                <Result key={a.id} r={r} asset={a} stem={log?.stemKinds?.[a.outputIndex]} />
+              ))}
+            </div>
+          );
+        })}
+    </>
+  );
+}
+type VoiceOptions = { voices: { name: string; locale: string }[]; direct: boolean };
+export function SoundStudio({
+  clipId,
+  initialCue,
+  initialText = '',
+  initialDepartment,
+  initialScript,
+}: {
+  key?: string;
+  clipId?: string;
+  initialCue?: string;
+  initialText?: string;
+  initialDepartment?: Department;
+  initialScript?: import('../../models/scriptImport').ScriptLine;
+}) {
+  const { sequence: q, projectId, playhead, assets, submitSound, notice } = useSession();
+  const loc = clipId ? pictureLocation(q, clipId) : undefined;
+  const lanes = (loc ? loc.clip.bundle.draft.audio : q.audio).filter((a) => a.cue);
+  const initial = lanes.find((a) => a.id === initialCue);
+  const [mode, setMode] = useState<SoundMode>('guide'),
+    [audioId, target] = useState(initial?.id ?? '');
+  const [text, write] = useState(initialText || initial?.cue?.text || ''),
+    [speaker, cast] = useState(initial?.cue?.speakerId ?? '');
+  const [voice, chooseVoice] = useState<string>(soundVoices[0][1]),
+    [local, chooseLocal] = useState('');
+  const [duration, seconds] = useState(Math.max(0.5, Math.min(30, loc?.duration ?? 4))),
+    [source, chooseSource] = useState('');
+  const [opts, options] = useState<VoiceOptions>(),
+    [busy, setBusy] = useState(false),
+    [review, setReview] = useState<SoundRequest>(),
+    [consent, allow] = useState(false);
+  const [bus, route] = useState<Department>(initialDepartment || 'Voice');
+  const { disabledIds } = useModelManager();
+  const model = soundModels[mode],
+    mac = mode === 'guide',
+    direct = model.provider === 'ElevenLabs';
+  const enabled = !disabledIds.includes(MODEL_REGISTRY.find((m) => m.id === model.model)?.logicalId);
+  const cue = lanes.find((a) => a.id === audioId);
+  const offset = sample(cue?.offset ?? loc?.clip.start ?? playhead);
+  const sourceNeeded = mode === 'stems' || mode === 'voice' || mode === 'lips';
+  const video = assets.find((a) => a.id === loc?.clip.assetId)?.kind === 'video';
+  const needsText = mode !== 'lips' && mode !== 'voice';
+  const takes = q.session?.soundRequests?.filter((r) => r.clipId === clipId) ?? [];
+  useEffect(() => {
+    jsonRequest('/api/projects/' + encodeURIComponent(projectId) + '/sequence/sound-options')
+      .then((v) => options({ voices: Array.isArray(v.voices) ? v.voices : [], direct: !!v.direct }))
+      .catch(() => options({ direct: false, voices: [] }));
+  }, [projectId]);
+  useEffect(() => {
+    setReview(undefined);
+    allow(false);
+  }, [mode, text, source, voice, speaker, audioId, duration, local, bus, clipId, q]);
+  const language = q.session?.voices.find((v) => v.id === speaker)?.language || 'th';
+  const selectedVoice =
+    local ||
+    opts?.voices.find((v) => v.locale.startsWith(language.split('-')[0]))?.name ||
+    opts?.voices[0]?.name ||
+    '';
+  function prepare() {
+    try {
+      const r = planSound(q, assets, {
+        mode,
+        script: audioId ? undefined : initialScript,
+        clipId,
+        offset,
+        text: needsText ? text : '',
+        voice: mac ? selectedVoice : mode === 'voice' || mode === 'dialogue' ? voice : '',
+        speakerId: speaker || undefined,
+        sourceId: sourceNeeded ? source || undefined : undefined,
+        audioId: audioId || undefined,
+        department: bus,
+        duration,
+      });
+      setReview(r);
+      notice('');
+    } catch (e) {
+      notice(e.message);
+    }
+  }
+  async function submit() {
+    if (!review || busy) return;
+    setBusy(true);
+    try {
+      await submitSound(review, consent);
+      notice('Request saved. Review the result below before placing it.');
+    } catch (e) {
+      notice(e.message);
+    } finally {
+      setReview(undefined);
+      allow(false);
+      setBusy(false);
+    }
+  }
+  return (
+    <details className={card} data-testid="sound-studio">
+      <summary className="cursor-pointer py-1 font-semibold text-teal-200">
+        <AudioLines size={15} className="mr-1 inline" />
+        Generate sound {takes.length ? '· ' + takes.length : ''}
+      </summary>
+      <select
+        className={input}
+        aria-label="Sound operation"
+        value={mode}
+        onChange={(e) => {
+          const next = e.target.value as SoundMode;
+          setMode(next);
+          chooseSource('');
+          chooseVoice(soundVoices[0][1]);
+          route(next === 'effects' ? 'Foley' : next === 'guide' ? 'Voice' : 'Dialogue');
+          if (next === 'stems') write('Separate dialogue, sound effects and background music.');
+          else if (mode === 'stems') write(cue?.cue?.text || initialText);
+        }}
+      >
+        {(Object.keys(soundModels) as SoundMode[]).map((m) => (
+          <option key={m} disabled={!video && (m === 'lips' || m === 'soundtrack')} value={m}>
+            {soundModels[m].label}
+          </option>
+        ))}
+      </select>
+      <p className={hint}>
+        {mac
+          ? 'Local macOS speech · guide only. Excluded from Final.'
+          : direct
+            ? 'ElevenLabs direct · separate API billing.'
+            : 'Kie · ' + model.label}
+      </p>
+      {!!lanes.length && (
+        <select
+          aria-label="Sound target"
+          className={input}
+          value={audioId}
+          onChange={(e) => {
+            target(e.target.value);
+            const a = lanes.find((a) => a.id === e.target.value);
+            if (a) {
+              write(a.cue.text);
+              cast(a.cue.speakerId ?? '');
+              route(a.cue.department);
+            }
+          }}
+        >
+          <option value="">New sound at {loc ? 'shot start' : 'playhead'}</option>
+          {lanes.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.cue.department} · {a.cue.text || time(sample(a.offset))}
+            </option>
+          ))}
+        </select>
+      )}
+      {!!q.session?.voices.length && (
+        <select
+          className={input}
+          aria-label="Sound performer"
+          value={speaker}
+          onChange={(e) => {
+            cast(e.target.value);
+            chooseLocal('');
+          }}
+        >
+          <option value="">No assigned performer</option>
+          {q.session.voices.map((v) => (
+            <option key={v.id} value={v.id}>
+              {v.name} · {v.permission}
+            </option>
+          ))}
+        </select>
+      )}
+      {mac && (
+        <select
+          className={input}
+          aria-label="Mac voice"
+          value={selectedVoice}
+          onChange={(e) => chooseLocal(e.target.value)}
+        >
+          {opts?.voices.map((v) => (
+            <option key={v.name + v.locale} value={v.name}>
+              {v.name} · {v.locale}
+            </option>
+          ))}
+        </select>
+      )}
+      {mode === 'dialogue' && (
+        <select
+          aria-label="Dialogue voice"
+          className={input}
+          value={voice}
+          onChange={(e) => chooseVoice(e.target.value)}
+        >
+          {soundVoices.map(([n, v]) => (
+            <option value={v} key={v}>
+              {n}
+            </option>
+          ))}
+        </select>
+      )}
+      {mode === 'voice' && (
+        <label>
+          ElevenLabs Voice ID
+          <input className={input} value={voice} onChange={(e) => chooseVoice(e.target.value)} />
+        </label>
+      )}
+      {sourceNeeded && (
+        <>
+          <MediaSelect
+            label={mode === 'stems' && video ? 'Original audio of picture comp' : 'Choose source audio'}
+            kind="audio"
+            value={source}
+            onChange={chooseSource}
+          />
+          <p className={hint}>
+            {source
+              ? 'Sends the entire recording, including any unused portions.'
+              : mode === 'stems' && video
+                ? 'Extract original camera audio from the visible edit only.'
+                : 'Choose a recording you have permission to send.'}
+          </p>
+        </>
+      )}
+      {needsText && (
+        <textarea
+          className={input}
+          rows={4}
+          aria-label="Sound script"
+          value={text}
+          onChange={(e) => write(e.target.value)}
+          placeholder={
+            mode === 'soundtrack'
+              ? 'Describe timing and quote the line, e.g. “กลับมาแล้ว”'
+              : mode === 'effects'
+                ? 'Sound and texture'
+                : 'Spoken text'
+          }
+        />
+      )}
+      {mode === 'effects' && (
+        <label>
+          Length · seconds
+          <input
+            type="number"
+            min=".5"
+            max="30"
+            step=".1"
+            className={input}
+            value={duration}
+            onChange={(e) => seconds(e.target.valueAsNumber)}
+          />
+        </label>
+      )}
+      {mode === 'soundtrack' && (
+        <p className={hint}>One mixed soundtrack. Dialogue is required. The picture stays unchanged.</p>
+      )}
+      {mode === 'lips' && (
+        <p className={hint}>New 25 fps picture take. No replacement until you choose the take.</p>
+      )}
+      {direct && !opts?.direct ? (
+        <p className={hint}>
+          Start the local server with MEDIAKIE_ELEVENLABS_API_KEY configured to enable this operation.
+        </p>
+      ) : mac && !selectedVoice ? (
+        <p className={hint}>{opts ? 'Install a macOS system voice, or choose Dialogue.' : 'Loading voices…'}</p>
+      ) : !enabled ? (
+        <p className={hint}>Enable this model in Model Manager.</p>
+      ) : review ? (
+        <div className="space-y-2 border-l-2 border-teal-500 pl-2">
+          <div>
+            {model.provider} · {review.voice} · Est. {review.cost}
+          </div>
+          <p className={hint + ' whitespace-pre-wrap break-words'}>{review.text}</p>
+          {review.picture && (
+            <p>
+              {mode === 'stems' ? 'Original sound only' : 'Silent picture only'} · {loc.duration.toFixed(3)}s · Comp{' '}
+              {loc.clip.takeStack?.active || 'original'}
+            </p>
+          )}
+          {review.sourceIds.map((id) => (
+            <p key={id} className={hint + ' truncate'}>
+              {assets.find((a) => a.id === id)?.name}
+            </p>
+          ))}
+          {!mac && <Switch label="Allow provider and charges" value={consent} change={allow} />}
+          <div className={row}>
+            <button className={primary} disabled={!submitSound || busy || (!mac && !consent)} onClick={submit}>
+              {mac ? 'Make guide' : 'Submit once'}
+            </button>
+            <button className={btn} onClick={() => setReview(undefined)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button className={primary} disabled={busy} onClick={prepare}>
+          {busy ? 'Preparing…' : 'Review sound request'}
+        </button>
+      )}
+      <ResultList clipId={clipId} />
+    </details>
+  );
+}

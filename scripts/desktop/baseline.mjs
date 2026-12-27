@@ -15,6 +15,38 @@ const browser =
   process.env.CHROME_BIN ||
   (platform() === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'chromium');
 let server, chrome, socket;
+// Test actual frame labels at native speed independently of the WebView's
+// much slower status polling. All clips and the probe live in the smoke dir.
+async function measureScrub(media, digits) {
+  const probe = join(dir, 'scrub-probe');
+  await exec('clang', [
+    '-fobjc-arc', '-fblocks', '-Wno-deprecated-declarations', '-O2',
+    'scripts/desktop/scrub-probe.m', 'src-tauri/native/monitor.m', 'src-tauri/native/reverse-scrub.m',
+    'src-tauri/native/compositor.m', 'src-tauri/native/timeline-mixer.m',
+    ...['AppKit', 'AVFoundation', 'CoreMedia', 'CoreVideo', 'CoreImage', 'Metal', 'QuartzCore', 'CoreGraphics']
+      .flatMap(name => ['-framework', name]), '-o', probe,
+  ]);
+  const cases = {};
+  for (const mode of ['direct', 'cuts', 'proxy', 'mixed', 'fractional', 'vfr', 'uhd']) {
+    let file = media;
+    if (!['direct', 'cuts', 'proxy'].includes(mode)) {
+      file = join(dir, mode + '.mp4');
+      const size = mode === 'uhd' ? '3840x2160' : mode === 'mixed' ? '1280x720' : '1920x1080';
+      const rate = mode === 'fractional' ? '24000/1001' : '30';
+      const filters = ['drawbox=x=0:y=0:w=520:h=100:c=black:t=fill', ...digits];
+      if (mode === 'vfr') filters.push("select='not(eq(mod(n,5),2))'");
+      await exec(ffmpeg, [
+        '-v', 'error', '-f', 'lavfi', '-i', `testsrc2=s=${size}:r=${rate}:d=13`,
+        '-vf', filters.join(','), '-fps_mode', 'vfr', '-c:v', 'libx264', '-preset', 'veryfast',
+        '-pix_fmt', 'yuv420p', '-crf', '20', '-g', mode === 'uhd' ? '120' : '90', '-sc_threshold', '0', file,
+      ]);
+    }
+    const { stdout } = await exec(probe, [file, mode], { timeout: 60000 });
+    cases[mode] = JSON.parse(stdout);
+    console.log('Scrub pixels', mode, cases[mode]);
+  }
+  return cases;
+}
 async function measureDialogue(summary, dist) {
   const probe = join(dir, 'guide-probe'), recipe = join(dir, 'recipe.json'), pcm = join(dir, 'mix.pcm');
   await exec('clang', ['-fobjc-arc','-fblocks','-Wno-deprecated-declarations','-O2',
@@ -101,6 +133,7 @@ try {
   await cp('dist', join(dir, 'dist'), { recursive: true });
   const media = join(dir, 'fixture.mp4');
   const material = process.argv.includes('--material');
+  const scrub = process.argv.includes('--scrub');
   const sceneDir = process.env.MK_SCENE_DIR;
   if (sceneDir && (!process.argv.includes('--full-guides') || !process.argv.includes('--native')))
     throw Error('MK_SCENE_DIR requires --full-guides --native');
@@ -130,13 +163,13 @@ try {
     '-f',
     'lavfi',
     '-i',
-    'color=c=red:s=1920x1080:r=30:d=31',
+    scrub ? 'testsrc2=s=1920x1080:r=30:d=31' : 'color=c=red:s=1920x1080:r=30:d=31',
     '-f',
     'lavfi',
     '-i',
     'aevalsrc=if(lt(mod(t\\,1)\\,0.01)\\,0.25*sin(2*PI*880*t)\\,0):s=48000:d=31',
     '-vf',
-    ["drawbox=c=blue:t=fill:enable='gte(mod(t,10),5)'", ...digits].join(','),
+    [scrub ? 'drawbox=x=0:y=0:w=520:h=100:c=black:t=fill' : "drawbox=c=blue:t=fill:enable='gte(mod(t,10),5)'", ...digits].join(','),
     '-c:v',
     'libx264',
     '-preset',
@@ -144,7 +177,7 @@ try {
     '-pix_fmt',
     'yuv420p',
     '-g',
-    '60',
+    scrub ? '90' : '60',
     '-sc_threshold',
     '0',
     '-c:a',
@@ -180,7 +213,7 @@ try {
     codecs ||
     process.argv.includes('--webview') ||
     process.argv.includes('--native') ||
-    material || transport || process.argv.includes('--editor')
+    material || transport || scrub || process.argv.includes('--editor')
   ) {
     const app = join(dir, 'Kai Media Studio.app');
     await cp(material ? '/Applications/Kai Media Studio.app' : 'src-tauri/target/release/bundle/macos/Kai Media Studio.app', app, { recursive: true });
@@ -341,7 +374,8 @@ try {
           JSON.stringify(movies) +
           ';window.nativeTest=' +
           (process.argv.includes('--native') || nativeOverlap) +
-          ';window.transportTest=' + transport +
+          ';window.scrubTest=' + scrub +
+          ';window.transportTest=' + (transport || scrub) +
           ';window.trimGesture=' + process.argv.includes('--trim-gesture') +
           ';window.audioEditTest=' + process.argv.includes('--audio-edits') +
           ';window.testAudioFallback=' + process.argv.includes('--mock-audio-fallback') +
@@ -413,6 +447,7 @@ try {
       .join('');
     if (code || !report) throw Error('Webview benchmark failed code=' + code + ' signal=' + signal);
     const data = JSON.parse(report);
+    if (scrub) data.nativeFrames = await measureScrub(media, digits);
     if (guides && (process.argv.includes('--native') || nativeOverlap)) {
       const s = data.summary;
       if (!s.red || !s.blue || s.wrong || !s.visibleSamples) throw Error('Missing surface or incorrect guide frames');
@@ -421,12 +456,12 @@ try {
     }
     if (sceneDir) data.material = 'local still-derived motion, reference images, music and dialogue with diagnostic markers';
     if (uhdTiles) data.tileSources = tileSources;
-    if (seam || guides || filmstrip || endurance) data.host = { os: [platform(), release(), arch()], cpu: cpus()[0]?.model, memory: totalmem() };
+    if (scrub || seam || guides || filmstrip || endurance) data.host = { os: [platform(), release(), arch()], cpu: cpus()[0]?.model, memory: totalmem() };
     if (endurance || fullGuides) data.hostRssKiBAt5sIntervals = rss;
     if (longEndurance) data.resourcesAt15sIntervals=resources;
     await writeFile(
       process.env.MK_REPORT ||
-        (fullGuides ? `docs/benchmarks/A5_FULL_GUIDES${sceneDir?'_SCENE':''}${guideFps===30?'':'_'+guideFps}.json` : overlappingGuides ? (nativeOverlap?'docs/benchmarks/A5_OVERLAP_GUIDES.json':'docs/benchmarks/A5_OVERLAP_GUIDES_WEBVIEW.json') : transport ? 'docs/benchmarks/A5_TRANSPORT.json' : guides ? (process.argv.includes('--native') ? 'docs/benchmarks/A5_NATIVE_GUIDES.json' : 'docs/benchmarks/A5_GUIDES.json') : seam ? 'docs/benchmarks/A5_SEAM.json' : material ? 'docs/benchmarks/A5_MATERIAL.json' : profile
+        (scrub ? 'docs/benchmarks/A5_REVERSE_SCRUB.json' : fullGuides ? `docs/benchmarks/A5_FULL_GUIDES${sceneDir?'_SCENE':''}${guideFps===30?'':'_'+guideFps}.json` : overlappingGuides ? (nativeOverlap?'docs/benchmarks/A5_OVERLAP_GUIDES.json':'docs/benchmarks/A5_OVERLAP_GUIDES_WEBVIEW.json') : transport ? 'docs/benchmarks/A5_TRANSPORT.json' : guides ? (process.argv.includes('--native') ? 'docs/benchmarks/A5_NATIVE_GUIDES.json' : 'docs/benchmarks/A5_GUIDES.json') : seam ? 'docs/benchmarks/A5_SEAM.json' : material ? 'docs/benchmarks/A5_MATERIAL.json' : profile
           ? codecs
             ? 'docs/benchmarks/A5_SEEK_PROFILE.json'
             : 'docs/benchmarks/A5_PLAY_PROFILE.json'
@@ -457,6 +492,9 @@ try {
           (nativeOverlap && [data.summary.offlineVoice,data.summary.offlineOverlap,...(guideVideos===3?[data.summary.offlineThird]:[])].some(cue=>!cue || Object.values(cue).some(error=>Math.abs(error)>1000/guideFps))))
         throw Error('Overlapping guide drift exceeds one timeline frame');
     }
+    if (scrub && (data.summary.runs?.length !== 5 || !data.summary.resumed ||
+        data.summary.changes || data.summary.previewJobs || !data.nativeFrames?.uhd))
+      throw Error('Incomplete reverse scrub checks');
     if (transport && (!data.explicitSeekHeld || data.summary.warmPlay.p95>100 || data.summary.warmPause.p95>100))
       throw Error('Warm Play/Pause exceeds target or explicit seek failed');
     if (fullGuides) {

@@ -9,6 +9,7 @@ export interface ProviderResult {
     statusUrl?: string;
     cancelUrl?: string;
     lastFrameUrl?: string;
+    stemKinds?: string[];
     finalCost?: Cost;
 }
 export interface Job extends ProviderResult {

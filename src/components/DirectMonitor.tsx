@@ -1,6 +1,7 @@
 import React, { useLayoutEffect, useRef } from 'react';
 import { clipFlipTransform, clipOpacityAt, clipTransformAt } from '../models/sequence';
 import { clipColorCssFilter } from '../models/colorPresets';
+import { cancelMediaScrub, seekPreviewMedia } from '../models/scrubMedia';
 import type { PlaybackLayer } from '../models/directPlayback';
 
 type Props = {
@@ -10,6 +11,7 @@ type Props = {
   fps: number;
   time: number;
   playing: boolean;
+  scrubbing?: boolean;
   tick: (time: number) => void;
   end: () => void;
   fail: (message: string) => void;
@@ -24,6 +26,7 @@ function dispose(slot: Slot) {
   el.onerror = null;
   if (el instanceof HTMLMediaElement) el.onloadedmetadata = null;
   if (el instanceof HTMLMediaElement) {
+    cancelMediaScrub(el);
     el.pause();
     el.removeAttribute('src');
     el.load();
@@ -74,7 +77,10 @@ export function DirectMonitor(props: Props) {
         if (retained++ < 2 && !latest.current.playing) {
           slot.active = false;
           slot.el.style.visibility = 'hidden';
-          if (slot.el instanceof HTMLMediaElement) slot.el.pause();
+          if (slot.el instanceof HTMLMediaElement) {
+            cancelMediaScrub(slot.el);
+            slot.el.pause();
+          }
         } else {
           dispose(slot);
           pool.current.delete(id);
@@ -95,7 +101,9 @@ export function DirectMonitor(props: Props) {
         if (el instanceof HTMLMediaElement) {
           el.preload = 'auto';
           el.onloadedmetadata = () => {
-            if (slot && slot.target > 0) el.currentTime = slot.target;
+            if (!slot || slot.target <= 0) return;
+            if (latest.current.playing) el.currentTime = slot.target;
+            else seekPreviewMedia(el, slot.target, !!latest.current.scrubbing);
           };
           if (el instanceof HTMLVideoElement) el.playsInline = true;
         }
@@ -129,7 +137,11 @@ export function DirectMonitor(props: Props) {
         if (el.readyState === 0) {
           /* loadedmetadata applies the latest target */
         } else if (force || !running || !slot.active) {
-          if (Math.abs(el.currentTime - target) > (running ? 0.012 : 0.0001)) el.currentTime = target;
+          if (!running) seekPreviewMedia(el, target, !!latest.current.scrubbing);
+          else {
+            cancelMediaScrub(el);
+            if (Math.abs(el.currentTime - target) > 0.012) el.currentTime = target;
+          }
         } else if (on && !el.seeking && Math.abs(el.currentTime - target) > Math.max(0.075, (2 * speed) / fps)) {
           el.currentTime = target;
         }
@@ -181,7 +193,7 @@ export function DirectMonitor(props: Props) {
       clock.current = props.time;
       draw(props.time, false, true);
     }
-  }, [props.time, props.layers, props.playing]);
+  }, [props.time, props.layers, props.playing, props.scrubbing]);
   useLayoutEffect(() => {
     if (!props.playing) return;
     let last = performance.now(),

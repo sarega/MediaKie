@@ -13,7 +13,18 @@ export const departments = ['Dialogue', 'Voice', 'Foley', 'SFX', 'Ambience', 'Mu
 export type Department = (typeof departments)[number];
 export const linkRoles = ['Reference', 'Guide', 'Source', 'Output', 'Final'] as const;
 export type LinkRole = (typeof linkRoles)[number];
-export const contextKeys = ['location', 'time', 'lighting', 'camera', 'mood', 'sound'] as const;
+export const contextKeys = [
+  'location',
+  'time',
+  'lighting',
+  'camera',
+  'mood',
+  'sound',
+  'wardrobe',
+  'props',
+  'blocking',
+  'breath',
+] as const;
 export type Direction = Partial<Record<(typeof contextKeys)[number], string>>;
 export interface VoiceProfile {
   id: string;
@@ -25,9 +36,11 @@ export interface VoiceProfile {
   referenceId?: string;
 }
 export interface Beat extends Span {
+  script?: import('./scriptImport').ScriptTarget;
   id: string;
   label: string;
   intent: string;
+  context?: Direction;
 }
 export interface SceneSession {
   schema: 1;
@@ -35,8 +48,14 @@ export interface SceneSession {
   context: Direction;
   beats: Beat[];
   voices: VoiceProfile[];
+  script?: import('./scriptImport').ScriptDocument;
+  story?: Direction;
+  act?: Direction;
+  continuity?: import('./continuity').Continuation[];
+  soundRequests?: import('./soundPlan').SoundRequest[];
 }
 export interface AudioCue {
+  script?: import('./scriptImport').ScriptLine;
   id: string;
   department: Department;
   guide: boolean;
@@ -61,6 +80,7 @@ export interface SceneReference extends Span {
   after: number;
   sources: string[];
   localOnly: boolean;
+  cueVersions?: string[];
 }
 export interface MediaLink {
   id: string;
@@ -69,11 +89,16 @@ export interface MediaLink {
   range?: SceneReference;
 }
 export interface BundleContent {
+  script?: import('./scriptImport').ScriptBinding;
   media: MediaLink[];
   prompts: PromptAsset[];
   audio: SequenceAudio[];
   context: Direction;
   muteOriginal: boolean;
+  continuationId?: string;
+  frameIds?: string[];
+  excludedContext?: (keyof Direction)[];
+  lockedContext?: (keyof Direction)[];
   beatId?: string;
 }
 export interface ShotBundle {
@@ -85,10 +110,17 @@ export interface ShotBundle {
   versions: { id: string; content: BundleContent; pictureId: string; picture?: Stack }[];
 }
 export const promptText = (p: PromptAsset) => p.revisions.find((r) => r.id === p.active)?.text ?? '';
-export const resolvedDirection = (q: ProductionSequence, b?: BundleContent): Direction => ({
-  ...q.session?.context,
-  ...b?.context,
-});
+export function resolvedDirection(q: ProductionSequence, b?: BundleContent): Direction {
+  const d = {
+    ...q.session?.story,
+    ...q.session?.act,
+    ...q.session?.context,
+    ...q.session?.beats.find((v) => v.id === b?.beatId)?.context,
+    ...b?.context,
+  };
+  for (const k of b?.excludedContext ?? []) delete d[k];
+  return d;
+}
 export const pictureClips = (q: ProductionSequence) => [...q.clips, ...(q.overlays ?? [])];
 export function pictureLocation(q: ProductionSequence, id: string) {
   const v = sequenceLayout(q.clips, q.fps).find((x) => x.clip.id === id);
@@ -104,11 +136,15 @@ export function pictureLocation(q: ProductionSequence, id: string) {
 }
 const audioIds = (a: SequenceAudio) => [a.assetId, ...(a.cue?.takes ?? []).map((t) => t.assetId)];
 export const contentIds = (c: BundleContent) => [
+  ...(c.frameIds ?? []),
   ...c.media.flatMap((m) => [m.assetId, ...(m.range?.sources ?? [])]),
   ...c.audio.flatMap(audioIds),
 ];
 export function sessionAssetIds(q: ProductionSequence) {
   return [
+    ...(q.session?.script?.links ?? []).map((l) => l.assetId),
+    ...(q.session?.continuity ?? []).flatMap((v) => [...v.frameIds, ...v.edges.map((e) => e.assetId)]),
+    ...(q.session?.soundRequests ?? []).flatMap((r) => r.sourceIds),
     ...(q.session?.voices ?? []).flatMap((v) => (v.referenceId ? [v.referenceId] : [])),
     ...q.audio.filter((a) => a.cue).flatMap(audioIds),
     ...pictureClips(q).flatMap((c) => [
@@ -145,13 +181,30 @@ export function overlaps(a: Span, b: Span) {
   return a.from < b.to && a.to > b.from;
 }
 export function affectedShots(q: ProductionSequence, cueId: string) {
+  const source = q.audio.find((a) => a.cue?.id === cueId);
+  const plans = new Set(
+    q.session?.continuity?.filter((r) => r.cues.some((x) => x.id === source?.id)).map((r) => r.id),
+  );
   return pictureClips(q)
-    .filter((c) => c.bundle?.draft.media.some((m) => m.range?.cueIds.includes(cueId)))
+    .filter(
+      (c) =>
+        c.bundle?.draft.media.some((m) => m.range?.cueIds.includes(cueId)) ||
+        plans.has(c.bundle?.draft.continuationId),
+    )
     .map((c) => c.id);
 }
 export function inspectSession(q: ProductionSequence) {
   return {
     scene: q.session?.id,
+    script: q.session?.script && {
+      id: q.session.script.id,
+      packageId: q.session.script.source.packageId,
+      revision: q.session.script.revision,
+      shots: q.session.script.slots,
+      missing: q.session.script.source.assets
+        .filter((a) => !q.session.script.links.some((l) => l.refId === a.id))
+        .map((a) => a.id),
+    },
     sampleRate: AUDIO_RATE,
     fps: q.fps,
     samples: sceneEnd(q),
@@ -160,6 +213,7 @@ export function inspectSession(q: ProductionSequence) {
     shots: pictureClips(q).map((c) => ({
       clipId: c.id,
       bundleId: c.bundle?.id,
+      script: c.bundle?.draft.script?.slot,
       shotId: c.bundle?.shotId ?? c.takeStack?.shotId,
       context: resolvedDirection(q, c.bundle?.draft),
       versions: c.bundle?.versions.map((v) => v.id) ?? [],
