@@ -1,5 +1,7 @@
 # Kai Media Studio — Production Workflow Handoff
 
+> **27 ธันวาคม 2026** สำหรับเป้าหมาย Virtual Movie Production ให้เริ่มที่ [จุดรับงานล่าสุด](virtual-production/HANDOFF.md) และ [PRD 0.2](virtual-production/PRD.md) ครอบคลุม Audio First, PromptPrim และการทำงานร่วมกับ Agent บันทึกด้านล่างเป็นประวัติของสายงานเดิม
+
 > **22 ธันวาคม 2026** งาน Timeline และ Preview ให้เริ่มที่ [บันทึกส่งต่อ P0–P7](EDITOR_P0_P7_HANDOFF.md) ซึ่งระบุ Build ที่ติดตั้ง ผลทดสอบ P2 และงานถัดไปตั้งแต่ P3
 
 > **21 ธันวาคม 2026** เริ่มที่ [บันทึกส่งต่อ A.5](A5_HANDOFF.md) สำหรับสถานะล่าสุด จุดอ้างอิงโค้ด d58de66 งานค้าง และเงื่อนไขกลับไปทำ Reference Track ระยะ B
