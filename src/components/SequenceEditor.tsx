@@ -75,7 +75,9 @@ import {BUILTIN_FILM_LUTS,parseCubeLut} from '../models/cubeLut';
 import {AudioWaveform} from './AudioWaveform';
 import {EditorPanelDivider} from './EditorPanelDivider';
 import {defaultEditorLayout,editorLayoutKey,editorLibraryMin,editorInspectorMin,editorUpperMin,readEditorLayout,resolveEditorLayout} from '../models/editorLayout';
-import {editorShortcut,editorShortcutHelp} from '../models/editorShortcuts';
+import {editorShortcut,shortcutHint,shortcutText} from '../models/editorShortcuts';
+import {ShortcutGuide} from './EditorShortcutsPanel';
+import {useEditorShortcuts} from './useEditorShortcuts';
 import {TimelineFilmstrip} from './TimelineFilmstrip';
 import {previewRecipe,previewContractError,previewDurationMatches,previewRestartMessage,sequencePreviewProtocol} from '../models/sequencePreview';
 import {ToggleSwitch} from '../ui/ToggleSwitch';
@@ -152,6 +154,7 @@ type Props = {
   onAppendApproved?: () => void;
   exporting?:boolean;
   shortcutsActive?:boolean;
+  onOpenShortcuts?:()=>void;
   externalSelection?:{ids:string[];nonce:number}|null;
   editorActive?:boolean;
   headerSlot?: HTMLElement | null;
@@ -166,7 +169,8 @@ const field = 'rounded-lg border border-neutral-700/80 bg-neutral-950 px-2 py-1.
 const button = 'inline-flex items-center justify-center gap-1 rounded-lg border border-neutral-700/80 bg-neutral-900/90 px-2 py-1.5 text-xs text-neutral-200 hover:bg-neutral-800 disabled:opacity-40';
 const iconBtn = 'inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-300 hover:bg-neutral-800 hover:text-white disabled:opacity-35';
 
-export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],projectId,sequenceId,revision,assets,sequence,studio,onChangeStudio,storyTarget,consumeStoryTarget,onChange,onAssetsChanged,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive=true,externalSelection=null,headerSlot,logs=[],onGenerate,generateForGap}:Props) {
+export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],projectId,sequenceId,revision,assets,sequence,studio,onChangeStudio,storyTarget,consumeStoryTarget,onChange,onAssetsChanged,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive=true,onOpenShortcuts,externalSelection=null,headerSlot,logs=[],onGenerate,generateForGap}:Props) {
+  const shortcuts=useEditorShortcuts();
   const [libraryOpen,setLibraryOpen]=useState(()=>{try{return localStorage.getItem('mediakie-editor-library-collapsed')!=='1';}catch{return true;}});
   const [outputOpen,setOutputOpen]=useState(false);
   const [moreOpen,setMoreOpen]=useState(false);
@@ -1215,7 +1219,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     if(!commit(result.sequence,true))return;
     player.current?.pause();setPlaying(false);
     openGapFill(result.gap);seek(result.gap.start,true);
-    setEditNotice('Original on '+result.track+' (disabled). Press V to restore. Review V1 frames before generating.');
+    setEditNotice('Original on '+result.track+' (disabled). '+(shortcuts.toggleClip.length?'Press '+shortcutText(shortcuts.toggleClip)+' to restore. ':'')+'Review V1 frames before generating.');
   };
   const runRippleCloseGap = (gap: TimelineGap) => {
     const res = rippleCloseGap(sequence, gap.start, gap.end);
@@ -2793,19 +2797,19 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   };
 
   const editTools=(iconOnly = false)=> <>
-    <button type="button" className={iconOnly?iconBtn:button} disabled={!selected} aria-label="Copy clip" aria-keyshortcuts="Meta+C Control+C" title="Copy clip (⌘/Ctrl+C)" onClick={copy}>
+    <button type="button" className={iconOnly?iconBtn:button} disabled={!selected} aria-label="Copy clip" {...shortcutHint(shortcuts.copy,'Copy clip')} onClick={copy}>
       <Copy size={13}/>{!iconOnly && <span>Copy clip</span>}
     </button>
-    <button type="button" className={iconOnly?iconBtn:button} disabled={!selected||selected.locked} aria-label="Cut clip" aria-keyshortcuts="Meta+X Control+X" title="Cut clip (⌘/Ctrl+X)" onClick={()=>{copy();remove();}}>
+    <button type="button" className={iconOnly?iconBtn:button} disabled={!selected||selected.locked} aria-label="Cut clip" {...shortcutHint(shortcuts.cut,'Cut clip')} onClick={()=>{copy();remove();}}>
       <Scissors size={13} className="opacity-80"/>{!iconOnly && <span>Cut clip</span>}
     </button>
-    <button type="button" className={iconOnly?iconBtn:button} disabled={!clipboard} aria-label="Paste clip" aria-keyshortcuts="Meta+V Control+V" title="Paste clip (⌘/Ctrl+V)" onClick={paste}>
+    <button type="button" className={iconOnly?iconBtn:button} disabled={!clipboard} aria-label="Paste clip" {...shortcutHint(shortcuts.paste,'Paste clip')} onClick={paste}>
       <ClipboardPaste size={13}/>{!iconOnly && <span>Paste clip</span>}
     </button>
     <button type="button" className={iconOnly?iconBtn:button} disabled={!selected} aria-label={selected?.locked?'Unlock clip':'Lock clip'} title={selected?.locked?'Unlock clip':'Lock clip'} onClick={()=>{if(selected)patch(selected,{locked:!selected.locked});setContextMenu(null);}}>
       {selected?.locked?<Unlock size={13}/>:<Lock size={13}/>}{!iconOnly && <span>{selected?.locked?'Unlock clip':'Lock clip'}</span>}
     </button>
-    <button type="button" className={`${iconOnly?iconBtn:button} hover:text-red-300`} disabled={!selected||selected.locked} aria-label="Remove clip" aria-keyshortcuts="Delete Backspace" title="Remove clip (Delete / Backspace)" onClick={remove}>
+    <button type="button" className={`${iconOnly?iconBtn:button} hover:text-red-300`} disabled={!selected||selected.locked} aria-label="Remove clip" {...shortcutHint(shortcuts.remove,'Remove clip')} onClick={remove}>
       <Trash2 size={13}/>{!iconOnly && <span>Remove clip</span>}
     </button>
   </>;
@@ -2964,7 +2968,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     const update=<T extends SequenceClip>(c:T):T=>ids.has(c.id)?{...c,disabled:enabled||undefined}:c;
     if(commit({...sequence,clips:sequence.clips.map(update),overlays:sequence.overlays?.map(update),audio:sequence.audio.map(update)},true)){
       setLibraryPreview(null);setPreviewMode('timeline');setContextMenu(null);
-      setEditNotice((enabled?'Disabled ':'Enabled ')+ids.size+' clip(s) · V');
+      setEditNotice((enabled?'Disabled ':'Enabled ')+ids.size+' clip(s)' + (shortcuts.toggleClip.length?' · '+shortcutText(shortcuts.toggleClip):''));
     }
   };
   const openKeys=(s:KeySelection)=>{
@@ -2996,7 +3000,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       <button type="button" className="rounded p-1 text-neutral-400 hover:bg-neutral-800 hover:text-white" aria-label="Close clip inspector" onClick={()=>setInspectorOpen(false)}>×</button>
     </div>
     {!shooting&&!libraryPreview&&<div className="flex items-center justify-between text-xs text-neutral-300">
-      <span>Clip enabled <kbd className="rounded bg-neutral-800 px-1.5">V</kbd></span>
+      <span>Clip enabled {shortcuts.toggleClip.length>0&&<kbd className="rounded bg-neutral-800 px-1.5">{shortcutText(shortcuts.toggleClip)}</kbd>}</span>
       <ToggleSwitch label="Clip enabled" checked={switchable.length?enabled:!selected.disabled} disabled={!switchable.length} onChange={toggleClips}/>
     </div>}
     {!libraryPreview&&promptDetails}
@@ -3637,16 +3641,11 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       if(event.key==='Escape'&&previewSettingsOpen){event.preventDefault();event.stopPropagation();setPreviewSettingsOpen(false);previewSettingsButton.current?.focus();return;}
       if(event.key==='Escape'&&previewFullscreen){event.preventDefault();event.stopPropagation();exitPreviewFullscreen();return;}
       if(event.key==='Escape'){clearSelection();return;}
-      if(!previewFullscreen&&(event.metaKey||event.ctrlKey)&&!event.altKey&&event.key.toLowerCase()==='g'){
-        event.preventDefault();event.stopPropagation();
-        if(shooting)return;
-        if(event.shiftKey)unlinkSelected();
-        else linkSelected();
-        return;
-      }
-      const command=editorShortcut(event);
-      if(!command||shooting&&['toggleClip','matchFrame','previousCut','nextCut','nudgeForward','nudgeBack'].includes(command))return;
-      if(['previousCut','nextCut','nudgeBack','nudgeForward'].includes(command)&&target?.closest('input[type="range"]:not([aria-label="Timeline playhead"]),[role="slider"],[role="separator"]'))return;
+      const command=editorShortcut(event,shortcuts);
+      if(!command||command==='duplicateRegion')return;
+      const nudging=command.startsWith('nudge');
+      if(shooting&&(nudging||['toggleClip','matchFrame','previousCut','nextCut','link','unlink'].includes(command)))return;
+      if((nudging||command==='previousCut'||command==='nextCut')&&target?.closest('input[type="range"]:not([aria-label="Timeline playhead"]),[role="slider"],[role="separator"]'))return;
       if(previewFullscreen&&!['fullscreen','play','previousFrame','nextFrame','previousTenFrames','nextTenFrames','shuttleBack','shuttlePause','shuttleForward'].includes(command))return;
       if(shooting&&['split','remove','copy','paste','cut','rippleTrimHead','rippleTrimTail'].includes(command)){
         if(command==='split'||command==='remove'){
@@ -3661,14 +3660,16 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       if(stepping&&target?.closest('input[type="range"]:not([aria-label="Timeline playhead"]),[role="slider"],[role="separator"],[aria-label^="Drag trim "]'))return;
       event.preventDefault();event.stopPropagation();
       const zooming=command==='zoomIn'||command==='zoomOut';
-      if(event.repeat&&!stepping&&!zooming&&!command.startsWith('nudge'))return;
+      if(event.repeat&&!stepping&&!zooming&&!nudging)return;
       switch(command){
+        case 'link':linkSelected();break;
+        case 'unlink':unlinkSelected();break;
         case 'fitTimeline':fitTimeline();break;
         case 'matchFrame':if(isVisualClip)matchFrame();break;
         case 'nextCut':case 'previousCut':
           seek(adjacentCut(sequence,playhead,command==='nextCut'?1:-1),true);break;
-        case 'nudgeForward':case 'nudgeBack':{
-          const n=(command==='nudgeForward'?1:-1)*(event.shiftKey?10:1);
+        case 'nudgeForward':case 'nudgeBack':case 'nudgeForwardTen':case 'nudgeBackTen':{
+          const n=(command.startsWith('nudgeForward')?1:-1)*(command.endsWith('Ten')?10:1);
           if(selected){
             try{commit(nudgeClips(sequence,validSelectedIds,n),true);}catch(err){setEditNotice((err as Error).message);}
           }else seek(playhead+n/sequence.fps,true);
@@ -3686,7 +3687,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           const q=Math.round(playhead*sequence.fps)/sequence.fps;
           setInPoint(q);
           if(outPoint!==null&&outPoint<=q)setOutPoint(null);
-          setEditNotice(`Marked In at ${timelineTimecode(q,sequence.fps)} (press O for Out, Opt+X to clear).`);
+          setEditNotice(`Marked In at ${timelineTimecode(q,sequence.fps)}${shortcuts.markOut.length?' · Mark Out with '+shortcutText(shortcuts.markOut):''}.`);
           break;
         }
         case 'markOut':{
@@ -3737,9 +3738,9 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         >
           <Sliders size={12} className="text-violet-300" />
           <span className="sr-only">Output · MP4 output · </span>
-          <span className="font-mono text-[11px]">{sequence.resolution} · {sequence.fps} fps · {sequence.ratio}</span>
+          <span className="output-label font-mono text-[11px]">{sequence.resolution} · {sequence.fps} fps · {sequence.ratio}</span>
         </button>
-        <div data-monitor-popup className={outputOpen ? 'absolute right-0 top-full z-40 mt-1.5 grid w-72 gap-2.5 rounded-xl border border-neutral-700 bg-neutral-900 p-3 shadow-2xl' : 'hidden'}>
+        <div data-monitor-popup className={outputOpen ? 'production-output absolute right-0 top-full z-40 mt-1.5 grid w-72 gap-2.5 rounded-xl border border-neutral-700 bg-neutral-900 p-3 shadow-2xl' : 'hidden'}>
           <label className="text-xs text-neutral-300">Aspect ratio <select className={`${field} mt-1 w-full`} value={sequence.ratio} onChange={e=>commit({...sequence,ratio:e.target.value as Sequence['ratio']})}>
             {['16:9','9:16','1:1'].map(value=><option key={value}>{value}</option>)}
           </select></label>
@@ -3803,12 +3804,12 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           if (inspectorOpen && rightPanelMode === 'ai-gen') setRightPanelMode('inspector');
           else { setInspectorOpen(true); setRightPanelMode('ai-gen'); }
         }}
-        className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-xs font-medium transition-colors ${inspectorOpen && rightPanelMode === 'ai-gen' ? 'border-violet-400 bg-violet-600 text-white' : 'border-neutral-700/80 bg-neutral-900/80 text-violet-200 hover:bg-neutral-800'}`}
+        className={`relative inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-xs font-medium transition-colors ${inspectorOpen && rightPanelMode === 'ai-gen' ? 'border-violet-400 bg-violet-600 text-white' : 'border-neutral-700/80 bg-neutral-900/80 text-violet-200 hover:bg-neutral-800'}`}
       >
         <Sparkles size={13} />
-        <span className="hidden xl:inline">AI Gen</span>
+        <span className="ai-gen-label hidden xl:inline">AI Gen</span>
         {aiGenJobs.some(j => j.status === 'generating') && (
-          <span className="rounded-full bg-amber-400 px-1 text-[10px] font-bold text-neutral-950">
+          <span className="absolute -right-1 -top-1.5 min-w-3.5 rounded-full bg-amber-400 px-0.5 text-center text-[10px] font-bold leading-3.5 text-neutral-950">
             {aiGenJobs.filter(j => j.status === 'generating').length}
           </span>
         )}
@@ -3839,21 +3840,16 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         >
           <MoreHorizontal size={14} />
         </button>
-        <div data-monitor-popup className={moreOpen ? 'absolute right-0 top-full z-40 mt-1.5 w-72 space-y-2.5 rounded-xl border border-neutral-700 bg-neutral-900 p-3 shadow-2xl' : 'hidden'}>
+        <div data-monitor-popup className={moreOpen ? 'shortcut-popover absolute right-0 top-full z-40 mt-1.5 flex max-h-[calc(100dvh-70px)] w-80 flex-col gap-2.5 rounded-xl border border-neutral-700 bg-neutral-900 p-3 shadow-2xl' : 'hidden'}>
           <div className="flex items-center justify-between border-b border-neutral-800 pb-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-200"><Keyboard size={13} className="text-violet-300"/>Shortcuts</span>
             <button type="button" className={button} title="Restore default panel sizes" onClick={() => { setPanelPrefs(defaultEditorLayout); setMoreOpen(false); }}>
               <RotateCcw size={12} />Reset layout
             </button>
           </div>
-          <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1.5 text-[11px]">
-            {editorShortcutHelp.map(([keys, action]) => (
-              <React.Fragment key={action}>
-                <dt className="text-neutral-300">{action}</dt>
-                <dd className="text-right font-mono text-violet-200">{keys}</dd>
-              </React.Fragment>
-            ))}
-          </dl>
+          <ShortcutGuide value={shortcuts}/>
+          {onOpenShortcuts&&<button type="button" className={button+' min-h-9 w-full shrink-0 justify-center text-violet-300'}
+            onClick={()=>{setMoreOpen(false);onOpenShortcuts();}}>Customize shortcuts…</button>}
         </div>
       </div>
     </div>
@@ -4373,18 +4369,18 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           <output aria-label="Playhead time" className="font-mono text-xs tabular-nums text-violet-200">{timelineTimecode(playhead,sequence.fps,sequence.dropFrame)} <span className="text-neutral-500">/</span> {timelineTimecode(duration,sequence.fps,sequence.dropFrame)}<span className="sr-only"> · {playhead.toFixed(3)} s</span></output>
         </div>
         <div className="flex items-center gap-1.5">
-          <button type="button" className={button} aria-label="Previous frame" aria-keyshortcuts="ArrowLeft" title="Previous frame (←)" onClick={()=>{player.current?.pause();seek(playhead-1/sequence.fps,true);}}>−1</button>
+          <button type="button" className={button} aria-label="Previous frame" {...shortcutHint(shortcuts.previousFrame,'Previous frame')} onClick={()=>{player.current?.pause();seek(playhead-1/sequence.fps,true);}}>−1</button>
           <button type="button" className="inline-flex h-8 w-10 items-center justify-center rounded-lg bg-violet-600 text-white shadow-sm hover:bg-violet-500 disabled:opacity-40"
             aria-label={waitingToPlay&&preparing?'Cancel queued playback':isPlayingTimeline?'Pause timeline':'Play timeline'}
-            aria-keyshortcuts="Space" title="Play / Pause (Space)" disabled={!shooting&&(!hasPlayback||(exporting&&!direct&&!readyPreview))} onClick={()=>void playTimeline()}>
+            {...shortcutHint(shortcuts.play,'Play / Pause')} disabled={!shooting&&(!hasPlayback||(exporting&&!direct&&!readyPreview))} onClick={()=>void playTimeline()}>
             {waitingToPlay&&preparing?<span aria-hidden>…</span>:isPlayingTimeline?<Pause size={15}/>:<Play size={15} className="ml-0.5"/>}
           </button>
-          <button type="button" className={button} aria-label="Next frame" aria-keyshortcuts="ArrowRight" title="Next frame (→)" onClick={()=>{player.current?.pause();seek(playhead+1/sequence.fps,true);}}>+1</button>
+          <button type="button" className={button} aria-label="Next frame" {...shortcutHint(shortcuts.nextFrame,'Next frame')} onClick={()=>{player.current?.pause();seek(playhead+1/sequence.fps,true);}}>+1</button>
         </div>
         {preparing&&!shooting&&<div className="flex items-center gap-1 text-neutral-400"><span role="status" className="tabular-nums" title="Rendering timeline preview">{previewJob?.progress||0}%</span><button type="button" className={`${iconBtn} h-7 w-7`} aria-label="Cancel preview" title="Cancel preview" onClick={()=>{cancelPreview();setPreviewJob(null);}}>×</button></div>}
         {previewFullscreen&&<input type="range" className="min-w-20 flex-1 accent-violet-500" aria-label="Full screen playhead" min={0} max={duration} step={1/sequence.fps} value={Math.min(playhead,duration)} onChange={e=>{player.current?.pause();seek(Number(e.target.value));}}/>}
         <div className="flex items-center gap-2">
-          <button type="button" className={button} aria-label={previewFullscreen?'Exit full screen preview':'Full screen preview'} aria-keyshortcuts={previewFullscreen?'F Escape':'F'} title={previewFullscreen?'Exit full screen (F / Esc)':'Full screen preview (F)'} onClick={togglePreviewFullscreen}>{previewFullscreen?<Minimize2 size={14}/>:<Maximize2 size={14}/>}<span className="hidden sm:inline">{previewFullscreen?'Exit':'Full screen'}</span></button>
+          <button type="button" className={button} aria-label={previewFullscreen?'Exit full screen preview':'Full screen preview'} {...shortcutHint(previewFullscreen?[...shortcuts.fullscreen,'Escape']:shortcuts.fullscreen,previewFullscreen?'Exit full screen':'Full screen preview')} onClick={togglePreviewFullscreen}>{previewFullscreen?<Minimize2 size={14}/>:<Maximize2 size={14}/>}<span className="hidden sm:inline">{previewFullscreen?'Exit':'Full screen'}</span></button>
           {!previewFullscreen&&<div ref={previewSettingsRef} className="relative shrink-0">
             <button ref={previewSettingsButton} type="button" className={`${button} h-7 w-7 p-0 ${previewSettingsOpen?'border-violet-400 bg-violet-500/20 text-violet-100':''}`} aria-label="Preview settings" aria-expanded={previewSettingsOpen} aria-controls="preview-settings-menu" title="Preview settings" onClick={()=>setPreviewSettingsOpen(open=>!open)}><Sliders size={14}/></button>
             <div id="preview-settings-menu" data-monitor-popup className={previewSettingsOpen?'absolute right-0 top-full z-50 mt-1.5 grid w-64 gap-2 rounded-xl border border-neutral-700 bg-neutral-900 p-3 shadow-2xl':'hidden'}>
@@ -4527,11 +4523,11 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           </button>}
         </div>}
         <div className="flex items-center gap-0.5">
-          <button type="button" className={iconBtn} disabled={!history.current.past.length} aria-label="Undo" aria-keyshortcuts="Meta+Z Control+Z" title="Undo (⌘/Ctrl+Z)" onClick={()=>undo()}><Undo2 size={14}/></button>
-          <button type="button" className={iconBtn} disabled={!history.current.future.length} aria-label="Redo" aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z Control+Y Meta+Y" title="Redo (⌘/Ctrl+Shift+Z or Ctrl+Y)" onClick={()=>undo(true)}><Redo2 size={14}/></button>
+          <button type="button" className={iconBtn} disabled={!history.current.past.length} aria-label="Undo" {...shortcutHint(shortcuts.undo,'Undo')} onClick={()=>undo()}><Undo2 size={14}/></button>
+          <button type="button" className={iconBtn} disabled={!history.current.future.length} aria-label="Redo" {...shortcutHint(shortcuts.redo,'Redo')} onClick={()=>undo(true)}><Redo2 size={14}/></button>
         </div>
         <div className="h-4 w-px bg-neutral-800" aria-hidden="true"/>
-        <button type="button" className={button} disabled={shooting?!refs.canSplit:!sequence.clips.length&&!selectedAudio&&!selectedOverlay} aria-label="Split at playhead" aria-keyshortcuts="S Meta+B Control+B" title="Split at playhead (S or ⌘/Ctrl+B)" onClick={shooting?refs.split:split}><Scissors size={13}/><span className="hidden sm:inline">Split</span></button>
+        <button type="button" className={button} disabled={shooting?!refs.canSplit:!sequence.clips.length&&!selectedAudio&&!selectedOverlay} aria-label="Split at playhead" {...shortcutHint(shortcuts.split,'Split at playhead')} onClick={shooting?refs.split:split}><Scissors size={13}/><span className="hidden sm:inline">Split</span></button>
         <button type="button" data-testid="snap-toggle" aria-label="Toggle timeline snap" aria-pressed={snapEnabled} title={snapEnabled?'Snap ON — playhead & clips snap to markers and edges (click to turn OFF for free spacing)':'Snap OFF — drag freely without snapping'} onClick={()=>setSnapEnabled(v=>!v)} className={`${button} ${snapEnabled?'border-cyan-400/70 bg-cyan-500/20 text-cyan-100':'border-neutral-700 text-neutral-400'}`}>
           <Magnet size={12}/><span className="hidden sm:inline">Snap {snapEnabled?'ON':'OFF'}</span>
         </button>
@@ -4587,12 +4583,12 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         <button type="button" className={`${button} ${inspectorOpen&&rightPanelMode==='ai-gen'?'border-violet-400 bg-violet-500/20 text-violet-100':''}`} aria-label="AI Generate at Playhead" title="Generate AI clip at playhead" onClick={()=>{setInspectorOpen(true);setRightPanelMode(m=>m==='ai-gen'?'inspector':'ai-gen');}}><Sparkles size={12} className="text-violet-300"/><span className="hidden sm:inline">AI Gen</span></button>
         <button type="button" data-testid="open-timeline-agent-btn" className={`${button} ${agentOpen?'border-teal-400 bg-teal-500/20 text-teal-100':''}`} aria-label="AI Timeline Co-Pilot" title="AI Timeline Co-Pilot — plan transitions, LUTs, gaps & audits with 1-Undo preview" onClick={()=>setAgentOpen(true)}><Sparkles size={12} className="text-teal-300"/><span className="hidden sm:inline">Co-Pilot</span></button>
         </>}
-        <button type="button" className={button} aria-label="Add marker" aria-keyshortcuts="M" title="Add marker at playhead (M)" onClick={()=>addMarkerAt(playhead)}><Flag size={12}/><span className="hidden sm:inline">Marker</span></button>
+        <button type="button" className={button} aria-label="Add marker" {...shortcutHint(shortcuts.marker,'Add marker at playhead')} onClick={()=>addMarkerAt(playhead)}><Flag size={12}/><span className="hidden sm:inline">Marker</span></button>
         {(inPoint!==null||outPoint!==null)&&<span data-testid="io-loop-badge" className="inline-flex items-center gap-1 rounded-md border border-teal-400/50 bg-teal-500/15 px-1.5 py-0.5 font-mono text-[10px] text-teal-100">
           <button type="button" aria-pressed={loopInOut} title="Toggle I–O Loop playback" onClick={()=>setLoopInOut(v=>!v)} className={loopInOut?'font-semibold text-teal-200':'text-neutral-400 line-through'}>
             I–O {inPoint!==null?timelineTimecode(inPoint,sequence.fps):'0:00'}→{outPoint!==null?timelineTimecode(outPoint,sequence.fps):'end'}
           </button>
-          <button type="button" aria-label="Clear In Out range" title="Clear In / Out (Opt+X)" onClick={()=>{setInPoint(null);setOutPoint(null);}} className="text-teal-300 hover:text-white">×</button>
+          <button type="button" aria-label="Clear In Out range" {...shortcutHint(shortcuts.clearInOut,'Clear In / Out')} onClick={()=>{setInPoint(null);setOutPoint(null);}} className="text-teal-300 hover:text-white">×</button>
         </span>}
         {markers.length>0&&<>
           <button type="button" className={button} aria-label="Previous marker" disabled={!markers.some(m=>m.time<playhead-1/sequence.fps/2)} onClick={()=>{const m=markers.filter(x=>x.time<playhead-1/sequence.fps/2).at(-1);if(m){player.current?.pause();seek(m.time,true);setActiveMarkerId(m.id);}}}>‹ Marker</button>
@@ -4628,10 +4624,10 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
               <button className={button} aria-expanded={expanded} data-testid="expand-takes" onClick={()=>{setSessionPanel(undefined);setExpanded(!expanded)}}>Takes ({stackRowsForClip.length}) · Comp {stack.active} ▾</button>
               <button className={button} onClick={()=>openBundle((chosenTake??activeComp(stack).segments[0]).takeId)}>Open in Shooting</button>
             </>}
-            {activeSelectedSet.size>=2&&<button type="button" data-testid="link-clips-btn" className={`${button} border-violet-400/70 bg-violet-500/20 text-violet-100`} aria-label="Link selected clips" title="Link selected video & audio clips together (⌘/Ctrl+G)" onClick={linkSelected}>
+            {activeSelectedSet.size>=2&&<button type="button" data-testid="link-clips-btn" className={`${button} border-violet-400/70 bg-violet-500/20 text-violet-100`} aria-label="Link selected clips" {...shortcutHint(shortcuts.link,'Link selected video & audio clips together')} onClick={linkSelected}>
               <Link2 size={12}/><span className="hidden sm:inline">Link ({activeSelectedSet.size})</span>
             </button>}
-            {selectedHasLinked&&<button type="button" data-testid="unlink-clips-btn" className={`${button} border-amber-400/60 bg-amber-500/15 text-amber-100`} aria-label="Unlink clips" title="Unlink grouped clips (⌘/Ctrl+Shift+G)" onClick={unlinkSelected}>
+            {selectedHasLinked&&<button type="button" data-testid="unlink-clips-btn" className={`${button} border-amber-400/60 bg-amber-500/15 text-amber-100`} aria-label="Unlink clips" {...shortcutHint(shortcuts.unlink,'Unlink grouped clips')} onClick={unlinkSelected}>
               <Unlink size={12}/><span className="hidden sm:inline">Unlink</span>
             </button>}
             {activeSelectedSet.size>=2&&<span className="inline-flex items-center gap-1 rounded-md border border-violet-500/40 bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-200">
@@ -4649,14 +4645,14 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
             </label>}
           </div>}
           <div className="ml-auto flex items-center gap-1.5">
-            <button type="button" className={button} onClick={fitTimeline} title="Fit timeline (Shift+Z)">Fit</button>
+            <button type="button" className={button} onClick={fitTimeline} {...shortcutHint(shortcuts.fitTimeline,'Fit timeline')}>Fit</button>
             {!shooting&&<select aria-label="Track height" value={laneHeight} onChange={e=>setLaneHeight(Number(e.target.value))}
               className="h-8 rounded-md border border-neutral-700 bg-neutral-900 px-1 text-xs">
               <option value={64}>Standard</option><option value={96}>Tall</option><option value={144}>Extra tall</option>
             </select>}
-            <button type="button" className={button} aria-label="Zoom timeline out" title="Zoom out (⌘/Ctrl + ←)" aria-keyshortcuts="Meta+ArrowLeft Control+ArrowLeft" onClick={()=>changeZoom(zoom*0.8)}>−</button>
+            <button type="button" className={button} aria-label="Zoom timeline out" {...shortcutHint(shortcuts.zoomOut,'Zoom out')} onClick={()=>changeZoom(zoom*0.8)}>−</button>
             <label className="flex items-center gap-1.5 text-neutral-400"><input aria-label="Timeline zoom" aria-valuetext={`${Math.round(zoom)} pixels per second`} className="w-20 accent-violet-500" type="range" min="0" max="100" value={Math.min(100,Math.log(Math.max(minZoom,zoom)/minZoom)/Math.log(maxZoom/minZoom)*100)} onChange={e=>changeZoom(minZoom*Math.pow(maxZoom/minZoom,Number(e.target.value)/100))}/></label>
-            <button type="button" className={button} aria-label="Zoom timeline in" title="Zoom in (⌘/Ctrl + →)" aria-keyshortcuts="Meta+ArrowRight Control+ArrowRight" onClick={()=>changeZoom(zoom*1.25)}>+</button>
+            <button type="button" className={button} aria-label="Zoom timeline in" {...shortcutHint(shortcuts.zoomIn,'Zoom in')} onClick={()=>changeZoom(zoom*1.25)}>+</button>
             <button type="button" className={`${button} ${zoom/sequence.fps>=60?'border-violet-400 bg-violet-500/20 text-violet-100':''}`} aria-pressed={zoom/sequence.fps>=60} onClick={()=>changeZoom(maxZoom)}>1 frame</button>
           </div>
         </div>
@@ -5346,8 +5342,8 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       </>}
       {editTools(false)}
       <button type="button" className={button} onClick={()=>{split();setContextMenu(null);}}>Split at playhead</button>
-      {activeSelectedSet.size>=2&&<button type="button" className={`${button} border-violet-500/50 text-violet-200`} onClick={linkSelected}><Link2 size={12}/>Link {activeSelectedSet.size} selected clips (⌘/Ctrl+G)</button>}
-      {selectedHasLinked&&<button type="button" className={`${button} border-amber-500/50 text-amber-200`} onClick={unlinkSelected}><Unlink size={12}/>Unlink group (⌘/Ctrl+Shift+G)</button>}
+      {activeSelectedSet.size>=2&&<button type="button" className={`${button} border-violet-500/50 text-violet-200`} onClick={linkSelected}><Link2 size={12}/>Link {activeSelectedSet.size} selected clips{shortcuts.link.length?' ('+shortcutText(shortcuts.link)+')':''}</button>}
+      {selectedHasLinked&&<button type="button" className={`${button} border-amber-500/50 text-amber-200`} onClick={unlinkSelected}><Unlink size={12}/>Unlink group{shortcuts.unlink.length?' ('+shortcutText(shortcuts.unlink)+')':''}</button>}
       {selected&&preview?.kind==='video'&&<button type="button" className={button} disabled={Boolean(mvToolBusy)||selected.locked} onClick={()=>{setContextMenu(null);void extractAudioForClip(selected,preview);}}><Music size={12}/>Extract audio to Audio track</button>}
       {selected&&preview?.kind!=='image'&&<div className="space-y-1.5 rounded-lg border border-neutral-800 bg-neutral-950/70 p-2">
         <div className="flex items-center justify-between text-[11px] text-neutral-300">

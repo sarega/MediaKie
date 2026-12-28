@@ -33,7 +33,8 @@ import {SequenceEditor} from './SequenceEditor';
 import {findLowResolutionClips, resolutionLabel, type LowResClipEntry} from '../models/clipUpscale';
 import {MediaThumbnail} from './MediaThumbnail';
 import {RevealInFinder} from './RevealInFinder';
-import {ArrowDown, ArrowUp, ChevronDown, Clapperboard, Copy, Film, FolderOpen, Layers, PanelLeftOpen, Plus, Save, Settings as SettingsIcon, Sparkles, Trash2, Wallet, X} from 'lucide-react';
+import {CreditBalanceButton} from '../ui/CreditBalanceButton';
+import {ArrowDown, ArrowUp, ChevronDown, Clapperboard, Copy, Film, FolderOpen, Layers, PanelLeftOpen, Plus, Save, Settings as SettingsIcon, Sparkles, Trash2, X} from 'lucide-react';
 
 const field = 'w-full rounded-lg border border-neutral-700/80 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-violet-500 focus:outline-none';
 const button = 'inline-flex items-center justify-center gap-1.5 rounded-lg border border-neutral-700/80 bg-neutral-900/80 px-2.5 py-1.5 text-xs font-medium text-neutral-200 hover:bg-neutral-800 disabled:opacity-40';
@@ -43,7 +44,7 @@ type AppBarBridge = {
   onSelectProject: (id: string | null) => void;
   onNewProject: () => void;
   onToggleSidebar: () => void;
-  credits: number | null;
+  credits: number | string | null;
   isLoadingCredits: boolean;
   creditError: string | null;
   onRefreshCredits: () => void;
@@ -52,7 +53,7 @@ type AppBarBridge = {
   onOpenActivity: () => void;
   onOpenSettings: () => void;
 };
-type Props = {active?:boolean;editOnly?:boolean; projectId:string; logs:GenerationLog[]; onGenerate:(prompt:string, image?:string, video?:string, params?:Record<string,any>) => Promise<void>; onHistoryChanged?: (logs: GenerationLog[], changedIds: string[]) => void; appBar?: AppBarBridge};
+type Props = {onOpenShortcuts?:()=>void;active?:boolean;editOnly?:boolean; projectId:string; logs:GenerationLog[]; onGenerate:(prompt:string, image?:string, video?:string, params?:Record<string,any>) => Promise<void>; onHistoryChanged?: (logs: GenerationLog[], changedIds: string[]) => void; appBar?: AppBarBridge};
 
 const STYLE_PRESETS = [
   'Cinematic realistic',
@@ -72,7 +73,7 @@ const STATUS_BADGE: Record<string, string> = {
   Draft: 'border-neutral-700 bg-neutral-800/80 text-neutral-400',
 };
 
-export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,editOnly=false,active=true,appBar}:Props) {
+export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,editOnly=false,active=true,appBar,onOpenShortcuts}:Props) {
   const {disabledIds}=useModelManager();
   const [data,setData] = useState<ProductionLibrary>();
   const [studio,setStudio] = useState<StudioData>(emptyStudio);
@@ -600,9 +601,9 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
   const shotThumb = shot ? assets.find(a=>a.id===(shot.approvedAssetId||shot.storyboardAssetId)) : undefined;
 
   return <section className="flex min-h-0 flex-1 flex-col">
-    {/* Unified Single 44px Top Bar (Option A) */}
-    <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-neutral-800/90 bg-neutral-900/70 px-2.5">
-      <div className="flex min-w-0 items-center gap-1.5">
+    {/* Keep the editor controls together when a narrow workspace needs a second row. */}
+    <header data-testid="production-toolbar" data-mode={editOnly?'editor':activeTab==='Edit'?'studio-edit':'studio'} data-desktop={!!appBar} className="production-bar flex h-11 shrink-0 items-center justify-between gap-2 border-b border-neutral-800/90 bg-neutral-900/70 px-2.5">
+      <div className="production-project flex min-w-0 items-center gap-1.5">
         {appBar && (
           <>
             <button
@@ -653,13 +654,13 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
         </nav>
       )}
 
-      <div className="flex min-w-0 items-center gap-1.5">
+      <div className="production-actions flex min-w-0 items-center gap-1.5">
         {data && activeTab==='Edit' && (
-          <div ref={sequenceMenuRef} className="relative">
+          <div ref={sequenceMenuRef} className="production-sequence relative">
             <button
               type="button"
               aria-expanded={sequenceMenuOpen}
-              title="Switch scene/timeline, create a new scene, or assemble Master Cut"
+              aria-label="Switch scene or timeline" title="Switch scene/timeline, create a new scene, or assemble Master Cut"
               onClick={()=>setSequenceMenuOpen(v=>!v)}
               className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-violet-500/40 bg-neutral-950/90 px-2 text-xs font-medium text-neutral-100 hover:bg-neutral-800"
             >
@@ -667,7 +668,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
               <span className={`rounded px-1 py-0.5 text-[9px] font-bold uppercase tracking-wider ${activeSeqEntry?.kind==='master'?'bg-amber-500/20 text-amber-200':activeSeqEntry?.kind==='scene'?'bg-teal-500/20 text-teal-200':'bg-violet-500/20 text-violet-200'}`}>
                 {activeSeqEntry?.kind==='master'?'Master':activeSeqEntry?.kind==='scene'?'Scene':'Edit'}
               </span>
-              <span className="max-w-[120px] truncate">{activeSequence.name}</span>
+              <span className="sequence-name max-w-[120px] truncate" title={activeSequence.name}>{activeSequence.name}</span>
               {allSequences.length>1&&<span className="rounded-full bg-neutral-800 px-1.5 text-[10px] font-mono text-neutral-400">{allSequences.length}</span>}
               <ChevronDown size={12} className="shrink-0 text-neutral-400"/>
             </button>
@@ -717,7 +718,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
           </div>
         )}
 
-        {activeTab==='Edit' && <div ref={setEditorHeaderSlot} className="flex items-center gap-1" />}
+        {activeTab==='Edit' && <div ref={setEditorHeaderSlot} className="production-controls flex items-center gap-1" />}
 
         <button
           type="button"
@@ -730,30 +731,30 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
           <span className={appBar && activeTab==='Edit' ? 'sr-only' : 'hidden xl:inline'}>Browse Shared Library</span>
         </button>
 
-        <span className="hidden 2xl:inline truncate text-[11px] text-neutral-400" role="status">{status}</span>
+        <span className="production-status hidden w-32 shrink-0 truncate text-[11px] text-neutral-400 2xl:inline" title={status} role="status">{status}</span>
 
-        <button type="button" className={dirty?`${button} h-7 border-violet-500 bg-violet-600 text-white hover:bg-violet-500`:`${button} h-7`} disabled={busy||!data} onClick={()=>void act(save)}>
+        <button type="button" aria-label="Save project" title={status?'Save project · '+status:'Save project'} className={dirty?`${button} h-7 border-violet-500 bg-violet-600 text-white hover:bg-violet-500`:`${button} h-7`} disabled={busy||!data} onClick={()=>void act(save)}>
           <Save size={12}/>
-          <span className={activeTab==='Edit'?'hidden lg:inline':''}>Save project</span>
+          <span className={activeTab==='Edit'?'save-label hidden lg:inline':'save-label'}>Save project</span>
         </button>
 
         {activeTab==='Edit' ? (
           exportJob?.status==='rendering' ? (
-            <div className="flex items-center gap-1">
-              <span className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-violet-500/50 bg-violet-600/25 px-2.5 text-xs font-medium text-violet-100">
+            <div className="export-progress flex items-center gap-1">
+              <span role="status" className="inline-flex h-7 items-center justify-center gap-1.5 rounded-lg border border-violet-500/50 bg-violet-600/25 px-2.5 text-xs font-medium text-violet-100">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-violet-300"/>
-                <span>Exporting {exportJob.progress ?? 0}%</span>
+                <span className="tabular-nums" aria-label={'Exporting '+(exportJob.progress ?? 0)+'%'}><span className="export-label">Export </span>{exportJob.progress ?? 0}%</span>
               </span>
-              <button type="button" disabled={cancelingExport} onClick={()=>void cancelExport()} className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-500/60 bg-rose-600/25 px-2.5 text-xs font-semibold text-rose-100 hover:bg-rose-600/40 disabled:opacity-50" title="Stop current video export">
+              <button type="button" disabled={cancelingExport} onClick={()=>void cancelExport()} className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-500/60 bg-rose-600/25 px-2.5 text-xs font-semibold text-rose-100 hover:bg-rose-600/40 disabled:opacity-50" aria-label={cancelingExport?'Stopping…':'Cancel export'} title="Stop current video export">
                 <X size={12}/>
-                <span>{cancelingExport?'Stopping…':'Cancel'}</span>
+                <span className="sr-only">{cancelingExport?'Stopping…':'Cancel'}</span>
               </button>
             </div>
           ) : (
             <details ref={exportMenuRef} className="relative" onKeyDown={e=>{if(e.key==='Escape'){e.currentTarget.open=false;e.currentTarget.querySelector('summary')?.focus();}}}>
-              <summary className="inline-flex h-7 cursor-pointer list-none items-center gap-1 rounded-lg bg-violet-600 px-2.5 text-xs font-medium text-white hover:bg-violet-500" title="Render and export the edited movie">
+              <summary aria-label="Export Video" className="inline-flex h-7 cursor-pointer list-none items-center gap-1 rounded-lg bg-violet-600 px-2.5 text-xs font-medium text-white hover:bg-violet-500" title="Render and export the edited movie">
                 <Film size={12}/>
-                <span>Export Video</span>
+                <span className="export-label">Export Video</span>
                 <ChevronDown size={12}/>
               </summary>
               {videoExportMenu}
@@ -765,25 +766,17 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
 
         {appBar && (
           <>
-            <button
-              type="button"
-              onClick={appBar.onRefreshCredits}
-              aria-label="Refresh Kie credit balance"
-              title={appBar.creditError || 'Refresh Kie credit balance'}
-              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-neutral-800 bg-neutral-950/70 px-2 text-xs text-neutral-300 hover:bg-neutral-800"
-            >
-              <Wallet className="h-3 w-3 text-violet-300" />
-              <span className="font-mono tabular-nums">{appBar.isLoadingCredits ? '…' : appBar.creditError ? '—' : `${appBar.credits ?? '—'} cr`}</span>
-            </button>
+            <CreditBalanceButton credits={appBar.credits} isLoadingCredits={appBar.isLoadingCredits}
+              creditError={appBar.creditError} onRefreshCredits={appBar.onRefreshCredits}/>
             <button
               type="button"
               onClick={appBar.onOpenActivity}
               aria-label="Open activity drawer"
-              title="Activity Log"
-              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-neutral-800 bg-neutral-950/70 px-2 text-xs text-neutral-300 hover:bg-neutral-800"
+              title={'Activity Log · '+appBar.activeJobCount+' running'}
+              className="inline-flex h-7 w-12 shrink-0 items-center justify-center gap-1 rounded-md border border-neutral-800 bg-neutral-950/70 px-2 text-xs text-neutral-300 hover:bg-neutral-800"
             >
               <span className={`h-1.5 w-1.5 rounded-full ${appBar.hasGeneratingLogs ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400/70'}`} />
-              <span className="font-mono">{appBar.activeJobCount}</span>
+              <span className="font-mono tabular-nums">{appBar.activeJobCount>99?'99+':appBar.activeJobCount}</span>
             </button>
             <button
               type="button"
@@ -1088,7 +1081,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     </>}
     </div>}
 
-    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><TakeContext.Provider value={{store:takeStore,update:updateTakes,refresh:refreshTakes}}><SequenceEditor generateForGap={generateForGap} startShooting={startShooting} editorActive={active} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy} externalSelection={externalSelection} exporting={exportJob?.status==='rendering'} projectId={projectId} sequenceId={activeSequence.id} revision={data.revision} assets={assets} sequence={studio.sequence} studio={studio} onChangeStudio={changeStory} storyTarget={storyTarget?.project===projectId&&storyTarget.id===activeSequenceId?storyTarget:undefined} consumeStoryTarget={()=>setStoryTarget(null)} logs={logs} onGenerate={onGenerate}
+    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><TakeContext.Provider value={{store:takeStore,update:updateTakes,refresh:refreshTakes}}><SequenceEditor onOpenShortcuts={onOpenShortcuts} generateForGap={generateForGap} startShooting={startShooting} editorActive={active} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy} externalSelection={externalSelection} exporting={exportJob?.status==='rendering'} projectId={projectId} sequenceId={activeSequence.id} revision={data.revision} assets={assets} sequence={studio.sequence} studio={studio} onChangeStudio={changeStory} storyTarget={storyTarget?.project===projectId&&storyTarget.id===activeSequenceId?storyTarget:undefined} consumeStoryTarget={()=>setStoryTarget(null)} logs={logs} onGenerate={onGenerate}
       onChange={sequence=>change(prev=>sequenceIdentity(prev).id===activeSequence.id?{...prev,sequence}:prev)}
       onAssetsChanged={onSharedAttached}
       onFlushSave={flushSaveBeforeLibraryEdit}

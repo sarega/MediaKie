@@ -457,11 +457,18 @@ async function run() {
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(genPrompt,'Camera slowly orbits around the subject');
   genPrompt.dispatchEvent(new Event('input',{bubbles:true}));
   await until(()=>!host.querySelector<HTMLButtonElement>('[data-testid="timeline-gen-submit"]')?.disabled,'Submit button remained disabled');
+  const generationToolbar=()=>JSON.stringify(['Toggle AI Generate panel','Details','Editor options'].map(label=>{
+    const {x,y,width,height}=button(label)!.getBoundingClientRect();
+    return [x,y,width,height];
+  }));
+  const idleToolbar=generationToolbar();
   host.querySelector<HTMLButtonElement>('[data-testid="timeline-gen-submit"]')!.click();
   await until(()=>submittedParams?.__layerRequestId&&host.querySelector('[data-testid="timeline-gen-placeholder"]'),'Timeline generation placeholder did not appear');
+  if(generationToolbar()!==idleToolbar)throw Error('Pending generation badge displaced the toolbar');
   data={...data,assets:[...data.assets,{id:'gen-out',name:'AI Next Shot',kind:'video',role:'video',source:'generated',tags:[],createdAt:'',url:'/library/blue.mp4',generationLogId:submittedParams.__layerRequestId,metadata:{duration:3}}]};
   renderWithGen([{...genLogs[0],status:'success',mediaUrl:'/library/blue.mp4'}]);
   await until(()=>host.querySelectorAll('[data-testid="timeline-clip"]').length===2&&!host.querySelector('[data-testid="timeline-gen-placeholder"]'),'Generated clip did not auto-insert onto timeline');
+  if(generationToolbar()!==idleToolbar)throw Error('Generation completion displaced the toolbar');
   await until(()=>host.querySelector('[data-testid="bin-in-timeline-badge"]'),'Timeline badge missing');
   for(const name of ['Key Still','Generated A']){
     const rmBtn=button('Remove from session bin '+name);

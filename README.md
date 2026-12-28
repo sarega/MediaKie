@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.61.0`
+Current version: `2.61.1`
 
 ## What is included
 
@@ -130,6 +130,13 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.61.1 — 2026-12-28
+
+- **Settings** keeps one centered frame when switching sections. The left menu and compact version indicator stay visible while the right pane scrolls. Narrow screens use a row of four sections.
+- **Video Editor** reserves space for credits, job counts and save status. Refreshing the balance keeps the last known value visible. Hover over a compact amount to see the exact balance.
+- **Keyboard shortcuts** are editable in **Settings → Shortcuts** or **Video Editor → … → Customize shortcuts…**. Search by action or key, select a binding and press the new combination. Use **+** for a second binding, **×** to clear one and **Esc** to cancel recording. Resolve any conflict before saving.
+- **Save shortcuts** applies changes to all projects in the current app or browser profile on this device. **Modified** lists overrides. Restore one command or use **Reset all**, then save. **Cancel** discards the draft. Shortcuts stay outside project archives. Saving shortcuts alone leaves provider settings untouched.
 
 ### 2.61.0 — 2026-12-28
 

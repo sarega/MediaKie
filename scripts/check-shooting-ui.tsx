@@ -1,5 +1,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
+import { saveEditorShortcuts } from '../src/components/useEditorShortcuts';
+import { defaultShortcuts } from '../src/models/editorShortcuts';
 import { ProductionStudio } from '../src/components/ProductionStudio';
 import { emptyStudio, type ProductionLibrary } from '../src/models/assets';
 declare const SEQUENCE_PREVIEW_URL: string;
@@ -90,7 +92,24 @@ async function run() {
   await click('Tracks');
   await click('Add at playhead');
   await until(() => query('active-references')?.textContent?.includes('Anna'), 'Anna missing on empty sequence');
+  // The same saved bindings drive reference commands and the Editing toolbar.
+  const press = (key:string,code:string,options:KeyboardEventInit={})=>{
+    const event=new KeyboardEvent('keydown',{key,code,bubbles:true,cancelable:true,...options});
+    document.body.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  saveEditorShortcuts({...defaultShortcuts,copy:['Shift+C'],paste:['Shift+V'],duplicateRegion:['Shift+D']});
+  await until(()=>button('Duplicate')?.getAttribute('aria-keyshortcuts')==='Shift+D','Shooting did not update key hints');
+  if (press('c','KeyC',{metaKey:true}) || press('C','KeyC',{shiftKey:true,isComposing:true})) throw Error('Shooting used old or composing shortcut');
+  if (!press('ฉ','KeyC',{shiftKey:true})) throw Error('Shooting ignored custom copy');
+  await until(()=>button('Paste ref (Shift + V)'),'Missing custom paste shortcut');
+  if (!press('D','KeyD',{shiftKey:true})) throw Error('Shooting ignored custom duplicate');
+  await until(()=>count()===2,'Custom duplicate failed');
+  await click('Undo');
+  await until(()=>count()===1,'Undo of custom duplicate failed');
+  saveEditorShortcuts(defaultShortcuts);
   const tile = query('reference-region')!;
+  tile.click();
   const zoom = Number.parseFloat(tile.style.width) / 5;
   const drag = (element: HTMLElement, seconds: number) => {
     // Synthetic events do not create a browser pointer capture.

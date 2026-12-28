@@ -1,3 +1,5 @@
+import {editorShortcut,shortcutHint,shortcutText} from '../models/editorShortcuts';
+import {useEditorShortcuts} from './useEditorShortcuts';
 import { guideRecipe } from '../models/macMonitor';
 import { MacMonitor } from './MacMonitor';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -211,6 +213,7 @@ export function useShootingTracks({
   const [draggingTrackId, setDraggingTrackId] = useState<string | null>(null);
   const [trackDropTarget, setTrackDropTarget] = useState<{ id: string; position: 'above' | 'below' } | null>(null);
   const [copiedRegion, setCopiedRegion] = useState<{ region: Region; sourceTrackLabel: string } | null>(null);
+  const shortcuts=useEditorShortcuts();
   const [clipboardNotice, setClipboardNotice] = useState('');
   const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
   const [editingTrackDraft, setEditingTrackDraft] = useState('');
@@ -557,7 +560,7 @@ export function useShootingTracks({
     if (!region || !current) return;
     const cloned = JSON.parse(JSON.stringify(region)) as Region;
     setCopiedRegion({ region: cloned, sourceTrackLabel: current.label });
-    setClipboardNotice(`Copied "${label(region)}" — select any compatible track and press ⌘V to paste.`);
+    setClipboardNotice(`Copied "${label(region)}". Select a compatible track and use Paste ref${shortcuts.paste.length?' ('+shortcutText(shortcuts.paste)+')':''}.`);
   };
   const pasteCopiedRegion = (targetTrack = current) => {
     if (!copiedRegion) return;
@@ -595,15 +598,16 @@ export function useShootingTracks({
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
-      if (!(e.metaKey || e.ctrlKey)) return;
-      const k = e.key.toLowerCase();
-      if (k === 'c' && region && current) {
+      if (e.defaultPrevented || e.isComposing || e.keyCode===229 ||
+        Array.from(document.querySelectorAll('[aria-modal="true"],dialog[open]')).some(dialog=>dialog.getClientRects().length))return;
+      const command=editorShortcut(e,shortcuts);
+      if (command==='copy' && region && current) {
         e.preventDefault();
         copySelectedRegion();
-      } else if (k === 'v' && copiedRegion) {
+      } else if (command==='paste' && !e.repeat && copiedRegion) {
         e.preventDefault();
         pasteCopiedRegion(current);
-      } else if (k === 'd' && region && current && !current.locked) {
+      } else if (command==='duplicateRegion' && !e.repeat && region && current && !current.locked) {
         e.preventDefault();
         add(current, {
           ...editRegion(region, 'move', region.outFrame - region.inFrame, fps),
@@ -613,7 +617,7 @@ export function useShootingTracks({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [enabled, region, current, copiedRegion, frame, tracks, plan.durationFrames, fps]);
+  }, [enabled, region, current, copiedRegion, frame, tracks, plan.durationFrames, fps, shortcuts]);
   const height = (t: Track) => (folded.includes(t.id) ? 32 : 56);
   const actions = {
     split,
@@ -1236,9 +1240,9 @@ export function useShootingTracks({
             className="min-h-8 rounded border border-teal-500/50 bg-teal-500/15 px-2 text-xs text-teal-100 hover:bg-teal-500/30 disabled:opacity-40"
             disabled={current?.locked}
             onClick={() => pasteCopiedRegion(current)}
-            title={`Paste "${label(copiedRegion.region)}" onto "${current?.label ?? 'track'}" at playhead (⌘V)`}
+            {...shortcutHint(shortcuts.paste,`Paste "${label(copiedRegion.region)}" onto "${current?.label ?? 'track'}" at playhead`)}
           >
-            Paste ref (⌘V)
+            Paste ref{shortcuts.paste.length?' ('+shortcutText(shortcuts.paste)+')':''}
           </button>
         )}
       </div>
@@ -1302,12 +1306,13 @@ export function useShootingTracks({
                   <button
                     className={button}
                     onClick={copySelectedRegion}
-                    title="Copy reference region (⌘C) to paste onto another track"
+                    {...shortcutHint(shortcuts.copy,'Copy reference region')}
                   >
-                    Copy (⌘C)
+                    Copy{shortcuts.copy.length?' ('+shortcutText(shortcuts.copy)+')':''}
                   </button>
                   <button
                     className={button}
+                    {...shortcutHint(shortcuts.duplicateRegion,'Duplicate region')}
                     onClick={() =>
                       add(current, {
                         ...editRegion(region, 'move', region.outFrame - region.inFrame, fps),

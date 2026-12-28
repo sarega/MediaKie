@@ -26,6 +26,7 @@ import {MediaSourcePicker, ImageDestinationDialog, type VideoFrameSource} from '
 import {imageDestination, imageInputRole, type ImageInputRole} from './models/imageInputs';
 import { AudioWorkspace } from './components/AudioWorkspace';
 import { ActivityLog } from './components/ActivityLog';
+import {CreditBalanceButton} from './ui/CreditBalanceButton';
 import { SettingsModal } from './components/SettingsModal';
 import { MobileAccessModal, LanApprovalToast } from './components/MobileAccessModal';
 import { GenerationLog, AIModel, Project } from './types';
@@ -223,7 +224,7 @@ export default function App() {
   const [currentProjectId, setCurrentProjectId] = useState<string | null>(null);
   const [loadedProjectId, setLoadedProjectId] = useState<string | null>(null);
   const [logs, setLogs] = useState<GenerationLog[]>([]);
-  const [showSettings, setShowSettings] = useState(false);
+  const [settingsPage,openSettings] = useState<'general'|'shortcuts'|null>(null);
   const [showMobileQr, setShowMobileQr] = useState(false);
   useEffect(() => {
     if ((window as any).__MEDIAKIE_OPEN_QR__) {
@@ -1487,7 +1488,7 @@ export default function App() {
 
   return (
     <div data-testid="app-shell" data-mobile-layout={phoneLayout?'true':'false'} className={'flex bg-neutral-950 text-neutral-100 font-sans overflow-hidden '+(phoneLayout?'mobile-app flex-col':'h-screen')}>
-      {phoneLayout&&<MobileNavigation page={page} projectName={currentProject?.name||'Creative workspace'} version={appVersion} credits={isLoadingCredits?'…':creditError?'—':String(credits??'—')} activeJobs={activeJobCount} onNavigate={navigateWorkspace} onSettings={()=>setShowSettings(true)} onActivity={()=>openPane('right')} onRefreshCredits={fetchCredits}/>}
+      {phoneLayout&&<MobileNavigation page={page} projectName={currentProject?.name||'Creative workspace'} version={appVersion} credits={creditError?'—':String(credits??(isLoadingCredits?'…':'—'))} activeJobs={activeJobCount} onNavigate={navigateWorkspace} onSettings={()=>openSettings('general')} onActivity={()=>openPane('right')} onRefreshCredits={fetchCredits}/>}
       {!phoneLayout && isFocusWorkspace && sidebarOverlayOpen && (
         <button
           type="button"
@@ -1542,7 +1543,7 @@ export default function App() {
                       onClick={() => {
                         if (item === 'Settings') {
                           setSidebarOverlayOpen(false);
-                          setShowSettings(true);
+                          openSettings('general');
                           return;
                         }
                         navigateWorkspace(item as WorkspacePage);
@@ -1581,7 +1582,7 @@ export default function App() {
               type="button"
               aria-label="Application version"
               title="Version and server status"
-              onClick={() => setShowSettings(true)}
+              onClick={() => openSettings('general')}
               className={`w-full rounded-lg px-2 py-1 text-xs text-neutral-500 hover:bg-neutral-800 hover:text-neutral-300 ${isRailSidebar ? 'text-center' : 'text-left'}`}
             >
               v{appVersion}
@@ -1609,7 +1610,7 @@ export default function App() {
               <Wallet className="h-3.5 w-3.5 shrink-0 text-violet-300" />
               {!isRailSidebar && (
                 <span className="truncate">
-                  Kie · {isLoadingCredits ? 'Checking…' : creditError ? 'Unavailable' : `${credits ?? '—'} cr`}
+                  Kie · {creditError?'Unavailable':credits!=null?`${credits} cr`:isLoadingCredits?'Checking…':'—'}
                 </span>
               )}
             </button>
@@ -1663,15 +1664,8 @@ export default function App() {
               <span className="hidden truncate text-xs font-medium text-neutral-300 sm:inline">{page}</span>
             </div>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={fetchCredits}
-                title={creditError || 'Refresh Kie credit balance'}
-                className="hidden items-center gap-1.5 rounded-md border border-neutral-800 bg-neutral-900/70 px-2.5 py-1 text-xs text-neutral-300 hover:bg-neutral-800 md:inline-flex"
-              >
-                <Wallet className="h-3 w-3 text-violet-300" />
-                <span className="font-mono tabular-nums">{isLoadingCredits ? '…' : creditError ? '—' : `${credits ?? '—'} cr`}</span>
-              </button>
+              <CreditBalanceButton className="hidden md:inline-flex" credits={credits} isLoadingCredits={isLoadingCredits}
+                creditError={creditError} onRefreshCredits={fetchCredits}/>
               <button
                 type="button"
                 onClick={() => openPane('right')}
@@ -1679,11 +1673,11 @@ export default function App() {
                 className="inline-flex items-center gap-1.5 rounded-md border border-neutral-800 bg-neutral-900/70 px-2.5 py-1 text-xs text-neutral-300 hover:bg-neutral-800"
               >
                 <span className={`h-1.5 w-1.5 rounded-full ${hasGeneratingLogs ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400/70'}`} />
-                <span>Jobs · {activeJobCount}</span>
+                <span className="inline-block w-[4.6rem] whitespace-nowrap text-center tabular-nums" title={activeJobCount+' jobs'}>Jobs · {activeJobCount>99?'99+':activeJobCount}</span>
               </button>
               <button
                 type="button"
-                onClick={() => setShowSettings(true)}
+                onClick={() => openSettings('general')}
                 aria-label="Open settings"
                 title="Settings"
                 className="grid h-7 w-7 place-items-center rounded-md border border-neutral-800 bg-neutral-900/70 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
@@ -1694,7 +1688,7 @@ export default function App() {
           </div>
         )}
         {visited.has('Image Editor') && currentProjectId&&loadedProjectId===currentProjectId && <WorkspacePanel key={currentProjectId+':'+imageEditorRevision} name="Image Editor" active={page==='Image Editor'}><ImageEditor preserveDraft projectId={currentProjectId} logs={logs} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,undefined,undefined,'Image Editor')} isSubmitting={isCreateTaskPending} initialSource={editImage}/></WorkspacePanel>}
-        {(visited.has('Video Editor')||visited.has('Studio')) && currentProjectId&&loadedProjectId===currentProjectId&&historyLoaded && <WorkspacePanel key={'production:'+currentProjectId} name="Production" active={page==='Studio'||page==='Video Editor'}><ProductionStudio active={page==='Studio'||page==='Video Editor'} projectId={currentProjectId} logs={logs} onHistoryChanged={syncServerHistory} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,undefined,undefined,page==='Video Editor'?'Video Editor':'Studio')} editOnly={page==='Video Editor'} appBar={!phoneLayout?{projects,currentProjectId,onSelectProject:setCurrentProjectId,onNewProject:()=>setProjectDialog({mode:'create',name:`Project ${projects.length+1}`}),onToggleSidebar:toggleSidebar,credits,isLoadingCredits,creditError,onRefreshCredits:fetchCredits,activeJobCount,hasGeneratingLogs,onOpenActivity:()=>openPane('right'),onOpenSettings:()=>setShowSettings(true)}:undefined}/></WorkspacePanel>}
+        {(visited.has('Video Editor')||visited.has('Studio')) && currentProjectId&&loadedProjectId===currentProjectId&&historyLoaded && <WorkspacePanel key={'production:'+currentProjectId} name="Production" active={page==='Studio'||page==='Video Editor'}><ProductionStudio onOpenShortcuts={()=>openSettings('shortcuts')} active={page==='Studio'||page==='Video Editor'} projectId={currentProjectId} logs={logs} onHistoryChanged={syncServerHistory} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,undefined,undefined,page==='Video Editor'?'Video Editor':'Studio')} editOnly={page==='Video Editor'} appBar={!phoneLayout?{projects,currentProjectId,onSelectProject:setCurrentProjectId,onNewProject:()=>setProjectDialog({mode:'create',name:`Project ${projects.length+1}`}),onToggleSidebar:toggleSidebar,credits,isLoadingCredits,creditError,onRefreshCredits:fetchCredits,activeJobCount,hasGeneratingLogs,onOpenActivity:()=>openPane('right'),onOpenSettings:()=>openSettings('general')}:undefined}/></WorkspacePanel>}
         {visited.has('Layers') && currentProjectId&&loadedProjectId===currentProjectId && <WorkspacePanel key={'layers:'+currentProjectId} name="Layers" active={page==='Layers'}><LayerEditor preserveDraft projectId={currentProjectId} logs={logs} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,undefined,undefined,'Layers')} isSubmitting={isCreateTaskPending}/></WorkspacePanel>}
         {['Image Editor','Video Editor','Layers','Studio'].includes(page)&&(!currentProjectId||loadedProjectId!==currentProjectId||((page==='Studio'||page==='Video Editor')&&!historyLoaded))&&<p className="p-5">{currentProjectId?'Loading project…':'Open a project to use this editor.'}</p>}
         {['Home','Library','Projects'].includes(page) && <div data-testid="collection-page" className="studio-scroll overflow-y-auto overflow-x-hidden min-h-0 flex-1 p-4 sm:p-6">
@@ -1945,10 +1939,11 @@ export default function App() {
       {showMobileQr && <MobileAccessModal onClose={() => setShowMobileQr(false)} />}
       <LanApprovalToast />
       <SettingsModal
-        isOpen={showSettings}
+        isOpen={!!settingsPage}
+        initialTab={settingsPage??'general'}
         autoplayVideos={autoplayVideos}
         theme={theme}
-        onClose={() => setShowSettings(false)}
+        onClose={() => openSettings(null)}
         onSaveSettings={(nextAutoplayVideos, nextTheme) => {
           setAutoplayVideos(nextAutoplayVideos);
           setTheme(nextTheme);

@@ -34,15 +34,15 @@ export function ModelManager(){
  }
  const changeGroup=(models:RegistryModel[],enabled:boolean)=>void apply(models.filter(m=>!m.unavailableReason&&m.mappings.length).map(m=>({logicalId:m.logicalId,enabled})));
  const locked=busy||!state.loaded;
- return <section aria-label="Model Manager" className="space-y-4 text-sm">
+ return <section aria-label="Model Manager" className="space-y-3 text-[13px]">
    <div className="flex flex-wrap gap-2" role="group" aria-label="Model Manager sections">
      <button className={button+(view==='installed'?' bg-violet-500/20 text-violet-200':'')} aria-pressed={view==='installed'} onClick={()=>setView('installed')}>Installed models</button>
      <button className={button+(view==='updates'?' bg-violet-500/20 text-violet-200':'')} aria-pressed={view==='updates'} onClick={()=>setView('updates')}>Catalog & updates</button>
    </div>
    {view==='updates'?<KieCatalogUpdates/>:<>
    {!!updates.length&&<section className="rounded-lg border border-amber-500/25 bg-amber-500/5 p-3 text-xs"><div className="flex items-center justify-between gap-2"><h3 className="font-semibold text-amber-300">Catalog updates · {missing.length} not integrated · {changed.length} changed</h3><button className={button} onClick={()=>setView('updates')}>View all updates</button></div><ul className="mt-2 max-h-36 overflow-y-auto space-y-1">{updates.map(m=><li key={m.id} className="truncate text-amber-300" title={m.title+' · '+m.id}>{highlights?.supportedIds.includes(m.id)?'Updated':'New'} · {m.title} <span className="text-amber-300/70">· {m.id}</span></li>)}</ul></section>}
-   <div><h3 className="font-semibold text-lg">Manage available models</h3><p className="text-xs text-neutral-400 mt-1">Turn off unused models to hide them from creation menus and block new submissions. Existing jobs, projects, favorites and history are kept. Settings apply to this local Kai Media Studio server.</p></div>
-   <div className="grid grid-cols-3 gap-2">{[['Enabled',available.filter(m=>!disabled.has(m.logicalId)).length],['Disabled',available.filter(m=>disabled.has(m.logicalId)).length],['Unavailable',MODEL_REGISTRY.length-available.length]].map(([label,count])=><div key={label} className="rounded-lg border border-neutral-800 p-3"><p className="text-xs text-neutral-400">{label}</p><p className="text-xl font-semibold tabular-nums">{state.loaded?count:'—'}</p></div>)}</div>
+   <div><h3 className="font-semibold text-sm">Manage available models</h3><p className="text-xs text-neutral-400 mt-1">Turn off unused models to hide them from creation menus and block new submissions. Existing jobs, projects, favorites and history are kept. Settings apply to this local Kai Media Studio server.</p></div>
+   <dl className="flex flex-wrap gap-x-6 gap-y-1">{[['Enabled',available.filter(m=>!disabled.has(m.logicalId)).length],['Disabled',available.filter(m=>disabled.has(m.logicalId)).length],['Unavailable',MODEL_REGISTRY.length-available.length]].map(([label,count])=><div key={label} className="flex items-baseline gap-2"><dt className="text-xs text-neutral-400">{label}</dt><dd className="font-semibold tabular-nums">{state.loaded?count:'—'}</dd></div>)}</dl>
    {(error||state.error)&&<p role="alert" className="text-red-300 text-xs">{error||state.error} <button className={button} onClick={()=>void refreshModelManager()}>Retry</button></p>}
    <div className="flex flex-wrap gap-2">
     <input aria-label="Search installed models" placeholder="Search model or endpoint…" className="flex-1 min-w-40 rounded-lg bg-neutral-950 border border-neutral-700 p-2" value={query} onChange={e=>setQuery(e.target.value)}/>
@@ -55,7 +55,7 @@ export function ModelManager(){
    <div className="space-y-2">{[...groups].sort(([a],[b])=>a.localeCompare(b)).map(([group,models])=>{
     const supported=models.filter(m=>!m.unavailableReason&&m.mappings.length),count=supported.filter(m=>!disabled.has(m.logicalId)).length;
     return <details key={group} open={query.trim()?true:undefined} className="rounded-lg border border-neutral-800">
-      <summary className="cursor-pointer p-3"><span className="font-medium">{group}</span><span className="ml-2 text-xs text-neutral-400">{count}/{supported.length} enabled</span></summary>
+      <summary className="cursor-pointer px-3 py-2.5"><span className="font-medium">{group}</span><span className="ml-2 text-xs text-neutral-400">{count}/{supported.length} enabled</span></summary>
       <div className="flex flex-wrap gap-2 px-3 pb-2"><button className={button} disabled={locked||!supported.length||count===supported.length} onClick={()=>changeGroup(models,true)}>Enable group</button><button className={button} disabled={locked||!count} onClick={()=>changeGroup(models,false)}>Disable group</button></div>
       <div className="divide-y divide-neutral-800">{models.map(m=><div key={m.logicalId} className="flex items-start justify-between gap-3 p-3"><div className="min-w-0"><p>{m.name}</p><p className="text-xs text-neutral-400">{m.category} · {m.mappings.map(p=>p.provider).join(' / ')}</p><p className="text-[11px] break-all text-neutral-500">{m.mappings.map(p=>p.modelId).join(' · ')}</p>{m.unavailableReason&&<p className="text-xs text-amber-300">{m.unavailableReason}</p>}</div>
       {!m.unavailableReason&&m.mappings.length>0?<ToggleSwitch label={'Enable '+m.logicalId} checked={!disabled.has(m.logicalId)} disabled={locked} onChange={enabled=>void apply([{logicalId:m.logicalId,enabled}])}/>:<span className="text-xs text-neutral-500">Unavailable</span>}</div>)}</div>

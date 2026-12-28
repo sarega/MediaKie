@@ -312,7 +312,7 @@ export function StorageSettingsPanel() {
       {/* Workspace Folder Section */}
       <section className="rounded-xl border border-neutral-800 bg-neutral-950/50 p-4 space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
+          <div className="min-w-0 flex-[1_1_220px]">
             <h3 className="font-semibold text-sm text-neutral-100">
               Workspace Folder (Projects &amp; Shared Library)
             </h3>
@@ -335,7 +335,7 @@ export function StorageSettingsPanel() {
           <input
             type="text"
             aria-label="Workspace folder path"
-            className={`${field} flex-1 min-w-[260px]`}
+            className={`${field} flex-[1_1_240px] min-w-0 max-w-full`}
             value={workspaceInput}
             readOnly={!isDesktop}
             onChange={(e) => setWorkspaceInput(e.target.value)}
@@ -429,7 +429,7 @@ export function StorageSettingsPanel() {
       {/* Cache & Scratch Folder Section */}
       <section className="rounded-xl border border-neutral-800 bg-neutral-950/50 p-4 space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
+          <div className="min-w-0 flex-[1_1_220px]">
             <h3 className="font-semibold text-sm text-neutral-100">
               Cache &amp; Render Scratch Folder
             </h3>
@@ -449,7 +449,7 @@ export function StorageSettingsPanel() {
           <input
             type="text"
             aria-label="Cache folder path"
-            className={`${field} flex-1 min-w-[260px]`}
+            className={`${field} flex-[1_1_240px] min-w-0 max-w-full`}
             value={cacheInput}
             readOnly={!isDesktop}
             onChange={(e) => setCacheInput(e.target.value)}

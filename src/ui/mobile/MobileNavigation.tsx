@@ -20,7 +20,7 @@ export function MobileNavigation({page,projectName,version,credits,activeJobs,on
        <p className="truncate text-[11px] font-medium text-neutral-400" title={projectName}>{projectName}</p>
        <h1 className="truncate text-base font-semibold text-neutral-100">{page==='Home'?'Kai Media Studio':page}</h1>
      </div>
-     <button type="button" aria-label="Refresh Kie credit balance" className="mobile-credit flex shrink-0 items-center gap-1.5 rounded-lg border border-neutral-700 px-2 text-xs font-medium text-violet-200" onClick={onRefreshCredits}><Wallet className="h-4 w-4"/><span>{credits}</span></button>
+     <button type="button" aria-label="Refresh Kie credit balance" title={credits+' cr'} className="mobile-credit flex w-24 shrink-0 items-center gap-1.5 rounded-lg border border-neutral-700 px-2 text-xs font-medium text-violet-200" onClick={onRefreshCredits}><Wallet className="h-4 w-4 shrink-0"/><span className="flex-1 truncate text-right tabular-nums">{credits}</span></button>
      <button type="button" aria-label={activeJobs?'Activity, '+activeJobs+' running':'Activity'} className="relative grid shrink-0 place-items-center rounded-lg border border-neutral-700 text-neutral-200 mobile-icon-button" onClick={onActivity}><Activity className="h-5 w-5"/>{activeJobs>0&&<span className="absolute -right-1 -top-1 min-w-5 rounded-full bg-amber-400 px-1 text-[10px] font-bold text-neutral-950">{activeJobs}</span>}</button>
    </header>
    <nav aria-label="Mobile workspaces" className="mobile-bottomnav order-last grid shrink-0 grid-cols-5 border-t border-neutral-800 bg-neutral-900">
