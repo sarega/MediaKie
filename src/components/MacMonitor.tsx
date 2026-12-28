@@ -122,7 +122,7 @@ export function MacMonitor(props: Props) {
             }
             opened = true;
           }
-          const probe = current.current.guide && (window as any).guides;
+          const probe = (current.current.guide && (window as any).guides) || (transportProbe && (window as any).gapFrameTest);
           if (probe && (op === 'open' || op === 'status')) data.fixture = true;
           if (probe && op === 'status' && (window as any).overlappingGuides) {
             const tiles = view.parentElement?.querySelector<HTMLElement>('[data-guide-tiles]')?.dataset.guideTiles;

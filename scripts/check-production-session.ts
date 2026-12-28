@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { pilot, pilotAssets, media, span } from './production-session-fixture';
 import { emptyStudio, studioAssetIds, bundleAssetIds } from '../src/models/assets';
 import { applySession, planSession, sceneReference, type SessionCommand } from '../src/models/sessionCommands';
-import { sessionShooting } from '../src/models/sessionShooting';
+import { keepSessionPlan, sessionShooting } from '../src/models/sessionShooting';
 import { validateStudio } from '../src/models/production';
 import { compSequence, swipe } from '../src/models/takeStack';
 import {
@@ -48,6 +48,9 @@ function run(cmd: SessionCommand) {
   return q;
 }
 const clipId = 'x';
+const legacyMedia=assets.map(a=>a.id==='camera'?{...a,generationPrompt:{original:'old direction'}}:a);
+const restored=applySession(q,planSession(q,legacyMedia,{op:'bundle.make',clipId}));
+assert.equal(promptText(restored.clips[0].bundle.draft.prompts[0]),'old direction');
 run({ op: 'bundle.make', clipId });
 run({ op: 'scene.context', value: { lighting: 'dusk', mood: 'quiet' } });
 run({ op: 'bundle.context', clipId, value: { mood: 'uneasy' } });
@@ -112,6 +115,22 @@ assert.deepEqual(
   [0, 0, 0, 2, 2, 2, 0],
 );
 const original = q;
+const working=sessionShooting(q,clipId,assets);
+const track=working.plan.tracks.find(t=>t.label==='extra');
+track.mute=true;
+track.locked=true;
+track.regions[0].inFrame=11;
+track.regions[0].outFrame=49;
+working.plan.directorState.directionText='test edited direction';
+q=JSON.parse(JSON.stringify(keepSessionPlan(q,working.shot,working.plan)));
+validateStudio({...emptyStudio(),sequence:q},assets);
+assert.deepEqual(sessionShooting(q,clipId,assets).plan,JSON.parse(JSON.stringify(working.plan)));
+run({op:'bundle.fork',clipId,offset:sample(5)});
+const forked=sessionShooting(q,q.clips[1].id,assets);
+assert.equal(forked.shot.anchorFrame,120);
+assert.equal(forked.plan.tracks.find(t=>t.label==='extra').regions[0].inFrame,131);
+assert.equal(sessionShooting(q,clipId,assets).plan.tracks.find(t=>t.label==='extra').regions[0].inFrame,11);
+q=original;
 assert.throws(() => run({ op: 'bundle.fork', clipId, offset: sample(2) }), /occupied/);
 run({ op: 'bundle.fork', clipId, offset: sample(5) });
 assert.notEqual(q.clips[1].bundle.shotId, bundle().shotId);

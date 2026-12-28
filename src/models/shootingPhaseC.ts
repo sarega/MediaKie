@@ -238,6 +238,7 @@ export function applyFitToGap(input: {
     end,
     volume: 1,
     ...(speed === 1 ? {} : { speed }),
+    ...(mode==='fit'&&asset.kind==='video'&&insertIdx>0&&downstream.length&&Math.abs(qStart-prevEnd)<eps&&Math.abs(layout[insertIdx].offset-gapEndSec)<eps?{gapBridge:true,matchPrevious:false}:{}),
     ...(qStart > prevEnd + eps ? { offset: qStart } : {}),
   };
 
@@ -265,7 +266,7 @@ export function applyFitToGap(input: {
     const newClipEnd = qStart + clipDuration(newClip, fps);
     if (mode === 'fit' || mode === 'trim') {
       const desiredOffset = Math.max(newClipEnd, nextOrigOffset);
-      nextClips[insertIdx + 1] =
+      if (!nextClips[insertIdx + 1].locked) nextClips[insertIdx + 1] =
         desiredOffset > newClipEnd + eps
           ? { ...nextClips[insertIdx + 1], offset: desiredOffset }
           : { ...nextClips[insertIdx + 1], offset: undefined };

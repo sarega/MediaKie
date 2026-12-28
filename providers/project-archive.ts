@@ -398,7 +398,20 @@ export function installArchives(app:Express,d:Dependencies){
     if(info.sanitizedGenerations)warnings.push(`${info.sanitizedGenerations} unfinished generation entry will be marked as interrupted.`);
     if(info.missingMedia.length)warnings.push(`${info.missingMedia.length} linked media file(s) are not inside this ZIP (${info.missingMedia.slice(0,3).join(', ')}${info.missingMedia.length>3?'…':''}).`);
     const studio=info.library?.studio;
+    const sequences=studio?[studio.sequence,...(studio.savedSequences??[]).map(v=>v.sequence)]:[];
+    const bundles=sequences.flatMap(q=>[...q.clips,...(q.overlays??[])]).flatMap(c=>c.bundle?[c.bundle]:[]);
+    const shooting={
+      tracks:sequences.reduce((n,q)=>n+(q.shooting?.tracks.length??0),0),
+      bundles:bundles.length,
+      drafts:bundles.filter(b=>b.draft.shootingDraft).length,
+      takes:studio?.shootingTakes?.snapshots.filter(s=>s.bundle).length??0,
+      versions:studio?.shootingTakes?.versions?.length??0,
+      prompts:studio?.promptAssets?.length??0,
+    };
+    if(sequences.some(q=>q.clips.length)&&!shooting.tracks&&!shooting.bundles&&!shooting.takes&&!shooting.versions)
+      warnings.push('This ZIP has timeline clips but no saved reference tracks, Shot Bundles or take setups. Generation history may still contain prompts.');
     res.json({
+      shooting,
       name:info.project.name,
       originProjectId:originId,
       exportedAt:info.manifestMeta?.exportedAt||info.project.updatedAt||null,
@@ -442,6 +455,7 @@ export function installArchives(app:Express,d:Dependencies){
         if(name==='history.json')for(const log of data.logs)log.projectId=id;
         if(name==='production.json'){
           for(const asset of data.assets)delete asset.globalAssetId;
+          for(const take of data.studio?.shootingTakes?.snapshots??[])take.projectId=id;
           if(minRevision>0)data.revision=Math.max(Number(data.revision)||0,minRevision)+1;
         }
         await fs.writeFile(target,JSON.stringify(data));

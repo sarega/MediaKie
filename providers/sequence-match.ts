@@ -121,3 +121,45 @@ export function matchSeamDetailed(previous: Buffer, current: Buffer): DetailedSe
     confident,
   };
 }
+
+// Register each end of the bridge against its untouched neighbour. Positive
+// x/y are percentages of canvas size, as in the editor and Metal compositor.
+export function alignBridge(reference:Buffer,bridge:Buffer){
+  const n=matchSize;
+  if(reference.length!==n*n||bridge.length!==n*n)throw Error('Incomplete match frames');
+  function score(scale:number,x:number,y:number,stride:number){
+    let a=0,b=0,aa=0,bb=0,ab=0,count=0;
+    for(let j=16;j<n-16;j+=stride)for(let i=16;i<n-16;i+=stride){
+      const u=(i-n/2-x)/scale+n/2,v=(j-n/2-y)/scale+n/2;
+      if(u<0||u>=n-1||v<0||v>=n-1)continue;
+      const ix=Math.floor(u),iy=Math.floor(v),dx=u-ix,dy=v-iy,k=iy*n+ix;
+      const p=reference[j*n+i],q=(bridge[k]*(1-dx)+bridge[k+1]*dx)*(1-dy)
+        +(bridge[k+n]*(1-dx)+bridge[k+n+1]*dx)*dy;
+      a+=p;b+=q;aa+=p*p;bb+=q*q;ab+=p*q;count++;
+    }
+    const va=aa-a*a/count,vb=bb-b*b/count;
+    if(Math.min(va,vb)<count*25)return -1;
+    return (ab-a*b/count)/Math.sqrt(va*vb);
+  }
+  const baseline=score(1,0,0,2);
+  let best={scale:1,x:0,y:0,score:baseline};
+  for(const [ds,dp,steps,stride] of [[.04,4,6,7],[.01,1,4,4],[.0025,.25,4,2]]){
+    const center=best;
+    best={...center,score:score(center.scale,center.x,center.y,stride)};
+    const lo=stride===7?-.2:-steps*ds,hi=stride===7?.48:steps*ds;
+    for(let d=lo;d<=hi+1e-7;d+=ds){
+      const scale=center.scale+d;
+      if(scale<.8||scale>1.5)continue;
+      for(let i=-steps;i<=steps;i++)for(let j=-steps;j<=steps;j++){
+        const x=center.x+i*dp,y=center.y+j*dp;
+        const s=score(scale,x,y,stride);
+        if(s>best.score+1e-6)best={scale,x,y,score:s};
+      }
+    }
+  }
+  const scale=+best.scale.toFixed(4),x=+(best.x*100/n).toFixed(3),y=+(best.y*100/n).toFixed(3);
+  const confidence=Math.round(best.score*100);
+  const status=best.score<.82?'uncertain':baseline>.995||best.score-baseline<.004?'unchanged':
+    scale<1||Math.max(Math.abs(x),Math.abs(y))>(scale-1)*50?'needs-crop':'matched';
+  return {scale,x,y,confidence,status} as const;
+}

@@ -263,6 +263,42 @@ async function transportTest() {
   await until(()=>query('[aria-label="Play timeline"]') && Math.abs(pts()-1)<.001,'reverse seek from second placement',5000);
   if(jobCount||metrics.error)throw Error(metrics.error||'Unexpected story render');
   Object.assign(metrics,{nestedStoryPlayback:true});
+  metrics.step='park at Fit the Gap boundaries';
+  (window as any).gapFrameTest=true;
+  const gap=sequence(2);
+  gap.clips[0].end=3;
+  gap.clips[1].offset=5;
+  gap.clips[1].start=6; // blue, distinct from the red outgoing shot
+  show(gap);
+  await until(()=>native() && query('[data-testid="timeline-gap"]'),'gap monitor',8000);
+  const gapSamples:number[][]=[];
+  const parked=async(at:number,expected:number)=>{
+    // Native seeks land 1 ms inside the requested frame to avoid rounding backwards.
+    const sameFrame=(pts:number)=>Math.abs(pts-expected)<.002;
+    input('Timeline playhead',at);
+    await until(()=>{
+      metrics.step='Fit the Gap '+at+' expected '+expected+' observed '+pts()+' clock '+clock();
+      return sameFrame(pts());
+    },'gap frame',5000);
+    await sleep(120);
+    const marker=Number((query('[aria-label="Timeline playhead"]') as HTMLInputElement).value);
+    const sample=JSON.parse(native()?.dataset.sample??'[]');
+    const [,frame,r,g,b]=sample;
+    if(!sameFrame(frame)||!(at===3?r>150&&b<50:at===5?b>150&&r<50:Math.max(r,g,b)<30))
+      throw Error('Wrong gap picture '+at+' '+JSON.stringify(sample));
+    gapSamples.push(sample);
+    if(Math.abs(marker-at)>.001||!sameFrame(pts()))throw Error('Gap seek drift '+marker+' / '+pts());
+  };
+  await parked(3,89/30);
+  click('Toggle timeline snap');
+  await until(()=>query('[data-testid="snap-toggle"]')?.getAttribute('aria-pressed')==='false','disable snap for single-frame seek',1000);
+  await parked(3+1/30,3+1/30);
+  await parked(5,5);
+  await parked(3,89/30);
+  click('Play timeline');
+  await until(()=>pts()>3.1 && pts()<5,'play into the gap',5000);
+  await parked(5,5);
+  Object.assign(metrics,{parkedGapBoundaries:true,gapSamples});
   metrics.done=true;
 }
 async function editorTest() {

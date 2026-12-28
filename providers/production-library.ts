@@ -1,3 +1,4 @@
+import {generationPrompt} from '../src/models/assetPrompt';
 import {writeArchive} from './portable-zip';
 import type {Express, Request, Response} from 'express';
 import express from 'express';
@@ -140,17 +141,18 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
         const assetId = matching?.id || generatedId(log.id, outputIndex);
         const existing = byId.get(assetId);
         const {legacy,name}=generationName(log,index,outputs.length);
+        const prompt=existing?.generationPrompt??generationPrompt(log);
         if (existing?.url === url) {
           const nextName=!existing.customName && existing.name===legacy ? name : existing.name;
-          if(existing.source==='generated' && (nextName!==existing.name || existing.modelName!==log.modelName)){
-            byId.set(assetId,{...existing,name:nextName,modelName:log.modelName});
+          if(existing.source==='generated' && (nextName!==existing.name || existing.modelName!==log.modelName || prompt!==existing.generationPrompt)){
+            byId.set(assetId,{...existing,name:nextName,modelName:log.modelName,generationPrompt:prompt});
             changed=true;
           }
           continue;
         }
         const file = localFile(url, id);
         const info = file ? await metadata(file).catch(() => ({})) : {};
-        byId.set(assetId, {...existing, id: assetId, name: existing?.name || name, modelName:log.modelName, kind: log.type, role: existing?.role || (log.type === 'video' ? 'video' : 'other'), tags: existing?.tags || [], url, source: 'generated', createdAt: log.timestamp, generationLogId: log.id, outputIndex: existing?.outputIndex ?? outputIndex, metadata: info});
+        byId.set(assetId, {...existing, id: assetId, generationPrompt:prompt, name: existing?.name || name, modelName:log.modelName, kind: log.type, role: existing?.role || (log.type === 'video' ? 'video' : 'other'), tags: existing?.tags || [], url, source: 'generated', createdAt: log.timestamp, generationLogId: log.id, outputIndex: existing?.outputIndex ?? outputIndex, metadata: info});
         changed = true;
       }
     }

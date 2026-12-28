@@ -71,7 +71,7 @@ export function directPlaybackPlan(q: ProductionSequence, assets: ProductionAsse
     const prev = layout[i - 1];
     const match = Boolean(
       prev &&
-      clip.matchPrevious !== false &&
+      !prev.clip.gapBridge && clip.matchPrevious !== false &&
       prev.clip.assetId !== clip.assetId &&
       Math.abs(offset - prev.offset - prev.duration + transitionInDuration) < 1 / q.fps &&
       map.get(clip.assetId)?.kind === 'video' &&

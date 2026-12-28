@@ -12,6 +12,9 @@
 | `clip.bundle.draft` | ชุดทำงานของช็อตบน V1 หรือ overlay มี media links, Prompt assets, ค่ากำกับเฉพาะช็อต และเสียงในเวลาต้นฉบับของช็อต |
 | `clip.bundle.versions[]` | สำเนาที่ผู้กำกับบันทึกไว้ รวม ID ของ picture และ Picture Comp ตอนบันทึก การ Restore เก็บฉบับก่อนคืนค่าอีกครั้ง แยกจาก Undo ชั่วคราวของหน้าจอ |
 | `clip.takeStack` | เลือกเฟรมภาพจาก Take ที่เจนหรือวิดีโอใน Library ใช้ shotId เดิมเมื่อถ่ายซ้ำ การแตก Bundle ในช่องว่างให้ shotId ใหม่ |
+| `asset.generationPrompt` | เก็บข้อความต้นฉบับและฉบับส่งเมื่อมีข้อมูลจาก generation log ตาม ID และ URL ของผลลัพธ์ ติดไปกับสื่อที่นำมาจาก Shared Library |
+| `studio.promptAssets` | เก็บ Prompt ที่ผู้ใช้แยกออกมาในโปรเจกต์ เลือกเป็นต้นฉบับของ Prompt ใหม่ใน Bundle ได้ |
+| `clip.bundle.draft.shootingDraft` | แผน Shooting ของช็อตที่แก้ได้ เก็บแทร็ก, anchorFrame และข้อความตั้งต้นเพื่อแยกการแก้ Direction ใน Shooting จากการแก้ Prompt ใน Bundle ข้อมูลนี้ติดไปกับเวอร์ชันและสำเนาแยกช็อต |
 | `studio.shootingTakes` | เก็บแผนที่ตรึงไว้ตอนส่งเจน ผลการทำงาน และฉบับแก้ไขแบบเดิมของ Shooting ถ้าเริ่มจาก Shot Bundle จะเก็บสำเนา draft ณ เวลานั้นใน `snapshot.bundle.session` ด้วย |
 
 ดู [ชนิดข้อมูล](../../src/models/productionSession.ts), [โครงเดิม](../../src/models/assets.ts) และ [การตรวจรูปแบบ](../../src/models/sessionValidation.ts) ใช้ schema 1 ในฟิลด์เสริม โดยคง schema หลักของ production.json คลิปเดิมที่ไม่มีฟิลด์เหล่านี้ทำงานได้ทันที ไม่ต้องแปลงทั้งโปรเจกต์

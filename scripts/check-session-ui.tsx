@@ -18,6 +18,7 @@ const data: ProductionLibrary = {
   assets: structuredClone(pilotAssets),
   studio: emptyStudio(),
 };
+data.assets.find(a=>a.id==='still').generationPrompt={original:'มองประตู',submitted:'Look at the door'};
 data.studio.sequence.clips = [{ id: 'scene-shot', assetId: 'camera', start: 0, end: 4, volume: 1 }];
 for (const a of data.assets) {
   if (a.kind === 'video') a.url = SEQUENCE_PREVIEW_URL;
@@ -36,6 +37,14 @@ let key = 0,
 window.addEventListener('error', (e) => (error = e.message));
 window.addEventListener('unhandledrejection', (e) => (error = String(e.reason)));
 globalThis.fetch = async (url, init) => {
+  if(String(url).endsWith('/gap-frame')){
+    const {edges}=JSON.parse(String(init.body));
+    if(edges){
+      check(edges.length===4&&edges[0].scale===1.4,'Match did not use edited outgoing frame');
+      return Response.json({start:{status:'matched',scale:1.2,x:1,y:0},end:{status:'matched',scale:1.1,x:0,y:0}});
+    }
+    return new Response(Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X7Z0AAAAASUVORK5CYII='),v=>v.charCodeAt(0)),{headers:{'Content-Type':'image/png'}});
+  }
   if (String(url).endsWith('/production')) return Response.json(data);
   if (String(url).endsWith('/studio')) {
     const payload = JSON.parse(String(init.body));
@@ -147,7 +156,7 @@ function render(reload = true) {
       <ProductionStudio
         active
         editOnly
-        projectId={data.studio.story?'session-story-ui':'session-ui'}
+        projectId={data.studio.activeSequence?.id==='gap_test'?'session-gap-ui':data.studio.story?'session-story-ui':'session-ui'}
         logs={logs}
         onGenerate={async (prompt, _, __, params) => {
           const id = params.__layerRequestId;
@@ -222,6 +231,11 @@ function noOverflow() {
 async function run() {
   localStorage.setItem('mediakie-background-preview', '0');
   render();
+  await click('Project ('+data.assets.length+')');
+  await click('Preview still');
+  check(label('Original prompt')?.value==='มองประตู' && label('Submitted prompt')?.value==='Look at the door','Missing image prompt');
+  await click('Extract prompt');
+  await click('Back to timeline');
   await click('Radio Play');
   await click('Voices');
   await change('Character name', 'มะลิ');
@@ -274,7 +288,9 @@ async function run() {
   await click('Add picture take');
   await click('Original audio');
   await click('Prompts');
-  await change('New prompt', 'มองประตู');
+  const choices=label('Project prompts') as unknown as HTMLSelectElement;
+  await change('Project prompts',choices.options[1].value);
+  check(label('New prompt').value==='มองประตู','Extracted prompt unavailable');
   await click('Add prompt');
   await change('Prompt text', 'เดินออก');
   await click('Save revision');
@@ -292,6 +308,17 @@ async function run() {
   await click('To Shooting ↗');
   await until(() => get('session-shooting'), 'Shooting not bound');
   await until(() => host.innerText.includes('bounce'), 'WAV not visible in Shooting');
+  await click('Project ('+data.assets.length+')');
+  await click('Preview still');
+  check(label('Original prompt')?.value==='มองประตู','Shooting preview lost original prompt');
+  await click('Back to timeline');
+  await click('Rename still');
+  const rename=get('ref-track-rename-input') as HTMLInputElement;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(rename,'Edited reference');
+  rename.dispatchEvent(new Event('input',{bubbles:true}));
+  await wait();
+  rename.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+  await until(()=>host.innerText.includes('Edited reference'),'Track edit failed');
   check(!calls, 'Unexpected automatic generation');
   await until(
     () => get('shooting-generate-btn') && !get('shooting-generate-btn').matches(':disabled'),
@@ -304,6 +331,8 @@ async function run() {
   await click('Save project');
   await until(() => data.studio.sequence.clips[0].bundle?.draft.media.some((m) => m.range), 'Draft not persisted');
   const q = data.studio.sequence;
+  check(q.clips[0].bundle.draft.shootingDraft?.plan.tracks.some(t=>t.label==='Edited reference'),'Shooting edits not saved');
+  check(data.studio.promptAssets?.[0].revisions[0].text==='มองประตู','Original prompt mutated by shot edits');
   check(q.session.beats.length === 1 && q.session.voices.length === 1, 'Scene state missing');
   check(q.audio[0].offset === 0.5 && q.audio[0].cue.text === 'พรุ่งนี้', 'Cue state lost');
   check(q.clips[0].bundle.draft.prompts[0].revisions.length === 2, 'Prompt history lost');
@@ -320,6 +349,9 @@ async function run() {
   await click('Bundle');
   await click('Prompts');
   check(label('Prompt text')?.value === 'เดินออก', 'Wrong prompt after reopening');
+  await click('To Shooting ↗');
+  await until(()=>button('Rename Edited reference'),'Reopening lost the edited reference');
+  await click('Back to Bundle');
   await click('Audio');
   pane().querySelector('summary').click();
   await click('Unpack sound');
@@ -471,6 +503,60 @@ async function run() {
   await until(()=>data.studio.activeSequence?.id==='story_test' && data.studio.story?.breadcrumb?.length===1,'Story navigation not saved');
   render();
   await until(()=>get('timeline-compound'),'Story lost on reload');
+  phase='Fit the Gap monitor';
+  data.studio=emptyStudio();
+  data.assets.find(a=>a.id==='camera').generationPrompt={original:'Follow the camera'};
+  data.studio.activeSequence={id:'gap_test',name:'Gap'};
+  data.studio.sequence.clips=[
+    {id:'left',assetId:'camera',start:1,end:4,volume:1,muted:true},
+    {id:'right',assetId:'camera',start:1,end:3,offset:5,volume:1,muted:true},
+  ];
+  data.revision++;
+  render();
+  await until(()=>get('timeline-gap')&&get('direct-monitor'),'Missing gap in Editing');
+  const visibleVideo=()=>host.querySelector<HTMLVideoElement>('video[data-testid="direct-player"][style*="visibility: visible"]');
+  get('timeline-gap')!.click();
+  await until(()=>Math.abs((visibleVideo()?.currentTime??0)-(4-1/data.studio.sequence.fps))<.01,'Missing outgoing frame');
+  await until(()=>button('Inspect Start frame')&&button('Inspect End frame'),'Missing edited gap previews');
+  await click('Inspect Start frame');
+  await until(()=>host.querySelector('dialog[open] img'),'Missing full size gap preview');
+  host.querySelector<HTMLDialogElement>('dialog[open]').close();
+  check(Number(label('Timeline playhead').value)===3,'Gap start moved');
+  check(button('Fill Gap with AI')&&button('Close Gap (Ripple)'),'Gap actions hidden behind outgoing frame');
+  await change('Timeline playhead','4');
+  await until(()=>!visibleVideo(),'Held frame extended into the gap');
+  await change('Timeline playhead','5');
+  await until(()=>Math.abs((visibleVideo()?.currentTime??0)-1)<.01,'Missing incoming frame');
+  get('timeline-clip').click();
+  await until(()=>label('Original prompt')?.value==='Follow the camera','Gap did not switch to clip prompt');
+  const zoomed=(v:string)=>get('timeline-scrub-preview')?.querySelector('video')?.style.transform.includes(v);
+  label('Clip scale value').focus();
+  await change('Clip scale value','120');
+  await until(()=>zoomed('1.2'),'No live numeric zoom');
+  label('Clip scale value').blur();
+  await until(()=>data.studio.sequence.clips[0].scale===1.2,'Numeric scale did not save');
+  const slider=label('Clip scale');
+  slider.setPointerCapture=()=>{};
+  slider.dispatchEvent(new PointerEvent('pointerdown',{pointerId:10,bubbles:true}));
+  await change('Clip scale','1.4');
+  await until(()=>zoomed('1.4'),'No live slider zoom');
+  check(data.studio.sequence.clips[0].scale===1.2,'Slider committed before release');
+  slider.dispatchEvent(new PointerEvent('pointerup',{pointerId:10,bubbles:true}));
+  await until(()=>data.studio.sequence.clips[0].scale===1.4,'Slider did not save');
+  phase='Match both cuts';
+  data.studio.sequence.clips.splice(1,0,{id:'bridge',assetId:'camera',start:0,end:2,volume:1,muted:true});
+  data.revision++;
+  render();
+  await until(()=>host.querySelectorAll('[data-testid=timeline-clip]').length===3,'Missing bridge');
+  host.querySelectorAll<HTMLElement>('[data-testid=timeline-clip]')[1].click();
+  await click('Match both cuts');
+  await until(()=>data.studio.sequence.clips[1].keyframes?.[1]?.scale===1.1,'Missing match keyframes');
+  check(data.studio.sequence.clips[0].scale===1.4&&!data.studio.sequence.clips[2].scale,'Match changed neighbors');
+  for(const [i,name] of ['Prev tail','Start','End','Next head'].entries()){
+    await click('Compare '+name);
+    const t=(i<2?3:5)-(i%2?0:1/data.studio.sequence.fps);
+    check(Math.abs(Number(label('Timeline playhead').value)-t)<.001,'Wrong seam time '+name);
+  }
   root.unmount();
 }
 void run().then(

@@ -1,3 +1,4 @@
+import { shiftShotPlan } from './shootingBundles';
 import { applyProductionImport, relinkScript, bindScript, scriptEntry, type EditScript } from './scriptImport';
 import { assertContinuation, placeContinuation, type Continuation } from './continuity';
 import { cueStamp } from './soundPlan';
@@ -160,14 +161,14 @@ function stackFor(shotId: string, takeId: string, assetId: string, fps: number, 
     ],
   };
 }
-function newPrompt(text: string, role: LinkRole = 'Source'): PromptAsset {
+export function newPrompt(text: string, role: LinkRole = 'Source'): PromptAsset {
   check(text.trim(), 'Enter a prompt first.');
   const active = uid();
   return { id: uid(), role, active, revisions: [{ id: active, text }] };
 }
 function newBundle(clip: SequenceClip, asset: ProductionAsset, fps: number, take?: TakeSnapshot, beatId?: string) {
   const shotId = clip.takeStack?.shotId ?? take?.shotId ?? uid();
-  const prompt = take?.directionText || take?.compiledPrompt;
+  const prompt = take?.directionText || take?.compiledPrompt || asset.generationPrompt?.original;
   const references = [
     ...new Set([...(take?.manifest ?? []).map((m) => m.assetId), ...referenceIds(take?.bundle?.plan)]),
   ];
@@ -189,7 +190,7 @@ function newBundle(clip: SequenceClip, asset: ProductionAsset, fps: number, take
         { id: uid(), assetId: asset.id, role: take ? 'Output' : asset.kind === 'image' ? 'Reference' : 'Source' },
         ...links,
       ],
-      prompts: prompt?.trim() ? [newPrompt(prompt)] : [],
+      prompts: prompt?.trim() && prompt.length<=50000 ? [newPrompt(prompt)] : [],
       audio: [],
       context: {},
       muteOriginal: false,
@@ -771,6 +772,7 @@ function changeSession(
         const fork = created.bundle;
         fork.parentTakeId = b.parentTakeId;
         fork.draft = structuredClone(d);
+        if(fork.draft.shootingDraft)shiftShotPlan(fork.draft.shootingDraft,seconds(cmd.offset));
         // The fork shares the immutable sources. Its first video is an
         // import, so later generated takes can only join the new stack.
         return next;

@@ -455,7 +455,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
         const asset=assets.find(a=>a.id===c.assetId)!;
         let scale=1;
         const contiguousWithPrev=i>0&&Math.abs(layout[i].offset-(layout[i-1].offset+layout[i-1].duration)+layout[i].transitionInDuration)<1/q.fps;
-        if(contiguousWithPrev&&c.matchPrevious!==false&&asset.kind==='video'&&assets.find(a=>a.id===q.clips[i-1].assetId)?.kind==='video'&&q.clips[i-1].assetId!==c.assetId){
+        if(contiguousWithPrev&&!q.clips[i-1].gapBridge&&c.matchPrevious!==false&&asset.kind==='video'&&assets.find(a=>a.id===q.clips[i-1].assetId)?.kind==='video'&&q.clips[i-1].assetId!==c.assetId){
           const prev=q.clips[i-1];
           const matchKey=job.previewKey?JSON.stringify([fingerprints[prev.assetId],prev.start,prev.end,prev.speed,prev.flipX,prev.flipY,previousScale,fingerprints[c.assetId],c.start,c.flipX,c.flipY,q.fps,width,height]):undefined;
           if(matchKey&&matchCache.has(matchKey))scale=matchCache.get(matchKey)!;

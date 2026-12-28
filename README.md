@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.58.0`
+Current version: `2.59.0`
 
 ## What is included
 
@@ -130,6 +130,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.59.0 — 2026-12-28
+
+- **Editing** keeps the preview and timeline stable when deselecting. Selecting a gap opens Fill Gap and selecting a clip restores Details. Type a Scale percentage or drag to preview it live.
+- **Fit the Gap** shows the edited V1 boundary frames and uses those PNGs for generation. Fitted videos can match both cuts with editable scale and position keyframes. Compare all four frames and review low-confidence matches manually.
+- **Prompts and transfer** let editors inspect, copy and extract saved generation prompts. Project packages preserve available Shooting references, takes, bundles and prompt assets. Older projects can only restore information they saved.
 
 ### 2.58.0 — 2026-12-28
 

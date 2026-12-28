@@ -15,6 +15,7 @@ export interface ProductionAsset {
   createdAt: string;
   globalAssetId?: string;
   generationLogId?: string;
+  generationPrompt?: {original:string; submitted?:string};
   customName?: boolean;
   modelName?: string;
   outputIndex?: number;
@@ -126,7 +127,7 @@ export interface SequenceClip {
   takeStack?:import('./takeStack').Stack;
   /** Playback copy only. Duration after mapping cuts onto the output frame grid. */
   takePart?:{clipId:string;frames:number;fullFrames:number};
-  audioPan?:number; pitchSemitones?:number; id: string; assetId: string; start: number; end: number; offset?: number; volume: number; shotId?: string; locked?: boolean; groupId?: string; matchPrevious?: boolean; speed?: number; flipX?: boolean; flipY?: boolean; muted?: boolean; scale?: number; x?: number; y?: number; fadeIn?: number; fadeOut?: number; transitionIn?: ClipTransition; color?: ClipColor; motion?: ClipMotionType; keyframes?: TransformKeyframe[]; upscale?: ClipUpscaleInfo;}
+  audioPan?:number; pitchSemitones?:number; id: string; assetId: string; start: number; end: number; offset?: number; volume: number; shotId?: string; locked?: boolean; groupId?: string; matchPrevious?: boolean; gapBridge?: boolean; speed?: number; flipX?: boolean; flipY?: boolean; muted?: boolean; scale?: number; x?: number; y?: number; fadeIn?: number; fadeOut?: number; transitionIn?: ClipTransition; color?: ClipColor; motion?: ClipMotionType; keyframes?: TransformKeyframe[]; upscale?: ClipUpscaleInfo;}
 export interface SequenceOverlay extends SequenceClip {offset: number; track?: number; opacity?: number;}
 export interface SequenceAudio extends SequenceClip {
   cue?:AudioCue;
@@ -136,6 +137,7 @@ export interface SequenceAudio extends SequenceClip {
 export type ProductionSequence = {session?:SceneSession; binAssetIds?:string[]; shooting?: ShootingPlan; clips: SequenceClip[]; audio: SequenceAudio[]; overlays?: SequenceOverlay[]; titles?: SequenceTitle[]; adjustments?: SequenceAdjustmentLayer[]; audioMix?: SequenceAudioMix; ratio: '16:9'|'9:16'|'1:1'; resolution: SequenceResolution; fps: SequenceFps; dropFrame?: boolean; markers?: TimelineMarker[]; audioTrackCount?: number; overlayTrackCount?: number; underlayTrackCount?: number; trackStates?: Record<string, TrackState>;};
 export interface NamedSequence {id: string; name: string; sequence: ProductionSequence;}
 export interface ProductionStudio {
+  promptAssets?: import('./productionSession').PromptAsset[];
   shootingTakes?:import("./shootingTakes").ShootingTakeStore;
   story?:import("./storyHierarchy").StoryGraph;
   brief: string; look: string; defaultReferenceAssetIds: string[];

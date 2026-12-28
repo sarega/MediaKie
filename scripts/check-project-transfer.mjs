@@ -68,6 +68,35 @@ try {
   });
   assert.equal(attached.assets.length, 1);
 
+  assert.equal(attached.assets[0].generationPrompt?.original,'Hero character portrait');
+  const assetId=attached.assets[0].id;
+  const prompt={id:'prompt',role:'Source',active:'r2',revisions:[
+    {id:'r1',text:'Hero character portrait'},{id:'r2',parentId:'r1',text:'หันมองประตู'}]};
+  const plan={version:1,fps:24,durationFrames:240,directorState:{directionText:'หันมองประตู'},tracks:[
+    {id:'ref',label:'Wardrobe',role:'Wardrobe',color:'#2dd4bf',locked:true,mute:true,solo:false,
+      regions:[{kind:'media',id:'region',assetIds:[assetId],usage:'reference',inFrame:9,outFrame:75,sourceIn:0}]}]};
+  const draft={media:[{id:'m',assetId,role:'Reference'}],prompts:[prompt],audio:[],context:{},muteOriginal:false,
+    shootingDraft:{anchorFrame:0,directionBase:'หันมองประตู',plan}};
+  const bundle={id:'b',shotId:'shot',schema:1,draft,versions:[{id:'old',pictureId:assetId,content:draft}]};
+  const q={clips:[{id:'c',assetId,start:1,end:3,volume:1,bundle}],audio:[],fps:24,ratio:'16:9',resolution:'720p'};
+  const take={snapshotId:'t',requestId:'r',shotId:'shot',projectId:projB.id,sequenceId:'main',fps:24,
+    anchorFrame:0,requestRange:[0,96],target:'V1',manifest:[],directionText:'Original',compiledPrompt:'Original',
+    bundle:{ratio:'16:9',director:plan.directorState,plan}};
+  const studio={brief:'',look:'',defaultReferenceAssetIds:[],scenes:[],shots:[],activeSequence:{id:'main',name:'Main'},
+    sequence:q,promptAssets:[prompt],savedSequences:[{id:'saved',name:'Scene',sequence:{...q,clips:[],shooting:plan}}],
+    shootingTakes:{snapshots:[take],jobs:[],versions:[{id:'v',shotId:'shot',parentTakeId:'t',sequenceId:'main',anchorFrame:0,ratio:'16:9',plan}]}};
+  // Older projects may have only an edit. Never infer track timings from a prompt.
+  const editOnly={brief:'',look:'',defaultReferenceAssetIds:[],scenes:[],shots:[],
+    sequence:{...q,clips:[{id:'old',assetId,start:0,end:2,volume:1}]}};
+  const savedEdit=await reqJson(`/api/projects/${projB.id}/studio`,{revision:attached.revision,studio:editOnly},'PUT');
+  const oldZip=await fetch(`${base}/api/projects/${projB.id}/export`);
+  assert.equal(oldZip.status,200);
+  const oldBytes=Buffer.from(await oldZip.arrayBuffer());
+  const oldRequest={method:'POST',headers:{'Content-Type':'application/zip'},body:oldBytes};
+  const oldInfo=await (await fetch(`${base}/api/project-archives/inspect`,oldRequest)).json();
+  assert.ok(oldInfo.warnings.some(w=>w.includes('no saved reference tracks')));
+  await reqJson(`/api/projects/${projB.id}/studio`,{revision:savedEdit.revision,studio},'PUT');
+
   // Inject a stale 'generating' log into projB history.json to verify portable export sanitizes it cleanly.
   const histPath = disk('projects', projB.id, 'history.json');
   const hist = JSON.parse(await readFile(histPath, 'utf8'));
@@ -91,6 +120,7 @@ try {
   assert.equal(inspectRes.status, 200);
   const inspected = await inspectRes.json();
   assert.equal(inspected.hasChecksum, true);
+  assert.deepEqual(inspected.shooting,{tracks:1,bundles:1,drafts:1,takes:1,versions:1,prompts:1});
   assert.equal(inspected.packageKind, 'portable');
   assert.equal(inspected.name, 'Transfer Film');
   assert.equal(inspected.missingMedia.length, 0);
@@ -110,6 +140,10 @@ try {
   assert.equal(importedNew.project.originProjectId, projB.id);
   const prodNew = await reqJson(`/api/projects/${importedNew.project.id}/production`);
   assert.equal(prodNew.assets.length, 1);
+  assert.equal(prodNew.assets[0].generationPrompt.original,'Hero character portrait');
+  const expected=structuredClone(studio);
+  expected.shootingTakes.snapshots[0].projectId=importedNew.project.id;
+  assert.deepEqual(prodNew.studio,expected);
   assert.ok(prodNew.assets[0].url.startsWith(`/projects/${importedNew.project.id}/library/`));
   const mediaBytes = Buffer.from(await (await fetch(`${base}${prodNew.assets[0].url}`)).arrayBuffer());
   assert.deepEqual(mediaBytes, png);
@@ -142,9 +176,14 @@ try {
   assert.equal(replaced.project.name, 'Transfer Film (Edited on Mac B)');
   const prodBAfter = await reqJson(`/api/projects/${projB.id}/production`);
   assert.ok(prodBAfter.revision > attached.revision, 'Replace should increment revision');
+  assert.deepEqual(prodBAfter.studio,studio);
   const replacedMedia = Buffer.from(await (await fetch(`${base}${prodBAfter.assets[0].url}`)).arrayBuffer());
   assert.deepEqual(replacedMedia, png);
 
+  const oldImport=await (await fetch(`${base}/api/project-archives/import?mode=new`,oldRequest)).json();
+  const copy=await reqJson(`/api/projects/${oldImport.project.id}/production`);
+  assert.deepEqual(copy.studio,editOnly);
+  assert.equal(copy.assets[0].generationPrompt.original,'Hero character portrait');
   console.log('Portable project export, inspect, smart new import, and atomic round-trip replace passed');
 } finally {
   if (server.exitCode === null) {

@@ -1276,6 +1276,10 @@ export default function App() {
   };
 
   const handleExportProject = (project: Project) => {
+    if([localStorage,sessionStorage].some(store=>store.getItem('mediakie-studio-draft:'+project.id))){
+      alert('Save your Video Editor or Shooting draft before exporting this project.');
+      return;
+    }
     const link = document.createElement('a');
     link.href = projectApiUrl(`/api/projects/${encodeURIComponent(project.id)}/export`);
     link.download = `${project.name}-${new Date().toISOString().slice(0,10)}.kaiproject.zip`;

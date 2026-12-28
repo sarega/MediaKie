@@ -163,6 +163,12 @@ export function sequenceGaps(clips:SequenceClip[],fps=24):TimelineGap[] {
   }
   return gaps;
 }
+// A gap owns its first frame on the timeline. Only a parked monitor borrows
+// the outgoing image so edits, playback and exported media keep that boundary.
+export function parkedGapPreviewTime(gaps:readonly TimelineGap[],time:number,fps:number) {
+  if(!gaps.some(g=>Math.abs(time-g.start)<1e-6))return time;
+  return Math.max(0,(Math.round(time*fps)-1)/fps);
+}
 export function moveV1ClipOffset(clips:SequenceClip[],clipId:string,targetOffset:number,fps=24):SequenceClip[] {
   const idx=clips.findIndex(c=>c.id===clipId);
   if(idx<0||clips[idx].locked)return clips;

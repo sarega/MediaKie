@@ -139,6 +139,13 @@
 - Build และติดตั้งทับ /Applications/Kai Media Studio.app ตรวจเวอร์ชัน 2.58.0 และเปรียบเทียบไฟล์กับ build แล้ว ผ่าน verify-package, codesign --deep --strict และ --smoke-test จาก Applications เปิดแอปใหม่แล้ว ใช้ลายเซ็น ad hoc สำหรับเครื่องนี้
 - ไม่ได้ทดสอบผู้ให้บริการเสียเงินจริงหรือฟุตเทจของผู้ใช้ โปรเจกต์เดิมที่มี compound cache ให้กด Re-render cache เมื่อต้องการใช้แคชใหม่
 
+## 2026-12-28 · Prompt และ Shooting ใน Project Package · local
+
+- เพิ่มการอ่าน Prompt จากประวัติและ Take บน Source details ใน Editing และ Shooting คัดลอกหรือแยกเป็น Prompt ในโปรเจกต์ได้ นำไปแก้ใน Bundle ได้โดยไม่แก้ต้นฉบับ
+- เก็บแผนที่แก้ใน Shot Bundle เลือกช็อตใน Shooting ได้ แยกฉบับแก้ของ Take ออกจากต้นฉบับ ตรวจจำนวนแทร็กและ Bundle ก่อน Import และแก้ projectId ของ Take เมื่อย้ายเครื่อง
+- ผ่าน lint, check:library, check:layers, check:sessions, check:shooting และทดสอบ .kaiproject.zip จำลองผ่าน HTTP ทั้งโปรเจกต์มีแต่ Editing และโปรเจกต์หลาย Sequence ที่มีแผนและประวัติ Bundle ตรวจการเปิดใหม่และส่งกลับแทนที่ต้นทางในพื้นที่จำลอง
+- ยังไม่ทดสอบ ZIP ที่ผู้ใช้พบปัญหา ไม่ได้แก้ข้อมูลโปรเจกต์จริงหรือส่งงานให้โมเดลภายนอก
+
 ## แม่แบบเพิ่มท้ายเมื่อจบช่วงงาน
 
 ### YYYY-MM-DD HH:mm เขตเวลา · Pn.x · ผู้รับผิดชอบ
@@ -151,3 +158,17 @@
 - เครดิตอนุมัติ / กันไว้ / ใช้จริง / งานค้างและวิธีตรวจซ้ำโดยไม่ส่งใหม่
 - จุดกู้คืนและวิธีย้อน / ความเสี่ยง / สิ่งที่ต้องตัดสินใจ
 - งานถัดไปหนึ่งรายการพร้อมเกณฑ์จบ / ปรับตารางด้านบนและ HANDOFF แล้วหรือยัง
+
+### 2026-12-28 +07 · Editing / Fit the Gap · ฐาน 1fb772c · uncommitted
+
+- เลือกช่องว่างเปิด Fill Gap เลือกคลิปกลับ Detail พร้อม prompt ที่มีในโปรเจกต์ Scale พิมพ์เปอร์เซ็นต์และดูภาพระหว่างลากได้
+- Gap ใช้ PNG จาก V1 ตามเวลาใน comp ที่ตัดและปรับภาพแล้ว เปิดตรวจและเก็บ PNG เดียวกันเป็น reference ก่อนส่ง ไม่รวม title/overlay
+- คลิปวิดีโอที่ Fit คั่น V1 วัดสองรอยต่อด้วย normalized cross-correlation และปรับ Scale/Pan ด้วย keyframe บนคลิปกลางเมื่อมั่นใจและมีขอบภาพพอ Undo แยกจาก insert ได้ ตรวจซ้ำด้วย Match both cuts และสลับ Prev tail / Start / End / Next head
+- npm run check:sequence ผ่าน รวม FFmpeg และ Chrome 14 ชุด ทดสอบ SESSION_UI ซ้ำหลังเพิ่มปุ่มเทียบเฟรมด้วย mock ตรวจ 4 เวลาและบันทึก keyframe ทดสอบ scripts/check-gap-frames.ts แยกเฟรม 28/29 ที่ 30 fps วัด 120% และ 110% ได้ตรงทั้งสองด้าน ชุดภาพทดสอบ FFmpeg ที่เลื่อนศูนย์และซูม 120% ให้ mean absolute luma error ลดจาก 25.15 เป็น 0 ที่ขนาดวิเคราะห์
+- ยังไม่ได้ทดสอบการเจนเสียเครดิต การเคลื่อนกล้องจริง หรือแอปติดตั้ง ตรวจต่อกับคลิปจริงโดยเทียบทั้งสี่เฟรมและความเร็ว pan ระหว่างเล่น
+
+### 2026-12-28 +07 · Release 2.59.0 · ฐาน 1fb772c
+
+- รวม Editing, Fit the Gap, Prompt Assets และการย้าย Shooting Bundle ผ่าน Project Package ในรุ่นเดียวกัน
+- ผ่านการทดสอบ ZIP export/inspect/import/replace, desktop:prepare, Tauri macOS app build และ verify-package ทั้งเปิดแอปในพื้นที่ทดสอบและตรวจ schema ของข้อมูลนำเข้า
+- ติดตั้งทับ v2.58.0 ที่ /Applications/Kai Media Studio.app ตรวจเวอร์ชัน 2.59.0 ลายเซ็น ad hoc และเทียบ executable กับไฟล์ build ผ่าน ยังไม่ได้ notarize หรือทดลองเจนผ่านผู้ให้บริการจริง

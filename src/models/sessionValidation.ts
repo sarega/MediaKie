@@ -1,3 +1,5 @@
+import { validPlan } from './shooting';
+import { SUPPORTED_FPS } from './timebase';
 import { validScriptDocument, validBinding, validScriptTarget, validScriptLine } from './scriptImport';
 import { soundModels } from './shootingModels';
 import type { ProductionAsset, ProductionSequence, SequenceAudio } from './assets';
@@ -225,6 +227,10 @@ export function validSession(
     if (
       !b ||
       !direction(b.context) ||
+      (b.shootingDraft!==undefined && (!b.shootingDraft || !tick(b.shootingDraft.anchorFrame) ||
+        !text(b.shootingDraft.directionBase,20000) || !b.shootingDraft.plan ||
+        !(SUPPORTED_FPS as readonly number[]).includes(b.shootingDraft.plan.fps) ||
+        !validPlan(b.shootingDraft.plan,b.shootingDraft.plan.fps,[...media.values()]))) ||
       (b.script !== undefined && (!validBinding(b.script) || !direction(b.script.context))) ||
       !optionalId(b.beatId) ||
       !optionalId(b.continuationId) ||
@@ -266,16 +272,7 @@ export function validSession(
       )
         return false;
     }
-    for (const p of b.prompts) {
-      if (!linkRoles.includes(p.role) || !list(p.revisions) || !p.revisions.some((v) => v.id === p.active))
-        return false;
-      const seen = new Set<string>();
-      for (const r of p.revisions) {
-        if (!text(r.text, 50000) || !r.text.trim() || (r.parentId !== undefined && !seen.has(r.parentId)))
-          return false;
-        seen.add(r.id);
-      }
-    }
+    if(!validPrompts(b.prompts))return false;
     return b.audio.every(
       (a) =>
         a.cue &&
@@ -319,4 +316,19 @@ export function validSession(
       return false;
   }
   return true;
+}
+
+export function validPrompts(prompts:import('./productionSession').PromptAsset[]) {
+    if(!list(prompts,1000))return false;
+    for (const p of prompts) {
+      if (!linkRoles.includes(p.role) || !list(p.revisions) || !p.revisions.some((v) => v.id === p.active))
+        return false;
+      const seen = new Set<string>();
+      for (const r of p.revisions) {
+        if (!text(r.text, 50000) || !r.text.trim() || (r.parentId !== undefined && !seen.has(r.parentId)))
+          return false;
+        seen.add(r.id);
+      }
+    }
+    return true;
 }

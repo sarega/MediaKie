@@ -26,7 +26,7 @@ try {
   const pages = await Promise.all(selected.map(async ([entry,marker]) => {
     const bundle = await build({entryPoints:[entry],bundle:true,write:false,jsx:'automatic',define:{'process.env.NODE_ENV':'"production"','import.meta.env':'{}','SEQUENCE_PREVIEW_URL':JSON.stringify(previewURL)}});
     const html = join(directory,marker+'.html');
-    const css=['SHOOTING','TAKE_STACK','SESSION_UI'].includes(marker)?await Promise.all((await readdir('dist/assets').catch(()=>[])).filter(file=>file.endsWith('.css')).map(file=>readFile(join('dist/assets',file),'utf8'))):[];
+    const css=['SHOOTING','TAKE_STACK','SESSION_UI','SEQUENCE_EDITOR'].includes(marker)?await Promise.all((await readdir('dist/assets').catch(()=>[])).filter(file=>file.endsWith('.css')).map(file=>readFile(join('dist/assets',file),'utf8'))):[];
     await writeFile(html,'<!doctype html><meta charset="utf-8"><style>'+css.join('\n').replace(/@import url\([^;]+;?/g,'')+'</style><body>TEST_PENDING<script>'+bundle.outputFiles[0].text+'</script>');
     return {url:pathToFileURL(html).href,marker};
   }));
@@ -53,7 +53,7 @@ try {
       });
       // Poll from Node. A file target may replace its initial execution
       // context while loading, discarding an outstanding in-page promise.
-      const deadline=Date.now()+(['SHOOTING','TAKE_STACK','SESSION_UI'].includes(page.marker)?25000:12000);
+      const deadline=Date.now()+(['SHOOTING','TAKE_STACK','SESSION_UI','SEQUENCE_EDITOR'].includes(page.marker)?25000:12000);
       let nextId=0;
       const evaluate = () => new Promise((resolve,reject) => {
         const id=++nextId;

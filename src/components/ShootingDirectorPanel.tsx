@@ -626,7 +626,7 @@ export function ShootingDirectorPanel({
     >
       {session&&<div data-testid="session-shooting" className="space-y-2 rounded-lg border border-teal-700 bg-teal-950/40 p-2">
         <strong className="text-teal-200">Shot Bundle · {session.draft.prompts.length} prompts · {session.draft.audio.length} audio lanes</strong>
-        <p className="text-neutral-300">{shot.session?'Working copy. Generation freezes this setup. The scene plan stays intact.':'Saved with this take.'}</p>
+        <p className="text-neutral-300">{shot.session?'Reference edits save with this Bundle. Generation freezes a separate take.':'Saved with this take.'}</p>
         {session.draft.audio.map(a=><p key={a.id} className="truncate">{a.cue.department} · {a.cue.takes.length} takes · {a.cue.guide?'Guide':'Mix'}</p>)}
         {restricted&&<p role="alert" className="text-amber-300">Local voice guide. Return it to Preview before submitting.</p>}
         {shot.session&&<div className="flex flex-wrap gap-1">
@@ -652,7 +652,7 @@ export function ShootingDirectorPanel({
             {independent
               ? 'New shot at frame ' + shot.version?.anchorFrame + '.'
               : 'Generation stays at the original shot.'}{' '}
-            {shot.version ? 'Edits save to this version.' : 'Use New Bundle to keep a separate draft.'}
+            {shot.version ? 'Edits save to this version.' : 'Editing references or direction creates a separate version.'}
           </p>
           <div className="flex flex-wrap gap-1">
             <button className={btn} onClick={() => shot.open(source.snapshotId, 'new')}>

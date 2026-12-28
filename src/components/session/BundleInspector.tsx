@@ -237,7 +237,7 @@ function PromptCard({ clipId, p }: { key?: string; clipId: string; p: PromptAsse
   );
 }
 function Prompts({ clip }: { clip: SequenceClip }) {
-  const { run, sequence: q } = useSession();
+  const { run, sequence: q, studio } = useSession();
   const [text, write] = useState('');
   const clipId = clip.id,
     items = clip.bundle.draft.prompts;
@@ -275,6 +275,15 @@ function Prompts({ clip }: { clip: SequenceClip }) {
         >
           Add prompt
         </button>
+        {!!studio?.promptAssets?.length&&<label className="block">Project prompts
+          <select className={input} aria-label="Project prompts" value="" onChange={e=>{
+            const asset=studio.promptAssets.find(p=>p.id===e.target.value);
+            if(asset)write(promptText(asset));
+          }}>
+            <option value="">Load an extracted prompt…</option>
+            {studio.promptAssets.map(p=><option key={p.id} value={p.id}>{promptText(p).slice(0,90)}</option>)}
+          </select>
+        </label>}
         {!!reusable.length && (
           <select
             className={input}

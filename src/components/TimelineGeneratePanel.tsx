@@ -3,6 +3,8 @@ import {
   Camera, Check, Film, ImagePlus, Lock, Play, Plus, RefreshCw,
   Sliders, Sparkles, Unlock, Wand2, X,
 } from 'lucide-react';
+import {gapFrame,type LiveScales} from '../models/gapFrames';
+import {useGapFrame} from './useGapFrame';
 import { createLocalId } from '../lib/localId';
 import type { ProductionAsset, ProductionStudio } from '../models/assets';
 import { MODEL_REGISTRY, estimateCost } from '../models/registry';
@@ -38,6 +40,7 @@ function framePreviewEndpoint(resolved: ResolvedTimelineFrame, isTail = false): 
 }
 
 type Props = {
+  liveScales?:LiveScales;
   projectId: string;
   assets: ProductionAsset[];
   sequence: ProductionStudio['sequence'];
@@ -62,7 +65,7 @@ type Props = {
 };
 
 export function TimelineGeneratePanel({
-  projectId, assets, sequence, playhead, selectedGap, jobs, canGenerate,
+  projectId, assets, sequence, playhead, selectedGap, jobs, canGenerate, liveScales,
   onSubmitJob, onInsertJob, onSeek, onDismissJob, onClearGap, onContinuity, onSwitchToInspector, onClose,
   embeddedInShooting = false, initialMode, sceneRules: externalSceneRules, onChangeSceneRules,
   externalDurationSec, onDurationSecChange,
@@ -107,6 +110,22 @@ export function TimelineGeneratePanel({
     () => mode === 'fill-gap' ? gapResolved.endFrame : null,
     [mode, gapResolved.endFrame],
   );
+  const editedFrame=(r:ResolvedTimelineFrame|null,tail:boolean)=>{
+    if(mode!=='fill-gap'||!r)return null;
+    const rel=tail?Math.max(0,clipDuration(r.clip,sequence.fps)-1/sequence.fps):0;
+    try{return gapFrame(sequence,assets,r.clip,r.timelineTime-rel,tail,liveScales);}
+    catch{return null;}
+  };
+  const startImage=useGapFrame(projectId,editedFrame(startResolved,true));
+  const endImage=useGapFrame(projectId,editedFrame(endResolved,false));
+  const viewFrame=(frame:typeof startImage,label:string)=>frame.url?
+    <button type="button" className="block w-full cursor-zoom-in" aria-label={'Inspect '+label}
+      onClick={e=>e.currentTarget.nextElementSibling instanceof HTMLDialogElement&&e.currentTarget.nextElementSibling.showModal()}>
+      <img src={frame.url} alt={label} className="h-16 w-full object-contain"/>
+    </button>:<p role="status" className="p-1 text-[10px]">{frame.error||(!frame.key?'Missing V1 media':'Rendering V1…')}</p>;
+  const fullFrame=(frame:typeof startImage,label:string)=><dialog className="m-auto max-h-[90vh] max-w-[90vw] bg-black p-2 text-white backdrop:bg-black/80"
+    onClick={e=>e.currentTarget.close()}><button type="button" className="p-2 text-xs">{label} · Close ×</button>
+    {frame.url&&<img src={frame.url} alt={label} className="max-h-[80vh] max-w-full object-contain"/>}</dialog>;
   const effectiveEndResolved = skipEndFrame ? null : endResolved;
   const hasEndFrame = Boolean(capturedEnd || effectiveEndResolved);
   const modelListMode: TimelineGenMode = mode === 'fill-gap' && !hasEndFrame ? 'start-frame' : mode;
@@ -309,13 +328,13 @@ export function TimelineGeneratePanel({
   // Clear stale start/end frame previews when anchor or gap changes
   useEffect(() => {
     setCapturedStart(null);
-  }, [startResolved?.clip.id, Math.round((startResolved?.sourceTime || 0) * sequence.fps)]);
+  }, [mode,startImage.key,startResolved?.clip.id, Math.round((startResolved?.sourceTime || 0) * sequence.fps)]);
   useEffect(() => {
     if (mode === 'fill-gap') {
       setCapturedEnd(null);
       setSkipEndFrame(false);
     }
-  }, [mode, endResolved?.clip.id, Math.round((endResolved?.sourceTime || 0) * sequence.fps)]);
+  }, [mode,endImage.key,endResolved?.clip.id, Math.round((endResolved?.sourceTime || 0) * sequence.fps)]);
 
   // Unique video clips currently on timeline (V1 + V2) for Ref Videos / Mixed
   const timelineVideos = useMemo<TimelineVideoRef[]>(() => {
@@ -357,7 +376,8 @@ export function TimelineGeneratePanel({
     setCapturing(true);
     setError('');
     try {
-      const captured = await captureFullResFrame(projectId, resolved.asset, resolved.sourceTime, {
+      const captured = mode==='fill-gap'&&slot!=='ref'?await (slot==='start'?startImage:endImage).save():
+        await captureFullResFrame(projectId, resolved.asset, resolved.sourceTime, {
         flipX: resolved.clip.flipX,
         flipY: resolved.clip.flipY,
       });
@@ -426,7 +446,8 @@ export function TimelineGeneratePanel({
       let endUrl = capturedEnd?.url;
       if ((mode === 'start-frame' || mode === 'fill-gap') && !startUrl) {
         if (!startResolved) throw new Error('Place the playhead on or after a video/image clip to use Start Frame.');
-        if (startResolved.asset.kind === 'image' && !startResolved.clip.flipX && !startResolved.clip.flipY) {
+        if(mode==='fill-gap')startUrl=(await startImage.save()).url;
+        else if (startResolved.asset.kind === 'image' && !startResolved.clip.flipX && !startResolved.clip.flipY) {
           startUrl = startResolved.asset.url;
         } else {
           const cap = await captureFullResFrame(projectId, startResolved.asset, startResolved.sourceTime, {
@@ -437,15 +458,7 @@ export function TimelineGeneratePanel({
         }
       }
       if (mode === 'fill-gap' && !endUrl && effectiveEndResolved) {
-        if (effectiveEndResolved.asset.kind === 'image' && !effectiveEndResolved.clip.flipX && !effectiveEndResolved.clip.flipY) {
-          endUrl = effectiveEndResolved.asset.url;
-        } else {
-          const cap = await captureFullResFrame(projectId, effectiveEndResolved.asset, effectiveEndResolved.sourceTime, {
-            flipX: effectiveEndResolved.clip.flipX,
-            flipY: effectiveEndResolved.clip.flipY,
-          });
-          endUrl = cap.url;
-        }
+        endUrl=(await endImage.save()).url;
       }
       if ((mode === 'start-frame' || mode === 'fill-gap') && !startUrl) throw new Error('Start frame unavailable.');
       if (mode === 'ref-images' && !refImages.length) throw new Error('Capture or add at least one reference image.');
@@ -536,7 +549,8 @@ export function TimelineGeneratePanel({
     };
   }, [model, previewParams, effectivePrompt]);
 
-  const submitDisabled = !canGenerate || !model || !effectivePrompt || submitting || capturing
+  const submitDisabled = (mode==='fill-gap'&&((!capturedStart&&!startImage.url)||(!capturedEnd&&!!effectiveEndResolved&&!endImage.url)))
+    || !canGenerate || !model || !effectivePrompt || submitting || capturing
     || ((mode === 'start-frame' || mode === 'fill-gap') && !capturedStart && !startResolved)
     || (mode === 'ref-images' && !refImages.length)
     || (mode === 'ref-videos' && !selectedVideos.length)
@@ -668,6 +682,7 @@ export function TimelineGeneratePanel({
               <button type="button" onClick={onClearGap} className="text-[10px] text-neutral-400 hover:text-white">Clear</button>
             )}
           </div>
+          <p className="text-[11px] text-neutral-400">Click an edited V1 frame to inspect it. A video fitted between both clips will be checked at both cuts.</p>
           <div className="grid grid-cols-2 gap-1.5">
             {/* Start Frame (Last frame of opening clip) */}
             <div className="space-y-1 rounded border border-neutral-800 bg-neutral-900/60 p-1.5">
@@ -685,17 +700,8 @@ export function TimelineGeneratePanel({
                 </div>
               ) : startResolved ? (
                 <div className="overflow-hidden rounded border border-neutral-800 bg-black">
-                  {startResolved.asset.kind === 'image' ? (
-                    <img src={startResolved.asset.url} alt={startResolved.label} className="h-16 w-full object-contain" />
-                  ) : (
-                    <div className="relative h-16 w-full overflow-hidden">
-                      <TimelineFrameImage
-                        endpoint={framePreviewEndpoint(startResolved, true)}
-                        videoUrl={startResolved.asset.url}
-                        time={startResolved.sourceTime}
-                      />
-                    </div>
-                  )}
+                  {viewFrame(startImage,'Start frame')}
+                  {fullFrame(startImage,'Start frame')}
                   <div className="truncate bg-neutral-900/90 px-1 py-0.5 text-[9px] text-neutral-400">Tail · {startResolved.sourceTime.toFixed(2)}s</div>
                 </div>
               ) : (
@@ -719,17 +725,8 @@ export function TimelineGeneratePanel({
                 </div>
               ) : effectiveEndResolved ? (
                 <div className="relative overflow-hidden rounded border border-neutral-800 bg-black">
-                  {effectiveEndResolved.asset.kind === 'image' ? (
-                    <img src={effectiveEndResolved.asset.url} alt={effectiveEndResolved.label} className="h-16 w-full object-contain" />
-                  ) : (
-                    <div className="relative h-16 w-full overflow-hidden">
-                      <TimelineFrameImage
-                        endpoint={framePreviewEndpoint(effectiveEndResolved, false)}
-                        videoUrl={effectiveEndResolved.asset.url}
-                        time={effectiveEndResolved.sourceTime}
-                      />
-                    </div>
-                  )}
+                  {viewFrame(endImage,'End frame')}
+                  {fullFrame(endImage,'End frame')}
                   <button
                     type="button"
                     data-testid="skip-end-frame-btn"

@@ -5,7 +5,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 const run=promisify(execFile);
-const ffmpeg=async()=>process.env.FFMPEG_PATH || (await fs.access('/opt/homebrew/bin/ffmpeg').then(()=>'/opt/homebrew/bin/ffmpeg').catch(()=>'ffmpeg'));
+export const ffmpeg=async()=>process.env.FFMPEG_PATH || (await fs.access('/opt/homebrew/bin/ffmpeg').then(()=>'/opt/homebrew/bin/ffmpeg').catch(()=>'ffmpeg'));
 async function videoKey(source:string,mode:string) {
  const stat=await fs.stat(source);
  if(!stat.isFile() || !/\.(mp4|mov|webm)$/i.test(source))throw new Error('Unsupported local video');

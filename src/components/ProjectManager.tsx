@@ -7,6 +7,7 @@ type Stats={id:string;assets:number;generations:number;sessions:number;external:
 type InspectResult={
   name:string;originProjectId:string;exportedAt:string|null;hasChecksum:boolean;
   packageKind:'portable'|'legacy-backup';files:number;assets:number;generations:number;sessions:number;
+  shooting?:{tracks:number;bundles:number;drafts:number;takes:number;versions:number;prompts:number};
   warnings:string[];missingMedia:string[];
   existingMatch:{id:string;name:string;updatedAt:string;matchBy:'origin'|'name'}|null;
 };
@@ -150,6 +151,9 @@ export function ProjectManager(p:Props){
             {pendingImport.info.files} files · {pendingImport.info.assets} assets · {pendingImport.info.generations} generations · {pendingImport.info.sessions} timeline session(s)
             {pendingImport.info.exportedAt?` · Exported ${new Date(pendingImport.info.exportedAt).toLocaleString()}`:''}
           </p>
+          {pendingImport.info.shooting&&<p className="mt-1 text-xs text-teal-200">
+            {pendingImport.info.shooting.tracks} scene tracks · {pendingImport.info.shooting.bundles} Shot Bundles · {pendingImport.info.shooting.drafts} Shooting drafts · {pendingImport.info.shooting.takes} take setups · {pendingImport.info.shooting.versions} versions · {pendingImport.info.shooting.prompts} extracted prompts
+          </p>}
         </div>
       </div>
       {pendingImport.info.warnings.length>0&&<ul className="space-y-1 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-200">

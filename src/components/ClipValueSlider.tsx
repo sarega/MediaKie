@@ -25,17 +25,20 @@ export function ClipValueSlider({onPreview,label,value,range,disabled,onCommit,d
    commit(fromSlider(Number(event.currentTarget.value)));
  };
  const isSpeed = label.toLowerCase().includes('speed');
- const testId = label === 'Clip speed' ? 'clip-speed-control' : isSpeed ? 'audio-speed-control' : 'clip-volume-control';
+ const testId = label==='Clip scale'?'clip-scale-control':label === 'Clip speed' ? 'clip-speed-control' : isSpeed ? 'audio-speed-control' : 'clip-volume-control';
  return <div className="space-y-1 text-xs" data-testid={testId}>
    <div className="flex flex-wrap items-center justify-between gap-1">
-     <span className="font-medium text-neutral-200">{isSpeed ? 'Speed' : 'Volume'}</span>
+     <span className="font-medium text-neutral-200">{label==='Clip scale'?'Scale':isSpeed ? 'Speed' : 'Volume'}</span>
      <div className="flex items-center gap-1">
        <input type="number" aria-label={label+' value'} min={display(range.min)} max={display(range.max)} step={display(range.step)} disabled={disabled}
          className="w-[4.25rem] min-w-0 rounded border border-neutral-700 bg-neutral-950 px-1.5 py-1 text-right tabular-nums"
          value={text??display(shown)}
          onFocus={()=>{cancelText.current=false;setText(String(display(shown)));}}
-         onChange={e=>{setText(e.target.value);const next=Number(e.target.value)/displayScale;if(e.target.value.trim()&&Number.isFinite(next))setDraft(normalizeClipParameter(next,range));}}
-         onBlur={e=>{if(cancelText.current||!e.target.value.trim()||!Number.isFinite(Number(e.target.value))){setDraft(null);setText(null);}else commit(Number(e.target.value)/displayScale);cancelText.current=false;}}
+         onChange={e=>{setText(e.target.value);const next=Number(e.target.value)/displayScale;if(e.target.value.trim()&&Number.isFinite(next)){
+           const safe=normalizeClipParameter(next,range);setDraft(safe);
+           if(label==='Clip scale'&&next>=range.min&&next<=range.max)onPreview?.(safe);
+         }}}
+         onBlur={e=>{if(cancelText.current||!e.target.value.trim()||!Number.isFinite(Number(e.target.value))){if(label==='Clip scale')onPreview?.(null);setDraft(null);setText(null);}else commit(Number(e.target.value)/displayScale);cancelText.current=false;}}
          onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur();}else if(e.key==='Escape'){e.preventDefault();cancelText.current=true;e.currentTarget.blur();}}}/>
        <span className="text-neutral-400">{unit}</span>
        <button type="button" className="rounded border border-neutral-700 px-1.5 py-1 text-xs text-neutral-300 hover:bg-neutral-800 disabled:opacity-40" title={'Reset '+label.toLowerCase()+' to normal'} aria-label={'Reset '+label.toLowerCase()} disabled={disabled||shown===range.normal} onClick={()=>commit(range.normal)}>{display(range.normal)}{unit}</button>

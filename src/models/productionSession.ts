@@ -1,3 +1,4 @@
+import { referenceIds, type ShootingPlan } from './shooting';
 import type { ProductionSequence, SequenceAudio, SequenceClip } from './assets';
 import type { Stack } from './takeStack';
 import { clipDuration, clipSpeed, sequenceLayout } from './sequence';
@@ -89,6 +90,7 @@ export interface MediaLink {
   range?: SceneReference;
 }
 export interface BundleContent {
+  shootingDraft?: { plan:ShootingPlan; anchorFrame:number; directionBase:string };
   script?: import('./scriptImport').ScriptBinding;
   media: MediaLink[];
   prompts: PromptAsset[];
@@ -136,6 +138,7 @@ export function pictureLocation(q: ProductionSequence, id: string) {
 }
 const audioIds = (a: SequenceAudio) => [a.assetId, ...(a.cue?.takes ?? []).map((t) => t.assetId)];
 export const contentIds = (c: BundleContent) => [
+  ...referenceIds(c.shootingDraft?.plan),
   ...(c.frameIds ?? []),
   ...c.media.flatMap((m) => [m.assetId, ...(m.range?.sources ?? [])]),
   ...c.audio.flatMap(audioIds),

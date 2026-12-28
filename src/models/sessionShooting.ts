@@ -3,7 +3,7 @@ import { findModel } from './registry';
 import { createLocalId } from '../lib/localId';
 import type { ProductionAsset, ProductionSequence } from './assets';
 import { pictureLocation, promptText, resolvedDirection, type ShotBundle } from './productionSession';
-import { emptyPlan, trackColors, validPlan, type ReferenceRole, type ShootingPlan } from './shooting';
+import { referenceIds, emptyPlan, trackColors, validPlan, type ReferenceRole, type ShootingPlan } from './shooting';
 import { independentShot } from './shootingBundles';
 import type { ShootingTakeStore } from './shootingTakes';
 
@@ -38,19 +38,20 @@ export function sessionShooting(
   if (!loc?.clip.bundle) throw Error('Choose a Bundle first.');
   const b = loc.clip.bundle,
     d = b.draft;
+  const saved=d.shootingDraft;
   const parent = store?.snapshots.find((s) => s.snapshotId === b.parentTakeId);
   const branch =
     parent?.bundle && parent.shotId !== b.shotId
       ? independentShot(parent, parent.sequenceId, loc.offset)
       : undefined;
   const plan: ShootingPlan =
-    branch?.plan ?? (parent?.bundle ? structuredClone(parent.bundle.plan) : emptyPlan(q.fps));
+    structuredClone(saved?.plan) ?? branch?.plan ?? (parent?.bundle ? structuredClone(parent.bundle.plan) : emptyPlan(q.fps));
   const fps = plan.fps;
-  const anchorFrame = branch?.anchorFrame ?? parent?.anchorFrame ?? Math.round(loc.offset * fps);
+  const anchorFrame = saved?.anchorFrame ?? branch?.anchorFrame ?? parent?.anchorFrame ?? Math.round(loc.offset * fps);
   const continuation = q.session?.continuity?.find((v) => v.id === d.continuationId);
-  const duration = parent?.bundle
+  const duration = saved?.plan.directorState?.spanSec ?? (parent?.bundle
     ? (parent.requestRange[1] - parent.anchorFrame) / fps
-    : (continuation?.seconds ?? loc.duration);
+    : (continuation?.seconds ?? loc.duration));
   if (duration > 300) throw Error('Trim the shot to at most five minutes before opening in Shooting.');
   const end = anchorFrame + Math.max(1, Math.round(duration * fps));
   plan.durationFrames = Math.ceil(Math.max(plan.durationFrames, end));
@@ -68,7 +69,7 @@ export function sessionShooting(
     lastFrameAssetId: undefined,
     excludedIds: [],
   };
-  if (d.frameIds?.length) {
+  if (!saved && d.frameIds?.length) {
     dir.firstFrameAssetId = d.frameIds[0];
     dir.lastFrameAssetId = d.frameIds[1];
     if (continuation) {
@@ -81,8 +82,10 @@ export function sessionShooting(
     if (!inputs.some((m) => m.assetId === dir[key] && m.role === 'Reference')) delete dir[key];
     if (dir[key]) remaining.delete(dir[key]);
   }
+  const text = bundleDirection(q,d);
+  const keepDirection=!!saved && saved.directionBase===text;
   plan.tracks = plan.tracks
-    .filter((t) => !(t.role === 'Direction' && t.label === 'Prompt'))
+    .filter((t) => keepDirection || !(t.role === 'Direction' && t.label === 'Prompt'))
     .map((t) => ({
       ...t,
       regions: t.regions.filter((r) => {
@@ -94,7 +97,7 @@ export function sessionShooting(
         return !!r.assetIds.length;
       }),
     }))
-    .filter((t) => t.regions.length > 0);
+    .filter((t) => saved || t.regions.length > 0);
   for (const id of remaining) {
     const asset = assets.find((a) => a.id === id);
     if (!asset || asset.kind === 'archive') throw Error('Missing reference. Relink or remove it before Shooting.');
@@ -126,6 +129,22 @@ export function sessionShooting(
       ],
     });
   }
+  if (text.length > 20000) throw Error('Shorten the combined direction to 20,000 characters.');
+  plan.directorState = {
+    ...dir,
+    spanSec: duration,
+    directionText: keepDirection ? dir.directionText : text,
+    promptOverride: keepDirection ? dir.promptOverride : null,
+    target: saved && dir.target ? dir.target : loc.track === 'V1' ? 'V1' : 'V2',
+  };
+  if (!validPlan(plan, fps, assets)) throw Error('Review source media and duration before opening in Shooting.');
+  return {
+    plan,
+    shot: { anchorFrame, clipId, bundle: structuredClone({ ...b, versions: [] }) } satisfies SessionShot,
+  };
+}
+
+function bundleDirection(q:ProductionSequence,d:ShotBundle['draft']) {
   const context = resolvedDirection(q, d);
   const text = [
     ...d.prompts.filter((p) => p.role !== 'Guide' && p.role !== 'Output').map(promptText),
@@ -133,17 +152,35 @@ export function sessionShooting(
       .filter(([, v]) => v)
       .map(([k, v]) => k + ' · ' + v),
   ].join('\n');
-  if (text.length > 20000) throw Error('Shorten the combined direction to 20,000 characters.');
-  plan.directorState = {
-    ...dir,
-    spanSec: duration,
-    directionText: text,
-    promptOverride: null,
-    target: loc.track === 'V1' ? 'V1' : 'V2',
-  };
-  if (!validPlan(plan, fps, assets)) throw Error('Review source media and duration before opening in Shooting.');
-  return {
-    plan,
-    shot: { anchorFrame, clipId, bundle: structuredClone({ ...b, versions: [] }) } satisfies SessionShot,
-  };
+  return text;
+}
+
+// Save a shot's editable tracks independently of the scene plan and immutable takes.
+export function keepSessionPlan(q:ProductionSequence,shot:SessionShot,plan:ShootingPlan):ProductionSequence {
+  const clip=pictureLocation(q,shot.clipId)?.clip;
+  if(!clip?.bundle || clip.bundle.id!==shot.bundle.id)throw Error('Shot changed. Reopen the Bundle.');
+  const d=clip.bundle.draft;
+  const reference=new Set([plan.directorState?.firstFrameAssetId,plan.directorState?.lastFrameAssetId].filter(Boolean));
+  const guide=new Set<string>();
+  for(const track of plan.tracks)for(const region of track.regions)
+    if(region.kind==='media')for(const id of region.assetIds)
+      (region.usage==='preview'?guide:reference).add(id);
+  const media=d.media.filter(m=>m.role!=='Guide'&&m.role!=='Reference');
+  for(const id of new Set(referenceIds(plan))){
+    const links=d.media.filter(m=>m.assetId===id&&(m.role==='Guide'||m.role==='Reference'));
+    if(reference.has(id)&&(restrictedAudio(q,id)||links.some(m=>m.range&&(m.range.localOnly||bounceChanged(q,m.range)))))
+      throw Error('Keep restricted or outdated audio as a Guide.');
+    for(const role of ['Reference','Guide'] as const){
+      if(!(role==='Guide'?guide:reference).has(id))continue;
+      const prior=links.find(m=>m.role===role);
+      const other=links.find(m=>m.role!==role);
+      if(prior)media.push(prior);
+      else if(other&&!(guide.has(id)&&reference.has(id)))media.push({...other,role});
+      else media.push({id:createLocalId(),assetId:id,role});
+    }
+  }
+  const shootingDraft={plan:structuredClone(plan),anchorFrame:shot.anchorFrame,directionBase:bundleDirection(q,d)};
+  const bundle={...clip.bundle,draft:{...d,media,shootingDraft}};
+  return {...q,clips:q.clips.map(c=>c.id===clip.id?{...c,bundle}:c),
+    overlays:q.overlays?.map(c=>c.id===clip.id?{...c,bundle}:c)};
 }

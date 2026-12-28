@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {activeTitlesAt,audioTrackCountFor,clipDuration,clipFlipTransform,clipMotionTransformAt,clipOpacityAt,clipSourceTime,clipTransformAt,effectiveTransitionDuration,expandLinkedSelection,exportTitlesToSrt,findSnapTime,insertClipAtPlayhead,insertClipIntoGap,isTrackAudible,linkClips,moveSelectedClips,moveV1ClipOffset,overlayFrameAt,overlayFramesAt,overlayTrackCountFor,removeTransformKeyframeAt,selectClipsFromTime,timelineFilmstrip,sequenceGaps,sequenceSceneMarkers,sequenceLayout,sequenceFrameAt,sequenceTransitionAt,splitSequence,timelineTotalDuration,trimClip,timelineTimecode,timelineRuler,preservesLockedClips,underlayTrackCountFor,unlinkClips,upsertTransformKeyframe,videoTrackKey} from '../src/models/sequence';
+import {activeTitlesAt,audioTrackCountFor,clipDuration,clipFlipTransform,clipMotionTransformAt,clipOpacityAt,clipSourceTime,clipTransformAt,effectiveTransitionDuration,expandLinkedSelection,exportTitlesToSrt,findSnapTime,insertClipAtPlayhead,insertClipIntoGap,isTrackAudible,linkClips,moveSelectedClips,moveV1ClipOffset,overlayFrameAt,overlayFramesAt,overlayTrackCountFor,removeTransformKeyframeAt,selectClipsFromTime,timelineFilmstrip,parkedGapPreviewTime,sequenceGaps,sequenceSceneMarkers,sequenceLayout,sequenceFrameAt,sequenceTransitionAt,splitSequence,timelineTotalDuration,trimClip,timelineTimecode,timelineRuler,preservesLockedClips,underlayTrackCountFor,unlinkClips,upsertTransformKeyframe,videoTrackKey} from '../src/models/sequence';
 import {autoPickTimelineFrames,buildTimelineGenInput,resolveGapFrames,resolveTimelineFrameAt,timelineGenModels} from '../src/models/timelineGenerate';
 import {MODEL_REGISTRY} from '../src/models/registry';
 import {COLOR_PRESETS,clipColorCssFilter,clipColorFfmpegFilter,clipVignetteCss,hasClipColor,normalizeClipColor} from '../src/models/colorPresets';
@@ -200,6 +200,15 @@ console.log('Transform keyframes: interpolation, upsert/remove, split preservati
   assert.equal(gaps[0].start,4);
   assert.equal(gaps[0].end,7);
   assert.equal(gaps[0].duration,3);
+  assert.equal(sequenceFrameAt(spread,4,24),null,'Playback starts the gap at its real in-point');
+  assert.equal(sequenceFrameAt(spread,parkedGapPreviewTime(gaps,4,24),24)?.sourceTime,95/24);
+  assert.equal(parkedGapPreviewTime(gaps,4+1/24,24),4+1/24);
+  assert.equal(parkedGapPreviewTime(gaps,7,24),7);
+  assert.equal(parkedGapPreviewTime([],4,24),4);
+  const ntsc=30000/1001;
+  const single=sequenceGaps([{...gapClips[0],end:60/ntsc,speed:2},{...gapClips[1],offset:31/ntsc}],ntsc);
+  assert.equal(parkedGapPreviewTime(single,30/ntsc,ntsc),29/ntsc);
+  assert.equal(parkedGapPreviewTime(single,31/ntsc,ntsc),31/ntsc);
   assert.equal(sequenceFrameAt(spread,5.5,24),null,'sequenceFrameAt returns null inside a V1 gap');
   assert.equal(sequenceFrameAt(spread,7.5,24)?.clip.id,'c2','sequenceFrameAt resumes on c2 after gap');
 

@@ -1,4 +1,4 @@
-import {validSession} from './sessionValidation';
+import {validSession,validPrompts} from './sessionValidation';
 import {validateStoryGraph} from './storyHierarchy';
 import {SUPPORTED_FPS} from './timebase';
 import {validPlan} from './shooting';
@@ -152,6 +152,7 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
   if(s.shots.some(shot=>shot.referenceSheetIds!==undefined&&!validSheetIds(shot.referenceSheetIds)))fail();
   if (s.activeSequence !== undefined && (!s.activeSequence || !text(s.activeSequence.id,100) || !s.activeSequence.id || !text(s.activeSequence.name,200) || !s.activeSequence.name.trim())) fail();
   if (s.savedSequences !== undefined && (!s.activeSequence || !Array.isArray(s.savedSequences) || s.savedSequences.length > 99 || s.savedSequences.some(v=>!v || !text(v.id,100) || !v.id || !text(v.name,200) || !v.name.trim()) || new Set([s.activeSequence?.id,...s.savedSequences.map(v=>v.id)]).size!==s.savedSequences.length+1)) fail();
+  if(s.promptAssets!==undefined&&!validPrompts(s.promptAssets))fail();
   if(s.shootingTakes!==undefined&&!validTakeStore(s.shootingTakes,assets))fail();
   const media=new Map(assets.map(a=>[a.id,a]));
   for (const q of [s.sequence,...(s.savedSequences||[]).map(v=>v.sequence)]) {
@@ -170,6 +171,7 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
       if(c?.audioPan!==undefined&&!validClipParameter(c.audioPan,clipColorBipolarRange))fail();
       if(c?.pitchSemitones!==undefined&&(!Number.isFinite(c.pitchSemitones)||c.pitchSemitones<-12||c.pitchSemitones>12))fail();
       if(c?.groupId!==undefined&&!text(c.groupId,100))fail();
+      if(c?.gapBridge!==undefined&&typeof c.gapBridge!=='boolean')fail();
       if(c?.matchPrevious!==undefined&&typeof c.matchPrevious!=='boolean')fail();
       if(c?.speed!==undefined&&!validClipParameter(c.speed,clipSpeedRange))fail();
       if(c?.flipX!==undefined&&(typeof c.flipX!=='boolean'||audio))fail();

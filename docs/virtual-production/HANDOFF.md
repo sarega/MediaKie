@@ -1,8 +1,20 @@
 # รับช่วง MediaKie · Virtual Movie Production
 
-อัปเดต 28 ธันวาคม 2026 · v2.58.0 · P0–P2 อยู่ใน 9fa8d6a · **P3–P8 และการแก้ Story รวมใน v2.58.0** · งานถัดไปคือการทดลองใช้งานจริงโดยผู้กำกับและการประเมินผู้ให้บริการจริงตามงบ
+อัปเดต 28 ธันวาคม 2026 · v2.59.0 · P0–P2 อยู่ใน 9fa8d6a · **P3–P8 และการแก้ Story รวมใน v2.58.0** · งานถัดไปคือการทดลองใช้งานจริงโดยผู้กำกับและการประเมินผู้ให้บริการจริงตามงบ
 
 [เป้าหมาย](PRD.md) · [ลำดับงาน](ROADMAP.md) · [ข้อมูลและคำสั่ง](ARCHITECTURE.md) · [วิธีทดลอง](PILOT.md) · [หลักฐานและข้อจำกัด](LOG.md) · [โมเดลเสียงและสิทธิ์](SOUND_MODELS.md)
+
+## ตรวจรอยต่อใน Editing · v2.59.0
+
+เลือกช่องว่างบน V1 แล้วขยาย Start Frame และ End Frame เพื่อตรวจภาพก่อนเจน เลือกคลิปกลางเพื่อกลับไปที่ Detail ใช้ Match both cuts เพื่อตรวจซ้ำ สลับ Prev tail / Start / End / Next head เพื่อตรวจขนาดและตำแหน่งที่รอยต่อ แล้วเล่นผ่านทั้งสองจุดเพื่อเช็กการเคลื่อนกล้อง หากระบบยืนยันความตรงกันไม่ได้ ให้ปรับ Scale/Pan ด้วยมือ
+
+## ตรวจ Prompt และนำ Shooting ไปอีกเครื่อง
+
+1. ใน Editing หรือ Shooting เปิด Project Library แล้ว Preview ภาพหรือวิดีโอ ดู Original prompt และ Submitted prompt เมื่อมีข้อความที่ต่างกัน กด Copy เพื่อคัดลอก หรือ Extract prompt เพื่อเก็บแยกในโปรเจกต์
+2. เลือกคลิป → Bundle → Prompts → Project prompts โหลดข้อความ แก้ได้ก่อนกด Add prompt ฉบับที่แยกไว้ยังคงเดิม ถ้าเป็นคลิปเก่าให้เริ่มด้วย Make Bundle ระบบใช้ Prompt ที่มีหลักฐานจากคลิป แต่จะไม่เดาแทร็กหรือเวลาอ้างอิงที่ไม่ได้บันทึก
+3. ใช้ To Shooting เพื่อแก้ Reference ของช็อต บันทึกโปรเจกต์ รอให้บันทึกเสร็จ แล้วเลือก Projects → Export Package เก็บไฟล์ .kaiproject.zip ให้ครบ การ export MP4 หรือเลือกดาวน์โหลดบาง Asset ไม่รวมโปรเจกต์ที่แก้ได้
+4. ใช้ Import Project ตรวจจำนวน Scene tracks, Shot Bundles, Shooting drafts, Take setups, Versions และ Extracted prompts ก่อนนำเข้า เลือก Import as New เพื่อทดสอบ เปิด Sequence ที่ต้องการ ใน Shooting ใช้ตัวเลือก Scene tracks เพื่อสลับไปยังช็อตที่มี Bundle หรือเลือกคลิปใน Editing แล้วเปิด Bundle → To Shooting สำหรับ Take ที่แก้จากต้นฉบับให้ตรวจ Bundle versions ด้วย
+5. เปิดโปรเจกต์เก่าที่มีแต่ Editing แล้วเห็นคำเตือนว่าไม่มี Reference ให้เก็บต้นฉบับและตรวจบนเครื่องต้นทาง ข้อความใน History ไม่ระบุจังหวะ Trim, Mute หรือ Solo และใช้แทนแทร็กที่หายไม่ได้
 
 ## ทดลอง Story และส่งออกหลังแก้ 28 ธันวาคม 2026
 

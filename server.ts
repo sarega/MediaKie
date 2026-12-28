@@ -16,7 +16,9 @@ import {importWorkspace} from './providers/desktop-import';
 import {writeArchive} from './providers/portable-zip';
 import {installDesktopSession} from './providers/desktop';
 import dotenv from 'dotenv';
-import {createThumbnailer,createSceneAnalyzer,extractFullResFramePng} from './providers/thumbnails';
+import {renderGapFrame} from './providers/gap-frames';
+import {alignBridge} from './providers/sequence-match';
+import {ffmpeg as frameBinary,createThumbnailer,createSceneAnalyzer,extractFullResFramePng} from './providers/thumbnails';
 import {tileMetrics} from './providers/desktop-tiles';
 import {detectAudioBeats,syncAudioOffset} from './providers/media-audio';
 import {saveSeedArchive,seedJobLog,readSeedGlb} from './providers/seed3d-archive';
@@ -586,6 +588,26 @@ async function startServer() {
     try{res.setHeader('Cache-Control','private, no-cache');res.sendFile(await thumbnailFor(source,time,tile,()=>!res.destroyed));}
     catch{res.status(404).json({error:'Frame preview unavailable'});}
   });
+
+  app.post('/api/projects/:projectId/gap-frame',libraryErrors(async(req,res)=>{
+    const id=safeProjectId(req.params.projectId);
+    if(!id||!(await readJson(getProjectMetaPath(id),null)))return res.status(404).json({error:'Project not found'});
+    const binary=await frameBinary(),control=new AbortController();
+    res.once('close',()=>control.abort());
+    const read=async(frame:any,gray:boolean)=>{
+      const path=resolveLocalLibraryFile(frame?.url,id);
+      if(!path||frame.url.startsWith('/projects/')&&!frame.url.startsWith('/projects/'+id+'/library/'))throw Error('Use local project media to match a gap.');
+      return (await renderGapFrame(binary,path,frame,gray,control.signal)).buffer;
+    };
+    if(Array.isArray(req.body?.edges)){
+      const edges=req.body.edges;
+      if(edges.length!==4)throw Error('Two pairs of cut frames are required.');
+      const pair=async(i:number)=>alignBridge(await read(edges[i],true),await read(edges[i+1],true));
+      res.json({start:await pair(0),end:await pair(2)});
+    }else{
+      res.type('image/png').send(await read(req.body,false));
+    }
+  }));
 
   app.post('/api/projects/:projectId/capture-frame', libraryErrors(async (req, res) => {
     const id = safeProjectId(req.params.projectId);

@@ -46,10 +46,15 @@ export function forkBundle(source: TakeSnapshot, sequenceId: string): BundleVers
 // Keep each media region's time within its file when moving earlier than zero.
 export function independentShot(source: TakeSnapshot, sequenceId: string, seconds: number): BundleVersion {
   const version = forkBundle(source, sequenceId);
+  shiftShotPlan(version, seconds);
+  version.shotId = createLocalId();
+  return version;
+}
+
+export function shiftShotPlan(version:Pick<BundleVersion,'plan'|'anchorFrame'>,seconds:number) {
   const fps = version.plan.fps;
   const start = Math.max(0, Math.round(seconds * fps));
   const delta = start - version.anchorFrame;
-  version.shotId = createLocalId();
   version.anchorFrame = start;
   version.plan.durationFrames = Math.max(version.plan.durationFrames, version.plan.durationFrames + delta);
   for (const track of version.plan.tracks) {
@@ -62,7 +67,6 @@ export function independentShot(source: TakeSnapshot, sequenceId: string, second
       return { ...r, inFrame, outFrame };
     });
   }
-  return version;
 }
 
 export function putVersion(store: ShootingTakeStore, version: BundleVersion): ShootingTakeStore {

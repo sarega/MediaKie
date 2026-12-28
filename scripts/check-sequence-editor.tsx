@@ -93,7 +93,7 @@ async function run() {
   await until(()=>host.querySelectorAll('[data-testid="timeline-clip"]').length===2,'Second clip was not added: '+host.textContent);
   await click('Add Music to timeline');
   await until(()=>host.textContent?.includes('Audio tracks'),'Audio was not added');
-  // This fixture runs without Tailwind layout. Supply lane geometry and pointer capture.
+  // Give synthetic copy gestures deterministic lane coordinates and pointer capture.
   const canvas=host.querySelector<HTMLElement>('[data-testid="timeline-canvas"]')!;
   const lane=(key:string)=>canvas.querySelector<HTMLElement>(`[data-copy-lane="${key}"]`)!;
   const pointer=(el:HTMLElement,type:string,x:number,y:number,altKey=false)=>
@@ -141,8 +141,29 @@ async function run() {
   const pickClip=(i:number,mods:MouseEventInit={})=>host.querySelectorAll('[data-testid="timeline-clip"]')[i].dispatchEvent(new MouseEvent('click',{bubbles:true,...mods}));
   pickClip(0);
   await until(()=>selectionCount()===1,'Expected one clip');
+  const editorGeometry=async()=>{
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    return ['editor-preview-panel','timeline-ruler-bar','timeline-canvas'].map(id=>{
+      const {x,y,width,height}=host.querySelector<HTMLElement>(`[data-testid="${id}"]`)!.getBoundingClientRect();
+      if(!width||!height)throw Error('Missing layout for '+id);
+      return [x,y,width,height];
+    });
+  };
+  const stable=await editorGeometry();
+  const checkStable=async()=>{
+    const next=await editorGeometry();
+    if(JSON.stringify(next)!==JSON.stringify(stable))throw Error('Selection shifted editor '+JSON.stringify({stable,next}));
+  };
+  pointer(canvas,'pointerdown',5,5);
+  pointer(canvas,'pointerup',5,5);
+  await until(()=>selectionCount()===0&&host.querySelector('[data-testid="empty-inspector"]'),'Empty timeline click left the inspector populated');
+  await checkStable();
+  pickClip(0);
+  await until(()=>selectionCount()===1,'Could not reselect clip');
+  await checkStable();
   pickClip(1,{shiftKey:true});
   await until(()=>selectionCount()===2,'Shift must exclude audio');
+  await checkStable();
   pickClip(0,{metaKey:true});
   await until(()=>selectionCount()===1,'Cmd removes one');
   pickClip(1,{ctrlKey:true});
@@ -299,6 +320,13 @@ async function run() {
   await until(()=>host.querySelector('[aria-label="Clip inspector"] h3')?.textContent==='Generated A','Inspector did not select the second clip');
   if(host.querySelector('[data-testid="sequence-player"]')!==player||previewRequests!==1)throw new Error('Inspecting a clip replaced the timeline player');
   await click('Details');await until(()=>!host.querySelector('[aria-label="Clip inspector"]'),'Inspector did not close');
+  const folded=await editorGeometry();
+  shortcut('Escape');
+  await until(()=>selectionCount()===0,'Hidden inspector blocked deselection');
+  pickClip(1);
+  await until(()=>selectionCount()===1,'Hidden inspector blocked reselection');
+  if(host.querySelector('[data-testid="editor-inspector-panel"]')||JSON.stringify(await editorGeometry())!==JSON.stringify(folded))
+    throw Error('Selecting a clip reopened the manually collapsed panel or moved the timeline');
   await click('Details');await until(()=>host.querySelector('[aria-label="Clip inspector"]'),'Inspector did not reopen');
   if(host.querySelector('[data-testid="sequence-player"]')!==player||previewRequests!==1)throw new Error('Toggling Details replaced the timeline player');
   // Resizing changes only the view, not sequence data or the ready player.
