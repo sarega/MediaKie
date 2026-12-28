@@ -1,3 +1,5 @@
+import {frameStyle} from '../models/geometry';
+import {valueAt} from '../models/automation';
 import React, { useLayoutEffect, useRef } from 'react';
 import { clipFlipTransform, clipOpacityAt, clipTransformAt } from '../models/sequence';
 import { clipColorCssFilter } from '../models/colorPresets';
@@ -175,15 +177,15 @@ export function DirectMonitor(props: Props) {
       const incoming = type === 'fadeblack' ? inMix * smooth(inMix / 0.8) : type === 'wipeleft' ? 1 : inMix;
       const outgoing = l.outType === 'fadeblack' ? outMix * smooth((outMix - 0.8) / 0.2) : 1;
       el.style.zIndex = String(10 + l.z * 2 + (inMix < 1 ? 1 : 0));
-      el.style.opacity = String(fade * incoming * outgoing * l.opacity);
+      el.style.opacity = String(fade * incoming * outgoing * (clip.visualKeys?.opacity||clip.opacity!==undefined?valueAt(clip,'opacity',rel):l.opacity));
       el.style.clipPath = type === 'wipeleft' ? 'inset(0 0 0 ' + (1 - inMix) * 100 + '%)' : '';
       el.style.filter = clipColorCssFilter(clip.color) ?? '';
       const transform = clipTransformAt(clip, rel, span);
-      el.style.transform = clipFlipTransform({
+      Object.assign(el.style,frameStyle({
         ...clip,
         ...transform,
         scale: (transform.scale ?? clip.scale ?? 1) * (l.autoScale ?? 1),
-      });
+      },rel));
       el.dataset.testid = l.z === 0 ? 'direct-player' : 'direct-overlay';
     }
     return buffering && master === undefined ? clock.current : master;

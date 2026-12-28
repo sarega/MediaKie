@@ -165,17 +165,17 @@ export async function renderPreviewRanges(o:Options){
       filters.push(`[${base}][l${id}]overlay=eof_action=pass:enable='between(n,${from-start},${to-start-1})'[b${id}]`);
       base='b'+id;
     }
-    const under=overlays.some(v=>overlayTrackIndex(v)<0&&v.offset*fps<stop&&(v.offset+clipDuration(v,fps))*fps>start);
+    const under=overlays.some(v=>overlayTrackIndex(v)<0);
     if(under){
       filters.push(`color=black:s=${width}x${height}:r=${fpsStr}:d=${frames/fps}[black]`);
       base='black';
-      overlays.forEach((v,j)=>{if(overlayTrackIndex(v)<0)layer(o.overlayFiles[j],v.offset,clipDuration(v,fps),v.fadeIn,v.fadeOut,v.opacity);});
+      overlays.forEach((v,j)=>{if(overlayTrackIndex(v)<0)layer(o.overlayFiles[j],v.offset,clipDuration(v,fps),v.fadeIn,v.fadeOut,v.visualKeys?.opacity?.length?1:v.opacity);});
       const visible=layout.filter(l=>!l.clip.disabled&&l.offset*fps<stop&&(l.offset+l.duration)*fps>start)
         .map(l=>`between(n,${Math.round(l.offset*fps)-start},${Math.round((l.offset+l.duration)*fps)-start-1})`);
       filters.push(`[${base}][v1]overlay=eof_action=pass:enable='${visible.join('+')||'0'}'[main]`);
       base='main';
     }
-    overlays.forEach((v,j)=>{if(overlayTrackIndex(v)>=0)layer(o.overlayFiles[j],v.offset,clipDuration(v,fps),v.fadeIn,v.fadeOut,v.opacity);});
+    overlays.forEach((v,j)=>{if(overlayTrackIndex(v)>=0)layer(o.overlayFiles[j],v.offset,clipDuration(v,fps),v.fadeIn,v.fadeOut,v.visualKeys?.opacity?.length?1:v.opacity);});
     for(const [j,t] of (q.titles??[]).entries()){
       if(t.offset*fps>=stop||(t.offset+t.duration)*fps<=start)continue;
       signal.throwIfAborted();

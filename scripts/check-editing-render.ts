@@ -1,3 +1,8 @@
+import {writeKey} from '../src/models/automation';
+import {automationSlice} from '../src/models/automation';
+import {splitSequence} from '../src/models/sequence';
+import {gapFrame} from '../src/models/gapFrames';
+import {renderGapFrame} from '../providers/gap-frames';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -94,4 +99,35 @@ try{
     assert.ok(tone(pcm,480,3.5)>.04&&tone(pcm,840,3.5)<.005&&tone(pcm,1860,3.5)>.04,'Keep B audio and DX, mute B2');
     console.log(preview?'Preview':'Export','• 240 numbered frames, both cuts, B2 picture + original B and Dialogue verified.');
   }
+  const shot={...q.clips[0],assetId:'B2',start:0,end:2,matchPrevious:false,anchorX:-12,anchorY:8,flipX:true};
+  for(const [lane,a,b] of [['scale',.85,1.24],['rotation',-12,44],['cropTop',4,20],['opacity',1,.6],['x',-4,18]] as const){
+    Object.assign(shot,writeKey(shot,lane,{time:0,value:a,curve:lane==='x'?'Hold':[.15,.5,.6,.8]},24));
+    Object.assign(shot,writeKey(shot,lane,{time:1,value:b},24));
+  }
+  const test={...q,clips:[shot],audio:[]};
+  const motion=await render(test);
+  const split=await render({...test,clips:splitSequence([shot],.375,24)},false);
+  const mae=(a:Buffer,b:Buffer,f:number,g:number)=>{
+    let sum=0;
+    for(let i=0;i<14400;i++)sum+=Math.abs(a[f*14400+i]-b[g*14400+i]);
+    return sum/14400;
+  };
+  for(const f of [0,6,8,9,12,18,23,24,47]){
+    const clip={...shot,...automationSlice(shot,f/24),start:f/24};
+    const edge=gapFrame({...test,clips:[clip]},assets,clip,0,false);
+    const image=await renderGapFrame(ffmpeg,filename('B2'),edge);
+    const name=path.join(root,'frame.png');await fs.writeFile(name,image.buffer);
+    const reference=await read(name);
+    const err=mae(motion.pixels,reference,f,0),splitErr=mae(motion.pixels,split.pixels,f,f);
+    assert.ok(err<2.8&&splitErr<2.8,'Geometry mismatch at '+f+' gap '+err+' split '+splitErr);
+  }
+  const overlay=await render({...test,clips:[{...q.clips[0],end:3}],overlays:[{...shot,id:'layer',offset:0,track:1}]});
+  assert.ok(pixel(overlay.pixels,0,1,1)>20,'Transformed V3 uncovered pixel should reveal V1');
+  for(const preview of [true,false]){
+    const under=await render({...test,clips:[{...q.clips[0],end:3,opacity:.5,matchPrevious:false}],
+      overlays:[{...shot,visualKeys:undefined,keyframes:undefined,flipX:false,anchorX:0,anchorY:0,id:'bed',track:-1,offset:0}]},preview);
+    const level=pixel(under.pixels,24,25,30);
+    assert.ok(level>60&&level<83,'V1 at 50% should reveal B1, was '+level);
+  }
+  console.log('Animated affine, crop, anchor, flip and opacity • 9 rendered frames vs gap PNG and split export, V3 alpha passed.');
 }finally{await fs.rm(root,{recursive:true,force:true});}

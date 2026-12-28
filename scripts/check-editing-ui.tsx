@@ -129,6 +129,38 @@ async function run(){
   await until(()=>data.studio.sequence.clips.slice(1).every(c=>c.x===12),'Multi-paste');
   key('z',{metaKey:true});
   await until(()=>data.studio.sequence.clips.slice(1).every(c=>!c.x),'Undo both targets');
+  clip().click();await tick();
+  change('Timeline playhead','3');await tick();
+  await click('Toggle Rotation keyframe');
+  change('Timeline playhead','4');await tick();
+  change('Rotation value','80');await tick();
+  change('Timeline playhead','3');await tick();
+  button('Toggle Rotation keyframe')!.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+  await click('Ease In');
+  await click('Apply keyframes');
+  change('Timeline playhead','3.5');await tick();
+  await until(()=>(get('[aria-label="Rotation value"]') as HTMLInputElement)?.value==='20','Interpolated rotation');
+  await until(()=>data.studio.sequence.clips[1].visualKeys?.rotation?.[0].curve==='Ease In','Curve save');
+  await click('Keyframe curves…');
+  change('Keyframe cursor','0');await tick();
+  await click('Custom Bézier');
+  change('Bézier X1','0.22');await tick();
+  await click('Copy key');
+  change('Keyframe cursor','8');await tick();
+  await click('Paste key');
+  await click('Delete key');
+  await click('Apply keyframes');
+  await until(()=>data.studio.sequence.clips[1].visualKeys?.rotation?.[0].curve?.[0]===.22,'Custom Bézier');
+  const marker=get('[aria-label="Keyframe Rotation · 24f"]')!;
+  if(!marker)throw Error('Missing marker');
+  const start=marker.getBoundingClientRect().left,delta=clip().offsetWidth/8;
+  marker.setPointerCapture=()=>{};
+  for(const [type,clientX] of [['pointerdown',start],['pointermove',start+delta],['pointerup',start+delta]] as const){
+    marker.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:9,clientX}));await tick();
+  }
+  await until(()=>get('[aria-label="Keyframe Rotation · 30f"]'),'Move key');
+  key('z',{metaKey:true});
+  await until(()=>get('[aria-label="Keyframe Rotation · 24f"]'),'Undo key drag');
   if(failure)throw Error(failure);
   root.unmount();
 }

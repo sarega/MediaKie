@@ -1,7 +1,9 @@
+import {GeometryControls,KeyframeEditor,KeyMarkers,type KeyCopy,type KeySelection} from './KeyframeEditor';
+import {frameStyle,changeAnchor,needsGeometry} from '../models/geometry';
 import {PrecisionDialog,type EditDialog,type CopiedAttributes} from './PrecisionDialog';
-import {adjacentCut,matchSource,nudgeClips} from '../models/editing';
+import {adjacentCut,editSpan,matchSource,nudgeClips} from '../models/editing';
 import {audioTrackKey} from '../models/sessionPlayback';
-import {allMarkers,axes,editLane,points,valueAt,audioSlice,type Lane,type Axis} from '../models/automation';
+import {lanes,laneNames,extraLanes,axes,editLane,points,valueAt,audioSlice,automationSlice,type Lane,type Axis} from '../models/automation';
 import {matchBridge} from '../models/gapFrames';
 import {storyPlayback,getSequenceById} from '../models/storyHierarchy';
 import {submitSound,submitContinuation} from '../models/sessionSubmit';
@@ -220,6 +222,9 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const [probed,setProbed]=useState<{id:string;data:ProductionAsset['metadata']}|null>(null);
   const [clipboard,setClipboard]=useState<{kind:'v1'|'overlay'|'audio';clip:SequenceClip}|null>(null);
   const [editDialog,setEditDialog]=useState<EditDialog>();
+  const [keySelection,setKeySelection]=useState<KeySelection>();
+  const [keyCopy,setKeyCopy]=useState<KeyCopy>();
+  const [focusedLane,setFocusedLane]=useState<Lane>();
   const [copiedAttributes,setCopiedAttributes]=useState<CopiedAttributes>();
   const [laneHeight,setLaneHeight]=useState(64);
   const matchTime=useRef<number>();
@@ -2036,7 +2041,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       const clips=inside<0?[...sequence.clips]:splitSequence(sequence.clips,offset,sequence.fps);
       if(clips===sequence.clips){setEditNotice('Cannot insert inside a locked clip.');return;}
       const at=inside>=0?inside+1:layout.findIndex(c=>c.offset>=offset-1e-6);
-      const {track:oldTrack,opacity:oldOpacity,...primary}=clone as SequenceOverlay;
+      const {track:oldTrack,...primary}=clone as SequenceOverlay;
       clips.splice(at<0?clips.length:at,0,primary);
       next={...sequence,clips};
     }
@@ -2175,10 +2180,11 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   };
 
   const patch = (clip:SequenceClip,changes:Partial<SequenceClip>&{opacity?:number;offset?:number;track?:number;eqPreset?:AudioEqPreset}) => {
-    const singleOnly = 'volumeKeys' in changes || 'panKeys' in changes || 'start' in changes || 'end' in changes || 'offset' in changes || 'track' in changes || 'keyframes' in changes || 'upscale' in changes;
+    if(!('locked' in changes)&&editSpan(sequence,clip.id).locked){setEditNotice('Unlock the clip and track first.');return false;}
+    const singleOnly = 'visualKeys' in changes || 'volumeKeys' in changes || 'panKeys' in changes || 'start' in changes || 'end' in changes || 'offset' in changes || 'track' in changes || 'keyframes' in changes || 'upscale' in changes;
     const isBatch = !singleOnly && activeSelectedSet.size > 1 && activeSelectedSet.has(clip.id);
     const targetIds = isBatch ? activeSelectedSet : new Set([clip.id]);
-    const visualKeys = new Set(['color','scale','x','y','flipX','flipY','opacity','motion','transitionIn','matchPrevious']);
+    const visualKeys = new Set(['visualKeys','keyframes',...extraLanes,'color','scale','x','y','flipX','flipY','opacity','motion','transitionIn','matchPrevious']);
     const audioOnlyKeys = new Set(['eqPreset']);
     const visualChanges: Record<string, any> = {};
     const audioChanges: Record<string, any> = {};
@@ -2188,7 +2194,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     }
     const hasVisualPatch = Object.keys(visualChanges).length > 0;
     const hasAudioPatch = Object.keys(audioChanges).length > 0;
-    const shouldApply = (item: SequenceClip) => targetIds.has(item.id) && (!isBatch || !item.locked || 'locked' in changes);
+    const shouldApply = (item: SequenceClip) => targetIds.has(item.id) && (!isBatch || 'locked' in changes || !editSpan(sequence,item.id).locked);
     const changed=commit({
       ...sequence,
       clips:hasVisualPatch?sequence.clips.map(item=>shouldApply(item)?{...item,...visualChanges}:item):sequence.clips,
@@ -2225,8 +2231,9 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     return Math.round(timing.relTime*sequence.fps)/sequence.fps;
   };
   const setLane=(c:SequenceClip,lane:Lane,action:number|'toggle'|'clear')=>{
+    setFocusedLane(lane);
     const updates=editLane(c,lane,keyTime(c),sequence.fps,action);
-    if([updates.keyframes,updates.volumeKeys,updates.panKeys].some(keys=>keys&&keys.length>100)){
+    if([updates.keyframes,updates.volumeKeys,updates.panKeys,...Object.values(updates.visualKeys??{})].some(keys=>keys&&keys.length>100)){
       setEditNotice('Keyframe limit reached. Remove a key first.');return false;
     }
     if(axes.includes(lane as Axis)&&!c.keyframes?.length&&c.motion&&c.motion!=='none'){
@@ -2239,7 +2246,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     points(c,lane).length?setLane(c,lane,value):patch(c,{[lane]:value});
   const diamond=(c:SequenceClip,lane:Lane)=>{
     const keys=points(c,lane),t=keyTime(c),epsilon=.5/sequence.fps;
-    const name={scale:'Scale',x:'Position X',y:'Position Y',volume:'Volume',audioPan:'Audio pan'}[lane];
+    const name=laneNames[lane];
     const timing=selectionTiming;
     const here=keys.some(k=>Math.abs(k.time-t)<=epsilon);
     const previous=keys.filter(k=>k.time<t-epsilon).at(-1);
@@ -2250,7 +2257,8 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     return <span className="inline-flex items-center text-sm">
       {!!keys.length&&<button type="button" className={style} aria-label={'Previous '+name+' keyframe'} disabled={!previous} onClick={()=>jump(previous!.time)}>‹</button>}
       <button type="button" aria-label={'Toggle '+name+' keyframe'} aria-pressed={here}
-        title={(here?'Remove ':'Add ')+name+' keyframe · '+keys.length+' keys'}
+        onContextMenu={e=>{e.preventDefault();e.stopPropagation();if(!locked)openKeys({id:c.id,lane,time:t});}}
+        title={'Right-click for curves · '+(here?'Remove ':'Add ')+name+' keyframe · '+keys.length+' keys'}
         className={style+' '+(keys.length?'text-yellow-400':'text-neutral-400')} disabled={locked}
         onClick={()=>{jump(t);setLane(c,lane,'toggle');}}>{here?'◆':'◇'}</button>
       {!!keys.length&&<button type="button" className={style} aria-label={'Next '+name+' keyframe'} disabled={!next} onClick={()=>jump(next!.time)}>›</button>}
@@ -2386,7 +2394,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       const at=overlay.start+Math.round((playhead-overlay.offset)*sequence.fps)/sequence.fps*clipSpeed(overlay);
       if(at<=overlay.start||at>=overlay.end)return;
       const leftDur=Math.round(((at-overlay.start)/clipSpeed(overlay))*sequence.fps)/sequence.fps;
-      commit({...sequence,overlays:(sequence.overlays||[]).flatMap(c=>c.id===overlay.id?[{...c,...audioSlice(c,0,leftDur),end:at,fadeOut:undefined},{...c,...trimClip(c,'start',at,c.end,sequence.fps),id:createLocalId(),offset:c.offset+leftDur,fadeIn:undefined}]:[c])});
+      commit({...sequence,overlays:(sequence.overlays||[]).flatMap(c=>c.id===overlay.id?[{...c,...automationSlice(c,0,leftDur),end:at,fadeOut:undefined},{...c,...trimClip(c,'start',at,c.end,sequence.fps),id:createLocalId(),offset:c.offset+leftDur,fadeIn:undefined}]:[c])});
       return;
     }
     commit({...sequence,clips:splitSequence(sequence.clips,playhead,sequence.fps)});
@@ -2675,7 +2683,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       (selected.fadeIn ?? 0) > 0 ||
       (selected.fadeOut ?? 0) > 0 ||
       Boolean(selected.motion && selected.motion !== 'none') ||
-      Boolean(selected.keyframes?.length)
+      needsGeometry(selected)||Boolean(selected.keyframes?.length)
     )
   );
   const fadeFields = (clip: SequenceClip,limit=Number(clipFadeRange.max),step=0.1) => (
@@ -2730,6 +2738,24 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       setEditNotice((enabled?'Disabled ':'Enabled ')+ids.size+' clip(s) · V');
     }
   };
+  const openKeys=(s:KeySelection)=>{
+    stopSessionPlayback();setFocusedLane(s.lane);
+    if(selected?.id!==s.id)select(s.id);
+    setKeySelection(s);
+  };
+  const applyKeys=(clip:SequenceClip,updates:Partial<SequenceClip>)=>{
+    if(editSpan(sequence,clip.id).locked)return;
+    const updated={...clip,...updates};
+    if(updated.keyframes?.length>100||lanes.some(k=>points(updated,k).length>100)){
+      setEditNotice('Keyframe limit reached. Remove a key first.');return;
+    }
+    const change=<T extends SequenceClip>(c:T)=>c.id===clip.id?{...c,...updates}:c;
+    commit({...sequence,clips:sequence.clips.map(change),overlays:sequence.overlays?.map(change),audio:sequence.audio.map(change)},true);
+  };
+  const keyMarkers=(clip:SequenceClip,offset:number,track:string)=>
+    <KeyMarkers clip={clip} fps={sequence.fps} zoom={zoom} offset={offset} focus={selected?.id===clip.id?focusedLane:undefined}
+      locked={!!clip.locked||!!sequence.trackStates?.[track]?.locked} open={openKeys} apply={updates=>applyKeys(clip,updates)}
+      seek={t=>{select(clip.id);seek(t,true);if(!track.startsWith('A'))setCanvasEditMode(true);}}/>;
   const inspector=selected&&<aside key={selected.id} aria-label="Clip inspector" className="studio-scroll select-none h-full min-h-0 min-w-0 space-y-2.5 overflow-y-auto rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3">
     <div className="flex items-center justify-between gap-2 border-b border-neutral-800 pb-2">
       <h3 className="truncate text-sm font-semibold text-neutral-100">{activeSelectedSet.size>1?`${activeSelectedSet.size} clips selected`:(preview?.name||'Clip details')}</h3>
@@ -2825,7 +2851,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     {isVisualClip&&<div className="space-y-2.5 rounded-lg border border-neutral-800/80 bg-neutral-950/50 p-2.5">
       <div className="flex items-center justify-between gap-2">
         <h4 className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">Clip Effects</h4>
-        <button type="button" className={button} disabled={selected.locked||!hasClipEffects} aria-label="Reset clip effects" onClick={()=>patch(selected,{speed:1,flipX:false,flipY:false,scale:1,x:0,y:0,fadeIn:0,fadeOut:0,motion:undefined,keyframes:undefined})}>Reset</button>
+        <button type="button" className={button} disabled={selected.locked||!hasClipEffects} aria-label="Reset clip effects" onClick={()=>patch(selected,{speed:1,flipX:false,flipY:false,scale:1,x:0,y:0,fadeIn:0,fadeOut:0,motion:undefined,keyframes:undefined,visualKeys:undefined,...Object.fromEntries(extraLanes.map(k=>[k,undefined]))})}>Reset</button>
       </div>
       {preview?.kind==='video'?<div className="space-y-2">
         <ClipValueSlider key={selected.id+'-speed'} label="Clip speed" value={clipSpeed(selected)} range={clipSpeedRange} centerNormal unit="×" disabled={selected.locked}
@@ -2943,7 +2969,16 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
             </div>
           </>;
         })()}
-        <p className="text-[11px] text-neutral-400">◇ Add a key, move the playhead, then change the value. ◆ Remove the key here.</p>
+        <p className="text-[11px] text-neutral-400">◇ Add a key, move the playhead and change the value. Right-click ◆ for curves.</p>
+        <button className={button} type="button" disabled={stackLocked} onClick={()=>openKeys({id:selected.id,lane:focusedLane??'scale',time:keyTime(selected)})}>Keyframe curves…</button>
+        <GeometryControls clip={selected} time={keyTime(selected)} diamond={diamond} locked={stackLocked} overlay={!!selectedOverlay}
+          change={(lane,value)=>{
+            showTransformFrame(selected);setFocusedLane(lane);
+            if(lane==='anchorX'||lane==='anchorY'){
+              try{patch(selected,changeAnchor(selected,sequence,lane,keyTime(selected),value));}catch(e){setEditNotice((e as Error).message);}
+            }else if(points(selected,lane).length)setLane(selected,lane,value);
+            else patch(selected,{[lane]:value});
+          }}/>
         {fadeFields(selected)}
         <div className="border-t border-neutral-800/80 pt-2">
           <label className="block text-[11px] text-neutral-400">
@@ -2974,9 +3009,8 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
               </select>
             </label>
           </div>
-          <label className="block text-[11px] text-neutral-400">Opacity · {Math.round((selectedOverlay.opacity??1)*100)}%<input aria-label="Overlay opacity" className="mt-1 w-full accent-indigo-500" type="range" disabled={selectedOverlay.locked} min={0} max={1} step={0.05} value={selectedOverlay.opacity??1} onChange={e=>patch(selectedOverlay,{opacity:Number(e.target.value)})}/></label>
           <button type="button" className={button} disabled={selectedOverlay.locked} onClick={()=>{
-            const {offset:_o,opacity:_op,track:_t,...asV1}=selectedOverlay;
+            const {offset:_o,track:_t,...asV1}=selectedOverlay;
             commit({...sequence,overlays:(sequence.overlays||[]).filter(o=>o.id!==selectedOverlay.id),clips:[...sequence.clips,asV1]});
           }}><Layers size={12}/>Move to V1</button>
         </div>}
@@ -3018,6 +3052,8 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     {(preview?.kind!=='image')&&<div className="space-y-2 rounded-lg border border-neutral-800/80 bg-neutral-950/50 p-2.5">
       <h4 className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">Audio</h4>
       <p className="text-[11px] text-neutral-400">{realtime?(sequence.audioMix?.normalizeLoudness?'Live mixer · Loudness applied on export':'Live mixer · 48 kHz'):sequence.audioMix?.normalizeLoudness?'Rendered mix · Loudness normalization':'Rendered or WebView audio'}</p>
+      {selectedAudio&&<button className={button} type="button" disabled={selected.locked||sequence.trackStates?.[audioTrackKey(selectedAudio)]?.locked}
+        onClick={()=>openKeys({id:selected.id,lane:focusedLane==='audioPan'?'audioPan':'volume',time:keyTime(selected)})}>Keyframe curves…</button>}
       <ClipValueSlider key={selected.id+'-volume'} label="Clip volume" controls={diamond(selected,'volume')} value={valueAt(selected,'volume',keyTime(selected))} range={clipVolumeRange} displayScale={100} unit="%" disabled={selected.locked} onPreview={realtime?volume=>setAudition(volume===null?null:{id:selected.id,volume}):undefined} onCommit={volume=>changeAudio(selected,'volume',volume)}/>
       <div className="text-xs text-neutral-200">{diamond(selected,'audioPan')} Pan <span className="float-right tabular-nums">{(()=>{const p=Math.round(valueAt(selected,'audioPan',keyTime(selected)));return p?Math.abs(p)+(p<0?' L':' R'):'Center';})()}</span>
         <input className="block w-full h-6 accent-violet-500" aria-label="Audio pan" type="range" min={-100} max={100} step={1} value={valueAt(selected,'audioPan',keyTime(selected))} disabled={selected.locked} onDoubleClick={()=>changeAudio(selected,'audioPan',0)} onChange={e=>changeAudio(selected,'audioPan',Number(e.target.value))}/>
@@ -3855,11 +3891,13 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
             const transOutMult=timelineTransition?(timelineTransition.type==='crossfade'||timelineTransition.type==='zoomblur'?1-timelineTransition.progress:(timelineTransition.type==='fadeblack'||timelineTransition.type==='fadewhite')?Math.max(0,1-timelineTransition.progress*2):1):1;
             const baseColorFilter=bypassColorPreview?undefined:clipColorCssFilter(effectiveBaseColor);
             const mediaStyle:React.CSSProperties|undefined=baseResolved?{
-              transform:clipFlipTransform(baseResolved),
-              opacity:outOpacity*transOutMult,
+              ...frameStyle(baseResolved,baseRelTime),
+              opacity:outOpacity*transOutMult*valueAt(baseResolved,'opacity',baseRelTime),
               ...(baseColorFilter?{filter:baseColorFilter}:{}),
             }:undefined;
             const transInOpacity=timelineTransition?(timelineTransition.type==='crossfade'||timelineTransition.type==='zoomblur'?timelineTransition.progress:(timelineTransition.type==='fadeblack'||timelineTransition.type==='fadewhite')?Math.max(0,(timelineTransition.progress-0.5)*2):1):0;
+            const transRel=timelineTransition?timelineTransition.progress*(sequenceLayout(playback.clips,sequence.fps).find(x=>x.clip===timelineTransition.incoming)?.transitionInDuration??0):0;
+            const transStyle=timelineTransition?frameStyle({...timelineTransition.incoming,...clipTransformAt(timelineTransition.incoming,transRel,clipDuration(timelineTransition.incoming,sequence.fps))},transRel):{};
             const transInClipPath=timelineTransition?.type==='wipeleft'?`inset(0 0 0 ${Math.round((1-timelineTransition.progress)*100)}%)`:undefined;
             const transInFilter=bypassColorPreview||!timelineTransition?undefined:clipColorCssFilter(mergeClipColors(timelineTransition.incoming.color,activeAdjLayers));
             const panTargetClip=overlayFrame?.clip ?? baseFrame?.clip;
@@ -3933,26 +3971,26 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                   const uRel=Math.max(0,monitorTime-uf.offset);
                   const uAnim=clipTransformAt(uf.clip,uRel,uf.duration);
                   const uRes=transformDraft?.id===uf.clip.id?{...uf.clip,scale:transformDraft.scale,x:transformDraft.x,y:transformDraft.y}:uf.clip.keyframes?.length||(uf.clip.motion&&uf.clip.motion!=='none')?{...uf.clip,...uAnim}:uf.clip;
-                  const uOp=(uf.clip.opacity??1)*clipOpacityAt(uf.clip,uRel,uf.duration);
+                  const uOp=valueAt(uf.clip,'opacity',uRel)*clipOpacityAt(uf.clip,uRel,uf.duration);
                   const uCol=bypassColorPreview?undefined:clipColorCssFilter(uRes.color);
                   return <div key={'under-'+uf.clip.id} className="pointer-events-none absolute inset-0" data-testid="timeline-underlay-scrub" style={{opacity:uOp}}>
-                    {ua.kind==='image'?<img src={ua.url} alt={ua.name} draggable={false} style={{transform:clipFlipTransform(uRes),...(uCol?{filter:uCol}:{})}} className="h-full w-full select-none object-contain"/>:<ScrubVideo time={uf.sourceTime} scrubbing={scrubbing} key={'un-'+ua.url} src={ua.url} preload="metadata" style={{transform:clipFlipTransform(uRes),...(uCol?{filter:uCol}:{})}} className="h-full w-full object-contain"/>}
+                    {ua.kind==='image'?<img src={ua.url} alt={ua.name} draggable={false} style={{...frameStyle(uRes,uRel),...(uCol?{filter:uCol}:{})}} className="h-full w-full select-none object-contain"/>:<ScrubVideo time={uf.sourceTime} scrubbing={scrubbing} key={'un-'+ua.url} src={ua.url} preload="metadata" style={{...frameStyle(uRes,uRel),...(uCol?{filter:uCol}:{})}} className="h-full w-full object-contain"/>}
                   </div>;
                 })}
                 {baseAsset&&baseFrame&&(baseAsset.kind==='image'?<img src={baseAsset.url} alt={baseAsset.name} draggable={false} style={mediaStyle} className="relative h-full min-h-0 w-full select-none object-contain"/>:<ScrubVideo time={baseFrame.sourceTime} scrubbing={scrubbing} key={baseAsset.url} src={baseAsset.url} style={mediaStyle} preload="auto" className="relative h-full min-h-0 w-full object-contain"
                   onError={()=>setPreviewError(current=>current||'Source cannot be decoded for scrubbing. Play timeline builds a converted preview.')}/>)}
-                {timelineTransition&&inAsset&&<div className="pointer-events-none absolute inset-0" style={{opacity:transInOpacity,clipPath:transInClipPath}}>
-                  {inAsset.kind==='image'?<img src={inAsset.url} alt={inAsset.name} style={{transform:clipFlipTransform(timelineTransition.incoming),...(transInFilter?{filter:transInFilter}:{})}} className="h-full w-full object-contain"/>:<ScrubVideo time={timelineTransition.incomingSourceTime} scrubbing={scrubbing} key={'in-'+inAsset.url} src={inAsset.url} preload="metadata" style={{transform:clipFlipTransform(timelineTransition.incoming),...(transInFilter?{filter:transInFilter}:{})}} className="h-full w-full object-contain"/>}
+                {timelineTransition&&inAsset&&<div className="pointer-events-none absolute inset-0" style={{opacity:transInOpacity*valueAt(timelineTransition.incoming,'opacity',transRel),clipPath:transInClipPath}}>
+                  {inAsset.kind==='image'?<img src={inAsset.url} alt={inAsset.name} style={{...transStyle,...(transInFilter?{filter:transInFilter}:{})}} className="h-full w-full object-contain"/>:<ScrubVideo time={timelineTransition.incomingSourceTime} scrubbing={scrubbing} key={'in-'+inAsset.url} src={inAsset.url} preload="metadata" style={{...transStyle,...(transInFilter?{filter:transInFilter}:{})}} className="h-full w-full object-contain"/>}
                 </div>}
                 {topOverlayFrames.map(of=>{
                   const oa=assets.find(a=>a.id===of.clip.assetId);if(!oa)return null;
                   const oRel=Math.max(0,monitorTime-of.offset);
                   const oAnim=clipTransformAt(of.clip,oRel,of.duration);
                   const oRes=transformDraft?.id===of.clip.id?{...of.clip,scale:transformDraft.scale,x:transformDraft.x,y:transformDraft.y}:of.clip.keyframes?.length||(of.clip.motion&&of.clip.motion!=='none')?{...of.clip,...oAnim}:of.clip;
-                  const oOp=(of.clip.opacity??1)*clipOpacityAt(of.clip,oRel,of.duration);
+                  const oOp=valueAt(of.clip,'opacity',oRel)*clipOpacityAt(of.clip,oRel,of.duration);
                   const oCol=bypassColorPreview?undefined:clipColorCssFilter(oRes.color);
                   return <div key={'over-'+of.clip.id} className="pointer-events-none absolute inset-0" data-testid="timeline-overlay-scrub" style={{opacity:oOp}}>
-                    {oa.kind==='image'?<img src={oa.url} alt={oa.name} draggable={false} style={{transform:clipFlipTransform(oRes),...(oCol?{filter:oCol}:{})}} className="h-full w-full select-none object-contain"/>:<ScrubVideo time={of.sourceTime} scrubbing={scrubbing} key={'ov-'+oa.url} src={oa.url} preload="metadata" style={{transform:clipFlipTransform(oRes),...(oCol?{filter:oCol}:{})}} className="h-full w-full object-contain"/>}
+                    {oa.kind==='image'?<img src={oa.url} alt={oa.name} draggable={false} style={{...frameStyle(oRes,oRel),...(oCol?{filter:oCol}:{})}} className="h-full w-full select-none object-contain"/>:<ScrubVideo time={of.sourceTime} scrubbing={scrubbing} key={'ov-'+oa.url} src={oa.url} preload="metadata" style={{...frameStyle(oRes,oRel),...(oCol?{filter:oCol}:{})}} className="h-full w-full object-contain"/>}
                   </div>;
                 })}
                 {vignetteCss&&<div className="pointer-events-none absolute inset-0" style={{background:vignetteCss}}/>}
@@ -4701,10 +4739,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                           <span className="truncate">{asset?.name||trackKey}{(ov.opacity??1)<1?` · ${Math.round((ov.opacity??1)*100)}%`:''}{!ov.muted&&ov.volume!==1?` · 🔊${Math.round(ov.volume*100)}%`:''}</span>
                         </span>
                       </button>
-                      {allMarkers(ov).filter(time=>time<clipDuration(ov,sequence.fps)).map(time=>({time})).map(kf=><button key={kf.time} type="button" data-testid="clip-keyframe-dot" aria-label={`Jump to ${trackKey} keyframe at ${kf.time.toFixed(2)}s`} title={`Keyframe · ${kf.time.toFixed(3)}s`}
-                        onClick={e=>{e.stopPropagation();select(ov.id);seek(displayOffset+kf.time,true);setCanvasEditMode(true);}}
-                        style={{left:(displayOffset+kf.time)*zoom-5}}
-                        className="absolute bottom-2 z-[17] h-2.5 w-2.5 rotate-45 rounded-[1px] border border-amber-950 bg-amber-400 hover:scale-125"/>)}
+                      {keyMarkers(ov,displayOffset,trackKey)}
                       {trimHandles(ov,displayOffset*zoom,widthPx,asset?.metadata.duration??Math.max(ov.end,asset?.kind==='image'?5:0))}
                     </React.Fragment>;
                   })}
@@ -4853,10 +4888,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                           viewport={viewport} desktop={desktop} assets={assets} sources={playback.clips}
                           previewUrl={readyPreview&&previewJob.url?.endsWith('/media')?previewJob.url:undefined}/>
                       </button>
-                      {allMarkers(clip).filter(time=>time<clipDuration(clip,sequence.fps)).map(time=>({time})).map(kf=><button key={kf.time} type="button" data-testid="clip-keyframe-dot" aria-label={`Jump to clip ${index+1} keyframe at ${kf.time.toFixed(2)}s`} title={`Keyframe · ${kf.time.toFixed(3)}s`}
-                        onClick={e=>{e.stopPropagation();select(clip.id);seek(displayOffset+kf.time,true);setCanvasEditMode(true);}}
-                        style={{left:(displayOffset+kf.time)*zoom-5}}
-                        className="absolute bottom-2.5 z-[17] h-2.5 w-2.5 rotate-45 rounded-[1px] border border-amber-950 bg-amber-400 hover:scale-125"/>)}
+                      {keyMarkers(clip,displayOffset,'V1')}
                       {trimHandles(clip,displayOffset*zoom,Math.max(1,span*zoom-2),asset?.metadata.duration??Math.max(clip.end,asset?.kind==='image'?5:0))}
                     </React.Fragment>;
                   })}
@@ -4954,9 +4986,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                         <span className="truncate">{clip.cue?(clip.cue.guide?'GUIDE · ':'')+clip.cue.department+' · '+(clip.cue.text||asset?.name):asset?.name}{clipSpeed(clip)!==1?` · ${clipSpeed(clip)}×`:''}{(clip.pitchSemitones??0)!==0?` · ${(clip.pitchSemitones??0)>0?'+':''}${clip.pitchSemitones}st`:''}{!clip.muted&&clip.volume!==1?` · 🔊${Math.round(clip.volume*100)}%`:''} {clip.muted?'(muted)':''}</span>
                       </span>
                     </button>
-                    {!dragging&&allMarkers(clip).filter(t=>t<clipDuration(clip,sequence.fps)).map(t=><button type="button" key={t} aria-label={'Jump to audio keyframe at '+t.toFixed(2)+'s'}
-                      className="absolute bottom-1 z-[17] h-5 w-5 text-yellow-400" style={{left:(displayOffset+t)*zoom-10}}
-                      onClick={e=>{e.stopPropagation();select(clip.id);seek(displayOffset+t,true);}}>◆</button>)}
+                    {!dragging&&keyMarkers(clip,displayOffset,trackKey)}
                     {!dragging&&<AudioFades clip={clip} left={displayOffset*zoom} width={widthPx} selected={selected?.id===clip.id} apply={changes=>patch(clip,changes)}/>}
                     {!dragging&&trimHandles(clip,displayOffset*zoom,widthPx,asset?.metadata.duration??clip.end)}
                   </React.Fragment>;
@@ -4996,6 +5026,9 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       })()}
     </section>}
     {editNotice&&<p role="status" className="text-xs text-amber-200">{editNotice}</p>}
+    {keySelection&&selected?.id===keySelection.id&&<KeyframeEditor clip={selected} fps={sequence.fps} selection={keySelection}
+      audio={!!selectedAudio} copy={setKeyCopy} clipboard={keyCopy} apply={updates=>applyKeys(selected,updates)}
+      close={()=>setKeySelection(undefined)}/>}
     {editDialog&&allClips.some(c=>c.id===editDialog.id)&&<PrecisionDialog request={editDialog} sequence={sequence} assets={assets}
       selection={activeSelectedSet} copied={copiedAttributes} takes={takes?.store} close={()=>setEditDialog(undefined)}
       apply={(q,expand)=>{if(commit(q,true)){setEditDialog(undefined);if(expand){setSessionPanel(undefined);setExpanded(true);}}}}/>}

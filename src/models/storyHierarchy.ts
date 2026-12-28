@@ -1,3 +1,4 @@
+import {automationSlice,audioSlice} from './automation';
 import { createLocalId as uid } from '../lib/localId';
 import type {
   ProductionAsset,
@@ -564,6 +565,7 @@ export function flattenHierarchy(
       const flatId = key(item.clip.id);
       const cloned: SequenceClip = {
         ...structuredClone(item.clip),
+        ...automationSlice(item.clip,trimHeadSec,trimHeadSec+visibleSec),
         id: flatId,
         ...(mute('V1') ? {muted:true} : {}),
         ...(projection ? {takePart:undefined} : {}),
@@ -598,6 +600,7 @@ export function flattenHierarchy(
       const speed = ov.speed ?? 1;
       outOverlays.push({
         ...structuredClone(ov),
+        ...automationSlice(ov,trimHeadSec,trimHeadSec+visibleSec),
         id: key(ov.id),
         ...(mute(videoTrackKey(overlayTrackIndex(ov))) ? {muted:true} : {}),
         ...(projection ? {takePart:undefined} : {}),
@@ -627,6 +630,7 @@ export function flattenHierarchy(
 
       outAudio.push({
         ...structuredClone(a),
+        ...audioSlice(a,seconds(trimHeadSamples),seconds(trimHeadSamples+visibleSamples)),
         id: key(a.id),
         muted: mute(audioTrackKey(a)) || a.muted,
         offset: seconds(destStartSample),

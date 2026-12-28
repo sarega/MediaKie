@@ -1,4 +1,4 @@
-import {audioSlice} from './automation';
+import {automationSlice,valueAt} from './automation';
 import {createLocalId} from '../lib/localId';
 import type {ClipTransitionType, ProductionAsset, ProductionSequence, SequenceAudio, SequenceClip, SequenceOverlay, SequenceTitle, TrackState, TransformKeyframe} from './assets';
 import {frameToTimecode, secondsToFrame, supportsDropFrame} from './timebase';
@@ -234,7 +234,7 @@ export function moveV1ClipToOverlay(sequence:ProductionSequence,clipId:string,ta
     ...base,
     offset:snappedOffset,
     track:targetTrack,
-    opacity:1,
+    opacity:clip.opacity??1,
   };
   const nextClips=sequence.clips.filter(c=>c.id!==clipId);
   // Anchor the successor at its old frame. Only the removed clip's non-overlapping span becomes empty.
@@ -279,7 +279,7 @@ export function moveOverlayClipToV1(sequence:ProductionSequence,overlayId:string
   const ov=(sequence.overlays||[]).find(c=>c.id===overlayId);
   if(!ov||ov.locked)return sequence;
   const fps=sequence.fps||24;
-  const {offset:_o,track:_tr,opacity:_op,...base}=ov;
+  const {offset:_o,track:_tr,...base}=ov;
   const nextClip:SequenceClip={...base};
   const nextClips=sequence.clips.map(c=>({...c}));
   const idx=Math.max(0,Math.min(nextClips.length,insertIndex));
@@ -452,20 +452,8 @@ export function clipMotionTransformAt(clip:SequenceClip,relativeTime:number,tota
 }
 export function clipTransformAt(clip:SequenceClip,relativeTime:number,totalDuration:number){
   if(!clip.keyframes?.length)return clipMotionTransformAt(clip,relativeTime,totalDuration);
-  const kfs=[...clip.keyframes].sort((a,b)=>a.time-b.time);
   const t=Math.max(0,Number.isFinite(relativeTime)?relativeTime:0);
-  if(t<=kfs[0].time+1e-6)return {scale:kfs[0].scale,x:kfs[0].x,y:kfs[0].y};
-  const last=kfs[kfs.length-1];
-  if(t>=last.time-1e-6)return {scale:last.scale,x:last.x,y:last.y};
-  for(let i=0;i<kfs.length-1;i++){
-    const a=kfs[i], b=kfs[i+1];
-    if(t>=a.time&&t<=b.time){
-      const span=b.time-a.time;
-      const p=span>1e-6?(t-a.time)/span:0;
-      return {scale:a.scale+(b.scale-a.scale)*p,x:a.x+(b.x-a.x)*p,y:a.y+(b.y-a.y)*p};
-    }
-  }
-  return {scale:last.scale,x:last.x,y:last.y};
+  return {scale:valueAt(clip,'scale',t),x:valueAt(clip,'x',t),y:valueAt(clip,'y',t)};
 }
 export function upsertTransformKeyframe(keyframes:TransformKeyframe[]|undefined,kf:TransformKeyframe,fps=24):TransformKeyframe[]{
   const qTime=Math.max(0,Math.round(kf.time*fps)/fps);
@@ -530,14 +518,7 @@ export function trimClip(clip:SequenceClip,edge:'start'|'end',value:number,sourc
   if(edge==='end')return {...clip,end:Math.min(sourceDuration,Math.max(clip.start+frame,snapped))};
   const start=Math.max(0,Math.min(Math.max(0,clip.end-frame),snapped));
   const shift=(start-clip.start)/clipSpeed(clip);
-  const result={...clip,...audioSlice(clip,shift),start};
-  if(clip.keyframes?.length&&shift){
-    const keys=clip.keyframes.filter(k=>k.time>=shift-1e-6).map(k=>({...k,time:Math.max(0,k.time-shift)}));
-    if(!keys.length||keys.length<clip.keyframes.length&&keys[0].time>1e-6)
-      keys.unshift({time:0,...clipTransformAt(clip,shift,clipDuration(clip,fps))});
-    result.keyframes=keys;
-  }
-  return result;
+  return {...clip,...automationSlice(clip,shift),start};
 }
 export function splitSequence(clips:SequenceClip[],playhead:number,fps:number) {
   const item=sequenceLayout(clips,fps).find(x=>playhead>x.offset+1e-6 && playhead<x.offset+x.duration-1e-6);
@@ -547,13 +528,8 @@ export function splitSequence(clips:SequenceClip[],playhead:number,fps:number) {
   const splitRel=Math.round((playhead-item.offset)*fps)/fps;
   return clips.flatMap(c=>{
     if(c.id!==item.clip.id)return [c];
-    let leftKfs=c.keyframes, rightKfs=c.keyframes;
-    if(c.keyframes?.length){
-      const mid=clipTransformAt(c,splitRel,item.duration);
-      leftKfs=upsertTransformKeyframe(c.keyframes.filter(k=>k.time<splitRel-1e-6),{time:splitRel,...mid},fps);
-      rightKfs=upsertTransformKeyframe(c.keyframes.filter(k=>k.time>splitRel+1e-6).map(k=>({...k,time:Math.max(0,k.time-splitRel)})),{time:0,...mid},fps);
-    }
-    return [{...c,...audioSlice(c,0,splitRel),end:at,fadeOut:undefined,keyframes:leftKfs},{...c,...audioSlice(c,splitRel),id:createLocalId(),start:at,offset:undefined,fadeIn:undefined,transitionIn:undefined,keyframes:rightKfs}];
+    return [{...c,...automationSlice(c,0,splitRel),end:at,fadeOut:undefined},
+      {...c,...automationSlice(c,splitRel),id:createLocalId(),start:at,offset:undefined,fadeIn:undefined,transitionIn:undefined}];
   });
 }
 
@@ -1148,10 +1124,7 @@ export function rippleTrimClipAtPlayhead(
   const trimmedClip: SequenceClip = {
     ...hit.clip,
     end: splitSource,
-    ...audioSlice(hit.clip,0,remainingSec),
-    ...(hit.clip.keyframes?.length
-      ? { keyframes: upsertTransformKeyframe(hit.clip.keyframes.filter(k=>k.time<remainingSec),{time:remainingSec,...clipTransformAt(hit.clip,remainingSec,hit.duration)},fps) }
-      : {}),
+    ...automationSlice(hit.clip,0,remainingSec),
   };
   const clipsWithTrim = sequence.clips.map((c, idx) => (idx === hitIdx ? trimmedClip : c));
   const closed = rippleCloseGap({ ...sequence, clips: clipsWithTrim }, qPlayhead, hit.offset + hit.duration);

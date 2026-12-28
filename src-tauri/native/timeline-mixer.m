@@ -1,3 +1,4 @@
+#import "automation.h"
 #import <AVFoundation/AVFoundation.h>
 #import <stdatomic.h>
 #import <math.h>
@@ -5,7 +6,7 @@
 // The source node renders at 48 kHz. Convert its host presentation timestamp
 // into item time so buffering, play/pause and seeks use the video clock.
 // Prepared off the render thread and immutable for the lifetime of a mix.
-typedef struct { int count; double time[100]; float value[100]; } Curve;
+typedef struct { int count; double time[100]; float value[100]; MKEasing easing[100]; } Curve;
 static BOOL loadCurve(Curve *curve,NSArray *keys,double low,double high){
     if(!keys)return YES;
     if(![keys isKindOfClass:NSArray.class]||keys.count>100)return NO;
@@ -14,6 +15,7 @@ static BOOL loadCurve(Curve *curve,NSArray *keys,double low,double high){
         double t=[key[@"time"] doubleValue]*48000,v=[key[@"value"] doubleValue];
         int i=curve->count;
         if(!isfinite(t)||t<0||(i&&t<=curve->time[i-1])||!isfinite(v)||v<low||v>high)return NO;
+        if(!mkReadEasing(key[@"curve"],&curve->easing[i]))return NO;
         curve->time[i]=t;curve->value[i]=v;curve->count++;
     }
     return YES;
@@ -27,7 +29,7 @@ static inline float curveAt(const Curve *c,int64_t t,float fallback){
         int mid=(lo+hi)/2;
         if(t<c->time[mid])hi=mid;else lo=mid;
     }
-    return c->value[lo]+(c->value[hi]-c->value[lo])*(t-c->time[lo])/(c->time[hi]-c->time[lo]);
+    return c->value[lo]+(c->value[hi]-c->value[lo])*mkEase(c->easing[lo],(t-c->time[lo])/(c->time[hi]-c->time[lo]));
 }
 typedef struct {
     Curve volume,pan;

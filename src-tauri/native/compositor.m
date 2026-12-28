@@ -1,3 +1,4 @@
+#import "automation.h"
 // AVFoundation owns the decode and render buffers. Only timing and edit commands
 // cross the WebView bridge. Core Image submits the layered image graph to Metal.
 #import <AppKit/AppKit.h>
@@ -198,7 +199,7 @@ static CIImage *guideTile(CIImage *canvas, CIImage *im, NSDictionary *style, CGR
     return [[[im imageByApplyingTransform:transform] imageByCroppingToRect:tile] imageByCompositingOverImage:canvas];
 }
 
-// Piecewise-linear keyframe interpolation matching providers/production-export.ts.
+// Legacy linear keyframe fallback. Authored channels below can have independent easing.
 static void evaluateTransform(NSDictionary *s, double elapsed, double duration, double *outScale, double *outX, double *outY) {
     double scale = [s[@"scale"] doubleValue];
     double x = [s[@"x"] doubleValue];
@@ -276,12 +277,27 @@ static CIImage *blendImage(CIImage *canvas, CIImage *im, NSDictionary *clip, NSD
     double scaleVal = 1.0, xPct = 0.0, yPct = 0.0;
     evaluateTransform(s, elapsed, duration, &scaleVal, &xPct, &yPct);
 
-    double k = fmin(w / sw, h / sh) * scaleVal;
-    double kx = [s[@"flipX"] boolValue] ? -k : k;
-    double ky = [s[@"flipY"] boolValue] ? -k : k;
-    CGAffineTransform transform = CGAffineTransformMake(kx, 0, 0, ky,
-        w * (0.5 + xPct / 100.0) - sw * kx / 2.0,
-        h * (0.5 - yPct / 100.0) - sh * ky / 2.0);
+    scaleVal=mkLane(s,@"scale",elapsed,scaleVal);
+    xPct=mkLane(s,@"x",elapsed,xPct);
+    yPct=mkLane(s,@"y",elapsed,yPct);
+    // User coordinates are Y down. Core Image uses Y up. Crop after fit, before flip and rotation.
+    double fit=fmin(w/sw,h/sh);
+    double ax=w*mkLane(s,@"anchorX",elapsed,0)/100, ay=-h*mkLane(s,@"anchorY",elapsed,0)/100;
+    double left=mkLane(s,@"cropLeft",elapsed,0),right=mkLane(s,@"cropRight",elapsed,0);
+    double top=mkLane(s,@"cropTop",elapsed,0),bottom=mkLane(s,@"cropBottom",elapsed,0);
+    if(left+right>=100||top+bottom>=100)return canvas;
+    if(left+right+top+bottom>0){
+        CGRect crop=CGRectMake(sw/2+w*(left/100-.5)/fit,sh/2+h*(bottom/100-.5)/fit,
+            w*(1-(left+right)/100)/fit,h*(1-(top+bottom)/100)/fit);
+        im=[im imageByCroppingToRect:crop];
+    }
+    double angle=-mkLane(s,@"rotation",elapsed,0)*M_PI/180;
+    double kx=fit*scaleVal*([s[@"flipX"] boolValue]?-1:1);
+    double ky=fit*scaleVal*([s[@"flipY"] boolValue]?-1:1);
+    CGAffineTransform transform=CGAffineTransformMakeTranslation(w*(.5+xPct/100)+ax,h*(.5-yPct/100)+ay);
+    transform=CGAffineTransformRotate(transform,angle);
+    transform=CGAffineTransformScale(transform,kx,ky);
+    transform=CGAffineTransformTranslate(transform,-sw/2-ax/fit,-sh/2-ay/fit);
     im = [im imageByApplyingTransform:transform];
 
     // Full color grading pipeline on Metal GPU matching src/models/colorPresets.ts
@@ -356,7 +372,7 @@ static CIImage *blendImage(CIImage *canvas, CIImage *im, NSDictionary *clip, NSD
     double incoming = mkFraction(elapsed, [s[@"incoming"] doubleValue]);
     double outgoing = mkFraction(remaining, [s[@"outgoing"] doubleValue]);
     double fade = mkFraction(elapsed, [s[@"fadeIn"] doubleValue]) * mkFraction(remaining, [s[@"fadeOut"] doubleValue]);
-    double alpha = [s[@"opacity"] doubleValue] * fade;
+    double alpha = mkLane(s,@"opacity",elapsed,[s[@"opacity"] doubleValue]) * fade;
 
     im = [im imageByCroppingToRect:frame];
     if (z == 0 && !isImage && ([s[@"incoming"] doubleValue] > 0 || [s[@"outgoing"] doubleValue] > 0)) {

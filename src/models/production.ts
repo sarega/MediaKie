@@ -1,5 +1,5 @@
 import type {SequenceAudio} from './assets';
-import {validAudioKeys} from './automation';
+import {validAudioKeys,validVisual,validCurve} from './automation';
 import {validSession,validPrompts} from './sessionValidation';
 import {validateStoryGraph} from './storyHierarchy';
 import {SUPPORTED_FPS} from './timebase';
@@ -195,10 +195,12 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
       if(c?.fadeIn!==undefined&&!validClipParameter(c.fadeIn,clipFadeRange))fail();
       if(c?.fadeOut!==undefined&&!validClipParameter(c.fadeOut,clipFadeRange))fail();
       if(c?.motion!==undefined&&(audio||!CLIP_MOTIONS.includes(c.motion)))fail();
-      if(!c||!validAudioKeys(c))fail();
+      if(!c||!validAudioKeys(c)||!validVisual(c,audio))fail();
       if(c?.keyframes!==undefined){
         if(audio||!Array.isArray(c.keyframes)||c.keyframes.length>100)fail();
         for(const kf of c.keyframes){
+          if(kf?.curves!==undefined&&(!kf.curves||Array.isArray(kf.curves)||typeof kf.curves!=='object'||
+            Object.keys(kf.curves).some(k=>!['scale','x','y'].includes(k))||!Object.values(kf.curves).every(validCurve)))fail();
           if(kf?.channels!==undefined&&(!Array.isArray(kf.channels)||!kf.channels.length||kf.channels.length>3||kf.channels.some((key:string)=>!['scale','x','y'].includes(key))))fail();
           if(!kf||typeof kf!=='object'||Array.isArray(kf)||!Number.isFinite(kf.time)||kf.time<0||kf.time>14400||!validClipParameter(kf.scale,clipScaleRange)||!validClipParameter(kf.x,clipPanRange)||!validClipParameter(kf.y,clipPanRange))fail();
         }

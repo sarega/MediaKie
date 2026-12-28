@@ -4,6 +4,7 @@ fn main() {
         println!("cargo:rerun-if-changed=native/reverse-scrub.h");
         println!("cargo:rerun-if-changed=native/reverse-scrub.m");
         println!("cargo:rerun-if-changed=native/compositor.m");
+        println!("cargo:rerun-if-changed=native/automation.h");
         println!("cargo:rerun-if-changed=native/timeline-mixer.m");
         cc::Build::new()
             .file("native/timeline-mixer.m")

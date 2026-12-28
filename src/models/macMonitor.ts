@@ -1,3 +1,4 @@
+import {needsGeometry,nativeLanes} from './geometry';
 import {needsConform} from './timelineClock';
 export type MonitorPosition = {
   time: number;
@@ -53,7 +54,7 @@ function basicSegments(layers: PlaybackLayer[], fps: number) {
       (clip.scale ?? 1) !== 1 ||
       (clip.speed ?? 1) !== 1 ||
       hasClipColor(clip.color) ||
-      clip.keyframes?.length ||
+      clip.keyframes?.length || needsGeometry(clip) ||
       (clip.motion && clip.motion !== 'none')
     )
       return null;
@@ -144,6 +145,7 @@ export function nativeSegments(layers: PlaybackLayer[], fps: number, ratio: stri
       blur: c.blur,
       motion: clip.motion ?? 'none',
       ...(keyframes ? { keyframes } : {}),
+      ...nativeLanes(clip),
     };
     clips.push({ url: source.url, start: isImage ? 0 : clip.start, duration: end - at, offset: at, audible: !isImage && volume > 0, style });
   }

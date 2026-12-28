@@ -1,3 +1,4 @@
+import {extraLanes} from './automation';
 import type {ProductionAsset,ProductionSequence,SequenceClip,SequenceOverlay,SequenceAudio,SourceClock} from './assets';
 import {audioTrackIndex,clipDuration,clipSpeed,isTrackLocked,overlayTrackIndex,sequenceLayout,trimClip,videoTrackKey} from './sequence';
 import {newBundle} from './sessionCommands';
@@ -45,12 +46,13 @@ function copyFields(source:Clip,target:Clip,fields:Attribute[],fps:number,stretc
   if(fields.includes('Transform')&&!onlyAudio){
     const {scale,x,y,flipX,flipY}=source;
     Object.assign(result,{scale,x,y,flipX,flipY});
-    if('offset' in target&&'opacity' in from)result.opacity=from.opacity;
+    for(const k of extraLanes)result[k]=from[k];
   }
   if(fields.includes('Color')&&!onlyAudio)result.color=source.color;
   if(fields.includes('Animation')&&!onlyAudio){
     result.keyframes=retime(source.keyframes);
     result.motion=source.motion;
+    result.visualKeys=source.visualKeys&&Object.fromEntries(Object.entries(source.visualKeys).map(([k,v])=>[k,retime(v)]));
   }
   if(fields.includes('Audio')){
     const {volume,muted,audioPan,pitchSemitones,fadeIn,fadeOut}=source;

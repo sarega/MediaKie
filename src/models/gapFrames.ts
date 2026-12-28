@@ -1,10 +1,11 @@
+import {geometryAt, type FrameGeometry} from './geometry';
 import type {ProductionSequence,ProductionAsset,ClipColor,SequenceClip} from './assets';
 import {clipTransformAt,clipDuration,clipSourceTime,sequenceLayout} from './sequence';
 import {mergeClipColors,activeAdjustmentsAt} from './colorPresets';
 import {compSequence} from './takeStack';
 import {shotSequence} from './soundPlan';
 
-export interface GapFrame {
+export interface GapFrame extends Partial<FrameGeometry> {
   url:string; time:number; scale:number; x:number; y:number; flipX:boolean; flipY:boolean;
   ratio:ProductionSequence['ratio'];resolution:ProductionSequence['resolution'];color?:ClipColor;
 }
@@ -20,7 +21,7 @@ export function gapFrame(q:ProductionSequence,assets:ProductionAsset[],clip:Sequ
   if(!asset)throw Error('Missing picture asset');
   const t=Math.max(0,rel-item.offset);
   const {scale,x,y}=clipTransformAt(c,t,item.duration);
-  return {url:asset.url,time:asset.kind==='image'?0:clipSourceTime(c,t,q.fps),
+  return {...geometryAt(c,t),url:asset.url,time:asset.kind==='image'?0:clipSourceTime(c,t,q.fps),
     scale:Math.min(3,Math.max(.25,scale*(c.keyframes?.length?1:scales[c.id]??1))),
     x,y,flipX:!!c.flipX,flipY:!!c.flipY,ratio:q.ratio,resolution:q.resolution,
     color:mergeClipColors(c.color,activeAdjustmentsAt(q.adjustments,offset+rel))};

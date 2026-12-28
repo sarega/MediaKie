@@ -80,7 +80,7 @@ export function projectSession(q: ProductionSequence, monitor: Monitor = 'final'
   // Keep disabled spans on the edit clock. Suppress bundled sound before expanding the session.
   if(q.clips.some(c=>c.disabled)||q.overlays?.some(c=>c.disabled)||q.audio.some(c=>c.disabled)){
     q={...q,clips:q.clips.map(c=>c.disabled?{...c,muted:true,bundle:undefined}:c),
-      overlays:q.overlays?.map(c=>c.disabled?{...c,muted:true,opacity:0,bundle:undefined}:c),
+      overlays:q.overlays?.map(c=>c.disabled?{...c,muted:true,opacity:0,visualKeys:undefined,bundle:undefined}:c),
       audio:q.audio.map(c=>c.disabled?{...c,muted:true}:c)};
   }
   if (!q.session && !q.audio.some((a) => a.cue) && !q.clips.some((c) => c.bundle) && !q.overlays?.some((c) => c.bundle))

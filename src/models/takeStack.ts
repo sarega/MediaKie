@@ -1,4 +1,4 @@
-import {audioSlice} from './automation';
+import {audioSlice,automationSlice} from './automation';
 import type { ProductionAsset, ProductionSequence, SequenceClip } from './assets';
 import { overlayTrackIndex, videoTrackKey, clipDuration, clipSpeed, clipTransformAt, sequenceLayout, upsertTransformKeyframe } from './sequence';
 import {mappedWindow, projectSession } from './sessionPlayback';
@@ -139,8 +139,9 @@ function expand<T extends SequenceClip>(clip: T, fps: number, overlay: boolean):
     );
     const from = cursor / fps,
       to = until / fps;
-    let keyframes = clip.keyframes;
-    if ((cursor || until < total) && (keyframes?.length || (clip.motion && clip.motion !== 'none'))) {
+    const sliced=(cursor||until<total)?automationSlice(clip,from,to):{};
+    let keyframes=sliced.keyframes??clip.keyframes;
+    if ((cursor || until < total) && !keyframes?.length && clip.motion && clip.motion!=='none') {
       const cutKeys = (keyframes ?? [])
         .filter((k) => k.time > from && k.time < to)
         .map((k) => ({ ...k, time: k.time - from }));
@@ -151,7 +152,7 @@ function expand<T extends SequenceClip>(clip: T, fps: number, overlay: boolean):
       clip.upscale?.status === 'approved' && clip.upscale.originalAssetId === s.assetId ? clip.assetId : s.assetId;
     out.push({
       ...clip,
-      ...audioSlice(clip,from,to),
+      ...sliced,
       takeStack: undefined,
       takePart: { clipId: clip.id, frames: until - cursor, fullFrames: total },
       id: cursor ? clip.id.slice(0, 80) + '-seg-' + cursor : clip.id,

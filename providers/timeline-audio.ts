@@ -1,5 +1,5 @@
 import type {SequenceClip} from '../src/models/assets';
-import type {Point} from '../src/models/automation';
+import {envelope} from './automation-expression';
 import path from 'node:path';
 import type {ProductionSequence, SequenceAudio, AudioEqPreset} from '../src/models/assets';
 import {clipSpeed} from '../src/models/sequence';
@@ -14,14 +14,6 @@ const delay=(offset:number)=>offset>0?`,adelay=${Math.round(offset*48000)}S:all=
 export function panFilter(value=0){
   const p=value/100;
   return p?`,aformat=channel_layouts=stereo,pan=stereo|c0=${1-Math.max(p,0)}*c0|c1=${1+Math.min(p,0)}*c1`:'';
-}
-// Each ramp contributes its signed delta, clamped before and after its interval.
-function envelope(keys:Point[]|undefined,base:number){
-  if(!keys?.length)return String(base);
-  return '('+keys[0].value+keys.slice(1).map((p,i)=>{
-    const prev=keys[i];
-    return '+('+ (p.value-prev.value) +')*clip((t-'+prev.time+')/'+(p.time-prev.time)+',0,1)';
-  }).join('')+')';
 }
 export function audioGain(c:Pick<SequenceClip,'volumeKeys'|'panKeys'|'audioPan'>,volume:number){
   if(!c.volumeKeys?.length&&!c.panKeys?.length)return 'volume='+volume+panFilter(c.audioPan);

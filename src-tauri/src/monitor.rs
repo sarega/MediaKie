@@ -6,6 +6,24 @@ use std::{
     sync::Mutex,
 };
 
+fn valid_lane(keys: &Value, min: f64, max: f64) -> bool {
+    let Some(arr) = keys.as_array() else {return false};
+    let mut last = -1.;
+    arr.len() <= 100 && arr.iter().all(|key| {
+        let Some(time) = key["time"].as_f64() else {return false};
+        if time <= last || !(0.0..=14400.0).contains(&time)
+            || !key["value"].as_f64().is_some_and(|v| (min..=max).contains(&v)) {return false}
+        last = time;
+        match key.get("curve") {
+            None => true,
+            Some(Value::String(v)) => matches!(v.as_str(), "Linear" | "Ease In" | "Ease Out" | "Ease In-Out" | "Hold"),
+            Some(Value::Array(v)) => v.len()==4 && v.iter().all(|n|n.as_f64().is_some_and(|x|(0.0..=1.0).contains(&x)))
+                && v[0].as_f64()<=v[2].as_f64() && v[1].as_f64()<=v[3].as_f64(),
+            _ => false,
+        }
+    })
+}
+
 pub struct Surface {
     pub data: PathBuf,
     pub audio_cache: PathBuf,
@@ -57,6 +75,20 @@ fn validate_style(style: &Value) -> Result<(), String> {
             Some("none" | "zoom-in" | "zoom-out" | "pan-left" | "pan-right")
         ) {
             return Err("Invalid motion preset".into());
+        }
+    }
+    if let Some(lanes) = style.get("lanes") {
+        for (name, keys) in lanes.as_object().ok_or("Invalid automation")? {
+            let (lo,hi)=match name.as_str() {
+                "scale" => (0.25,3.),
+                "x"|"y" => (-100.,100.),
+                "rotation" => (-3600.,3600.),
+                "opacity" => (0.,1.),
+                "anchorX"|"anchorY" => (-50.,50.),
+                "cropTop"|"cropBottom"|"cropLeft"|"cropRight" => (0.,100.),
+                _ => return Err("Unsupported automation lane".into()),
+            };
+            if !valid_lane(keys, lo, hi) {return Err("Invalid visual automation".into());}
         }
     }
     if let Some(kfs) = style.get("keyframes") {
@@ -276,7 +308,8 @@ pub fn monitor(
                         "incoming":stem["incoming"],"outgoing":stem["outgoing"],"bus":stem["bus"]});
                     for lane in ["volumeKeys", "panKeys"] {
                         if let Some(keys) = stem.get(lane) {
-                            if !keys.as_array().is_some_and(|v| v.len() <= 100) {
+                            let (lo,hi) = if lane=="volumeKeys" {(0.,2.)} else {(-100.,100.)};
+                            if !valid_lane(keys,lo,hi) {
                                 return Err("Invalid audio automation".into());
                             }
                             entry[lane] = keys.clone();

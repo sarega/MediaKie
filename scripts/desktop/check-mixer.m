@@ -3,6 +3,22 @@
 #include <assert.h>
 int main(void){
     @autoreleasepool {
+        NSString *fixture=NSProcessInfo.processInfo.environment[@"MK_CURVE_FIXTURE"];
+        if(fixture){
+            NSArray *spec=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:fixture] options:0 error:NULL];
+            assert(spec.count==7);
+            for(NSDictionary *row in spec){
+                NSArray *keys=@[@{@"time":@0,@"value":@0,@"curve":row[@"curve"]},@{@"time":@1,@"value":@1}];
+                NSDictionary *style=@{@"lanes":@{@"opacity":keys}};
+                Curve curve={0};assert(loadCurve(&curve,keys,0,1));
+                for(int i=0;i<5;i++){
+                    double expected=[row[@"samples"][i] doubleValue];
+                    assert(fabs(curveAt(&curve,12000*i,0)-expected)<1e-6);
+                    assert(fabs(mkLane(style,@"opacity",i*.25,0)-expected)<1e-6);
+                }
+            }
+            printf("Native video and audio automation match 35 TypeScript samples.\n");
+        }
         static int16_t samples[48000*2];
         static float left[48000],right[48000];
         for(int i=0;i<96000;i++)samples[i]=8192;

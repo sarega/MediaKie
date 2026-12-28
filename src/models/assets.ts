@@ -1,3 +1,4 @@
+import type {Axis,Curve,ExtraLane,Point} from './automation';
 import {referenceIds, type ShootingPlan} from './shooting';
 import {contentIds, sessionAssetIds, type SceneSession, type ShotBundle, type AudioCue, type Department} from './productionSession';
 import type {SequenceFps} from './timebase';
@@ -108,6 +109,7 @@ export interface SequenceAudioMix {
   normalizeLoudness?: boolean;
 }
 export interface TransformKeyframe {
+  curves?: Partial<Record<Axis,Curve>>;
   channels?: ('scale'|'x'|'y')[];
   time: number;
   scale: number;
@@ -125,7 +127,8 @@ export interface ClipUpscaleInfo {
 }
 /** Map source seconds onto a new shot without changing the original Bundle or Comp. */
 export interface SourceClock {start:number; end:number; speed:number; anchor:number}
-export interface SequenceClip {
+export interface SequenceClip extends Partial<Record<ExtraLane,number>> {
+  visualKeys?:Partial<Record<ExtraLane,Point[]>>;
   cameraAudio?:SourceClock & {assetId:string; takeStack?:import('./takeStack').Stack};
   bundleClock?:SourceClock;
   bundle?:ShotBundle;
@@ -133,8 +136,8 @@ export interface SequenceClip {
   /** Playback copy only. Duration after mapping cuts onto the output frame grid. */
   takePart?:{clipId:string;frames:number;fullFrames:number};
   disabled?:boolean;
-  volumeKeys?:{time:number;value:number}[];
-  panKeys?:{time:number;value:number}[];
+  volumeKeys?:Point[];
+  panKeys?:Point[];
   audioPan?:number; pitchSemitones?:number; id: string; assetId: string; start: number; end: number; offset?: number; volume: number; shotId?: string; locked?: boolean; groupId?: string; matchPrevious?: boolean; gapBridge?: boolean; speed?: number; flipX?: boolean; flipY?: boolean; muted?: boolean; scale?: number; x?: number; y?: number; fadeIn?: number; fadeOut?: number; transitionIn?: ClipTransition; color?: ClipColor; motion?: ClipMotionType; keyframes?: TransformKeyframe[]; upscale?: ClipUpscaleInfo;}
 export interface SequenceOverlay extends SequenceClip {offset: number; track?: number; opacity?: number;}
 export interface SequenceAudio extends SequenceClip {
