@@ -364,8 +364,8 @@ static CIImage *blendImage(CIImage *canvas, CIImage *im, NSDictionary *clip, NSD
         im = [noise imageByCompositingOverImage:[im imageByCroppingToRect:frame]];
     }
 
-    // Preserve alpha on overlays (z != 0) and still images; only letterbox-fill
-    // opaque black on V1 base clips during transitions where incoming/outgoing blend.
+    // Dissolves blend straight over the lower video track, including cropped
+    // and transformed areas. Other transition effects use the opaque V1 frame.
     double z = [s[@"z"] doubleValue];
     BOOL isImage = [s[@"image"] boolValue];
     double remaining = duration - elapsed;
@@ -375,7 +375,9 @@ static CIImage *blendImage(CIImage *canvas, CIImage *im, NSDictionary *clip, NSD
     double alpha = mkLane(s,@"opacity",elapsed,[s[@"opacity"] doubleValue]) * fade;
 
     im = [im imageByCroppingToRect:frame];
-    if (z == 0 && !isImage && ([s[@"incoming"] doubleValue] > 0 || [s[@"outgoing"] doubleValue] > 0)) {
+    if (z == 0 && !isImage &&
+        (([s[@"incoming"] doubleValue] > 0 && ![s[@"transition"] isEqual:@"crossfade"]) ||
+         ([s[@"outgoing"] doubleValue] > 0 && ![s[@"outType"] isEqual:@"crossfade"]))) {
         CIImage *black = [[CIImage imageWithColor:CIColor.blackColor] imageByCroppingToRect:frame];
         im = [im imageByCompositingOverImage:black];
     }

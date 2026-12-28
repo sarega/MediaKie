@@ -7,6 +7,7 @@ import {promisify} from 'node:util';
 import {installProductionExport} from '../providers/production-export';
 import {emptyStudio,type ProductionLibrary} from '../src/models/assets';
 import {previewRecipe,previewRecipeSignature,sequencePreviewProtocol,previewContractError} from '../src/models/sequencePreview';
+import {previewStageKeys} from '../providers/preview-stages';
 import {previewRanges} from '../providers/preview-ranges';
 import {createPreviewClipCache} from '../providers/preview-cache';
 
@@ -44,6 +45,11 @@ try{
  const keys=(q:ProductionLibrary['studio']['sequence'],scales=[1,1],black='black')=>previewRanges(q,{black,white:'white'},scales,640,360).map(r=>r.key);
  const diff=(a:string[],b:string[])=>a.flatMap((key,i)=>key===b[i]?[]:[i]);
  const baseline=keys(sample);
+ const mixed={...sample,trackStates:{V1:{fader:.25,pan:-12}},clips:sample.clips.map(c=>({...c,pitchSemitones:2,volumeKeys:[{time:.5,value:1}],clipGainDb:-2}))};
+ const stageKeys=(q:typeof sample)=>previewStageKeys('fixture',q,{black:'black',white:'white'},360,[1,1]);
+ assert.equal(stageKeys(mixed).composite,stageKeys(sample).composite);
+ assert.notEqual(stageKeys(mixed).audio,stageKeys(sample).audio);
+ assert.deepEqual(keys(mixed),baseline,'Fader, gain, pan, pitch and automation reuse rendered picture ranges.');
  assert.deepEqual(diff(baseline,keys({...sample,titles:[{...sample.titles[0],offset:4}]})),[1,4]);
  assert.deepEqual(diff(baseline,keys(sample,[1,1.01])),[3,4,5],'Auto Match scale changes the dependent clip');
  assert.deepEqual(diff(baseline,keys(sample,[1,1],'replacement')),[0,1,2]);

@@ -1,3 +1,4 @@
+import {cameraWindow} from './audioEdit';
 import {fpsExact} from './timebase';
 import type {ProductionAsset, ProductionSequence, SequenceClip, SequenceOverlay} from './assets';
 import type {ShootingTakeStore} from './shootingTakes';
@@ -116,7 +117,7 @@ export function chooseTakes(q:ProductionSequence,id:string,pick:Choice,rows:Take
   return next;
 }
 export function sourceLabel(clip:SequenceClip,rows:TakeRow[],sound=false){
-  const source=sound&&clip.cameraAudio?clip.cameraAudio:clip;
+  const source=sound?cameraWindow(clip):clip;
   const stack=source.takeStack;
   if(!stack)return rows.find(r=>r.asset.id===source.assetId)?.asset.name??source.assetId;
   const sourceStart=source.start,sourceEnd=source.end;

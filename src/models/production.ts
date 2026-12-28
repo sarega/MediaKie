@@ -1,3 +1,4 @@
+import {validSound,routes,validateSoundSlots,soundSlots} from './audioEdit';
 import {emptyStudio,type SequenceAudio} from './assets';
 import {validAudioKeys,validVisual,validCurve} from './automation';
 import {validSession,validPrompts} from './sessionValidation';
@@ -176,6 +177,7 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
     if (overlay && q.overlays !== undefined && (!Array.isArray(q.overlays) || q.overlays.length > 500)) fail();
     if (new Set(clips.map(c => c.id)).size !== clips.length) fail();
     for (const c of clips) {
+      if(!c||!validSound(c))fail();
       if(c?.takePart!==undefined&&(!c.takePart||audio||c.takeStack||!validTakeId(c.takePart.clipId)||!validFrame(c.takePart.frames)||!c.takePart.frames||
         !validFrame(c.takePart.fullFrames)||c.takePart.fullFrames<c.takePart.frames||c.takePart.fullFrames>14400*q.fps/clipSpeedRange.min||
         Math.abs((c.end-c.start)*q.fps/(c.speed??1)-c.takePart.frames)>1.01))fail();
@@ -272,6 +274,12 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
     }
   }
   if(q.trackStates!==undefined&&(!q.trackStates||typeof q.trackStates!=='object'||Array.isArray(q.trackStates)||Object.keys(q.trackStates).length>40||Object.entries(q.trackStates).some(([k,v])=>!text(k,20)||!v||typeof v!=='object'||Array.isArray(v)||(v.muted!==undefined&&typeof v.muted!=='boolean')||(v.solo!==undefined&&typeof v.solo!=='boolean')||(v.locked!==undefined&&typeof v.locked!=='boolean')||(v.label!==undefined&&!text(v.label,100)))))fail();
+  for(const [key,v] of Object.entries(q.trackStates??{})){
+    if((v.fader!==undefined&&(!Number.isFinite(v.fader)||v.fader<0||v.fader>2))||
+      (v.pan!==undefined&&(!Number.isFinite(v.pan)||Math.abs(v.pan)>100))||
+      (v.department!==undefined&&(!/^A[1-9][0-9]?$/.test(key)||!routes.includes(v.department))))fail();
+  }
+  if([...q.clips,...(q.overlays??[]),...q.audio].some(c=>c.audioEdges||c.audioJoin))validateSoundSlots(soundSlots(q),assets);
   if(q.titles!==undefined){
     const hex=/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
     if(!Array.isArray(q.titles)||q.titles.length>300||new Set(q.titles.map(t=>t?.id)).size!==q.titles.length)fail();

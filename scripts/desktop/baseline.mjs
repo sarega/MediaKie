@@ -524,7 +524,7 @@ try {
         resources.at(-1).elapsedMs-resources[0].elapsedMs<1740000 || !resources.some(row=>row.systemGpuInUseBytes!==null)))
       throw Error('30 minute endurance drift or resource observations outside target');
     if (mix) {
-      const counts = { opacity: 7, transform: 3, 'speed-gap': 8, crossfade: 6, wipe: 6, fadeblack: 7, color: 3 };
+      const counts = { affine:7, lower:6, lowerFade:7, lowerCrop:7, opacity: 7, transform: 3, 'speed-gap': 8, crossfade: 6, wipe: 6, fadeblack: 7, color: 3 };
       for (const [name, n] of Object.entries(counts)) {
         const row = data.summary[name];
         // Compare like-for-like AVFoundation output, retaining the WebKit center and edge checks.

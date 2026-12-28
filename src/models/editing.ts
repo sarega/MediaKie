@@ -56,7 +56,7 @@ function copyFields(source:Clip,target:Clip,fields:Attribute[],fps:number,stretc
   }
   if(fields.includes('Audio')){
     const {volume,muted,audioPan,pitchSemitones,fadeIn,fadeOut}=source;
-    Object.assign(result,{volume,muted:onlyAudio?!!muted:muted,audioPan,pitchSemitones,fadeIn,fadeOut,
+    Object.assign(result,{volume,clipGainDb:source.clipGainDb,muted:onlyAudio?!!muted:muted,audioPan,pitchSemitones,fadeIn,fadeOut,
       volumeKeys:retime(source.volumeKeys),panKeys:retime(source.panKeys)});
     if(onlyAudio)result.eqPreset=from.eqPreset;
   }

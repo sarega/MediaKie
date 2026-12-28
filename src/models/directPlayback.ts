@@ -1,8 +1,8 @@
 import type { ProductionAsset, ProductionSequence, SequenceClip } from './assets';
+import {audioTrackKey} from './sessionPlayback';
 import { activeAdjustmentsAt, mergeClipColors } from './colorPresets';
 import {
-  audioTrackIndex,
-  clipDuration,
+  audioDuration,clipDuration,
   isTrackAudible,
   overlayTrackIndex,
   sequenceLayout,
@@ -47,6 +47,8 @@ export function directPlaybackPlan(q: ProductionSequence, assets: ProductionAsse
     }
 
     if (!retainSilent && (clip.color?.grain || clip.color?.vignette || clip.color?.sharpen)) fallback = 'Detailed color effects';
+    if(!retainSilent&&(clip.clipGainDb||clip.mixRamps?.length||clip.submix||q.trackStates?.[key]?.pan||
+        (q.trackStates?.[key]?.fader??1)!==1))fallback='Track mix';
     if (!retainSilent && (clip.volumeKeys?.length||clip.panKeys?.length)) fallback='Audio automation';
     if (!retainSilent && clip.volume > 1 && !clip.muted && isTrackAudible(key, q.trackStates)) fallback = 'Audio boost';
     const minRate = retainSilent ? 0.1 : 0.25;
@@ -106,11 +108,15 @@ export function directPlaybackPlan(q: ProductionSequence, assets: ProductionAsse
     );
   }
   for (const c of q.audio) {
-    const key = 'A' + (audioTrackIndex(c) + 1);
+    const key = audioTrackKey(c);
+    if(c.audioPart?.embedded){
+      if(!retainSilent&&!c.muted&&isTrackAudible(key,q.trackStates))fallback='Independent camera audio';
+      continue;
+    }
     if (!retainSilent && (c.muted || !isTrackAudible(key, q.trackStates))) continue;
     if (!retainSilent && c.eqPreset && c.eqPreset !== 'flat') fallback = 'Audio EQ';
     if (!retainSilent && (c.pitchSemitones ?? 0) !== 0) fallback = 'Audio pitch';
-    add(c, c.offset, clipDuration(c, q.fps), key, 0);
+    add(c, c.offset, audioDuration(c), key, 0);
   }
   if (!retainSilent && q.titles?.length) fallback = 'Titles';
   if (!retainSilent && (q.audioMix?.duckMusicUnderVoice || q.audioMix?.normalizeLoudness)) fallback = 'Master mix';

@@ -4,6 +4,7 @@ import {ProductionStudio} from '../src/components/ProductionStudio';
 import {emptyStudio,type ProductionLibrary} from '../src/models/assets';
 import {validateStudio} from '../src/models/production';
 import {previewRecipeSignature,sequencePreviewProtocol} from '../src/models/sequencePreview';
+import {attributes,replaceClip} from '../src/models/editing';
 import {editingFixture} from './editing-fixture';
 
 declare const SEQUENCE_PREVIEW_URL:string;
@@ -18,6 +19,17 @@ window.addEventListener('error',e=>{failure=e.error?.stack??e.message;});
 globalThis.fetch=async (url,init)=>{
   const path=String(url);
   if(path.endsWith('/preview-capabilities'))return Response.json({previewProtocol:sequencePreviewProtocol});
+  if(path.endsWith('/waveform')){
+    const {start}=JSON.parse(String(init.body));
+    const peaks=Array.from({length:6000},(_,i)=>Math.abs(Math.sin(.007*i))*(.04+Math.abs(Math.sin(.21*i))*.1));
+    return Response.json({start,step:.002,peaks});
+  }
+  if(path.endsWith('/meters')){
+    const {range,sequence}=JSON.parse(String(init.body));
+    if(!sequence?.trackStates?.A1?.department)throw Error('Missing route');
+    const pair={lufs:-17.1,peak:-2.1};
+    return Response.json({from:range?.from??0,to:range?.to??480000,ducked:true,strips:{A1:pair,V1:pair,Master:pair}});
+  }
   if(path.endsWith('/gap-frame')){
     const frame=JSON.parse(String(init.body));
     const canvas=document.createElement('canvas');canvas.width=160;canvas.height=90;
@@ -256,6 +268,10 @@ async function run(){
   await until(()=>before===JSON.stringify(edited()),'Undo audition');
   key('z',{metaKey:true,shiftKey:true});
   await until(()=>edited().takeStack?.ratings?.length===2,'Redo audition');
+  await click('Sound edit');
+  await until(()=>get('[data-testid="sound-source"]')?.textContent.includes('Take 5'),'Sound inspector follows the audio take');
+  await until(()=>get('[data-testid="sound-lane"]')?.textContent.includes(assets.find(a=>a.id==='B6').name),'Waveform label follows the audio take');
+  (get('[data-testid="sound-edit-panel"] button') as HTMLButtonElement).click();await tick();
   if(failure)throw Error(failure);
   const originalLayer={id:'alternate',assetId:'B5',offset:3.5,start:.25,end:1.25,volume:.6,track:0,disabled:true,x:7};
   data={...data,revision:data.revision+1,studio:{...data.studio,sequence:{...data.studio.sequence,overlays:[originalLayer]}}};
@@ -273,6 +289,98 @@ async function run(){
   if(JSON.stringify(data.studio.sequence.overlays[0])!==JSON.stringify(originalLayer))throw Error('Layer settings lost');
   key('z',{metaKey:true});await until(()=>!overlay(),'Unstack undo');
   if(failure)throw Error(failure);
+  await until(()=>!!edited().stackOrigin,'Wait for stack undo save');
+  data={...data,revision:data.revision+1,studio:{...emptyStudio(),sequence:q}};
+  const boot=(id:string)=>root.render(<div key={id} style={{height:'100%'}}><ProductionStudio active editOnly projectId="editing-sound-test" logs={[]} onGenerate={async()=>{throw Error('Unexpected generation');}}/></div>);
+  boot('wave-test');await tick(160);
+  await until(()=>clip(2),'Reload for sound');
+  clip().click();await tick();
+  change('Timeline playhead','4');await tick();
+  const oldLeft=getX();
+  const num=async(label:string,n:number)=>{
+    const field=get('[aria-label="'+label+'"]') as HTMLInputElement;
+    if(!field)throw Error('Missing number '+label);
+    field.focus();await tick();
+    if(key('Delete',{},field)||key('v',{},field))throw Error('Shortcut in numeric field');
+    change(label,String(n));await tick();field.blur();await tick();
+  };
+  await click('Sound edit');
+  const wave=get('[data-testid="sound-lane"]');
+  await until(()=>wave?.querySelectorAll('canvas').length>=4,'Camera + cue waveforms');
+  const x0=clip().getBoundingClientRect().left,w=clip().getBoundingClientRect().width;
+  wave.setPointerCapture=()=>{};
+  async function pointer(name:string,dx=0,dy=0,shiftKey=false){
+    const handle=get('[aria-label="'+name+'"]');
+    if(!handle)throw Error('Missing handle '+name);
+    const rect=handle.getBoundingClientRect();
+    for(const [target,type,n] of [[handle,'pointerdown',0],[wave,'pointermove',1],[wave,'pointerup',1]] as const){
+      target.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:11,clientX:rect.left+8+n*dx,clientY:rect.top+8+n*dy,shiftKey}));await tick();
+    }
+  }
+  await num('Sound head frames',-6);
+  await until(()=>edited().audioEdges?.head===-6,'J-cut numeric');
+  if(data.studio.sequence.clips[0].audioEdges?.tail!==-6)throw Error('Missed paired cut');
+  await pointer('Drag sound end',w/8);
+  await until(()=>edited().audioEdges?.tail===6,'L-cut drag');
+  await pointer('Drag start crossfade',w/16);
+  await until(()=>edited().audioJoin?.frames===6,'Crossfade drag');
+  change('Crossfade shape','Linear');await tick();
+  await num('Clip gain dB',-4.5);
+  await until(()=>edited().audioJoin?.curve==='Linear'&&edited().clipGainDb===-4.5,'Gain + Linear');
+  const addPoint=async(fraction:number,y:number)=>{
+    const point={bubbles:true,clientX:x0+w*fraction,clientY:wave.getBoundingClientRect().top+y};
+    wave.dispatchEvent(new PointerEvent('pointerdown',point));
+    wave.dispatchEvent(new MouseEvent('dblclick',point));
+    await tick();
+  };
+  await addPoint(.25,70);await addPoint(.75,60);
+  await until(()=>edited().volumeKeys?.length===2,'Two points');
+  const oldKeys=edited().volumeKeys;
+  await pointer('Volume point 1',0,0,true);
+  await pointer('Volume point 1',w/12,-7);
+  await until(()=>edited().volumeKeys?.[1].value>oldKeys[1].value,'Multi-point drag');
+  for(const i of [0,1])if(Math.round(24*(edited().volumeKeys[i].time-oldKeys[i].time))!==4)throw Error('Key shift drift');
+  if(getX()!==oldLeft||playTime()!==4)throw Error('Waveform moved picture');
+  await tick(200);
+  const firstKey=get('[aria-label="Volume point 1"]');
+  key('Delete',{},firstKey);
+  await until(()=>!edited().volumeKeys&&clip(2),'Key delete without deleting clip');
+  key('z',{metaKey:true});
+  await until(()=>edited().volumeKeys?.length===2,'Undo point delete');
+  await click('Resync');await until(()=>!edited().audioEdges&&!edited().audioJoin,'Resync');
+  key('z',{metaKey:true});await until(()=>edited().audioJoin?.frames===6,'Undo resync');
+  await click('Close sound edit');
+  await click('Mixer');
+  change('A1 routing','Ambience');await tick();
+  change('V1 fader','77');await tick();
+  await num('V1 pan value',-12);
+  await click('Mute A1');await click('Solo V1');
+  await until(()=>data.studio.sequence.trackStates?.A1?.muted&&data.studio.sequence.trackStates?.V1?.solo,'Strip mute/solo');
+  if(data.studio.sequence.trackStates.V1.pan!==-12||data.studio.sequence.trackStates.V1.fader!==.77)throw Error('Strip controls lost');
+  await click('Measure full mix');
+  await until(()=>get('[data-testid="levels-Master"]')?.innerText.includes('-17.1'),'Mixer scan');
+  await tick(300);
+  await click('Solo V1');await until(()=>!get('[data-testid="levels-Master"]'),'Outdated readings');
+  await click('Mute A1');
+  await until(()=>!data.studio.sequence.trackStates.A1.muted,'Unmute');
+  await click('Close mixer');
+  boot('wave-restore');await tick(200);await until(()=>clip(2),'Reload audio');
+  clip().click();await tick();await click('Sound edit');
+  await until(()=>get('[aria-label="Volume point 2"]')&&(get('[aria-label="Crossfade frames"]') as HTMLInputElement)?.value==='6','Restore saved audio');
+  await click('Mixer');await tick();
+  if((get('[aria-label="A1 routing"]') as HTMLSelectElement)?.value!=='Ambience')throw Error('A1 routing lost');
+  const still=replaceClip(q,'B',assets.find(a=>a.id==='ref')!,assets,{mode:'From Start',keep:attributes,pictureOnly:true}).sequence;
+  data={...data,revision:data.revision+1,studio:{...emptyStudio(),sequence:still}};
+  boot('still-camera');await tick(180);await until(()=>clip(2),'Replace with a still picture only');
+  clip().click();await tick();await click('Sound edit');
+  const cameraName=assets.find(a=>a.id==='B')!.name;
+  await until(()=>get('[data-testid="sound-source"]')?.textContent.includes(cameraName)&&
+    get('[data-testid="sound-lane"]')?.querySelectorAll('canvas').length>=4,'Still over original camera sound');
+  await num('Sound head frames',-6);
+  await until(()=>edited().assetId==='ref'&&edited().cameraAudio?.assetId==='B'&&edited().audioEdges?.head===-6,'J-cut under still');
+  metrics.push('J/L, crossfade, multi-key drag, Undo, Mixer, reload, still + retained take audio');
+  if(failure)throw Error(failure);
+
   root.unmount();
 }
 void run().then(()=>{document.body.textContent='EDITING_UI_PASS '+metrics.join(' • ');},error=>{document.body.textContent='EDITING_UI_FAIL '+String(error);});

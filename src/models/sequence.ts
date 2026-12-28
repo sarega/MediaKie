@@ -27,9 +27,11 @@ export function timelineRuler(duration:number,zoom:number,fps?:number,viewport?:
 }
 
 export const clipSpeed=(clip:SequenceClip)=>clip.speed??1;
+// Sound is cut at a sample, including a partial last picture frame.
+export const audioDuration=(a:SequenceAudio)=>Math.round(Math.max(0,a.end-a.start)*48000/clipSpeed(a))/48000;
 export function clipDuration(clip:SequenceClip,fps=24){
   if(clip.takePart)return clip.takePart.frames/fps;
-  if((clip as SequenceAudio).cue||(clip as SequenceAudio).audioPart)return Math.max(0,clip.end-clip.start)/clipSpeed(clip);
+  if(clip.mixRamps?.length||(clip as SequenceAudio).cue||(clip as SequenceAudio).audioPart)return Math.max(0,clip.end-clip.start)/clipSpeed(clip);
   const span=Math.max(0,clip.end-clip.start);
   return span?Math.max(1,Math.round(span/clipSpeed(clip)*fps+1e-6))/fps:0;
 }
@@ -50,8 +52,8 @@ export function timelineTotalDuration(sequence:Pick<ProductionSequence,'clips'|'
   const video=sequenceDuration(sequence.clips,sequence.fps);
   const audioEnd=sequence.audio.reduce((max,clip)=>{
     if(clip.cue?.guide)return max;
-    const span=clipDuration(clip,sequence.fps);
-    const end=Math.round((clip.offset+span)*sequence.fps)/sequence.fps;
+    const span=audioDuration(clip);
+    const end=Math.ceil((clip.offset+span-1/48000)*sequence.fps)/sequence.fps;
     return Math.max(max,end);
   },0);
   const overlayEnd=(sequence.overlays||[]).reduce((max,ov)=>{
@@ -520,17 +522,28 @@ export function trimClip(clip:SequenceClip,edge:'start'|'end',value:number,sourc
   const shift=(start-clip.start)/clipSpeed(clip);
   return {...clip,...automationSlice(clip,shift),start};
 }
+// Keep outside sound handles at the original cuts. A new split is neutral,
+// and the next neighbour follows the new right-hand id, even on A/V overlays.
+export function splitWithSound<T extends SequenceClip>(clips:T[],left:T,right:T):T[]{
+  const e=left.audioEdges;
+  left={...left,audioEdges:e?.head?{head:e.head,headPeer:e.headPeer,tail:0}:undefined};
+  right={...right,audioJoin:undefined,audioEdges:e?.tail?{head:0,tail:e.tail,tailPeer:e.tailPeer}:undefined};
+  return clips.flatMap(c=>{
+    if(c.id===left.id)return [left,right];
+    if(c.audioEdges?.headPeer===left.id)c={...c,audioEdges:{...c.audioEdges,headPeer:right.id}};
+    if(c.audioJoin?.from===left.id)c={...c,audioJoin:{...c.audioJoin,from:right.id}};
+    return [c];
+  });
+}
 export function splitSequence(clips:SequenceClip[],playhead:number,fps:number) {
   const item=sequenceLayout(clips,fps).find(x=>playhead>x.offset+1e-6 && playhead<x.offset+x.duration-1e-6);
   if(!item||item.clip.locked)return clips;
   const at=item.clip.start+Math.round((playhead-item.offset)*fps)/fps*clipSpeed(item.clip);
   if(at<=item.clip.start || at>=item.clip.end)return clips;
   const splitRel=Math.round((playhead-item.offset)*fps)/fps;
-  return clips.flatMap(c=>{
-    if(c.id!==item.clip.id)return [c];
-    return [{...c,...automationSlice(c,0,splitRel),end:at,fadeOut:undefined},
-      {...c,...automationSlice(c,splitRel),id:createLocalId(),start:at,offset:undefined,fadeIn:undefined,transitionIn:undefined}];
-  });
+  const c=item.clip;
+  return splitWithSound(clips,{...c,...automationSlice(c,0,splitRel),end:at,fadeOut:undefined},
+    {...c,...automationSlice(c,splitRel),id:createLocalId(),start:at,offset:undefined,fadeIn:undefined,transitionIn:undefined});
 }
 
 // Keep locked clips at the same timeline position, including during ripple edits before them.

@@ -6,7 +6,7 @@ import type {
 } from './assets';
 import { AUDIO_RATE, sample } from './productionSession';
 import {compSequence} from './takeStack';
-import { audioBus, audible } from './sessionPlayback';
+import { audioBus, audible, departmentFor } from './sessionPlayback';
 import {
   clipDuration,
   isTrackAudible,
@@ -35,6 +35,8 @@ export interface EmbeddedAudioSource {
   start: number;
   end: number;
   volume: number;
+  clipGainDb?:number;
+  submix?:SequenceClip['submix'];
   volumeKeys?:SequenceClip['volumeKeys'];
   panKeys?:SequenceClip['panKeys'];
   speed?: number;
@@ -70,8 +72,8 @@ export interface PostMixPlan {
   normalizeLoudness: boolean;
 }
 
-export function classifyStemBus(a: SequenceAudio): { bus: StemBus; inferred: boolean } {
-  const role = a.audioPart?.department ?? a.cue?.department;
+export function classifyStemBus(a: SequenceAudio,q?:ProductionSequence): { bus: StemBus; inferred: boolean } {
+  const role = departmentFor(a,q);
   if (role === 'Dialogue' || role === 'Voice') return { bus: 'DX', inferred: false };
   if (role === 'Foley' || role === 'SFX' || role === 'Ambience') return { bus: 'FX', inferred: false };
   if (role === 'Music') return { bus: 'MX', inferred: false };
@@ -117,7 +119,7 @@ export function planPostMix(
 
   for (const a of projected.audio) {
     if (!audible(a, projected) || a.offset >= totalSec) continue;
-    const { bus, inferred } = classifyStemBus(a);
+    const { bus, inferred } = classifyStemBus(a,projected);
     if (inferred) {
       warnings.push(
         `Audio clip "${a.id}" has no explicit department; routed to ${bus} by track index.`,
@@ -143,7 +145,7 @@ export function planPostMix(
       offset,
       start: c.start,
       end: c.end,
-      volume: c.volume,volumeKeys:c.volumeKeys,panKeys:c.panKeys,
+      clipGainDb:c.clipGainDb,submix:c.submix,volume: c.volume,volumeKeys:c.volumeKeys,panKeys:c.panKeys,
       speed: c.speed,
       audioPan: c.audioPan,
       pitchSemitones: c.pitchSemitones,
@@ -159,10 +161,11 @@ export function planPostMix(
     checkVideoClip(ov, ov.offset, videoTrackKey(overlayTrackIndex(ov)));
   }
 
-  const hasUnseparatedEmbeddedAudio = embeddedAudioClips.length > 0;
+  const allEmbedded=[...embeddedAudioClips.map(e=>e.clipId),...dx.filter(a=>a.audioPart?.embedded).map(a=>a.audioPart!.clipId)];
+  const hasUnseparatedEmbeddedAudio = allEmbedded.length > 0;
   if (hasUnseparatedEmbeddedAudio) {
     warnings.push(
-      `Embedded production audio is active on ${embeddedAudioClips.length} video clip(s): ${embeddedAudioClips.map((e) => e.clipId).join(', ')}. Because camera audio may contain baked-in dialogue, it is routed to DX and Full Mix only, and EXCLUDED from M&E to prevent dialogue bleed.`,
+      `Embedded production audio is active on ${allEmbedded.length} video clip(s): ${allEmbedded.join(', ')}. Because camera audio may contain baked-in dialogue, it is routed to DX and Full Mix only, and EXCLUDED from M&E to prevent dialogue bleed.`,
     );
     limitations.push(
       'Unseparated embedded camera audio cannot be split into DX/FX/MX automatically during export; use Separate Stems (P3) or mute Original Audio if clean M&E ambience is needed.',

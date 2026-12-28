@@ -2,7 +2,8 @@ import {fpsExact} from './timebase';
 import {audioSlice,automationSlice} from './automation';
 import type { ProductionAsset, ProductionSequence, SequenceClip } from './assets';
 import { overlayTrackIndex, videoTrackKey, clipDuration, clipSpeed, clipTransformAt, sequenceLayout, upsertTransformKeyframe } from './sequence';
-import {mappedWindow, projectSession } from './sessionPlayback';
+import {projectSession} from './sessionPlayback';
+import {cameraWindow,editedSound,soundTiming,type SoundSlot} from './audioEdit';
 import { createLocalId } from '../lib/localId';
 import type { ShootingTakeStore, TakeSnapshot } from './shootingTakes';
 
@@ -184,31 +185,49 @@ function expand<T extends SequenceClip>(clip: T, fps: number, overlay: boolean):
   }
   return out;
 }
+// Keep the active edge Take when J/L cuts extend beyond a trimmed Comp. Audio
+// boundaries are in samples (including half-frame centres of odd crossfades).
+export function cameraParts(c:SequenceClip,offset:number,window?:SoundSlot){
+  const base=cameraWindow(c),rate=clipSpeed(base);
+  const timed=window?soundTiming(base,window):{...base,offset};
+  const stack=base.takeStack;
+  const sources=stack?activeComp(stack).segments.filter(part=>
+    part.endFrame>base.start*fpsExact(stack.fps)+1e-6&&part.startFrame<base.end*fpsExact(stack.fps)-1e-6):[undefined];
+  return sources.flatMap((s,i)=>{
+    const fps=stack?fpsExact(stack.fps):1;
+    const delta=s?(s.sourceInFrame-s.startFrame)/fps:0;
+    const start=Math.max(timed.start,-delta,i&&s?s.startFrame/fps:0);
+    const end=Math.min(timed.end,i+1<sources.length&&s?s.endFrame/fps:Infinity);
+    if(end<=start)return [];
+    const from=(start-timed.start)/rate,to=(end-timed.start)/rate;
+    return [{...timed,...(from>0||end<timed.end?audioSlice(timed,from,to):{}),
+      assetId:s?.assetId??timed.assetId,offset:timed.offset+from,start:start+delta,end:end+delta,
+      fadeIn:from>0?undefined:timed.fadeIn,fadeOut:end<timed.end?undefined:timed.fadeOut}];
+  });
+}
 export function compSequence(input: ProductionSequence): ProductionSequence {
-  let q = projectSession(input);
+  const windows=editedSound(input);
+  let q = projectSession(input,'final',windows);
   // Explicit audio choices resolve independently of the active picture Comp.
-  if(q.clips.some(c=>c.cameraAudio)||q.overlays?.some(c=>c.cameraAudio)){
+  if(windows.size||q.clips.some(c=>c.cameraAudio)||q.overlays?.some(c=>c.cameraAudio)){
     const audio=q.audio.slice();
     const ids=new Set(audio.map(a=>a.id));
     const project=<T extends SequenceClip>(c:T,offset:number,track:string):T=>{
-      const source=c.cameraAudio;
-      if(!source)return c;
-      const window=mappedWindow(c,source);
-      const shift=Math.max(0,-window.start)/source.speed;
-      if(!c.disabled&&window.end>Math.max(window.start,0)){
-        const camera={...window,...audioSlice(c,shift),start:Math.max(0,window.start),offset:offset+shift,
-          cameraAudio:undefined,assetId:source.assetId,takeStack:source.takeStack,upscale:undefined};
-        for(const part of expand(camera,q.fps,true)){
+      const window=windows.get(c.id);
+      if(!c.cameraAudio&&!window)return c;
+      if(!c.disabled){
+        for(const part of cameraParts(c,offset,window)){
           let id='camera-'+part.id.slice(0,80);
           let serial=0;
           while(ids.has(id))id='camera-'+(++serial)+'-'+part.id.slice(0,80);
           ids.add(id);
-          const {start,end,speed,volume,volumeKeys,panKeys,audioPan,pitchSemitones,fadeIn,fadeOut,assetId}=part;
-          audio.push({id,assetId,start,end,speed,volume,volumeKeys,panKeys,audioPan,pitchSemitones,fadeIn,fadeOut,
+          const {start,end,speed,clipGainDb,submix,mixRamps,volume,volumeKeys,panKeys,audioPan,pitchSemitones,fadeIn,fadeOut,assetId}=part;
+          audio.push({id,assetId,start,end,speed,clipGainDb,submix,mixRamps,volume,volumeKeys,panKeys,audioPan,pitchSemitones,fadeIn,fadeOut,
+            ...('auditionVolume' in part?{auditionVolume:part.auditionVolume}:{}),
             offset:part.offset,muted:!!part.muted,audioPart:{clipId:c.id,ownerTrack:track,embedded:true,department:'Dialogue'}});
         }
       }
-      return {...c,muted:true,cameraAudio:undefined};
+      return {...c,muted:true,cameraAudio:undefined,audioEdges:undefined,audioJoin:undefined};
     };
     q={...q,clips:sequenceLayout(q.clips,q.fps).map(x=>project(x.clip,x.offset,'V1')),
       overlays:q.overlays?.map(c=>project(c,c.offset,videoTrackKey(overlayTrackIndex(c)))),audio};

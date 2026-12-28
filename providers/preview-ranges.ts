@@ -26,12 +26,12 @@ export function previewRanges(q:ProductionSequence,inputs:Record<string,string>,
   const end=Math.round(timelineTotalDuration(q)*fps);
   const layout=sequenceLayout(q.clips,fps);
   const layers=layout.map(({offset,duration,transitionInDuration},i)=>{
-    const {volume,audioPan,volumeKeys,panKeys,offset:placement,transitionIn,matchPrevious,...clip}=recipe.clips[i];
+    const {volume,audioPan,volumeKeys,panKeys,mixer,pitchSemitones,offset:placement,transitionIn,matchPrevious,...clip}=recipe.clips[i];
     return {start:Math.round(offset*fps),length:Math.round(duration*fps),transition:Math.round(transitionInDuration*fps),
       type:transitionIn?.type,picture:[inputs[clip.assetId],clip,scales[i]]};
   });
-  const overlays=(recipe.overlays??[]).map(({volume,audioPan,volumeKeys,panKeys,offset,...clip},i)=>({
-    offset,length:clipDuration(q.overlays![i],fps),picture:[inputs[clip.assetId],clip],
+  const overlays=(recipe.overlays??[]).map(({volume,audioPan,volumeKeys,panKeys,mixer,pitchSemitones,offset,...clip},i)=>({
+    offset,length:clipDuration(q.overlays![i],fps),picture:[inputs[clip.assetId],clip,q.overlays![i].transitionIn],
   }));
   const titles=(recipe.titles??[]).map(({offset,...t})=>({offset,length:t.duration,picture:t}));
   const ranges=[];

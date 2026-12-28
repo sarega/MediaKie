@@ -8,13 +8,39 @@
 
 [แผน Editing E1–E5](EDITING_E1_E5.md) · [คำสั่งส่งต่อ Agent](EDITING_E1_E5_PROMPT.md)
 
-**Editing E1 (ce0355f), E2 (396686b), E3 (2e0d3df) และ E4 ทำแล้ว · ต่อ E5.1** ตรวจด้วย scripts/check-editing.ts, check-curves.ts, check-editing-render.ts และ BROWSER_FIXTURE=EDITING_UI npm run check:layers ดู LOG สำหรับการตรวจ native และข้อจำกัด เก็บสำเนาโปรเจกต์ก่อนแก้ในรุ่นใหม่
+**พัฒนา Editing E1–E5 ครบแล้วในเครื่อง** ฐาน e903b51 รุ่น 2.60.0 เรียงจุดย้อนกลับตามระยะเป็น ce0355f, 396686b, 2e0d3df และ 1bd8ae1 ดูผลทดสอบ E5 และข้อจำกัดใน [บันทึกรอบล่าสุด](LOG.md) เก็บสำเนาโปรเจกต์ก่อนแก้ในรุ่นใหม่
+
+### ลองตัดฉาก 10 วินาที
+
+ใช้ Import as New กับไฟล์ Editing-E1-E5-Demo.zip ในบิลด์ที่มี E5 เครื่องหมายบนภาพบอกเฟรมของสื่อต้นทาง ใช้สัญญาณโทนและคลิกสั้นสำหรับวัดเวลา เริ่มฟังที่ระดับเบา เลือก Sequence ตามงานที่อยากลอง
+
+- **E1 · A B C original** ลาก B2 มาทับ B แล้วลอง From End หรือ Fit ดูว่า C ยังเริ่มที่เฟรม Timeline 120 เปิดเมนูคลิกขวาที่ B เพื่อลอง Slip, Roll หรือ Slide ใช้ Undo คืนค่าเดิม
+- **E2 · Easing and volume** เลือก B แล้วคลิกขวาที่เพชรของ Scale ทดลองเปลี่ยน Curve เป็น Hold หรือดึงจุดบนกราฟ Bézier เปรียบเทียบกับ Volume ที่มีคีย์ของตัวเอง
+- **E3 · Compare cuts on B2** เลือก B2 แล้วดูคู่เฟรม 71/72 และ 119/120 ใน Timeline ภาพใหม่ใช้เสียงกล้อง B กับ Dialogue เดิม
+- **E4 · Picture 3 + Sound 5** เปิดมาที่ชุดนี้ เลื่อนไปวินาทีที่ 4 เลือก B แล้วเปิด Audition… ลองภาพใหม่ กดยกเลิกแล้วตรวจว่าเสียงยังเป็น Take 5 ใน Sound edit ส่วน **E4 · Unstack tracks** เก็บตัวอย่างแยกคลิปกลับไปแทร็กเดิม
+- **E5 · J and L cuts with crossfade** ใน B ลอง Sound edit และ Mixer ตามขั้นตอนด้านล่าง
+
+สร้าง ZIP อีกครั้งจากราก repo ด้วย `MK_EDITING_SAMPLE=/private/tmp/Editing-E1-E5-Demo.zip node --import tsx scripts/check-editing-render.ts` ใช้ชื่อไฟล์ใหม่เมื่อมีไฟล์เดิมอยู่ คำสั่งตรวจนำเข้าและเรนเดอร์ก่อนเขียน ZIP ต้องมี FFmpeg และ FFprobe ในเครื่อง
+
+### ตรวจรอยต่อและทางเลือก
 
 เลือก B บน V1 แล้วคลิก A/B ที่รอยตัดหรือ Compare cuts… ใน Details สลับ Incoming และ Outgoing ดูภาพ V1 ผ่าน Transform หรือสร้าง Preview รวมทุกแทร็ก ลอง Play Around Cut แล้วปิดเพื่อคืนตำแหน่งเดิม Match both cuts ให้วัดก่อน สลับ A/B แล้วกด Accept match เมื่อพอใจ ตรวจแพนและความต่อเนื่องด้วยสายตาบนสื่อจริงอีกครั้ง
 
 ใน Editing ลากวิดีโอจาก Library มาบนคลิปแล้วเลือก Add as Take หรือเลือกคลิปซ้อนหลายแทร็กแล้วกด Stack as Takes… เลือก Overlap หรือ Align starts จากนั้นเปิด Audition… เลือก Both, Picture only หรือ Audio only ลอง A · Current และ B · Try ที่เวลาเดียวกัน กด Apply B เพื่อเก็บเป็น Comp หรือ Cancel เพื่อทิ้งการทดลอง ปุ่มดาวและ Reject กดซ้ำเพื่อเอาออก ลูกศรลงแสดง Prompt และช่วงเฟรม ปุ่มรูปสเลตเปิด Shooting ของตัวเลือกนั้น การเปิด Shooting ปิดการทดลองที่ยังไม่ได้รับค่า
 
 Unstack… คืนตำแหน่งและสถานะเดิม หรือคืนเฉพาะแทร็กที่พักไว้แล้วเก็บ Comp ปัจจุบัน ตรวจ 5 Take ด้วย scripts/check-audition.ts และ scripts/check-editing-render.ts หลัง Import as New ในที่เก็บแยก
+
+### ตัดเสียงและมิกซ์
+
+เลือกคลิปวิดีโอหรือเสียงแล้วกด **Sound edit** บน Timeline ลากขอบล่างหรือพิมพ์ Start −6f และ End +6f เปิด Roll adjacent audio เมื่อต้องการเลื่อนขอบเสียงข้างเคียงพร้อมกัน เลือก In หรือ Out แล้วลากปุ่มด้านบนหรือใส่จำนวนเฟรมใน Crossfade เลือก Linear สำหรับแหล่งเดียวกันที่เฟสตรงกัน ทดลอง Equal Power สำหรับคนละแหล่งและสังเกต Peak ใช้ Resync เพื่อคืนขอบและลบ Crossfade ที่เกี่ยวข้อง
+
+ดับเบิลคลิกบน Waveform เพื่อสร้างคีย์ Volume กด Shift เลือกหลายจุดแล้วลากหรือขยับด้วยลูกศร Clip gain คุมระดับตั้งต้น คีย์ของคลิปภาพคุมเสียงกล้อง ปรับเสียง Cue ใน Bundle แยกกัน ขอบเสียงและ Crossfade ครอบคลุมทั้งสองชั้น
+
+เปิด **Mixer** เพื่อปรับ Fader, Pan, Mute, Solo และเลือก Dialogue, SFX, Ambience, Music ในช่อง A ค่า Auto อิง Cue และข้อมูลเดิม ดู Peak ขณะเล่นด้วยตัวเล่น Mac หรือกด Measure LUFS ทั้งงาน เลือก I–O เมื่อมีจุด In และ Out ดูค่า LUFS-I และ dBTP ก่อน Limiter และ Normalize รายแทร็กวัดหลัง Fader ก่อน Duck ส่วน Master รวม Duck แล้ว
+
+### งานตรวจรับที่ต้องใช้สภาพจริง
+
+ให้ผู้ตัดต่อตรวจการแพนใน Play Around Cut และลองฟัง J/L, Crossfade, การลดระดับดนตรีและ M&E ผ่านอุปกรณ์ที่ใช้ทำงานจริง ตรวจความต่างสีบนจอจริงด้วย ภาพขาวดำใน WebKit ยังเกินเกณฑ์เสริม 8/255 เล็กน้อย ผลผ่าน Mac แยกจากการรับรอง Windows และการทดสอบผู้ให้บริการ AI
 
 ## ตรวจรอยต่อใน Editing · v2.59.0
 

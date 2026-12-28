@@ -51,6 +51,16 @@ export async function mixTest() {
     const b = { ...a, id: 'b', start: 5, end: 6 };
     const q: ProductionSequence = { ...emptyStudio().sequence, fps: 30, clips: [a] };
     const cases: [string, ProductionSequence, number[]][] = [
+      ['affine', {...q,clips:[{...a,anchorX:-10,anchorY:7,flipX:true,
+        keyframes:[{time:0,scale:.8,x:0,y:0,curves:{scale:'Ease In',x:'Hold'}},{time:1,scale:1.25,x:8,y:-6}],
+        visualKeys:{rotation:[{time:0,value:-12,curve:[.2,.65,.55,.9]},{time:1,value:25}],
+          cropTop:[{time:0,value:5},{time:1,value:19}],opacity:[{time:0,value:.6,curve:'Ease Out'},{time:1,value:.9}]}
+      }]}, [0,7,15,22,29,30,48]],
+      ['lower', {...q,clips:[{...a,opacity:.5}],overlays:[{...b,offset:0,track:-1}]}, [0,10,25,31,40,54]],
+      ['lowerFade',{...q,clips:[{...a,opacity:.5},{...b,transitionIn:{type:'crossfade',duration:.4}}],
+        overlays:[{...b,id:'bed',offset:0,start:6,end:9,track:-1}]}, [0,21,47,48,54,59,63]],
+      ['lowerCrop',{...q,clips:[{...a,cropLeft:25,cropTop:25},{...b,transitionIn:{type:'crossfade',duration:.4}}],
+        overlays:[{...b,id:'bed',offset:0,start:6,end:9,track:-1}]}, [0,21,47,48,54,59,63]],
       ['opacity', { ...q, overlays: [{ ...b, offset: 0.5, opacity: 0.5, muted: true }] }, [0, 14, 15, 30, 44, 45, 59]],
       ['transform', { ...q, clips: [{ ...a, scale: 0.5, x: 40, flipX: true }] }, [0, 15, 50]],
       [

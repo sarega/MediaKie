@@ -240,6 +240,7 @@ fn media(root: &Path, scratch_root: &Path, url: &str) -> Result<PathBuf, String>
 }
 extern "C" {
     fn mkMixPeak(channel: i32) -> f32;
+    fn mkReadStrips(enabled:bool, levels:*mut f32);
     fn mk_is_muted() -> i32;
     fn mk_profile(values: *mut f64);
     fn mk_dropped_frames() -> i64;
@@ -280,7 +281,7 @@ pub fn monitor(
             if values.len() > 1000
                 || values.iter().any(|v| {
                     !v.as_array().is_some_and(|row| row.len()==2 || (row.len()==3 && row[2].as_u64()==Some(1)))
-                        || !v[0].as_f64().is_some_and(|g| (0.0..=2.0).contains(&g))
+                        || !v[0].as_f64().is_some_and(|g| (0.0..=256.0).contains(&g))
                         || !v[1].as_f64().is_some_and(|p| (-100.0..=100.0).contains(&p))
                 })
             {
@@ -306,6 +307,21 @@ pub fn monitor(
                     }
                     let mut entry = json!({"duration":stem["duration"],"offset":stem["offset"],"fadeIn":stem["fadeIn"],"fadeOut":stem["fadeOut"],
                         "incoming":stem["incoming"],"outgoing":stem["outgoing"],"bus":stem["bus"]});
+                    if let Some(track)=stem.get("track") {
+                        let name=track.as_str().ok_or("Invalid mixer track")?;
+                        let index=["V1","V2","V3","V4","V5","V6","V7","V8","V9","B1","B2","A1","A2","A3","A4","A5","A6","A7","A8","A9","A10","A11","A12","A13","A14","A15","A16"]
+                            .iter().position(|key| *key==name).ok_or("Unknown mixer track")?;
+                        entry["meter"]=json!(index);
+                    }
+                    if let Some(ramps)=stem.get("mixRamps") {
+                        if !ramps.as_array().is_some_and(|rows|rows.len()<=2&&rows.iter().all(|r|
+                            r["at"].as_i64().is_some_and(|x|(-4147200000..=4147200000).contains(&x)) &&
+                            r["count"].as_u64().is_some_and(|x|(1..=172800000).contains(&x)) &&
+                            r["out"].is_boolean() && matches!(r["curve"].as_str(),Some("Linear"|"Equal Power")))){
+                            return Err("Invalid audio crossfade".into());
+                        }
+                        entry["mixRamps"]=ramps.clone();
+                    }
                     for lane in ["volumeKeys", "panKeys"] {
                         if let Some(keys) = stem.get(lane) {
                             let (lo,hi) = if lane=="volumeKeys" {(0.,2.)} else {(-100.,100.)};
@@ -526,7 +542,13 @@ pub fn monitor(
             }
         }
     }
-    if state.smoke && op == "status" {
+    if op=="status" {
+        let active=message["meters"].as_bool()==Some(true);
+        let mut levels=[0f32;27];
+        unsafe {mkReadStrips(active,levels.as_mut_ptr())};
+        if active {response["strips"]=json!(levels);}
+    }
+    if (state.smoke || message["meters"].as_bool()==Some(true)) && op == "status" {
         response["peaks"] = json!(unsafe { [mkMixPeak(0), mkMixPeak(1)] });
     }
     if probe {

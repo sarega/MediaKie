@@ -155,7 +155,8 @@ export function slicePoints(keys:Point[],from:number,to=Infinity):Point[]{
   return keep;
 }
 export function audioSlice(c:SequenceClip,from:number,to=Infinity):Partial<SequenceClip>{
-  return {...(c.volumeKeys?.length?{volumeKeys:slicePoints(c.volumeKeys,from,to)}:{}),
+  return {...(c.mixRamps?.length?{mixRamps:c.mixRamps.map(r=>({...r,at:r.at-Math.round(from*48000)}))}:{}),
+    ...(c.volumeKeys?.length?{volumeKeys:slicePoints(c.volumeKeys,from,to)}:{}),
     ...(c.panKeys?.length?{panKeys:slicePoints(c.panKeys,from,to)}:{})};
 }
 export function automationSlice(c:SequenceClip,from:number,to=Infinity):Partial<SequenceClip>{

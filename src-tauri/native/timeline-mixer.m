@@ -31,8 +31,25 @@ static inline float curveAt(const Curve *c,int64_t t,float fallback){
     }
     return c->value[lo]+(c->value[hi]-c->value[lo])*mkEase(c->easing[lo],(t-c->time[lo])/(c->time[hi]-c->time[lo]));
 }
+// One row per V1..V9, B1..B2, A1..A16. Allocate scratch buffers on open,
+// never in the audio callback. Track peaks are after pan, before bus ducking.
+enum { MKStrips=27 };
+static _Atomic float stripPeak[MKStrips];
+static _Atomic bool measureStrips;
+void mkReadStrips(bool enabled,float *levels){
+    measureStrips=enabled;
+    if(levels)for(int i=0;i<MKStrips;i++)levels[i]=atomic_exchange(&stripPeak[i],0);
+}
+typedef struct { int64_t at,count; bool outgoing,power; } AudioRamp;
+static inline float rampAt(AudioRamp r,int64_t t){
+    float x=fminf(1,fmaxf(0,(float)(t-r.at)/r.count));
+    if(r.outgoing)x=1-x;
+    return r.power?sinf((float)M_PI_2*x):x;
+}
 typedef struct {
     Curve volume,pan;
+    AudioRamp ramps[2];
+    unsigned rampCount,meter;
     const int16_t *pcm;
     int64_t start,count,in,out,crossIn,crossOut;
     int bus;
@@ -45,6 +62,7 @@ typedef struct {
     _Atomic bool duck;
     float envelope;
     int64_t cursor;
+    float strip[MKStrips][2][512];
     Stem stems[];
 } Mix;
 static AVAudioEngine *engine;
@@ -72,6 +90,16 @@ float mkMixPeak(int channel){return channel?peakR:peakL;}
 static inline float ramp(int64_t sample,int64_t span){
     return span>0?fminf(1,(float)sample/span):1;
 }
+// Match the pre-master FFmpeg sidechain. Link the stereo envelope before
+// RMS detection. A hard-panned line has half the linked level of a centred
+// one. The compressor time constants cover four exponential time units.
+static inline float duckGain(float energy){
+    const float kneeLog=1.03972077f; // log(sqrt(8))
+    if(energy<=.0016f/2.82842712f)return 1;
+    if(energy>=.0016f*2.82842712f)return powf(.0016f/energy,5.f/12);
+    const float x=.5f*(logf(energy/.0016f)+kneeLog);
+    return expf((-5.f/6)*x*x/(2*kneeLog));
+}
 static void renderMix(Mix *m,int64_t pos,uint32_t n,float *left,float *right){
     if(llabs(pos-m->cursor)>96){m->cursor=pos;m->envelope=0;}
     pos=m->cursor;
@@ -80,12 +108,19 @@ static void renderMix(Mix *m,int64_t pos,uint32_t n,float *left,float *right){
         float music[2][512]={0},voice[2][512]={0};
         unsigned size=MIN(512,n-base);
         int64_t first=pos+base;
+        bool metering=measureStrips;
+        unsigned used=0;
         for(size_t k=0;k<m->count;k++){
             Stem *s=&m->stems[k];
             int64_t begin=MAX(0,s->start-first),end=MIN((int64_t)size,s->start+s->count-first);
             if(!s->pcm||end<=begin)continue;
             float *l=s->bus==1?music[0]:s->bus==2?voice[0]:left+base;
             float *r=s->bus==1?music[1]:s->bus==2?voice[1]:right+base;
+            bool meter=metering&&s->meter<MKStrips;
+            if(meter&&!(used&(1u<<s->meter))){
+                memset(m->strip[s->meter],0,sizeof(m->strip[0]));
+                used|=1u<<s->meter;
+            }
             float gl=s->left,gr=s->right;
             bool audition=s->audition;
             for(int64_t i=begin;i<end;i++){
@@ -95,21 +130,31 @@ static void renderMix(Mix *m,int64_t pos,uint32_t n,float *left,float *right){
                 s->lastR+=(gr-s->lastR)*.025f;
                 float pan=curveAt(&s->pan,t,0)/100.f;
                 if(!audition)f*=curveAt(&s->volume,t,1);
-                l[i]+=s->pcm[t*2]*f*s->lastL*(1-fmaxf(0,pan));
-                r[i]+=s->pcm[t*2+1]*f*s->lastR*(1+fminf(0,pan));
+                for(unsigned j=0;j<s->rampCount;j++)f*=rampAt(s->ramps[j],t);
+                float a=s->pcm[t*2]*f*s->lastL*(1-fmaxf(0,pan));
+                float b=s->pcm[t*2+1]*f*s->lastR*(1+fminf(0,pan));
+                l[i]+=a;r[i]+=b;
+                if(meter){m->strip[s->meter][0][i]+=a;m->strip[s->meter][1][i]+=b;}
             }
+        }
+        if(used)for(unsigned k=0;k<MKStrips;k++)if(used&(1u<<k)){
+            float peak=0;
+            for(unsigned i=0;i<size;i++)peak=fmaxf(peak,fmaxf(fabsf(m->strip[k][0][i]),fabsf(m->strip[k][1][i])));
+            if(peak>stripPeak[k])stripPeak[k]=peak;
         }
         bool duck=m->duck;
         for(unsigned i=0;i<size;i++){
-            float peak=fmaxf(fabsf(voice[0][i]),fabsf(voice[1][i]));
-            m->envelope+=(peak-m->envelope)*(peak>m->envelope?1.f/1920:1.f/16800);
-            float gain=duck&&m->envelope>.04f?powf(.04f/m->envelope,5.f/6):1;
+            float link=(fabsf(voice[0][i])+fabsf(voice[1][i]))*.5f;
+            float energy=link*link;
+            m->envelope+=(energy-m->envelope)*(energy>m->envelope?1.f/480:1.f/4200);
+            float gain=duck?duckGain(m->envelope):1;
             left[base+i]=fminf(.95f,fmaxf(-.95f,left[base+i]+voice[0][i]+gain*music[0][i]));
             right[base+i]=fminf(.95f,fmaxf(-.95f,right[base+i]+voice[1][i]+gain*music[1][i]));
         }
     }
 }
 void mkStopMix(void){
+    measureStrips=false;for(int i=0;i<MKStrips;i++)stripPeak[i]=0;
     [engine stop];engine=nil;published=NULL;reading=NULL;current=NULL;retired=nil;storage=nil;peakL=0;peakR=0;muted=false;
 }
 BOOL mkSetMix(NSDictionary *controls){
@@ -124,7 +169,7 @@ BOOL mkSetMix(NSDictionary *controls){
     }
     return YES;
 }
-BOOL mkStartMix(AVPlayerItem *item,NSArray *entries,NSDictionary *controls,double lead){
+static BOOL prepareMix(NSArray *entries,NSDictionary *controls){
     NSMutableData *memory=[NSMutableData dataWithLength:sizeof(Mix)+entries.count*sizeof(Stem)];
     Mix *mix=memory.mutableBytes;
     mix->count=entries.count;
@@ -139,6 +184,12 @@ BOOL mkStartMix(AVPlayerItem *item,NSArray *entries,NSDictionary *controls,doubl
         buffers[e[@"pcm"]]=data;
         Stem *s=&mix->stems[i];s->pcm=(const int16_t *)data.bytes+2*skip;
         if(!loadCurve(&s->volume,e[@"volumeKeys"],0,2)||!loadCurve(&s->pan,e[@"panKeys"],-100,100))return NO;
+        s->meter=e[@"meter"]?[e[@"meter"] unsignedIntValue]:MKStrips;
+        for(NSDictionary *r in e[@"mixRamps"]){
+            if(s->rampCount==2||[r[@"count"] longLongValue]<=0)return NO;
+            s->ramps[s->rampCount++]=(AudioRamp){[r[@"at"] longLongValue],[r[@"count"] longLongValue],
+                [r[@"out"] boolValue],[r[@"curve"] isEqual:@"Equal Power"]};
+        }
         s->count=count;s->bus=[e[@"bus"] intValue];
         s->start=llround([e[@"offset"] doubleValue]*48000);
         s->in=llround([e[@"fadeIn"] doubleValue]*48000);
@@ -159,6 +210,10 @@ BOOL mkStartMix(AVPlayerItem *item,NSArray *entries,NSDictionary *controls,doubl
     if(inUse==old)retired=storage;
     else if(!inUse)retired=nil;
     storage=buffers;
+    return YES;
+}
+BOOL mkStartMix(AVPlayerItem *item,NSArray *entries,NSDictionary *controls,double lead){
+    if(!prepareMix(entries,controls))return NO;
     if(engine){
         if(engine.isRunning)return YES;
         NSError *err=nil;
@@ -167,7 +222,7 @@ BOOL mkStartMix(AVPlayerItem *item,NSArray *entries,NSDictionary *controls,doubl
         [engine stop];
         engine=nil;
     }
-    if(buffers.count==1)return YES;
+    if(storage.count==1)return YES;
     if(@available(macOS 10.15,*)){}else{mkStopMix();return NO;}
     AVAudioFormat *format=[[AVAudioFormat alloc] initStandardFormatWithSampleRate:48000 channels:2];
     // Duck detector history belongs to playback, not to a particular edit.

@@ -2,18 +2,18 @@
 
 ## ตรวจฐานก่อนส่งต่อ
 
-ฐานสำหรับ E1 คือ v2.60.0 บน main ตรวจ git status ก่อนซิงก์ รักษางานค้างบนเครื่องปลายทางไว้ เมื่อ working tree สะอาดและอยู่บน main ใช้ `git pull --ff-only origin main` ตรวจเลขรุ่นใน package.json และ HEAD เทียบกับต้นทาง
+เริ่มพัฒนาจาก e903b51 หลัง v2.60.0 ฟังก์ชันทั้งห้าระยะทำแล้ว ตรวจ `git status -sb`, `git log -7 --oneline` และรายการท้าย [LOG.md](LOG.md) เทียบกับ [HANDOFF.md](HANDOFF.md) ก่อนทำงาน ถ้าเครื่องปลายทางยังมีเพียง v2.60.0 ให้ตรวจว่ามี commit E5 หรือยัง เลขรุ่นเพียงอย่างเดียวระบุการมีโค้ด E1–E5 ไม่ได้
 
-ชุด ZIP และ editing-local.patch ที่ทำจาก 4b5277a เป็นสำเนาก่อนปล่อย 2.60.0 ข้ามการลง patch เมื่อใช้รุ่นนี้ การซิงก์ Git ครอบคลุมซอร์สโค้ดและเอกสาร ส่วนข้อมูลโปรเจกต์ใช้ Export Package และ Import Project แยกกัน
+สำหรับการย้ายเครื่อง ตรวจว่า branch ต้นทางมี commit ตามที่ต้องการก่อนใช้ `git pull --ff-only origin main` บน main ที่สะอาด หากงานยังอยู่ในเครื่องให้ใช้ชุด commit จากผู้ส่งแทน เก็บการแก้ในเครื่องปลายทางไว้เสมอ ZIP กับ editing-local.patch ที่ทำจาก 4b5277a เป็นชุดเก่าก่อน 2.60.0 ข้อมูลโปรเจกต์ย้ายด้วย Export Package และ Import as New แยกจากซอร์ส
 
 ## คัดลอกข้อความด้านล่างให้ Agent
 
-> ทำงานใน repo MediaKie อ่าน AGENTS.md, docs/virtual-production/EDITING_E1_E5.md, HANDOFF.md และรายการท้าย LOG.md ก่อน เริ่มจากตรวจ git status -sb และ git rev-parse HEAD เก็บงานที่มีอยู่ทุกไฟล์ รวมไฟล์ใหม่ที่ Git ยังไม่ติดตาม
+> ทำงานใน MediaKie อ่าน AGENTS.md, docs/virtual-production/EDITING_E1_E5.md, HANDOFF.md และรายการท้าย LOG.md ก่อน ตรวจ git status -sb และ git rev-parse HEAD เก็บงานค้างรวมไฟล์ที่ Git ยังไม่ติดตาม
 >
-> ตรวจว่ามี Keyframe แยก Scale/X/Y/Volume/Pan, Keep Gap, Lift & Fit Gap, + Video, Disable ด้วย V และ native mixer ตามแผน หากขาดงานชุดนี้ให้ตรวจ branch และฐานรุ่นก่อนเริ่ม
+> รับช่วงตรวจ Editing ที่ทำครบ E1–E5 แล้ว ตรวจว่ามี src/models/audioEdit.ts, src/components/TrackMixer.tsx และ scripts/check-audio-edit.ts ถ้ายังขาด ให้ตรวจฐานและ commit ก่อนลงมือ หลีกเลี่ยงการเขียนฟีเจอร์ซ้ำหรือใช้ patch เก่าทับงาน
 >
-> รับงานตามลำดับ E1–E5 เริ่มจากขั้นแรกที่ยังไม่ผ่าน ตามสถานะตั้งต้นให้สร้างฉากทดสอบ A/B/C และทำ E1.1 Replace ก่อน เริ่มด้วยการทดสอบช่วงเฟรมต้นทางและตำแหน่ง C เมื่อลาก B2 ทับ B จากนั้นต่อเมนูใน Editing รักษา Bundle และระบุแหล่ง Prompt ตาม Take จริง ห้ามทำให้โปรเจกต์เก่าเสียข้อมูล
+> ใช้ชุด 24 fps ยาว 10 วินาทีจาก HANDOFF ในพื้นที่ทดสอบแยก ตรวจ Replace และ Precision Trim, Curve และ Split, Compare สองรอยต่อ, การสลับภาพ Take 3 กับเสียง Take 5 และ J/L Cut พร้อม Mixer หลัง Import as New ตรวจ Bundle, Prompt, Reference และ Comp หลังเปิดซ้ำ ใช้สื่อจำลอง งดเรียก AI แบบเสียเงิน และรักษาโปรเจกต์จริงไว้
 >
-> ทำทีละขั้นย่อยตั้งแต่โมเดลข้อมูล คำสั่ง Edit และ Undo ไปจนถึง UI, Preview, Export และการบันทึกตามส่วนที่เกี่ยวข้อง ทดสอบด้วยสื่อจำลองในพื้นที่แยก ไม่ใช้เครดิต AI หรือแก้โปรเจกต์งานจริง อย่าถือว่า TypeScript ผ่านแล้วฟีเจอร์ใช้งานได้
+> รัน npm run lint, npm run build, npm run check:sequence, node scripts/check-project-transfer.mjs และ npm run check:production ถ้าแก้ Native ให้เพิ่ม npm run desktop:prepare, npm run desktop:test, สร้างแพ็กเกจ Mac จากชุดโค้ดเดียวกัน แล้วตรวจ verify-package.mjs, baseline.mjs --mix และ --editor --preview-fullscreen --expect-native-proxy --audio-edits ตาม LOG เก็บคำเตือนสี WebKit แยกจาก AVFoundation
 >
-> เมื่อจบแต่ละขั้นให้อัปเดต LOG.md และ HANDOFF.md ตามแบบในแผน ระบุผลจริง ข้อจำกัด จุดย้อนกลับ และขั้นถัดไป หากติดปัญหาให้รักษางานที่เสร็จไว้และรายงานกรณีทดสอบที่ยังไม่ผ่าน เมื่อส่งต่อให้ระบุ commit หรือ patch ล่าสุด การออกเวอร์ชัน ติดตั้งทับ และ push ให้ทำตามคำสั่งของผู้ใช้ในรอบนั้น
+> บันทึกผลการตรวจจริงและสิ่งที่ยังค้างใน LOG และ HANDOFF เน้นการฟังผ่านอุปกรณ์ของผู้ตัดต่อ ความต่อเนื่องในการแพน และการทดสอบ Windows เมื่อต้องส่งต่อถึงระบบนั้น ให้ระบุ commit หรือ patch ล่าสุดพร้อมจุดย้อนกลับ การออกเวอร์ชัน ติดตั้งทับ และ push ให้ทำตามคำสั่งของผู้ใช้ในรอบนั้น

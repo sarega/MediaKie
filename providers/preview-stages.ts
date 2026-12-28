@@ -10,8 +10,8 @@ export function previewStageKeys(project:string,q:ProductionSequence,inputs:Reco
   const digest=(fields:unknown[])=>createHash('sha256').update(JSON.stringify(fields)).digest('hex');
   const geometry=[sequencePreviewProtocol,project,height,q.ratio,q.fps,timelineTotalDuration(q),scales];
   const base=recipe.clips.map(c=>[c,inputs[c.assetId]]);
-  const picture=(clips:typeof recipe.clips | NonNullable<typeof recipe.overlays>)=>
-    clips.map(({volume,audioPan,...clip})=>[clip,inputs[clip.assetId]]);
+  const picture=(clips:Array<typeof recipe.clips[number] | NonNullable<typeof recipe.overlays>[number]>)=>
+    clips.map(({volume,audioPan,volumeKeys,panKeys,mixer,pitchSemitones,...clip})=>[clip,inputs[clip.assetId]]);
   return {
     audio:digest(['mix-v1',...geometry,base,recipe.audioMix,
       recipe.audio.map(c=>[c,inputs[c.assetId]]),

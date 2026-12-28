@@ -4,6 +4,7 @@ import { AdaptiveQualityController, type ConcretePreviewQuality, type PreviewQua
 import { fpsRational } from '../models/timebase';
 type Props = {
   guide?: boolean;
+  meters?:(tracks:number[],master:number[])=>void;
   rendered?: boolean;
   fullscreen?: boolean;
   muted?: boolean;
@@ -128,6 +129,7 @@ export function MacMonitor(props: Props) {
             const tiles = view.parentElement?.querySelector<HTMLElement>('[data-guide-tiles]')?.dataset.guideTiles;
             if (tiles) data.guideProbeTiles = Number(tiles);
           }
+          if(op==='status'&&current.current.meters)data.meters=true;
           const state = await call(op, data);
           if(op==='open'&&generation===epoch)opening=false;
           if((window as any).audioEditTest&&(op==='open'||op==='restem')){
@@ -146,6 +148,7 @@ export function MacMonitor(props: Props) {
               sync.current();
             }
           }
+          if(state.strips&&state.peaks)current.current.meters?.(state.strips,state.peaks);
           if (state.peaks) view.dataset.peaks=JSON.stringify(state.peaks);
           if (probe && op === 'status') view.dataset.muted = String(state.muted);
           // A cached drag frame is already on the native layer when seek

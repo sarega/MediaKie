@@ -2,6 +2,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { SequenceEditor } from '../../src/components/SequenceEditor';
+import {editAudioEdge,crossfade} from '../../src/models/audioEdit';
 import { placeCompound } from '../../src/models/storyHierarchy';
 import { emptyStudio, type ProductionSequence } from '../../src/models/assets';
 const fixture = (window as any).fixture;
@@ -663,7 +664,7 @@ async function previewFullscreenTest() {
   };
   const scroll = () => query('[aria-label="Timeline zoom"]') as HTMLInputElement;
   if((window as any).audioEditTest){
-    const test=sequence(1);
+    const test=sequence(1);test.fps=24;
     test.clips[0].end=6;
     test.clips[0].muted=true;
     test.titles=q.titles?.map(t=>({...t,duration:2}));
@@ -698,6 +699,22 @@ async function previewFullscreenTest() {
         throw Error('Reopened video or rendered during '+name);
     }
     await edit('split',halves);
+    const lead=editAudioEdge({...test,audio:halves},fixture.assets,'half','head',-6);
+    await edit('J-cut',lead.audio);
+    const blend=crossfade(lead,fixture.assets,'half',5,'Equal Power');
+    await edit('5-frame Equal Power',blend.audio);
+    const mixed={...test,audio:blend.audio,trackStates:{A1:{fader:.7,pan:30}}};
+    show(mixed);
+    (query('[data-testid="open-mixer"]') as HTMLElement).click();
+    const peak=(track:string)=>Number((query('[data-meter="'+track+'"]') as HTMLElement)?.dataset.peak);
+    await until(()=>peak('A1')>1e-5,'live A1 meter',5000);
+    record('a1Peak',peak('A1')*1000000);
+    show({...mixed,trackStates:{A1:{muted:true}}});
+    await until(()=>peak('A1')<1e-6&&!audible(),'mute from strip',3000);
+    show(mixed);
+    await until(()=>peak('A1')>1e-5&&audible(),'unmute from strip',3000);
+    if(surface()!==original||Number(original.dataset.restem)!==updates||jobCount!==0)throw Error('Mixer invalidated picture or PCM');
+    click('Close mixer');
     await edit('move',[halves[0],{...halves[1],offset:2.75}]);
     await edit('new track',[halves[0],{...halves[1],track:1}]);
     await edit('paste beyond end',[...halves,late]);
@@ -743,7 +760,7 @@ async function previewFullscreenTest() {
     await sleep(900);
     click('Pause timeline');
     if(jobCount!==0)throw Error('Audio-only timeline rendered a video');
-    metrics.summary={updates,jobCount,videoOpens:Number(original.dataset.open),tailPlayback:true,audioOnly:true,crossTrackDrag:true};
+    metrics.summary={updates,jobCount,videoOpens:Number(original.dataset.open),tailPlayback:true,audioOnly:true,crossTrackDrag:true,crossfade:true,stripMeter:true};
     metrics.done=true;
     return;
   }

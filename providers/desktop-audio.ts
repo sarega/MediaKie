@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import type { Express } from 'express';
-import {eq} from './timeline-audio';
+import {eq,processedPCM} from './timeline-audio';
 import { tempoAndPitch } from './tempo';
 const run = promisify(execFile);
 const pcmBytes = (duration:number) => Math.round(duration*48000)*4;
@@ -71,7 +71,7 @@ export function installRetime(app: Express, home: string, resolve: (url: string)
         const safePitch = Number.isFinite(pitch) ? Math.max(-12, Math.min(12, pitch)) : 0;
         const key =
           createHash('sha256')
-            .update(JSON.stringify([mixer?['mix2',eq(preset),safePitch,stat.ctimeMs]:[rate > 2 ? 'speed-v2' : 'speed-v1', safePitch], source, stat.mtimeMs, stat.size, start, rate, duration]))
+            .update(JSON.stringify([mixer?['mix3',eq(preset),safePitch,stat.ctimeMs]:[rate > 2 ? 'speed-v2' : 'speed-v1', safePitch], source, stat.mtimeMs, stat.size, start, rate, duration]))
             .digest('hex') + (mixer?'.pcm':'.wav');
         const identity=JSON.stringify([source,stat.size,stat.mtimeMs,stat.ctimeMs,eq(preset),safePitch]);
         const frames=pcmBytes(duration)/4;
@@ -147,8 +147,7 @@ export function installRetime(app: Express, home: string, resolve: (url: string)
               '-nostdin',
               '-ss',
               String(start),
-              '-t',
-              String(rate * duration),
+              ...(mixer?[]:['-t',String(rate * duration)]),
               '-protocol_whitelist',
               'file,pipe',
               '-i',
@@ -157,7 +156,8 @@ export function installRetime(app: Express, home: string, resolve: (url: string)
               '-map',
               '0:a:0',
               '-af',
-              'atrim=duration=' + rate * duration + ',asetpts=PTS-STARTPTS,' + tempoAndPitch(rate, safePitch) + (mixer?eq(preset)+'aresample=48000,apad,atrim=end_sample='+pcmBytes(duration)/4:'apad'),
+              mixer?processedPCM(rate,duration,safePitch,preset):
+                'atrim=duration=' + rate * duration + ',asetpts=PTS-STARTPTS,' + tempoAndPitch(rate, safePitch) + 'apad',
               '-ar',
               '48000',
               '-ac',

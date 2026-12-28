@@ -1,3 +1,4 @@
+import {combineStrips} from './audioEdit';
 import {automationSlice,audioSlice} from './automation';
 import { createLocalId as uid } from '../lib/localId';
 import type {
@@ -12,7 +13,7 @@ import { sequenceIdentity, switchSequence } from './namedSequences';
 import { AUDIO_RATE, seconds } from './productionSession';
 import { compSequence } from './takeStack';
 import { audioTrackKey } from './sessionPlayback';
-import { isTrackAudible, overlayTrackIndex, videoTrackKey, clipDuration, sequenceLayout, timelineTotalDuration } from './sequence';
+import { isTrackAudible, overlayTrackIndex, videoTrackKey, audioDuration,clipDuration, sequenceLayout, timelineTotalDuration } from './sequence';
 import {
   frameToAudioSample,
   frameToSeconds,
@@ -494,6 +495,14 @@ export interface FlattenedHierarchyResult {
   lineage: FlattenedClipLineage[];
 }
 
+// Edge and join references live in the same namespace as their neighbouring
+// clips. A reused scene gets a separate namespace at every placement.
+function rekeySound<T extends SequenceClip>(c:T,key:(id:string)=>string):T{
+  const e=c.audioEdges,j=c.audioJoin;
+  return {...c,id:key(c.id),...(j?{audioJoin:{...j,from:key(j.from)}}:{}),
+    ...(e?{audioEdges:{...e,headPeer:e.headPeer&&key(e.headPeer),tailPeer:e.tailPeer&&key(e.tailPeer)}}:{})};
+}
+
 /**
  * Recursively flattens a Story / Act / Compound / Scene hierarchy onto a single rational
  * frame grid (24 fps or 30000/1001 = 29.97 fps, etc.) and 48 kHz audio sample clock
@@ -535,6 +544,20 @@ export function flattenHierarchy(
     const nested = trail.length > 0;
     const prefix = trail.map(t=>t.placementId).join('/');
     const key = (id:string) => nested ? 'flat_'+stableHash(JSON.stringify([prefix,id])) : id;
+    function nestedClip<T extends SequenceClip>(c:T,track:string,head:boolean,tail:boolean){
+      const copy=structuredClone(c);
+      if(!nested)return copy;
+      const stage=combineStrips(copy.submix,seq.trackStates?.[track]);
+      if(stage)copy.submix=stage;
+      if(head)delete copy.audioJoin;
+      const e=copy.audioEdges;
+      if(e){
+        if(head){e.head=0;delete e.headPeer;}
+        if(tail){e.tail=0;delete e.tailPeer;}
+        if(!e.head&&!e.tail)delete copy.audioEdges;
+      }
+      return rekeySound(copy,key);
+    }
     const mute = (track:string) => nested && !isTrackAudible(track,seq.trackStates);
     for (const title of seq.titles ?? []) {
       const begin = Math.max(title.offset,frameToSeconds(windowInFrame,fps));
@@ -564,7 +587,7 @@ export function flattenHierarchy(
 
       const flatId = key(item.clip.id);
       const cloned: SequenceClip = {
-        ...structuredClone(item.clip),
+        ...nestedClip(item.clip,'V1',effIn>clipStartFrame,effOut<clipEndFrame),
         ...automationSlice(item.clip,trimHeadSec,trimHeadSec+visibleSec),
         id: flatId,
         ...(mute('V1') ? {muted:true} : {}),
@@ -599,7 +622,7 @@ export function flattenHierarchy(
       const destStartFrame = parentOriginFrame + (effIn - windowInFrame);
       const speed = ov.speed ?? 1;
       outOverlays.push({
-        ...structuredClone(ov),
+        ...nestedClip(ov,videoTrackKey(overlayTrackIndex(ov)),effIn>ovStartFrame,effOut<ovEndFrame),
         ...automationSlice(ov,trimHeadSec,trimHeadSec+visibleSec),
         id: key(ov.id),
         ...(mute(videoTrackKey(overlayTrackIndex(ov))) ? {muted:true} : {}),
@@ -617,7 +640,7 @@ export function flattenHierarchy(
 
     for (const a of seq.audio) {
       const aStartSample = Math.round(a.offset * AUDIO_RATE);
-      const aDurSample = Math.round(clipDuration(a, localFps) * AUDIO_RATE);
+      const aDurSample = Math.round(audioDuration(a) * AUDIO_RATE);
       const aEndSample = aStartSample + aDurSample;
       const effIn = Math.max(aStartSample, winInSample);
       const effOut = winOutSample !== null ? Math.min(aEndSample, winOutSample) : aEndSample;
@@ -629,7 +652,7 @@ export function flattenHierarchy(
       const speed = a.speed ?? 1;
 
       outAudio.push({
-        ...structuredClone(a),
+        ...nestedClip(a,audioTrackKey(a),effIn>aStartSample,effOut<aEndSample),
         ...audioSlice(a,seconds(trimHeadSamples),seconds(trimHeadSamples+visibleSamples)),
         id: key(a.id),
         muted: mute(audioTrackKey(a)) || a.muted,
@@ -681,12 +704,23 @@ export function flattenHierarchy(
 
   walk(rootSequenceId, 0, 0, null, [], new Set());
 
+  if(!projection){
+    const placed=[...outClips,...outAudio,...outOverlays],included=new Set(placed.map(c=>c.id));
+    for(const c of placed){
+      if(c.audioJoin&&!included.has(c.audioJoin.from))delete c.audioJoin;
+      const e=c.audioEdges;
+      if(!e)continue;
+      if(e.headPeer&&!included.has(e.headPeer)){delete e.headPeer;e.head=0;}
+      if(e.tailPeer&&!included.has(e.tailPeer)){delete e.tailPeer;e.tail=0;}
+      if(!e.head&&!e.tail)delete c.audioEdges;
+    }
+  }
   outClips.sort((a, b) => (a.offset ?? 0) - (b.offset ?? 0));
   outAudio.sort((a, b) => a.offset - b.offset);
 
   const maxClipFrame = secondsToFrame(timelineTotalDuration({clips:outClips,overlays:outOverlays,audio:[],titles,fps}),fps);
   const maxAudioSample = outAudio.filter(a=>!a.cue?.guide).reduce(
-    (m, a) => Math.max(m, Math.round((a.offset + clipDuration(a, fps)) * AUDIO_RATE)),
+    (m, a) => Math.max(m, Math.round((a.offset + audioDuration(a)) * AUDIO_RATE)),
     0,
   );
   const totalSamples = Math.max(frameToAudioSample(maxClipFrame, fps, AUDIO_RATE), maxAudioSample);
@@ -744,19 +778,22 @@ export function unpackCompound(studio: ProductionStudio, placementId: string): P
   const flat = flattenHierarchy(tempStudio, p.parentSequenceId, parentFps);
 
   // Merge unpacked clips/audio/overlays into the real parent sequence with fresh unique IDs
+  const newIds=new Map<string,string>();
+  for(const c of [...flat.sequence.clips,...flat.sequence.audio,...(flat.sequence.overlays??[])])newIds.set(c.id,'unp_'+uid());
+  const rename=(id:string)=>newIds.get(id)??id;
   const nextParent: ProductionSequence = {
     ...structuredClone(parent.sequence),
     clips: [
       ...parent.sequence.clips,
-      ...flat.sequence.clips.map((c) => ({ ...c, id: 'unp_' + uid() })),
+      ...flat.sequence.clips.map(c=>rekeySound(c,rename)),
     ],
     audio: [
       ...parent.sequence.audio,
-      ...flat.sequence.audio.map((a) => ({ ...a, id: 'unp_a_' + uid() })),
+      ...flat.sequence.audio.map(a=>rekeySound(a,rename)),
     ],
     overlays: [
       ...(parent.sequence.overlays ?? []),
-      ...(flat.sequence.overlays ?? []).map((o) => ({ ...o, id: 'unp_ov_' + uid() })),
+      ...(flat.sequence.overlays ?? []).map(o=>rekeySound(o,rename)),
     ],
   };
   if(flat.sequence.titles?.length)nextParent.titles=[

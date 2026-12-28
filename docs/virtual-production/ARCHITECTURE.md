@@ -97,3 +97,18 @@ const undo = applySession(after, change, true);
 - เก็บโครงสร้างจริงใน `studio.story` และ Sequence ต้นทางใน `savedSequences` ตัวเล่นใช้ `storyPlayback(studio, assets)` เพื่ออ่านแคชของ placement ที่ยังตรงกับต้นทาง ส่วนการส่งออกใช้ `storyPlayback(studio)` เพื่ออ่าน Take และ Comp จากต้นทางเสมอ แผนส่งเสียงใช้ข้อมูล Guide เดิมสำหรับรายงานการตัดออก
 - Render in place ย้ายจุดเริ่มของ placement เป้าหมายมาเป็นศูนย์ในสำเนาชั่วคราว รักษาช่วง trim ตาม fps ลูก สร้าง MP4 เมื่อมีภาพหรือ WAV เมื่อมีเฉพาะเสียง ตรวจ revision ก่อนบันทึกและระบุ `playbackFps` ใน cache ถ้าไม่มีฟิลด์นี้ตัวเล่นจะข้ามแคชเดิม
 - ZIP เก็บโครงสร้างที่แก้ต่อได้ ส่วนภาพและเสียงที่รวมทุก Scene แล้วใช้เฉพาะตอนเรนเดอร์ การเปลี่ยน Sequence เพื่อเปิด Shot ส่ง ID ที่ต้องเลือกให้ Editor ตัวใหม่หลัง mount
+
+## Editing E1–E5 · ขอบเขตข้อมูล
+
+| งาน | สถานะที่เก็บกับโปรเจกต์ | ค่าที่ใช้ชั่วคราว |
+|---|---|---|
+| [Replace และ Precision Trim](../../src/models/editing.ts) | ช่วงสื่อและตำแหน่งแยกกัน เก็บแหล่งเสียงกล้องใน `cameraAudio` และการอ้างช่วง Cue ด้วย `bundleClock` เมื่อเปลี่ยนภาพ | ผลก่อน Apply รวมเฟรมที่เพิ่มหรือลด การชนแทร็กล็อกยกเลิกทั้งคำสั่ง |
+| [Automation](../../src/models/automation.ts) | คีย์ตั้ง Curve สำหรับช่วงออกของแต่ละค่า ค่าเก่าที่ไม่มี Curve เป็น Linear ใช้ `visualKeys` สำหรับ Rotation, Crop, Anchor, Opacity | กราฟและจุดที่เลือก แบ่ง Bézier ตามตำแหน่งเวลาเมื่อ Split หรือ Trim |
+| [Cut review](../../src/models/cutReview.ts) | บันทึกเฉพาะค่าที่รับด้วย Accept match | ภาพเปรียบเทียบ ตำแหน่งเดิมของ Viewer และ Loop ชั่วคราว |
+| [Audition](../../src/models/audition.ts) | เก็บ Comp กับ Take เดิม พร้อม ratings, takeDrafts และ stackOrigin ตามงานที่ยืนยัน | A และ B เป็นการทดลองจนกด Apply B |
+| [Sound](../../src/models/audioEdit.ts) | `audioEdges` นับเฟรมมีเครื่องหมายอ้างขอบภาพ `audioJoin` บนคลิปขวาอ้าง id เพื่อนบ้าน ระดับคลิปเป็น dB คีย์ Volume/Pan แยกจาก Fader และ Pan ของแทร็ก | `soundSlots` แปลงเป็นตำแหน่ง sample 48 kHz และ `mixRamps` สำหรับประมวลผล เลิกใช้ Join เมื่อคลิปแยกจากกัน |
+
+- [compSequence](../../src/models/takeStack.ts) รักษาเวลาภาพและแยกเสียงออกตามหน้าต่างของกล้องและ Bundle ก่อนขยาย Comp เปิดเสียงจากแหล่งที่เลือกครั้งเดียว เสียงกล้องที่ยังรวมหลายอย่างไว้ด้วยกันจัดเข้า DX เพื่อกันเสียงพูดเข้า M&E โดยไม่ได้ตั้งใจ
+- [realtimeMix](../../src/models/realtimeMix.ts) ส่งข้อมูลเสียงกับค่าควบคุมแยกจาก [ภาพ Preview](../../src/models/sequencePreview.ts) protocol 15 ปรับ gain และ balance ระหว่างเล่นได้ Track routing ของ A1–A16 มีผลกับ bus, Duck และ Stem เนื้อหาเดิมใช้ Auto ข้อมูลที่เพิ่มเป็น optional
+- [Mac mixer](../../src-tauri/native/timeline-mixer.m) และ [FFmpeg](../../providers/timeline-audio.ts) ใช้การเตรียม PCM ร่วมกัน อ่านค่า Peak จากบัฟเฟอร์สำเร็จรูปใน Mac ส่วน [การวัด LUFS-I](../../providers/post-delivery.ts) อ่านไฟล์ของโปรเจกต์ ณ revision ที่ตรงกัน เฉพาะช่วงที่เลือกได้ ช่วงสั้นกว่า 400 ms แสดงค่า LUFS ว่าง
+- ค่าที่ใช้ตอนลากและค่ามิเตอร์อยู่นอกประวัติ Undo เมื่อปล่อยเมาส์จึงบันทึกหนึ่งคำสั่ง เก็บต้นฉบับไว้เมื่อต้องเปิดงานในโปรแกรมรุ่นเก่ากว่า

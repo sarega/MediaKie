@@ -1,3 +1,4 @@
+import os from 'node:os';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -13,24 +14,18 @@ import type {
 } from '../src/models/assets';
 import { validateStudio } from '../src/models/production';
 import { AUDIO_RATE, sample } from '../src/models/productionSession';
-import { clipSpeed } from '../src/models/sequence';
+import {audioTrackKey} from '../src/models/sessionPlayback';
 import {
   planPostMix,
   type DeliveryFileKind,
   type EmbeddedAudioSource,
   type PostMixPlan,
 } from '../src/models/postDelivery';
-import { eq, audioGain } from './timeline-audio';
-import { tempoAndPitch } from './tempo';
+import type {MixReading,StripReading} from '../src/models/audioEdit';
+import {source,duckArguments,bus} from './timeline-audio';
 import { writeArchive } from './portable-zip';
 
 const execFileAsync = promisify(execFile);
-
-const STEREO_FLTP = 'aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo';
-const sampleDelay = (offsetSec: number) => {
-  const s = Math.round(offsetSec * AUDIO_RATE);
-  return s > 0 ? `,adelay=${s}S:all=1` : '';
-};
 
 async function resolveBinary(name: 'ffmpeg' | 'ffprobe', override?: string): Promise<string> {
   if (override) return override;
@@ -48,39 +43,12 @@ interface FilterInput {
   filter: string;
 }
 
-function audioInputFilter(a: SequenceAudio, file: string): FilterInput {
-  const sourceSpan = a.audioPart ? a.end - a.start : Math.max(0.01, a.end - a.start);
-  const speed = clipSpeed(a);
-  const outSpan = sourceSpan / speed;
-  const pitch = a.pitchSemitones ?? 0;
-  const fi = Math.min(outSpan, Math.max(0, a.fadeIn ?? 0));
-  const fo = Math.min(outSpan, Math.max(0, a.fadeOut ?? 0));
-  const fades =
-    (fi ? `afade=t=in:st=0:d=${fi},` : '') +
-    (fo ? `afade=t=out:st=${Math.max(0, outSpan - fo)}:d=${fo},` : '');
-  const trim = a.audioPart
-    ? 'aresample=48000,atrim=end_sample=' + sample(sourceSpan)
-    : 'atrim=duration=' + sourceSpan;
-  return {
-    args: ['-ss', String(a.start), '-t', String(sourceSpan), '-protocol_whitelist', 'file,pipe', '-i', file],
-    filter: `${trim},asetpts=PTS-STARTPTS,${tempoAndPitch(speed, pitch)}${fades}${eq(a.eqPreset)}${audioGain(a,a.volumeKeys?.length?1:a.volume)},${STEREO_FLTP}${sampleDelay(a.offset)}`,
-  };
+function trackInput(q:ProductionSequence,a:SequenceAudio,file:string){
+  return source(a,file,q.trackStates?.[audioTrackKey(a)]);
 }
-
-function embeddedInputFilter(e: EmbeddedAudioSource, file: string): FilterInput {
-  const sourceSpan = Math.max(0.01, e.end - e.start);
-  const speed = e.speed && Number.isFinite(e.speed) && e.speed > 0 ? e.speed : 1;
-  const outSpan = sourceSpan / speed;
-  const pitch = e.pitchSemitones ?? 0;
-  const fi = Math.min(outSpan, Math.max(0, e.fadeIn ?? 0));
-  const fo = Math.min(outSpan, Math.max(0, e.fadeOut ?? 0));
-  const fades =
-    (fi ? `afade=t=in:st=0:d=${fi},` : '') +
-    (fo ? `afade=t=out:st=${Math.max(0, outSpan - fo)}:d=${fo},` : '');
-  return {
-    args: ['-ss', String(e.start), '-t', String(sourceSpan), '-protocol_whitelist', 'file,pipe', '-i', file],
-    filter: `atrim=duration=${sourceSpan},asetpts=PTS-STARTPTS,${tempoAndPitch(speed, pitch)}${fades}${audioGain(e,e.volumeKeys?.length?1:e.volume)},${STEREO_FLTP}${sampleDelay(e.offset)}`,
-  };
+function embeddedInputFilter(q:ProductionSequence,e:EmbeddedAudioSource,file:string):FilterInput {
+  const {track,...clip}=e;
+  return source({...clip,id:e.clipId,muted:false},file,q.trackStates?.[track]);
 }
 
 async function hasAudioStream(ffprobe: string, file: string): Promise<boolean> {
@@ -233,6 +201,7 @@ export interface PostDeliveryManifest {
   warnings: string[];
   limitations: string[];
   excludedGuides: PostMixPlan['excludedGuides'];
+  ducked?:boolean;
   routing: {
     DX: string[];
     FX: string[];
@@ -242,6 +211,43 @@ export interface PostDeliveryManifest {
   };
   stems: Array<Omit<RenderedStemInfo, 'filePath'> & { relativePath: string }>;
   media: Array<{ assetId: string; name: string; kind: ProductionAsset['kind']; relativePath: string; sha256: string }>;
+}
+
+async function mixInputs(sequence:ProductionSequence,plan:PostMixPlan,files:Map<string,string>,ffprobe:string){
+  const strips=new Map<string,FilterInput[]>();
+  function add(key:string,track:FilterInput){
+    const tracks=strips.get(key)??[];
+    tracks.push(track);
+    strips.set(key,tracks);
+    return track;
+  }
+  function separate(a:SequenceAudio){
+    return add(audioTrackKey(a),trackInput(sequence,a,files.get(a.assetId)!));
+  }
+  const dxInputs:FilterInput[]=[],sidechain:FilterInput[]=[];
+  const activeEmbeddedIds:string[]=[];
+  for(const a of plan.dx){
+    const file=files.get(a.assetId)!;
+    if(a.audioPart?.embedded&&!await hasAudioStream(ffprobe,file))continue;
+    const track=separate(a);
+    dxInputs.push(track);
+    if(a.audioPart?.embedded)activeEmbeddedIds.push(a.audioPart.clipId);
+    else sidechain.push(track);
+  }
+  const fxInputs: FilterInput[] = plan.fx.map(separate);
+  const mxInputs: FilterInput[] = plan.mx.map(separate);
+
+  // Add unmuted embedded camera audio to DX (NEVER to M&E!) only if the video actually has an audio stream
+
+  for (const emb of plan.embeddedAudioClips) {
+    const file = files.get(emb.assetId);
+    if (file && (await hasAudioStream(ffprobe, file))) {
+      dxInputs.push(add(emb.track,embeddedInputFilter(sequence,emb,file)));
+      activeEmbeddedIds.push(emb.clipId);
+    }
+  }
+
+  return {strips,dxInputs,fxInputs,mxInputs,activeEmbeddedIds,sidechain};
 }
 
 export async function renderPostDelivery(input: {
@@ -270,24 +276,19 @@ export async function renderPostDelivery(input: {
     resolved: input.resolved,
   });
 
-  const dxInputs: FilterInput[] = [];
-  for(const a of plan.dx){
-    const file=input.files.get(a.assetId)!;
-    if(!a.audioPart?.embedded||await hasAudioStream(ffprobe,file))dxInputs.push(audioInputFilter(a,file));
-  }
-  const fxInputs: FilterInput[] = plan.fx.map((a) => audioInputFilter(a, input.files.get(a.assetId)!));
-  const mxInputs: FilterInput[] = plan.mx.map((a) => audioInputFilter(a, input.files.get(a.assetId)!));
+  const sequence=input.resolved??input.sequence;
+  const {dxInputs,fxInputs,mxInputs,activeEmbeddedIds,sidechain}=await mixInputs(sequence,plan,input.files,ffprobe);
 
-  // Add unmuted embedded camera audio to DX (NEVER to M&E!) only if the video actually has an audio stream
-  const activeEmbeddedIds: string[] = [];
-  for (const emb of plan.embeddedAudioClips) {
-    const file = input.files.get(emb.assetId);
-    if (file && (await hasAudioStream(ffprobe, file))) {
-      dxInputs.push(embeddedInputFilter(emb, file));
-      activeEmbeddedIds.push(emb.clipId);
-    }
+  // Render the exact timeline sidechain once, then reuse the same PCM in every
+  // stem so that DX + FX + MX equals pre-master, and FX + MX equals M&E.
+  const ducked=!!sequence.audioMix?.duckMusicUnderVoice&&sidechain.length>0&&mxInputs.length>0;
+  const work=ducked?await fs.mkdtemp(path.join(os.tmpdir(),'kai-duck-')):undefined;
+  try{
+  if(work){
+    const file=path.join(work,'music.wav');
+    await execFileAsync(ffmpeg,['-v','error','-nostdin','-y',...duckArguments(mxInputs,sidechain,plan.durationSeconds,file)]);
+    mxInputs.splice(0,mxInputs.length,{args:['-i',file],filter:'asetpts=PTS-STARTPTS'});
   }
-
   const meInputs: FilterInput[] = [...fxInputs, ...mxInputs];
   const fullPreMasterInputs: FilterInput[] = [...dxInputs, ...fxInputs, ...mxInputs];
 
@@ -350,6 +351,7 @@ export async function renderPostDelivery(input: {
     warnings: plan.warnings,
     limitations: plan.limitations,
     excludedGuides: plan.excludedGuides,
+    ducked,
     routing: {
       DX: plan.dx.map((a) => a.id),
       FX: plan.fx.map((a) => a.id),
@@ -368,6 +370,7 @@ export async function renderPostDelivery(input: {
   await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2));
 
   return { plan, stems, manifest, manifestPath };
+  }finally{if(work)await fs.rm(work,{recursive:true,force:true});}
 }
 
 /**
@@ -553,4 +556,43 @@ export async function openPortablePostArchive(
   }
 
   return { library, manifest, stemsDir, libraryDir };
+}
+
+// The integrated reading is measured from the actual stereo PCM. Measure
+// strips after their fader but before shared processing, Master after ducking,
+// with neither the limiter nor delivery normalization in the circuit.
+export async function measureMix(sequence:ProductionSequence,assets:ProductionAsset[],files:Map<string,string>,
+  scratch:string,signal:AbortSignal,range?:{from:number;to:number}):Promise<MixReading>{
+  const plan=planPostMix(sequence,assets,{resolved:sequence});
+  const {from,to}=range??{from:0,to:plan.totalSamples};
+  if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||from<0||to<=from||to>plan.totalSamples)
+    throw Error('Choose a range inside the mix.');
+  const ffmpeg=await resolveBinary('ffmpeg');
+  const {strips,dxInputs,fxInputs,mxInputs,sidechain}=await mixInputs(sequence,plan,files,await resolveBinary('ffprobe'));
+  const ducked=!!sequence.audioMix?.duckMusicUnderVoice&&sidechain.length>0&&mxInputs.length>0;
+  const result:MixReading={from,to,ducked,strips:{}};
+  const measure=async(inputs:FilterInput[]):Promise<StripReading>=>{
+    if(!inputs.length)return {peak:null,lufs:null};
+    const args=['-nostdin','-hide_banner','-v','info','-nostats','-filter_complex_threads','2'];
+    const filters:string[]=[];
+    bus(inputs,args,filters,0,'program');
+    filters.push('[program]apad,atrim=start_sample='+from+':end_sample='+to+
+      ',asetpts=PTS-STARTPTS,ebur128=peak=true:framelog=verbose[out]');
+    const {stderr}=await execFileAsync(ffmpeg,[...args,'-filter_complex',filters.join(';'),'-map','[out]','-f','null','-'],
+      {signal,timeout:600000,maxBuffer:8*1024*1024});
+    const summary=stderr.slice(stderr.lastIndexOf('Summary:'));
+    const peak=Number(/Peak:\s*([-\d.]+)\s*dB/.exec(summary)?.[1]);
+    const integrated=Number(/\bI:\s*([-\d.]+)\s*LUFS/.exec(summary)?.[1]);
+    if(!Number.isFinite(integrated)||!summary.includes('True peak'))throw Error('LUFS measurement unavailable with this FFmpeg build.');
+    return {peak:Number.isFinite(peak)?peak:null,lufs:integrated<=-70||to-from<19200?null:integrated};
+  };
+  for(const [key,inputs] of strips)result.strips[key]=await measure(inputs);
+  if(ducked){
+    const file=path.join(scratch,'meter-mx.wav');
+    await execFileAsync(ffmpeg,['-v','error','-nostdin','-y',...duckArguments(mxInputs,sidechain,plan.durationSeconds,file)],
+      {signal,timeout:600000});
+    mxInputs.splice(0,mxInputs.length,{args:['-i',file],filter:'asetpts=PTS-STARTPTS'});
+  }
+  result.strips.Master=strips.size===1&&!ducked?Object.values(result.strips)[0]:await measure([...dxInputs,...fxInputs,...mxInputs]);
+  return result;
 }

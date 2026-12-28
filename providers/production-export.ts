@@ -15,7 +15,7 @@ import {planTimelineAudio,audioGain,radioArguments} from './timeline-audio';
 import {tempoAndPitch} from './tempo';
 import {liveMatch,matchSeamManual} from './live-match';
 import {writeArchive} from './portable-zip';
-import {createPortablePostArchive,renderPostDelivery} from './post-delivery';
+import {createPortablePostArchive,renderPostDelivery,measureMix} from './post-delivery';
 import {sequenceIdentity} from '../src/models/namedSequences';
 import {storyPlayback,flattenHierarchy,renderCompoundInPlace,updateSequenceById} from '../src/models/storyHierarchy';
 import {sessionAssetIds} from '../src/models/productionSession';
@@ -194,6 +194,43 @@ export function installProductionExport(app:Express,d:Dependencies) {
     try{const id=d.projectId(req.params.projectId);if(!id)throw new Error('Invalid project');await handler(req,res,id);}
     catch(e:any){res.status(e.status||400).json({error:e.message||'Export failed',...(e.retryAfter?{retryAfter:e.retryAfter}:{})});}
   };
+  app.post('/api/projects/:projectId/sequence/meters',route(async(req,res,id)=>{
+    const scratch=await fs.mkdtemp(path.join(d.scratch??os.tmpdir(),'studio-meters-'));
+    const abort=new AbortController();
+    res.once?.('close',()=>abort.abort());
+    try{
+      const {sequence,revision,range}=req.body??{};
+      const saved=await snapshot(id,revision,scratch,sequence);
+      const result=await measureMix(saved.studio.sequence,saved.assets,saved.files,scratch,abort.signal,range);
+      res.json(result);
+    }finally{await fs.rm(scratch,{recursive:true,force:true});}
+  }));
+  // Bound reads by the visible source window. Never send decoded movie data
+  // to WebKit just to draw its audio. Preserve peaks on either stereo channel.
+  app.post('/api/projects/:projectId/sequence/waveform',route(async(req,res,id)=>{
+    const {assetId,start,end}=req.body??{};
+    if(!Number.isFinite(start)||!Number.isFinite(end)||start<0||end>86400||end<=start||end-start>3600)
+      throw Error('Invalid waveform window.');
+    const abort=new AbortController();
+    res.once?.('close',()=>abort.abort());
+    const file=await d.lock(id,async()=>{
+      const data=await d.reconcile(id);
+      const a=data.assets.find(x=>x.id===assetId);
+      if(!a||!['video','audio'].includes(a.kind))throw Error('Choose audio or video.');
+      return trustedFile(a.url,id,a.name);
+    });
+    const step=Math.max(48,Math.ceil((end-start)*AUDIO_RATE/12000));
+    const filter='aresample=48000,asetnsamples=n='+step+':p=0,astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=Peak_level,'+
+      'ametadata=mode=print:key=lavfi.astats.Overall.Peak_level:file=-';
+    const {stdout}=await run(await binary('ffmpeg'),['-nostdin','-v','error','-ss',String(start),'-t',String(end-start),
+      '-protocol_whitelist','file,pipe','-i',file,'-map','0:a:0?','-vn','-af',filter,'-f','null','-'],
+      {timeout:120000,signal:abort.signal,maxBuffer:3*1024*1024}).catch((error)=>{
+        if(/does not contain any stream|no streams/i.test(error.stderr))return {stdout:''};
+        throw error;
+      });
+    const peaks=Array.from(stdout.matchAll(/Peak_level=([-.0-9inf]+)/g),m=>Math.round(10000*10**(Number(m[1])/20))/10000);
+    res.json({peaks,start,step:step/AUDIO_RATE});
+  }));
   // Listen without committing or exporting a movie. Resolve only trusted
   // project media, never client paths. Nothing is added to the library here.
   app.post('/api/projects/:projectId/sequence/radio-play',route(async(req,res,id)=>{
@@ -224,7 +261,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
         return {audio,files};
       });
       const wav=path.join(scratch,'monitor.wav');
-      await run(await binary('ffmpeg'),radioArguments(audio,files,{from,to},wav),{signal:abort.signal,timeout:120000});
+      await run(await binary('ffmpeg'),radioArguments(audio,files,{from,to},wav,sequence),{signal:abort.signal,timeout:120000});
       res.set('Cache-Control','no-store').type('audio/wav').send(await fs.readFile(wav));
     } finally {await fs.rm(scratch,{recursive:true,force:true});}
   }));
@@ -478,6 +515,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
         if(job.controller.signal.aborted)throw new Error('Render canceled');
         const asset=assets.find(a=>a.id===c.assetId)!;const file=files.get(c.assetId)!;const duration=clipDuration(c,q.fps),sourceDuration=c.end-c.start,speed=clipSpeed(c);
         const scale=scales[i]??1;
+        const strip=q.trackStates?.V1;
         const effectiveVolume=!v1Audible||c.muted?0:c.volumeKeys?.length?1:c.volume;
         const fi=Math.min(duration,Math.max(0,c.fadeIn??0)), fo=Math.min(duration,Math.max(0,c.fadeOut??0));
         const midTime=(layout[i]?.offset??0)+duration/2;
@@ -488,7 +526,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
           return;
         }
         const clipFile=path.join(temporary,`clip-${i}.${ext}`);
-        const key=job.previewKey?createHash('sha256').update(JSON.stringify([speed>2?'proxy-v9':'proxy-v8',fingerprints[c.assetId],c.start,c.end,...(c.takePart?[duration]:[]),effectiveVolume,...(c.volumeKeys||c.panKeys?[c.volumeKeys,c.panKeys]:[]),c.audioPan??0,c.pitchSemitones??0,speed,!!c.flipX,!!c.flipY,c.scale??1,c.x??0,c.y??0,fi,fo,colorFilter,c.motion||'none',c.keyframes||null,geometryRecipe(c),"affine-v1",scale,width,height,q.fps])).digest('hex'):undefined;
+        const key=job.previewKey?createHash('sha256').update(JSON.stringify([speed>2?'proxy-v9':'proxy-v8',fingerprints[c.assetId],c.start,c.end,...(c.takePart?[duration]:[]),effectiveVolume,c.clipGainDb??0,c.submix,strip?.fader??1,strip?.pan??0,...(c.volumeKeys||c.panKeys?[c.volumeKeys,c.panKeys]:[]),c.audioPan??0,c.pitchSemitones??0,speed,!!c.flipX,!!c.flipY,c.scale??1,c.x??0,c.y??0,fi,fo,colorFilter,c.motion||'none',c.keyframes||null,geometryRecipe(c),"affine-v1",scale,width,height,q.fps])).digest('hex'):undefined;
         if(key&&await proxyCache.restore(key,clipFile)){
           job.proxyHits=(job.proxyHits||0)+1;
           clipFracs[i]=1;completedClips++;updateV1Progress();
@@ -503,7 +541,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
         const vMotion=hasKf?frameFilter(c,even(width),even(height),q.fps,false,scale):motionFilter(c,duration,even(width),even(height),q.fps);
         const args=['-y','-v','error','-nostdin', ...(job.previewKey?['-threads','2','-filter_threads','2']:[]), ...(asset.kind==='video'?hwDecodeInputArgs:[]), ...(asset.kind==='image'?['-loop','1']:['-ss',String(c.start)]),'-t',String(sourceDuration),'-protocol_whitelist','file,pipe','-i',file];
         if(!audio)args.push('-f','lavfi','-i','anullsrc=r=48000:cl=stereo');
-        args.push('-t',String(duration),'-vf',`trim=duration=${sourceDuration},`+canvas(even(width),even(height))+(hasKf?'':flips(c))+vTransform+`,${conformFilter(q.fps,speed)}`+vMotion+colorFilter+vFades, '-af',`${audio?'atrim=duration='+sourceDuration+',asetpts=PTS-STARTPTS,'+tempoAndPitch(speed,c.pitchSemitones??0)+aFades:''}${audioGain(c,effectiveVolume)},apad`, '-map','0:v:0','-map',audio?'0:a:0':'1:a:0',...encode,...(job.previewKey?['-threads','2']:[]),clipFile);
+        args.push('-t',String(duration),'-vf',`trim=duration=${sourceDuration},`+canvas(even(width),even(height))+(hasKf?'':flips(c))+vTransform+`,${conformFilter(q.fps,speed)}`+vMotion+colorFilter+vFades, '-af',`${audio?'atrim=duration='+sourceDuration+',asetpts=PTS-STARTPTS,'+tempoAndPitch(speed,c.pitchSemitones??0)+aFades:''}${audioGain(c,effectiveVolume,strip)},apad`, '-map','0:v:0','-map',audio?'0:a:0':'1:a:0',...encode,...(job.previewKey?['-threads','2']:[]),clipFile);
         await runFfmpeg(args,{
           start:0,end:50,durationSec:duration,
           stage:`Clip ${i+1}/${q.clips.length} (${asset.name})`,
@@ -515,12 +553,25 @@ export function installProductionExport(app:Express,d:Dependencies) {
       // The joined V1 intermediate is opaque. Where a lower video is visible,
       // composite that shot once as RGBA above B1, keeping its audio on V1.
       const beds=(q.overlays??[]).filter(o=>overlayTrackIndex(o)<0&&!o.disabled);
-      const alphaBase=layout.flatMap(({clip,offset,duration,transitionInDuration},i)=>{
-        if(clip.disabled||transitionInDuration||layout[i+1]?.transitionInDuration||
-          !beds.some(o=>o.offset<offset+duration&&o.offset+clipDuration(o,q.fps)>offset)||
-          !needsGeometry(clip)&&!clip.keyframes?.length&&!clip.x&&!clip.y&&(clip.scale??1)>=1)return [];
-        return [{...clip,offset,track:0,muted:true,scale:clip.keyframes?.length?clip.scale:(clip.scale??1)*(scales[i]??1)}];
-      });
+      // A dissolve can connect several clips. Keep the entire chain on the
+      // same surface so that the opaque joined pass cannot cover the bed at a cut.
+      const alphaBase:NonNullable<typeof q.overlays>=[];
+      for(let first=0;beds.length&&first<layout.length;){
+        let end=first+1;
+        while(end<layout.length&&layout[end].transitionInDuration>0)end++;
+        const group=layout.slice(first,end);
+        if(group.every(item=>!item.transitionInDuration||item.clip.transitionIn?.type==='crossfade')&&
+          group.some(({clip,offset,duration})=>!clip.disabled&&
+            (needsGeometry(clip)||clip.keyframes?.length||clip.x||clip.y||(clip.scale??1)<1||clip.fadeIn||clip.fadeOut)&&
+            beds.some(o=>o.offset<offset+duration&&o.offset+clipDuration(o,q.fps)>offset))){
+          group.forEach(({clip,offset,transitionInDuration},j)=>{
+            if(!clip.disabled)alphaBase.push({...clip,offset,track:0,muted:true,
+              transitionIn:transitionInDuration?{type:'crossfade',duration:transitionInDuration}:undefined,
+              scale:clip.keyframes?.length?clip.scale:(clip.scale??1)*(scales[first+j]??1)});
+          });
+        }
+        first=end;
+      }
       const alphaIds=new Set(alphaBase.map(c=>c.id));
       const composite=alphaIds.size?{...q,clips:q.clips.map(c=>alphaIds.has(c.id)?{...c,disabled:true}:c),
         overlays:[...alphaBase,...(q.overlays??[])]}:q;
@@ -657,6 +708,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
           if(job.controller.signal.aborted)throw new Error('Render canceled');
           const asset=assets.find(a=>a.id===ov.assetId)!, file=files.get(ov.assetId)!;
           const ovDur=clipDuration(ov,q.fps), sourceDuration=ov.end-ov.start, speed=clipSpeed(ov);
+          const strip=q.trackStates?.[videoTrackKey(overlayTrackIndex(ov))];
           const ovTrackAudible=isTrackAudible(videoTrackKey(overlayTrackIndex(ov)),q.trackStates);
           const effectiveVolume=!ovTrackAudible||ov.muted?0:ov.volumeKeys?.length?1:ov.volume;
           const fi=Math.min(ovDur,Math.max(0,ov.fadeIn??0)), fo=Math.min(ovDur,Math.max(0,ov.fadeOut??0));
@@ -664,7 +716,8 @@ export function installProductionExport(app:Express,d:Dependencies) {
           const hasOvKf=Boolean(ov.keyframes?.length)||needsGeometry(ov);
           const assetW=asset.metadata?.width, assetH=asset.metadata?.height;
           const aspectMatches=Boolean(assetW&&assetH&&Math.abs((assetW/assetH)-(outW/outH))<0.02);
-          const ovNeedsAlpha=hasOvKf||overlayTrackIndex(ov)>=0&&(!ov.motion||ov.motion==='none')&&(
+          const dissolve=alphaIds.has(ov.id)?ov.transitionIn?.duration:undefined;
+          const ovNeedsAlpha=!!dissolve||hasOvKf||overlayTrackIndex(ov)>=0&&(!ov.motion||ov.motion==='none')&&(
             asset.kind==='image'||
             (ov.scale??1)<0.999||
             Math.abs(ov.x??0)>1e-4||
@@ -677,12 +730,13 @@ export function installProductionExport(app:Express,d:Dependencies) {
           const ovFile=path.join(temporary,`ov-${oi}.${ovNeedsAlpha?'mov':ext}`);
           const hasAudio=await hasAudioStream(ov.assetId,file,asset.kind);
           const aFades=hasAudio&&effectiveVolume>0?(fi>0?`afade=t=in:st=0:d=${fi},`:'')+(fo>0?`afade=t=out:st=${Math.max(0,ovDur-fo)}:d=${fo},`:''):'';
-          const ovKey=job.previewKey?createHash('sha256').update(JSON.stringify([speed>2?'proxy-v10-ov':'proxy-v9-ov',ovNeedsAlpha?'alpha':'opaque',fingerprints[ov.assetId],ov.start,ov.end,effectiveVolume,...(ov.volumeKeys||ov.panKeys?[ov.volumeKeys,ov.panKeys]:[]),ov.audioPan??0,ov.pitchSemitones??0,speed,!!ov.flipX,!!ov.flipY,ov.scale??1,ov.x??0,ov.y??0,fi,fo,ovColorFilter,ov.motion||'none',ov.keyframes||null,geometryRecipe(ov),"affine-v1",width,height,q.fps])).digest('hex'):undefined;
+          const ovKey=job.previewKey?createHash('sha256').update(JSON.stringify([speed>2?'proxy-v10-ov':'proxy-v9-ov',ovNeedsAlpha?'alpha':'opaque',fingerprints[ov.assetId],ov.start,ov.end,effectiveVolume,ov.clipGainDb??0,ov.submix,strip?.fader??1,strip?.pan??0,...(ov.volumeKeys||ov.panKeys?[ov.volumeKeys,ov.panKeys]:[]),ov.audioPan??0,ov.pitchSemitones??0,speed,!!ov.flipX,!!ov.flipY,ov.scale??1,ov.x??0,ov.y??0,fi,fo,ovColorFilter,ov.motion||'none',ov.keyframes||null,geometryRecipe(ov),dissolve,"affine-v1",width,height,q.fps])).digest('hex'):undefined;
           if(!ovKey||!(await proxyCache.restore(ovKey,ovFile))){
             const ovArgs=['-y','-v','error','-nostdin',...(job.previewKey?['-threads','2','-filter_threads','2']:[]),...(asset.kind==='video'&&!ovNeedsAlpha?hwDecodeInputArgs:[]),...(asset.kind==='image'?['-loop','1']:['-ss',String(ov.start)]),'-t',String(sourceDuration),'-protocol_whitelist','file,pipe','-i',file];
             if(!hasAudio)ovArgs.push('-f','lavfi','-i','anullsrc=r=48000:cl=stereo');
-            const ovAudioFilter=`${hasAudio?'atrim=duration='+sourceDuration+',asetpts=PTS-STARTPTS,'+tempoAndPitch(speed,ov.pitchSemitones??0)+aFades:''}${audioGain(ov,effectiveVolume)},apad`;
-            const baseVf=`trim=duration=${sourceDuration},`+(ovNeedsAlpha?canvasAlpha(outW,outH):canvas(outW,outH))+(hasOvKf?'':flips(ov))+ovTransform+`,${conformFilter(q.fps,speed)}`+ovMotion;
+            const ovAudioFilter=`${hasAudio?'atrim=duration='+sourceDuration+',asetpts=PTS-STARTPTS,'+tempoAndPitch(speed,ov.pitchSemitones??0)+aFades:''}${audioGain(ov,effectiveVolume,strip)},apad`;
+            const baseVf=`trim=duration=${sourceDuration},`+(ovNeedsAlpha?canvasAlpha(outW,outH):canvas(outW,outH))+(hasOvKf?'':flips(ov))+ovTransform+`,${conformFilter(q.fps,speed)}`+ovMotion+
+              (dissolve?`,format=rgba,fade=t=in:st=0:d=${dissolve}:alpha=1`:'');
             if(ovNeedsAlpha&&ovColorFilter){
               // Preserve RGBA alpha channel across color filters (eq/hue/unsharp/noise drop alpha otherwise).
               const fg=`[0:v]${baseVf},split[ovcol][ovalp];[ovcol]${ovColorFilter.slice(1)}[ovcg];[ovalp]alphaextract[ovam];[ovcg][ovam]alphamerge[ovout]`;

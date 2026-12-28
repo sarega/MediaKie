@@ -9,6 +9,7 @@ export type MonitorPosition = {
   rgb?: number[];
   grid?: number[];
   peaks?:number[];
+  strips?:number[];
   droppedFrames?: number | null;
   error?: string;
 };

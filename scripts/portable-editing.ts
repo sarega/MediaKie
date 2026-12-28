@@ -24,11 +24,12 @@ async function api(dir:string){
     return res;
   },close:()=>{server.closeAllConnections();server.close();}};
 }
-export async function transferEditing(root:string,sequence:ProductionSequence,assets:ProductionAsset[],saved:ProductionSequence[]){
+export async function transferEditing(root:string,sequence:ProductionSequence,assets:ProductionAsset[],saved:{name:string;sequence:ProductionSequence}[]){
   const src=path.join(root,'outbox'),dst=path.join(root,'inbox'),project=path.join(src,'projects','default');
-  const studio={...emptyStudio(),sequence,activeSequence:{id:'main',name:'Main'},savedSequences:saved.map((sequence,i)=>({id:'seq'+i,name:'Alternate '+i,sequence}))};
+  const studio={...emptyStudio(),sequence,activeSequence:{id:'main',name:'E4 · Picture 3 + Sound 5'},
+    savedSequences:saved.map((entry,i)=>({id:'seq'+i,...entry}))};
   validateStudio(studio,assets);
-  await fs.writeFile(path.join(project,'project.json'),JSON.stringify({id:'default',name:'Audition'}));
+  await fs.writeFile(path.join(project,'project.json'),JSON.stringify({id:'default',name:'Editing E1–E5 · Calibration tones'}));
   await fs.writeFile(path.join(project,'history.json'),JSON.stringify({logs:[]}));
   await fs.writeFile(path.join(project,'production.json'),JSON.stringify({schemaVersion:1,revision:7,assets,studio}));
   let bytes:Buffer;
@@ -52,6 +53,6 @@ export async function transferEditing(root:string,sequence:ProductionSequence,as
       assert.ok((await fs.stat(path.join(dest,'library',path.basename(asset.url)))).size>0);
     }
     console.log('Portable editing • exported ZIP, took source offline, inspected, imported as new and revalidated',copy.assets.length,'files.');
-    return {library:path.join(dest,'library'),copy};
+    return {library:path.join(dest,'library'),copy,bytes};
   }finally{target.close();}
 }

@@ -51,7 +51,12 @@ export interface ProductionShot {
 export const MARKER_COLORS=['violet','amber','emerald','rose','sky'] as const;
 export type MarkerColor=typeof MARKER_COLORS[number];
 export interface TimelineMarker {id: string; time: number; label: string; color?: MarkerColor;}
-export interface TrackState {muted?: boolean; solo?: boolean; locked?: boolean; label?: string;}
+export type CrossCurve='Linear'|'Equal Power';
+export interface AudioJoin {from:string;frames:number;curve:CrossCurve}
+export interface AudioEdges {head:number;tail:number;headPeer?:string;tailPeer?:string}
+export interface MixRamp {at:number;count:number;out:boolean;curve:CrossCurve}
+export type AudioRoute='Dialogue'|'SFX'|'Ambience'|'Music';
+export interface TrackState {fader?:number;pan?:number;department?:AudioRoute;muted?: boolean; solo?: boolean; locked?: boolean; label?: string;}
 export const CLIP_TRANSITIONS = ['none', 'crossfade', 'fadeblack', 'fadewhite', 'wipeleft', 'slideleft', 'slideright', 'zoomblur'] as const;
 export type ClipTransitionType = typeof CLIP_TRANSITIONS[number];
 export interface ClipTransition {type: Exclude<ClipTransitionType, 'none'>; duration: number;}
@@ -129,6 +134,13 @@ export interface ClipUpscaleInfo {
 export interface SourceClock {start:number; end:number; speed:number; anchor:number}
 export interface SequenceClip extends Partial<Record<ExtraLane,number>> {
   visualKeys?:Partial<Record<ExtraLane,Point[]>>;
+  clipGainDb?:number;
+  /** Local strip retained when a child scene is flattened or unpacked. */
+  submix?:Pick<TrackState,'pan'|'fader'|'department'>;
+  audioEdges?:AudioEdges;
+  audioJoin?:AudioJoin;
+  /** Playback only. Sample offsets are local to a projected 48 kHz source. */
+  mixRamps?:MixRamp[];
   cameraAudio?:SourceClock & {assetId:string; takeStack?:import('./takeStack').Stack};
   bundleClock?:SourceClock;
   /** One level of reversible timeline parking. Playback never traverses these copies. */
