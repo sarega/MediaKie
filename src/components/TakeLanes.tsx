@@ -1,42 +1,13 @@
 import React, { useRef, useState } from 'react';
-import type { ProductionAsset, SequenceClip } from '../models/assets';
-import type { ShootingTakeStore } from '../models/shootingTakes';
-import { activeComp, availableFrames, cutBounds, moveCut, swipe, takeNumbers, type Stack } from '../models/takeStack';
+import type { SequenceClip } from '../models/assets';
+import {takeWindow,paintTake,type TakeRow as Row} from '../models/audition';
+export {stackRows} from '../models/audition';
+import { activeComp, cutBounds, moveCut, type Stack } from '../models/takeStack';
 
 const btn =
   'rounded-md border border-neutral-700 bg-neutral-900 px-2 min-h-8 text-xs text-neutral-200 hover:bg-neutral-800 disabled:opacity-40 aria-pressed:border-teal-400 aria-pressed:bg-teal-900';
 const colors = ['bg-teal-600', 'bg-violet-600', 'bg-sky-600', 'bg-amber-700', 'bg-rose-600'];
 
-export function stackRows(stack: Stack, store: ShootingTakeStore, assets: ProductionAsset[]) {
-  const numbers = takeNumbers(store);
-  const outputs = new Map(store.jobs.map((j) => [j.snapshotId, j.outputAssetIds[0]]));
-  const catalog = new Map(assets.map((a) => [a.id, a]));
-  const generated=store.snapshots
-    .filter((s) => (s.shotId ?? s.snapshotId) === stack.shotId && s.target !== 'Storyboard')
-    .reverse()
-    .flatMap((s) => {
-      const asset = catalog.get(outputs.get(s.snapshotId) ?? '');
-      return asset?.kind === 'video' && asset.metadata.duration
-        ? [
-            {
-              id: s.snapshotId,
-              number: numbers.get(s.snapshotId) ?? 1,
-              asset,
-              prompt: s.directionText,
-              frames: availableFrames(stack, asset.metadata.duration),
-            },
-          ]
-        : [];
-    });
-  const imported=(stack.imports??[]).flatMap((item,i)=>{
-    const asset=catalog.get(item.assetId);
-    return asset?.kind==='video'&&asset.metadata.duration?[{id:item.id,number:i+1,asset,
-      prompt:asset.name,frames:availableFrames(stack,asset.metadata.duration)}]:[];
-  });
-  return [...imported,...generated.map(r=>({...r,number:r.number+imported.length}))];
-}
-
-type Row = ReturnType<typeof stackRows>[number];
 type EditProps = { stack: Stack; locked: boolean; change: (next: Stack) => void };
 type Window = { start: number; end: number };
 function pct(n: number) {
@@ -60,6 +31,7 @@ export function SwipeLane({
   onRange,
 }: EditProps & { row: Row; range: Window; trim?: Window; onRange?:(start:number,end:number)=>void }) {
   const index = row.number - 1;
+  const {startFrame:first,endFrame:last}=takeWindow(stack,row);
   const anchor = useRef<number | null>(null);
   const [draft, setDraft] = useState<Window>();
   const span = range.end - range.start;
@@ -68,8 +40,9 @@ export function SwipeLane({
     width: pct((end - start) / span),
   });
   function apply(start: number, end: number) {
-    if(onRange)onRange(start,Math.min(row.frames,end));
-    else change(swipe(stack, row.id, row.asset.id, row.frames, start, end));
+    if(start>=last||end<=first)return;
+    if(onRange)onRange(Math.max(first,start),Math.min(last,end));
+    else change(paintTake(stack,row,start,end));
   }
   return (
     <button
@@ -78,7 +51,7 @@ export function SwipeLane({
       data-take-lane=""
       data-testid={(trim ? 'take-lane-' : 'take-track-') + (index + 1)}
       aria-label={'Use Take ' + (index + 1)}
-      disabled={locked || row.frames <= range.start}
+      disabled={locked || last <= range.start || first>=range.end}
       title={'Click for whole take or drag a range · ' + row.prompt}
       onClick={(e) => {
         e.stopPropagation();
@@ -94,7 +67,7 @@ export function SwipeLane({
         const a = anchor.current;
         if (a === null) return;
         const b = frameAt(e, range);
-        setDraft({ start: Math.min(a, b), end: Math.min(row.frames, Math.max(a, b)) });
+        setDraft({ start: Math.max(first,Math.min(a, b)), end: Math.min(last, Math.max(a, b)) });
       }}
       onPointerCancel={() => {
         anchor.current = null;
@@ -107,11 +80,11 @@ export function SwipeLane({
         anchor.current = null;
         setDraft(undefined);
         if (a === b) {
-          if (a < row.frames) apply(0, stack.frames);
+          if (a >= first && a < last) apply(0, stack.frames);
         } else apply(Math.min(a, b), Math.max(a, b));
       }}
     >
-      <span className="absolute inset-y-0 bg-neutral-800" style={region(0, row.frames)} />
+      <span className="absolute inset-y-0 bg-neutral-800" style={region(first,last)} />
       {activeComp(stack)
         .segments.filter((s) => s.takeId === row.id)
         .map((s) => (
@@ -346,13 +319,13 @@ export function TakeLanes({
                 locked ||
                 from < 0 ||
                 from >= to ||
-                from >= row.frames ||
+                from >= takeWindow(stack,row).endFrame || to<=takeWindow(stack,row).startFrame ||
                 to > stack.frames ||
                 !Number.isInteger(from) ||
                 !Number.isInteger(to)
               }
               aria-label={'Use range from Take ' + row.number}
-              onClick={() => change(swipe(stack, row.id, row.asset.id, row.frames, from, to))}
+              onClick={() => change(paintTake(stack,row,from,to))}
             >
               Use range
             </button>

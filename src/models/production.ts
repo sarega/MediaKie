@@ -1,8 +1,8 @@
-import type {SequenceAudio} from './assets';
+import {emptyStudio,type SequenceAudio} from './assets';
 import {validAudioKeys,validVisual,validCurve} from './automation';
 import {validSession,validPrompts} from './sessionValidation';
 import {validateStoryGraph} from './storyHierarchy';
-import {SUPPORTED_FPS} from './timebase';
+import {SUPPORTED_FPS,fpsExact} from './timebase';
 import {validPlan} from './shooting';
 import {type ProductionStudio, type ProductionAsset, AUDIO_EQ_PRESETS, CLIP_MOTIONS, CLIP_TRANSITIONS, MARKER_COLORS, SHEET_KINDS, TITLE_STYLES, studioAssetIds} from './assets';
 import {MODEL_REGISTRY, defaultsFor, validateParameters, estimateCost, type ProviderId, type Cost} from './registry';
@@ -103,16 +103,27 @@ function validStack(stack: import('./takeStack').Stack, media: Map<string, Produ
     (stack.imports !== undefined && (!Array.isArray(stack.imports) || stack.imports.length>600 ||
       stack.imports.some(t=>!t||!validTakeId(t.id)||media.get(t.assetId)?.kind!=='video') ||
       new Set(stack.imports.map(t=>t.id)).size!==stack.imports.length)) ||
+    (stack.ratings!==undefined&&(!Array.isArray(stack.ratings)||stack.ratings.length>1200||
+      stack.ratings.some(r=>!r||!validTakeId(r.id)||!['Favorite','Reject'].includes(r.mark))||
+      new Set(stack.ratings.map(r=>r.id)).size!==stack.ratings.length))||
     !(SUPPORTED_FPS as readonly number[]).includes(stack.fps) ||
     (stack.duration !== undefined &&
       (!Number.isFinite(stack.duration) ||
-        Math.max(1, Math.round(stack.duration * stack.fps)) !== stack.frames ||
+        (Math.max(1,Math.round(stack.duration*fpsExact(stack.fps)))!==stack.frames &&
+         Math.max(1, Math.round(stack.duration * stack.fps)) !== stack.frames) ||
         stack.duration <= 0)) ||
     !validFrame(stack.frames) ||
     !stack.frames ||
     !Array.isArray(stack.comps)
   )
     return false;
+  for(const item of stack.imports??[]){
+    if(item.window===undefined)continue;
+    const w=item.window;
+    if(!w||!validFrame(w.startFrame)||!validFrame(w.endFrame)||!validFrame(w.sourceInFrame)||
+      w.startFrame>=w.endFrame||w.endFrame>stack.frames||
+      w.sourceInFrame+w.endFrame-w.startFrame>Math.round((media.get(item.assetId)?.metadata.duration??0)*fpsExact(stack.fps)))return false;
+  }
   const ids = new Set<string>();
   for (const comp of stack.comps) {
     if (!comp || !validTakeId(comp.id) || ids.has(comp.id) || !Array.isArray(comp.segments)) return false;
@@ -130,7 +141,7 @@ function validStack(stack: import('./takeStack').Stack, media: Map<string, Produ
         !validFrame(part.sourceInFrame) ||
         !validFrame(part.sourceFrames) ||
         part.sourceInFrame + part.endFrame - cursor > part.sourceFrames ||
-        (asset.metadata.duration && part.sourceFrames > Math.round(asset.metadata.duration * stack.fps))
+        (asset.metadata.duration && part.sourceFrames > Math.round(asset.metadata.duration * Math.max(stack.fps,fpsExact(stack.fps))))
       )
         return false;
       cursor = part.endFrame;
@@ -178,6 +189,20 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
           c.cameraAudio.takeStack!==undefined&&!validStack(c.cameraAudio.takeStack,media))fail();
       }
       if(c?.takeStack!==undefined&&(audio||!validStack(c.takeStack,media)))fail();
+      if(c?.stackOrigin!==undefined){
+        const o=c.stackOrigin;
+        if(audio||!o||!o.base||!Array.isArray(o.layers)||!o.layers.length||o.layers.length>10||
+          !['Overlap','Align starts'].includes(o.mode)||!/^V[1-9]$|^B[12]$/.test(o.track)||
+          !validFrame(o.offset)||!validFrame(o.length)||!(SUPPORTED_FPS as readonly number[]).includes(o.fps)||
+          o.layers.some(l=>!l?.clip||!validFrame(l.index)||l.index>499||!validTakeId(l.takeId))||
+          [o.base,...o.layers.map(l=>l.clip)].some(part=>part.stackOrigin!==undefined||part.takePart!==undefined))fail();
+        const originals=emptyStudio();
+        originals.sequence.fps=q.fps;
+        if(o.track==='V1')originals.sequence.clips=[o.base];
+        originals.sequence.overlays=[...(o.track==='V1'?[]:[o.base as import('./assets').SequenceOverlay]),...o.layers.map(l=>l.clip)];
+        validateStudio(originals,assets);
+      }
+      if(audio&&c?.takeDrafts!==undefined)fail();
       if(c?.locked!==undefined&&typeof c.locked!=='boolean')fail();
       if(c?.audioPan!==undefined&&!validClipParameter(c.audioPan,clipColorBipolarRange))fail();
       if(c?.pitchSemitones!==undefined&&(!Number.isFinite(c.pitchSemitones)||c.pitchSemitones<-12||c.pitchSemitones>12))fail();

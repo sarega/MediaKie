@@ -150,7 +150,12 @@ export function sessionAssetIds(q: ProductionSequence) {
     ...(q.session?.soundRequests ?? []).flatMap((r) => r.sourceIds),
     ...(q.session?.voices ?? []).flatMap((v) => (v.referenceId ? [v.referenceId] : [])),
     ...q.audio.filter((a) => a.cue).flatMap(audioIds),
-    ...pictureClips(q).flatMap((c) => [
+    ...pictureClips(q).flatMap(c=>c.stackOrigin?[c.stackOrigin.base,...c.stackOrigin.layers.map(l=>l.clip)]
+      .flatMap(v=>[v.assetId,v.upscale?.originalAssetId,v.upscale?.upscaledAssetId,
+        ...(v.takeStack?.comps??[]).flatMap(comp=>comp.segments.map(s=>s.assetId))].filter(Boolean) as string[]):[]),
+    ...pictureClips(q).flatMap(c=>[c,...(c.stackOrigin?[c.stackOrigin.base,...c.stackOrigin.layers.map(l=>l.clip)]:[])])
+    .flatMap((c) => [
+      ...(c.takeDrafts??[]).flatMap(d=>contentIds(d.content)),
       ...(c.takeStack?.imports ?? []).map((t) => t.assetId),
       ...(c.cameraAudio ? [c.cameraAudio.assetId,
         ...(c.cameraAudio.takeStack?.imports??[]).map(t=>t.assetId),

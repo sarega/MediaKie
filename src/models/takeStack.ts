@@ -1,3 +1,4 @@
+import {fpsExact} from './timebase';
 import {audioSlice,automationSlice} from './automation';
 import type { ProductionAsset, ProductionSequence, SequenceClip } from './assets';
 import { overlayTrackIndex, videoTrackKey, clipDuration, clipSpeed, clipTransformAt, sequenceLayout, upsertTransformKeyframe } from './sequence';
@@ -18,7 +19,8 @@ export interface Comp {
   segments: Segment[];
 }
 export interface Stack {
-  imports?:{id:string;assetId:string}[];
+  imports?:{id:string;assetId:string;window?:Pick<Segment,'startFrame'|'endFrame'|'sourceInFrame'>}[];
+  ratings?:{id:string;mark:'Favorite'|'Reject'}[];
   shotId: string;
   fps: number;
   frames: number;
@@ -29,9 +31,18 @@ export interface Stack {
 // Keep the original (unrounded) end of a shot. A short alternative can only
 // own full source intervals, including after a speed or project fps change.
 export function availableFrames(stack: Stack, seconds: number) {
-  if (seconds + 1e-6 >= (stack.duration ?? stack.frames / stack.fps))
-    return Math.max(stack.frames, Math.round(seconds * stack.fps));
-  return Math.max(0, Math.min(stack.frames - 1, Math.floor(seconds * stack.fps + 1e-6)));
+  if (seconds + 1e-6 >= (stack.duration ?? stack.frames / fpsExact(stack.fps)))
+    return Math.max(stack.frames, Math.round(seconds * fpsExact(stack.fps)));
+  return Math.max(0, Math.min(stack.frames - 1, Math.floor(seconds * fpsExact(stack.fps) + 1e-6)));
+}
+// If an imported file ends before the existing trim, offer its available
+// frames at the visible head. Leave historical imports and full takes untouched.
+export function newImport(stack:Stack,clip:SequenceClip,asset:ProductionAsset,id:string){
+  const frames=availableFrames(stack,asset.metadata.duration??0);
+  const startFrame=Math.round(clip.start*fpsExact(stack.fps));
+  const window=frames>0&&startFrame>=frames&&startFrame<stack.frames?
+    {startFrame,endFrame:Math.min(stack.frames,startFrame+frames),sourceInFrame:0}:undefined;
+  return {id,assetId:asset.id,...(window?{window}:{})};
 }
 // Number by submission order per shot. Failed and pending requests keep their
 // place so delayed results never renumber a take already used in a comp.
@@ -121,6 +132,7 @@ export function moveCut(stack: Stack, index: number, frame: number): Stack {
 function expand<T extends SequenceClip>(clip: T, fps: number, overlay: boolean): T[] {
   const stack = clip.takeStack;
   if (!stack) return [clip];
+  const sourceRate=fpsExact(stack.fps),rate=fpsExact(fps);
   const speed = clipSpeed(clip),
     total = Math.round(clipDuration(clip, fps) * fps);
   let cursor = 0;
@@ -129,16 +141,16 @@ function expand<T extends SequenceClip>(clip: T, fps: number, overlay: boolean):
     const until =
       s.endFrame === stack.frames
         ? total
-        : Math.min(total, Math.ceil(((s.endFrame / stack.fps - clip.start) * fps) / speed - 1e-6));
+        : Math.min(total, Math.ceil(((s.endFrame / sourceRate - clip.start) * rate) / speed - 1e-6));
     if (until <= cursor) continue;
-    const start = Math.max(0, clip.start + (cursor * speed) / fps + (s.sourceInFrame - s.startFrame) / stack.fps);
-    const untilSource = s.endFrame === stack.frames ? clip.end : Math.min(clip.end, s.endFrame / stack.fps);
+    const start = Math.max(0, clip.start + (cursor * speed) / rate + (s.sourceInFrame - s.startFrame) / sourceRate);
+    const untilSource = s.endFrame === stack.frames ? clip.end : Math.min(clip.end, s.endFrame / sourceRate);
     const end = Math.min(
-      untilSource + (s.sourceInFrame - s.startFrame) / stack.fps,
-      start + ((until - cursor) * speed) / fps,
+      untilSource + (s.sourceInFrame - s.startFrame) / sourceRate,
+      start + ((until - cursor) * speed) / rate,
     );
-    const from = cursor / fps,
-      to = until / fps;
+    const from = cursor / rate,
+      to = until / rate;
     const sliced=(cursor||until<total)?automationSlice(clip,from,to):{};
     let keyframes=sliced.keyframes??clip.keyframes;
     if ((cursor || until < total) && !keyframes?.length && clip.motion && clip.motion!=='none') {
@@ -154,6 +166,7 @@ function expand<T extends SequenceClip>(clip: T, fps: number, overlay: boolean):
       ...clip,
       ...sliced,
       takeStack: undefined,
+      stackOrigin:undefined,takeDrafts:undefined,
       takePart: { clipId: clip.id, frames: until - cursor, fullFrames: total },
       id: cursor ? clip.id.slice(0, 80) + '-seg-' + cursor : clip.id,
       assetId,
@@ -238,7 +251,7 @@ export function placementKey(q: ProductionSequence) {
   ]);
 }
 function firstStack(snapshot: TakeSnapshot, asset: ProductionAsset, fps: number): Stack {
-  const frames = Math.max(1, Math.round((asset.metadata.duration ?? 0) * fps));
+  const frames = Math.max(1, Math.round((asset.metadata.duration ?? 0) * fpsExact(fps)));
   const segment: Segment = {
     takeId: snapshot.snapshotId,
     assetId: asset.id,

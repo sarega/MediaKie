@@ -297,6 +297,8 @@ export function validSession(
   if (!q.audio.every(audio)) return false;
   for (const v of pictureClips(q)) {
     if (!v || (v as SequenceAudio).cue !== undefined || (v as SequenceAudio).audioPart !== undefined) return false;
+    if(v.takeDrafts!==undefined&&(!Array.isArray(v.takeDrafts)||v.takeDrafts.length>600||v.takeDrafts.some(d=>!d||!id(d.takeId)||!content(d.content))||
+      new Set(v.takeDrafts.map(d=>d.takeId)).size!==v.takeDrafts.length))return false;
     if (v.bundle === undefined) continue;
     const b = v.bundle;
     if (

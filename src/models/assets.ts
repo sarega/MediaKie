@@ -131,6 +131,9 @@ export interface SequenceClip extends Partial<Record<ExtraLane,number>> {
   visualKeys?:Partial<Record<ExtraLane,Point[]>>;
   cameraAudio?:SourceClock & {assetId:string; takeStack?:import('./takeStack').Stack};
   bundleClock?:SourceClock;
+  /** One level of reversible timeline parking. Playback never traverses these copies. */
+  stackOrigin?:import('./audition').StackOrigin;
+  takeDrafts?:{takeId:string;content:import('./productionSession').BundleContent}[];
   bundle?:ShotBundle;
   takeStack?:import('./takeStack').Stack;
   /** Playback copy only. Duration after mapping cuts onto the output frame grid. */

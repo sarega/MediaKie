@@ -4,8 +4,8 @@ import {audioTrackIndex,clipDuration,clipSpeed,isTrackLocked,overlayTrackIndex,s
 import {newBundle} from './sessionCommands';
 import type {ShootingTakeStore} from './shootingTakes';
 import {createLocalId} from '../lib/localId';
-import {frameToSeconds,secondsToFrame} from './timebase';
-import {activeComp,crossesTakeCut} from './takeStack';
+import {frameToSeconds,secondsToFrame,fpsExact} from './timebase';
+import {activeComp,crossesTakeCut,newImport} from './takeStack';
 
 type Q=ProductionSequence;
 type Clip=SequenceClip;
@@ -99,7 +99,7 @@ function replacementSource(c:Clip,asset:ProductionAsset,oldAsset:ProductionAsset
     const take=snapshot(asset.id);
     requireEdit(!take||(take.shotId??take.snapshotId)!==stack.shotId,'This generated Take is already in the stack.');
     requireEdit((stack.imports?.length??0)<600,'Take limit reached.');
-    return {...c,bundle:prior,takeStack:{...stack,imports:[...(stack.imports??[]),{id:take?.snapshotId??createLocalId(),assetId:asset.id}]}};
+    return {...c,bundle:prior,takeStack:{...stack,imports:[...(stack.imports??[]),newImport(stack,c,asset,take?.snapshotId??createLocalId())]}};
   }
   const seed:Clip={...c,start,end,speed,assetId:asset.id,takeStack:undefined,upscale:undefined,bundle:undefined,
     cameraAudio:undefined,bundleClock:undefined};
@@ -279,7 +279,7 @@ export function matchSource(q:Q,id:string,playhead:number){
   const time=c.start+frameToSeconds(relative,q.fps)*clipSpeed(c);
   const stack=c.takeStack;
   if(stack){
-    const frame=Math.floor(time*stack.fps+1e-6);
+    const frame=Math.floor(time*fpsExact(stack.fps)+1e-6);
     const part=activeComp(stack).segments.find(s=>frame>=s.startFrame&&frame<s.endFrame);
     if(part)return {assetId:part.assetId,time:time+frameToSeconds(part.sourceInFrame-part.startFrame,stack.fps)};
   }

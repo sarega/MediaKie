@@ -1,3 +1,4 @@
+import {fpsExact} from './timebase';
 import { shiftShotPlan } from './shootingBundles';
 import { applyProductionImport, relinkScript, bindScript, scriptEntry, type EditScript } from './scriptImport';
 import { assertContinuation, placeContinuation, type Continuation } from './continuity';
@@ -15,7 +16,7 @@ import { validateStudio } from './production';
 import { clipSpeed, isTrackLocked, sequenceLayout } from './sequence';
 import { audioSampleToFrame } from './timebase';
 import { referenceIds } from './shooting';
-import { activeComp, occupied, swipe, type Stack } from './takeStack';
+import { activeComp, newImport, occupied, swipe, type Stack } from './takeStack';
 import type { ShootingTakeStore, TakeSnapshot } from './shootingTakes';
 import { audioTrackKey, rangeInputs, windowAudio } from './sessionPlayback';
 import {
@@ -211,7 +212,7 @@ export function newBundle(clip: SequenceClip, asset: ProductionAsset, fps: numbe
     const duration = lengthOf(asset),
       id = take?.snapshotId ?? uid();
     takeStack = {
-      ...stackFor(shotId, id, asset.id, fps, Math.max(1, Math.round(duration * fps))),
+      ...stackFor(shotId, id, asset.id, fps, Math.max(1, Math.round(duration * fpsExact(fps)))),
       duration,
       imports: take ? [] : [{ id, assetId: asset.id }],
     };
@@ -862,7 +863,7 @@ function changeSession(
             duration = lengthOf(asset);
           clip.assetId = asset.id;
           clip.takeStack = {
-            ...stackFor(b.shotId, id, asset.id, q.fps, Math.max(1, Math.round(duration * q.fps))),
+            ...stackFor(b.shotId, id, asset.id, q.fps, Math.max(1, Math.round(duration * fpsExact(q.fps)))),
             duration,
             imports: take ? [] : [{ id, assetId: asset.id }],
           };
@@ -870,7 +871,7 @@ function changeSession(
           break;
         }
         check(!st.imports?.some((i) => i.assetId === asset.id), 'Picture take already present.');
-        clip.takeStack = { ...st, imports: [...(st.imports ?? []), { id: uid(), assetId: asset.id }] };
+        clip.takeStack = { ...st, imports: [...(st.imports ?? []), newImport(st,clip,asset,uid())] };
         break;
       }
       case 'prompt.save': {

@@ -1,3 +1,4 @@
+import {newBundle,newPrompt} from './sessionCommands';
 import { bounceChanged, restrictedAudio } from './soundPlan';
 import { findModel } from './registry';
 import { createLocalId } from '../lib/localId';
@@ -8,6 +9,7 @@ import { independentShot } from './shootingBundles';
 import type { ShootingTakeStore } from './shootingTakes';
 
 export interface SessionShot {
+  takeId?:string;
   clipId: string;
   anchorFrame: number;
   bundle: ShotBundle;
@@ -33,11 +35,21 @@ export function sessionShooting(
   clipId: string,
   assets: ProductionAsset[],
   store?: ShootingTakeStore,
+  importId?:string,
 ) {
   const loc = pictureLocation(q, clipId);
   if (!loc?.clip.bundle) throw Error('Choose a Bundle first.');
-  const b = loc.clip.bundle,
-    d = b.draft;
+  const original=loc.clip.bundle;
+  const imported=loc.clip.takeStack?.imports?.find(t=>t.id===importId);
+  const takeId=imported&&(imported.assetId!==loc.clip.assetId||imported.window)?imported.id:undefined;
+  let b=original;
+  if(takeId){
+    const asset=assets.find(a=>a.id===imported!.assetId);
+    if(!asset)throw Error('Take media is missing.');
+    const own=loc.clip.takeDrafts?.find(d=>d.takeId===takeId);
+    b={...original,parentTakeId:undefined,draft:own?.content??newBundle(loc.clip,asset,q.fps).bundle.draft};
+  }
+  const d=b.draft;
   const saved=d.shootingDraft;
   const parent = store?.snapshots.find((s) => s.snapshotId === b.parentTakeId);
   const branch =
@@ -140,7 +152,7 @@ export function sessionShooting(
   if (!validPlan(plan, fps, assets)) throw Error('Review source media and duration before opening in Shooting.');
   return {
     plan,
-    shot: { anchorFrame, clipId, bundle: structuredClone({ ...b, versions: [] }) } satisfies SessionShot,
+    shot: { anchorFrame, clipId, takeId, bundle: structuredClone({ ...b, versions: [] }) } satisfies SessionShot,
   };
 }
 
@@ -155,11 +167,35 @@ function bundleDirection(q:ProductionSequence,d:ShotBundle['draft']) {
   return text;
 }
 
+export function liveShotBundle(q:ProductionSequence,shot:SessionShot):ShotBundle{
+  const clip=pictureLocation(q,shot.clipId)?.clip;
+  if(!shot.takeId)return clip?.bundle??shot.bundle;
+  const draft=clip?.takeDrafts?.find(d=>d.takeId===shot.takeId)?.content??shot.bundle.draft;
+  return {...shot.bundle,draft};
+}
+export function keepImportedDraft(q:ProductionSequence,shot:SessionShot,content:ShotBundle['draft']){
+  const {clipId,takeId}=shot;
+  const loc=pictureLocation(q,clipId);
+  if(!loc||loc.clip.locked||q.trackStates?.[loc.track]?.locked||loc.clip.bundle?.id!==shot.bundle.id||
+    !takeId||!loc.clip.takeStack?.imports?.some(t=>t.id===takeId))throw Error('Reopen this Take on an unlocked clip.');
+  const drafts=[...(loc.clip.takeDrafts??[]).filter(d=>d.takeId!==takeId),{takeId,content}];
+  const save=<T extends typeof loc.clip>(c:T)=>c.id===clipId?{...c,takeDrafts:drafts}:c;
+  return {...q,clips:q.clips.map(save),overlays:q.overlays?.map(save)};
+}
+export function keepImportedPrompt(q:ProductionSequence,shot:SessionShot,text:string){
+  const draft=liveShotBundle(q,shot).draft;
+  const previous=draft.prompts.find(p=>p.role==='Source');
+  if(!previous)return keepImportedDraft(q,shot,{...draft,prompts:[...draft.prompts,newPrompt(text)]});
+  const revision=newPrompt(text).revisions[0];
+  return keepImportedDraft(q,shot,{...draft,prompts:draft.prompts.map(p=>p===previous?
+    {...p,active:revision.id,revisions:[...p.revisions,revision]}:p)});
+}
+
 // Save a shot's editable tracks independently of the scene plan and immutable takes.
 export function keepSessionPlan(q:ProductionSequence,shot:SessionShot,plan:ShootingPlan):ProductionSequence {
   const clip=pictureLocation(q,shot.clipId)?.clip;
   if(!clip?.bundle || clip.bundle.id!==shot.bundle.id)throw Error('Shot changed. Reopen the Bundle.');
-  const d=clip.bundle.draft;
+  const d=liveShotBundle(q,shot).draft;
   const reference=new Set([plan.directorState?.firstFrameAssetId,plan.directorState?.lastFrameAssetId].filter(Boolean));
   const guide=new Set<string>();
   for(const track of plan.tracks)for(const region of track.regions)
@@ -179,7 +215,12 @@ export function keepSessionPlan(q:ProductionSequence,shot:SessionShot,plan:Shoot
       else media.push({id:createLocalId(),assetId:id,role});
     }
   }
-  const shootingDraft={plan:structuredClone(plan),anchorFrame:shot.anchorFrame,directionBase:bundleDirection(q,d)};
+  // A reference-only save can follow a prompt edit before the Director rebinds.
+  // Preserve an explicit direction override, never reassert an obsolete auto-filled one.
+  const prior=shot.takeId?bundleDirection(q,shot.bundle.draft):undefined;
+  const directionBase=prior!==undefined&&plan.directorState?.directionText===prior?prior:bundleDirection(q,d);
+  const shootingDraft={plan:structuredClone(plan),anchorFrame:shot.anchorFrame,directionBase};
+  if(shot.takeId)return keepImportedDraft(q,shot,{...d,media,shootingDraft});
   const bundle={...clip.bundle,draft:{...d,media,shootingDraft}};
   return {...q,clips:q.clips.map(c=>c.id===clip.id?{...c,bundle}:c),
     overlays:q.overlays?.map(c=>c.id===clip.id?{...c,bundle}:c)};

@@ -1,3 +1,6 @@
+import {transferEditing} from './portable-editing';
+import {stackTracks,unstackTracks} from '../src/models/audition';
+import {keepImportedPrompt,sessionShooting} from '../src/models/sessionShooting';
 import {writeKey} from '../src/models/automation';
 import {automationSlice} from '../src/models/automation';
 import {splitSequence} from '../src/models/sequence';
@@ -11,13 +14,13 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {installProductionExport} from '../providers/production-export';
 import {emptyStudio,type ProductionLibrary,type ProductionSequence} from '../src/models/assets';
-import {editingFixture} from './editing-fixture';
+import {editingFixture,fiveTakes} from './editing-fixture';
 import {replaceClip,attributes} from '../src/models/editing';
 
 const run=promisify(execFile);
 const ffmpeg=process.env.FFMPEG_PATH||await fs.access('/opt/homebrew/bin/ffmpeg').then(()=>'/opt/homebrew/bin/ffmpeg').catch(()=>'ffmpeg');
 const root=await fs.mkdtemp(path.join(os.tmpdir(),'kai-editing-'));
-const library=path.join(root,'library');
+let library=path.join(root,'outbox','projects','default','library');
 const {q,assets}=editingFixture();
 const filename=(id:string)=>path.join(library,path.basename(assets.find(a=>a.id===id)!.url));
 const logos=['111101101101111','010110010010111','111001111100111','111001111001111','101101111001001','111100111001111','111100111101111','111001001001001','111101111101111','111101111001111'];
@@ -57,7 +60,7 @@ function tone(pcm:Buffer,hz:number,start:number,duration=.4){
 const pixel=(pixels:Buffer,frame:number,x:number,y:number)=>pixels[frame*14400+160*y+x];
 const indexAt=(pixels:Buffer,f:number)=>Array.from({length:8},(_,i)=>pixel(pixels,f,44+10*i,65)>127?1<<i:0).reduce((a,b)=>a+b,0);
 try{
-  await fs.mkdir(library);
+  await fs.mkdir(library,{recursive:true});
   for(const [i,id] of ['A','B','C','B2','B3','B4','B5','B6'].entries())
     await video(id,Math.round(assets[i].metadata.duration!*24),300+180*i,35+i*24);
   for(const [id,d,signal] of [['dx',5,'sine=frequency=1860:sample_rate=48000'],['click',.25,'aevalsrc=if(eq(n\\,0)\\,0.4\\,0):s=48000']] as const)
@@ -105,6 +108,24 @@ try{
     assert.ok(pixel(pixels,96,25,30)>90,'Expected B2 picture');
     assert.ok(tone(pcm,480,3.5)>.04&&tone(pcm,840,3.5)<.005&&tone(pcm,1860,3.5)>.04,'Keep B audio and DX, mute B2');
     console.log(preview?'Preview':'Export','• 240 numbered frames, both cuts, B2 picture + original B and Dialogue verified.');
+  }
+  const {chosen,rows}=fiveTakes(q,assets);
+  const shot3=sessionShooting(chosen,'B',assets,undefined,rows[2].id).shot;
+  const ready=keepImportedPrompt(chosen,shot3,'Edited Take 3');
+  const parked=stackTracks({...q,overlays:[{id:'parked',assetId:'B2',start:0,end:1,offset:3.5,volume:.5,disabled:true}]},
+    ['B','parked'],assets,'Overlap');
+  const moved=await transferEditing(root,ready,assets,[parked]);
+  library=moved.library;
+  const takes=moved.copy.studio!.sequence;
+  assert.equal(sessionShooting(takes,'B',moved.copy.assets,undefined,rows[2].id).plan.directorState?.directionText,'Edited Take 3');
+  assert.equal(unstackTracks(moved.copy.studio!.savedSequences![0].sequence,'B').overlays![0].disabled,true);
+  for(const preview of [true,false]){
+    const {pixels,pcm}=await render(takes,preview);
+    assert.deepEqual([71,72,96,119,120].map(f=>indexAt(pixels,f)),[95,24,48,71,24]);
+    assert.ok(Math.abs(pixel(pixels,96,25,30)-155)<7,'Take 3 picture');
+    assert.ok(tone(pcm,1560,3.5)>.04&&tone(pcm,1860,3.5)>.04,'Take 5 audio + original Dialogue');
+    for(const f of [480,840,1200,1380])assert.ok(tone(pcm,f,3.5)<.005,'Leaking '+f+' Hz');
+    console.log(preview?'Preview':'Export','• Take 3 pixels, Take 5 audio, original Dialogue, C at 120 verified.');
   }
   const shot={...q.clips[0],assetId:'B2',start:0,end:2,matchPrevious:false,anchorX:-12,anchorY:8,flipX:true};
   for(const [lane,a,b] of [['scale',.85,1.24],['rotation',-12,44],['cropTop',4,20],['opacity',1,.6],['x',-4,18]] as const){

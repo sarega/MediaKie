@@ -8,9 +8,13 @@
 
 [แผน Editing E1–E5](EDITING_E1_E5.md) · [คำสั่งส่งต่อ Agent](EDITING_E1_E5_PROMPT.md)
 
-**Editing E1 (ce0355f), E2 (396686b) และ E3 ทำแล้ว · ต่อ E4.1** ตรวจด้วย scripts/check-editing.ts, check-curves.ts, check-editing-render.ts และ BROWSER_FIXTURE=EDITING_UI npm run check:layers ดู LOG สำหรับการตรวจ native และข้อจำกัด เก็บสำเนาโปรเจกต์ก่อนแก้ในรุ่นใหม่
+**Editing E1 (ce0355f), E2 (396686b), E3 (2e0d3df) และ E4 ทำแล้ว · ต่อ E5.1** ตรวจด้วย scripts/check-editing.ts, check-curves.ts, check-editing-render.ts และ BROWSER_FIXTURE=EDITING_UI npm run check:layers ดู LOG สำหรับการตรวจ native และข้อจำกัด เก็บสำเนาโปรเจกต์ก่อนแก้ในรุ่นใหม่
 
 เลือก B บน V1 แล้วคลิก A/B ที่รอยตัดหรือ Compare cuts… ใน Details สลับ Incoming และ Outgoing ดูภาพ V1 ผ่าน Transform หรือสร้าง Preview รวมทุกแทร็ก ลอง Play Around Cut แล้วปิดเพื่อคืนตำแหน่งเดิม Match both cuts ให้วัดก่อน สลับ A/B แล้วกด Accept match เมื่อพอใจ ตรวจแพนและความต่อเนื่องด้วยสายตาบนสื่อจริงอีกครั้ง
+
+ใน Editing ลากวิดีโอจาก Library มาบนคลิปแล้วเลือก Add as Take หรือเลือกคลิปซ้อนหลายแทร็กแล้วกด Stack as Takes… เลือก Overlap หรือ Align starts จากนั้นเปิด Audition… เลือก Both, Picture only หรือ Audio only ลอง A · Current และ B · Try ที่เวลาเดียวกัน กด Apply B เพื่อเก็บเป็น Comp หรือ Cancel เพื่อทิ้งการทดลอง ปุ่มดาวและ Reject กดซ้ำเพื่อเอาออก ลูกศรลงแสดง Prompt และช่วงเฟรม ปุ่มรูปสเลตเปิด Shooting ของตัวเลือกนั้น การเปิด Shooting ปิดการทดลองที่ยังไม่ได้รับค่า
+
+Unstack… คืนตำแหน่งและสถานะเดิม หรือคืนเฉพาะแทร็กที่พักไว้แล้วเก็บ Comp ปัจจุบัน ตรวจ 5 Take ด้วย scripts/check-audition.ts และ scripts/check-editing-render.ts หลัง Import as New ในที่เก็บแยก
 
 ## ตรวจรอยต่อใน Editing · v2.59.0
 
