@@ -28,6 +28,8 @@ export interface TimelineVideoRef {
 }
 
 export interface TimelineGenJob {
+  adjacent?: import('./adjacentShot').AdjacentTarget;
+  insertedId?: string;
   requestId: string;
   anchorTime: number;
   targetTrack: TimelineGenTarget;

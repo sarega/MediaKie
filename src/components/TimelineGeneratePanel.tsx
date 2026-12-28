@@ -1,4 +1,11 @@
-import {gapFrameKeys} from '../models/gapFrameBinding';
+import { adjacentAnchor, adjacentPlan, assertAdjacentTarget, type AdjacentTarget, type ShotSide } from '../models/adjacentShot';
+import { frameContext } from '../models/framePrompt';
+import { maxFrameContext, type PanelPrompt } from '../models/framePromptTypes';
+import { FramePromptButton } from './FramePromptDialog';
+import { EarlierImage } from './EarlierImage';
+import { AssetPreviewModal } from './AssetPreviewModal';
+import {rememberVideoResolution, videoResolution, videoResolutionPreference} from '../models/videoGenPreferences';
+import {gapFrameKeys,referenceFrameKey} from '../models/gapFrameBinding';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Camera, Check, Film, ImagePlus, Lock, Play, Plus, RefreshCw,
@@ -40,7 +47,15 @@ function framePreviewEndpoint(resolved: ResolvedTimelineFrame, isTail = false): 
   return `/api/media/frame?url=${encodeURIComponent(resolved.asset.url)}&time=${Math.max(0, resolved.sourceTime).toFixed(6)}&full=1${useExactLast ? '&last=1' : ''}`;
 }
 
+type PanelMode = TimelineGenMode | ShotSide;
 type Props = {
+  key?: number;
+  studio?: ProductionStudio;
+  sequenceId?: string;
+  selectedClipId?: string;
+  panelPrompt?: PanelPrompt;
+  consumePrompt?: () => void;
+  savePrompt?: (prompt: string) => void;
   liveScales?:LiveScales;
   projectId: string;
   assets: ProductionAsset[];
@@ -67,12 +82,31 @@ type Props = {
 
 export function TimelineGeneratePanel({
   projectId, assets, sequence, playhead, selectedGap, jobs, canGenerate, liveScales,
+  studio, sequenceId = 'main', selectedClipId, panelPrompt, consumePrompt, savePrompt,
   onSubmitJob, onInsertJob, onSeek, onDismissJob, onClearGap, onContinuity, onSwitchToInspector, onClose,
   embeddedInShooting = false, initialMode, sceneRules: externalSceneRules, onChangeSceneRules,
   externalDurationSec, onDurationSecChange,
 }: Props) {
   const { disabledIds } = useModelManager();
-  const [mode, setMode] = useState<TimelineGenMode>(() => selectedGap ? 'fill-gap' : (initialMode || 'start-frame'));
+  const [mode, setMode] = useState<PanelMode>(() => {
+    if (panelPrompt?.clipId && (panelPrompt.intent === 'before' || panelPrompt.intent === 'after')) return panelPrompt.intent;
+    if (panelPrompt?.image) return 'start-frame';
+    return selectedGap ? 'fill-gap' : (initialMode || 'start-frame');
+  });
+  const [anchorId, setAnchorId] = useState(panelPrompt?.clipId ?? '');
+  const [earlierPrompt, setEarlierPrompt] = useState('');
+  const motionField = React.useRef<HTMLTextAreaElement>(null);
+  const [previewJob, setPreviewJob] = useState<TimelineGenJob>();
+  const side = mode === 'before' || mode === 'after' ? mode : undefined;
+  const anchor = side && adjacentAnchor(sequence, side, playhead, anchorId || selectedClipId);
+  const adjacentFrame = useMemo(() => {
+    if (!anchor) return null;
+    try { return gapFrame(sequence,assets,anchor.clip,anchor.offset,side === 'after',liveScales); }
+    catch { return null; }
+  }, [anchor?.clip, anchor?.offset, sequence, assets, side, liveScales]);
+  const target: AdjacentTarget | undefined = adjacentFrame && {
+    sequenceId, clipId: anchor.clip.id, side, fps: sequence.fps, frameKey: JSON.stringify(adjacentFrame),
+  };
   const [localSceneRules, setLocalSceneRules] = useState<SceneRules>(() => {
     try {
       const savedNoMusic = localStorage.getItem('mediakie:video-no-music') === 'true';
@@ -98,13 +132,14 @@ export function TimelineGeneratePanel({
   const [capturedEnd, setCapturedEnd] = useState<(CapturedRefFrame & {digest?:string}) | null>(null);
   const [skipEndFrame, setSkipEndFrame] = useState(false);
 
-  const anchorTime = mode === 'fill-gap' && selectedGap ? selectedGap.start : (anchorLocked ? lockedTime : playhead);
+  const anchorTime = anchor ? anchor.offset + (side === 'after' ? anchor.duration - 1 / sequence.fps : 0)
+    : mode === 'fill-gap' && selectedGap ? selectedGap.start : (anchorLocked ? lockedTime : playhead);
   const gapResolved = useMemo(
     () => resolveGapFrames(sequence, assets, anchorTime, selectedGap),
     [sequence, assets, anchorTime, selectedGap],
   );
   const startResolved = useMemo(
-    () => mode === 'fill-gap' ? gapResolved.startFrame : resolveTimelineFrameAt(sequence, assets, anchorTime, 'before'),
+    () => side ? null : mode === 'fill-gap' ? gapResolved.startFrame : resolveTimelineFrameAt(sequence, assets, anchorTime, 'before'),
     [mode, gapResolved.startFrame, sequence, assets, anchorTime],
   );
   const endResolved = useMemo(
@@ -117,8 +152,8 @@ export function TimelineGeneratePanel({
     try{return gapFrame(sequence,assets,r.clip,r.timelineTime-rel,tail,liveScales);}
     catch{return null;}
   };
-  const startImage=useGapFrame(projectId,editedFrame(startResolved,true));
-  const endImage=useGapFrame(projectId,editedFrame(endResolved,false));
+  const startImage=useGapFrame(projectId,mode === 'after' ? adjacentFrame : editedFrame(startResolved,true));
+  const endImage=useGapFrame(projectId,mode === 'before' ? adjacentFrame : editedFrame(endResolved,false));
   const viewFrame=(frame:typeof startImage,label:string)=>frame.url?
     <button type="button" className="block w-full cursor-zoom-in" aria-label={'Inspect '+label}
       onClick={e=>e.currentTarget.nextElementSibling instanceof HTMLDialogElement&&e.currentTarget.nextElementSibling.showModal()}>
@@ -128,8 +163,9 @@ export function TimelineGeneratePanel({
     onClick={e=>e.currentTarget.close()}><button type="button" className="p-2 text-xs">{label} · Close ×</button>
     {frame.url&&<img src={frame.url} alt={label} className="max-h-[80vh] max-w-full object-contain"/>}</dialog>;
   const effectiveEndResolved = skipEndFrame ? null : endResolved;
-  const hasEndFrame = Boolean(capturedEnd || effectiveEndResolved);
-  const modelListMode: TimelineGenMode = mode === 'fill-gap' && !hasEndFrame ? 'start-frame' : mode;
+  const hasEndFrame = mode === 'before' || Boolean(capturedEnd || effectiveEndResolved);
+  const modelListMode: TimelineGenMode = mode === 'before' ? 'fill-gap' : mode === 'after' ? 'start-frame' :
+    mode === 'fill-gap' && !hasEndFrame ? 'start-frame' : mode;
   const models = useMemo(() => timelineGenModels(modelListMode, MODEL_REGISTRY, disabledIds), [modelListMode, disabledIds]);
   const [modelId, setModelId] = useState(() => models[0]?.logicalId || '');
   const model = models.find(m => m.logicalId === modelId) || models[0];
@@ -139,10 +175,13 @@ export function TimelineGeneratePanel({
   const [cinemaPickerOpen, setCinemaPickerOpen] = useState(false);
   const [promptOverride, setPromptOverride] = useState<string | null>(null);
   const [showFinalPrompt, setShowFinalPrompt] = useState(false);
-  const [enhanceEngine, setEnhanceEngine] = useState<'kie-deepseek' | 'kie-gemini' | 'local'>('kie-deepseek');
+  const [enhanceEngine, setEnhanceEngine] = useState<'kie-deepseek' | 'kie-gemini' | 'local'>();
   const [enhancing, setEnhancing] = useState(false);
   const [enhanceNotice, setEnhanceNotice] = useState<{ kind: 'ok' | 'blocked' | 'error'; text: string } | null>(null);
-  const [resolution, setResolution] = useState('');
+  const [preferredResolution, setPreferredResolution] = useState(videoResolutionPreference);
+  const resP = model?.params?.find(p => p.key === 'resolution' || p.key === 'quality');
+  const resOptions = resP?.options ?? [];
+  const resolution = videoResolution(resOptions.map(o=>String(o.value)), String(resP?.defaultValue ?? ''), preferredResolution);
   const [duration, setDuration] = useState<string>('5');
   const [audioEnabled, setAudioEnabled] = useState(true);
   const [extraParams, setExtraParams] = useState<Record<string, any>>({});
@@ -184,7 +223,7 @@ export function TimelineGeneratePanel({
 
   // Auto-switch to Fill Gap mode when user selects a gap on the timeline
   useEffect(() => {
-    if (!selectedGap) return;
+    if (!selectedGap || panelPrompt) return;
     setMode('fill-gap');
     setTargetTrack('V1');
     setCapturedStart(null);
@@ -199,7 +238,7 @@ export function TimelineGeneratePanel({
       .then((r) => r.json())
       .then((d) => {
         if (d?.engine && ['kie-deepseek', 'kie-gemini', 'local'].includes(d.engine)) {
-          setEnhanceEngine(d.engine);
+          setEnhanceEngine(prev=>prev??d.engine);
         }
       })
       .catch(() => {});
@@ -283,8 +322,6 @@ export function TimelineGeneratePanel({
 
   useEffect(() => {
     if (!model) return;
-    const resP = model.params?.find(p => p.key === 'resolution' || p.key === 'quality');
-    setResolution(resP ? String(resP.defaultValue || resP.options?.[0]?.value || '') : '');
     const durP = model.params?.find(p => p.key === 'duration');
     let nextDurStr = durP ? String(durP.defaultValue ?? durP.options?.[0]?.value ?? 5) : '5';
     if (mode === 'fill-gap' && gapResolved.gapDuration >= 1 && durP) {
@@ -329,13 +366,32 @@ export function TimelineGeneratePanel({
   // Clear stale start/end frame previews when anchor or gap changes
   useEffect(() => {
     setCapturedStart(null);
-  }, [mode,startImage.key,startResolved?.clip.id, Math.round((startResolved?.sourceTime || 0) * sequence.fps)]);
+  }, [mode,startImage.key,side && target?.clipId,side && target?.frameKey,startResolved?.clip.id, Math.round((startResolved?.sourceTime || 0) * sequence.fps)]);
   useEffect(() => {
-    if (mode === 'fill-gap') {
+    if (mode === 'fill-gap' || side) {
       setCapturedEnd(null);
       setSkipEndFrame(false);
     }
   }, [mode,endImage.key,endResolved?.clip.id, Math.round((endResolved?.sourceTime || 0) * sequence.fps)]);
+
+  const usePrompt = (text: string) => {
+    setPrompt(text); setPromptOverride(null); setEnhanceNotice(null);
+  };
+  useEffect(() => {
+    if (!panelPrompt) return;
+    if (mode === 'before') setEarlierPrompt(panelPrompt.text);
+    else {
+      usePrompt(panelPrompt.text);
+      if (!side && panelPrompt.image) setCapturedStart({
+        id: createLocalId(), url: panelPrompt.image, previewUrl: panelPrompt.image, label: 'Analyzed frame',
+      });
+    }
+    consumePrompt?.();
+  }, [panelPrompt]);
+  const getContext = () => frameContext({
+    studio, sequence, assets, time: anchorTime, rules: activeSceneRules,
+    clipId: anchor?.clip.id ?? startResolved?.clip.id,
+  });
 
   // Unique video clips currently on timeline (V1 + V2) for Ref Videos / Mixed
   const timelineVideos = useMemo<TimelineVideoRef[]>(() => {
@@ -365,7 +421,6 @@ export function TimelineGeneratePanel({
     });
   }, [mode, timelineVideos, startResolved?.asset.id]);
 
-  const resOptions = model?.params?.find(p => p.key === 'resolution' || p.key === 'quality')?.options || [];
   const durParam = model?.params?.find(p => p.key === 'duration');
   const selectedVideos = timelineVideos.filter(v => selectedVideoIds.includes(v.assetId));
 
@@ -440,13 +495,21 @@ export function TimelineGeneratePanel({
   }
 
   async function submit() {
-    if (!model || !prompt.trim() || !canGenerate || submitting || capturing) return;
+    if (!model || !effectivePrompt.trim() || !canGenerate || submitting || capturing) return;
     setSubmitting(true);
     setError('');
     try {
+      if (side && !target) throw Error('Choose an enabled V1 anchor.');
       let startUrl = capturedStart?.url;
       let endUrl = capturedEnd?.url;
       let startDigest=capturedStart?.digest,endDigest=capturedEnd?.digest;
+      if (mode === 'before') {
+        if (!startUrl) throw Error('Choose or create an earlier image for the opening frame.');
+        ({url:endUrl,digest:endDigest} = await endImage.save());
+      } else if (mode === 'after') {
+        ({url:startUrl,digest:startDigest} = await startImage.save());
+        endUrl = undefined;
+      }
       if ((mode === 'start-frame' || mode === 'fill-gap') && !startUrl) {
         if (!startResolved) throw new Error('Place the playhead on or after a video/image clip to use Start Frame.');
         if(mode==='fill-gap')({url:startUrl,digest:startDigest}=await startImage.save());
@@ -470,7 +533,7 @@ export function TimelineGeneratePanel({
 
       if(mode==='fill-gap'&&!skipEndFrame&&(gapResolved.gap||hasEndFrame)&&!endUrl)
         throw Error('End frame unavailable. Capture or select the first frame of the next clip.');
-      const effectiveGenMode: TimelineGenMode = mode === 'fill-gap' && !endUrl ? 'start-frame' : mode;
+      const effectiveGenMode: TimelineGenMode = mode === 'fill-gap' && !endUrl ? 'start-frame' : modelListMode;
       const params = applyNoMusicNegativePrompt(
         buildTimelineGenInput(model, effectiveGenMode, {
           startFrameUrl: startUrl,
@@ -488,19 +551,23 @@ export function TimelineGeneratePanel({
       );
 
       const isRealGap = mode === 'fill-gap' && Boolean(gapResolved.gap);
-      if(mode==='fill-gap'&&endUrl){
+      if(effectiveGenMode==='fill-gap'&&endUrl){
         params.__gapFrameKeys=gapFrameKeys(params,startUrl,endUrl);
         params.__gapDigests=[startDigest,endDigest];
+      } else if(mode==='after'){
+        params.__referenceFrameKey=referenceFrameKey(params,startUrl);
+        params.__gapDigests=[startDigest];
       }
       const job = createTimelineGenJob({
         anchorTime: mode === 'fill-gap' ? gapResolved.gapStart : anchorTime,
-        targetTrack,
+        targetTrack: side ? 'V1' : targetTrack,
+        ...(side ? {adjacent:target} : {}),
         mode: isRealGap ? 'fill-gap' : effectiveGenMode,
         modelId: model.logicalId,
         modelName: model.name,
         prompt: effectivePrompt,
         durationHint: Math.max(1, Number(duration) || (gapResolved.gapDuration > 0 ? gapResolved.gapDuration : 5)),
-        autoInsert,
+        autoInsert: side ? false : autoInsert,
         ...(isRealGap ? { gapStart: gapResolved.gapStart, gapEnd: gapResolved.gapEnd } : {}),
       });
 
@@ -520,11 +587,11 @@ export function TimelineGeneratePanel({
 
   const previewParams = useMemo(() => {
     if (!model) return null;
-    const effectiveMode: TimelineGenMode = mode === 'fill-gap' && !hasEndFrame ? 'start-frame' : mode;
+    const effectiveMode = modelListMode;
     return applyNoMusicNegativePrompt(
       buildTimelineGenInput(model, effectiveMode, {
-        startFrameUrl: capturedStart?.url || (startResolved ? `<exact frame @ ${timelineTimecode(startResolved.timelineTime, sequence.fps)}>` : undefined),
-        endFrameUrl: capturedEnd?.url || (mode === 'fill-gap' && effectiveEndResolved ? `<exact frame @ ${timelineTimecode(effectiveEndResolved.timelineTime, sequence.fps)}>` : undefined),
+        startFrameUrl: mode === 'after' ? '<edited last frame>' : capturedStart?.url || (startResolved ? `<exact frame @ ${timelineTimecode(startResolved.timelineTime, sequence.fps)}>` : undefined),
+        endFrameUrl: mode === 'before' ? '<edited first frame>' : capturedEnd?.url || (mode === 'fill-gap' && effectiveEndResolved ? `<exact frame @ ${timelineTimecode(effectiveEndResolved.timelineTime, sequence.fps)}>` : undefined),
         refImageUrls: mode === 'ref-images' || mode === 'mixed' ? refImages.map(r => r.url) : undefined,
         refVideos: mode === 'ref-videos' || mode === 'mixed' ? selectedVideos : undefined,
         duration: durParam ? (durParam.options ? duration : Number(duration) || 5) : undefined,
@@ -558,7 +625,9 @@ export function TimelineGeneratePanel({
     };
   }, [model, previewParams, effectivePrompt]);
 
-  const submitDisabled = (mode==='fill-gap'&&((!capturedStart&&!startImage.url)||(!capturedEnd&&!skipEndFrame&&!!(gapResolved.gap||effectiveEndResolved)&&!endImage.url)))
+  const submitDisabled = (mode === 'before' && (!target || !capturedStart || !endImage.url))
+    || (mode === 'after' && (!target || !startImage.url))
+    || (mode==='fill-gap'&&((!capturedStart&&!startImage.url)||(!capturedEnd&&!skipEndFrame&&!!(gapResolved.gap||effectiveEndResolved)&&!endImage.url)))
     || !canGenerate || !model || !effectivePrompt || submitting || capturing
     || ((mode === 'start-frame' || mode === 'fill-gap') && !capturedStart && !startResolved)
     || (mode === 'ref-images' && !refImages.length)
@@ -573,6 +642,57 @@ export function TimelineGeneratePanel({
     ...Array.from({ length: underlayTracks }, (_, i) => [`B${i + 1}`, `B${i + 1} Below`] as [string, string]),
   ];
 
+  const jobAsset = (j?: TimelineGenJob) => j?.assetId && assets.find(a => a.id === j.assetId);
+  const previewAsset = jobAsset(previewJob);
+  const chooseStart = (asset: ProductionAsset) => {
+    setCapturedStart({id:createLocalId(), url:asset.url, previewUrl:asset.url, label:asset.name});
+    setPreviewJob(undefined);
+    requestAnimationFrame(() => {
+      motionField.current?.scrollIntoView({block:'center'});
+      motionField.current?.focus({preventScroll:true});
+    });
+  };
+  const matchesTarget = (j: TimelineGenJob) => !!target && j.adjacent?.clipId === target.clipId &&
+    j.adjacent.side === side && j.adjacent.fps === sequence.fps && j.adjacent.sequenceId === sequenceId && j.adjacent.frameKey === target.frameKey;
+  const resultActions = (j: TimelineGenJob, preview = false) => {
+    const asset = jobAsset(j);
+    if (!j.adjacent || !asset) return null;
+    const before = j.adjacent.side === 'before';
+    let message = '', blocked = false;
+    try {
+      assertAdjacentTarget(sequence,assets,sequenceId,j.adjacent,liveScales);
+      const plan = adjacentPlan(sequence, j.adjacent.clipId, j.adjacent.side, asset.kind === 'image' ? 4 : asset.metadata.duration);
+      message = plan.shift ? `Picture + audio move by ${plan.shift.toFixed(2)}s` : 'Fits without moving other clips';
+    } catch (e) { message = e.message; blocked = true; }
+    return <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+      {!preview && <button type="button" className={btn} onClick={() => setPreviewJob(j)}>Preview</button>}
+      {asset.kind === 'image' && before && matchesTarget(j) && <button type="button" className={btn} onClick={() => chooseStart(asset)}>Use as first frame</button>}
+      {j.status === 'ready' && <>
+        <button type="button" className={btn + ' text-violet-200'} disabled={blocked} onClick={() => {
+          setPreviewJob(undefined); onInsertJob(j.requestId);
+        }}>{before ? 'Insert Before' : 'Insert After'}</button>
+        <span className={blocked ? 'text-amber-300' : 'text-neutral-400'}>{asset.kind === 'image' && 'Still · 4s · '}{message}</span>
+      </>}
+    </div>;
+  };
+  const framePromptSource = () => {
+    const picked = mode === 'ref-images' || mode === 'mixed' ? refImages[0]?.previewUrl : capturedStart?.previewUrl;
+    if (picked) return {image:picked, context:getContext()};
+    if (mode === 'fill-gap' || mode === 'after') return {image:startImage.url, context:getContext()};
+    if (startResolved) {
+      const image = startResolved.asset.kind === 'image' ? startResolved.asset.url : framePreviewEndpoint(startResolved);
+      if (image) return {image, context:getContext()};
+    }
+    throw Error('Select a visible frame or add a reference image first.');
+  };
+  const latestStill = mode === 'before' && jobs.find(j => matchesTarget(j) && j.mode === 'ref-images' && j.status !== 'inserted');
+  const modeButtons: [PanelMode, string][] = [
+    ['fill-gap','Fill Gap'], ['start-frame','Start'], ['ref-images','Ref Img'], ['ref-videos','Ref Vid'], ['mixed','Mixed'],
+  ];
+  if (!embeddedInShooting) {
+    modeButtons.unshift(['before', 'Before']);
+    modeButtons.splice(2,0,['after','After']);
+  }
   return (
     <aside
       aria-label={embeddedInShooting ? 'Shooting Fit Gap Generator' : 'AI Generate at Playhead'}
@@ -602,12 +722,31 @@ export function TimelineGeneratePanel({
         </div>
       )}
 
-      {/* Scene Rules & No Music Switch (standalone Editing Mode; in Shooting Mode this card sits above the tabs) */}
-      {!embeddedInShooting && (
-        <SceneRulesCard rules={activeSceneRules} onChange={updateSceneRules} compact />
-      )}
+      {/* Mode Selector */}
+      <div className={'grid shrink-0 gap-1 ' + (embeddedInShooting ? 'grid-cols-5' : 'grid-cols-12')} role="group" aria-label="Generation mode">
+        {modeButtons.map(([id, label], index) => (
+          <button
+            key={id}
+            type="button"
+            data-testid={`ai-gen-mode-${id}`}
+            aria-pressed={mode === id}
+            onClick={() => {
+              if (id === mode) return;
+              if (id === 'before' || id === 'after') {
+                const source = selectedGap ? (id === 'before' ? selectedGap.afterClip : selectedGap.beforeClip)?.id : selectedClipId;
+                setAnchorId(adjacentAnchor(sequence,id,playhead,source)?.clip.id ?? '');
+              }
+              setMode(id); setError('');
+            }}
+            className={`${embeddedInShooting ? '' : index < 3 ? 'col-span-4' : 'col-span-3'} min-h-8 rounded-md border px-1 py-1.5 text-[11px] font-medium transition ${mode === id ? 'border-violet-400 bg-violet-500/20 text-violet-100' : 'border-neutral-800 bg-neutral-950/60 text-neutral-400 hover:text-neutral-200'}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
 
       {/* Playhead Anchor & Track Target */}
+      {!side && (
       <div className="space-y-2 rounded-lg border border-neutral-800 bg-neutral-950/70 p-2">
         <div className="flex items-center justify-between gap-1.5">
           <div className="flex items-center gap-1.5">
@@ -655,29 +794,52 @@ export function TimelineGeneratePanel({
         </div>
       </div>
 
-      {onContinuity&&sequence.clips.length>0&&<button type="button" onClick={onContinuity} className="min-h-9 rounded-md border border-teal-700 bg-teal-950 px-2 py-1 font-semibold text-teal-100">Continue Shot / Fit the Gap · Bundle</button>}
-      {/* Mode Selector */}
-      <div className="grid grid-cols-5 gap-1" role="group" aria-label="Generation mode">
-        {([
-          ['fill-gap', 'Fill Gap'],
-          ['start-frame', 'Start'],
-          ['ref-images', 'Ref Img'],
-          ['ref-videos', 'Ref Vid'],
-          ['mixed', 'Mixed'],
-        ] as const).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            data-testid={`ai-gen-mode-${id}`}
-            aria-pressed={mode === id}
-            onClick={() => { setMode(id); setError(''); }}
-            className={`rounded-md border px-1 py-1.5 text-[10px] font-medium transition ${mode === id ? 'border-violet-400 bg-violet-500/20 text-violet-100' : 'border-neutral-800 bg-neutral-950/60 text-neutral-400 hover:text-neutral-200'}`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      )}
+      {side && <div data-testid="adjacent-shot" className="shrink-0 space-y-2 rounded-lg border border-violet-500/30 bg-neutral-950/70 p-2">
+        <label className="block text-[11px] font-medium text-violet-200">{side === 'before' ? 'Lead into' : 'Continue from'} · V1
+          <select className={field + ' mt-1 w-full'} aria-label="Anchor shot" value={anchor?.clip.id ?? ''}
+            onChange={e => {setAnchorId(e.target.value); setError('');}}>
+            {!anchor && <option value="">Add an enabled shot to V1</option>}
+            {sequenceLayout(sequence.clips,sequence.fps).filter(i => !i.clip.disabled).map(i =>
+              <option key={i.clip.id} value={i.clip.id}>{timelineTimecode(i.offset,sequence.fps)} · {assets.find(a => a.id === i.clip.assetId)?.name || 'Missing shot'}</option>)}
+          </select>
+        </label>
+        <div className="grid grid-cols-2 items-start gap-2">
+          {side === 'before' && <div className="space-y-1">
+            <p className="text-[11px]">Earlier · Start</p>
+            {capturedStart ? <img alt="Earlier opening frame" src={capturedStart.previewUrl} className="h-16 w-full rounded bg-black object-contain"/> :
+              <div className="grid h-16 place-items-center rounded border border-dashed border-neutral-700 text-neutral-400"><ImagePlus size={20}/></div>}
+            <button type="button" className={btn + ' w-full'} onClick={() => setPickerOpen('start-frame')}>Library</button>
+          </div>}
+          <div className={side === 'after' ? 'col-span-2 space-y-1' : 'space-y-1'}>
+            <p className="flex items-center gap-1 text-[11px]"><Lock size={10}/>{side === 'before' ? 'First → End' : 'Last → Start'}</p>
+            <div className="overflow-hidden rounded bg-black">
+              {viewFrame(side === 'before' ? endImage : startImage,'Anchor frame')}
+              {fullFrame(side === 'before' ? endImage : startImage,'Anchor frame')}
+            </div>
+            <p className="text-center font-mono text-[10px] text-violet-200">{timelineTimecode(anchorTime,sequence.fps)}</p>
+          </div>
+        </div>
+        <p className="text-[11px] text-neutral-400">{side === 'before' ? 'Motion runs from the earlier still into this first edited frame.' : 'Motion starts from this last edited frame.'} Review in Library before inserting.</p>
+        {side === 'before' && <>
+          <EarlierImage projectId={projectId} engine={enhanceEngine} anchorTime={anchorTime} target={target} frame={endImage}
+            ratio={sequence.ratio} context={getContext} prompt={earlierPrompt} change={setEarlierPrompt} canGenerate={canGenerate && !submitting}
+            onSubmit={onSubmitJob} setError={setError} onSave={savePrompt}/>
+          {latestStill && <div className="space-y-1 rounded-lg bg-neutral-900 p-2">
+            <p className="text-[11px] text-violet-200">{latestStill.status === 'generating' ? 'Creating earlier image…' : latestStill.error || 'Earlier image · Library'}</p>
+            {jobAsset(latestStill) && <button type="button" className="block w-full" onClick={() => setPreviewJob(latestStill)}>
+              <img alt="Generated earlier still" src={jobAsset(latestStill).url} className="h-24 w-full rounded object-contain"/></button>}
+            {resultActions(latestStill)}
+          </div>}
+        </>}
+      </div>}
 
+      {/* Scene Rules & No Music Switch (standalone Editing Mode; in Shooting Mode this card sits above the tabs) */}
+      {!embeddedInShooting && (
+        <SceneRulesCard rules={activeSceneRules} onChange={updateSceneRules} compact />
+      )}
+
+      {!side&&onContinuity&&sequence.clips.length>0&&<button type="button" onClick={onContinuity} className="min-h-9 rounded-md border border-teal-700 bg-teal-950 px-2 py-1 font-semibold text-teal-100">Continue Shot / Fit the Gap · Bundle</button>}
       {/* FILL GAP (START + END FRAME) CONTEXT */}
       {mode === 'fill-gap' && (
         <div data-testid="ai-gen-fill-gap-box" className="space-y-2 rounded-lg border border-violet-500/35 bg-neutral-950/70 p-2">
@@ -1053,10 +1215,11 @@ export function TimelineGeneratePanel({
           <div className="flex items-center gap-1">
             <select
               aria-label="Prompt enhancer engine"
-              value={enhanceEngine}
+              value={enhanceEngine ?? ''}
               onChange={(e) => setEnhanceEngine(e.target.value as 'kie-deepseek' | 'kie-gemini' | 'local')}
               className="rounded border border-neutral-700 bg-neutral-950 px-1.5 py-0.5 text-[10px] text-neutral-300"
             >
+              {!enhanceEngine && <option value="">Use Settings</option>}
               <option value="kie-deepseek">DeepSeek</option>
               <option value="kie-gemini">Gemini Flash</option>
               <option value="local">Local LLM</option>
@@ -1073,7 +1236,17 @@ export function TimelineGeneratePanel({
             </button>
           </div>
         </div>
-        <textarea
+        {mode === 'before' ? <>
+          <p className="text-[11px] font-medium text-violet-200">Video motion · earlier still → anchor</p>
+          {capturedStart && <FramePromptButton projectId={projectId} intent="bridge" label="Draft motion from still"
+            engine={enhanceEngine} direction={prompt} onApply={usePrompt} onSave={savePrompt} applyLabel="Use for video"
+            getSource={()=>({image:capturedStart.previewUrl,context:('The current shot is the destination. Move forward into its opening frame.\\n'+getContext()).slice(0,maxFrameContext)})}/>}
+        </> :
+          <FramePromptButton projectId={projectId} engine={enhanceEngine} direction={prompt}
+            intent={mode === 'after' ? 'after' : mode === 'fill-gap' && hasEndFrame ? 'bridge' : 'describe'}
+            disabled={(mode === 'after' || mode === 'fill-gap') && !capturedStart && !startImage.url}
+            getSource={framePromptSource} onSave={savePrompt} onApply={usePrompt} applyLabel="Use prompt"/>}
+        <textarea ref={motionField}
           aria-label="Timeline generation prompt"
           rows={3}
           className={`${field} w-full resize-y`}
@@ -1189,9 +1362,11 @@ export function TimelineGeneratePanel({
         {resOptions.length > 0 && (
           <label className="space-y-1">
             <span className="text-[10px] text-neutral-400">Resolution</span>
-            <select aria-label="Resolution" className={`${field} w-full`} value={resolution} onChange={e => setResolution(e.target.value)}>
+            <select aria-label="Resolution" className={`${field} w-full`} value={resolution} onChange={e => {setPreferredResolution(e.target.value);rememberVideoResolution(e.target.value);}}>
               {resOptions.map(o => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}
             </select>
+            {preferredResolution && preferredResolution.toLowerCase()!==resolution.toLowerCase() &&
+              <span className="block text-[10px] text-amber-200">{preferredResolution} unavailable on this model. Using {resolution}.</span>}
           </label>
         )}
       </div>
@@ -1239,6 +1414,7 @@ export function TimelineGeneratePanel({
           ? 'Submitting…'
           : capturing
             ? 'Capturing frame…'
+            : side ? (side === 'before' ? 'Generate Before video' : 'Generate After video')
             : mode === 'fill-gap'
               ? hasEndFrame
                 ? `Fill Gap (Start → End) at ${timelineTimecode(gapResolved.gapStart, sequence.fps)}`
@@ -1270,10 +1446,10 @@ export function TimelineGeneratePanel({
                 </span>
               </div>
               <div className="flex items-center justify-between text-[10px] text-neutral-400">
-                <span>At {timelineTimecode(j.anchorTime, sequence.fps)} → {j.targetTrack}</span>
+                <span>{j.adjacent ? (j.adjacent.side === 'before' ? 'Before' : 'After') : 'At'} {timelineTimecode(j.anchorTime, sequence.fps)} · {j.targetTrack}</span>
                 <div className="flex items-center gap-1">
                   <button type="button" onClick={() => onSeek(j.anchorTime)} className="hover:text-white"><Play size={10} className="inline mr-0.5" />Go</button>
-                  {(j.status === 'ready' || j.status === 'inserted') && j.assetId && (
+                  {!j.adjacent && (j.status === 'ready' || j.status === 'inserted') && j.assetId && (
                     <>
                       <button type="button" onClick={() => onInsertJob(j.requestId, 'V1')} className="text-violet-300 hover:text-violet-200">+V1</button>
                       <button type="button" onClick={() => onInsertJob(j.requestId, 'V2')} className="text-indigo-300 hover:text-indigo-200">+V2</button>
@@ -1282,6 +1458,7 @@ export function TimelineGeneratePanel({
                   <button type="button" onClick={() => onDismissJob(j.requestId)} aria-label="Dismiss job" className="text-neutral-500 hover:text-white"><Plus className="rotate-45" size={11} /></button>
                 </div>
               </div>
+              {j !== latestStill && resultActions(j)}
               {j.prompt && (
                 <p className="line-clamp-2 rounded bg-neutral-900/80 px-1.5 py-1 font-mono text-[10px] text-neutral-300" title={j.prompt}>
                   {j.prompt}
@@ -1293,6 +1470,8 @@ export function TimelineGeneratePanel({
         </div>
       )}
 
+      {previewAsset && <AssetPreviewModal asset={previewAsset} projectId={projectId} onClose={() => setPreviewJob(undefined)}
+        originLabel="Project Library" framePrompt={{onSave:savePrompt}} renderActions={() => resultActions(previewJob,true)}/>}
       {pickerOpen && (
         <MediaSourcePicker
           projectId={projectId}

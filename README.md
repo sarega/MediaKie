@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.61.2`
+Current version: `2.62.0`
 
 ## What is included
 
@@ -130,6 +130,14 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.62.0 — 2026-12-28
+
+- The desktop app restores its window size on the next launch and fits it to the available display. AI Gen remembers the last video resolution you picked independently of the edit resolution. A temporary model fallback leaves that choice intact.
+- The timeline ruler and tracks use one playhead. Marker, cut, track and mixer tools use icons with tooltips and accessible names.
+- **Image to Prompt / Frame to Prompt** opens a single-frame preview in the Library or clip Details. Review or exclude nearby story, direction, prompts and dialogue before analysis. Type notes in Thai or English, edit the draft and copy it. In the editor you can also save a project prompt or use it in AI Gen. Analyze uses the chosen DeepSeek, Gemini or local vision model and may spend credits.
+- **AI Gen → Before** uses a Library still or generates an earlier image from the first edited frame of the chosen V1 shot. Review the opening image, select **Use as first frame**, describe the motion and generate forward into the existing shot. **After** continues from its last edited frame.
+- Both directions leave results in the Library. **Insert Before / Insert After** uses free time first, then shifts downstream picture and sound together. Undo restores the previous cut. If the anchor changes or a lock prevents synchronized placement, review the result in the Library. [Testing guide](docs/virtual-production/HANDOFF.md).
 
 ### 2.61.2 — 2026-12-28
 

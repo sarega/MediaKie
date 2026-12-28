@@ -1034,11 +1034,29 @@ async function previewFullscreenTest() {
     click('Pause timeline');
     if(jobCount!==1)throw Error('Live audio mix requested a render');
     Object.assign(metrics,{liveAudioBeds:true});
-    metrics.step='native rendered unsupported effect';
-    const effected=sequence(1);effected.clips[0].end=3;effected.clips[0].speed=0.2;
-    show(effected);
-    await until(()=> jobCount===2 && native() && Number.isFinite(Number(native()?.dataset.pts)) && !query('[data-testid="direct-monitor"]'), 'effect rendered for native playback', 90000);
-    Object.assign(metrics,{nativeUnsupportedEffect:true});
+    // Metal handles 0.1x–8x live. The old 0.2x fixture never needs a rendered fallback.
+    metrics.step='native 0.2x playback';
+    const slow=sequence(1);
+    slow.clips[0].end=3;
+    slow.clips[0].speed=0.2;
+    show(slow);
+    await until(()=> native() && Number.isFinite(Number(native()?.dataset.pts)), 'slow motion ready');
+    click('Play timeline');
+    await until(()=> Number(native()?.dataset.pts)>.3, 'slow motion playing');
+    click('Pause timeline');
+    if(jobCount!==1)throw Error('Native slow motion requested a render');
+    Object.assign(metrics,{nativeSlowMotion:true});
+
+    // Use nine simultaneous video layers to cross the live compositor's eight-layer limit.
+    metrics.step='native rendered layer overflow';
+    const layered=sequence(1);
+    layered.clips[0].end=1;
+    layered.overlays=Array.from({length:8},(_,track)=>({
+      ...layered.clips[0],id:'extra-'+track,track,offset:0,opacity:0.2,muted:true,
+    }));
+    show(layered);
+    await until(()=> jobCount===2 && !started && native() && Number.isFinite(Number(native()?.dataset.pts)) && !query('[data-testid="direct-monitor"]'), 'overflow rendered for native playback', 90000);
+    Object.assign(metrics,{nativeUnsupportedEffect:true,renderedVideoLayers:9});
   }
   metrics.summary = Object.fromEntries(Object.entries(samples).map(([name, values]) => {const a = values.slice().sort((x,y)=>x-y);return [name,{n:a.length,median:a[Math.floor(a.length/2)],p95:a[Math.ceil(.95*a.length)-1],max:a.at(-1)}];}));
   metrics.done = true;

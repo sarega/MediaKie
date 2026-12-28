@@ -13,7 +13,12 @@ export type LiveScales=Record<string,number>;
 
 // Evaluate the visible V1 take on the edit grid, including splits inside a comp.
 export function gapFrame(q:ProductionSequence,assets:ProductionAsset[],clip:SequenceClip,offset:number,tail:boolean,scales:LiveScales={}):GapFrame {
-  const rel=tail?Math.max(0,clipDuration(clip,q.fps)-1/q.fps):0;
+  return editedFrameAt(q,assets,clip,offset,tail?clipDuration(clip,q.fps):0,scales);
+}
+
+export function editedFrameAt(q:ProductionSequence,assets:ProductionAsset[],clip:SequenceClip,offset:number,seconds:number,scales:LiveScales={}):GapFrame {
+  const last=Math.max(0,Math.round(clipDuration(clip,q.fps)*q.fps)-1);
+  const rel=Math.min(last,Math.max(0,Math.floor(seconds*q.fps+1e-6)))/q.fps;
   const parts=sequenceLayout(compSequence(shotSequence(q,clip)).clips,q.fps);
   const item=parts.find(p=>rel>=p.offset-1e-6&&rel<p.offset+p.duration-1e-6);
   if(!item)throw Error('Missing frame in picture comp');

@@ -15,7 +15,12 @@ import {PrecisionDialog,type EditDialog,type CopiedAttributes} from './Precision
 import {adjacentCut,editSpan,matchSource,nudgeClips} from '../models/editing';
 import {audioTrackKey} from '../models/sessionPlayback';
 import {lanes,laneNames,extraLanes,axes,editLane,points,valueAt,audioSlice,automationSlice,type Lane,type Axis} from '../models/automation';
-import {matchBridge} from '../models/gapFrames';
+import {matchBridge,editedFrameAt} from '../models/gapFrames';
+import {FramePromptButton,sourceSnapshot,type FramePromptActions} from './FramePromptDialog';
+import {frameContext} from '../models/framePrompt';
+import type {PanelPrompt} from '../models/framePromptTypes';
+import {pictureLocation} from '../models/productionSession';
+import {adjacentAnchor,adjacentTarget,insertAdjacentShot,type AdjacentTarget,type ShotSide} from '../models/adjacentShot';
 import {storyPlayback,getSequenceById} from '../models/storyHierarchy';
 import {submitSound,submitContinuation} from '../models/sessionSubmit';
 import {ProductionSessionPanel} from './session/ProductionSessionPanel';
@@ -99,7 +104,9 @@ import {activeTitlesAt,applyClipSpeedWithRipple,audioTrackCountFor,audioTrackInd
 import {applyFitToGap,resolveHybridGuideAudioBus,resolveHybridPlaybackFrame,type PlaybackPreviewMode} from '../models/shootingPhaseC';
 import type {TimelineGenJob,TimelineGenTarget} from '../models/timelineGenerate';
 import {
+  ScrollText, Radio, Network, PackageCheck, Bot,
   ArrowRightFromLine,
+  ChevronLeft, ChevronRight, StepBack, StepForward, SlidersVertical, ScanLine, Video as VideoIcon,
   Camera,
   Check,
   ClipboardPaste,
@@ -174,6 +181,7 @@ type Props = {
 
 const field = 'rounded-lg border border-neutral-700/80 bg-neutral-950 px-2 py-1.5 text-xs text-neutral-100 focus:border-violet-500 focus:outline-none';
 const button = 'inline-flex items-center justify-center gap-1 rounded-lg border border-neutral-700/80 bg-neutral-900/90 px-2 py-1.5 text-xs text-neutral-200 hover:bg-neutral-800 disabled:opacity-40';
+const timelineTool = button+' h-8 min-w-8 shrink-0 px-1.5!';
 const iconBtn = 'inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-300 hover:bg-neutral-800 hover:text-white disabled:opacity-35';
 
 export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],projectId,sequenceId,revision,assets,sequence,studio,onChangeStudio,storyTarget,consumeStoryTarget,onChange,onAssetsChanged,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive=true,onOpenShortcuts,externalSelection=null,headerSlot,logs=[],onGenerate,generateForGap}:Props) {
@@ -265,6 +273,8 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const [editNotice,setEditNotice]=useState('');
   const [inspectorOpen,setInspectorOpen]=useState(true);
   const [rightPanelMode,setRightPanelMode]=useState<'inspector'|'ai-gen'>('inspector');
+  const [panelPrompt,setPanelPrompt]=useState<PanelPrompt>();
+  const [panelKey,setPanelKey]=useState(0);
   const [aiGenJobs,setAiGenJobs]=useState<TimelineGenJob[]>([]);
   const [inspectorTab,setInspectorTab]=useState<'edit'|'color'>('edit');
   const [bypassColorPreview,setBypassColorPreview]=useState(false);
@@ -514,7 +524,12 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const sourcePlayer=useRef<HTMLMediaElement>(null);
   const timelineCanvas=useRef<HTMLDivElement>(null);
   const timelineScroll=useRef<HTMLDivElement>(null);
-  const rulerScroll=useRef<HTMLDivElement>(null);
+  const playheadGrid=useRef<HTMLDivElement>(null);
+  // Tracks own horizontal scrolling. A focus change, overscroll or scrollbar
+  // must never be able to pan the ruler and the playhead independently.
+  const syncGrid=(track:HTMLElement)=>{
+    playheadGrid.current?.style.setProperty('--timeline-scroll',track.scrollLeft+'px');
+  };
   const [viewport,setViewport]=useState({left:0,width:800});
   const zoomScroll=useRef<number|null>(null);
   const [sceneResults,setSceneResults]=useState<Record<string,{url:string;cuts:number[]}>>({});
@@ -844,19 +859,19 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     if(saved){
       const tracks=editorRoot.current?.querySelector<HTMLElement>('[data-testid="timeline-track-viewport"]');
       element.scrollLeft=saved.left;
-      if(rulerScroll.current)rulerScroll.current.scrollLeft=element.scrollLeft;
+      syncGrid(element);
       if(tracks)tracks.scrollTop=saved.top;
       editorRoot.current?.querySelectorAll<HTMLElement>('[data-testid="editor-library-panel"] .studio-scroll, [data-testid="editor-inspector-panel"] .studio-scroll').forEach((panel,index)=>{panel.scrollTop=saved.panels[index]??0;});
       timelinePosition.current=null;
     }
-    const update=()=>{if(element.clientWidth>0)setViewport({left:element.scrollLeft,width:element.clientWidth});};
+    const update=()=>{syncGrid(element);if(element.clientWidth>0)setViewport({left:element.scrollLeft,width:element.clientWidth});};
     const observer=new ResizeObserver(update);observer.observe(element);update();
     return ()=>observer.disconnect();
   },[previewFullscreen]);
   useLayoutEffect(()=>{
     if(zoomScroll.current===null||!timelineScroll.current)return;
     const element=timelineScroll.current;element.scrollLeft=zoomScroll.current;zoomScroll.current=null;
-    if(rulerScroll.current)rulerScroll.current.scrollLeft=element.scrollLeft;
+    syncGrid(element);
     setViewport({left:element.scrollLeft,width:element.clientWidth||800});
   },[zoom]);
   useEffect(()=>{setSceneResults({});setSceneStatus('');setAnalyzing(false);return()=>sceneRequest.current?.abort();},[projectId]);
@@ -1027,11 +1042,40 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const inspected=libraryPreview||(selectedPart?.takePart?.clipId===selected?.id&&selectedPart
     ?assets.find(a=>a.id===selectedPart.assetId):preview);
   const promptShelf=React.useMemo(()=>new Set(studio?.promptAssets?.map(promptText)),[studio?.promptAssets]);
-  const promptDetails=inspected&&<AssetPromptDetails key={inspected.id} asset={inspected} logs={logs}
-    takes={takes?.store} saved={promptShelf} extract={studio&&onChangeStudio?text=>{
-      if(promptShelf.size>=1000){setEditNotice('Project prompt library is full.');return;}
-      onChangeStudio({...studio,promptAssets:[...(studio.promptAssets??[]),newPrompt(text)]},playhead);
-    }:undefined}/>;
+  const saveFramePrompt=studio&&onChangeStudio?(text:string)=>{
+    if(promptShelf.has(text.trim()))return;
+    if(promptShelf.size>=1000)throw Error('Project prompt library is full.');
+    onChangeStudio({...studio,promptAssets:[...(studio.promptAssets??[]),newPrompt(text.trim())]},playhead);
+  }:undefined;
+  const frameActions:FramePromptActions={
+    onSave:saveFramePrompt,
+    context:()=>frameContext({studio,sequence,assets,source:inspected,clipId:libraryPreview?undefined:selected?.id,
+      time:playhead,rules:plan.directorState?.sceneRules}),
+    onApply:shooting||!onGenerate?undefined:(text,intent,jpeg)=>{
+      const clipId=libraryPreview?sequence.clips.find(c=>c.assetId===inspected?.id&&!c.disabled)?.id:
+        sequence.clips.find(c=>c.id===selected?.id&&!c.disabled)?.id;
+      const image=libraryPreview?.kind==='image'?libraryPreview.url:jpeg;
+      stopSessionPlayback();setSelectedGapId(null);setInspectSource(false);setLibraryPreview(null);
+      setPreviewMode('timeline');setSessionPanel(undefined);setExpanded(false);setInspectorOpen(true);
+      setPanelPrompt({text,intent,clipId,image});setPanelKey(k=>k+1);setRightPanelMode('ai-gen');
+    },
+  };
+  const promptDetails=inspected&&<>
+    {(inspected.kind==='image'||inspected.kind==='video')&&<FramePromptButton projectId={projectId}
+      label={inspected.kind==='image'?'Image to Prompt':'Frame to Prompt'}
+      onSave={frameActions.onSave} onApply={frameActions.onApply}
+      getSource={()=>{
+        if(libraryPreview)return {...sourceSnapshot(libraryPreview,sourceVideoRef.current),context:frameActions.context()};
+        stopSessionPlayback();
+        const item=selected&&pictureLocation(sequence,selected.id);
+        if(!item)throw Error('Select a picture clip first.');
+        return {frame:editedFrameAt(sequence,assets,item.clip,item.offset,playhead-item.offset,liveScales),context:frameActions.context()};
+      }}/>}
+    <AssetPromptDetails key={inspected.id} asset={inspected} logs={logs}
+      takes={takes?.store} saved={promptShelf} extract={saveFramePrompt?text=>{
+        try{saveFramePrompt(text);}catch(e){setEditNotice(e.message);}
+      }:undefined}/>
+  </>;
   useEffect(()=>{
     if(!inspected||inspected.kind==='image'||inspected.metadata.fps)return;
     const controller=new AbortController();
@@ -1813,6 +1857,12 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     if (persistent) void takes?.update((prev) => putVersion(prev, draft));
   };
   useEffect(()=>{
+    // Undo and Redo can remove or restore the exact inserted instance.
+    if(aiGenJobs.some(j=>j.adjacent&&j.insertedId&&(j.status==='inserted')!==sequence.clips.some(c=>c.id===j.insertedId))){
+      const ids=new Set(sequence.clips.map(c=>c.id));
+      setAiGenJobs(old=>old.map(j=>j.adjacent&&j.insertedId?{...j,status:ids.has(j.insertedId)?'inserted':'ready'}:j));
+      return;
+    }
     const pendingJobs=aiGenJobs.filter(j=>j.status==='generating');
     if(!pendingJobs.length||!logs.length)return;
     let workingSeq=sequence;
@@ -1824,8 +1874,12 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       const log=logs.find(l=>l.id===job.requestId);
       if(!log||log.status==='generating')continue;
       if(log.status==='failed'){updates.set(job.requestId,{status:'failed',error:log.error||'Generation failed'});continue;}
-      const asset=assets.find(a=>a.generationLogId===job.requestId||(log.mediaUrl&&a.url===log.mediaUrl));
+      const asset=assets.find(a=>a.generationLogId===job.requestId)??assets.find(a=>log.mediaUrl&&a.url===log.mediaUrl);
       if(!asset)continue;
+      if(job.adjacent){
+        updates.set(job.requestId,{status:'ready',assetId:asset.id,error:undefined});
+        continue;
+      }
       if(generateForGap&&job.autoInsert&&job.mode==='fill-gap'&&job.targetTrack==='V1'){
         if(studio?.pendingGapFills?.some(t=>t.requestId===job.requestId))continue;
         const inserted=sequence.clips.some(c=>c.assetId===asset.id);
@@ -1880,7 +1934,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       const element=timelineScroll.current,position=next*zoom;
       if(position<element.scrollLeft||position>element.scrollLeft+element.clientWidth-16){
         element.scrollLeft=Math.max(0,position-element.clientWidth/2);
-        if(rulerScroll.current)rulerScroll.current.scrollLeft=element.scrollLeft;
+        syncGrid(element);
       }
     }setPlayhead(next);setPreviewMode('timeline');
     if(player.current&&readyPreview)seekPreviewMedia(player.current,player.current.paused?parkedTime(next):next,dragging);
@@ -1941,10 +1995,26 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     autoplay.current=true;setWaitingToPlay(true);
     if(!readyPreview)void startPreview();
   },[nativeProxyFailure]);
+  const placeAdjacent=(target:AdjacentTarget,asset:ProductionAsset,requestId?:string)=>{
+    try{
+      const result=insertAdjacentShot(sequence,assets,sequenceId??'main',target,asset,liveScales);
+      if(!commit(result.sequence,true))return;
+      stopSessionPlayback();select(result.insertedId);seek(result.offset,true);
+      if(requestId)setAiGenJobs(old=>old.map(j=>j.requestId===requestId?{...j,status:'inserted',insertedId:result.insertedId,error:undefined}:j));
+      setEditNotice(`Inserted ${target.side} on V1 · ${result.shift?'Picture and audio moved '+result.shift.toFixed(2)+'s':'Existing timing kept'}`);
+    }catch(e){
+      setEditNotice(e.message);
+      if(requestId)setAiGenJobs(old=>old.map(j=>j.requestId===requestId?{...j,error:e.message}:j));
+    }
+  };
   const handleInsertAiGenJob=(requestId:string,targetOverride?:TimelineGenTarget)=>{
     const job=aiGenJobs.find(j=>j.requestId===requestId);
     const asset=job?.assetId?assets.find(a=>a.id===job.assetId):undefined;
     if(!job||!asset)return;
+    if(job.adjacent){
+      if(job.status==='ready')placeAdjacent(job.adjacent,asset,job.requestId);
+      return;
+    }
     const tgt=targetOverride??job.targetTrack;
     let nextSeq:typeof sequence,insertedId:string;
     if(job.mode==='fill-gap'&&tgt==='V1'&&job.gapStart!==undefined){
@@ -1962,6 +2032,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   };
   const handleSubmitAiGenJob=async(job:TimelineGenJob,genPrompt:string,params:Record<string,any>)=>{
     if(!onGenerate)return;
+    if(job.adjacent)job={...job,autoInsert:false,targetTrack:'V1'};
     setAiGenJobs(old=>[job,...old]);
     try{
       if(generateForGap&&job.autoInsert&&job.mode==='fill-gap'&&job.targetTrack==='V1'){
@@ -2713,6 +2784,15 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   };
   const localSource=libraryPreview&&sharedPreview?assets.find(a=>a.globalAssetId===libraryPreview.id||
     ((libraryPreview as SharedAsset).originProjectId===projectId&&a.id===(libraryPreview as SharedAsset).originAssetId)):libraryPreview;
+  const sourceAnchor=!shooting&&libraryPreview&&localSource&&(localSource.kind==='image'||localSource.kind==='video')
+    ?adjacentAnchor(sequence,'before',playhead,selected?.id):undefined;
+  const insertSource=(side:ShotSide)=>{
+    try{
+      if(!sourceAnchor||!localSource)return;
+      const target=adjacentTarget(sequence,assets,sequenceId??'main',sourceAnchor.clip.id,side,liveScales);
+      placeAdjacent(target,{...localSource,metadata:{...localSource.metadata,...source}});
+    }catch(e){setEditNotice(e.message);}
+  };
   const addSource=()=>{
     if(!libraryPreview)return;
     setInspectSource(false);
@@ -3919,7 +3999,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         if('originProjectId' in asset)void addSharedAt(asset as SharedAsset);
         else void addAt(asset);
       }}/>}
-    {inspectSource&&libraryPreview&&<AssetPreviewModal projectId={projectId} asset={libraryPreview} assets={sharedPreview?sharedMatches:matches}
+    {inspectSource&&libraryPreview&&<AssetPreviewModal framePrompt={frameActions} projectId={projectId} asset={libraryPreview} assets={sharedPreview?sharedMatches:matches}
       onSelectAsset={asset=>{matchTime.current=undefined;setLibraryPreview(asset);setPreviewError('');}} onClose={()=>setInspectSource(false)}
       originLabel={sharedPreview?(libraryPreview as SharedAsset).originProjectName:'This project'}
       renderActions={()=><button type="button" className={button} disabled={binBusy} onClick={addSource}>
@@ -4506,6 +4586,14 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           <button type="button" disabled={binBusy} className={button+' w-full justify-center'} onClick={addSource}>
             <Plus size={13}/>{shooting?'Add reference':'Add to timeline'}
           </button>
+          {sourceAnchor&&<div className="space-y-1 rounded-lg border border-neutral-800 p-2">
+            <p className="truncate text-[11px] text-neutral-300">V1 · {timelineTimecode(sourceAnchor.offset,sequence.fps)} · {assets.find(a=>a.id===sourceAnchor.clip.assetId)?.name}</p>
+            <div className="flex flex-wrap gap-1">
+              <button type="button" className={button} disabled={binBusy||exporting} onClick={()=>insertSource('before')}>Insert Before</button>
+              <button type="button" className={button} disabled={binBusy||exporting} onClick={()=>insertSource('after')}>Insert After</button>
+            </div>
+            <p className="text-[11px] text-neutral-400">Uses free space, then moves picture and audio together.</p>
+          </div>}
           <button type="button" disabled={binBusy} onClick={()=>{
             if(localSource)toggleSessionAsset(localSource);
             else void attachSharedAsset(libraryPreview as SharedAsset).then(a=>{if(a&&!sessionIds.has(a.id))toggleSessionAsset(a);});
@@ -4572,7 +4660,8 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         locked={stackLocked} close={()=>setExpanded(false)} change={changeStack}/>:shooting?<ShotContext.Provider
           key={opened?.draft.id??'live'} value={{source:sourceTake,session:opened?.session?{...opened.session,bundle:liveShotBundle(sequence,opened.session)}:undefined,version:opened?.persistent?opened.draft:undefined,
             keepPrompt:text=>{try{if(opened.session.takeId)return commit(keepImportedPrompt(sequence,opened.session,text),true);runSession({op:'prompt.save',clipId:opened.session.clipId,text});return true}catch(e){setEditNotice(e.message);return false}},
-            open:openBundle,savePlan,place:s=>placeReady(s.snapshotId),close:()=>opened?.session?showSession('bundle'):setOpened(undefined)}}>{refs.inspector}</ShotContext.Provider>:inspectorOpen&&(rightPanelMode==='ai-gen'?<TimelineGeneratePanel liveScales={liveScales} onContinuity={()=>showSession('continuity')} projectId={projectId} assets={assets} sequence={sequence} playhead={playhead} selectedGap={selectedGap} onClearGap={()=>setSelectedGapId(null)} jobs={aiGenJobs} canGenerate={Boolean(onGenerate)} onSeek={t=>{player.current?.pause();seek(t,true);}} onDismissJob={id=>setAiGenJobs(old=>old.filter(j=>j.requestId!==id))} onInsertJob={handleInsertAiGenJob} onSubmitJob={handleSubmitAiGenJob} sceneRules={plan.directorState?.sceneRules} onChangeSceneRules={updateSequenceSceneRules} onSwitchToInspector={()=>setRightPanelMode('inspector')} onClose={()=>setRightPanelMode('inspector')}/>:(adjustmentInspector||titleInspector||inspector||
+            open:openBundle,savePlan,place:s=>placeReady(s.snapshotId),close:()=>opened?.session?showSession('bundle'):setOpened(undefined)}}>{refs.inspector}</ShotContext.Provider>:inspectorOpen&&(rightPanelMode==='ai-gen'?<TimelineGeneratePanel key={panelKey} panelPrompt={panelPrompt} consumePrompt={()=>setPanelPrompt(undefined)} savePrompt={saveFramePrompt}
+            selectedClipId={selected?.id} studio={studio} sequenceId={sequenceId??'main'} liveScales={liveScales} onContinuity={()=>showSession('continuity')} projectId={projectId} assets={assets} sequence={sequence} playhead={playhead} selectedGap={selectedGap} onClearGap={()=>setSelectedGapId(null)} jobs={aiGenJobs} canGenerate={Boolean(onGenerate)} onSeek={t=>{player.current?.pause();seek(t,true);}} onDismissJob={id=>setAiGenJobs(old=>old.filter(j=>j.requestId!==id))} onInsertJob={handleInsertAiGenJob} onSubmitJob={handleSubmitAiGenJob} sceneRules={plan.directorState?.sceneRules} onChangeSceneRules={updateSequenceSceneRules} onSwitchToInspector={()=>setRightPanelMode('inspector')} onClose={()=>setRightPanelMode('inspector')}/>:(adjustmentInspector||titleInspector||inspector||
           <div data-testid="empty-inspector" className="flex h-full min-h-0 flex-col rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3">
             <div className="flex items-center justify-between text-sm font-semibold text-neutral-200">
               Details
@@ -4588,7 +4677,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
 
     {/* Bottom NLE Visual Timeline */}
     {!previewFullscreen&&<section aria-label="Visual timeline" className="select-none relative min-w-0 overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/70">
-      <header ref={timelineHeader} className="flex flex-wrap items-center gap-1.5 border-b border-neutral-800 bg-neutral-900 px-2.5 py-1.5 text-xs">
+      <header ref={timelineHeader} className="flex flex-wrap items-center gap-1 border-b border-neutral-800 bg-neutral-900 px-2.5 py-1.5 text-xs">
         <div className="flex rounded-lg bg-neutral-950 p-0.5" aria-label="Editor mode">
           {['Editing','Shooting'].map((mode,i)=><button key={mode} type="button" aria-pressed={shooting===!!i} onClick={()=>i&&!shooting&&sessionVisual?.bundle?directBundle(sessionVisual.id):i&&!shooting&&chosenTake?openBundle(chosenTake.takeId):switchMode(!!i)}
             className="min-h-8 rounded-md px-3 font-semibold text-neutral-400 aria-pressed:bg-teal-800 aria-pressed:text-white">{mode}</button>)}
@@ -4606,14 +4695,14 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           </option>)}
         </select>}
         {!shooting&&<>
-          <button type="button" data-testid="open-script" className={button+' aria-pressed:bg-teal-800'} aria-pressed={sessionPanel==='script'}
-            onClick={()=>sessionPanel==='script'?setSessionPanel(undefined):showSession('script')}>Script</button>
-          <button type="button" data-testid="open-radio" className={button+' aria-pressed:bg-teal-800'} aria-pressed={sessionPanel==='radio'}
-            onClick={()=>sessionPanel==='radio'?setSessionPanel(undefined):showSession('radio')}>Radio Play</button>
-          <button type="button" data-testid="open-story" className={button+' aria-pressed:bg-teal-800'} aria-pressed={sessionPanel==='story'}
-            onClick={()=>sessionPanel==='story'?setSessionPanel(undefined):showSession('story')}>Story</button>
-          <button type="button" data-testid="open-delivery" className={button+' aria-pressed:bg-teal-800'} aria-pressed={sessionPanel==='delivery'}
-            onClick={()=>sessionPanel==='delivery'?setSessionPanel(undefined):showSession('delivery')}>Delivery</button>
+          <button type="button" data-testid="open-script" title="Script" aria-label="Script" className={timelineTool+' aria-pressed:bg-teal-800'} aria-pressed={sessionPanel==='script'}
+            onClick={()=>sessionPanel==='script'?setSessionPanel(undefined):showSession('script')}><ScrollText size={15}/><span className="hidden 2xl:inline">Script</span></button>
+          <button type="button" data-testid="open-radio" title="Radio Play" aria-label="Radio Play" className={timelineTool+' aria-pressed:bg-teal-800'} aria-pressed={sessionPanel==='radio'}
+            onClick={()=>sessionPanel==='radio'?setSessionPanel(undefined):showSession('radio')}><Radio size={15}/><span className="hidden 2xl:inline">Radio Play</span></button>
+          <button type="button" data-testid="open-story" title="Story" aria-label="Story" className={timelineTool+' aria-pressed:bg-teal-800'} aria-pressed={sessionPanel==='story'}
+            onClick={()=>sessionPanel==='story'?setSessionPanel(undefined):showSession('story')}><Network size={15}/><span className="hidden 2xl:inline">Story</span></button>
+          <button type="button" data-testid="open-delivery" title="Delivery" aria-label="Delivery" className={timelineTool+' aria-pressed:bg-teal-800'} aria-pressed={sessionPanel==='delivery'}
+            onClick={()=>sessionPanel==='delivery'?setSessionPanel(undefined):showSession('delivery')}><PackageCheck size={15}/><span className="hidden 2xl:inline">Delivery</span></button>
         </>}
         {plan.tracks.length>0&&<div role="group" aria-label="Preview playback mode" data-testid="hybrid-mode-switcher" className="inline-flex items-center gap-0.5 rounded-lg border border-neutral-800 bg-neutral-950 p-0.5 text-[11px]">
           {(['editing','hybrid','animatic'] as const).map(m=><button key={m} type="button" aria-pressed={playbackPreviewMode===m} onClick={()=>setPlaybackPreviewMode(m)}
@@ -4629,23 +4718,23 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           <button type="button" className={iconBtn} disabled={!history.current.future.length} aria-label="Redo" {...shortcutHint(shortcuts.redo,'Redo')} onClick={()=>undo(true)}><Redo2 size={14}/></button>
         </div>
         <div className="h-4 w-px bg-neutral-800" aria-hidden="true"/>
-        <button type="button" className={button} disabled={shooting?!refs.canSplit:!sequence.clips.length&&!selectedAudio&&!selectedOverlay} aria-label="Split at playhead" {...shortcutHint(shortcuts.split,'Split at playhead')} onClick={shooting?refs.split:split}><Scissors size={13}/><span className="hidden sm:inline">Split</span></button>
+        <button type="button" className={timelineTool} disabled={shooting?!refs.canSplit:!sequence.clips.length&&!selectedAudio&&!selectedOverlay} aria-label="Split at playhead" {...shortcutHint(shortcuts.split,'Split at playhead')} onClick={shooting?refs.split:split}><Scissors size={15}/></button>
         <button type="button" data-testid="snap-toggle" aria-label="Toggle timeline snap" aria-pressed={snapEnabled} title={snapEnabled?'Snap ON — playhead & clips snap to markers and edges (click to turn OFF for free spacing)':'Snap OFF — drag freely without snapping'} onClick={()=>setSnapEnabled(v=>!v)} className={`${button} ${snapEnabled?'border-cyan-400/70 bg-cyan-500/20 text-cyan-100':'border-neutral-700 text-neutral-400'}`}>
-          <Magnet size={12}/><span className="hidden sm:inline">Snap {snapEnabled?'ON':'OFF'}</span>
+          <Magnet size={14}/><span className="hidden text-[10px] sm:inline">{snapEnabled?'ON':'OFF'}</span>
         </button>
         {shooting?<><button className={button} onClick={refs.addTrack}>+ Reference track</button>
           <span className="text-xs text-teal-300">{plan.tracks.length} tracks · {refs.count} active</span></>:<>
-        <button type="button" className={button+' shrink-0'} disabled={overlayTracks>=4} aria-label="Add video track"
+        <button type="button" className={timelineTool} disabled={overlayTracks>=4} aria-label="Add video track"
           title={overlayTracks>=4?'V1–V5 in use':'Add V'+(overlayTracks+2)+' above the current video tracks'}
           onClick={()=>{if(commit({...sequence,overlayTrackCount:overlayTracks+1},true)){
             setEditNotice('Added V'+(overlayTracks+2));
             requestAnimationFrame(()=>timelineCanvas.current?.querySelector('[data-video-track-key="V'+(overlayTracks+2)+'"]')?.scrollIntoView({block:'nearest',inline:'nearest'}));
-          }}}><Plus size={13}/> Video</button>
+          }}}><VideoIcon size={15}/><Plus size={11}/></button>
         <div className="inline-flex shrink-0 items-center gap-1 text-xs text-neutral-200" title="Keep later V1 clips in place when moving a clip to another track">
           Keep Gap <ToggleSwitch label="Keep Gap" checked={keepGap} onChange={setKeepGap}/>
         </div>
-        <button type="button" data-testid="select-forward-btn"  className={button} disabled={!sequence.clips.length&&!sequence.audio.length&&!(sequence.overlays?.length)&&!(sequence.titles?.length)} aria-label="Select forward from playhead" title="Select all unlocked video & audio clips from playhead forward to move together" onClick={selectForwardFromPlayhead}>
-          <ArrowRightFromLine size={12}/><span className="hidden sm:inline">Select →</span>
+        <button type="button" data-testid="select-forward-btn" className={timelineTool} disabled={!sequence.clips.length&&!sequence.audio.length&&!(sequence.overlays?.length)&&!(sequence.titles?.length)} aria-label="Select forward from playhead" title="Select all unlocked video & audio clips from playhead forward to move together" onClick={selectForwardFromPlayhead}>
+          <ArrowRightFromLine size={15}/>
         </button>
         <div className="relative">
           <button type="button" data-testid="insert-gap-btn" aria-expanded={gapPopoverOpen} aria-label="Insert ripple gap at playhead" title="Insert a whole-second gap at playhead, rippling all unlocked tracks together (locked tracks like BGM stay put)" onClick={()=>setGapPopoverOpen(v=>!v)} className={`${button} ${gapPopoverOpen?'border-teal-400 bg-teal-500/20 text-teal-100':''}`}>
@@ -4680,30 +4769,30 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
             </div>
           </div>}
         </div>
-        <button type="button" className={button} aria-label="Add title" title="Add title / lyric at playhead" onClick={()=>addTitleAt(playhead)}><Type size={12}/><span className="hidden sm:inline">+ Title</span></button>
-        <button type="button" data-testid="add-adjustment-btn" className={button} aria-label="Add adjustment layer" title="Add Adjustment Layer (color/LUT grade across all clips underneath)" onClick={()=>addAdjustmentAt(playhead)}><Palette size={12} className="text-teal-300"/><span className="hidden sm:inline">+ Adj</span></button>
-        <button type="button" className={`${button} ${inspectorOpen&&rightPanelMode==='ai-gen'?'border-violet-400 bg-violet-500/20 text-violet-100':''}`} aria-label="AI Generate at Playhead" title="Generate AI clip at playhead" onClick={()=>{setInspectorOpen(true);setRightPanelMode(m=>m==='ai-gen'?'inspector':'ai-gen');}}><Sparkles size={12} className="text-violet-300"/><span className="hidden sm:inline">AI Gen</span></button>
-        <button type="button" data-testid="open-timeline-agent-btn" className={`${button} ${agentOpen?'border-teal-400 bg-teal-500/20 text-teal-100':''}`} aria-label="AI Timeline Co-Pilot" title="AI Timeline Co-Pilot — plan transitions, LUTs, gaps & audits with 1-Undo preview" onClick={()=>setAgentOpen(true)}><Sparkles size={12} className="text-teal-300"/><span className="hidden sm:inline">Co-Pilot</span></button>
+        <button type="button" className={timelineTool} aria-label="Add title" title="Add title / lyric at playhead" onClick={()=>addTitleAt(playhead)}><Type size={15}/></button>
+        <button type="button" data-testid="add-adjustment-btn" className={timelineTool} aria-label="Add adjustment layer" title="Add Adjustment Layer (color/LUT grade across all clips underneath)" onClick={()=>addAdjustmentAt(playhead)}><Palette size={15} className="text-teal-300"/></button>
+        <button type="button" className={`${button} ${inspectorOpen&&rightPanelMode==='ai-gen'?'border-violet-400 bg-violet-500/20 text-violet-100':''}`} aria-label="AI Generate at Playhead" title="Generate AI clip at playhead" onClick={()=>{setInspectorOpen(true);setRightPanelMode(m=>m==='ai-gen'?'inspector':'ai-gen');}}><Sparkles size={15} className="text-violet-300"/><span className="hidden xl:inline">AI Gen</span></button>
+        <button type="button" data-testid="open-timeline-agent-btn" className={`${button} ${agentOpen?'border-teal-400 bg-teal-500/20 text-teal-100':''}`} aria-label="AI Timeline Co-Pilot" title="AI Timeline Co-Pilot — plan transitions, LUTs, gaps & audits with 1-Undo preview" onClick={()=>setAgentOpen(true)}><Bot size={15} className="text-teal-300"/><span className="hidden xl:inline">Co-Pilot</span></button>
         </>}
-        <button type="button" className={button} aria-label="Add marker" {...shortcutHint(shortcuts.marker,'Add marker at playhead')} onClick={()=>addMarkerAt(playhead)}><Flag size={12}/><span className="hidden sm:inline">Marker</span></button>
+        <div role="group" aria-label="Markers" className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-neutral-700 bg-neutral-950 p-0.5">
+          <button type="button" className={iconBtn} title="Previous marker" aria-label="Previous marker" disabled={!markers.some(m=>m.time<playhead-1/sequence.fps/2)} onClick={()=>{const m=markers.filter(x=>x.time<playhead-1/sequence.fps/2).at(-1);if(m){player.current?.pause();seek(m.time,true);setActiveMarkerId(m.id);}}}><ChevronLeft size={16}/></button>
+          <button type="button" className={iconBtn} aria-label="Add marker" {...shortcutHint(shortcuts.marker,'Add marker at playhead')} onClick={()=>addMarkerAt(playhead)}><Flag size={15} className="text-amber-300"/></button>
+          <button type="button" className={iconBtn} title="Next marker" aria-label="Next marker" disabled={!markers.some(m=>m.time>playhead+1/sequence.fps/2)} onClick={()=>{const m=markers.find(x=>x.time>playhead+1/sequence.fps/2);if(m){player.current?.pause();seek(m.time,true);setActiveMarkerId(m.id);}}}><ChevronRight size={16}/></button>
+        </div>
         {(inPoint!==null||outPoint!==null)&&<span data-testid="io-loop-badge" className="inline-flex items-center gap-1 rounded-md border border-teal-400/50 bg-teal-500/15 px-1.5 py-0.5 font-mono text-[10px] text-teal-100">
           <button type="button" aria-pressed={loopInOut} title="Toggle I–O Loop playback" onClick={()=>setLoopInOut(v=>!v)} className={loopInOut?'font-semibold text-teal-200':'text-neutral-400 line-through'}>
             I–O {inPoint!==null?timelineTimecode(inPoint,sequence.fps):'0:00'}→{outPoint!==null?timelineTimecode(outPoint,sequence.fps):'end'}
           </button>
           <button type="button" aria-label="Clear In Out range" {...shortcutHint(shortcuts.clearInOut,'Clear In / Out')} onClick={()=>{setInPoint(null);setOutPoint(null);}} className="text-teal-300 hover:text-white">×</button>
         </span>}
-        {markers.length>0&&<>
-          <button type="button" className={button} aria-label="Previous marker" disabled={!markers.some(m=>m.time<playhead-1/sequence.fps/2)} onClick={()=>{const m=markers.filter(x=>x.time<playhead-1/sequence.fps/2).at(-1);if(m){player.current?.pause();seek(m.time,true);setActiveMarkerId(m.id);}}}>‹ Marker</button>
-          <button type="button" className={button} aria-label="Next marker" disabled={!markers.some(m=>m.time>playhead+1/sequence.fps/2)} onClick={()=>{const m=markers.find(x=>x.time>playhead+1/sequence.fps/2);if(m){player.current?.pause();seek(m.time,true);setActiveMarkerId(m.id);}}}>Marker ›</button>
-        </>}
         {!shooting&&<>
-        <span className="px-1 text-[11px] text-neutral-400">{sequence.clips.length} clips{placements.length>0&&` · ${placements.length} nested`}</span>
-        <button type="button" data-testid="open-mixer" disabled={!!trial||!!review} className={button+' aria-pressed:bg-teal-800'} aria-pressed={showMixer}
-          onClick={toggleMixer}>Mixer</button>
-        {onAppendApproved&&<button type="button" className={button} onClick={onAppendApproved}><Sparkles size={12}/>Append approved takes</button>}
-        <button type="button" className={button} disabled={analyzing||!videoSources.length} onClick={()=>void analyzeCuts()}>{analyzing?'Analyzing…':'Analyze cuts'}</button>
+        <span className="hidden px-1 text-[11px] text-neutral-400 2xl:inline">{sequence.clips.length} clips{placements.length>0&&` · ${placements.length} nested`}</span>
+        <button type="button" data-testid="open-mixer" aria-label="Mixer" title="Track mixer" disabled={!!trial||!!review} className={timelineTool+' aria-pressed:bg-teal-800'} aria-pressed={showMixer}
+          onClick={toggleMixer}><SlidersVertical size={15}/></button>
+        {onAppendApproved&&<button type="button" className={timelineTool} aria-label="Append approved takes" title="Append approved takes" onClick={onAppendApproved}><Sparkles size={14}/><Plus size={10}/></button>}
+        <button type="button" className={timelineTool} aria-label="Analyze cuts" title={analyzing?'Analyzing…':'Analyze cuts'} disabled={analyzing||!videoSources.length} onClick={()=>void analyzeCuts()}><ScanLine size={15} className={analyzing?'animate-pulse':''}/></button>
         {sceneStatus&&<span role="status" className="text-[11px] text-neutral-400">{sceneStatus} · {sceneMarkers.length} possible cuts</span>}
-        {sceneMarkers.length>0&&<><button type="button" className={button} aria-label="Previous detected cut" disabled={!sceneMarkers.some(m=>m.time<playhead-1/sequence.fps/2)} onClick={()=>{const marker=sceneMarkers.filter(m=>m.time<playhead-1/sequence.fps/2).at(-1);if(marker){player.current?.pause();select(marker.clipId);seek(marker.time,true);}}}>‹ Cut</button><button type="button" className={button} aria-label="Next detected cut" disabled={!sceneMarkers.some(m=>m.time>playhead+1/sequence.fps/2)} onClick={()=>{const marker=sceneMarkers.find(m=>m.time>playhead+1/sequence.fps/2);if(marker){player.current?.pause();select(marker.clipId);seek(marker.time,true);}}}>Cut ›</button></>}
+        {sceneMarkers.length>0&&<><button type="button" className={timelineTool} title="Previous detected cut" aria-label="Previous detected cut" disabled={!sceneMarkers.some(m=>m.time<playhead-1/sequence.fps/2)} onClick={()=>{const marker=sceneMarkers.filter(m=>m.time<playhead-1/sequence.fps/2).at(-1);if(marker){player.current?.pause();select(marker.clipId);seek(marker.time,true);}}}><StepBack size={14}/></button><button type="button" className={timelineTool} title="Next detected cut" aria-label="Next detected cut" disabled={!sceneMarkers.some(m=>m.time>playhead+1/sequence.fps/2)} onClick={()=>{const marker=sceneMarkers.find(m=>m.time>playhead+1/sequence.fps/2);if(marker){player.current?.pause();select(marker.clipId);seek(marker.time,true);}}}><StepForward size={14}/></button></>}
         </>}
         {/* Keep contextual actions out of the wrapping toolbar so changing selection cannot move the ruler. */}
         <div className={shooting?'ml-auto flex items-center gap-1.5':'flex w-full min-w-0 flex-col items-stretch gap-1 sm:flex-row sm:items-center sm:gap-2'}>
@@ -4759,14 +4848,29 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           </div>
         </div>
       </header>
+      <div ref={playheadGrid} className="relative">
+      {/* The head and stem share one positioned element, above both viewports. */}
+      <div className="pointer-events-none absolute inset-y-0 left-24 right-0 -ml-1.5 overflow-clip sm:left-28">
+        <div className="absolute inset-y-0 z-20 flex w-3 flex-col"
+          style={{left:'calc('+(playhead*zoom)+'px - var(--timeline-scroll,0px))'}}>
+          <div data-testid="timeline-playhead-handle" className="pointer-events-auto h-7 w-3 shrink-0 cursor-ew-resize touch-none" {...playheadEvents}>
+            <div className="h-5 w-3 rounded-b border border-white bg-violet-400 shadow"/>
+            <div className="mx-auto h-2 w-px bg-white"/>
+          </div>
+          <div data-testid="timeline-playhead-line" className="w-3 flex-1 cursor-ew-resize touch-none"
+            style={{pointerEvents:shooting?'none':'auto'}} {...playheadEvents}>
+            <div className="mx-auto h-full w-px bg-white"/>
+          </div>
+        </div>
+      </div>
       {/* Pinned Time Ruler (stays fixed when scrolling tracks vertically) */}
       <div data-testid="timeline-ruler-bar" className="flex border-b border-neutral-800 bg-neutral-900/95">
         <div className="flex h-7 w-24 shrink-0 items-center justify-center gap-1 border-r border-neutral-800 px-2 font-mono text-[10px] tabular-nums text-violet-200 sm:w-28">
           <span>{timelineTimecode(playhead,sequence.fps)}</span>
           {shuttleSpeed!==0&&shuttleSpeed!==1&&<span data-testid="shuttle-badge" className="rounded bg-amber-500/25 px-1 text-[9px] font-bold text-amber-200">{shuttleSpeed<0?`◀◀${Math.abs(shuttleSpeed)}×`:`▶▶${shuttleSpeed}×`}</span>}
         </div>
-        <div ref={rulerScroll} className="min-w-0 flex-1 overflow-x-hidden">
-          <div data-testid="timeline-ruler" className="relative h-7 select-none bg-neutral-900/80" style={{width:canvasWidth}}
+        <div className="min-w-0 flex-1 overflow-clip">
+          <div data-testid="timeline-ruler" className="relative h-7 select-none bg-neutral-900/80" style={{width:canvasWidth,left:'calc(0px - var(--timeline-scroll,0px))'}}
             {...playheadEvents}>
             {!shooting&&sequence.session?.beats.map((b,i)=><button type="button" key={b.id} title={b.label+' · '+b.intent}
               aria-label={'Go to beat '+(i+1)+' '+b.label} data-testid="scene-beat"
@@ -4790,11 +4894,6 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
               </button>;
             })}
             {snapGuideTime!==null&&<div aria-hidden className="pointer-events-none absolute inset-y-0 z-[22] w-px bg-cyan-300 shadow-[0_0_6px_rgba(34,211,238,0.9)]" style={{left:snapGuideTime*zoom}}/>}
-            <div data-testid="timeline-playhead-handle" className="absolute inset-y-0 z-30 w-3 cursor-ew-resize touch-none" style={{left:playhead*zoom-6}}
-              {...playheadEvents}>
-              <div className="mx-auto h-5 w-3 rounded-b border border-white bg-violet-400 shadow"/>
-              <div className="mx-auto h-2 w-px bg-white"/>
-            </div>
           </div>
         </div>
       </div>
@@ -4893,7 +4992,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                   if(!timelineScroll.current)return;
                   const targetLeft=Math.max(0,anchorTime*nextZoom-mouseX);
                   timelineScroll.current.scrollLeft=targetLeft;
-                  if(rulerScroll.current)rulerScroll.current.scrollLeft=targetLeft;
+                  syncGrid(timelineScroll.current);
                 });
               }
               return;
@@ -4902,10 +5001,10 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
             if(e.shiftKey&&Math.abs(e.deltaY)>Math.abs(e.deltaX)){
               e.preventDefault();
               el.scrollLeft+=e.deltaY;
-              if(rulerScroll.current)rulerScroll.current.scrollLeft=el.scrollLeft;
+              syncGrid(el);
             }
           }}
-          onScroll={e=>{const element=e.currentTarget;if(rulerScroll.current)rulerScroll.current.scrollLeft=element.scrollLeft;setViewport({left:element.scrollLeft,width:element.clientWidth});}} className="min-w-0 flex-1 overflow-x-auto">
+          onScroll={e=>{const element=e.currentTarget;syncGrid(element);setViewport({left:element.scrollLeft,width:element.clientWidth});}} className="min-w-0 flex-1 overflow-x-auto">
           <div ref={timelineCanvas} data-testid="timeline-canvas"
             onPointerDownCapture={beginCopy} onPointerMoveCapture={e=>updateCopy(e)}
             onPointerUpCapture={e=>updateCopy(e,true)} onPointerCancelCapture={cancelCopy} className="relative min-h-52" style={{width:canvasWidth}}
@@ -5041,8 +5140,8 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                 const isV1DropTarget=v1Drag?.targetOverlayTrack===trackIdx;
                 const isOverlayDropTarget=overlayDrag!=null&&overlayDrag.toV1Index==null&&overlayDrag.track===trackIdx&&overlayDragStart.current?.origTrack!==trackIdx;
                 return <div key={trackKey} className={`relative h-16 border-b border-neutral-800 transition ${isV1DropTarget?'bg-teal-500/20 ring-1 ring-inset ring-teal-400':isOverlayDropTarget?'bg-indigo-500/20 ring-1 ring-inset ring-indigo-400':'bg-neutral-950/40'}`} style={{height:laneHeight}} data-video-track-key={trackKey} data-overlay-track-index={trackIdx} data-copy-lane={`v${trackIdx}`} data-testid={trackIdx===0?'overlay-track':`video-track-${trackKey}`} onDragOver={e=>e.preventDefault()} onDrop={e=>drop(e,undefined,0,true,trackIdx)}>
-                  {!clipsOnTrack.length&&!aiGenJobs.some(j=>j.status==='generating'&&j.targetTrack===trackKey)&&<span className="pointer-events-none absolute left-3 top-5 text-[11px] text-neutral-600">{isBelow?`Drop background video or image onto ${trackKey} (Below V1)`:`Drop B-Roll video or image onto ${trackKey}`}</span>}
-                  {aiGenJobs.filter(j=>j.status==='generating'&&j.targetTrack===trackKey).map(j=><div key={'ph-'+trackKey+'-'+j.requestId} data-testid="timeline-gen-placeholder" style={{left:j.anchorTime*zoom,width:Math.max(72,j.durationHint*zoom)}} className="pointer-events-none absolute inset-y-2 z-20 flex items-center gap-1 overflow-hidden rounded-md border border-dashed border-violet-400 bg-violet-950/75 px-2 text-[11px] text-violet-200 animate-pulse"><Sparkles size={11} className="shrink-0"/><span className="truncate">Generating… {timelineTimecode(j.anchorTime,sequence.fps)}</span></div>)}
+                  {!clipsOnTrack.length&&!aiGenJobs.some(j=>!j.adjacent&&j.status==='generating'&&j.targetTrack===trackKey)&&<span className="pointer-events-none absolute left-3 top-5 text-[11px] text-neutral-600">{isBelow?`Drop background video or image onto ${trackKey} (Below V1)`:`Drop B-Roll video or image onto ${trackKey}`}</span>}
+                  {aiGenJobs.filter(j=>!j.adjacent&&j.status==='generating'&&j.targetTrack===trackKey).map(j=><div key={'ph-'+trackKey+'-'+j.requestId} data-testid="timeline-gen-placeholder" style={{left:j.anchorTime*zoom,width:Math.max(72,j.durationHint*zoom)}} className="pointer-events-none absolute inset-y-2 z-20 flex items-center gap-1 overflow-hidden rounded-md border border-dashed border-violet-400 bg-violet-950/75 px-2 text-[11px] text-violet-200 animate-pulse"><Sparkles size={11} className="shrink-0"/><span className="truncate">Generating… {timelineTimecode(j.anchorTime,sequence.fps)}</span></div>)}
                   {clipsOnTrack.map(ov=>{
                     const asset=assets.find(a=>a.id===ov.assetId);
                     const span=clipDuration(ov,sequence.fps);
@@ -5298,8 +5397,8 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                       {p.label}
                     </button>;
                   })}
-                  {!placements.length&&!sequence.clips.length&&!aiGenJobs.some(j=>j.status==='generating'&&j.targetTrack==='V1')&&<span className="absolute left-4 top-8 text-xs text-neutral-500">Drop video or images here, or click + in Project Library</span>}
-                  {aiGenJobs.filter(j=>j.status==='generating'&&j.targetTrack==='V1').map(j=><div key={'ph-v1-'+j.requestId} data-testid="timeline-gen-placeholder" style={{left:j.anchorTime*zoom,width:Math.max(72,j.durationHint*zoom)}} className="pointer-events-none absolute inset-y-2 z-20 flex items-center gap-1 overflow-hidden rounded-md border border-dashed border-violet-400 bg-violet-950/75 px-2 text-[11px] text-violet-200 animate-pulse"><Sparkles size={11} className="shrink-0"/><span className="truncate">{j.mode==='fill-gap'?'Filling gap…':'Generating…'} {timelineTimecode(j.anchorTime,sequence.fps)}</span></div>)}
+                  {!placements.length&&!sequence.clips.length&&!aiGenJobs.some(j=>!j.adjacent&&j.status==='generating'&&j.targetTrack==='V1')&&<span className="absolute left-4 top-8 text-xs text-neutral-500">Drop video or images here, or click + in Project Library</span>}
+                  {aiGenJobs.filter(j=>!j.adjacent&&j.status==='generating'&&j.targetTrack==='V1').map(j=><div key={'ph-v1-'+j.requestId} data-testid="timeline-gen-placeholder" style={{left:j.anchorTime*zoom,width:Math.max(72,j.durationHint*zoom)}} className="pointer-events-none absolute inset-y-2 z-20 flex items-center gap-1 overflow-hidden rounded-md border border-dashed border-violet-400 bg-violet-950/75 px-2 text-[11px] text-violet-200 animate-pulse"><Sparkles size={11} className="shrink-0"/><span className="truncate">{j.mode==='fill-gap'?'Filling gap…':'Generating…'} {timelineTimecode(j.anchorTime,sequence.fps)}</span></div>)}
                 </div>
                 {editingStack&&selected&&stack&&stackRowsForClip.map(row=>
                   <div key={row.id} className="relative h-10 border-b border-neutral-800 bg-neutral-950">
@@ -5395,12 +5494,9 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
             {trimGuide!==null&&<div aria-hidden className="pointer-events-none absolute inset-y-0 z-[22] w-px bg-amber-300" style={{left:trimGuide}}/>}
             {snapGuideTime!==null&&<div aria-hidden data-testid="timeline-snap-guide" className="pointer-events-none absolute inset-y-0 z-[22] w-px bg-cyan-300 shadow-[0_0_6px_rgba(34,211,238,0.9)]" style={{left:snapGuideTime*zoom}}/>}
             {marquee&&<div aria-hidden data-testid="timeline-marquee" className="pointer-events-none absolute z-30 rounded-sm border border-dashed border-violet-300" style={{left:marquee.x1,top:marquee.y1,width:marquee.x2-marquee.x1,height:marquee.y2-marquee.y1}}/>}
-            <div data-testid="timeline-playhead-line" className="absolute inset-y-0 z-20 w-3 cursor-ew-resize touch-none" style={{left:playhead*zoom-6,pointerEvents:shooting?'none':undefined}}
-              {...playheadEvents}>
-              <div className="mx-auto h-full w-px bg-white"/>
-            </div>
           </div>
         </div>
+      </div>
       </div>
       </div>
       {(()=>{

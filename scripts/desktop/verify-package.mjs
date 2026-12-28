@@ -29,6 +29,18 @@ try {
     const icon = await field('CFBundleIconFile');
     const packaged = await readFile(join(bundle, 'Contents/Resources', icon));
     assert.ok(packaged.equals(await readFile('src-tauri/icons/icon.icns')), 'Unexpected Mac app icon');
+    const profile = await mkdtemp(join(tmpdir(),'mk-ui-window-'));
+    try {
+      const args = ['--smoke-home', profile, '--smoke-window'];
+      await run(...args, '--smoke-resize');
+      const saved = JSON.parse(await readFile(join(profile,'window-size.json'),'utf8'));
+      assert.deepEqual(saved, {width:1076,height:681,maximized:false});
+      const reopened = await run(...args);
+      assert.match(reopened.stdout, /WINDOW 1076 681\b/);
+      console.log('Window reopened at the resized logical dimensions of 1076 × 681.');
+    } finally {
+      await rm(profile, {recursive:true, force:true});
+    }
   } else {
     await cp(resolve('src-tauri/target/release/mediakie.exe'), binary);
     await cp(resolve('src-tauri/runtime'), join(base, 'runtime'), { recursive: true });

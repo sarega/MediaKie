@@ -39,14 +39,14 @@ export function SceneRulesCard({ rules, onChange, trackChips = [], compact = fal
   return (
     <div
       data-testid="scene-rules-card"
-      className="space-y-1.5 rounded-lg border border-amber-500/35 bg-amber-950/15 p-2 text-xs"
+      className="@container space-y-1.5 rounded-lg border border-amber-500/35 bg-amber-950/15 p-2 text-xs"
     >
       {/* Always-visible top row: No Music master switch + Scene Rules expand toggle */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
           <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-          <span className="truncate text-[11px] font-semibold text-amber-100">No Music</span>
-          <span className="hidden truncate text-[10px] text-amber-300/75 sm:inline">(Foley &amp; Dialogue only)</span>
+          <span title="Foley and dialogue only" className="shrink-0 text-[11px] font-semibold text-amber-100">No Music</span>
+          <span className="hidden truncate text-[10px] text-amber-300/75 @[320px]:inline">(Foley &amp; Dialogue only)</span>
         </div>
         <ToggleSwitch
           label="No Music (Foley and dialogue only)"
@@ -65,11 +65,11 @@ export function SceneRulesCard({ rules, onChange, trackChips = [], compact = fal
           className="inline-flex min-w-0 items-center gap-1 text-left text-[10px] font-semibold uppercase tracking-wider text-neutral-300 hover:text-white"
         >
           <SlidersHorizontal className="h-3 w-3 shrink-0 text-amber-300" />
-          <span className="truncate">Scene Rules (System Prompt)</span>
+          <span className="truncate">Scene Rules<span className="hidden @[320px]:inline"> (System Prompt)</span></span>
           <span className="font-mono text-amber-300">{expanded ? '▾' : '▸'}</span>
         </button>
         {activeTags.length > 0 && (
-          <span className="shrink-0 truncate rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-medium text-amber-200">
+          <span title={activeTags.join(' · ')} className="min-w-0 max-w-[45%] truncate rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-medium text-amber-200">
             {activeTags.join(' · ')}
           </span>
         )}

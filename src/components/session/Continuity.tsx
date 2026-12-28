@@ -1,3 +1,5 @@
+import {getShootingCapability} from '../../models/shootingModels';
+import {rememberVideoResolution,videoResolution,videoResolutionPreference} from '../../models/videoGenPreferences';
 import React, { useEffect, useRef, useState } from 'react';
 import { compileContinuation } from '../../models/shootingCompiler';
 import {
@@ -129,6 +131,10 @@ export function Continuity() {
   const { disabledIds } = useModelManager();
   const models = continuityModels(disabledIds);
   const [modelId, model] = useState(models[0]?.logicalId ?? '');
+  const [preferred, prefer] = useState(videoResolutionPreference);
+  const selectedModel = models.find(m => m.logicalId === modelId);
+  const capability = selectedModel && getShootingCapability(selectedModel.id);
+  const resolution = videoResolution(capability?.supportedResolutions ?? [], capability?.defaultResolution, preferred);
   const [direction, write] = useState(''),
     [choices, choose] = useState<Continuation['choices']>({});
   const [ready, review] = useState<{ r: Continuation; frames: Blob[] }>(),
@@ -151,7 +157,7 @@ export function Continuity() {
     allow(false);
     hear(undefined);
     return () => request.current?.abort();
-  }, [q, leftId, bridge, seconds, modelId, direction, choices]);
+  }, [q, leftId, bridge, seconds, modelId, resolution, direction, choices]);
   if (!q.clips.some((c) => c.id === leftId))
     return (
       <>
@@ -160,7 +166,7 @@ export function Continuity() {
       </>
     );
   const info = inspectContinuity(q, leftId, bridge, seconds, store);
-  const args = { leftId, bridge, seconds, modelId, direction, choices };
+  const args = { leftId, bridge, seconds, modelId, resolution, direction, choices };
   const preview = async () => {
     const control = (request.current = new AbortController());
     try {
@@ -257,6 +263,12 @@ export function Continuity() {
             ? 'Only verified first / last frame models are listed.'
             : 'Enable Wan 3.0 or HappyWan Prime in Model Manager.'}
         </p>
+        {capability && <label>Resolution
+          <select aria-label="Continuity resolution" className={input} value={resolution}
+            onChange={e => { prefer(e.target.value); rememberVideoResolution(e.target.value); }}>
+            {capability.supportedResolutions.map(r => <option key={r} value={r}>{r}</option>)}
+          </select>
+        </label>}
         <label>
           Generate seconds
           <input

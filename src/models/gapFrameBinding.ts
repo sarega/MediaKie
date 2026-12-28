@@ -2,6 +2,19 @@ const starts = ['first_frame_url','start_frame_url','veo_start_frame_url','image
 const ends = ['last_frame_url','end_frame_url','veo_end_frame_url','end_image_url','tail_image_url'];
 const single = (v:unknown) => Array.isArray(v) ? (v.length===1?v[0]:undefined) : v;
 
+// Single references (earlier still or continuation) also use the reviewed PNG.
+export function referenceFrameKey(params:Record<string,unknown>,url:string){
+  const key=starts.find(k=>single(params[k])===url);
+  if(!url||!key)throw Error('This model cannot bind the selected image. Choose an image input model.');
+  return key;
+}
+export function verifyReferenceUpload(key:string,payload:Record<string,unknown>){
+  const url=single(payload[key]);
+  if(!starts.includes(key)||typeof url!=='string'||!/^https?:\/\//i.test(url))
+    throw Error('Could not verify the reference upload. No generation submitted.');
+  return {first:key,verified:true};
+}
+
 export function gapFrameKeys(params:Record<string,unknown>,start:string,end:string){
   const first=starts.find(k=>single(params[k])===start);
   const last=ends.find(k=>single(params[k])===end);

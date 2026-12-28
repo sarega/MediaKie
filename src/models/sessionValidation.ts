@@ -59,6 +59,7 @@ export function validSession(
               id(r.leftId) &&
               typeof r.bridge === 'boolean' &&
               id(r.modelId) &&
+              (r.resolution === undefined || text(r.resolution, 32)) &&
               within(r.seconds, 1, 60) &&
               tick(r.startFrame) &&
               tick(r.endFrame) &&

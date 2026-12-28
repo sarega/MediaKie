@@ -1,4 +1,4 @@
-import {verifyGapBytes,verifyGapUpload} from './models/gapFrameBinding';
+import {verifyGapBytes,verifyGapUpload,verifyReferenceUpload} from './models/gapFrameBinding';
 import {workspaceDialog} from './ui/workspaceDialog';
 import {ProjectManager} from './components/ProjectManager';
 import {usePhoneLayout} from './ui/mobile/layout';
@@ -997,7 +997,7 @@ export default function App() {
 
       const verifiedDigests: (string|undefined)[]=[];
       const verifyFrame=async(key:string|undefined,blob:Blob)=>{
-        const index=params?.__gapFrameKeys?.indexOf(key)??-1;
+        const index=key && key===params?.__referenceFrameKey?0:params?.__gapFrameKeys?.indexOf(key)??-1;
         if(index<0)return;
         const expected=params.__gapDigests?.[index];
         await verifyGapBytes(blob,expected);
@@ -1128,8 +1128,9 @@ export default function App() {
         updateCurrentLog(projectId,logEntry.id,log=>({...log,normalizedStatus:'submitting'}));
       }
       const submittedInput=compactInput(inputPayload);
-      if(params?.__gapFrameKeys){
-        const audit=verifyGapUpload(params.__gapFrameKeys,submittedInput,params);
+      if(params?.__gapFrameKeys||params?.__referenceFrameKey){
+        const audit=params.__gapFrameKeys?verifyGapUpload(params.__gapFrameKeys,submittedInput,params)
+          :verifyReferenceUpload(params.__referenceFrameKey,submittedInput);
         if(params.__gapDigests?.some((digest:string,i:number)=>digest&&verifiedDigests[i]!==digest))
           throw Error('Could not verify the preview images. No generation submitted.');
         logEntry={...logEntry,settingsSnapshot:{...logEntry.settingsSnapshot,__gapFrameAudit:{...audit,sha256:verifiedDigests}}};

@@ -112,7 +112,7 @@ export interface ShotBundle {
   versions: { id: string; content: BundleContent; pictureId: string; picture?: Stack }[];
 }
 export const promptText = (p: PromptAsset) => p.revisions.find((r) => r.id === p.active)?.text ?? '';
-export function resolvedDirection(q: ProductionSequence, b?: BundleContent): Direction {
+export function resolvedDirection(q: ProductionSequence, b?: Partial<Pick<BundleContent, 'context' | 'excludedContext' | 'beatId'>>): Direction {
   const d = {
     ...q.session?.story,
     ...q.session?.act,

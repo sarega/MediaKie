@@ -22,6 +22,7 @@ mod storage;
 #[cfg(target_os = "macos")]
 mod tray;
 mod workspace;
+mod window_prefs;
 const PORT: u16 = 48361;
 pub(crate) static RESTARTING: AtomicBool = AtomicBool::new(false);
 fn executable(runtime: &Path, name: &str) -> PathBuf {
@@ -334,6 +335,7 @@ async fn save_storage_config(
 
 #[tauri::command]
 fn restart_app(app: tauri::AppHandle) -> Result<(), String> {
+    window_prefs::flush(&app);
     RESTARTING.store(true, Ordering::SeqCst);
     if let Some(state) = app.try_state::<Mutex<Option<Service>>>() {
         if let Ok(mut guard) = state.lock() {
@@ -386,9 +388,11 @@ fn studio(
     } else {
         window
     };
-    window
+    let size = app.state::<window_prefs::WindowPrefs>().initial(app);
+    let main = window
         .title("Kai Media Studio")
-        .inner_size(1440., 900.)
+        .inner_size(size.width, size.height)
+        .maximized(size.maximized)
         .min_inner_size(960., 640.)
         .disable_drag_drop_handler()
         .initialization_script("Object.defineProperty(window,'__MEDIAKIE_DESKTOP__',{value:true});")
@@ -414,6 +418,13 @@ fn studio(
         .on_navigation(move |u| u.origin() == origin)
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .build()?;
+    if smoke && std::env::args_os().any(|v| v == "--smoke-window") {
+        let actual = main.inner_size()?.to_logical::<f64>(main.scale_factor()?);
+        println!("WINDOW {} {}", actual.width, actual.height);
+        if std::env::args_os().any(|v| v == "--smoke-resize") {
+            main.set_size(tauri::LogicalSize::new(1076., 681.))?;
+        }
+    }
     Ok(())
 }
 fn main() {
@@ -645,6 +656,8 @@ fn main() {
                 data: canon_data,
                 owner: Mutex::new(String::new()),
             });
+            // Tests use the dedicated temporary home, including when running an installed bundle.
+            app.manage(window_prefs::WindowPrefs::load(if smoke { &home } else { &config_dir }));
             app.manage(AppStorageState {
                 config_dir: config_dir.clone(),
                 active_workspace: home.clone(),
@@ -671,6 +684,7 @@ fn main() {
         .build(context)
         .expect("Kai Media Studio startup failed");
     app.run(move |handle, event| {
+        window_prefs::event(handle, &event);
         #[cfg(target_os = "macos")]
         if !smoke {
             tray::event(handle, &event);

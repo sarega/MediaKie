@@ -1,3 +1,4 @@
+import { FramePromptButton, sourceSnapshot, type FramePromptActions } from './FramePromptDialog';
 import {libraryDateLabel} from '../models/librarySort';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -31,6 +32,7 @@ type EditFields = {
 
 type Props = {
   projectId?: string;
+  framePrompt?: FramePromptActions;
   asset: AnyAsset;
   assets?: AnyAsset[];
   onSelectAsset?: (asset: AnyAsset) => void;
@@ -62,6 +64,7 @@ const kindLabel = (kind: AnyAsset['kind']) =>
 
 export function AssetPreviewModal({
   projectId,
+  framePrompt,
   asset,
   assets,
   onSelectAsset,
@@ -328,6 +331,10 @@ export function AssetPreviewModal({
               </div>
             )}
 
+            {(asset.kind === 'image' || asset.kind === 'video') && <FramePromptButton projectId={projectId}
+              label={asset.kind === 'image' ? 'Image to Prompt' : 'Frame to Prompt'} className={pillBtn + ' min-h-8'}
+              onApply={framePrompt?.onApply} onSave={framePrompt?.onSave}
+              getSource={() => ({ ...sourceSnapshot(asset, videoEl), context: framePrompt?.context?.() })}/>}
             {projectId && <RevealInFinder url={asset.url} projectId={projectId} className={pillBtn} />}
 
             {onSave && <>

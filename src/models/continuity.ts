@@ -24,6 +24,7 @@ import { applyFitToGap } from './shootingPhaseC';
 type Key = keyof Direction;
 export type Choice = { use: 'inherit' | 'override' | 'exclude' | 'lock'; value?: string };
 export interface ContinuationDraft {
+  resolution?: string;
   leftId: string;
   bridge: boolean;
   seconds: number;
@@ -212,6 +213,8 @@ export function compileContinuation(
   const model = continuityModels().find((m) => m.logicalId === modelId);
   if (!model) throw Error('Choose a model that accepts first and last frames.');
   const cap = getShootingCapability(model.id);
+  if (draft.resolution && !cap.supportedResolutions.includes(draft.resolution))
+    throw Error('Choose a supported video resolution.');
   if (!direction.trim()) throw Error('Describe what happens in the next shot.');
   if (!Number.isInteger(seconds) || seconds < cap.durationRange.min || seconds > cap.durationRange.max)
     throw Error('Choose ' + cap.durationRange.min + '–' + cap.durationRange.max + ' whole seconds for this model.');
@@ -252,7 +255,7 @@ export function compileContinuation(
     buildTimelineGenInput(model, bridge ? 'fill-gap' : 'start-frame', {
       duration: seconds,
       aspectRatio: q.ratio,
-      resolution: cap.defaultResolution,
+      resolution: draft.resolution || cap.defaultResolution,
       audio: false,
       startFrameUrl: '$first',
       endFrameUrl: bridge ? '$last' : undefined,
@@ -274,6 +277,7 @@ export function compileContinuation(
     bridge,
     seconds,
     modelId,
+    ...(draft.resolution ? {resolution: draft.resolution} : {}),
     direction,
     choices,
     startFrame,

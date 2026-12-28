@@ -1,3 +1,4 @@
+import {rememberVideoResolution, videoResolution} from '../models/videoGenPreferences';
 import {BoardModelPicker} from './BoardModelPicker';
 import {PromptShelf,ShootingNavigation,type ShootingPage} from './ShootingNavigation';
 import {boardGroup,boardModels,boardCapability,type BoardSettings} from '../models/shootingImages';
@@ -136,6 +137,11 @@ export function ShootingDirectorPanel({
     setModelId(id);
     setResolution(images.find(m=>m.logicalId===id)?boardCapability(images.find(m=>m.logicalId===id)).defaultResolution:'Default');
   }
+  function selectVideo(id:string) {
+    const cap=listShootingCapabilities('video').find(c=>c.logicalId===id);
+    setModelId(id);
+    if(cap)setResolution(videoResolution(cap.supportedResolutions,cap.defaultResolution));
+  }
   function go(page:ShootingPage){
     setNotice('');
     if(page==='prompts')returnPage.current=panelTab==='tracks'||panelTab==='prompts'?(modality==='image'?'image':draftVideo?'motion':'final'):panelTab;
@@ -149,7 +155,7 @@ export function ShootingDirectorPanel({
           if(preferred)selectImage(preferred.logicalId);
         }else{
           lastImage.current=modelId;
-          setModelId(lastVideo.current||listShootingCapabilities('video')[0].logicalId);
+          selectVideo(lastVideo.current||listShootingCapabilities('video')[0].logicalId);
         }
         setModality(next);
       }
@@ -172,7 +178,7 @@ export function ShootingDirectorPanel({
   },[capturedReference]);
   const activeCap = capabilities.find((c) => c.logicalId === modelId) || capabilities[0];
   const resolutionChoices = activeCap?.supportedResolutions?.length ? activeCap.supportedResolutions : [sequence.resolution];
-  const [resolution, setResolution] = useState<string>(() => savedDir?.resolution || activeCap?.defaultResolution || resolutionChoices[0] || sequence.resolution);
+  const [resolution, setResolution] = useState<string>(() => savedDir?.resolution || videoResolution(resolutionChoices,activeCap?.defaultResolution,modality==='image'?'':undefined) || sequence.resolution);
   useEffect(() => {
     if (!capabilities.some((c) => c.logicalId === modelId) && capabilities[0]) {
       if(modality==='image'){
@@ -184,7 +190,7 @@ export function ShootingDirectorPanel({
   useEffect(() => {
     if (!activeCap?.supportedResolutions?.length) return;
     if (!activeCap.supportedResolutions.includes(resolution)) {
-      setResolution(activeCap.defaultResolution || activeCap.supportedResolutions[0]);
+      setResolution(videoResolution(activeCap.supportedResolutions,activeCap.defaultResolution,modality==='image'?'':undefined));
     }
   }, [activeCap, resolution]);
 
@@ -228,7 +234,7 @@ export function ShootingDirectorPanel({
     setDraftVideo(!!d?.draftVideo);setBoardSettings(d?.boardSettings??{});
     setModality(nextMod);
     setModelId(nextModel);
-    setResolution(d?.resolution || nextCap?.defaultResolution || sequence.resolution);
+    setResolution(d?.resolution || videoResolution(nextCap?.supportedResolutions??[],nextCap?.defaultResolution,nextMod==='image'?'':undefined) || sequence.resolution);
     setSpanSec(d?.spanSec ?? 5);
     setFineSpan(d?.fineSpan ?? false);
     setDirectionText(d?.directionText ?? '');
@@ -669,7 +675,7 @@ export function ShootingDirectorPanel({
     const cap=caps.find(c=>c.logicalId===(modality==='video'?modelId:lastVideo.current))??caps[0];
     if(!cap){setNotice('No video model supports a first frame.');return;}
     go('final');
-    setModelId(cap.logicalId);
+    selectVideo(cap.logicalId);
     setFirstFrame(id);
     setLastFrame(undefined);
     onSeek?.(start);
@@ -917,7 +923,7 @@ export function ShootingDirectorPanel({
 
         {modality==='image'?<BoardModelPicker models={images} model={boardModel} choose={selectImage}
           settings={boardSettings} update={setBoardSettings} count={compiled.manifest.filter(m=>m.kind==='image'&&m.status==='included').length}/>:
-        <select aria-label="Shooting model" className={inp} value={modelId} onChange={(e) => setModelId(e.target.value)}>
+        <select aria-label="Shooting model" className={inp} value={modelId} onChange={(e) => selectVideo(e.target.value)}>
           {capabilities.map((c) => (
             <option key={c.logicalId} value={c.logicalId}>
               {c.name} ({c.maxImages}i/{c.maxVideos}v/{c.maxAudio}a)
@@ -965,7 +971,7 @@ export function ShootingDirectorPanel({
           </label>
           <label className="text-[11px] text-neutral-400">
             Resolution
-            <select aria-label="Generation resolution" className={inp} value={resolution} onChange={(e) => setResolution(e.target.value)}>
+            <select aria-label="Generation resolution" className={inp} value={resolution} onChange={(e) => {setResolution(e.target.value);if(modality==='video')rememberVideoResolution(e.target.value);}}>
               {resolutionChoices.map((resOpt) => (
                 <option key={resOpt} value={resOpt}>{resOpt}</option>
               ))}
