@@ -90,14 +90,18 @@ const check=(condition:unknown,message:string)=>{if(!condition)throw Error(messa
  await wait(()=>panel('Image')?.textContent?.match(/Queued|Creating your media/),'Pending job was not retained');
  check(prompt('Image')?.value==='Image draft — keep this text','Submitted prompt was lost');
  await navigate('Audio');await wait(()=>prompt('Audio'),'Audio prompt missing');type(prompt('Audio')!,'Speech draft');
- const speechModel=panel('Audio')!.querySelector<HTMLSelectElement>('[aria-label="Speech model"]');
- check(speechModel?.options.length===6,'Speech models not visible');
- for(const option of Array.from(speechModel.options)){
-   speechModel.value=option.value;speechModel.dispatchEvent(new Event('change',{bubbles:true}));
-   await new Promise(r=>setTimeout(r,45));
-   const voices=panel('Audio')!.querySelector<HTMLSelectElement>('[aria-label="Voice"]');
-   check(voices?.options.length>=4&&!!voices.value,'Voice list empty for '+option.value);
-   check(prompt('Audio')?.value==='Speech draft','Model change cleared draft');
+ const speechModel=()=>panel('Audio')?.querySelector<HTMLSelectElement>('[aria-label="Speech model"]');
+ const expectedSpeechIds=['google/gemini-3-8-flash-tts','elevenlabs/text-to-speech-turbo-2-5','elevenlabs/text-to-dialogue-v3','elevenlabs/text-to-speech-multilingual-v2','elevenlabs/text-to-speech-v4','elevenlabs/text-to-speech-v4-turbo','google/gemini-2-5-pro-tts','google/gemini-3-1-flash-tts','google/gemini-3-8-flash-lite-tts'];
+ const speechIds=Array.from(speechModel()!.options).map(o=>o.value);
+ check(speechIds.length===expectedSpeechIds.length&&expectedSpeechIds.every(id=>speechIds.includes(id)),'Speech models not visible');
+ for(const id of [...speechIds,'elevenlabs/text-to-dialogue-v3']){
+   const select=speechModel()!;
+   Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value')!.set!.call(select,id);
+   select.dispatchEvent(new Event('change',{bubbles:true}));
+   await wait(()=>speechModel()?.value===id,'Speech model did not switch to '+id);
+   const voices=()=>panel('Audio')?.querySelector<HTMLSelectElement>('[aria-label="Voice"],[aria-label="Speaker 1 voice"]');
+   await wait(()=>voices()?.options.length>=4&&!!voices()?.value,'Voice list empty for '+id);
+   check(prompt('Audio')?.value==='Speech draft','Model change cleared draft: '+id);
  }
  completed=true;await new Promise(r=>setTimeout(r,3300));
  await navigate('Image');await wait(()=>panel('Image')?.querySelector('img[src^="data:image/png"]'),'Result did not appear in original workspace');
@@ -106,6 +110,23 @@ const check=(condition:unknown,message:string)=>{if(!condition)throw Error(messa
  await wait(()=>prompt('Image')?.value==='','Explicit new creation should clear only Image');
  await navigate('Video');check(prompt('Video')?.value==='Video draft — distinct text','New Image reset another workspace');
 
+ await navigate('Home');check(host.textContent?.includes('Create Music'),'Home lacks Music entry');
+ await navigate('Music');
+ const musicWorkflow=()=>panel('Music')?.querySelector<HTMLSelectElement>('select[aria-label="Generation workflow"]');
+ await wait(musicWorkflow,'Music workflow selector missing');
+ check(panel('Music')?.textContent?.includes('Music Studio'),'Wrong Music workspace title');
+ check(Array.from(musicWorkflow()!.options).map(o=>o.value).sort().join(',')==='score-transcription,text-to-music','Audio or video workflows leaked into Music');
+ const chooseMusicWorkflow=async(value:string)=>{
+   Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value')!.set!.call(musicWorkflow()!,value);
+   musicWorkflow()!.dispatchEvent(new Event('change',{bubbles:true}));
+   await wait(()=>musicWorkflow()?.value===value,'Music workflow did not switch');
+ };
+ await chooseMusicWorkflow('text-to-music');await wait(()=>prompt('Music'),'Song prompt missing');
+ type(prompt('Music')!,'Original music draft');
+ await navigate('Audio');check(prompt('Audio')?.value==='Speech draft','Music changed Audio draft');
+ await navigate('Music');check(prompt('Music')?.value==='Original music draft','Music draft did not persist');
+ await chooseMusicWorkflow('score-transcription');await wait(()=>panel('Music')?.querySelector('input[type="file"][aria-label^="Upload Source recording"]'),'Score source audio upload not present');
+ check(!prompt('Music'),'Score workflow should not require a text prompt');
  await navigate('Home');check(host.textContent?.includes('Create 3D'),'Home lacks 3D creation entry');
  await navigate('3D');
  const workflowButton=(label:string)=>Array.from(panel('3D')!.querySelectorAll<HTMLButtonElement>('[aria-label="3D workflows"] button')).find(b=>b.textContent===label);

@@ -1,12 +1,17 @@
+import {isAceSong,isDec28Transcription} from './dec28';
 import {decompositionModelId} from './december';
 import type {AIModel} from '../types';
-export type Workflow = 'all'|'text-to-image'|'image-to-image'|'image-edit'|'text-to-video'|'image-to-video'|'text-to-speech'|'reference'|'frames'|'video-to-video'|'extend'|'tools'|'image-to-3d'|'mesh-to-texture';
-export const WORKFLOWS: {id:Workflow;label:string;hint:string;modality:'image'|'video'|'audio'|'3d'|'all'}[] = [
+export type Workflow = 'all'|'text-to-image'|'image-to-image'|'image-edit'|'text-to-video'|'image-to-video'|'text-to-speech'|'text-to-music'|'score-transcription'|'speech-to-text'|'lip-sync'|'reference'|'frames'|'video-to-video'|'extend'|'tools'|'image-to-3d'|'mesh-to-texture';
+export const WORKFLOWS: {id:Workflow;label:string;hint:string;modality:'image'|'video'|'audio'|'music'|'3d'|'all'}[] = [
  {id:'all',label:'All workflows',hint:'Browse every workflow',modality:'all'},
  {id:'text-to-image',label:'Text → Image',hint:'Describe the image you want to create.',modality:'image'},
  {id:'image-to-image',label:'Image → Image',hint:'Add an image to transform or use as a visual reference.',modality:'image'},
  {id:'image-edit',label:'Edit image',hint:'Add an image, then describe your changes.',modality:'image'},
  {id:'text-to-video',label:'Text → Video (T2V)',hint:'Create a video from a prompt. Choose Image → Video to animate a still.',modality:'video'},
+ {id:'text-to-music',label:'Text → Music',hint:'Describe the song and optionally enter lyrics or a score.',modality:'music'},
+ {id:'score-transcription',label:'Audio → Score',hint:'Upload a recording to transcribe to ABC and MIDI.',modality:'music'},
+ {id:'speech-to-text',label:'Speech → Text',hint:'Upload audio or video and choose transcription or translation.',modality:'audio'},
+ {id:'lip-sync',label:'Audio + image → Lip Sync',hint:'Supply a portrait and source speech audio.',modality:'video'},
  {id:'text-to-speech',label:'Text → Speech',hint:'Write the words to speak, then direct the voice with a speaking style.',modality:'audio'},
  {id:'image-to-video',label:'Image → Video (I2V)',hint:'Add a starting image, then describe how it should move.',modality:'video'},
  {id:'reference',label:'Reference → Video',hint:'Use reference images to guide subjects or style; they need not be the opening frame.',modality:'video'},
@@ -18,6 +23,11 @@ export const WORKFLOWS: {id:Workflow;label:string;hint:string;modality:'image'|'
  {id:'tools',label:'Upscale / Tools',hint:'Utilities such as upscaling and background removal.',modality:'all'},
 ];
 export function primaryWorkflow(model:AIModel): Workflow {
+ if(model.musicWorkflow)return model.musicWorkflow;
+ if(isAceSong(model.id))return 'text-to-music';
+ if(isDec28Transcription(model.id))return model.id.startsWith('ace-')?'score-transcription':'speech-to-text';
+ if(model.id==='infinitalk/from-audio')return 'lip-sync';
+ if(model.id==='wan/2-7-r2v')return 'reference';
  if (model.id.endsWith('mesh-to-texture'))return 'mesh-to-texture';
  if (/upscale|get-4k|get-1080p|remove-background|remove-bg/i.test(model.id+' '+model.name))return 'tools';
  if (/extend/.test(model.id))return 'extend';

@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {Box,Film,ImageOff,Loader2,Volume2} from 'lucide-react';
+import {Box,Film,ImageOff,Loader2,Volume2,FileText} from 'lucide-react';
 export const thumbnailUrl = (url:string,type:string) => type==='video' && (url.startsWith('/library/') || url.startsWith('/projects/') || url.startsWith('/shared-library/')) ? `/api/media/thumbnail?url=${encodeURIComponent(url)}` : null;
 
 const formatBadgeDuration = (seconds?: number) => {
@@ -16,6 +16,7 @@ export function MediaThumbnail({url,type,alt,className='w-full aspect-video',sta
  useEffect(()=>{if(!root.current)return;const observer=new IntersectionObserver(([entry])=>{if(entry.isIntersecting){setVisible(true);observer.disconnect();}},{rootMargin:'250px'});observer.observe(root.current);return()=>observer.disconnect();},[]);
  const poster=url?thumbnailUrl(url,type):null;
  const durationLabel=formatBadgeDuration(duration);
+ if(type==='text')return <div className={`flex flex-col items-center justify-center gap-2 bg-neutral-900 text-violet-200 ${className}`}><FileText className="h-7 w-7"/><span className="text-xs text-neutral-300">{status==='success'?'Score / text result':status==='generating'?'Processing…':status==='failed'?'Generation failed':'No result yet'}</span></div>;
  if(type==='archive')return <div className={`relative flex flex-col items-center justify-center gap-1.5 overflow-hidden bg-gradient-to-br from-violet-950/60 via-neutral-900 to-indigo-950/50 text-violet-200 ${className}`}>
   <span className="absolute right-2 top-2 rounded bg-violet-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-violet-200 border border-violet-400/30">3D</span>
   <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-500/15 border border-violet-400/20"><Box className="h-5 w-5 text-violet-300"/></div>

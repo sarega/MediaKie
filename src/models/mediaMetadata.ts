@@ -25,7 +25,7 @@ export function readMediaMetadata(url:string, kind:'audio'|'video'): Promise<{du
 }
 
 export async function pricingMediaMetadata(id:string, params:Record<string,any>) {
-  const audio = ['longcat/avatar-1-6','omnihuman-2-0'].includes(id) && typeof params.audio_url === 'string' && params.audio_url;
+  const audio = ['longcat/avatar-1-6','omnihuman-2-0','ace-music-v1-flash/score-transcribe','nvidia/nemotron-3-5-transcribe','infinitalk/from-audio'].includes(id) && typeof params.audio_url === 'string' && params.audio_url;
   const videos = (
     isHappyWan(id) ||
     id === 'bytedance/seedance-2-5' ||
@@ -36,12 +36,14 @@ export async function pricingMediaMetadata(id:string, params:Record<string,any>)
     id === 'pixverse-v7/reference-to-video'
   ) && Array.isArray(params.reference_video_urls)
     ? params.reference_video_urls.filter((url:unknown):url is string => typeof url === 'string' && !!url) : [];
+  const imageMetadata=id==='ideogram/v4-6-dev-edit'&&typeof params.image_url==='string'?await new Promise<{width:number,height:number}|undefined>(resolve=>{const img=new Image();const timeout=setTimeout(()=>resolve(undefined),8000);img.onload=()=>{clearTimeout(timeout);resolve({width:img.naturalWidth,height:img.naturalHeight});};img.onerror=()=>{clearTimeout(timeout);resolve(undefined);};img.src=params.image_url;}):undefined;
   const [audioMetadata,videoMetadata] = await Promise.all([
-    audio ? readMediaMetadata(audio,'audio') : undefined,
+    audio ? readMediaMetadata(audio,'audio').then(value=>value??(id==='nvidia/nemotron-3-5-transcribe'?readMediaMetadata(audio,'video'):undefined)) : undefined,
     Promise.all(videos.map((url:string) => readMediaMetadata(url,'video'))),
   ]);
   const validVideos = videoMetadata.length && videoMetadata.every(item => item != null);
   return {
+    ...(imageMetadata?{__sourceWidth:imageMetadata.width,__sourceHeight:imageMetadata.height}:{}),
     ...(audioMetadata ? {__sourceAudioDuration:audioMetadata.duration} : {}),
     ...(validVideos ? {__sourceVideoMetadata:videoMetadata,
       __sourceDuration:videoMetadata.reduce((sum,item) => sum + item!.duration,0)} : {}),
@@ -53,7 +55,7 @@ export async function draftPricing(log:GenerationLog | undefined) {
   const hasVideo = Boolean(log.settingsSnapshot.reference_video_urls?.length || log.settingsSnapshot.__draftInputVideo);
   const url = log.mediaUrls?.[0] || log.mediaUrl;
   const actual = url ? await readMediaMetadata(url,'video') : undefined;
-  const outputDuration = actual?.duration ?? Number(log.settingsSnapshot.duration);
+  const outputDuration = actual?.duration ?? Number(log.settingsSnapshot.duration || (log.modelId==='kling-4.5-preview/reference-to-video'?10:undefined));
   if (outputDuration <= 0 || !Number.isFinite(outputDuration)) return undefined;
   const inputDuration = Number(log.settingsSnapshot.__sourceDuration);
   if (hasVideo && (!Number.isFinite(inputDuration) || inputDuration <= 0)) return undefined;

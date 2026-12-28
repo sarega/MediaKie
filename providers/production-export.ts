@@ -10,7 +10,7 @@ import {pictureLocation} from '../src/models/productionSession';
 import {soundModels} from '../src/models/shootingModels';
 import {compSequence,crossesTakeCut} from '../src/models/takeStack';
 import {conformFilter} from '../src/models/timelineClock';
-import {fpsFfmpegString} from '../src/models/timebase';
+import {fpsFfmpegString,fpsRational} from '../src/models/timebase';
 import {renderPreviewRanges,type RangeMetrics} from './preview-ranges';
 import {previewStageKeys} from './preview-stages';
 import {AUDIO_RATE,sceneEnd} from '../src/models/productionSession';
@@ -897,9 +897,14 @@ export function installProductionExport(app:Express,d:Dependencies) {
       if(job.material){
         const file=path.join(temporary,job.material==='video'?'shot.mp4':job.material==='audio'?'original.wav':'frame.png');
         const frames=Math.round(total*q.fps);
+        const rate=fpsRational(q.fps);
+        // Scoped references already contain the selected timeline frames. Give
+        // each one an exact clock tick and set the encoder time base explicitly;
+        // CFR mode can duplicate frames on FFmpeg 9 when concat reports a
+        // conflicting average frame rate.
         const args=job.material==='video'?[
           '-map','0:v:0',...(job.includeOriginal ? ['-map','0:a:0','-c:a','copy'] : ['-an']),...(job.scopedPicture
-            ? ['-vf',`setpts=N/(${fpsFfmpegString(q.fps)}*TB)`,'-fps_mode','passthrough',...finalVideoEncode]
+            ? ['-vf',`settb=expr=1/(${fpsFfmpegString(q.fps)}),setpts=N,fps=${fpsFfmpegString(q.fps)}:eof_action=pass`,'-enc_time_base',`${rate.den}:${rate.num}`,'-fps_mode','passthrough',...finalVideoEncode]
             : ['-c:v','copy']),'-movflags','+faststart']:
           job.material==='audio'?['-map','0:a:0','-vn','-ac','2','-ar','48000','-c:a','pcm_s16le']:
           ['-vf','trim=start_frame='+(job.material==='first'?0:frames-1)+',setpts=PTS-STARTPTS','-frames:v','1','-an'];

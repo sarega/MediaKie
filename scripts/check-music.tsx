@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import React from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import {MODEL_REGISTRY,capabilitiesFor,estimateCost,defaultsFor} from '../src/models/registry';
+import {sectionForModel,rememberSelection,savedSelection,modelKey} from '../src/models/preferences';
+import {creationSection,pageFromHash,workspacePage} from '../src/models/workspaceNavigation';
+import {primaryWorkflow,supportsWorkflow,WORKFLOWS} from '../src/models/workflows';
+import {archiveScoreMidi,inspectMidi,parseMusicScore,scoreDownloads} from '../src/models/music';
+import {MusicScoreResult} from '../src/components/MusicScoreResult';
+import type {GenerationLog} from '../src/types';
+
+const score=MODEL_REGISTRY.find(m=>m.id==='ace-music-v1-flash/score-transcribe')!;
+const song=MODEL_REGISTRY.find(m=>m.id==='ace-music-v1-flash/song-generate')!;
+const speech=MODEL_REGISTRY.find(m=>m.id==='google/gemini-3-8-flash-lite-tts')!;
+const transcription=MODEL_REGISTRY.find(m=>m.id==='nvidia/nemotron-3-5-transcribe')!;
+assert.equal(sectionForModel(score),'music');assert.equal(sectionForModel(song),'music');
+assert.equal(speech.category,'text-to-audio');assert.equal(sectionForModel(speech),'audio');
+assert.equal(sectionForModel(transcription),'audio');assert.equal(score.category,'text-to-text');
+assert.equal(song.category,'text-to-audio');assert.equal(capabilitiesFor(score).modality,'music');
+assert.deepEqual(WORKFLOWS.filter(w=>w.modality==='music').map(w=>w.id),['text-to-music','score-transcription']);
+assert.equal(primaryWorkflow(score),'score-transcription');assert.equal(primaryWorkflow(song),'text-to-music');
+assert(!supportsWorkflow(song,'text-to-speech'));assert(!supportsWorkflow(speech,'text-to-music'));
+assert.equal(sectionForModel({...song,id:'future-music-model'}),'music','Future music models opt in without an ID whitelist');
+assert.equal(workspacePage('music'),'Music');assert.equal(creationSection('Music'),'music');assert.equal(pageFromHash('#workspace=Music'),'Music');
+assert.equal(estimateCost(score,'kie',defaultsFor(score)).credits,2.5);assert.equal(estimateCost(song,'kie',defaultsFor(song)).credits,5);
+const mem=new Map<string,string>(),storage={getItem:(k:string)=>mem.get(k)??null,setItem:(k:string,v:string)=>{mem.set(k,v);}};
+rememberSelection(storage,'p','audio',{modelKey:modelKey(speech),workflow:'text-to-speech'});
+rememberSelection(storage,'p','music',{modelKey:modelKey(song),workflow:'text-to-music'});
+assert.equal(savedSelection(storage,'p','audio')?.modelKey,modelKey(speech));
+assert.equal(savedSelection(storage,'p','music')?.modelKey,modelKey(song));
+// Migration from the previous release (where ACE lived in Audio).
+storage.setItem('kie_project_model_preferences',JSON.stringify({legacy:{audio:{modelKey:modelKey(score),workflow:'score-transcription'}}}));
+assert.equal(savedSelection(storage,'legacy','music')?.modelKey,modelKey(score));assert.equal(savedSelection(storage,'legacy','audio'),undefined);
+rememberSelection(storage,'legacy','audio',{modelKey:modelKey(speech),workflow:'text-to-speech'});
+assert.equal(savedSelection(storage,'legacy','music')?.modelKey,modelKey(score));
+assert.equal(savedSelection(storage,'legacy','audio')?.modelKey,modelKey(speech));
+// A single isolated note is a synthetic SMF fixture, not a generated song.
+const header=Buffer.from('4d54686400000006000000010060','hex');
+function midi(events:string){const data=Buffer.from(events,'hex'),chunk=Buffer.alloc(8);chunk.write('MTrk');chunk.writeUInt32BE(data.length,4);return Buffer.concat([header,chunk,data]);}
+const full=midi('00903c4060803c0000ff2f00'),empty=midi('00ff2f00');
+assert.deepEqual(inspectMidi(full),{format:0,trackCount:1,division:96,noteOns:1,tracks:[1]});
+assert.equal(inspectMidi(empty).noteOns,0);assert.throws(()=>inspectMidi(Buffer.from('<html>expired</html>')));assert.throws(()=>inspectMidi(full.subarray(0,-1)));
+const running=midi('00903c40003e4000803c00003e0000ff2f00');
+assert.equal(inspectMidi(running).noteOns,2);
+const result=JSON.stringify({resultObject:{abc:'X:1\nT:Fixture\nK:C\nC|',abc_melody:'X:1\nK:C\nC|',bpm:120,duration_sec:7.5,keys:[{start:0,end:7.5,key:'C:major'}],full_mid_url:'https://fixture.invalid/full.mid',melody_mid_url:'https://fixture.invalid/melody.mid',structures:[{start:0,end:7.5,structure:'intro'}]}});
+assert.equal(parseMusicScore(result)?.bpm,120);assert.equal(parseMusicScore('{bad'),undefined);
+let saves=0;const store:Record<string,Uint8Array>={};
+const archive=await archiveScoreMidi(result,undefined,async url=>{
+ saves++;const name=url.endsWith('full.mid')?'full.mid':'melody.mid',local='/projects/p/library/'+name,bytes=name==='full.mid'?full:empty;
+ inspectMidi(bytes);store[local]=bytes;return local;
+});
+assert.equal(saves,2);assert.equal(archive.resultStorageError,undefined);assert.equal(archive.mediaUrls.length,2);
+assert.equal(inspectMidi(store[archive.scoreFiles.full_mid_url!]).noteOns,1);
+assert.equal(inspectMidi(store[archive.scoreFiles.melody_mid_url!]).noteOns,0);
+const log:GenerationLog={id:'mock-score',timestamp:new Date().toISOString(),modelId:score.id,modelName:score.name,provider:'kie',prompt:'',status:'success',type:'text',textResult:result,...archive};
+assert.equal(scoreDownloads(log).length,2);assert(scoreDownloads(log).every(d=>d.local));
+const markup=renderToStaticMarkup(<MusicScoreResult log={log}/>);
+for(const needle of ['Full MIDI','Vocal melody MIDI','Saved in project','Inspect MIDI','Download ABC','120 BPM','C:major'])assert(markup.includes(needle),needle);
+await archiveScoreMidi(result,archive.scoreFiles,async()=>{throw Error('Do not re-download saved MIDI');});
+const partial=await archiveScoreMidi(result,{},async url=>url.includes('melody')?url:'/projects/p/library/full.mid');
+assert.equal(partial.mediaUrls.length,1);assert.match(partial.resultStorageError||'',/could not be saved/);
+assert.equal(scoreDownloads({...log,...partial}).find(d=>d.field==='melody_mid_url')?.local,false);
+const after=await archiveScoreMidi(result,partial.scoreFiles,async url=>{assert(url.includes('melody'));return '/projects/p/library/melody.mid';});
+assert.equal(after.mediaUrls.length,2);assert.equal(after.resultStorageError,undefined);
+console.log('Music Studio regression: navigation, independent preferences/migration, expandable registry, pricing, score metadata, MIDI validation including empty melody, local archive/retry, and result UI markup passed.');

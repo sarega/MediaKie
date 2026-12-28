@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.64.0`
+Current version: `2.65.0`
 
 ## What is included
 
@@ -130,6 +130,14 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.65.0 — 2026-12-29
+
+- Added the 26 reviewed Kie December 28 endpoints (28 model/workflow variants): ACE Music, Flux, Gemini TTS, GPT Image, HappyHorse, Ideogram, Infinitalk, Kling, Muse, Nemotron, Qwen, Vidu and Wan. Existing saved model IDs, preferences, provider routing and disabled models are preserved.
+- Music Studio is separate from Audio Studio, with independent model preferences and Text → Music / Audio → Score workflows. Full and melody MIDI files are validated, archived in project history and inspected/downloaded independently; ABC notation, estimated BPM/key, and structured analysis are available. Speech → Text and Lip Sync retain their separate workflows. No paid calls were made.
+- Audio Studio and Shooting Voice expose all nine speech models, including the three new Gemini TTS endpoints; switching speech models preserves the script and existing preferences.
+- Fix Radio Play regression fixture: compare moved dialogue bit-for-bit without the stationary guide; verify guide separately. Scoped reference MP4s now normalize frame timestamps and encoder time base to preserve all frames and full duration on FFmpeg 7 and 9.
+- See [API verification, limits and tests](docs/KIE_2026_12_28.md).
 
 ### 2.64.0 — 2026-12-28
 

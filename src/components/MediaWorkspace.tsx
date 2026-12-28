@@ -1,3 +1,7 @@
+import {MusicScoreResult} from './MusicScoreResult';
+import {VoiceModelSelect} from './VoiceControls';
+import {isScoreModel} from '../models/music';
+import {isDec28Model,isDec28Transcription,isDec28Tts,isAceSong,dec28DraftError,dec28UploadRule} from '../models/dec28';
 import {MobilePanelTabs,type MobilePanel} from '../ui/mobile/MobilePanelTabs';
 import type {ResultRemixRole} from '../models/resultRemix';
 import {useWorkspaceText} from '../models/workspaceDraft';
@@ -11,7 +15,7 @@ import {useModelManager,modelIsEnabled,enabledModels} from '../models/modelManag
 import {creditShortfall} from '../models/creditBalance';
 import {happyWanFileType,happyWanKind,happyWanMedia,happyWanMediaForWorkflow,happyWanWorkflowInput,isHappyWan,restoreHappyWanFormat} from '../models/happywan';
 import {modelVendor} from '../models/vendors';
-import {draftPricing,pricingMediaMetadata} from '../models/mediaMetadata';
+import {draftPricing,pricingMediaMetadata,readMediaMetadata} from '../models/mediaMetadata';
 import {veoTierIsRetired} from '../models/december';
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { AIModel, GenerationLog, ModelParamConfig, estimateModelCredits } from '../types';
@@ -41,6 +45,8 @@ interface Props {
   onEditSegment?: (taskId:string,index:number) => void;
   onWorkflowChange:(workflow:Workflow)=>void;
   onInspect?: () => void;
+  onInspectLog?: (log:GenerationLog)=>void;
+  onTranscribeMusic?: (url:string)=>void;
   onStartNew?: () => void;
   visible?: boolean;
   workspaceKey?: string;
@@ -82,7 +88,7 @@ const previewJsonValue = (value: any): any => {
 
 const isLocalLibraryUrl = (url: string) => url.startsWith('/library/') || url.startsWith('/projects/');
 
-export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onUseVideoFrame, onUseImage, onRemix, onRegenerate, onEditImage, workflow,creditBalance,onWorkflowChange,onInspect, onStartNew, remix, onRemixApplied, selectedModel: baseModel, autoplayVideos, onGenerate, isSubmitting, latestLog, sourceAsset, isCompactLayout = false, phoneLayout=false, onOpenModelPane, onSelectModel, onOpenActivityPane, onRevealFile, visible = true, workspaceKey = '' }: Props) {
+export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onUseVideoFrame, onUseImage, onRemix, onRegenerate, onEditImage, workflow,creditBalance,onWorkflowChange,onInspect,onInspectLog,onTranscribeMusic, onStartNew, remix, onRemixApplied, selectedModel: baseModel, autoplayVideos, onGenerate, isSubmitting, latestLog, sourceAsset, isCompactLayout = false, phoneLayout=false, onOpenModelPane, onSelectModel, onOpenActivityPane, onRevealFile, visible = true, workspaceKey = '' }: Props) {
   const {disabledIds}=useModelManager();
   const controlsId='media-generation-controls'+(workspaceKey?'-'+workspaceKey:'');
   const inputSettingsId='composer-input-settings'+(workspaceKey?'-'+workspaceKey:'');
@@ -149,7 +155,8 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     const modelParams = Object.fromEntries(Object.entries(displayedParams).filter(([key]) => keys.has(key)));
     return happyWanWorkflowInput(modelParams,workflow);
   },[happyWan,wan30,selectedModel.params,paramValues,displayedParams,workflow]);
-  const [showSettings, setShowSettings] = useState(false);
+  const [showSettings, setShowSettings] = useState(()=>isDec28Tts(selectedModel.id)||isAceSong(selectedModel.id)||selectedModel.id.startsWith('nvidia/'));
+  useEffect(()=>{if(isDec28Tts(selectedModel.id)||isAceSong(selectedModel.id)||selectedModel.id.startsWith('nvidia/'))setShowSettings(true);},[selectedModel.id]);
   const [providerRevision,setProviderRevision] = useState(0);
   const [estimate,setEstimate] = useState<any>(null);
   const [pricedMedia,setPricedMedia] = useState<{params:Record<string,any>;metadata:Record<string,any>}|null>(null);
@@ -223,9 +230,10 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     const replaceInputs=sourceAsset.replaceInputs;
     lastAppliedSource.current=sourceAsset.id;
     setMobilePanel('create');setShowControls(true);
+    const dec28SourceParam=isDec28Model(selectedModel.id)?selectedModel.params.find(p=>p.type==='file'&&p.key===(sourceAsset.type==='video'?selectedModel.videoInputKey:sourceAsset.type==='image'?selectedModel.imageInputKey:undefined)):undefined;
     const pv7VideoParam=selectedModel.id==='pixverse-v7/reference-to-video'&&sourceAsset.type==='video'?selectedModel.params.find(p=>p.key==='reference_video_urls'):undefined;
-    if (sourceAsset.parameterKey || pv7VideoParam || sourceAsset.type==='image' && (wanFirstParam||unifiedImageParam)) {
-      const param = sourceAsset.parameterKey ? selectedModel.params?.find(p => p.key === sourceAsset.parameterKey && p.type === 'file') : pv7VideoParam||wanFirstParam||unifiedImageParam;
+    if (sourceAsset.parameterKey || dec28SourceParam || pv7VideoParam || sourceAsset.type==='image' && (wanFirstParam||unifiedImageParam)) {
+      const param = sourceAsset.parameterKey ? selectedModel.params?.find(p => p.key === sourceAsset.parameterKey && p.type === 'file') : dec28SourceParam||pv7VideoParam||wanFirstParam||unifiedImageParam;
       setFileData(null);
       setShowInputSettings(true);
       if (param) setParamValues(current => {
@@ -311,14 +319,14 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     
     const effectiveNoMusic = isVideoSection && noMusic;
     const baseCommon = applyNoMusicNegativePrompt(
-      {...generationParams,__workflow:workflow,__policy:policy,__provider:provider,__sourceDuration:fileData?.duration,...(pricedMedia?.params === generationParams ? pricedMedia.metadata : {}),__sourceWidth:fileData?.width,__sourceHeight:fileData?.height},
+      {...generationParams,__workflow:workflow,__policy:policy,__provider:provider,__sourceDuration:fileData?.duration,__sourceWidth:fileData?.width,__sourceHeight:fileData?.height,...(pricedMedia?.params === generationParams ? pricedMedia.metadata : {})},
       selectedModel,
       effectiveNoMusic,
     );
     const applyAudioGuard = (text: string) =>
       effectiveNoMusic ? applySceneRulesToPrompt(text, { noMusic: true }, { includePrefix: false }) : text;
     if(!isMiniMaxH3||h3PromptMode==='original'){
-      try{await onGenerate(isSeed3d(selectedModel.id)?'':applyAudioGuard(prompt),imageB64,videoB64,{...baseCommon,...(isMiniMaxH3?{__h3PromptMode:'original'}:{})});}catch(error:any){setReferenceError(error.message||'Generation could not be started.');}return;
+      try{await onGenerate(isSeed3d(selectedModel.id)||isDec28Transcription(selectedModel.id)?'':applyAudioGuard(prompt),imageB64,videoB64,{...baseCommon,...(isMiniMaxH3?{__h3PromptMode:'original'}:{})});}catch(error:any){setReferenceError(error.message||'Generation could not be started.');}return;
     }
     try{
       const compiled=await compileH3Prompt();
@@ -388,10 +396,9 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     }
   };
 
-  const acceptsDroppedAsset = (accept: string | undefined, type: 'image' | 'video') => {
+  const acceptsDroppedAsset = (accept: string | undefined, type: 'image' | 'video' | 'audio') => {
     if (!accept || accept === '*/*') return true;
-    if (type === 'image') return accept.includes('image/*');
-    return accept.includes('video/*');
+    return accept.includes(type+'/');
   };
 
   const valuesAsArray = (value: unknown) => {
@@ -421,6 +428,31 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
       if (param.accept?.includes('image') && files.some(file=>!file.type.startsWith('image/'))) throw new Error('Choose image files only.');
       if (!param.multiple && files.length>1) throw new Error('This input accepts one file.');
       if (param.multiple && (selectedModel.id==='pixverse-v7/image-to-video'?0:valuesAsArray(paramValues[param.key]).length)+files.length > (param.maxFiles ?? Infinity)) throw new Error(param.name+' can contain at most '+param.maxFiles+' files.');
+      if(isDec28Model(selectedModel.id)){
+        const blobs=await Promise.all(files.map(async f=>{
+          const kind=f.type.split('/')[0] as 'image'|'audio'|'video';
+          const rule=dec28UploadRule(selectedModel.id,param.key,kind);
+          const type=f.type==='audio/x-wav'?'audio/wav':f.type==='audio/x-flac'?'audio/flac':f.type;
+          if(!rule||!Object.values(rule.mimes).includes(type)||!f.size||f.size>rule.maxMB*1_000_000)throw Error('Unsupported format or file size for '+param.name);
+          if(kind==='image'){
+            const bmp=await createImageBitmap(f);const w=bmp.width,h=bmp.height;bmp.close();
+            if((selectedModel.id.startsWith('happyhorse-1-1/')||selectedModel.id.startsWith('kling-4.5'))&&(w<300||h<300||Math.max(w/h,h/w)>2.5))throw Error('Image must be at least 300×300, ratio 2:5 to 5:2.');
+            if(selectedModel.id==='wan/2-6-flash-image-to-video'&&(w<256||h<256))throw Error('Wan requires at least 256×256 px.');
+            if(selectedModel.id.startsWith('ideogram/v4-6')&&Math.max(w/h,h/w)>6)throw Error('Ideogram input ratio may not exceed 6:1.');
+          }
+          if(kind==='audio'&&['reference_voice','reference_audio_urls','audio_url'].includes(param.key)){
+            const u=URL.createObjectURL(f);try{
+              const metadata=await readMediaMetadata(u,'audio');
+              const duration=metadata?.duration;
+              const range=selectedModel.id.startsWith('ace-')?[5,480]:selectedModel.id==='infinitalk/from-audio'?[0,15]:selectedModel.id.startsWith('nvidia/')?[0,3600]:param.key==='reference_voice'?[1,10]:selectedModel.id.startsWith('vidu-q4')?[3,12]:undefined;
+              if(range&&duration!==undefined&&(duration<=0||duration<range[0]||duration>range[1]))throw Error('Audio duration exceeds the documented range.');
+            }finally{URL.revokeObjectURL(u);}
+          }
+          return f.type===type?f:f.slice(0,f.size,type);
+        }));
+        const urls=blobs.map(b=>{const u=URL.createObjectURL(b);referenceBlobs.current.add(u);return u;});
+        if(activeModelKey.current===modelKey)appendParamFiles(param,urls);return;
+      }
       if(isSeed3d(selectedModel.id)||isKling45(selectedModel.id)){
         const mesh=param.key==='mesh_url';
         const blobs=await Promise.all(files.map(async f=>{
@@ -500,7 +532,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     if (!raw) return;
 
     try {
-      const asset = JSON.parse(raw) as { type?: 'image' | 'video'; url?: string };
+      const asset = JSON.parse(raw) as { type?: 'image' | 'video' | 'audio'; url?: string };
       if (!asset.type || !asset.url || !acceptsDroppedAsset(param.accept, asset.type)) return;
       event.preventDefault();
       appendParamFiles(param, [asset.url]);
@@ -553,6 +585,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     // Determine a basic extension from typical URLs or default to .mp4/.png
     let ext = '';
     if (latestLog?.type==='archive') ext='.zip';
+    else if(latestLog?.type==='audio')ext='.'+(url.match(/\.(mp3|wav|flac|aac|ogg|m4a)(?:$|[?#])/i)?.[1]?.toLowerCase()||'mp3');
     else if (url.includes('.mp4')) ext = '.mp4';
     else if (url.includes('.webm')) ext = '.webm';
     else if (url.includes('.png')) ext = '.png';
@@ -570,7 +603,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   };
 
   const isActiveLogGenerating = latestLog?.status === 'generating';
-  const showFileOutput = !isActiveLogGenerating && latestLog?.status === 'success' && latestLog.mediaUrl;
+  const showFileOutput = !isActiveLogGenerating && latestLog?.status === 'success' && latestLog.type!=='text' && latestLog.mediaUrl;
   const showTextOutput = !isActiveLogGenerating && latestLog?.status === 'success' && latestLog.textResult;
   useEffect(()=>{const refresh=()=>{jsonRequest('/api/providers').then(config=>{if(!appliedRemix.current){setPolicy(config.policy);setProvider(config.priority[0]);}setProviderRevision(value=>value+1);}).catch(()=>{});};refresh();window.addEventListener('studio-providers-changed',refresh);return()=>window.removeEventListener('studio-providers-changed',refresh);},[]);
   useEffect(()=>{const choices=resolveModel(selectedModel).mappings;if(!choices.some(p=>p.provider===provider) && choices[0])setProvider(choices[0].provider);},[selectedModel,provider]);
@@ -599,8 +632,8 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     onRemixApplied?.(remix.id);
   },[remix,selectedModel,workflow,onRemixApplied]);
 
-  const selectedDraft = selectedModel.id === 'bytedance/seedance-2-5-draft'
-    ? projectLogs.find(log => log.providerTaskId === paramValues.draft_task_id && log.modelId === 'bytedance/seedance-2-5') : undefined;
+  const draftSource = selectedModel.id === 'bytedance/seedance-2-5-draft' ? 'bytedance/seedance-2-5' : selectedModel.id==='kling-4.5-preview/draft-to-video'?'kling-4.5-preview/reference-to-video':undefined;
+  const selectedDraft = draftSource ? projectLogs.find(log => log.providerTaskId === paramValues.draft_task_id && log.modelId === draftSource) : undefined;
   useEffect(() => {
     let active = true;
     void Promise.all([pricingMediaMetadata(selectedModel.id,generationParams),draftPricing(selectedDraft)]).then(([metadata,draft]) => {
@@ -609,12 +642,12 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     });
     return () => {active = false;};
   },[selectedModel.id,generationParams,selectedDraft]);
-  const taskKey = selectedModel.id === 'bytedance/seedance-2-5-draft' ? 'draft_task_id'
+  const taskKey = draftSource ? 'draft_task_id'
     : selectedModel.id === 'google/gemini-omni-flash-1-2-extend' || selectedModel.id.includes('/segment-') ? 'task_id' : '';
   const eligibleTasks = taskKey ? projectLogs.filter(log => {
     if (log.status !== 'success' || !log.providerTaskId) return false;
-    if (taskKey === 'draft_task_id') return log.modelId === 'bytedance/seedance-2-5' && log.settingsSnapshot?.draft === true &&
-      Date.now() - Date.parse(log.timestamp) < 7*24*60*60*1000;
+    if (taskKey === 'draft_task_id') return log.modelId === draftSource && log.settingsSnapshot?.draft === true &&
+      Date.now() - Date.parse(log.timestamp) < (draftSource?.startsWith('kling')?14:7)*24*60*60*1000;
     if (selectedModel.id === 'google/gemini-omni-flash-1-2-extend')
       return (log.modelId === 'google/gemini-omni-flash-1-2' || log.modelId === selectedModel.id) &&
         ['360p','720p'].includes(log.settingsSnapshot?.resolution || log.settingsSnapshot?.__inheritedResolution) &&
@@ -626,7 +659,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const retiredVeo = veoTierIsRetired(selectedModel.id,paramValues.model);
   useEffect(()=>{
     let canceled=false;setEstimate(null);
-    const timer=window.setTimeout(()=>{jsonRequest('/api/generation/estimate',{logicalModel:resolveModel(selectedModel).logicalId,input:{...generationParams,...(pricedMedia?.params === generationParams ? pricedMedia.metadata : {}),__sourceWidth:fileData?.width,__sourceHeight:fileData?.height},policy,provider,sourceType:fileData?.type,sourceDuration:fileData?.duration ?? (pricedMedia?.params === generationParams ? pricedMedia.metadata.__sourceDuration : undefined)})
+    const timer=window.setTimeout(()=>{jsonRequest('/api/generation/estimate',{logicalModel:resolveModel(selectedModel).logicalId,input:{...generationParams,__sourceWidth:fileData?.width,__sourceHeight:fileData?.height,...(pricedMedia?.params === generationParams ? pricedMedia.metadata : {})},policy,provider,sourceType:fileData?.type,sourceDuration:fileData?.duration ?? (pricedMedia?.params === generationParams ? pricedMedia.metadata.__sourceDuration : undefined)})
       .then(value=>{if(!canceled){setEstimate(value);setEstimateError('');}}).catch(error=>{if(!canceled){setEstimate(null);setEstimateError(error.message);}});},200);
     return ()=>{canceled=true;clearTimeout(timer);};
   },[selectedModel,generationParams,policy,provider,fileData?.type,fileData?.duration,fileData?.width,fileData?.height,providerRevision,pricedMedia]);
@@ -639,7 +672,8 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const modelEnabled=modelIsEnabled(selectedModel,disabledIds);
   const pixverse7Ready=selectedModel.id==='pixverse-v7/image-to-video'?Boolean(generationParams.image_urls?.length===1||fileData?.type==='image'):selectedModel.id==='pixverse-v7/reference-to-video'?Boolean((generationParams.reference_image_urls?.length||generationParams.reference_video_urls?.length)&&prompt.trim()&&(!generationParams.reference_video_urls?.length||pricedMedia?.params===generationParams&&pricedMedia.metadata.__sourceDuration)):true;
   const reviewedReady=isSeed3d(selectedModel.id)?Boolean(generationParams.front_image_url&&(selectedModel.id!==seed3dMeshId||generationParams.mesh_url)):isKling45(selectedModel.id)&&selectedModel.category==='image-to-video'?Boolean(generationParams.first_frame_url):true;
-  const canSubmit = modelEnabled && reviewedReady && pixverse7Ready && wan30InputReady && initializedModelRef.current===selectedModel.category+':'+selectedModel.id+':'+(policy==='manual'?provider:'auto')+':'+workflow && !retiredVeo && Boolean(estimate && (prompt.trim() || fileData || selectedModel.allowsPromptlessGeneration));
+  const draftError=dec28DraftError(selectedModel,{...generationParams,prompt:isDec28Transcription(selectedModel.id)?'':prompt,__sourceImage:fileData?.type==='image'?fileData.b64:undefined,__sourceVideo:fileData?.type==='video'?fileData.b64:undefined,...(pricedMedia?.params===generationParams?pricedMedia.metadata:{})});
+  const canSubmit = !draftError && modelEnabled && reviewedReady && pixverse7Ready && wan30InputReady && initializedModelRef.current===selectedModel.category+':'+selectedModel.id+':'+(policy==='manual'?provider:'auto')+':'+workflow && !retiredVeo && Boolean(estimate && (prompt.trim() || fileData || selectedModel.allowsPromptlessGeneration));
   const inputJson = JSON.stringify({ prompt, ...previewJsonValue(generationParams) }, null, 2);
   
   const renderOutput = () => {
@@ -661,7 +695,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
           <div className={`grid gap-6 items-center justify-center ${urls.length > 1 ? 'min-h-full grid-cols-1 md:grid-cols-2 lg:grid-cols-3' : 'h-full min-h-0 grid-cols-1 grid-rows-1'}`}>
             {urls.map((url, idx) => (
               <div key={idx} className={cn('relative group/item flex flex-col items-center justify-center gap-2', urls.length === 1 && 'h-full min-h-0')}>
-                {latestLog.type==='archive'?<Seed3dPreview url={url} format={latestLog.settingsSnapshot?.file_format} storageError={latestLog.resultStorageError}/>:latestLog.type === 'video' ? (
+                {latestLog.type==='archive'?<Seed3dPreview url={url} format={latestLog.settingsSnapshot?.file_format} storageError={latestLog.resultStorageError}/>:latestLog.type === 'audio' ? <div className="w-full space-y-2">{selectedModel.musicWorkflow==='text-to-music'&&<p className="text-xs text-neutral-400">{url.match(/\.(mp3|wav|flac|aac|ogg|m4a)(?:$|[?#])/i)?.[1]?.toUpperCase()||'Audio format'}</p>}<audio controls src={url} className="w-full"/></div> : latestLog.type === 'video' ? (
                   <video 
                     src={url} 
                     className={cn('max-w-full rounded-lg shadow-2xl ring-1 ring-white/10 object-contain', urls.length === 1 ? 'flex-1 w-full min-h-0 max-h-full' : 'max-h-[65vh]')}
@@ -680,8 +714,9 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                 
                 <div className="order-first flex w-full shrink-0 flex-wrap items-center justify-end gap-1.5">
                   {onRemix&&(latestLog.type==='image'||latestLog.type==='video')&&<><button type="button" className="rounded-lg bg-violet-600 px-3 py-2 text-xs text-white" onClick={e=>onRemix(latestLog,url,latestLog.type==='image'?'image':'first',e.currentTarget.parentElement?.parentElement?.querySelector('video'))}>{latestLog.type==='image'?'Remix Image':'Remix Video · Start frame'}</button>{latestLog.type==='video'&&<button type="button" className="rounded-lg bg-violet-500/20 px-3 py-2 text-xs text-violet-200" onClick={e=>onRemix(latestLog,url,'reference',e.currentTarget.parentElement?.parentElement?.querySelector('video'))}>Remix Video · Reference</button>}</>}
+                  {onTranscribeMusic&&selectedModel.musicWorkflow==='text-to-music'&&latestLog.type==='audio'&&<button type="button" className="rounded-lg bg-violet-500/20 px-3 py-2 text-xs text-violet-200" onClick={()=>onTranscribeMusic(url)}>Transcribe to score</button>}
                   {onRegenerate&&<button type="button" className="rounded-lg bg-neutral-800 px-3 py-2 text-xs" onClick={()=>onRegenerate(latestLog)}>Regenerate</button>}
-                  {latestLog.type!=='archive'&&<button type="button" className="rounded-lg border border-violet-400/40 bg-neutral-900/90 px-3 py-2 text-xs text-violet-200 shadow" onClick={event => {
+                  {['image','video'].includes(latestLog.type)&&<button type="button" className="rounded-lg border border-violet-400/40 bg-neutral-900/90 px-3 py-2 text-xs text-violet-200 shadow" onClick={event => {
                     if (latestLog.type === 'video') {
                       const video = event.currentTarget.parentElement?.parentElement?.querySelector('video');
                       video?.pause();
@@ -717,6 +752,19 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
       );
     }
 
+    if (showTextOutput && isScoreModel(latestLog.modelId)) return <MusicScoreResult key={latestLog.id} log={latestLog}/>;
+    if (showTextOutput && isDec28Transcription(latestLog.modelId)) {
+      let result:any;try{result=JSON.parse(latestLog.textResult||'').resultObject;}catch{/* display raw result */}
+      const score=latestLog.modelId.startsWith('ace-'),value=score?result?.abc:result?.text;
+      const downloads=score?[['Full MIDI',result?.full_mid_url,'full.mid'],['Melody MIDI',result?.melody_mid_url,'melody.mid']]:[['Full transcript JSON',result?.url,'transcript.json']];
+      return <section className="space-y-3 overflow-auto p-4"><h2 className="font-medium">{score?'Transcribed ABC score':'Transcription'}</h2>
+        <pre className="whitespace-pre-wrap break-words rounded-lg border border-neutral-700 bg-neutral-950 p-3 text-sm">{value||latestLog.textResult}</pre>
+        <div className="flex flex-wrap gap-3"><button className="rounded-lg border border-neutral-700 px-3 py-2 text-xs" onClick={()=>navigator.clipboard?.writeText(value||latestLog.textResult||'')}>Copy {score?'ABC':'text'}</button>
+          {typeof value==='string'&&<button className="rounded-lg border border-neutral-700 px-3 py-2 text-xs" onClick={()=>{const u=URL.createObjectURL(new Blob([value],{type:'text/plain'}));const a=document.createElement('a');a.href=u;a.download=score?'score.abc':'transcript.txt';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}}>Download {score?'ABC':'text'}</button>}
+          {downloads.filter(x=>typeof x[1]==='string'&&/^https?:\/\//i.test(x[1])).map(([label,url,name])=><a key={label} className="rounded-lg border border-neutral-700 px-3 py-2 text-xs" href={'/api/download?url='+encodeURIComponent(url)+'&filename='+name}>{label}</a>)}
+        </div><p className="text-xs text-neutral-400">Download provider files before their temporary links expire.</p>
+      </section>;
+    }
     if (showTextOutput) {
       let segments: {index:number;maskUrl:string;name:string}[] = [];
       if (latestLog.modelId.endsWith('/segment-map')) {
@@ -769,7 +817,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     return (
       <div className="flex flex-col items-center justify-center h-full text-neutral-400 space-y-4 p-4 text-center">
         <Sparkles className="w-12 h-12 text-violet-400/60" />
-        <p className="text-sm tracking-wide">Ready to create</p><p className="text-xs text-neutral-500">Start with a prompt. Your results stay in this workspace.</p>
+        <p className="text-sm tracking-wide">Ready to create</p><p className="text-xs text-neutral-500">{isScoreModel(selectedModel.id)?'Attach a recording to transcribe its score and MIDI.':selectedModel.musicWorkflow==='text-to-music'?'Describe a song, optionally add lyrics or ABC notation.':'Start with a prompt. Your results stay in this workspace.'}</p>
       </div>
     );
   };
@@ -779,7 +827,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const usingHappyWanReferences = happyWan && ['reference','video-to-video','extend'].includes(workflow);
   const inlineFiles = usesMediaInput ? (selectedModel.params || []).filter(param => {
     if (param.type !== 'file') return false;
-    if(isSeed3d(selectedModel.id)||isKling45(selectedModel.id))return true;
+    if(isDec28Model(selectedModel.id)||isSeed3d(selectedModel.id)||isKling45(selectedModel.id))return true;
     if (happyWan) return !!happyWanKind(param.key) && happyWanMediaForWorkflow(param.key,workflow);
     if (wan30) return wan30MediaForWorkflow(param.key,workflow);
     if (pixverse7Reference)return /^reference_(image|video|audio)_urls$/.test(param.key);
@@ -821,7 +869,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
           )}
           <div className="min-w-0">
           <h2 className="max-w-[48vw] truncate text-sm sm:text-base font-semibold tracking-tight text-neutral-100 sm:max-w-none">
-            {showControls?(isSeed3d(selectedModel.id)?'3D workspace':selectedModel.category.includes('video')?'Video workspace':'Image workspace'):selectedModel.name}
+            {showControls?(sectionForModel(selectedModel)==='music'?'Music Studio':sectionForModel(selectedModel)==='audio'?'Audio Studio':isSeed3d(selectedModel.id)?'3D workspace':selectedModel.category.includes('video')?'Video workspace':'Image workspace'):selectedModel.name}
           </h2>
           </div>
         </div>
@@ -846,17 +894,19 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
           {!phoneLayout&&<div className="flex min-h-11 shrink-0 items-center justify-between border-b border-neutral-800 px-3 py-2"><h3 className="text-sm font-semibold text-neutral-200">Create</h3><span className="text-xs text-neutral-400">{selectedModel.provider || modelVendor(selectedModel)}</span></div>}
           <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-3 custom-scrollbar" data-testid="generation-input-scroll">
             <div className="flex flex-col gap-3">
+          {sectionForModel(selectedModel)==='music'&&onInspectLog&&<label className="text-xs text-neutral-400">Music results <select aria-label="Open previous music result" value="" onChange={e=>{const log=projectLogs.find(l=>l.id===e.target.value);if(log)onInspectLog(log);}} className="mt-1 w-full rounded-lg border border-neutral-700 bg-neutral-950 p-2 text-neutral-200"><option value="">Open previous results…</option>{projectLogs.filter(l=>l.status==='success'&&enabledModels([]).some(m=>m.id===l.modelId&&m.musicWorkflow)).slice(0,30).map(l=><option key={l.id} value={l.id}>{l.prompt||l.modelName} · {new Date(l.timestamp).toLocaleDateString()}</option>)}</select></label>}
           {isSeed3d(selectedModel.id)&&<div role="group" aria-label="3D workflows" className="grid grid-cols-2 gap-2">
             {WORKFLOWS.filter(w=>w.modality==='3d').map(w=><button key={w.id} type="button" aria-pressed={workflow===w.id} disabled={!enabledModels(disabledIds).some(m=>supportsWorkflow(m,w.id))} onClick={()=>{onWorkflowChange(w.id);setShowInputSettings(true);}} className={cn('rounded-xl border px-3 py-3 text-left text-sm disabled:opacity-40',workflow===w.id?'border-violet-400/60 bg-violet-500/15 text-violet-200':'border-neutral-700 text-neutral-300 hover:bg-neutral-800')}>{w.label}</button>)}
           </div>}
+          {isDec28Tts(selectedModel.id)&&onSelectModel&&<VoiceModelSelect model={selectedModel} choose={m=>onSelectModel(m,'text-to-speech')}/>}
           <ComposerControls part="model" visible={visible} showQuickParameters={showInputSettings} model={selectedModel} workflow={workflow} onSelectModel={onSelectModel} values={displayedParams} onChange={(key,value)=>setParamValues(current=>({...current,[key]:value}))} onModels={()=>onOpenModelPane?.()} onMore={()=>setShowSettings(true)} policy={policy} onPolicy={setPolicy} provider={provider} onProvider={setProvider}/>
-              {!isSeed3d(selectedModel.id)&&<><label htmlFor={controlsId+'-prompt'} className="text-xs font-medium text-neutral-300">Prompt</label>
+              {!isSeed3d(selectedModel.id)&&!isDec28Transcription(selectedModel.id)&&<><label htmlFor={controlsId+'-prompt'} className="text-xs font-medium text-neutral-300">{isAceSong(selectedModel.id)?'Song description':isDec28Tts(selectedModel.id)?'Speaker 1 text':'Prompt'}</label>
             <div className="w-full min-h-[100px] relative rounded-xl border border-neutral-700/50 bg-neutral-950 flex focus-within:ring-2 ring-indigo-500/50 focus-within:border-indigo-500/50 transition-all">
               <textarea
-                id={controlsId+'-prompt'} aria-label="Prompt"
+                id={controlsId+'-prompt'} aria-label={isDec28Tts(selectedModel.id)?'Speech prompt':'Prompt'}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
-                placeholder={`Describe what you want to create with ${selectedModel.name}...`}
+                placeholder={isDec28Tts(selectedModel.id)?'Write the words Speaker 1 should speak…':`Describe what you want to create with ${selectedModel.name}...`}
                 className="w-full min-h-[100px] max-h-64 resize-y bg-transparent p-3 text-sm text-neutral-100 placeholder:text-neutral-600 focus:outline-none"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
@@ -866,6 +916,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                 }}
               />
             </div>
+            {selectedModel.description&&isDec28Model(selectedModel.id)&&<p className="text-xs text-neutral-400">{selectedModel.description}</p>}
             {isVideoSection && (
               <div data-testid="video-no-music-row" className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-950/15 px-2.5 py-1.5 text-xs">
                 <div className="min-w-0">
@@ -895,6 +946,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
               </div>}
           </div>
           {!modelEnabled&&<p role="alert" className="text-xs text-amber-300">This model is disabled. Choose an enabled model or open Settings → Model Manager.</p>}
+          {draftError && <p role="status" className="text-xs text-amber-300">{draftError}</p>}
           {referenceError && <p role="alert" className="text-xs text-red-300">{referenceError}</p>}
           <div id={inputSettingsId} hidden={!showInputSettings}>
           <div className="flex flex-col gap-3">
@@ -919,14 +971,14 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                 {libraryButton(param)}
                 <label className="cursor-pointer rounded-lg border border-neutral-700 px-3 py-2 text-xs text-neutral-400 focus-within:ring-2 focus-within:ring-violet-400">Add from Finder<input aria-label={`Upload ${param.name}`} className="sr-only" type="file" accept={param.accept} multiple={param.multiple} onChange={e => {const files=Array.from(e.target.files || []) as File[]; e.target.value=''; void uploadParamFiles(param,files);}}/></label>
               </div>
-              {(usingHappyWanReferences||isSeed3d(selectedModel.id)||isKling45(selectedModel.id)||pixverse7Reference) && <details className="mt-2 text-xs text-neutral-300">
+              {(usingHappyWanReferences||isDec28Model(selectedModel.id)||isSeed3d(selectedModel.id)||isKling45(selectedModel.id)||pixverse7Reference) && <details className="mt-2 text-xs text-neutral-300">
                 <summary className="cursor-pointer">Add public URLs</summary>
                 <textarea aria-label={`${param.name} URLs`} placeholder="One URL per line" rows={2}
                   className="mt-1 w-full rounded border border-neutral-700 bg-neutral-950 p-2"
                   value={referenceLinks[param.key] || ''} onChange={event => setReferenceLinks(current => ({...current,[param.key]:event.target.value}))}/>
                 <button type="button" className="rounded border border-neutral-700 px-2 py-1" onClick={() => addReferenceLinks(param)}>Add links</button>
               </details>}
-              <div className="mt-2 flex flex-wrap gap-2">{valuesAsArray(paramValues[param.key]).map((url,index) => <div key={index} className="flex items-center gap-1">{param.key==='mesh_url'&&<span className="text-xs text-green-300">GLB attached</span>}{param.accept?.includes('image') && <img src={String(url)} alt={`${param.name} ${index+1}`} className="h-14 w-20 rounded object-cover"/>}{param.accept?.includes('video')&&<MediaThumbnail url={String(url)} type="video" alt={param.name+' '+(index+1)} className="h-14 w-20 rounded"/>}
+              <div className="mt-2 flex flex-wrap gap-2">{valuesAsArray(paramValues[param.key]).map((url,index) => <div key={index} className="flex items-center gap-1">{param.key==='mesh_url'&&<span className="text-xs text-green-300">GLB attached</span>}{param.accept?.includes('image') && <img src={String(url)} alt={`${param.name} ${index+1}`} className="h-14 w-20 rounded object-cover"/>}{param.accept?.includes('audio')&&(isScoreModel(selectedModel.id)?<audio controls preload="metadata" className="w-full max-w-[250px]" src={String(url)} aria-label="Source recording"/>:<span className="text-xs text-neutral-300">Audio / media attached</span>)}{param.accept?.includes('video')&&!param.accept?.includes('audio')&&<MediaThumbnail url={String(url)} type="video" alt={param.name+' '+(index+1)} className="h-14 w-20 rounded"/>}
                 {param.multiple && <span className="text-[10px] text-neutral-400">#{index+1}</span>}
                 {param.multiple && <div className="flex flex-col"><button type="button" disabled={index===0} onClick={()=>moveParamFile(param,index,-1)} aria-label={'Move '+param.name+' '+(index+1)+' earlier'} className="text-xs disabled:opacity-30">←</button><button type="button" disabled={index===valuesAsArray(paramValues[param.key]).length-1} onClick={()=>moveParamFile(param,index,1)} aria-label={'Move '+param.name+' '+(index+1)+' later'} className="text-xs disabled:opacity-30">→</button></div>}
                 {(usingHappyWanReferences||pixverse7Reference) && <span className="rounded bg-neutral-800 px-1.5 py-1 text-xs">{pixverse7Reference?'@':''}{param.key === 'reference_video_urls'?'Video':param.key === 'reference_audio_urls'?'Audio':'Image'}{index+1}</span>}<button type="button" onClick={() => removeParamFile(param,index)} aria-label={`Remove ${param.name} ${index+1}`} className="p-1 text-neutral-400 hover:text-white">×</button></div>)}</div>
@@ -936,7 +988,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
           </div>
           </div>
 
-            {!wan30 && !isPixverse7(selectedModel.id) && !isSeed3d(selectedModel.id)&&!isKling45(selectedModel.id)&& showInputSettings && usesMediaInput && (selectedModel.supportsImageUpload || selectedModel.supportsVideoUpload) && (!firstImageParameter(selectedModel,workflow) || selectedModel.supportsVideoUpload && !selectedModel.supportsImageUpload) && (
+            {!isDec28Model(selectedModel.id) && !wan30 && !isPixverse7(selectedModel.id) && !isSeed3d(selectedModel.id)&&!isKling45(selectedModel.id)&& showInputSettings && usesMediaInput && (selectedModel.supportsImageUpload || selectedModel.supportsVideoUpload) && (!firstImageParameter(selectedModel,workflow) || selectedModel.supportsVideoUpload && !selectedModel.supportsImageUpload) && (
               <div
                 className="flex shrink-0 flex-wrap gap-2 rounded-xl"
                 onDragOver={(e) => {
@@ -1038,6 +1090,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                     )}
                     {param.type === 'select' && param.options && (
                       <select
+                        aria-label={param.name}
                         value={displayedParams[param.key] ?? param.defaultValue ?? ''}
                         onChange={(e) => setParamValues({...paramValues, [param.key]: e.target.value})}
                         className="w-full bg-neutral-950 border border-neutral-800 rounded-lg p-2 text-sm text-neutral-200 focus:outline-none focus:border-indigo-500 transition-colors cursor-pointer"
@@ -1299,7 +1352,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                 <>
                   <Sparkles className="w-4 h-4" />
                   {totalCredits != null && <span className={shortfall !== null?'font-semibold text-red-300':undefined}>{totalCredits} cr</span>}
-                  {h3PromptMode==='compare'&&isMiniMaxH3?'Generate A/B':isSeed3d(selectedModel.id)?'Generate 3D':'Generate'}
+                  {h3PromptMode==='compare'&&isMiniMaxH3?'Generate A/B':isSeed3d(selectedModel.id)?'Generate 3D':workflow==='score-transcription'?'Transcribe score':workflow==='text-to-music'?'Generate song':'Generate'}
                 </>
               )}
             </button>
@@ -1316,7 +1369,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
             <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-neutral-200">Preview</h3>{legacyRemix&&<span className="text-xs text-amber-300" title="Older results may contain expired links or missing references. Review inputs before generating.">Legacy recipe</span>}<span role="status" className="text-xs text-neutral-400">{isActiveLogGenerating?'Generating…':latestLog?.status==='failed'?'Failed':showFileOutput||showTextOutput?'Ready':'Idle'}</span></div>
             <div className="flex flex-wrap items-center gap-1.5">
               {latestLog?.type==='image'&&latestLog.mediaUrl&&onEditImage&&<button type="button" className="rounded-lg border border-violet-500/30 px-2 py-1.5 text-xs text-violet-200" onClick={()=>onEditImage(latestLog.mediaUrl!)}>Edit image</button>}
-              {latestLog?.mediaUrl && <button type="button" onClick={onInspect} className="flex items-center gap-1 rounded-lg border border-neutral-700 px-2 py-1.5 text-xs text-neutral-200" title="Open full-size result"><Maximize2 className="h-3.5 w-3.5"/>Inspect</button>}
+              {(latestLog?.mediaUrl||showTextOutput) && <button type="button" onClick={onInspect} className="flex items-center gap-1 rounded-lg border border-neutral-700 px-2 py-1.5 text-xs text-neutral-200" title="Open full-size result"><Maximize2 className="h-3.5 w-3.5"/>Inspect</button>}
             </div>
           </div>
           <div className="flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden relative">

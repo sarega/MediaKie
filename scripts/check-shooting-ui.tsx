@@ -179,7 +179,9 @@ async function run() {
   await click('Voice');
   await until(()=>query('shooting-voice'),'Voice panel missing');
   const field=(name:string)=>query('shooting-voice').querySelector<HTMLSelectElement>('[aria-label="'+name+'"]');
-  if(field('Speech model').options.length!==6||field('Voice').options.length<4)throw Error('Missing voices');
+  const speechIds=Array.from(field('Speech model').options).map(o=>o.value);
+  const expectedSpeechIds=['google/gemini-3-8-flash-tts','elevenlabs/text-to-speech-turbo-2-5','elevenlabs/text-to-dialogue-v3','elevenlabs/text-to-speech-multilingual-v2','elevenlabs/text-to-speech-v4','elevenlabs/text-to-speech-v4-turbo','google/gemini-2-5-pro-tts','google/gemini-3-1-flash-tts','google/gemini-3-8-flash-lite-tts'];
+  if(speechIds.length!==expectedSpeechIds.length||!expectedSpeechIds.every(id=>speechIds.includes(id))||field('Voice').options.length<4)throw Error('Missing voices');
   await click('Add still at playhead');
   await click('Append still');
   await until(()=>button('Go to still 2'),'Still not appended');

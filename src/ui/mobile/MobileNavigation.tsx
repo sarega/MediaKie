@@ -1,9 +1,9 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {Activity,Box,Clapperboard,FolderOpen,House,Image,Layers,Menu,Mic,Palette,Settings,Video,Wallet,X} from 'lucide-react';
+import {Activity,Box,Clapperboard,FolderOpen,House,Image,Layers,Menu,Mic,Music2,Palette,Settings,Video,Wallet,X} from 'lucide-react';
 import type {WorkspacePage} from '../../models/workspaceNavigation';
 
 const primary=[['Home',House],['Image',Image],['Video',Video],['Library',FolderOpen]] as const;
-const more=[['Audio',Mic],['3D',Box],['Image Editor',Palette],['Video Editor',Clapperboard],['Layers',Layers],['Studio',Clapperboard],['Projects',FolderOpen]] as const;
+const more=[['Audio',Mic],['Music',Music2],['3D',Box],['Image Editor',Palette],['Video Editor',Clapperboard],['Layers',Layers],['Studio',Clapperboard],['Projects',FolderOpen]] as const;
 type Props={page:WorkspacePage;projectName:string;version:string;credits:string;activeJobs:number;onNavigate:(page:WorkspacePage)=>void;onSettings:()=>void;onActivity:()=>void;onRefreshCredits:()=>void};
 export function MobileNavigation({page,projectName,version,credits,activeJobs,onNavigate,onSettings,onActivity,onRefreshCredits}:Props){
  const [open,setOpen]=useState(false);

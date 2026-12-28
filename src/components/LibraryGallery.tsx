@@ -1,3 +1,4 @@
+import {MODEL_REGISTRY} from '../models/registry';
 import type {ResultRemixRole} from '../models/resultRemix';
 import {generationDate,sortLibrary,librarySortOptions,type LibrarySort} from '../models/librarySort';
 import React, {useEffect, useMemo, useState} from 'react';
@@ -25,8 +26,9 @@ export function LibraryGallery({projectId, logs, onRemix, onRegenerate, onInspec
   const [sort,setSort]=useState<LibrarySort>('newest');
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const musicIds=new Set(MODEL_REGISTRY.filter(m=>m.musicWorkflow).map(m=>m.id));
   const matches = useMemo(() => sortLibrary(logs.filter((log) =>
-    (type === 'all' || log.type === type) && (status === 'all' || log.status === status) &&
+    (type === 'all' || (type==='music'?musicIds.has(log.modelId):log.type === type&&(type!=='audio'||!musicIds.has(log.modelId)))) && (status === 'all' || log.status === status) &&
     `${log.prompt} ${log.modelName} ${log.provider}`.toLowerCase().includes(search.toLowerCase())
   ), sort, log=>({date:generationDate(log), model:log.modelName,type:log.type})), [logs, search, status, type,sort]);
 
@@ -46,7 +48,7 @@ export function LibraryGallery({projectId, logs, onRemix, onRegenerate, onInspec
 
   return <section>
     <div className="mb-4 flex flex-wrap items-center gap-3">
-      <div className="flex gap-1 rounded-lg bg-neutral-900 p-1">{[['all', 'All'], ['image', 'Images'], ['video', 'Videos'], ['audio', 'Audio'], ['archive','3D models']].map(([id, label]) =>
+      <div className="flex flex-wrap gap-1 rounded-lg bg-neutral-900 p-1">{[['all', 'All'], ['image', 'Images'], ['video', 'Videos'], ['audio', 'Audio'], ['music','Music'], ['archive','3D models']].map(([id, label]) =>
         <button key={id} aria-pressed={type === id} onClick={() => setType(id)} className={`rounded px-3 py-2 text-sm ${type === id ? 'bg-violet-500/20 text-violet-200' : 'text-neutral-400'}`}>{label}</button>
       )}</div>
       <select aria-label="Filter generation status" value={status} onChange={(event) => setStatus(event.target.value)} className="rounded-lg bg-neutral-900 p-2 text-sm"><option value="all">All statuses</option><option value="success">Completed</option><option value="generating">Generating / queued</option><option value="failed">Failed / canceled</option></select>
@@ -86,7 +88,7 @@ export function LibraryGallery({projectId, logs, onRemix, onRegenerate, onInspec
             <MediaThumbnail url={url} type={log.type} status={log.status} alt={log.prompt}/><div className="p-3"><div className="flex items-center gap-2"><p className="min-w-0 flex-1 truncate text-sm">{log.prompt || log.modelName}</p>{log.h3PromptMode&&<span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] ${log.h3PromptMode==='enhanced'?'bg-violet-500/15 text-violet-300':'bg-neutral-800 text-neutral-400'}`}>{log.h3PromptMode==='enhanced'?'H3 Enhanced':'Original'}</span>}</div><p className="mt-1 text-xs text-neutral-500">{log.modelName} · {new Date(generationDate(log)).toLocaleString()} · {log.status === 'success' ? 'Completed' : log.normalizedStatus || log.status}</p></div>
           </button>
           {!selecting && onRemix && url && log.status==='success' && (log.type==='image'||log.type==='video') && <button onClick={()=>onRemix(displayedLog,url,log.type==='image'?'image':'first')} className="m-2 rounded bg-violet-600 px-3 py-2 text-xs text-white">{log.type==='image'?'Remix Image':'Remix Video'}</button>}
-          {!selecting && onRegenerate && log.type!=='text' && log.status!=='generating' && <button onClick={()=>onRegenerate(log)} className="m-2 rounded bg-neutral-800 px-3 py-2 text-xs text-neutral-200">Regenerate</button>}
+          {!selecting && onRegenerate && (log.type!=='text'||musicIds.has(log.modelId)) && log.status!=='generating' && <button onClick={()=>onRegenerate(log)} className="m-2 rounded bg-neutral-800 px-3 py-2 text-xs text-neutral-200">Regenerate</button>}
           {!selecting && url && <RevealInFinder url={url} projectId={projectId} className="m-2 inline-flex items-center gap-1.5 rounded border border-neutral-700/80 bg-neutral-800/90 px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-700" />}
           {!selecting && url && log.type === 'image'  && <div className="flex gap-2 border-t border-neutral-800 p-2"><button onClick={() => onAnimate(displayedLog)} className="flex-1 rounded-lg bg-violet-500/15 py-2 text-xs text-violet-200">Animate → I2V</button><button onClick={() => onReference(displayedLog)} className="flex-1 rounded-lg bg-neutral-800 py-2 text-xs text-neutral-300">Use as reference</button></div>}
         </article>;

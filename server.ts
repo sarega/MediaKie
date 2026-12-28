@@ -1,3 +1,4 @@
+import {inspectMidi} from './src/models/music';
 import {historyAfterRemovals, type RemovedOutput} from './providers/history-removals';
 import {installRetime} from './providers/desktop-audio';
 import {appVersion} from './src/models/appVersion';
@@ -131,11 +132,11 @@ const assertResponseSize = (response: Response) => {
   }
 };
 
-const readResponseBuffer = async (response: Response) => {
+const readResponseBuffer = async (response: Response, limit = MAX_REMOTE_MEDIA_BYTES) => {
   assertResponseSize(response);
   if (!response.body) {
     const buffer = Buffer.from(await response.arrayBuffer());
-    if (buffer.length > MAX_REMOTE_MEDIA_BYTES) throw new Error('Remote media is too large');
+    if (buffer.length > limit) throw new Error('Remote media is too large');
     return buffer;
   }
 
@@ -144,7 +145,7 @@ const readResponseBuffer = async (response: Response) => {
   for await (const chunk of response.body as any) {
     const buffer = Buffer.from(chunk);
     total += buffer.length;
-    if (total > MAX_REMOTE_MEDIA_BYTES) throw new Error('Remote media is too large');
+    if (total > limit) throw new Error('Remote media is too large');
     chunks.push(buffer);
   }
   return Buffer.concat(chunks);
@@ -176,6 +177,7 @@ const getExtensionFromContentType = (contentType: string | null, fallbackType?: 
   if (contentType?.includes('video/webm')) return 'webm';
   if (contentType?.includes('video/quicktime')) return 'mov';
   if (contentType?.includes('video/mp4')) return 'mp4';
+  if (contentType?.includes('audio/flac') || contentType?.includes('audio/x-flac')) return 'flac';
   if (contentType?.includes('audio/mpeg')) return 'mp3';
   if (contentType?.includes('audio/wav') || contentType?.includes('audio/x-wav')) return 'wav';
   if (contentType?.includes('audio/aac')) return 'aac';
@@ -190,13 +192,13 @@ const getExtensionFromUrl = (url: string, fallbackType?: string) => {
   try {
     const pathname = new URL(url, 'http://local').pathname;
     const ext = path.extname(pathname).replace('.', '').toLowerCase();
-    if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'webm', 'mov', 'mp3', 'wav', 'aac', 'ogg', 'm4a'].includes(ext)) {
+    if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'webm', 'mov', 'mp3', 'wav', 'aac', 'ogg', 'm4a', 'flac'].includes(ext)) {
       return ext === 'jpeg' ? 'jpg' : ext;
     }
   } catch {}
   if (fallbackType === 'archive') return 'zip';
   if (fallbackType === 'audio') return 'mp3';
-  return fallbackType === 'video' ? 'mp4' : 'png';
+  return fallbackType === 'video' ? 'mp4' : fallbackType ? 'png' : undefined;
 };
 
 const safeDownloadFilename = (filename: unknown) => {
@@ -887,10 +889,11 @@ async function startServer() {
       }
 
       const contentType = response.headers.get('content-type');
-      const urlExt = getExtensionFromUrl(url, type);
-      const ext = type==='archive'?'zip':urlExt || getExtensionFromContentType(contentType, type);
+      const urlExt = getExtensionFromUrl(url);
+      const ext = type==='midi'?'mid':type==='archive'?'zip':urlExt || getExtensionFromContentType(contentType, type);
       const filename = `${Date.now()}-${crypto.randomUUID()}.${ext}`;
-      const buffer = await readResponseBuffer(response);
+      const buffer = await readResponseBuffer(response,type==='midi'?16*1024*1024:MAX_REMOTE_MEDIA_BYTES);
+      if(type==='midi'){try{inspectMidi(buffer);}catch{return res.status(422).json({error:'Provider did not return a valid Standard MIDI File.'});}}
       if(type==='archive'&&(buffer.length<4||buffer.subarray(0,4).toString('hex')!=='504b0304'))return res.status(422).json({error:'Seed3D did not return a valid ZIP archive.'});
       await fs.writeFile(path.join(getProjectLibraryDir(projectId), filename), buffer);
 
@@ -940,10 +943,11 @@ async function startServer() {
       }
 
       const contentType = response.headers.get('content-type');
-      const urlExt = getExtensionFromUrl(url, type);
-      const ext = type==='archive'?'zip':urlExt || getExtensionFromContentType(contentType, type);
+      const urlExt = getExtensionFromUrl(url);
+      const ext = type==='midi'?'mid':type==='archive'?'zip':urlExt || getExtensionFromContentType(contentType, type);
       const filename = `${Date.now()}-${crypto.randomUUID()}.${ext}`;
-      const buffer = await readResponseBuffer(response);
+      const buffer = await readResponseBuffer(response,type==='midi'?16*1024*1024:MAX_REMOTE_MEDIA_BYTES);
+      if(type==='midi'){try{inspectMidi(buffer);}catch{return res.status(422).json({error:'Provider did not return a valid Standard MIDI File.'});}}
       if(type==='archive'&&(buffer.length<4||buffer.subarray(0,4).toString('hex')!=='504b0304'))return res.status(422).json({error:'Seed3D did not return a valid ZIP archive.'});
       await fs.writeFile(path.join(getProjectLibraryDir(defaultProjectId), filename), buffer);
 
@@ -971,7 +975,7 @@ async function startServer() {
         const filePath = resolveLibraryFile(targetUrl, defaultProjectId);
         if (!filePath) return res.status(404).send('File not found');
         const ext = path.extname(filePath).replace('.', '').toLowerCase();
-        const contentType = ext === 'zip' ? 'application/zip' : ext === 'glb' ? 'model/gltf-binary' : ext === 'mp4'
+        const contentType = ext === 'mid' || ext === 'midi' ? 'audio/midi' : ext==='mp3'?'audio/mpeg':ext==='wav'?'audio/wav':ext==='flac'?'audio/flac':ext==='m4a'?'audio/mp4':ext==='ogg'?'audio/ogg':ext==='aac'?'audio/aac':ext === 'zip' ? 'application/zip' : ext === 'glb' ? 'model/gltf-binary' : ext === 'mp4'
           ? 'video/mp4'
           : ext === 'webm'
             ? 'video/webm'
@@ -1039,6 +1043,7 @@ async function startServer() {
     }
   });
 
+  app.post('/api/uploads/dec28/:kind',happyWanUpload(providerService.kieKey,'dec28'));
   app.post('/api/uploads/sound/:kind',happyWanUpload(providerService.kieKey,'sound'));
   app.post('/api/uploads/happywan/:kind',happyWanUpload(providerService.kieKey));
   app.post('/api/uploads/pixverse7/:kind',happyWanUpload(providerService.kieKey,'pixverse7'));

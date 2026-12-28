@@ -170,7 +170,7 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
         }
         const file = localFile(url, id);
         const info = file ? await metadata(file).catch(() => ({})) : {};
-        byId.set(assetId, {...existing, id: assetId, generationPrompt:prompt, name: existing?.name || name, modelName:log.modelName, kind: log.type, role: existing?.role || (log.type === 'video' ? 'video' : 'other'), tags: existing?.tags || [], url, source: 'generated', createdAt, generationLogId: log.id, outputIndex: existing?.outputIndex ?? outputIndex, metadata: info});
+        byId.set(assetId, {...existing, id: assetId, generationPrompt:prompt, name: existing?.name || name, modelName:log.modelName, kind: log.type, role: existing?.role || (log.type === 'video' ? 'video' : log.modelId==='ace-music-v1-flash/song-generate'?'music':'other'), tags: existing?.tags || [], url, source: 'generated', createdAt, generationLogId: log.id, outputIndex: existing?.outputIndex ?? outputIndex, metadata: info});
         changed = true;
       }
     }

@@ -188,8 +188,28 @@ try {
   edit({ op: 'audio.edit', audioId: actor.id, offset: sample(21.5) });
   const moved = await listen(q);
   assert(moved.subarray(0, sample(21) * 4).equals(dx.subarray(0, sample(21) * 4)));
-  assert(moved.subarray(sample(21.5) * 4, sample(25) * 4).equals(dx.subarray(sample(21) * 4, sample(24.5) * 4)));
+  // Dialogue monitoring also includes the stationary Voice guide. FFmpeg's
+  // sine fixture is not bit-periodic: even 600 whole cycles (0.5 s) can
+  // differ by one PCM LSB. Compare the moving performance with the guide
+  // muted, and verify the unchanged guide at the same absolute time.
+  const withoutGuide = (sequence: ProductionSequence): ProductionSequence => ({
+    ...sequence,
+    audio: sequence.audio.map(a => a.cue?.guide ? { ...a, muted: true } : a),
+  });
+  const dialogueBefore = await listen(withoutGuide(animatic));
+  const dialogueAfter = await listen(withoutGuide(q));
+  assert(dialogueAfter.subarray(sample(21.5) * 4, sample(25) * 4)
+    .equals(dialogueBefore.subarray(sample(21) * 4, sample(24.5) * 4)),
+    'Moved dialogue must be bit-identical after exactly 24000 samples');
+  const guideOnly: ProductionSequence = {
+    ...q,
+    audio: q.audio.map(a => a.cue?.guide ? a : { ...a, muted: true }),
+  };
+  const gap = span(21, 21.5);
+  assert(moved.subarray(gap.from * 4, gap.to * 4).equals(await listen(guideOnly, 'dialogue', gap)),
+    'Moving dialogue must leave the stationary guide unchanged');
   assert(energy(moved, 21.2, tones.B) < 1);
+  assert(energy(moved, 21.2, tones.guide) > 100);
   await assert.rejects(
     call('POST', 'radio-play', { revision: 0, sequence: q, monitor: 'radio', ...span(0, 1) }),
     /409/,

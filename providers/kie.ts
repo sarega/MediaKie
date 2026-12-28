@@ -1,3 +1,4 @@
+import {isDec28Transcription} from '../src/models/dec28';
 import {isSeed3d} from '../src/models/dec17';
 import {veoTierIsRetired} from '../src/models/december';
 import { prepareKieInput } from './kie-input';
@@ -35,6 +36,8 @@ export function kieAdapter(key: () => string) {
             const status = ['success', 'completed', 'succeeded', 1].includes(state) ? 'completed' : ['fail', 'failed', 'error', 2, 3].includes(state) ? 'failed' : state === 'waiting' || state === 'queued' ? 'queued' : 'running';
             const result = data.resultJson || data.resultUrls || data.response;
             let outputs = mediaUrls(result);
+            // ABC and transcript JSON are structured text results, not playable media.
+            if(mapping&&isDec28Transcription(mapping.modelId))outputs=[];
             let lastFrameUrl:string|undefined;
             if(mapping?.modelId==='ai-music-api/speech'){
                 const raw=data.response ?? result;let detail=raw;if(typeof raw==='string'){try{detail=JSON.parse(raw);}catch{detail=null;}}
@@ -46,6 +49,11 @@ export function kieAdapter(key: () => string) {
                 let detail = result;
                 if (typeof detail === 'string') {try {detail = JSON.parse(detail);} catch {detail = null;}}
                 outputs = mediaUrls(Array.isArray(detail) ? detail : detail?.data?.result_urls || detail?.resultUrls || detail?.result_urls);
+            }
+            if(mapping&&isDec28Transcription(mapping.modelId)&&status==='completed'){
+                let parsed:any=result;try{if(typeof result==='string')parsed=JSON.parse(result);}catch{parsed=null;}
+                const value=parsed?.resultObject?.[mapping.modelId.startsWith('ace-')?'abc':'text'];
+                if(typeof value!=='string'||mapping.modelId.startsWith('ace-')&&!value.trim())return {taskId:data.taskId||'',status:'running',outputs:[],error:'Awaiting the structured transcription result.'};
             }
             const credits = data.creditsConsumed;
             let stemKinds:string[]|undefined;

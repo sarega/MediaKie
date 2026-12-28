@@ -1,24 +1,27 @@
+import {dec28UploadRule} from '../src/models/dec28';
 import {pixverse7Media,pixverse7FileType} from '../src/models/pixverse7';
 import {randomUUID} from 'node:crypto';
 import {Readable} from 'node:stream';
 import type {Request,Response} from 'express';
 import {happyWanFileType,happyWanMedia,type HappyWanMediaKind} from '../src/models/happywan';
 
-export function happyWanUpload(key:()=>string, profile:'happywan'|'pixverse7'|'seed3d'|'kling45'|'sound'='happywan') {
+export function happyWanUpload(key:()=>string, profile:'happywan'|'pixverse7'|'seed3d'|'kling45'|'sound'|'dec28'='happywan') {
   return async (req:Request,res:Response) => {
     const kind = req.params.kind as HappyWanMediaKind;
     if(profile==='sound'&&kind!=='video'&&kind!=='audio')return res.status(400).json({error:'Expected video or audio.'});
+    const dec28=profile==='dec28'?dec28UploadRule(String(req.query.model||''),String(req.query.field||''),kind):undefined;
+    if(profile==='dec28'&&!dec28)return res.status(400).json({error:'Unsupported model upload role.'});
     const additional=profile==='seed3d'||profile==='kling45';
     if (!Object.hasOwn(happyWanMedia,kind)&&!(profile==='seed3d'&&req.params.kind==='mesh')) return res.status(400).json({error:'Unsupported reference type.'});
     if(additional&&kind!=='image'&&!(profile==='seed3d'&&req.params.kind==='mesh'))return res.status(400).json({error:'Unsupported reference type.'});
-    const mimes:Record<string,string>=additional?(req.params.kind==='mesh'?{glb:'model/gltf-binary'}:profile==='kling45'?{jpg:'image/jpeg',png:'image/png'}:{jpg:'image/jpeg',png:'image/png',webp:'image/webp'}):(profile==='pixverse7'?pixverse7Media[kind]:happyWanMedia[kind]).mimes;
-    const maxMB=profile==='sound'?(kind==='audio'?90:200):additional?(profile==='kling45'?30:250):(profile==='pixverse7'?pixverse7Media[kind]:happyWanMedia[kind]).maxMB;
+    const mimes:Record<string,string>=dec28?dec28.mimes:additional?(req.params.kind==='mesh'?{glb:'model/gltf-binary'}:profile==='kling45'?{jpg:'image/jpeg',png:'image/png'}:{jpg:'image/jpeg',png:'image/png',webp:'image/webp'}):(profile==='pixverse7'?pixverse7Media[kind]:happyWanMedia[kind]).mimes;
+    const maxMB=dec28?dec28.maxMB:profile==='sound'?(kind==='audio'?90:200):additional?(profile==='kling45'?30:250):(profile==='pixverse7'?pixverse7Media[kind]:happyWanMedia[kind]).maxMB;
     const provided=req.get('content-type')||'';
-    const type=additional?(Object.values(mimes).includes(provided)?provided:undefined):profile==='pixverse7'?pixverse7FileType(kind,provided):happyWanFileType(kind,provided);
+    const type=additional||dec28?(Object.values(mimes).includes(provided)?provided:undefined):profile==='pixverse7'?pixverse7FileType(kind,provided):happyWanFileType(kind,provided);
     if (!type) return res.status(415).json({error:`Unsupported ${kind} file format.`});
     const length = Number(req.get('content-length'));
     if (!Number.isSafeInteger(length) || length < 1) return res.status(411).json({error:'Reference file size is required.'});
-    if (length > maxMB*(profile==='sound'?1_000_000:1024*1024)) return res.status(413).json({error:`Reference ${kind} files must be at most ${maxMB} MB.`});
+    if (length > maxMB*(profile==='sound'||profile==='dec28'?1_000_000:1024*1024)) return res.status(413).json({error:`Reference ${kind} files must be at most ${maxMB} MB.`});
     const credentials = key();
     if (!credentials) return res.status(401).json({error:'Configure Kie credentials before uploading.'});
 

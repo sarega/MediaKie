@@ -1,3 +1,6 @@
+import {MusicScoreResult} from './components/MusicScoreResult';
+import {archiveScoreMidi,isScoreModel,parseMusicScore} from './models/music';
+import {isDec28Model,isDec28Transcription,dec28UploadRule} from './models/dec28';
 import {verifyGapBytes,verifyGapUpload,verifyReferenceUpload} from './models/gapFrameBinding';
 import {workspaceDialog} from './ui/workspaceDialog';
 import {ProjectManager} from './components/ProjectManager';
@@ -52,6 +55,7 @@ import { createHistoryApi } from './lib/historyApi';
 import { pollKieTask } from './lib/kieTaskPolling';
 import {
   AudioLines,
+  Music2,
   Box,
   Clapperboard,
   Download,
@@ -77,7 +81,7 @@ import {
 const arrayUrlParams = new Set(['image_urls', 'input_urls', 'image_input', 'mask_url', 'image_references', 'reference_image_urls', 'reference_video_urls', 'reference_audio_urls', 'video_urls', 'keyframe_urls']);
 type SourceAsset = { id: string; type: 'image' | 'video' | 'audio'; url: string; label?: string; parameterKey?: string; imageRole?: ImageInputRole; replaceInputs?: boolean };
 type CreationState={model:AIModel;workflow:Workflow;revision:number;remix:{id:string;prompt:string;settings:Record<string,any>}|null;source:SourceAsset|null;activeLogId:string|null};
-const creationSections:StudioSection[]=['image','video','audio','3d'];
+const creationSections:StudioSection[]=['image','video','audio','music','3d'];
 const newCreation=(model:AIModel):CreationState=>({model,workflow:primaryWorkflow(model),revision:0,remix:null,source:null,activeLogId:null});
 type PaneSide = 'left' | 'right';
 
@@ -497,12 +501,13 @@ export default function App() {
         setCreations(current=>Object.fromEntries(creationSections.map(area=>{
           const legacyArchive=serverLogs.find(l=>l.id===current.image.activeLogId&&l.type==='archive');
           const newest3D=area==='3d'?serverLogs.filter(l=>l.type==='archive').sort((a,b)=>b.timestamp.localeCompare(a.timestamp))[0]:undefined;
-          const draft=area==='3d'&&newest3D&&!current['3d'].activeLogId?{...current['3d'],activeLogId:newest3D.id}:area==='image'&&legacyArchive?{...current.image,activeLogId:null}:area==='3d'&&legacyArchive&&!current['3d'].activeLogId?{...current['3d'],activeLogId:legacyArchive.id}:current[area];
+          const legacyMusic=serverLogs.find(l=>l.id===current.audio.activeLogId&&modelForGeneration(l)?.musicWorkflow);
+          const draft=area==='music'&&legacyMusic&&!current.music.activeLogId?{...current.music,activeLogId:legacyMusic.id}:area==='audio'&&legacyMusic?{...current.audio,activeLogId:null}:area==='3d'&&newest3D&&!current['3d'].activeLogId?{...current['3d'],activeLogId:newest3D.id}:area==='image'&&legacyArchive?{...current.image,activeLogId:null}:area==='3d'&&legacyArchive&&!current['3d'].activeLogId?{...current['3d'],activeLogId:legacyArchive.id}:current[area];
           const log=serverLogs.find(l=>l.id===draft.activeLogId);
           const model=log&&modelForGeneration(log);
           if(!log||!model||sectionForModel(model)!==area||!log.settingsSnapshot?.__recipeVersion||area==='3d'&&!current['3d'].activeLogId)return [area,draft];
           const settings=legacyGenerationSettings(log,model);
-          return [area,{...draft,model,workflow:remixWorkflow(model,settings),remix:{id:createLocalId(),prompt:readWorkspaceDraft(projectId,area,'text')||log.enhancedPrompt||log.prompt,settings}}];
+          return [area,{...draft,model,workflow:remixWorkflow(model,settings),remix:{id:createLocalId(),prompt:readWorkspaceDraft(projectId,area,'text')||(area==='music'&&legacyMusic?.id===log.id?readWorkspaceDraft(projectId,'audio','text'):'')||log.enhancedPrompt||log.prompt,settings}}];
         })) as Record<StudioSection,CreationState>);
         setLoadedProjectId(projectId);
         localStorage.setItem('kie_current_project_id', projectId);
@@ -583,7 +588,7 @@ export default function App() {
     }));
   }, [historyLoaded, loadedProjectId, currentProjectId]);
 
-  const saveGeneratedMedia = async (url: string, type: GenerationLog['type'], projectId = currentProjectId) => {
+  const saveGeneratedMedia = async (url: string, type: GenerationLog['type']|'midi', projectId = currentProjectId) => {
     try {
       const endpoint = projectId
         ? projectApiUrl(`/api/projects/${encodeURIComponent(projectId)}/library/save-url`)
@@ -610,6 +615,13 @@ export default function App() {
       let changed = false;
       const updatedLogs = await Promise.all(logs.map(async (log) => {
         if (log.status !== 'success') return log;
+        if(isScoreModel(log.modelId)&&log.textResult){
+          const archived=await archiveScoreMidi(log.textResult,log.scoreFiles,url=>saveGeneratedMedia(url,'midi',projectId));
+          if(JSON.stringify(archived.scoreFiles)!==JSON.stringify(log.scoreFiles||{})||archived.resultStorageError!==log.resultStorageError){
+            changed=true;return {...log,...archived};
+          }
+          return log;
+        }
         const urls = (log.mediaUrls && log.mediaUrls.length > 0 ? log.mediaUrls : [log.mediaUrl]).filter(Boolean) as string[];
         if (urls.length === 0 || urls.every((url) => url.startsWith('/library/') || url.startsWith('/projects/') || url.startsWith('data:'))) return log;
 
@@ -806,7 +818,7 @@ export default function App() {
 
       const resultData = pollResult.resultData;
       if (type === 'text') {
-        textResult = normalizeTextResult(resultData || pollResult.taskData || initialLog.textResult || '');
+        textResult = normalizeTextResult((isDec28Transcription(modelId)?pollResult.taskData?.text:undefined) || resultData || pollResult.taskData || initialLog.textResult || '');
       } else {
         mediaUrls = normalizeResultUrls(resultData);
         mediaUrl = mediaUrls[0] || '';
@@ -817,12 +829,13 @@ export default function App() {
           throw new Error('No ID or text result returned after generation success');
         }
 
+        const scoreArchive=isScoreModel(modelId)&&parseMusicScore(textResult)?await archiveScoreMidi(textResult,initialLog.scoreFiles,url=>saveGeneratedMedia(url,'midi',projectId)):{};
         updateLogForProject(projectId, logId, initialLog, (log) => ({
           ...log,
           status: 'success',
           completedAt: new Date().toISOString(),
           durationMs: Date.now() - new Date(log.timestamp).getTime(),
-          textResult,
+          textResult,...scoreArchive,
           pollingState: undefined,
           error: undefined,
         }));
@@ -904,8 +917,9 @@ export default function App() {
     if (generationModel.supportsVideoUpload) fileParamKeys.add(generationModel.videoInputKey || 'video_urls');
     const metadata = await pricingMediaMetadata(generationModel.id,params || {});
     params = {...params,...metadata};
-    if (generationModel.id === 'bytedance/seedance-2-5-draft') {
-      const draft = logs.find(log => log.providerTaskId === params?.draft_task_id && log.modelId === 'bytedance/seedance-2-5');
+    if (generationModel.id === 'bytedance/seedance-2-5-draft' || generationModel.id === 'kling-4.5-preview/draft-to-video') {
+      const sourceModel=generationModel.id.startsWith('kling')?'kling-4.5-preview/reference-to-video':'bytedance/seedance-2-5';
+      const draft = logs.find(log => log.providerTaskId === params?.draft_task_id && log.modelId === sourceModel);
       params.__draftPricing = await draftPricing(draft);
     }
     if (videoBase64 && params.__sourceDuration == null && /omni/.test(generationModel.id))
@@ -1006,6 +1020,15 @@ export default function App() {
       // Helper to upload base64 to our server which proxies to tmpfiles for a public URL
       const getPublicUrl = async (dataUrl: string, paramKey?:string) => {
         if (!dataUrl) return dataUrl;
+        if(isDec28Model(generationModel.id)&&paramKey&&/^(blob:|data:|\/library\/|\/projects\/|\/shared-library\/)/.test(dataUrl)){
+          const response=await fetch(dataUrl);if(!response.ok)throw Error('Unable to read reference media.');
+          const blob=await response.blob();const kind=blob.type.split('/')[0] as 'audio'|'video'|'image';
+          const rule=dec28UploadRule(generationModel.id,paramKey,kind);
+          const mime=blob.type==='audio/x-wav'?'audio/wav':blob.type==='audio/x-flac'?'audio/flac':blob.type;
+          if(!rule||!Object.values(rule.mimes).includes(mime)||blob.size>rule.maxMB*1_000_000||!blob.size)throw Error('Reference file format or size is not supported.');
+          const upload=await fetch('/api/uploads/dec28/'+kind+'?model='+encodeURIComponent(generationModel.id)+'&field='+encodeURIComponent(paramKey),{method:'POST',headers:{'Content-Type':mime},body:blob});
+          const result=await upload.json();if(!upload.ok||!result.url)throw Error(result.error||'Kie upload failed.');return result.url;
+        }
         const specialized=isSeed3d(generationModel.id)||isKling45(generationModel.id);
         const specialKind=specialized&&paramKey?(paramKey==='mesh_url'?'mesh':'image'):undefined;
         if(specialKind&&/^(blob:|data:|\/library\/|\/projects\/)/.test(dataUrl)){
@@ -1085,8 +1108,8 @@ export default function App() {
         await historyApi.saveLog(projectId,logEntry);
         updateCurrentLog(projectId,logEntry.id,log=>({...log,normalizedStatus:'uploading'}));
       }
-      const finalVideoStr = videoBase64 ? await getPublicUrl(videoBase64) : '';
-      const finalImageStr = imageBase64 ? await getPublicUrl(seed?(settingsSnapshot.__sourceImage||imageBase64):imageBase64,seed?'front_image_url':undefined) : '';
+      const finalVideoStr = videoBase64 ? await getPublicUrl(videoBase64,isDec28Model(generationModel.id)?generationModel.videoInputKey:undefined) : '';
+      const finalImageStr = imageBase64 ? await getPublicUrl(seed?(settingsSnapshot.__sourceImage||imageBase64):imageBase64,seed?'front_image_url':isDec28Model(generationModel.id)?generationModel.imageInputKey:undefined) : '';
 
       const normalizedParams: Record<string, any> = {};
       for (const [key, original] of Object.entries(params || {})) {
@@ -1192,7 +1215,8 @@ export default function App() {
       || (log.type==='archive'?SUPPORTED_MODELS.find(m=>m.id===log.modelId&&m.category==='image-to-3d'):undefined)
       ||SUPPORTED_MODELS.find(m=>m.id===log.modelId&&sectionForModel(m)===log.type&&
         (m.category.startsWith('image-to-')||m.category==='image-edit')&&Boolean(snapshot.image_urls?.length||snapshot.input_urls?.length||snapshot.image_input?.length||snapshot.image_url||snapshot.first_frame_url||snapshot.__sourceImage))
-      ||SUPPORTED_MODELS.find(m=>m.id===log.modelId&&sectionForModel(m)===log.type);
+      ||SUPPORTED_MODELS.find(m=>m.id===log.modelId&&sectionForModel(m)===log.type)
+      ||SUPPORTED_MODELS.find(m=>m.id===log.modelId&&(m.category==='text-to-audio'&&log.type==='audio'||m.category==='text-to-text'&&log.type==='text'));
     return model;
   };
   const restoreGeneration = (log:GenerationLog) => {
@@ -1354,12 +1378,21 @@ export default function App() {
     const accepts = (model: AIModel) => modelIsEnabled(model,disabledIds) && model.id!==decompositionModelId && !resolveModel(model)?.unavailableReason && model.category !== 'text-to-audio' &&
       (asset.kind === 'image' && model.supportsImageUpload || asset.kind === 'video' && model.supportsVideoUpload ||
         (model.params || []).some(p => p.type === 'file' && p.accept?.includes(asset.kind)));
-    const candidate = accepts(selectedModel) ? selectedModel : availableModels.find(accepts);
+    const candidate = accepts(selectedModel) ? selectedModel : availableModels.find(m=>sectionForModel(m)===sectionRef.current&&accepts(m)) || availableModels.find(accepts);
     if (!candidate) {alert(`No enabled model accepts ${asset.kind} inputs.`); return;}
     const parameter = candidate.params?.find(p => p.type === 'file' && p.accept?.includes(asset.kind));
     resetCreation(sectionForModel(candidate));selectModel(candidate); setPage(workspacePage(sectionForModel(candidate)));
     setSourceAsset({id:createLocalId(), type:asset.kind, url:asset.url, label:asset.name,
       parameterKey: asset.kind === 'audio' || !(asset.kind === 'image' ? candidate.supportsImageUpload : candidate.supportsVideoUpload) ? parameter?.key : undefined});
+    setInspected(null);
+  };
+  const transcribeSong = (url:string) => {
+    const model=availableModels.find(m=>m.musicWorkflow==='score-transcription'&&!m.unavailableReason);
+    if(!model){alert('No score transcription model is enabled. Enable one in Model Manager.');return;}
+    const parameter=model.params?.find(p=>p.type==='file'&&p.accept?.includes('audio'));
+    if(!parameter){alert('The selected transcription model does not accept audio.');return;}
+    resetCreation('music');selectModel(model,'score-transcription');setPage('Music');
+    setSourceAsset({id:createLocalId(),type:'audio',url,label:'Generated song',parameterKey:parameter.key,replaceInputs:true});
     setInspected(null);
   };
   const chooseModelFromPicker = (model:AIModel,nextWorkflow:Workflow) => {
@@ -1463,6 +1496,7 @@ export default function App() {
         { id: 'Image', icon: ImageIcon },
         { id: 'Video', icon: Film },
         { id: 'Audio', icon: AudioLines },
+        { id: 'Music', icon: Music2 },
         { id: '3D', icon: Box },
       ],
     },
@@ -1695,7 +1729,7 @@ export default function App() {
         {['Image Editor','Video Editor','Layers','Studio'].includes(page)&&(!currentProjectId||loadedProjectId!==currentProjectId||((page==='Studio'||page==='Video Editor')&&!historyLoaded))&&<p className="p-5">{currentProjectId?'Loading project…':'Open a project to use this editor.'}</p>}
         {['Home','Library','Projects'].includes(page) && <div data-testid="collection-page" className="studio-scroll overflow-y-auto overflow-x-hidden min-h-0 flex-1 p-4 sm:p-6">
           <div className="flex items-center justify-between mb-5 gap-2"><h1 className="text-xl sm:text-2xl font-semibold tracking-tight">{page === 'Home' ? 'What will you create today?' : page}</h1>{!phoneLayout&&<button className="rounded-lg border border-neutral-800 bg-neutral-900/70 px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800" onClick={()=>openPane('right')}>Activity · {activeJobCount}</button>}</div>
-          {page === 'Home' && <div className={"grid gap-4 mb-10 "+(phoneLayout?"grid-cols-2":"sm:grid-cols-2 xl:grid-cols-4")}>{(['Image','Video','Audio','3D'] as const).map(item=><button key={item} className={"text-left rounded-2xl border border-violet-500/20 bg-gradient-to-br from-violet-500/15 to-neutral-900 "+(phoneLayout?"p-4":"p-7")} onClick={()=>openCreationSection(item.toLowerCase() as StudioSection)}><h2 className="text-xl">{visited.has(item)?'Resume':'Create'} {item}</h2><p className="text-sm text-neutral-400 mt-2">{item==='Image'?'Explore a visual idea, edit or build a reference.':item==='Video'?'Bring a scene or still image to life.':item==='3D'?'Generate a 3D model from photos or texture a GLB mesh.':'Turn a script into directed speech.'}</p></button>)}</div>}
+          {page === 'Home' && <div className={"grid gap-4 mb-10 "+(phoneLayout?"grid-cols-2":"sm:grid-cols-2 xl:grid-cols-4")}>{(['Image','Video','Audio','Music','3D'] as const).map(item=><button key={item} className={"text-left rounded-2xl border border-violet-500/20 bg-gradient-to-br from-violet-500/15 to-neutral-900 "+(phoneLayout?"p-4":"p-7")} onClick={()=>openCreationSection(item.toLowerCase() as StudioSection)}><h2 className="text-xl">{visited.has(item)?'Resume':'Create'} {item}</h2><p className="text-sm text-neutral-400 mt-2">{item==='Image'?'Explore a visual idea, edit or build a reference.':item==='Video'?'Bring a scene or still image to life.':item==='3D'?'Generate a 3D model from photos or texture a GLB mesh.':item==='Music'?'Create a song or transcribe a recording into ABC and MIDI.':'Turn a script into directed speech.'}</p></button>)}</div>}
           {page === 'Home' && <section className="mb-8"><div className="flex flex-wrap items-center justify-between gap-2 mb-3"><h2 className="text-neutral-300">Your projects</h2><div className="flex items-center gap-3"><button className="text-neutral-400 hover:text-neutral-200 text-xs" onClick={()=>navigateWorkspace('Projects')}>Manage · Import / Export →</button><button className="text-violet-300 text-sm" onClick={()=>setProjectDialog({mode:'create',name:'New project'})}>+ New project</button></div></div><div className="flex gap-3 flex-wrap">{projects.map(p=><button key={p.id} className={`rounded-lg border px-4 py-3 text-sm ${p.id===currentProjectId?'border-violet-500 text-violet-200':'border-neutral-800'}`} onClick={()=>setCurrentProjectId(p.id)}>{p.name}</button>)}</div></section>}
           {page==='Projects'&&<ProjectManager projects={projects} current={currentProjectId||''}
             create={()=>setProjectDialog({mode:'create',name:'New project'})}
@@ -1721,7 +1755,7 @@ export default function App() {
           if(!visited.has(areaPage))return null;
           const latest=logs.find(log=>log.id===draft.activeLogId);
           return <WorkspacePanel key={area+':'+currentProjectId+':'+draft.revision} name={areaPage} active={active}>
-          {area==='audio'?<AudioWorkspace onChooseModel={m=>chooseModelFromPicker(m,'text-to-speech')} phoneLayout={phoneLayout} remix={draft.remix} projectId={currentProjectId} creditBalance={credits} model={draft.model} latestLog={latest} isSubmitting={isCreateTaskPending} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,draft.model,draft.revision)} onOpenModelPane={()=>openPane('left')} onOpenActivityPane={()=>openPane('right')} onStartNew={()=>resetCreation(area)}/>:<MediaWorkspace
+          {area==='audio'&&!isDec28Model(draft.model.id)?<AudioWorkspace onChooseModel={m=>chooseModelFromPicker(m,'text-to-speech')} phoneLayout={phoneLayout} remix={draft.remix} projectId={currentProjectId} creditBalance={credits} model={draft.model} latestLog={latest} isSubmitting={isCreateTaskPending} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,draft.model,draft.revision)} onOpenModelPane={()=>openPane('left')} onOpenActivityPane={()=>openPane('right')} onStartNew={()=>resetCreation(area)}/>:<MediaWorkspace
           projectId={currentProjectId}
           projectLogs={logs}
           onEditSegment={(taskId,index) => {
@@ -1752,6 +1786,8 @@ export default function App() {
           remix={draft.remix}
           onRemixApplied={id=>updateCreation(area,current=>current.remix?.id===id?{...current,remix:null}:current)}
           onInspect={()=>latest&&setInspected(latest)}
+          onInspectLog={setInspected}
+          onTranscribeMusic={transcribeSong}
           onStartNew={()=>resetCreation(area)}
           />}</WorkspacePanel>;
         })}
@@ -1924,12 +1960,13 @@ export default function App() {
 
       {inspected && <div className="fixed inset-0 z-50 bg-black/90 flex flex-col p-5" role="dialog" aria-modal="true" aria-label="Result inspector" onKeyDown={e=>{if(e.key==='Escape')setInspected(null);}}>
         <div className="flex justify-between items-center mb-3"><h2>{inspected.modelName}</h2><button autoFocus onClick={()=>setInspected(null)} aria-label="Close result inspector">✕ Close</button></div>
-        <div className="min-h-0 flex-1 flex justify-center items-center">{inspected.mediaUrl ? inspected.type==='video'?<video ref={inspectorVideoRef} controls playsInline src={inspected.mediaUrl} className="max-h-full max-w-full"/>:inspected.type==='audio'?<audio controls src={inspected.mediaUrl} className="w-full max-w-2xl"/>:inspected.type==='archive'?<Seed3dPreview url={inspected.mediaUrl} format={inspected.settingsSnapshot?.file_format} storageError={inspected.resultStorageError}/>:<img src={inspected.mediaUrl} alt={inspected.prompt} className="max-h-full max-w-full object-contain"/>:<p>{inspected.error || 'Generation in progress'}</p>}</div>
+        <div className="min-h-0 flex-1 flex justify-center items-center">{inspected.status==='success'&&isScoreModel(inspected.modelId)?<MusicScoreResult key={inspected.id} log={inspected}/>:inspected.mediaUrl ? inspected.type==='video'?<video ref={inspectorVideoRef} controls playsInline src={inspected.mediaUrl} className="max-h-full max-w-full"/>:inspected.type==='audio'?<audio controls src={inspected.mediaUrl} className="w-full max-w-2xl"/>:inspected.type==='archive'?<Seed3dPreview url={inspected.mediaUrl} format={inspected.settingsSnapshot?.file_format} storageError={inspected.resultStorageError}/>:<img src={inspected.mediaUrl} alt={inspected.prompt} className="max-h-full max-w-full object-contain"/>:<p>{inspected.error || 'Generation in progress'}</p>}</div>
         <p className="text-sm text-neutral-400 my-3 inspected-prompt">{inspected.prompt}</p>
         <div className="flex gap-3 flex-wrap text-sm">
-          {inspected.mediaUrl && <a className="px-3 py-2 rounded bg-neutral-800 hover:bg-neutral-700" href={`/api/download?url=${encodeURIComponent(inspected.mediaUrl)}&filename=${inspected.id}.${inspected.type==='video'?'mp4':inspected.type==='audio'?'mp3':inspected.type==='archive'?'zip':'png'}`}>Download</a>}
+          {inspected.mediaUrl && inspected.type!=='text' && <a className="px-3 py-2 rounded bg-neutral-800 hover:bg-neutral-700" href={`/api/download?url=${encodeURIComponent(inspected.mediaUrl)}&filename=${inspected.id}.${inspected.type==='video'?'mp4':inspected.type==='audio'?'mp3':inspected.type==='archive'?'zip':'png'}`}>Download</a>}
           {inspected.mediaUrl && <RevealInFinder url={inspected.mediaUrl} projectId={currentProjectId || 'default'} className="inline-flex items-center gap-1.5 rounded bg-neutral-800 px-3 py-2 text-neutral-200 hover:bg-neutral-700" />}
-          {inspected.type!=='text'&&<button className="px-3 py-2 rounded bg-violet-500/20 text-violet-200" onClick={()=>restoreGeneration(inspected)}>Regenerate</button>}
+          {inspected.status==='success'&&inspected.type==='audio'&&inspected.mediaUrl&&modelForGeneration(inspected)?.musicWorkflow==='text-to-music'&&<button className="px-3 py-2 rounded bg-violet-500/20 text-violet-200" onClick={()=>transcribeSong(inspected.mediaUrl!)}>Transcribe to score</button>}
+          {(inspected.type!=='text'||isScoreModel(inspected.modelId))&&<button className="px-3 py-2 rounded bg-violet-500/20 text-violet-200" onClick={()=>restoreGeneration(inspected)}>Regenerate</button>}
           {inspected.status==='success'&&inspected.mediaUrl&&inspected.type==='image'&&<button className="rounded bg-violet-600 px-3 py-2" onClick={()=>remixResult(inspected,inspected.mediaUrl!,'image')}>Remix Image</button>}
           {inspected.status==='success'&&inspected.mediaUrl&&inspected.type==='video'&&<><button className="rounded bg-violet-600 px-3 py-2" onClick={()=>remixResult(inspected,inspected.mediaUrl!,'first',inspectorVideoRef.current)}>Remix Video · Start frame</button><button className="rounded bg-violet-500/20 px-3 py-2 text-violet-200" onClick={()=>remixResult(inspected,inspected.mediaUrl!,'reference',inspectorVideoRef.current)}>Remix Video · Reference</button></>}
           {!inspected.settingsSnapshot?.__recipeVersion&&<span className="self-center text-xs text-amber-300">Older generation: original references may be incomplete.</span>}

@@ -1,3 +1,4 @@
+import {prepareDec28} from '../src/models/dec28';
 import {prepareDec17} from './kie-dec17';
 import {decemberModels, veoTierIsRetired} from '../src/models/december';
 import {validateDec24Input} from '../src/models/dec24';
@@ -56,6 +57,8 @@ const normalizeVeoPayload = (input: Record<string, any>, category: AIModel['cate
 };
 export function prepareKieInput(selectedModel: AIModel, settings: Record<string, any>) {
     if (veoTierIsRetired(selectedModel.id, settings.model)) throw new Error('This Veo tier was retired. Select Lite explicitly before submitting.');
+    const dec28=prepareDec28(selectedModel,settings);
+    if(dec28)return dec28;
     const reviewed=prepareDec17(selectedModel,settings);
     if(reviewed)return reviewed;
     const inputPayload = structuredClone(settings);

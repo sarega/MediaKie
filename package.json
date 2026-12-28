@@ -1,7 +1,7 @@
 {
   "name": "kai-media-studio",
   "private": true,
-  "version": "2.64.0",
+  "version": "2.65.0",
   "type": "module",
   "scripts": {
     "dev": "tsx watch --clear-screen=false --exclude 'data/**' --exclude 'dist/**' server.ts",
@@ -17,7 +17,7 @@
     "check:catalog": "tsx scripts/check-kie-catalog.ts",
     "check:providers": "node --import tsx scripts/check-providers.ts",
     "check:generation": "node --import tsx scripts/check-generation.ts",
-    "test": "npm run check:sessions && npm run check:shooting && npm run check:audit && npm run check:providers && npm run check:kie-api && npm run check:generation && npm run check:polling && npm run check:credits && npm run check:catalog && npm run check:media && npm run check:h3-ir && npm run check:production && npm run check:layers && npm run check:dec17 && npm run check:dec24 && node --import tsx scripts/check-result-remix.ts && npm run check:mobile && npm run check:seed3d",
+    "test": "npm run check:sessions && npm run check:shooting && npm run check:audit && npm run check:providers && npm run check:kie-api && npm run check:generation && npm run check:polling && npm run check:credits && npm run check:catalog && npm run check:media && npm run check:h3-ir && npm run check:production && npm run check:layers && npm run check:dec17 && npm run check:dec24 && node --import tsx scripts/check-result-remix.ts && npm run check:mobile && npm run check:seed3d && npm run check:dec28 && npm run check:music && npm run check:music-http",
     "check:media": "node --import tsx scripts/check-media-workflows.ts && node --import tsx scripts/check-happywan-upload.ts && node --import tsx scripts/check-workspace-state.ts && node --import tsx scripts/check-generation-recipe.ts",
     "check:h3-ir": "node --import tsx scripts/check-h3-ir.ts",
     "check:library": "npm run build && node scripts/check-production-library.mjs && node scripts/check-shared-library.mjs && node scripts/check-project-transfer.mjs",
@@ -45,7 +45,10 @@
     "desktop:sound": "node scripts/desktop/check-sound-workflow.mjs",
     "desktop:keys": "node scripts/desktop/check-library-keys.mjs",
     "desktop:scrub": "node scripts/desktop/baseline.mjs --scrub",
-    "desktop:benchmark": "npm run build && node scripts/desktop/baseline.mjs"
+    "desktop:benchmark": "npm run build && node scripts/desktop/baseline.mjs",
+    "check:dec28": "node --import tsx scripts/check-dec28.ts",
+    "check:music": "node --import tsx scripts/check-music.tsx",
+    "check:music-http": "node scripts/check-music-server.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

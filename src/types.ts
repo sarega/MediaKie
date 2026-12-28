@@ -1,6 +1,7 @@
 import {decemberModels} from './models/december';
 import {dec17Models,estimateDec17} from './models/dec17';
 import {dec24Models,estimateDec24} from './models/dec24';
+import {dec28Models,estimateDec28,dec28PriceSources} from './models/dec28';
 
 export type AppTheme = 'dark' | 'light';
 
@@ -27,6 +28,8 @@ export interface AIModel {
   name: string; // Display name
   provider: string; // e.g., 'Wan', 'Google', 'Kling'
   category: ModelCategory;
+  // Keep provider output category stable; new music models opt in to Music Studio.
+  musicWorkflow?: 'text-to-music' | 'score-transcription';
   familyId?: string;
   familyName?: string;
   modeName?: string;
@@ -114,6 +117,8 @@ export const estimateModelCredits = (
   sourceType?: 'image' | 'video',
   sourceVideoDurationSeconds?: number,
 ) => {
+  const dec28=estimateDec28(model,params);
+  if(dec28!==undefined)return dec28;
   const reviewed=estimateDec17(model,params,sourceVideoDurationSeconds);
   if(reviewed!==undefined)return reviewed;
   const dec24Estimate=estimateDec24(model,params,sourceVideoDurationSeconds);
@@ -1607,6 +1612,7 @@ export const SUPPORTED_MODELS: AIModel[] = [
   { id: 'volcengine-video-to-video-lip-sync', name: 'Volcengine Video-to-Video Lip Sync', provider: 'Bytedance', category: 'video-to-video', supportsVideoUpload: true, requiresVideoInput: true, videoInputKey: 'video_url', videoInputMode: 'single', params: volcengineLipSyncParams },
   ...dec17Models,
   ...dec24Models,
+  ...dec28Models,
 ];
 
 // Kie documents local inpainting and original-pixel bounding boxes.
@@ -1648,6 +1654,7 @@ for (const model of SUPPORTED_MODELS) {
 // This is the small, reviewed frontier of the Kie catalog. Add an entry here
 // whenever a model is added or re-priced, then run `npm run check:catalog`.
 export const KIE_CATALOG: KieCatalogEntry[] = [
+  ...dec28Models.map(m=>({id:m.id,category:m.category,sourceUrl:dec28PriceSources[m.id],verifiedAt:"2026-12-28",requiresCreditEstimate:true})),
   ...dec24Models.map(m=>({id:m.id,category:m.category,sourceUrl:'https://kie.ai/pricing',verifiedAt:'2026-12-23',requiresCreditEstimate:!['omnihuman-1-5/human-identification','omnihuman-1-5/subject-detection'].includes(m.id)})),
   ...(['text-to-video','image-to-video','reference-to-video'] as const).map(mode=>({id:'pixverse-v7/'+mode,category:mode==='text-to-video'?'text-to-video' as const:'image-to-video' as const,sourceUrl:'https://kie.ai/pixverse-v7',verifiedAt:'2026-12-17',requiresCreditEstimate:true})),
   ...dec17Models.map(m=>({id:m.id,category:m.category,sourceUrl:'https://kie.ai/pricing',verifiedAt:'2026-12-17',requiresCreditEstimate:true})),
@@ -1702,6 +1709,7 @@ export interface GenerationLog {
   mediaUrl?: string; // Result URL (first image/video)
   mediaUrls?: string[]; // Array of result URLs (some models return multiple images)
   textResult?: string;
+  scoreFiles?: Partial<Record<'full_mid_url' | 'melody_mid_url', string>>;
   error?: string;
   type: 'image' | 'video' | 'audio' | 'text' | 'archive';
   lastFrameUrl?: string;
