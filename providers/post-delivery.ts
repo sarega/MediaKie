@@ -20,7 +20,7 @@ import {
   type EmbeddedAudioSource,
   type PostMixPlan,
 } from '../src/models/postDelivery';
-import { eq, panFilter } from './timeline-audio';
+import { eq, audioGain } from './timeline-audio';
 import { tempoAndPitch } from './tempo';
 import { writeArchive } from './portable-zip';
 
@@ -63,7 +63,7 @@ function audioInputFilter(a: SequenceAudio, file: string): FilterInput {
     : 'atrim=duration=' + sourceSpan;
   return {
     args: ['-ss', String(a.start), '-t', String(sourceSpan), '-protocol_whitelist', 'file,pipe', '-i', file],
-    filter: `${trim},asetpts=PTS-STARTPTS,${tempoAndPitch(speed, pitch)}${fades}${eq(a.eqPreset)}volume=${a.volume},${STEREO_FLTP}${panFilter(a.audioPan)}${sampleDelay(a.offset)}`,
+    filter: `${trim},asetpts=PTS-STARTPTS,${tempoAndPitch(speed, pitch)}${fades}${eq(a.eqPreset)}${audioGain(a,a.volumeKeys?.length?1:a.volume)},${STEREO_FLTP}${sampleDelay(a.offset)}`,
   };
 }
 
@@ -79,7 +79,7 @@ function embeddedInputFilter(e: EmbeddedAudioSource, file: string): FilterInput 
     (fo ? `afade=t=out:st=${Math.max(0, outSpan - fo)}:d=${fo},` : '');
   return {
     args: ['-ss', String(e.start), '-t', String(sourceSpan), '-protocol_whitelist', 'file,pipe', '-i', file],
-    filter: `atrim=duration=${sourceSpan},asetpts=PTS-STARTPTS,${tempoAndPitch(speed, pitch)}${fades}volume=${e.volume},${STEREO_FLTP}${panFilter(e.audioPan)}${sampleDelay(e.offset)}`,
+    filter: `atrim=duration=${sourceSpan},asetpts=PTS-STARTPTS,${tempoAndPitch(speed, pitch)}${fades}${audioGain(e,e.volumeKeys?.length?1:e.volume)},${STEREO_FLTP}${sampleDelay(e.offset)}`,
   };
 }
 

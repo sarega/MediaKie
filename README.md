@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.59.0`
+Current version: `2.60.0`
 
 ## What is included
 
@@ -130,6 +130,13 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.60.0 — 2026-12-28
+
+- **Keyframes** let you animate Scale, Position X/Y, Volume and Audio Pan independently. Set a diamond, move the playhead, then change the value to add a linear key. Audio automation is applied in the Mac mixer and FFmpeg exports.
+- **Editing** adds + Video, vertical clip dragging and the Keep Gap switch. Select clips and press V to disable picture and sound together. Press V again to restore them.
+- **Lift & Fit Gap** parks the original clip disabled on a free lower track and opens both V1 boundary frames for review before generation.
+- [Editing roadmap E1–E5](docs/virtual-production/EDITING_E1_E5.md) and [handoff](docs/virtual-production/EDITING_E1_E5_PROMPT.md) describe upcoming work. Open projects edited with these controls on version 2.60.0 or later.
 
 ### 2.59.0 — 2026-12-28
 

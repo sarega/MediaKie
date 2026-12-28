@@ -108,6 +108,7 @@ export interface SequenceAudioMix {
   normalizeLoudness?: boolean;
 }
 export interface TransformKeyframe {
+  channels?: ('scale'|'x'|'y')[];
   time: number;
   scale: number;
   x: number;
@@ -127,6 +128,9 @@ export interface SequenceClip {
   takeStack?:import('./takeStack').Stack;
   /** Playback copy only. Duration after mapping cuts onto the output frame grid. */
   takePart?:{clipId:string;frames:number;fullFrames:number};
+  disabled?:boolean;
+  volumeKeys?:{time:number;value:number}[];
+  panKeys?:{time:number;value:number}[];
   audioPan?:number; pitchSemitones?:number; id: string; assetId: string; start: number; end: number; offset?: number; volume: number; shotId?: string; locked?: boolean; groupId?: string; matchPrevious?: boolean; gapBridge?: boolean; speed?: number; flipX?: boolean; flipY?: boolean; muted?: boolean; scale?: number; x?: number; y?: number; fadeIn?: number; fadeOut?: number; transitionIn?: ClipTransition; color?: ClipColor; motion?: ClipMotionType; keyframes?: TransformKeyframe[]; upscale?: ClipUpscaleInfo;}
 export interface SequenceOverlay extends SequenceClip {offset: number; track?: number; opacity?: number;}
 export interface SequenceAudio extends SequenceClip {

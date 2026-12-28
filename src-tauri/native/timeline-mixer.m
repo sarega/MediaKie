@@ -4,11 +4,38 @@
 
 // The source node renders at 48 kHz. Convert its host presentation timestamp
 // into item time so buffering, play/pause and seeks use the video clock.
+// Prepared off the render thread and immutable for the lifetime of a mix.
+typedef struct { int count; double time[100]; float value[100]; } Curve;
+static BOOL loadCurve(Curve *curve,NSArray *keys,double low,double high){
+    if(!keys)return YES;
+    if(![keys isKindOfClass:NSArray.class]||keys.count>100)return NO;
+    for(NSDictionary *key in keys){
+        if(![key isKindOfClass:NSDictionary.class]||![key[@"time"] isKindOfClass:NSNumber.class]||![key[@"value"] isKindOfClass:NSNumber.class])return NO;
+        double t=[key[@"time"] doubleValue]*48000,v=[key[@"value"] doubleValue];
+        int i=curve->count;
+        if(!isfinite(t)||t<0||(i&&t<=curve->time[i-1])||!isfinite(v)||v<low||v>high)return NO;
+        curve->time[i]=t;curve->value[i]=v;curve->count++;
+    }
+    return YES;
+}
+static inline float curveAt(const Curve *c,int64_t t,float fallback){
+    if(!c->count)return fallback;
+    int lo=0,hi=c->count-1;
+    if(t<=c->time[0])return c->value[0];
+    if(t>=c->time[hi])return c->value[hi];
+    while(hi-lo>1){
+        int mid=(lo+hi)/2;
+        if(t<c->time[mid])hi=mid;else lo=mid;
+    }
+    return c->value[lo]+(c->value[hi]-c->value[lo])*(t-c->time[lo])/(c->time[hi]-c->time[lo]);
+}
 typedef struct {
+    Curve volume,pan;
     const int16_t *pcm;
     int64_t start,count,in,out,crossIn,crossOut;
     int bus;
     _Atomic float left,right;
+    _Atomic bool audition;
     float lastL,lastR;
 } Stem;
 typedef struct {
@@ -58,13 +85,16 @@ static void renderMix(Mix *m,int64_t pos,uint32_t n,float *left,float *right){
             float *l=s->bus==1?music[0]:s->bus==2?voice[0]:left+base;
             float *r=s->bus==1?music[1]:s->bus==2?voice[1]:right+base;
             float gl=s->left,gr=s->right;
+            bool audition=s->audition;
             for(int64_t i=begin;i<end;i++){
                 int64_t t=first+i-s->start,remaining=s->count-t;
                 float f=ramp(t,s->in)*ramp(remaining,s->out)*ramp(t,s->crossIn)*ramp(remaining,s->crossOut)/32768.f;
                 s->lastL+=(gl-s->lastL)*.025f;
                 s->lastR+=(gr-s->lastR)*.025f;
-                l[i]+=s->pcm[t*2]*f*s->lastL;
-                r[i]+=s->pcm[t*2+1]*f*s->lastR;
+                float pan=curveAt(&s->pan,t,0)/100.f;
+                if(!audition)f*=curveAt(&s->volume,t,1);
+                l[i]+=s->pcm[t*2]*f*s->lastL*(1-fmaxf(0,pan));
+                r[i]+=s->pcm[t*2+1]*f*s->lastR*(1+fminf(0,pan));
             }
         }
         bool duck=m->duck;
@@ -86,6 +116,7 @@ BOOL mkSetMix(NSDictionary *controls){
     current->duck=[controls[@"duck"] boolValue];
     for(NSUInteger i=0;i<values.count;i++){
         float volume=[values[i][0] floatValue],pan=[values[i][1] floatValue]/100.f;
+        current->stems[i].audition=[values[i] count]>2&&[values[i][2] isEqual:@1];
         current->stems[i].left=volume*(1-fmaxf(0,pan));
         current->stems[i].right=volume*(1+fminf(0,pan));
     }
@@ -105,6 +136,7 @@ BOOL mkStartMix(AVPlayerItem *item,NSArray *entries,NSDictionary *controls,doubl
         if(!validPCM(data,frames/48000.)||skip<0||count<=0||skip>frames-count)return NO;
         buffers[e[@"pcm"]]=data;
         Stem *s=&mix->stems[i];s->pcm=(const int16_t *)data.bytes+2*skip;
+        if(!loadCurve(&s->volume,e[@"volumeKeys"],0,2)||!loadCurve(&s->pan,e[@"panKeys"],-100,100))return NO;
         s->count=count;s->bus=[e[@"bus"] intValue];
         s->start=llround([e[@"offset"] doubleValue]*48000);
         s->in=llround([e[@"fadeIn"] doubleValue]*48000);

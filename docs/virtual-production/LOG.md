@@ -2,10 +2,13 @@
 
 [รับช่วง](HANDOFF.md) · [เกณฑ์รับงาน](ROADMAP.md) · [PRD](PRD.md)
 
+[แผน Editing E1–E5](EDITING_E1_E5.md) · [คำสั่งส่งต่อ Agent](EDITING_E1_E5_PROMPT.md)
+
 ตารางนี้บอกสถานะล่าสุด ส่วนบันทึกด้านล่างเพิ่มตามเวลา ห้ามแก้ผลเก่าทับเมื่อผลใหม่ต่างออกไป ใช้วันที่ เขตเวลา รหัสงาน และ commit ฐานทุกครั้ง
 
 | งาน | สถานะ | เจ้าของ / หลักฐาน | งานถัดไป |
 |---|---|---|---|
+| E1–E5 | วางแผนแล้ว ยังไม่เริ่ม | [ขั้นพัฒนาและเกณฑ์ตรวจ](EDITING_E1_E5.md) | ตรวจฐานและทำ E1.1 Replace |
 | BASE | ส่งมอบแล้ว | MediaKie 5d4401c · [Audit](../AUDIT_REMEDIATION_HANDOFF.md#shooting-v2570) | รักษาเวลาคลิป การเปิดต้นทาง และ Comp เดิม |
 | DOC | ปรับตามงานจริง | [PRD 0.2](PRD.md), [สัญญาข้อมูล](ARCHITECTURE.md) | รับช่วง P6 ตาม [HANDOFF](HANDOFF.md) |
 | P0 | ผ่านชุดเทคนิค | Codex · 9fa8d6a | ใช้ command เดิมในงานต่อไป |
@@ -172,3 +175,34 @@
 - รวม Editing, Fit the Gap, Prompt Assets และการย้าย Shooting Bundle ผ่าน Project Package ในรุ่นเดียวกัน
 - ผ่านการทดสอบ ZIP export/inspect/import/replace, desktop:prepare, Tauri macOS app build และ verify-package ทั้งเปิดแอปในพื้นที่ทดสอบและตรวจ schema ของข้อมูลนำเข้า
 - ติดตั้งทับ v2.58.0 ที่ /Applications/Kai Media Studio.app ตรวจเวอร์ชัน 2.59.0 ลายเซ็น ad hoc และเทียบ executable กับไฟล์ build ผ่าน ยังไม่ได้ notarize หรือทดลองเจนผ่านผู้ให้บริการจริง
+
+### 2026-12-28 +07 · Editing / Detail keyframes · ฐาน 4b5277a · ใน working tree
+
+- ปุ่ม ◇ ของ Scale, Position X/Y, Volume และ Audio Pan สร้างคีย์ที่ Playhead แยกค่ากัน สีเหลืองทึบแสดงคีย์ตรงเฟรม สีเหลืองโปร่งแสดงว่ามีคีย์ที่เวลาอื่น เลื่อน Playhead แล้วปรับค่าเพื่อสร้างคีย์ถัดไปโดยอัตโนมัติ กด ◆ เพื่อลบจุดนั้น ใช้ลูกศรเลื่อนไปคีย์ข้างเคียง
+- ใช้เวลาเทียบกับต้นคลิปและเชื่อมค่าแบบเส้นตรง คงค่าก่อนจุดแรกและหลังจุดสุดท้าย คีย์ Transform เดิมและ Match both cuts ถือว่ากำหนดครบสามแกน เก็บช่องที่ผู้ใช้ตั้งไว้เพื่อคำนวณค่าแกนอื่นใหม่เมื่อแก้คีย์ จำกัด Transform รวม 100 เวลา เสียง 100 จุดต่อค่า
+- ทดสอบ npm run check:sequence, npm run lint, npm run build, cargo test และ check-mixer.m ผ่าน ตรวจ FFmpeg กับสัญญาณสเตอริโอ 48 kHz และตรวจภาพกลางทางหลังเพิ่มคีย์คนละแกนแล้ว ยังไม่ได้ทดสอบกับอุปกรณ์เสียงจริงหรืออัปเดตแอปใน Applications
+
+### 2026-12-28 +07 · Keep Gap และ Lift & Fit Gap · ฐาน 4b5277a · ใน working tree
+
+- Keep Gap ข้าง Snap เริ่มที่ OFF เพื่อคงวิธีตัดเดิม เมื่อเปิดแล้วลากคลิปเดียวจาก V1 ข้ามแทร็กหรือใช้ Move to V2 / Move Below ระบบตรึงเวลาเริ่มของคลิปถัดไปตามเฟรมเดิม โดยแยกจากการดูดตำแหน่งของ Snap
+- Lift & Fit Gap ใช้กับคลิปกลางที่ต่อกับเพื่อนบ้านทั้งสองด้านแบบตรง เก็บคลิปเดิมพร้อมคีย์ไว้ใต้ภาพบน B1 หรือ B2 ที่ว่าง ปิดเสียงคลิปนั้น เปิดภาพขอบ V1 ให้ตรวจก่อน Generate ย้อนการยกได้ด้วย Undo ถ้าแทร็กไม่ว่างหรือมีรอยต่อซ้อนให้ตรวจ Timeline ก่อน
+- check-ripple-gap และ SESSION_UI ผ่าน รวมลาก V1 ไป V2, Undo, ยกคลิปเดิมจากวินาที 3–5 ไป B1, ตรวจคีย์และเฟรมอ้างอิงทั้งสองด้าน ใช้ข้อมูลจำลอง ไม่มีการเรียกโมเดลจริง
+
+### 2026-12-28 +07 · Editing / Video tracks และปุ่ม V · ฐาน 4b5277a · ใน working tree
+
+- เพิ่ม + Video ที่แถบเครื่องมือสำหรับ V3 ถึง V5 นอกเหนือจาก + Above / + Below เหนือหัวแทร็ก วางคลิปซ้อนโดยเปิด Keep Gap แล้วลากข้ามแทร็ก ปรับให้ภาพคลิปตามเมาส์แนวตั้งและจำตำแหน่งสุดท้ายเมื่อปล่อย ปิด Snap เพื่อเลื่อนระดับเฟรม
+- V หรือ Clip enabled ปิด/เปิดคลิปที่เลือกทั้งภาพและเสียงโดยคงตำแหน่งและค่าดั้งเดิม มีผลทั้ง Preview และ Export ปุ่ม Mute clip ยังคุมเฉพาะเสียง การยกคลิปด้วย Lift & Fit Gap เปลี่ยนจาก Mute มาใช้ Disable เพื่อพักคลิปเก่าและเสียง Bundle ด้วยกัน
+- ทดสอบเพิ่ม V3, ลากไป V2, กด V สองครั้ง, Undo, Lift & Fit Gap ด้วย browser fixture ตรวจภาพ FFmpeg เมื่อปิด V3 และ V1 แล้วเห็น B1 และเมื่อปิด V1 อย่างเดียวได้ภาพดำที่ตำแหน่งเดิม ต้องตรวจความลื่นขณะลากใน WebView เมื่อมีคลิปจำนวนมากอีกครั้ง
+
+
+### 2026-12-28 +07 · แผน Editing E1–E5 · ฐาน 4b5277a
+
+- เพิ่มแผน 5 ระยะและคำสั่งรับช่วง แยกงานที่มีบน Git ออกจากงาน Keyframe, Keep Gap, Disable และ Video Track ใน working tree
+- ขั้นถัดไปตรวจฐานแล้วเริ่ม E1.1 ใช้ฉาก A/B/C ยืนยันว่าตำแหน่ง C อยู่เฟรม 120 เมื่อแทน B แบบรักษาเวลา รอบนี้เปลี่ยนเฉพาะเอกสารและจัดชุดส่งต่อ
+
+### 2026-12-28 +07 · Release 2.60.0 · ฐาน 4b5277a
+
+- รวมงานก่อน E1 ทั้ง Keyframe แยกค่า เสียง Mac และ FFmpeg, Keep Gap, Lift & Fit Gap, + Video, V และการลากข้ามแทร็ก พร้อมแผน E1–E5 และคำสั่งรับงานจาก Git เครื่องอื่นไม่ต้องลง patch เดิมซ้ำ
+- ผ่าน npm run lint, npm run check:sequence รวม Chrome 14 ชุด, node scripts/check-project-transfer.mjs, desktop:prepare, Tauri build และ verify-package ทดสอบเปิดด้วย workspace แยก
+- ติดตั้ง /Applications/Kai Media Studio.app บน Mac arm64 ตรวจเลขรุ่น 2.60.0, codesign --verify --deep --strict และเทียบกับ bundle ที่ build แล้วตรงกัน ZIP แอปผ่าน unzip -tq ใช้ลายเซ็น ad hoc ยังไม่ได้ notarize หรือทดสอบเครื่องที่สอง
+- ขั้นถัดไป E1.1 Replace ตามแผน EDITING_E1_E5.md

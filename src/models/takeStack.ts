@@ -1,3 +1,4 @@
+import {audioSlice} from './automation';
 import type { ProductionAsset, ProductionSequence, SequenceClip } from './assets';
 import { clipDuration, clipSpeed, clipTransformAt, sequenceLayout, upsertTransformKeyframe } from './sequence';
 import { projectSession } from './sessionPlayback';
@@ -150,6 +151,7 @@ function expand<T extends SequenceClip>(clip: T, fps: number, overlay: boolean):
       clip.upscale?.status === 'approved' && clip.upscale.originalAssetId === s.assetId ? clip.assetId : s.assetId;
     out.push({
       ...clip,
+      ...audioSlice(clip,from,to),
       takeStack: undefined,
       takePart: { clipId: clip.id, frames: until - cursor, fullFrames: total },
       id: cursor ? clip.id.slice(0, 80) + '-seg-' + cursor : clip.id,

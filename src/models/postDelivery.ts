@@ -34,6 +34,8 @@ export interface EmbeddedAudioSource {
   start: number;
   end: number;
   volume: number;
+  volumeKeys?:SequenceClip['volumeKeys'];
+  panKeys?:SequenceClip['panKeys'];
   speed?: number;
   audioPan?: number;
   pitchSemitones?: number;
@@ -131,7 +133,7 @@ export function planPostMix(
   const checkVideoClip = (c: SequenceClip, offset: number, track: string) => {
     const asset = assetMap.get(c.assetId);
     if (!asset || asset.kind !== 'video') return;
-    if (c.muted || c.volume <= 0 || !isTrackAudible(track, projected.trackStates)) return;
+    if (c.muted || (c.volumeKeys?.length?!c.volumeKeys.some(p=>p.value>0):c.volume<=0) || !isTrackAudible(track, projected.trackStates)) return;
     if (offset >= totalSec) return;
     embeddedAudioClips.push({
       clipId: c.id,
@@ -140,7 +142,7 @@ export function planPostMix(
       offset,
       start: c.start,
       end: c.end,
-      volume: c.volume,
+      volume: c.volume,volumeKeys:c.volumeKeys,panKeys:c.panKeys,
       speed: c.speed,
       audioPan: c.audioPan,
       pitchSemitones: c.pitchSemitones,

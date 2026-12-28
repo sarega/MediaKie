@@ -46,5 +46,7 @@ assert.equal(match('o'),'markOut');
 assert.equal(match('x',{altKey:true}),'clearInOut');
 assert.equal(match('ArrowLeft',{shiftKey:true}),'previousTenFrames');
 assert.equal(match('ArrowRight',{shiftKey:true}),'nextTenFrames');
-assert.equal(editorShortcutHelp.length,13);
+assert.equal(match('v'),'toggleClip');
+assert.equal(match('อ',{code:'KeyV'}),'toggleClip');
+assert.equal(editorShortcutHelp.length,14);
 console.log('Video Editor shortcut bindings: Mac/Windows, Thai keyboard fallback, J/K/L, Q/W, I/O, native modifiers and IME guards passed.');

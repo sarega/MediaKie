@@ -1,3 +1,4 @@
+import {validAudioKeys} from './automation';
 import { validPlan } from './shooting';
 import { SUPPORTED_FPS } from './timebase';
 import { validScriptDocument, validBinding, validScriptTarget, validScriptLine } from './scriptImport';
@@ -282,7 +283,7 @@ export function validSession(
         within(a.end, 0, 14400) &&
         within(a.offset, 0, 14400) &&
         typeof a.muted === 'boolean' &&
-        within(a.volume, 0, 2) &&
+        validAudioKeys(a) && within(a.volume, 0, 2) &&
         (a.track === undefined || track(a.track)) &&
         within(clipSpeed(a), 0.1, 8) &&
         within(a.pitchSemitones ?? 0, -12, 12) &&

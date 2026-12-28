@@ -311,6 +311,18 @@ try{
  assert.ok((await brightness(v2Before.body))<30,'Before V2 overlay should be dark');
  assert.ok((await brightness(v2During.body))>210,'During V2 overlay should show white overlay');
  assert.ok((await brightness(v2After.body))<30,'After V2 overlay should return to dark V1');
+ const disabledStack={...v2Seq,clips:[{...v2Seq.clips[0],disabled:true}],overlays:[
+   {...v2Seq.overlays[0],track:-1},{...v2Seq.clips[0],id:'top',offset:0,opacity:1,track:1,disabled:true}]};
+ const disabledJob=await requestPreview(disabledStack);
+ assert.equal(disabledJob.status,202,JSON.stringify(disabledJob.body));
+ const disabledResult=await wait(disabledJob.body.id);
+ assert.equal(disabledResult.status,'completed',JSON.stringify(disabledResult));
+ const under=await call('GET','export/:jobId/frame',{},disabledResult.id,{time:'1.0'});
+ assert.ok((await brightness(under.body))>210,'Disabled V3 and V1 should reveal B1');
+ const disabledOnly=await requestPreview({...v2Seq,clips:[{...v2Seq.clips[0],assetId:'white',disabled:true}],overlays:[]});
+ const black=await wait(disabledOnly.body.id);
+ assert.equal(black.status,'completed',JSON.stringify(black));
+ assert.ok((await brightness((await call('GET','export/:jobId/frame',{},black.id,{time:'1.0'})).body))<30,'Disabled V1 must keep its duration without showing its picture');
  console.log('Phase 2 FFmpeg: xfade crossfade blend and V2 overlay compositing passed.');
  // Phase 3 FFmpeg Color Grading & Visual FX checks
  await run(binary,['-v','error','-f','lavfi','-i','color=#808080:s=160x90:r=24:d=1','-pix_fmt','yuv420p','-y',path.join(library,'gray.mp4')]);

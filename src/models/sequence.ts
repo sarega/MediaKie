@@ -1,3 +1,4 @@
+import {audioSlice} from './automation';
 import {createLocalId} from '../lib/localId';
 import type {ClipTransitionType, ProductionAsset, ProductionSequence, SequenceAudio, SequenceClip, SequenceOverlay, SequenceTitle, TrackState, TransformKeyframe} from './assets';
 import {frameToTimecode, secondsToFrame, supportsDropFrame} from './timebase';
@@ -222,9 +223,10 @@ export function reorderV1Clip(clips:SequenceClip[],clipId:string,targetIndex:num
   }
   return list;
 }
-export function moveV1ClipToOverlay(sequence:ProductionSequence,clipId:string,targetOffset:number,targetTrack:number):ProductionSequence {
-  const clip=sequence.clips.find(c=>c.id===clipId);
-  if(!clip||clip.locked)return sequence;
+export function moveV1ClipToOverlay(sequence:ProductionSequence,clipId:string,targetOffset:number,targetTrack:number,keepGap=false):ProductionSequence {
+  const index=sequence.clips.findIndex(c=>c.id===clipId);
+  const clip=sequence.clips[index];
+  if(!clip||clip.locked||sequence.trackStates?.V1?.locked||sequence.trackStates?.[videoTrackKey(targetTrack)]?.locked)return sequence;
   const fps=sequence.fps||24;
   const snappedOffset=Math.max(0,Math.round(targetOffset*fps)/fps);
   const {offset:_o,transitionIn:_t,...base}=clip;
@@ -235,15 +237,44 @@ export function moveV1ClipToOverlay(sequence:ProductionSequence,clipId:string,ta
     opacity:1,
   };
   const nextClips=sequence.clips.filter(c=>c.id!==clipId);
+  // Anchor the successor at its old frame. Only the removed clip's non-overlapping span becomes empty.
+  if(keepGap&&nextClips[index]){
+    const layout=sequenceLayout(sequence.clips,fps);
+    const offset=layout[index+1].offset;
+    const successor=nextClips[index];
+    if(!successor.locked)nextClips[index]={...successor,offset,transitionIn:undefined};
+    const after=sequenceLayout(nextClips,fps);
+    if(after.slice(index).some((p,i)=>Math.abs(p.offset-layout[index+i+1].offset)>.001))return sequence;
+  }
   if(nextClips[0]?.transitionIn){
     nextClips[0]={...nextClips[0],transitionIn:undefined};
   }
   return {
     ...sequence,
     clips:nextClips,
+    ...(targetTrack<0?{underlayTrackCount:Math.max(underlayTrackCountFor(sequence),-targetTrack)}:{}),
     overlays:[...(sequence.overlays||[]),nextOverlay],
   };
 }
+export function liftForGap(q:ProductionSequence,id:string){
+  const layout=sequenceLayout(q.clips,q.fps);
+  const i=layout.findIndex(l=>l.clip.id===id);
+  const before=layout[i-1],current=layout[i],after=layout[i+1];
+  if(!before||!after)return {error:'Select a V1 clip between two shots.'};
+  if(Math.abs(before.offset+before.duration-current.offset)>.001||
+    Math.abs(current.offset+current.duration-after.offset)>.001)
+    return {error:'Lift & Fit Gap requires two straight cuts. Check adjacent gaps and transitions.'};
+  const track=[-1,-2].find(t=>!q.trackStates?.[videoTrackKey(t)]?.locked&&!(q.overlays??[]).some(ov=>
+    overlayTrackIndex(ov)===t&&ov.offset<after.offset-1e-6&&ov.offset+clipDuration(ov,q.fps)>current.offset+1e-6));
+  if(track===undefined)return {error:'Free or unlock B1 or B2 at this time first.'};
+  const moved=moveV1ClipToOverlay(q,id,current.offset,track,true);
+  if(moved===q)return {error:'Check the V1 track and clip locks before lifting.'};
+  const gap=sequenceGaps(moved.clips,q.fps).find(g=>g.beforeClip.id===before.clip.id&&g.afterClip.id===after.clip.id);
+  if(!gap)return {error:'Cannot preserve this gap.'};
+  const sequence={...moved,overlays:moved.overlays.map(ov=>ov.id===id?{...ov,disabled:true}:ov)};
+  return {sequence,gap,track:videoTrackKey(track)};
+}
+
 export function moveOverlayClipToV1(sequence:ProductionSequence,overlayId:string,insertIndex:number,targetOffset?:number):ProductionSequence {
   const ov=(sequence.overlays||[]).find(c=>c.id===overlayId);
   if(!ov||ov.locked)return sequence;
@@ -396,6 +427,7 @@ export function overlayFramesAt(overlays:SequenceOverlay[]|undefined,time:number
   if(!overlays?.length||!Number.isFinite(time))return [];
   const active:Array<{clip:SequenceOverlay;offset:number;duration:number;sourceTime:number;track:number}>=[];
   for(const ov of overlays){
+    if(ov.disabled)continue;
     const duration=clipDuration(ov,fps);
     if(duration>0 && time>=ov.offset-1e-6 && time<ov.offset+duration-1e-6){
       active.push({clip:ov,offset:ov.offset,duration,sourceTime:clipSourceTime(ov,Math.max(0,time-ov.offset),fps),track:overlayTrackIndex(ov)});
@@ -495,8 +527,17 @@ export function trimClip(clip:SequenceClip,edge:'start'|'end',value:number,sourc
   if(!Number.isFinite(value))return clip;
   const frame=clipSpeed(clip)/fps;
   const snapped=clip[edge]+Math.round((value-clip[edge])/frame)*frame;
-  return edge==='start'?{...clip,start:Math.max(0,Math.min(Math.max(0,clip.end-frame),snapped))}
-    :{...clip,end:Math.min(sourceDuration,Math.max(clip.start+frame,snapped))};
+  if(edge==='end')return {...clip,end:Math.min(sourceDuration,Math.max(clip.start+frame,snapped))};
+  const start=Math.max(0,Math.min(Math.max(0,clip.end-frame),snapped));
+  const shift=(start-clip.start)/clipSpeed(clip);
+  const result={...clip,...audioSlice(clip,shift),start};
+  if(clip.keyframes?.length&&shift){
+    const keys=clip.keyframes.filter(k=>k.time>=shift-1e-6).map(k=>({...k,time:Math.max(0,k.time-shift)}));
+    if(!keys.length||keys.length<clip.keyframes.length&&keys[0].time>1e-6)
+      keys.unshift({time:0,...clipTransformAt(clip,shift,clipDuration(clip,fps))});
+    result.keyframes=keys;
+  }
+  return result;
 }
 export function splitSequence(clips:SequenceClip[],playhead:number,fps:number) {
   const item=sequenceLayout(clips,fps).find(x=>playhead>x.offset+1e-6 && playhead<x.offset+x.duration-1e-6);
@@ -512,7 +553,7 @@ export function splitSequence(clips:SequenceClip[],playhead:number,fps:number) {
       leftKfs=upsertTransformKeyframe(c.keyframes.filter(k=>k.time<splitRel-1e-6),{time:splitRel,...mid},fps);
       rightKfs=upsertTransformKeyframe(c.keyframes.filter(k=>k.time>splitRel+1e-6).map(k=>({...k,time:Math.max(0,k.time-splitRel)})),{time:0,...mid},fps);
     }
-    return [{...c,end:at,fadeOut:undefined,keyframes:leftKfs},{...c,id:createLocalId(),start:at,offset:undefined,fadeIn:undefined,transitionIn:undefined,keyframes:rightKfs}];
+    return [{...c,...audioSlice(c,0,splitRel),end:at,fadeOut:undefined,keyframes:leftKfs},{...c,...audioSlice(c,splitRel),id:createLocalId(),start:at,offset:undefined,fadeIn:undefined,transitionIn:undefined,keyframes:rightKfs}];
   });
 }
 
@@ -1079,18 +1120,8 @@ export function rippleTrimClipAtPlayhead(
       return { ok: false, sequence, trimmedSec: 0, newPlayhead: qPlayhead, movedCount: 0, skippedLockedCount: 0, reason: 'Trim range too short.' };
     }
     const trimmedClip: SequenceClip = {
-      ...hit.clip,
-      start: splitSource,
+      ...trimClip(hit.clip,'start',splitSource,hit.clip.end,fps),
       transitionIn: undefined,
-      // Shift clip keyframes left by trimmedSec
-      ...(hit.clip.keyframes?.length
-        ? {
-            keyframes: hit.clip.keyframes
-              .map((kf) => ({ ...kf, time: +(kf.time - trimmedSec).toFixed(4) }))
-              .filter((kf) => kf.time >= -1e-4 && kf.time <= remainingSec + 1e-4)
-              .map((kf) => ({ ...kf, time: Math.max(0, kf.time) })),
-          }
-        : {}),
     };
     const clipsWithTrim = sequence.clips.map((c, idx) => (idx === hitIdx ? trimmedClip : c));
     // Shift downstream non-V1 tracks starting at >= qPlayhead left by trimmedSec so synced overlays/audio/titles
@@ -1117,8 +1148,9 @@ export function rippleTrimClipAtPlayhead(
   const trimmedClip: SequenceClip = {
     ...hit.clip,
     end: splitSource,
+    ...audioSlice(hit.clip,0,remainingSec),
     ...(hit.clip.keyframes?.length
-      ? { keyframes: hit.clip.keyframes.filter((kf) => kf.time <= remainingSec + 1e-4) }
+      ? { keyframes: upsertTransformKeyframe(hit.clip.keyframes.filter(k=>k.time<remainingSec),{time:remainingSec,...clipTransformAt(hit.clip,remainingSec,hit.duration)},fps) }
       : {}),
   };
   const clipsWithTrim = sequence.clips.map((c, idx) => (idx === hitIdx ? trimmedClip : c));

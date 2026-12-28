@@ -39,6 +39,7 @@ export function directPlaybackPlan(q: ProductionSequence, assets: ProductionAsse
     outType?: string,
     opacity = 1,
   ) => {
+    if(clip.disabled)return;
     const source = map.get(clip.assetId);
     if (!source || source.kind === 'archive') {
       fallback = 'Missing media';
@@ -46,6 +47,7 @@ export function directPlaybackPlan(q: ProductionSequence, assets: ProductionAsse
     }
 
     if (!retainSilent && (clip.color?.grain || clip.color?.vignette || clip.color?.sharpen)) fallback = 'Detailed color effects';
+    if (!retainSilent && (clip.volumeKeys?.length||clip.panKeys?.length)) fallback='Audio automation';
     if (!retainSilent && clip.volume > 1 && !clip.muted && isTrackAudible(key, q.trackStates)) fallback = 'Audio boost';
     const minRate = retainSilent ? 0.1 : 0.25;
     const maxRate = retainSilent ? 8 : 4;
@@ -71,7 +73,7 @@ export function directPlaybackPlan(q: ProductionSequence, assets: ProductionAsse
     const prev = layout[i - 1];
     const match = Boolean(
       prev &&
-      !prev.clip.gapBridge && clip.matchPrevious !== false &&
+      !clip.disabled && !prev.clip.disabled && !prev.clip.gapBridge && clip.matchPrevious !== false &&
       prev.clip.assetId !== clip.assetId &&
       Math.abs(offset - prev.offset - prev.duration + transitionInDuration) < 1 / q.fps &&
       map.get(clip.assetId)?.kind === 'video' &&

@@ -1,3 +1,4 @@
+import {audioSlice} from './automation';
 import type { ProductionSequence, SequenceAudio, SequenceClip } from './assets';
 import {
   clipSpeed,
@@ -19,7 +20,7 @@ export function audioTrackKey(a: SequenceAudio) {
   return a.audioPart?.ownerTrack ?? 'A' + (audioTrackIndex(a) + 1);
 }
 export function audible(a: SequenceAudio, q: ProductionSequence) {
-  return !a.muted && a.volume > 0 && isTrackAudible(audioTrackKey(a), q.trackStates);
+  return !a.disabled && !a.muted && (a.volumeKeys?.length?a.volumeKeys.some(p=>p.value>0):a.volume>0) && isTrackAudible(audioTrackKey(a), q.trackStates);
 }
 
 // Map the *visible* window of each shot onto its local audio, preserving
@@ -54,6 +55,7 @@ function parts(a: SequenceAudio, owner?: { id: string; track: string }): Sequenc
     const offset = sample(a.offset) + Math.round((lo - start) / clipSpeed(a));
     resolved.push({
       ...a,
+      ...audioSlice(a,seconds(lo-start)/clipSpeed(a),seconds(hi-start)/clipSpeed(a)),
       cue: undefined,
       id: a.id,
       assetId: s.assetId,
@@ -71,6 +73,12 @@ function parts(a: SequenceAudio, owner?: { id: string; track: string }): Sequenc
 // Projection is disposable and idempotent. UI, range bounces, native transport,
 // preview and final export never rewrite the saved take or create duplicate sound.
 export function projectSession(q: ProductionSequence, monitor: Monitor = 'final'): ProductionSequence {
+  // Keep disabled spans on the edit clock. Suppress bundled sound before expanding the session.
+  if(q.clips.some(c=>c.disabled)||q.overlays?.some(c=>c.disabled)||q.audio.some(c=>c.disabled)){
+    q={...q,clips:q.clips.map(c=>c.disabled?{...c,muted:true,bundle:undefined}:c),
+      overlays:q.overlays?.map(c=>c.disabled?{...c,muted:true,opacity:0,bundle:undefined}:c),
+      audio:q.audio.map(c=>c.disabled?{...c,muted:true}:c)};
+  }
   if (!q.session && !q.audio.some((a) => a.cue) && !q.clips.some((c) => c.bundle) && !q.overlays?.some((c) => c.bundle))
     return q;
   const include = (a: SequenceAudio) =>

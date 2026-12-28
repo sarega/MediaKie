@@ -54,6 +54,7 @@ export function cueStamp(a: SequenceAudio) {
     a.end,
     a.speed,
     a.volume,
+    ...(a.volumeKeys||a.panKeys?[a.volumeKeys,a.panKeys]:[]),
     a.muted,
     a.audioPan,
     a.fadeIn,

@@ -1,3 +1,5 @@
+import type {SequenceClip} from '../src/models/assets';
+import type {Point} from '../src/models/automation';
 import path from 'node:path';
 import type {ProductionSequence, SequenceAudio, AudioEqPreset} from '../src/models/assets';
 import {clipSpeed} from '../src/models/sequence';
@@ -12,6 +14,20 @@ const delay=(offset:number)=>offset>0?`,adelay=${Math.round(offset*48000)}S:all=
 export function panFilter(value=0){
   const p=value/100;
   return p?`,aformat=channel_layouts=stereo,pan=stereo|c0=${1-Math.max(p,0)}*c0|c1=${1+Math.min(p,0)}*c1`:'';
+}
+// Each ramp contributes its signed delta, clamped before and after its interval.
+function envelope(keys:Point[]|undefined,base:number){
+  if(!keys?.length)return String(base);
+  return '('+keys[0].value+keys.slice(1).map((p,i)=>{
+    const prev=keys[i];
+    return '+('+ (p.value-prev.value) +')*clip((t-'+prev.time+')/'+(p.time-prev.time)+',0,1)';
+  }).join('')+')';
+}
+export function audioGain(c:Pick<SequenceClip,'volumeKeys'|'panKeys'|'audioPan'>,volume:number){
+  if(!c.volumeKeys?.length&&!c.panKeys?.length)return 'volume='+volume+panFilter(c.audioPan);
+  if(!volume)return 'volume=0';
+  const gain=envelope(c.volumeKeys,volume),pan=envelope(c.panKeys,c.audioPan??0);
+  return format+",aeval=exprs='val(0)*"+gain+"*(1-max(0,"+pan+"/100))|val(1)*"+gain+"*(1+min(0,"+pan+"/100))':c=stereo";
 }
 export const eq=(preset?:AudioEqPreset)=>{
   if(preset==='voice')return 'highpass=f=100,equalizer=f=3000:t=q:w=1.2:g=4,';
@@ -28,7 +44,7 @@ function source(a:SequenceAudio,file:string):Input {
   const fades=(fi?`afade=t=in:st=0:d=${fi},`:'')+(fo?`afade=t=out:st=${Math.max(0,outSpan-fo)}:d=${fo},`:'');
   const trim=a.audioPart?'aresample=48000,atrim=end_sample='+sample(sourceSpan):'atrim=duration='+sourceSpan;
   return {args:['-ss',String(a.start),'-t',String(sourceSpan),'-protocol_whitelist','file,pipe','-i',file],
-    filter:`${trim},asetpts=PTS-STARTPTS,${tempoAndPitch(speed,pitch)}${fades}${eq(a.eqPreset)}volume=${a.volume},${format}${panFilter(a.audioPan)}${delay(a.offset)}`};
+    filter:`${trim},asetpts=PTS-STARTPTS,${tempoAndPitch(speed,pitch)}${fades}${eq(a.eqPreset)}${audioGain(a,a.volumeKeys?.length?1:a.volume)},${format}${delay(a.offset)}`};
 }
 function bus(inputs:Input[],args:string[],filters:string[],first:number,name:string){
   const labels=inputs.map(({args:input,filter},i)=>{

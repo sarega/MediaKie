@@ -247,7 +247,8 @@ pub fn monitor(
                 .ok_or("Missing controls")?;
             if values.len() > 1000
                 || values.iter().any(|v| {
-                    !v[0].as_f64().is_some_and(|g| (0.0..=2.0).contains(&g))
+                    !v.as_array().is_some_and(|row| row.len()==2 || (row.len()==3 && row[2].as_u64()==Some(1)))
+                        || !v[0].as_f64().is_some_and(|g| (0.0..=2.0).contains(&g))
                         || !v[1].as_f64().is_some_and(|p| (-100.0..=100.0).contains(&p))
                 })
             {
@@ -273,6 +274,14 @@ pub fn monitor(
                     }
                     let mut entry = json!({"duration":stem["duration"],"offset":stem["offset"],"fadeIn":stem["fadeIn"],"fadeOut":stem["fadeOut"],
                         "incoming":stem["incoming"],"outgoing":stem["outgoing"],"bus":stem["bus"]});
+                    for lane in ["volumeKeys", "panKeys"] {
+                        if let Some(keys) = stem.get(lane) {
+                            if !keys.as_array().is_some_and(|v| v.len() <= 100) {
+                                return Err("Invalid audio automation".into());
+                            }
+                            entry[lane] = keys.clone();
+                        }
+                    }
                     if let Some(key) = stem["key"].as_str() {
                         let hash = key.strip_suffix(".pcm").ok_or("Invalid stem")?;
                         if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {

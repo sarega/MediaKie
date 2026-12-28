@@ -2,10 +2,10 @@ import React,{useRef,useState} from 'react';
 import {centeredSliderPosition,centeredSliderValue,normalizeClipParameter,type ClipParameterRange} from '../models/clipControls';
 
 type Props={
- onPreview?:(value:number|null)=>void;key?:string;label:string;value:number;range:ClipParameterRange;disabled?:boolean;onCommit:(value:number)=>boolean;
+ controls?:React.ReactNode;onPreview?:(value:number|null)=>void;key?:string;label:string;value:number;range:ClipParameterRange;disabled?:boolean;onCommit:(value:number)=>boolean;
  displayScale?:number;centerNormal?:boolean;unit:string;detail?:(value:number)=>string;
 };
-export function ClipValueSlider({onPreview,label,value,range,disabled,onCommit,displayScale=1,centerNormal=false,unit,detail}:Props){
+export function ClipValueSlider({controls,onPreview,label,value,range,disabled,onCommit,displayScale=1,centerNormal=false,unit,detail}:Props){
  const [draft,setDraft]=useState<number|null>(null);
  const [text,setText]=useState<string|null>(null);
  const pointer=useRef<number|null>(null);
@@ -28,7 +28,7 @@ export function ClipValueSlider({onPreview,label,value,range,disabled,onCommit,d
  const testId = label==='Clip scale'?'clip-scale-control':label === 'Clip speed' ? 'clip-speed-control' : isSpeed ? 'audio-speed-control' : 'clip-volume-control';
  return <div className="space-y-1 text-xs" data-testid={testId}>
    <div className="flex flex-wrap items-center justify-between gap-1">
-     <span className="font-medium text-neutral-200">{label==='Clip scale'?'Scale':isSpeed ? 'Speed' : 'Volume'}</span>
+     <span className="inline-flex items-center gap-1 font-medium text-neutral-200">{controls}{label==='Clip scale'?'Scale':isSpeed ? 'Speed' : 'Volume'}</span>
      <div className="flex items-center gap-1">
        <input type="number" aria-label={label+' value'} min={display(range.min)} max={display(range.max)} step={display(range.step)} disabled={disabled}
          className="w-[4.25rem] min-w-0 rounded border border-neutral-700 bg-neutral-950 px-1.5 py-1 text-right tabular-nums"

@@ -1,5 +1,5 @@
 export type EditorCommand=
-  |'play'|'undo'|'redo'|'copy'|'cut'|'paste'|'split'|'remove'
+  |'toggleClip'|'play'|'undo'|'redo'|'copy'|'cut'|'paste'|'split'|'remove'
   |'previousFrame'|'nextFrame'|'previousTenFrames'|'nextTenFrames'
   |'marker'|'fullscreen'|'zoomIn'|'zoomOut'
   |'shuttleBack'|'shuttlePause'|'shuttleForward'
@@ -35,6 +35,7 @@ export function editorShortcut(event:KeyEvent):EditorCommand|undefined{
   if(key==='arrowright')return 'nextFrame';
   if(key==='delete'||key==='backspace')return 'remove';
   switch(letter){
+    case 'v':return 'toggleClip';
     case 'f':return 'fullscreen';
     case 's':return 'split';
     case 'm':return 'marker';
@@ -49,6 +50,7 @@ export function editorShortcut(event:KeyEvent):EditorCommand|undefined{
 }
 
 export const editorShortcutHelp=[
+  ['V','Disable / enable selected clips (picture and audio)'],
   ['Space','Play / Pause'],
   ['J / K / L','Shuttle reverse / pause / forward (1×–4×)'],
   ['Q / W','Ripple trim head / tail to playhead'],

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  liftForGap,moveV1ClipToOverlay,
   insertGapAtPlayhead,
   rippleCloseGap,
   rippleTrimClipAtPlayhead,
@@ -135,3 +136,22 @@ assert.equal(trimTail.sequence.titles?.[0].offset, 4);
 assert.equal(trimTail.sequence.audio.find((a) => a.id === 'bgm-1')?.offset, 0); // Locked BGM untouched
 
 console.log('Pro-NLE Ripple Insert Gap, Ripple Close Gap, Q/W Ripple Trim, Track Lock isolation, and Select Forward passed.');
+
+{
+  const q:ProductionSequence={fps:30,resolution:'720p',ratio:'16:9',audio:[],
+    clips:['a','b','c','d'].map(id=>({id,assetId:id,start:2,end:5,volume:1}))};
+  q.clips[1].speed=1.5;
+  const offsets=(sequence:ProductionSequence)=>sequenceLayout(sequence.clips,30).map(l=>l.offset);
+  assert.deepEqual(offsets(moveV1ClipToOverlay(q,'b',9,1)),[0,3,6]);
+  const kept=moveV1ClipToOverlay(q,'b',9,1,true);
+  assert.deepEqual(offsets(kept),[0,5,8]);
+  assert.equal(kept.overlays[0].offset,9);
+  assert.equal(kept.overlays[0].track,1);
+  const lifted=liftForGap(q,'b');
+  assert.equal(lifted.gap.duration,2);
+  assert.equal(lifted.sequence.overlays[0].disabled,true);
+  assert.equal(liftForGap({...q,overlays:lifted.sequence.overlays},'b').track,'B2');
+  assert(liftForGap({...q,trackStates:{B1:{locked:true},B2:{locked:true}}},'b').error);
+  assert(liftForGap(q,'a').error);
+  assert.deepEqual(offsets(q),[0,3,5,8]);
+}

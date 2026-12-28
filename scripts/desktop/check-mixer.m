@@ -44,6 +44,17 @@ int main(void){
         memset(left,0,sizeof(left));memset(right,0,sizeof(right));
         renderMix(current,late+12511,512,left,right);
         assert(left[511]<.000001f);
+        Stem *test=&current->stems[0];
+        *test=(Stem){.pcm=samples,.count=48000};
+        current->count=1;
+        assert(loadCurve(&test->volume,@[@{@"time":@0,@"value":@0},@{@"time":@1,@"value":@1}],0,2));
+        assert(loadCurve(&test->pan,@[@{@"time":@0,@"value":@(-100)},@{@"time":@1,@"value":@100}],-100,100));
+        assert(mkSetMix(@{@"values":@[@[@1,@0]]}));
+        memset(left,0,sizeof(left));memset(right,0,sizeof(right));
+        renderMix(current,0,48000,left,right);
+        assert(fabs(left[24000]-.125)<.001&&fabs(right[24000]-.125)<.001);
+        assert(fabs(right[47999]-.25)<.001&&left[47999]<.001);
+        printf("Volume and stereo pan automation passed at 48 kHz.\n");
         free(current);current=NULL;
         mkStopMix();
         assert(!mkSetMix(@{}));

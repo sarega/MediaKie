@@ -26,11 +26,11 @@ export function previewRanges(q:ProductionSequence,inputs:Record<string,string>,
   const end=Math.round(timelineTotalDuration(q)*fps);
   const layout=sequenceLayout(q.clips,fps);
   const layers=layout.map(({offset,duration,transitionInDuration},i)=>{
-    const {volume,audioPan,offset:placement,transitionIn,matchPrevious,...clip}=recipe.clips[i];
+    const {volume,audioPan,volumeKeys,panKeys,offset:placement,transitionIn,matchPrevious,...clip}=recipe.clips[i];
     return {start:Math.round(offset*fps),length:Math.round(duration*fps),transition:Math.round(transitionInDuration*fps),
       type:transitionIn?.type,picture:[inputs[clip.assetId],clip,scales[i]]};
   });
-  const overlays=(recipe.overlays??[]).map(({volume,audioPan,offset,...clip},i)=>({
+  const overlays=(recipe.overlays??[]).map(({volume,audioPan,volumeKeys,panKeys,offset,...clip},i)=>({
     offset,length:clipDuration(q.overlays![i],fps),picture:[inputs[clip.assetId],clip],
   }));
   const titles=(recipe.titles??[]).map(({offset,...t})=>({offset,length:t.duration,picture:t}));
@@ -170,7 +170,7 @@ export async function renderPreviewRanges(o:Options){
       filters.push(`color=black:s=${width}x${height}:r=${fpsStr}:d=${frames/fps}[black]`);
       base='black';
       overlays.forEach((v,j)=>{if(overlayTrackIndex(v)<0)layer(o.overlayFiles[j],v.offset,clipDuration(v,fps),v.fadeIn,v.fadeOut,v.opacity);});
-      const visible=layout.filter(l=>l.offset*fps<stop&&(l.offset+l.duration)*fps>start)
+      const visible=layout.filter(l=>!l.clip.disabled&&l.offset*fps<stop&&(l.offset+l.duration)*fps>start)
         .map(l=>`between(n,${Math.round(l.offset*fps)-start},${Math.round((l.offset+l.duration)*fps)-start-1})`);
       filters.push(`[${base}][v1]overlay=eof_action=pass:enable='${visible.join('+')||'0'}'[main]`);
       base='main';
