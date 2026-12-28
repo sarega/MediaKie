@@ -1,3 +1,4 @@
+import {gapTarget,fitLibraryGap} from '../models/gapPlacement';
 import {audioTrackKey} from '../models/sessionPlayback';
 import {allMarkers,axes,editLane,points,valueAt,audioSlice,type Lane,type Axis} from '../models/automation';
 import {matchBridge} from '../models/gapFrames';
@@ -144,6 +145,7 @@ type Props = {
   onFlushSave?: () => Promise<ProductionLibrary | undefined>;
   onHistoryChanged?: (logs: GenerationLog[], changedIds: string[]) => void;
   logs?: GenerationLog[];
+  generateForGap?:(target:import('../models/gapPlacement').GapTarget,prompt:string,params:Record<string,any>)=>Promise<void>;
   onGenerate?: (prompt:string, image?:string, video?:string, params?:Record<string,any>) => Promise<void>;
 };
 
@@ -151,7 +153,7 @@ const field = 'rounded-lg border border-neutral-700/80 bg-neutral-950 px-2 py-1.
 const button = 'inline-flex items-center justify-center gap-1 rounded-lg border border-neutral-700/80 bg-neutral-900/90 px-2 py-1.5 text-xs text-neutral-200 hover:bg-neutral-800 disabled:opacity-40';
 const iconBtn = 'inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-300 hover:bg-neutral-800 hover:text-white disabled:opacity-35';
 
-export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],projectId,sequenceId,revision,assets,sequence,studio,onChangeStudio,storyTarget,consumeStoryTarget,onChange,onAssetsChanged,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive=true,externalSelection=null,headerSlot,logs=[],onGenerate}:Props) {
+export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],projectId,sequenceId,revision,assets,sequence,studio,onChangeStudio,storyTarget,consumeStoryTarget,onChange,onAssetsChanged,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive=true,externalSelection=null,headerSlot,logs=[],onGenerate,generateForGap}:Props) {
   const [libraryOpen,setLibraryOpen]=useState(()=>{try{return localStorage.getItem('mediakie-editor-library-collapsed')!=='1';}catch{return true;}});
   const [outputOpen,setOutputOpen]=useState(false);
   const [moreOpen,setMoreOpen]=useState(false);
@@ -1661,6 +1663,12 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       if(log.status==='failed'){updates.set(job.requestId,{status:'failed',error:log.error||'Generation failed'});continue;}
       const asset=assets.find(a=>a.generationLogId===job.requestId||(log.mediaUrl&&a.url===log.mediaUrl));
       if(!asset)continue;
+      if(generateForGap&&job.autoInsert&&job.mode==='fill-gap'&&job.targetTrack==='V1'){
+        if(studio?.pendingGapFills?.some(t=>t.requestId===job.requestId))continue;
+        const inserted=sequence.clips.some(c=>c.assetId===asset.id);
+        updates.set(job.requestId,{status:inserted?'inserted':'ready',assetId:asset.id,error:inserted?undefined:'Review the gap before placing this result.'});
+        continue;
+      }
       if(job.autoInsert){
         let nextSeq:typeof sequence,insertedId:string;
         if(job.mode==='fill-gap'&&job.targetTrack==='V1'&&job.gapStart!==undefined){
@@ -1690,7 +1698,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       }
     }
     setAiGenJobs(old=>old.map(j=>updates.has(j.requestId)?{...j,...updates.get(j.requestId)!}:j));
-  },[aiGenJobs,logs,assets,sequence]);
+  },[aiGenJobs,logs,assets,sequence,studio?.pendingGapFills,generateForGap]);
   const undo=(redo=false)=>{
     const from=redo?history.current.future:history.current.past;
     const to=redo?history.current.past:history.current.future;
@@ -1792,7 +1800,11 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const handleSubmitAiGenJob=async(job:TimelineGenJob,genPrompt:string,params:Record<string,any>)=>{
     if(!onGenerate)return;
     setAiGenJobs(old=>[job,...old]);
-    try{await onGenerate(genPrompt,undefined,undefined,params);}
+    try{
+      if(generateForGap&&job.autoInsert&&job.mode==='fill-gap'&&job.targetTrack==='V1'){
+        await generateForGap(gapTarget(sequence,sequenceId??'main',job.requestId,job.gapStart,job.gapEnd),genPrompt,params);
+      }else await onGenerate(genPrompt,undefined,undefined,params);
+    }
     catch(e:any){setAiGenJobs(old=>old.map(j=>j.requestId===job.requestId?{...j,status:'failed',error:e?.message||'Generation failed'}:j));}
   };
   const updateSequenceSceneRules=(nextRules:NonNullable<NonNullable<ShootingPlan['directorState']>['sceneRules']>)=>{
@@ -2455,6 +2467,15 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     const duration=asset.kind==='image'?5:asset.metadata.duration??(await readMediaMetadata(asset.url,asset.kind))?.duration;
     if(token!==generation.current)return;
     if(!duration||!Number.isFinite(duration)){setEditNotice(`Cannot read the duration of ${asset.name}. The clip was not added.`);return;}
+    const gap=asset.kind!=='audio'&&!beforeId&&audioOffset!==undefined&&v1Gaps.find(g=>audioOffset>=g.start&&audioOffset<g.end);
+    if(gap){
+      try{
+        if(latestSequenceRef.current!==sequence)throw Error('Timeline changed. Drop into the gap again.');
+        const next=fitLibraryGap(sequence,{...asset,metadata:{...asset.metadata,duration}},gap);
+        if(commit(next,true)){select(next.clips[gap.insertIndex].id);setSelectedGapId(null);setLibraryPreview(null);setPreviewMode('timeline');}
+      }catch(e){setEditNotice(e.message);}
+      return;
+    }
     const clip={id:createLocalId(),assetId:asset.id,start:0,end:Math.min(duration,3600),volume:1};
     let added=false;
     if(asset.kind==='audio')added=commit({...sequence,audio:[...sequence.audio,{...clip,offset:audioOffset??playhead,muted:false,track:audioTrack}]});
@@ -2475,13 +2496,13 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     const sharedId=event.dataTransfer.getData('application/x-mediakie-shared-asset');
     if(sharedId){
       const shared=sharedAssets.find(a=>a.id===sharedId);
-      if(shared)void addSharedAt(shared,beforeId,audioTrack,shared.kind==='audio'||toOverlay?dropOffset:undefined,toOverlay,overlayTrack);
+      if(shared)void addSharedAt(shared,beforeId,audioTrack,dropOffset,toOverlay,overlayTrack);
       return;
     }
     const asset=assets.find(a=>a.id===event.dataTransfer.getData('application/x-mediakie-asset'));
     if(asset){
       if(toOverlay)void addOverlayAt(asset,dropOffset,overlayTrack);
-      else void addAt(asset,beforeId,audioTrack,asset.kind==='audio'?dropOffset:undefined);
+      else void addAt(asset,beforeId,audioTrack,dropOffset);
       return;
     }
     if(toOverlay)return;
@@ -4089,7 +4110,9 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
            if(!onFlushSave||!onGenerate)throw Error('Generation is unavailable.');
            if(pendingSound.current)throw Error('Another request is being submitted.');
            pendingSound.current=true;
-           try{await submitContinuation({project:projectId,request,frames,sequence,save:onFlushSave,generate:onGenerate,
+           try{await submitContinuation({project:projectId,request,frames,sequence,save:onFlushSave,
+             generate:request.bridge&&generateForGap?(prompt,_image,_video,params)=>generateForGap(
+               gapTarget(sequence,sequenceId??'main',request.id,request.startFrame/sequence.fps,request.endFrame/sequence.fps,true),prompt,params):onGenerate,
              current:()=>sessionAlive.current?latestSequenceRef.current:undefined,refresh:lib=>{if(sessionAlive.current)onAssetsChanged?.(lib)},
              record:(request,refs)=>runSession({op:'continuity.request',request},refs)})}
            finally{pendingSound.current=false}

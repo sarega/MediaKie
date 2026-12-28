@@ -189,7 +189,7 @@ export function Continuity() {
     try {
       work('Saving references…');
       await submitContinuation(ready.r, ready.frames);
-      notice('Submitted. Review the result below before placing it.');
+      notice(ready.r.bridge?'Submitted. The result will fill the gap automatically if the edit stays unchanged.':'Submitted. Review the result below before placing it.');
     } catch (e) {
       notice(e.message);
     } finally {

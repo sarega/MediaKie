@@ -1,3 +1,4 @@
+import {gapFrameKeys} from '../models/gapFrameBinding';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Camera, Check, Film, ImagePlus, Lock, Play, Plus, RefreshCw,
@@ -93,8 +94,8 @@ export function TimelineGeneratePanel({
   const [anchorLocked, setAnchorLocked] = useState(false);
   const [lockedTime, setLockedTime] = useState(playhead);
 
-  const [capturedStart, setCapturedStart] = useState<CapturedRefFrame | null>(null);
-  const [capturedEnd, setCapturedEnd] = useState<CapturedRefFrame | null>(null);
+  const [capturedStart, setCapturedStart] = useState<(CapturedRefFrame & {digest?:string}) | null>(null);
+  const [capturedEnd, setCapturedEnd] = useState<(CapturedRefFrame & {digest?:string}) | null>(null);
   const [skipEndFrame, setSkipEndFrame] = useState(false);
 
   const anchorTime = mode === 'fill-gap' && selectedGap ? selectedGap.start : (anchorLocked ? lockedTime : playhead);
@@ -390,8 +391,9 @@ export function TimelineGeneratePanel({
         width: captured.width,
         height: captured.height,
       };
-      if (slot === 'start') setCapturedStart(entry);
-      else if (slot === 'end') setCapturedEnd(entry);
+      const frame={...entry,digest:'digest' in captured?captured.digest:undefined};
+      if (slot === 'start') setCapturedStart(frame);
+      else if (slot === 'end') setCapturedEnd(frame);
       else setRefImages(old => [...old.slice(-9), entry]);
       return entry;
     } catch (e: any) {
@@ -444,9 +446,10 @@ export function TimelineGeneratePanel({
     try {
       let startUrl = capturedStart?.url;
       let endUrl = capturedEnd?.url;
+      let startDigest=capturedStart?.digest,endDigest=capturedEnd?.digest;
       if ((mode === 'start-frame' || mode === 'fill-gap') && !startUrl) {
         if (!startResolved) throw new Error('Place the playhead on or after a video/image clip to use Start Frame.');
-        if(mode==='fill-gap')startUrl=(await startImage.save()).url;
+        if(mode==='fill-gap')({url:startUrl,digest:startDigest}=await startImage.save());
         else if (startResolved.asset.kind === 'image' && !startResolved.clip.flipX && !startResolved.clip.flipY) {
           startUrl = startResolved.asset.url;
         } else {
@@ -458,13 +461,15 @@ export function TimelineGeneratePanel({
         }
       }
       if (mode === 'fill-gap' && !endUrl && effectiveEndResolved) {
-        endUrl=(await endImage.save()).url;
+        ({url:endUrl,digest:endDigest}=await endImage.save());
       }
       if ((mode === 'start-frame' || mode === 'fill-gap') && !startUrl) throw new Error('Start frame unavailable.');
       if (mode === 'ref-images' && !refImages.length) throw new Error('Capture or add at least one reference image.');
       if (mode === 'ref-videos' && !selectedVideos.length) throw new Error('Select at least one video clip from the timeline.');
       if (mode === 'mixed' && !refImages.length && !selectedVideos.length) throw new Error('Add reference images or select timeline video clips.');
 
+      if(mode==='fill-gap'&&!skipEndFrame&&(gapResolved.gap||hasEndFrame)&&!endUrl)
+        throw Error('End frame unavailable. Capture or select the first frame of the next clip.');
       const effectiveGenMode: TimelineGenMode = mode === 'fill-gap' && !endUrl ? 'start-frame' : mode;
       const params = applyNoMusicNegativePrompt(
         buildTimelineGenInput(model, effectiveGenMode, {
@@ -483,6 +488,10 @@ export function TimelineGeneratePanel({
       );
 
       const isRealGap = mode === 'fill-gap' && Boolean(gapResolved.gap);
+      if(mode==='fill-gap'&&endUrl){
+        params.__gapFrameKeys=gapFrameKeys(params,startUrl,endUrl);
+        params.__gapDigests=[startDigest,endDigest];
+      }
       const job = createTimelineGenJob({
         anchorTime: mode === 'fill-gap' ? gapResolved.gapStart : anchorTime,
         targetTrack,
@@ -549,7 +558,7 @@ export function TimelineGeneratePanel({
     };
   }, [model, previewParams, effectivePrompt]);
 
-  const submitDisabled = (mode==='fill-gap'&&((!capturedStart&&!startImage.url)||(!capturedEnd&&!!effectiveEndResolved&&!endImage.url)))
+  const submitDisabled = (mode==='fill-gap'&&((!capturedStart&&!startImage.url)||(!capturedEnd&&!skipEndFrame&&!!(gapResolved.gap||effectiveEndResolved)&&!endImage.url)))
     || !canGenerate || !model || !effectivePrompt || submitting || capturing
     || ((mode === 'start-frame' || mode === 'fill-gap') && !capturedStart && !startResolved)
     || (mode === 'ref-images' && !refImages.length)
@@ -747,7 +756,7 @@ export function TimelineGeneratePanel({
                 </div>
               ) : (
                 <p className="flex h-16 items-center justify-center rounded border border-dashed border-teal-500/35 bg-teal-950/15 p-1 text-center text-[9px] text-teal-200/90">
-                  No End Frame · Continue from Start ✓
+                  {gapResolved.gap?'End frame unavailable · Choose an image':'No End Frame · Continue from Start ✓'}
                 </p>
               )}
             </div>

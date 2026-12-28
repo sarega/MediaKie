@@ -168,6 +168,7 @@ function render(reload = true) {
                 params.last_frame_url === data.assets.find((a) => a.id === bridge.frameIds[1]).url,
               'Submitted wrong images',
             );
+            check(data.studio.pendingGapFills?.some(t=>t.requestId===id),'Gap destination was not saved');
             bridges++;
             data.assets.push({
               ...media('generated-bridge', 'video', 5),
@@ -183,7 +184,7 @@ function render(reload = true) {
                 type: 'video',
               } as import('../src/types').GenerationLog,
             ];
-            render(false);
+            render(true); // Reopen the project with only its persisted gap destination.
             return;
           }
           const take = data.studio.shootingTakes?.snapshots.find((s) => s.requestId === id);
@@ -417,18 +418,16 @@ async function run() {
   await click('Allow frames and charges');
   await click('Generate shot');
   await until(() => bridges === 1, 'Missing bridge job');
-  await until(() => prefix('Place muted Bundle'), 'Bridge result missing');
-  prefix('Place muted Bundle').click();
-  await wait();
-  await click('Save project');
-  await until(() => data.studio.sequence.clips.length === 4, 'Bridge not placed');
+  await until(() => data.studio.sequence.clips.length === 4, 'Bridge not placed automatically after remount');
+  check(!data.studio.pendingGapFills?.length,'Placed bridge still queued');
   check(
     data.studio.sequence.clips[3].offset === 12 && data.studio.sequence.clips[2].bundle.draft.muteOriginal,
     'Bridge changed neighboring shot',
   );
+  const oldScript=get('open-script');
   data.studio = emptyStudio();
   render();
-  await until(() => get('open-script') && !pane(), 'Fresh project unavailable');
+  await until(() => get('open-script') && get('open-script')!==oldScript && !pane(), 'Fresh project unavailable');
   await click('Script');
   const loadPackage = async () => {
     const t = new DataTransfer();
@@ -637,6 +636,13 @@ async function run() {
   const [head,next]=tilesOn('V2');
   check(Number(head.dataset.sourceTime)===1&&Math.abs(Number(next.dataset.sourceTime)-1-Number(next.dataset.frameTime)*1.5)<1e-6,'V2 lost trim or speed');
   check(tilesOn('V3')[0].dataset.frameAsset==='still'&&Number(tilesOn('B2')[0].dataset.sourceTime)===2,'Overlapping tracks shared a source');
+  phase='Library drop directly onto V1 gap';
+  const dropData=new DataTransfer();
+  dropData.setData('application/x-mediakie-asset','camera');
+  const gapBox=get('timeline-gap').getBoundingClientRect();
+  get('timeline-gap').dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:dropData,clientX:gapBox.left+gapBox.width/2}));
+  await until(()=>!get('timeline-gap')&&data.studio.sequence.clips.length===3,'Library drop missed V1 gap');
+  check(data.studio.sequence.clips[1].offset===3&&data.studio.sequence.clips[2].offset===5,'Library drop shifted next clip');
   root.unmount();
 }
 void run().then(

@@ -1,3 +1,4 @@
+import {placeGapResult,type GapTarget} from '../models/gapPlacement';
 import {storyPlayback} from '../models/storyHierarchy';
 import {TakeContext,type TakeProject} from './TakeProject';
 import {loadShootingTakeStore,reconcileTakeJobs} from '../models/shootingTakes';
@@ -311,6 +312,32 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     () => migrateTakes(studio.shootingTakes, legacy, projectId),
     [studio.shootingTakes, legacy, projectId],
   );
+  const generateForGap=async(target:GapTarget,prompt:string,params:Record<string,any>)=>{
+    if(!alive.current||sequenceIdentity(latestStudio.current).id!==target.sequenceId)throw Error('Sequence changed before submission.');
+    change(prev=>({...prev,pendingGapFills:[...(prev.pendingGapFills||[]),target]}));
+    try{
+      await save();
+      await onGenerate(prompt,undefined,undefined,params);
+    }catch(error){
+      if(alive.current)change(prev=>({...prev,pendingGapFills:prev.pendingGapFills?.filter(t=>t.requestId!==target.requestId)}));
+      throw error;
+    }
+  };
+  useEffect(()=>{
+    if(!data||busy||!latestStudio.current.pendingGapFills?.length)return;
+    const prev=latestStudio.current;
+    let next=prev;
+    const pending=prev.pendingGapFills.filter(target=>{
+      if(logs.some(l=>l.id===target.requestId&&l.status==='failed'))return false;
+      if(!data.assets.some(a=>a.generationLogId===target.requestId&&a.kind==='video'&&a.metadata?.duration))return true;
+      try{next=placeGapResult(next,target,data.assets,takeStore);}
+      catch(e){setStatus('Gap held · '+e.message);}
+      return false;
+    });
+    if(pending.length===prev.pendingGapFills.length)return;
+    change(()=>({...next,pendingGapFills:pending}));
+    void save().catch(e=>{if(alive.current)setError(e.message);});
+  },[data,studio,logs,takeStore,busy]);
   const updateTakes: TakeProject['update'] = async (fn, flush = false) => {
     if (!alive.current) {
       if (flush) throw new Error('Project closed before submission.');
@@ -1061,7 +1088,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     </>}
     </div>}
 
-    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><TakeContext.Provider value={{store:takeStore,update:updateTakes,refresh:refreshTakes}}><SequenceEditor startShooting={startShooting} editorActive={active} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy} externalSelection={externalSelection} exporting={exportJob?.status==='rendering'} projectId={projectId} sequenceId={activeSequence.id} revision={data.revision} assets={assets} sequence={studio.sequence} studio={studio} onChangeStudio={changeStory} storyTarget={storyTarget?.project===projectId&&storyTarget.id===activeSequenceId?storyTarget:undefined} consumeStoryTarget={()=>setStoryTarget(null)} logs={logs} onGenerate={onGenerate}
+    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><TakeContext.Provider value={{store:takeStore,update:updateTakes,refresh:refreshTakes}}><SequenceEditor generateForGap={generateForGap} startShooting={startShooting} editorActive={active} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy} externalSelection={externalSelection} exporting={exportJob?.status==='rendering'} projectId={projectId} sequenceId={activeSequence.id} revision={data.revision} assets={assets} sequence={studio.sequence} studio={studio} onChangeStudio={changeStory} storyTarget={storyTarget?.project===projectId&&storyTarget.id===activeSequenceId?storyTarget:undefined} consumeStoryTarget={()=>setStoryTarget(null)} logs={logs} onGenerate={onGenerate}
       onChange={sequence=>change(prev=>sequenceIdentity(prev).id===activeSequence.id?{...prev,sequence}:prev)}
       onAssetsChanged={onSharedAttached}
       onFlushSave={flushSaveBeforeLibraryEdit}

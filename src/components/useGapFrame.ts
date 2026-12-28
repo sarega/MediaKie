@@ -1,3 +1,4 @@
+import {gapDigest} from '../models/gapFrameBinding';
 import {useEffect,useState} from 'react';
 import type {GapFrame} from '../models/gapFrames';
 
@@ -28,6 +29,6 @@ export function useGapFrame(project:string,frame:GapFrame|null){
     const res=await fetch(base+'/generation-reference',{method:'POST',headers:{'Content-Type':'image/png'},body:ready.blob});
     const data=await res.json();
     if(!res.ok||!data.url)throw Error(data.error||'Unable to save frame');
-    return {url:data.url as string,previewUrl:data.url as string,width:undefined,height:undefined};
+    return {digest:await gapDigest(ready.blob),url:data.url as string,previewUrl:data.url as string,width:undefined,height:undefined};
   }};
 }
