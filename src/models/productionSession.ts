@@ -136,6 +136,52 @@ export function pictureLocation(q: ProductionSequence, id: string) {
       track: (o.track ?? 0) < 0 ? 'B' + -o.track : 'V' + ((o.track ?? 0) + 2),
     };
 }
+// A Take added from the Library has no generation job. Count the actual sources
+// in video and camera Comps, including dormant versions and parked layers,
+// without inflating totals when two sequences share the same decision.
+export function archiveEditCounts(sequences:ProductionSequence[]){
+  const sources=new Set<string>(),current=new Set<string>(),comps=new Set<string>();
+  const prompts=new Set<string>(),drafts=new Set<string>(),versions=new Set<string>();
+  function stack(s?:Stack,active=false){
+    if(!s)return;
+    const add=(id:string)=>{sources.add(id);if(active)current.add(id);};
+    for(const t of s.imports??[])add(t.assetId);
+    for(const comp of s.comps){
+      // Comp numbers are local to a stack. Picture and camera can both be
+      // Comp 2 yet use different performances. A saved copy may repeat both.
+      comps.add(JSON.stringify([s.shotId,s.fps,s.frames,comp.id,
+        comp.segments.map(p=>[p.takeId,p.assetId,p.sourceInFrame,p.startFrame,p.endFrame])]));
+      for(const part of comp.segments)add(part.assetId);
+    }
+  }
+  function collect(content:BundleContent){
+    for(const p of content.prompts)if(p.revisions.some(v=>v.text.trim()))prompts.add(p.id);
+  }
+  sequences.forEach((q,index)=>{
+    for(const clip of pictureClips(q)){
+      const parked=clip.stackOrigin;
+      for(const c of parked?[clip,parked.base,...parked.layers.map(l=>l.clip)]:[clip]){
+        const active=index===0&&clip===c;
+        stack(c.takeStack,active);
+        stack(c.cameraAudio?.takeStack,active);
+        for(const take of c.takeDrafts??[]){
+          drafts.add(take.takeId);
+          collect(take.content);
+        }
+        if(!c.bundle)continue;
+        collect(c.bundle.draft);
+        for(const version of c.bundle.versions){
+          versions.add(version.id);
+          collect(version.content);
+          stack(version.picture);
+        }
+      }
+    }
+  });
+  return {currentSources:current.size,takeSources:sources.size,comps:comps.size,
+    bundlePrompts:prompts.size,takeDrafts:drafts.size,bundleVersions:versions.size};
+}
+
 const audioIds = (a: SequenceAudio) => [a.assetId, ...(a.cue?.takes ?? []).map((t) => t.assetId)];
 export const contentIds = (c: BundleContent) => [
   ...referenceIds(c.shootingDraft?.plan),

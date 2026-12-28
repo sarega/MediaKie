@@ -56,11 +56,15 @@ try {
       });
       // Poll from Node. A file target may replace its initial execution
       // context while loading, discarding an outstanding in-page promise.
-      const deadline=Date.now()+(page.marker==='EDITING_UI'?60000:['SHOOTING','TAKE_STACK','SESSION_UI','EDITING_UI','SEQUENCE_EDITOR'].includes(page.marker)?25000:12000);
+      // Session covers several independent workflows. Preserve its 25 s
+      // stalled-step watchdog while reporting progress and bounding total time.
+      const start=Date.now(),session=page.marker==='SESSION_UI';
+      const budget=page.marker==='EDITING_UI'?60000:['SHOOTING','TAKE_STACK','SESSION_UI','SEQUENCE_EDITOR'].includes(page.marker)?25000:12000;
+      let deadline=start+budget,phase='';
       let nextId=0;
       const evaluate = () => new Promise((resolve,reject) => {
         const id=++nextId;
-        const timeout=setTimeout(()=>reject(new Error(page.marker+' renderer stopped responding')),Math.max(1,deadline-Date.now()));
+        const timeout=setTimeout(()=>reject(new Error(page.marker+' renderer stopped responding at '+(phase||'page'))),Math.max(1,deadline-Date.now()));
         const read=event=>{
           const data=JSON.parse(event.data);
           if(data.id!==id)return;
@@ -71,17 +75,24 @@ try {
         };
         socket.addEventListener('message',read);
         socket.send(JSON.stringify({id,method:'Runtime.evaluate',params:{returnByValue:true,
-          expression:"document.body?.innerText?.slice(0, 2000)"}}));
+          expression:session?`({text:document.body?.innerText?.slice(0,2000),phase:document.querySelector('[data-test-phase]')?.dataset.testPhase})`:
+            "document.body?.innerText?.slice(0, 2000)"}}));
       });
       let result='';
       while(Date.now()<deadline){
-        result=await evaluate();
+        const value=await evaluate();
+        result=session?(value?.text??''):value;
+        if(session&&value?.phase&&phase!==value.phase){
+          phase=value.phase;
+          deadline=Math.min(start+60000,Date.now()+budget);
+        }
         if(result.startsWith(page.marker+'_PASS')||result.startsWith(page.marker+'_FAIL'))break;
         await delay(80);
       }
-      if(!result.startsWith(page.marker+'_'))throw new Error(page.marker+' timed out. Last screen: '+result.slice(0,500));
+      if(!result.startsWith(page.marker+'_'))throw new Error(page.marker+' timed out at '+(phase||'page')+'. Last screen: '+result.slice(0,500));
       if(page.marker==='EDITING_UI'&&result.startsWith('EDITING_UI_PASS '))console.log(result);
       else assert.equal(result,page.marker+'_PASS');
+      if(session)console.log('SESSION_UI passed in '+(Date.now()-start)+'ms');
     } finally {
       socket.close();
       await fetch('http://127.0.0.1:'+port+'/json/close/'+targetId).catch(()=>{});

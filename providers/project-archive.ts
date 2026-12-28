@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { openPromise } from 'yauzl';
 import { writeArchive } from './portable-zip';
 import { ASSET_ROLES } from '../src/models/assets';
+import { archiveEditCounts } from '../src/models/productionSession';
 import { validateStudio } from '../src/models/production';
 
 const json = async (file:string) => JSON.parse(await fs.readFile(file,'utf8'));
@@ -400,6 +401,7 @@ export function installArchives(app:Express,d:Dependencies){
     const studio=info.library?.studio;
     const sequences=studio?[studio.sequence,...(studio.savedSequences??[]).map(v=>v.sequence)]:[];
     const bundles=sequences.flatMap(q=>[...q.clips,...(q.overlays??[])]).flatMap(c=>c.bundle?[c.bundle]:[]);
+    const editing=archiveEditCounts(sequences);
     const shooting={
       tracks:sequences.reduce((n,q)=>n+(q.shooting?.tracks.length??0),0),
       bundles:bundles.length,
@@ -408,10 +410,10 @@ export function installArchives(app:Express,d:Dependencies){
       versions:studio?.shootingTakes?.versions?.length??0,
       prompts:studio?.promptAssets?.length??0,
     };
-    if(sequences.some(q=>q.clips.length)&&!shooting.tracks&&!shooting.bundles&&!shooting.takes&&!shooting.versions)
+    if(sequences.some(q=>q.clips.length)&&!shooting.tracks&&!shooting.bundles&&!shooting.takes&&!shooting.versions&&!editing.takeSources)
       warnings.push('This ZIP has timeline clips but no saved reference tracks, Shot Bundles or take setups. Generation history may still contain prompts.');
     res.json({
-      shooting,
+      shooting,editing,
       name:info.project.name,
       originProjectId:originId,
       exportedAt:info.manifestMeta?.exportedAt||info.project.updatedAt||null,

@@ -41,6 +41,13 @@ export async function transferEditing(root:string,sequence:ProductionSequence,as
   try{
     const info=await (await target.call('/api/project-archives/inspect',bytes)).json();
     assert.ok(info.hasChecksum);assert.deepEqual(info.missingMedia,[]);
+    assert.equal(info.shooting.takes,0,'Library Take sources have no generation setup');
+    assert.equal(info.editing.currentSources,5,'Show the same five Take sources as Audition');
+    assert.equal(info.editing.takeSources,5,'Do not double-count sources across sequences or camera Comps');
+    assert.equal(info.editing.bundleVersions,1);
+    assert.equal(info.editing.takeDrafts,1);
+    assert.equal(info.editing.bundlePrompts,4);
+    assert.equal(info.editing.comps,4,'Count different Picture 2 and Audio 2 Comps separately.');
     const result=await (await target.call('/api/project-archives/import?mode=new',bytes)).json();
     assert.equal(result.replaced,false);assert.notEqual(result.project.id,'default');
     const dest=path.join(dst,'projects',result.project.id);

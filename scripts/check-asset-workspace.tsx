@@ -6,8 +6,19 @@ import {ProjectArchives} from '../src/components/ProjectArchives';
 const item={id:'hero',kind:'image',role:'character',name:'Hero',createdAt:new Date().toISOString(),url:'/shared-library/hero.png',available:true,originProjectName:'Film',originProjectId:'old',metadata:{},tags:[],source:'imported'};
 const archive={file:'example.zip',files:2,bytes:1500,createdAt:item.createdAt,name:'Film'};
 let master=true,shows=0,deleted=false,removed=false,restored=false,stored=false;
+let imports=0;
 window.fetch=async(url,options)=>{
   const path=String(url);
+  if(path==='/api/project-archives/inspect')return Response.json({
+    name:'Five Takes',hasChecksum:true,files:15,assets:11,generations:0,sessions:6,warnings:[],missingMedia:[],
+    existingMatch:imports?null:{id:'b',name:'Alpha',matchBy:'name'},
+    shooting:{tracks:0,bundles:6,drafts:0,takes:0,versions:0,prompts:0},
+    editing:{currentSources:5,takeSources:5,comps:4,bundlePrompts:4,takeDrafts:1,bundleVersions:1},
+  });
+  if(path==='/api/project-archives/import?mode=new'){
+    imports++;
+    return Response.json({project:{id:'copy',name:'Five Takes'},replaced:false});
+  }
   if(path==='/api/project-overview')return Response.json({items:[{id:'b',assets:1,external:1,generations:0,sessions:1}]});
   if(path==='/api/projects/b/consolidate')return Response.json({copied:1});
   if(path==='/api/shared-library')return Response.json({assets:master?[item]:[],warnings:[]});
@@ -62,5 +73,22 @@ const modal=async(name:string)=>{await wait(()=>document.querySelector('dialog[o
  search.dispatchEvent(new Event('input',{bubbles:true}));
  await wait(()=>host.querySelectorAll('article').length===1&&!button('Restore'),'Project and archive search failed');
  await click('Consolidate');await wait(()=>host.textContent?.includes('Copied and verified'),'Consolidate action failed');
+ const choose=()=>{
+   const field=host.querySelector<HTMLInputElement>('input[type="file"][accept*=".zip"]')!;
+   const transfer=new DataTransfer();
+   transfer.items.add(new File(['fixture'],'trial.zip',{type:'application/zip'}));
+   field.files=transfer.files;
+   field.dispatchEvent(new Event('change',{bubbles:true}));
+ };
+ const summary=()=>['5 Take sources in current timeline','4 Comps','1 Take draft','4 Bundle prompts','1 Bundle version']
+   .every(s=>host.textContent?.includes(s));
+ choose();
+ await wait(()=>button('Confirm Import')&&summary(),'Missing Library Take and Bundle counts');
+ if(imports||host.textContent?.includes('0 generated take'))throw Error('Import lost confirmation or misreported takes');
+ await click('Confirm Import');
+ const ready=()=>button('Import Project…')&&host.textContent?.includes('Imported “Five Takes” into Workspace.')&&summary();
+ await wait(()=>imports===1&&ready(),'Missing post-import counts');
+ choose();
+ await wait(()=>imports===2&&ready(),'Direct import lost Library and Bundle counts');
  root.unmount();document.body.textContent='ASSET_WORKSPACE_PASS';
 })().catch(error=>{document.body.textContent='ASSET_WORKSPACE_FAIL '+error.message;});

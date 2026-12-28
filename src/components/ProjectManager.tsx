@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {LayoutGrid,List,Search,Folder,MoreHorizontal,Upload,Download,ShieldCheck,AlertTriangle,Archive as ArchiveIcon} from 'lucide-react';
+import type {archiveEditCounts} from '../models/productionSession';
 import type {Project} from '../types';
 import {ProjectArchives} from './ProjectArchives';
 
@@ -7,10 +8,25 @@ type Stats={id:string;assets:number;generations:number;sessions:number;external:
 type InspectResult={
   name:string;originProjectId:string;exportedAt:string|null;hasChecksum:boolean;
   packageKind:'portable'|'legacy-backup';files:number;assets:number;generations:number;sessions:number;
+  editing?:ReturnType<typeof archiveEditCounts>;
   shooting?:{tracks:number;bundles:number;drafts:number;takes:number;versions:number;prompts:number};
   warnings:string[];missingMedia:string[];
   existingMatch:{id:string;name:string;updatedAt:string;matchBy:'origin'|'name'}|null;
 };
+function archiveSummary({shooting,editing}:Pick<InspectResult,'shooting'|'editing'>){
+  const labels=(rows:[number,string,string?][])=>rows.filter(([n])=>n>0)
+    .map(([n,name,plural])=>n+' '+(n===1?name:plural??name+'s')).join(' · ');
+  const history=shooting?labels([
+    [shooting.tracks,'scene track'],[shooting.bundles,'Shot Bundle'],[shooting.drafts,'Shooting draft'],
+    [shooting.takes,'generated take setup'],[shooting.versions,'Shooting version'],[shooting.prompts,'extracted prompt'],
+  ]):'';
+  const decisions=editing?labels([
+    [editing.currentSources,'Take source in current timeline','Take sources in current timeline'],
+    [editing.takeSources>editing.currentSources?editing.takeSources:0,'Take source across timelines','Take sources across timelines'],
+    [editing.comps,'Comp'],[editing.takeDrafts,'Take draft'],[editing.bundlePrompts,'Bundle prompt'],[editing.bundleVersions,'Bundle version'],
+  ]):'';
+  return [history,decisions].filter(Boolean);
+}
 type Props={
   projects:Project[];current:string;create:()=>void;open:(id:string)=>void;
   rename:(p:Project)=>void;backup:(p:Project)=>void;clear:(p:Project)=>void;
@@ -73,7 +89,7 @@ export function ProjectManager(p:Props){
     }catch(e:any){setNotice('');setError(e.message);}
     finally{setBusy('');}
   }
-  async function commitImport(file:File,mode:'new'|'replace',targetProjectId?:string,allowMissing=false){
+  async function commitImport(file:File,info:InspectResult,mode:'new'|'replace',targetProjectId?:string,allowMissing=false){
     setBusy('import');setError('');setNotice(mode==='replace'?'Updating existing project from package…':'Importing project package…');
     try{
       if(mode==='replace'&&targetProjectId&&[localStorage,sessionStorage].some(store=>store.getItem('mediakie-studio-draft:'+targetProjectId)))
@@ -89,9 +105,10 @@ export function ProjectManager(p:Props){
       setPendingImport(null);
       await p.changed(result.project.id,false);
       const extra=result.missingMedia?.length?` (${result.missingMedia.length} external file(s) missing from legacy backup)`:'';
-      setNotice(result.replaced
+      const summary=archiveSummary(info).join(' · ');
+      setNotice((result.replaced
         ?`Updated existing project “${result.project.name}” from package.${extra}`
-        :`Imported “${result.project.name}” into Workspace.${extra}`);
+        :`Imported “${result.project.name}” into Workspace.${extra}`)+(summary?' '+summary:''));
     }catch(e:any){setNotice('');setError(e.message);}
     finally{setBusy('');}
   }
@@ -110,7 +127,7 @@ export function ProjectManager(p:Props){
         setBusy('');
         return;
       }
-      await commitImport(file,'new',undefined,false);
+      await commitImport(file,info,'new',undefined,false);
     }catch(e:any){setNotice('');setError(e.message);setBusy('');}
   }
   const term=query.trim().toLowerCase();
@@ -151,9 +168,8 @@ export function ProjectManager(p:Props){
             {pendingImport.info.files} files · {pendingImport.info.assets} assets · {pendingImport.info.generations} generations · {pendingImport.info.sessions} timeline session(s)
             {pendingImport.info.exportedAt?` · Exported ${new Date(pendingImport.info.exportedAt).toLocaleString()}`:''}
           </p>
-          {pendingImport.info.shooting&&<p className="mt-1 text-xs text-teal-200">
-            {pendingImport.info.shooting.tracks} scene tracks · {pendingImport.info.shooting.bundles} Shot Bundles · {pendingImport.info.shooting.drafts} Shooting drafts · {pendingImport.info.shooting.takes} take setups · {pendingImport.info.shooting.versions} versions · {pendingImport.info.shooting.prompts} extracted prompts
-          </p>}
+          {archiveSummary(pendingImport.info).map(line=>
+            <p className="mt-1 text-xs text-teal-200" key={line}>{line}</p>)}
         </div>
       </div>
       {pendingImport.info.warnings.length>0&&<ul className="space-y-1 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-200">
@@ -178,7 +194,7 @@ export function ProjectManager(p:Props){
       <div className="flex flex-wrap justify-end gap-2 pt-1">
         <button type="button" className={button} disabled={!!busy} onClick={()=>setPendingImport(null)}>Cancel</button>
         <button type="button" className="rounded-lg bg-violet-600 px-4 py-2 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-50" disabled={!!busy}
-          onClick={()=>void commitImport(pendingImport.file,pendingImport.mode,pendingImport.info.existingMatch?.id,pendingImport.info.missingMedia.length>0)}>
+          onClick={()=>void commitImport(pendingImport.file,pendingImport.info,pendingImport.mode,pendingImport.info.existingMatch?.id,pendingImport.info.missingMedia.length>0)}>
           {pendingImport.mode==='replace'?'Confirm Update':'Confirm Import'}
         </button>
       </div>

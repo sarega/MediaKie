@@ -117,7 +117,10 @@ globalThis.fetch = async (url, init) => {
   }
   return Response.json({});
 };
-const wait = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+const wait = (ms = 40) => {
+  host.dataset.testPhase=phase;
+  return new Promise((r) => setTimeout(r, ms));
+};
 const get = (test: string) => host.querySelector<HTMLElement>('[data-testid="' + test + '"]');
 const pane = () => get('production-session');
 const label = (s: string) => host.querySelector<HTMLInputElement>('[aria-label="' + s + '"]');

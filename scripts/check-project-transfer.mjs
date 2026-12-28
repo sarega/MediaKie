@@ -95,6 +95,7 @@ try {
   const oldRequest={method:'POST',headers:{'Content-Type':'application/zip'},body:oldBytes};
   const oldInfo=await (await fetch(`${base}/api/project-archives/inspect`,oldRequest)).json();
   assert.ok(oldInfo.warnings.some(w=>w.includes('no saved reference tracks')));
+  assert.deepEqual(oldInfo.editing,{currentSources:0,takeSources:0,comps:0,bundlePrompts:0,takeDrafts:0,bundleVersions:0});
   await reqJson(`/api/projects/${projB.id}/studio`,{revision:savedEdit.revision,studio},'PUT');
 
   // Inject a stale 'generating' log into projB history.json to verify portable export sanitizes it cleanly.
@@ -121,6 +122,7 @@ try {
   const inspected = await inspectRes.json();
   assert.equal(inspected.hasChecksum, true);
   assert.deepEqual(inspected.shooting,{tracks:1,bundles:1,drafts:1,takes:1,versions:1,prompts:1});
+  assert.deepEqual(inspected.editing,{currentSources:0,takeSources:0,comps:0,bundlePrompts:1,takeDrafts:0,bundleVersions:1});
   assert.equal(inspected.packageKind, 'portable');
   assert.equal(inspected.name, 'Transfer Film');
   assert.equal(inspected.missingMedia.length, 0);
