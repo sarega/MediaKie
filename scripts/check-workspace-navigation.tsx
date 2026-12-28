@@ -1,3 +1,4 @@
+import {emptyStudio} from '../src/models/assets';
 import {appVersion} from '../src/models/appVersion';
 import React from 'react';
 import {createRoot} from 'react-dom/client';
@@ -34,7 +35,9 @@ globalThis.fetch=async (url,init)=>{
  }
  if(path.endsWith('/generation/jobs/fixture-job'))return Response.json({id:'fixture-job',taskId:'provider-job',status:completed?'completed':'running',outputs:completed?['https://example.invalid/result.png']:[]});
  if(path.endsWith('/library/save-url'))return Response.json({url:imageUrl});
- if(path.endsWith('/production'))return Response.json({assets:[],revision:'initial'});
+ if(path.endsWith('/production'))return Response.json({schemaVersion:1,revision:1,studio:emptyStudio(),assets:[
+   {id:'latest',name:'Latest video',kind:'video',role:'video',source:'generated',url:'/library/shot.mp4',tags:[],metadata:{duration:3},createdAt:'2026-01-01T10:00:00Z',generationPrompt:{original:'Long take on a pier'}},
+ ]});
  if(path.endsWith('/layers'))return Response.json({doc:null,undo:[],redo:[],pending:null,candidate:null});
  return Response.json({ok:true});
 };
@@ -125,5 +128,44 @@ const check=(condition:unknown,message:string)=>{if(!condition)throw Error(messa
  await wait(()=>!versionPanel(),'Settings did not close');
  serverVersion='0.0.0';versionButton!.click();
  await wait(()=>versionPanel()?.textContent?.includes('Version mismatch.'),'Version mismatch warning missing');
+ host.querySelector<HTMLButtonElement>('button[aria-label="Close settings"]')!.click();
+ await wait(()=>!versionPanel(),'Settings still open');
+ const editButton=Array.from(host.querySelectorAll<HTMLButtonElement>('nav[aria-label="Workspaces"] button')).find(b=>b.textContent?.trim()==='Video Editor');
+ check(editButton,'Missing video editor navigation');
+ editButton!.click();
+ const editing=()=>panel('Production')?.querySelector('[aria-label="Video editing workspace"]');
+ const preview=()=>editing()?.querySelector<HTMLButtonElement>('button[aria-label="Preview Latest video"]');
+ await wait(preview,'Latest generated video missing');
+ preview()!.click();
+ const savedPrompt=()=>editing()?.querySelector<HTMLTextAreaElement>('[aria-label="Source details"] textarea[readonly]');
+ await wait(()=>savedPrompt()?.value==='Long take on a pier','Read-only video prompt missing');
+ const originalHash=window.location.hash;
+ const press=(target:HTMLElement,key:string,code=key)=>{
+   target.focus();
+   const e=new KeyboardEvent('keydown',{code,key,bubbles:true,cancelable:true});
+   target.dispatchEvent(e);
+   return e.defaultPrevented;
+ };
+ for(const key of ['Backspace','Delete']){
+   check(press(savedPrompt()!,key),'Mac Delete in saved prompt was not prevented');
+   check(press(preview()!,key),'Delete on a preview button was not prevented');
+   check(press(document.body,'Unidentified',key),'Delete code fallback was not prevented');
+   const search=editing()!.querySelector<HTMLInputElement>('[aria-label="Search project library"]')!;
+   check(!press(search,key),'Text editing was blocked in search');
+ }
+ // If a child eats the bubbling event after focus leaves the source, the
+ // application-level capture guard must still keep WebKit on this page.
+ const back=Array.from(editing()!.querySelectorAll('button')).find(b=>b.textContent==='Back to timeline')!;
+ back.click();
+ await wait(()=>!savedPrompt(),'Source did not close');
+ const field=document.createElement('textarea');
+ field.readOnly=true;
+ field.addEventListener('keydown',e=>e.stopPropagation());
+ document.body.append(field);
+ check(press(field,'Backspace')&&press(field,'Delete'),'Read-only prompt leaked Delete to WebKit');
+ field.readOnly=false;
+ check(!press(field,'Backspace'),'Writable prompt cannot delete text');
+ field.remove();
+ check(!!editing()&&window.location.hash===originalHash&&decodeURIComponent(originalHash)==='#workspace=Video Editor','Delete exited editing');
  document.body.innerText='WORKSPACE_NAV_PASS';
 })().catch(e=>document.body.innerText='WORKSPACE_NAV_FAIL '+(e?.stack||e));

@@ -1,3 +1,4 @@
+import {notifyLibraryChanged,useLibraryRevision} from '../lib/libraryEvents';
 import {placeGapResult,type GapTarget} from '../models/gapPlacement';
 import {storyPlayback} from '../models/storyHierarchy';
 import {TakeContext,type TakeProject} from './TakeProject';
@@ -152,21 +153,22 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     catch(e:any){if(alive.current && token === loadCounter.current)setError(e.message);}
   };
   useEffect(()=>{alive.current=true;void load();return()=>{alive.current=false;};},[]);
-  const logSignature=JSON.stringify(logs.map(l=>[l.id,l.status,l.mediaUrl,l.mediaUrls]));
+  const libraryRevision=useLibraryRevision(projectId);
+  const logSignature=JSON.stringify(logs.map(l=>[l.id,l.status,l.completedAt,l.mediaUrl,l.mediaUrls]));
   useEffect(()=>{
     if(!data || running.current)return;
     const token=++loadCounter.current;
     void request('/production').then(next=>{
-      if(!alive.current || token!==loadCounter.current)return;
-      if(!dirtyRef.current){
+      if(!alive.current || token!==loadCounter.current || next.revision<Math.max(data.revision,sceneBase.current?.revision??0))return;
+      if(!dirtyRef.current && next.revision!==data.revision){
         sceneBase.current={revision:next.revision,studio:next.studio??null};
         setData(next);setStudio(next.studio||emptyStudio());
       }else{
-        // Adopt new assets while preserving the draft and its saved base.
+        // An asset refresh must preserve the working scene and any unsaved changes.
         setData(next);
       }
     }).catch(e=>{if(alive.current && token===loadCounter.current)setError(e.message);});
-  },[logSignature,active]);
+  },[logSignature,active,libraryRevision]);
   useEffect(()=>{
     dirtyRef.current=dirty;
     if(dirty&&data){try{desktopStorage().setItem(draftKey,JSON.stringify({revision:sceneBase.current?.revision??data.revision,savedStudio:sceneBase.current?.studio??null,studio}));}catch{setError('Browser draft storage unavailable. Save before navigating away.');}}
@@ -511,9 +513,15 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     </div>;
   })}{!sheets.length&&<p className="text-xs text-neutral-500">Create reference groups in the References tab.</p>}</div>;
   const onSharedAttached=(next:ProductionLibrary)=>{
+    notifyLibraryChanged(projectId,{localProjectUpdated:true});
     ++loadCounter.current;
     if(!data)return;
     setData(next);
+    // Deletion also prunes obsolete bin entries in saved sequences.
+    if('removedCount' in next && next.removedCount && next.studio && !dirtyRef.current){
+      sceneBase.current={revision:next.revision,studio:next.studio};
+      setStudio(next.studio);
+    }
     setError('');
     setStatus('Project library updated');
   };
@@ -853,7 +861,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
         </div>
       </div>
     </div>}
-    {sharedOpen&&<SharedLibraryPicker projectId={projectId} onAttached={onSharedAttached} onClose={()=>setSharedOpen(false)}/>}
+    {sharedOpen&&<SharedLibraryPicker projectId={projectId} onAttached={onSharedAttached} onHistoryChanged={onHistoryChanged} onClose={()=>setSharedOpen(false)}/>}
     {error&&<p role="alert" className="mx-3 mt-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">{error}</p>}
 
     {!data?<p className="p-6 text-sm text-neutral-400">Loading studio…</p>:<fieldset disabled={busy} className="flex min-h-0 min-w-0 flex-1 flex-col">

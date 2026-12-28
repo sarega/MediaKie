@@ -1,3 +1,5 @@
+import type {RemovedOutput} from './history-removals';
+import {generationDate} from '../src/models/librarySort';
 import {generationPrompt} from '../src/models/assetPrompt';
 import {writeArchive} from './portable-zip';
 import type {Express, Request, Response} from 'express';
@@ -55,7 +57,7 @@ type Dependencies = {
   libraryUrl: (id: string, filename: string) => string;
   projectId: (raw: unknown) => string | null;
   readHistory: (id: string) => Promise<any[]>;
-  writeHistoryFile: (id: string, logs: any[]) => Promise<void>;
+  writeHistoryFile: (id: string, logs: any[], removed?:RemovedOutput[]) => Promise<void>;
   lock: <T>(id: string, task: () => Promise<T>) => Promise<T>;
   resolveFile: (url: string, id: string) => string | null;
   hideJobs: (id: string, logIds: string[]) => Promise<void>;
@@ -93,13 +95,16 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     if (data.studio) {try {validateStudio(data.studio, data.assets);} catch {throw new LibraryError('Invalid studio metadata. Original file retained.',500);}}
     return data;
   };
-  const write = async (id: string, data: ProductionLibrary) => {
-    await shared.sync(id,data.assets);
+  const writeCatalog = async (id: string, data: ProductionLibrary) => {
     const temporary = `${fileFor(id)}.${randomUUID()}.tmp`;
     try {
       await fs.writeFile(temporary, JSON.stringify(data, null, 2), {mode: 0o600});
       await fs.rename(temporary, fileFor(id));
     } finally {await fs.unlink(temporary).catch(() => {});}
+  };
+  const write = async (id: string, data: ProductionLibrary) => {
+    await shared.sync(id,data.assets);
+    await writeCatalog(id,data);
   };
   const localFile = (url: string, id: string) => {
     const file = d.resolveFile(url, id);
@@ -130,12 +135,20 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
   const reconcile = async (id: string) => {
     const current = await read(id);
     const byId = new Map(current.assets.map(a => [a.id, a]));
+    const byLog=new Map<string,Map<string,ProductionAsset>>();
+    for(const asset of current.assets){
+      if(!asset.generationLogId)continue;
+      const outputs=byLog.get(asset.generationLogId)??new Map<string,ProductionAsset>();
+      outputs.set(asset.url,asset);
+      byLog.set(asset.generationLogId,outputs);
+    }
     let changed = false;
     for (const log of await d.readHistory(id)) {
       if (log.status !== 'success' || !['image','video','audio','archive'].includes(log.type) || typeof log.id !== 'string') continue;
       const outputs=urlsFromLog(log);
+      const createdAt=generationDate(log);
       for (const [index, url] of outputs.entries()) {
-        const matching = current.assets.find(a => a.generationLogId === log.id && a.url === url);
+        const matching = byLog.get(log.id)?.get(url);
         let outputIndex = index;
         while (!matching && byId.has(generatedId(log.id, outputIndex))) outputIndex++;
         const assetId = matching?.id || generatedId(log.id, outputIndex);
@@ -144,23 +157,28 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
         const prompt=existing?.generationPrompt??generationPrompt(log);
         if (existing?.url === url) {
           const nextName=!existing.customName && existing.name===legacy ? name : existing.name;
-          if(existing.source==='generated' && (nextName!==existing.name || existing.modelName!==log.modelName || prompt!==existing.generationPrompt)){
-            byId.set(assetId,{...existing,name:nextName,modelName:log.modelName,generationPrompt:prompt});
-            changed=true;
+          if(existing.source==='generated'){
+            const metadataChanged=nextName!==existing.name || existing.modelName!==log.modelName || prompt!==existing.generationPrompt;
+            if(metadataChanged||createdAt&&existing.createdAt!==createdAt){
+              byId.set(assetId,{...existing,createdAt:createdAt||existing.createdAt,name:nextName,modelName:log.modelName,generationPrompt:prompt});
+            }
+            // Browsing Shared must not invalidate a saved edit in another
+            // project just to correct the display time of an older output.
+            if(metadataChanged)changed=true;
           }
           continue;
         }
         const file = localFile(url, id);
         const info = file ? await metadata(file).catch(() => ({})) : {};
-        byId.set(assetId, {...existing, id: assetId, generationPrompt:prompt, name: existing?.name || name, modelName:log.modelName, kind: log.type, role: existing?.role || (log.type === 'video' ? 'video' : 'other'), tags: existing?.tags || [], url, source: 'generated', createdAt: log.timestamp, generationLogId: log.id, outputIndex: existing?.outputIndex ?? outputIndex, metadata: info});
+        byId.set(assetId, {...existing, id: assetId, generationPrompt:prompt, name: existing?.name || name, modelName:log.modelName, kind: log.type, role: existing?.role || (log.type === 'video' ? 'video' : 'other'), tags: existing?.tags || [], url, source: 'generated', createdAt, generationLogId: log.id, outputIndex: existing?.outputIndex ?? outputIndex, metadata: info});
         changed = true;
       }
     }
+    const next = {...current, revision: current.revision + Number(changed), assets: [...byId.values()]};
     if (!changed) {
-      try {await fs.access(fileFor(id)); await shared.sync(id,current.assets);} catch (e:any) {if(e.code!=='ENOENT')throw e;await write(id,current);}
-      return current;
+      try {await fs.access(fileFor(id)); await shared.sync(id,next.assets);} catch (e:any) {if(e.code!=='ENOENT')throw e;await write(id,next);}
+      return next;
     }
-    const next = {...current, revision: current.revision + 1, assets: [...byId.values()]};
     await write(id, next);
     return next;
   };
@@ -374,18 +392,35 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       res.status(error?.status || 500).json({ error: error?.message || 'Unable to clean up unused shared assets' });
     }
   });
+  // Independent project copies have their own files. Protect direct references
+  // to the master, including saved Shooting bundles that still need relinking.
+  const assertSharedUnused = async (ids:Set<string>, references:any[]) => {
+    if(!ids.size)return;
+    const usesMaster=(value:string)=>{
+      for(const match of value.matchAll(/\/shared-library\/(shared_[a-f0-9]{64})\./g))if(ids.has(match[1]))return true;
+      return false;
+    };
+    if(references.some(log=>usesMaster(JSON.stringify(log))))
+      throw new LibraryError('This shared file is still a generation input. Remove that reference first.',409);
+    for(const project of await d.listProjects()){
+      const catalog=await read(project.id);
+      const layers=await fs.readFile(path.join(d.projectDir(project.id),'layers.json'),'utf8').catch(error=>{
+        if(error.code==='ENOENT')return '';
+        throw error;
+      });
+      if(catalog.studio?.shootingTakes?.snapshots.some(s=>s.bundle?.sharedAssetIds?.some(key=>ids.has(key))) ||
+        usesMaster(JSON.stringify(catalog)) || usesMaster(layers))
+        throw new LibraryError('This shared file is used directly in “'+project.name+'”. Remove its references first.',409);
+    }
+  };
   app.delete('/api/shared-library/:assetId',async(req,res)=>{
     try {
       const asset=await shared.read(req.params.assetId);
       if(!asset)return res.status(404).json({error:'Shared asset not found'});
-      const references=await d.inputReferences();
-      const catalogs=await Promise.all((await d.listProjects()).map(project=>read(project.id)));
-      if(catalogs.some(catalog=>catalog.assets.some(item=>item.url===asset.url))||
-        references.some(log=>JSON.stringify(log).includes(JSON.stringify(asset.url))))
-        return res.status(409).json({error:'This shared file is still a generation input. Hide it instead.'});
+      await assertSharedUnused(new Set([asset.id]),await d.inputReferences());
       if(!await shared.remove(asset.id))return res.status(404).json({error:'Shared asset not found'});
       res.json({removed:true});
-    }catch{res.status(500).json({error:'Unable to delete the shared asset'});}
+    }catch(error:any){res.status(error.status||500).json({error:error.status?error.message:'Unable to delete the shared asset'});}
   });
   app.patch('/api/shared-library/:assetId',async(req,res)=>{
     try {
@@ -704,37 +739,68 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       }
     }));
   }));
-  app.post('/api/projects/:projectId/assets/delete-many', route(async (req, res, id) => {
-    const ids = req.body?.assetIds;
-    if (!Array.isArray(ids) || !ids.length || ids.length > 500 || ids.some(a => typeof a !== 'string')) throw new LibraryError('Select 1–500 assets');
+  const deleteAssets = route(async (req, res, id) => {
+    // Old callers can still remove just the project copy. The Library UI
+    // explicitly confirms both locations, starting from either set of IDs.
+    const scope=req.body?.scope??'project';
+    const fromShared = req.body?.sharedAssetIds !== undefined;
+    const ids = fromShared ? req.body.sharedAssetIds : req.body?.assetIds;
+    if (!Array.isArray(ids) || !ids.length || ids.length > 500 || ids.some(a => typeof a !== 'string') ||
+      (fromShared && req.body.assetIds!==undefined) || (scope!=='both'&&scope!==(fromShared?'shared':'project')))
+      throw new LibraryError('Select 1–500 assets and a valid deletion scope');
+    const selected = new Set<string>(ids);
     res.json(await d.lock(id, async () => {
       const data = await reconcile(id); assertRevision(data, req.body?.revision);
-      const removed = data.assets.filter(a => ids.includes(a.id));
+      const removed = scope==='shared' ? [] : data.assets.filter(a => selected.has(fromShared ? sharedId(id,a) : a.id));
+      const masterIds = fromShared ? selected : new Set(scope==='both' ? removed.map(a=>sharedId(id,a)) : []);
+      if(fromShared){
+        for(const key of masterIds)if(!await shared.read(key))throw new LibraryError('Shared asset not found. Refresh the Library.',404);
+      }else if(removed.length!==selected.size)throw new LibraryError('One or more assets were not found',404);
       assertStudioUnused(data, removed);
-      if (removed.length !== new Set(ids).size) throw new LibraryError('One or more assets were not found', 404);
+      const removedIds=new Set(removed.map(a=>a.id));
       const logs = await d.readHistory(id);
-      const removedUrls = new Set(removed.filter(a => a.source === 'generated').map(a => a.url));
-      const affectedIds = new Set(removed.map(a => a.generationLogId).filter(Boolean));
+      const removedOutputs = removed.filter(a=>a.source==='generated'&&a.generationLogId)
+        .map(a=>({id:a.generationLogId!,url:a.url}));
+      const deletedLogIds:string[]=[];
       const nextLogs = logs.flatMap(log => {
-        if (!affectedIds.has(log.id)) return [log];
-        const urls = urlsFromLog(log).filter(url => !removedUrls.has(url));
-        return urls.length ? [{...log, mediaUrl: urls[0], mediaUrls: urls}] : [];
+        const outputs=removedOutputs.filter(o=>o.id===log.id);
+        if(!outputs.length)return [log];
+        const urls=urlsFromLog(log).filter(url=>!outputs.some(o=>o.url===url));
+        if(urls.length)return [{...log,mediaUrl:urls[0],mediaUrls:urls}];
+        deletedLogIds.push(log.id);
+        return [];
       });
-      const deletedLogIds = logs.filter(log => !nextLogs.some(l => l.id === log.id)).map(log => log.id);
-      assertUnused(removed, [...nextLogs, ...(await d.inputReferences()).filter(log => log.projectId !== id || !deletedLogIds.includes(log.id))], id);
-      const next = {...data, revision: data.revision + 1, assets: data.assets.filter(a => !ids.includes(a.id))};
-      // Keep output identities stable when an earlier output is removed; reconciliation matches retained URLs.
-      await d.hideJobs(id, deletedLogIds);
-      await d.writeHistoryFile(id, nextLogs);
-      await write(id, next);
-      const protectedFiles = new Set([...next.assets.map(a => a.url), ...nextLogs.flatMap(urlsFromLog), ...nextLogs.flatMap(log => localMediaUrls([log.sourceMediaUrls, log.settingsSnapshot]))].map(url => localFile(url, id)).filter(Boolean));
-      for (const asset of removed) {
-        const file = localFile(asset.url, id);
-        if (file && !protectedFiles.has(file)) await fs.unlink(file).catch(() => {});
+      const references=(await d.inputReferences()).filter(log=>log.projectId!==id||!deletedLogIds.includes(log.id));
+      assertUnused(removed,[...nextLogs,...references],id);
+      await assertSharedUnused(masterIds,references);
+      const next = {...data,revision:data.revision+Number(removed.length>0),assets:data.assets.filter(a=>!removedIds.has(a.id))};
+      // Bin membership alone is not a timeline reference.
+      if(data.studio&&removed.length){
+        const prune=(q:typeof data.studio.sequence)=>q.binAssetIds?{...q,binAssetIds:q.binAssetIds.filter(key=>!removedIds.has(key))}:q;
+        next.studio={...data.studio,sequence:prune(data.studio.sequence),
+          savedSequences:data.studio.savedSequences?.map(item=>({...item,sequence:prune(item.sequence)}))};
       }
-      return {...next, logs: nextLogs};
+      const protectedFiles = new Set([...next.assets.map(a => a.url), ...nextLogs.flatMap(urlsFromLog), ...nextLogs.flatMap(log => localMediaUrls([log.sourceMediaUrls, log.settingsSnapshot]))].map(url => localFile(url, id)).filter(Boolean));
+      const files=removed.map(a=>localFile(a.url,id)).filter((file):file is string=>!!file&&!protectedFiles.has(file));
+      const result=await shared.removeWithProject([...masterIds],files,async()=>{
+        if(!removed.length)return;
+        await writeCatalog(id,next);
+        try {
+          if(deletedLogIds.length)await d.hideJobs(id,deletedLogIds);
+          if(removedOutputs.length)await d.writeHistoryFile(id,nextLogs,[...removedOutputs,...deletedLogIds.map(id=>({id}))]);
+        }catch(error){
+          await writeCatalog(id,data);
+          throw error;
+        }
+      });
+      return {...next,logs:nextLogs,changedLogIds:[...new Set(removedOutputs.map(o=>o.id))],
+        removedCount:removed.length,sharedRemovedCount:result.removed,cleanupPending:result.cleanupPending};
     }));
-  }));
+  });
+  app.post('/api/projects/:projectId/assets/delete-many',deleteAssets);
+  // A 2.61.1 runtime ignores new fields on delete-many. Use a new path in the
+  // UI so an outdated server cannot silently perform only half the request.
+  app.post('/api/projects/:projectId/assets/trash',deleteAssets);
   app.post('/api/projects/:projectId/assets/export', route(async (req, res, id) => {
     let ids = req.body?.assetIds;
     if (typeof ids === 'string') {try {ids = JSON.parse(ids);} catch {ids = null;}}

@@ -45,7 +45,7 @@ import {remixWorkflow} from './models/creationDraft';
 import {WORKFLOWS,primaryWorkflow,supportsWorkflow,firstImageParameter,type Workflow} from './models/workflows';
 import { ModelBrowser } from './ui/drawers/ModelBrowser';
 import {modelKey,rememberSelection,savedSelection,sectionForModel,type StudioSection} from './models/preferences';
-import {creationSection,workspacePage,useWorkspaceNavigation,type WorkspacePage} from './models/workspaceNavigation';
+import {creationSection,workspacePage,useWorkspaceNavigation,isDeleteKey,isWritableText,type WorkspacePage} from './models/workspaceNavigation';
 import {readWorkspaceDraft,writeWorkspaceDraft} from './models/workspaceDraft';
 import type { AppTheme } from './types';
 import { createHistoryApi } from './lib/historyApi';
@@ -1409,24 +1409,13 @@ export default function App() {
     setSidebarOverlayOpen(false);
   }, [page]);
   useEffect(() => {
-    const isTextEditable = (el: EventTarget | null): boolean => {
-      if (!(el instanceof HTMLElement)) return false;
-      if (el.isContentEditable) return true;
-      if (el.tagName === 'TEXTAREA') return true;
-      if (el.getAttribute('role') === 'textbox') return true;
-      if (el.tagName === 'INPUT') {
-        const type = (el as HTMLInputElement).type.toLowerCase();
-        return !['button', 'submit', 'reset', 'checkbox', 'radio', 'range', 'file', 'color', 'image'].includes(type);
-      }
-      return false;
-    };
     const preventAccidentalBrowserNav = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
       const target = event.target ?? document.activeElement;
-      if (isTextEditable(target)) return;
+      if (isWritableText(target)) return;
       // Prevent macOS WKWebView / browser Back/Forward navigation on Backspace, Alt+Arrows, Cmd+[ / ], or Cmd+Arrows in Studio/Editor.
       if (
-        event.key === 'Backspace' ||
+        isDeleteKey(event) ||
         ((event.metaKey || event.ctrlKey) && (event.key === '[' || event.key === ']')) ||
         (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) ||
         ((page === 'Video Editor' || page === 'Studio') && (event.metaKey || event.ctrlKey) && (event.key === 'ArrowLeft' || event.key === 'ArrowRight'))
@@ -1434,8 +1423,17 @@ export default function App() {
         event.preventDefault();
       }
     };
+    // Timeline shortcuts run at window capture first. Block WebKit navigation
+    // before a read-only prompt or source player can swallow the bubbling event.
+    const guardDelete = (event: KeyboardEvent) => {
+      if (isDeleteKey(event)) preventAccidentalBrowserNav(event);
+    };
+    document.addEventListener('keydown', guardDelete, true);
     window.addEventListener('keydown', preventAccidentalBrowserNav);
-    return () => window.removeEventListener('keydown', preventAccidentalBrowserNav);
+    return () => {
+      document.removeEventListener('keydown', guardDelete, true);
+      window.removeEventListener('keydown', preventAccidentalBrowserNav);
+    };
   }, [page]);
   useEffect(() => {
     if (phoneLayout) return;

@@ -1,3 +1,4 @@
+import {sortAssets} from '../src/models/librarySort';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
@@ -80,29 +81,57 @@ export function createSharedLibrary(dir:string,resolve:(url:string,projectId:str
     const names=(await fs.readdir(indexDir)).filter(name=>/^shared_[a-f0-9]{64}\.json$/.test(name));
     const assets=await Promise.all(names.map(name=>read(name.slice(0,-5))));
     const entries=assets.filter((asset):asset is SharedAsset=>!!asset);
-    return (await Promise.all(entries.map(async asset=>{
+    return sortAssets(await Promise.all(entries.map(async asset=>{
       const file=localPath(asset);
       if(file&&!(await fs.lstat(file).catch(()=>null))?.isFile())return {...asset,available:false};
       return asset;
-    }))).sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)));
+    })));
   };
   const update=async(id:string,patch:Pick<SharedAsset,'name'|'role'|'tags'>)=>lock(id,async()=>{
     const asset=await read(id);if(!asset)return null;
     const next={...asset,...patch,catalogOverride:true};await write(next);return next;
   });
-  const remove=async(id:string)=>lock(id,async()=>{
-    const asset=await read(id);
-    if(!asset)return false;
-    const file=localPath(asset);
-    // A catalog refresh must not recreate a master from its original project.
-    const marker=fileFor(id)+'.removed';
-    await fs.writeFile(marker,'removed',{flag:'wx'});
-    try {
-      if(file)await fs.unlink(file).catch(e=>{if(e.code!=='ENOENT')throw e;});
-      await fs.unlink(fileFor(id));
-    }catch(error){await fs.unlink(marker).catch(()=>{});throw error;}
-    return true;
-  });
+  // Keep all affected master locks until the project catalog and its history
+  // have committed. Renames are reversible if any file or write fails.
+  const removeWithProject=async(ids:string[],files:string[],commit:()=>Promise<void>)=>{
+    const ordered=[...new Set(ids)].sort();
+    const staged=new Map<string,string>();
+    const markers:string[]=[];
+    const stage=async(file:string)=>{
+      if(staged.has(file))return;
+      const stat=await fs.lstat(file).catch(error=>{if(error.code!=='ENOENT')throw error;return null;});
+      if(!stat)return;
+      if(!stat.isFile()||stat.isSymbolicLink())throw new Error('Expected regular library file');
+      const temporary=path.join(path.dirname(file),'.deleted-'+randomUUID());
+      await fs.rename(file,temporary);
+      staged.set(file,temporary);
+    };
+    const run=async(i:number):Promise<{removed:number;cleanupPending:boolean}>=>{
+      if(i<ordered.length)return lock(ordered[i],()=>run(i+1));
+      try {
+        for(const id of ordered){
+          const master=await read(id);
+          if(!master)continue;
+          const marker=fileFor(id)+'.removed';
+          await fs.writeFile(marker,'removed',{flag:'wx'});
+          markers.push(marker);
+          const file=localPath(master);
+          if(file)await stage(file);
+          await stage(fileFor(id));
+        }
+        for(const file of files)await stage(file);
+        await commit();
+      }catch(error){
+        for(const [file,temp] of [...staged].reverse())await fs.rename(temp,file);
+        for(const marker of markers)await fs.unlink(marker);
+        throw error;
+      }
+      const results=await Promise.allSettled([...staged.values()].map(file=>fs.unlink(file)));
+      return {removed:markers.length,cleanupPending:results.some(r=>r.status==='rejected')};
+    };
+    return run(0);
+  };
+  const remove=async(id:string)=>(await removeWithProject([id],[],async()=>{})).removed>0;
   const purge=async(id:string):Promise<{removed:boolean;freedBytes:number}>=>lock(id,async()=>{
     const asset=await read(id);
     if(!asset)return {removed:false,freedBytes:0};
@@ -129,5 +158,5 @@ export function createSharedLibrary(dir:string,resolve:(url:string,projectId:str
     await fs.unlink(full).catch((e:any)=>{if(e.code!=='ENOENT')throw e;});
     return stat.size;
   };
-  return {sync,list,read,localPath,link,mediaDir,update,remove,purge,listMediaFiles,purgeOrphanFile};
+  return {sync,list,read,localPath,link,mediaDir,update,remove,removeWithProject,purge,listMediaFiles,purgeOrphanFile};
 }

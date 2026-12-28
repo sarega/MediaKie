@@ -1,7 +1,7 @@
 {
   "name": "kai-media-studio",
   "private": true,
-  "version": "2.61.1",
+  "version": "2.61.2",
   "type": "module",
   "scripts": {
     "dev": "tsx watch --clear-screen=false --exclude 'data/**' --exclude 'dist/**' server.ts",
@@ -40,6 +40,7 @@
     "desktop:build": "npm run desktop:prepare && tauri build",
     "desktop:test": "node --import tsx scripts/desktop/check.ts && cargo test --manifest-path src-tauri/Cargo.toml --locked && node scripts/desktop/accept.mjs",
     "desktop:windows": "powershell.exe -NoProfile -File scripts/desktop/windows.ps1",
+    "desktop:keys": "node scripts/desktop/check-library-keys.mjs",
     "desktop:scrub": "node scripts/desktop/baseline.mjs --scrub",
     "desktop:benchmark": "npm run build && node scripts/desktop/baseline.mjs"
   },

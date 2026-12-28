@@ -1,3 +1,9 @@
+import {MediaSourcePicker} from './MediaSourcePicker';
+import {libraryDateLabel, assetFilename as filename, inProject, matchesAsset, sortAssets} from '../models/librarySort';
+import {useLibraryRevision} from '../lib/libraryEvents';
+import {confirmLibraryDelete, deleteLibraryAssets, deletionStatus} from '../ui/libraryDelete';
+import {AssetPreviewModal} from './AssetPreviewModal';
+import {isDeleteKey, isWritableText} from '../models/workspaceNavigation';
 import {gapTarget,fitLibraryGap} from '../models/gapPlacement';
 import {AuditionPanel,StackDialog} from './AuditionPanel';
 import {chooseTakes,keep,markTake,sourceLabel,stackTracks,swapPicture,unstackTracks,type Choice,type Mark,type Timing} from '../models/audition';
@@ -112,6 +118,7 @@ import {
   MoreHorizontal,
   Maximize2,
   Minimize2,
+  Minus,
   Move,
   Music,
   Palette,
@@ -195,7 +202,15 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     return()=>{window.removeEventListener('pointerdown',onPointerDown);window.removeEventListener('keydown',onKeyDown);};
   },[outputOpen,moreOpen]);
   const [binScope,setBinScope]=useState<'session'|'project'|'shared'>('session');
-  const [binView,setBinView]=useState<'grid'|'list'>(()=>{try{return localStorage.getItem('mediakie-editor-bin-view')==='list'?'list':'grid';}catch{return 'grid';}});
+  const [binView,setBinView]=useState<'grid'|'list'|'large'>(()=>{
+    try{const view=localStorage.getItem('mediakie-editor-bin-view');return view==='list'||view==='large'?view:'grid';}catch{return 'grid';}
+  });
+  const nextBinView=binView==='grid'?'large':binView==='large'?'list':'grid';
+  const binGrid=binView==='grid'?'grid grid-cols-2 content-start gap-2':'space-y-2';
+  const binScroll=useRef<HTMLDivElement>(null);
+  const libraryRevision=useLibraryRevision();
+  const [browseTimeline,setBrowseTimeline]=useState(false);
+  const [inspectSource,setInspectSource]=useState(false);
   const [sharedAssets,setSharedAssets]=useState<SharedAsset[]>([]);
   const [sharedLoading,setSharedLoading]=useState(false);
   const [sharedError,setSharedError]=useState('');
@@ -204,8 +219,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const binFolderRef=useRef<HTMLInputElement>(null);
   const [query,setQuery] = useState('');
   const [sourceFilter,setSourceFilter]=useState('all');
-  const [sort,setSort]=useState('newest');
-  const filename=(asset:ProductionAsset)=>asset.url.split(/[?#]/)[0].split('/').at(-1)||asset.name;
+  const [sort,setSort]=useState<'newest'|'oldest'|'filename'>('newest');
   const [kind,setKind] = useState<AssetKind|'all'>('all');
 
   const [libraryPreview,setLibraryPreview]=useState<ProductionAsset|null>(null);
@@ -508,26 +522,28 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const [analyzing,setAnalyzing]=useState(false);
   const sceneRequest=useRef<AbortController|null>(null);
 
-  const loadSharedCatalog = async () => {
+  const sharedPreview=!!libraryPreview&&'originProjectId' in libraryPreview;
+  useEffect(() => {
+    if (!editorActive || !(binScope==='shared'||sharedPreview))return;
+    const controller=new AbortController();
     setSharedLoading(true);
     setSharedError('');
-    try {
-      const response = await fetch('/api/shared-library');
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.error || 'Unable to load Shared Library');
-      setSharedAssets(Array.isArray(body.assets) ? body.assets : []);
-    } catch (error: any) {
-      setSharedError(error.message || 'Unable to load Shared Library');
-    } finally {
-      setSharedLoading(false);
-    }
-  };
+    void fetch('/api/shared-library',{signal:controller.signal}).then(async response=>{
+      const body=await response.json();
+      if(!response.ok)throw Error(body.error||'Unable to load Shared Library');
+      if(!controller.signal.aborted)setSharedAssets(Array.isArray(body.assets)?body.assets:[]);
+    }).catch(error=>{
+      if(!controller.signal.aborted)setSharedError(error.message||'Unable to load Shared Library');
+    }).finally(()=>{if(!controller.signal.aborted)setSharedLoading(false);});
+    return ()=>controller.abort();
+  },[projectId,editorActive,binScope==='shared'||sharedPreview,libraryRevision]);
 
-  useEffect(() => {
-    if (binScope === 'shared' && sharedAssets.length === 0 && !sharedLoading) {
-      void loadSharedCatalog();
-    }
-  }, [binScope]);
+  useEffect(()=>{
+    if(!libraryPreview){setInspectSource(false);return;}
+    const current=(sharedPreview?sharedAssets:assets).find(a=>a.id===libraryPreview.id);
+    if(!current){setLibraryPreview(null);setPreviewMode('timeline');}
+    else if(current!==libraryPreview)setLibraryPreview(current);
+  },[assets,sharedAssets,libraryPreview,sharedPreview]);
 
   const attachSharedAsset = async (shared: SharedAsset): Promise<ProductionAsset | null> => {
     const existing = assets.find(
@@ -803,7 +819,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     }
   };
 
-  const sessionIds = new Set(sequence.binAssetIds ?? assets.map(a=>a.id));
+  const sessionIds:Set<string> = React.useMemo(()=>new Set(sequence.binAssetIds ?? assets.map(a=>a.id)),[sequence.binAssetIds,assets]);
   const pendingImports = useRef(new Set<string>());
   useEffect(()=>{
     if(!pendingImports.current.size)return;
@@ -1030,15 +1046,17 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     <dt className="text-neutral-500">Format</dt><dd className="text-right">{[source.mimeType?.split('/').at(-1)||inspected.url.split('?')[0].match(/\.([a-z0-9]+)$/i)?.[1],source.codec].filter(Boolean).join(' · ')||'—'}</dd>
     <dt className="text-neutral-500">Duration</dt><dd className="text-right font-mono">{source.duration!=null?`${source.duration.toFixed(2)} s`:'—'}</dd>
   </dl>;
-  const attachedGlobalIds = new Set(assets.map(a=>a.globalAssetId||a.id));
-  const folderTags=[...new Set(assets.flatMap(a=>a.tags.filter(t=>t.startsWith('folder:'))))].sort();
-  const matches = assets.filter(asset=>(binScope!=='session'||sessionIds.has(asset.id)) && (binScope!=='session'||assetMatchesSceneCategory(asset,sceneBinCategory)) && (kind==='all'||asset.kind===kind) &&
-    (sourceFilter==='all'||(sourceFilter==='generated'&&asset.source==='generated')||(sourceFilter==='imported'&&asset.source==='imported')||(sourceFilter.startsWith('folder:')&&asset.tags.includes(sourceFilter))) &&
-    [asset.name,asset.modelName,filename(asset),asset.kind,asset.source,...asset.tags].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
-    .sort((a,b)=>sort==='filename'?filename(a).localeCompare(filename(b),undefined,{numeric:true}):sort==='oldest'?a.createdAt.localeCompare(b.createdAt):b.createdAt.localeCompare(a.createdAt));
-  const sharedMatches = sharedAssets.filter(asset=>asset.available && (kind==='all'||asset.kind===kind) &&
-    [asset.name,asset.modelName,filename(asset),asset.kind,asset.originProjectName,...asset.tags].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
-    .sort((a,b)=>sort==='filename'?filename(a).localeCompare(filename(b),undefined,{numeric:true}):sort==='oldest'?a.createdAt.localeCompare(b.createdAt):b.createdAt.localeCompare(a.createdAt));
+  const attachedGlobalIds=React.useMemo(()=>new Set(assets.map(a=>a.globalAssetId||a.id)),[assets]);
+  const folderTags=React.useMemo(()=>[...new Set(assets.flatMap(a=>a.tags.filter(t=>t.startsWith('folder:'))))].sort(),[assets]);
+  const matches=React.useMemo(()=>{
+    const byLog=new Map(logs.map(l=>[l.id,l]));
+    return sortAssets(assets.filter(asset=>(binScope!=='session'||sessionIds.has(asset.id)&&assetMatchesSceneCategory(asset,sceneBinCategory)) &&
+      (kind==='all'||asset.kind===kind) && (sourceFilter==='all'||asset.source===sourceFilter||sourceFilter.startsWith('folder:')&&asset.tags.includes(sourceFilter)) &&
+      matchesAsset(asset,query,byLog.get(asset.generationLogId||''))),sort,byLog);
+  },[logs,assets,binScope,sessionIds,sceneBinCategory,kind,sourceFilter,query,sort]);
+  const sharedMatches=React.useMemo(()=>sortAssets(sharedAssets.filter(asset=>asset.available&&(kind==='all'||asset.kind===kind)&&matchesAsset(asset,query)),sort),[sharedAssets,kind,query,sort]);
+  const firstBinId=(binScope==='shared'?sharedMatches:matches)[0]?.id;
+  useLayoutEffect(()=>{if(binScroll.current)binScroll.current.scrollTop=0;},[firstBinId,binScope,sceneBinCategory,query,sort,kind,sourceFilter]);
   const outputDuration = timelineTotalDuration(playback);
   const editEnd=React.useMemo(()=>sequence.session?Math.max(outputDuration,seconds(sceneEnd(sequence))):outputDuration,[sequence,outputDuration]);
   const duration = shooting?Math.max(editEnd,plan.durationFrames/plan.fps):editEnd;
@@ -2693,6 +2711,37 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       else await addAt(attached, beforeId, audioTrack, audioOffset);
     }
   };
+  const localSource=libraryPreview&&sharedPreview?assets.find(a=>a.globalAssetId===libraryPreview.id||
+    ((libraryPreview as SharedAsset).originProjectId===projectId&&a.id===(libraryPreview as SharedAsset).originAssetId)):libraryPreview;
+  const addSource=()=>{
+    if(!libraryPreview)return;
+    setInspectSource(false);
+    if(shooting)refs.fromBin((sharedPreview?'shared:':'')+libraryPreview.id);
+    else if(sharedPreview)void addSharedAt(libraryPreview as SharedAsset);
+    else void addAt(libraryPreview);
+  };
+  const deleteSource=async(asset:ProductionAsset)=>{
+    if(binBusy||!onAssetsChanged)return;
+    const shared='originProjectId' in asset;
+    const from=shared?'shared':'project';
+    const scope=await confirmLibraryDelete(from,[asset.name]);
+    if(!scope)return;
+    const token=generation.current;
+    setBinBusy(true);
+    try{
+      const saved=await onFlushSave?.();
+      if(token!==generation.current)return;
+      if(onFlushSave&&!saved)throw Error('Save the timeline before deleting media.');
+      const next=await deleteLibraryAssets(projectId,from,[asset.id],scope,saved,shared?[asset as SharedAsset]:[]);
+      if(token!==generation.current)return;
+      onHistoryChanged?.(next.logs,next.changedLogIds);
+      onAssetsChanged(next);
+      if(shared)setSharedAssets(items=>items.filter(item=>item.id!==asset.id));
+      setLibraryPreview(null);setPreviewMode('timeline');setEditNotice(deletionStatus(next));
+    }catch(error:any){
+      setPreviewError(error.message||'Unable to delete this asset.');
+    }finally{setBinBusy(false);}
+  };
   const drop=(event:React.DragEvent,beforeId?:string,audioTrack=0,toOverlay=false,overlayTrack=0)=>{
     event.preventDefault();event.stopPropagation();
     const dropOffset = timelineCanvas.current ? Math.max(0, Math.round(((event.clientX - timelineCanvas.current.getBoundingClientRect().left) / zoom) * sequence.fps) / sequence.fps) : playhead;
@@ -3626,6 +3675,11 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   useLayoutEffect(()=>{
     shortcutHandler.current=(event)=>{
       const target=event.target instanceof Element?event.target:document.activeElement;
+      // A source preview may cover a previous timeline selection. Delete must
+      // never navigate away or remove that hidden clip, even over its prompt.
+      if(shortcutsActive && libraryPreview && !event.isComposing && isDeleteKey(event) && !isWritableText(target)){
+        event.preventDefault();event.stopPropagation();return;
+      }
       const isEditableText=Boolean(target?.closest('textarea,input:not([type="range"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]),[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="combobox"],[role="dialog"]'));
       const isSelect=Boolean(target?.closest('select'));
       if(!shortcutsActive||event.defaultPrevented||event.isComposing||event.key==='Process'||event.keyCode===229||
@@ -3643,6 +3697,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       if(event.key==='Escape'){clearSelection();return;}
       const command=editorShortcut(event,shortcuts);
       if(!command||command==='duplicateRegion')return;
+      if(libraryPreview&&command==='remove'){event.preventDefault();event.stopPropagation();return;}
       const nudging=command.startsWith('nudge');
       if(shooting&&(nudging||['toggleClip','matchFrame','previousCut','nextCut','link','unlink'].includes(command)))return;
       if((nudging||command==='previousCut'||command==='nextCut')&&target?.closest('input[type="range"]:not([aria-label="Timeline playhead"]),[role="slider"],[role="separator"]'))return;
@@ -3856,6 +3911,20 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   );
 
   return <div ref={editorRoot} tabIndex={0} aria-label="Video editing workspace" className="flex min-h-0 flex-1 min-w-0 flex-col gap-2 outline-none">
+    {browseTimeline&&editorActive&&<MediaSourcePicker projectId={projectId} title="Add media to timeline" kind="timeline"
+      onClose={()=>setBrowseTimeline(false)}
+      onChoose={(_,asset)=>{
+        if(!asset)return;
+        setBrowseTimeline(false);
+        if('originProjectId' in asset)void addSharedAt(asset as SharedAsset);
+        else void addAt(asset);
+      }}/>}
+    {inspectSource&&libraryPreview&&<AssetPreviewModal projectId={projectId} asset={libraryPreview} assets={sharedPreview?sharedMatches:matches}
+      onSelectAsset={asset=>{matchTime.current=undefined;setLibraryPreview(asset);setPreviewError('');}} onClose={()=>setInspectSource(false)}
+      originLabel={sharedPreview?(libraryPreview as SharedAsset).originProjectName:'This project'}
+      renderActions={()=><button type="button" className={button} disabled={binBusy} onClick={addSource}>
+        <Plus size={15}/>{shooting?'Add reference':'Add to timeline'}
+      </button>}/>}
     {!previewFullscreen&&(headerSlot ? createPortal(headerControls, headerSlot) : (
       <div ref={editorToolbar} className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 rounded-lg border border-neutral-800/80 bg-neutral-900/50 px-2 py-1 text-xs">
         {headerControls}
@@ -3932,21 +4001,28 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     {!previewFullscreen&&libraryOpen&&<aside id={`sequence-library-${projectId}`} data-testid="editor-library-panel"
       onDragOver={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault();}}
       onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault();void importFilesToBin(e.dataTransfer.files);}}}
-      className="flex min-h-0 min-w-0 shrink-0 flex-col gap-2 overflow-hidden rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-2.5" style={panelLayout.stacked?{maxHeight:260}:{width:panelLayout.libraryWidth}}>
+      className="flex min-h-0 min-w-0 shrink-0 flex-col gap-2 overflow-x-hidden overflow-y-auto rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-2.5" style={panelLayout.stacked?{maxHeight:300}:{width:panelLayout.libraryWidth}}>
       <div className="flex items-center justify-between gap-1.5">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-300">{shooting&&binScope==='session'?'Scene Bin':'Project Library'}</h3>
+        <h3 className="min-w-0 text-xs font-semibold uppercase tracking-wide text-neutral-300">
+          {shooting?(binScope==='session'?'Scene Bin':'Project Library'):
+            <button type="button" aria-label="Browse timeline assets" title="Browse all media and add to timeline"
+              className="inline-flex min-h-7 max-w-full items-center gap-1 rounded-md px-1 text-violet-200 hover:bg-violet-500/15"
+              disabled={binBusy} onClick={()=>{stopSessionPlayback();sourceVideoRef.current?.pause();setBrowseTimeline(true);}}>
+              <Maximize2 size={14} className="shrink-0"/><span className="truncate">{panelLayout.libraryWidth<250?'Library':'Project Library'}</span>
+            </button>}
+        </h3>
         <div className="flex items-center gap-1">
           <input ref={binUploadRef} type="file" multiple accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.webm,.mp3,.wav,.ogg,.flac,.m4a" className="hidden" onChange={e=>void importFilesToBin(e.target.files)}/>
           <input ref={binFolderRef} type="file" multiple {...({webkitdirectory:'',directory:''} as React.InputHTMLAttributes<HTMLInputElement>)} className="hidden" onChange={e=>void importFilesToBin(e.target.files)}/>
-          <button type="button" disabled={binBusy} title="Import files from Finder" onClick={()=>binUploadRef.current?.click()} className="inline-flex items-center gap-1 rounded-md bg-violet-600/20 px-2 py-1 text-[11px] font-medium text-violet-200 hover:bg-violet-600/35 disabled:opacity-40"><Upload size={11}/>Import</button>
+          <button type="button" disabled={binBusy} aria-label="Import files from Finder" title="Import files from Finder" onClick={()=>binUploadRef.current?.click()} className="inline-flex items-center gap-1 rounded-md bg-violet-600/20 px-2 py-1 text-[11px] font-medium text-violet-200 hover:bg-violet-600/35 disabled:opacity-40"><Upload size={13}/>{panelLayout.libraryWidth>=245&&"Import"}</button>
           <button type="button" disabled={binBusy} aria-label="Import folder" title="Import external folder of media" onClick={()=>binFolderRef.current?.click()} className="inline-flex items-center gap-1 rounded-md border border-neutral-700/80 bg-neutral-800/70 px-1.5 py-1 text-[11px] font-medium text-neutral-200 hover:bg-neutral-800 disabled:opacity-40"><FolderOpen size={11}/></button>
-          <button type="button" title={binView==='grid'?'Switch to list view':'Switch to grid view'} aria-label="Toggle bin view" onClick={()=>{const next=binView==='grid'?'list':'grid';setBinView(next);try{localStorage.setItem('mediakie-editor-bin-view',next);}catch{}}} className={iconBtn}>
-            {binView==='grid'?<List size={13}/>:<LayoutGrid size={13}/>}
+          <button type="button" title={nextBinView==='large'?'Show large thumbnails':'Switch to '+nextBinView+' view'} aria-label="Toggle bin view" onClick={()=>{const next=nextBinView;setBinView(next);try{localStorage.setItem('mediakie-editor-bin-view',next);}catch{}}} className={iconBtn}>
+            {nextBinView==='large'?<Maximize2 size={13}/>:nextBinView==='list'?<List size={13}/>:<LayoutGrid size={13}/>}
           </button>
         </div>
       </div>
 
-      {/* 2-Scope Switcher: Project vs Shared (NO <nav> tag inside editOnly) */}
+      {/* Session, Project and Shared bins */}
       <div role="group" aria-label="Library scope in bin" className="grid grid-cols-3 rounded-lg border border-neutral-800 bg-neutral-950/80 p-0.5 text-[11px]">
         <button type="button" aria-pressed={binScope==='session'} onClick={()=>setBinScope('session')} className={`rounded-md py-1 font-medium transition-colors ${binScope==='session'?'bg-violet-600 text-white':'text-neutral-400 hover:text-neutral-200'}`}>{shooting?'Scene':'Session'}</button>
         <button type="button" aria-pressed={binScope==='project'} onClick={()=>setBinScope('project')} className={`rounded-md py-1 font-medium transition-colors ${binScope==='project'?'bg-violet-600 text-white':'text-neutral-400 hover:text-neutral-200'}`}>Project ({assets.length})</button>
@@ -3963,13 +4039,13 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       <div className="flex shrink-0 flex-wrap gap-1">
         <div className="relative min-w-0 flex-1 basis-full">
           <Search size={12} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-neutral-500"/>
-          <input className={`${field} w-full pl-7`} aria-label="Search project library" placeholder="Search media…" value={query} onChange={event=>setQuery(event.target.value)}/>
+          <input className={`${field} w-full pl-7`} aria-label="Search project library" type="search" placeholder="Name, prompt, file, tag…" value={query} onChange={event=>setQuery(event.target.value)}/>
         </div>
-        <select className={`${field} min-w-0 max-w-full flex-1`} aria-label="Sort Project Library" value={sort} onChange={e=>setSort(e.target.value)}><option value="newest">Newest</option><option value="oldest">Oldest</option><option value="filename">Name A–Z</option></select>
-        <select className={`${field} min-w-0 max-w-full flex-1`} aria-label="Filter library media" value={kind} onChange={event=>setKind(event.target.value as typeof kind)}>
+        <select className={`${field} min-w-0 max-w-full flex-[1.08] px-1!`} aria-label="Sort Project Library" value={sort} onChange={e=>setSort(e.target.value as typeof sort)}><option value="newest">Newest</option><option value="oldest">Oldest</option><option value="filename">Name A–Z</option></select>
+        <select className={`${field} min-w-0 max-w-full flex-[0.88] px-1!`} aria-label="Filter library media" value={kind} onChange={event=>setKind(event.target.value as typeof kind)}>
           <option value="all">All</option><option value="video">Video</option><option value="image">Image</option><option value="audio">Audio</option>
         </select>
-        {binScope!=='shared'&&<select className={`${field} min-w-0 max-w-full flex-1`} aria-label="Filter library source" value={sourceFilter} onChange={e=>setSourceFilter(e.target.value)}>
+        {binScope!=='shared'&&<select className={`${field} min-w-0 max-w-full flex-[1.16] px-1!`} aria-label="Filter library source" value={sourceFilter} onChange={e=>setSourceFilter(e.target.value)}>
           <option value="all">All sources</option>
           <option value="generated">Generated</option>
           <option value="imported">Imported</option>
@@ -3978,22 +4054,23 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       </div>
 
       {binScope!=='shared' ? (
-        <div className="studio-scroll min-h-16 flex-1 overflow-y-auto pr-0.5">
-        <ul className={binView==='grid'?'grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] content-start gap-2':'space-y-1.5'}>
+        <div ref={binScroll} className="studio-scroll min-h-16 flex-1 overflow-y-auto pr-0.5">
+        <ul className={binGrid}>
           {matches.map(asset=>{
             const isPreviewing = libraryPreview?.id===asset.id;
             const inTimeline = timelineAssetIds.has(asset.id);
-            if (binView==='grid') {
+            if (binView!=='list') {
               return <li key={asset.id} draggable onDragStart={e=>e.dataTransfer.setData('application/x-mediakie-asset',asset.id)} className={`group relative flex min-w-0 flex-col overflow-hidden rounded-lg border bg-neutral-950/90 transition-colors ${isPreviewing?'border-violet-400 ring-1 ring-violet-400/50':'border-neutral-800 hover:border-neutral-600'}`}>
                 <button type="button" aria-label={`Preview ${asset.name}`} className="relative block w-full text-left" onClick={()=>{player.current?.pause();matchTime.current=undefined;setLibraryPreview(asset);setPreviewError('');}}>
-                  <MediaThumbnail alt="" url={asset.url} type={asset.kind} duration={asset.metadata.duration} className="aspect-video w-full"/>
+                  <MediaThumbnail alt="" url={asset.url} type={asset.kind} duration={asset.metadata.duration} className="aspect-video w-full [&_img]:object-contain [&_video]:object-contain"/>
                   {inTimeline&&<span data-testid="bin-in-timeline-badge" className="pointer-events-none absolute left-1 top-1 rounded bg-emerald-950/90 px-1 py-0.5 text-[9px] font-medium text-emerald-300 ring-1 ring-emerald-500/40">In timeline</span>}
                 </button>
                 <p className="line-clamp-2 break-words px-1.5 pt-1.5 text-[11px] text-neutral-200" title={[asset.name,asset.modelName].filter(Boolean).join(' · ')}>{asset.name}</p>
+                {binView==='large'&&<p className="truncate px-1.5 pt-1 text-[11px] capitalize tabular-nums text-neutral-400">{asset.kind} · {libraryDateLabel(asset.createdAt)}</p>}
                 <div className="mt-auto flex items-center justify-end gap-1 p-1.5">
                   <button type="button" className="grid h-6 w-6 shrink-0 place-items-center rounded bg-violet-600/25 text-violet-200 hover:bg-violet-600 hover:text-white" title={shooting?"New reference at playhead":"Add to timeline"} aria-label={`Add ${asset.name} to ${shooting?"references":"timeline"}`} onClick={()=>shooting?refs.fromBin(asset.id):void addAt(asset)}><Plus size={12}/></button>
                   <RevealInFinder compact url={asset.url} projectId={projectId} className="grid h-6 w-6 shrink-0 place-items-center rounded border border-neutral-800 text-[11px] text-neutral-400 hover:bg-neutral-800 hover:text-white"/>
-                <button type="button" data-testid="bin-remove-asset" disabled={binBusy} title={sessionIds.has(asset.id)?'Remove from session bin only':'Add to session bin'} aria-label={(sessionIds.has(asset.id)?'Remove from session bin ':'Add to session bin ')+asset.name} onClick={()=>toggleSessionAsset(asset)} className={iconBtn}>{sessionIds.has(asset.id)?<Trash2 size={14}/>:<Plus size={14}/>}</button>
+                <button type="button" data-testid="bin-remove-asset" disabled={binBusy} title={sessionIds.has(asset.id)?'Remove from session bin only':'Add to session bin'} aria-label={(sessionIds.has(asset.id)?'Remove from session bin ':'Add to session bin ')+asset.name} onClick={()=>toggleSessionAsset(asset)} className={iconBtn}>{sessionIds.has(asset.id)?<Minus size={14}/>:<Plus size={14}/>}</button>
                 </div>
               </li>;
             }
@@ -4008,7 +4085,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
               <div className="flex shrink-0 items-center gap-1">
                 <button type="button" className={iconBtn} title={shooting?"New reference at playhead":"Add to timeline"} aria-label={`Add ${asset.name} to ${shooting?"references":"timeline"}`} onClick={()=>shooting?refs.fromBin(asset.id):void addAt(asset)}><Plus size={13}/></button>
                 <RevealInFinder compact url={asset.url} projectId={projectId} className={iconBtn}/>
-                <button type="button" data-testid="bin-remove-asset" disabled={binBusy} title={sessionIds.has(asset.id)?'Remove from session bin only':'Add to session bin'} aria-label={(sessionIds.has(asset.id)?'Remove from session bin ':'Add to session bin ')+asset.name} onClick={()=>toggleSessionAsset(asset)} className={iconBtn}>{sessionIds.has(asset.id)?<Trash2 size={14}/>:<Plus size={14}/>}</button>
+                <button type="button" data-testid="bin-remove-asset" disabled={binBusy} title={sessionIds.has(asset.id)?'Remove from session bin only':'Add to session bin'} aria-label={(sessionIds.has(asset.id)?'Remove from session bin ':'Add to session bin ')+asset.name} onClick={()=>toggleSessionAsset(asset)} className={iconBtn}>{sessionIds.has(asset.id)?<Minus size={14}/>:<Plus size={14}/>}</button>
               </div>
             </li>;
           })}
@@ -4021,19 +4098,20 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           {sharedLoading ? (
             <p className="p-3 text-center text-xs text-neutral-400">Loading Shared Library…</p>
           ) : (
-            <div className="studio-scroll min-h-0 flex-1 overflow-y-auto pr-0.5">
-            <ul className={binView==='grid'?'grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] content-start gap-2':'space-y-1.5'}>
+            <div ref={binScroll} className="studio-scroll min-h-0 flex-1 overflow-y-auto pr-0.5">
+            <ul className={binGrid}>
               {sharedMatches.map(asset=>{
-                const inProj = attachedGlobalIds.has(asset.id) || asset.originProjectId===projectId;
+                const inProj = inProject(asset,projectId,attachedGlobalIds);
                 return <li key={asset.id} draggable onDragStart={e=>e.dataTransfer.setData('application/x-mediakie-shared-asset',asset.id)} className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-neutral-800 bg-neutral-950/90 hover:border-neutral-600">
                   <button type="button" aria-label={`Preview ${asset.name}`} className="relative block w-full text-left" onClick={()=>{player.current?.pause();matchTime.current=undefined;setLibraryPreview(asset);setPreviewError('');}}>
-                    <MediaThumbnail alt="" url={asset.url} type={asset.kind} duration={asset.metadata?.duration} className="aspect-video w-full"/>
+                    <MediaThumbnail alt="" url={asset.url} type={asset.kind} duration={asset.metadata?.duration} className="aspect-video w-full [&_img]:object-contain [&_video]:object-contain"/>
                     {inProj&&<span className="absolute right-1 top-1 rounded bg-emerald-950/85 px-1 py-0.5 text-[9px] text-emerald-200"><Check size={9} className="inline"/> In</span>}
                   </button>
                   <div className="flex items-center gap-1 p-1.5">
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-[11px] text-neutral-200" title={asset.name}>{asset.name}</p>
-                      <p className="truncate text-[10px] text-neutral-500">{asset.originProjectName}</p>
+                      <p className="truncate text-[10px] text-neutral-400">{asset.originProjectName}</p>
+                      {binView!=='grid'&&<p className="truncate text-[10px] capitalize tabular-nums text-neutral-400">{asset.kind} · {libraryDateLabel(asset.createdAt)}</p>}
                     </div>
                     <RevealInFinder compact url={asset.url} projectId={projectId} className="grid h-6 w-6 shrink-0 place-items-center rounded border border-neutral-800 text-[11px] text-neutral-400 hover:bg-neutral-800 hover:text-white" />
                     <button type="button" disabled={binBusy} className="grid h-6 w-6 shrink-0 place-items-center rounded bg-violet-600/25 text-violet-200 hover:bg-violet-600 hover:text-white disabled:opacity-40" title={shooting?"Attach & create reference":"Attach & add to timeline"} aria-label={`Add ${asset.name} to ${shooting?"references":"timeline"}`} onClick={()=>shooting?refs.fromBin("shared:"+asset.id):void addSharedAt(asset)}><Plus size={12}/></button>
@@ -4105,7 +4183,11 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
               </div>
             </div>
           )}
-        </div>:libraryPreview?<div className="flex h-full min-h-0 w-full flex-col" data-testid="library-source-preview"><div className="flex items-center justify-between gap-2 bg-neutral-900 px-3 py-1.5 text-xs"><span className="truncate font-medium">Source · {libraryPreview.name}</span><div className="flex items-center gap-1.5">{libraryPreview.kind==='video'&&<button type="button" data-testid="capture-source-frame-btn" disabled={capturingFrame||binBusy} onClick={()=>void captureFrameToSceneBin(libraryPreview.url,sourceVideoRef.current?.currentTime||0,libraryPreview.name)} className="inline-flex items-center gap-1 rounded-md border border-teal-500/50 bg-teal-500/15 px-2 py-1 text-[11px] font-medium text-teal-100 hover:bg-teal-500/30 disabled:opacity-40"><Camera size={12}/>{capturingFrame?'Capturing…':'Capture Frame → Bin'}</button>}<button type="button" className={button} onClick={()=>{setLibraryPreview(null);setPreviewMode('timeline');}}>Back to timeline</button></div></div>{libraryPreview.kind==='image'?<img src={libraryPreview.url} alt={libraryPreview.name} className="min-h-0 w-full flex-1 object-contain"/>:libraryPreview.kind==='audio'?<audio key={libraryPreview.id} src={libraryPreview.url} controls className="m-auto w-full max-w-md"/>:<video ref={sourceVideoRef} onLoadedMetadata={e=>{if(matchTime.current!==undefined){e.currentTarget.currentTime=matchTime.current;matchTime.current=undefined;}}} key={libraryPreview.id} src={libraryPreview.url} controls playsInline preload="metadata" className="min-h-0 w-full flex-1 object-contain" onError={()=>setPreviewError('Cannot play this source. Check that the media file is available.')}/>}</div>:previewMode==='timeline' ? nativeProxy&&!canvasEditMode?<MacMonitor meters={showMixer?meterTick:undefined} scrubbing={scrubbing} mixer={mixer} rendered recipe={nativeProxyRecipe} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={monitorTime} duration={proxyDuration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={finishTransport} fail={fallbackPlayback}/>:native&&!canvasEditMode?<MacMonitor meters={showMixer?meterTick:undefined} scrubbing={scrubbing} mixer={activeTrimPreview?undefined:mixer} gains={liveGains} fullscreen={previewFullscreen} quality={previewQuality} recipe={audioOnly?'[]':activeTrimPreview?.recipe??liveRecipe} titles={audioOnly||activeTrimPreview?undefined:liveTitles} pictureDuration={audioOnly?0:activeTrimPreview?.duration??pictureDuration} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={monitorTime} duration={activeTrimPreview?.duration??duration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={finishTransport} fail={fallbackPlayback}/>:direct&&!canvasEditMode?<DirectMonitor seekRevision={nativeSeekRevision} scrubbing={scrubbing} layers={matched.layers} time={monitorTime} playing={playing} fps={sequence.fps} duration={duration} ratio={sequence.ratio} tick={setPlayhead} end={finishTransport} fail={reason=>{setPlaying(false);setDirectFailure(reason);}}/>:(readyPreview&&!canvasEditMode)?<div className="relative h-full min-h-0 w-full">
+        </div>:libraryPreview?<div className="@container flex h-full min-h-0 w-full flex-col" data-testid="library-source-preview">
+          <div className="flex items-center justify-between gap-1 bg-neutral-900 px-2 py-1.5 text-xs"><span className="truncate font-medium">Source · {libraryPreview.name}</span><div className="flex shrink-0 items-center gap-1.5">
+            <button type="button" className={button} aria-label="Expand source preview" title="Expand and compare assets" onClick={()=>{
+              sourceVideoRef.current?.pause();editorRoot.current?.querySelector<HTMLAudioElement>('[data-testid="library-source-preview"] audio')?.pause();setInspectSource(true);
+            }}><Maximize2 size={14}/></button>{libraryPreview.kind==='video'&&<button type="button" aria-label="Capture Frame → Bin" title="Capture Frame → Bin" data-testid="capture-source-frame-btn" disabled={capturingFrame||binBusy} onClick={()=>void captureFrameToSceneBin(libraryPreview.url,sourceVideoRef.current?.currentTime||0,libraryPreview.name)} className="inline-flex items-center gap-1 rounded-md border border-teal-500/50 bg-teal-500/15 px-2 py-1 text-[11px] font-medium text-teal-100 hover:bg-teal-500/30 disabled:opacity-40"><Camera size={12}/><span className="hidden @[430px]:inline">{capturingFrame?'Capturing…':'Capture Frame → Bin'}</span></button>}<button type="button" className={button} onClick={()=>{setLibraryPreview(null);setPreviewMode('timeline');}}>Back to timeline</button></div></div>{libraryPreview.kind==='image'?<img src={libraryPreview.url} alt={libraryPreview.name} className="min-h-0 w-full flex-1 object-contain"/>:libraryPreview.kind==='audio'?<audio key={libraryPreview.id} src={libraryPreview.url} controls className="m-auto w-full max-w-md"/>:<video ref={sourceVideoRef} onLoadedMetadata={e=>{if(matchTime.current!==undefined){e.currentTarget.currentTime=matchTime.current;matchTime.current=undefined;}}} key={libraryPreview.id} src={libraryPreview.url} controls playsInline preload="metadata" className="min-h-0 w-full flex-1 object-contain" onError={()=>setPreviewError('Cannot play this source. Check that the media file is available.')}/>}</div>:previewMode==='timeline' ? nativeProxy&&!canvasEditMode?<MacMonitor meters={showMixer?meterTick:undefined} scrubbing={scrubbing} mixer={mixer} rendered recipe={nativeProxyRecipe} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={monitorTime} duration={proxyDuration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={finishTransport} fail={fallbackPlayback}/>:native&&!canvasEditMode?<MacMonitor meters={showMixer?meterTick:undefined} scrubbing={scrubbing} mixer={activeTrimPreview?undefined:mixer} gains={liveGains} fullscreen={previewFullscreen} quality={previewQuality} recipe={audioOnly?'[]':activeTrimPreview?.recipe??liveRecipe} titles={audioOnly||activeTrimPreview?undefined:liveTitles} pictureDuration={audioOnly?0:activeTrimPreview?.duration??pictureDuration} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={monitorTime} duration={activeTrimPreview?.duration??duration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={finishTransport} fail={fallbackPlayback}/>:direct&&!canvasEditMode?<DirectMonitor seekRevision={nativeSeekRevision} scrubbing={scrubbing} layers={matched.layers} time={monitorTime} playing={playing} fps={sequence.fps} duration={duration} ratio={sequence.ratio} tick={setPlayhead} end={finishTransport} fail={reason=>{setPlaying(false);setDirectFailure(reason);}}/>:(readyPreview&&!canvasEditMode)?<div className="relative h-full min-h-0 w-full">
           <video key={previewJob.id} ref={player} data-testid="sequence-player" className="h-full min-h-0 w-full object-contain" controls={!previewFullscreen} controlsList="nofullscreen" playsInline preload="auto" src={previewJob.url}
           onLoadedMetadata={event=>{const media=event.currentTarget;
             if(player.current!==media||previewInput.current.signature!==previewSignature){media.pause();return;}
@@ -4416,7 +4498,27 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
 
     {!previewFullscreen&&showInspector&&!panelLayout.stacked&&<EditorPanelDivider label="Resize Clip Inspector" orientation="vertical" direction={-1} value={panelLayout.inspectorWidth} min={editorInspectorMin} max={panelLayout.maxInspector} onChange={value=>{setPanelPrefs(current=>readEditorLayout({...current,inspectorWidth:value,libraryWidth:panelLayout.libraryWidth||current.libraryWidth}));}} onReset={()=>resetPanel('inspectorWidth')}/>}
     {!previewFullscreen&&showInspector&&<div data-testid="editor-inspector-panel" className="min-h-0 min-w-0 shrink-0" style={panelLayout.stacked?{height:Math.min(300,panelLayout.upperHeight)}:{width:panelLayout.inspectorWidth}}>
-      {libraryPreview&&<aside aria-label="Source details" className="studio-scroll h-full min-h-0 space-y-2.5 overflow-y-auto rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3"><h3 className="truncate text-sm font-semibold text-neutral-100">{libraryPreview.name}</h3>{sourceDetails}{promptDetails}<div className="border-t border-neutral-800 pt-2"><button type="button" disabled={binBusy} onClick={()=>{if('originProjectId' in libraryPreview){void attachSharedAsset(libraryPreview as SharedAsset).then(a=>{if(a&&!sessionIds.has(a.id))toggleSessionAsset(a);});}else toggleSessionAsset(libraryPreview);}} className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs font-medium text-red-200 hover:bg-red-500/20 disabled:opacity-40">{sessionIds.has(libraryPreview.id)?<><Trash2 size={12}/>Remove from session bin</>:<><Plus size={12}/>Add to session bin</>}</button>{timelineAssetIds.has(libraryPreview.id)&&<p className="mt-1 text-[11px] text-emerald-300">Timeline clips stay in place.</p>}</div></aside>}
+      {libraryPreview&&<aside aria-label="Source details" className="studio-scroll h-full min-h-0 space-y-2.5 overflow-y-auto rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3">
+        <h3 className="truncate text-sm font-semibold text-neutral-100">{libraryPreview.name}</h3>
+        <p className="text-xs tabular-nums text-neutral-400">{libraryDateLabel(libraryPreview.createdAt)}</p>
+        {sourceDetails}{promptDetails}
+        <div className="space-y-2 border-t border-neutral-800 pt-2">
+          <button type="button" disabled={binBusy} className={button+' w-full justify-center'} onClick={addSource}>
+            <Plus size={13}/>{shooting?'Add reference':'Add to timeline'}
+          </button>
+          <button type="button" disabled={binBusy} onClick={()=>{
+            if(localSource)toggleSessionAsset(localSource);
+            else void attachSharedAsset(libraryPreview as SharedAsset).then(a=>{if(a&&!sessionIds.has(a.id))toggleSessionAsset(a);});
+          }} className={button+' w-full justify-center'}>
+            {localSource&&sessionIds.has(localSource.id)?<><Minus size={12}/>Remove from session bin</>:<><Plus size={12}/>Add to session bin</>}
+          </button>
+          {localSource&&timelineAssetIds.has(localSource.id)&&<p className="text-[11px] text-emerald-300">Timeline clips stay in place.</p>}
+          {onAssetsChanged&&<button type="button" disabled={binBusy||exporting} onClick={()=>void deleteSource(libraryPreview)}
+            className="flex min-h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs font-medium text-red-200 hover:bg-red-500/20 disabled:opacity-40">
+            <Trash2 size={13}/>Delete asset…
+          </button>}
+        </div>
+      </aside>}
       <div className={libraryPreview?'hidden':'h-full min-h-0'}>
       {trial&&selected&&!shooting?<AuditionPanel original={selected} active={trial.candidate} rows={stackRowsForClip}
         frame={Math.round(playhead*sequence.fps)} choice={trial.choice} compare={trial.compare} playing={playing||waitingToPlay} error={trial.error??previewError}

@@ -36,6 +36,78 @@ const makeLog = (id, urls, extra = {}) => ({id, timestamp:new Date().toISOString
 
 try {
   await start();
+  // Mixed queue order, combined trash from either side, and stale writes after restart.
+  const left=(await request('/api/projects',{name:'Current edit'})).body.project;
+  const right=(await request('/api/projects',{name:'Independent edit'})).body.project;
+  const here='/api/projects/'+left.id, elsewhere='/api/projects/'+right.id;
+  const writeLog=async (base,log)=>assert.equal((await request(base+'/history/'+log.id,{log},'PUT')).status,200);
+  const catalog=async base=>(await request(base+'/production')).body;
+  const masters=async ()=>(await request('/api/shared-library')).body.assets;
+  const url=filename=>'/projects/'+left.id+'/library/'+filename+'.png';
+  for(const name of ['one','two','three'])await writeFile(path.join(directory,'data','projects',left.id,'library',name+'.png'),png);
+  const late=makeLog('slow-video',[url('one')],{type:'video',timestamp:'2025-05-31T22:10:00Z',completedAt:'2025-05-31T22:21:00Z'});
+  const fast=makeLog('fast-image',[url('two'),url('three')],{timestamp:'2025-06-01T05:20:00+07:00',durationMs:12000});
+  await writeLog(here,late);await writeLog(here,fast);
+  const group=await masters();
+  assert.equal(group[0].kind,'video','Newest uses the completion instant across time zones');
+  assert.equal(group[1].createdAt,'2025-05-31T22:20:12.000Z');
+  const video=group[0],image=group.find(m=>m.outputIndex===0&&m.kind==='image');
+  const copy=(await request(elsewhere+'/assets/attach-shared',{assetIds:[video.id,image.id]})).body;
+  const snapshot=await catalog(here);
+  await writeLog(elsewhere,makeLog('in-use',[],{sourceMediaUrls:[url('one')]}));
+  const trash=(payload)=>request(here+'/assets/trash',{scope:'both',revision:snapshot.revision,...payload});
+  assert.equal((await trash({sharedAssetIds:[image.id,video.id]})).status,409,'Preflight the entire selection before removing any file');
+  assert.deepEqual(await masters(),group);
+  assert.deepEqual(await catalog(here),snapshot);
+  assert.equal((await request(elsewhere+'/history/in-use',{},'DELETE')).status,200);
+  const deleted=await trash({sharedAssetIds:[video.id]});
+  assert.equal(deleted.status,200,JSON.stringify(deleted.body.error));
+  assert.equal(deleted.body.removedCount,1);assert.equal(deleted.body.sharedRemovedCount,1);
+  assert.equal((await trash({assetIds:[image.originAssetId]})).status,409,'Stale project revision must not remove either copy');
+  const single=await trash({revision:deleted.body.revision,assetIds:[image.originAssetId]});
+  assert.equal(single.status,200);assert.equal(single.body.sharedRemovedCount,1);
+  await assert.rejects(access(path.join(directory,'data','projects',left.id,'library','one.png')));
+  await assert.rejects(access(path.join(directory,'data','shared-library','media',path.basename(video.url))));
+  assert.equal((await fetch(base+url('one'))).status,404);
+  assert.equal((await fetch(base+video.url)).status,404);
+  await stop();await start();
+  await writeLog(here,late);await writeLog(here,fast);
+  assert.deepEqual((await catalog(here)).assets.map(a=>a.url),[url('three')]);
+  assert.deepEqual((await masters()).map(a=>a.originAssetId),[group[2].originAssetId]);
+  assert.deepEqual((await request(here+'/history')).body.logs.map(l=>l.mediaUrls),[[url('three')]]);
+  await writeLog(here,makeLog(fast.id,[url('two')]));
+  assert.deepEqual((await request(here+'/history')).body.logs.map(l=>l.mediaUrls),[[url('three')]],'A late update of only the deleted output must not discard its surviving sibling');
+  assert.deepEqual((await catalog(elsewhere)).assets,copy.assets);
+  for(const item of copy.assets)assert.deepEqual(Buffer.from(await (await fetch(base+item.url)).arrayBuffer()),png);
+  const only=await request(elsewhere+'/assets/trash',{revision:copy.revision,scope:'both',sharedAssetIds:[group[2].id]});
+  assert.equal(only.body.removedCount,0);assert.equal(only.body.sharedRemovedCount,1);
+  assert.equal((await catalog(here)).assets.length,1,'Removing a master never deletes a different project’s original');
+  assert.equal((await masters()).length,0);
+
+  // Both optional one-sided actions keep the other side usable after reload.
+  for(const name of ['shared-only','project-only']){
+    await writeFile(path.join(directory,'data','projects',left.id,'library',name+'.png'),png);
+    await writeLog(here,makeLog(name,[url(name)]));
+  }
+  const originals=await catalog(here);
+  const linked=await masters();
+  const sharedOnly=linked.find(a=>a.generationLogId==='shared-only');
+  const projectOnly=linked.find(a=>a.generationLogId==='project-only');
+  const masterResult=await trash({scope:'shared',revision:originals.revision,sharedAssetIds:[sharedOnly.id]});
+  assert.equal(masterResult.status,200);
+  assert.equal(masterResult.body.removedCount,0);
+  const localResult=await trash({scope:'project',revision:originals.revision,assetIds:[projectOnly.originAssetId]});
+  assert.equal(localResult.status,200);
+  assert.equal(localResult.body.sharedRemovedCount,0);
+  await stop();await start();
+  assert.deepEqual((await masters()).map(a=>a.id),[projectOnly.id]);
+  assert.deepEqual((await catalog(here)).assets.map(a=>a.url).sort(),[url('shared-only'),url('three')]);
+  assert.equal((await fetch(base+url('shared-only'))).status,200);
+  assert.equal((await fetch(base+projectOnly.url)).status,200);
+  assert.equal((await fetch(base+url('project-only'))).status,404);
+  assert.equal((await fetch(base+sharedOnly.url)).status,404);
+  console.log('Completion order, project and shared delete, atomic guards, surviving copies and stale history after restart passed.');
+
   const project = (await request('/api/projects', {name:'Production library fixture'})).body.project;
   const api = `/api/projects/${project.id}`;
   const libraryFile = path.join(directory, 'data','projects',project.id,'production.json');

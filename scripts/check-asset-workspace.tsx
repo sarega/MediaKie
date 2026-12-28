@@ -22,9 +22,14 @@ window.fetch=async(url,options)=>{
   if(path==='/api/project-overview')return Response.json({items:[{id:'b',assets:1,external:1,generations:0,sessions:1}]});
   if(path==='/api/projects/b/consolidate')return Response.json({copied:1});
   if(path==='/api/shared-library')return Response.json({assets:master?[item]:[],warnings:[]});
-  if(path==='/api/shared-library/hero'&&options?.method==='DELETE'){master=false;return Response.json({removed:true});}
-  if(path.endsWith('/production'))return Response.json({schemaVersion:1,revision:1,assets:[{...item,url:'/library/hero.png'}]});
-  if(path.endsWith('/assets/delete-many')){deleted=true;return Response.json({schemaVersion:1,revision:2,assets:[],logs:[]});}
+  if(path.endsWith('/production'))return Response.json({schemaVersion:1,revision:1,assets:deleted?[]:[{...item,id:'project-hero',url:'/library/hero.png'}]});
+  if(path.endsWith('/assets/trash')){
+    const body=JSON.parse(String(options?.body));
+    if(body.scope!=='both')throw Error('Trash did not default to project and Shared');
+    if(body.sharedAssetIds?.[0]==='hero')master=false;
+    if(body.assetIds?.[0]==='project-hero')deleted=true;
+    return Response.json({schemaVersion:1,revision:2,assets:deleted?[]:[{...item,id:'project-hero',url:'/library/hero.png'}],logs:[],changedLogIds:[],removedCount:Number(deleted),sharedRemovedCount:Number(!deleted)});
+  }
   if(new URL(path,window.location.href).pathname==='/api/reveal-file'){shows++;return Response.json({ok:true});}
   if(path==='/api/project-archives')return Response.json({items:stored?[archive]:[]});
   if(path.endsWith('/archive')){stored=true;return Response.json(archive);}

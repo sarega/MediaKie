@@ -1,8 +1,10 @@
-import {workspaceDialog} from '../ui/workspaceDialog';
+import {LibraryFeedback} from '../ui/LibraryFeedback';
+import {notifyLibraryChanged, useLibraryRevision} from '../lib/libraryEvents';
+import {confirmLibraryDelete, deleteLibraryAssets, deletionStatus} from '../ui/libraryDelete';
 import {useHiddenAssets} from '../ui/useHiddenAssets';
 import { SharedLibraryPicker } from './SharedLibraryPicker';
 import type { ResultRemixRole } from '../models/resultRemix';
-import { sortLibrary, librarySortOptions, type LibrarySort } from '../models/librarySort';
+import {libraryDateLabel,  assetDate, matchesAsset, sortAssets, librarySortOptions, type LibrarySort } from '../models/librarySort';
 import { SelectionToggle } from '../ui/ToggleSwitch';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -71,6 +73,8 @@ export function ProductionLibrary({
   const [data, setData] = useState<LibraryData | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [status,setStatus]=useState('');
+  const revision=useLibraryRevision(projectId);
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<LibrarySort>('newest');
   const [kind, setKind] = useState('all');
@@ -98,7 +102,7 @@ export function ProductionLibrary({
   const operation = useRef(false);
   const loadCounter = useRef(0);
   const base = `/api/projects/${encodeURIComponent(projectId)}`;
-  const logSignature = JSON.stringify(logs.map((l) => [l.id, l.status, l.mediaUrl, l.mediaUrls]));
+  const logSignature = JSON.stringify(logs.map((l) => [l.id, l.status, l.completedAt, l.mediaUrl, l.mediaUrls]));
 
   const request = async (route: string, options?: RequestInit) => {
     const response = await fetch(base + route, options);
@@ -113,6 +117,9 @@ export function ProductionLibrary({
       const next = await request('/production');
       if (mounted.current && token === loadCounter.current) {
         setData(next);
+        const current=new Set(next.assets.map((a:ProductionAsset)=>a.id));
+        setSelected(ids=>ids.filter(id=>current.has(id)));
+        setDetail(asset=>asset&&current.has(asset.id)?asset:null);
         setError('');
       }
     } catch (e: any) {
@@ -128,16 +135,18 @@ export function ProductionLibrary({
   }, []);
   useEffect(() => {
     if (!operation.current) void load();
-  }, [logSignature]);
+  }, [logSignature, revision]);
 
   const mutate = async (task: () => Promise<LibraryData>) => {
     if (operation.current) return false;
     operation.current = true;
+    setStatus('');
     setBusy(true);
     setError('');
     ++loadCounter.current;
     try {
       const next = await task();
+      notifyLibraryChanged(projectId);
       if (mounted.current) {
         setData(next);
         setSelected((ids) => ids.filter((id) => next.assets.some((a) => a.id === id)));
@@ -217,25 +226,15 @@ export function ProductionLibrary({
       setError('Selection includes media saved in a Shooting bundle.');
       return;
     }
-    if (
-      !data ||
-      !ids.length ||
-      !await workspaceDialog('Delete from project?',
-        `Remove ${ids.length} media file(s) from this project? Shared Library originals are retained. Files used in a timeline or generation input cannot be removed.`, "Delete",
-      )
-    )
-      return;
+    if(!data||!ids.length||busy)return;
+    const scope=await confirmLibraryDelete('project',data.assets.filter(a=>ids.includes(a.id)).map(a=>a.name));
+    if(!scope)return;
     const ok = await mutate(async () => {
-      const next = await request('/assets/delete-many', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ revision: data.revision, assetIds: ids }),
-      });
-      if (mounted.current)
-        onHistoryChanged(
-          next.logs,
-          data.assets.filter((a) => ids.includes(a.id) && a.generationLogId).map((a) => a.generationLogId!),
-        );
+      const next=await deleteLibraryAssets(projectId,'project',ids,scope,data);
+      if(mounted.current){
+        onHistoryChanged(next.logs,next.changedLogIds);
+        setStatus(deletionStatus(next));
+      }
       return next;
     });
     if (ok) setDetail(null);
@@ -292,22 +291,15 @@ export function ProductionLibrary({
   };
 
   const logsById = new Map(logs.map((log) => [log.id, log]));
-  const matches = sortLibrary<ProductionAsset>(
+  const matches = sortAssets(
     data?.assets.filter(
       (asset) => visibility.matches(asset.id) &&
         (kind === 'all' || asset.kind === kind) &&
         (role === 'all' || asset.role === role) &&
         (source === 'all' || asset.source === source) &&
-        `${asset.name} ${asset.modelName||''} ${asset.tags.join(' ')} ${logs.find((l) => l.id === asset.generationLogId)?.prompt || ''}`
-          .toLowerCase()
-          .includes(search.toLowerCase()),
+        matchesAsset(asset, search, logsById.get(asset.generationLogId || '')),
     ) || [],
-    sort,
-    (asset) => ({
-      date: logsById.get(asset.generationLogId || '')?.timestamp || asset.createdAt,
-      model: asset.modelName || logsById.get(asset.generationLogId || '')?.modelName,
-      type: asset.kind,
-    }),
+    sort, logsById,
   );
 
   const toggle = (id: string) =>
@@ -403,7 +395,8 @@ export function ProductionLibrary({
           inline
           density={density}
           attachedIds={attachedGlobalIds}
-          onAttached={setData}
+          onAttached={next=>{++loadCounter.current;setData(next);}}
+          onHistoryChanged={onHistoryChanged}
         />
       ) : (
         <div
@@ -456,7 +449,7 @@ export function ProductionLibrary({
                 />
                 <input
                   aria-label="Search production library"
-                  placeholder="Search name, tag or prompt…"
+                  placeholder="Search name, filename, tag, model or prompt…"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   className={`${inputStyle} pl-9`}
@@ -526,17 +519,8 @@ export function ProductionLibrary({
             </div>
           </div>
 
-          {error && (
-            <div
-              role="alert"
-              className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200"
-            >
-              {error}{' '}
-              <button disabled={busy} onClick={() => void load()} className="ml-3 underline">
-                Reload library
-              </button>
-            </div>
-          )}
+          <LibraryFeedback error={error} status={status} dismiss={()=>{setError('');setStatus('');}}
+            reload={busy?undefined:()=>void load()}/>
 
           {selected.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-violet-500/30 bg-violet-500/10 px-4 py-2.5 text-sm">
@@ -597,7 +581,7 @@ export function ProductionLibrary({
                 const inBundle = bundleUsedIds.has(asset.id);
                 const inUse = inBundle || studioUsedIds.has(asset.id);
                 const log = asset.generationLogId ? logsById.get(asset.generationLogId) : undefined;
-                const timestamp = log?.timestamp || asset.createdAt;
+                const timestamp = assetDate(asset, log);
                 return (
                   <article
                     key={asset.id}
@@ -630,7 +614,7 @@ export function ProductionLibrary({
                           type={asset.kind}
                           alt={asset.name}
                           duration={asset.metadata.duration}
-                          className="aspect-video w-full"
+                          className="aspect-video w-full [&_img]:object-contain [&_video]:object-contain"
                         />
                         {inUse && (
                           <span
@@ -660,7 +644,7 @@ export function ProductionLibrary({
                           {asset.name}
                         </p>
                         <p className="mt-0.5 truncate text-xs text-neutral-400">
-                          {asset.role} · {asset.source} · {new Date(timestamp).toLocaleDateString()}
+                          {asset.role} · {asset.source} · {libraryDateLabel(timestamp)}
                         </p>
                       </button>
 
@@ -739,7 +723,7 @@ export function ProductionLibrary({
                           type="button"
                           data-testid="library-remove-asset"
                           disabled={busy || inUse}
-                          title={inBundle ? 'Saved in a Shooting bundle' : inUse ? 'Used in timeline or Studio — remove from timeline first' : 'Remove from project'}
+                          title={inBundle ? 'Saved in a Shooting bundle' : inUse ? 'Used in timeline or Studio — remove from timeline first' : 'Delete from project and Shared Library…'}
                           aria-label={`Remove ${asset.name} from project`}
                           onClick={() => void remove([asset.id])}
                           className="rounded-lg border border-neutral-700/80 bg-neutral-900 px-2.5 py-1.5 text-xs text-red-300 hover:border-red-500/40 hover:bg-red-500/15 disabled:opacity-35"

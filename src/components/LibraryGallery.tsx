@@ -1,5 +1,5 @@
 import type {ResultRemixRole} from '../models/resultRemix';
-import {sortLibrary,librarySortOptions,type LibrarySort} from '../models/librarySort';
+import {generationDate,sortLibrary,librarySortOptions,type LibrarySort} from '../models/librarySort';
 import React, {useEffect, useMemo, useState} from 'react';
 import {Check, Download, Trash2, X} from 'lucide-react';
 import type {GenerationLog} from '../types';
@@ -28,7 +28,7 @@ export function LibraryGallery({projectId, logs, onRemix, onRegenerate, onInspec
   const matches = useMemo(() => sortLibrary(logs.filter((log) =>
     (type === 'all' || log.type === type) && (status === 'all' || log.status === status) &&
     `${log.prompt} ${log.modelName} ${log.provider}`.toLowerCase().includes(search.toLowerCase())
-  ), sort, log=>({date:log.timestamp, model:log.modelName,type:log.type})), [logs, search, status, type,sort]);
+  ), sort, log=>({date:generationDate(log), model:log.modelName,type:log.type})), [logs, search, status, type,sort]);
 
   useEffect(() => {
     const available = new Set(logs.map((log) => log.id));
@@ -83,7 +83,7 @@ export function LibraryGallery({projectId, logs, onRemix, onRegenerate, onInspec
             </div>
           )}
           <button onClick={() => selecting ? toggle(log.id) : onInspect(displayedLog)} className="block w-full text-left hover:bg-neutral-800" aria-label={selecting ? `Toggle ${log.modelName} selection` : `Open ${log.modelName} result`}>
-            <MediaThumbnail url={url} type={log.type} status={log.status} alt={log.prompt}/><div className="p-3"><div className="flex items-center gap-2"><p className="min-w-0 flex-1 truncate text-sm">{log.prompt || log.modelName}</p>{log.h3PromptMode&&<span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] ${log.h3PromptMode==='enhanced'?'bg-violet-500/15 text-violet-300':'bg-neutral-800 text-neutral-400'}`}>{log.h3PromptMode==='enhanced'?'H3 Enhanced':'Original'}</span>}</div><p className="mt-1 text-xs text-neutral-500">{log.modelName} · {new Date(log.timestamp).toLocaleString()} · {log.status === 'success' ? 'Completed' : log.normalizedStatus || log.status}</p></div>
+            <MediaThumbnail url={url} type={log.type} status={log.status} alt={log.prompt}/><div className="p-3"><div className="flex items-center gap-2"><p className="min-w-0 flex-1 truncate text-sm">{log.prompt || log.modelName}</p>{log.h3PromptMode&&<span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] ${log.h3PromptMode==='enhanced'?'bg-violet-500/15 text-violet-300':'bg-neutral-800 text-neutral-400'}`}>{log.h3PromptMode==='enhanced'?'H3 Enhanced':'Original'}</span>}</div><p className="mt-1 text-xs text-neutral-500">{log.modelName} · {new Date(generationDate(log)).toLocaleString()} · {log.status === 'success' ? 'Completed' : log.normalizedStatus || log.status}</p></div>
           </button>
           {!selecting && onRemix && url && log.status==='success' && (log.type==='image'||log.type==='video') && <button onClick={()=>onRemix(displayedLog,url,log.type==='image'?'image':'first')} className="m-2 rounded bg-violet-600 px-3 py-2 text-xs text-white">{log.type==='image'?'Remix Image':'Remix Video'}</button>}
           {!selecting && onRegenerate && log.type!=='text' && log.status!=='generating' && <button onClick={()=>onRegenerate(log)} className="m-2 rounded bg-neutral-800 px-3 py-2 text-xs text-neutral-200">Regenerate</button>}

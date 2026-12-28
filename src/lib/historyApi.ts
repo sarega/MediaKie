@@ -1,3 +1,4 @@
+import {notifyLibraryChanged} from './libraryEvents';
 import { GenerationLog } from '../types';
 
 type HistoryOperation = () => Promise<void>;
@@ -21,6 +22,7 @@ export const createHistoryApi = () => {
       const data = await response.json().catch(() => ({}));
       throw new Error(data.error || 'Failed to save history');
     }
+    if(log.status==='success'&&(log.mediaUrl||log.mediaUrls?.length))notifyLibraryChanged(projectId);
   });
 
   const deleteLog = (projectId: string, id: string) => enqueue(async () => {
@@ -29,6 +31,7 @@ export const createHistoryApi = () => {
       const data = await response.json().catch(() => ({}));
       throw new Error(data.error || 'Failed to remove history item');
     }
+    notifyLibraryChanged(projectId);
   });
 
   const deleteMany = (projectId: string, logIds: string[]) => enqueue(async () => {
@@ -41,12 +44,14 @@ export const createHistoryApi = () => {
       const data = await response.json().catch(() => ({}));
       throw new Error(data.error || 'Failed to remove selected items');
     }
+    notifyLibraryChanged(projectId);
   });
 
   const clear = (projectId: string) => enqueue(async () => {
     const response = await fetch(url(`/api/projects/${encodeURIComponent(projectId)}/history`), { method: 'DELETE' });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || 'Failed to clear project');
+    notifyLibraryChanged(projectId);
   });
 
   return { saveLog, deleteLog, deleteMany, clear };

@@ -1,3 +1,4 @@
+import {historyAfterRemovals, type RemovedOutput} from './providers/history-removals';
 import {installRetime} from './providers/desktop-audio';
 import {appVersion} from './src/models/appVersion';
 import {MODEL_REGISTRY} from './src/models/registry';
@@ -333,12 +334,17 @@ async function startServer() {
     }
   };
 
-  const writeHistoryFile = async (projectId: string, logs: unknown[]) => {
+  const writeHistoryFile = async (projectId: string, logs: unknown[], removed?:RemovedOutput[]) => {
     await ensureProject(projectId);
     const historyPath = getProjectHistoryPath(projectId);
     const tempPath = `${historyPath}.${crypto.randomUUID()}.tmp`;
     try {
-      await fs.writeFile(tempPath, JSON.stringify({ logs }, null, 2));
+      const previous = await fs.readFile(historyPath,'utf8').catch((error:any)=>{
+        if(error.code==='ENOENT')return '{}';
+        throw error;
+      });
+      const next = historyAfterRemovals(logs, JSON.parse(previous) ?? {}, removed);
+      await fs.writeFile(tempPath, JSON.stringify(next, null, 2));
       await fs.rename(tempPath, historyPath);
     } finally {
       await fs.unlink(tempPath).catch(() => {});
@@ -1134,6 +1140,11 @@ async function startServer() {
       console.error('Error proxying to Kie.ai:', error);
       res.status(500).json({ error: 'Internal server error while calling Kie.ai' });
     }
+  });
+
+  // A removed or missing media URL must not fall back to the SPA with HTTP 200.
+  app.use(['/library','/projects/:projectId/library','/shared-library'], (_req,res)=>{
+    res.status(404).set('Cache-Control','no-store').send('Media not found');
   });
 
   // Vite middleware for development

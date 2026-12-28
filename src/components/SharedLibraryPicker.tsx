@@ -1,3 +1,8 @@
+import {LibraryFeedback} from '../ui/LibraryFeedback';
+import {notifyLibraryChanged, useLibraryRevision} from '../lib/libraryEvents';
+import {confirmLibraryDelete, deleteLibraryAssets, deletionStatus} from '../ui/libraryDelete';
+import type {GenerationLog} from '../types';
+import {libraryDateLabel, sortAssets, matchesAsset, inProject as isInProject, librarySortOptions, type LibrarySort} from '../models/librarySort';
 import {workspaceDialog} from '../ui/workspaceDialog';
 import {useHiddenAssets} from '../ui/useHiddenAssets';
 import {RevealInFinder} from './RevealInFinder';
@@ -54,6 +59,7 @@ const GRID_CLASSES: Record<GridDensity, string> = {
 export function SharedLibraryPicker({
   projectId,
   onAttached,
+  onHistoryChanged,
   onClose,
   inline = false,
   density = 'medium',
@@ -61,15 +67,19 @@ export function SharedLibraryPicker({
 }: {
   projectId: string;
   onAttached?: (data: ProductionLibrary) => void;
+  onHistoryChanged?: (logs:GenerationLog[],changedIds:string[])=>void;
   onClose?: () => void;
   inline?: boolean;
   density?: GridDensity;
   attachedIds?: string[];
 }) {
+  const revision=useLibraryRevision();
+  const loading=useRef(0);
   const [data, setData] = useState<SharedLibrary>();
   const [localAttachedIds, setLocalAttachedIds] = useState<Set<string>>(
     () => new Set(attachedIds || []),
   );
+  const [sort, setSort] = useState<LibrarySort>('newest');
   const [query, setQuery] = useState('');
   const visibility=useHiddenAssets('shared');
   const [kind, setKind] = useState('all');
@@ -112,34 +122,32 @@ export function SharedLibraryPicker({
   };
 
   const load = async () => {
+    const token=++loading.current;
     setBusy(true);
     setError('');
     try {
-      const shared = await request('/api/shared-library');
+      const shared:SharedLibrary = await request('/api/shared-library');
+      if(token!==loading.current)return;
       setData(shared);
+      const visible=new Set(shared.assets.map(asset=>asset.id));
+      setSelected(ids=>ids.filter(id=>visible.has(id)));
+      setDetail(asset=>asset&&visible.has(asset.id)?asset:null);
       if (!attachedIds) {
-        fetch(`/api/projects/${encodeURIComponent(projectId)}/production`)
-          .then((res) => (res.ok ? res.json() : null))
-          .then((prod: ProductionLibrary | null) => {
-            if (prod?.assets) {
-              setLocalAttachedIds(
-                new Set(prod.assets.map((a) => a.globalAssetId || a.id).filter(Boolean)),
-              );
-            }
-          })
-          .catch(() => {});
+        const prod:ProductionLibrary=await request('/api/projects/'+encodeURIComponent(projectId)+'/production');
+        if(token===loading.current)setLocalAttachedIds(new Set(prod.assets.map(a=>a.globalAssetId||a.id)));
       }
     } catch (error: any) {
-      setError(error.message);
+      if(token===loading.current)setError(error.message);
     } finally {
-      setBusy(false);
+      if(token===loading.current)setBusy(false);
     }
   };
 
+  useEffect(()=>{if(!inline)dialog.current?.showModal();},[inline]);
   useEffect(() => {
-    if (!inline) dialog.current?.showModal();
     void load();
-  }, []);
+    return ()=>{++loading.current;};
+  }, [projectId, revision]);
 
   const attach = async (ids: string[]) => {
     if (!ids.length) return;
@@ -162,6 +170,7 @@ export function SharedLibraryPicker({
         return merged;
       });
       setStatus(ids.length + ' asset(s) available in this project.');
+      notifyLibraryChanged(projectId);
       onAttached?.(next);
     } catch (error: any) {
       setError(error.message);
@@ -210,6 +219,7 @@ export function SharedLibraryPicker({
       }
       setData(await request('/api/shared-library'));
       setStatus('Imported media into project and Shared Library');
+      notifyLibraryChanged(projectId);
     } catch (error: any) {
       setError(error.message);
     } finally {
@@ -248,6 +258,7 @@ export function SharedLibraryPicker({
       );
       setDetail(null);
       setStatus('Shared asset details saved');
+      notifyLibraryChanged(projectId);
     } catch (error: any) {
       setError(error.message);
     } finally {
@@ -255,14 +266,22 @@ export function SharedLibraryPicker({
     }
   };
 
-  const removeMaster=async(asset:SharedAsset)=>{
-    if(!await workspaceDialog('Delete shared asset?', 'Delete “'+asset.name+'” from All projects? Copies in individual projects and their timelines will remain.','Delete'))return;
-    setBusy(true);
+  const removeMasters=async(ids:string[])=>{
+    if(!data||!ids.length||busy)return;
+    const masters=data.assets.filter(asset=>ids.includes(asset.id));
+    const scope=await confirmLibraryDelete('shared',masters.map(a=>a.name));
+    if(!scope)return;
+    ++loading.current;
+    setBusy(true);setError('');setStatus('');
     try {
-      await request('/api/shared-library/'+asset.id,{method:'DELETE'});
-      setSelected(ids=>ids.filter(id=>id!==asset.id));
+      const next=await deleteLibraryAssets(projectId,'shared',ids,scope,undefined,masters);
+      onHistoryChanged?.(next.logs,next.changedLogIds);
+      onAttached?.(next);
+      setData(current=>current&&{...current,assets:current.assets.filter(a=>!ids.includes(a.id))});
+      setSelected(current=>current.filter(id=>!ids.includes(id)));
       setDetail(null);
-      await load();
+      setStatus(deletionStatus(next));
+      notifyLibraryChanged(projectId);
     }catch(e:any){setError(e.message);}finally{setBusy(false);}
   };
 
@@ -320,7 +339,7 @@ export function SharedLibraryPicker({
         `Cleaned up ${removedTotal} unused item${removedTotal === 1 ? '' : 's'} · freed ${formatBytes(result.freedBytes || 0)}${skippedNote}.`,
       );
       setSelected((ids) => ids.filter((id) => !(result.removedIds || []).includes(id)));
-      await load();
+      notifyLibraryChanged(projectId);
       await scanUnused(true);
     } catch (e: any) {
       setError(e.message);
@@ -331,16 +350,13 @@ export function SharedLibraryPicker({
   const projects = [
     ...new Map((data?.assets || []).map((a) => [a.originProjectId, a.originProjectName])),
   ];
-  const matches = (data?.assets || []).filter(
+  const matches = sortAssets<SharedAsset>((data?.assets || []).filter(
     (a) => visibility.matches(a.id) &&
       (kind === 'all' || a.kind === kind) &&
       (role === 'all' || a.role === role) &&
       (origin === 'all' || a.originProjectId === origin) &&
-      [a.name, a.modelName, a.role, a.originProjectName, ...a.tags]
-        .join(' ')
-        .toLowerCase()
-        .includes(query.toLowerCase()),
-  );
+      matchesAsset(a, query),
+  ), sort);
 
   const button =
     'inline-flex items-center gap-1.5 rounded-lg border border-neutral-700/80 bg-neutral-900 px-3 py-1.5 text-xs font-medium text-neutral-200 hover:bg-neutral-800 disabled:opacity-40';
@@ -619,11 +635,14 @@ export function SharedLibraryPicker({
             <input
               className="w-full rounded-lg border border-neutral-700/80 bg-neutral-900/90 py-2 pl-9 pr-3 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-violet-500 focus:outline-none"
               aria-label="Search shared assets"
-              placeholder="Search name, role, tag or project…"
+              placeholder="Search name, file, model, prompt or project…"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
+          <select aria-label="Sort shared library" className={selectStyle} value={sort} onChange={e=>setSort(e.target.value as LibrarySort)}>
+            {librarySortOptions.map(([value,label])=><option key={value} value={value}>{label}</option>)}
+          </select>
           <select
             aria-label="Filter source project"
             className={selectStyle}
@@ -698,6 +717,8 @@ export function SharedLibraryPicker({
             >
               Clear
             </button>
+            {selected.length>0&&<button type="button" className={button+' text-red-300'} disabled={busy}
+              onClick={()=>void removeMasters(selected)}><Trash2 size={14}/>Delete selected ({selected.length})</button>}
             <button
               type="button"
               className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-40"
@@ -715,16 +736,8 @@ export function SharedLibraryPicker({
           {data.warnings.join(' · ')}
         </p>
       ) : null}
-      {error && (
-        <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">
-          {error}
-        </p>
-      )}
-      {status && (
-        <p role="status" className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-200">
-          {status}
-        </p>
-      )}
+      <LibraryFeedback error={error} status={status} dismiss={()=>{setError('');setStatus('');}}
+            reload={busy?undefined:()=>void load()}/>
 
       {!data ? (
         <p className="p-10 text-center text-sm text-neutral-400">
@@ -738,10 +751,7 @@ export function SharedLibraryPicker({
         <div className={`grid ${inline ? GRID_CLASSES[density] : 'grid-cols-2 gap-3 md:grid-cols-3'}`}>
           {matches.map((a) => {
             const isSelected = selected.includes(a.id);
-            const inProject =
-              localAttachedIds.has(a.id) ||
-              (a.globalAssetId ? localAttachedIds.has(a.globalAssetId) : false) ||
-              a.originProjectId === projectId;
+            const inProject = isInProject(a,projectId,localAttachedIds);
             return (
               <article
                 key={a.id}
@@ -784,7 +794,7 @@ export function SharedLibraryPicker({
                       type={a.kind}
                       alt={a.name}
                       duration={a.metadata?.duration}
-                      className="aspect-video w-full"
+                      className="aspect-video w-full [&_img]:object-contain [&_video]:object-contain"
                     />
                     <span
                       aria-hidden="true"
@@ -804,6 +814,9 @@ export function SharedLibraryPicker({
                     <p className="mt-0.5 truncate text-neutral-400">
                       {a.originProjectName} · {a.role}
                     </p>
+                    <p className="truncate text-[11px] tabular-nums text-neutral-400">
+                      {a.kind} · {libraryDateLabel(a.createdAt)}
+                    </p>
                   </button>
 
                   {a.tags.length > 0 && (
@@ -822,7 +835,7 @@ export function SharedLibraryPicker({
                   <div className="flex flex-wrap gap-1">
                     {a.available&&<RevealInFinder projectId={projectId} url={a.url} className={button}/>}
                     <button type="button" className={button} onClick={()=>{setSelected(ids=>ids.filter(id=>id!==a.id));visibility.toggle(a.id);}}>{visibility.showing?'Unhide':'Hide'}</button>
-                    <button type="button" className={button+' text-red-300'} disabled={busy} onClick={()=>void removeMaster(a)}>Delete</button>
+                    <button type="button" className={button+' text-red-300'} disabled={busy} onClick={()=>void removeMasters([a.id])}>Delete</button>
                   </div>
                   <button
                     type="button"
@@ -866,7 +879,7 @@ export function SharedLibraryPicker({
           onTagsChange={setTags}
           saveLabel="Save shared details"
           onSave={(event) => void saveDetail(event)}
-          onDelete={()=>void removeMaster(detail)}
+          onDelete={()=>void removeMasters([detail.id])}
           renderActions={() => (
             <>
               <RevealInFinder projectId={projectId} url={detail.url} className={button}/>

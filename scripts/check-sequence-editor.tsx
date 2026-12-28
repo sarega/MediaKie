@@ -12,9 +12,9 @@ const host = document.createElement('div');
 document.body.append(host);
 const root = createRoot(host);
 let data:ProductionLibrary = {schemaVersion:1,revision:1,studio:emptyStudio(),assets:[
-  {id:'red',name:'Generated A',kind:'video',role:'video',source:'generated',tags:[],createdAt:'',url:'/library/red.mp4',metadata:{duration:2}},
-  {id:'blue',name:'Imported B',kind:'video',role:'video',source:'imported',tags:[],createdAt:'',url:'/library/blue.mp4',metadata:{duration:3}},
-  {id:'music',name:'Music',kind:'audio',role:'music',source:'imported',tags:[],createdAt:'',url:'/music.wav',metadata:{duration:2}},
+  {id:'red',name:'Generated A',generationPrompt:{original:'Tracking shot near the pier'},kind:'video',role:'video',source:'generated',tags:[],createdAt:'2026-04-04T08:10:00Z',url:'/library/red.mp4',metadata:{duration:2}},
+  {id:'blue',name:'Imported B',kind:'video',role:'video',source:'imported',tags:[],createdAt:'2026-04-04T15:09:00+07:00',url:'/library/blue.mp4',metadata:{duration:3}},
+  {id:'music',name:'Music',kind:'audio',role:'music',source:'imported',tags:[],createdAt:'2026-04-04T08:05:00Z',url:'/music.wav',metadata:{duration:2}},
 ]};
 let renderRevision:number|undefined;
 let previewRequests=0;let capabilityRequests=0;let legacyBackend=false;
@@ -22,13 +22,14 @@ globalThis.fetch = async (url,init)=>{
   const path = String(url);
   if(path.startsWith('/api/media/scenes?'))return Response.json({cuts:[1.5]});
   if(path.endsWith('/production'))return Response.json(data);
+  if(path.endsWith('/api/shared-library'))return Response.json({assets:[],warnings:[]});
   if(path.endsWith('/studio')){
     const request = JSON.parse(String(init?.body));
     if(request.revision!==data.revision)return Response.json({error:'Conflict'},{status:409});
     data = {...data,studio:request.studio,revision:data.revision+1};
     return Response.json(data);
   }
-  if(path.endsWith('/assets/delete-many')){
+  if(path.endsWith('/assets/trash')){
     const request = JSON.parse(String(init?.body));
     if(request.revision!==data.revision)return Response.json({error:'Conflict'},{status:409});
     data = {...data,assets:data.assets.filter(a=>!request.assetIds.includes(a.id)),revision:data.revision+1};
@@ -87,8 +88,27 @@ async function run() {
   if(!host.textContent?.includes('MP4 output · 720p · 24 fps'))throw new Error('Export FPS is not visible');
   if(host.querySelector('[data-testid="timeline-clip"]'))throw new Error('Previewing a Library asset added it to the timeline');
   await click('Back to timeline');
-  await click('Add Generated A to timeline');
+  await click('Browse timeline assets');
+  await until(()=>host.querySelector('dialog[open] article'),'No full-size timeline browser');
+  if(!host.querySelector('dialog[open] article')?.textContent?.includes('Generated A'))throw Error('Timeline browser ignored newest');
+  await click('Audio');
+  await until(()=>host.querySelectorAll('dialog[open] article').length===1&&button('Add to timeline · Music'),'Timeline browser did not filter audio');
+  await click('Videos');
+  await click('Add to timeline · Generated A');
   await until(()=>host.querySelectorAll('[data-testid="timeline-clip"]').length===1,'First clip was not added');
+  await click('Preview Generated A');
+  const savedPrompt=()=>host.querySelector<HTMLTextAreaElement>('[aria-label="Source details"] textarea[readonly]');
+  await until(()=>savedPrompt()?.value==='Tracking shot near the pier','Missing source prompt');
+  savedPrompt()!.focus();
+  for(const key of ['Delete','Backspace']){
+    if(!shortcut(key,{},savedPrompt()!)||!shortcut(key,{},document.body))throw Error('Source Delete leaked to browser history');
+  }
+  await new Promise(resolve=>setTimeout(resolve,40));
+  if(host.querySelectorAll('[data-testid="timeline-clip"]').length!==1||!savedPrompt())throw Error('Delete in source preview removed a hidden selection');
+  await click('Expand source preview');
+  await until(()=>host.querySelector('[aria-label="Asset details"]'),'Cannot compare source in a larger view');
+  await click('Close asset details');
+  await click('Back to timeline');
   await click('Add Imported B to timeline');
   await until(()=>host.querySelectorAll('[data-testid="timeline-clip"]').length===2,'Second clip was not added: '+host.textContent);
   await click('Add Music to timeline');

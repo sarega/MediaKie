@@ -1,4 +1,4 @@
-import {sortLibrary} from '../models/librarySort';
+import {generationDate,sortLibrary} from '../models/librarySort';
 import React, { useEffect, useRef, useState } from 'react';
 import {MediaThumbnail} from './MediaThumbnail';
 import { GenerationLog } from '../types';
@@ -59,7 +59,7 @@ export function ActivityLog({onCancelLog, logs, activeLogId, autoplayVideos, onS
 
   return (
     <div className="flex flex-col divide-y divide-neutral-800/50">
-      {sortLibrary(logs,'newest',log=>({date:log.timestamp,type:log.type})).slice(0, visibleCount).map((log) => {
+      {sortLibrary(logs,'newest',log=>({date:generationDate(log),type:log.type})).slice(0, visibleCount).map((log) => {
         const isSourceMedia = log.type === 'image' || log.type === 'video';
 
         return (
@@ -88,7 +88,7 @@ export function ActivityLog({onCancelLog, logs, activeLogId, autoplayVideos, onS
               </span>
               {log.h3PromptMode&&<span className={`rounded-full px-2 py-0.5 text-[10px] ${log.h3PromptMode==='enhanced'?'bg-violet-500/15 text-violet-300':'bg-neutral-800 text-neutral-400'}`}>{log.h3PromptMode==='enhanced'?'H3 Enhanced':'Original'}</span>}
               <span className="text-[10px] text-neutral-500 uppercase tracking-wider">
-                {formatDistanceToNow(new Date(log.timestamp), { addSuffix: true })}
+                {formatDistanceToNow(new Date(generationDate(log)), { addSuffix: true })}
               </span>
             </div>
             <div className="flex items-center gap-2">

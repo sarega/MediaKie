@@ -1,3 +1,4 @@
+import {libraryDateLabel} from '../models/librarySort';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
@@ -18,6 +19,16 @@ import { Seed3dPreview } from './Seed3dPreview';
 
 type AnyAsset = ProductionAsset | SharedAsset;
 
+type EditFields = {
+  name: string;
+  onNameChange: (value: string) => void;
+  role: AssetRole;
+  onRoleChange: (value: AssetRole) => void;
+  tags: string;
+  onTagsChange: (value: string) => void;
+  onSave: (event: React.FormEvent) => void;
+};
+
 type Props = {
   projectId?: string;
   asset: AnyAsset;
@@ -35,18 +46,11 @@ type Props = {
     settingsSnapshot?: unknown;
     fileFormat?: string;
   } | null;
-  name: string;
-  onNameChange: (value: string) => void;
-  role: AssetRole;
-  onRoleChange: (value: AssetRole) => void;
-  tags: string;
-  onTagsChange: (value: string) => void;
-  onSave: (event: React.FormEvent) => void;
   saveLabel?: string;
   onUseVideoFrame?: (url: string, time: number) => void;
   renderActions?: (context: { videoEl: HTMLVideoElement | null }) => React.ReactNode;
   onDelete?: () => void;
-};
+} & (EditFields | {[K in keyof EditFields]?:never});
 
 const inputStyle =
   'w-full rounded-lg border border-neutral-700/80 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 focus:border-violet-500 focus:outline-none';
@@ -80,13 +84,13 @@ export function AssetPreviewModal({
   renderActions,
   onDelete,
 }: Props) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(!onSave);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
   const [videoSpeed, setVideoSpeed] = useState(1);
   const dragOrigin = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
 
   const list = assets && assets.length > 0 ? assets : [asset];
   const currentIndex = list.findIndex((item) => item.id === asset.id);
@@ -100,17 +104,18 @@ export function AssetPreviewModal({
     if (hasNext && onSelectAsset) onSelectAsset(list[currentIndex + 1]);
   };
 
+  // Preserve the crop when comparing nearby image revisions.
   useEffect(() => {
     setZoom(1);
     setPan({ x: 0, y: 0 });
-    setVideoSpeed(1);
-  }, [asset.id]);
+  }, [asset.kind]);
+  useEffect(()=>{setVideoSpeed(1);},[asset.id]);
 
   useEffect(() => {
-    if (videoRef.current) {
-      videoRef.current.playbackRate = videoSpeed;
+    if (videoEl) {
+      videoEl.playbackRate = videoSpeed;
     }
-  }, [videoSpeed, asset.id]);
+  }, [videoSpeed, videoEl]);
 
   const setBoundedZoom = (next: number) => {
     const clamped = Math.max(0.25, Math.min(4, Number(next.toFixed(2))));
@@ -160,13 +165,14 @@ export function AssetPreviewModal({
         if (event.target === event.currentTarget && !busy) onClose();
       }}
       onKeyDown={(event) => {
-        if (event.key === 'Escape' && !busy) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
           event.stopPropagation();
-          onClose();
+          if(!busy)onClose();
           return;
         }
         const target = event.target as HTMLElement | null;
-        const inField = Boolean(target?.closest('input, textarea, select'));
+        const inField = Boolean(target?.closest('input, textarea, select, video, audio'));
         if (!inField && onSelectAsset) {
           if (event.key === 'ArrowLeft') {
             event.preventDefault();
@@ -205,7 +211,7 @@ export function AssetPreviewModal({
               {asset.name}
             </h2>
             {originLabel && (
-              <span className="hidden shrink-0 rounded-md border border-neutral-700 bg-neutral-800/80 px-2 py-0.5 text-[11px] text-neutral-300 sm:inline-block">
+              <span className="hidden max-w-[35%] truncate rounded-md border border-neutral-700 bg-neutral-800/80 px-2 py-0.5 text-[11px] text-neutral-300 sm:inline-block">
                 {originLabel}
               </span>
             )}
@@ -289,8 +295,8 @@ export function AssetPreviewModal({
                     type="button"
                     className="ml-1 rounded bg-violet-500/20 px-2 py-0.5 text-xs text-violet-200 hover:bg-violet-500/30"
                     onClick={() => {
-                      videoRef.current?.pause();
-                      onUseVideoFrame(asset.url, videoRef.current?.currentTime || 0);
+                      videoEl?.pause();
+                      onUseVideoFrame(asset.url, videoEl?.currentTime || 0);
                     }}
                   >
                     Use frame…
@@ -324,6 +330,7 @@ export function AssetPreviewModal({
 
             {projectId && <RevealInFinder url={asset.url} projectId={projectId} className={pillBtn} />}
 
+            {onSave && <>
             <button
               type="button"
               className={pillBtn}
@@ -345,6 +352,7 @@ export function AssetPreviewModal({
               {expanded ? <PanelRightOpen size={15} /> : <PanelRightClose size={15} />}
             </button>
 
+            </>}
             <button
               type="button"
               autoFocus
@@ -362,7 +370,7 @@ export function AssetPreviewModal({
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
           {/* Media Preview Stage */}
           <div
-            className={`relative flex min-h-[260px] flex-1 items-center justify-center overflow-hidden bg-black ${
+            className={`relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black ${
               asset.kind === 'image'
                 ? zoom > 1
                   ? dragging
@@ -388,14 +396,14 @@ export function AssetPreviewModal({
                 src={asset.url}
                 alt={asset.name}
                 draggable={false}
-                className="max-h-full max-w-full select-none object-contain transition-transform duration-75"
+                className="h-full w-full select-none object-contain transition-transform duration-75"
                 style={{
                   transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
                 }}
               />
             ) : asset.kind === 'video' ? (
               <video
-                ref={videoRef}
+                ref={setVideoEl}
                 key={asset.id}
                 controls
                 playsInline
@@ -427,10 +435,10 @@ export function AssetPreviewModal({
           </div>
 
           {/* Right Collapsible Metadata & Actions Drawer */}
-          {!expanded && (
+          {onSave && !expanded && (
             <aside
               aria-label="Asset metadata and actions"
-              className="studio-scroll flex w-full shrink-0 flex-col gap-4 overflow-y-auto border-t border-neutral-800 bg-neutral-900/60 p-4 md:w-[350px] md:border-l md:border-t-0"
+              className="studio-scroll flex max-h-[43%] w-full shrink-0 flex-col gap-4 overflow-y-auto md:max-h-none border-t border-neutral-800 bg-neutral-900/60 p-4 md:w-[350px] md:border-l md:border-t-0"
             >
               {error && (
                 <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">
@@ -451,7 +459,7 @@ export function AssetPreviewModal({
               <div className="rounded-xl border border-neutral-800 bg-neutral-950/60 p-3 text-xs text-neutral-400">
                 <p className="break-words leading-relaxed">
                   {technicalText || 'Technical metadata unavailable'} · {asset.source} ·{' '}
-                  {new Date(asset.createdAt).toLocaleString()}
+                  {libraryDateLabel(asset.createdAt)}
                 </p>
                 {'sequenceManifestUrl' in asset && asset.sequenceManifestUrl && (
                   <a
@@ -534,7 +542,7 @@ export function AssetPreviewModal({
               {renderActions && (
                 <div className="space-y-2 border-t border-neutral-800 pt-3">
                   <div className="flex flex-wrap items-center gap-2">
-                    {renderActions({ videoEl: videoRef.current })}
+                    {renderActions({ videoEl })}
                   </div>
                 </div>
               )}
@@ -554,6 +562,14 @@ export function AssetPreviewModal({
             </aside>
           )}
         </div>
+        {!onSave&&<footer className="flex shrink-0 flex-wrap items-center gap-3 border-t border-neutral-800 px-4 py-3">
+          <div className="min-w-0 flex-1 text-xs text-neutral-300">
+            <p className="truncate">{originLabel} · {libraryDateLabel(asset.createdAt)}</p>
+            {asset.generationPrompt?.original&&<p className="mt-1 line-clamp-2 break-words text-neutral-400">{asset.generationPrompt.original}</p>}
+            {error&&<p role="alert" className="text-red-300">{error}</p>}
+          </div>
+          {renderActions?.({videoEl})}
+        </footer>}
       </div>
     </div>
   );

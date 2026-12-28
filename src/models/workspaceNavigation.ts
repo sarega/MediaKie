@@ -10,6 +10,20 @@ export const pageFromHash=(hash:string):WorkspacePage=>{
 };
 const pageHash=(page:WorkspacePage)=>'#workspace='+encodeURIComponent(page);
 
+export function isDeleteKey(event:KeyboardEvent) {
+ return ['Backspace','Delete'].includes(event.key) || ['Backspace','Delete'].includes(event.code) ||
+   ((!event.key || event.key==='Unidentified') && (event.keyCode===8 || event.keyCode===46));
+}
+
+export function isWritableText(target:EventTarget|null) {
+ if(!(target instanceof HTMLElement))return false;
+ if(target.isContentEditable)return true;
+ if(target instanceof HTMLTextAreaElement)return !target.disabled&&!target.readOnly;
+ if(target instanceof HTMLInputElement)return !target.disabled&&!target.readOnly&&
+   !['button','submit','reset','checkbox','radio','range','file','color','image'].includes(target.type);
+ return !!target.closest('[role="textbox"]:not([aria-readonly="true"]):not([aria-disabled="true"])');
+}
+
 // History contains only page identity, never private prompts or uploaded media.
 export function useWorkspaceNavigation(){
  const [page,setCurrentPage]=useState<WorkspacePage>(()=>pageFromHash(window.location.hash));

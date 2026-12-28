@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.61.1`
+Current version: `2.61.2`
 
 ## What is included
 
@@ -130,6 +130,14 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.61.2 — 2026-12-28
+
+- **Newest first** uses the time each generation finished. Project, Shared, the editor bin and the frame pickers compare times across time zones. Older jobs use their recorded duration or start time when completion time is unavailable.
+- **Video Editor → Project Library** opens a larger browser for adding media to the timeline. Search by filename, prompt, model, tag or project and filter by media type. The bin view button cycles through grid, large thumbnails and list.
+- **Fill Gap → Start Frame / End Frame → Library** merges the project and Shared results before sorting. Open a preview to compare images at the same zoom and position. Choose an image or pick a frame from a video. Previewing does not attach a shared file.
+- **Delete asset** defaults to this project and Shared Library. The confirmation also offers the current location alone. A saved timeline, Shooting bundle or generation input blocks deletion of the selection. Independent copies in other projects stay intact. The minus button removes only session bin membership.
+- **Mac Delete** stays in Video Editor while a source or its saved prompt is open. Normal text deletion, timeline removal and Undo remain available.
 
 ### 2.61.1 — 2026-12-28
 

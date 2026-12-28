@@ -1,12 +1,12 @@
 // Tauri WebViews do not consistently support window.prompt / confirm.
-export function workspaceDialog(title: string, message: string, action: string, initial?: string, dismiss = 'Cancel') {
+export function workspaceDialog(title: string, message: string, action: string, initial?: string, dismiss = 'Cancel', choice?:{label:string;items:[string,string][]}) {
   return new Promise<string | null>((resolve) => {
     const dialog = document.createElement('dialog');
     dialog.className = 'm-auto w-[min(92vw,420px)] rounded-2xl border border-neutral-700 bg-neutral-900 p-5 text-neutral-100 shadow-xl backdrop:bg-black/70';
     const form = document.createElement('form');
     form.className = 'space-y-4';
     const heading = document.createElement('h2');
-    heading.className = 'text-lg font-semibold';
+    heading.className = 'break-words text-lg font-semibold';
     heading.textContent = title;
     dialog.setAttribute('aria-label', title);
     const body = document.createElement('p');
@@ -21,6 +21,16 @@ export function workspaceDialog(title: string, message: string, action: string, 
       input.maxLength = 200;
       input.required = true;
       form.append(input);
+    }
+    const select = document.createElement('select');
+    if (choice) {
+      const label=document.createElement('label');
+      label.className='block text-sm text-neutral-300';
+      label.textContent=choice.label;
+      select.className='mt-1 block w-full rounded-lg border border-neutral-600 bg-neutral-950 p-2 text-neutral-100';
+      for(const [value,text] of choice.items)select.add(new Option(text,value));
+      label.append(select);
+      form.append(label);
     }
     const buttons = document.createElement('div');
     buttons.className = 'flex justify-end gap-2 text-sm';
@@ -40,7 +50,7 @@ export function workspaceDialog(title: string, message: string, action: string, 
     };
     dialog.onclose = () => {
       dialog.remove();
-      resolve(dialog.returnValue === 'ok' ? (initial === undefined ? action : input.value.trim()) : null);
+      resolve(dialog.returnValue === 'ok' ? (choice ? select.value : initial === undefined ? action : input.value.trim()) : null);
     };
     dialog.append(form);
     document.body.append(dialog);
