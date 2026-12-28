@@ -166,7 +166,7 @@ export function newPrompt(text: string, role: LinkRole = 'Source'): PromptAsset 
   const active = uid();
   return { id: uid(), role, active, revisions: [{ id: active, text }] };
 }
-function newBundle(clip: SequenceClip, asset: ProductionAsset, fps: number, take?: TakeSnapshot, beatId?: string) {
+export function newBundle(clip: SequenceClip, asset: ProductionAsset, fps: number, take?: TakeSnapshot, beatId?: string) {
   const shotId = clip.takeStack?.shotId ?? take?.shotId ?? uid();
   const prompt = take?.directionText || take?.compiledPrompt || asset.generationPrompt?.original;
   const references = [

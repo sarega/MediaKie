@@ -801,7 +801,8 @@ export function installProductionExport(app:Express,d:Dependencies) {
         await proxyCache.remember(stages.composite,compositedVideo).catch(()=>{});
       videoStageDone=true;
       const mixed=path.join(temporary,`final.${ext}`);
-      const {duck,mix}=planTimelineAudio(q,files,overlayAudioTracks,total,temporary);
+      const audibleTracks=await Promise.all(q.audio.map(async a=>!a.audioPart?.embedded||await hasAudioStream(a.assetId,files.get(a.assetId)!,'video')));
+      const {duck,mix}=planTimelineAudio({...q,audio:q.audio.filter((_,i)=>audibleTracks[i])},files,overlayAudioTracks,total,temporary);
       const common=['-y','-v','error','-nostdin'];
       const audioFile=path.join(temporary,'preview-audio.mp4');
       const reuseAudio=stages&&(hasTitlesPass||hasOverlaysPass||hasTransitions);

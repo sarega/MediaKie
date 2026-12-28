@@ -20,13 +20,13 @@ try {
   const ffmpeg=process.env.FFMPEG_PATH||await access('/opt/homebrew/bin/ffmpeg').then(()=>'/opt/homebrew/bin/ffmpeg',()=>'ffmpeg');
   await promisify(execFile)(ffmpeg,['-v','error','-f','lavfi','-i','color=red:s=32x32:r=24:d=5','-an','-c:v','libx264','-pix_fmt','yuv420p',media]);
   const previewURL='data:video/mp4;base64,'+(await readFile(media)).toString('base64');
-  const fixtures = [['scripts/check-asset-workspace.tsx','ASSET_WORKSPACE'],['scripts/check-shooting-ui.tsx','SHOOTING'],['scripts/check-take-stack-ui.tsx','TAKE_STACK'],['scripts/check-session-ui.tsx','SESSION_UI'],['scripts/check-layer-raster.ts','LAYER_RASTER'],['scripts/check-layer-ui.tsx','LAYER_UI'],['scripts/check-quick-model-picker.tsx','QUICK_PICKER'],['scripts/check-composer-parameters.tsx','COMPOSER_PARAMS'],['scripts/check-sequence-editor.tsx','SEQUENCE_EDITOR'],['scripts/check-image-editor.tsx','IMAGE_EDITOR'],['scripts/check-workspace-navigation.tsx','WORKSPACE_NAV'],['scripts/check-shared-library-ui.tsx','SHARED_UI'],['scripts/check-result-remix-ui.tsx','RESULT_REMIX'],['scripts/check-seed3d-ui.tsx','SEED3D_UI']];
+  const fixtures = [['scripts/check-editing-ui.tsx','EDITING_UI'],['scripts/check-asset-workspace.tsx','ASSET_WORKSPACE'],['scripts/check-shooting-ui.tsx','SHOOTING'],['scripts/check-take-stack-ui.tsx','TAKE_STACK'],['scripts/check-session-ui.tsx','SESSION_UI'],['scripts/check-layer-raster.ts','LAYER_RASTER'],['scripts/check-layer-ui.tsx','LAYER_UI'],['scripts/check-quick-model-picker.tsx','QUICK_PICKER'],['scripts/check-composer-parameters.tsx','COMPOSER_PARAMS'],['scripts/check-sequence-editor.tsx','SEQUENCE_EDITOR'],['scripts/check-image-editor.tsx','IMAGE_EDITOR'],['scripts/check-workspace-navigation.tsx','WORKSPACE_NAV'],['scripts/check-shared-library-ui.tsx','SHARED_UI'],['scripts/check-result-remix-ui.tsx','RESULT_REMIX'],['scripts/check-seed3d-ui.tsx','SEED3D_UI']];
   const selected=process.env.BROWSER_FIXTURE?fixtures.filter(([,marker])=>marker===process.env.BROWSER_FIXTURE):fixtures;
   assert.ok(selected.length,'Unknown browser fixture');
   const pages = await Promise.all(selected.map(async ([entry,marker]) => {
     const bundle = await build({entryPoints:[entry],bundle:true,write:false,jsx:'automatic',define:{'process.env.NODE_ENV':'"production"','import.meta.env':'{}','SEQUENCE_PREVIEW_URL':JSON.stringify(previewURL)}});
     const html = join(directory,marker+'.html');
-    const css=['SHOOTING','TAKE_STACK','SESSION_UI','SEQUENCE_EDITOR'].includes(marker)?await Promise.all((await readdir('dist/assets').catch(()=>[])).filter(file=>file.endsWith('.css')).map(file=>readFile(join('dist/assets',file),'utf8'))):[];
+    const css=['SHOOTING','TAKE_STACK','SESSION_UI','EDITING_UI','SEQUENCE_EDITOR'].includes(marker)?await Promise.all((await readdir('dist/assets').catch(()=>[])).filter(file=>file.endsWith('.css')).map(file=>readFile(join('dist/assets',file),'utf8'))):[];
     await writeFile(html,'<!doctype html><meta charset="utf-8"><style>'+css.join('\n').replace(/@import url\([^;]+;?/g,'')+'</style><body>TEST_PENDING<script>'+bundle.outputFiles[0].text+'</script>');
     return {url:pathToFileURL(html).href,marker};
   }));
@@ -53,7 +53,7 @@ try {
       });
       // Poll from Node. A file target may replace its initial execution
       // context while loading, discarding an outstanding in-page promise.
-      const deadline=Date.now()+(['SHOOTING','TAKE_STACK','SESSION_UI','SEQUENCE_EDITOR'].includes(page.marker)?25000:12000);
+      const deadline=Date.now()+(['SHOOTING','TAKE_STACK','SESSION_UI','EDITING_UI','SEQUENCE_EDITOR'].includes(page.marker)?25000:12000);
       let nextId=0;
       const evaluate = () => new Promise((resolve,reject) => {
         const id=++nextId;
@@ -77,7 +77,8 @@ try {
         await delay(80);
       }
       if(!result.startsWith(page.marker+'_'))throw new Error(page.marker+' timed out. Last screen: '+result.slice(0,500));
-      assert.equal(result,page.marker+'_PASS');
+      if(page.marker==='EDITING_UI'&&result.startsWith('EDITING_UI_PASS '))console.log(result);
+      else assert.equal(result,page.marker+'_PASS');
     } finally {
       socket.close();
       await fetch('http://127.0.0.1:'+port+'/json/close/'+targetId).catch(()=>{});

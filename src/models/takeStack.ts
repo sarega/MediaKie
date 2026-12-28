@@ -1,7 +1,7 @@
 import {audioSlice} from './automation';
 import type { ProductionAsset, ProductionSequence, SequenceClip } from './assets';
-import { clipDuration, clipSpeed, clipTransformAt, sequenceLayout, upsertTransformKeyframe } from './sequence';
-import { projectSession } from './sessionPlayback';
+import { overlayTrackIndex, videoTrackKey, clipDuration, clipSpeed, clipTransformAt, sequenceLayout, upsertTransformKeyframe } from './sequence';
+import {mappedWindow, projectSession } from './sessionPlayback';
 import { createLocalId } from '../lib/localId';
 import type { ShootingTakeStore, TakeSnapshot } from './shootingTakes';
 
@@ -171,7 +171,34 @@ function expand<T extends SequenceClip>(clip: T, fps: number, overlay: boolean):
   return out;
 }
 export function compSequence(input: ProductionSequence): ProductionSequence {
-  const q = projectSession(input);
+  let q = projectSession(input);
+  // Explicit audio choices resolve independently of the active picture Comp.
+  if(q.clips.some(c=>c.cameraAudio)||q.overlays?.some(c=>c.cameraAudio)){
+    const audio=q.audio.slice();
+    const ids=new Set(audio.map(a=>a.id));
+    const project=<T extends SequenceClip>(c:T,offset:number,track:string):T=>{
+      const source=c.cameraAudio;
+      if(!source)return c;
+      const window=mappedWindow(c,source);
+      const shift=Math.max(0,-window.start)/source.speed;
+      if(!c.disabled&&window.end>Math.max(window.start,0)){
+        const camera={...window,...audioSlice(c,shift),start:Math.max(0,window.start),offset:offset+shift,
+          cameraAudio:undefined,assetId:source.assetId,takeStack:source.takeStack,upscale:undefined};
+        for(const part of expand(camera,q.fps,true)){
+          let id='camera-'+part.id.slice(0,80);
+          let serial=0;
+          while(ids.has(id))id='camera-'+(++serial)+'-'+part.id.slice(0,80);
+          ids.add(id);
+          const {start,end,speed,volume,volumeKeys,panKeys,audioPan,pitchSemitones,fadeIn,fadeOut,assetId}=part;
+          audio.push({id,assetId,start,end,speed,volume,volumeKeys,panKeys,audioPan,pitchSemitones,fadeIn,fadeOut,
+            offset:part.offset,muted:!!part.muted,audioPart:{clipId:c.id,ownerTrack:track,embedded:true,department:'Dialogue'}});
+        }
+      }
+      return {...c,muted:true,cameraAudio:undefined};
+    };
+    q={...q,clips:sequenceLayout(q.clips,q.fps).map(x=>project(x.clip,x.offset,'V1')),
+      overlays:q.overlays?.map(c=>project(c,c.offset,videoTrackKey(overlayTrackIndex(c)))),audio};
+  }
   if (![...q.clips, ...(q.overlays ?? [])].some((c) => c.takeStack)) return q;
   return {
     ...q,

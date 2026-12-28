@@ -158,6 +158,7 @@ export function validSession(
         !!p &&
         !a.cue &&
         id(p.clipId) &&
+        (p.embedded===undefined||p.embedded===true&&!!p.ownerTrack&&media.get(a.assetId)?.kind==='video') &&
         departments.includes(p.department) &&
         (p.ownerTrack === undefined || /^V[1-9]$|^B[12]$/.test(p.ownerTrack))
       );
@@ -312,7 +313,7 @@ export function validSession(
           content(rev.content) &&
           (rev.picture === undefined || validPicture(rev.picture, media)),
       ) ||
-      b.draft.audio.some((a) => !within(clipSpeed(v) * clipSpeed(a), 0.1, 8))
+      b.draft.audio.some((a) => !within((v.bundleClock?.speed??clipSpeed(v)) * clipSpeed(a), 0.1, 8))
     )
       return false;
   }

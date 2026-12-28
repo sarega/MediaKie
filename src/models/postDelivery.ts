@@ -5,7 +5,8 @@ import type {
   SequenceClip,
 } from './assets';
 import { AUDIO_RATE, sample } from './productionSession';
-import { audioBus, audible, projectSession } from './sessionPlayback';
+import {compSequence} from './takeStack';
+import { audioBus, audible } from './sessionPlayback';
 import {
   clipDuration,
   isTrackAudible,
@@ -106,7 +107,7 @@ export function planPostMix(
   // Project through final monitor (automatically excludes guides, flattens audio Comps, prevents duplicate Scene/Bundle audio)
   // Keep original cues for the exclusion report. Nested takes must be
   // resolved before the parent placement trims or moves their source window.
-  const projected = options?.resolved ?? projectSession(sequence, 'final');
+  const projected = options?.resolved ?? compSequence(sequence);
   const totalSec = Math.max(timelineTotalDuration(projected), 0);
   const totalSamples = Math.max(1, sample(totalSec));
 

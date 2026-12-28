@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {installProductionExport} from '../providers/production-export';
+import {emptyStudio,type ProductionLibrary,type ProductionSequence} from '../src/models/assets';
+import {editingFixture} from './editing-fixture';
+import {replaceClip,attributes} from '../src/models/editing';
+
+const run=promisify(execFile);
+const ffmpeg=process.env.FFMPEG_PATH||await fs.access('/opt/homebrew/bin/ffmpeg').then(()=>'/opt/homebrew/bin/ffmpeg').catch(()=>'ffmpeg');
+const root=await fs.mkdtemp(path.join(os.tmpdir(),'kai-editing-'));
+const library=path.join(root,'library');
+const {q,assets}=editingFixture();
+const filename=(id:string)=>path.join(library,path.basename(assets.find(a=>a.id===id)!.url));
+const logos=['111101101101111','010110010010111','111001111100111','111001111001111','101101111001001','111100111001111','111100111101111','111001001001001','111101111101111','111101111001111'];
+// Human-readable source numbers and a machine-readable 8-bit index, plus registration marks.
+async function video(id:string,frames:number,frequency:number,gray:number){
+  const raw=Buffer.alloc(160*90*frames,gray);
+  const box=(f:number,x:number,y:number,w:number,h:number,v=255)=>{
+    for(let i=y;i<y+h;i++){const start=f*14400+i*160+x;raw.fill(v,start,start+w);}
+  };
+  for(let f=0;f<frames;f++){
+    for(const x of [8,144])for(const y of [8,74])box(f,x,y,8,8);
+    box(f,34,22,8,30,0);
+    for(let i=0;i<8;i++)box(f,40+i*10,62,8,6,f&(1<<i)?255:0);
+    [...String(f).padStart(3,'0')].forEach((n,i)=>[...logos[Number(n)]].forEach((v,j)=>{
+      if(v==='1')box(f,54+i*18+(j%3)*4,34+Math.floor(j/3)*4,4,4);
+    }));
+  }
+  const input=path.join(root,id+'.gray');
+  await fs.writeFile(input,raw);
+  await run(ffmpeg,['-v','error','-f','rawvideo','-pixel_format','gray','-s','160x90','-r','24','-i',input,
+    '-f','lavfi','-i','sine=frequency='+frequency+':sample_rate=48000:duration='+frames/24,
+    '-c:v','libx264','-pix_fmt','yuv420p','-crf','10','-c:a','aac','-b:a','192k',filename(id)]);
+}
+async function read(file:string,audio=false){
+  return (await run(ffmpeg,['-v','error','-i',file,...(audio?['-vn','-ar','48000','-ac','1','-f','f32le']:
+    ['-an','-vf','scale=160:90,format=gray','-f','rawvideo']),'-'],{encoding:'buffer',maxBuffer:32e6})).stdout;
+}
+function tone(pcm:Buffer,hz:number,start:number,duration=.4){
+  let sin=0,cos=0;
+  const n=Math.round(duration*48000);
+  for(let i=0;i<n;i++){
+    const value=pcm.readFloatLE((Math.round(start*48000)+i)*4),angle=i*2*Math.PI*hz/48000;
+    sin+=value*Math.sin(angle);cos+=value*Math.cos(angle);
+  }
+  return 2*Math.hypot(sin,cos)/n;
+}
+const pixel=(pixels:Buffer,frame:number,x:number,y:number)=>pixels[frame*14400+160*y+x];
+const indexAt=(pixels:Buffer,f:number)=>Array.from({length:8},(_,i)=>pixel(pixels,f,44+10*i,65)>127?1<<i:0).reduce((a,b)=>a+b,0);
+try{
+  await fs.mkdir(library);
+  for(const [i,id] of ['A','B','C','B2','B3','B4','B5','B6'].entries())
+    await video(id,Math.round(assets[i].metadata.duration!*24),300+180*i,35+i*24);
+  for(const [id,d,signal] of [['dx',5,'sine=frequency=1860:sample_rate=48000'],['click',.25,'aevalsrc=if(eq(n\\,0)\\,0.4\\,0):s=48000']] as const)
+    await run(ffmpeg,['-v','error','-f','lavfi','-i',signal,'-t',String(d),'-c:a','pcm_s16le',filename(id)]);
+  await run(ffmpeg,['-v','error','-f','lavfi','-i','color=white:s=160x90','-frames:v','1',filename('ref')]);
+  let data:ProductionLibrary={schemaVersion:1,revision:1,studio:{...emptyStudio(),sequence:q},assets};
+  const handlers=new Map<string,Function>();
+  const app={locals:{},post:(routes:string|string[],fn:Function)=>{for(const r of [routes].flat())handlers.set('POST '+r,fn);},
+    get:(r:string,fn:Function)=>handlers.set('GET '+r,fn)};
+  installProductionExport(app as any,{scratch:root,cacheDir:path.join(root,'cache'),projectId:x=>x==='test'?'test':null,
+    libraryDir:()=>library,libraryUrl:(_id,file)=>'/library/'+file,resolveFile:url=>path.join(library,path.basename(url)),
+    lock:async(_id,task)=>task(),reconcile:async()=>data,write:async(_id,next)=>{data=next;}});
+  const call=async(method:string,route:string,body:any={},jobId?:string,query:any={})=>{
+    const handler=handlers.get(method+' /api/projects/:projectId/sequence/'+route)!;
+    let status=200,result:any;
+    const res={status(code:number){status=code;return this;},json(value:any){result=value;return this;},setHeader(){},sendFile(file:string){result=file;},send(value:any){result=value;}};
+    await handler({path:'/api/projects/test/sequence/'+route,params:{projectId:'test',jobId},body,query},res);
+    assert.ok(status<400,route+' '+JSON.stringify(result).slice(0,300));
+    return result;
+  };
+  async function render(sequence:ProductionSequence,preview=true){
+    data={...data,revision:data.revision+1,studio:{...emptyStudio(),sequence}};
+    const {id}=await call('POST',preview?'preview':'export',{revision:data.revision,sequence});
+    for(let i=0;i<1500;i++){
+      const job=await call('GET','export/:jobId',{},id);
+      if(job.status==='rendering'){await new Promise(r=>setTimeout(r,40));continue;}
+      assert.equal(job.status,'completed',JSON.stringify(job));
+      const file=preview?await call('GET','export/:jobId/media',{},id):path.join(library,path.basename(job.url));
+      return {file,pixels:await read(file),pcm:await read(file,true)};
+    }
+    throw Error('Timed out rendering '+id);
+  }
+  const replacement=replaceClip(q,'B',assets[3],assets,{keep:attributes,pictureOnly:true,mode:'From End'}).sequence;
+  for(const preview of [true,false]){
+    const {pixels,pcm}=await render(replacement,preview);
+    assert.equal(pixels.length,240*14400);
+    assert.deepEqual([71,72,96,119,120].map(f=>indexAt(pixels,f)),[95,24,48,71,24]);
+    assert.ok(pixel(pixels,96,25,30)>90,'Expected B2 picture');
+    assert.ok(tone(pcm,480,3.5)>.04&&tone(pcm,840,3.5)<.005&&tone(pcm,1860,3.5)>.04,'Keep B audio and DX, mute B2');
+    console.log(preview?'Preview':'Export','• 240 numbered frames, both cuts, B2 picture + original B and Dialogue verified.');
+  }
+}finally{await fs.rm(root,{recursive:true,force:true});}

@@ -1,0 +1,135 @@
+import React from 'react';
+import {createRoot} from 'react-dom/client';
+import {ProductionStudio} from '../src/components/ProductionStudio';
+import {emptyStudio,type ProductionLibrary} from '../src/models/assets';
+import {validateStudio} from '../src/models/production';
+import {previewRecipeSignature,sequencePreviewProtocol} from '../src/models/sequencePreview';
+import {editingFixture} from './editing-fixture';
+
+declare const SEQUENCE_PREVIEW_URL:string;
+const {q,assets}=editingFixture();
+for(const a of assets)if(a.kind==='video')a.url=SEQUENCE_PREVIEW_URL;
+let data:ProductionLibrary={schemaVersion:1,revision:1,studio:{...emptyStudio(),sequence:q},assets};
+const host=document.createElement('div');
+document.body.append(host);
+const root=createRoot(host);
+let failure='';
+window.addEventListener('error',e=>{failure=e.error?.stack??e.message;});
+globalThis.fetch=async (url,init)=>{
+  const path=String(url);
+  if(path.endsWith('/production'))return Response.json(data);
+  if(path.endsWith('/studio')){
+    const request=JSON.parse(String(init?.body));
+    try{validateStudio(request.studio,assets);}catch(e){failure=String(e);}
+    data={...data,studio:request.studio,revision:data.revision+1};
+    return Response.json(data);
+  }
+  if(path.endsWith('/preview')){
+    const {sequence}=JSON.parse(String(init?.body));
+    return Response.json({id:'ed-preview',status:'completed',progress:100,url:SEQUENCE_PREVIEW_URL,previewProtocol:sequencePreviewProtocol,recipeSignature:previewRecipeSignature(sequence),renderedDuration:10});
+  }
+  return new Response(null,{status:404});
+};
+const get=(selector:string)=>document.querySelector<HTMLElement>(selector);
+const button=(label:string)=>[...document.querySelectorAll('button')].find(b=>!b.disabled&&(b.getAttribute('aria-label')===label||b.textContent?.trim()===label));
+const tick=(ms=0)=>new Promise(resolve=>setTimeout(resolve,ms));
+async function until(test:()=>unknown,what:string){
+  for(let i=0;i<150;i++){
+    if(failure)throw Error(failure);
+    if(test())return;
+    await tick(20);
+  }
+  throw Error(what+' • '+document.body.innerText.slice(-550));
+}
+async function click(label:string){await until(()=>button(label),label);button(label)!.click();await tick();}
+function key(key:string,options:KeyboardEventInit={},target:EventTarget=document.body){
+  const event=new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...options});
+  target.dispatchEvent(event);return event.defaultPrevented;
+}
+function change(label:string,value:string){
+  const field=get('[aria-label="'+label+'"]') as HTMLInputElement;
+  if(!field)throw Error('Missing '+label);
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field),'value')!.set!.call(field,value);
+  field.dispatchEvent(new Event(field.tagName==='SELECT'?'change':'input',{bubbles:true}));
+}
+const clip=(i=1)=>document.querySelectorAll<HTMLElement>('[data-testid="timeline-clip"]')[i];
+const metrics:string[]=[];
+async function run(){
+  localStorage.setItem('mediakie-background-preview','0');
+  root.render(<ProductionStudio active editOnly projectId="editing-test" logs={[]} onGenerate={async()=>{throw Error('Unexpected generation');}}/>);
+  await until(()=>clip(2),'Fixture not ready');
+  clip().click();await tick(100);
+  const scrubs:number[]=[];
+  for(let i=0;i<18;i++){
+    const t=performance.now();
+    change('Timeline playhead',String((96+i%2*2)/24));
+    await tick();
+    scrubs.push(performance.now()-t);
+  }
+  scrubs.sort((a,b)=>a-b);
+  metrics.push('scrub dispatch to next task p50 '+scrubs[9].toFixed(1)+'ms p95 '+scrubs[17].toFixed(1)+'ms');
+  const action=async(i=1)=>{
+    clip(i).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:200,clientY:100}));
+    await until(()=>button('Replace…'),'Context menu');
+  };
+  const getX=()=>clip(2).getBoundingClientRect().left;
+  const right=getX();
+  const dataTransfer=new DataTransfer();
+  dataTransfer.setData('application/x-mediakie-asset','B2');
+  clip().dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer}));
+  await until(()=>get('dialog[open]'),'Replace from drop');
+  await click('From End');
+  if(!get('dialog')?.innerText.includes('[24, 72)'))throw Error('Source preview');
+  await click('Picture only');
+  await click('Apply Replace');
+  await until(()=>clip().textContent?.includes('B2'),'Replace asset');
+  if(getX()!==right)throw Error('C moved');
+  await until(()=>data.studio.sequence.clips[1].cameraAudio?.assetId==='B','Saved original audio');
+  key('z',{metaKey:true});
+  await until(()=>!clip().textContent?.includes('B2'),'Undo replacement');
+  await action();
+  await click('Precision Trim…');
+  await click('Roll Out');
+  change('Trim frames','4');await tick();
+  if(key('ArrowDown',{},get('[aria-label="Trim frames"]')!))throw Error('Hijacked input');
+  await click('Apply Precision Trim');
+  await until(()=>getX()>right,'Roll cut');
+  key('z',{metaKey:true});await until(()=>getX()===right,'Undo roll');
+  change('Track height','96');
+  await until(()=>get('[data-testid="video-track"]')?.offsetHeight===128,'Track height');
+  if(get('[data-testid="track-header-V1"]')?.offsetHeight!==128)throw Error('Misaligned tracks');
+  change('Track height','64');
+  change('Timeline playhead','4');
+  await tick();
+  if(!key('ด',{code:'KeyF',shiftKey:true}))throw Error('Thai Match Frame');
+  await until(()=>get('[data-testid="library-source-preview"]'),'Source preview');
+  await click('Back to timeline');
+  if(!key('ArrowDown'))throw Error('Next cut');
+  await until(()=>Number((get('[aria-label="Timeline playhead"]') as HTMLInputElement)?.value)===5,'Cut at 120');
+  key('ArrowUp');await tick();
+  key('ผ',{code:'KeyZ',shiftKey:true});await tick();
+  await action();
+  await click('Replace…');
+  change('Replacement source','B2');await tick();
+  await click('Add as Take');
+  await click('Apply Replace');
+  await until(()=>get('aside[aria-label="Take comping"]'),'Expand existing Comp');
+  await until(()=>data.studio.sequence.clips[1].takeStack?.imports?.length===2,'Saved Add as Take');
+  key('z',{metaKey:true});await tick();
+  clip(0).click();await tick();
+  change('Position X','12');await tick();
+  await action(0);
+  await click('Copy Attributes');
+  clip().click();await tick();
+  clip(2).dispatchEvent(new MouseEvent('click',{bubbles:true,metaKey:true}));await tick();
+  await action(2);
+  await click('Paste Attributes…');
+  await click('Stretch keys');
+  await click('Apply Paste Attributes');
+  await until(()=>data.studio.sequence.clips.slice(1).every(c=>c.x===12),'Multi-paste');
+  key('z',{metaKey:true});
+  await until(()=>data.studio.sequence.clips.slice(1).every(c=>!c.x),'Undo both targets');
+  if(failure)throw Error(failure);
+  root.unmount();
+}
+void run().then(()=>{document.body.textContent='EDITING_UI_PASS '+metrics.join(' • ');},error=>{document.body.textContent='EDITING_UI_FAIL '+String(error);});

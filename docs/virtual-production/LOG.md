@@ -206,3 +206,16 @@
 - ผ่าน npm run lint, npm run check:sequence รวม Chrome 14 ชุด, node scripts/check-project-transfer.mjs, desktop:prepare, Tauri build และ verify-package ทดสอบเปิดด้วย workspace แยก
 - ติดตั้ง /Applications/Kai Media Studio.app บน Mac arm64 ตรวจเลขรุ่น 2.60.0, codesign --verify --deep --strict และเทียบกับ bundle ที่ build แล้วตรงกัน ZIP แอปผ่าน unzip -tq ใช้ลายเซ็น ad hoc ยังไม่ได้ notarize หรือทดสอบเครื่องที่สอง
 - ขั้นถัดไป E1.1 Replace ตามแผน EDITING_E1_E5.md
+
+### 2026-12-28 +07 · Editing E1 · ฐาน e903b51 · Codex
+
+- ก่อนแก้ main สะอาด รุ่น 2.60.0 ผ่าน lint, build, check:sequence รวม Chrome 14 ชุด และ check-project-transfer บน Mac ฉาก A/B/C ใช้คลิปมีเลขเฟรม จุดอ้างอิง เสียงทดสอบที่ 48 kHz และจังหวะเฟรม 120 ตรง sample 240000 ทั้งหมดสร้างในโฟลเดอร์ชั่วคราว
+- E1.1 ลากวิดีโอหรือภาพทับ V1, V2–V5 หรือ B1–B2 หรือคลิกขวา Replace… ตรวจช่วงต้นทาง เวลาที่เปลี่ยนและจำนวนคลิปที่เลื่อนก่อน Apply จาก B2 ใช้ [0,48), [24,72), Fit 1.5× และ Original Duration พร้อม Ripple ให้ C เริ่ม 120, 120, 120 และ 144 ตามลำดับ B3 สั้นเกินปฏิเสธ From Start/End
+- E1.2 Keep แยกสี่หมวด Picture only รักษา cameraAudio กับเวลาเสียง Bundle แยกจากภาพ เก็บเวอร์ชันเดิมพร้อม Prompt ก่อนเปลี่ยนแหล่ง Add as Take เก็บ Comp เดิม คลิป/แทร็กล็อกหรือ Ripple ผ่ากลุ่มยกเลิกทั้งรายการ
+- E1.3 ทดสอบ Slip +6, Roll Out +4, Roll In +4 และ Slide +4 ที่ 24, 30 และ 30000/1001 fps ใน scripts/check-editing.ts ทุกกรณีจบเฟรม 240 แสดง media handles ล่วงหน้า เมื่อติดกลุ่มให้ Unlink ก่อนเปลี่ยน sync
+- E1.4 ↑/↓ ข้ามรอยตัด ,/. ขยับคลิปหรือ Playhead เมื่อไม่เลือกคลิป Shift ร่วมขยับ 10 เฟรม Shift+Z Fit ทั้งเรื่อง Shift+F Match Frame ตรง Take และ Speed ปรับความสูงแทร็กกับหัวแทร็กพร้อมกัน
+- E1.5 คลิกขวา Copy Attributes และ Paste Attributes… เลือกหมวดและยืดเวลาคีย์ได้ Chrome ผ่านการลากทับ บันทึก Undo, Roll, เปลี่ยนความสูง, Match Frame ด้วยแป้นไทย, Add as Take, วางสองปลายทางแล้ว Undo หนเดียว ตัวจับเวลาส่ง input ถึง task ถัดไป 18 ครั้ง p50/p95 จาก 6.3/7.4 เป็น 6.8/8.8 ms เป็นเวลา UI ใน Chrome ไม่รวมถอดรหัสภาพ
+- scripts/check-editing-render.ts ตรวจ Preview กับ Export จริง 240 เฟรม ตำแหน่ง 71/72 และ 119/120 ผ่าน ตรวจความถี่พบเสียง B กับ Dialogue และไม่มีเสียง B2 ในช่วงวัด ใช้ FFmpeg สร้างสื่อสังเคราะห์ ไม่ใช้โปรเจกต์ลูกค้าหรือเครดิต AI
+- ย้อนแต่ละคำสั่งด้วย Undo ได้ ถ้าต้องย้อนซอร์สใช้ฐานข้างต้นกับสำเนาโปรเจกต์ก่อนแก้ รุ่นเก่าไม่รู้จัก clock แยกของภาพกับเสียง ขั้นต่อไป E2.1 ตรวจ Curve แยกแต่ละค่าและ Split
+
+ตรวจรวม E1 ผ่าน npm run lint, npm run build, npm run check:sequence (Chrome 15 ชุด) และ node scripts/check-project-transfer.mjs รอทดสอบย้ายชุด E1–E5 ข้ามพื้นที่โดยเฉพาะใน E4

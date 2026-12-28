@@ -8,7 +8,7 @@
 
 [แผน Editing E1–E5](EDITING_E1_E5.md) · [คำสั่งส่งต่อ Agent](EDITING_E1_E5_PROMPT.md)
 
-**เริ่มที่ตรวจฐานก่อน E1 แล้วทำ E1.1 Replace** รุ่น 2.60.0 รวม Keyframe เชิงเส้น, Keep Gap, Lift & Fit Gap, + Video และ V ไว้ใน Git แล้ว เครื่องอื่นให้ sync main และตรวจเวอร์ชันก่อนเปิดงาน ไม่ต้องใช้ editing-local.patch ของฐาน 2.59.0 ซ้ำ E1–E5 ยังเป็นแผน
+**Editing E1 ทำแล้ว · ต่อ E2.1** อ่านบันทึก E1 ใน LOG และรัน node --import tsx scripts/check-editing.ts, scripts/check-editing-render.ts และ BROWSER_FIXTURE=EDITING_UI npm run check:layers จากฐานที่ build แล้ว ใช้โปรเจกต์ทดสอบแยก ยังไม่ได้ออกเวอร์ชัน ติดตั้งทับ หรือ push งาน E1
 
 ## ตรวจรอยต่อใน Editing · v2.59.0
 

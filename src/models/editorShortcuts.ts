@@ -1,4 +1,5 @@
 export type EditorCommand=
+  |'nudgeBack'|'nudgeForward'|'previousCut'|'nextCut'|'fitTimeline'|'matchFrame'
   |'toggleClip'|'play'|'undo'|'redo'|'copy'|'cut'|'paste'|'split'|'remove'
   |'previousFrame'|'nextFrame'|'previousTenFrames'|'nextTenFrames'
   |'marker'|'fullscreen'|'zoomIn'|'zoomOut'
@@ -25,7 +26,11 @@ export function editorShortcut(event:KeyEvent):EditorCommand|undefined{
     switch(letter){case 'c':return 'copy';case 'x':return 'cut';case 'v':return 'paste';case 'b':return 'split';}
     return;
   }
+  if(event.code==='Comma'||key===',')return 'nudgeBack';
+  if(event.code==='Period'||key==='.')return 'nudgeForward';
   if(event.shiftKey){
+    if(letter==='z')return 'fitTimeline';
+    if(letter==='f')return 'matchFrame';
     if(key==='arrowleft')return 'previousTenFrames';
     if(key==='arrowright')return 'nextTenFrames';
     return;
@@ -33,6 +38,8 @@ export function editorShortcut(event:KeyEvent):EditorCommand|undefined{
   if(key===' '||key==='spacebar'||event.code==='Space')return 'play';
   if(key==='arrowleft')return 'previousFrame';
   if(key==='arrowright')return 'nextFrame';
+  if(key==='arrowup')return 'previousCut';
+  if(key==='arrowdown')return 'nextCut';
   if(key==='delete'||key==='backspace')return 'remove';
   switch(letter){
     case 'v':return 'toggleClip';
@@ -50,6 +57,9 @@ export function editorShortcut(event:KeyEvent):EditorCommand|undefined{
 }
 
 export const editorShortcutHelp=[
+  ['↑ / ↓','Previous / next cut'],
+  [', / . (Shift ±10f)','Nudge selection or step playhead'],
+  ['Shift + Z / F','Fit timeline / Match Frame'],
   ['V','Disable / enable selected clips (picture and audio)'],
   ['Space','Play / Pause'],
   ['J / K / L','Shuttle reverse / pause / forward (1×–4×)'],

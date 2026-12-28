@@ -270,7 +270,11 @@ export async function renderPostDelivery(input: {
     resolved: input.resolved,
   });
 
-  const dxInputs: FilterInput[] = plan.dx.map((a) => audioInputFilter(a, input.files.get(a.assetId)!));
+  const dxInputs: FilterInput[] = [];
+  for(const a of plan.dx){
+    const file=input.files.get(a.assetId)!;
+    if(!a.audioPart?.embedded||await hasAudioStream(ffprobe,file))dxInputs.push(audioInputFilter(a,file));
+  }
   const fxInputs: FilterInput[] = plan.fx.map((a) => audioInputFilter(a, input.files.get(a.assetId)!));
   const mxInputs: FilterInput[] = plan.mx.map((a) => audioInputFilter(a, input.files.get(a.assetId)!));
 

@@ -1,3 +1,4 @@
+import type {SequenceAudio} from './assets';
 import {validAudioKeys} from './automation';
 import {validSession,validPrompts} from './sessionValidation';
 import {validateStoryGraph} from './storyHierarchy';
@@ -167,6 +168,15 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
       if(c?.takePart!==undefined&&(!c.takePart||audio||c.takeStack||!validTakeId(c.takePart.clipId)||!validFrame(c.takePart.frames)||!c.takePart.frames||
         !validFrame(c.takePart.fullFrames)||c.takePart.fullFrames<c.takePart.frames||c.takePart.fullFrames>14400*q.fps/clipSpeedRange.min||
         Math.abs((c.end-c.start)*q.fps/(c.speed??1)-c.takePart.frames)>1.01))fail();
+      for(const clock of [c?.cameraAudio,c?.bundleClock]){
+        if(clock!==undefined&&(audio||!clock||![clock.start,clock.end,clock.anchor].every(n=>Number.isFinite(n)&&n>=0&&n<=14400)
+          ||clock.end<=clock.start||!validClipParameter(clock.speed,clipSpeedRange)))fail();
+      }
+      if(c?.cameraAudio){
+        const source=media.get(c.cameraAudio.assetId);
+        if(source?.kind!=='video'||c.cameraAudio.end>(source.metadata.duration??14400)+.05||
+          c.cameraAudio.takeStack!==undefined&&!validStack(c.cameraAudio.takeStack,media))fail();
+      }
       if(c?.takeStack!==undefined&&(audio||!validStack(c.takeStack,media)))fail();
       if(c?.locked!==undefined&&typeof c.locked!=='boolean')fail();
       if(c?.audioPan!==undefined&&!validClipParameter(c.audioPan,clipColorBipolarRange))fail();
@@ -211,7 +221,7 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
         if(audio||!u||typeof u!=='object'||Array.isArray(u)||!text(u.originalAssetId,100)||!u.originalAssetId||!text(u.upscaledAssetId,100)||!u.upscaledAssetId||!text(u.model,100)||!u.model||!['1080p','1440p','2160p'].includes(u.resolution)||!['pending','approved','reverted'].includes(u.status)||(u.approvedAt!==undefined&&!text(u.approvedAt,60)))fail();
       }
       const asset = assets.find(a => a.id === c.assetId);
-      if (!c || !text(c.id,100) || !c.id || !asset || (audio ? asset.kind !== 'audio' : !['image','video'].includes(asset.kind)) || !Number.isFinite(c.start) || !Number.isFinite(c.end) || c.start < 0 || c.end <= c.start || c.end > 14400 || !validClipParameter(c.volume,clipVolumeRange)) fail();
+      if (!c || !text(c.id,100) || !c.id || !asset || (audio ? asset.kind !== ((c as SequenceAudio).audioPart?.embedded?'video':'audio') : !['image','video'].includes(asset.kind)) || !Number.isFinite(c.start) || !Number.isFinite(c.end) || c.start < 0 || c.end <= c.start || c.end > 14400 || !validClipParameter(c.volume,clipVolumeRange)) fail();
       if (asset?.metadata.duration && c.end > asset.metadata.duration + 0.05) fail();
       if (!audio && !overlay && c.offset !== undefined && (!Number.isFinite(c.offset) || c.offset < 0 || c.offset > 14400)) fail();
       if ((audio || overlay) && (!Number.isFinite((c as any).offset) || (c as any).offset < 0 || (c as any).offset > 14400)) fail();

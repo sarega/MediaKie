@@ -25,6 +25,10 @@ export function audible(a: SequenceAudio, q: ProductionSequence) {
 
 // Map the *visible* window of each shot onto its local audio, preserving
 // the untrimmed performances in the edit. Scene cues bypass this mapping.
+export function mappedWindow(clip:SequenceClip,clock:NonNullable<SequenceClip['bundleClock']>){
+  const start=clock.start+(clip.start-clock.anchor)*clock.speed/clipSpeed(clip);
+  return {...clip,start,end:Math.min(clock.end,start+(clip.end-clip.start)*clock.speed/clipSpeed(clip)),speed:clock.speed};
+}
 export function windowAudio(a: SequenceAudio, clip: SequenceClip, offset: number): SequenceAudio | undefined {
   const speed = clipSpeed(clip),
     rate = clipSpeed(a);
@@ -89,10 +93,10 @@ export function projectSession(q: ProductionSequence, monitor: Monitor = 'final'
     const b = c.bundle.draft;
     for (const local of b.audio) {
       if (!include(local) || monitor === 'dialogue') continue;
-      const a = windowAudio(local, c, offset);
+      const a = windowAudio(local, c.bundleClock?mappedWindow(c,c.bundleClock):c, offset);
       if (a) audio.push(...parts(a, { id: c.id, track }));
     }
-    return { ...c, muted: b.muteOriginal || c.muted, bundle: undefined };
+    return { ...c, muted: b.muteOriginal || c.muted, bundle: undefined, bundleClock:undefined };
   };
   const clips = sequenceLayout(q.clips, q.fps).map((x) => picture(x.clip, x.offset, 'V1'));
   const overlays = q.overlays?.map((c) => picture(c, c.offset, videoTrackKey(overlayTrackIndex(c))));

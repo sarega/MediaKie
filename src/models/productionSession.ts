@@ -152,6 +152,9 @@ export function sessionAssetIds(q: ProductionSequence) {
     ...q.audio.filter((a) => a.cue).flatMap(audioIds),
     ...pictureClips(q).flatMap((c) => [
       ...(c.takeStack?.imports ?? []).map((t) => t.assetId),
+      ...(c.cameraAudio ? [c.cameraAudio.assetId,
+        ...(c.cameraAudio.takeStack?.imports??[]).map(t=>t.assetId),
+        ...(c.cameraAudio.takeStack?.comps??[]).flatMap(comp=>comp.segments.map(s=>s.assetId))] : []),
       ...(c.bundle
         ? [
             ...contentIds(c.bundle.draft),

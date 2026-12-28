@@ -123,7 +123,11 @@ export interface ClipUpscaleInfo {
   status: 'pending' | 'approved' | 'reverted';
   approvedAt?: string;
 }
+/** Map source seconds onto a new shot without changing the original Bundle or Comp. */
+export interface SourceClock {start:number; end:number; speed:number; anchor:number}
 export interface SequenceClip {
+  cameraAudio?:SourceClock & {assetId:string; takeStack?:import('./takeStack').Stack};
+  bundleClock?:SourceClock;
   bundle?:ShotBundle;
   takeStack?:import('./takeStack').Stack;
   /** Playback copy only. Duration after mapping cuts onto the output frame grid. */
@@ -136,7 +140,7 @@ export interface SequenceOverlay extends SequenceClip {offset: number; track?: n
 export interface SequenceAudio extends SequenceClip {
   cue?:AudioCue;
   /** Resolved stem only. Keeps sub-frame audio boundaries and original mix bus. */
-  audioPart?:{clipId:string; department:Department; ownerTrack?:string};
+  audioPart?:{clipId:string; department:Department; ownerTrack?:string; embedded?:boolean};
   offset: number; muted: boolean; track?: number; eqPreset?: AudioEqPreset;}
 export type ProductionSequence = {session?:SceneSession; binAssetIds?:string[]; shooting?: ShootingPlan; clips: SequenceClip[]; audio: SequenceAudio[]; overlays?: SequenceOverlay[]; titles?: SequenceTitle[]; adjustments?: SequenceAdjustmentLayer[]; audioMix?: SequenceAudioMix; ratio: '16:9'|'9:16'|'1:1'; resolution: SequenceResolution; fps: SequenceFps; dropFrame?: boolean; markers?: TimelineMarker[]; audioTrackCount?: number; overlayTrackCount?: number; underlayTrackCount?: number; trackStates?: Record<string, TrackState>;};
 export interface NamedSequence {id: string; name: string; sequence: ProductionSequence;}
