@@ -51,7 +51,7 @@ export async function elevenSound(r: SoundRequest, key: string, recording?: Buff
   }
   return Buffer.concat(parts);
 }
-export async function renderSound(r: SoundRequest, scratch: string, ffmpeg: string, source?: string) {
+export async function renderSound(r: SoundRequest, scratch: string, ffmpeg: string, source?: string, key = process.env.MEDIAKIE_ELEVENLABS_API_KEY) {
   const raw = path.join(scratch, r.mode === 'guide' ? 'voice.aiff' : 'voice.mp3'),
     wav = path.join(scratch, 'result.wav');
   const convert = async (input: string, output: string, mono = false) => {
@@ -93,7 +93,7 @@ export async function renderSound(r: SoundRequest, scratch: string, ffmpeg: stri
       await convert(source, recording, true);
       audio = await fs.readFile(recording);
     }
-    const mp3 = await elevenSound(r, process.env.MEDIAKIE_ELEVENLABS_API_KEY, audio);
+    const mp3 = await elevenSound(r, key, audio);
     await fs.writeFile(raw, mp3);
   }
   await convert(raw, wav);

@@ -2,7 +2,8 @@ import {gapDigest} from './gapFrameBinding';
 import type { ProductionLibrary, ProductionSequence } from './assets';
 import { soundModels } from './shootingModels';
 import { buildSoundPayload, planSound } from './shootingCompiler';
-import type { SoundRequest } from './soundPlan';
+import { soundRangePicture, type SoundRequest } from './soundPlan';
+import type { Span } from './productionSession';
 import { jsonRequest } from '../generation/client';
 
 export async function renderShotSource(
@@ -12,11 +13,12 @@ export async function renderShotSource(
   clipId: string,
   material: 'first' | 'last' | 'video' | 'audio',
   signal?: AbortSignal,
+  range?: Span,
 ) {
   const res = await fetch('/api/projects/' + encodeURIComponent(project) + '/sequence/shot-source', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ revision, sequence, clipId, material }),
+    body: JSON.stringify({ revision, sequence, clipId, material, range }),
     signal,
   });
   if (!res.ok) throw Error((await res.json()).error || 'Shot render failed.');
@@ -75,7 +77,9 @@ export async function submitSound(input: {
     try {
       if (r.picture) {
         const material = r.mode === 'stems' ? 'audio' : 'video';
-        const blob = await renderShotSource(project, saved.revision, sequence, r.clipId, material);
+        const clipId = r.range && material === 'video' ? soundRangePicture(sequence, r.range)?.clip.id : r.clipId;
+        if (!clipId && !(r.range && material === 'audio')) throw Error('The selected picture is no longer available.');
+        const blob = await renderShotSource(project, saved.revision, sequence, clipId, material, undefined, r.range);
         shotUrl = URL.createObjectURL(blob);
         if (material === 'video') video = shotUrl;
         else audio = shotUrl;

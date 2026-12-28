@@ -12,7 +12,7 @@ window.fetch=async(url,options)=>{
   if(path==='/api/project-archives/inspect')return Response.json({
     name:'Five Takes',hasChecksum:true,files:15,assets:11,generations:0,sessions:6,warnings:[],missingMedia:[],
     existingMatch:imports?null:{id:'b',name:'Alpha',matchBy:'name'},
-    shooting:{tracks:0,bundles:6,drafts:0,takes:0,versions:0,prompts:0},
+    shooting:{tracks:3,referenceBundles:2,bundles:6,drafts:0,takes:0,versions:0,prompts:0},
     editing:{currentSources:5,takeSources:5,comps:4,bundlePrompts:4,takeDrafts:1,bundleVersions:1},
   });
   if(path==='/api/project-archives/import?mode=new'){
@@ -85,7 +85,7 @@ const modal=async(name:string)=>{await wait(()=>document.querySelector('dialog[o
    field.files=transfer.files;
    field.dispatchEvent(new Event('change',{bubbles:true}));
  };
- const summary=()=>['5 Take sources in current timeline','4 Comps','1 Take draft','4 Bundle prompts','1 Bundle version']
+ const summary=()=>['2 Reference Bundles','6 Shot Bundles','5 Take sources in current timeline','4 Comps','1 Take draft','4 Bundle prompts','1 Bundle version']
    .every(s=>host.textContent?.includes(s));
  choose();
  await wait(()=>button('Confirm Import')&&summary(),'Missing Library Take and Bundle counts');

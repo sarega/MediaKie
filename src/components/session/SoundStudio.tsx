@@ -1,9 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { sequenceLayout } from '../../models/sequence';
+import { CameraSound } from './CameraSound';
+import { SoundPlacement } from './SoundPlacement';
+import { SoundCuePanel, type SoundOptions } from './SoundCuePanel';
+import type { SoundPreset } from './SoundCueReview';
 import { AudioLines } from 'lucide-react';
 import { jsonRequest } from '../../generation/client';
 import { soundModels, soundVoices, type SoundMode } from '../../models/shootingModels';
 import { planSound } from '../../models/shootingCompiler';
-import { soundOutputs, soundStale, type SoundRequest } from '../../models/soundPlan';
+import { matchingStems, soundOutputs, soundPrompt, soundRangePicture, soundStale, type SoundRequest } from '../../models/soundPlan';
 import { departments, pictureLocation, sample, type Department } from '../../models/productionSession';
 import type { ProductionAsset } from '../../models/assets';
 import { useModelManager } from '../../models/modelManager';
@@ -48,6 +53,10 @@ function Result({ r, asset, stem }: { key?: string; r: SoundRequest; asset: Prod
       )}
       {placed ? (
         <span className="text-teal-300">In session</span>
+      ) : r.range && !picture && !outdated ? (
+        <SoundPlacement key={JSON.stringify([r.id, asset.id, r.range, bus])}
+          command={{ op: 'sound.place', id: r.id, assetId: asset.id, department: bus, asTake: false }}
+          range={r.range} duration={asset.metadata.duration} guide={r.mode === 'guide'} />
       ) : (
         <div className={row}>
           <button className={btn} disabled={outdated} onClick={() => add(false)}>
@@ -82,7 +91,7 @@ function ResultList({ clipId }: { clipId?: string }) {
               <details>
                 <summary className="cursor-pointer py-1 text-neutral-400">Request · {r.id.slice(0, 8)}</summary>
                 <p className={hint + ' break-words'}>
-                  {[r.model, r.voice, r.cost, r.text, ...r.sourceIds].filter(Boolean).join(' · ')}
+                  {[r.model, r.voice, r.cost, soundPrompt(r), ...r.sourceIds].filter(Boolean).join(' · ')}
                 </p>
                 <button className={btn} onClick={() => run({ op: 'sound.discard', id: r.id })}>
                   Remove record only
@@ -105,34 +114,47 @@ function ResultList({ clipId }: { clipId?: string }) {
     </>
   );
 }
-type VoiceOptions = { voices: { name: string; locale: string }[]; direct: boolean };
+const soundTabs = ['Astra cues', 'Generate', 'Takes'] as const;
 export function SoundStudio({
   clipId,
   initialCue,
   initialText = '',
   initialDepartment,
   initialScript,
+  timeline = false,
 }: {
   key?: string;
+  timeline?: boolean;
   clipId?: string;
   initialCue?: string;
   initialText?: string;
   initialDepartment?: Department;
   initialScript?: import('../../models/scriptImport').ScriptLine;
 }) {
-  const { sequence: q, projectId, playhead, assets, submitSound, notice } = useSession();
+  const { sequence: q, projectId, playhead, assets, submitSound, notice, soundRange, selectedIds, selectSoundRange } = useSession();
+  const [tab, setTab] = useState<typeof soundTabs[number]>('Astra cues');
+  const [preset, setPreset] = useState<SoundPreset>();
+  const workspace = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    workspace.current?.querySelectorAll('audio').forEach(a => a.pause());
+    workspace.current?.closest('aside')?.scrollTo(0, 0);
+  }, [tab]);
   const loc = clipId ? pictureLocation(q, clipId) : undefined;
-  const lanes = (loc ? loc.clip.bundle.draft.audio : q.audio).filter((a) => a.cue);
+  const range = timeline ? preset?.range ?? soundRange : undefined;
+  const rangePicture = range ? soundRangePicture(q, range)?.clip : undefined;
+  const picture = rangePicture ?? loc?.clip;
+  const rangeDuration = range ? (range.to - range.from) / 48000 : undefined;
+  const lanes = timeline ? [] : (loc ? loc.clip.bundle.draft.audio : q.audio).filter((a) => a.cue);
   const initial = lanes.find((a) => a.id === initialCue);
   const [mode, setMode] = useState<SoundMode>('guide'),
     [audioId, target] = useState(initial?.id ?? '');
   const [text, write] = useState(initialText || initial?.cue?.text || ''),
     [speaker, cast] = useState(initial?.cue?.speakerId ?? '');
-  const [voice, chooseVoice] = useState<string>(soundVoices[0][1]),
+  const [voice, chooseVoice] = useState<string>(q.session?.voices.find(v => v.id === speaker)?.soundVoice ?? soundVoices[0][1]),
     [local, chooseLocal] = useState('');
-  const [duration, seconds] = useState(Math.max(0.5, Math.min(30, loc?.duration ?? 4))),
+  const [duration, seconds] = useState(Math.max(0.5, Math.min(30, rangeDuration ?? loc?.duration ?? 4))),
     [source, chooseSource] = useState('');
-  const [opts, options] = useState<VoiceOptions>(),
+  const [opts, options] = useState<SoundOptions>(),
     [busy, setBusy] = useState(false),
     [review, setReview] = useState<SoundRequest>(),
     [consent, allow] = useState(false);
@@ -143,20 +165,61 @@ export function SoundStudio({
     direct = model.provider === 'ElevenLabs';
   const enabled = !disabledIds.includes(MODEL_REGISTRY.find((m) => m.id === model.model)?.logicalId);
   const cue = lanes.find((a) => a.id === audioId);
-  const offset = sample(cue?.offset ?? loc?.clip.start ?? playhead);
+  const offset = range?.from ?? sample(cue?.offset ?? loc?.clip.start ?? playhead);
   const sourceNeeded = mode === 'stems' || mode === 'voice' || mode === 'lips';
-  const video = assets.find((a) => a.id === loc?.clip.assetId)?.kind === 'video';
+  const video = assets.find((a) => a.id === picture?.assetId)?.kind === 'video';
+  const modes: SoundMode[] = timeline ? ['guide', 'dialogue', 'voice', 'effects', 'soundtrack', 'stems'] : Object.keys(soundModels) as SoundMode[];
+  const cameraMode = timeline && (mode === 'voice' || mode === 'stems');
+  const seedMix = timeline && mode === 'soundtrack';
+  const performer = q.session?.voices.find(v => v.id === speaker);
+  const reference = seedMix && performer?.referenceId
+    ? assets.find(a => a.id === performer.referenceId && a.kind === 'audio') : undefined;
+  const stems = timeline && mode === 'voice' && range ? matchingStems(q, assets, range) : [];
+  const profileVoice = (id: string) => q.session?.voices.find(v => v.id === id)?.soundVoice;
+  const requiresRange = cameraMode && !range;
   const needsText = mode !== 'lips' && mode !== 'voice';
   const takes = q.session?.soundRequests?.filter((r) => r.clipId === clipId) ?? [];
   useEffect(() => {
-    jsonRequest('/api/projects/' + encodeURIComponent(projectId) + '/sequence/sound-options')
-      .then((v) => options({ voices: Array.isArray(v.voices) ? v.voices : [], direct: !!v.direct }))
-      .catch(() => options({ direct: false, voices: [] }));
+    let live = true;
+    const load = () => jsonRequest('/api/projects/' + encodeURIComponent(projectId) + '/sequence/sound-options')
+      .then(v => { if (live) options({
+        voices: Array.isArray(v.voices) ? v.voices : [], direct: !!v.direct,
+        local: !!v.local, desktop: !!v.desktop, openai: !!v.openai, kie: !!v.kie, capped: !!v.capped,
+      }); })
+      .catch(() => { if (live) options({ direct: false, voices: [], local: false, desktop: false, openai: false, kie: false, capped: false }); });
+    void load();
+    window.addEventListener('studio-providers-changed', load);
+    return () => { live = false; window.removeEventListener('studio-providers-changed', load); };
   }, [projectId]);
   useEffect(() => {
     setReview(undefined);
     allow(false);
   }, [mode, text, source, voice, speaker, audioId, duration, local, bus, clipId, q]);
+  useEffect(() => {
+    setReview(undefined);
+    allow(false);
+    if (rangeDuration !== undefined) seconds(Math.max(0.5, Math.min(30, rangeDuration)));
+  }, [range?.from, range?.to]);
+  useEffect(() => {
+    setPreset(undefined);
+    if (timeline) chooseSource('');
+    setReview(undefined);
+    allow(false);
+  }, [soundRange?.from, soundRange?.to]);
+  function applyPreset(p: SoundPreset) {
+    setPreset(p);
+    setReview(undefined);
+    allow(false);
+    setMode(p.mode);
+    write(p.text);
+    route(p.department);
+    cast('');
+    chooseVoice(soundVoices[0][1]);
+    chooseSource('');
+    seconds(Math.max(.5, Math.min(30, (p.range.to - p.range.from) / 48000)));
+    setTab('Generate');
+    notice('');
+  }
   const language = q.session?.voices.find((v) => v.id === speaker)?.language || 'th';
   const selectedVoice =
     local ||
@@ -170,10 +233,12 @@ export function SoundStudio({
         script: audioId ? undefined : initialScript,
         clipId,
         offset,
+        range,
+        sheetId: preset?.sheetId,
         text: needsText ? text : '',
         voice: mac ? selectedVoice : mode === 'voice' || mode === 'dialogue' ? voice : '',
         speakerId: speaker || undefined,
-        sourceId: sourceNeeded ? source || undefined : undefined,
+        sourceId: sourceNeeded || seedMix ? source || undefined : undefined,
         audioId: audioId || undefined,
         department: bus,
         duration,
@@ -189,7 +254,9 @@ export function SoundStudio({
     setBusy(true);
     try {
       await submitSound(review, consent);
-      notice('Request saved. Review the result below before placing it.');
+      if (seedMix) chooseSource('');
+      if (timeline) setTab('Takes');
+      notice(timeline ? '' : 'Request saved. Review the result before placing it.');
     } catch (e) {
       notice(e.message);
     } finally {
@@ -198,12 +265,12 @@ export function SoundStudio({
       setBusy(false);
     }
   }
-  return (
-    <details className={card} data-testid="sound-studio">
-      <summary className="cursor-pointer py-1 font-semibold text-teal-200">
-        <AudioLines size={15} className="mr-1 inline" />
-        Generate sound {takes.length ? '· ' + takes.length : ''}
-      </summary>
+  const form = (
+    <>
+      {preset && <div className={row}>
+        <span className="mr-auto text-teal-200">{preset.department} · {time(range.from)}–{time(range.to)}</span>
+        <button className={btn} onClick={() => { setPreset(undefined); chooseSource(''); setReview(undefined); allow(false); }}>Use full range</button>
+      </div>}
       <select
         className={input}
         aria-label="Sound operation"
@@ -212,13 +279,14 @@ export function SoundStudio({
           const next = e.target.value as SoundMode;
           setMode(next);
           chooseSource('');
-          chooseVoice(soundVoices[0][1]);
-          route(next === 'effects' ? 'Foley' : next === 'guide' ? 'Voice' : 'Dialogue');
+          chooseVoice(profileVoice(speaker) ?? soundVoices[0][1]);
+          route(next === 'effects' ? (preset?.mode === 'effects' ? preset.department : 'Foley') :
+            next === 'guide' && preset?.department !== 'Dialogue' ? 'Voice' : 'Dialogue');
           if (next === 'stems') write('Separate dialogue, sound effects and background music.');
-          else if (mode === 'stems') write(cue?.cue?.text || initialText);
+          else if (mode === 'stems') write(preset?.text || cue?.cue?.text || initialText);
         }}
       >
-        {(Object.keys(soundModels) as SoundMode[]).map((m) => (
+        {modes.map((m) => (
           <option key={m} disabled={!video && (m === 'lips' || m === 'soundtrack')} value={m}>
             {soundModels[m].label}
           </option>
@@ -231,6 +299,7 @@ export function SoundStudio({
             ? 'ElevenLabs direct · separate API billing.'
             : 'Kie · ' + model.label}
       </p>
+      {timeline && !video && !cameraMode && <p className={hint}>For Video to Audio, mark In and Out inside one V1 video clip.</p>}
       {!!lanes.length && (
         <select
           aria-label="Sound target"
@@ -242,6 +311,7 @@ export function SoundStudio({
             if (a) {
               write(a.cue.text);
               cast(a.cue.speakerId ?? '');
+              chooseVoice(profileVoice(a.cue.speakerId) ?? soundVoices[0][1]);
               route(a.cue.department);
             }
           }}
@@ -261,6 +331,8 @@ export function SoundStudio({
           value={speaker}
           onChange={(e) => {
             cast(e.target.value);
+            if (seedMix) chooseSource('');
+            chooseVoice(profileVoice(e.target.value) ?? soundVoices[0][1]);
             chooseLocal('');
           }}
         >
@@ -271,6 +343,9 @@ export function SoundStudio({
             </option>
           ))}
         </select>
+      )}
+      {speaker && (mode === 'voice' || mode === 'dialogue') && profileVoice(speaker) && (
+        <p className={hint}>{voice === profileVoice(speaker) ? 'Using the character’s saved voice.' : 'Voice overridden for this take.'}</p>
       )}
       {mac && (
         <select
@@ -306,7 +381,26 @@ export function SoundStudio({
           <input className={input} value={voice} onChange={(e) => chooseVoice(e.target.value)} />
         </label>
       )}
-      {sourceNeeded && (
+      {cameraMode && (
+        <>
+          {mode === 'voice' && <p className={hint}>Keep the words and delivery. Choose Dialogue to change the script. For a mixed recording separate stems first.</p>}
+          {mode === 'stems' && <p className={hint}>Separate the original recording. Keep the background stems and use a dialogue stem for Speech to speech.</p>}
+          {requiresRange ? <p className="text-amber-200">Mark In and Out on V1 to choose camera audio.</p> :
+            <>
+              {mode === 'voice' && !!stems.length && (
+                <select aria-label="Voice source" className={input} value={source} onChange={e => chooseSource(e.target.value)}>
+                  <option value="">Original V1 audio</option>
+                  {stems.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                </select>
+              )}
+              {source ? <>
+                <p className={hint}>Sends this whole separated stem from the same range.</p>
+                <audio className="h-9 w-full" controls preload="none" src={stems.find(a => a.id === source)?.url} />
+              </> : <CameraSound range={range} />}
+            </>}
+        </>
+      )}
+      {sourceNeeded && !cameraMode && (
         <>
           <MediaSelect
             label={mode === 'stems' && video ? 'Original audio of picture comp' : 'Choose source audio'}
@@ -342,6 +436,7 @@ export function SoundStudio({
       {mode === 'effects' && (
         <label>
           Length · seconds
+          {rangeDuration !== undefined && rangeDuration < .5 && <p className={hint}>Minimum 0.5s. Trim or fit the result to the cue.</p>}
           <input
             type="number"
             min=".5"
@@ -354,29 +449,44 @@ export function SoundStudio({
         </label>
       )}
       {mode === 'soundtrack' && (
-        <p className={hint}>One mixed soundtrack. Dialogue is required. The picture stays unchanged.</p>
+        <>
+          <p className={hint}>One mixed soundtrack. Dialogue is required. The picture stays unchanged.</p>
+          {seedMix && (reference && performer.permission === 'provider' ? (
+            <div className="space-y-1">
+              <Switch label="Use performer reference" value={source === reference.id}
+                change={use => chooseSource(use ? reference.id : '')} />
+              <p className={hint + ' break-words'}>First speaker only · {reference.name} · {reference.metadata.duration?.toFixed(2)}s</p>
+              {source && <>
+                <audio className="h-9 w-full" controls preload="none" src={reference.url} />
+                <p className="text-xs text-amber-200">Sends the whole voice reference in addition to the silent video. Use only with permission.</p>
+              </>}
+            </div>
+          ) : <p className={hint}>For a consistent first speaker, select a performer cleared for provider use with a 2–30s MP3 or WAV in their Voice profile.</p>)}
+        </>
       )}
       {mode === 'lips' && (
         <p className={hint}>New 25 fps picture take. No replacement until you choose the take.</p>
       )}
       {direct && !opts?.direct ? (
         <p className={hint}>
-          Start the local server with MEDIAKIE_ELEVENLABS_API_KEY configured to enable this operation.
+          Add an ElevenLabs key in Settings → General on the host computer.
         </p>
       ) : mac && !selectedVoice ? (
         <p className={hint}>{opts ? 'Install a macOS system voice, or choose Dialogue.' : 'Loading voices…'}</p>
       ) : !enabled ? (
         <p className={hint}>Enable this model in Model Manager.</p>
-      ) : review ? (
+      ) : review && (!timeline || (review.range?.from === range?.from && review.range?.to === range?.to)) ? (
         <div className="space-y-2 border-l-2 border-teal-500 pl-2">
           <div>
             {model.provider} · {review.voice} · Est. {review.cost}
           </div>
-          <p className={hint + ' whitespace-pre-wrap break-words'}>{review.text}</p>
+          {review.range && <p className={hint}>Place at {time(review.range.from)} · trim at {time(review.range.to)} if needed</p>}
+          <p className={hint + ' whitespace-pre-wrap break-words'}>{soundPrompt(review)}</p>
           {review.picture && (
             <p>
-              {mode === 'stems' ? 'Original sound only' : 'Silent picture only'} · {loc.duration.toFixed(3)}s · Comp{' '}
-              {loc.clip.takeStack?.active || 'original'}
+              {mode === 'stems' || mode === 'voice' ? 'Original sound only' : seedMix && review.sourceId
+                ? 'Silent picture + full voice reference' : mode === 'lips' ? 'Silent picture + audio' : 'Silent picture only'} · {review.duration.toFixed(3)}s
+              {picture && ' · Comp ' + (picture.takeStack?.active || 'original')}
             </p>
           )}
           {review.sourceIds.map((id) => (
@@ -395,11 +505,53 @@ export function SoundStudio({
           </div>
         </div>
       ) : (
-        <button className={primary} disabled={busy} onClick={prepare}>
+        <button className={primary} disabled={busy || requiresRange || (mode === 'soundtrack' && !video)} onClick={prepare}>
           {busy ? 'Preparing…' : 'Review sound request'}
         </button>
       )}
+    </>
+  );
+  if (!timeline) return (
+    <details className={card} data-testid="sound-studio">
+      <summary className="cursor-pointer py-1 font-semibold text-teal-200">
+        <AudioLines size={15} className="mr-1 inline" />
+        Generate sound {takes.length ? '· ' + takes.length : ''}
+      </summary>
+      {form}
       <ResultList clipId={clipId} />
     </details>
+  );
+  const layout = sequenceLayout(q.clips, q.fps);
+  const targetClip = layout.find(({clip}) => selectedIds.includes(clip.id)) ??
+    layout.find(({offset, duration}) => offset <= playhead && playhead < offset + duration);
+  const targetName = assets.find(a => a.id === targetClip?.clip.assetId)?.name;
+  return (
+    <section ref={workspace} data-testid="sound-studio" className="space-y-2">
+      <div className={row}>
+        <div className="mr-auto min-w-0">
+          <div className="font-mono text-xs text-teal-100">{soundRange
+            ? time(soundRange.from) + '–' + time(soundRange.to) + ' · ' + time(soundRange.to - soundRange.from)
+            : 'Mark In / Out'}</div>
+          {!soundRange && <p className={hint}>Use I and O on the timeline</p>}
+        </div>
+        <button className={btn} disabled={!targetClip || !selectSoundRange} title={targetName}
+          onClick={() => selectSoundRange({
+            from: sample(targetClip.offset), to: sample(targetClip.offset + targetClip.duration),
+          })}>Use clip</button>
+      </div>
+      <div role="group" aria-label="Sound workflow" className="grid grid-cols-3 gap-1">
+        {soundTabs.map(name => <button className="min-h-9 min-w-0 rounded-md border border-neutral-700 px-0.5 text-[11px] font-medium text-neutral-300 hover:bg-neutral-800 aria-pressed:border-teal-500 aria-pressed:bg-teal-950 aria-pressed:text-teal-100" key={name} aria-pressed={tab === name}
+          onClick={() => { setTab(name); notice(''); setReview(undefined); allow(false); }}>
+          {name}{name === 'Takes' && takes.length ? ' · ' + takes.length : ''}
+        </button>)}
+      </div>
+      <SoundCuePanel active={tab === 'Astra cues'} options={opts} generate={applyPreset} />
+      {tab === 'Generate' && <div className={card}>
+        {!range && <p className={hint}>New sound starts at the playhead · {time(offset)}</p>}
+        {form}
+      </div>}
+      {tab === 'Takes' && (takes.length ? <ResultList /> :
+        <p className={hint}>Generated sounds will appear here. Import returned WAVs on their cue sheet.</p>)}
+    </section>
   );
 }

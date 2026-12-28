@@ -218,6 +218,16 @@ async function run() {
   );
   await click('New Bundle');
   await until(() => query('open-bundle')?.textContent?.includes('Bundle v1'), 'No independent version');
+  const laneCount=()=>host.querySelectorAll('[data-testid="reference-lane"]').length;
+  const savedTrackCount=laneCount();
+  await click('+ Reference track');
+  await until(()=>laneCount()===savedTrackCount+1,'Take version did not add a track');
+  await click('Undo');
+  await until(()=>laneCount()===savedTrackCount,'Take version reference undo affected the scene');
+  await click('Redo');
+  await until(()=>laneCount()===savedTrackCount+1,'Take version reference redo');
+  await click('Undo');
+  if (data.studio.sequence.shooting.tracks.length) throw Error('Take version edits leaked into scene');
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(note(), 'A different bell');
   note().dispatchEvent(new Event('input', { bubbles: true }));
   await delay(300);

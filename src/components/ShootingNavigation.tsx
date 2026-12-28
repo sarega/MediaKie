@@ -1,9 +1,9 @@
 import React,{useState} from 'react';
 
-export type ShootingPage='image'|'motion'|'voice'|'final'|'fit-gap'|'prompts'|'tracks';
+export type ShootingPage='image'|'motion'|'voice'|'final'|'start-end'|'fit-gap'|'prompts'|'tracks';
 export function ShootingNavigation({page,go,gaps}:{page:ShootingPage;go:(p:ShootingPage)=>void;gaps:number}){
   const draft=['image','motion','voice'].includes(page);
-  const final=page==='final'||page==='fit-gap';
+  const final=page==='final'||page==='start-end'||page==='fit-gap';
   const tab=(id:ShootingPage,label:string,active=page===id)=>(
     <button key={id} type="button" role="tab" aria-selected={active}
       data-testid={'shooting-tab-'+(label==='Draft'?'draft':label==='Final Video'?'timeline':id)} onClick={()=>go(id)}
@@ -17,8 +17,8 @@ export function ShootingNavigation({page,go,gaps}:{page:ShootingPage;go:(p:Shoot
     {draft&&<div className="grid grid-cols-3 gap-1" role="tablist" aria-label="Draft media">
       {tab('image','Image / Board')}{tab('motion','Video Ref')}{tab('voice','Voice')}
     </div>}
-    {final&&<div className="grid grid-cols-2 gap-1" role="tablist" aria-label="Timeline video">
-      {tab('final','Video Take')}{tab('fit-gap','Fit Gap / Continue'+(gaps?' · '+gaps:''))}
+    {final&&<div className="grid grid-cols-3 gap-1" role="tablist" aria-label="Timeline video">
+      {tab('final','Video Take')}{tab('start-end','Start + End')}{tab('fit-gap','Fit Gap / Continue'+(gaps?' · '+gaps:''))}
     </div>}
     {(draft||final)&&<div className={'text-[11px] '+(draft?'text-teal-200':'text-violet-200')}>
       {draft?'Draft → Reference tracks only':'Final Video → Editing timeline'}

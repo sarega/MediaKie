@@ -1,4 +1,5 @@
-import {compSequence} from './takeStack';
+import {gapFrameKeys} from './gapFrameBinding';
+import {compSequence, placeFreeVideo} from './takeStack';
 import {shotSequence} from './soundPlan';
 import { createLocalId } from '../lib/localId';
 import type { AIModel } from '../types';
@@ -7,7 +8,7 @@ import type { RegistryModel } from './registry';
 import { modelIsEnabled } from './modelManager';
 import { clipDuration, clipSourceTime, sequenceGaps, sequenceLayout, type TimelineGap } from './sequence';
 
-export type TimelineGenMode = 'start-frame' | 'fill-gap' | 'ref-images' | 'ref-videos' | 'mixed';
+export type TimelineGenMode = 'start-frame' | 'start-end' | 'fill-gap' | 'ref-images' | 'ref-videos' | 'mixed';
 export type TimelineGenTarget = string;
 
 export interface CapturedRefFrame {
@@ -28,6 +29,7 @@ export interface TimelineVideoRef {
 }
 
 export interface TimelineGenJob {
+  framePair?: { sequenceId: string; fps: number; ratio: string };
   adjacent?: import('./adjacentShot').AdjacentTarget;
   insertedId?: string;
   requestId: string;
@@ -376,7 +378,7 @@ const PURE_REF_ONLY_IDS = new Set([
   'kling-4.0/flash-reference-to-video', 'happyhorse/reference-to-video',
 ]);
 
-const PREFERRED_ORDER: Record<TimelineGenMode, string[]> = {
+const PREFERRED_ORDER: Record<Exclude<TimelineGenMode, 'start-end'>, string[]> = {
   'start-frame': ['wan/3-0-video', 'bytedance/seedance-2-6-flash', 'bytedance/seedance-2-6', 'bytedance/seedance-2-fast', 'kling-4.5-preview/image-to-video', 'pixverse-v7/image-to-video', 'happywan/video', 'kling/2-6-image-to-video', 'magi-2/image-to-video', 'veo-3.1'],
   'fill-gap': ['wan/3-0-video', 'bytedance/seedance-2-6-flash', 'bytedance/seedance-2-6', 'bytedance/seedance-2-fast', 'kling-4.5-preview/image-to-video', 'pixverse-v7/image-to-video', 'happywan/video', 'kling/2-6-image-to-video', 'magi-2/image-to-video', 'veo-3.1'],
   'ref-images': ['bytedance/seedance-2-6-flash', 'bytedance/seedance-2-6', 'pixverse-v7/reference-to-video', 'happywan/video', 'wan/3-0-video', 'magi-2/reference-to-video', 'kling-4.0/flash-reference-to-video', 'veo-3.1'],
@@ -390,9 +392,13 @@ export function timelineGenModels(mode: TimelineGenMode, registry: RegistryModel
   const candidates = registry.filter(m => {
     if (m.unavailableReason || !m.category.includes('video') || EXCLUDED_MODEL_IDS.has(m.id)) return false;
     if (!modelIsEnabled(m, disabledIds)) return false;
-    if (mode === 'fill-gap') {
+    if (mode === 'fill-gap' || mode === 'start-end') {
       if (PURE_REF_ONLY_IDS.has(m.id)) return false;
       if (!supportsEndFrame(m)) return false;
+      if (mode === 'start-end') {
+        try { buildTimelineGenInput(m, mode, { startFrameUrl: 'first', endFrameUrl: 'last' }); }
+        catch { return false; }
+      }
       if (['wan/3-0-video', 'wan/3-0-video-prime'].includes(m.id)) return m.category === 'image-to-video';
       if (['bytedance/seedance-2-5', 'bytedance/seedance-2-5-flash'].includes(m.id)) return m.category === 'image-to-video';
       if (['bytedance/seedance-2-6', 'bytedance/seedance-2-6-flash', 'bytedance/seedance-2-fast'].includes(m.id)) return true;
@@ -425,7 +431,7 @@ export function timelineGenModels(mode: TimelineGenMode, registry: RegistryModel
     return true;
   });
 
-  const rank = PREFERRED_ORDER[mode];
+  const rank = PREFERRED_ORDER[mode === 'start-end' ? 'fill-gap' : mode];
   return unique.sort((a, b) => {
     const ia = rank.indexOf(a.id);
     const ib = rank.indexOf(b.id);
@@ -436,7 +442,10 @@ export function timelineGenModels(mode: TimelineGenMode, registry: RegistryModel
   });
 }
 
-export const supportsEndFrame = (model: AIModel) => hasParam(model, /last_frame|end_frame|end_image_url|tail_image/);
+// These two legacy adapters strip last_frame_url during provider normalization.
+export const supportsEndFrame = (model: AIModel) =>
+  !['wan/2-5-image-to-video','wan/2-6-image-to-video'].includes(model.id) &&
+  hasParam(model, /^(last_frame_image_url|last_frame_url|end_frame_url|veo_end_frame_url|end_image_url|tail_image_url)$/);
 export const usesNamedRefTags = (model: AIModel) => model.id === 'pixverse-v7/reference-to-video';
 export const supportsAudioToggle = (model: AIModel) => hasParam(model, /^(audio|generate_audio|generate_audio_switch|sound|keep_original_sound)$/);
 
@@ -464,6 +473,14 @@ export function buildTimelineGenInput(
     extraParams?: Record<string, any>;
   },
 ): Record<string, any> {
+  if (mode === 'start-end') {
+    if (!opts.startFrameUrl || !opts.endFrameUrl) throw Error('Choose both Start and End frames.');
+    if (!supportsEndFrame(model)) throw Error('Choose a model with first and last frame inputs.');
+    // Reuse the model-specific two-image mapping only. Duration, anchor and placement are independent.
+    const params = buildTimelineGenInput(model, 'fill-gap', opts);
+    gapFrameKeys(params, opts.startFrameUrl, opts.endFrameUrl);
+    return params;
+  }
   const defaults = Object.fromEntries(
     (model.params || []).filter(p => p.type !== 'file' && p.defaultValue !== undefined && p.defaultValue !== '' && !(p.key === 'seed' && (p.defaultValue === 0 || p.defaultValue === -1))).map(p => [p.key, p.defaultValue]),
   );
@@ -602,7 +619,7 @@ export function buildTimelineGenInput(
     params[startKey] = isArray ? [opts.startFrameUrl] : opts.startFrameUrl;
 
     if (opts.endFrameUrl) {
-      const endKey = model.params?.find(p => /^(last_frame_url|end_frame_url|end_image_url|tail_image_url)$/.test(p.key))?.key;
+      const endKey = model.params?.find(p => /^(last_frame_image_url|last_frame_url|end_frame_url|end_image_url|tail_image_url)$/.test(p.key))?.key;
       if (endKey) params[endKey] = opts.endFrameUrl;
     }
   } else if (mode === 'ref-images' && refImgs.length) {
@@ -611,6 +628,26 @@ export function buildTimelineGenInput(
   }
 
   return params;
+}
+
+export function placeFramePair(
+  q: ProductionStudio['sequence'], job: TimelineGenJob, asset: ProductionAsset, sequenceId: string, target = job.targetTrack,
+) {
+  const context = job.framePair;
+  if (job.mode !== 'start-end' || !context || context.sequenceId !== sequenceId ||
+    context.fps !== q.fps || context.ratio !== q.ratio)
+    throw Error('Sequence, frame rate or aspect ratio changed. Review this result in the original sequence.');
+  if (q.trackStates?.[target]?.locked) throw Error(target + ' is locked. Choose a free track.');
+  const duration = asset.metadata.duration;
+  if (asset.kind !== 'video' || !Number.isFinite(duration) || Math.round(duration * q.fps) < 1)
+    throw Error('Video duration unavailable. Review the result in Library.');
+  const insertedId = createLocalId();
+  const sequence = placeFreeVideo(q, target, {
+    id: insertedId, assetId: asset.id, start: 0, end: duration, volume: 1,
+    offset: Math.round(job.anchorTime * q.fps) / q.fps,
+  }, job.durationHint);
+  if (sequence === q) throw Error(target + ' needs a free range at the pinned time. Choose another track.');
+  return { sequence, insertedId };
 }
 
 export function createTimelineGenJob(

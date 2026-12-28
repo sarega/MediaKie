@@ -250,9 +250,38 @@ export function occupied(q: ProductionSequence, target: string, start: number, e
   const spans =
     target === 'V1'
       ? sequenceLayout(q.clips, q.fps)
-      : (q.overlays ?? []).filter((o) => !o.track).map((o) => ({ offset: o.offset, duration: clipDuration(o, q.fps) }));
+      : (q.overlays ?? []).filter((o) => videoTrackKey(overlayTrackIndex(o)) === target).map((o) => ({ offset: o.offset, duration: clipDuration(o, q.fps) }));
   return spans.some((x) => x.offset < end - 1e-6 && x.offset + x.duration > start + 1e-6);
 }
+// Keep the submitted anchor, actual media duration and existing edits on every layer.
+// A failed placement leaves the job ready for review. Never split a clip or conform to a gap here.
+export function placeFreeVideo(q: ProductionSequence, target: string, clip: SequenceClip, requested = 0): ProductionSequence {
+  const offset = clip.offset ?? 0;
+  const duration = clipDuration(clip, q.fps);
+  if (!/^(V[1-5]|B[12])$/.test(target) || q.trackStates?.[target]?.locked ||
+    !Number.isFinite(offset) || offset < 0 || !(clip.end > clip.start) || !(duration > 0) ||
+    occupied(q, target, offset, offset + Math.max(duration, requested))) return q;
+  if (target !== 'V1') {
+    const track = target[0] === 'V' ? Number(target[1]) - 2 : -Number(target[1]);
+    return {
+      ...q,
+      overlays: [...(q.overlays ?? []), { ...clip, offset, track, opacity: 1 }],
+      ...(track >= 0 ? { overlayTrackCount: Math.max(track + 1, q.overlayTrackCount ?? 0) }
+        : { underlayTrackCount: Math.max(-track, q.underlayTrackCount ?? 0) }),
+    };
+  }
+  const before = sequenceLayout(q.clips, q.fps);
+  const i = before.findIndex(x => x.offset > offset);
+  if (i >= 0 && before[i].clip.transitionIn) return q;
+  const clips = [...q.clips];
+  const insertAt = i < 0 ? clips.length : i;
+  clips.splice(insertAt, 0, { ...clip, offset });
+  const after = sequenceLayout(clips, q.fps);
+  if (Math.abs(after[insertAt].offset - offset) > 1e-6 ||
+    before.some((x, n) => Math.abs(after[n >= insertAt ? n + 1 : n].offset - x.offset) > 1e-6)) return q;
+  return { ...q, clips };
+}
+
 export function placementKey(q: ProductionSequence) {
   return JSON.stringify([
     q.fps,
@@ -341,26 +370,13 @@ export function placeTakes(
       jobs[i] = { ...job, status: 'inserted', insertedClipIds: existing.map((c) => c.id) };
       continue;
     }
-    if (!manual && (!snapshot.autoPlace || snapshot.placement !== key || job.held)) {
+    if (!Number.isFinite(seconds) || Math.round(seconds * q.fps) < 1 ||
+        (!manual && (!snapshot.autoPlace || snapshot.placement !== key || job.held))) {
       if (!job.held) jobs[i] = { ...job, held: true };
       continue;
     }
     const offset = Math.round((snapshot.anchorFrame / snapshot.fps) * q.fps) / q.fps;
     const target = snapshot.target;
-    const frames = Math.round(seconds * q.fps);
-    if (
-      !frames ||
-      q.trackStates?.[target]?.locked ||
-      occupied(
-        next,
-        target,
-        offset,
-        offset + Math.max(frames / q.fps, (snapshot.requestRange[1] - snapshot.anchorFrame) / snapshot.fps),
-      )
-    ) {
-      if (!job.held) jobs[i] = { ...job, held: true };
-      continue;
-    }
     const clip: SequenceClip = {
       id: createLocalId(),
       assetId: asset.id,
@@ -370,22 +386,12 @@ export function placeTakes(
       volume: 1,
       takeStack: firstStack(snapshot, asset, q.fps),
     };
-    if (target === 'V1') {
-      const layout = sequenceLayout(next.clips, q.fps);
-      const index = layout.findIndex((x) => x.offset > offset);
-      const result = [...next.clips];
-      if (index >= 0 && layout[index].clip.transitionIn) continue;
-      result.splice(index < 0 ? result.length : index, 0, clip);
-      const after = sequenceLayout(result, q.fps);
-      if (layout.some((x, n) => Math.abs(after[index >= 0 && n >= index ? n + 1 : n].offset - x.offset) > 1e-6))
-        continue;
-      next = { ...next, clips: result };
-    } else
-      next = {
-        ...next,
-        overlays: [...(next.overlays ?? []), { ...clip, offset, track: 0, opacity: 1 }],
-        overlayTrackCount: Math.max(1, next.overlayTrackCount ?? 0),
-      };
+    const placed = placeFreeVideo(next, target, clip, (snapshot.requestRange[1] - snapshot.anchorFrame) / snapshot.fps);
+    if (placed === next) {
+      if (!job.held) jobs[i] = { ...job, held: true };
+      continue;
+    }
+    next = placed;
     jobs[i] = { ...job, status: 'inserted', insertedClipIds: [clip.id] };
   }
   return { sequence: next, store: jobs.some((j, i) => j !== store.jobs[i]) ? { ...store, jobs } : store };

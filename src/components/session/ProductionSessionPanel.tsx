@@ -8,6 +8,7 @@ import { RadioPlay } from './RadioPlay';
 import { StoryAssembly } from './StoryAssembly';
 import { PostDeliveryPanel } from './PostDeliveryPanel';
 import { emptyStudio } from '../../models/assets';
+import { SoundStudio } from './SoundStudio';
 import { btn, SessionContext, type SessionProps } from './controls';
 
 type Props = Omit<SessionProps, 'listen' | 'importAudio'> & {
@@ -19,7 +20,9 @@ export function ProductionSessionPanel(props: Props) {
   const root = useRef<HTMLElement>(null);
   const { sequence: q, selectedIds, mode, projectId, revision, active } = props;
   const title =
-    mode === 'script'
+    mode === 'sound'
+      ? 'Sound Studio'
+      : mode === 'script'
       ? 'Production Script'
       : mode === 'continuity'
         ? 'Shot continuity'
@@ -61,20 +64,21 @@ export function ProductionSessionPanel(props: Props) {
     return blob;
   };
   const importAudio: SessionProps['importAudio'] = async (blob, name) => {
+    const saved = mode === 'sound' ? await props.flush?.() : undefined;
     const res = await fetch(base + '/assets/import', {
       method: 'POST',
       headers: {
         'Content-Type': 'audio/wav',
-        'X-Library-Revision': String(latestRevision.current),
+        'X-Library-Revision': String(saved?.revision ?? latestRevision.current),
         'X-File-Name': encodeURIComponent(name),
-        'X-Asset-Tags': encodeURIComponent(JSON.stringify(['scene-dialogue'])),
+        'X-Asset-Tags': encodeURIComponent(JSON.stringify([mode === 'sound' ? 'sound-studio' : 'scene-dialogue'])),
       },
       body: blob,
     });
     const library = await res.json();
     if (!res.ok) throw Error(library.error || 'Could not keep the audio reference.');
     props.onImport(library);
-    if (q !== current.current)
+    if (q !== current.current && mode !== 'sound')
       throw Error('The scene changed. The WAV is in the Library. Bounce again to link it.');
     return library.assets[0];
   };
@@ -93,6 +97,7 @@ export function ProductionSessionPanel(props: Props) {
         data-testid="production-session"
         aria-label={title}
         onPlayCapture={(event) => {
+          if (props.compareKey) props.compareSound?.();
           props.stop();
           root.current?.querySelectorAll('audio').forEach((a) => {
             if (a !== event.target) a.pause();
@@ -117,7 +122,9 @@ export function ProductionSessionPanel(props: Props) {
             </button>
           )}
         </div>
-        {mode === 'script' ? (
+        {mode === 'sound' ? (
+          <SoundStudio timeline />
+        ) : mode === 'script' ? (
           <ProductionScript />
         ) : mode === 'continuity' ? (
           <Continuity />

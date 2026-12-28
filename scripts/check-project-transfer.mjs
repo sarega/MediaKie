@@ -72,9 +72,11 @@ try {
   const assetId=attached.assets[0].id;
   const prompt={id:'prompt',role:'Source',active:'r2',revisions:[
     {id:'r1',text:'Hero character portrait'},{id:'r2',parentId:'r1',text:'หันมองประตู'}]};
+  const refBundle={id:'wardrobe-set',name:'เสื้อผ้า'};
   const plan={version:1,fps:24,durationFrames:240,directorState:{directionText:'หันมองประตู'},tracks:[
     {id:'ref',label:'Wardrobe',role:'Wardrobe',color:'#2dd4bf',locked:true,mute:true,solo:false,
-      regions:[{kind:'media',id:'region',assetIds:[assetId],usage:'reference',inFrame:9,outFrame:75,sourceIn:0}]}]};
+      regions:[{kind:'media',id:'region',assetIds:[assetId],usage:'reference',inFrame:9,outFrame:75,sourceIn:0,refBundle},
+        {kind:'text',id:'note',text:'เสื้อสีฟ้า',inFrame:75,outFrame:90,refBundle}]}]};
   const draft={media:[{id:'m',assetId,role:'Reference'}],prompts:[prompt],audio:[],context:{},muteOriginal:false,
     shootingDraft:{anchorFrame:0,directionBase:'หันมองประตู',plan}};
   const bundle={id:'b',shotId:'shot',schema:1,draft,versions:[{id:'old',pictureId:assetId,content:draft}]};
@@ -146,7 +148,7 @@ try {
   assert.equal(inspectRes.status, 200);
   const inspected = await inspectRes.json();
   assert.equal(inspected.hasChecksum, true);
-  assert.deepEqual(inspected.shooting,{tracks:1,bundles:1,drafts:1,takes:1,versions:1,prompts:1});
+  assert.deepEqual(inspected.shooting,{tracks:1,referenceBundles:1,bundles:1,drafts:1,takes:1,versions:1,prompts:1});
   assert.deepEqual(inspected.editing,{currentSources:0,takeSources:0,comps:0,bundlePrompts:1,takeDrafts:0,bundleVersions:1});
   assert.equal(inspected.packageKind, 'portable');
   assert.equal(inspected.name, 'Transfer Film');

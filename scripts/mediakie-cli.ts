@@ -9,6 +9,7 @@ import {
   type AgentPermission,
 } from '../src/models/sessionAgent';
 import { inspectProductionPackage } from '../src/models/productionPackage';
+import { maxCueFileBytes, parseCueFile } from '../src/models/soundCues';
 import {
   agentApply,
   agentInspect,
@@ -67,6 +68,7 @@ async function main() {
           command: 'help',
           usage: {
             inspect: 'mediakie-cli inspect --project-dir <dir> [--sequence <id>]',
+            soundCues: 'mediakie-cli plan --project-dir <dir> --intent sound-cues --cues <cues.json> [--sequence <id>] [--save]',
             validate: 'mediakie-cli validate --project-dir <dir> [--package <json-file>]',
             plan: 'mediakie-cli plan --project-dir <dir> (--commands <json-file> | --intent guide-and-animatic --package <json-file> [--still <assetId>] [--guide-audio <assetId>] | --intent pause-speaker --speaker <name> --delta-samples <int>) [--actor <name>] [--save]',
             apply: 'mediakie-cli apply --project-dir <dir> --plan <planId> --approve <planHash> --base-revision <n> --idempotency-key <key> [--actor <name>] [--permissions read,plan,draft.edit] [--max-credits <n>] [--allow-external]',
@@ -142,6 +144,22 @@ async function main() {
           { kind: 'commands', commands, summary: parsed.summary },
           { sequenceId, actor, persistPlan },
         );
+      } else if (intent === 'sound-cues') {
+        const file = strFlag(flags, 'cues');
+        if (!file) throw new AgentError('invalid', 'Specify --cues <cues.json>.', 2);
+        let reply;
+        try {
+          const stat = await fs.stat(file);
+          if (!stat.isFile() || stat.size > maxCueFileBytes) throw Error('Choose a cue file up to 128 KiB.');
+          reply = parseCueFile(await fs.readFile(file, 'utf8'));
+        } catch (error) {
+          throw new AgentError('invalid', error.message, 2);
+        }
+        plan = await agentPlan(
+          absProjectDir,
+          { kind: 'commands', commands: [{ op: 'sound.cues', reply }], summary: 'Import draft sound cues' },
+          { sequenceId, actor, persistPlan },
+        );
       } else if (intent === 'guide-and-animatic') {
         const pkgFile = strFlag(flags, 'package');
         const manualFile = strFlag(flags, 'manual');
@@ -177,7 +195,7 @@ async function main() {
           { sequenceId, actor, persistPlan },
         );
       } else {
-        throw new AgentError('invalid', 'Specify --commands <file> or --intent guide-and-animatic|pause-speaker.', 2);
+        throw new AgentError('invalid', 'Specify --commands <file> or --intent sound-cues|guide-and-animatic|pause-speaker.', 2);
       }
 
       // Omit bulky serialized stepPlans from stdout summary; full plan is persisted when --save is passed.

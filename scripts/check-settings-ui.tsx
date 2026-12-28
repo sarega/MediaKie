@@ -18,7 +18,7 @@ let data:ProductionLibrary={schemaVersion:1,revision:1,assets:[
 }}};
 let providerWrites=0;
 let providerReads=0;
-const config={providers:[{id:'kie',configured:true},{id:'higgsfield',configured:false}],limits:{kie:3,higgsfield:2},policy:'auto',priority:['kie','higgsfield'],maxConcurrent:5};
+const config={soundKeys:{openai:true,elevenlabs:false},savedSoundKeys:{openai:true,elevenlabs:false},providers:[{id:'kie',configured:true},{id:'higgsfield',configured:false}],limits:{kie:3,higgsfield:2},policy:'auto',priority:['kie','higgsfield'],maxConcurrent:5};
 globalThis.fetch=async(url,init)=>{
   const path=String(url);
   if(path.endsWith('/app-version'))return Response.json({version:appVersion});
@@ -110,6 +110,8 @@ const marker=()=>find('[data-testid="marker-editor"]');
 
   control('Open settings').click();
   await until(()=>find('#settings-general input'),'General settings unavailable');
+  check(find('input[aria-label="OpenAI API key"]')?.getAttribute('type')==='password','Missing masked Astra input');
+  check(find('input[aria-label="ElevenLabs API key"]')?.getAttribute('type')==='password','Missing masked Foley input');
   const shell=()=>layout('.settings-frame,.settings-heading,.settings-sections,.settings-footer,.settings-close');
   const original=shell();
   const general=find('#settings-general')!;
@@ -183,6 +185,11 @@ const marker=()=>find('[data-testid="marker-editor"]');
   check(!localStorage.getItem(shortcutStorageKey)&&providerWrites===0,'Reset left stale overrides or changed providers');
   control('Open settings').click();
   await until(()=>button('Autoplay video results'),'Missing autoplay toggle');
+  control('Remove saved openai key').click();
+  await tick();
+  check(find('input[aria-label="OpenAI API key"]')?.hasAttribute('disabled'),'Missing remove state');
+  control('Keep saved openai key').click();
+  await tick();
   control('Autoplay video results').click();
   control('Storage & Paths').click();
   await tick();

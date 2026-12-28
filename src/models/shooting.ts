@@ -22,8 +22,11 @@ export const referenceRoles = [
 ] as const;
 export type ReferenceRole = (typeof referenceRoles)[number];
 export const trackColors = ['#2dd4bf', '#c4b5fd', '#fbbf24', '#7dd3fc', '#fda4af'] as const;
+// Lives on the timed region so cutting a plan down to a take never leaves external member IDs.
+export type ReferenceBundle = { id: string; name: string };
 export type ReferenceRegion = {
   id: string;
+  refBundle?: ReferenceBundle;
   inFrame: number;
   outFrame: number;
 } & (
@@ -51,6 +54,11 @@ export interface ReferenceTrack {
   locked: boolean;
   regions: ReferenceRegion[];
 }
+export const shootingTargets = ['V1', 'V2', 'V3', 'V4', 'V5'] as const;
+export type ShootingTarget = (typeof shootingTargets)[number];
+export function isShootingTarget(target: unknown): target is ShootingTarget {
+  return shootingTargets.some(key => key === target);
+}
 export interface ShootingDirectorState {
   firstFrameAssetId?:string;
   lastFrameAssetId?:string;
@@ -61,7 +69,7 @@ export interface ShootingDirectorState {
   resolution?: string;
   spanSec?: number;
   fineSpan?: boolean;
-  target?: 'V1' | 'V2';
+  target?: ShootingTarget;
   directionText?: string;
   promptOverride?: string | null;
   cinemaOverride?: Settings;
@@ -102,7 +110,7 @@ const validDirectorState = (d: ShootingDirectorState): boolean => {
   if (d.resolution !== undefined && (typeof d.resolution !== 'string' || d.resolution.length > 40)) return false;
   if (d.spanSec !== undefined && (typeof d.spanSec !== 'number' || !Number.isFinite(d.spanSec) || d.spanSec <= 0 || d.spanSec > 300)) return false;
   if (d.fineSpan !== undefined && typeof d.fineSpan !== 'boolean') return false;
-  if (d.target !== undefined && d.target !== 'V1' && d.target !== 'V2') return false;
+  if (d.target !== undefined && !isShootingTarget(d.target)) return false;
   if (d.directionText !== undefined && (typeof d.directionText !== 'string' || d.directionText.length > 20000)) return false;
   if (d.promptOverride !== undefined && d.promptOverride !== null && (typeof d.promptOverride !== 'string' || d.promptOverride.length > 20000)) return false;
   if (d.cinemaOverride !== undefined && !settingsOK(d.cinemaOverride)) return false;
@@ -125,6 +133,7 @@ export function validPlan(p: ShootingPlan, fps: number, assets: ProductionAsset[
   )
     return false;
   const seen = new Set<string>();
+  const bundleNames = new Map<string, string>();
   const unique = (id: string) => validId(id) && !seen.has(id) && seen.add(id);
   const byId = new Map(assets.map((a) => [a.id, a]));
   for(const id of [p.directorState?.firstFrameAssetId,p.directorState?.lastFrameAssetId]){
@@ -154,6 +163,12 @@ export function validPlan(p: ShootingPlan, fps: number, assets: ProductionAsset[
           r.outFrame > p.durationFrames
         )
           return false;
+        if (r.refBundle !== undefined) {
+          const b = r.refBundle;
+          if (!b || !validId(b.id) || !validId(b.name) || (bundleNames.has(b.id) && bundleNames.get(b.id) !== b.name))
+            return false;
+          bundleNames.set(b.id, b.name);
+        }
         if (r.kind === 'text') return typeof r.text === 'string' && r.text.length <= 10000;
         if (r.kind === 'settings') return !!settingsOK(r.values);
         if (r.kind === 'state')

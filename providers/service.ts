@@ -2,13 +2,19 @@ import {kieCatalogModels,type KieCatalogCheck} from '../src/models/kieCatalog';
 import {isHappyWan,normalizeHappyWanInput} from '../src/models/happywan';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { Express } from 'express';
+import type { Express, Request } from 'express';
 import { MODEL_REGISTRY, findModel, validateParameters, parametersFor, type ProviderId, type RoutingPolicy } from '../src/models/registry';
 import { kieAdapter } from './kie';
 import { higgsfieldAdapter } from './higgsfield';
 import { routeProvider } from './routing';
 import {isSeedJob} from './seed3d-archive';
 import { ProviderError, responseJson, type Job } from './types';
+
+export function isLocalProviderRequest(req: Request) {
+    return !req.res?.locals?.remoteAccess && ['::1','127.0.0.1','::ffff:127.0.0.1'].includes(req.socket?.remoteAddress) &&
+        /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(req.headers?.host || '');
+}
+
 export async function installProviders(app: Express, dataDir: string, assertPublicUrl: (url: string) => Promise<URL>, seedHooks?: {archive:(job:Job)=>Promise<string[]>;sync:(job:Job)=>Promise<void>}) {
     await fs.mkdir(dataDir, { recursive: true });
     const read = async (name: string, fallback: any) => { try {
@@ -28,6 +34,8 @@ export async function installProviders(app: Express, dataDir: string, assertPubl
     };
     let config = { ...{ keys: {} as Record<string, string>, policy: 'auto' as RoutingPolicy, priority: ['kie', 'higgsfield'] as ProviderId[], maxConcurrent: 3, limits: { kie: 3, higgsfield: 2 }, spendCap: null as number | null }, ...await read('providers.json', {}) };
     const kieKey = () => config.keys.kie || process.env.KIE_API_KEY || '';
+    const openaiKey = () => config.keys.openai || process.env.MEDIAKIE_OPENAI_API_KEY || process.env.OPENAI_API_KEY || '';
+    const elevenKey = () => config.keys.elevenlabs || process.env.MEDIAKIE_ELEVENLABS_API_KEY || '';
     const hfKey = () => config.keys.higgsfield || process.env.HF_CREDENTIALS || (process.env.HF_API_KEY_ID && process.env.HF_API_KEY_SECRET ? `${process.env.HF_API_KEY_ID}:${process.env.HF_API_KEY_SECRET}` : '');
     const adapters = { kie: kieAdapter(kieKey), higgsfield: higgsfieldAdapter(hfKey) };
     const enabled = (): ProviderId[] => (['kie', 'higgsfield'] as const).filter(id => id === 'kie' ? !!kieKey() : !!hfKey());
@@ -56,13 +64,24 @@ export async function installProviders(app: Express, dataDir: string, assertPubl
     catch (e: any) {
         res.status(e instanceof ProviderError ? e.status : 400).json({ error: e.message || 'Generation service error', retryable: e.retryable || false });
     } };
-    app.get('/api/providers', (_req, res) => res.json(publicConfig()));
+    app.get('/api/providers', (req, res) => res.json({
+        ...publicConfig(),
+        ...(isLocalProviderRequest(req) ? {
+            soundKeys:{openai:!!openaiKey(),elevenlabs:!!elevenKey()},
+            savedSoundKeys:{openai:!!config.keys.openai,elevenlabs:!!config.keys.elevenlabs},
+        } : {}),
+    }));
     app.put('/api/providers', safe(async (req: any, res: any) => {
         const body = req.body;
         const next = { ...config, keys: { ...config.keys } };
         if (body.keys)
-            for (const id of ['kie', 'higgsfield'])
-                if (typeof body.keys[id] === 'string' && body.keys[id].trim()) {
+            for (const id of ['kie', 'higgsfield', 'openai', 'elevenlabs'])
+                if ((id === 'openai' || id === 'elevenlabs') && body.keys[id] === null) {
+                    if (!isLocalProviderRequest(req)) throw new Error('Remove Sound Studio keys on the host computer.');
+                    delete next.keys[id];
+                } else if (typeof body.keys[id] === 'string' && body.keys[id].trim()) {
+                    if ((id === 'openai' || id === 'elevenlabs') && !isLocalProviderRequest(req))
+                        throw new Error('Configure Sound Studio keys on the host computer.');
                     if (body.keys[id].length > 4096 || /[\r\n]/.test(body.keys[id]))
                         throw new Error('Invalid credentials');
                     if (id === 'higgsfield' && !/^[^:]+:[^:]+$/.test(body.keys[id].trim()))
@@ -327,6 +346,9 @@ export async function installProviders(app: Express, dataDir: string, assertPubl
     }));
     return {
         kieKey,
+        openaiKey,
+        elevenKey,
+        hasSpendCap: () => config.spendCap !== null,
         seedJobForHistory: (projectId:string,historyId:string) => jobs.find(j=>isSeedJob(j)&&!j.hidden&&j.projectId===projectId&&(j.historyId||j.id)===historyId),
         hasActiveJobs: (projectId:string) => jobs.some(j=>j.projectId===projectId&&!j.hidden&&(['submitting','running','queued'].includes(j.status)||j.archivePending)),
         inputReferences: () => jobs.filter(j => !j.hidden).map(j => ({id:j.historyId || j.id, projectId:j.projectId, modelName:j.logicalModel, sourceMediaUrls:j.sourceMediaUrls})),

@@ -6,7 +6,7 @@ import { contextKeys, sample, seconds, type Direction, type Span } from '../../m
 import type { ShootingTakeStore } from '../../models/shootingTakes';
 
 export interface SessionProps {
-  mode: 'bundle' | 'radio' | 'continuity' | 'script' | 'story' | 'delivery';
+  mode: 'bundle' | 'radio' | 'continuity' | 'script' | 'story' | 'delivery' | 'sound';
   studio?: import('../../models/assets').ProductionStudio;
   onChangeStudio?: (next: import('../../models/assets').ProductionStudio, clipId?: string) => void;
   gapLeft?: string;
@@ -20,6 +20,14 @@ export interface SessionProps {
   assets: ProductionAsset[];
   selectedIds: string[];
   playhead: number;
+  soundRange?: Span;
+  selectSoundRange?: (range: Span) => void;
+  compareKey?: string;
+  compareSound?: (choice?: {
+    key: string;
+    range: Span;
+    command?: Extract<SessionCommand, {op: 'sound.attach' | 'sound.place'}>;
+  }) => void;
   store?: ShootingTakeStore;
   run: (command: SessionCommand, extra?: ProductionAsset[]) => ProductionSequence | undefined;
   attach: (id: string) => Promise<ProductionAsset | null>;

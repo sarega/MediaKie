@@ -3,6 +3,7 @@
 - **จัดทำเมื่อ:** 2026-12-24
 - **ฐานโค้ดอ้างอิง:** `v2.31.0`
 - **เอกสารที่เกี่ยวข้อง:**
+  - [เสียงตามช่วง Timeline และ Astra](SHOOTING_BUNDLE_SPEC.md#sound-studio) — ขอบเขตเสียงตาม In/Out และการเชื่อม Astra, Codex และ MediaKie CLI
   - [SHOOTING_PLAN.md](SHOOTING_PLAN.md) — แผน Shooting Mode และ Reference Tracks
   - [SHARED_LIBRARY_ARCHITECTURE.md](SHARED_LIBRARY_ARCHITECTURE.md) — ขอบเขต Shared Library และข้อตกลง PromptPrim Interop
   - [PRODUCTION_WORKFLOW_HANDOFF.md](PRODUCTION_WORKFLOW_HANDOFF.md) — สถานะ Production Workflow เดิม

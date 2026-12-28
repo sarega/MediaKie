@@ -1,3 +1,4 @@
+import { soundVoices } from '../../models/shootingModels';
 import { SoundStudio } from './SoundStudio';
 import React, { useEffect, useRef, useState } from 'react';
 import { cueSpan, pictureClips, sample, sceneEnd, seconds, type Span } from '../../models/productionSession';
@@ -139,6 +140,15 @@ function Profiles() {
             onChange={(e) => set({ ...form, language: e.target.value })}
           />
         </label>
+        <label className="block space-y-1">
+          <span>Dialogue voice · ElevenLabs</span>
+          <select className={input} aria-label="Character dialogue voice" value={form.soundVoice ?? ''}
+            onChange={e => set({ ...form, soundVoice: e.target.value || undefined })}>
+            <option value="">Choose per request</option>
+            {soundVoices.map(([name, id]) => <option key={id} value={id}>{name}</option>)}
+          </select>
+          <p className={hint}>Reuse this voice when you select the performer in Sound Studio.</p>
+        </label>
         <MediaSelect
           kind="audio"
           label="Voice reference (optional)"
@@ -161,7 +171,8 @@ function Profiles() {
           change={(v) => set({ ...form, permission: v ? 'provider' : 'local' })}
         />
         <p className={hint}>
-          For new dialogue bounces. Leave off to keep this voice as a local guide. No audio is submitted here.
+          Required for provider use, including a Seed voice reference. Leave off to keep this voice local.
+          No audio is submitted here.
         </p>
         <button
           className={primary}

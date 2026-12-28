@@ -30,6 +30,7 @@ import {installTimelineAgent} from './providers/timeline-agent';
 import {installProductionLibrary} from './providers/production-library';
 import {renderScratch} from './providers/desktop-render-scratch';
 import {installStorageInfo, resolveStoragePaths} from './providers/storage-info';
+import {soundDesktop} from './providers/sound-handoff';
 import {installProductionExport} from './providers/production-export';
 
 const desktop=process.env.MEDIAKIE_DESKTOP==='1';
@@ -489,7 +490,7 @@ async function startServer() {
     isBusy: () => (app.locals.renderCount?.() ?? 0) > 0,
     onClearCache: () => app.locals.resetPreviewCaches?.(),
   });
-  installProductionExport(app, {scratch:scratchSession,cacheDir:storagePaths.previewCacheDir,sharedLibraryDir:path.join(storagePaths.sharedLibraryDir,'media'),projectId:safeProjectId,libraryDir:getProjectLibraryDir,libraryUrl:libraryUrlFor,resolveFile:resolveLocalLibraryFile,lock:withHistoryWrite,reconcile:productionLibrary.reconcile,write:productionLibrary.write});
+  installProductionExport(app, {providers:providerService,soundDesktop:soundDesktop(),soundStateDir:path.join(dataDir,'sound-receipts'),scratch:scratchSession,cacheDir:storagePaths.previewCacheDir,sharedLibraryDir:path.join(storagePaths.sharedLibraryDir,'media'),projectId:safeProjectId,libraryDir:getProjectLibraryDir,libraryUrl:libraryUrlFor,resolveFile:resolveLocalLibraryFile,lock:withHistoryWrite,reconcile:productionLibrary.reconcile,write:productionLibrary.write});
 
   installArchives(app,{
     dataDir,lock:withHistoryWrite,reconcile:productionLibrary.reconcile,

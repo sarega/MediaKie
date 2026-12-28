@@ -316,6 +316,15 @@ async function run() {
   await click('Preview still');
   check(label('Original prompt')?.value==='มองประตู','Shooting preview lost original prompt');
   await click('Back to timeline');
+  const countRefs=()=>host.querySelectorAll('[data-testid="reference-lane"]').length;
+  const beforeRefs=countRefs();
+  await click('+ Reference track');
+  await until(()=>countRefs()===beforeRefs+1,'Shot draft did not add a track');
+  await click('Undo');
+  await until(()=>countRefs()===beforeRefs,'Shot draft reference undo failed');
+  await click('Redo');
+  await until(()=>countRefs()===beforeRefs+1,'Shot draft reference redo failed');
+  await click('Undo');
   await click('Rename still');
   const rename=get('ref-track-rename-input') as HTMLInputElement;
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(rename,'Edited reference');

@@ -16,7 +16,7 @@ const base = `http://127.0.0.1:${port}`;
 let server;
 let ffmpegOverride;
 const start = async () => {
-  server = spawn(process.execPath, [path.join(root, 'dist/server.cjs')], {cwd: directory, env: {...process.env, TMPDIR:directory,TMP:directory,TEMP:directory,FFMPEG_PATH:ffmpegOverride||process.env.FFMPEG_PATH||'',NODE_ENV:'production', HOST:'127.0.0.1', PORT:String(port), KIE_API_KEY:'', HF_CREDENTIALS:'', HF_API_KEY_ID:'', HF_API_KEY_SECRET:''}, stdio:['ignore','pipe','pipe']});
+  server = spawn(process.execPath, [path.join(root, 'dist/server.cjs')], {cwd: directory, env: {...process.env, TMPDIR:directory,TMP:directory,TEMP:directory,FFMPEG_PATH:ffmpegOverride||process.env.FFMPEG_PATH||'',NODE_ENV:'production', HOST:'127.0.0.1', PORT:String(port), KIE_API_KEY:'', OPENAI_API_KEY:'', MEDIAKIE_OPENAI_API_KEY:'', MEDIAKIE_ELEVENLABS_API_KEY:'', HF_CREDENTIALS:'', HF_API_KEY_ID:'', HF_API_KEY_SECRET:''}, stdio:['ignore','pipe','pipe']});
   await new Promise((resolve, reject) => {
     let output = '';
     const timeout = setTimeout(() => reject(new Error(`Server startup failed: ${output}`)), 10000);
@@ -36,6 +36,19 @@ const makeLog = (id, urls, extra = {}) => ({id, timestamp:new Date().toISOString
 
 try {
   await start();
+  const setSoundKeys=async keys=>{
+    const result=await request('/api/providers',{keys},'PUT');
+    assert.equal(result.status,200);
+    assert(!JSON.stringify(result.body).includes('fixture-secret'));
+    const cfg=(await request('/api/providers')).body;
+    assert(!JSON.stringify(cfg).includes('fixture-secret'));
+    return cfg;
+  };
+  const configured=await setSoundKeys({openai:'fixture-secret-ai',elevenlabs:'fixture-secret-fx'});
+  assert.deepEqual(configured.soundKeys,{openai:true,elevenlabs:true});
+  assert.deepEqual(configured.savedSoundKeys,configured.soundKeys);
+  assert.deepEqual((await setSoundKeys({openai:'',elevenlabs:'  '})).soundKeys,configured.soundKeys);
+  assert.deepEqual((await setSoundKeys({openai:null,elevenlabs:null})).soundKeys,{openai:false,elevenlabs:false});
   // Mixed queue order, combined trash from either side, and stale writes after restart.
   const left=(await request('/api/projects',{name:'Current edit'})).body.project;
   const right=(await request('/api/projects',{name:'Independent edit'})).body.project;

@@ -2,7 +2,10 @@
 void (async () => {
   const send = value => window.webkit.messageHandlers.qa.postMessage(value);
   const wait = async (get, why) => {
-    for (let i = 0; i < 80; i++) {
+    send('STEP ' + why);
+    // Offscreen WebKit can throttle timers to one tick per second.
+    const deadline = Date.now() + 7500;
+    while (Date.now() < deadline) {
       const value = get();
       if (value) return value;
       await new Promise(resolve => setTimeout(resolve, 60));
@@ -20,7 +23,7 @@ void (async () => {
     const prompt = await wait(() => document.querySelector('[aria-label="Source details"] textarea[readonly]'), 'prompt');
     const movie = await wait(() => document.querySelector('[data-testid="library-source-preview"] video'), 'movie');
     const search = await wait(() => document.querySelector('[aria-label="Search project library"]'), 'search');
-    const press = async (element, type, editable = false) => {
+    const press = async (element, type, editable = false, sourcePreview = true) => {
       element.focus();
       check(document.activeElement === element, 'Cannot focus ' + element.tagName);
       let key;
@@ -28,7 +31,7 @@ void (async () => {
       send(type);
       await wait(() => key, 'Missing native ' + type);
       await new Promise(resolve => setTimeout(resolve, 150));
-      check(location.hash === '#workspace=Video%20Editor' && prompt.isConnected && movie.isConnected,
+      check(location.hash === '#workspace=Video%20Editor' && (!sourcePreview || (prompt.isConnected && movie.isConnected)),
         type + ' left Video Editor while focused on ' + element.tagName);
       check(key.isTrusted && key.key === type && key.target === element, 'Unexpected WebKit event');
       check(key.defaultPrevented === !editable, 'Unexpected handling of ' + type + ' in ' + element.tagName);
@@ -50,7 +53,20 @@ void (async () => {
     await press(search, 'Delete', true);
     check(search.value === 'ong', 'Search forward Delete did not remove a character');
     check(prompt.value === 'Long take', 'Original prompt changed');
-    send('PASS Mac Delete and Forward Delete in WebKit. Source, preview and prompt retained. Search editing works.');
+    const button = label => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === label && b.getClientRects().length);
+    (await wait(() => button('Shooting'), 'Shooting')).click();
+    const header = () => document.querySelector('[data-testid="reference-track-label"]');
+    (await wait(() => button('+ Reference track'), 'Add reference')).click();
+    for (const type of ['Backspace', 'Delete']) {
+      const h = await wait(header, 'Reference track before ' + type);
+      h.click();
+      await wait(() => h.getAttribute('aria-pressed') === 'true', 'Track selection');
+      await press(h, type, false, false);
+      await wait(() => !header(), 'Reference track remained after ' + type);
+      (await wait(() => document.querySelector('button[aria-label="Undo"]:not(:disabled)'), 'Undo track removal')).click();
+      await wait(header, 'Reference track restore');
+    }
+    send('PASS Mac Delete and Forward Delete in WebKit. Preview and prompt retained, search editing, Shooting track removal and Undo work.');
   } catch (error) {
     send('FAIL ' + error);
   }

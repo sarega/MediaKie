@@ -1,4 +1,10 @@
+import {clipSpeedRange, validClipParameter} from './clipControls';
 import {fpsExact} from './timebase';
+import { slicePoints, valueAt } from './automation';
+import {
+  cueRange, currentSoundSheet, makeSoundSheet, readCueReply, soundProxy,
+  type CueReply, type CueReport, type SoundSheet,
+} from './soundCues';
 import { shiftShotPlan } from './shootingBundles';
 import { applyProductionImport, relinkScript, bindScript, scriptEntry, type EditScript } from './scriptImport';
 import { assertContinuation, placeContinuation, type Continuation } from './continuity';
@@ -60,8 +66,12 @@ export type SessionCommand =
   | { op: 'continuity.discard'; id: string }
   | { op: 'direction.set'; level: 'story' | 'act' | 'beat'; id?: string; value: Direction }
   | { op: 'sound.request'; request: SoundRequest }
+  | { op: 'sound.prepare'; sheet: SoundSheet }
+  | { op: 'sound.cues'; reply: CueReply; report?: CueReport; edit?: boolean }
+  | { op: 'sound.forget'; id: string }
   | { op: 'sound.discard'; id: string }
-  | { op: 'sound.place'; id: string; assetId: string; department: Department; asTake: boolean }
+  | { op: 'sound.place'; id: string; assetId: string; department: Department; asTake: boolean; replaceCamera?: boolean; fit?: boolean }
+  | { op: 'sound.attach'; sheetId: string; assetId: string; cueIndex?: number; department: Department; replaceCamera?: boolean; fit?: boolean }
   | { op: 'scene.context'; value: Direction }
   | { op: 'voice.save'; voice: Omit<VoiceProfile, 'track' | 'id'> & { id?: string } }
   | { op: 'beat.save'; beat: Omit<Beat, 'id'> & { id?: string } }
@@ -433,6 +443,47 @@ function addShot(
   );
   return { ...q, clips };
 }
+// Keep the source file, Comp and mix outside the replacement intact. The
+// short fades sit inside the selection, including on a cut between shots.
+function placeInRange(q: ProductionSequence, range: Span, {replaceCamera, fit}: {replaceCamera?: boolean; fit?: boolean}) {
+  const placed = q.audio.at(-1);
+  const length = seconds(range.to - range.from);
+  if (fit) {
+    const speed = (placed.end - placed.start) / length;
+    check(validClipParameter(speed, clipSpeedRange), 'This take cannot be fitted to the chosen duration.');
+    placed.speed = speed;
+  } else placed.end = Math.min(placed.end, length);
+  if (!replaceCamera) return q;
+  check(!placed.cue.guide, 'A guide cannot replace final camera audio.');
+  soundProxy(q, range);
+  const clips = sequenceLayout(q.clips, q.fps).map(({ clip, offset, duration }) => {
+    const from = Math.max(0, range.from - sample(offset));
+    const to = Math.min(sample(duration), range.to - sample(offset));
+    if (to <= from) return clip;
+    unlocked(q, 'V1', clip);
+    check(!clip.audioEdges && !clip.audioJoin, 'Clear J/L edits and audio joins before replacing camera sound.');
+    const start = seconds(from), end = seconds(to);
+    const fade = Math.min(.005, (end - start) / 4);
+    const before = slicePoints(clip.volumeKeys ?? [], 0, start).filter(p => p.time < start);
+    const after = slicePoints(clip.volumeKeys ?? [], end).map(p => ({ ...p, time: p.time + end }));
+    if (to < sample(duration) && after[0]?.time !== end)
+      after.unshift({time: end, value: valueAt(clip, 'volume', end)});
+    const volumeKeys = [
+      ...before,
+      ...(from > 0 ? [{time: start, value: valueAt(clip, 'volume', start)}] : []),
+      {time: start + fade, value: 0},
+      {time: end - fade, value: 0},
+      ...(to < sample(duration) ? after : []),
+    ];
+    check(volumeKeys.length <= 100, 'Make room for a camera volume edit first.');
+    return { ...clip, volumeKeys };
+  });
+  const fade = Math.min(.005, (placed.end - placed.start) / (placed.speed ?? 1) / 4);
+  placed.fadeIn = fade;
+  placed.fadeOut = fade;
+  return { ...q, clips };
+}
+
 function changeSession(
   input: ProductionSequence,
   cmd: SessionCommand,
@@ -570,6 +621,38 @@ function changeSession(
       Object.assign(clip, { bundle, takeStack });
       return sequence;
     }
+    case 'sound.prepare': {
+      const sheets = scene.soundSheets ?? [];
+      check(sheets.length < 100, 'Remove an old cue sheet before creating another.');
+      check(!sheets.some(s => s.id === cmd.sheet.id), 'This request already exists.');
+      const sheet = makeSoundSheet(q, assets, cmd.sheet, cmd.sheet.id);
+      check(sheet.picture === cmd.sheet.picture, 'The selected picture changed. Review the range again.');
+      return { ...q, session: { ...scene, soundSheets: [sheet, ...sheets] } };
+    }
+    case 'sound.cues': {
+      const sheet = currentSoundSheet(q, cmd.reply?.jobId);
+      check(!sheet.cues || cmd.edit === true, 'This reply has already been received.');
+      const cues = readCueReply(cmd.reply, sheet);
+      const next = { ...sheet, cues, report: sheet.report ?? cmd.report };
+      return { ...q, session: { ...scene, soundSheets: scene.soundSheets.map(s => s.id === sheet.id ? next : s) } };
+    }
+    case 'sound.forget': {
+      check(!scene.soundRequests?.some(r => r.sheetId === cmd.id), 'Remove linked request records first.');
+      return { ...q, session: { ...scene, soundSheets: scene.soundSheets?.filter(s => s.id !== cmd.id) } };
+    }
+    case 'sound.attach': {
+      const sheet = currentSoundSheet(q, cmd.sheetId);
+      const cue = sheet.cues?.[cmd.cueIndex];
+      check(cmd.cueIndex === undefined || !!cue, 'Select a cue on the current sheet.');
+      const range = cue ? cueRange(sheet, cue) : sheet.range;
+      check(!q.audio.some(a => a.assetId === cmd.assetId && sample(a.offset) === range.from),
+        'This audio is already at the selected position.');
+      const next = changeSession(q, {
+        op: 'audio.add', assetId: cmd.assetId, offset: range.from, department: cmd.department,
+        text: cue?.text ?? sheet.direction,
+      }, assets, store);
+      return placeInRange(next, range, cmd);
+    }
     case 'sound.request': {
       const r = cmd.request;
       const verified = planSound(q, assets, r, r.id);
@@ -613,6 +696,7 @@ function changeSession(
       );
       if (r.script)
         (clipId ? pictureLocation(next, clipId).clip.bundle.draft.audio : next.audio).at(-1).cue.script = r.script;
+      if (r.range) return placeInRange(next, r.range, cmd);
       return next;
     }
     case 'scene.context':

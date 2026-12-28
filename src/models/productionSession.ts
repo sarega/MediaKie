@@ -34,6 +34,7 @@ export interface VoiceProfile {
   language: string;
   notes: string;
   permission: 'local' | 'provider';
+  soundVoice?: string;
   referenceId?: string;
 }
 export interface Beat extends Span {
@@ -54,6 +55,7 @@ export interface SceneSession {
   act?: Direction;
   continuity?: import('./continuity').Continuation[];
   soundRequests?: import('./soundPlan').SoundRequest[];
+  soundSheets?: import('./soundCues').SoundSheet[];
 }
 export interface AudioCue {
   script?: import('./scriptImport').ScriptLine;

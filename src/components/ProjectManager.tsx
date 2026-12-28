@@ -9,7 +9,7 @@ type InspectResult={
   name:string;originProjectId:string;exportedAt:string|null;hasChecksum:boolean;
   packageKind:'portable'|'legacy-backup';files:number;assets:number;generations:number;sessions:number;
   editing?:ReturnType<typeof archiveEditCounts>;
-  shooting?:{tracks:number;bundles:number;drafts:number;takes:number;versions:number;prompts:number};
+  shooting?:{tracks:number;referenceBundles?:number;bundles:number;drafts:number;takes:number;versions:number;prompts:number};
   warnings:string[];missingMedia:string[];
   existingMatch:{id:string;name:string;updatedAt:string;matchBy:'origin'|'name'}|null;
 };
@@ -17,7 +17,8 @@ function archiveSummary({shooting,editing}:Pick<InspectResult,'shooting'|'editin
   const labels=(rows:[number,string,string?][])=>rows.filter(([n])=>n>0)
     .map(([n,name,plural])=>n+' '+(n===1?name:plural??name+'s')).join(' · ');
   const history=shooting?labels([
-    [shooting.tracks,'scene track'],[shooting.bundles,'Shot Bundle'],[shooting.drafts,'Shooting draft'],
+    [shooting.tracks,'scene track'],[shooting.referenceBundles??0,'Reference Bundle'],
+    [shooting.bundles,'Shot Bundle'],[shooting.drafts,'Shooting draft'],
     [shooting.takes,'generated take setup'],[shooting.versions,'Shooting version'],[shooting.prompts,'extracted prompt'],
   ]):'';
   const decisions=editing?labels([

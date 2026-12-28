@@ -1,7 +1,11 @@
 import {frameFilter} from './frame-geometry';
 import {geometryRecipe,needsGeometry} from '../src/models/geometry';
 import {macVoices,renderSound} from './session-sound';
-import {planSound,shotSequence} from '../src/models/soundPlan';
+import {isLocalProviderRequest} from './service';
+import {openReviewedSound, openSoundWorkspace, readSoundWorkspace, type SoundDesktop} from './sound-handoff';
+import {analyzeSoundCues, codexSoundPackage, cueContactSheet} from './sound-cues';
+import {currentSoundSheet, makeSoundSheet, soundCameraInputs, soundProxy} from '../src/models/soundCues';
+import {planSound,shotSequence,soundShotSequence} from '../src/models/soundPlan';
 import {pictureLocation} from '../src/models/productionSession';
 import {soundModels} from '../src/models/shootingModels';
 import {compSequence,crossesTakeCut} from '../src/models/takeStack';
@@ -40,6 +44,14 @@ import {previewRecipe,previewRecipeSignature,sequencePreviewProtocol,previewDura
 import {matchPreviousScale,matchSize} from './sequence-match';
 const run = promisify(execFile);
 type Dependencies = {
+  soundDesktop?: SoundDesktop;
+  soundStateDir?: string;
+  providers?: {
+    kieKey: () => string;
+    openaiKey: () => string;
+    elevenKey: () => string;
+    hasSpendCap: () => boolean;
+  };
   scratch?:string;
   cacheDir?:string;
   sharedLibraryDir?:string;
@@ -47,7 +59,7 @@ type Dependencies = {
   resolveFile:(url:string,id:string)=>string|null; lock:<T>(id:string,task:()=>Promise<T>)=>Promise<T>;
   reconcile:(id:string)=>Promise<ProductionLibrary>; write:(id:string,data:ProductionLibrary)=>Promise<void>;
 };
-type ExportJob = RangeMetrics & {material?:'compound'|'audio'|'video'|'first'|'last';playhead?:number;transitionRanges?:RangeMetrics;audioReused?:boolean;hardware?:boolean;encoder?:string;profile?: 'standard'|'high'|'prores-lt';id:string; projectId:string; status:'rendering'|'completed'|'failed'|'canceled'; progress:number; stage?:string; error?:string; url?:string; assetId?:string; previewKey?:string; previewProtocol?:number; recipeSignature?:string; renderedDuration?:number; nativePreviewUrl?:string; previewDir?:string; createdAt?:number; lastUsedAt?:number; previewBytes?:number; clipDurations?:number[]; baseReused?:boolean;pictureReused?:boolean;proxyHits?:number; proxyMisses?:number; controller:AbortController; activeChild?:ChildProcess; activeChildren?:Set<ChildProcess>;};
+type ExportJob = RangeMetrics & {includeOriginal?:boolean;scopedPicture?:boolean;material?:'compound'|'audio'|'video'|'first'|'last';playhead?:number;transitionRanges?:RangeMetrics;audioReused?:boolean;hardware?:boolean;encoder?:string;profile?: 'standard'|'high'|'prores-lt';id:string; projectId:string; status:'rendering'|'completed'|'failed'|'canceled'; progress:number; stage?:string; error?:string; url?:string; assetId?:string; previewKey?:string; previewProtocol?:number; recipeSignature?:string; renderedDuration?:number; nativePreviewUrl?:string; previewDir?:string; createdAt?:number; lastUsedAt?:number; previewBytes?:number; clipDurations?:number[]; baseReused?:boolean;pictureReused?:boolean;proxyHits?:number; proxyMisses?:number; controller:AbortController; activeChild?:ChildProcess; activeChildren?:Set<ChildProcess>;};
 const publicJob = (job: ExportJob) => {
   const {controller:_c, previewDir:_p, activeChild:_a, activeChildren:_ac, ...rest} = job;
   return rest;
@@ -885,7 +897,10 @@ export function installProductionExport(app:Express,d:Dependencies) {
       if(job.material){
         const file=path.join(temporary,job.material==='video'?'shot.mp4':job.material==='audio'?'original.wav':'frame.png');
         const frames=Math.round(total*q.fps);
-        const args=job.material==='video'?['-map','0:v:0','-an','-c:v','copy','-movflags','+faststart']:
+        const args=job.material==='video'?[
+          '-map','0:v:0',...(job.includeOriginal ? ['-map','0:a:0','-c:a','copy'] : ['-an']),...(job.scopedPicture
+            ? ['-vf',`setpts=N/(${fpsFfmpegString(q.fps)}*TB)`,'-fps_mode','passthrough',...finalVideoEncode]
+            : ['-c:v','copy']),'-movflags','+faststart']:
           job.material==='audio'?['-map','0:a:0','-vn','-ac','2','-ar','48000','-c:a','pcm_s16le']:
           ['-vf','trim=start_frame='+(job.material==='first'?0:frames-1)+',setpts=PTS-STARTPTS','-frames:v','1','-an'];
         await runFfmpeg([...common,'-i',mixed,...args,file]);
@@ -956,38 +971,181 @@ export function installProductionExport(app:Express,d:Dependencies) {
     }
     finally{killAllJobChildren(job);if(!job.material)await fs.rm(temporary,{recursive:true,force:true});if(job.previewDir&&job.status!=='completed'){await fs.rm(job.previewDir,{recursive:true,force:true});job.previewDir=undefined;}}
   };
+  const renderReference = async (job: ExportJob, revision: number, q: ProductionStudio['sequence'], tmp: string) => {
+    const saved = await snapshot(job.projectId, revision, tmp, q);
+    if (shuttingDown || app.locals.renderingProject(job.projectId)) throw Error('Wait for the current render to finish.');
+    job.controller.signal.throwIfAborted();
+    jobs.set(job.id, job);
+    const task = render(job, saved, tmp);
+    inFlight.add(task);
+    try {
+      await task;
+      if (job.status !== 'completed') throw Error(job.error || 'Unable to prepare this shot.');
+    } finally {
+      inFlight.delete(task);
+      jobs.delete(job.id);
+    }
+  };
+
+  // Extract camera sound without encoding or uploading picture. The same
+  // crop supplies source audition, stem separation and speech conversion.
+  const cameraWav = async (id:string, revision:number, sequence:ProductionStudio['sequence'],
+    range:import('../src/models/productionSession').Span, scratch:string, signal:AbortSignal) => {
+    const { audio, files } = await d.lock(id, async () => {
+      const data = await d.reconcile(id);
+      if (revision !== data.revision) throw Object.assign(Error('Project changed. Review the range.'), {status:409});
+      validateStudio({brief:'',look:'',defaultReferenceAssetIds:[],scenes:[],shots:[],sequence}, data.assets);
+      const audio = soundCameraInputs(sequence, range);
+      const files = new Map<string,string>();
+      for (const assetId of new Set(audio.map(a => a.assetId))) {
+        const asset = data.assets.find(a => a.id === assetId && a.kind === 'video');
+        if (!asset) throw Error('Choose V1 video sources for camera sound.');
+        const source = await trustedFile(asset.url, id, asset.name);
+        const target = path.join(scratch, 'camera-' + files.size + path.extname(source));
+        await fs.copyFile(source, target, fs.constants.COPYFILE_FICLONE);
+        files.set(assetId, target);
+      }
+      return {audio,files};
+    });
+    const ffprobe = await binary('ffprobe');
+    for (const [assetId,file] of files) {
+      const {stdout} = await run(ffprobe, ['-v','error','-protocol_whitelist','file,pipe','-select_streams','a:0',
+        '-show_entries','stream=codec_type','-of','csv=p=0',file], {signal, timeout:30000});
+      if (!stdout.trim()) files.delete(assetId);
+    }
+    const audible = audio.filter(a => files.has(a.assetId));
+    if (!audible.length) throw Error('No camera audio track in the selected range.');
+    const file = path.join(scratch,'original.wav');
+    await run(await binary('ffmpeg'), radioArguments(audible, files, {from:0,to:range.to-range.from}, file),
+      {signal, timeout:120000});
+    return file;
+  };
+
   // Render a single visible comp to scratch. A reference never becomes a timeline export.
   app.post('/api/projects/:projectId/sequence/shot-source',route(async(req,res,id)=>{
-    const {material,revision,sequence,clipId}=req.body??{};
+    const {material,revision,sequence,clipId,range}=req.body??{};
     if(!['audio','video','first','last'].includes(material)||!sequence)throw Error('Select a shot and reference type.');
     const loc=pictureLocation(sequence,clipId);
-    if(!loc||loc.duration>360)throw Error('Choose a shot up to six minutes long.');
-    const q=shotSequence(sequence,loc.clip,material==='audio');
+    const rangeAudio = range && material === 'audio';
+    if(!rangeAudio && (!loc||(!range&&loc.duration>360)))throw Error('Choose a shot up to six minutes long.');
+    if(range&&(!['audio','video'].includes(material)||!Number.isSafeInteger(range.from)||!Number.isSafeInteger(range.to)||
+      range.from<0||range.to<=range.from||range.to-range.from>360*48000))
+      throw Error('Choose a valid V1 picture range up to six minutes long.');
+    const q=rangeAudio ? sequence : range?soundShotSequence(sequence,loc.clip,range):shotSequence(sequence,loc.clip,material==='audio');
     const tmp=await fs.mkdtemp(path.join(d.scratch??os.tmpdir(),'studio-shot-'));
-    const job:ExportJob={material,id:randomUUID(),projectId:id,status:'rendering',progress:0,controller:new AbortController(),activeChildren:new Set()};
+    const job:ExportJob={material,scopedPicture:!!range,id:randomUUID(),projectId:id,status:'rendering',progress:0,controller:new AbortController(),activeChildren:new Set()};
     res.once('close',()=>job.controller.abort());
     try{
-      const saved=await snapshot(id,revision,tmp,q);
-      if(shuttingDown||app.locals.renderingProject(id))throw Error('Wait for the current render to finish.');
-      jobs.set(job.id,job);
-      const task=render(job,saved,tmp);
-      inFlight.add(task);
-      try{await task;}finally{inFlight.delete(task);}
-      if(job.status!=='completed')throw Error(job.error||'Unable to prepare this shot.');
+      if (rangeAudio) await cameraWav(id,revision,q,range,tmp,job.controller.signal);
+      else await renderReference(job, revision, q, tmp);
       const [name,type]=material==='audio'?['original.wav','audio/wav']:material==='video'?['shot.mp4','video/mp4']:['frame.png','image/png'];
       res.set('Cache-Control','no-store').type(type).send(await fs.readFile(path.join(tmp,name)));
-    }finally{jobs.delete(job.id);await fs.rm(tmp,{recursive:true,force:true});}
+    }finally{await fs.rm(tmp,{recursive:true,force:true});}
   }));
-  const directAllowed=(req:any)=>['::1','127.0.0.1','::ffff:127.0.0.1'].includes(req.socket?.remoteAddress)&&
-    /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(req.headers.host||'')&&Boolean(process.env.MEDIAKIE_ELEVENLABS_API_KEY);
+
+  const elevenKey = () => d.providers?.elevenKey() ?? process.env.MEDIAKIE_ELEVENLABS_API_KEY;
+  const directAllowed = (req: any) => isLocalProviderRequest(req) && !!elevenKey();
   app.get('/api/projects/:projectId/sequence/sound-options',route(async(req,res)=>{
-    res.set('Cache-Control','no-store').json({voices:await macVoices().catch(()=>[]),direct:directAllowed(req)});
+    const local = isLocalProviderRequest(req);
+    res.set('Cache-Control','no-store').json({
+      local,
+      desktop: local && !!d.soundDesktop,
+      voices: await macVoices().catch(() => []),
+      direct: directAllowed(req),
+      openai: local && !!d.providers?.openaiKey(),
+      kie: local && !!d.providers?.kieKey(),
+      capped: !!d.providers?.hasSpendCap(),
+    });
+  }));
+
+  app.post('/api/projects/:projectId/sequence/sound-cues', route(async (req, res, id) => {
+    const { revision, requestId, engine, confirm, recover, workspace } = req.body ?? {};
+    const reviewed = req.body?.reviewed === true;
+    if (reviewed && (!workspace || confirm || recover)) throw Error('Choose a local action for the reviewed cues.');
+    res.set('Cache-Control', 'no-store');
+    if (!isLocalProviderRequest(req)) throw Error('Open Sound Studio on the host computer to analyze a clip.');
+    const review = () => d.lock(id, async () => {
+      const data = await d.reconcile(id);
+      const sequence = data.studio?.sequence;
+      if (!sequence || data.revision !== revision) throw Error('The project changed. Review the range again.');
+      const sheet = currentSoundSheet(sequence, requestId);
+      if (sheet.engine !== engine || (reviewed ? !sheet.cues?.length : engine !== 'codex' && sheet.cues))
+        throw Error('Check the saved analysis request.');
+      const verified = makeSoundSheet(sequence, data.assets, sheet, sheet.id);
+      return { sheet: verified, saved: sheet, proxy: soundProxy(sequence, sheet.range, sheet.originalAudio) };
+    });
+    const { sheet, saved, proxy } = await review();
+    if (workspace !== undefined) {
+      if ((!reviewed && sheet.engine !== 'codex') || !d.soundDesktop || !['open','collect','reveal','wav'].includes(workspace))
+        throw Error('Choose the local Codex connection.');
+      if (workspace === 'open' && reviewed)
+        return res.json(await openReviewedSound(d.soundDesktop,id,saved,req.body.individual===true));
+      if (workspace !== 'open') {
+        // The normalized request omits replies. Use the saved cue state here
+        // so a later WAV pickup never tries to re-import a director's edits.
+        const result = await readSoundWorkspace(d.soundDesktop,id,saved,workspace,req.body.name,reviewed);
+        return Buffer.isBuffer(result) ? res.type('audio/wav').send(result) : res.json(result);
+      }
+    }
+    const receipts = d.soundStateDir ?? path.join(path.dirname(d.libraryDir(id)), '.sound-receipts');
+    const receipt = path.join(receipts, createHash('sha256').update(id + '|cues|' + sheet.id).digest('hex'));
+    const signature = createHash('sha256').update(JSON.stringify(sheet)).digest('hex');
+    if (recover === true) {
+      const saved = await fs.readFile(receipt + '.json', 'utf8').catch(() => '');
+      const local = saved && JSON.parse(saved);
+      if (!local || local.signature !== signature) throw Error('No matching local reply yet. Check provider activity.');
+      return res.json(local.result);
+    }
+    const readKey = () => engine === 'openai' ? d.providers?.openaiKey() : engine === 'kie' ? d.providers?.kieKey() : undefined;
+    const key = readKey();
+    if (engine !== 'codex') {
+      if (!key || confirm !== sheet.id) throw Error('Confirm the connection, media and cost before analysis.');
+      if (d.providers?.hasSpendCap()) throw Error('The generation cap blocks variable-cost analysis. Use the Codex package.');
+    }
+    const tmp = await fs.mkdtemp(path.join(d.scratch ?? os.tmpdir(), 'studio-cues-'));
+    const controller = new AbortController();
+    res.once('close', () => controller.abort());
+    try {
+      await renderReference({
+        material: 'video', scopedPicture: true, includeOriginal: sheet.originalAudio,
+        id: randomUUID(), projectId: id, status: 'rendering', progress: 0, controller, activeChildren: new Set(),
+      }, revision, proxy, tmp);
+      if (engine === 'codex') {
+        if (workspace === 'open') {
+          await review();
+          controller.signal.throwIfAborted();
+          return res.json(await openSoundWorkspace(d.soundDesktop,id,sheet,tmp,proxy.fps,req.body.askForAudio===true));
+        }
+        const archive = await codexSoundPackage(tmp, sheet, proxy.fps);
+        return res.type('application/zip').send(archive);
+      }
+      const media = engine === 'kie'
+        ? await cueContactSheet(tmp, sheet, proxy.fps, await binary('ffmpeg'), controller.signal)
+        : await fs.readFile(path.join(tmp, 'shot.mp4'));
+      // Recheck the project after rendering. Never retry an ambiguous billed request.
+      const current = await review();
+      if (JSON.stringify(current.sheet) !== JSON.stringify(sheet) || readKey() !== key || d.providers?.hasSpendCap())
+        throw Error('The analysis inputs or provider settings changed. Review the request again.');
+      controller.signal.throwIfAborted();
+      await fs.mkdir(receipts, { recursive: true, mode: 0o700 });
+      await fs.writeFile(receipt, signature, { flag: 'wx', mode: 0o600 }).catch(err => {
+        if (err.code === 'EEXIST') throw Error('Already attempted. Use Recover cues to retrieve a saved result.');
+        throw err;
+      });
+      const result = await analyzeSoundCues(sheet, proxy.fps, media, key, controller.signal);
+      const pending = receipt + '.tmp';
+      await fs.writeFile(pending, JSON.stringify({ signature, result }), { mode: 0o600 });
+      await fs.rename(pending, receipt + '.json');
+      res.json(result);
+    } finally {
+      await fs.rm(tmp, { recursive: true, force: true });
+    }
   }));
   app.post('/api/projects/:projectId/sequence/sound',route(async(req,res,id)=>{
     const {revision,requestId,confirm}=req.body??{};
     const tmp=await fs.mkdtemp(path.join(d.scratch??os.tmpdir(),'studio-voice-'));
     try {
-      const {r,source}=await d.lock(id,async()=>{
+      const {r,source,camera}=await d.lock(id,async()=>{
         const data=await d.reconcile(id), q=data.studio?.sequence;
         if(data.revision!==revision||!q)throw Error('Save and review this request again.');
         const requested=q.session?.soundRequests?.find(x=>x.id===requestId);
@@ -999,17 +1157,30 @@ export function installProductionExport(app:Express,d:Dependencies) {
         const asset=data.assets.find(a=>a.id===r.sourceId);
         const source=asset?await trustedFile(asset.url,id,asset.name):undefined;
         if(source)await fs.copyFile(source,path.join(tmp,'recording'+path.extname(source)),fs.constants.COPYFILE_FICLONE);
-        if(r.mode!=='guide'){
+        return {r,source:source?path.join(tmp,'recording'+path.extname(source)):undefined,
+          camera:r.mode==='voice' && r.range && !r.sourceId ? q : undefined};
+      });
+      const controller = new AbortController();
+      res.once('close', () => controller.abort());
+      const recording = camera ? await cameraWav(id,revision,camera,r.range,tmp,controller.signal) : source;
+      if (r.mode !== 'guide') {
+        await d.lock(id, async () => {
+          const data = await d.reconcile(id);
+          if (data.revision !== revision || !directAllowed(req)) throw Error('Review sound inputs and connection again.');
+          controller.signal.throwIfAborted();
           // Keep a receipt even after a lost response, restart or undo. Never retry a paid request automatically.
-          const receipts=path.join(path.dirname(d.libraryDir(id)),'.sound-receipts');
-          await fs.mkdir(receipts,{recursive:true});
-          await fs.writeFile(path.join(receipts,createHash('sha256').update(id+'|'+r.id).digest('hex')),r.model,{flag:'wx'}).catch((e)=>{
+          const legacy = path.join(path.dirname(d.libraryDir(id)),'.sound-receipts');
+          const receipts = d.soundStateDir ?? legacy;
+          const name = createHash('sha256').update(id+'|'+r.id).digest('hex');
+          if (receipts !== legacy && await fs.stat(path.join(legacy,name)).catch(e => {if(e.code!=='ENOENT')throw e;}))
+            throw Error('Request already attempted. Check ElevenLabs history.');
+          await fs.mkdir(receipts,{recursive:true,mode:0o700});
+          await fs.writeFile(path.join(receipts,name),r.model,{flag:'wx',mode:0o600}).catch((e)=>{
             if(e.code==='EEXIST')throw Error('Request already attempted. Check ElevenLabs history.');throw e;
           });
-        }
-        return {r,source:source?path.join(tmp,'recording'+path.extname(source)):undefined};
-      });
-      const wav=await renderSound(r,tmp,await binary('ffmpeg'),source);
+        });
+      }
+      const wav=await renderSound(r,tmp,await binary('ffmpeg'),recording,elevenKey());
       const duration=Number((await run(await binary('ffprobe'),['-v','error','-show_entries','format=duration','-of','csv=p=0',wav])).stdout.trim());
       if(!(duration>0&&duration<=300))throw Error('Sound must be audible and no longer than five minutes.');
       const bytes=(await fs.stat(wav)).size;

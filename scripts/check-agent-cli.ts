@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import { emptyStudio, type ProductionLibrary } from '../src/models/assets';
 import { applySession, planSession } from '../src/models/sessionCommands';
 import { sample } from '../src/models/productionSession';
+import { makeSoundSheet } from '../src/models/soundCues';
 import { planSound } from '../src/models/soundPlan';
 import {
   AGENT_SCHEMA_VERSION,
@@ -494,6 +495,41 @@ try {
   const rejected = raceOutcomes.filter((o) => o.status === 'rejected');
   assert.equal(fulfilled.length, 1, 'Exactly one concurrent job may win lock/revision/budget');
   assert.equal(rejected.length, 1, 'Second concurrent job must be rejected');
+
+  const cueDir = path.join(tmpRoot, 'sound-return');
+  await fs.mkdir(cueDir);
+  const soundLib: ProductionLibrary = {schemaVersion:1, revision:1, assets:pilotAssets, studio:emptyStudio()};
+  const baseQ = soundLib.studio.sequence;
+  baseQ.clips = [{id: 'original', assetId: 'camera', start:0, end:4, volume:1}];
+  const sheet = makeSoundSheet(baseQ, pilotAssets, {
+    range:{from:sample(1),to:sample(3)},engine:'codex',direction:'',originalAudio:false,
+  });
+  soundLib.studio.sequence = applySession(baseQ, planSession(baseQ,pilotAssets,{op:'sound.prepare',sheet}));
+  const soundBefore = JSON.stringify(soundLib);
+  const cueFile = path.join(cueDir,'cues.json');
+  await fs.writeFile(path.join(cueDir,'production.json'),soundBefore);
+  const cueArgs = ['plan','--project-dir',cueDir,'--intent','sound-cues','--cues',cueFile,'--save'];
+  const cueData = {jobId:sheet.id,cues:[{start:.25,end:1.2,department:'Dialogue',text:'กลับมาแล้ว'}]};
+  await fs.writeFile(cueFile, JSON.stringify({...cueData,jobId:'wrong'}));
+  assert.notEqual((await runCli(cueArgs)).code,0);
+  await fs.writeFile(cueFile, JSON.stringify({...cueData,commands:[{op:'sound.request'}]}));
+  assert.notEqual((await runCli(cueArgs)).code,0);
+  await fs.writeFile(cueFile, JSON.stringify(cueData));
+  const cueResult = await runCli(cueArgs);
+  assert.equal(cueResult.code,0,JSON.stringify(cueResult.json.error));
+  const cuePlan = cueResult.json.plan;
+  assert.equal(cuePlan.dryRun,true);
+  assert.equal(cuePlan.externalCalls,0);
+  assert.equal(cuePlan.commands.length,1);
+  assert.equal(cuePlan.commands[0].op,'sound.cues');
+  assert.equal(await fs.readFile(path.join(cueDir,'production.json'),'utf8'),soundBefore);
+  const appliedCues = await runCli(['apply','--project-dir',cueDir,'--plan',cuePlan.planId,'--approve',cuePlan.planHash,
+    '--base-revision','1','--idempotency-key','apply-cue-data','--permissions','read,plan,draft.edit']);
+  assert.equal(appliedCues.code,0,JSON.stringify(appliedCues.json.error));
+  const afterCues = (await readProductionLibrary(cueDir)).studio.sequence;
+  assert.equal(afterCues.session.soundSheets[0].cues[0].from,sample(.25));
+  assert.equal(afterCues.audio.length,0);
+  assert.deepEqual(afterCues.clips,baseQ.clips);
 
   // Verify inspect returns complete audit & default permissions are read-only
   assert.deepEqual(DEFAULT_AGENT_PERMISSIONS, ['read', 'plan']);

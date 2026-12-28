@@ -1,5 +1,5 @@
 import {occupied} from './takeStack';
-import type {ShootingPlan,ShootingDirectorState} from './shooting';
+import type {ShootingPlan,ShootingDirectorState,ShootingTarget} from './shooting';
 // B3: Immutable TakeSnapshot, Job Lifecycle, Reload Recovery & Retake Diffs.
 // Separates frozen input snapshots from mutable job polling state so polling
 // never pollutes Undo history and duplicate/delayed callbacks never double-insert.
@@ -35,7 +35,7 @@ export interface TakeSnapshot {
   fps: number;
   anchorFrame: number;
   requestRange: [number, number];
-  target: 'Storyboard' | 'V1' | 'V2';
+  target: 'Storyboard' | ShootingTarget;
   directionText: string;
   modelId: string;
   provider: string;
@@ -206,8 +206,8 @@ export function validateTakeInsertion(
   }
   if(snapshot.target==='Storyboard')return {ok:false,reason:'Board candidate only'};
   if(occupied(sequence,snapshot.target,snapshot.anchorFrame/snapshot.fps,snapshot.requestRange[1]/snapshot.fps))return {ok:false,reason:'Target occupied'};
-  const trackKey = snapshot.target === 'V1' ? 'V1' : snapshot.target === 'V2' ? 'V2' : null;
-  if (trackKey && sequence.trackStates?.[trackKey]?.locked) {
+  const trackKey = snapshot.target;
+  if (sequence.trackStates?.[trackKey]?.locked) {
     return { ok: false, reason: `Target track ${trackKey} is locked.` };
   }
   return { ok: true };

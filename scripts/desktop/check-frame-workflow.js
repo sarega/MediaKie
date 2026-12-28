@@ -81,7 +81,7 @@
         });
       }
       if (p.startsWith('/api/generation/jobs/mock-')) {
-        const name = ['', 'opening.png', 'prior.mp4', 'later.mp4'][Number(p.split('-').pop())];
+        const name = window.mkReferences ? 'prior.mp4' : ['', 'opening.png', 'prior.mp4', 'later.mp4'][Number(p.split('-').pop())];
         return Response.json({ status: 'completed', outputs: ['/library/' + name] });
       }
       if (p.endsWith('/library/save-url')) return Response.json({ url: JSON.parse(init.body).url });
@@ -91,6 +91,11 @@
     };
     const current = originals.assets.find((a) => a.kind === 'video');
     const still = originals.assets.find((a) => a.kind === 'image');
+    if (window.mkReferences) {
+      await window.mkReferences({ step, project, originals, still, current, projectLibrary, wait, assert, btn, click, put, set, wire, urls });
+      report('DONE NATIVE_REFERENCES ' + step + ' ' + version);
+      return;
+    }
     if (step === 1) {
       const studio = {
         brief: 'A weary traveler returns to the pier.',

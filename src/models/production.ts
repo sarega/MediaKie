@@ -4,7 +4,7 @@ import {validAudioKeys,validVisual,validCurve} from './automation';
 import {validSession,validPrompts} from './sessionValidation';
 import {validateStoryGraph} from './storyHierarchy';
 import {SUPPORTED_FPS,fpsExact} from './timebase';
-import {validPlan} from './shooting';
+import {isShootingTarget,validPlan} from './shooting';
 import {type ProductionStudio, type ProductionAsset, AUDIO_EQ_PRESETS, CLIP_MOTIONS, CLIP_TRANSITIONS, MARKER_COLORS, SHEET_KINDS, TITLE_STYLES, studioAssetIds} from './assets';
 import {MODEL_REGISTRY, defaultsFor, validateParameters, estimateCost, type ProviderId, type Cost} from './registry';
 import {clipBlurRange,clipColorBipolarRange,clipColorPositiveRange,clipFadeRange,clipHueRange,clipPanRange,clipScaleRange,clipSpeedRange,clipVolumeRange,validClipParameter} from './clipControls';
@@ -29,7 +29,7 @@ function validTakeStore(store: NonNullable<ProductionStudio['shootingTakes']>, a
       !validTakeId(s.requestId) ||
       !validTakeId(s.sequenceId) ||
       byTake.has(s.snapshotId) ||
-      !['V1', 'V2', 'Storyboard'].includes(s.target) ||
+      (s.target !== 'Storyboard' && !isShootingTarget(s.target)) ||
       !(SUPPORTED_FPS as readonly number[]).includes(s.fps) ||
       !Array.isArray(s.requestRange) ||
       !validFrame(s.anchorFrame) ||

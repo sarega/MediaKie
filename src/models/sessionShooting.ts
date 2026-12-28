@@ -4,7 +4,7 @@ import { findModel } from './registry';
 import { createLocalId } from '../lib/localId';
 import type { ProductionAsset, ProductionSequence } from './assets';
 import { pictureLocation, promptText, resolvedDirection, type ShotBundle } from './productionSession';
-import { referenceIds, emptyPlan, trackColors, validPlan, type ReferenceRole, type ShootingPlan } from './shooting';
+import { referenceIds, emptyPlan, trackColors, validPlan, isShootingTarget, type ReferenceRole, type ShootingPlan } from './shooting';
 import { independentShot } from './shootingBundles';
 import type { ShootingTakeStore } from './shootingTakes';
 
@@ -147,7 +147,7 @@ export function sessionShooting(
     spanSec: duration,
     directionText: keepDirection ? dir.directionText : text,
     promptOverride: keepDirection ? dir.promptOverride : null,
-    target: saved && dir.target ? dir.target : loc.track === 'V1' ? 'V1' : 'V2',
+    target: saved && dir.target ? dir.target : isShootingTarget(loc.track) ? loc.track : 'V2',
   };
   if (!validPlan(plan, fps, assets)) throw Error('Review source media and duration before opening in Shooting.');
   return {

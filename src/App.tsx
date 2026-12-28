@@ -1015,13 +1015,15 @@ export default function App() {
           const payload=await response.json();if(!response.ok||!payload.url)throw new Error(payload.error||'Reference upload failed');return payload.url;
         }
         const soundFile = params?.__layerRequestId && [soundModels.soundtrack.model,soundModels.stems.model,soundModels.lips.model].some(id=>id===generationModel.id)
-          && (paramKey==='video_url'||paramKey==='audio_url');
+          && (paramKey==='video_url'||paramKey==='audio_url'||paramKey==='reference_audio_urls');
         const kind = soundFile?(paramKey==='video_url'?'video':'audio'):pv7&&paramKey?pixverse7Kind(paramKey):happyWan && paramKey ? happyWanKind(paramKey) : undefined;
         if (kind && /^(blob:|data:|\/library\/|\/projects\/)/.test(dataUrl)) {
           const source = await fetch(dataUrl);
           if (!source.ok) throw new Error('Unable to read reference media.');
           const file = await source.blob();
           await verifyFrame(paramKey,file);
+          if (soundFile && paramKey==='reference_audio_urls' && file.size > 15000000)
+            throw Error('A Seed voice reference must be 15 MB or smaller.');
           const type = pv7?pixverse7FileType(kind,file.type,new URL(dataUrl,window.location.href).pathname):happyWanFileType(kind,file.type,new URL(dataUrl,window.location.href).pathname);
           if (!type) throw new Error(`Unsupported reference ${kind} format.`);
           if(pv7&&file.size>(kind==='image'&&generationModel.id.endsWith('/reference-to-video')?10:pixverse7Media[kind].maxMB)*1024*1024)throw new Error('PixVerse V7 reference file exceeds the size limit.');
@@ -1031,6 +1033,7 @@ export default function App() {
             if (!response.ok || !result.url) throw new Error(result.error || 'Reference upload failed.');
             return result.url as string;
           }
+          if (soundFile) throw Error('Restart Kai Media Studio to enable direct Kie sound uploads.');
           // An older local server can still upload a captured frame through its Base64 route.
           if (file.size > 30*1024*1024) throw new Error('Restart Kai Media Studio to enable large reference uploads.');
         }

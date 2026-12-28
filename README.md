@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.62.0`
+Current version: `2.64.0`
 
 ## What is included
 
@@ -130,6 +130,19 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.64.0 — 2026-12-28
+
+- **Shooting → Reference bundles**. Shift-click reference clips or track names, or drag a box across lanes, then choose **Bundle**. Fold a shot to one block. Drag it to move all members with their timing intact. Drop another reference onto the bar or duplicate the bundle to start the next shot. **Use for shot** keeps shared guides and filters out other bundles.
+- **Bundle In/Out only** cuts just the marked portions of selected loose guides. Delete or Backspace removes the selected clips or track headers. Populated tracks ask for confirmation. Library files and existing takes stay intact.
+- **Final Video → Start + End** accepts two images from selected references, the Library or captured timeline frames. Choose V1 through V5, an anchor and a duration independently of gaps. A locked or occupied target leaves the result ready for manual placement. [Walkthrough](docs/virtual-production/HANDOFF.md#shooting-reference-bundles) · [Specification](docs/SHOOTING_BUNDLE_SPEC.md#reference-bundles)
+
+### 2.63.0 — 2026-12-28
+
+- **Sound Studio** opens from Editing and Shooting. Mark In/Out or use a V1 clip. Review timed dialogue, Foley, SFX and ambience cues from OpenAI video analysis, Kie stills or a local Codex handoff. Sending media, generating sound and placing a take are separate choices.
+- **Dialogue repair** keeps the picture edit. Choose a character voice, separate stems or change a recorded voice. Compare the old and new mix in a loop, fit the take to the selected duration or trim it, then add a lane or fade the original camera sound inside the range. One Undo restores the previous mix.
+- Start with your own cues or WAV. The Codex Sound draft can use just the reviewed cues to request a full mix or individual files. Seed Video to Audio can use a cleared voice sample for the first speaker when you turn it on.
+- [Sound Studio walkthrough](docs/virtual-production/SOUND_MODELS.md) covers local files and optional API keys. [CLI cue import](docs/virtual-production/ARCHITECTURE.md#sound-cues) uses the same project and range checks.
 
 ### 2.62.0 — 2026-12-28
 

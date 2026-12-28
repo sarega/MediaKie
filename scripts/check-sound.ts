@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { emptyStudio, studioAssetIds } from '../src/models/assets';
 import { applySession, planSession, type SessionCommand } from '../src/models/sessionCommands';
-import { planSound, soundStale, buildSoundPayload, type SoundDraft } from '../src/models/soundPlan';
+import { planSound, soundStale, soundShotSequence, buildSoundPayload, type SoundDraft } from '../src/models/soundPlan';
 import { submitSound } from '../src/models/sessionSubmit';
 import { pictureStamp } from '../src/models/soundPlan';
 import { prepareKieInput } from '../providers/kie-input';
@@ -127,6 +127,112 @@ assert.throws(
   () => run({ op: 'sound.place', id: r.id, assetId: 'alt', department: 'Dialogue', asTake: true }),
   /outdated/,
 );
+const rangeMedia = [...assets, media('range-camera', 'video', 12)].map(a => a.id === 'A'
+  ? {...a, metadata:{...a.metadata,bytes:768044}} : a);
+const range = span(3, 8);
+const rangeSequence = {
+  ...q,
+  clips: [{ ...q.clips[0], assetId: 'range-camera', start: 2, end: 12, takeStack: undefined, bundle: undefined }],
+};
+const rangeDraft: SoundDraft = {
+  ...draft,
+  mode: 'soundtrack',
+  clipId: undefined,
+  audioId: undefined,
+  text: 'She says "ฮัลโหล"',
+  range,
+  offset: range.from,
+};
+const rangeRequest = planSound(rangeSequence, rangeMedia, rangeDraft);
+assert.equal(rangeRequest.duration, 5);
+assert.deepEqual(rangeRequest.sourceIds, ['range-camera']);
+const window = soundShotSequence(rangeSequence, rangeSequence.clips[0], range);
+assert.equal(window.clips[0].start, 5);
+assert.equal(window.clips[0].end, 10);
+assert.equal(window.clips[0].muted, true);
+assert.throws(() => planSound(rangeSequence, rangeMedia, { ...rangeDraft, range: span(3, 11) }), /inside one/);
+assert(soundStale({ ...rangeSequence, clips: [{ ...rangeSequence.clips[0], start: 1 }] }, rangeRequest));
+
+const speaker = rangeSequence.session.voices[0];
+const withReference = { ...rangeDraft, speakerId: speaker.id, sourceId: speaker.referenceId };
+assert.throws(() => planSound(rangeSequence, rangeMedia, withReference), /local only/);
+const cleared = applySession(rangeSequence, planSession(rangeSequence, rangeMedia, {
+  op:'voice.save', voice:{...speaker,permission:'provider'},
+}));
+assert.throws(() => planSound(cleared, rangeMedia, {...withReference,sourceId:'speech'}), /profile/);
+assert.throws(() => planSound(cleared, rangeMedia, {...withReference,speakerId:undefined}), /profile/);
+for (const [duration,bytes] of [[1.9,2000],[31,2000],[5,15000001],[5,undefined]])
+  assert.throws(() => planSound(cleared,rangeMedia.map(a => a.id==='A' ? {...a,metadata:{duration,bytes}}:a),
+    withReference), /2–30s/);
+const approved = planSound(cleared,rangeMedia,withReference);
+assert.equal(approved.duration,5,'Video duration determines the cost even with an eight-second voice reference');
+assert.equal(approved.cost,rangeRequest.cost);
+assert.deepEqual(approved.sourceIds,['A','range-camera']);
+assert(soundStale(rangeSequence,approved),'Revoking voice permission should invalidate the reference');
+assert.throws(() => buildSoundPayload(approved,{video:'movie'}), /voice reference/);
+const video = 'https://fixture.invalid/selected.mp4', audio = 'https://fixture.invalid/approved.wav';
+const bound = buildSoundPayload(approved,{video,audio});
+const seedModel = MODEL_REGISTRY.find(m => m.id===approved.model);
+validateParameters({...seedModel,params:parametersFor(seedModel,'kie')},{...bound.params,prompt:bound.prompt});
+const seedWire = prepareKieInput(seedModel,{prompt:bound.prompt,
+  ...Object.fromEntries(Object.entries(bound.params).filter(([k])=>!k.startsWith('__')))});
+assert.deepEqual(seedWire.reference_audio_urls,[audio]);
+assert(!seedWire.audio_url && seedWire.video_url===video && seedWire.prompt.includes('reference audio 1'));
+assert(!buildSoundPayload(planSound(cleared,rangeMedia,{...rangeDraft,speakerId:speaker.id}),{video,audio})
+  .params.reference_audio_urls,'Selecting a performer alone must not send a reference');
+const savedReference = applySession(cleared,planSession(cleared,rangeMedia,{op:'sound.request',request:approved}));
+const savedRange = applySession(rangeSequence, planSession(rangeSequence, rangeMedia, { op: 'sound.request', request: rangeRequest }));
+const fetchBefore = globalThis.fetch;
+try {
+  globalThis.fetch = async (url, init) => {
+    assert.match(String(url), /shot-source$/);
+    const body = JSON.parse(String(init.body));
+    assert.equal(body.clipId, rangeSequence.clips[0].id);
+    assert.deepEqual(body.range, range);
+    return new Response('fixture picture', { headers: { 'Content-Type': 'video/mp4' } });
+  };
+  let generated = false;
+  await submitSound({
+    project: 'demo',
+    request: rangeRequest,
+    confirmed: true,
+    current: () => savedRange,
+    save: async () => ({ ...(await save()), assets: rangeMedia, studio: { ...emptyStudio(), sequence: savedRange } }),
+    refresh: () => {},
+    generate: async (_prompt, _image, _video, params) => {
+      assert.equal(params.__sourceDuration, 5);
+      assert.match(params.video_url, /^blob:/);
+      generated = true;
+    },
+  });
+  assert(generated);
+  generated = false;
+  await submitSound({
+    project:'demo',request:approved,confirmed:true,current:()=>savedReference,
+    save:async()=>({...(await save()),assets:rangeMedia,studio:{...emptyStudio(),sequence:savedReference}}),
+    refresh:()=>{},
+    generate:async(prompt,_i,_v,params)=>{
+      assert.equal(prompt,bound.prompt);
+      assert.deepEqual(params.reference_audio_urls,['/library/A.wav']);
+      assert.match(params.video_url,/^blob:/);
+      assert.equal(params.__sourceDuration,5);
+      generated=true;
+    },
+  });
+  assert(generated);
+} finally {
+  globalThis.fetch = fetchBefore;
+}
+const result = { ...media('range-result', 'audio', 9), generationLogId: rangeRequest.id };
+const place = planSession(savedRange, [...rangeMedia, result], {
+  op: 'sound.place', id: rangeRequest.id, assetId: result.id, department: 'SFX', asTake: false,
+});
+const placed = applySession(savedRange, place);
+assert.equal(placed.audio.at(-1).offset, 3);
+assert.equal(placed.audio.at(-1).end, 5);
+assert.deepEqual(placed.clips, savedRange.clips);
+assert.deepEqual(applySession(placed, place, true).audio, savedRange.audio);
+
 console.log(
-  'Sound plans passed · consent, stale scene, 4 Kie payloads, 2 direct mocks, stem order, picture independence.',
+  'Sound plans passed · consent, stale scene, 4 Kie payloads, 2 direct mocks, stem order, scoped picture and placement, picture independence.',
 );

@@ -11,6 +11,8 @@ assert.equal(process.platform, 'darwin', 'Requires the macOS app bundle.');
 const exec = promisify(execFile);
 const { version } = JSON.parse(await fs.readFile('package.json', 'utf8'));
 const source = path.resolve('src-tauri/target/release/bundle/macos/Kai Media Studio.app');
+const references = process.argv.includes('--references');
+const extension = references ? await fs.readFile(new URL('./check-reference-workflow.js', import.meta.url), 'utf8') : '';
 const ui = await fs.readFile(new URL('./check-frame-workflow.js', import.meta.url), 'utf8');
 const requests = [];
 const mock = createServer(async (req, res) => {
@@ -107,7 +109,7 @@ try {
         ';window.mkPass=' +
         pass +
         ';\n' +
-        ui,
+        extension + '\n' + ui,
     );
     await exec('/usr/bin/codesign', ['--force', '--sign', '-', app]);
     const { stdout } = await exec(
@@ -116,11 +118,14 @@ try {
       { cwd: temp, env, timeout: 110000 },
     );
     console.log(stdout.trim());
-    assert.match(stdout, /DONE NATIVE_FRAME/);
+    assert.match(stdout, references ? /DONE NATIVE_REFERENCES/ : /DONE NATIVE_FRAME/);
   }
-  assert.equal(requests.length, 2);
-  assert.match(requests[0].timeline, /A weary traveler/);
-  assert.equal(requests[1].directorNotes, 'เปิดประตูบ้าน');
+  if (references) assert.equal(requests.length, 0);
+  else {
+    assert.equal(requests.length, 2);
+    assert.match(requests[0].timeline, /A weary traveler/);
+    assert.equal(requests[1].directorNotes, 'เปิดประตูบ้าน');
+  }
 } catch (e) {
   console.error(e.stdout?.slice(-1200) || e.message);
   if (e.stderr) console.error(e.stderr.slice(-556));

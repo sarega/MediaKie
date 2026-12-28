@@ -1,5 +1,5 @@
-const starts = ['first_frame_url','start_frame_url','veo_start_frame_url','image_urls','image_url','image_input','input_urls'];
-const ends = ['last_frame_url','end_frame_url','veo_end_frame_url','end_image_url','tail_image_url'];
+const starts = ['first_frame_image_url','first_frame_url','start_frame_url','veo_start_frame_url','image_urls','image_url','image_input','input_urls'];
+const ends = ['last_frame_image_url','last_frame_url','end_frame_url','veo_end_frame_url','end_image_url','tail_image_url'];
 const single = (v:unknown) => Array.isArray(v) ? (v.length===1?v[0]:undefined) : v;
 
 // Single references (earlier still or continuation) also use the reviewed PNG.

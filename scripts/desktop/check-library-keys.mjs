@@ -51,7 +51,10 @@ try {
       if (!line.startsWith('MK_READY ')) continue;
       const test = exec(probe, ['scripts/desktop/check-library-keys.js'], {timeout:45000});
       test.child.stdin.end('http://127.0.0.1:' + port + '/launch/' + line.slice(9));
-      result = (await test.catch(error => {throw Error(error.stdout || error.message);})).stdout.trim();
+      result = (await test.catch(error => {
+        const steps = (error.stderr || '').split('\n').filter(line => line.startsWith('STEP '));
+        throw Error([error.stdout || error.message.split('\n')[0], ...steps.slice(-3)].join('\n'));
+      })).stdout.trim();
       break;
     }
     assert.match(result ?? '', /^PASS /, 'Key test did not complete.');

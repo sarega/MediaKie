@@ -62,6 +62,29 @@ const undo = applySession(after, change, true);
 
 ข้อมูลบทใช้ [schema v1](production-package.schema.json) และ [fixture สองภาษา](production-package.example.json) ที่คัดจาก PromptPrim ใน `docs/` (ไฟล์ต้นทางที่ commit `fcfbb33d`) ทำงานได้โดยไม่เปิดแอปต้นทาง รับต้นฉบับหนึ่งบทต่อ Sequence อ้างด้วย projectId, chapterId และ documentId แยก ID ภายในจาก shotId ภายนอก เก็บ sourceTextRange เป็นตำแหน่งตัวอักษรเท่านั้น สื่อที่ไม่มีไฟล์เป็น Missing ส่วนการอ้าง ID ที่ไม่ได้ประกาศหรือชนิดไม่ตรงจะไม่ผ่านการตรวจ ข้อความทุกช่องเป็นข้อมูลสำหรับผู้กำกับ ไม่มีการเรียกเครื่องมือ การเปิด URL หรือการเขียนกลับ PromptPrim จากเนื้อหาในไฟล์
 
+<a id="sound-cues"></a>
+
+## Sound Studio · 2.63.0
+
+- `session.soundSheets[]` เป็นฟิลด์ทางเลือกของ schema 1 เก็บ ID, engine, คำกำกับ, สถานะส่งเสียงต้นฉบับ, ขอบเวลาแบบ [In, Out) หน่วย sample 48 kHz และข้อมูลตรวจรุ่นภาพ V1 ที่ใช้จริง `cues` ไม่มีค่าเมื่อยังรอคำตอบ แต่ละคิวนับเวลาสัมพัทธ์กับ In การเปิด WAV อย่างเดียวไม่ปิดรับคิวที่ตามมาทีหลัง
+- `sound.prepare` จองคำขอ `sound.cues` รับร่างหรือแก้รายการ `sound.forget` ลบรายการเมื่อไม่มีคำขออ้างถึง `sound.request` เก็บช่วงและรหัสงานตามที่ใช้ `sound.place` กับ `sound.attach` วางเสียงจากงานเจนหรือ Library หลังตรวจภาพซ้ำ การหรี่ V1 แก้เฉพาะคีย์ Volume ในช่วง มี fade ภายในขอบไม่เกิน 5 ms ป้องกันแทร็กล็อกและ J/L ที่ซ้อนกับการแก้ดังกล่าว
+- `POST /api/projects/:projectId/sequence/sound-cues` ตรวจเครื่องต้นทางและ revision ก่อนเรนเดอร์ ใช้ [ตัวสร้างช่วงภาพ](../../src/models/soundCues.ts) กับ [ตัวรับส่ง Astra](../../providers/sound-cues.ts) เก็บบันทึกการส่งและผลสำเร็จไว้ใน `sound-receipts` ในพื้นที่ข้อมูลของเครื่องแยกจากโปรเจกต์ ใช้ ID เดิมดึงผลกลับโดยไม่เรียกโมเดลซ้ำ การส่งงานต่อ [Codex](../../providers/sound-handoff.ts) ใช้โฟลเดอร์แยกต่อคำขอในเครื่อง รับแค่ชื่อไฟล์ที่กำหนด ไม่ให้ agent รันคำสั่งผ่านเนื้อหา JSON เมื่อใช้ `reviewed: true` ต้องมีคิวที่บันทึกแล้วและคำสั่งเกี่ยวกับโฟลเดอร์ในเครื่องเท่านั้น ระบบผูกโฟลเดอร์กับเนื้อหาคิวล่าสุด ส่งออกเพียง `reviewed-cues.txt` และรับ WAV ได้โดยไม่เรนเดอร์ภาพหรือเรียก API วิเคราะห์ซ้ำ
+- `VoiceProfile.soundVoice` เลือกเสียงเดิมเมื่อเรียกผู้แสดงบน Timeline เมื่อเลือกใช้เสียงอ้างอิงกับ Seed Video to Audio ต้องตรวจ `sourceId` ให้ตรง `referenceId` ของผู้แสดง พร้อมสิทธิ์ใช้งานและขนาด แยก `reference_audio_urls` ออกจาก `video_url` และใช้ความยาววิดีโอในการคิดราคา การดึงเสียงกล้องสำหรับ Voice Changer และ Separate stems ใช้ช่วง sample ของ Comp ก่อนลง WAV การอ่านเสียงจากแทร็ก Guide และการฟัง Monitor ไม่มีผลต่อสิ่งที่แนบไปกับ Astra
+
+### นำเข้าร่างจากเครื่องอื่นด้วย MediaKie CLI
+
+เมื่อมีคำขอรออยู่ใน Sequence ให้ใช้รหัสจาก `instructions.txt` และส่งคืน JSON ตาม `cues.schema.json` ขนาดไม่เกิน 128 KiB ตัวอย่างนี้ใช้กับช่วงที่ยาวอย่างน้อย 2 วินาที
+
+```json
+{"jobId":"REPLACE_WITH_SAVED_ID","cues":[{"start":0.25,"end":0.8,"department":"Foley","text":"ก้าวเท้าบนพื้นไม้"},{"start":1,"end":2,"department":"Dialogue","text":"รอก่อน"}]}
+```
+
+```sh
+npm run cli -- plan --project-dir "/path/to/project" --intent sound-cues --cues "/path/to/cues.json" --save
+```
+
+เพิ่ม `--sequence <id>` เมื่อทำงานกับ Named Sequence แผนนี้ตรวจ jobId, ฟิลด์, ขอบเวลา และภาพปัจจุบันก่อนบันทึกแผนลง ledger โดยยังไม่เปลี่ยน Timeline เมื่อตรวจร่างและอนุมัติแล้วจึงใช้ `apply` พร้อม `--plan`, `--approve`, `--base-revision`, `--idempotency-key` และ `--permissions read,plan,draft.edit` การรับคิวไม่ส่งงานเจน ไม่วางเสียง และไม่ต้องให้สิทธิ์ใช้เครดิต
+
 ## เสียงที่ได้ยินและไฟล์ส่งออก
 
 [sessionPlayback](../../src/models/sessionPlayback.ts) เลือกเสียงจากแต่ละ Comp และตัดช่วงตามขอบคลิปก่อน [compSequence](../../src/models/takeStack.ts) ขยายภาพ จึงไม่ทำซ้ำเสียงเมื่อภาพมีหลาย cut ข้อมูลที่คำนวณเป็นสำเนาสำหรับ Preview, Native mixer และ Export ไม่บันทึกทับต้นฉบับ เสียง Music เข้า bus ดนตรี Dialogue และ Voice เข้า bus เสียงพูด Foley, SFX และ Ambience แยกจากตัวกระตุ้น ducking

@@ -1,5 +1,6 @@
 // Tauri WebViews do not consistently support window.prompt / confirm.
-export function workspaceDialog(title: string, message: string, action: string, initial?: string, dismiss = 'Cancel', choice?:{label:string;items:[string,string][]}) {
+type DialogInput = string | { value: string; label: string; maxLength?: number };
+export function workspaceDialog(title: string, message: string, action: string, initial?: DialogInput, dismiss = 'Cancel', choice?:{label:string;items:[string,string][]}) {
   return new Promise<string | null>((resolve) => {
     const dialog = document.createElement('dialog');
     dialog.className = 'm-auto w-[min(92vw,420px)] rounded-2xl border border-neutral-700 bg-neutral-900 p-5 text-neutral-100 shadow-xl backdrop:bg-black/70';
@@ -16,9 +17,10 @@ export function workspaceDialog(title: string, message: string, action: string, 
     const input = document.createElement('input');
     if (initial !== undefined) {
       input.className = 'w-full rounded-lg border border-neutral-600 bg-neutral-950 p-2 text-sm';
-      input.setAttribute('aria-label', 'Session name');
-      input.value = initial;
-      input.maxLength = 200;
+      const field = typeof initial === 'string' ? { value: initial, label: 'Session name' } : initial;
+      input.setAttribute('aria-label', field.label);
+      input.value = field.value;
+      input.maxLength = field.maxLength ?? 200;
       input.required = true;
       form.append(input);
     }

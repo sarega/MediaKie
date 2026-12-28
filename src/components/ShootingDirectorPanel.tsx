@@ -7,7 +7,7 @@ import {ShootingVoice} from './ShootingVoice';
 import { ShotContext, TakeContext } from './TakeProject';
 import { bundlePlan, missingInputs, relinkInput, sameRequest, snapshotParameters } from '../models/shootingBundles';
 import { placementKey, takeNumbers } from '../models/takeStack';
-import { referenceIds,validPlan } from '../models/shooting';
+import { referenceIds,shootingTargets,validPlan } from '../models/shooting';
 // B4: Shooting Director Panel — Text/Settings/State authoring, Live Compiled Plan,
 // Media Manifest with per-take exclusion, Cost Estimate, Generate, Retake, and Use Take.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -25,7 +25,7 @@ import { CinemaPresetPicker } from './CinemaPresetPicker';
 import { SceneRulesCard, type TrackChip } from './SceneRulesCard';
 import { applySceneRulesToPrompt, type SceneRules } from '../models/sceneRules';
 import { TimelineGeneratePanel } from './TimelineGeneratePanel';
-import type { TimelineGenJob, TimelineGenTarget } from '../models/timelineGenerate';
+import type { TimelineGenJob, TimelineGenMode, TimelineGenTarget } from '../models/timelineGenerate';
 import {
   createTakeFromPlan,
   failSubmission,
@@ -38,6 +38,7 @@ const btn =
 const inp = 'min-h-7 min-w-0 w-full rounded-md border border-neutral-700 bg-neutral-950 px-2 py-1 text-xs text-white';
 
 type Props = {
+  liveScales?: import('../models/gapFrames').LiveScales;
   capturedReference?:string;
   trackEditor?:React.ReactNode;
   prompts?:string[];
@@ -46,6 +47,9 @@ type Props = {
   sequenceId: string;
   sequence: ProductionSequence;
   plan: ShootingPlan;
+  shotPlan?: ShootingPlan;
+  referenceShot?: { id: string; start: number };
+  referenceImages?: ProductionAsset[];
   assets: ProductionAsset[];
   frame: number;
   selectedTrack?: ReferenceTrack;
@@ -67,11 +71,14 @@ type Props = {
 };
 
 export function ShootingDirectorPanel({
-  capturedReference,trackEditor,prompts=[],savePrompt,
+  liveScales,capturedReference,trackEditor,prompts=[],savePrompt,
   projectId,
   sequenceId,
   sequence,
   plan,
+  shotPlan = plan,
+  referenceShot,
+  referenceImages,
   assets,
   frame,
   selectedTrack,
@@ -91,6 +98,7 @@ export function ShootingDirectorPanel({
   onSeek,
 }: Props) {
   const project = React.useContext(TakeContext);
+  const referenceBundleId = referenceShot?.id;
   const shot = React.useContext(ShotContext);
   const store = project?.store ?? { jobs: [], snapshots: [], versions: [] };
   const parentTakeId = shot.session?.bundle.parentTakeId ?? shot.source?.snapshotId;
@@ -106,7 +114,7 @@ export function ShootingDirectorPanel({
   const [notice, setNotice] = useState('');
   const [permittedRepeat, setPermittedRepeat] = useState(false);
   const submitting = useRef(false);
-  const [liveShot, setLiveShot] = useState<{ id: string; frame: number; target: string }>();
+  const [liveShot, setLiveShot] = useState<{ id: string; frame: number; target: string; referenceBundleId?: string }>();
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -115,6 +123,12 @@ export function ShootingDirectorPanel({
     };
   }, []);
   const [panelTab,setPanelTab]=useState<ShootingPage>(()=>savedDir?.modality==='image'?'image':savedDir?.draftVideo?'motion':savedDir?.modality==='video'||shot.source||shot.session?'final':'image');
+  const [timelineMode, setTimelineMode] = useState<TimelineGenMode>('fill-gap');
+  function selectTimelineMode(mode: TimelineGenMode) {
+    setTimelineMode(mode);
+    setPanelTab(mode === 'start-end' ? 'start-end' : 'fit-gap');
+    if (mode !== 'fill-gap') onClearGap?.();
+  }
   const [draftVideo,setDraftVideo]=useState(!!savedDir?.draftVideo);
   const [boardSettings,setBoardSettings]=useState<BoardSettings>(savedDir?.boardSettings??{});
   const {disabledIds}=useModelManager();
@@ -125,11 +139,11 @@ export function ShootingDirectorPanel({
   const root=useRef<HTMLElement>(null);
   const [sceneRules, setSceneRules] = useState<SceneRules>(() => savedDir?.sceneRules ?? {});
   useEffect(() => {
-    if (selectedGap) setPanelTab('fit-gap');
+    if (selectedGap) selectTimelineMode('fill-gap');
   }, [selectedGap?.id]);
   const [modality, setModality] = useState<ShootingModality>(() => savedDir?.modality || (panelTab==='image'?'image':'video'));
   const capabilities = useMemo(() => modality==='image'?images.map(boardCapability):listShootingCapabilities('video'), [modality,images]);
-  const [modelId, setModelId] = useState(() => savedDir?.modelId || (modality==='image'&&plan.tracks.some(t=>!t.mute&&t.regions.some(r=>r.kind==='media'&&r.usage==='reference'&&r.inFrame<=frame&&r.outFrame>frame)) ? images.find(m=>boardGroup(m)==='Image → Image')?.logicalId : undefined) || capabilities[0]?.logicalId || 'happywan/video-prime');
+  const [modelId, setModelId] = useState(() => savedDir?.modelId || (modality==='image'&&shotPlan.tracks.some(t=>!t.mute&&t.regions.some(r=>r.kind==='media'&&r.usage==='reference'&&r.inFrame<=frame&&r.outFrame>frame)) ? images.find(m=>boardGroup(m)==='Image → Image')?.logicalId : undefined) || capabilities[0]?.logicalId || 'happywan/video-prime');
   const boardModel=images.find(m=>m.logicalId===modelId);
   function selectImage(id:string){
     if(id!==lastImage.current)setBoardSettings({});
@@ -144,13 +158,14 @@ export function ShootingDirectorPanel({
   }
   function go(page:ShootingPage){
     setNotice('');
+    if(page==='start-end'||page==='fit-gap')selectTimelineMode(page==='start-end'?'start-end':'fill-gap');
     if(page==='prompts')returnPage.current=panelTab==='tracks'||panelTab==='prompts'?(modality==='image'?'image':draftVideo?'motion':'final'):panelTab;
     if(page==='image'||page==='motion'||page==='final'){
       const next=page==='image'?'image':'video';
       if(modality!==next){
         if(next==='image'){
           lastVideo.current=modelId;
-          const ref=plan.tracks.some(t=>!t.mute&&t.regions.some(r=>r.kind==='media'&&r.usage==='reference'&&r.inFrame<=frame&&r.outFrame>frame&&r.assetIds.some(id=>assets.some(a=>a.id===id&&a.kind==='image'))));
+          const ref=shotPlan.tracks.some(t=>!t.mute&&t.regions.some(r=>r.kind==='media'&&r.usage==='reference'&&r.inFrame<=frame&&r.outFrame>frame&&r.assetIds.some(id=>assets.some(a=>a.id===id&&a.kind==='image'))));
           const preferred=images.find(m=>m.logicalId===lastImage.current)??images.find(m=>m.category===(ref?'image-to-image':'text-to-image'))??images[0];
           if(preferred)selectImage(preferred.logicalId);
         }else{
@@ -182,7 +197,7 @@ export function ShootingDirectorPanel({
   useEffect(() => {
     if (!capabilities.some((c) => c.logicalId === modelId) && capabilities[0]) {
       if(modality==='image'){
-        const ref=plan.tracks.some(t=>!t.mute&&t.regions.some(r=>r.kind==='media'&&r.usage==='reference'&&r.inFrame<=frame&&r.outFrame>frame));
+        const ref=shotPlan.tracks.some(t=>!t.mute&&t.regions.some(r=>r.kind==='media'&&r.usage==='reference'&&r.inFrame<=frame&&r.outFrame>frame));
         selectImage((images.find(m=>m.id==='nano-banana-2-1'&&m.category===(ref?'image-to-image':'text-to-image'))??images[0]).logicalId);
       }else setModelId(capabilities[0].logicalId);
     }
@@ -347,9 +362,9 @@ export function ShootingDirectorPanel({
   // Resolve the active Prompt Track region at the current playhead.
   const promptTrack = useMemo(
     () =>
-      plan.tracks.find((t) => t.role === 'Direction' && t.label === 'Prompt') ??
-      plan.tracks.find((t) => t.role === 'Direction' && t.regions.every((r) => r.kind === 'text')),
-    [plan.tracks],
+      shotPlan.tracks.find((t) => t.role === 'Direction' && t.label === 'Prompt') ??
+      shotPlan.tracks.find((t) => t.role === 'Direction' && t.regions.every((r) => r.kind === 'text')),
+    [shotPlan.tracks],
   );
   const activePromptRegion = useMemo(() => {
     if (!promptTrack) return undefined;
@@ -416,7 +431,7 @@ export function ShootingDirectorPanel({
   const compiled = useMemo(
     () =>
       compileShootingPlan({
-        plan,
+        plan: shotPlan,
         assets,
         sequenceId,
         ratio,
@@ -430,7 +445,7 @@ export function ShootingDirectorPanel({
         overrideSettings: Object.keys(cinemaOverride).length ? cinemaOverride : undefined,
         sceneRules,
       }),
-    [plan, assets, sequenceId, ratio, modality,boardSettings,firstFrameAssetId,lastFrameAssetId,resolution, startFrame, endFrame, modelId, directionText, excludedIds, cinemaOverride, sceneRules],
+    [shotPlan, assets, sequenceId, ratio, modality,boardSettings,firstFrameAssetId,lastFrameAssetId,resolution, startFrame, endFrame, modelId, directionText, excludedIds, cinemaOverride, sceneRules],
   );
   const activeSettings = compiled.segments[0]?.settings ?? {};
   const cinemaBadges = useMemo(() => summarizeCinemaSettings(activeSettings), [activeSettings]);
@@ -562,8 +577,8 @@ export function ShootingDirectorPanel({
     shot.session?.bundle.shotId ??
     shot.version?.shotId ??
     shot.source?.shotId ??
-    (liveShot?.frame === startFrame && liveShot.target === target ? liveShot.id : undefined);
-  const missing = useMemo(() => missingInputs(plan, assets), [plan, assets]);
+    (liveShot?.frame === startFrame && liveShot.target === target && liveShot.referenceBundleId === referenceBundleId ? liveShot.id : undefined);
+  const missing = useMemo(() => missingInputs(shotPlan, assets), [shotPlan, assets]);
   const params = useMemo(() => {
     if (compiled.status === 'blocked') return;
     try {
@@ -608,7 +623,7 @@ export function ShootingDirectorPanel({
     setPermittedRepeat(false);
     const requestId = 'shoot-' + createLocalId();
     const shotId = activeShotId ?? createLocalId();
-    setLiveShot({ id: shotId, frame: startFrame, target });
+    setLiveShot({ id: shotId, frame: startFrame, target, referenceBundleId });
     const { snapshot, job } = createTakeFromPlan({
       plan: { ...compiled, compiledPrompt: effectivePrompt },
       projectId,
@@ -621,7 +636,7 @@ export function ShootingDirectorPanel({
     snapshot.versionId = shot.version?.id;
     snapshot.autoPlace = modality === 'video' && !draftVideo && autoInsertTakes && (!shot.source || independent);
     snapshot.placement = placementKey(sequence);
-    const frozenPlan = bundlePlan(plan, snapshot.requestRange, currentDirectorState);
+    const frozenPlan = bundlePlan(shotPlan, snapshot.requestRange, currentDirectorState);
     const pinned = new Set(referenceIds(frozenPlan));
     snapshot.bundle = {
       ...(session?{session:structuredClone({...session,shotId,versions:[]})}:{}),
@@ -680,7 +695,7 @@ export function ShootingDirectorPanel({
     setLastFrame(undefined);
     onSeek?.(start);
     if(cap.firstLastMutuallyExclusiveWithRefs){
-      const active=plan.tracks.flatMap(t=>t.regions.flatMap(r=>r.kind==='media'&&r.usage==='reference'&&r.outFrame>start*plan.fps&&r.inFrame<(start+spanSec)*plan.fps?r.assetIds:[]));
+      const active=shotPlan.tracks.flatMap(t=>t.regions.flatMap(r=>r.kind==='media'&&r.usage==='reference'&&r.outFrame>start*plan.fps&&r.inFrame<(start+spanSec)*plan.fps?r.assetIds:[]));
       setExcludedIds(old=>[...new Set([...old,...active])]);
       setNotice('First Frame selected. Other references are excluded for this model.');
     }else{
@@ -874,10 +889,16 @@ export function ShootingDirectorPanel({
         video={(id,start,seconds)=>{
           startFromStill(id,start/plan.fps);
           setSpanSec(Math.min(45,seconds));setFineSpan(!Number.isInteger(seconds));
-        }}/> : panelTab === 'fit-gap' && onSubmitGapJob && onInsertGapJob && onDismissGapJob && onSeek ? (
+        }}/> : (panelTab === 'fit-gap' || panelTab === 'start-end') && onSubmitGapJob && onInsertGapJob && onDismissGapJob && onSeek ? (
         <TimelineGeneratePanel
+          liveScales={liveScales}
           embeddedInShooting
-          initialMode="fill-gap"
+          referenceImages={referenceImages}
+          referenceShot={referenceShot}
+          shootingMode={timelineMode}
+          onShootingModeChange={selectTimelineMode}
+          sequenceId={sequenceId}
+          initialTrack={target === 'Storyboard' ? 'V1' : target}
           projectId={projectId}
           assets={assets}
           sequence={sequence}
@@ -980,9 +1001,8 @@ export function ShootingDirectorPanel({
           {modality === 'video' && !draftVideo && (
             <label className="text-[11px] text-neutral-400">
               Target
-              <select className={inp} value={target} onChange={(e) => setTarget(e.target.value as TakeSnapshot['target'])}>
-                <option value="V1">V1</option>
-                <option value="V2">V2</option>
+              <select aria-label="Video take target" className={inp} value={target} onChange={(e) => setTarget(e.target.value as TakeSnapshot['target'])}>
+                {shootingTargets.map(key => <option key={key} value={key}>{key}{sequence.trackStates?.[key]?.locked ? ' · Locked' : ''}</option>)}
               </select>
             </label>
           )}

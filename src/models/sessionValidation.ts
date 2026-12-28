@@ -2,7 +2,8 @@ import {validAudioKeys} from './automation';
 import { validPlan } from './shooting';
 import { SUPPORTED_FPS } from './timebase';
 import { validScriptDocument, validBinding, validScriptTarget, validScriptLine } from './scriptImport';
-import { soundModels } from './shootingModels';
+import { soundModels, soundVoices } from './shootingModels';
+import { validSoundSheet } from './soundCues';
 import type { ProductionAsset, ProductionSequence, SequenceAudio } from './assets';
 import { AUDIO_EQ_PRESETS } from './assets';
 import { clipSpeed } from './sequence';
@@ -102,6 +103,8 @@ export function validSession(
               !Array.isArray(r.params) &&
               Object.values(r.params).every((v) => text(v, 10000) || typeof v === 'boolean' || Number.isFinite(v)),
           ))) ||
+      (scene.soundSheets !== undefined && (!list(scene.soundSheets, 100) || !scene.soundSheets.every(validSoundSheet) ||
+        new Set(scene.soundSheets.map(s => s.id)).size !== scene.soundSheets.length)) ||
       (scene.soundRequests !== undefined &&
         (!list(scene.soundRequests, 500) ||
           !scene.soundRequests.every(
@@ -111,17 +114,19 @@ export function validSession(
               r.model === soundModels[r.mode].model &&
               /^[a-zA-Z0-9_-]{1,100}$/.test(r.id) &&
               tick(r.offset) &&
+              (r.range === undefined || (r.range && span(r.range) && r.range.from === r.offset)) &&
               optionalId(r.audioId) &&
               optionalId(r.clipId) &&
               optionalId(r.speakerId) &&
               optionalId(r.sourceId) &&
+              (r.sheetId === undefined || (optionalId(r.sheetId) && !!r.range && !r.audioId && !r.clipId)) &&
               (!r.sourceId || (media.get(r.sourceId)?.kind === 'audio' && r.sourceIds?.includes(r.sourceId))) &&
               within(r.duration, 0, 14400) &&
               text(r.text, 5000) &&
               text(r.cost, 200) &&
               text(r.voice, 100) &&
               departments.includes(r.department) &&
-              [r.picture, r.cue, r.profile].every((v) => v === undefined || text(v, 1000000)) &&
+              [r.picture, r.rangePicture, r.cue, r.profile].every((v) => v === undefined || text(v, 1000000)) &&
               Array.isArray(r.sourceIds) &&
               r.sourceIds.length <= 601 &&
               r.sourceIds.every((id) => media.has(id)),
@@ -146,6 +151,7 @@ export function validSession(
           text(v.notes) &&
           track(v.track) &&
           ['local', 'provider'].includes(v.permission) &&
+          (v.soundVoice === undefined || soundVoices.some(([,id]) => v.soundVoice === id)) &&
           (v.referenceId === undefined || media.get(v.referenceId)?.kind === 'audio'),
       ))
   )

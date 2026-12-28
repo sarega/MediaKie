@@ -22,6 +22,10 @@ static NSString *checks;
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)event {
     if (!event.frameInfo.mainFrame || ![event.frameInfo.request.URL.host isEqualToString:@"127.0.0.1"]) exit(9);
     NSString *type = event.body;
+    if ([type hasPrefix:@"STEP "]) {
+        fprintf(stderr, "%s\n", type.UTF8String);
+        return;
+    }
     if ([type hasPrefix:@"PASS"] || [type hasPrefix:@"FAIL"]) {
         printf("%s\n", type.UTF8String);
         exit([type hasPrefix:@"PASS"] ? 0 : 1);
@@ -55,6 +59,11 @@ int main(int argc, char **argv) {
         KeyHarness *fixture = [KeyHarness new];
         WKWebViewConfiguration *config = [WKWebViewConfiguration new];
         config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+        // The harness never shows a window. Keep its JavaScript timers running
+        // while switching from a playing source to an empty Shooting timeline.
+        if (@available(macOS 14.0, *)) {
+            config.preferences.inactiveSchedulingPolicy = WKInactiveSchedulingPolicyNone;
+        }
         [config.userContentController addScriptMessageHandler:fixture name:@"qa"];
         testWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(-8000, -8000, 1440, 900)
             styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];

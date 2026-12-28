@@ -27,6 +27,8 @@ interface Props {
 }
 type ProviderConfig={
   providers:{id:string;configured:boolean}[];
+  soundKeys?:{openai:boolean;elevenlabs:boolean};
+  savedSoundKeys?:{openai:boolean;elevenlabs:boolean};
   limits:Record<string,number>;
   policy:string;
   priority:string[];
@@ -72,6 +74,7 @@ function SettingsDialog({initialTab='general',autoplayVideos,theme,onClose,onSav
   const [visited,setVisited]=useState<Set<Tab>>(()=>new Set([initialTab]));
   const [config,setConfig]=useState<ProviderConfig|null>(null);
   const [kie,setKie]=useState('');
+  const [soundKeys,setSoundKeys]=useState<Record<'openai'|'elevenlabs',string|null>>({openai:'',elevenlabs:''});
   const [hfId,setHfId]=useState('');
   const [hfSecret,setHfSecret]=useState('');
   const [loadError,setLoadError]=useState('');
@@ -126,14 +129,14 @@ function SettingsDialog({initialTab='general',autoplayVideos,theme,onClose,onSav
         if(!config)throw Error('Wait for provider settings to load.');
         if(Boolean(hfId)!==Boolean(hfSecret))throw Error('Enter both Higgsfield key ID and secret');
         const response=await fetch('/api/providers',{method:'PUT',headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({...config,keys:{kie,...(hfId&&hfSecret?{higgsfield:hfId+':'+hfSecret}:{})}})});
+          body:JSON.stringify({...config,keys:{kie,...soundKeys,...(hfId&&hfSecret?{higgsfield:hfId+':'+hfSecret}:{})}})});
         const data=await response.json();
         if(!response.ok)throw Error(data.error||'Could not save settings.');
         await fetch('/api/prompt-enhancer/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(llmConfig)}).catch(()=>{});
         localStorage.removeItem('kie_client_api_key');
         localStorage.setItem('kie_autoplay_videos',String(autoplay));
         localStorage.setItem('kie_theme',appearance);
-        setKie('');setHfId('');setHfSecret('');setGeneralDirty(false);
+        setKie('');setHfId('');setHfSecret('');setSoundKeys({openai:'',elevenlabs:''});setGeneralDirty(false);
         window.dispatchEvent(new Event('studio-providers-changed'));
         onSaveSettings(autoplay,appearance);
       }
@@ -227,6 +230,27 @@ function SettingsDialog({initialTab='general',autoplayVideos,theme,onClose,onSav
                     </div>;
                   })}
                 </div>
+                {config.soundKeys && <>
+                  <h4 className="mt-3 font-semibold">Sound Studio</h4>
+                  <p>The Codex draft uses your desktop account. The optional API keys below are stored by this computer’s server and billed separately. Kie uses the key above for stills and Seed.</p>
+                  <div className="provider-grid">
+                    {(['openai','elevenlabs'] as const).map(id=><div key={id} className="provider-card">
+                      <span>{id==='openai'?'OpenAI · Astra video':'ElevenLabs · Foley & voice'}</span>
+                      <input type="password" className={field} autoComplete="new-password"
+                        aria-label={id==='openai'?'OpenAI API key':'ElevenLabs API key'}
+                        placeholder={soundKeys[id]===null?'Remove on save':config.soundKeys[id]?'Configured · leave blank to keep':'API key'}
+                        value={soundKeys[id]??''} disabled={soundKeys[id]===null}
+                        onChange={e=>setSoundKeys({...soundKeys,[id]:e.target.value})}/>
+                      {config.savedSoundKeys?.[id] && <button type="button" className="settings-link min-h-8"
+                        aria-label={(soundKeys[id]===null?'Keep saved ':'Remove saved ')+id+' key'}
+                        onClick={()=>{setSoundKeys({...soundKeys,[id]:soundKeys[id]===null?'':null});setGeneralDirty(true);}}>
+                        {soundKeys[id]===null?'Keep saved key':'Remove saved key'}
+                      </button>}
+                      {config.soundKeys[id] && config.savedSoundKeys && !config.savedSoundKeys[id] &&
+                        <span className="text-xs text-neutral-400">Configured by server environment</span>}
+                    </div>)}
+                  </div>
+                </>}
               </section>
               <section className="settings-section">
                 <h3>Generation defaults</h3>

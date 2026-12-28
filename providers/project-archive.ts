@@ -405,6 +405,8 @@ export function installArchives(app:Express,d:Dependencies){
     const editing=archiveEditCounts(sequences);
     const shooting={
       tracks:sequences.reduce((n,q)=>n+(q.shooting?.tracks.length??0),0),
+      referenceBundles:sequences.reduce((n,q)=>n+new Set(q.shooting?.tracks
+        .flatMap(t=>t.regions.flatMap(r=>r.refBundle?[r.refBundle.id]:[]))).size,0),
       bundles:bundles.length,
       drafts:bundles.filter(b=>b.draft.shootingDraft).length,
       takes:studio?.shootingTakes?.snapshots.filter(s=>s.bundle).length??0,

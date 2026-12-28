@@ -221,6 +221,9 @@ export function inspectSequenceForAgent(sequence: ProductionSequence) {
       muted: Boolean(a.muted),
     })),
     pendingSoundRequests: (sequence.session?.soundRequests ?? []).length,
+    soundSheets: (sequence.session?.soundSheets ?? []).map(s => ({
+      jobId: s.id, engine: s.engine, range: s.range, cueCount: s.cues?.length ?? null,
+    })),
     pendingContinuityRequests: (sequence.session?.continuity ?? []).length,
     hasScript: Boolean(sequence.session?.script),
     sessionSummary: base,
@@ -279,6 +282,17 @@ function commandPermissionsAndCost(
     }
   }
 
+  if (cmd.op === 'sound.cues' || cmd.op === 'sound.prepare' || cmd.op === 'sound.forget') {
+    reads.add('V1');
+    writes.add('session.soundSheets');
+  }
+  if (cmd.op === 'sound.place' || cmd.op === 'sound.attach') {
+    writes.add('audio');
+    if (cmd.replaceCamera) {
+      writes.add('V1.volume');
+      risks.push('Replaces the camera sound over the selected range.');
+    }
+  }
   // External sound requests
   if (cmd.op === 'sound.request') {
     const model = soundModels[cmd.request.mode];
@@ -288,6 +302,8 @@ function commandPermissionsAndCost(
       permissions.add('credits.spend');
       externalCalls += 1;
       risks.push(`Queues external ${model.provider} sound request (${cmd.request.mode}).`);
+      if (cmd.request.mode === 'soundtrack' && cmd.request.sourceId)
+        risks.push('Includes the entire voice reference in addition to the selected video.');
       const costText = String(cmd.request.cost || '');
       const isVariable = /variable/i.test(costText);
       const creditMatch = !isVariable ? costText.match(/([\d.]+)\s*(?:credits?|cr)\b/i) : null;
