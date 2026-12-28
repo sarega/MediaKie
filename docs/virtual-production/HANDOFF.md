@@ -8,7 +8,9 @@
 
 [แผน Editing E1–E5](EDITING_E1_E5.md) · [คำสั่งส่งต่อ Agent](EDITING_E1_E5_PROMPT.md)
 
-**Editing E1 (ce0355f) และ E2 ทำแล้ว · ต่อ E3.1** ตรวจด้วย scripts/check-editing.ts, check-curves.ts, check-editing-render.ts และ BROWSER_FIXTURE=EDITING_UI npm run check:layers ดู LOG สำหรับการตรวจ native และข้อจำกัด เก็บสำเนาโปรเจกต์ก่อนแก้ในรุ่นใหม่
+**Editing E1 (ce0355f), E2 (396686b) และ E3 ทำแล้ว · ต่อ E4.1** ตรวจด้วย scripts/check-editing.ts, check-curves.ts, check-editing-render.ts และ BROWSER_FIXTURE=EDITING_UI npm run check:layers ดู LOG สำหรับการตรวจ native และข้อจำกัด เก็บสำเนาโปรเจกต์ก่อนแก้ในรุ่นใหม่
+
+เลือก B บน V1 แล้วคลิก A/B ที่รอยตัดหรือ Compare cuts… ใน Details สลับ Incoming และ Outgoing ดูภาพ V1 ผ่าน Transform หรือสร้าง Preview รวมทุกแทร็ก ลอง Play Around Cut แล้วปิดเพื่อคืนตำแหน่งเดิม Match both cuts ให้วัดก่อน สลับ A/B แล้วกด Accept match เมื่อพอใจ ตรวจแพนและความต่อเนื่องด้วยสายตาบนสื่อจริงอีกครั้ง
 
 ## ตรวจรอยต่อใน Editing · v2.59.0
 

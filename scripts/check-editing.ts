@@ -1,3 +1,4 @@
+import {around,cutPair,reviewImages} from '../src/models/cutReview';
 import assert from 'node:assert/strict';
 import {editingFixture} from './editing-fixture';
 import {emptyStudio,type ProductionSequence} from '../src/models/assets';
@@ -12,6 +13,18 @@ import {planPostMix} from '../src/models/postDelivery';
 for(const fps of [24,30,29.97] as const){
   const {q,assets,time}=editingFixture(fps);
   const before=JSON.stringify(q);
+  const incoming={id:'B',side:'In'} as const,outgoing={id:'B',side:'Out'} as const;
+  for(const [target,frame,tail] of [[incoming,72,95],[outgoing,120,71]] as const){
+    const {pair,a,b}=reviewImages(q,target,assets,{})!;
+    assert.deepEqual([pair.leftFrame,pair.rightFrame,pair.cut,pair.distance],[frame-1,frame,frame,0]);
+    assert.ok(Math.abs(a!.time-time(tail))<1e-5&&Math.abs(b!.time-time(24))<1e-5);
+    assert.deepEqual(around(pair.cut,1,2,time(240),fps),{start:time(frame-Math.round(fps)),end:time(frame+Math.round(2*fps))});
+  }
+  assert.equal(reviewImages({...q,clips:q.clips.map(c=>({...c,disabled:true}))},incoming,assets,{})!.a,null);
+  assert.equal(cutPair(q,{...incoming,id:'A'}),undefined);
+  assert.equal(cutPair(q,{...outgoing,id:'C'}),undefined);
+  assert.equal(around(3,1,2,time(24),fps).start,0);
+  assert.equal(around(3,1,2,time(24),fps).end,time(24));
   const check=(sequence:ProductionSequence,at=120)=>{
     validateStudio({...emptyStudio(),sequence:JSON.parse(JSON.stringify(sequence))},assets);
     const flat=compSequence(sequence);

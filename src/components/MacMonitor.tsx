@@ -332,7 +332,7 @@ export function MacMonitor(props: Props) {
         muted = !!p.muted;
         send('mute', { muted });
       }
-      if (!p.playing && playing) {
+      if ((!p.playing||explicitSeek) && playing) {
         const hold = !p.guide && !explicitSeek && p.time === position;
         if (hold) ++seekId;
         pendingHold = hold;

@@ -551,6 +551,12 @@ async function run() {
   await until(()=>host.querySelectorAll('[data-testid=timeline-clip]').length===3,'Missing bridge');
   host.querySelectorAll<HTMLElement>('[data-testid=timeline-clip]')[1].click();
   await click('Match both cuts');
+  await until(()=>button('B · Matched'),'Missing staged correction');
+  check(!data.studio.sequence.clips[1].keyframes,'Match applied before confirmation');
+  await click('B · Matched');
+  await click('A · Original');
+  await click('B · Matched');
+  await click('Accept match');
   await until(()=>data.studio.sequence.clips[1].keyframes?.[1]?.scale===1.1,'Missing match keyframes');
   check(data.studio.sequence.clips[0].scale===1.4&&!data.studio.sequence.clips[2].scale,'Match changed neighbors');
   for(const [i,name] of ['Prev tail','Start','End','Next head'].entries()){

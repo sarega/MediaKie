@@ -13,6 +13,7 @@ type Props = {
   fps: number;
   time: number;
   playing: boolean;
+  seekRevision?:number;
   scrubbing?: boolean;
   tick: (time: number) => void;
   end: () => void;
@@ -223,6 +224,6 @@ export function DirectMonitor(props: Props) {
     };
     raf = requestAnimationFrame(advance);
     return () => cancelAnimationFrame(raf);
-  }, [props.playing, props.layers]);
+  }, [props.playing, props.layers, props.seekRevision]);
   return <div ref={container} data-testid="direct-monitor" className="relative overflow-hidden bg-black" />;
 }

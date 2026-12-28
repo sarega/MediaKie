@@ -86,13 +86,20 @@ try{
       if(job.status==='rendering'){await new Promise(r=>setTimeout(r,40));continue;}
       assert.equal(job.status,'completed',JSON.stringify(job));
       const file=preview?await call('GET','export/:jobId/media',{},id):path.join(library,path.basename(job.url));
-      return {file,pixels:await read(file),pcm:await read(file,true)};
+      return {id,file,pixels:await read(file),pcm:await read(file,true)};
     }
     throw Error('Timed out rendering '+id);
   }
   const replacement=replaceClip(q,'B',assets[3],assets,{keep:attributes,pictureOnly:true,mode:'From End'}).sequence;
   for(const preview of [true,false]){
-    const {pixels,pcm}=await render(replacement,preview);
+    const {id,pixels,pcm}=await render(replacement,preview);
+    if(preview)for(const f of [71,72,119,120]){
+      const frame=await call('GET','export/:jobId/frame',{},id,{time:String(f/24),view:'cut'});
+      assert.ok(frame.endsWith('.png'));
+      const decoded=await read(frame);
+      assert.equal(indexAt(decoded,0),indexAt(pixels,f),'Composite at '+f);
+      assert.equal(await call('GET','export/:jobId/frame',{},id,{time:String(f/24),view:'cut'}),frame);
+    }
     assert.equal(pixels.length,240*14400);
     assert.deepEqual([71,72,96,119,120].map(f=>indexAt(pixels,f)),[95,24,48,71,24]);
     assert.ok(pixel(pixels,96,25,30)>90,'Expected B2 picture');

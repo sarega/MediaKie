@@ -1,3 +1,6 @@
+import {CutPictures} from './CutViewer';
+import {cutPair,type Side} from '../models/cutReview';
+import type {LiveScales} from '../models/gapFrames';
 import React,{useEffect,useRef,useState} from 'react';
 import {ToggleSwitch} from '../ui/ToggleSwitch';
 import {attributes,editSpan,pasteAttributes,precisionEdit,precisionLimits,replaceClip,replaceModes,
@@ -9,8 +12,8 @@ import {secondsToFrame} from '../models/timebase';
 export type EditDialog={id:string;kind:'Replace'|'Precision Trim'|'Paste Attributes';assetId?:string};
 export type CopiedAttributes={clip:SequenceClip;audio:boolean};
 const pill='min-h-9 rounded-lg border border-neutral-700 bg-neutral-900 px-3 text-xs font-medium hover:bg-neutral-800 aria-pressed:border-teal-300 aria-pressed:bg-teal-900 aria-pressed:text-teal-100 disabled:opacity-40';
-export function PrecisionDialog({request,sequence:q,assets,selection,copied,takes,close,apply}:{
-  request:EditDialog;sequence:ProductionSequence;assets:ProductionAsset[];selection:Set<string>;copied?:CopiedAttributes;
+export function PrecisionDialog({project,scales,request,sequence:q,assets,selection,copied,takes,close,apply}:{
+  project:string;scales:LiveScales;request:EditDialog;sequence:ProductionSequence;assets:ProductionAsset[];selection:Set<string>;copied?:CopiedAttributes;
   takes?:ShootingTakeStore;close:()=>void;apply:(q:ProductionSequence,expand:boolean)=>void;
 }){
   const dialog=useRef<HTMLDialogElement>(null);
@@ -25,6 +28,7 @@ export function PrecisionDialog({request,sequence:q,assets,selection,copied,take
   const [ripple,setRipple]=useState(false);
   const [stretch,setStretch]=useState(false);
   const [pictureOnly,setPictureOnly]=useState(false);
+  const [side,setSide]=useState<Side>(cutPair(q,{id,side:'In'})?'In':'Out');
   const [tool,setTool]=useState<PrecisionTool>('Slip');
   const [delta,setDelta]=useState(0);
   let result:ProductionSequence|undefined,message='',error='',min=0,max=0;
@@ -72,7 +76,13 @@ export function PrecisionDialog({request,sequence:q,assets,selection,copied,take
       </>}
       {trim?<div className="grid gap-3">
         <div className="flex flex-wrap gap-2">{(['Slip','Roll In','Roll Out','Slide'] as const).map(t=>
-          <button key={t} className={pill} aria-pressed={tool===t} onClick={()=>{setTool(t);setDelta(0);}}>{t}</button>)}</div>
+          <button key={t} className={pill} aria-pressed={tool===t} onClick={()=>{setTool(t);if(t==='Roll Out')setSide('Out');else if(t==='Roll In')setSide('In');setDelta(0);}}>{t}</button>)}</div>
+        {slot.track==='V1'&&cutPair(q,{id,side})&&<>
+          <div className="flex items-center gap-2 text-xs">V1
+            {(['In','Out'] as const).map(s=><button key={s} className={pill} aria-pressed={side===s} disabled={!cutPair(q,{id,side:s})} onClick={()=>setSide(s)}>{s} cut</button>)}
+          </div>
+          <div className="h-40"><CutPictures project={project} target={{id,side}} scales={scales} sequence={result??q} assets={assets}/></div>
+        </>}
         <p className="text-xs text-neutral-400">{{Slip:'Shift the source inside the same cut.',Slide:'Move the shot and trim both neighbours.','Roll In':'Move the incoming cut.','Roll Out':'Move the outgoing cut.'}[tool]}</p>
         <div className="flex items-center gap-2 font-mono text-xs">{min}f
           <input className="min-w-0 flex-1 accent-teal-400" type="range" aria-label="Trim handles" min={min} max={max} value={delta} onChange={e=>setDelta(Number(e.target.value))}/>{fmt(max)}f</div>

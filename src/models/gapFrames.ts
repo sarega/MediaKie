@@ -28,7 +28,7 @@ export function gapFrame(q:ProductionSequence,assets:ProductionAsset[],clip:Sequ
 }
 
 
-type Fit={scale:number;x:number;y:number;status:'matched'|'unchanged'|'uncertain'|'needs-crop'};
+type Fit={confidence?:number;scale:number;x:number;y:number;status:'matched'|'unchanged'|'uncertain'|'needs-crop'};
 export function bridgeCorrection(clip:SequenceClip,fps:number,start:Fit,end:Fit){
   const duration=clipDuration(clip,fps),tail=duration-1/fps;
   if(clip.locked||tail<.5/fps||clip.motion&&clip.motion!=='none'||clip.keyframes?.length>98)return null;
@@ -39,7 +39,8 @@ export function bridgeCorrection(clip:SequenceClip,fps:number,start:Fit,end:Fit)
     const interpolate=(k:'scale'|'x'|'y',fallback:number)=>
       (start.status==='matched'?start[k]:fallback)*(1-t)+(end.status==='matched'?end[k]:fallback)*t;
     const scale=interpolate('scale',1),base=clipTransformAt(clip,time,duration);
-    return {time,scale:base.scale*scale,x:base.x*scale+interpolate('x',0),y:base.y*scale+interpolate('y',0)};
+    const existing=clip.keyframes?.find(k=>k.time===time);
+    return {...existing,...(time===0||time===tail?{channels:undefined}:{}),time,scale:base.scale*scale,x:base.x*scale+interpolate('x',0),y:base.y*scale+interpolate('y',0)};
   });
   if(keyframes.some(k=>![k.scale,k.x,k.y].every(Number.isFinite)||k.scale>3||k.scale<.25||Math.abs(k.x)>100||Math.abs(k.y)>100))return null;
   return {...clip,keyframes,matchPrevious:false,gapBridge:true};
@@ -57,6 +58,7 @@ export async function matchBridge(project:string,q:ProductionSequence,assets:Pro
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({edges})});
   if(!res.ok)throw Error('Cannot read cut frames. Check the project media.');
   const {start,end}:{start:Fit;end:Fit}=await res.json();
+  for(const fit of [start,end])if(fit.status==='matched'&&fit.confidence!==undefined&&fit.confidence<50)fit.status='uncertain';
   const corrected=bridgeCorrection(b.clip,q.fps,start,end);
   if(!corrected&&(start.status==='matched'||end.status==='matched'))
     throw Error('Cannot add keyframes safely. Check motion, duration and transform limits.');

@@ -18,11 +18,12 @@ export function createThumbnailer(cacheDirectory:string,metrics?:TileMetrics) {
  let queue=Promise.resolve();
  const tiles=tileQueue(cacheDirectory,ffmpeg,metrics);
  const subscribers=new Map<string,Set<()=>boolean>>();
- return async (source:string,time?:number,tile:boolean|'frame'=false,live=()=>true) => {
+ return async (source:string,time?:number,tile:boolean|'frame'=false,live=()=>true,review=false) => {
   if(time!==undefined&&(!Number.isFinite(time)||time<0||time>3600))throw new Error('Invalid frame time');
   const stamp=time===undefined?undefined:Math.round(time*1e6)/1e6;
-  const key=await videoKey(source,stamp===undefined?'poster':tile==='frame'?'tile-pts-v1:'+stamp:tile?'tile-v1:'+stamp:`frame-v1:${stamp}`);
-  const target=path.join(cacheDirectory,`${key}.jpg`);
+  const key=await videoKey(source,stamp===undefined?'poster':review?'cut-v1:'+stamp:tile==='frame'?'tile-pts-v1:'+stamp:tile?'tile-v1:'+stamp:`frame-v1:${stamp}`);
+  const extension=review?'png':'jpg';
+  const target=path.join(cacheDirectory,`${key}.${extension}`);
   if(tile&&metrics)metrics.requested++;
   const joinPending=()=>{if(tile&&metrics)metrics.joined++;subscribers.get(key)?.add(live);return pending.get(key)!;};
   if(pending.has(key))return joinPending();
@@ -41,8 +42,8 @@ export function createThumbnailer(cacheDirectory:string,metrics?:TileMetrics) {
    // Exact timestamp seek (no representative-frame filter). Subtract a few microseconds
    // to avoid skipping a frame at rounded fractional timestamps.
    const ss=stamp===undefined?'0.1':Math.max(0,stamp-0.00001).toFixed(6);
-   const filter=stamp===undefined?'thumbnail=30,scale=480:-2':'scale=192:-2';
-   const temporary=path.join(cacheDirectory,`${key}-${randomUUID()}.jpg`);
+   const filter=stamp===undefined?'thumbnail=30,scale=480:-2':review?"scale='min(1920,iw)':-2":'scale=192:-2';
+   const temporary=path.join(cacheDirectory,`${key}-${randomUUID()}.${extension}`);
    try{
     await run(binary,['-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file,pipe','-threads','1','-ss',ss,'-i',source,'-frames:v','1','-filter_threads','1','-vf',filter,'-q:v','4','-y',temporary],{timeout:20000,maxBuffer:512*1024});
     await fs.rename(temporary,target);return target;

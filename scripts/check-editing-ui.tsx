@@ -17,6 +17,15 @@ let failure='';
 window.addEventListener('error',e=>{failure=e.error?.stack??e.message;});
 globalThis.fetch=async (url,init)=>{
   const path=String(url);
+  if(path.endsWith('/preview-capabilities'))return Response.json({previewProtocol:sequencePreviewProtocol});
+  if(path.endsWith('/gap-frame')){
+    const frame=JSON.parse(String(init.body));
+    const canvas=document.createElement('canvas');canvas.width=160;canvas.height=90;
+    const ctx=canvas.getContext('2d')!;
+    ctx.fillStyle='#060606';ctx.fillRect(0,0,160,90);
+    ctx.fillStyle='#ffffff';ctx.fillRect(frame.time>2&&frame.time<3?60:50,30,20,20);
+    return new Response(await new Promise<Blob>(resolve=>canvas.toBlob(resolve)),{headers:{'Content-Type':'image/png'}});
+  }
   if(path.endsWith('/production'))return Response.json(data);
   if(path.endsWith('/studio')){
     const request=JSON.parse(String(init?.body));
@@ -39,7 +48,7 @@ async function until(test:()=>unknown,what:string){
     if(test())return;
     await tick(20);
   }
-  throw Error(what+' • '+document.body.innerText.slice(-550));
+  throw Error(what+' • '+document.body.innerText.slice(0,950));
 }
 async function click(label:string){await until(()=>button(label),label);button(label)!.click();await tick();}
 function key(key:string,options:KeyboardEventInit={},target:EventTarget=document.body){
@@ -92,6 +101,7 @@ async function run(){
   await click('Roll Out');
   change('Trim frames','4');await tick();
   if(key('ArrowDown',{},get('[aria-label="Trim frames"]')!))throw Error('Hijacked input');
+  await until(()=>get('dialog [data-right-frame="124"]'),'Roll preview');
   await click('Apply Precision Trim');
   await until(()=>getX()>right,'Roll cut');
   key('z',{metaKey:true});await until(()=>getX()===right,'Undo roll');
@@ -161,6 +171,42 @@ async function run(){
   await until(()=>get('[aria-label="Keyframe Rotation · 30f"]'),'Move key');
   key('z',{metaKey:true});
   await until(()=>get('[aria-label="Keyframe Rotation · 24f"]'),'Undo key drag');
+  change('Timeline playhead','1');await tick();key('i');await tick();
+  change('Timeline playhead','8');await tick();key('o');await tick();
+  change('Timeline playhead','4');await tick();
+  const io=get('[data-testid="timeline-io-range"]').style.cssText;
+  await click('Compare cuts…');
+  await until(()=>get('[data-left-frame="71"][data-right-frame="72"]'),'Left seam');
+  const canvas=()=>get('[data-testid="cut-image"]') as HTMLCanvasElement;
+  await until(()=>canvas()?.width===320,'Decoded two-up');
+  await click('Difference');
+  const value=()=>canvas().getContext('2d')!.getImageData(55,34,1,1).data[0];
+  await until(()=>canvas().width===160&&value()===0,'Difference of identical frames');
+  await click('Outgoing cut');
+  await until(()=>get('[data-left-frame="119"][data-right-frame="120"]')&&value()>220,'Shifted pixels');
+  await click('Onion Skin');change('Onion Skin amount','30');await tick();
+  await until(()=>value()>76&&value()<85,'Onion skin blend');
+  await click('Wipe');change('Wipe amount','50');await tick();
+  await until(()=>value()<10,'Wipe');
+  await click('Blink A/B');
+  await click('Incoming cut');
+  change('Before cut','0.5');change('After cut','0.5');await tick();
+  await click('Play Around Cut');
+  await until(()=>button('Pause loop')&&get('[data-testid="sequence-player"]'),'Loop playback');
+  const video=get('[data-testid="sequence-player"]') as HTMLVideoElement;
+  const began=performance.now();
+  let prior=0,wraps=0;
+  for(let i=0;i<150&&wraps<2;i++){
+    await tick(25);
+    if(video.currentTime+.2<prior)wraps++;
+    prior=video.currentTime;
+  }
+  if(wraps!==2)throw Error('Loop stopped '+wraps+' '+video.currentTime+' '+document.body.innerText.slice(-310));
+  metrics.push('two 1s loop cycles '+Math.round(performance.now()-began)+'ms');
+  await click('Pause loop');
+  await until(()=>button('Blink A/B')?.getAttribute('aria-pressed')==='true','Viewer mode preserved');
+  await click('Close comparison');
+  await until(()=>Number((get('[aria-label="Timeline playhead"]') as HTMLInputElement).value)===4&&get('[data-testid="timeline-io-range"]').style.cssText===io,'Restore I/O');
   if(failure)throw Error(failure);
   root.unmount();
 }

@@ -1,3 +1,5 @@
+import {CutViewer,CutControls} from './CutViewer';
+import {cutPair,around,type ReviewTarget} from '../models/cutReview';
 import {GeometryControls,KeyframeEditor,KeyMarkers,type KeyCopy,type KeySelection} from './KeyframeEditor';
 import {frameStyle,changeAnchor,needsGeometry} from '../models/geometry';
 import {PrecisionDialog,type EditDialog,type CopiedAttributes} from './PrecisionDialog';
@@ -272,6 +274,11 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const latestSequenceRef=useRef(sequence);
   latestSequenceRef.current=sequence;
   const pendingBridge=useRef(new Set<string>());
+  const [reviewTrim,setReviewTrim]=useState<SequenceClip>();
+  const [review,setReview]=useState<ReviewTarget>();
+  const [preRoll,setPreRoll]=useState(1),[postRoll,setPostRoll]=useState(1);
+  const reviewHome=useRef<{time:number;zoom:number;left:number;top:number;inPoint:number|null;outPoint:number|null;loop:boolean}>();
+  const [proposed,setProposed]=useState<{base:string;clip:SequenceClip;choice:'A'|'B'}>();
   const [bridgeNote,setBridgeNote]=useState<{id:string;text:string;busy?:boolean}>();
   const latestCommitRef=useRef<(next:Sequence,discrete?:boolean)=>boolean>(()=>false);
   const lastCommitMetaRef=useRef<{at:number;structKey:string}>({at:0,structKey:''});
@@ -851,7 +858,9 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
 
   const realtime=useNative&&!nativeProxyFailure;
   const placements=React.useMemo(()=>studio?.story?.placements.filter(p=>p.parentSequenceId===(sequenceId??'main'))??[],[studio,sequenceId]);
-  const playback=React.useMemo(()=>studio&&placements.length?storyPlayback(studio,assets):compSequence(sequence),[studio,placements,assets,sequence]);
+  const proposal=review&&proposed?.base===signature&&proposed.clip.id===review.id?proposed:undefined;
+  const monitorSequence=React.useMemo(()=>proposal?.choice==='B'?{...sequence,clips:sequence.clips.map(c=>c.id===proposal.clip.id?proposal.clip:c)}:sequence,[sequence,proposal]);
+  const playback=React.useMemo(()=>studio&&placements.length?storyPlayback({...studio,sequence:monitorSequence},assets):compSequence(monitorSequence),[studio,placements,assets,monitorSequence]);
   const hasPlayback=!!(playback.clips.length||playback.audio.length||playback.overlays?.length||playback.titles?.length);
   const picture=React.useMemo(()=>realtime?pictureSequence(playback):playback,[playback,realtime]);
   const [audition,setAudition]=useState<{id:string;volume:number}|null>(null);
@@ -936,7 +945,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   );
   useEffect(()=>{setExpanded(false);},[selected?.id]);
   // Selection changes the inspector contents, never the space reserved for it.
-  const showInspector=shooting||!!sessionPanel||editingStack||!!libraryPreview||inspectorOpen;
+  const showInspector=!!review||shooting||!!sessionPanel||editingStack||!!libraryPreview||inspectorOpen;
   const panelLayout=resolveEditorLayout(layoutMetrics.width,layoutMetrics.height,layoutMetrics.toolbar,layoutMetrics.timelineHeader,panelPrefs,libraryOpen,showInspector);
   const resizePanel=(key:keyof typeof panelPrefs,value:number)=>setPanelPrefs(current=>readEditorLayout({...current,[key]:value}));
   const resetPanel=(key:keyof typeof panelPrefs)=>resizePanel(key,defaultEditorLayout[key]);
@@ -1046,13 +1055,31 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     return () => cancelAnimationFrame(raf);
   }, [shuttleSpeed, duration, inPoint, outPoint, loopInOut]);
 
-  // Loop normal 1× playback within [In, Out] range when both are marked
-  useEffect(() => {
-    if (!playing || !loopInOut || inPoint === null || outPoint === null || outPoint <= inPoint + 0.05) return;
-    if (playhead >= outPoint - 0.5 / sequence.fps) {
-      seek(inPoint, true);
-    }
-  }, [playhead, playing, loopInOut, inPoint, outPoint, sequence.fps]);
+  const reviewSequence=reviewTrim&&review?{...sequence,clips:sequence.clips.map(c=>c.id===reviewTrim.id?reviewTrim:c)}:monitorSequence;
+  const cut=review&&cutPair(reviewSequence,review);
+  const loopWindow=cut?around(cut.cut,preRoll,postRoll,duration,sequence.fps):
+    loopInOut&&inPoint!==null&&outPoint!==null&&outPoint>inPoint+.05?{start:inPoint,end:outPoint}:undefined;
+  // Normal seek deliberately pauses. Loop seeks keep the transport running.
+  const cycleLoop=()=>{
+    if(!loopWindow)return;
+    const start=loopWindow.start;
+    setPlayhead(start);setNativeSeekRevision(n=>n+1);
+    if(player.current){player.current.currentTime=start;if(player.current.paused)void player.current.play().catch(()=>setPlaying(false));}
+  };
+  useEffect(()=>{
+    const media=player.current;
+    if(!playing||!media||!loopWindow)return;
+    let raf=0;
+    const check=()=>{
+      if(!media.seeking&&!media.paused&&media.currentTime>=loopWindow.end-.33/sequence.fps)cycleLoop();
+      raf=requestAnimationFrame(check);
+    };
+    raf=requestAnimationFrame(check);return ()=>cancelAnimationFrame(raf);
+  },[playing,loopWindow?.start,loopWindow?.end,sequence.fps]);
+  const finishTransport=()=>{if(!loopWindow)setPlaying(false);else cycleLoop();};
+  useEffect(()=>{
+    if(playing&&loopWindow&&playhead>=loopWindow.end-.5/sequence.fps)cycleLoop();
+  },[playing,playhead,loopWindow?.start,loopWindow?.end,sequence.fps]);
 
   const stopShuttle = () => setShuttleSpeed(0);
   const stepShuttle = (dir: -1 | 1) => {
@@ -1582,25 +1609,60 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   };
   const sessionAlive=useRef(true);
   const liveScales=Object.fromEntries(matched.layers.filter(l=>l.autoScale).map(l=>[l.clip.id,l.autoScale!]));
-  const alignCuts=async(id:string)=>{
+  const matchSerial=useRef(0);
+  const [comparison,setComparison]=useState<{mode:import('../models/cutReview').CompareMode;amount:number;composite:boolean}>({mode:'Two-up',amount:50,composite:false});
+  const openReview=(target:ReviewTarget)=>{
+    if(!cutPair(sequence,target))return;
+    if(!reviewHome.current)reviewHome.current={time:playhead,zoom,left:timelineScroll.current?.scrollLeft??0,
+      top:editorRoot.current?.querySelector('[data-testid="timeline-track-viewport"]')?.scrollTop??0,inPoint,outPoint,loop:loopInOut};
+    stopSessionPlayback();stopShuttle();setContextMenu(null);setLibraryPreview(null);
+    setPreviewMode('timeline');setCanvasEditMode(false);setReview(target);
+    autoplay.current=false;setWaitingToPlay(false);
+  };
+  const closeReview=()=>{
+    ++matchSerial.current;
+    setBridgeNote(note=>note?.busy?undefined:note);
+    stopSessionPlayback();stopShuttle();setReviewTrim(undefined);setReview(undefined);setProposed(undefined);
+    setComparison({mode:'Two-up',amount:50,composite:false});
+    autoplay.current=false;setWaitingToPlay(false);
+    const home=reviewHome.current;reviewHome.current=undefined;
+    if(!home)return;
+    setInPoint(home.inPoint);setOutPoint(home.outPoint);setLoopInOut(home.loop);seek(home.time);
+    setZoom(home.zoom);zoomScroll.current=home.left;
+    requestAnimationFrame(()=>{
+      if(timelineScroll.current)timelineScroll.current.scrollLeft=home.left;
+      const tracks=editorRoot.current?.querySelector('[data-testid="timeline-track-viewport"]');
+      if(tracks)tracks.scrollTop=home.top;
+    });
+  };
+  useEffect(()=>{
+    if(review&&(!cut||shooting||sessionPanel||libraryPreview||!editorActive))closeReview();
+  },[review,!!cut,shooting,sessionPanel,libraryPreview,editorActive]);
+  const acceptMatch=()=>{
+    if(!proposal||proposal.choice!=='B'||sequence.trackStates?.V1?.locked)return;
+    if(commit(monitorSequence,true)){setBridgeNote({id:proposal.clip.id,text:'Matched keyframes applied.'});closeReview();}
+  };
+  const alignCuts=async(id:string,automatic=false)=>{
+    if(sequence.trackStates?.V1?.locked)return;
+    if(!automatic)openReview({id,side:review?.id===id?review.side:'In'});
     const snapshot=latestSequenceRef.current;
+    const serial=++matchSerial.current;
     setBridgeNote({id,text:'Comparing both cuts…',busy:true});
     try{
       const {corrected,note}=await matchBridge(projectId,snapshot,assets,id,liveScales);
-      if(!sessionAlive.current)return;
+      if(!sessionAlive.current||serial!==matchSerial.current)return;
       const q=latestSequenceRef.current;
       if(JSON.stringify(q)!==JSON.stringify(snapshot))throw Error('Edit changed. Retry Match both cuts.');
-      if(corrected&&!latestCommitRef.current({...q,clips:q.clips.map(c=>c.id===id?corrected:c)},true))
-        throw Error('Could not apply correction. Check locks.');
-      setBridgeNote({id,text:(corrected?'Keyframes applied · ':'')+note});
-    }catch(e){if(sessionAlive.current)setBridgeNote({id,text:e instanceof Error?e.message:'Match failed.'});}
+      if(corrected)setProposed({base:JSON.stringify(snapshot),clip:corrected,choice:'A'});
+      setBridgeNote({id,text:note+(corrected?' · Review before accepting.':'')});
+    }catch(e){if(sessionAlive.current&&serial===matchSerial.current)setBridgeNote({id,text:e instanceof Error?e.message:'Match failed.'});}
   };
   useEffect(()=>{
     if(bridgeNote?.busy)return;
     for(const id of pendingBridge.current){
       pendingBridge.current.delete(id);
       if(sequence.clips.some(c=>c.id===id&&c.gapBridge)){
-        void alignCuts(id);
+        void alignCuts(id,true);
         break;
       }
     }
@@ -1643,7 +1705,10 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   };
   const savePlan = (updated: ShootingPlan) => {
     if (!opened) {
-      latestCommitRef.current({ ...latestSequenceRef.current, shooting: updated });
+      // Adding a reference then splitting it can happen inside one slider debounce.
+      const current=latestSequenceRef.current;
+      const structure=(p?:ShootingPlan)=>JSON.stringify(p?.tracks.map(t=>[t.id,...t.regions.map(r=>r.id)]));
+      latestCommitRef.current({ ...current, shooting: updated },structure(current.shooting)!==structure(updated),'shooting');
       return;
     }
     if(opened.session){
@@ -1889,8 +1954,11 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       setGuidePlaying(v=>!v);return;
     }
     if(!hasPlayback||(exporting&&!direct&&!readyPreview))return;
+    if(review&&loopWindow&&!playing&&!autoplay.current){
+      setPlayhead(loopWindow.start);setNativeSeekRevision(n=>n+1);
+    }
     setCanvasEditMode(false);setLibraryPreview(null);setPreviewMode('timeline');setPreviewError('');
-    if(direct||nativeProxy){if(playhead>=(nativeProxy?proxyDuration:duration))setPlayhead(0);setPlaying(v=>!v);return;}
+    if(direct||nativeProxy){if(!review&&playhead>=(nativeProxy?proxyDuration:duration))setPlayhead(0);setPlaying(v=>!v);return;}
     if(readyPreview&&player.current){
       if(!player.current.paused){player.current.pause();return;}
       if(player.current.ended)player.current.currentTime=0;
@@ -1912,11 +1980,13 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     .some(item => activeSelectedSet.has(item.id) && Boolean(item.groupId));
 
   const clearSelection=()=>{
+    if(review)closeReview();
     setSelectedIds([]);setSelectedGapId(null);setSelectedAdjId(null);setContextMenu(null);setCanvasEditMode(false);
     setPreviewMode('timeline');
   };
   const select=(id:string,event?:{metaKey?:boolean;ctrlKey?:boolean;shiftKey?:boolean;altKey?:boolean})=>{
     if(event&&suppressGroupClick.current)return;
+    if(review&&review.id!==id)closeReview();
     if(event?.shiftKey||event?.metaKey||event?.ctrlKey){
       try{window.getSelection()?.removeAllRanges();}catch{}
     }
@@ -2663,10 +2733,10 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         className="absolute inset-y-2 z-[21] w-2 cursor-ew-resize touch-none rounded bg-white/80 hover:bg-white focus-visible:bg-white"
         style={{left:boundary-(edge==='end'?8:0)}}
         onPointerDown={e=>{if(e.button!==0)return;e.currentTarget.setPointerCapture(e.pointerId);trimDrag.current={x:e.clientX,scroll:scroll()};clearTrimPreview();setTrimGuide(boundary);}}
-        onPointerMove={e=>{const drag=trimDrag.current;if(!drag||!e.currentTarget.hasPointerCapture(e.pointerId))return;const next=trimClip(clip,edge,clip[edge]+(e.clientX-drag.x+scroll()-drag.scroll)/zoom*clipSpeed(clip),sourceDuration,sequence.fps);setTrimGuide(boundary+(next[edge]-clip[edge])/clipSpeed(clip)*zoom);if(edge==='start')previewHeadTrim(clip,next);}}
-        onPointerUp={e=>{const drag=trimDrag.current;if(!drag||!e.currentTarget.hasPointerCapture(e.pointerId))return;trimDrag.current=null;setTrimGuide(null);clearTrimPreview();const dx=e.clientX-drag.x+scroll()-drag.scroll;if(dx)apply(dx/zoom);}}
-        onLostPointerCapture={()=>{trimDrag.current=null;setTrimGuide(null);clearTrimPreview();}}
-        onPointerCancel={()=>{trimDrag.current=null;setTrimGuide(null);clearTrimPreview();}}
+        onPointerMove={e=>{const drag=trimDrag.current;if(!drag||!e.currentTarget.hasPointerCapture(e.pointerId))return;const next=trimClip(clip,edge,clip[edge]+(e.clientX-drag.x+scroll()-drag.scroll)/zoom*clipSpeed(clip),sourceDuration,sequence.fps);setTrimGuide(boundary+(next[edge]-clip[edge])/clipSpeed(clip)*zoom);if(review&&selectedIndex>=0)setReviewTrim(next);if(edge==='start')previewHeadTrim(clip,next);}}
+        onPointerUp={e=>{const drag=trimDrag.current;if(!drag||!e.currentTarget.hasPointerCapture(e.pointerId))return;trimDrag.current=null;setReviewTrim(undefined);setTrimGuide(null);clearTrimPreview();const dx=e.clientX-drag.x+scroll()-drag.scroll;if(dx)apply(dx/zoom);}}
+        onLostPointerCapture={()=>{trimDrag.current=null;setReviewTrim(undefined);setTrimGuide(null);clearTrimPreview();}}
+        onPointerCancel={()=>{trimDrag.current=null;setReviewTrim(undefined);setTrimGuide(null);clearTrimPreview();}}
         onKeyDown={e=>{if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;e.preventDefault();apply((e.key==='ArrowLeft'?-1:1)/sequence.fps);}}
       />;
     });
@@ -2923,6 +2993,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                 <button type="button" className="rounded border border-neutral-700/80 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:bg-neutral-800" disabled={selected.locked} onClick={()=>commitClipTransform(selected,{scale:1.35,x:curTransform.x,y:curTransform.y})}>Fill</button>
               </div>
             </div>
+            {selectedIndex>=0&&sequence.clips.length>1&&<button type="button" className={button} onClick={()=>openReview({id:selected.id,side:selectedIndex?'In':'Out'})}>Compare cuts…</button>}
             {selectedIndex>0&&selectedIndex<sequence.clips.length-1&&preview?.kind==='video'&&<div className="space-y-1">
               <button type="button" className={button} disabled={stackLocked||bridgeNote?.busy} onClick={()=>void alignCuts(selected.id)}>Match both cuts</button>
               {(selected.gapBridge||bridgeNote?.id===selected.id)&&<div className="grid grid-cols-4 gap-1" aria-label="Compare cuts">
@@ -3382,6 +3453,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
       if(isSelect&&(event.key==='Backspace'||event.key==='Delete')){event.preventDefault();event.stopPropagation();return;}
       if(shooting&&event.key===' '&&target?.closest('button'))return;
       if(event.key===' '&&target?.closest('[data-take-lane],aside[aria-label="Take comping"] button'))return;
+      if(event.key==='Escape'&&review){event.preventDefault();closeReview();return;}
       if(event.key==='Escape'&&previewSettingsOpen){event.preventDefault();event.stopPropagation();setPreviewSettingsOpen(false);previewSettingsButton.current?.focus();return;}
       if(event.key==='Escape'&&previewFullscreen){event.preventDefault();event.stopPropagation();exitPreviewFullscreen();return;}
       if(event.key==='Escape'){clearSelection();return;}
@@ -3822,7 +3894,11 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
             />;
           }
           return null;
-        })() || (shooting&&!libraryPreview?<div data-testid="director-monitor-canvas" className="flex h-full min-h-0 w-full flex-col bg-neutral-950">
+        })() || (review&&cut&&!playing&&!waitingToPlay&&!shooting?
+          <CutViewer view={comparison} setView={setComparison} project={projectId} sequence={reviewSequence} assets={assets} target={review} scales={liveScales}
+            compositeUrl={!reviewTrim&&previewJob?.status==='completed'&&previewJob.signature===previewSignature&&previewJob.url?.endsWith('/media')?previewJob.url:undefined}
+            render={()=>void startPreview()} busy={preparing} error={previewError}/>
+          :shooting&&!libraryPreview?<div data-testid="director-monitor-canvas" className="flex h-full min-h-0 w-full flex-col bg-neutral-950">
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-neutral-800 bg-neutral-900/90 px-2.5 py-1 text-[11px]">
             <div role="group" aria-label="Director monitor layout" className="inline-flex items-center gap-0.5 rounded-md border border-neutral-800 bg-neutral-950 p-0.5">
               {([['program-refs','Program + Refs'],['split','Split Compare'],['refs','Refs Board']] as const).map(([m,lbl])=><button key={m} type="button" aria-pressed={shootingCanvasMode===m} onClick={()=>setShootingCanvasMode(m)} className={`rounded px-2 py-0.5 text-[10px] font-medium ${shootingCanvasMode===m?'bg-teal-600/30 text-teal-100 ring-1 ring-teal-400/50':'text-neutral-400 hover:text-white'}`}>{lbl}</button>)}
@@ -3853,7 +3929,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
               </div>
             </div>
           )}
-        </div>:libraryPreview?<div className="flex h-full min-h-0 w-full flex-col" data-testid="library-source-preview"><div className="flex items-center justify-between gap-2 bg-neutral-900 px-3 py-1.5 text-xs"><span className="truncate font-medium">Source · {libraryPreview.name}</span><div className="flex items-center gap-1.5">{libraryPreview.kind==='video'&&<button type="button" data-testid="capture-source-frame-btn" disabled={capturingFrame||binBusy} onClick={()=>void captureFrameToSceneBin(libraryPreview.url,sourceVideoRef.current?.currentTime||0,libraryPreview.name)} className="inline-flex items-center gap-1 rounded-md border border-teal-500/50 bg-teal-500/15 px-2 py-1 text-[11px] font-medium text-teal-100 hover:bg-teal-500/30 disabled:opacity-40"><Camera size={12}/>{capturingFrame?'Capturing…':'Capture Frame → Bin'}</button>}<button type="button" className={button} onClick={()=>{setLibraryPreview(null);setPreviewMode('timeline');}}>Back to timeline</button></div></div>{libraryPreview.kind==='image'?<img src={libraryPreview.url} alt={libraryPreview.name} className="min-h-0 w-full flex-1 object-contain"/>:libraryPreview.kind==='audio'?<audio key={libraryPreview.id} src={libraryPreview.url} controls className="m-auto w-full max-w-md"/>:<video ref={sourceVideoRef} onLoadedMetadata={e=>{if(matchTime.current!==undefined){e.currentTarget.currentTime=matchTime.current;matchTime.current=undefined;}}} key={libraryPreview.id} src={libraryPreview.url} controls playsInline preload="metadata" className="min-h-0 w-full flex-1 object-contain" onError={()=>setPreviewError('Cannot play this source. Check that the media file is available.')}/>}</div>:previewMode==='timeline' ? nativeProxy&&!canvasEditMode?<MacMonitor scrubbing={scrubbing} mixer={mixer} rendered recipe={nativeProxyRecipe} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={monitorTime} duration={proxyDuration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={fallbackPlayback}/>:native&&!canvasEditMode?<MacMonitor scrubbing={scrubbing} mixer={activeTrimPreview?undefined:mixer} gains={liveGains} fullscreen={previewFullscreen} quality={previewQuality} recipe={audioOnly?'[]':activeTrimPreview?.recipe??liveRecipe} titles={audioOnly||activeTrimPreview?undefined:liveTitles} pictureDuration={audioOnly?0:activeTrimPreview?.duration??pictureDuration} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={monitorTime} duration={activeTrimPreview?.duration??duration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={()=>setPlaying(false)} fail={fallbackPlayback}/>:direct&&!canvasEditMode?<DirectMonitor scrubbing={scrubbing} layers={matched.layers} time={monitorTime} playing={playing} fps={sequence.fps} duration={duration} ratio={sequence.ratio} tick={setPlayhead} end={()=>setPlaying(false)} fail={reason=>{setPlaying(false);setDirectFailure(reason);}}/>:(readyPreview&&!canvasEditMode)?<div className="relative h-full min-h-0 w-full">
+        </div>:libraryPreview?<div className="flex h-full min-h-0 w-full flex-col" data-testid="library-source-preview"><div className="flex items-center justify-between gap-2 bg-neutral-900 px-3 py-1.5 text-xs"><span className="truncate font-medium">Source · {libraryPreview.name}</span><div className="flex items-center gap-1.5">{libraryPreview.kind==='video'&&<button type="button" data-testid="capture-source-frame-btn" disabled={capturingFrame||binBusy} onClick={()=>void captureFrameToSceneBin(libraryPreview.url,sourceVideoRef.current?.currentTime||0,libraryPreview.name)} className="inline-flex items-center gap-1 rounded-md border border-teal-500/50 bg-teal-500/15 px-2 py-1 text-[11px] font-medium text-teal-100 hover:bg-teal-500/30 disabled:opacity-40"><Camera size={12}/>{capturingFrame?'Capturing…':'Capture Frame → Bin'}</button>}<button type="button" className={button} onClick={()=>{setLibraryPreview(null);setPreviewMode('timeline');}}>Back to timeline</button></div></div>{libraryPreview.kind==='image'?<img src={libraryPreview.url} alt={libraryPreview.name} className="min-h-0 w-full flex-1 object-contain"/>:libraryPreview.kind==='audio'?<audio key={libraryPreview.id} src={libraryPreview.url} controls className="m-auto w-full max-w-md"/>:<video ref={sourceVideoRef} onLoadedMetadata={e=>{if(matchTime.current!==undefined){e.currentTarget.currentTime=matchTime.current;matchTime.current=undefined;}}} key={libraryPreview.id} src={libraryPreview.url} controls playsInline preload="metadata" className="min-h-0 w-full flex-1 object-contain" onError={()=>setPreviewError('Cannot play this source. Check that the media file is available.')}/>}</div>:previewMode==='timeline' ? nativeProxy&&!canvasEditMode?<MacMonitor scrubbing={scrubbing} mixer={mixer} rendered recipe={nativeProxyRecipe} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={monitorTime} duration={proxyDuration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={finishTransport} fail={fallbackPlayback}/>:native&&!canvasEditMode?<MacMonitor scrubbing={scrubbing} mixer={activeTrimPreview?undefined:mixer} gains={liveGains} fullscreen={previewFullscreen} quality={previewQuality} recipe={audioOnly?'[]':activeTrimPreview?.recipe??liveRecipe} titles={audioOnly||activeTrimPreview?undefined:liveTitles} pictureDuration={audioOnly?0:activeTrimPreview?.duration??pictureDuration} seekRevision={nativeSeekRevision} ratio={sequence.ratio} time={monitorTime} duration={activeTrimPreview?.duration??duration} fps={sequence.fps} playing={playing} tick={setPlayhead} end={finishTransport} fail={fallbackPlayback}/>:direct&&!canvasEditMode?<DirectMonitor seekRevision={nativeSeekRevision} scrubbing={scrubbing} layers={matched.layers} time={monitorTime} playing={playing} fps={sequence.fps} duration={duration} ratio={sequence.ratio} tick={setPlayhead} end={finishTransport} fail={reason=>{setPlaying(false);setDirectFailure(reason);}}/>:(readyPreview&&!canvasEditMode)?<div className="relative h-full min-h-0 w-full">
           <video key={previewJob.id} ref={player} data-testid="sequence-player" className="h-full min-h-0 w-full object-contain" controls={!previewFullscreen} controlsList="nofullscreen" playsInline preload="auto" src={previewJob.url}
           onLoadedMetadata={event=>{const media=event.currentTarget;
             if(player.current!==media||previewInput.current.signature!==previewSignature){media.pause();return;}
@@ -3861,13 +3937,20 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
             media.playbackRate=1;
             const initial=autoplay.current&&playhead>=duration-1/sequence.fps?0:Math.min(playhead,Math.max(0,media.duration-1/sequence.fps));
             seekPreviewMedia(media,autoplay.current?initial:parkedTime(initial),scrubbing);
-            if(autoplay.current){autoplay.current=false;setWaitingToPlay(false);void event.currentTarget.play().catch(()=>setPreviewError('Press Play on the preview to start playback.'));}}}
+            if(autoplay.current){
+              autoplay.current=false;
+              // Keep the video mounted until onPlay takes over from queued playback.
+              void media.play().catch(()=>{
+                if(player.current===media){setWaitingToPlay(false);setPreviewError('Press Play on the preview to start playback.');}
+              });
+            }}}
           onPlay={event=>{
+            if(player.current===event.currentTarget)setWaitingToPlay(false);
             cancelMediaScrub(event.currentTarget);
             if(monitorTime!==playhead&&Math.abs(event.currentTarget.currentTime-monitorTime)<1e-4)event.currentTarget.currentTime=playhead;
             if(player.current!==event.currentTarget||previewInput.current.signature!==previewSignature){event.currentTarget.pause();return;}if(event.currentTarget.readyState>=1&&!previewDurationMatches(event.currentTarget.duration,pictureDuration,sequence.fps)){rejectPlayback(event.currentTarget,'Preview file duration differs from the timeline. Restart Kai Media Studio and rebuild the preview.');return;}setPlaying(true);}}
           onRateChange={event=>{if(event.currentTarget.playbackRate!==1)event.currentTarget.playbackRate=1;}}
-          onPause={()=>setPlaying(false)} onEnded={()=>setPlaying(false)}
+          onPause={e=>{if(!e.currentTarget.ended||!loopWindow)setPlaying(false);}} onEnded={finishTransport}
           onTimeUpdate={event=>{
             // The decoded out-frame is a visual aid, never a seek of the timeline clock.
             if(event.currentTarget.paused&&monitorTime!==playhead&&Math.abs(event.currentTarget.currentTime-monitorTime)<1e-4)return;
@@ -4159,7 +4242,13 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     {!previewFullscreen&&showInspector&&<div data-testid="editor-inspector-panel" className="min-h-0 min-w-0 shrink-0" style={panelLayout.stacked?{height:Math.min(300,panelLayout.upperHeight)}:{width:panelLayout.inspectorWidth}}>
       {libraryPreview&&<aside aria-label="Source details" className="studio-scroll h-full min-h-0 space-y-2.5 overflow-y-auto rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3"><h3 className="truncate text-sm font-semibold text-neutral-100">{libraryPreview.name}</h3>{sourceDetails}{promptDetails}<div className="border-t border-neutral-800 pt-2"><button type="button" disabled={binBusy} onClick={()=>{if('originProjectId' in libraryPreview){void attachSharedAsset(libraryPreview as SharedAsset).then(a=>{if(a&&!sessionIds.has(a.id))toggleSessionAsset(a);});}else toggleSessionAsset(libraryPreview);}} className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs font-medium text-red-200 hover:bg-red-500/20 disabled:opacity-40">{sessionIds.has(libraryPreview.id)?<><Trash2 size={12}/>Remove from session bin</>:<><Plus size={12}/>Add to session bin</>}</button>{timelineAssetIds.has(libraryPreview.id)&&<p className="mt-1 text-[11px] text-emerald-300">Timeline clips stay in place.</p>}</div></aside>}
       <div className={libraryPreview?'hidden':'h-full min-h-0'}>
-      {sessionPanel&&!shooting?<ProductionSessionPanel mode={sessionPanel} projectId={projectId} revision={revision} sequence={sequence}
+      {review&&cut&&!shooting?<CutControls sequence={reviewSequence} target={review} setTarget={openReview} pre={preRoll} post={postRoll}
+        setPre={setPreRoll} setPost={setPostRoll} playing={playing||waitingToPlay} play={()=>void playTimeline()} close={closeReview}
+        match={()=>void alignCuts(review.id)} busy={!!bridgeNote?.busy} note={bridgeNote?.id===review.id?bridgeNote.text:undefined}
+        canMatch={!!cutPair(sequence,{id:review.id,side:'In'})&&!!cutPair(sequence,{id:review.id,side:'Out'})&&!editSpan(sequence,review.id).locked}
+        suggestion={proposal?.choice} choose={choice=>{if(proposal)setProposed({...proposal,choice});}} accept={acceptMatch}
+        trim={()=>openEdit({kind:'Precision Trim',id:review.id})}/>
+        :sessionPanel&&!shooting?<ProductionSessionPanel mode={sessionPanel} projectId={projectId} revision={revision} sequence={sequence}
           studio={studio} onChangeStudio={(next,id)=>onChangeStudio?.(next,playhead,id)}
           assets={assets} selectedIds={validSelectedIds} playhead={playhead} store={takes?.store} active={editorActive&&!playing}
           flush={onFlushSave} gapLeft={selectedGap?.beforeClip.id} submitContinuation={async(request,frames)=>{
@@ -4328,6 +4417,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
             <div className="flex items-center gap-0.5">{editTools(true)}</div>
             <div className="h-4 w-px bg-neutral-800" aria-hidden="true"/>
             {parkedGap&&<>
+              <button type="button" className={button} onClick={()=>openReview({id:parkedGap.beforeClip.id,side:'Out'})}>Compare gap</button>
               <button type="button" className={button} onClick={()=>openGapFill(parkedGap)}><Sparkles size={12}/>Fill Gap with AI</button>
               <button type="button" className={button} onClick={()=>runRippleCloseGap(parkedGap)}>Close Gap (Ripple)</button>
             </>}
@@ -4792,6 +4882,11 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                         className={`absolute bottom-1.5 z-[18] -translate-x-1/2 rounded-full border px-1.5 py-0.5 text-[9px] font-semibold shadow ${clip.transitionIn?'border-violet-300/70 bg-violet-600/90 text-white':'border-neutral-700 bg-neutral-900/90 text-neutral-400 opacity-75 hover:border-violet-400 hover:text-white hover:opacity-100'}`}>
                         {clip.transitionIn?`✦ ${clip.transitionIn.duration.toFixed(1)}s`:'+FX'}
                       </button>}
+                      {index>0&&isSelectedV1&&span*zoom>92+transitionInDuration*zoom/2&&!shooting&&
+                        <button type="button" aria-label={`Compare cut before clip ${index+1}`} title="Compare outgoing and incoming frames"
+                          onClick={e=>{e.stopPropagation();openReview({id:clip.id,side:'In'});}}
+                          style={{left:displayOffset*zoom+transitionInDuration*zoom/2+24}}
+                          className="absolute bottom-1 z-[18] inline-flex h-6 items-center gap-1 rounded-md border border-teal-500/60 bg-neutral-950/90 px-2 text-[10px] font-semibold text-teal-100 hover:bg-teal-900"><PanelLeft size={12}/>A/B</button>}
                       <button data-testid="timeline-clip" data-clip-id={clip.id} aria-pressed={activeSelectedSet.has(clip.id)}
                         onDragOver={event=>event.preventDefault()}
                         onDrop={event=>drop(event,clip.id)}
@@ -5029,11 +5124,12 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     {keySelection&&selected?.id===keySelection.id&&<KeyframeEditor clip={selected} fps={sequence.fps} selection={keySelection}
       audio={!!selectedAudio} copy={setKeyCopy} clipboard={keyCopy} apply={updates=>applyKeys(selected,updates)}
       close={()=>setKeySelection(undefined)}/>}
-    {editDialog&&allClips.some(c=>c.id===editDialog.id)&&<PrecisionDialog request={editDialog} sequence={sequence} assets={assets}
+    {editDialog&&allClips.some(c=>c.id===editDialog.id)&&<PrecisionDialog project={projectId} scales={liveScales} request={editDialog} sequence={sequence} assets={assets}
       selection={activeSelectedSet} copied={copiedAttributes} takes={takes?.store} close={()=>setEditDialog(undefined)}
       apply={(q,expand)=>{if(commit(q,true)){setEditDialog(undefined);if(expand){setSessionPanel(undefined);setExpanded(true);}}}}/>}
     {contextMenu&&<div role="group"  aria-label="Clip actions" className="fixed z-50 grid max-h-[calc(100vh-16px)] w-60 gap-1.5 overflow-y-auto rounded-xl border border-neutral-700 bg-neutral-900 p-2.5 shadow-2xl" style={{left:contextMenu.x,top:contextMenu.y,maxHeight:window.innerHeight-contextMenu.y-8}}>
       {selected&&!shooting&&<>
+        {selectedIndex>=0&&sequence.clips.length>1&&<button type="button" className={button} onClick={()=>openReview({id:selected.id,side:selectedIndex?'In':'Out'})}>Compare cuts…</button>}
         {isVisualClip&&<button type="button" className={button} disabled={stackLocked} onClick={()=>openEdit({kind:'Replace',id:selected.id})}>Replace…</button>}
         <button type="button" className={button} disabled={selected.locked} onClick={()=>openEdit({kind:'Precision Trim',id:selected.id})}>Precision Trim…</button>
         {isVisualClip&&<button type="button" className={button} onClick={matchFrame}>Match Frame</button>}

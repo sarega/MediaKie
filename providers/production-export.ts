@@ -1054,7 +1054,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
     if(!job||job.projectId!==id||job.status!=='completed'||!job.previewDir||!Number.isFinite(time)||time<0||time>3600)throw Object.assign(new Error('Preview frame unavailable'),{status:404});
     job.lastUsedAt=Date.now();
     if(!previewExtractors.has(job.id))previewExtractors.set(job.id,createThumbnailer(path.join(job.previewDir,'frames')));
-    const file=await previewExtractors.get(job.id)!(path.join(job.previewDir,'preview.mp4'),time);
+    const file=await previewExtractors.get(job.id)!(path.join(job.previewDir,'preview.mp4'),time,false,undefined,req.query.view==='cut');
     res.setHeader('Cache-Control','private, max-age=3600');res.sendFile(file);
   }));
   app.get('/api/projects/:projectId/sequence/export/:jobId/clip-frame',route(async(req,res,id)=>{
