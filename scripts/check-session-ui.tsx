@@ -597,6 +597,17 @@ async function run() {
   check(drag.style.transform.includes('translateY'),'Dragged clip did not follow pointer vertically');
   await movePointer('pointerup',v2);
   await until(()=>get('timeline-gap')&&data.studio.sequence.clips[1].offset===5,'V2 drag moved the next clip');
+  const tilesOn=(lane:string)=>Array.from(host.querySelectorAll<HTMLElement>(
+    '[data-video-track-key="'+lane+'"] [data-testid="timeline-filmstrip"] [data-frame-time]'));
+  const loaded=(lane:string)=>tilesOn(lane).some(tile=>{
+    const image=tile.querySelector('img');
+    return image?.naturalWidth>0&&image.getBoundingClientRect().height>0;
+  });
+  await until(()=>loaded('V2'),'Missing decoded V2 strip after drag');
+  const first=tilesOn('V2')[0];
+  check(Number(first.dataset.frameTime)===3&&Number(first.dataset.sourceTime)===0,'V2 used the wrong time after moving');
+  first.click();
+  await until(()=>Number(label('Timeline playhead').value)===3,'Click on V2 frame did not seek');
   const toggleVideo=()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'v',code:'KeyV',bubbles:true,cancelable:true}));
   get('timeline-overlay-clip').click();
   await wait();
@@ -613,6 +624,19 @@ async function run() {
   await until(()=>get('timeline-gap')&&button('Inspect Start frame')&&button('Inspect End frame'),'Lift failed to open gap frames');
   await until(()=>data.studio.sequence.overlays?.some(o=>o.id==='bridge'&&o.offset===3&&o.track===-1&&o.disabled&&o.keyframes.length===2),'Missing parked clip');
   check(data.studio.sequence.clips[1].offset===5&&Number(label('Timeline playhead').value)===3,'Wrong refit range');
+  await until(()=>loaded('B1'),'Disabled B1 clip lost its thumbnails');
+  phase='Video track thumbnails';
+  data.studio.sequence.overlays=[
+    {id:'v2',assetId:'camera',start:1,end:4,speed:1.5,offset:0,track:0,opacity:1,volume:1},
+    {id:'v3',assetId:'still',start:0,end:2,offset:0,track:1,opacity:1,volume:1},
+    {id:'b2',assetId:'camera',start:2,end:4,offset:0,track:-2,opacity:1,volume:1}
+  ];
+  data.revision++;
+  render();
+  await until(()=>loaded('V2')&&loaded('V3')&&loaded('B2')&&tilesOn('V2').length>1,'Missing stacked filmstrip');
+  const [head,next]=tilesOn('V2');
+  check(Number(head.dataset.sourceTime)===1&&Math.abs(Number(next.dataset.sourceTime)-1-Number(next.dataset.frameTime)*1.5)<1e-6,'V2 lost trim or speed');
+  check(tilesOn('V3')[0].dataset.frameAsset==='still'&&Number(tilesOn('B2')[0].dataset.sourceTime)===2,'Overlapping tracks shared a source');
   root.unmount();
 }
 void run().then(
