@@ -11,7 +11,8 @@ import { archiveEditCounts } from '../src/models/productionSession';
 import { validateStudio } from '../src/models/production';
 
 const json = async (file:string) => JSON.parse(await fs.readFile(file,'utf8'));
-const roots = ['project.json','history.json','production.json','production.before-shooting.json','layers.json'];
+const productionFiles = ['production.json','production.before-shooting.json','production.before-sessions.json'];
+const roots = ['project.json','history.json',...productionFiles,'layers.json'];
 const archiveName = /^[0-9a-f-]{36}\.zip$/;
 const prefix = (id:string) => id==='default'?'/library/':'/projects/'+id+'/library/';
 async function digest(file:string) {
@@ -455,10 +456,11 @@ export function installArchives(app:Express,d:Dependencies){
         const data=mapStrings(await json(target),remap);
         if(name==='project.json'){data.id=id;data.originProjectId=originProjectId;data.updatedAt=new Date().toISOString();}
         if(name==='history.json')for(const log of data.logs)log.projectId=id;
-        if(name==='production.json'){
-          for(const asset of data.assets)delete asset.globalAssetId;
+        if(productionFiles.includes(name)){
+          // First-save backups must still refer to this copy when restored on another Mac.
+          for(const asset of data.assets??[])delete asset.globalAssetId;
           for(const take of data.studio?.shootingTakes?.snapshots??[])take.projectId=id;
-          if(minRevision>0)data.revision=Math.max(Number(data.revision)||0,minRevision)+1;
+          if(name==='production.json'&&minRevision>0)data.revision=Math.max(Number(data.revision)||0,minRevision)+1;
         }
         await fs.writeFile(target,JSON.stringify(data));
       }

@@ -1,3 +1,4 @@
+import {boardCapability,boardInputs,boardModels,type BoardSettings} from './shootingImages';
 // B1: Shooting Mode Provider Capability Matrix & Golden Payload Verifier.
 // Matches docs/SHOOTING_MODELS.md. Every limit is enforced explicitly (never silent truncation).
 import { MODEL_REGISTRY, defaultsFor, type RegistryModel } from './registry';
@@ -287,11 +288,17 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
 ] as const;
 
 export function getShootingCapability(logicalId: string): ShootingModelCapability | undefined {
-  return SHOOTING_CAPABILITIES.find((c) => c.logicalId === logicalId);
+  const legacy=SHOOTING_CAPABILITIES.find(c=>c.logicalId===logicalId);
+  if(legacy)return legacy;
+  const image=boardModels().find(m=>m.logicalId===logicalId);
+  return image&&boardCapability(image);
 }
 
 export function listShootingCapabilities(modality?: ShootingModality): ShootingModelCapability[] {
-  return modality ? SHOOTING_CAPABILITIES.filter((c) => c.modality === modality) : [...SHOOTING_CAPABILITIES];
+  const videos=SHOOTING_CAPABILITIES.filter(c=>c.modality==='video');
+  if(modality==='video')return videos;
+  const images=boardModels().map(boardCapability);
+  return modality==='image'?images:[...videos,...images];
 }
 
 export interface SlotPayloadCheck {
@@ -371,6 +378,11 @@ export function resolveShootingRegistryModel(
   capability: ShootingModelCapability,
   payload?: Record<string, unknown>,
 ): RegistryModel {
+  if(capability.modality==='image'&&capability.logicalId!=='nano-banana-2.1'){
+    const exact=MODEL_REGISTRY.find(m=>m.logicalId===capability.logicalId);
+    if(!exact)throw Error('Image model unavailable.');
+    return exact;
+  }
   const wantsImageToImage = Boolean(
     payload &&
       (payload.workflow === 'image-to-image' ||
@@ -487,9 +499,8 @@ export function buildShootingSubmitParams(params: {
   if (hasRefAudios && paramByKey.has('reference_audio_urls')) {
     out.reference_audio_urls = payload.reference_audio_urls;
   }
-  if (Array.isArray(payload.image_input) && payload.image_input.length > 0) {
-    const imgKey = regModel.imageInputKey || (paramByKey.has('image_input') ? 'image_input' : 'image_urls');
-    out[imgKey] = payload.image_input;
+  if(capability.modality==='image'){
+    Object.assign(out,boardInputs(regModel,(payload.image_input as string[])??[],payload.boardSettings as BoardSettings));
   }
 
   // HappyWan requires explicit reference_task_type when using references
@@ -503,7 +514,8 @@ export function buildShootingSubmitParams(params: {
     __layerRequestId: requestId,
     __studioModel: regModel.logicalId,
     __policy: 'manual',
-    __provider: 'kie',
+    __provider: regModel.mappings[0].provider,
+    ...(capability.modality==='image'?{__workflow:regModel.category}:{}),
   };
 }
 

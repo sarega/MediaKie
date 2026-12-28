@@ -1,3 +1,6 @@
+import {gapTarget,placeGapResult,fitLibraryGap} from '../src/models/gapPlacement';
+import {gapFrameKeys,verifyGapUpload} from '../src/models/gapFrameBinding';
+import {sequenceGaps} from '../src/models/sequence';
 import assert from 'node:assert/strict';
 import { emptyStudio, studioAssetIds } from '../src/models/assets';
 import { applySession, planSession, type SessionCommand } from '../src/models/sessionCommands';
@@ -151,6 +154,27 @@ run({ op: 'continuity.request', request: req });
 assert(studioAssetIds({ ...emptyStudio(), sequence: q }).includes('last'));
 const result = { ...media('bridge', 'video', 4.75), generationLogId: req.id };
 assets.push(result);
+{
+  const gap=sequenceGaps(q.clips,q.fps).find(g=>g.beforeClip.id===req.leftId);
+  const target=gapTarget(q,'cut',req.id,gap.start,gap.end,true);
+  const project={...emptyStudio(),savedSequences:[{id:'cut',name:'Cut',sequence:q}],pendingGapFills:[target]};
+  const restored=JSON.parse(JSON.stringify(project));
+  const filled=placeGapResult(restored,restored.pendingGapFills[0],assets);
+  assert.equal(filled.sequence.clips.length,0);
+  assert.equal(filled.savedSequences[0].sequence.clips[gap.insertIndex].bundle.draft.continuationId,req.id);
+  assert.throws(()=>placeGapResult(filled,target,assets),/Gap changed/);
+  assert.throws(()=>placeGapResult(project,{...target,right:'replaced'},assets),/Gap changed/);
+  const manual=fitLibraryGap(q,result,gap);
+  assert.equal(manual.clips[gap.insertIndex].end,result.metadata.duration);
+  assert.equal(sequenceLayout(manual.clips,q.fps)[gap.insertIndex+1].offset,gap.end);
+  const auto=placeGapResult({...emptyStudio(),sequence:q},{...target,sequenceId:'main',continuity:false},assets);
+  assert.equal(auto.sequence.clips[gap.insertIndex].assetId,result.id);
+  const frames={first_frame_url:'left',last_frame_url:'right'};
+  const keys=gapFrameKeys(frames,'left','right');
+  assert.throws(()=>gapFrameKeys(frames,'right','left'));
+  assert.throws(()=>verifyGapUpload(keys,{first_frame_url:'https://test/1'},frames));
+  assert.equal(verifyGapUpload(keys,{first_frame_url:'https://test/1',last_frame_url:'https://test/2'},frames).verified,true);
+}
 const place = { op: 'continuity.place' as const, id: req.id, assetId: result.id };
 run({ op: 'audio.edit', audioId: q.audio[1].id, text: 'far away' });
 assert.deepEqual(continuityChanges(q, req), []);

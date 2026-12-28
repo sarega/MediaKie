@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.60.0`
+Current version: `2.61.0`
 
 ## What is included
 
@@ -130,6 +130,14 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.61.0 — 2026-12-28
+
+- **Editing E1–E5** adds frame-accurate Replace and trim tools, independent easing curves, cut comparison and loops, picture and sound Take selection, J/L cuts, crossfades and track mixing. [Try an edit and check the cut](docs/virtual-production/HANDOFF.md).
+- **Fit the Gap** checks the first and last references before submission and remembers the V1 destination across a project reload. If the gap has moved, its neighbors have been replaced or V1 is locked, review the result in the Library. Drop a project asset into an empty V1 gap to fit its length. Drop it on a clip to open Replace.
+- **Shooting** groups Image / Board, Video Ref and Voice under Draft. Use Final Video for a Video Take or Fit Gap / Continue. Save reusable project prompts and send them to the Prompt Track.
+- **Voice** supports per-line dialogue voices and still-based guides. Place a returned take at the original cue and choose whether to use it as an audio reference.
+- **Project transfer** reports the source assets, Comps and Bundle prompts used in imported Takes. The ZIP includes both first-save backups for Shooting and Sessions. Use 2.61.0 or later when moving these projects between Macs.
 
 ### 2.60.0 — 2026-12-28
 

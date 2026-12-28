@@ -17,7 +17,7 @@ export async function archiveGenerationSettings(
     return cache.get(url)!;
   };
   const settings: Record<string, any> = {prompt, __workflow: workflow, __recipeVersion: 1};
-  const internal = new Set(['__policy','__provider','__sourceDuration','__sourceWidth','__sourceHeight','__sourceAudioDuration','__sourceVideoMetadata','__inheritedResolution','__inheritedDuration']);
+  const internal = new Set(['__voiceCue','__policy','__provider','__sourceDuration','__sourceWidth','__sourceHeight','__sourceAudioDuration','__sourceVideoMetadata','__inheritedResolution','__inheritedDuration']);
   for (const [key, value] of Object.entries(params)) {
     if ((key.startsWith('__') && !internal.has(key)) || value === undefined || typeof value === 'function') continue;
     const kind = key==='mesh_url'?'mesh':key.includes('video') ? 'video' : key.includes('audio') ? 'audio' : 'image';

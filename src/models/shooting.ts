@@ -55,6 +55,8 @@ export interface ShootingDirectorState {
   firstFrameAssetId?:string;
   lastFrameAssetId?:string;
   modality?: 'video' | 'image';
+  draftVideo?: boolean;
+  boardSettings?: Settings;
   modelId?: string;
   resolution?: string;
   spanSec?: number;
@@ -93,6 +95,8 @@ const settingsOK = (s: Settings) =>
 const validDirectorState = (d: ShootingDirectorState): boolean => {
   if (!d || typeof d !== 'object' || Array.isArray(d)) return false;
   if ([d.firstFrameAssetId,d.lastFrameAssetId].some(id=>id!==undefined&&!validId(id)))return false;
+  if (d.draftVideo!==undefined&&typeof d.draftVideo!=='boolean')return false;
+  if (d.boardSettings!==undefined&&!settingsOK(d.boardSettings))return false;
   if (d.modality !== undefined && d.modality !== 'video' && d.modality !== 'image') return false;
   if (d.modelId !== undefined && (typeof d.modelId !== 'string' || d.modelId.length > 200)) return false;
   if (d.resolution !== undefined && (typeof d.resolution !== 'string' || d.resolution.length > 40)) return false;

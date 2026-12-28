@@ -87,6 +87,15 @@ const check=(condition:unknown,message:string)=>{if(!condition)throw Error(messa
  await wait(()=>panel('Image')?.textContent?.match(/Queued|Creating your media/),'Pending job was not retained');
  check(prompt('Image')?.value==='Image draft — keep this text','Submitted prompt was lost');
  await navigate('Audio');await wait(()=>prompt('Audio'),'Audio prompt missing');type(prompt('Audio')!,'Speech draft');
+ const speechModel=panel('Audio')!.querySelector<HTMLSelectElement>('[aria-label="Speech model"]');
+ check(speechModel?.options.length===6,'Speech models not visible');
+ for(const option of Array.from(speechModel.options)){
+   speechModel.value=option.value;speechModel.dispatchEvent(new Event('change',{bubbles:true}));
+   await new Promise(r=>setTimeout(r,45));
+   const voices=panel('Audio')!.querySelector<HTMLSelectElement>('[aria-label="Voice"]');
+   check(voices?.options.length>=4&&!!voices.value,'Voice list empty for '+option.value);
+   check(prompt('Audio')?.value==='Speech draft','Model change cleared draft');
+ }
  completed=true;await new Promise(r=>setTimeout(r,3300));
  await navigate('Image');await wait(()=>panel('Image')?.querySelector('img[src^="data:image/png"]'),'Result did not appear in original workspace');
  await navigate('Audio');check(prompt('Audio')?.value==='Speech draft','Audio draft was lost');

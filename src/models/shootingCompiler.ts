@@ -1,3 +1,4 @@
+import {boardSlots,type BoardSettings} from './shootingImages';
 // B2: Deterministic Shooting Plan Compiler (ResolvedContext -> GenerationPlan).
 // Pure function: zero LLM calls, zero silent media drops, explicit manifest & warnings.
 import type { ProductionAsset, SequenceResolution } from './assets';
@@ -9,7 +10,7 @@ import {
   resolveShootingRegistryModel,
   type ShootingModelCapability,
 } from './shootingModels';
-import { estimateCost } from './registry';
+import { estimateCost,validateParameters } from './registry';
 import { formatCinemaTechnicalPrompt } from './cinemaPresets';
 import {
   composeSceneRuleLines,
@@ -92,6 +93,7 @@ export interface CompileShootingInput {
   firstFrameAssetId?: string;
   lastFrameAssetId?: string;
   excludedAssetIds?: string[];
+  boardSettings?:BoardSettings;
   overrideSettings?: Record<string, string | number | boolean>;
   sceneRules?: SceneRules;
 }
@@ -235,7 +237,7 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
       return;
     }
     if (asset.kind === 'archive') return;
-    const key = `${roleSlot}|${asset.id}|${sourceIn.toFixed(3)}|${sourceOut.toFixed(3)}`;
+    const key = asset.kind==='image'?`${roleSlot}|${asset.id}|${usage}`:`${roleSlot}|${asset.id}|${sourceIn.toFixed(3)}|${sourceOut.toFixed(3)}`;
     const existing = manifestMap.get(key);
     if (existing) {
       if (!existing.roles.includes(role)) existing.roles.push(role);
@@ -252,7 +254,7 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
     if (usage === 'preview') {
       status = 'preview-only';
       reason = 'Preview only (not sent to provider)';
-    } else if (excludedSet.has(asset.id)) {
+    } else if (roleSlot==='reference'&&excludedSet.has(asset.id)) {
       status = 'excluded';
       reason = 'Excluded for this take';
     } else if (asset.kind === 'video' && capability.maxVideos === 0) {
@@ -366,6 +368,16 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
       message: `${capability.name} requires at least one reference image or video.`,
       suggestion: 'Add an image or video Reference Track covering this span, or switch to a text-to-video model.',
     });
+  }
+  if(capability.modality==='image'&&capability.logicalId!=='nano-banana-2.1'){
+    const model=resolveShootingRegistryModel(capability);
+    const slots=boardSlots(model);
+    if(incImages.length<slots.length)issues.push({code:'BOARD_SOURCE',severity:'blocker',
+      message:'Add image references in this order: '+slots.join(' → ')+'.'});
+    if(!slots.length&&allManifest.some(m=>m.kind==='image'&&m.status==='omitted'))
+      issues.push({code:'TEXT_ONLY',severity:'warning',message:'Text only. No reference images will be sent. Choose Image → Image to use the captured frame.'});
+    if(model.id.endsWith('/segment-edit')&&(!input.boardSettings?.task_id||String(input.boardSettings.mask_indexs??'').trim()===''))
+      issues.push({code:'SEGMENT_SOURCE',severity:'blocker',message:'Enter the source task ID and segment index in Model settings.'});
   }
   if (incImages.length > capability.maxImages) {
     issues.push({
@@ -517,6 +529,7 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
     slots: includedSlots,
   });
 
+  if(capability.modality==='image'&&input.boardSettings)verified.body.boardSettings=input.boardSettings;
   // 6. Cost Estimate — single source of truth via MODEL_REGISTRY + estimateCost()
   // (matches Video Gen / Image Gen mode 100%, including resolution tiers and input video billing)
   let credits: number | null = null;
@@ -529,13 +542,17 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
       requestId: 'cost-preview',
       noMusic: sceneRules?.noMusic,
     });
+    if(capability.modality==='image'){
+      try{validateParameters(regModel,submitParams);}
+      catch(e){issues.push({code:'BOARD_SETTINGS',severity:'blocker',message:e.message});}
+    }
     const hasVideoRef = incVideos.length > 0;
     const costParams = hasVideoRef
       ? { ...submitParams, __sourceVideoMetadata: incVideos.map((v) => ({ duration: v.clipDurationSec })) }
       : submitParams;
     const est = estimateCost(
       regModel,
-      'kie',
+      regModel.mappings[0].provider,
       costParams,
       hasVideoRef ? 'video' : undefined,
       hasVideoRef ? totalVideoSec : undefined,
@@ -553,7 +570,7 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
         breakdown = `${credits} cr${usdPart}${resPart ? ` · ${resPart}` : ''}`;
       }
     } else {
-      breakdown = est.source || 'Unknown pricing';
+      breakdown = est.usd!=null?'Estimated $'+est.usd.toFixed(4):est.source || 'Unknown pricing';
     }
   } catch {
     if (capability.fixedCredits !== undefined) {

@@ -1,3 +1,8 @@
+import {BoardModelPicker} from './BoardModelPicker';
+import {PromptShelf,ShootingNavigation,type ShootingPage} from './ShootingNavigation';
+import {boardGroup,boardModels,boardCapability,type BoardSettings} from '../models/shootingImages';
+import {useModelManager} from '../models/modelManager';
+import {ShootingVoice} from './ShootingVoice';
 import { ShotContext, TakeContext } from './TakeProject';
 import { bundlePlan, missingInputs, relinkInput, sameRequest, snapshotParameters } from '../models/shootingBundles';
 import { placementKey, takeNumbers } from '../models/takeStack';
@@ -32,6 +37,10 @@ const btn =
 const inp = 'min-h-7 min-w-0 w-full rounded-md border border-neutral-700 bg-neutral-950 px-2 py-1 text-xs text-white';
 
 type Props = {
+  capturedReference?:string;
+  trackEditor?:React.ReactNode;
+  prompts?:string[];
+  savePrompt?:(text:string)=>void;
   projectId: string;
   sequenceId: string;
   sequence: ProductionSequence;
@@ -57,6 +66,7 @@ type Props = {
 };
 
 export function ShootingDirectorPanel({
+  capturedReference,trackEditor,prompts=[],savePrompt,
   projectId,
   sequenceId,
   sequence,
@@ -103,20 +113,72 @@ export function ShootingDirectorPanel({
       mounted.current = false;
     };
   }, []);
-  const [panelTab, setPanelTab] = useState<'refs' | 'fit-gap'>('refs');
+  const [panelTab,setPanelTab]=useState<ShootingPage>(()=>savedDir?.modality==='image'?'image':savedDir?.draftVideo?'motion':savedDir?.modality==='video'||shot.source||shot.session?'final':'image');
+  const [draftVideo,setDraftVideo]=useState(!!savedDir?.draftVideo);
+  const [boardSettings,setBoardSettings]=useState<BoardSettings>(savedDir?.boardSettings??{});
+  const {disabledIds}=useModelManager();
+  const images=useMemo(()=>boardModels().filter(m=>!disabledIds.includes(m.logicalId)),[disabledIds]);
+  const lastImage=useRef(savedDir?.modality==='image'?savedDir.modelId:undefined);
+  const lastVideo=useRef(savedDir?.modality==='video'?savedDir.modelId:undefined);
+  const returnPage=useRef<ShootingPage>(panelTab);
+  const root=useRef<HTMLElement>(null);
   const [sceneRules, setSceneRules] = useState<SceneRules>(() => savedDir?.sceneRules ?? {});
   useEffect(() => {
     if (selectedGap) setPanelTab('fit-gap');
   }, [selectedGap?.id]);
-  const [modality, setModality] = useState<ShootingModality>(() => savedDir?.modality || 'video');
-  const capabilities = useMemo(() => listShootingCapabilities(modality), [modality]);
-  const [modelId, setModelId] = useState(() => savedDir?.modelId || capabilities[0]?.logicalId || 'happywan/video-prime');
+  const [modality, setModality] = useState<ShootingModality>(() => savedDir?.modality || (panelTab==='image'?'image':'video'));
+  const capabilities = useMemo(() => modality==='image'?images.map(boardCapability):listShootingCapabilities('video'), [modality,images]);
+  const [modelId, setModelId] = useState(() => savedDir?.modelId || (modality==='image'&&plan.tracks.some(t=>!t.mute&&t.regions.some(r=>r.kind==='media'&&r.usage==='reference'&&r.inFrame<=frame&&r.outFrame>frame)) ? images.find(m=>boardGroup(m)==='Image → Image')?.logicalId : undefined) || capabilities[0]?.logicalId || 'happywan/video-prime');
+  const boardModel=images.find(m=>m.logicalId===modelId);
+  function selectImage(id:string){
+    if(id!==lastImage.current)setBoardSettings({});
+    lastImage.current=id;
+    setModelId(id);
+    setResolution(images.find(m=>m.logicalId===id)?boardCapability(images.find(m=>m.logicalId===id)).defaultResolution:'Default');
+  }
+  function go(page:ShootingPage){
+    setNotice('');
+    if(page==='prompts')returnPage.current=panelTab==='tracks'||panelTab==='prompts'?(modality==='image'?'image':draftVideo?'motion':'final'):panelTab;
+    if(page==='image'||page==='motion'||page==='final'){
+      const next=page==='image'?'image':'video';
+      if(modality!==next){
+        if(next==='image'){
+          lastVideo.current=modelId;
+          const ref=plan.tracks.some(t=>!t.mute&&t.regions.some(r=>r.kind==='media'&&r.usage==='reference'&&r.inFrame<=frame&&r.outFrame>frame&&r.assetIds.some(id=>assets.some(a=>a.id===id&&a.kind==='image'))));
+          const preferred=images.find(m=>m.logicalId===lastImage.current)??images.find(m=>m.category===(ref?'image-to-image':'text-to-image'))??images[0];
+          if(preferred)selectImage(preferred.logicalId);
+        }else{
+          lastImage.current=modelId;
+          setModelId(lastVideo.current||listShootingCapabilities('video')[0].logicalId);
+        }
+        setModality(next);
+      }
+      setDraftVideo(page==='motion');
+    }
+    setPanelTab(page);
+    root.current?.closest('[data-testid="shooting-inspector"]')?.scrollTo(0,0);
+  }
+  const [selectedOutputs,selectOutput]=useState<Record<string,string>>({});
+  const lastCapture=useRef(capturedReference);
+  useEffect(()=>{
+    if(!capturedReference||lastCapture.current===capturedReference)return;
+    lastCapture.current=capturedReference;
+    go('image');
+    setPromptOverride(null);
+    const sourceModels=images.filter(m=>boardGroup(m)==='Image → Image');
+    const preferred=sourceModels.find(m=>m.logicalId===lastImage.current)??sourceModels[0];
+    if(preferred)selectImage(preferred.logicalId);
+    else setNotice('Enable an Image → Image model to use this frame as a reference.');
+  },[capturedReference]);
   const activeCap = capabilities.find((c) => c.logicalId === modelId) || capabilities[0];
   const resolutionChoices = activeCap?.supportedResolutions?.length ? activeCap.supportedResolutions : [sequence.resolution];
   const [resolution, setResolution] = useState<string>(() => savedDir?.resolution || activeCap?.defaultResolution || resolutionChoices[0] || sequence.resolution);
   useEffect(() => {
     if (!capabilities.some((c) => c.logicalId === modelId) && capabilities[0]) {
-      setModelId(capabilities[0].logicalId);
+      if(modality==='image'){
+        const ref=plan.tracks.some(t=>!t.mute&&t.regions.some(r=>r.kind==='media'&&r.usage==='reference'&&r.inFrame<=frame&&r.outFrame>frame));
+        selectImage((images.find(m=>m.id==='nano-banana-2-1'&&m.category===(ref?'image-to-image':'text-to-image'))??images[0]).logicalId);
+      }else setModelId(capabilities[0].logicalId);
     }
   }, [capabilities, modelId]);
   useEffect(() => {
@@ -156,10 +218,14 @@ export function ShootingDirectorPanel({
     if (hydratedKeyRef.current === key) return;
     hydratedKeyRef.current = key;
     const d = plan.directorState;
-    const nextMod = d?.modality || 'video';
+    const nextMod = d?.modality || (shot.source||shot.session?'video':'image');
+    lastImage.current=nextMod==='image'?d?.modelId:undefined;
+    lastVideo.current=nextMod==='video'?d?.modelId:undefined;
     const nextCaps = listShootingCapabilities(nextMod);
     const nextModel = d?.modelId && nextCaps.some((c) => c.logicalId === d.modelId) ? d.modelId : nextCaps[0]?.logicalId || 'happywan/video-prime';
     const nextCap = nextCaps.find((c) => c.logicalId === nextModel) || nextCaps[0];
+    setPanelTab(nextMod==='image'?'image':d?.draftVideo?'motion':'final');
+    setDraftVideo(!!d?.draftVideo);setBoardSettings(d?.boardSettings??{});
     setModality(nextMod);
     setModelId(nextModel);
     setResolution(d?.resolution || nextCap?.defaultResolution || sequence.resolution);
@@ -198,6 +264,8 @@ export function ShootingDirectorPanel({
     }
     return {
       modality,firstFrameAssetId,lastFrameAssetId,
+      draftVideo:modality==='video'&&draftVideo,
+      boardSettings:modality==='image'?boardSettings:undefined,
       modelId,
       resolution,
       spanSec,
@@ -211,7 +279,7 @@ export function ShootingDirectorPanel({
       enhanceStyle,
       sceneRules,
     };
-  }, [modality, firstFrameAssetId,lastFrameAssetId,modelId, resolution, spanSec, fineSpan, target, directionText, promptOverride, cinemaOverride, excludedIds, enhanceEngine, enhanceStyle, sceneRules]);
+  }, [modality,draftVideo,boardSettings, firstFrameAssetId,lastFrameAssetId,modelId, resolution, spanSec, fineSpan, target, directionText, promptOverride, cinemaOverride, excludedIds, enhanceEngine, enhanceStyle, sceneRules]);
   const latestDirectorRef = useRef(currentDirectorState);
   latestDirectorRef.current = currentDirectorState;
   const onUpdateDirectorRef = useRef(onUpdateDirectorState);
@@ -350,12 +418,13 @@ export function ShootingDirectorPanel({
         resolution,
         requestRange: [startFrame, endFrame],
         modelId,
+        boardSettings:modality==='image'?boardSettings:undefined,
         directionText,
         excludedAssetIds: excludedIds,
         overrideSettings: Object.keys(cinemaOverride).length ? cinemaOverride : undefined,
         sceneRules,
       }),
-    [plan, assets, sequenceId, ratio, modality,firstFrameAssetId,lastFrameAssetId,resolution, startFrame, endFrame, modelId, directionText, excludedIds, cinemaOverride, sceneRules],
+    [plan, assets, sequenceId, ratio, modality,boardSettings,firstFrameAssetId,lastFrameAssetId,resolution, startFrame, endFrame, modelId, directionText, excludedIds, cinemaOverride, sceneRules],
   );
   const activeSettings = compiled.segments[0]?.settings ?? {};
   const cinemaBadges = useMemo(() => summarizeCinemaSettings(activeSettings), [activeSettings]);
@@ -523,6 +592,7 @@ export function ShootingDirectorPanel({
   const session = shot.session?.bundle ?? shot.source?.bundle?.session;
   const restricted = session?.draft.media.some(link=>link.range?.localOnly&&compiled.manifest.some(m=>m.assetId===link.assetId&&m.status==='included'));
   const blocked =
+    (modality==='image'&&!boardModel)||compiled.capability.modality!==modality||
     restricted || frameConflict || !onGenerate || !project || !params || compiled.status === 'blocked' || !!missing.length;
   const submitPlan = async () => {
     if (blocked || isDuplicateActive || justQueued || submitting.current || !params || !project || !onGenerate) return;
@@ -537,13 +607,13 @@ export function ShootingDirectorPanel({
       plan: { ...compiled, compiledPrompt: effectivePrompt },
       projectId,
       directionText,
-      target: modality === 'image' ? 'Storyboard' : target,
+      target: modality === 'image'||draftVideo ? 'Storyboard' : target,
       requestId,
       parentTakeId,
     });
     snapshot.shotId = shotId;
     snapshot.versionId = shot.version?.id;
-    snapshot.autoPlace = modality === 'video' && autoInsertTakes && (!shot.source || independent);
+    snapshot.autoPlace = modality === 'video' && !draftVideo && autoInsertTakes && (!shot.source || independent);
     snapshot.placement = placementKey(sequence);
     const frozenPlan = bundlePlan(plan, snapshot.requestRange, currentDirectorState);
     const pinned = new Set(referenceIds(frozenPlan));
@@ -586,16 +656,41 @@ export function ShootingDirectorPanel({
   };
   const onTimeline = [...sequence.clips, ...(sequence.overlays ?? [])];
   const seqSnapshots = store.snapshots.filter(
-    (s) => s.sequenceId === sequenceId || (s.shotId === shot.source?.shotId && !!s.shotId),
+    (s) => (s.sequenceId === sequenceId || (s.shotId === shot.source?.shotId && !!s.shotId))&&
+      (panelTab==='final'?s.target!=='Storyboard':s.target==='Storyboard'&&!!s.bundle?.director.draftVideo===(panelTab==='motion')),
   );
   const versions = (store.versions ?? []).filter((v) => v.sequenceId === sequenceId);
   const source = shot.source;
   const numbers = useMemo(() => takeNumbers(store), [store]);
   const takeLabel = (snap: TakeSnapshot) =>
-    snap.target === 'Storyboard' ? 'Board' : numbers.has(snap.snapshotId) ? 'T' + numbers.get(snap.snapshotId) : 'Take';
-  const addBoard = (snap: TakeSnapshot, id: string, usage: 'preview' | 'reference') => {
+    snap.target === 'Storyboard' ? snap.bundle?.director.draftVideo?'Video Ref':'Board' : numbers.has(snap.snapshotId) ? 'T' + numbers.get(snap.snapshotId) : 'Take';
+  function startFromStill(id:string,start:number){
+    const caps=listShootingCapabilities('video').filter(c=>c.supportsFirstLast);
+    const cap=caps.find(c=>c.logicalId===(modality==='video'?modelId:lastVideo.current))??caps[0];
+    if(!cap){setNotice('No video model supports a first frame.');return;}
+    go('final');
+    setModelId(cap.logicalId);
+    setFirstFrame(id);
+    setLastFrame(undefined);
+    onSeek?.(start);
+    if(cap.firstLastMutuallyExclusiveWithRefs){
+      const active=plan.tracks.flatMap(t=>t.regions.flatMap(r=>r.kind==='media'&&r.usage==='reference'&&r.outFrame>start*plan.fps&&r.inFrame<(start+spanSec)*plan.fps?r.assetIds:[]));
+      setExcludedIds(old=>[...new Set([...old,...active])]);
+      setNotice('First Frame selected. Other references are excluded for this model.');
+    }else{
+      setExcludedIds(old=>old.filter(a=>a!==id));
+      setNotice('First Frame selected. Review duration and direction before generating video.');
+    }
+  }
+  const addBoard = (snap: TakeSnapshot, id: string, usage: 'preview' | 'reference',only=false) => {
+    const asset=assets.find(a=>a.id===id);
+    if(!asset||!['video','image'].includes(asset.kind)){setNotice('The take is not available in the Library.');return;}
+    const video=asset.kind==='video';
+    const duration=Number(asset.metadata?.duration);
+    if(video&&!(duration*plan.fps>=1)){setNotice('Video duration is unavailable. Check the Library.');return;}
     const start = Math.round((snap.anchorFrame * plan.fps) / snap.fps);
-    const end = Math.max(start + 1, Math.round((snap.requestRange[1] * plan.fps) / snap.fps));
+    const spanEnd=Math.max(start+1,Math.round(snap.requestRange[1]*plan.fps/snap.fps));
+    const end=video?Math.min(spanEnd,start+Math.floor(duration*plan.fps)):spanEnd;
     const next: ShootingPlan = {
       ...plan,
       durationFrames: Math.max(plan.durationFrames, end),
@@ -603,28 +698,45 @@ export function ShootingDirectorPanel({
         ...plan.tracks,
         {
           id: createLocalId(),
-          role: 'Storyboard',
-          label: usage === 'preview' ? 'Board' : 'Reference',
+          role: video?'Motion':'Storyboard',
+          label: video?(usage==='preview'?'Video draft':'Video reference'):usage === 'preview' ? 'Board' : 'Reference',
           mute: false,
-          solo: false,
+          solo: plan.tracks.some(t=>t.solo),
           locked: false,
           color: '#2dd4bf',
           regions: [
-            { id: createLocalId(), kind: 'media', usage, inFrame: start, outFrame: end, sourceIn: 0, assetIds: [id] },
+            { id: createLocalId(), kind: 'media', usage, inFrame: start, outFrame: end, sourceIn: 0, assetIds: [id],...(video?{sourceDuration:duration}:{}) },
           ],
         },
       ],
     };
+    if(!validPlan(next,plan.fps,assets)){setNotice('Check the source and track timing.');return;}
     shot.savePlan(next);
-    setNotice('Added a new ' + (usage === 'preview' ? 'Board' : 'reference') + ' track. Existing tracks preserved.');
+    if(only){
+      setExcludedIds([...new Set([...excludedIds,...plan.tracks.flatMap(t=>t.regions.flatMap(r=>r.kind==='media'&&r.usage==='reference'&&r.outFrame>start&&r.inFrame<spanEnd?r.assetIds:[]))])].filter(a=>a!==id));
+      if(!boardModel||boardModel.category==='text-to-image'){
+        const edit=images.find(m=>m.familyId&&m.familyId===boardModel?.familyId&&m.category==='image-to-image')??images.find(m=>m.category==='image-to-image');
+        if(edit)selectImage(edit.logicalId);
+      }
+      setPromptOverride(null);
+    }
+    onSeek?.(start/plan.fps);
+    setNotice(only?'Next image uses this reference. Prior tracks are preserved and excluded.':'Added a '+usage+' track at the original shot.');
+
   };
 
   return (
     <section
-      data-testid="shooting-director-panel"
+      ref={root} data-testid="shooting-director-panel"
       className="space-y-2.5 border-t border-neutral-800 pt-2.5 text-xs"
     >
-      {session&&<div data-testid="session-shooting" className="space-y-2 rounded-lg border border-teal-700 bg-teal-950/40 p-2">
+      <ShootingNavigation page={panelTab} go={go} gaps={v1GapsCount}/>
+      <div hidden={panelTab!=='tracks'} className="space-y-3">{trackEditor}</div>
+      {panelTab==='prompts'&&<PromptShelf prompts={prompts} current={directionText} save={savePrompt} use={text=>{
+        setDirectionText(text);setPromptOverride(null);syncPromptToTrack(text);go(returnPage.current==='voice'?'image':returnPage.current);
+      }}/>}
+      {panelTab!=='prompts'&&panelTab!=='tracks'&&<>
+      {session&&<div data-testid="session-shooting"  className="space-y-2 rounded-lg border border-teal-700 bg-teal-950/40 p-2">
         <strong className="text-teal-200">Shot Bundle · {session.draft.prompts.length} prompts · {session.draft.audio.length} audio lanes</strong>
         <p className="text-neutral-300">{shot.session?'Reference edits save with this Bundle. Generation freezes a separate take.':'Saved with this take.'}</p>
         {session.draft.audio.map(a=><p key={a.id} className="truncate">{a.cue.department} · {a.cue.takes.length} takes · {a.cue.guide?'Guide':'Mix'}</p>)}
@@ -747,47 +859,16 @@ export function ShootingDirectorPanel({
           {notice}
         </p>
       )}
-      {/* Mode Switcher: Shoot Refs (vertical tracks) vs Fit Gap (horizontal V1 continuity) */}
-      <div className="grid grid-cols-2 gap-1 rounded-lg border border-neutral-800 bg-neutral-950 p-0.5" role="tablist" aria-label="Shooting mode workflow">
-        <button
-          type="button"
-          role="tab"
-          data-testid="shooting-tab-refs"
-          aria-selected={panelTab === 'refs'}
-          onClick={() => setPanelTab('refs')}
-          className={`rounded-md px-2 py-1.5 text-[11px] font-semibold transition ${
-            panelTab === 'refs' ? 'bg-teal-600 text-white shadow' : 'text-neutral-400 hover:text-neutral-200'
-          }`}
-        >
-          Shoot Refs
-        </button>
-        <button
-          type="button"
-          role="tab"
-          data-testid="shooting-tab-fit-gap"
-          aria-selected={panelTab === 'fit-gap'}
-          onClick={() => setPanelTab('fit-gap')}
-          className={`inline-flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-semibold transition ${
-            panelTab === 'fit-gap' ? 'bg-violet-600 text-white shadow' : 'text-neutral-400 hover:text-neutral-200'
-          }`}
-        >
-          <span>Fit Gap / Continue</span>
-          {v1GapsCount > 0 && (
-            <span className="rounded-full bg-black/30 px-1.5 py-0.5 font-mono text-[9px] text-amber-200">
-              {v1GapsCount}
-            </span>
-          )}
-        </button>
-      </div>
+      {panelTab!=='voice'&&<details><summary className="cursor-pointer py-1 text-neutral-300">Scene rules &amp; sound</summary>
+        <SceneRulesCard rules={sceneRules} onChange={setSceneRules} trackChips={activeTrackChips}/>
+      </details>}
 
-      {/* Persistent Scene Rules (System Prompt) + No Music Master Switch (shared across Shoot Refs & Fit Gap) */}
-      <SceneRulesCard
-        rules={sceneRules}
-        onChange={setSceneRules}
-        trackChips={panelTab === 'refs' ? activeTrackChips : []}
-      />
-
-      {panelTab === 'fit-gap' && onSubmitGapJob && onInsertGapJob && onDismissGapJob && onSeek ? (
+      {panelTab==='voice'?<ShootingVoice key={projectId+':'+sequenceId} projectId={projectId} sequenceId={sequenceId} plan={plan} frame={frame}
+        assets={assets} logs={logs} save={shot.savePlan} seek={onSeek} generate={onGenerate}
+        video={(id,start,seconds)=>{
+          startFromStill(id,start/plan.fps);
+          setSpanSec(Math.min(45,seconds));setFineSpan(!Number.isInteger(seconds));
+        }}/> : panelTab === 'fit-gap' && onSubmitGapJob && onInsertGapJob && onDismissGapJob && onSeek ? (
         <TimelineGeneratePanel
           embeddedInShooting
           initialMode="fill-gap"
@@ -803,7 +884,7 @@ export function ShootingDirectorPanel({
           onInsertJob={onInsertGapJob}
           onDismissJob={onDismissGapJob}
           onSeek={onSeek}
-          onClose={() => setPanelTab('refs')}
+          onClose={() => go('final')}
           sceneRules={sceneRules}
           onChangeSceneRules={setSceneRules}
           externalDurationSec={spanSec}
@@ -814,6 +895,192 @@ export function ShootingDirectorPanel({
         />
       ) : (
       <>
+      {/* B2/B4: Live Compiled Generation Plan */}
+      <div className="space-y-2 rounded-lg border border-violet-500/30 bg-violet-950/15 p-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-violet-200">
+            {modality==='image'?'Draft image':draftVideo?'Draft video':parentTakeId?'Final retake':'Final video'}
+          </span>
+          <span
+            data-testid="shooting-plan-status"
+            className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+              compiled.status === 'ready'
+                ? 'bg-emerald-500/25 text-emerald-200'
+                : compiled.status === 'review'
+                  ? 'bg-amber-500/25 text-amber-200'
+                  : 'bg-rose-500/25 text-rose-200'
+            }`}
+          >
+            {compiled.status}
+          </span>
+        </div>
+
+        {modality==='image'?<BoardModelPicker models={images} model={boardModel} choose={selectImage}
+          settings={boardSettings} update={setBoardSettings} count={compiled.manifest.filter(m=>m.kind==='image'&&m.status==='included').length}/>:
+        <select aria-label="Shooting model" className={inp} value={modelId} onChange={(e) => setModelId(e.target.value)}>
+          {capabilities.map((c) => (
+            <option key={c.logicalId} value={c.logicalId}>
+              {c.name} ({c.maxImages}i/{c.maxVideos}v/{c.maxAudio}a)
+            </option>
+          ))}
+        </select>}
+
+        <div className="grid grid-cols-3 gap-1.5">
+          <label className="text-[11px] text-neutral-400">
+            <span className="flex items-center justify-between gap-1">
+              <span>Duration (s)</span>
+              <button
+                type="button"
+                aria-pressed={fineSpan}
+                title="Synced with the purple Shoot bracket on the timeline (drag its right edge or edit here). Default snaps to 1s; toggle 0.1s for fine precision."
+                onClick={() => {
+                  setFineSpan((v) => {
+                    const next = !v;
+                    if (!next) setSpanSec((s) => Math.max(1, Math.round(s)));
+                    return next;
+                  });
+                }}
+                className={`rounded border px-1 text-[9px] font-semibold ${fineSpan ? 'border-amber-400/60 bg-amber-500/20 text-amber-200' : 'border-neutral-700 bg-neutral-900 text-neutral-400 hover:text-neutral-200'}`}
+              >
+                {fineSpan ? '0.1s' : '1s'}
+              </button>
+            </span>
+            <input
+              type="number"
+              min={fineSpan ? 0.5 : 1}
+              max={45}
+              step={fineSpan ? 0.1 : 1}
+              className={inp}
+              value={spanSec}
+              onKeyDown={(e) => {
+                if (e.altKey && !fineSpan) setFineSpan(true);
+              }}
+              onChange={(e) => {
+                const raw = Number(e.target.value);
+                if (!Number.isFinite(raw)) return;
+                const val = fineSpan ? Math.max(0.5, Math.min(45, +raw.toFixed(2))) : Math.max(1, Math.min(45, Math.round(raw)));
+                setSpanSec(val);
+              }}
+            />
+          </label>
+          <label className="text-[11px] text-neutral-400">
+            Resolution
+            <select aria-label="Generation resolution" className={inp} value={resolution} onChange={(e) => setResolution(e.target.value)}>
+              {resolutionChoices.map((resOpt) => (
+                <option key={resOpt} value={resOpt}>{resOpt}</option>
+              ))}
+            </select>
+          </label>
+          {modality === 'video' && !draftVideo && (
+            <label className="text-[11px] text-neutral-400">
+              Target
+              <select className={inp} value={target} onChange={(e) => setTarget(e.target.value as TakeSnapshot['target'])}>
+                <option value="V1">V1</option>
+                <option value="V2">V2</option>
+              </select>
+            </label>
+          )}
+        </div>
+
+        {onFitTracksToSpan && plan.tracks.length > 0 && (
+          <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-400">
+            <span>
+              Output: <strong className="font-mono text-violet-200">{compiled.durationSec}s</strong> · {resolution}
+            </span>
+            <button
+              type="button"
+              onClick={() => onFitTracksToSpan(startFrame, endFrame)}
+              title="Extend unlocked reference/lens tracks active at the playhead to cover the exact Shoot Span"
+              className="rounded border border-teal-500/40 bg-teal-500/15 px-2 py-0.5 text-[10px] font-medium text-teal-200 hover:bg-teal-500/25"
+            >
+              Align refs to {spanSec}s span
+            </button>
+          </div>
+        )}
+
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-1 text-[10px] text-neutral-400">
+            <span className={activePromptRegion ? 'font-medium text-violet-300' : 'text-teal-300'}>
+              {activePromptRegion
+                ? `Prompt Track · ${timelineTimecode(activePromptRegion.inFrame / plan.fps, plan.fps)}–${timelineTimecode(activePromptRegion.outFrame / plan.fps, plan.fps)}`
+                : `New Prompt · ${timelineTimecode(startFrame / plan.fps, plan.fps)}–${timelineTimecode(endFrame / plan.fps, plan.fps)}`}
+            </span>
+            <div className="flex items-center gap-1">
+              {directionText.trim() && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (promptSyncTimerRef.current) {
+                      clearTimeout(promptSyncTimerRef.current);
+                      promptSyncTimerRef.current = null;
+                    }
+                    setDirectionText('');
+                    setPromptOverride(null);
+                    setEnhanceNotice(null);
+                    onUpsertPromptRegion?.('', startFrame, endFrame);
+                  }}
+                  className="rounded border border-neutral-700 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:text-white"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+          <textarea
+            rows={2}
+            aria-label="Director note for take"
+            className={inp}
+            placeholder="Type shot prompt here — auto-saved to the Prompt Track for this time span…"
+            value={directionText}
+            onChange={(e) => {
+              const val = e.target.value;
+              setDirectionText(val);
+              setPromptOverride(null);
+              setEnhanceNotice(null);
+              setPromptResetNotice(null);
+              syncPromptToTrack(val);
+            }}
+          />
+          {activeTrackChips.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1 pt-0.5" data-testid="shooting-track-mention-chips">
+              <span className="text-[9px] uppercase tracking-wider text-neutral-500">Cite track:</span>
+              {activeTrackChips.map((tc) => (
+                <button
+                  key={tc.label}
+                  type="button"
+                  onClick={() => insertTrackMentionIntoPrompt(tc.label)}
+                  title={`Click to insert @${tc.label} — auto-resolves to ${tc.tag} (${tc.label})`}
+                  className="inline-flex items-center gap-1 rounded border border-teal-500/40 bg-teal-500/15 px-1.5 py-0.5 font-mono text-[10px] text-teal-200 hover:bg-teal-500/30"
+                >
+                  <span>@{tc.label}</span>
+                  <span className="text-[9px] text-teal-300/70">→ {tc.tag}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {promptResetNotice && (
+            <div className="flex items-center justify-between gap-2 rounded border border-teal-500/35 bg-teal-950/30 px-2 py-1 text-[10px] text-teal-200">
+              <span>Cleared previous take prompt ({promptResetNotice.fromRange}) for new shot.</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setDirectionText(promptResetNotice.previousText);
+                  setPromptResetNotice(null);
+                }}
+                className="shrink-0 rounded border border-teal-400/40 px-1.5 py-0.5 text-[10px] font-medium text-teal-100 hover:bg-teal-500/20"
+              >
+                Restore
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap gap-1">
+          <button type="button" className={btn} disabled={!savePrompt||!directionText.trim()||prompts.includes(directionText.trim())} onClick={()=>savePrompt?.(directionText.trim())}>{directionText.trim()&&prompts.includes(directionText.trim())?'Prompt saved':'Save prompt'}</button>
+          <button type="button" className={btn} onClick={()=>go('prompts')}>Load prompt</button>
+          {!!excludedIds.length&&<button type="button" className={btn} onClick={()=>setExcludedIds([])}>Include all refs</button>}
+        </div>
+        <details><summary className="cursor-pointer py-1 text-neutral-300">Camera, lens &amp; track notes</summary>
       {/* Visual Cinema Camera & Lens Presets Bar */}
       <div className="space-y-1.5 rounded-lg border border-teal-500/35 bg-teal-950/20 p-2">
         <div className="flex items-center justify-between gap-2">
@@ -963,198 +1230,7 @@ export function ShootingDirectorPanel({
         )}
       </div>
 
-      {/* B2/B4: Live Compiled Generation Plan */}
-      <div className="space-y-2 rounded-lg border border-violet-500/30 bg-violet-950/15 p-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-violet-200">
-            {parentTakeId ? 'Retake Plan' : 'Compiled Plan'}
-          </span>
-          <span
-            data-testid="shooting-plan-status"
-            className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
-              compiled.status === 'ready'
-                ? 'bg-emerald-500/25 text-emerald-200'
-                : compiled.status === 'review'
-                  ? 'bg-amber-500/25 text-amber-200'
-                  : 'bg-rose-500/25 text-rose-200'
-            }`}
-          >
-            {compiled.status}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-2 gap-1">
-          {(['video', 'image'] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              aria-pressed={modality === m}
-              onClick={() => setModality(m)}
-              className={`rounded border px-2 py-1 text-[11px] font-medium capitalize ${modality === m ? 'border-violet-400 bg-violet-500/25 text-violet-100' : 'border-neutral-700 bg-neutral-900 text-neutral-300'}`}
-            >
-              {m === 'video' ? 'Video' : 'Image / Board'}
-            </button>
-          ))}
-        </div>
-
-        <select aria-label="Shooting model" className={inp} value={modelId} onChange={(e) => setModelId(e.target.value)}>
-          {capabilities.map((c) => (
-            <option key={c.logicalId} value={c.logicalId}>
-              {c.name} ({c.maxImages}i/{c.maxVideos}v/{c.maxAudio}a)
-            </option>
-          ))}
-        </select>
-
-        <div className="grid grid-cols-3 gap-1.5">
-          <label className="text-[11px] text-neutral-400">
-            <span className="flex items-center justify-between gap-1">
-              <span>Duration (s)</span>
-              <button
-                type="button"
-                aria-pressed={fineSpan}
-                title="Synced with the purple Shoot bracket on the timeline (drag its right edge or edit here). Default snaps to 1s; toggle 0.1s for fine precision."
-                onClick={() => {
-                  setFineSpan((v) => {
-                    const next = !v;
-                    if (!next) setSpanSec((s) => Math.max(1, Math.round(s)));
-                    return next;
-                  });
-                }}
-                className={`rounded border px-1 text-[9px] font-semibold ${fineSpan ? 'border-amber-400/60 bg-amber-500/20 text-amber-200' : 'border-neutral-700 bg-neutral-900 text-neutral-400 hover:text-neutral-200'}`}
-              >
-                {fineSpan ? '0.1s' : '1s'}
-              </button>
-            </span>
-            <input
-              type="number"
-              min={fineSpan ? 0.5 : 1}
-              max={45}
-              step={fineSpan ? 0.1 : 1}
-              className={inp}
-              value={spanSec}
-              onKeyDown={(e) => {
-                if (e.altKey && !fineSpan) setFineSpan(true);
-              }}
-              onChange={(e) => {
-                const raw = Number(e.target.value);
-                if (!Number.isFinite(raw)) return;
-                const val = fineSpan ? Math.max(0.5, Math.min(45, +raw.toFixed(2))) : Math.max(1, Math.min(45, Math.round(raw)));
-                setSpanSec(val);
-              }}
-            />
-          </label>
-          <label className="text-[11px] text-neutral-400">
-            Resolution
-            <select aria-label="Generation resolution" className={inp} value={resolution} onChange={(e) => setResolution(e.target.value)}>
-              {resolutionChoices.map((resOpt) => (
-                <option key={resOpt} value={resOpt}>{resOpt}</option>
-              ))}
-            </select>
-          </label>
-          {modality === 'video' && (
-            <label className="text-[11px] text-neutral-400">
-              Target
-              <select className={inp} value={target} onChange={(e) => setTarget(e.target.value as TakeSnapshot['target'])}>
-                <option value="V1">V1</option>
-                <option value="V2">V2</option>
-              </select>
-            </label>
-          )}
-        </div>
-
-        {onFitTracksToSpan && plan.tracks.length > 0 && (
-          <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-400">
-            <span>
-              Output: <strong className="font-mono text-violet-200">{compiled.durationSec}s</strong> · {resolution}
-            </span>
-            <button
-              type="button"
-              onClick={() => onFitTracksToSpan(startFrame, endFrame)}
-              title="Extend unlocked reference/lens tracks active at the playhead to cover the exact Shoot Span"
-              className="rounded border border-teal-500/40 bg-teal-500/15 px-2 py-0.5 text-[10px] font-medium text-teal-200 hover:bg-teal-500/25"
-            >
-              Align refs to {spanSec}s span
-            </button>
-          </div>
-        )}
-
-        <div className="space-y-1">
-          <div className="flex items-center justify-between gap-1 text-[10px] text-neutral-400">
-            <span className={activePromptRegion ? 'font-medium text-violet-300' : 'text-teal-300'}>
-              {activePromptRegion
-                ? `Prompt Track · ${timelineTimecode(activePromptRegion.inFrame / plan.fps, plan.fps)}–${timelineTimecode(activePromptRegion.outFrame / plan.fps, plan.fps)}`
-                : `New Prompt · ${timelineTimecode(startFrame / plan.fps, plan.fps)}–${timelineTimecode(endFrame / plan.fps, plan.fps)}`}
-            </span>
-            <div className="flex items-center gap-1">
-              {directionText.trim() && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (promptSyncTimerRef.current) {
-                      clearTimeout(promptSyncTimerRef.current);
-                      promptSyncTimerRef.current = null;
-                    }
-                    setDirectionText('');
-                    setPromptOverride(null);
-                    setEnhanceNotice(null);
-                    onUpsertPromptRegion?.('', startFrame, endFrame);
-                  }}
-                  className="rounded border border-neutral-700 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:text-white"
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-          </div>
-          <textarea
-            rows={2}
-            aria-label="Director note for take"
-            className={inp}
-            placeholder="Type shot prompt here — auto-saved to the Prompt Track for this time span…"
-            value={directionText}
-            onChange={(e) => {
-              const val = e.target.value;
-              setDirectionText(val);
-              setPromptOverride(null);
-              setEnhanceNotice(null);
-              setPromptResetNotice(null);
-              syncPromptToTrack(val);
-            }}
-          />
-          {activeTrackChips.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1 pt-0.5" data-testid="shooting-track-mention-chips">
-              <span className="text-[9px] uppercase tracking-wider text-neutral-500">Cite track:</span>
-              {activeTrackChips.map((tc) => (
-                <button
-                  key={tc.label}
-                  type="button"
-                  onClick={() => insertTrackMentionIntoPrompt(tc.label)}
-                  title={`Click to insert @${tc.label} — auto-resolves to ${tc.tag} (${tc.label})`}
-                  className="inline-flex items-center gap-1 rounded border border-teal-500/40 bg-teal-500/15 px-1.5 py-0.5 font-mono text-[10px] text-teal-200 hover:bg-teal-500/30"
-                >
-                  <span>@{tc.label}</span>
-                  <span className="text-[9px] text-teal-300/70">→ {tc.tag}</span>
-                </button>
-              ))}
-            </div>
-          )}
-          {promptResetNotice && (
-            <div className="flex items-center justify-between gap-2 rounded border border-teal-500/35 bg-teal-950/30 px-2 py-1 text-[10px] text-teal-200">
-              <span>Cleared previous take prompt ({promptResetNotice.fromRange}) for new shot.</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setDirectionText(promptResetNotice.previousText);
-                  setPromptResetNotice(null);
-                }}
-                className="shrink-0 rounded border border-teal-400/40 px-1.5 py-0.5 text-[10px] font-medium text-teal-100 hover:bg-teal-500/20"
-              >
-                Restore
-              </button>
-            </div>
-          )}
-        </div>
-
+        </details>
         {/* Media Manifest */}
         <div className="space-y-1">
           <div className="flex items-center justify-between text-[11px] text-neutral-400">
@@ -1173,7 +1249,7 @@ export function ShootingDirectorPanel({
                   ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
                   : 'border-teal-500/40 bg-teal-500/15 text-teal-200';
                 return (
-                <li key={`${m.assetId}-${m.sourceIn}`} className="flex items-center justify-between gap-1">
+                <li key={`${m.roleSlot}-${m.assetId}-${m.sourceIn}-${m.sourceOut}-${m.status}`} className="flex items-center justify-between gap-1">
                   <span className="flex min-w-0 items-center gap-1 truncate">
                     <span className={`shrink-0 rounded border px-1 py-0.5 font-mono text-[9px] font-semibold ${badgeCls}`}>{slotBadge}</span>
                     {m.tag && <span className="shrink-0 font-mono text-teal-300">{m.tag}</span>}
@@ -1182,9 +1258,10 @@ export function ShootingDirectorPanel({
                         @{m.trackLabels[0]}
                       </span>
                     )}
-                    <span className="truncate text-neutral-400">{m.assetName}</span>
+                    <span className="truncate text-neutral-400" title={m.reason}>{m.assetName}</span>
+                    {m.status!=='included'&&<span className="shrink-0 text-amber-200">{m.status}</span>}
                   </span>
-                  {m.status !== 'preview-only' && (
+                  {m.roleSlot==='reference' && m.status !== 'preview-only' && (
                     <button
                       type="button"
                       onClick={() => toggleExclude(m.assetId)}
@@ -1364,7 +1441,7 @@ export function ShootingDirectorPanel({
                     regModel?.id ||
                     compiled.capability.registryModelId;
                   return {
-                    endpoint: 'POST /api/v1/jobs/createTask',
+                    endpoint: rawParams.__provider==='higgsfield'?'Higgsfield':'POST /api/v1/jobs/createTask',
                     model: wireModelId,
                     input: cleanInput,
                   };
@@ -1405,8 +1482,8 @@ export function ShootingDirectorPanel({
             ))}
           </details>
         )}
-        {modality === 'image' ? (
-          <p>Board candidates stay in Takes.</p>
+        {modality === 'image'||draftVideo ? (
+          <p>Review the draft below, then add it to a guide or reference track.</p>
         ) : source && !independent ? (
           <p className="text-teal-200">New take in this stack · current comp stays active</p>
         ) : (
@@ -1448,7 +1525,7 @@ export function ShootingDirectorPanel({
           ) : compiled.status === 'blocked' ? (
             'Blocked — resolve issues above'
           ) : (
-            `Generate ${modality === 'image' ? 'Board' : activeShotId ? 'New Take' : 'Take'} · ${modality === 'video' ? `${compiled.durationSec}s · ` : ''}${resolution}${compiled.costEstimate.credits !== null ? ` (~${compiled.costEstimate.credits} cr)` : ''}`
+            `Generate ${modality === 'image' ? 'Image Draft' : draftVideo?'Video Draft':activeShotId ? 'New Take' : 'Take'} · ${modality === 'video' ? `${compiled.durationSec}s · ` : ''}${resolution}${compiled.costEstimate.credits !== null ? ` (~${compiled.costEstimate.credits} cr)` : ''}`
           )}
         </button>
       </div>
@@ -1457,7 +1534,7 @@ export function ShootingDirectorPanel({
       {seqSnapshots.length > 0 && (
         <div className="space-y-1.5 rounded-lg border border-neutral-800 bg-neutral-950/60 p-2">
           <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
-            <span>Takes ({seqSnapshots.length})</span>
+            <span>{panelTab==='final'?'Takes':'Drafts'} ({seqSnapshots.length})</span>
             {hasActiveJobs && (
               <span className="inline-flex items-center gap-1 text-[10px] font-medium text-violet-300">
                 <Loader2 className="h-3 w-3 animate-spin" />
@@ -1465,13 +1542,15 @@ export function ShootingDirectorPanel({
               </span>
             )}
           </div>
-          <ul className="max-h-40 space-y-1.5 overflow-y-auto">
+          <ul className="max-h-80 space-y-1.5 overflow-y-auto">
             {seqSnapshots.map((snap) => {
               const job = jobsById.get(snap.snapshotId);
               const linked = onTimeline.some((c) => c.takeStack?.shotId === (snap.shotId ?? snap.snapshotId));
               const status =
                 job?.status === 'inserted' && !linked && snap.shotId ? 'ready' : (job?.status ?? 'unknown');
-              const readyAssetId = job?.outputAssetIds[0];
+              const candidates=snap.target==='Storyboard'&&!snap.bundle?.director.draftVideo
+                ? assets.filter(a=>a.kind==='image'&&a.generationLogId===snap.requestId) : [];
+              const readyAssetId = candidates.find(a=>a.id===selectedOutputs[snap.snapshotId])?.id??job?.outputAssetIds[0];
               const isRunning = status === 'submitting' || status === 'pending';
               const elapsedSec = isRunning
                 ? Math.max(0, Math.floor((nowTick - Date.parse(snap.createdAt)) / 1000))
@@ -1534,25 +1613,27 @@ export function ShootingDirectorPanel({
                       </button>
                     )}
                     {job?.errorMessage && <p className="w-full text-amber-200">{job.errorMessage}</p>}
+                    {candidates.length>0&&<div className="flex w-full gap-1 overflow-x-auto">
+                      {candidates.map((a,i)=><button key={a.id} type="button" aria-label={'Select draft image '+(i+1)} aria-pressed={readyAssetId===a.id}
+                        onClick={()=>selectOutput(old=>({...old,[snap.snapshotId]:a.id}))}
+                        className="shrink-0 rounded border-2 border-neutral-700 aria-pressed:border-teal-300">
+                        <img alt="" className="h-14 w-20 object-contain" loading="lazy" src={a.url}/>
+                      </button>)}
+                    </div>}
                     {status === 'ready' &&
                       readyAssetId &&
                       (snap.target === 'Storyboard' ? (
                         <>
+                          {!snap.bundle?.director.draftVideo&&<button className={btn+' text-teal-200'} onClick={()=>addBoard(snap,readyAssetId,'reference',true)}>Use as next Ref</button>}
                           <button className={btn} onClick={() => addBoard(snap, readyAssetId, 'preview')}>
-                            Use as Board
+                            {snap.bundle?.director.draftVideo?'Use as video guide':'Use as Board'}
                           </button>
                           <button className={btn} onClick={() => addBoard(snap, readyAssetId, 'reference')}>
                             Use as Reference
                           </button>
-                          <button
-                            className={btn}
-                            onClick={() => {
-                              setFirstFrame(readyAssetId);
-                              setModality('video');
-                            }}
-                          >
-                            Use as First Frame
-                          </button>
+                          {!snap.bundle?.director.draftVideo&&<button className={btn} onClick={()=>{
+                            startFromStill(readyAssetId,snap.anchorFrame/snap.fps);
+                          }}>Use as First Frame</button>}
                         </>
                       ) : (
                         <button
@@ -1571,7 +1652,7 @@ export function ShootingDirectorPanel({
                     {readyAssetId && (
                       <details className="w-full">
                         <summary className="cursor-pointer">Preview</summary>
-                        {snap.target === 'Storyboard' ? (
+                        {snap.target === 'Storyboard'&&!snap.bundle?.director.draftVideo ? (
                           <img
                             loading="lazy"
                             alt="Board candidate"
@@ -1615,6 +1696,7 @@ export function ShootingDirectorPanel({
       )}
       </>
       )}
+      </>}
     </section>
   );
 }

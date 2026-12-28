@@ -43,6 +43,8 @@ type Props = {
   targets: (ignore?: string, includeHead?: boolean) => number[];
   attach: (id: string) => Promise<ProductionAsset | null>;
   director?: {
+    capturedReference?:string;
+    prompts?:string[];savePrompt?:(text:string)=>void;
     projectId: string;
     sequenceId: string;
     sequence: ProductionSequence;
@@ -1018,7 +1020,9 @@ export function useShootingTracks({
     if (r.kind !== 'media') return [];
     return r.assetIds.map((id) => ({ b, r, id, asset: byId.get(id) }));
   });
-  const activeMediaCount = mediaEntries.filter((e) => e.r.inFrame <= frame).length;
+  const boardPlaying=mediaEntries.some(e=>e.b.track.label==='Animatic'&&e.asset?.kind==='image'&&e.r.inFrame<=frame);
+  const audioOnly=(e:typeof mediaEntries[number])=>boardPlaying&&e.asset?.kind==='audio'&&e.b.track.label==='Voice guide';
+  const activeMediaCount = mediaEntries.filter((e) => e.r.inFrame <= frame&&!audioOnly(e)).length;
   const mediaGridCols = activeMediaCount <= 1 ? 1 : activeMediaCount === 2 ? 2 : activeMediaCount === 3 ? 3 : activeMediaCount <= 6 ? 3 : 4;
   const monitor = (
     <div
@@ -1087,7 +1091,7 @@ export function useShootingTracks({
           }}
         >
           {mediaEntries.map(({ b, r, id, asset: a }) => {
-            const hidden = r.inFrame > frame;
+            const hidden = r.inFrame > frame || audioOnly({b,r,id,asset:a});
             return (
               <div
                 key={r.id + id}
@@ -1161,11 +1165,7 @@ export function useShootingTracks({
     options.some((a) => a.id === source) || sheets.some((s) => 'sheet:' + s.id === source)
       ? source
       : (options[0]?.id ?? '');
-  const inspector = (
-    <aside
-      data-testid="shooting-inspector"
-      className="studio-scroll h-full space-y-3 overflow-y-auto rounded-xl border border-teal-900 bg-neutral-900 p-3 text-xs text-neutral-200"
-    >
+  const trackEditor=<>
       <div className="flex flex-wrap items-center justify-between">
         <strong className="text-teal-200">Active references · {active.bindings.length}</strong>
         <button className={button} onClick={() => fold(folded.length ? [] : tracks.map((t) => t.id))}>
@@ -1185,7 +1185,7 @@ export function useShootingTracks({
           </button>
         ))}
       </div>
-      <details onToggle={(e) => setShowRange(e.currentTarget.open)}>
+      <details data-testid="shooting-range" onToggle={(e) => setShowRange(e.currentTarget.open)}>
         <summary className="cursor-pointer text-teal-200">
           Next {+activeSpanSec.toFixed(1)}s {showRange ? '· ' + segments.length + ' intervals' : ''}
         </summary>
@@ -1449,8 +1449,14 @@ export function useShootingTracks({
       </div>
       <Seconds label="Session duration (s)" frames={plan.durationFrames} fps={fps} change={(n) => update(tracks, n)} />
       <Seconds label="Playhead (s)" frames={frame} fps={fps} change={(n) => seek(n / fps)} />
-      {director && (
-        <ShootingDirectorPanel
+  </>;
+  const inspector = (
+    <aside
+      data-testid="shooting-inspector"
+      className="studio-scroll h-full space-y-3 overflow-y-auto rounded-xl border border-teal-900 bg-neutral-900 p-3 text-xs text-neutral-200"
+    >
+      {director ? (
+        <ShootingDirectorPanel capturedReference={director.capturedReference} trackEditor={trackEditor} prompts={director.prompts} savePrompt={director.savePrompt}
           projectId={director.projectId}
           sequenceId={director.sequenceId}
           sequence={director.sequence}
@@ -1497,7 +1503,7 @@ export function useShootingTracks({
             }
           }}
         />
-      )}
+      ):trackEditor}
     </aside>
   );
   return { ...actions, nativeGuides, labels, lanes, monitor, inspector };

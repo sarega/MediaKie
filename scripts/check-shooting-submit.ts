@@ -209,3 +209,29 @@ assert.equal(
 );
 
 console.log(`Shooting Mode submit routing, Kie wire payload & DeepSeek reasoning stripping passed for all ${SHOOTING_CAPABILITIES.length} models`);
+
+import {listShootingCapabilities} from '../src/models/shootingModels';
+import {boardModels,boardSlots} from '../src/models/shootingImages';
+const imageCaps=listShootingCapabilities('image');
+assert.deepEqual(imageCaps.map(c=>c.logicalId).sort(),boardModels().map(m=>m.logicalId).sort());
+for(const cap of imageCaps){
+  const m=boardModels().find(item=>item.logicalId===cap.logicalId)!;
+  const slots=boardSlots(m);
+  const assets=Array.from({length:Math.max(1,slots.length)},(_,i)=>({...imgAsset,id:'img-'+i,url:'https://example.org/'+i+'.png'}));
+  const compile=(sources:ProductionAsset[])=>compileShootingPlan({
+    plan:{...plan,tracks:sources.map(a=>({...plan.tracks[0],id:'track-'+a.id,regions:[{...plan.tracks[0].regions[0],id:'region-'+a.id,assetIds:[a.id]}]}))},
+    assets,sequenceId:'test',ratio:'16:9',resolution:cap.defaultResolution,requestRange:[0,120],
+    modelId:m.logicalId,directionText:'Hero portrait in neon rain',boardSettings:{task_id:'test',mask_indexs:'0'},
+  });
+  const result=compile(assets);
+  assert.notEqual(result.status,'blocked',m.logicalId+JSON.stringify(result.issues));
+  if(slots.length)assert.equal(compile(assets.slice(1)).status,'blocked',m.logicalId);
+  const params=buildShootingSubmitParams({capability:cap,payload:result.payload,requestId:'test'});
+  assert.equal(params.__studioModel,m.logicalId);
+  assert.equal(params.__provider,m.mappings[0].provider);
+  const settings=Object.fromEntries(Object.entries(params).filter(([k,v])=>!k.startsWith('__')&&v!==''&&v!=null&&(!Array.isArray(v)||v.length)));
+  validateParameters(m,settings);
+  const wire=params.__provider==='kie'?prepareKieInput(m,{prompt:'Hero portrait in neon rain',...settings}):settings;
+  for(const a of assets)assert.equal(JSON.stringify(wire).includes(a.url),!!slots.length,m.logicalId);
+}
+console.log('Shooting image routes verified:',imageCaps.length);

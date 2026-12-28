@@ -96,7 +96,32 @@ try {
   const oldInfo=await (await fetch(`${base}/api/project-archives/inspect`,oldRequest)).json();
   assert.ok(oldInfo.warnings.some(w=>w.includes('no saved reference tracks')));
   assert.deepEqual(oldInfo.editing,{currentSources:0,takeSources:0,comps:0,bundlePrompts:0,takeDrafts:0,bundleVersions:0});
-  await reqJson(`/api/projects/${projB.id}/studio`,{revision:savedEdit.revision,studio},'PUT');
+  const beforeSession=await reqJson(`/api/projects/${projB.id}/studio`,{revision:savedEdit.revision,studio},'PUT');
+  // Starting a scene after a Shooting edit writes a second first-save backup.
+  studio.savedSequences[0].sequence.session={schema:1,id:'scene',context:{},beats:[],voices:[]};
+  await reqJson(`/api/projects/${projB.id}/studio`,{revision:beforeSession.revision,studio},'PUT');
+  const readBackup=async(id,kind)=>JSON.parse(await readFile(disk('projects',id,'production.before-'+kind+'.json'),'utf8'));
+  assert.deepEqual(await readBackup(projB.id,'sessions'),beforeSession);
+  const checkBackups=async(id)=>{
+    const shot=await readBackup(id,'shooting'),session=await readBackup(id,'sessions');
+    assert.deepEqual(shot.studio,editOnly);
+    const previous=structuredClone(beforeSession.studio);
+    previous.shootingTakes.snapshots[0].projectId=id;
+    assert.deepEqual(session.studio,previous);
+    assert.equal(session.revision,beforeSession.revision);
+    for(const backup of [shot,session]){
+      assert.ok(backup.assets[0].url.startsWith(`/projects/${id}/library/`));
+      assert.equal(backup.assets[0].globalAssetId,undefined);
+    }
+  };
+  // Other filenames still require manual review. Only the two app backups are portable.
+  const unexpected=disk('projects',projB.id,'production.before-unknown.json');
+  await writeFile(unexpected,'{}');
+  try{
+    const blocked=await fetch(`${base}/api/projects/${projB.id}/export`);
+    assert.equal(blocked.status,400);
+    assert.match((await blocked.json()).error,/production.before-unknown/);
+  }finally{await rm(unexpected);}
 
   // Inject a stale 'generating' log into projB history.json to verify portable export sanitizes it cleanly.
   const histPath = disk('projects', projB.id, 'history.json');
@@ -146,6 +171,7 @@ try {
   const expected=structuredClone(studio);
   expected.shootingTakes.snapshots[0].projectId=importedNew.project.id;
   assert.deepEqual(prodNew.studio,expected);
+  await checkBackups(importedNew.project.id);
   assert.ok(prodNew.assets[0].url.startsWith(`/projects/${importedNew.project.id}/library/`));
   const mediaBytes = Buffer.from(await (await fetch(`${base}${prodNew.assets[0].url}`)).arrayBuffer());
   assert.deepEqual(mediaBytes, png);
@@ -179,6 +205,7 @@ try {
   const prodBAfter = await reqJson(`/api/projects/${projB.id}/production`);
   assert.ok(prodBAfter.revision > attached.revision, 'Replace should increment revision');
   assert.deepEqual(prodBAfter.studio,studio);
+  await checkBackups(projB.id);
   const replacedMedia = Buffer.from(await (await fetch(`${base}${prodBAfter.assets[0].url}`)).arrayBuffer());
   assert.deepEqual(replacedMedia, png);
 

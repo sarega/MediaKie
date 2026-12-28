@@ -1,0 +1,50 @@
+import React,{useState} from 'react';
+import {ToggleSwitch} from '../ui/ToggleSwitch';
+import {boardFields,boardGroup,boardGroups,boardSlots,type BoardSettings} from '../models/shootingImages';
+import type {RegistryModel} from '../models/registry';
+
+const field='block min-h-8 w-full min-w-0 rounded-md border border-neutral-700 bg-neutral-950 px-2 text-xs text-white';
+export function BoardModelPicker({models,model,choose,settings,update,count}:{
+  models:RegistryModel[];model?:RegistryModel;choose:(id:string)=>void;settings:BoardSettings;update:(s:BoardSettings)=>void;count:number;
+}){
+  const [query,search]=useState('');
+  const matches=models.filter(m=>[m.name,m.id,m.provider,m.familyName,m.modeName].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  const slots=model?boardSlots(model):[];
+  const fields=model?boardFields(model):[];
+  const change=(key:string,value:string|number|boolean)=>update({...settings,[key]:value});
+  return <div className="space-y-2 rounded-lg border border-violet-700/50 bg-violet-950/20 p-2">
+    <div className="flex items-center justify-between"><strong>Image model</strong><span>{matches.length} available</span></div>
+    <input type="search" className={field} aria-label="Find image model" placeholder="Search models or providers…" value={query} onChange={e=>search(e.target.value)}/>
+    <select className={field} aria-label="Shooting model" value={model?.logicalId??''} onChange={e=>{choose(e.target.value);search('')}}>
+      {!model&&<option value="" disabled>Enable an image model in Settings</option>}
+      {model&&!matches.includes(model)&&<option value={model.logicalId}>{model.name} (current)</option>}
+      {boardGroups.map(group=>{
+        const groupModels=matches.filter(m=>boardGroup(m)===group);
+        return groupModels.length>0&&<optgroup key={group} label={group+' · '+groupModels.length}>
+          {groupModels.map(m=><option key={m.logicalId} value={m.logicalId}>{m.name}</option>)}
+        </optgroup>;
+      })}
+    </select>
+    {model&&<>
+      <p className="text-violet-200">{model.provider} · {boardGroup(model)} · {slots.length>1?slots.join(' → '):slots.length?count+' image refs selected':'No image refs sent'}</p>
+      {model.description&&<p className="text-[11px] text-neutral-400">{model.description}</p>}
+      {fields.length>0&&<details open={model.id.endsWith('/segment-edit')||undefined}>
+        <summary className="cursor-pointer py-1">Model settings</summary>
+        <div className="mt-1 grid min-w-0 gap-2">
+          {fields.map(p=>{
+            const value=settings[p.key]??p.defaultValue??'';
+            if(p.type==='boolean')return <div key={p.key} className="flex items-center justify-between">{p.name}<ToggleSwitch label={p.name} checked={value===true} onChange={v=>change(p.key,v)}/></div>;
+            const numeric=p.type==='number'||p.type==='slider';
+            return <label className="min-w-0" key={p.key}>{p.name}
+              {p.options?.length?<select className={field} value={String(value)} onChange={e=>change(p.key,p.options.find(o=>String(o.value)===e.target.value).value)}>
+                {p.options.map(o=><option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}
+              </select>:<input className={field} type={numeric?'number':'text'} value={String(value)} min={p.min} max={p.max} step={p.step??'any'} maxLength={1000}
+                onChange={e=>change(p.key,numeric&&e.target.value!==''?Number(e.target.value):e.target.value)}/>}
+            </label>;
+          })}
+          <button type="button" className="min-h-8 rounded border border-neutral-700" onClick={()=>update({})}>Reset model settings</button>
+        </div>
+      </details>}
+    </>}
+  </div>;
+}

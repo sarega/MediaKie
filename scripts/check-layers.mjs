@@ -104,5 +104,7 @@ try {
     chrome.kill();
     await Promise.race([new Promise(resolve => chrome.once('exit',resolve)),delay(2000)]);
   }
+  // Chrome helpers on macOS can inherit stderr and keep Node alive after the browser exits.
+  chrome?.stderr?.destroy();
   await rm(directory,{recursive:true,force:true,maxRetries:4});
 }

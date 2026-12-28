@@ -1,3 +1,4 @@
+import {verifyGapBytes,verifyGapUpload} from './models/gapFrameBinding';
 import {workspaceDialog} from './ui/workspaceDialog';
 import {ProjectManager} from './components/ProjectManager';
 import {usePhoneLayout} from './ui/mobile/layout';
@@ -993,6 +994,14 @@ export default function App() {
       }
       const selection = await jsonRequest('/api/generation/estimate',{logicalModel:resolveModel(generationModel).logicalId,input:{prompt:prompt.trim(),...params},sourceType,sourceDuration:params?.__sourceDuration,...routing});
 
+      const verifiedDigests: (string|undefined)[]=[];
+      const verifyFrame=async(key:string|undefined,blob:Blob)=>{
+        const index=params?.__gapFrameKeys?.indexOf(key)??-1;
+        if(index<0)return;
+        const expected=params.__gapDigests?.[index];
+        await verifyGapBytes(blob,expected);
+        verifiedDigests[index]=expected;
+      };
       // Helper to upload base64 to our server which proxies to tmpfiles for a public URL
       const getPublicUrl = async (dataUrl: string, paramKey?:string) => {
         if (!dataUrl) return dataUrl;
@@ -1000,7 +1009,7 @@ export default function App() {
         const specialKind=specialized&&paramKey?(paramKey==='mesh_url'?'mesh':'image'):undefined;
         if(specialKind&&/^(blob:|data:|\/library\/|\/projects\/)/.test(dataUrl)){
           const result=await fetch(dataUrl);if(!result.ok)throw new Error('Unable to read reference.');
-          const blob=await result.blob();const type=specialKind==='mesh'?'model/gltf-binary':blob.type;
+          const blob=await result.blob();await verifyFrame(paramKey,blob);const type=specialKind==='mesh'?'model/gltf-binary':blob.type;
           const response=await fetch('/api/uploads/'+(isSeed3d(generationModel.id)?'seed3d':'kling45')+'/'+specialKind,{method:'POST',headers:{'Content-Type':type},body:blob});
           const payload=await response.json();if(!response.ok||!payload.url)throw new Error(payload.error||'Reference upload failed');return payload.url;
         }
@@ -1011,6 +1020,7 @@ export default function App() {
           const source = await fetch(dataUrl);
           if (!source.ok) throw new Error('Unable to read reference media.');
           const file = await source.blob();
+          await verifyFrame(paramKey,file);
           const type = pv7?pixverse7FileType(kind,file.type,new URL(dataUrl,window.location.href).pathname):happyWanFileType(kind,file.type,new URL(dataUrl,window.location.href).pathname);
           if (!type) throw new Error(`Unsupported reference ${kind} format.`);
           if(pv7&&file.size>(kind==='image'&&generationModel.id.endsWith('/reference-to-video')?10:pixverse7Media[kind].maxMB)*1024*1024)throw new Error('PixVerse V7 reference file exceeds the size limit.');
@@ -1032,6 +1042,7 @@ export default function App() {
               throw new Error(`Unable to read source media: ${response.statusText}`);
             }
             const blob = await response.blob();
+            await verifyFrame(paramKey,blob);
             uploadDataUrl = await new Promise<string>((resolve, reject) => {
               const reader = new FileReader();
               reader.onload = () => resolve(reader.result as string);
@@ -1115,8 +1126,16 @@ export default function App() {
         await historyApi.saveLog(projectId,logEntry);
         updateCurrentLog(projectId,logEntry.id,log=>({...log,normalizedStatus:'submitting'}));
       }
+      const submittedInput=compactInput(inputPayload);
+      if(params?.__gapFrameKeys){
+        const audit=verifyGapUpload(params.__gapFrameKeys,submittedInput,params);
+        if(params.__gapDigests?.some((digest:string,i:number)=>digest&&verifiedDigests[i]!==digest))
+          throw Error('Could not verify the preview images. No generation submitted.');
+        logEntry={...logEntry,settingsSnapshot:{...logEntry.settingsSnapshot,__gapFrameAudit:{...audit,sha256:verifiedDigests}}};
+        await historyApi.saveLog(projectId,logEntry);
+      }
       const job = await jsonRequest('/api/generation/jobs', {
-        logicalModel: resolveModel(generationModel).logicalId, input: compactInput(inputPayload),
+        logicalModel: resolveModel(generationModel).logicalId, input: submittedInput,
         policy:'manual', provider:selection.provider, projectId, historyId:logEntry.id,
         sourceMediaUrls: logEntry.sourceMediaUrls,
         productionShotId: logEntry.productionShotId,
@@ -1706,7 +1725,7 @@ export default function App() {
           if(!visited.has(areaPage))return null;
           const latest=logs.find(log=>log.id===draft.activeLogId);
           return <WorkspacePanel key={area+':'+currentProjectId+':'+draft.revision} name={areaPage} active={active}>
-          {area==='audio'?<AudioWorkspace phoneLayout={phoneLayout} remix={draft.remix} projectId={currentProjectId} creditBalance={credits} model={draft.model} latestLog={latest} isSubmitting={isCreateTaskPending} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,draft.model,draft.revision)} onOpenModelPane={()=>openPane('left')} onOpenActivityPane={()=>openPane('right')} onStartNew={()=>resetCreation(area)}/>:<MediaWorkspace
+          {area==='audio'?<AudioWorkspace onChooseModel={m=>chooseModelFromPicker(m,'text-to-speech')} phoneLayout={phoneLayout} remix={draft.remix} projectId={currentProjectId} creditBalance={credits} model={draft.model} latestLog={latest} isSubmitting={isCreateTaskPending} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,draft.model,draft.revision)} onOpenModelPane={()=>openPane('left')} onOpenActivityPane={()=>openPane('right')} onStartNew={()=>resetCreation(area)}/>:<MediaWorkspace
           projectId={currentProjectId}
           projectLogs={logs}
           onEditSegment={(taskId,index) => {

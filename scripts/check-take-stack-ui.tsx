@@ -63,6 +63,12 @@ let key = 1;
 let error = '';
 let failSave = false;
 globalThis.fetch = async (url, options) => {
+  if (String(url).startsWith('/api/media/frame?')) return new Response(new Blob(['snapshot'],{type:'image/png'}));
+  if (String(url).endsWith('/assets/import')) {
+    data.assets.push({...data.assets.find(a=>a.kind==='image')!,id:'snapshot',name:'Captured still',url:'/library/snapshot.png'});
+    data.revision++;
+    return Response.json(data);
+  }
   if (String(url).endsWith('/production')) return Response.json(data);
   if (String(url).endsWith('/studio')) {
     if (failSave) return Response.json({ error: 'Test disk full' }, { status: 507 });
@@ -101,7 +107,7 @@ function render() {
             throw Error(error);
           }
           submissions++;
-          const board = frozen.target === 'Storyboard';
+          const board = frozen.target === 'Storyboard' && !frozen.bundle?.director.draftVideo;
           const url = board ? '/library/board.png' : SEQUENCE_PREVIEW_URL;
           data.assets.push({
             id: 'take-' + submissions,
@@ -146,7 +152,7 @@ async function generate(n: number) {
   query('shooting-generate-btn')!.click();
   query('shooting-generate-btn')!.click();
   await until(() => submissions === n, 'Expected one paid callback ' + n);
-  await until(() => host.innerText.includes('In stack'), 'Take not linked');
+  await until(() => n===4?button('Use as next Ref'):n===5?button('Use as video guide'):host.innerText.includes('In stack'), 'Take not linked');
   await delay(130);
 }
 async function run() {
@@ -235,12 +241,20 @@ async function run() {
   query('expand-takes')!.click();
   await click('Open segment 2 in Shooting');
   await until(() => query('open-bundle')?.textContent?.startsWith('T2 ·'), 'Wrong take opened from segment');
-  await click('Image / Board');
+  await click('Draft');
+  const chooser=host.querySelector<HTMLSelectElement>('select[aria-label="Shooting model"]')!;
+  if(chooser.options.length<40)throw Error('Missing image models');
   await generate(4);
   await until(
     () => button('Use as Board') && button('Use as Reference') && button('Use as First Frame'),
     'Board output missing',
   );
+  await click('Use as next Ref');
+  await until(()=>button('Include all refs'),'Previous inputs not excluded');
+  await click('Video Ref');
+  await generate(5);
+  await click('Use as video guide');
+  await click('Image / Board');
   await click('Use as First Frame');
   await until(
     () => Array.from(host.querySelectorAll('select')).some((s) => s.value === 'take-4'),
@@ -278,8 +292,16 @@ async function run() {
   await until(() => !query('shooting-generate-btn')!.matches(':disabled'), 'Relink did not unlock generation');
   query('shooting-generate-btn')!.click();
   await until(() => host.innerText.includes('Test disk full'), 'Save failure was not shown');
-  if (submissions !== 4 || data.studio!.shootingTakes!.snapshots.length !== 4)
+  if (submissions !== 5 || data.studio!.shootingTakes!.snapshots.length !== 5)
     throw Error('Generation escaped failed pre-save');
+  failSave=false;
+  await until(()=>query('capture-to-ref-track-btn'),'Capture button missing');
+  query('capture-to-ref-track-btn')!.click();
+  await until(()=>host.querySelector('[data-testid="shooting-tab-image"][aria-selected="true"]')&&
+    host.querySelector('select[aria-label="Shooting model"] option:checked')?.parentElement?.getAttribute('label')?.startsWith('Image → Image'),
+    'Capture did not open an image reference model');
+  await until(()=>host.innerText.includes('Captured still'),'Missing captured source');
+  await click('Save project');
   root.unmount();
 }
 void run().then(

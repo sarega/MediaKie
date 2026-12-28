@@ -65,22 +65,29 @@ async function click(name: string) {
 }
 async function run() {
   localStorage.setItem('mediakie-background-preview', '0');
+  let logs:import('../src/types').GenerationLog[]=[];
+  let submitted:any;
   const render = (key: string) =>
     root.render(
       <div style={{ height: '100%' }} key={key}>
         <ProductionStudio
-          onGenerate={async () => {
-            throw Error('Unexpected generation');
+          onGenerate={async (prompt,_image,_video,params) => {
+            submitted=params;
+            const id=params.__layerRequestId;
+            data.assets.push({...data.assets[1],id:'voice-result',kind:'audio',name:'Voice',metadata:{duration:2.51},generationLogId:id});
+            logs=[{id,prompt,type:'audio',status:'success',settingsSnapshot:params,modelName:'ElevenLabs'} as any];
+            render('reload');
           }}
           active
           editOnly
           projectId="guide"
-          logs={[]}
+          logs={logs}
         />
       </div>,
     );
   render('first');
   await click('Shooting');
+  await click('Tracks');
   await click('Add at playhead');
   await until(() => query('active-references')?.textContent?.includes('Anna'), 'Anna missing on empty sequence');
   const tile = query('reference-region')!;
@@ -119,7 +126,7 @@ async function run() {
     }),
   );
   await until(() => count() === 2 && query('shooting-monitor')?.querySelector('video'), 'Video drop failed');
-  const details = query('shooting-inspector')!.querySelector('details')!;
+  const details = query('shooting-range') as HTMLDetailsElement;
   details.open = true;
   await until(() => details.textContent?.includes('Motion'), 'Range context missing');
   await click('Play timeline');
@@ -148,6 +155,51 @@ async function run() {
   await until(() => !oldButton?.isConnected, 'Reset');
   await click('Shooting');
   await until(() => count() === 3 && query('active-references')?.textContent?.includes('Anna'), 'Restore failed');
+  if(submitted)throw Error('Unexpected generation');
+  await click('Draft');
+  await click('Voice');
+  await until(()=>query('shooting-voice'),'Voice panel missing');
+  const field=(name:string)=>query('shooting-voice').querySelector<HTMLSelectElement>('[aria-label="'+name+'"]');
+  if(field('Speech model').options.length!==6||field('Voice').options.length<4)throw Error('Missing voices');
+  await click('Add still at playhead');
+  await click('Append still');
+  await until(()=>button('Go to still 2'),'Still not appended');
+  const script=field('Shooting script');
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(script,'สวัสดีครับ\nสวัสดีค่ะ');
+  script.dispatchEvent(new Event('input',{bubbles:true}));
+  await until(()=>field('Voice for line 2'),'Missing speaker');
+  field('Voice for line 2').value='EXAVITQu4vr4xnSDxMaL';
+  field('Voice for line 2').dispatchEvent(new Event('change',{bubbles:true}));
+  await new Promise(r=>setTimeout(r,50));
+  query('shooting-voice').querySelectorAll('button').forEach(b=>{if(b.textContent.startsWith('Generate speech'))b.click()});
+  await until(()=>field('Voice take')?.value==='voice-result','Voice missing');
+  const lines=JSON.parse(submitted.dialogue);
+  if(lines.length!==2||lines[0].voice===lines[1].voice||lines[1].text!=='สวัสดีค่ะ')throw Error('Wrong dialogue');
+  await click('Go to still 1');
+  if(field('Shooting script').value)throw Error('Script leaked into previous still');
+  await click('Go to still 2');
+  if(!field('Shooting script').value.includes('สวัสดีค่ะ'))throw Error('Script lost on shot switch');
+  await click('Go to still 1');
+  const place=Array.from(query('shooting-voice').querySelectorAll('button')).find(b=>b.textContent.startsWith('Place at 00'));
+  if(!place)throw Error('Missing original anchor');
+  place.click();
+  await until(()=>data.studio.sequence.shooting.tracks.some(t=>t.label==='Voice guide'),'Voice not saved');
+  const tracks=data.studio.sequence.shooting.tracks;
+  const boards=tracks.find(t=>t.label==='Animatic').regions;
+  const spoken=tracks.find(t=>t.label==='Voice guide').regions[0];
+  if(spoken.inFrame!==boards[1].inFrame||spoken.kind!=='media'||spoken.usage!=='preview'||boards[0].outFrame!==boards[1].inFrame)throw Error('Wrong guide timing');
+  await click('Use as audio Ref');
+  await until(()=>data.studio.sequence.shooting.tracks.some(t=>t.label==='Audio Ref'&&t.regions.some(r=>r.kind==='media'&&r.usage==='reference')),'Missing audio reference');
+  await click('Use still as video start frame →');
+  await until(()=>data.studio.sequence.shooting.directorState?.firstFrameAssetId==='a','Still not bound');
+  await click('Prompts');
+  const asset=host.querySelector<HTMLTextAreaElement>('[aria-label="Prompt asset"]')!;
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(asset,'Blue sunset over Bangkok');
+  asset.dispatchEvent(new Event('input',{bubbles:true}));
+  await click('Save prompt');
+  await until(()=>JSON.stringify(data.studio.promptAssets??[]).includes('Blue sunset over Bangkok'),'Prompt not saved');
+  await click('Use on Prompt Track');
+  await until(()=>host.querySelector('[data-testid="shooting-tab-timeline"][aria-selected="true"]'),'Prompt did not return to Final Video');
   root.unmount();
 }
 void run().then(
