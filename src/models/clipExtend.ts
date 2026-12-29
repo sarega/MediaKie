@@ -1,3 +1,4 @@
+import {generationRatioChoice} from './generationRatio';
 import type { GenerationLog } from '../types';
 import { SUPPORTED_MODELS } from '../types';
 import type { ProductionAsset, ProductionSequence, SequenceClip } from './assets';
@@ -208,7 +209,9 @@ export function buildExtendGenerationPayload(opts: ExtendRequestOptions): {
   };
   if (opts.firstFrameUrl) settings.first_frame_url = opts.firstFrameUrl;
   if (opts.bridgeToNext && opts.lastFrameUrl) settings.last_frame_url = opts.lastFrameUrl;
-  if (opts.ratio) settings.aspect_ratio = opts.ratio;
+  const model=SUPPORTED_MODELS.find(m=>m.id===modelId&&m.category==='image-to-video')??SUPPORTED_MODELS.find(m=>m.id===modelId);
+  const choice=generationRatioChoice(model?.params,opts.ratio,!!opts.firstFrameUrl);
+  if(choice)settings[choice.key]=choice.value;
   if (opts.resolution) settings.resolution = opts.resolution;
   if (modelId === 'happywan/video') {
     settings.reference_task_type = 'extend';

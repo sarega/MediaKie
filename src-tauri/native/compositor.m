@@ -827,12 +827,14 @@ AVPlayerItem *mkMixedItemWithConfig(NSArray *clips, NSArray *titles, double pict
 
     AVMutableVideoComposition *mix = [AVMutableVideoComposition videoComposition];
     mix.customVideoCompositorClass = MKCompositor.class;
-    CGSize renderSize = [ratio isEqual:@"9:16"] ? CGSizeMake(720, 1280) : [ratio isEqual:@"1:1"] ? CGSizeMake(720, 720) : CGSizeMake(1280, 720);
+    NSArray<NSString *> *parts = [ratio componentsSeparatedByString:@":"];
+    double ar = parts.count == 2 ? parts[0].doubleValue / parts[1].doubleValue : 16.0 / 9.0;
+    if (!isfinite(ar) || ar < 1.0 / 16.0 || ar > 16.0) ar = 16.0 / 9.0;
+    double w = ar >= 1.0 ? 720.0 * ar : 720.0, h = ar >= 1.0 ? 720.0 : 720.0 / ar;
     double qScale = [quality isEqualToString:@"quarter"] ? 0.25 : [quality isEqualToString:@"half"] ? 0.5 : 1.0;
-    if (qScale < 1.0) {
-        renderSize = CGSizeMake(fmax(64, 2 * llround(renderSize.width * qScale / 2.0)),
-                                fmax(64, 2 * llround(renderSize.height * qScale / 2.0)));
-    }
+    double factor = fmin(1.0, 1920.0 / fmax(w, h)) * qScale;
+    CGSize renderSize = CGSizeMake(fmax(2, 2 * llround(w * factor / 2.0)),
+                                   fmax(2, 2 * llround(h * factor / 2.0)));
     NSUInteger tileCount = 0;
     for (NSDictionary *clip in layers) tileCount = MAX(tileCount, [clip[@"style"][@"guideTiles"] unsignedIntegerValue]);
     if (tileCount > 1) {

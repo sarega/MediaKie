@@ -1,3 +1,4 @@
+import {previewDimensions,type ProjectRatio} from '../src/models/projectFormat';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { stat } from 'node:fs/promises';
@@ -18,8 +19,7 @@ export async function liveMatch(
   scale: number,
   signal: AbortSignal,
 ) {
-  const w = ratio === '9:16' || ratio === '1:1' ? 720 : 1280,
-    h = ratio === '9:16' ? 1280 : 720;
+  const {width:w,height:h}=previewDimensions(ratio as ProjectRatio,720);
   const stamps = [clipSourceTime(previous, clipDuration(previous, fps) - 1 / fps, fps), current.start];
   const meta = await Promise.all(
     paths.map(async (p) => {
@@ -94,8 +94,7 @@ export async function matchSeamManual(
   paths: string[],
   signal: AbortSignal,
 ): Promise<DetailedSeamMatch> {
-  const w = ratio === '9:16' || ratio === '1:1' ? 720 : 1280;
-  const h = ratio === '9:16' ? 1280 : 720;
+  const {width:w,height:h}=previewDimensions(ratio as ProjectRatio,720);
   const stamps = [
     Math.max(0, clipSourceTime(previous, Math.max(0, clipDuration(previous, fps) - 1 / fps), fps)),
     Math.max(0, current.start),

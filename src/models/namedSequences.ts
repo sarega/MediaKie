@@ -46,11 +46,11 @@ export function newSequence(studio: ProductionStudio, id: string, name: string):
   if (!name.trim() || !id || id === active.id || studio.savedSequences?.some((v) => v.id === id) || (studio.savedSequences?.length || 0) >= 99) {
     return studio;
   }
-  const { ratio, resolution, fps } = studio.sequence;
+  const { ratio, resolution, fps, frameSize } = studio.sequence;
   return {
     ...studio,
     activeSequence: { id, name: name.trim().slice(0, 200) },
-    sequence: { ...emptyStudio().sequence, binAssetIds: [], ratio, resolution, fps },
+    sequence: { ...emptyStudio().sequence, binAssetIds: [], ratio, resolution, fps, frameSize },
     savedSequences: [...(studio.savedSequences || []), { ...active, sequence: studio.sequence }],
   };
 }
@@ -246,7 +246,7 @@ export function assembleMasterCut(
     .map((id) => byId.get(id))
     .filter((e): e is StudioSequenceEntry => Boolean(e) && e.id !== MASTER_SEQUENCE_ID);
 
-  const { ratio, resolution, fps } = studio.sequence;
+  const { ratio, resolution, fps, frameSize } = studio.sequence;
   const clips: SequenceClip[] = [];
   const overlays: SequenceOverlay[] = [];
   const audio: SequenceAudio[] = [];
@@ -327,6 +327,7 @@ export function assembleMasterCut(
     ...emptyStudio().sequence,
     ratio,
     resolution,
+    frameSize,
     fps,
     clips,
     overlays,

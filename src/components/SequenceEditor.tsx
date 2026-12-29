@@ -1,3 +1,5 @@
+import {ProjectFormatControls} from './ProjectFormatControls';
+import {projectRatioLabel} from '../models/projectFormat';
 import {TimelineToolbarScroll,TimelineToolbarPopover} from './TimelineToolbar';
 import {MediaSourcePicker} from './MediaSourcePicker';
 import {libraryDateLabel, assetFilename as filename, inProject, matchesAsset, sortAssets} from '../models/librarySort';
@@ -50,7 +52,6 @@ import {inspectCadence,timelineRates} from '../models/timelineClock';
 import {PREVIEW_QUALITIES, normalizePreviewQuality, type PreviewQuality} from '../models/previewQuality';
 import {supportsDropFrame} from '../models/timebase';
 import {
-  SEQUENCE_RESOLUTIONS,
   approveAllPendingUpscales,
   approveClipUpscale,
   clipSourceShortSide,
@@ -60,7 +61,6 @@ import {
   planBatchUpscale,
   reapplyClipUpscale,
   resolutionLabel,
-  resolutionOptionLabel,
   revertClipUpscale,
   stageAssetUpscaleReview,
   stageClipUpscaleReview,
@@ -342,7 +342,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     setSelectedIds(externalSelection.ids);
     setInspectorOpen(true);
     setRightPanelMode('inspector');
-    setEditNotice(`Selected ${externalSelection.ids.length} clip${externalSelection.ids.length===1?'':'s'} below ${resolutionLabel(sequence.resolution)} for upscaling.`);
+    setEditNotice(`Selected ${externalSelection.ids.length} clip${externalSelection.ids.length===1?'':'s'} below ${(sequence.frameSize?sequence.frameSize.width+'×'+sequence.frameSize.height:resolutionLabel(sequence.resolution))} for upscaling.`);
   },[externalSelection?.nonce]);
   const startClipUpscale=async(clip:SequenceClip,asset:ProductionAsset,target:UpscaleTargetResolution)=>{
     if(!onGenerate||clip.locked||(asset.kind!=='video'&&asset.kind!=='image'))return;
@@ -3965,15 +3965,10 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         >
           <Sliders size={12} className="text-violet-300" />
           <span className="sr-only">Output · MP4 output · </span>
-          <span className="output-label font-mono text-[11px]">{sequence.resolution} · {sequence.fps} fps · {sequence.ratio}</span>
+          <span className="output-label font-mono text-[11px]">{sequence.frameSize?sequence.frameSize.width+'×'+sequence.frameSize.height:sequence.resolution} · {sequence.fps} fps · {projectRatioLabel(sequence.ratio)}</span>
         </button>
-        <div data-monitor-popup className={outputOpen ? 'production-output absolute right-0 top-full z-40 mt-1.5 grid w-72 gap-2.5 rounded-xl border border-neutral-700 bg-neutral-900 p-3 shadow-2xl' : 'hidden'}>
-          <label className="text-xs text-neutral-300">Aspect ratio <select className={`${field} mt-1 w-full`} value={sequence.ratio} onChange={e=>commit({...sequence,ratio:e.target.value as Sequence['ratio']})}>
-            {['16:9','9:16','1:1'].map(value=><option key={value}>{value}</option>)}
-          </select></label>
-          <label className="text-xs text-neutral-300">Resolution <select className={`${field} mt-1 w-full`} value={sequence.resolution} onChange={e=>commit({...sequence,resolution:e.target.value as Sequence['resolution']})}>
-            {SEQUENCE_RESOLUTIONS.map(value=><option key={value} value={value}>{resolutionOptionLabel(value)}</option>)}
-          </select></label>
+        <div data-monitor-popup className={outputOpen ? 'production-output absolute right-0 top-full z-40 mt-1.5 grid w-80 max-w-[94vw] max-h-[calc(100vh-100px)] overflow-y-auto gap-2.5 rounded-xl border border-neutral-700 bg-neutral-900 p-3 shadow-2xl' : 'hidden'}>
+          <ProjectFormatControls sequence={sequence} onChange={commit}/>
           <label className="text-xs text-neutral-300">FPS <select className={`${field} mt-1 w-full`} value={sequence.fps} onChange={e=>{
             const fps=Number(e.target.value) as Sequence['fps'];
             if(!sequence.shooting){commit({...sequence,fps});return;}
@@ -4426,7 +4421,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
             const hasKfAtPlayhead=targetKfs.some(k=>Math.abs(k.time-panTiming.relTime)<=0.5/sequence.fps);
             const prevTargetKf=[...targetKfs].reverse().find(k=>k.time<panTiming.relTime-0.5/sequence.fps);
             const nextTargetKf=targetKfs.find(k=>k.time>panTiming.relTime+0.5/sequence.fps);
-            const [rw,rh]=sequence.ratio==='9:16'?[9,16]:sequence.ratio==='1:1'?[1,1]:[16,9];
+            const [rw,rh]=sequence.ratio.split(':').map(Number);
             return <div
               className="relative flex h-full min-h-0 w-full items-center justify-center overflow-hidden bg-neutral-950"
               style={{containerType:'size'}}

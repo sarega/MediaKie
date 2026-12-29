@@ -1,3 +1,4 @@
+import {isProjectRatio,projectFormatError} from './projectFormat';
 import {validSound,routes,validateSoundSlots,soundSlots} from './audioEdit';
 import {emptyStudio,type SequenceAudio} from './assets';
 import {validAudioKeys,validVisual,validCurve} from './automation';
@@ -46,7 +47,7 @@ function validTakeStore(store: NonNullable<ProductionStudio['shootingTakes']>, a
       s.bundle !== undefined &&
       (!s.bundle ||
         !validTakeId(s.shotId) ||
-        !['16:9', '9:16', '1:1'].includes(s.bundle.ratio) ||
+        !isProjectRatio(s.bundle.ratio) ||
         (s.bundle.sharedAssetIds !== undefined &&
           (!Array.isArray(s.bundle.sharedAssetIds) || !s.bundle.sharedAssetIds.every(validTakeId))) ||
         !validPlan(s.bundle.plan, s.fps, assets, true) ||
@@ -170,7 +171,7 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
   if(s.shootingTakes!==undefined&&!validTakeStore(s.shootingTakes,assets))fail();
   const media=new Map(assets.map(a=>[a.id,a]));
   for (const q of [s.sequence,...(s.savedSequences||[]).map(v=>v.sequence)]) {
-  if (!q || !['16:9','9:16','1:1'].includes(q.ratio) || !['720p','1080p','1440p','2160p'].includes(q.resolution) || !(SUPPORTED_FPS as readonly number[]).includes(q.fps) || (q.dropFrame!==undefined&&typeof q.dropFrame!=='boolean') || !Array.isArray(q.clips) || !Array.isArray(q.audio) || q.clips.length > 2000 || q.audio.length > 600) fail();
+  if (!q || projectFormatError(q) || !(SUPPORTED_FPS as readonly number[]).includes(q.fps) || (q.dropFrame!==undefined&&typeof q.dropFrame!=='boolean') || !Array.isArray(q.clips) || !Array.isArray(q.audio) || q.clips.length > 2000 || q.audio.length > 600) fail();
   if(q.binAssetIds!==undefined&&(!Array.isArray(q.binAssetIds)||q.binAssetIds.some(id=>!text(id,200))||new Set(q.binAssetIds).size!==q.binAssetIds.length))fail();
   if(q.shooting!==undefined&&!validPlan(q.shooting,q.fps,assets))fail();
   for (const [clips, audio, overlay] of [[q.clips,false,false],[q.audio,true,false],[(q.overlays||[]),false,true]] as const) {

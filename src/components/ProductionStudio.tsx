@@ -835,9 +835,9 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
       <div className="w-full max-w-md space-y-3 rounded-2xl border border-amber-500/40 bg-neutral-900 p-4 text-xs shadow-2xl">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <h3 className="text-sm font-semibold text-amber-200">Clips below {resolutionLabel(studio.sequence.resolution)} detected</h3>
+            <h3 className="text-sm font-semibold text-amber-200">Clips below {(studio.sequence.frameSize?studio.sequence.frameSize.width+'×'+studio.sequence.frameSize.height:resolutionLabel(studio.sequence.resolution))} detected</h3>
             <p className="mt-1 text-neutral-300">
-              {lowResPrompt.items.length} clip{lowResPrompt.items.length===1?' is':'s are'} lower than your {resolutionLabel(studio.sequence.resolution)} export target. Upscale and approve them first, or export keeping their original resolution?
+              {lowResPrompt.items.length} clip{lowResPrompt.items.length===1?' is':'s are'} lower than your {(studio.sequence.frameSize?studio.sequence.frameSize.width+'×'+studio.sequence.frameSize.height:resolutionLabel(studio.sequence.resolution))} export target. Upscale and approve them first, or export keeping their original resolution?
             </p>
           </div>
         </div>

@@ -1,3 +1,4 @@
+import {previewDimensions,type ProjectRatio} from './projectFormat';
 // P5: Adaptive Preview Resolution (Auto / Full / Half / Quarter) & Directional Prefetch.
 // Applies strictly to Preview; Export always renders at the sequence's full target resolution.
 
@@ -15,15 +16,11 @@ export function previewScaleForQuality(quality: ConcretePreviewQuality): number 
 }
 
 export function previewRenderDimensions(
-  ratio: '16:9' | '9:16' | '1:1',
+  ratio: ProjectRatio,
   quality: ConcretePreviewQuality,
   baseHeight = 720,
 ): { width: number; height: number } {
-  const scale = previewScaleForQuality(quality);
-  const baseW = ratio === '16:9' ? Math.round((baseHeight * 16) / 9) : baseHeight;
-  const baseH = ratio === '9:16' ? Math.round((baseHeight * 16) / 9) : baseHeight;
-  const even = (n: number) => Math.max(64, Math.round(n / 2) * 2);
-  return { width: even(baseW * scale), height: even(baseH * scale) };
+  return previewDimensions(ratio,baseHeight,previewScaleForQuality(quality));
 }
 
 // Hysteresis controller prevents resolution oscillation when frame times hover

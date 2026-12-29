@@ -1,3 +1,5 @@
+import {generationRatioChoice,generationRatioParam} from './generationRatio';
+import {projectDimensions} from './projectFormat';
 import {gapFrameKeys} from './gapFrameBinding';
 import {compSequence, placeFreeVideo} from './takeStack';
 import {shotSequence} from './soundPlan';
@@ -29,7 +31,7 @@ export interface TimelineVideoRef {
 }
 
 export interface TimelineGenJob {
-  framePair?: { sequenceId: string; fps: number; ratio: string };
+  framePair?: { sequenceId: string; fps: number; ratio: string; frameSize?: string };
   adjacent?: import('./adjacentShot').AdjacentTarget;
   insertedId?: string;
   requestId: string;
@@ -517,10 +519,10 @@ export function buildTimelineGenInput(
     }
   }
 
-  const ratioParam = model.params?.find(p => p.key === 'aspect_ratio' || p.key === 'aspectRatio');
+  const ratioParam = generationRatioParam(model.params);
   if (ratioParam && opts.aspectRatio) {
-    const opt = ratioParam.options?.find(o => String(o.value) === opts.aspectRatio);
-    if (opt) params[ratioParam.key] = opt.value;
+    const choice=generationRatioChoice(model.params,opts.aspectRatio,true,cleanExtra[ratioParam.key]);
+    if(choice)params[choice.key]=choice.value;
   }
 
   const audioParam = model.params?.find(p => /^(audio|generate_audio|generate_audio_switch|sound|keep_original_sound)$/.test(p.key));
@@ -531,7 +533,7 @@ export function buildTimelineGenInput(
 
   if (model.id === 'veo-3.1') {
     params.model = 'veo3_lite';
-    params.aspectRatio = opts.aspectRatio || params.aspectRatio || '16:9';
+    params.aspectRatio = params.aspectRatio || '16:9';
     params.duration = mode === 'ref-images' ? '8' : String(params.duration || '8');
     if (mode === 'ref-images') {
       params.generationType = 'REFERENCE_2_VIDEO';
@@ -551,9 +553,6 @@ export function buildTimelineGenInput(
     const isFrameMode = mode === 'start-frame' || mode === 'fill-gap';
     if (model.id.startsWith('happywan/')) {
       params.reference_task_type = isFrameMode ? 'auto' : 'reference';
-      if (opts.aspectRatio && ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16', 'adaptive'].includes(opts.aspectRatio)) {
-        params.aspect_ratio = opts.aspectRatio;
-      }
     }
     if (isFrameMode) {
       if (opts.startFrameUrl) params.first_frame_url = opts.startFrameUrl;
@@ -635,7 +634,7 @@ export function placeFramePair(
 ) {
   const context = job.framePair;
   if (job.mode !== 'start-end' || !context || context.sequenceId !== sequenceId ||
-    context.fps !== q.fps || context.ratio !== q.ratio)
+    context.fps !== q.fps || context.ratio !== q.ratio || (context.frameSize!==undefined&&context.frameSize!==JSON.stringify(projectDimensions(q))))
     throw Error('Sequence, frame rate or aspect ratio changed. Review this result in the original sequence.');
   if (q.trackStates?.[target]?.locked) throw Error(target + ' is locked. Choose a free track.');
   const duration = asset.metadata.duration;

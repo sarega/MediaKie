@@ -1,3 +1,4 @@
+import {generationRatioChoice} from '../models/generationRatio';
 import { referenceFrameKey } from '../models/gapFrameBinding';
 import React, { useMemo, useState } from 'react';
 import { ImagePlus } from 'lucide-react';
@@ -25,7 +26,8 @@ function settings(model: RegistryModel, ratio: ProductionSequence['ratio'], url:
       .filter((p) => p.type !== 'file' && p.defaultValue !== undefined)
       .map((p) => [p.key, p.defaultValue]),
   );
-  return { ...fields, aspect_ratio: ratio, ...boardInputs(model, [url]) };
+  const choice=generationRatioChoice(model.params,ratio,true);
+  return { ...fields, ...(choice?{[choice.key]:choice.value}:{}), ...boardInputs(model, [url]) };
 }
 
 export function EarlierImage({

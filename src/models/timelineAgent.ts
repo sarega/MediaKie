@@ -187,7 +187,7 @@ export function applyAgentPlan(
         summaries.push(`Ripple trimmed ${action.edge} (${res.trimmedSec.toFixed(2)}s)`);
       }
     } else if (action.type === 'audit_low_res') {
-      const lowRes = findLowResolutionClips({ ...working, resolution: action.targetResolution }, assets);
+      const lowRes = findLowResolutionClips(working, assets, action.targetResolution);
       if (!lowRes.length) {
         auditNotes.push(`All clips meet ${action.targetResolution} target resolution.`);
       } else {

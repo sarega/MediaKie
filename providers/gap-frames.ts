@@ -1,3 +1,4 @@
+import {projectDimensions,previewDimensions,projectFormatError} from '../src/models/projectFormat';
 import {frameFilter} from './frame-geometry';
 import {extraLanes,validVisual} from '../src/models/automation';
 import type {SequenceClip} from '../src/models/assets';
@@ -8,16 +9,13 @@ import {clipColorFfmpegFilter} from '../src/models/colorPresets';
 import {matchSize} from './sequence-match';
 
 const run=promisify(execFile);
-const even=(v:number)=>2*Math.round(v/2);
 
 export async function renderGapFrame(binary:string,source:string,f:GapFrame,gray=false,signal?:AbortSignal){
   const image=/\.(png|jpe?g|webp|gif|avif|bmp|tiff?)$/i.test(source);
   if(!image&&!/\.(mp4|m4v|mov|mkv|webm|avi)$/i.test(source))throw Error('Unsupported gap frame source.');
   if(![f.time,f.scale,f.x,f.y].every(Number.isFinite)||f.time<0||f.time>14400||f.scale<.25||f.scale>3||
-     Math.abs(f.x)>110||Math.abs(f.y)>110||!['16:9','9:16','1:1'].includes(f.ratio)||
-     !['720p','1080p','1440p','2160p'].includes(f.resolution))throw Error('Invalid gap frame transform.');
-  const short=gray?360:parseInt(f.resolution);
-  const w=f.ratio==='16:9'?even(short*16/9):short,h=f.ratio==='9:16'?even(short*16/9):short;
+     Math.abs(f.x)>110||Math.abs(f.y)>110||projectFormatError(f))throw Error('Invalid gap frame transform.');
+  const {width:w,height:h}=gray?previewDimensions(f.ratio,360):projectDimensions(f);
   const transform:SequenceClip={id:'frame',assetId:'frame',start:0,end:1,volume:1,scale:f.scale,x:f.x,y:f.y,
     flipX:!!f.flipX,flipY:!!f.flipY,...Object.fromEntries(extraLanes.map(k=>[k,f[k]]))};
   if(!validVisual(transform))throw Error('Invalid frame geometry.');

@@ -1,3 +1,4 @@
+import {generationRatioChoice} from './generationRatio';
 import {boardCapability,boardInputs,boardModels,type BoardSettings} from './shootingImages';
 // B1: Shooting Mode Provider Capability Matrix & Golden Payload Verifier.
 // Matches docs/SHOOTING_MODELS.md. Every limit is enforced explicitly (never silent truncation).
@@ -443,10 +444,11 @@ export function buildShootingSubmitParams(params: {
     }
   }
 
-  // Aspect ratio
-  if (payload.aspect_ratio !== undefined && paramByKey.has('aspect_ratio')) {
-    const matched = matchOption('aspect_ratio', payload.aspect_ratio);
-    if (matched !== undefined) out.aspect_ratio = matched;
+  // Aspect ratio is constrained to this exact workflow's registry choices.
+  if (typeof payload.aspect_ratio==='string') {
+    const reference=!!payload.first_frame_url||['image_input','reference_image_urls','reference_video_urls'].some(k=>Array.isArray(payload[k])&&(payload[k] as unknown[]).length>0);
+    const choice=generationRatioChoice(modelParams,payload.aspect_ratio,reference);
+    if(choice)out[choice.key]=choice.value;
   }
 
   // Duration

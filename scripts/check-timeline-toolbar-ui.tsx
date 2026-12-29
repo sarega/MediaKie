@@ -91,5 +91,26 @@ function noWrap(){
   press('Editing').click();
   await until(()=>press('Editing').getAttribute('aria-pressed')==='true','Editing did not return');
   width(1120);await tick();await tick();noWrap();
+  // Advanced Format must remain hidden by default on the narrow editor.
+  const output=document.querySelector<HTMLButtonElement>('button[title="Output format (Aspect ratio, Resolution, FPS)"]')!;
+  output.click();await tick();
+  const popupFormat=el('.production-output');
+  const ratioSelect=popupFormat.querySelector<HTMLSelectElement>('select')!;
+  check(ratioSelect.options.length===4&&ratioSelect.value==='16:9','Basic project formats or default changed');
+  check(!popupFormat.querySelector('[aria-label="Frame width"]'),'Advanced fields leaked into default menu');
+  const advanced=[...popupFormat.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent?.startsWith('Advanced'))!;
+  advanced.click();await tick();
+  const setNumber=async(label:string,value:string)=>{
+    const input=popupFormat.querySelector<HTMLInputElement>('[aria-label="'+label+'"]')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,value);
+    input.dispatchEvent(new Event('input',{bubbles:true}));await tick();
+  };
+  await setNumber('Frame width','5760');await setNumber('Frame height','1080');
+  const apply=[...popupFormat.querySelectorAll<HTMLButtonElement>('button')].filter(b=>b.textContent==='Apply').at(-1)!;
+  apply.click();
+  await until(()=>popupFormat.textContent?.includes('5760 × 1080 px'),'Exact panorama dimensions not displayed');
+  await until(()=>data.studio.sequence.frameSize?.width===5760,'Exact panorama not persisted');
+  check(data.studio.sequence.ratio==='16:3','Wrong panorama ratio');
+  output.click();await tick();noWrap();
   document.body.textContent='TIMELINE_TOOLBAR_PASS';
 })().catch(e=>{document.body.textContent='TIMELINE_TOOLBAR_FAIL '+(e?.stack||e);});

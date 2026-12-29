@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.65.1`
+Current version: `2.66.0`
 
 ## What is included
 
@@ -130,6 +130,13 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.66.0 — 2026-12-29
+
+- Project Format keeps 16:9 as default and includes 4:3, 9:16 and 1:1. Advanced adds cinema, portrait, event panorama and DCI raster presets, plus custom ratios and exact pixel sizes.
+- Exact even-pixel rasters up to 16,384 pixels per side / 33.55 MP are saved with each sequence and used for exports and captured edited frames; native and rendered previews preserve the shape while limiting preview size. DCI presets are raster dimensions, not certified DCP delivery.
+- Project and AI generation ratios remain independent: supported model choices, reference-adaptive modes and valid defaults are selected from the registry, with a generation-specific override in Timeline Generation. No paid generation tests.
+- Added project-format, timeline toolbar, exact FFmpeg render and frame-capture regressions.
 
 ### 2.65.1 — 2026-12-29
 

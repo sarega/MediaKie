@@ -1,3 +1,5 @@
+import {generationRatioParam,generationRatioChoice} from '../models/generationRatio';
+import {projectDimensions,projectRatioLabel} from '../models/projectFormat';
 import { StartEndFrames, type FramePair } from './StartEndFrames';
 import { occupied } from '../models/takeStack';
 import { adjacentAnchor, adjacentPlan, assertAdjacentTarget, type AdjacentTarget, type ShotSide } from '../models/adjacentShot';
@@ -216,12 +218,14 @@ export function TimelineGeneratePanel({
   const [duration, setDuration] = useState<string>('5');
   const [audioEnabled, setAudioEnabled] = useState(true);
   const [extraParams, setExtraParams] = useState<Record<string, any>>({});
+  const ratioParam=generationRatioParam(model?.params);
+  const ratioChoice=generationRatioChoice(model?.params,sequence.ratio,true,ratioParam?extraParams[ratioParam.key]:undefined);
   const [showModelParams, setShowModelParams] = useState(false);
   const [showPayloadJson, setShowPayloadJson] = useState(false);
 
   const extraModelParams = useMemo(() => {
     const handled = new Set([
-      'resolution', 'quality', 'duration', 'aspect_ratio', 'aspectRatio',
+      'resolution', 'quality', 'duration', 'aspect_ratio', 'aspectRatio', 'ratio', 'image_size',
       'audio', 'generate_audio', 'generate_audio_switch', 'sound', 'keep_original_sound',
       'reference_task_type', 'return_last_frame', 'nsfw_checker', 'enable_safety_checker',
       'watermark', 'model', 'generationType', 'generation_type',
@@ -593,7 +597,7 @@ export function TimelineGeneratePanel({
         anchorTime: mode === 'fill-gap' ? gapResolved.gapStart : anchorTime,
         targetTrack: side ? 'V1' : targetTrack,
         ...(side ? {adjacent:target} : {}),
-        ...(pairMode ? { framePair: { sequenceId, fps: sequence.fps, ratio: sequence.ratio } } : {}),
+        ...(pairMode ? { framePair: { sequenceId, fps: sequence.fps, ratio: sequence.ratio, frameSize:JSON.stringify(projectDimensions(sequence)) } } : {}),
         mode: isRealGap ? 'fill-gap' : effectiveGenMode,
         modelId: model.logicalId,
         modelName: model.name,
@@ -1405,6 +1409,16 @@ export function TimelineGeneratePanel({
         )}
       </div>
 
+      {ratioParam&&ratioChoice&&<label className="block space-y-1 text-xs text-neutral-300">
+        <span>Generation aspect ratio</span>
+        <select className={field+' w-full'} value={extraParams[ratioParam.key]===undefined?'__project':String(extraParams[ratioParam.key])} onChange={e=>setExtraParams(prev=>{
+          const next={...prev};if(e.target.value==='__project')delete next[ratioParam.key];else next[ratioParam.key]=e.target.value;return next;
+        })}>
+          <option value="__project">Match project · {String(ratioChoice.value)}</option>
+          {ratioParam.options?.map(o=><option key={String(o.value)} value={String(o.value)}>{o.label||String(o.value)}</option>)}
+        </select>
+        {!ratioChoice.matchesProject&&<span className="block text-[10px] text-amber-200">Project {projectRatioLabel(sequence.ratio)} · Model {String(ratioChoice.value)||'default'}. Generated footage will be fitted to the project.</span>}
+      </label>}
       {model && supportsAudioToggle(model) && (
         <div className="flex items-center justify-between text-[11px] text-neutral-300">
           <span>Generate audio</span>

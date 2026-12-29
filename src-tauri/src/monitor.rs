@@ -48,6 +48,17 @@ fn valid_fps(fps: f64) -> bool {
         .any(|r| (fps - r).abs() < 0.02)
 }
 
+fn valid_project_ratio(ratio: &str) -> bool {
+    let Some((w, h)) = ratio.split_once(':') else { return false; };
+    if [w, h].iter().any(|v| v.is_empty() || v.len() > 7 || !v.bytes().all(|b| b.is_ascii_digit())) {
+        return false;
+    }
+    match (w.parse::<u32>(), h.parse::<u32>()) {
+        (Ok(w), Ok(h)) if w > 0 && h > 0 => w <= h.saturating_mul(16) && h <= w.saturating_mul(16),
+        _ => false
+    }
+}
+
 fn validate_style(style: &Value) -> Result<(), String> {
     if style.get("guide").is_some_and(|v| !v.is_boolean()) {
         return Err("Invalid guide flag".into());
@@ -56,7 +67,7 @@ fn validate_style(style: &Value) -> Result<(), String> {
         return Err("Invalid image flag".into());
     }
     if !style["fps"].as_f64().is_some_and(valid_fps)
-        || !matches!(style["ratio"].as_str(), Some("16:9" | "9:16" | "1:1"))
+        || !style["ratio"].as_str().is_some_and(valid_project_ratio)
         || ["audio", "flipX", "flipY"]
             .iter()
             .any(|k| !style[*k].is_boolean())
@@ -362,6 +373,9 @@ pub fn monitor(
     };
     match op.as_str() {
         "open" => {
+            if let Some(ratio) = message.get("ratio") {
+                if !ratio.as_str().is_some_and(valid_project_ratio) { return Err("Invalid project ratio".into()); }
+            }
             if let Some(q) = message.get("quality") {
                 if !matches!(q.as_str(), Some("auto" | "full" | "half" | "quarter")) {
                     return Err("Invalid preview quality".into());
@@ -567,6 +581,11 @@ pub fn monitor(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn validates_project_ratios() {
+        for valid in ["16:9", "4:3", "239:100", "16:3", "1024:429"] { assert!(super::valid_project_ratio(valid)); }
+        for invalid in ["0:1", "1:0", "17:1", "9:16:1", "NaN:1", "-1:1"] { assert!(!super::valid_project_ratio(invalid)); }
+    }
     use super::media;
     use std::{
         fs,

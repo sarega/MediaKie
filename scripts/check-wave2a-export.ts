@@ -158,6 +158,21 @@ try {
   assert.ok(pixFmtOut.includes('prores') && pixFmtOut.includes('yuv422p10le'), `Expected prores yuv422p10le, got: ${pixFmtOut}`);
   console.log(`Wave2A: ProRes LT export with overlay preserved 10-bit 4:2:2 (${pixFmtOut.trim()}) passed.`);
 
+  // Exact custom raster must survive the actual FFmpeg export pipeline (not just UI state).
+  data.studio.sequence={...data.studio.sequence,ratio:'15:4',frameSize:{width:960,height:256}};
+  const custom=await callExp('POST','export',{revision:data.revision,profile:'standard',hardware:false});
+  assert.equal(custom.status,202,JSON.stringify(custom.body));
+  let customJob:any;
+  for(let i=0;i<300;i++){
+    customJob=(await callExp('GET','export/:jobId',{},custom.body.id)).body;
+    if(customJob.status!=='rendering')break;
+    await new Promise(r=>setTimeout(r,50));
+  }
+  assert.equal(customJob.status,'completed',customJob.error);
+  const {stdout:customSize}=await run(ffprobe,['-v','error','-select_streams','v:0','-show_entries','stream=width,height','-of','csv=p=0',path.join(libDir,path.basename(customJob.url))]);
+  assert.equal(customSize.trim(),'960,256');
+  console.log('Exact panorama raster export preserved 960 × 256.');
+
   // 5. Thai Content-Disposition RFC 5987 header safety
   const thaiFilename = 'ฉากที่ 1 วิดีโอ.mp4';
   const asciiFallback = thaiFilename.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_') || 'download';

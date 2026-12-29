@@ -33,6 +33,9 @@ try{
  assert((await sample({...zoom,x:12.5}))[5]>230,'missing pan');
  const png=(await renderGapFrame(binary,url,zoom)).buffer;
  assert.equal(png.readUInt32BE(16),1920);
+ const panorama=await renderGapFrame(binary,url,{...frame,ratio:'15:4',frameSize:{width:960,height:256}});
+ assert.equal(panorama.buffer.readUInt32BE(16),960);
+ assert.equal(panorama.buffer.readUInt32BE(20),256);
  const chart=join(dir,'chart.png');
  execFileSync(binary,['-v','error','-f','lavfi','-i','testsrc2=size=640x360','-frames:v','1',chart]);
  const chartFrame=async(scale:number,x:number,y:number)=>(await renderGapFrame(binary,chart,{...frame,time:0,scale,x,y},true)).buffer;

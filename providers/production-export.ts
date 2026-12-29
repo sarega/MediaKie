@@ -1,3 +1,4 @@
+import {projectDimensions,previewDimensions} from '../src/models/projectFormat';
 import {frameFilter} from './frame-geometry';
 import {geometryRecipe,needsGeometry} from '../src/models/geometry';
 import {macVoices,renderSound} from './session-sound';
@@ -303,7 +304,8 @@ export function installProductionExport(app:Express,d:Dependencies) {
   }));
   const render = async (job:ExportJob,saved:Awaited<ReturnType<typeof snapshot>>,temporary:string) => {
     const {studio,assets,files,fingerprints}=saved;const q=studio.sequence;const videoDuration=sequenceDuration(q.clips,q.fps);const total=timelineTotalDuration(q);
-    const size=job.previewKey?(d.scratch&&process.platform==='darwin'?720:360):q.resolution==='2160p'?2160:q.resolution==='1440p'?1440:q.resolution==='1080p'?1080:720;const [width,height]=q.ratio==='9:16'?[size,Math.round(size*16/9)]:q.ratio==='1:1'?[size,size]:[Math.round(size*16/9),size];
+    const size=d.scratch&&process.platform==='darwin'?720:360;
+    const {width,height}=job.previewKey?previewDimensions(q.ratio,size):projectDimensions(q);
     const even=(n:number)=>Math.round(n/2)*2;
     const ffmpeg=await binary('ffmpeg');const ffprobe=await binary('ffprobe');const options={signal:job.controller.signal,timeout:30*60*1000,maxBuffer:2*1024*1024};
     let scriptNumber=0;
@@ -462,7 +464,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
     const frame=async(index:number,tail:boolean,scale=1)=>{
       const clip=q.clips[index], file=files.get(clip.assetId)!;
       const time=tail?clipSourceTime(clip,clipDuration(clip,q.fps)-1/q.fps,q.fps):clip.start;
-      const w=even(width*720/size),h=even(height*720/size);
+      const {width:w,height:h}=previewDimensions(q.ratio,720);
       const filter=canvas(w,h)+flips(clip)+zoom(scale,w,h)+`,scale=${matchSize}:${matchSize},format=gray`;
       return (await run(ffmpeg,['-v','error','-ss',String(time),'-protocol_whitelist','file,pipe','-i',file,'-map','0:v:0','-frames:v','1','-vf',filter,'-f','rawvideo','pipe:1'],{...options,encoding:'buffer',timeout:15000})).stdout;
     };

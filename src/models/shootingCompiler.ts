@@ -1,3 +1,4 @@
+import type {ProjectRatio} from './projectFormat';
 import {boardSlots,type BoardSettings} from './shootingImages';
 // B2: Deterministic Shooting Plan Compiler (ResolvedContext -> GenerationPlan).
 // Pure function: zero LLM calls, zero silent media drops, explicit manifest & warnings.
@@ -84,7 +85,7 @@ export interface CompileShootingInput {
   plan: ShootingPlan;
   assets: ProductionAsset[];
   sequenceId: string;
-  ratio: '16:9' | '9:16' | '1:1';
+  ratio: ProjectRatio;
   resolution: string;
   requestRange: [number, number];
   modelId: string;

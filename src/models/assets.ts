@@ -1,3 +1,4 @@
+import type {ProjectRatio,FrameSize} from './projectFormat';
 import type {Axis,Curve,ExtraLane,Point} from './automation';
 import {referenceIds, type ShootingPlan} from './shooting';
 import {contentIds, sessionAssetIds, type SceneSession, type ShotBundle, type AudioCue, type Department} from './productionSession';
@@ -160,7 +161,7 @@ export interface SequenceAudio extends SequenceClip {
   /** Resolved stem only. Keeps sub-frame audio boundaries and original mix bus. */
   audioPart?:{clipId:string; department:Department; ownerTrack?:string; embedded?:boolean};
   offset: number; muted: boolean; track?: number; eqPreset?: AudioEqPreset;}
-export type ProductionSequence = {session?:SceneSession; binAssetIds?:string[]; shooting?: ShootingPlan; clips: SequenceClip[]; audio: SequenceAudio[]; overlays?: SequenceOverlay[]; titles?: SequenceTitle[]; adjustments?: SequenceAdjustmentLayer[]; audioMix?: SequenceAudioMix; ratio: '16:9'|'9:16'|'1:1'; resolution: SequenceResolution; fps: SequenceFps; dropFrame?: boolean; markers?: TimelineMarker[]; audioTrackCount?: number; overlayTrackCount?: number; underlayTrackCount?: number; trackStates?: Record<string, TrackState>;};
+export type ProductionSequence = {session?:SceneSession; binAssetIds?:string[]; shooting?: ShootingPlan; clips: SequenceClip[]; audio: SequenceAudio[]; overlays?: SequenceOverlay[]; titles?: SequenceTitle[]; adjustments?: SequenceAdjustmentLayer[]; audioMix?: SequenceAudioMix; ratio: ProjectRatio; frameSize?: FrameSize; resolution: SequenceResolution; fps: SequenceFps; dropFrame?: boolean; markers?: TimelineMarker[]; audioTrackCount?: number; overlayTrackCount?: number; underlayTrackCount?: number; trackStates?: Record<string, TrackState>;};
 export interface NamedSequence {id: string; name: string; sequence: ProductionSequence;}
 export interface ProductionStudio {
   pendingGapFills?: import('./gapPlacement').GapTarget[];

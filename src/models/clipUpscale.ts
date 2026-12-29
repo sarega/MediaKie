@@ -1,3 +1,4 @@
+import {projectDimensions} from './projectFormat';
 // Non-destructive per-clip AI Upscale, Review, Approve/Replace, Rollback, and Export resolution checks.
 import type {
   ClipUpscaleInfo,
@@ -65,9 +66,10 @@ export interface LowResClipEntry {
 export function findLowResolutionClips(
   sequence: ProductionSequence,
   assets: ProductionAsset[],
-  targetRes: SequenceResolution = sequence.resolution,
+  targetRes?: SequenceResolution,
 ): LowResClipEntry[] {
-  const targetHeight = resolutionHeight(targetRes);
+  const dim=projectDimensions(sequence);
+  const targetHeight=targetRes?resolutionHeight(targetRes):Math.min(dim.width,dim.height);
   const threshold = Math.round(targetHeight * 0.92);
   const byId = new Map(assets.map((a) => [a.id, a]));
   const low: LowResClipEntry[] = [];
