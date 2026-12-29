@@ -14,22 +14,30 @@ const button = 'rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 te
 const dialogStyle = 'fixed inset-0 m-auto flex max-h-[90dvh] w-[calc(100%-24px)] max-w-3xl flex-col overflow-hidden rounded-xl border border-neutral-700 bg-neutral-950 p-4 text-neutral-100 shadow-2xl backdrop:bg-black/80';
 export type VideoFrameSource = {url: string; time: number};
 
-export function MediaSourcePicker({projectId, title, kind = 'image', initialVideo, onChoose, onClose, multiple=false, maxSelection=Infinity, excludedUrls=[], onChooseMany}: {
+type PickerProps = {
   projectId: string | null; title: string; kind?: AssetKind|'timeline'; initialVideo?: VideoFrameSource;
   onChoose: (url:string, asset?:ProductionAsset) => void; onClose: () => void;
   multiple?:boolean; maxSelection?:number; excludedUrls?:string[]; onChooseMany?:(urls:string[])=>void;
-}) {
+};
+
+export function MediaSourcePicker(props: PickerProps) {
+  // A changed project (or input type) must not reuse the previous selection or frame.
+  return <React.Fragment key={JSON.stringify([props.projectId, props.kind])}><MediaPicker {...props} /></React.Fragment>;
+}
+
+function MediaPicker({projectId, title, kind = 'image', initialVideo, onChoose, onClose, multiple=false, maxSelection=Infinity, excludedUrls=[], onChooseMany}: PickerProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const [assets, setAssets] = useState<ProductionAsset[]>([]);
   const [shared,setShared]=useState<SharedAsset[]>([]);
-  const revision=useLibraryRevision();
+
   const [sort,setSort]=useState<'newest'|'oldest'|'filename'>('newest');
   const [media,setMedia]=useState<'all'|'image'|'video'|'audio'>('all');
   const [previewId,setPreviewId]=useState('');
   const grid=useRef<HTMLDivElement>(null);
   const lastPreview=useRef<HTMLButtonElement>(null);
-  const [scope,setScope]=useState<'all'|'project'>('all');
+  const [scope,setScope]=useState<'project'|'all'>('project');
+  const revision=useLibraryRevision(scope==='project'?projectId??undefined:undefined);
   const [attaching,setAttaching]=useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -53,28 +61,50 @@ export function MediaSourcePicker({projectId, title, kind = 'image', initialVide
     const compatible=(a:ProductionAsset)=>kind==='timeline'?a.kind!=='archive':a.kind===kind||kind==='image'&&a.kind==='video';
     if (!projectId) {setLoading(false);return;}
     setError('');
-    fetch(`/api/projects/${encodeURIComponent(projectId)}/production`, {signal: controller.signal})
-      .then(async response => {const body = await response.json(); if (!response.ok) throw new Error(body.error || 'Unable to load library'); return body as ProductionLibrary;})
-      .then(async data => {
-        if(controller.signal.aborted)return;
-        const local=data.assets.filter(compatible);
-        setAssets(local);
+    setLoading(true);
+    const load=async()=>{
+      const response=await fetch(`/api/projects/${encodeURIComponent(projectId)}/production`, {signal:controller.signal});
+      const body=await response.json();
+      if(!response.ok)throw new Error(body.error || 'Unable to load library');
+      if(controller.signal.aborted)return;
+      const local=(body as ProductionLibrary).assets.filter(compatible);
+      let others: SharedAsset[]=[];
+      if(scope==='all'){
         const localIds=new Set(local.map(a=>a.globalAssetId||a.id));
         try {
-          const response=await fetch('/api/shared-library',{signal:controller.signal});const catalog:SharedLibrary=await response.json();
+          const response=await fetch('/api/shared-library',{signal:controller.signal});
+          const catalog:SharedLibrary=await response.json();
           if(!response.ok)throw new Error('Unable to load shared library');
-          if(!controller.signal.aborted){
-            const others=catalog.assets.filter(a=>a.available&&compatible(a)&&!inProject(a,projectId,localIds));
-            setShared(others);
-            const visible=new Set([...local,...others].map(a=>a.url));
-            setSelected(current=>current.filter(url=>url.startsWith('data:')||visible.has(url)));
-          }
-        }catch(error:any){if(!controller.signal.aborted){setShared([]);setError(error.message+ui('; current project files are still available.'));}}
-      })
-      .catch(e => {if (!controller.signal.aborted) setError(e.message);})
-      .finally(() => {if (!controller.signal.aborted) setLoading(false);});
+          others=catalog.assets.filter(a=>a.available&&compatible(a)&&!inProject(a,projectId,localIds));
+        }catch(error:any){
+          if(!controller.signal.aborted)setError(error.message+ui('; current project files are still available.'));
+        }
+      }
+      if(controller.signal.aborted)return;
+      setAssets(local);
+      setShared(others);
+      const visible=new Set([...local,...others].map(a=>a.url));
+      setSelected(current=>current.filter(url=>url.startsWith('data:')||visible.has(url)));
+    };
+    load().catch(error=>{
+      if(controller.signal.aborted)return;
+      setAssets([]);
+      setShared([]);
+      setSelected([]);
+      setError(error.message);
+    }).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
     return () => controller.abort();
-  }, [projectId,kind,revision]);
+  }, [projectId,kind,revision,scope]);
+  const changeScope=(next:typeof scope)=>{
+    if(next===scope||attaching)return;
+    setPreviewId('');
+    if(next==='project'){
+      const localUrls=new Set(assets.map(a=>a.url));
+      setSelected(current=>current.filter(url=>localUrls.has(url)));
+      setShared([]);
+    }
+    setScope(next);
+  };
   const chooseUrls=async(urls:string[])=>{
     if(attaching||!projectId)return;
     const masters=shared.filter(a=>urls.includes(a.url));
@@ -88,13 +118,14 @@ export function MediaSourcePicker({projectId, title, kind = 'image', initialVide
       const chosen=urls.map(url=>mapping.has(url)?mapping.get(url):url);
       if(chosen.some(v=>!v))throw new Error('Attached media could not be resolved');
       notifyLibraryChanged(projectId);
+      if(!dialog.current?.open)return;
       if(multiple)onChooseMany?.(chosen as string[]);else onChoose(chosen[0]!);
     }catch(error:any){setError(error.message);}finally{setAttaching(false);}
   };
   const choices=React.useMemo(()=>sortAssets((scope==='project'?assets:[...assets,...shared]).filter(
     asset=>(media==='all'||asset.kind===media)&&matchesAsset(asset,search)),sort),[scope,assets,shared,media,search,sort]);
   const preview=choices.find(a=>a.id===previewId);
-  const origin=(asset:ProductionAsset)=>'originProjectName' in asset?String(asset.originProjectName):'This project';
+  const origin=(asset:ProductionAsset)=>'originProjectName' in asset?String(asset.originProjectName):ui('This project');
   const frame=(asset:ProductionAsset)=>kind==='image'&&asset.kind==='video';
   const blocked=(asset:ProductionAsset)=>attaching||multiple&&excludedUrls.includes(asset.url);
   const closePreview=()=>{
@@ -149,8 +180,8 @@ export function MediaSourcePicker({projectId, title, kind = 'image', initialVide
     </div> : <>
       <div className="mb-3 flex max-h-[40dvh] shrink-0 flex-wrap items-center gap-2 overflow-y-auto">
         <div role="group" aria-label={ui('Source library scope')} className="flex gap-1">
-          <button type="button" aria-pressed={scope==='all'} className={segment(scope==='all')} onClick={()=>setScope('all')}>{ui('All projects')}</button>
-          <button type="button" aria-pressed={scope==='project'} className={segment(scope==='project')} onClick={()=>setScope('project')}>{ui('This project')}</button>
+          <button type="button" disabled={attaching} aria-pressed={scope==='project'} className={segment(scope==='project')} onClick={()=>changeScope('project')}>{ui('This project')}</button>
+          <button type="button" disabled={attaching} aria-pressed={scope==='all'} className={segment(scope==='all')} onClick={()=>changeScope('all')}>{ui('All projects')}</button>
         </div>
         {(kind==='image'||kind==='timeline')&&<div role="group" aria-label={ui('Source media type')} className="flex flex-wrap gap-1 sm:ml-2">
           {(['all','image','video','audio'] as const).filter(type=>type!=='audio'||kind==='timeline').map(type=><button key={type} type="button" aria-pressed={type===media} className={segment(type===media)}
@@ -206,7 +237,7 @@ export function MediaSourcePicker({projectId, title, kind = 'image', initialVide
     {multiple && <div className="mt-3 flex shrink-0 flex-wrap items-center gap-2 border-t border-neutral-800 pt-3">
       <span className="text-sm text-neutral-300">{selected.length} {ui('selected')}{Number.isFinite(maxSelection)?' / '+maxSelection+' ' + ui('available'):''}</span>
       <button className={button} onClick={()=>setSelected([])} disabled={!selected.length}>{ui('Clear selection')}</button>
-      <button className={button+' ml-auto border-violet-500 text-violet-200'} disabled={!selected.length||attaching} onClick={()=>void chooseUrls(selected)}>{ui('Add')} {selected.length} {ui('selected')}</button>
+      <button className={button+' ml-auto border-violet-500 text-violet-200'} disabled={!selected.length||attaching||loading} onClick={()=>void chooseUrls(selected)}>{ui('Add')} {selected.length} {ui('selected')}</button>
     </div>}
   </dialog>;
 }

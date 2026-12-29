@@ -1,8 +1,9 @@
 import {ui,uiDate} from '../i18n';
 import React,{useEffect,useRef,useState} from 'react';
-import {LayoutGrid,List,Search,Folder,MoreHorizontal,Upload,Download,ShieldCheck,AlertTriangle,Archive as ArchiveIcon} from 'lucide-react';
+import {LayoutGrid,List,Search,Folder,FolderSync,MoreHorizontal,Upload,Download,ShieldCheck,AlertTriangle,Archive as ArchiveIcon} from 'lucide-react';
 import type {archiveEditCounts} from '../models/productionSession';
 import type {Project} from '../types';
+import {ProjectAssetManager} from './ProjectAssetManager';
 import {ProjectArchives} from './ProjectArchives';
 
 type Stats={id:string;assets:number;generations:number;sessions:number;external:number;error?:boolean};
@@ -39,6 +40,8 @@ export function ProjectManager(p:Props){
   const [query,setQuery]=useState('');
   const [sort,setSort]=useState('recent');
   const [grid,setGrid]=useState(()=>localStorage.getItem('kai-project-view')==='grid');
+  const [manageId,setManageId]=useState<string|null>(null);
+  const [overviewRevision,setOverviewRevision]=useState(0);
   const [stats,setStats]=useState<Record<string,Stats>>({});
   const [error,setError]=useState('');
   const [target,setTarget]=useState<Project|null>(null);
@@ -50,10 +53,11 @@ export function ProjectManager(p:Props){
   useEffect(()=>{
     const controller=new AbortController();
     fetch('/api/project-overview',{signal:controller.signal}).then(r=>r.json()).then(data=>{
+      if(controller.signal.aborted)return;
       setStats(Object.fromEntries(data.items.map((s:Stats)=>[s.id,s])));setError('');
     }).catch(()=>{if(!controller.signal.aborted)setError(ui('Unable to read project details.'));});
     return()=>controller.abort();
-  },[p.projects]);
+  },[p.projects,overviewRevision]);
   async function consolidate(project:Project){
     if(busy)return;
     setBusy(project.id);setError('');setNotice(ui('Checking linked media in') + ' '+project.name+'…');
@@ -230,6 +234,10 @@ export function ProjectManager(p:Props){
               <span className={info.external?'text-amber-300':'text-emerald-400'}>{info.external?info.external+(info.external===1?' ' + ui('linked file'):' ' + ui('linked files')):ui('Self-contained (no external links)')}</span></>:ui('Details unavailable')}</div>
             <div className="flex flex-wrap items-center gap-2">
               <button className={button+' text-violet-200'} onClick={()=>p.open(item.id)}>{ui('Open')}</button>
+              <button type="button" className={button} data-testid="project-manage-assets" data-project-id={item.id}
+                disabled={!!busy} onClick={()=>setManageId(item.id)}>
+                <FolderSync size={14}/>{ui('Manage assets')}
+              </button>
               <button className={button} disabled={!!busy} title={ui('Export a self-contained .kaiproject.zip to move to another computer')} onClick={()=>void exportPackage(item)}>
                 <Download size={13}/>{busy==='export:'+item.id?ui('Packaging…'):ui('Export Package')}
               </button>
@@ -248,6 +256,8 @@ export function ProjectManager(p:Props){
       })}
     </div>
 
+    {manageId&&<ProjectAssetManager projectId={manageId} currentProjectId={p.current}
+      onChanged={()=>setOverviewRevision(n=>n+1)} onClose={()=>setManageId(null)}/>}
     <ProjectArchives target={target} clearTarget={()=>setTarget(null)} onChanged={p.changed} term={term} sort={sort} grid={grid}/>
   </section>;
 }

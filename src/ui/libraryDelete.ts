@@ -12,13 +12,13 @@ export type LibraryDeleteResult=ProductionLibrary & {
 };
 
 type From='project'|'shared';
-export function confirmLibraryDelete(from:From,names:string[]) {
-  return workspaceDialog(names.length===1 ? ui('Delete “{0}”?',names[0]) : ui('Delete {0} selected assets?',names.length),
-    'This permanently removes the selected media from the locations below. Copies in other projects stay intact. If any selection is in use, nothing is deleted.',
-    'Delete',undefined,'Cancel',{label:'Delete from',items:[
-      ['both','This project and Shared Library'],
-      [from,from==='project'?'This project only':'Shared Library only'],
-    ]});
+export async function confirmLibraryDelete(from:From,names:string[]) {
+  const question=from==='project'
+    ? workspaceDialog(ui('Remove {0} from this project?',names.length===1?names[0]:names.length),
+        'Only the project entry will be removed. Media and generation history are kept.', 'Remove from project')
+    : workspaceDialog(names.length===1 ? ui('Delete “{0}”?',names[0]) : ui('Delete {0} selected assets?',names.length),
+        'Permanently delete unassigned media? Items still in a project are protected.', 'Delete');
+  return (await question) ? from : null;
 }
 
 export async function deleteLibraryAssets(projectId:string, from:From, ids:string[], scope:string, project?:ProductionLibrary, masters:SharedAsset[]=[]):Promise<LibraryDeleteResult> {
@@ -40,10 +40,19 @@ export async function deleteLibraryAssets(projectId:string, from:From, ids:strin
       (scope!=='project'&&draft.shootingTakes?.snapshots.some(s=>s.bundle?.sharedAssetIds?.some(id=>selected.has(id))));
     if(affected)throw new Error('Media is used in an unsaved Studio draft. Remove it there and save first.');
   }
+  if(from==='project'){
+    const response=await fetch(base+'/assets/transfer',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action:'remove',assetIds:ids,revision:project.revision}),
+    });
+    const result=await response.json().catch(()=>null);
+    if(!response.ok||!result?.project)throw new Error(result?.error||ui('Unable to update project assets.'));
+    return {...result.project,logs:[],changedLogIds:[],removedCount:result.removed,sharedRemovedCount:0,cleanupPending:result.cleanupPending};
+  }
   const response=await fetch(base+'/assets/trash',{
     method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({revision:project.revision,scope,
-      ...(from==='shared'?{sharedAssetIds:ids}:{assetIds:ids})}),
+      sharedAssetIds:ids}),
   });
   const result=await response.json().catch(()=>null);
   if(!result)throw new Error('Library deletion is unavailable. Quit and reopen the updated app.');
@@ -52,6 +61,8 @@ export async function deleteLibraryAssets(projectId:string, from:From, ids:strin
 }
 
 export function deletionStatus(result:LibraryDeleteResult) {
+  if(result.removedCount&&!result.sharedRemovedCount)
+    return ui('Removed {0} from this project. Media and history were kept.',result.removedCount);
   const locations=[result.removedCount?ui('this project ({0})',result.removedCount):'',
     result.sharedRemovedCount?ui('Shared Library ({0})',result.sharedRemovedCount):''].filter(Boolean);
   const message=ui('Deleted from {0}. Other projects are unchanged.',locations.join(' '+ui('and')+' '));

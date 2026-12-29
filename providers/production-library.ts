@@ -12,6 +12,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {ASSET_ROLES, localMediaUrls, bundleAssetIds, studioAssetIds, type ProductionAsset, type ProductionLibrary, type SharedAsset} from '../src/models/assets';
 import {createSharedLibrary,sharedId} from './shared-library';
+import {linkMedia, projectAssets, readLayers, withoutMembers} from './project-assets';
 import {extractAudioFromVideo} from './media-audio';
 import {installWorkshopAnimatics} from './workshop-animatic';
 import {validateStudio} from '../src/models/production';
@@ -94,6 +95,9 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       new Set(data.assets.map(a => a.id)).size !== data.assets.length) {
       throw new LibraryError('Unsupported or invalid production library. Original file retained.', 500);
     }
+    if (data.detachedOutputs !== undefined && (!Array.isArray(data.detachedOutputs) ||
+      data.detachedOutputs.some(entry => typeof entry?.logId !== 'string' || typeof entry?.url !== 'string')))
+      throw new LibraryError('Invalid detached output records. Original file retained.',500);
     if (data.studio) {try {validateStudio(data.studio, data.assets);} catch {throw new LibraryError('Invalid studio metadata. Original file retained.',500);}}
     return data;
   };
@@ -145,11 +149,13 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       byLog.set(asset.generationLogId,outputs);
     }
     let changed = false;
+    const detached=new Set(current.detachedOutputs?.map(item=>JSON.stringify([item.logId,item.url])));
     for (const log of await d.readHistory(id)) {
       if (log.status !== 'success' || !['image','video','audio','archive'].includes(log.type) || typeof log.id !== 'string') continue;
       const outputs=urlsFromLog(log);
       const createdAt=generationDate(log);
       for (const [index, url] of outputs.entries()) {
+        if(detached.has(JSON.stringify([log.id,url])))continue;
         const matching = byLog.get(log.id)?.get(url);
         let outputIndex = index;
         while (!matching && byId.has(generatedId(log.id, outputIndex))) outputIndex++;
@@ -205,7 +211,8 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     const candidates = [...assets, ...removed.flatMap(log => urlsFromLog(log).map(url => ({url} as ProductionAsset)))];
     assertUnused(candidates, [...remaining, ...(await d.inputReferences()).filter(log => log.projectId !== id || !ids.has(log.id))], id);
     const next = {...data, revision: data.revision + 1, assets: data.assets.filter(a => !a.generationLogId || !ids.has(a.generationLogId))};
-    if (assets.length) await write(id, next);
+    if(data.detachedOutputs)next.detachedOutputs=data.detachedOutputs.filter(o=>!ids.has(o.logId));
+    if (assets.length || next.detachedOutputs?.length!==data.detachedOutputs?.length) await write(id, next);
     return next.assets.map(a => a.url);
   };
   const protectedUrls = async (id: string) => (await read(id)).assets.map(a => a.url);
@@ -223,7 +230,18 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       await handler(req, res, id);
     } catch (error: any) {res.status(error.status || 500).json({error: error.status ? error.message : 'Unable to update production library. Original metadata retained.'});}
   };
-  const scanUnusedShared = async () => {
+  const manager=projectAssets({...d,shared,read,reconcile,writeCatalog});
+  app.get('/api/projects/:projectId/assets/manager',route(async(_req,res,id)=>{
+    res.set('Cache-Control','no-store').json(await manager.manager(id));
+  }));
+  app.post('/api/projects/:projectId/assets/restore-link',route(async(req,res,id)=>{
+    res.json(await manager.restore(id,req.body));
+  }));
+  app.post('/api/projects/:projectId/assets/transfer',route(async(req,res,id)=>{
+    res.json(await manager.transfer(id,req.body));
+  }));
+
+  const scanUnusedShared = async (locked=false) => {
     const projects = await d.listProjects();
     const names = new Map(projects.map(project => [project.id, project.name]));
     const activeSharedIds = new Set<string>();
@@ -241,7 +259,7 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     for (const project of projects) {
       let catalog: ProductionLibrary;
       try {
-        catalog = await d.lock(project.id, () => reconcile(project.id));
+        catalog = locked ? await reconcile(project.id) : await d.lock(project.id, () => reconcile(project.id));
       } catch (error: any) {
         throw new LibraryError(
           `Cannot safely scan shared library because active project "${project.name}" could not be read: ${error?.message || 'Library unavailable'}`,
@@ -260,9 +278,8 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       for(const s of catalog.studio?.shootingTakes?.snapshots??[]){
         for(const id of s.bundle?.sharedAssetIds??[])activeSharedIds.add(id);
       }
-      const layersPath = path.join(d.projectDir(project.id), 'layers.json');
-      const layersRaw = await fs.readFile(layersPath, 'utf8').catch(() => '');
-      if (layersRaw) collectSharedUrlsFromText(layersRaw);
+      collectSharedUrlsFromText(JSON.stringify(catalog));
+      collectSharedUrlsFromText(JSON.stringify(await readLayers(d.projectDir(project.id))));
     }
 
     const references = await d.inputReferences();
@@ -284,7 +301,7 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       }
       const stat = file ? await fs.lstat(file).catch(() => null) : null;
       const fileExists = Boolean(stat?.isFile() && !stat.isSymbolicLink());
-      const sizeBytes = fileExists && stat ? stat.size : 0;
+      const sizeBytes = fileExists && stat && stat.nlink===1 ? stat.size : 0;
       totalUnusedBytes += sizeBytes;
       unused.push({
         ...asset,
@@ -300,7 +317,7 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     for (const filename of mediaFiles) {
       if (indexedMediaNames.has(filename)) continue;
       const url = '/shared-library/' + filename;
-      if (activeSharedUrls.has(url)) continue;
+      if (activeSharedUrls.has(url) || activeSharedIds.has(filename.split('.')[0])) continue;
       const stat = await fs.lstat(path.join(shared.mediaDir, filename)).catch(() => null);
       if (!stat?.isFile() || stat.isSymbolicLink()) continue;
       orphanFilesBytes += stat.size;
@@ -326,13 +343,18 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     try {
       const projects=await d.listProjects();
       const warnings:string[]=[];
+      const memberships:Record<string,string[]>=Object.create(null);
       for(const project of projects) {
-        try{await d.lock(project.id,()=>reconcile(project.id));}
+        try{
+          const catalog=await d.lock(project.id,()=>reconcile(project.id));
+          for(const key of new Set(catalog.assets.map(a=>sharedId(project.id,a))))
+            (memberships[key]??=[]).push(project.id);
+        }
         catch(error:any){warnings.push(project.name+': '+(error.message||'Library unavailable'));}
       }
       const names=new Map(projects.map(project=>[project.id,project.name]));
       const assets=await shared.list();
-      res.json({assets:assets.map(asset=>({...asset,originProjectName:names.get(asset.originProjectId)||asset.originProjectName})),warnings});
+      res.json({assets:assets.map(asset=>({...asset,originProjectName:names.get(asset.originProjectId)||asset.originProjectName})),warnings,memberships,projects:projects.map(({id,name})=>({id,name}))});
     }catch(error:any){res.status(500).json({error:error.message||'Unable to load shared library'});}
   });
   app.get('/api/shared-library/unused', async (_req, res) => {
@@ -353,49 +375,50 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       if (!requestedIds.length && !includeOrphanFiles) {
         return res.status(400).json({ error: 'Select at least one unused shared asset to remove.' });
       }
-      // Re-scan active projects server-side before deleting to prevent any TOCTOU deletion of an in-use asset.
-      const report = await scanUnusedShared();
-      const unusedIdSet = new Set(report.unused.map(a => a.id));
-      const removedIds: string[] = [];
-      const skippedInUseIds: string[] = [];
-      let freedBytes = 0;
+      await manager.allLocked(async()=>{
+        // Re-scan active projects server-side before deleting to prevent any TOCTOU deletion of an in-use asset.
+        const report = await scanUnusedShared(true);
+        const unusedIdSet = new Set(report.unused.map(a => a.id));
+        const removedIds: string[] = [];
+        const skippedInUseIds: string[] = [];
+        let freedBytes = 0;
 
-      for (const id of requestedIds) {
-        if (!unusedIdSet.has(id)) {
-          skippedInUseIds.push(id);
-          continue;
-        }
-        const result = await shared.purge(id);
-        if (result.removed) {
-          removedIds.push(id);
-          freedBytes += result.freedBytes;
-        }
-      }
-
-      let removedOrphanFilesCount = 0;
-      if (includeOrphanFiles) {
-        for (const orphan of report.orphanFiles) {
-          const bytes = await shared.purgeOrphanFile(orphan.filename);
-          if (bytes >= 0) {
-            removedOrphanFilesCount++;
-            freedBytes += bytes;
+        for (const id of requestedIds) {
+          if (!unusedIdSet.has(id)) {
+            skippedInUseIds.push(id);
+            continue;
+          }
+          const result = await shared.purge(id);
+          if (result.removed) {
+            removedIds.push(id);
+            freedBytes += result.freedBytes;
           }
         }
-      }
 
-      res.json({
-        removedCount: removedIds.length,
-        removedIds,
-        skippedInUseIds,
-        removedOrphanFilesCount,
-        freedBytes,
+        let removedOrphanFilesCount = 0;
+        if (includeOrphanFiles) {
+          for (const orphan of report.orphanFiles) {
+            const bytes = await shared.purgeOrphanFile(orphan.filename);
+            if (bytes >= 0) {
+              removedOrphanFilesCount++;
+              freedBytes += bytes;
+            }
+          }
+        }
+
+        res.json({
+          removedCount: removedIds.length,
+          removedIds,
+          skippedInUseIds,
+          removedOrphanFilesCount,
+          freedBytes,
+        });
       });
     } catch (error: any) {
       res.status(error?.status || 500).json({ error: error?.message || 'Unable to clean up unused shared assets' });
     }
   });
-  // Independent project copies have their own files. Protect direct references
-  // to the master, including saved Shooting bundles that still need relinking.
+  // Permanent removal is separate from detaching a member, including the last one.
   const assertSharedUnused = async (ids:Set<string>, references:any[]) => {
     if(!ids.size)return;
     const usesMaster=(value:string)=>{
@@ -406,10 +429,9 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       throw new LibraryError('This shared file is still a generation input. Remove that reference first.',409);
     for(const project of await d.listProjects()){
       const catalog=await read(project.id);
-      const layers=await fs.readFile(path.join(d.projectDir(project.id),'layers.json'),'utf8').catch(error=>{
-        if(error.code==='ENOENT')return '';
-        throw error;
-      });
+      if(catalog.assets.some(item=>ids.has(sharedId(project.id,item))))
+        throw new LibraryError('Media is still in a project. Remove it from all projects first.',409);
+      const layers=JSON.stringify(await readLayers(d.projectDir(project.id)));
       if(catalog.studio?.shootingTakes?.snapshots.some(s=>s.bundle?.sharedAssetIds?.some(key=>ids.has(key))) ||
         usesMaster(JSON.stringify(catalog)) || usesMaster(layers))
         throw new LibraryError('This shared file is used directly in “'+project.name+'”. Remove its references first.',409);
@@ -417,11 +439,13 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
   };
   app.delete('/api/shared-library/:assetId',async(req,res)=>{
     try {
-      const asset=await shared.read(req.params.assetId);
-      if(!asset)return res.status(404).json({error:'Shared asset not found'});
-      await assertSharedUnused(new Set([asset.id]),await d.inputReferences());
-      if(!await shared.remove(asset.id))return res.status(404).json({error:'Shared asset not found'});
-      res.json({removed:true});
+      await manager.allLocked(async()=>{
+        const asset=await shared.read(req.params.assetId);
+        if(!asset)return res.status(404).json({error:'Shared asset not found'});
+        await assertSharedUnused(new Set([asset.id]),await d.inputReferences());
+        if(!await shared.remove(asset.id))return res.status(404).json({error:'Shared asset not found'});
+        res.json({removed:true});
+      });
     }catch(error:any){res.status(error.status||500).json({error:error.status?error.message:'Unable to delete the shared asset'});}
   });
   app.patch('/api/shared-library/:assetId',async(req,res)=>{
@@ -451,7 +475,7 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
           const filename='shared-'+randomUUID()+path.extname(source);
           const target=path.join(d.libraryDir(id),filename);
           if(!(await fs.lstat(source)).isFile())throw new LibraryError('Shared media is not a regular file');
-          await fs.copyFile(source,target,fs.constants.COPYFILE_EXCL|fs.constants.COPYFILE_FICLONE);created.push(target);
+          await linkMedia(source,target);created.push(target);
           const {originProjectId,originProjectName,originAssetId,available,catalogOverride,generationLogId,outputIndex,...fields}=master;
           const asset:ProductionAsset={...fields,id:'a_'+randomUUID(),globalAssetId:globalId,url:d.libraryUrl(id,filename),source:'imported'};
           attached[globalId]=asset.id;additions.push(asset);
@@ -751,7 +775,7 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       (fromShared && req.body.assetIds!==undefined) || (scope!=='both'&&scope!==(fromShared?'shared':'project')))
       throw new LibraryError('Select 1–500 assets and a valid deletion scope');
     const selected = new Set<string>(ids);
-    res.json(await d.lock(id, async () => {
+    res.json(await manager.allLocked(async () => {
       const data = await reconcile(id); assertRevision(data, req.body?.revision);
       const removed = scope==='shared' ? [] : data.assets.filter(a => selected.has(fromShared ? sharedId(id,a) : a.id));
       const masterIds = fromShared ? selected : new Set(scope==='both' ? removed.map(a=>sharedId(id,a)) : []);
@@ -775,13 +799,7 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       const references=(await d.inputReferences()).filter(log=>log.projectId!==id||!deletedLogIds.includes(log.id));
       assertUnused(removed,[...nextLogs,...references],id);
       await assertSharedUnused(masterIds,references);
-      const next = {...data,revision:data.revision+Number(removed.length>0),assets:data.assets.filter(a=>!removedIds.has(a.id))};
-      // Bin membership alone is not a timeline reference.
-      if(data.studio&&removed.length){
-        const prune=(q:typeof data.studio.sequence)=>q.binAssetIds?{...q,binAssetIds:q.binAssetIds.filter(key=>!removedIds.has(key))}:q;
-        next.studio={...data.studio,sequence:prune(data.studio.sequence),
-          savedSequences:data.studio.savedSequences?.map(item=>({...item,sequence:prune(item.sequence)}))};
-      }
+      const next = removed.length ? withoutMembers(data,removed) : data;
       const protectedFiles = new Set([...next.assets.map(a => a.url), ...nextLogs.flatMap(urlsFromLog), ...nextLogs.flatMap(log => localMediaUrls([log.sourceMediaUrls, log.settingsSnapshot]))].map(url => localFile(url, id)).filter(Boolean));
       const files=removed.map(a=>localFile(a.url,id)).filter((file):file is string=>!!file&&!protectedFiles.has(file));
       const result=await shared.removeWithProject([...masterIds],files,async()=>{

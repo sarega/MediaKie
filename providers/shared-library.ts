@@ -76,6 +76,34 @@ export function createSharedLibrary(dir:string,resolve:(url:string,projectId:str
     }
     if(complete)synchronized.set(projectId,fingerprint);else synchronized.delete(projectId);
   };
+  // Earlier releases allowed "Shared Library only" deletion while a project
+  // still owned the file. Re-index it only after an explicit user decision.
+  const restore=async(projectId:string,asset:ProductionAsset,original:string)=>{
+    const id=sharedId(projectId,asset);
+    const ext=path.extname(original).toLowerCase();
+    if(!validId(id)||!/^\.[a-z0-9]{1,10}$/.test(ext))throw Object.assign(Error('Invalid media identity'),{status:400});
+    await ensure();
+    await lock(id,async()=>{
+      const previous=await read(id);
+      const filename=id+ext;
+      const target=path.join(mediaDir,filename);
+      const {sequenceManifestUrl,...fields}=asset;
+      const restored:SharedAsset={
+        ...fields,originProjectId:projectId,originProjectName:projectId,originAssetId:asset.id,
+        ...previous,id,globalAssetId:id,url:'/shared-library/'+filename,available:true,
+      };
+      let created=false;
+      try{
+        await fs.link(original,target);
+        created=true;
+        await write(restored);
+      }catch(error:any){
+        if(created)await fs.unlink(target).catch(()=>{});
+        throw Object.assign(Error(error.code==='EEXIST'?'Refresh the library before restoring this link.':'Could not link the existing file.'),{status:409});
+      }
+      await fs.unlink(fileFor(id)+'.removed').catch(error=>{if(error.code!=='ENOENT')throw error;});
+    });
+  };
   const list=async()=>{
     await ensure();
     const names=(await fs.readdir(indexDir)).filter(name=>/^shared_[a-f0-9]{64}\.json$/.test(name));
@@ -139,7 +167,7 @@ export function createSharedLibrary(dir:string,resolve:(url:string,projectId:str
     let freedBytes=0;
     if(file){
       const stat=await fs.lstat(file).catch(()=>null);
-      if(stat?.isFile()&&!stat.isSymbolicLink())freedBytes=stat.size;
+      if(stat?.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1)freedBytes=stat.size;
       await fs.unlink(file).catch((e:any)=>{if(e.code!=='ENOENT')throw e;});
     }
     await fs.unlink(fileFor(id)).catch((e:any)=>{if(e.code!=='ENOENT')throw e;});
@@ -156,7 +184,7 @@ export function createSharedLibrary(dir:string,resolve:(url:string,projectId:str
     const stat=await fs.lstat(full).catch(()=>null);
     if(!stat?.isFile()||stat.isSymbolicLink())return 0;
     await fs.unlink(full).catch((e:any)=>{if(e.code!=='ENOENT')throw e;});
-    return stat.size;
+    return stat.nlink===1?stat.size:0;
   };
-  return {sync,list,read,localPath,link,mediaDir,update,remove,removeWithProject,purge,listMediaFiles,purgeOrphanFile};
+  return {sync,restore,list,read,localPath,link,mediaDir,update,remove,removeWithProject,purge,listMediaFiles,purgeOrphanFile};
 }

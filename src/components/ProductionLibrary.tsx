@@ -3,6 +3,7 @@ import {LibraryFeedback} from '../ui/LibraryFeedback';
 import {notifyLibraryChanged, useLibraryRevision} from '../lib/libraryEvents';
 import {confirmLibraryDelete, deleteLibraryAssets, deletionStatus} from '../ui/libraryDelete';
 import {useHiddenAssets} from '../ui/useHiddenAssets';
+import { ProjectAssetManager } from './ProjectAssetManager';
 import { SharedLibraryPicker } from './SharedLibraryPicker';
 import type { ResultRemixRole } from '../models/resultRemix';
 import {assetDate, matchesAsset, sortAssets, librarySortOptions, type LibrarySort } from '../models/librarySort';
@@ -21,6 +22,7 @@ import {
   RefreshCw,
   Send,
   Frame,
+  FolderSync,
 } from 'lucide-react';
 import { ASSET_ROLES, bundleAssetIds, studioAssetIds, type ProductionAsset, type ProductionLibrary as LibraryData } from '../models/assets';
 import { RevealInFinder } from './RevealInFinder';
@@ -70,7 +72,8 @@ export function ProductionLibrary({
   onHistoryChanged,
 }: Props) {
   const visibility=useHiddenAssets(projectId);
-  const [scope, setScope] = useState<'shared' | 'project'>('shared');
+  const [scope, setScope] = useState<'project' | 'shared'>('project');
+  const [manageIds, setManageIds] = useState<string[] | null>(null);
   const [data, setData] = useState<LibraryData | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -136,7 +139,7 @@ export function ProductionLibrary({
   }, []);
   useEffect(() => {
     if (!operation.current) void load();
-  }, [logSignature, revision]);
+  }, [projectId, logSignature, revision]);
 
   const mutate = async (task: () => Promise<LibraryData>) => {
     if (operation.current) return false;
@@ -332,7 +335,7 @@ export function ProductionLibrary({
           aria-label={ui('Library scope')}
           className="inline-flex rounded-xl border border-neutral-800 bg-neutral-900/70 p-1"
         >
-          {(['shared', 'project'] as const).map((value) => (
+          {(['project', 'shared'] as const).map((value) => (
             <button
               key={value}
               type="button"
@@ -343,6 +346,8 @@ export function ProductionLibrary({
               }`}
               aria-pressed={scope === value}
               onClick={() => {
+                if (value === scope) return;
+                setSelected([]);
                 setScope(value);
                 if (value === 'project') void load();
               }}
@@ -352,7 +357,19 @@ export function ProductionLibrary({
           ))}
         </nav>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {scope === 'project' && (
+            <button
+              type="button"
+              data-testid="library-manage-assets"
+              disabled={busy || !data}
+              onClick={() => setManageIds(selected)}
+              className="inline-flex items-center gap-2 rounded-lg border border-violet-500/50 bg-violet-500/10 px-3 py-2 text-xs font-medium text-violet-200 hover:bg-violet-500/20 disabled:opacity-40"
+            >
+              <FolderSync size={15} />
+              {ui('Manage assets')}{selected.length > 0 && ' (' + selected.length + ')'}
+            </button>
+          )}
           <span className="text-xs text-neutral-500">
             {scope === 'project'
               ? (matches.length === 1 ? ui('{0} asset in project',matches.length) : ui('{0} assets in project',matches.length))
@@ -389,6 +406,13 @@ export function ProductionLibrary({
           </div>
         </div>
       </div>
+
+      {manageIds && <ProjectAssetManager
+        projectId={projectId}
+        initialAssetIds={manageIds}
+        onClose={() => setManageIds(null)}
+        onChanged={() => setSelected([])}
+      />}
 
       {scope === 'shared' ? (
         <SharedLibraryPicker
@@ -452,7 +476,7 @@ export function ProductionLibrary({
                   aria-label={ui('Search production library')}
                   placeholder={ui('Search name, filename, tag, model or prompt…')}
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  onChange={(e) => {setSelected([]); setSearch(e.target.value);}}
                   className={`${inputStyle} pl-9`}
                 />
               </div>
@@ -473,7 +497,7 @@ export function ProductionLibrary({
                 aria-label={ui('Filter asset role')}
                 className={selectStyle}
                 value={role}
-                onChange={(e) => setRole(e.target.value)}
+                onChange={(e) => {setSelected([]); setRole(e.target.value);}}
               >
                 <option value="all">{ui('All roles')}</option>
                 {ASSET_ROLES.map((v) => (
@@ -486,7 +510,7 @@ export function ProductionLibrary({
                 aria-label={ui('Filter asset source')}
                 className={selectStyle}
                 value={source}
-                onChange={(e) => setSource(e.target.value)}
+                onChange={(e) => {setSelected([]); setSource(e.target.value);}}
               >
                 {['all', 'imported', 'generated'].map((v) => (
                   <option key={v} value={v}>
@@ -503,7 +527,7 @@ export function ProductionLibrary({
                     key={item.id}
                     type="button"
                     aria-pressed={kind === item.id}
-                    onClick={() => setKind(item.id)}
+                    onClick={() => {if (item.id !== kind) setSelected([]); setKind(item.id);}}
                     className={`rounded-lg px-3 py-1 text-xs font-medium transition-colors ${
                       kind === item.id
                         ? 'bg-violet-500/20 text-violet-200 border border-violet-500/40'
@@ -558,7 +582,7 @@ export function ProductionLibrary({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/15 px-3 py-1.5 text-xs text-red-200 hover:bg-red-500/25"
               >
                 <Trash2 size={14} />
-                {ui('Delete')}
+                {ui('Remove from project')}
               </button>
             </div>
           )}
@@ -724,7 +748,7 @@ export function ProductionLibrary({
                           type="button"
                           data-testid="library-remove-asset"
                           disabled={busy || inUse}
-                          title={inBundle ? ui('Saved in a Shooting bundle') : inUse ? ui('Used in timeline or Studio — remove from timeline first') : ui('Delete from project and Shared Library…')}
+                          title={inBundle ? ui('Saved in a Shooting bundle') : inUse ? ui('Used in timeline or Studio — remove from timeline first') : ui('Remove from project')}
                           aria-label={ui('Remove {0} from project', asset.name)}
                           onClick={() => void remove([asset.id])}
                           className="rounded-lg border border-neutral-700/80 bg-neutral-900 px-2.5 py-1.5 text-xs text-red-300 hover:border-red-500/40 hover:bg-red-500/15 disabled:opacity-35"

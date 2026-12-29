@@ -54,7 +54,7 @@ try{
   const disk=p=>path.join(directory,'data',p);
   const orig=await stat(disk('projects/'+a.id+'/library/generated.png'));
   const link=await stat(disk(ref.url.slice(1)));
-  assert.notEqual(orig.ino,link.ino,'a linked project needs independent file contents');
+  assert.deepEqual([orig.dev,orig.ino],[link.dev,link.ino],'project links must not duplicate media');
   // Clear origin log; master and attached assets remain.
   const cleared=await fetch(base+api(a.id)+'/history/log1',{method:'DELETE'});
   assert.ok(cleared.ok,await cleared.text());
@@ -119,7 +119,7 @@ try{
   assert.deepEqual(Buffer.from(await (await fetch(base+local.assets[0].url)).arrayBuffer()),png);
   assert.deepEqual(local.studio,studio);
   console.log('Prompt migration, missing media rollback, consolidation and removal of origin passed');
-  console.log('Independent attachment, archive verification, stale removal guard, restore, ZIP import, Shooting and saved sequence checks passed');
+  console.log('Linked attachment, archive verification, stale removal guard, restore, ZIP import, Shooting and saved sequence checks passed');
 }finally{
   if(server.exitCode===null){const exited=new Promise(resolve=>server.once('exit',resolve));server.kill('SIGTERM');await exited;}
   await rm(directory,{recursive:true,force:true});

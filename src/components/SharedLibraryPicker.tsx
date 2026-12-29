@@ -270,6 +270,11 @@ export function SharedLibraryPicker({
   const removeMasters=async(ids:string[])=>{
     if(!data||!ids.length||busy)return;
     const masters=data.assets.filter(asset=>ids.includes(asset.id));
+    if(masters.some(a=>data.memberships?.[a.id]?.length || isInProject(a,projectId,localAttachedIds))){
+      setDetail(null);
+      setError(ui('Media is still in a project. Remove it from all projects first.'));
+      return;
+    }
     const scope=await confirmLibraryDelete('shared',masters.map(a=>a.name));
     if(!scope)return;
     ++loading.current;
@@ -348,14 +353,15 @@ export function SharedLibraryPicker({
       setCleanupDeleting(false);
     }
   };
-  const projects = [
-    ...new Map((data?.assets || []).map((a) => [a.originProjectId, a.originProjectName])),
-  ];
+  const projects = data?.projects?.map(p=>[p.id,p.name] as const) ??
+    [...new Map((data?.assets || []).map(a=>[a.originProjectId,a.originProjectName]))];
   const matches = sortAssets<SharedAsset>((data?.assets || []).filter(
     (a) => visibility.matches(a.id) &&
       (kind === 'all' || a.kind === kind) &&
       (role === 'all' || a.role === role) &&
-      (origin === 'all' || a.originProjectId === origin) &&
+      (origin === 'all' || (data?.memberships
+        ? origin===':unassigned' ? !data.memberships[a.id]?.length : data.memberships[a.id]?.includes(origin)
+        : a.originProjectId === origin)) &&
       matchesAsset(a, query),
   ), sort);
 
@@ -648,9 +654,10 @@ export function SharedLibraryPicker({
             aria-label={ui('Filter source project')}
             className={selectStyle}
             value={origin}
-            onChange={(e) => setOrigin(e.target.value)}
+            onChange={(e) => { setOrigin(e.target.value); setSelected([]); }}
           >
             <option value="all">{ui('All projects')}</option>
+            {data?.memberships && <option value=":unassigned">{ui('No project')}</option>}
             {projects.map(([id, projectName]) => (
               <option key={id} value={id}>
                 {projectName}
@@ -752,7 +759,8 @@ export function SharedLibraryPicker({
         <div className={`grid ${inline ? GRID_CLASSES[density] : 'grid-cols-2 gap-3 md:grid-cols-3'}`}>
           {matches.map((a) => {
             const isSelected = selected.includes(a.id);
-            const inProject = isInProject(a,projectId,localAttachedIds);
+            const inProject = data.memberships?.[a.id]?.includes(projectId) || isInProject(a,projectId,localAttachedIds);
+            const memberCount=data.memberships?.[a.id]?.length || 0;
             return (
               <article
                 key={a.id}
@@ -770,10 +778,10 @@ export function SharedLibraryPicker({
                       setSelected((s) => (next ? [...s, a.id] : s.filter((id) => id !== a.id)))
                     }
                   />
-                  {inProject && (
+                  {(inProject || memberCount>0) && (
                     <span className="pointer-events-none absolute right-2.5 top-2.5 z-10 inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-950/85 px-2 py-0.5 text-[10px] font-medium text-emerald-200 backdrop-blur-sm">
                       <Check size={10} />
-                      {ui('In project')}
+                      {inProject ? ui('In project') : ui('In {0} projects',memberCount)}
                     </span>
                   )}
                   {a.available && (
