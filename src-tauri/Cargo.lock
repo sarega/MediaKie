@@ -1597,7 +1597,7 @@ dependencies = [
 
 [[package]]
 name = "mediakie"
-version = "2.70.0"
+version = "3.0.0"
 dependencies = [
  "cc",
  "rfd",

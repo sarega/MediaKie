@@ -48,11 +48,21 @@ async function exercise(pass, version, checkCli, localModel) {
   try {
     check(window.__MEDIAKIE_DESKTOP__ && window.__MK_AV__, 'Expected macOS desktop');
     check((await (await fetch('/api/app-version')).json()).version === version, 'Unexpected runtime version');
+    // Probe verifies the compiled Mac command without requesting microphone
+    // access, device enumeration, or permission to use the network.
+    const voice=await window.__TAURI_INTERNALS__.invoke('workshop_voice',{
+      op:'probe',token:'workshop-test-'+pass+'-session',locale:'th-TH',allowNetwork:false,
+    });
+    check(voice?.state==='idle'&&!voice.busy,'Native speech probe');
     const api = window.fetch.bind(window);
     window.fetch = (path, init) => {
       const url = new URL(path instanceof Request ? path.url : path, location.href);
       // WebKit sends Tauri commands through a local custom protocol.
       if (url.protocol === 'ipc:' && url.hostname === 'localhost') return api(path, init);
+      // Project changes reload the local queue before remembering the selection.
+      if (url.origin === location.origin && url.pathname === '/api/generation/jobs' &&
+          (init?.method || (path instanceof Request ? path.method : 'GET')).toUpperCase() === 'GET')
+        return api(path,init);
       if (
         url.protocol !== 'blob:' &&
         (url.origin !== location.origin ||
@@ -121,6 +131,12 @@ async function exercise(pass, version, checkCli, localModel) {
     }
     await click('[data-testid=agent-panel]');
     if (pass===1) {
+      await click('[data-testid=voice-open]');
+      await wait(()=>get('[data-testid=voice-dialog]')?.open,'Voice review');
+      check(get('[data-testid=voice-listen]')&&!get('[data-testid=voice-listen]').disabled,'On-device speech default');
+      check(get('[data-testid=voice-dialog] [role=switch]')?.getAttribute('aria-checked')==='false','Network recognition off');
+      await click('[data-testid=voice-cancel]');
+      check(!get('[data-testid=agent-input]').value,'Empty voice cancellation');
       if (checkCli) {
         for (const key of ['codex','claude']) {
           await click('[data-agent-pick='+key+']');
@@ -300,12 +316,50 @@ async function exercise(pass, version, checkCli, localModel) {
       'play across cuts',
       20000,
     );
+    if (get('[aria-label="Pause timeline"]')) await click('[aria-label="Pause timeline"]');
+    const lastPosition=current();
     if (pass === 1) {
-      if (get('[aria-label="Pause timeline"]')) await click('[aria-label="Pause timeline"]');
       await language('th');
       // Simulate a WebKit storage write that never reached disk. The next launch
       // must restore Thai from the app preference in this isolated smoke home.
       localStorage.removeItem('kie_interface_language');
+    } else {
+      await click('[aria-label="Editor options"]');
+      await click('[data-testid=editor-open-workshop]');
+      await wait(()=>get('[data-testid=reference-dialog]')?.open,'Timeline reference');
+      check(get('[data-testid=reference-media]').value==='v1','Use timeline V1');
+      await click('[data-reference-mode=frame]');
+      await click('[data-testid=prepare-reference]');
+      await wait(()=>get('[data-testid=reference-preview] img')?.naturalWidth>0,'Read local V1 frame',35000);
+      await click('[data-testid=reference-dialog] [aria-label=Close]');
+      await click('[data-testid=workshop-back-editor]');
+      await wait(()=>!get('[data-testid=timeline-workshop]'),'Return to editor');
+      check(lastPosition===current(),'Timeline return lost the playhead');
+      location.hash='workspace=Workshop';
+      await click('[data-workshop-view=production]');
+      await wait(()=>get('[data-testid=compare-guide]')?.readyState>=2,'Guide playback');
+      check(document.querySelectorAll('[data-review-camera]').length===3,'Three reviewable shots');
+      await click('[data-testid=review-camera]');
+      await wait(()=>get('[data-set-ready=true]'),'Reopen Camera Lab');
+      await click('.camera-lab aside .tabs button:nth-child(2)');
+      await click('[data-preset=kit-woman]');
+      await set('Object name','Mali');
+      await set('Object tags','lead, cinema');
+      await click('[data-testid=save-preset]');
+      await click('[data-workshop-view=story]');
+      await click('[data-testid=story-example]');
+      await wait(()=>get('[data-story-panel="2"]'),'Story Board');
+      await wait(()=>document.querySelectorAll('[data-testid=panel-camera]').length===3&&
+        [...document.querySelectorAll('.sb-contact img')].every(el=>el.naturalWidth>0),'Camera thumbnails in WebKit');
+      await click('[data-story-cut=B]');
+      await wait(()=>get('[data-story-cut=B]').getAttribute('aria-pressed')==='true','Alternative cut');
+      await click('[aria-label="Save project"]');
+      await wait(()=>get('.production-status')?.textContent==='Saved to project','Save v3 checks');
+      const last=(await read()).studio;
+      check(last.storyboard.scenes.some(b=>b.active==='B'&&b.cuts.A.length===3),'Saved story');
+      check(last.workshop.scenes[0].extras.some(p=>p.name==='Mali'&&p.tags.includes('cinema')),'Independent blocking object');
+      check(JSON.stringify(last.sequence)===JSON.stringify(q),'Workshop changed the earlier timeline');
+      tools.push('timeline reference / production / presets / board / speech probe');
     }
     report(
       'DONE NATIVE_WORKSHOP ' +
@@ -319,7 +373,7 @@ async function exercise(pass, version, checkCli, localModel) {
         ' frames / ' +
         result.assets.length +
         ' assets · 4 sketch versions / 2 links · agent A/B / Undo / history · '+tools.join(' · ')+' · ' +
-        (pass === 1 ? 'EN → TH' : 'TH → EN · ' + current()),
+        (pass === 1 ? 'EN → TH' : 'TH → EN · ' + lastPosition),
     );
   } catch (e) {
     report(
@@ -338,7 +392,7 @@ async function exercise(pass, version, checkCli, localModel) {
 assert.equal(process.platform, 'darwin', 'Requires the macOS desktop app');
 const exec = promisify(execFile);
 const { version } = JSON.parse(await fs.readFile('package.json', 'utf8'));
-const source = path.resolve('src-tauri/target/release/bundle/macos/Kai Media Studio.app');
+const source = path.resolve(process.env.MK_WORKSHOP_APP||'src-tauri/target/release/bundle/macos/Kai Media Studio.app');
 const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'mk-ui-workshop-'));
 const app = path.join(temp, 'Kai Media Studio.app'),
   runtime = app + '/Contents/Resources/runtime';

@@ -4,6 +4,7 @@
 
 // At most one live direction. Only the main thread owns the session. The audio
 // callback hands buffers directly to Speech, never to a file or the webview.
+API_AVAILABLE(macos(10.15))
 @interface MKDirection : NSObject
 @property(nonatomic, copy) NSString *token, *state, *transcript, *issue;
 @property(nonatomic) BOOL network, tapped;
@@ -17,7 +18,7 @@
 - (void)begin;
 @end
 
-static MKDirection *active;
+static MKDirection *active API_AVAILABLE(macos(10.15));
 
 static void later(double seconds, void (^block)(void)) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)),
@@ -151,6 +152,7 @@ static void later(double seconds, void (^block)(void)) {
 }
 @end
 
+API_AVAILABLE(macos(10.15))
 static NSDictionary *handleVoice(NSString *op, NSString *token, NSString *locale, BOOL network) {
     if ([op isEqualToString:@"probe"]) {
         // Deliberately no device enumeration, recognizer creation or consent dialog.
@@ -180,11 +182,16 @@ char *mk_workshop_voice(const char *op, const char *token, const char *locale, i
     void (^perform)(void) = ^{
         @autoreleasepool {
             @try {
-                NSDictionary *response = handleVoice(@(op), @(token), @(locale), network != 0);
+                NSDictionary *response;
+                if (@available(macOS 10.15, *)) {
+                    response = handleVoice(@(op), @(token), @(locale), network != 0);
+                } else {
+                    response = @{@"state": @"ready", @"issue": @"unavailable"};
+                }
                 NSData *data = [NSJSONSerialization dataWithJSONObject:response options:0 error:nil];
                 if (data) output = strdup([[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] UTF8String]);
             } @catch (NSException *error) {
-                [active discard];
+                if (@available(macOS 10.15, *)) [active discard];
             }
         }
     };

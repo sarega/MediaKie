@@ -29,6 +29,8 @@ try {
     const { version } = JSON.parse(await readFile('package.json', 'utf8'));
     assert.equal(await field('CFBundleShortVersionString'), version, 'App version differs from package.json');
     assert.equal(await field('CFBundleVersion'), version, 'Mac build number differs from package.json');
+    for(const key of ['NSMicrophoneUsageDescription','NSSpeechRecognitionUsageDescription','NSLocalNetworkUsageDescription'])
+      assert.ok((await field(key)).length>15,'Missing '+key);
     const icon = await field('CFBundleIconFile');
     const packaged = await readFile(join(bundle, 'Contents/Resources', icon));
     assert.ok(packaged.equals(await readFile('src-tauri/icons/icon.icns')), 'Unexpected Mac app icon');
