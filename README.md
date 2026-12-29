@@ -51,14 +51,17 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version `2.70.0`
+Current version `3.0.0` · [Director preview and hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
 
 ## What is included
 
 - [Library → Manage assets](docs/PROJECT_ASSET_MANAGER.md) to preview, copy, move and remove media across projects while protecting files used by Workshop, Layers and saved edits
 - [Workshop → Draft & Sketch](docs/virtual-production/v3/PHASE-01.md) for reference boards, editable sketches, approved crops and per-shot links
 - [Workshop → Draft & Sketch → Agent](docs/virtual-production/v3/PHASE-02.md) to switch between MediaKie Agent, Codex CLI and Claude Code CLI, review attachments and compare proposed drafts
-- [Workshop → Camera Lab](docs/virtual-production/WORKSHOP_PREVIS.md#camera-lab-in-app) for local 3D shot planning, camera moves, editable animatics and per-shot references
+- [Story Board](docs/virtual-production/v3/PHASE-03.md) for alternate cuts, continuity and dialogue cues
+- [Camera Lab](docs/virtual-production/v3/PHASE-04.md) for reusable 3D sets, camera moves, editable animatics and updates to an individual shot
+- [Production](docs/virtual-production/v3/PHASE-05.md) for comparing guides and takes, handing off to Shooting and restoring a previous picture
+- [Workshop inputs](docs/virtual-production/v3/PHASE-06.md) for paired iPad sketches, reviewed dictation, clip and audio ranges and source notes
 - English and Thai interface labels with live preview in Settings → General & Providers → Interface language
 - Text-to-image, image-to-image, text-to-video, image-to-video, video-to-video and text-to-speech workspaces
 - Kie API key setup from `.env.local` or the in-app settings panel
@@ -135,6 +138,14 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 3.0.0 — 2026-12-30
+
+- Choose **Workshop → Story Board → Add cinema rehearsal** in a test project to try three shots at 24 fps. Compare cuts A and B while keeping one continuous dialogue track. Pin artwork to specific shots and check sight lines before changing a prop.
+- In Camera Lab, drop a person or prop into the set and give it a name, size, color and tags. Save a preset or substitute a GNM character or a self-contained GLB. **Update this shot** compares an existing cut with the new camera before replacing a guide.
+- In Production, review the guide, choose which frames reach Shooting and compare a take against the original dialogue. An accepted picture goes on an upper track. You can switch back after reopening the project. Guide exports are labeled.
+- Open a marked range from the editor in Workshop. Attach only the desired frames, timing and text. Dictation stays editable before sending. Pair an iPad for a temporary drawing session only on trusted networks because the local drawing link uses unencrypted HTTP.
+- See [test coverage and device checks](docs/virtual-production/v3/PROGRESS.md) for the boundaries of this director preview.
 
 ### 2.70.0 — 2026-12-29
 
