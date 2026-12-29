@@ -63,7 +63,9 @@ export async function mediaConnection(engine:AgentEngine,dataDir:string,fetchImp
     status,stamp:'device/1',
     run:async({text,mode,language})=>{
       const data=JSON.parse(text);
-      return {text:runDeviceTools({mode,prompt:data.instruction,summary:data.directorSummary||'',note:data.referenceNote||''},language??'en')};
+      const excerpts=(data.references||[]).filter(r=>r.part==='excerpt').map(r=>r.content);
+      const note=[data.referenceNote,...excerpts].filter(Boolean).join('\n');
+      return {text:runDeviceTools({mode,prompt:data.instruction,summary:data.directorSummary||'',note},language??'en')};
     },
   };
   const settings:PromptLlmConfig={...DEFAULT_PROMPT_LLM_CONFIG,...await json(path.join(dataDir,'prompt-llm.json'))};

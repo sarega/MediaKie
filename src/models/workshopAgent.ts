@@ -1,5 +1,6 @@
 // The agent is allowed to return drawing operations and a message only.
 // It has no access to the Studio mutation API, the approval path or the timeline.
+import type {SourceGrant,SentSource} from './workshopSources';
 import { createLocalId } from '../lib/localId';
 import {
   arrangements, treatments, MAX_STROKES, MAX_VERSIONS, putDesign, hasArtwork,
@@ -37,6 +38,7 @@ export type AgentStatus = {
 };
 export type AgentImage = { source: 'canvas' | 'image'; assetId?: string; jpeg: string };
 export type AgentBrief = {
+  references?:SourceGrant[];
   target: { itemId: string; versionId: string; revision: number };
   agent: Assistant;
   engine?: AgentEngine;
@@ -49,6 +51,7 @@ export type AgentBrief = {
   language: 'en' | 'th';
 };
 export type AgentReview = {
+  references?:SentSource[];
   id: string;
   projectId: string;
   itemId: string;
@@ -74,6 +77,7 @@ export type SketchOption = {
 };
 export type AgentReply = { answer: string; drafts: SketchOption[]; partial?: boolean };
 export type AgentJob = {
+  references?:SentSource[];
   id: string;
   projectId: string;
   itemId: string;
@@ -161,6 +165,7 @@ export function agentOptions(job: AgentJob): DesignVersion[] {
         // Chat history is private to the local project. Only keep the chosen
         // result label and explicit source references in portable drawings.
         direction:draft.label, note:'',
+        ...(job.references?.length?{grants:job.references.map(({id,part})=>({id,part}))}:{}),
         sources:base.sources.filter(s=>s.enabled && job.sent.some(i=>i.assetId===s.assetId)),
       },
     };

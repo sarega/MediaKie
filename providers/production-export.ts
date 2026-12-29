@@ -3,6 +3,7 @@ import {frameFilter} from './frame-geometry';
 import {geometryRecipe,needsGeometry} from '../src/models/geometry';
 import {macVoices,renderSound} from './session-sound';
 import {isLocalProviderRequest} from './service';
+import {assertSelection,partType,renderCue,renderLibrarySample,v1Selection,type SamplePart} from './workshop-media';
 import {openReviewedSound, openSoundWorkspace, readSoundWorkspace, type SoundDesktop} from './sound-handoff';
 import {analyzeSoundCues, codexSoundPackage, cueContactSheet} from './sound-cues';
 import {currentSoundSheet, makeSoundSheet, soundCameraInputs, soundProxy} from '../src/models/soundCues';
@@ -1027,6 +1028,59 @@ export function installProductionExport(app:Express,d:Dependencies) {
       {signal, timeout:120000});
     return file;
   };
+
+  // Workshop reads only saved, revision-bound local sources. The response is
+  // a temporary preview. The director chooses whether to add it to the bin.
+  app.post('/api/projects/:projectId/sequence/workshop-source',route(async(req,res,id)=>{
+    if(!isLocalProviderRequest(req)||res.locals.remoteAccess||res.locals.browserAccess||
+       req.get('X-MediaKie-Workshop')!=='1'||!req.is('application/json'))
+      throw Error('Prepare references on the host computer.');
+    const {revision,sample,part}: {revision:number;sample:import('../src/models/workshopSources').SampleRequest;part:SamplePart}=req.body??{};
+    assertSelection(sample,part);
+    const controller=new AbortController();
+    res.once('close',()=>controller.abort());
+    const tmp=await fs.mkdtemp(path.join(d.scratch??os.tmpdir(),'studio-reference-'));
+    try{
+      const library=await d.lock(id,async()=>{
+        const data=await d.reconcile(id);
+        if(data.revision!==revision)throw Object.assign(Error('Project changed. Review the range.'),{status:409});
+        return data;
+      });
+      const q=library.studio?.sequence;
+      const fileFor=async(assetId:string)=>{
+        const asset=library.assets.find(a=>a.id===assetId);
+        if(!asset||!['audio','video'].includes(asset.kind))throw Error('Choose audio or video.');
+        const file=await trustedFile(asset.url,id,asset.name);
+        const local=path.join(tmp,randomUUID()+path.extname(file));
+        await fs.copyFile(file,local,fs.constants.COPYFILE_FICLONE);
+        return local;
+      };
+      const out=path.join(tmp,part==='audio'?'original.wav':part==='movie'?'shot.mp4':'frame.png');
+      let ids:string[];
+      if(sample.origin==='library'){
+        const asset=library.assets.find(a=>a.id===sample.id);
+        const file=await fileFor(sample.id);
+        await renderLibrarySample(await binary('ffmpeg'),file,asset,sample,part,out,controller.signal);
+        ids=[asset.id];
+      }else if(sample.origin==='cue'){
+        ids=await renderCue(await binary('ffmpeg'),q,sample,fileFor,out,controller.signal);
+      }else{
+        const scoped=v1Selection(q,sample,part);
+        ids=scoped.ids;
+        if(part==='audio')await cameraWav(id,revision,q,scoped.range,tmp,controller.signal);
+        else{
+          const job:ExportJob={material:part==='movie'?'video':'first',scopedPicture:true,id:randomUUID(),projectId:id,
+            status:'rendering',progress:0,controller,activeChildren:new Set()};
+          await renderReference(job,revision,scoped.proxy,tmp);
+        }
+      }
+      if(controller.signal.aborted)return;
+      const {size}=await fs.stat(out);
+      if(!size||size>200000000)throw Error('Reference too large. Shorten the selected range.');
+      if(!ids.every(v=>/^[\w-]{1,128}$/.test(v))||ids.join(',').length>7600)throw Error('Choose fewer clips.');
+      res.set('Cache-Control','no-store').set('X-Workshop-Sources',ids.join(',')).type(partType[part]).send(await fs.readFile(out));
+    }finally{await fs.rm(tmp,{recursive:true,force:true});}
+  }));
 
   // Render a single visible comp to scratch. A reference never becomes a timeline export.
   app.post('/api/projects/:projectId/sequence/shot-source',route(async(req,res,id)=>{

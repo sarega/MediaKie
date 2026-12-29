@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import {join} from 'node:path';
+import {writeFile} from 'node:fs/promises';
+import {sourceFixtures} from './check-workshop-media.mjs';
 function actions(api,name='mac'){
   const {run,wait,issues,snap}=api;
   const el=s=>'document.querySelector('+JSON.stringify(s)+')';
@@ -43,6 +46,8 @@ export async function checkInputsUI(host,api,browser,dir){
   await until(el(pick)+'.value==='+JSON.stringify(projectId));
   await size(1280,720);
   await click('[data-workshop-view=draft]');
+  const references=()=>checkReferences(api,dir,save,endpoint);
+  if(process.env.WORKSHOP_REFERENCES_ONLY)return references();
   await click(test('pair-tablet'));
   await until(el(test('tablet-network'))+'?.options.length>0');
   await set(test('tablet-network'),'127.0.0.1');
@@ -106,6 +111,7 @@ export async function checkInputsUI(host,api,browser,dir){
   assert.equal((await save()).studio.development.items[0].versions[0].strokes.length,2);
   console.log('Two browser clients passed · local-only pairing, approved preview, Pencil strokes, offline send, refresh, accept, discard, revoke and single-step undo.');
   await checkVoice(api);
+  await references();
 }
 
 async function checkVoice(api){
@@ -182,4 +188,134 @@ async function checkVoice(api){
   await set(test('agent-input'),'');
   await click(test('agent-close'));
   console.log('Voice simulation passed · one-time consent, Thai, edit before insert, no auto-send, denial, late callback and Mac token isolation.');
+}
+
+async function checkReferences(api,dir,save,endpoint){
+  const {run,cmd,wait,snap,requests}=api;
+  const {el,test,until,click,set}=actions(api,'sources');
+  const upload=async(name,file)=>{
+    const {root}=await cmd('DOM.getDocument');
+    const {nodeId}=await cmd('DOM.querySelector',{nodeId:root.nodeId,selector:test(name)});
+    await cmd('DOM.setFileInputFiles',{files:[file],nodeId});await wait(260);
+  };
+  const {audio,movie}=await sourceFixtures(dir);
+  const document=join(dir,'starlight.txt');
+  const scene='KEEP SAIL OUTLINE';
+  await writeFile(document,'HIDDEN BEFORE\n'+scene+'\nHIDDEN AFTER');
+  const add=()=>click(test('add-reference'));
+  const attach=async()=>{
+    await click(test('reference-save'));
+    await until('!'+el(test('reference-dialog')));
+    const library=await save();
+    return library.studio.development.items[0].versions[0];
+  };
+  await add();
+  await click('[data-reference-tab=document]');
+  await upload('reference-document',document);
+  await until(el(test('document-text')));
+  await run(el(test('document-text'))+'.setSelectionRange(14,'+(14+scene.length)+')');
+  await click(test('take-selection'));
+  await set(test('reference-credit'),'private studio credit');
+  const doc=await attach();
+  assert.equal(doc.references[0].excerpt,scene);
+  assert.ok(!JSON.stringify(doc).includes('HIDDEN'));
+  await add();
+  await click('[data-reference-tab=link]');
+  await set(test('reference-label'),'local link label');
+  await set(test('reference-url'),'https://person:pass@unopened.invalid/private');
+  assert.equal(await run(el(test('reference-save'))+'.disabled'),true);
+  await set(test('reference-url'),'https://unopened.invalid/private');
+  await set(test('reference-excerpt'),'This text stays in the project.');
+  const links=await attach();
+  assert.equal(links.references.length,2);
+  await add();await upload('reference-import',movie);
+  await until(el(test('reference-media'))+'.value.startsWith("library/")');
+  await click('[data-reference-mode=pair]');
+  await set(test('reference-in'),47);await set(test('reference-out'),49);
+  await click(test('prepare-reference'));
+  await until('document.querySelectorAll("[data-testid=reference-preview] img").length===2');
+  await snap('reference-frames');
+  const pair=await attach();
+  assert.equal(pair.sources.length,2);
+  assert.deepEqual(pair.references[2].span.frames,pair.sources.map(s=>s.assetId));
+  await click(test('sketch-undo'));
+  const previous=(await save()).studio.development.items[0].versions[0];
+  assert.equal(previous.sources.length,0);
+  assert.deepEqual(previous.references,links.references);
+  await click('[aria-label=Redo]');await save();
+  await add();
+  await set(test('reference-media'),'library/'+pair.references[2].span.id);
+  await click('[data-reference-mode=clip]');
+  const camera='[aria-label="Also copy camera sound"]';
+  assert.equal(await run(el(camera)+'.getAttribute("aria-checked")'),'false');
+  await click(camera);
+  await set(test('reference-in'),20);await set(test('reference-out'),68);
+  await click(test('prepare-reference'));
+  await until(el(test('reference-preview')+' audio'));
+  const clip=await attach();
+  const s=clip.references[3].span;
+  assert.ok(s.camera&&s.movieId&&s.audioId);
+  await add();await upload('reference-import',audio);
+  await until(el(test('reference-out'))+'?.value==="528000"');
+  await set(test('reference-in-seconds'),6);await set(test('reference-out-seconds'),8);
+  assert.equal(await run(el(test('reference-in'))+'.value'),'288000');
+  assert.equal(await run(el(test('reference-out'))+'.value'),'384000');
+  await set(test('reference-excerpt'),'ยังเก็บไว้เหรอ');
+  await click(test('prepare-reference'));
+  await until(el(test('reference-preview')+' audio'));
+  const withLine=await attach();
+  const line=withLine.references[4];
+  assert.equal(line.kind,'audio');
+  assert.deepEqual([line.span.from,line.span.to],[288000,384000]);
+  await click(test('agent-panel'));
+  await click(test('agent-context'));
+  const field=(r,part)=>'[data-source-option="'+r.id+'"] [data-agent-source='+part+']';
+  await click(field(line,'time'));await click(field(doc.references[0],'excerpt'));
+  await set(test('agent-input'),'Sketch two boats');
+  await click(test('agent-preview'));
+  const shown=test('agent-review')+' '+test('shared-parts');
+  await until(el(shown));
+  const copy=await run(el(shown)+'.textContent');
+  assert.ok(copy.includes(scene)&&copy.includes('[288000, 384000)'));
+  for(const privateValue of ['HIDDEN','private studio credit','ยังเก็บไว้เหรอ','unopened.invalid','starlight.txt','clock.wav'])
+    assert.ok(!copy.includes(privateValue));
+  await snap('reference-review');
+  await click(test('agent-send'));
+  await until(el('[data-agent-state=done]'));
+  const jobs=await(await fetch(endpoint+'/workshop-agent/jobs?design='+(await save()).studio.development.items[0].id+'&take=5',
+    {headers:{'X-MediaKie-Workshop':'1'}})).json();
+  assert.equal(jobs[0].references.length,2);
+  assert.equal(jobs[0].references[1].content,scene);
+  await click(test('agent-context'));
+  await click(field(line,'excerpt'));
+  await click('[data-agent-pick=codex]');
+  await click('[data-agent-pick=mediakie]');
+  await click(test('agent-context'));
+  assert.equal(await run('document.querySelectorAll("[data-agent-source][aria-pressed=true]").length'),0);
+  await click(test('agent-close'));
+  await click('[data-reference-remove="'+line.id+'"]');
+  const detached=await save();
+  assert.equal(detached.studio.development.items[0].versions[0].references.length,4);
+  assert.ok(detached.assets.some(a=>a.id===line.span.audioId));
+  await click(test('sketch-undo'));
+  const restored=await save();
+  assert.deepEqual(restored.studio.development.items[0].versions[0],withLine);
+  assert.ok(!requests.some(req=>req.url.includes('unopened.invalid')));
+  const transfer=await fetch(endpoint+'/export');
+  assert.equal(transfer.status,200);
+  const origin=new URL(endpoint).origin;
+  const restoredZip=await fetch(origin+'/api/project-archives/import?mode=new',{method:'POST',headers:{'Content-Type':'application/zip'},
+    body:await transfer.arrayBuffer()});
+  assert.equal(restoredZip.status,200,await restoredZip.clone().text());
+  const imported=(await restoredZip.json()).project.id;
+  const copyLibrary=await(await fetch(origin+'/api/projects/'+imported+'/production')).json();
+  assert.deepEqual(copyLibrary.studio.development,restored.studio.development);
+  for(const a of copyLibrary.assets){
+    assert.ok(a.url.startsWith('/projects/'+imported+'/library/'));
+    const media=await fetch(origin+a.url,{method:'HEAD'});
+    assert.equal(media.status,200);
+  }
+  const freshInbox=await fetch(origin+'/api/projects/'+imported+'/workshop-agent/jobs',{headers:{'X-MediaKie-Workshop':'1'}});
+  assert.deepEqual(await freshInbox.json(),[]);
+  console.log('Reference drawer passed · highlight only, no link fetch, frame pair, camera copy, sample range, undo, per-field review and assistant grant reset.');
 }

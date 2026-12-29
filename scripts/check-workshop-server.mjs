@@ -1,3 +1,4 @@
+import {checkWorkshopMedia} from './check-workshop-media.mjs';
 import assert from 'node:assert/strict';
 import { cp, mkdtemp, rm, readdir, writeFile } from 'node:fs/promises';
 import { spawn, execFileSync } from 'node:child_process';
@@ -118,6 +119,8 @@ async function check() {
   assert.equal(referenceBundles(q.shooting.tracks).length, 4);
   assert.equal(q.shooting.durationFrames, startAt(s));
   validateStudio(done.studio, done.assets);
+  await checkWorkshopMedia(host,project,dir,done);
+  if(process.env.WORKSHOP_MEDIA_ONLY)return;
   for (const [i, c] of sequenceLayout(q.clips, q.fps).entries()) {
     const frame = startAt(s, i);
     assert.equal(Math.round(c.offset * q.fps), frame);

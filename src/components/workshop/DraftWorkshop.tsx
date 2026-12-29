@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {ReferenceDrawer} from './ReferenceDrawer';
 import { TabletPair } from './TabletPair';
 import {addTabletBatch} from '../../models/tabletSketch';
 import { Bot, Tablet, Check, PanelLeft, PanelRight, Plus, Redo2, Undo2, X } from 'lucide-react';
@@ -284,6 +285,12 @@ export default function DraftWorkshop({views,status,studio,assets,busy,onChange,
         <fieldset className="dw-section" disabled={!!other}>
           {canEdit&&<button type="button" data-testid="pair-tablet" onClick={()=>pairTablet(v.id)}>
             <Tablet size={16}/>{ui('Draw on iPad')}</button>}
+          <ReferenceDrawer item={item} assets={assets} projectId={projectId} q={studio.sequence} prepare={prepareAgent} storeFiles={storeFiles}
+            onSave={(references,frames)=>{
+              if(!canEdit||d!==current.current)throw Error('The design or assistant changed. Review this request again.');
+              const next=changeVersion(frames.length?attachSources(item,frames):item,{references});
+              commit({development:putDesign(d,next)});
+            }}/>
           <DesignSources version={v} assets={assets} onEdit={edit} onImport={importFiles}
             onExample={!d ? example : undefined} onAttach={attach}/>
         </fieldset>

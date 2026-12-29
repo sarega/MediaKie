@@ -35,7 +35,7 @@
     "check:language": "node --import tsx scripts/check-language.ts",
     "check:storyboard": "node --import tsx scripts/check-story.ts && node --import tsx scripts/check-set.ts && node --import tsx scripts/check-guides.ts",
     "check:design": "node --import tsx scripts/check-workshop-design.ts",
-    "check:workshop-inputs": "node --import tsx scripts/check-workshop-tablet.ts",
+    "check:workshop-inputs": "node --import tsx scripts/check-workshop-tablet.ts && node --import tsx scripts/check-workshop-sources.ts",
     "check:workshop-agents": "node --import tsx scripts/check-workshop-agents.ts",
     "check:workshop:cli": "node --import tsx scripts/check-workshop-agent-cli.ts",
     "check:camera": "node --import tsx scripts/check-workshop.ts && npm run check:design && npm run check:storyboard && npm run check:workshop-agents",

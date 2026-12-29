@@ -14,6 +14,8 @@ import {versionLabel} from './designLabels';
 import {localImage, type ImageLoader} from './designRender';
 import {agentClient, attachment, paperKey, type JobSummary} from './agentClient';
 import {AgentHistory} from './AgentHistory';
+import type {SourceGrant} from '../../models/workshopSources';
+import {AgentReferences} from './AgentReferences';
 import {VoiceDirection} from './VoiceDirection';
 import {ConnectionInfo, ReviewAgentSend} from './AgentReview';
 
@@ -64,6 +66,7 @@ export function WorkshopAgent({item,version:v,assets,load,revision,prepare,proje
   const [prompt,setPrompt]=useState('');
   const [note,setNote]=useState(false);
   const [summary,setSummary]=useState('');
+  const [grants,grant]=useState<SourceGrant[]>([]);
   const [picks,setPicks]=useState<string[]>([]);
   const [context,setContext]=useState(false);
   const [jobs,setJobs]=useState<JobSummary[]>([]);
@@ -121,7 +124,7 @@ export function WorkshopAgent({item,version:v,assets,load,revision,prepare,proje
     setReview(undefined);
   };
   function clearContext() {
-    setNote(false);setSummary('');setPicks([]);setContext(false);
+    grant([]);setNote(false);setSummary('');setPicks([]);setContext(false);
   }
   function fresh(key=bufferKey) {
     turn.current++;
@@ -165,6 +168,7 @@ export function WorkshopAgent({item,version:v,assets,load,revision,prepare,proje
     return ()=>{stop=true;};
   },[engineKey,visible,check,client]);
   useEffect(()=>{fresh();},[v.id]);
+  useEffect(()=>{grant([]);},[v.references]);
   useEffect(()=>{
     setExpired(false);
     if(!review)return;
@@ -203,6 +207,7 @@ export function WorkshopAgent({item,version:v,assets,load,revision,prepare,proje
       if(token!==turn.current||!live.current)return;
       if(active.current!==v)throw Error('The design or assistant changed. Review this request again.');
       const brief:AgentBrief={...selected,target:{itemId:item.id,versionId:v.id,revision:saved},mode,
+        ...(grants.length?{references:grants}:{}),
         prompt:prompt.trim(),summary:summary.trim(),note,images,language:lang==='th'?'th':'en'};
       const plan=await client<AgentReview>('/review',brief);
       if(token!==turn.current||!live.current){void client('/dismiss',{id:plan.id}).catch(()=>{});return;}
@@ -316,12 +321,12 @@ export function WorkshopAgent({item,version:v,assets,load,revision,prepare,proje
             onChange={e=>writePrompt(e.target.value)}/>
           <div className="dw-row wa-quick">
             <button type="button" data-testid="agent-context" aria-expanded={context} onClick={()=>setContext(!context)}>
-              <CirclePlus size={13}/>{ui('Context')}{!!(picks.length||note||summary)&&' · '+(picks.length+Number(note)+Number(!!summary))}<ChevronDown size={13}/>
+              <CirclePlus size={13}/>{ui('Context')}{!!(grants.length||picks.length||note||summary)&&' · '+(grants.length+picks.length+Number(note)+Number(!!summary))}<ChevronDown size={13}/>
             </button>
             {visible&&<React.Fragment key={projectId+'/'+bufferKey}><VoiceDirection message={prompt} onInsert={writePrompt}/></React.Fragment>}
             {v.direction&&<button type="button" className="dw-quiet" onClick={()=>writePrompt(v.direction)}>{ui('Use direction')}</button>}
           </div>
-          {!context&&!summary&&!note&&!picks.length&&<small>{ui('Only your new message is included.')}</small>}
+          {!context&&!summary&&!note&&!picks.length&&!grants.length&&<small>{ui('Only your new message is included.')}</small>}
           {context&&<div className="wa-context">
             <div className="dw-heading"><h4>{ui('Share for this request')}</h4>
               <button type="button" className="dw-quiet" onClick={clearContext}><RotateCcw size={13}/>{ui('Start fresh')}</button>
@@ -332,6 +337,7 @@ export function WorkshopAgent({item,version:v,assets,load,revision,prepare,proje
               value={summary} onChange={e=>setSummary(e.target.value)} placeholder={ui('Paste a summary or choose a reply below…')}/></label>
             {v.note.trim()&&<div className="wa-allow"><span>{ui('Reference note')}</span>
               <ToggleSwitch label={ui('Include reference note')} checked={note} onChange={setNote}/></div>}
+            <AgentReferences sources={v.references} selected={grants} pick={grant}/>
             {status?.images?<div className="wa-picker">
               <small>{ui('Choose up to {0} pictures. Previews are resized to 768 px.',MAX_AGENT_IMAGES)}</small>
               {pictureChoice(paperKey,v.approval?ui('Approved area only'):ui('Canvas with visible pictures and lines'))}

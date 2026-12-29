@@ -1,4 +1,5 @@
 import { createLocalId } from '../lib/localId';
+import {sourceMedia,validGrants,validReferences,type DesignReference,type SourceGrant} from './workshopSources';
 import type { Assistant } from './workshopAgent';
 import type { ProductionAsset, ProductionShot, ProductionStudio } from './assets';
 
@@ -41,6 +42,7 @@ export function withdrawn(s: ProductionStudio, approvalId: string) {
   return false;
 }
 export interface DesignVersion {
+  references?:DesignReference[];
   id: string;
   number: number;
   parentId?: string;
@@ -53,6 +55,7 @@ export interface DesignVersion {
   moon?: DesignMoon;
   crop?: DesignCrop;
   proposal?: {
+    grants?:SourceGrant[];
     requestId: string;
     agent: 'fixture-local' | Assistant;
     model?: string;
@@ -82,6 +85,7 @@ export const activeDesign = (d?: Development) => d?.items.find(i => i.id === d.a
 export const designVersion = (item?: DesignItem) => item?.versions.find(v => v.id === item.activeVersionId);
 export const designAssetIds = (d?: Development) => d?.items.flatMap(i => i.versions.flatMap(v => [
   ...v.sources.map(s => s.assetId),
+  ...(v.references?.flatMap(sourceMedia)??[]),
   ...(v.proposal?.sources.map(s => s.assetId) ?? []),
   ...(v.approval ? [v.approval.assetId] : []),
 ])) ?? [];
@@ -112,6 +116,7 @@ export function validateDevelopment(studio: ProductionStudio, assets: Production
   const number = (n: number, min: number, max: number) => Number.isSafeInteger(n) && n >= min && n <= max;
   const text = (s: string, max: number) => typeof s === 'string' && s.length <= max;
   const id = (s: string) => text(s, 100) && /^[\w-]+$/.test(s);
+  const kinds=new Map(assets.map(a=>[a.id,a.kind]));
   const images = new Set(assets.filter(a => a.kind === 'image').map(a => a.id));
   const validSources = (list: DesignSource[]) => Array.isArray(list) && list.length <= MAX_SOURCES &&
     list.every(s => s && images.has(s.assetId) && referenceUses.includes(s.role) && typeof s.enabled === 'boolean') &&
@@ -133,13 +138,14 @@ export function validateDevelopment(studio: ProductionStudio, assets: Production
         check(v.parentId === undefined || earlier.has(v.parentId));
         earlier.add(v.id); versionIds.add(v.id); last = v.number;
         check(text(v.note, 4000) && text(v.direction, 2000) && arrangements.includes(v.layout) &&
-          treatments.includes(v.look) && validSources(v.sources));
+          treatments.includes(v.look) && validSources(v.sources) &&
+          (v.references===undefined||validReferences(v.references,kinds)));
         const p = v.proposal;
         if (p !== undefined) check(p && v.parentId && id(p.requestId) && ['A', 'B'].includes(p.variant) &&
           (p.kind==='agent' ? ['mediakie','codex','claude'].includes(p.agent) && text(p.model,120) && !!p.model.trim() &&
             number(p.revision,0,Number.MAX_SAFE_INTEGER) : p.agent==='fixture-local' && studyKinds.includes(p.kind)) &&
           text(p.direction, 2000) && text(p.note, 4000) &&
-          validSources(p.sources) && p.sources.every(s => s.enabled));
+          validSources(p.sources) && p.sources.every(s => s.enabled) && (p.grants===undefined||validGrants(p.grants)));
         if (p) {
           const origin = JSON.stringify([p.agent,p.model,p.revision,p.kind]);
           const request = requests.get(p.requestId) ?? {parent: v.parentId, origin, variants: new Set<string>()};
@@ -232,7 +238,7 @@ export function putDesign(d: Development | undefined, item: DesignItem): Develop
   return { version: 1, activeItemId: item.id, items };
 }
 export function changeVersion(item: DesignItem, patch: Partial<Pick<DesignVersion,
-  'note' | 'direction' | 'sources' | 'strokes' | 'crop' | 'layout' | 'look' | 'moon'
+  'note' | 'direction' | 'sources' | 'references' | 'strokes' | 'crop' | 'layout' | 'look' | 'moon'
 >>): DesignItem {
   const draft = designVersion(item);
   if (!draft || draft.approval) throw Error('Start a new draft to edit an approved version.');

@@ -1,3 +1,4 @@
+import {ReviewedSources} from './AgentReferences';
 import React, {useState} from 'react';
 import { ArrowLeft, ArrowUpRight, Check, Copy, LoaderCircle, RefreshCw, Send, Settings2 } from 'lucide-react';
 import { ui } from '../../i18n';
@@ -77,6 +78,7 @@ export function ReviewAgentSend({plan,images,assets,name,onBack,onSend,sending,s
     <div className="wa-block">
       <h4>{ui('Message')}</h4><p className="wa-copy">{plan.prompt}</p>
       {plan.summary&&<><h4>{ui('Shared summary')}</h4><p className="wa-copy">{plan.summary}</p></>}
+      <ReviewedSources references={plan.references}/>
       {plan.note&&<><h4>{ui('Reference note')}</h4><p className="wa-copy">{plan.note}</p></>}
       {images.length>0 ? <div className="wa-pictures">{images.map((pic,i)=>
         <figure key={i}><img src={pic.jpeg} alt={ui('Picture {0}',i+1)}/>

@@ -1,3 +1,4 @@
+import {ReviewedSources} from './AgentReferences';
 import React, {useEffect, useMemo, useState} from 'react';
 import {ArrowUpRight, Check, Columns2, CornerDownRight, LoaderCircle, Plus, Square} from 'lucide-react';
 import {ui,uiDate} from '../../i18n';
@@ -64,6 +65,7 @@ export function AgentHistory({job,client,item,current,load,assets,comparing,onCo
       <small>{job.model} · {uiDate(job.createdAt)}</small>
       <p className="wa-copy">{job.prompt}</p>
       {job.summary&&<p className="wa-copy">{ui('Shared summary')} · {job.summary}</p>}
+      <ReviewedSources references={job.references}/>
       {job.note&&<p className="wa-copy">{ui('Reference note')} · {job.note}</p>}
       <small>{job.sent.length?ui('{0} pictures sent',job.sent.length):ui('No images attached.')}</small>
       {job.sent.map((pic,i)=><small key={i}>{i+1} · {pic.source==='canvas'?ui('Canvas preview'):

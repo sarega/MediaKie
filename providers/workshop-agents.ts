@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { Express, Request, Response } from 'express';
 import { agentEngines, assistants, MAX_AGENT_IMAGES, MAX_MESSAGE, parseAgentReply,
   type AgentBrief, type AgentJob, type AgentReview, type Assistant, type AgentEngine } from '../src/models/workshopAgent';
+import {shareSources,validGrants} from '../src/models/workshopSources';
 import { activeDesign, designVersion, type DesignVersion } from '../src/models/workshopDesign';
 import type { ProductionLibrary } from '../src/models/assets';
 import { cliConnection, type Connection } from './workshop-agent-cli';
@@ -65,7 +66,8 @@ function resizedJpeg(body:Buffer) {
 function validateBrief(b:AgentBrief) {
   selection(b);
   const text=(s:unknown,n:number)=>typeof s==='string' && s.length<=n && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(s);
-  requireValue(fields(b,['agent','engine','localModel','target','mode','language','prompt','summary','note','images'])&&
+  requireValue(fields(b,['agent','engine','localModel','target','mode','language','prompt','summary','note','images','references'])&&
+    (b.references===undefined||validGrants(b.references))&&
     fields(b.target,['itemId','versionId','revision'])&&text(b.target.itemId,100)&&text(b.target.versionId,100)&&
     Number.isSafeInteger(b.target.revision)&&['chat','draft'].includes(b.mode)&&['en','th'].includes(b.language)&&
     text(b.prompt,MAX_MESSAGE)&&b.prompt.trim()&&text(b.summary,MAX_MESSAGE)&&typeof b.note==='boolean'&&
@@ -96,7 +98,10 @@ function target(library:ProductionLibrary,b:AgentBrief) {
     requireValue(match && library.assets.some(a=>a.id===match.assetId&&a.kind==='image'),stale,409);
     return {source:'image',assetId:match.assetId,role:match.role};
   });
-  return {v,sent};
+  let references:AgentReview['references'];
+  if(b.references?.length)try{references=shareSources(v.references??[],b.references);}
+  catch{requireValue(false,stale,409);}
+  return {v,sent,references};
 }
 const signature=(v:DesignVersion)=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const summary=({source,...rest}:AgentJob)=>rest;
@@ -192,10 +197,11 @@ export function installWorkshopAgents(app:Express,d:Deps,connect:Connect=(agent,
     requireValue(status.connected&&status.compatible&&!!stamp,unavailable,409);
     requireValue(status.billing!=='unknown','Pricing is unavailable for this account or model. Sending is paused.',409);
     requireValue(!b.images.length||status.images,'This assistant accepts text only. Remove the pictures or choose another assistant.');
-    const {v,sent}=target(await d.read(s.projectId),b);
+    const {v,sent,references}=target(await d.read(s.projectId),b);
     const review:AgentReview={
       id:randomUUID(),projectId:s.projectId,itemId:b.target.itemId,versionId:v.id,number:v.number,
       revision:b.target.revision,mode:b.mode,status,prompt:b.prompt.trim(),summary:b.summary.trim(),
+      ...(references?{references}:{}),
       note:b.note?v.note:'',sent,expiresAt:Date.now()+5*60_000,reserved:reserved(),
     };
     review.credits=estimateAgentCredits(review,b.language);
@@ -262,6 +268,7 @@ export function installWorkshopAgents(app:Express,d:Deps,connect:Connect=(agent,
       const job:AgentJob={
         id,projectId:s.projectId,itemId:review.itemId,versionId:v.id,number:v.number,revision:review.revision,
         agent:brief.agent,engine:brief.engine,model:review.status.model,mode:review.mode,prompt:review.prompt,
+        ...(review.references?.length?{references:review.references}:{}),
         note:review.note,summary:review.summary,sent:review.sent,credits:review.credits,
         createdAt:new Date().toISOString(),state:'running',source:review.mode==='draft'?v:undefined,
       };

@@ -1,0 +1,33 @@
+.wr-list,.wr-columns > section,.wr-dialog label,.wr-choice {display: grid; min-width: 0; gap: 6px; align-content: start;}
+.wr-list > div {display: flex; gap: 3px; min-width: 0;}
+.wr-list > div > button:first-child {flex: 1; justify-content: flex-start; text-align: start; gap: 9px;}
+.wr-list span {min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;}
+.wr-list small,.wr-dialog small {display: block; font-size: 12px; line-height: 1.5; color: var(--dw-muted);}
+.wr-list span small {font-size: 11px;}
+.dw-dialog.wr-dialog {width: min(800px,92vw); max-height: 90vh; overflow: auto; overscroll-behavior: contain; font-size: 13px;}
+.wr-dialog > * {flex-shrink: 0;}
+.wr-dialog h3 {display: flex; gap: 7px; align-items: center; overflow-wrap: anywhere;}
+.wr-columns {display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px;}
+.wr-columns > section {gap: 11px;}
+.wr-columns > section:first-child {padding: 12px; border-radius: 10px; background: var(--dw-dark); border: 1px solid var(--dw-line);}
+.wr-columns :is(select,input,textarea) {width: 100%; min-width: 0; max-width: 100%;}
+.wr-columns input[type=file] {white-space: normal; font-size: 12px;}
+.wr-columns input::file-selector-button {cursor: pointer; padding: 7px; border: 1px solid #415255; background-color: #243133; border-radius: 7px;}
+.wr-dialog .wr-tabs,.wr-choice > div {display:flex; align-items:stretch; flex-wrap:wrap; gap:6px;}
+.wr-tabs button {flex-grow: 1; padding: 7px;}
+.wr-columns .wr-tabs button {font-size:12px; padding-inline: 6px;}
+.wr-bounds {display:grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px;}
+.wr-bounds > label:only-child {grid-column: 1/-1;}
+.wr-dialog :is(video,audio) {width: 100%; max-height: 166px; border-radius: 7px; margin: 0 auto;}
+.wr-dialog video,.wr-preview img {object-fit: contain; background: #080e10;}
+.wr-player .dw-row {margin-top: 6px;}
+.wr-preview {display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-width: 0;}
+.wr-preview img {width: calc(50% - 3px); max-height: 174px; border-radius: 5px;}
+.wr-preview img:only-child {width:100%;}
+.wr-dialog .wr-confirm {position: sticky; bottom: -20px; padding: 12px 0; margin-bottom: -10px; background: var(--dw-panel); border-top: 1px solid var(--dw-line);}
+.wr-dialog .dw-warning {color: #edbc86;}
+.wr-dialog .dw-error {white-space: pre-wrap; overflow-wrap: anywhere;}
+.wr-choice {border-top: 1px solid var(--dw-line); padding-top: 8px;}
+.wr-choice button {font-size: 12px; padding-inline:8px;}
+.wr-choice strong {font-size:13px;}
+@media(max-width: 680px){.wr-columns {grid-template-columns:1fr;}}

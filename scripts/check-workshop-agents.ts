@@ -28,6 +28,8 @@ const jpg=(size:string)=>'data:image/jpeg;base64,'+execFileSync(process.env.FFMP
 ]).toString('base64');
 const jpeg=jpg('32x32');
 const item=changeVersion(attachSources(newDesign('private workshop title'),['view','hidden']),{
+  references:[{id:'unshown',kind:'link',label:'private title',url:'https://example.invalid/private',role:'research',
+    excerpt:'A moon over the roof',credit:'private studio',locator:'page 120'}],
   note:'private reference', direction:'do not auto-send this',sources:[
     {assetId:'view',enabled:true,role:'picture'},{assetId:'hidden',enabled:false,role:'reference'},
   ],
@@ -144,6 +146,14 @@ try {
   await api('review',{...brief,command:'non-supported tool'},400);
   await api('review',{...brief,prompt:' '.repeat(4)},400);
   await api('review',{...brief,target:{...brief.target,revision:4}},409);
+  const grant={id:'unshown',part:'excerpt'};
+  for(const references of [[grant,grant],[{...grant,content:'extra'}],[{...grant,part:'audio'}],false])
+    await api('review',{...brief,references},400);
+  await api('review',{...brief,references:[{...grant,id:'missing'}]},409);
+  const recheck=await api('review',{...brief,references:[grant]});
+  v.references[0].excerpt='changed during review';
+  await send(recheck.id,{},409);
+  v.references[0].excerpt='A moon over the roof';
   const image={source:'image',assetId:'view',jpeg};
   for(const images of [[{...image,jpeg:'/private/art.jpg'}],[{...image,jpeg:jpg('770x32')}],[{...image,path:'file'}],
     [{...image,jpeg:jpeg.slice(0,110)}],[image,image]])await api('review',{...asCli('codex'),images},400);
@@ -185,13 +195,14 @@ try {
   assert.deepEqual(calls[0].input.images,[]);
   claudeSignedIn=true;
   const second=await api('review',{...asCli('claude'),images:[image,{source:'canvas',jpeg}],
-    summary:'Only this summary',note:true,prompt:'Try blue'});
+    summary:'Only this summary',note:true,prompt:'Try blue',references:[grant]});
   assert.ok(!JSON.stringify(second).includes('base64'));
   assert.equal(calls.length,1);
   await send(second.id,allow);
   assert.deepEqual(calls.map(c=>c.agent),['codex','claude']);
   assert.deepEqual(JSON.parse(calls[1].input.text),{instruction:'Try blue',directorSummary:'Only this summary',
-    referenceNote:v.note,images:['picture','canvas']});
+    referenceNote:v.note,references:[{part:'excerpt',kind:'link',role:'research',content:'A moon over the roof'}],images:['picture','canvas']});
+  assert.ok(!calls[1].input.text.includes('private studio')&&!calls[1].input.text.includes('unshown')&&!calls[1].input.text.includes('example.invalid'));
   assert.deepEqual(calls[1].input.images,[jpeg,jpeg]);
   calls[1].finish(raw);
   assert.equal((await waitJob(second.id)).agent,'claude');
