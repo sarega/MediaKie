@@ -119,6 +119,9 @@ export function duplicateSequence(
     if (srcShots.length > 0 && options.makeShotId) {
       const clonedShots = srcShots.map((sh) => ({
         ...JSON.parse(JSON.stringify(sh)),
+        // A new shot can reuse the guide, but sending it to a model is a
+        // separate choice for that shot.
+        ...(sh.workshopUses && { workshopUses: sh.workshopUses.map(u => ({ ...u, send: false })) }),
         id: options.makeShotId!(),
         sceneId: options.newSceneId!,
       }));

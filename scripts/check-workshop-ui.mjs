@@ -6,7 +6,9 @@ import { join, resolve } from 'node:path';
 import { once } from 'node:events';
 import { setTimeout as wait } from 'node:timers/promises';
 import assert from 'node:assert/strict';
-async function browser(host, callback) {
+import { checkDesignUI } from './check-workshop-design-ui.mjs';
+import { checkAgentUI } from './check-workshop-agent-ui.mjs';
+async function browser(host, callback, desktopCookie) {
   const tmp = await mkdtemp(join(tmpdir(), 'mk-workshop-'));
   const base = process.env.WORKSHOP_SNAPSHOTS;
   if (base) await mkdir(base, { recursive: true });
@@ -37,6 +39,7 @@ async function browser(host, callback) {
       '--disable-background-networking',
       '--disable-sync',
       '--disable-extensions',
+      '--disable-crashpad-for-testing',
       '--no-first-run',
       '--no-default-browser-check',
       '--enable-unsafe-swiftshader',
@@ -72,9 +75,13 @@ async function browser(host, callback) {
     });
     const pending = new Map();
     let id = 0;
-    const issues = [];
+    const issues = [], requests = [];
     socket.onmessage = (e) => {
       const msg = JSON.parse(e.data);
+      if (msg.method === 'Network.requestWillBeSent') {
+        const {method,url} = msg.params.request;
+        if (/^https?:/.test(url)) requests.push({method,url});
+      }
       if (msg.method === 'Page.javascriptDialogOpening') {
         console.log('Browser dialog', msg.params.message.slice(0, 140));
         cmd('Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
@@ -135,13 +142,14 @@ async function browser(host, callback) {
     await cmd('Page.enable');
     await cmd('Runtime.enable');
     await cmd('Network.enable');
+    if(desktopCookie)await cmd('Network.setCookie',{name:'mk_desktop',value:desktopCookie,url:host,httpOnly:true});
     await size(1380, 874);
     await cmd('Network.setBlockedURLs', { urls: ['https://*'] });
     await cmd('Emulation.setLocaleOverride', { locale: 'en-US' });
     await cmd('Page.navigate', { url: path });
     await wait(1100);
     if (issues.length) throw Error(issues.join(' / ').slice(0, 500));
-    await callback({ run, cmd, snap, size, issues, wait });
+    await callback({ run, cmd, snap, size, issues, wait, requests });
     if (issues.length) throw Error(issues.join(' / ').slice(0, 500));
   } finally {
     socket?.close();
@@ -149,10 +157,13 @@ async function browser(host, callback) {
       chrome.kill();
       await Promise.race([new Promise((ok) => chrome.once('exit', ok)), wait(2300)]);
     }
+    // Chrome's crash reporter can outlive a disposable browser and inherit
+    // its stderr. Release the test runner's pipe once Chrome has exited.
+    chrome.stderr?.destroy();
     await rm(tmp, { recursive: true, force: true, maxRetries: 3 });
   }
 }
-async function checks(host, { cmd, run, size, snap, wait, issues }, projectId) {
+async function checks(host, { cmd, run, size, snap, wait, issues }, projectId, dir) {
   const until = async (exp, timeout = 9000) => {
     for (const end = Date.now() + timeout; Date.now() < end; ) {
       if (issues.length) throw Error(issues[0]?.slice(0, 320));
@@ -224,7 +235,17 @@ async function checks(host, { cmd, run, size, snap, wait, issues }, projectId) {
     await cmd('DOM.setFileInputFiles', { files: [resolve(path)], nodeId });
     await wait(270);
   }
-  const loaded = () => until('document.querySelector(".camera-lab .thumbnail img")', 18000);
+  const loaded = () => until(`(()=>{
+    const button=document.querySelector('[data-workshop-view="camera"]');
+    if (!button) return false;
+    if (button.getAttribute('aria-pressed')!=='true') { button.click(); return false; }
+    return !!document.querySelector(".camera-lab .thumbnail img");
+  })()`,18000);
+  const reload = async () => {
+    const previous = await run('performance.timeOrigin');
+    await cmd('Page.reload', { ignoreCache: true });
+    await until('performance.timeOrigin !== '+previous+' && document.readyState==="complete"',18000);
+  };
   await loaded();
   if (projectId !== 'default') {
     await set('Current project', projectId);
@@ -344,7 +365,7 @@ async function checks(host, { cmd, run, size, snap, wait, issues }, projectId) {
   assert.equal(saved.studio.workshop.scenes[0].shots[1].start.mm, 85);
   await until("!document.querySelector('[aria-label=\"Save project\"]').classList.contains('bg-violet-600')");
   console.log('Saved on disk. Reloading.');
-  await cmd('Page.reload', { ignoreCache: true });
+  await reload();
   await wait(800);
   await loaded();
   assert.deepEqual(await cards(), expected);
@@ -611,7 +632,7 @@ async function checks(host, { cmd, run, size, snap, wait, issues }, projectId) {
   assert.ok(shot.keys[1].key.tilt > -6);
   assert.equal(shot.end.pan, 28);
   await until(`!document.querySelector('[aria-label="Save project"]').classList.contains('bg-violet-600')`);
-  await cmd('Page.reload', { ignoreCache: true });
+  await reload();
   await loaded();
   await until(el('[data-point="48"]'));
   assert.deepEqual(await points(), [0, 20, 48, 71]);
@@ -747,7 +768,7 @@ async function checks(host, { cmd, run, size, snap, wait, issues }, projectId) {
   await snap('motion-th');
   await click(graphToggle);
   assert.deepEqual((await read()).studio.workshop, originalScene);
-  await cmd('Page.reload', { ignoreCache: true });
+  await reload();
   await until(el(label('ชื่อช็อต')));
   await loaded();
   assert.equal(await run(el(label('ชื่อช็อต')) + '.value'), 'Save');
@@ -799,6 +820,7 @@ async function checks(host, { cmd, run, size, snap, wait, issues }, projectId) {
   console.log('Workshop browser UI checks complete');
 }
 
+if (!process.env.WORKSHOP_AGENTS_ONLY) {
 const dir = await mkdtemp(join(tmpdir(), 'camera-lab-ui-'));
 const port = 41000 + Math.floor(Math.random() * 1000),
   host = 'http://127.0.0.1:' + port;
@@ -841,7 +863,16 @@ try {
     assert.ok(created.ok);
     projectId = (await created.json()).project.id;
   }
-  await browser(host, (api) => checks(host, api, projectId));
+  if (!process.env.WORKSHOP_DESIGN_ONLY) await browser(host, (api) => checks(host, api, projectId,dir));
+  if (!process.env.WORKSHOP_SAMPLE_DIR) {
+    const created = await fetch(host + '/api/projects', {
+      method: 'POST', headers: { 'Content-Type':'application/json' },
+      body: JSON.stringify({name: 'Workshop · Drawings'}),
+    });
+    assert.ok(created.ok);
+    const id = (await created.json()).project.id;
+    await browser(host, (api) => checkDesignUI(host, api, id));
+  }
 } finally {
   if (server.exitCode === null) {
     const exited = once(server, 'exit');
@@ -850,3 +881,5 @@ try {
   }
   await rm(dir, { recursive: true, force: true });
 }
+}
+if (!process.env.WORKSHOP_SAMPLE_DIR&&!process.env.WORKSHOP_DESIGN_ONLY)await checkAgentUI(browser);

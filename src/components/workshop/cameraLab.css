@@ -1,4 +1,21 @@
 /* Camera controls and the full-frame monitor are isolated from Studio's toolbar. */
+.workshop-views {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 4px;
+  margin-right: 6px;
+  align-items: center;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.workshop-views button[aria-pressed=false] {background: transparent; color: #b8c4ce;}
+@container camera (min-width: 851px) and (max-width: 1020px) {
+  .workshop-views svg {display: none;}
+}
+@container camera (min-width: 851px) and (max-width: 940px) {
+  .workshop-views button[aria-pressed=false] svg {display: block;}
+  .workshop-views button[aria-pressed=false] span {display: none;}
+}
 .camera-lab {
   --ink: #eff2f5;
   --sub: #aab5c2;

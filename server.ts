@@ -28,6 +28,7 @@ import { installProviders } from './providers/service';
 import {installH3Enhancer} from './providers/h3-ir';
 import {installPromptEnhancer} from './providers/prompt-enhancer';
 import {installTimelineAgent} from './providers/timeline-agent';
+import {installWorkshopAgents} from './providers/workshop-agents';
 import {installProductionLibrary} from './providers/production-library';
 import {renderScratch} from './providers/desktop-render-scratch';
 import {installStorageInfo, resolveStoragePaths} from './providers/storage-info';
@@ -482,6 +483,7 @@ async function startServer() {
       return { buffer, contentType: response.headers.get('content-type') || undefined };
     },
   });
+  installWorkshopAgents(app,{desktop,dataDir,projectId:safeProjectId,projectDir:getProjectDir,read:productionLibrary.read,lock:withHistoryWrite});
   const libraryErrors = (handler: (req: any, res: any) => Promise<any>) => (req: any, res: any) => {
     handler(req, res).catch((error: any) => res.status(error.status || 500).json({error: error.message || 'Unable to update project library'}));
   };

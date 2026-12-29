@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
-async function exercise(pass, version) {
+async function exercise(pass, version, checkCli, localModel) {
   const report = (msg) => {
     document.title = 'MK_TEST ' + msg;
   };
@@ -44,6 +44,7 @@ async function exercise(pass, version) {
   };
   const cards = () => Array.from(document.querySelectorAll('.camera-lab .card'));
   const target = pass === 1 ? 'shooting' : 'editing';
+  const tools=[];
   try {
     check(window.__MEDIAKIE_DESKTOP__ && window.__MK_AV__, 'Expected macOS desktop');
     check((await (await fetch('/api/app-version')).json()).version === version, 'Unexpected runtime version');
@@ -58,6 +59,12 @@ async function exercise(pass, version) {
           /\/api\/(generation\/jobs|generate|upload-temp)/.test(url.pathname))
       ) {
         throw Error('Unexpected external operation');
+      }
+      if (url.pathname.endsWith('/workshop-agent/send')) {
+        const agent=get('[data-agent-pick=mediakie][aria-pressed=true]');
+        const local=get('[data-testid=agent-review] .wa-local');
+        if (!agent || !local || !get('[data-testid=agent-review]')?.innerText.includes('Built-in drawing tools'))
+          throw Error('Native checks only send a request to the built-in offline drawing tools');
       }
       return api(path, init);
     };
@@ -87,6 +94,96 @@ async function exercise(pass, version) {
       await openPage('เมนูด้านข้าง', 'สตูดิโอ');
       await openPage('หน้าทำงานโปรเจกต์', 'เวิร์กช็อป');
     }
+    await click('[data-workshop-view="draft"]');
+    await wait(() => get('[data-testid="sketch-canvas"][data-ready=true]'), 'Draft canvas');
+    if (pass === 1) {
+      check(!(await read()).studio?.development, 'Opening Workshop changed the empty project');
+      await click('[data-testid=sketch-example]');
+      await wait(() => get('[data-testid=local-treatment]')?.value === 'moon', 'Local poster');
+      await click('[data-testid=local-study]');
+      await click('[data-version="3"]');
+      await click('[data-tool=crop]');
+      await click('[data-testid=center-crop]');
+      await click('[data-testid=approve-design]');
+      await wait(() => get('[data-testid=approved-sketch]')?.naturalWidth === 600, 'WebKit cropped approval');
+      await click('[data-testid=new-board-shot]');
+      await click('[data-testid=new-board-shot]');
+      await click('[data-testid=pin-design]');
+      await click('[data-testid=fork-approval]');
+      await click('[aria-label="Save project"]');
+      await wait(() => get('.production-status')?.textContent === 'Saved to project', 'Save sketch');
+    } else {
+      check(get('[data-version="4"][aria-pressed=true]'), 'Active draft lost on restart');
+      await click('[data-version-tab=approved]');
+      await wait(() => document.querySelectorAll('[data-linked=true]').length === 2, 'Persisted links');
+      await wait(() => get('[data-testid=approved-sketch]')?.naturalHeight === 400, 'Persisted PNG');
+      await click('[data-version-tab=draft]');
+    }
+    await click('[data-testid=agent-panel]');
+    if (pass===1) {
+      if (checkCli) {
+        for (const key of ['codex','claude']) {
+          await click('[data-agent-pick='+key+']');
+          const info=await wait(()=>get('.wa-info[data-tool='+key+']'),key+' status');
+          tools.push(key+' '+(info.dataset.versionName||'missing')+' compatible='+info.dataset.compatible+
+            ' signed='+info.dataset.connected+' verified='+info.dataset.verified);
+          check(info.dataset.verified==='false','A CLI status check cannot verify live use');
+          if(info.dataset.state!=='ready')check(get('[data-testid=agent-preview]').disabled,'Unavailable CLI enabled');
+          else {
+            await set('Message to assistant','Study this example composition');
+            await click('[data-testid=agent-context]');
+            const image=get('.wa-picker button:first-of-type');
+            if(image)await click('.wa-picker button:first-of-type');
+            await click('[data-testid=agent-preview]');
+            await wait(()=>get('[data-testid=agent-review]'),key+' review');
+            if(image)await wait(()=>get('.wa-pictures img')?.naturalWidth<=768&&get('.wa-pictures img')?.naturalWidth>0,'WebKit attachment');
+            check(get('[data-testid=agent-send]').disabled,'CLI consent must be off by default');
+            await click('[data-testid=agent-review-back]');
+            tools.push(key+' review-only'+(image?' with JPEG':''));
+          }
+        }
+      }
+      await click('[data-agent-pick=mediakie]');
+      await wait(()=>get('.wa-info[data-tool=mediakie][data-state=ready]'),'MediaKie device');
+      if(localModel){
+        await set('MediaKie model','local');
+        await wait(()=>get('[data-testid=agent-local-model]'),'Ollama models');
+        await set('Installed Ollama model',localModel);
+        await wait(()=>get('.wa-info[data-state=ready]')?.innerText.includes(localModel),'Ollama choice');
+        tools.push('Ollama list only');
+        await set('MediaKie model','device');
+        await wait(()=>get('.wa-info[data-state=ready]')?.innerText.includes('Local drawing rules'),'Device engine');
+      }
+      await click('[data-testid=agent-float]');
+      await wait(()=>get('.wa-panel[data-floating=true]'),'Floating panel');
+      await click('[data-testid=agent-float]');
+      await click('[data-agent-mode=draft]');
+      await set('Message to assistant','Sketch a house and a tree');
+      await click('[data-testid=agent-preview]');
+      await click('[data-testid=agent-send]');
+      await wait(()=>get('[data-agent-preview=B]'),'MediaKie options');
+      await click('[data-agent-preview=B]');
+      await wait(()=>get('.dw-compare'),'Proposal comparison');
+      await click('[data-testid=agent-receive]');
+      await wait(()=>get('[data-version="6"]'),'Add agent drawings');
+      check(get('[data-version="4"][aria-pressed=true]'),'Agent changed active version');
+      await click('[data-testid=sketch-undo]');
+      await wait(()=>!get('[data-version="6"]'),'Undo agent result');
+      await click('[data-testid=agent-close]');
+      await click('[aria-label="Save project"]');
+      await wait(()=>get('.production-status')?.textContent==='Saved to project','Save after Undo');
+    } else {
+      await wait(()=>get('[data-agent-preview=B]'),'Local conversation did not survive restart');
+      check(get('.wa-job [data-testid=agent-answer]')?.textContent,'Missing assistant answer');
+      await click('[data-testid=agent-close]');
+    }
+    const design = (await read()).studio;
+    const versions = design.development.items[0].versions;
+    check(versions.length === 4 && versions[2].approval && !versions[3].approval, 'Fork changed approval');
+    check(versions[1].moon.x !== versions[2].moon.x && versions[0].strokes.length > 0, 'Sketch data missing');
+    check(design.shots.length === 2 && design.shots.every(s =>
+      s.workshopUses[0].approvalId === versions[2].approval.id && !s.workshopUses[0].send), 'Shot approval');
+    await click('[data-workshop-view="camera"]');
     await wait(() => get('.camera-lab .thumbnail img'), 'Camera Lab thumbnails');
     report('WORKSHOP ' + pass + ' restart ' + cards().length);
     if (pass === 1) {
@@ -140,7 +237,7 @@ async function exercise(pass, version) {
       check(get('[aria-label="Keyframe easing"]').value === 'smooth', 'Lost curve on language change');
       const old = await read();
       check(
-        old.studio.sequence.clips.length === 3 && old.assets.length === 9,
+        old.studio.sequence.clips.length === 3 && old.assets.length === 9 + 3,
         'Prior animatic did not survive restart',
       );
     }
@@ -162,9 +259,11 @@ async function exercise(pass, version) {
       'Missing references',
     );
     check(
-      result.studio.savedSequences.length === pass && result.assets.length === 9 * pass,
+      result.studio.savedSequences.length === pass && result.assets.length === 9 * pass + 3,
       'History missing',
     );
+    check(JSON.stringify(result.studio.development) === JSON.stringify(design.development), 'Camera changed drafts');
+    check(JSON.stringify(result.studio.shots) === JSON.stringify(design.shots), 'Camera changed Board links');
     report('WORKSHOP ' + target + ' clips ' + q.clips.length);
     await click('[aria-label="Play timeline"]');
     const current = () => get('[aria-label="Playhead time"]').textContent.trim().split(' ')[0];
@@ -219,7 +318,7 @@ async function exercise(pass, version) {
         q.shooting.durationFrames +
         ' frames / ' +
         result.assets.length +
-        ' assets · ' +
+        ' assets · 4 sketch versions / 2 links · agent A/B / Undo / history · '+tools.join(' · ')+' · ' +
         (pass === 1 ? 'EN → TH' : 'TH → EN · ' + current()),
     );
   } catch (e) {
@@ -253,7 +352,8 @@ try {
   for (const pass of [1, 2]) {
     await fs.writeFile(
       runtime + '/dist/benchmark.js',
-      '(' + exercise.toString() + ')(' + pass + ',' + JSON.stringify(version) + ');',
+      '(' + exercise.toString() + ')(' + pass + ',' + JSON.stringify(version) + ','+(process.env.MK_WORKSHOP_CHECK_CLI==='1')+
+        ','+JSON.stringify(process.env.MK_WORKSHOP_LOCAL_NAME||'')+');',
     );
     await exec('/usr/bin/codesign', ['--force', '--sign', '-', app]);
     const { stdout } = await exec(

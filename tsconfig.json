@@ -1,5 +1,5 @@
 {
-  "exclude": ["node_modules","dist","src-tauri"],
+  "exclude": ["node_modules","dist","build","src-tauri"],
   "compilerOptions": {
     "target": "ES2022",
     "experimentalDecorators": true,

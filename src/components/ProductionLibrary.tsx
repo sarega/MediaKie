@@ -7,6 +7,8 @@ import { SharedLibraryPicker } from './SharedLibraryPicker';
 import type { ResultRemixRole } from '../models/resultRemix';
 import {assetDate, matchesAsset, sortAssets, librarySortOptions, type LibrarySort } from '../models/librarySort';
 import { SelectionToggle } from '../ui/ToggleSwitch';
+import { localImage } from './workshop/designRender';
+import { MAX_SOURCES } from '../models/workshopDesign';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
@@ -29,6 +31,7 @@ import { MediaThumbnail } from './MediaThumbnail';
 import { AssetPreviewModal } from './AssetPreviewModal';
 
 type Props = {
+  onSketch?: (ids: string[]) => void;
   projectId: string;
   logs: GenerationLog[];
   onRemix?: (log: GenerationLog, url: string, role: ResultRemixRole, video?: HTMLVideoElement | null) => void;
@@ -61,6 +64,7 @@ const GRID_CLASSES: Record<GridDensity, string> = {
 };
 
 export function ProductionLibrary({
+  onSketch,
   projectId,
   logs,
   onRemix,
@@ -526,6 +530,11 @@ export function ProductionLibrary({
           {selected.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-violet-500/30 bg-violet-500/10 px-4 py-2.5 text-sm">
               <span className="mr-auto font-medium text-violet-200">{selected.length} {ui('selected')}</span>
+              {onSketch && <button type="button" data-testid="library-sketch"
+                className="rounded-lg border border-emerald-500/40 px-3 py-2 text-xs text-emerald-200 hover:bg-emerald-500/10 disabled:opacity-40"
+                title={ui('Select up to 12 local pictures for a new design.')}
+                disabled={busy || selected.length > MAX_SOURCES || !selected.every(id => data?.assets.some(a => a.id === id && localImage(a)))}
+                onClick={()=>onSketch(selected)}>{ui('Sketch in Workshop')}</button>}
               <button
                 type="button"
                 disabled={busy}

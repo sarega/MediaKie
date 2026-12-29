@@ -91,8 +91,11 @@ const marker=()=>find('[data-testid="marker-editor"]');
   await until(()=>button('Editor options')&&button('Add marker'),'Missing editor toolbar');
   const bar=find('[data-testid="production-toolbar"]')!;
   const coordinates=()=>layout('[data-testid="production-toolbar"],[data-testid="production-toolbar"] :is(button,select,summary):not([data-monitor-popup] *)');
-  const before=coordinates();
   check(bar.scrollWidth<=bar.clientWidth&&bar.offsetHeight===44,'Toolbar overflow or stylesheet missing');
+  // Record the baseline with the same local fonts used during the refresh.
+  await document.fonts.ready;
+  const before=coordinates();
+  check(bar.scrollWidth<=bar.clientWidth&&bar.offsetHeight===44,'Toolbar overflow after loading fonts');
   for(const balance of [
     {...idle,isLoadingCredits:true,activeJobCount:1},
     {...idle,credits:1345689.57,activeJobCount:108},

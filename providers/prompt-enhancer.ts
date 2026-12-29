@@ -317,7 +317,7 @@ const frameTasks: Record<FrameIntent, string> = {
   bridge: 'Continue forward from this opening frame to the next shot described in the notes. Connect the action, gaze and camera movement smoothly in one take.',
 };
 
-function readVisionAnswer(raw: string, engine: PromptLlmEngine) {
+export function readVisionAnswer(raw: string, engine: PromptLlmEngine) {
   if (engine !== 'kie-gemini') {
     const body = JSON.parse(raw);
     const finish = body.choices?.[0]?.finish_reason;
@@ -331,13 +331,15 @@ function readVisionAnswer(raw: string, engine: PromptLlmEngine) {
   const events = raw.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).trim());
   const data = events.length ? events.filter(x => x && x !== '[DONE]').map(x => JSON.parse(x)) : JSON.parse(raw);
   let text = '';
+  let usageMetadata:any;
   for (const part of Array.isArray(data) ? data : [data]) {
     const c = part?.candidates?.[0];
+    if (part?.usageMetadata) usageMetadata=part.usageMetadata;
     if (part?.error || c?.finishReason === 'MAX_TOKENS') throw Error();
     if (part?.promptFeedback?.blockReason || (c?.finishReason && c.finishReason !== 'STOP')) return { blocked: true, text: '' };
     for (const p of c?.content?.parts ?? []) if (typeof p.text === 'string' && !p.thought) text += p.text;
   }
-  return { blocked: false, text: stripThinkingBlocks(text) };
+  return { blocked: false, text: stripThinkingBlocks(text), ...(usageMetadata?{usageMetadata}:{}) };
 }
 
 export async function runFramePrompt(

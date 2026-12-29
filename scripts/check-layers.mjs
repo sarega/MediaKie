@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {spawn,execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {mkdtemp,rm,writeFile,access,readFile,readdir} from 'node:fs/promises';
+import {mkdtemp,rm,writeFile,access,readFile} from 'node:fs/promises';
+import {browserFixtureCss} from './browser-fixture-css.mjs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -26,13 +27,18 @@ try {
   const fixtures = [['scripts/check-reference-ui.tsx','REFERENCE_UI'],['scripts/check-sound-ui.tsx','SOUND_UI'],['scripts/check-frame-ui.tsx','FRAME_UI'],['scripts/check-library-ui.tsx','LIBRARY_UI'],['scripts/check-editing-ui.tsx','EDITING_UI'],['scripts/check-asset-workspace.tsx','ASSET_WORKSPACE'],['scripts/check-shooting-ui.tsx','SHOOTING'],['scripts/check-take-stack-ui.tsx','TAKE_STACK'],['scripts/check-session-ui.tsx','SESSION_UI'],['scripts/check-layer-raster.ts','LAYER_RASTER'],['scripts/check-layer-ui.tsx','LAYER_UI'],['scripts/check-quick-model-picker.tsx','QUICK_PICKER'],['scripts/check-composer-parameters.tsx','COMPOSER_PARAMS'],['scripts/check-sequence-editor.tsx','SEQUENCE_EDITOR'],['scripts/check-timeline-toolbar-ui.tsx','TIMELINE_TOOLBAR'],['scripts/check-image-editor.tsx','IMAGE_EDITOR'],['scripts/check-workspace-navigation.tsx','WORKSPACE_NAV'],['scripts/check-settings-ui.tsx','SETTINGS_UI'],['scripts/check-shared-library-ui.tsx','SHARED_UI'],['scripts/check-result-remix-ui.tsx','RESULT_REMIX'],['scripts/check-seed3d-ui.tsx','SEED3D_UI']];
   const selected=process.env.BROWSER_FIXTURE?fixtures.filter(([,marker])=>marker===process.env.BROWSER_FIXTURE):fixtures;
   assert.ok(selected.length,'Unknown browser fixture');
-  const pages = await Promise.all(selected.map(async ([entry,marker]) => {
+  // Each entry bundles the editor. Keep peak memory bounded when running the
+  // complete set after the FFmpeg tests, and reuse the same offline styles.
+  let styles;
+  const pages = [];
+  for (const [entry,marker] of selected) {
     const bundle = await build({entryPoints:[entry],bundle:true,write:false,jsx:'automatic',define:{'process.env.NODE_ENV':'"production"','import.meta.env':'{}','SEQUENCE_PREVIEW_URL':JSON.stringify(marker==='EDITING_UI'?editingURL:previewURL)}});
     const html = join(directory,marker+'.html');
-    const css=['REFERENCE_UI','SOUND_UI','FRAME_UI','LIBRARY_UI','SHOOTING','TAKE_STACK','SESSION_UI','EDITING_UI','SEQUENCE_EDITOR','TIMELINE_TOOLBAR','SETTINGS_UI'].includes(marker)?await Promise.all((await readdir('dist/assets').catch(()=>[])).filter(file=>file.endsWith('.css')).map(file=>readFile(join('dist/assets',file),'utf8'))):[];
-    await writeFile(html,'<!doctype html><meta charset="utf-8"><style>'+css.join('\n').replace(/@import url\([^;]+;?/g,'')+'</style><body>TEST_PENDING<script>'+bundle.outputFiles[0].text+'</script>');
-    return {url:pathToFileURL(html).href,marker};
-  }));
+    const styled=['REFERENCE_UI','SOUND_UI','FRAME_UI','LIBRARY_UI','SHOOTING','TAKE_STACK','SESSION_UI','EDITING_UI','SEQUENCE_EDITOR','TIMELINE_TOOLBAR','SETTINGS_UI'].includes(marker);
+    const css=styled ? (styles ??= await browserFixtureCss()) : '';
+    await writeFile(html,'<!doctype html><meta charset="utf-8"><style>'+css+'</style><body>TEST_PENDING<script>'+bundle.outputFiles[0].text+'</script>');
+    pages.push({url:pathToFileURL(html).href,marker});
+  }
   chrome = spawn(browser,['--headless','--autoplay-policy=no-user-gesture-required','--disable-gpu','--enable-unsafe-swiftshader','--disable-background-networking','--no-first-run','--no-default-browser-check',
     '--window-size=1280,900','--user-data-dir='+directory,'--remote-debugging-port=0','about:blank'],{stdio:['ignore','ignore','pipe']});
   let stderr = '';

@@ -1,7 +1,8 @@
 // Test actual production CSS with mobile Chrome viewports and mocked responses.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {mkdtemp,rm,writeFile,access,readFile,readdir} from 'node:fs/promises';
+import {mkdtemp,rm,writeFile,access,readFile} from 'node:fs/promises';
+import {browserFixtureCss} from './browser-fixture-css.mjs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -15,7 +16,7 @@ try{
  const browser=(await Promise.all(candidates.map(p=>access(p).then(()=>p,()=>undefined)))).find(Boolean);
  assert.ok(browser,'Chrome required for responsive UI checks');
  const bundle=await build({entryPoints:['scripts/check-mobile-ui.tsx'],bundle:true,write:false,jsx:'automatic',define:{'process.env.NODE_ENV':'"production"','import.meta.env':'{}'}});
- const css=(await Promise.all((await readdir('dist/assets')).filter(p=>p.endsWith('.css')).map(p=>readFile(join('dist/assets',p),'utf8')))).join('\n').replace(/@import url\([^;]+;?/g,'');
+ const css=await browserFixtureCss();
  const html=join(directory,'mobile.html');
  await writeFile(html,'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><style>'+css+'</style><div id="root"></div><script>'+bundle.outputFiles[0].text+'</script>');
  chrome=spawn(browser,['--headless','--disable-gpu','--disable-background-networking','--no-first-run','--no-default-browser-check','--user-data-dir='+directory,'--remote-debugging-port=0','about:blank'],{stdio:'ignore'});

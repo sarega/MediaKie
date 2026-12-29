@@ -13,6 +13,7 @@ import { workspaceDialog } from '../../ui/workspaceDialog';
 import { SceneEditor } from './SceneEditor';
 
 export interface LabProps {
+  views?: React.ReactNode;
   projectId: string;
   workshop?: Workshop;
   sequence: ProductionSequence;
@@ -78,6 +79,7 @@ export default function CameraLab(props: LabProps) {
   return (
     <React.Fragment key={s.id}>
       <SceneEditor
+        views={props.views}
         starter={!workshop}
         projectId={props.projectId}
         full={props.full}

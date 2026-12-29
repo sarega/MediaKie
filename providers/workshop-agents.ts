@@ -1,0 +1,348 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import type { Express, Request, Response } from 'express';
+import { agentEngines, assistants, MAX_AGENT_IMAGES, MAX_MESSAGE, parseAgentReply,
+  type AgentBrief, type AgentJob, type AgentReview, type Assistant, type AgentEngine } from '../src/models/workshopAgent';
+import { activeDesign, designVersion, type DesignVersion } from '../src/models/workshopDesign';
+import type { ProductionLibrary } from '../src/models/assets';
+import { cliConnection, type Connection } from './workshop-agent-cli';
+import { estimateAgentCredits, mediaConnection } from './workshop-agent-model';
+import { workshopPrompt } from './workshop-agent-prompt';
+
+type Connect = (tool:Assistant,engine?: AgentEngine,localModel?:string)=>Promise<Connection>;
+type Deps = {
+  desktop:boolean;
+  dataDir:string;
+  projectId:(s:unknown)=>string;
+  projectDir:(id:string)=>string;
+  read:(id:string)=>Promise<ProductionLibrary>;
+  lock:<T>(id:string,fn:()=>Promise<T>)=>Promise<T>;
+};
+type Scope={projectId:string;key:string;folder:string};
+type Pending = {
+  key:string; review:AgentReview; stamp:string; brief:AgentBrief; original:string;
+};
+const stale='The design or assistant changed. Review this request again.';
+const unavailable='Could not check this assistant. Review settings and try again.';
+const stopped='The request was stopped. Check account usage before sending again.';
+const invalid='Check the message and selected attachments.';
+const uid=(id:unknown):id is string=>typeof id==='string'&&/^[a-f0-9-]{36}$/.test(id);
+function requireValue(value:unknown,error=invalid,code=400):asserts value {
+  if(!value)throw Object.assign(Error(error),{status:code});
+}
+function selection(b:any) {
+  requireValue(b&&assistants.includes(b.agent) &&
+    (b.agent==='mediakie'?agentEngines.includes(b.engine):b.engine===undefined)&&
+    (b.localModel===undefined||b.engine==='local'&&typeof b.localModel==='string'&&b.localModel.length<=120));
+}
+const fields=(value:unknown,allowed:string[])=>typeof value==='object'&&!!value&&!Array.isArray(value)&&
+  Object.keys(value).every(k=>allowed.includes(k));
+
+// A canvas JPEG must have a bounded, explicit frame size before its scan.
+// Never let a MIME prefix alone turn a local path or an arbitrary blob into an attachment.
+function resizedJpeg(body:Buffer) {
+  if(body.length<32||body[0]!==255||body[1]!==216||body.at(-2)!==255||body.at(-1)!==217)return false;
+  let frame=false;
+  for(let offset=2;offset+4<body.length;){
+    if(body[offset++]!==255)return false;
+    while(body[offset]===255)offset++;
+    const marker=body[offset++];
+    if(offset+2>body.length)return false;
+    const length=body.readUInt16BE(offset);
+    if(length<2||offset+length>=body.length)return false;
+    if(marker===0xda)return frame;
+    if([0xc0,0xc1,0xc2].includes(marker)) {
+      if(frame||length<11)return false;
+      const h=body.readUInt16BE(offset+3),w=body.readUInt16BE(offset+5);
+      if(!w||!h||Math.max(w,h)>768)return false;
+      frame=true;
+    }
+    offset+=length;
+  }
+  return false;
+}
+function validateBrief(b:AgentBrief) {
+  selection(b);
+  const text=(s:unknown,n:number)=>typeof s==='string' && s.length<=n && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(s);
+  requireValue(fields(b,['agent','engine','localModel','target','mode','language','prompt','summary','note','images'])&&
+    fields(b.target,['itemId','versionId','revision'])&&text(b.target.itemId,100)&&text(b.target.versionId,100)&&
+    Number.isSafeInteger(b.target.revision)&&['chat','draft'].includes(b.mode)&&['en','th'].includes(b.language)&&
+    text(b.prompt,MAX_MESSAGE)&&b.prompt.trim()&&text(b.summary,MAX_MESSAGE)&&typeof b.note==='boolean'&&
+    Array.isArray(b.images)&&b.images.length<=MAX_AGENT_IMAGES);
+  const selected=new Set<string>();
+  for(const pic of b.images) {
+    requireValue(fields(pic,['source','assetId','jpeg'])&&(pic.source==='image'?text(pic.assetId,140)&&!!pic.assetId:pic.source==='canvas'&&pic.assetId===undefined));
+    const id=pic.source+':'+(pic.assetId||'');
+    requireValue(!selected.has(id));
+    selected.add(id);
+    // UI encodes a fresh, resized canvas. No server-side file reads, URLs,
+    // paths, EXIF names or arbitrary MIME types are accepted.
+    const data=pic.jpeg;
+    requireValue(typeof data==='string'&&data.length<=1024*1024&&
+      /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/u.test(data));
+    const body=Buffer.from(data.slice(23),'base64');
+    requireValue(resizedJpeg(body)&&body.toString('base64')===data.slice(23));
+  }
+}
+function target(library:ProductionLibrary,b:AgentBrief) {
+  const item=activeDesign(library.studio?.development);
+  const v=designVersion(item);
+  requireValue(library.revision===b.target.revision&&item&&item.id===b.target.itemId&&
+    v&&v.id===b.target.versionId,stale,409);
+  const sent:AgentReview['sent']=b.images.map(pic=>{
+    if(pic.source==='canvas')return {source:'canvas'};
+    const match=v.sources.find(s=>s.enabled&&s.assetId===pic.assetId);
+    requireValue(match && library.assets.some(a=>a.id===match.assetId&&a.kind==='image'),stale,409);
+    return {source:'image',assetId:match.assetId,role:match.role};
+  });
+  return {v,sent};
+}
+const signature=(v:DesignVersion)=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const summary=({source,...rest}:AgentJob)=>rest;
+
+export function installWorkshopAgents(app:Express,d:Deps,connect:Connect=(agent,engine,localModel)=>
+  agent==='mediakie'?mediaConnection(engine,d.dataDir,fetch,localModel):cliConnection(agent,d.desktop)) {
+  const prefix='/api/projects/:projectId/workshop-agent';
+  const plans=new Map<string,Pending>();
+  const active=new Map<string,{key:string; controller:AbortController;credits:number;task:Promise<void>}>();
+  const verified=new Set<string>();
+  // Retain only ordering metadata, never messages or artwork, between polls.
+  // A busy project must not push another design's replies out of reach.
+  const indexes=new Map<string,Map<string,{itemId:string;createdAt:string}>>();
+  let shuttingDown=false;
+  const scope=async(projectId:string):Promise<Scope>=>{
+    const dir=d.projectDir(projectId);
+    const [meta,stat]=await Promise.all([
+      fs.readFile(path.join(dir,'project.json'),'utf8').then(s=>JSON.parse(s)).catch(()=>null),
+      fs.stat(dir).catch(()=>null),
+    ]);
+    requireValue(stat?.isDirectory() && meta?.id===projectId,'Project not found',404);
+    // Keep private conversations out of exported portable archives. A new
+    // import or replacement of the project directory gets its own inbox.
+    const key=createHash('sha256').update(JSON.stringify([projectId,meta.createdAt,stat.ino,stat.birthtimeMs])).digest('hex');
+    return {projectId,key,folder:path.join(d.dataDir,'workshop-agents',key)};
+  };
+  const route=(fn:(s:Scope,req:Request)=>Promise<unknown>)=>async(req:Request,res:Response)=>{
+    res.set('Cache-Control','no-store');
+    try {
+      const id=d.projectId(req.params.projectId);
+      requireValue(id,'Project not found',404);
+      requireValue(!res.locals.remoteAccess&&!res.locals.browserAccess &&
+        ['::1','::ffff:127.0.0.1','127.0.0.1'].includes(req.socket.remoteAddress) &&
+        /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(req.headers.host||'')&&
+        req.get('X-MediaKie-Workshop')==='1'&&(req.method==='GET'||req.is('application/json')),
+        'Use the assistant in the local app on this computer.',403);
+      for(const [key,item] of plans)if(item.review.expiresAt<=Date.now())plans.delete(key);
+      res.json(await fn(await scope(id),req));
+    } catch(e:any){
+      res.status(e.status||500).json({error:e.status?e.message:unavailable});
+    }
+  };
+  const filename=(s:Scope,id:string)=>path.join(s.folder,id+'.json');
+  const atomic=async(file:string,data:unknown)=>{
+    const temp=file+'.'+randomUUID()+'.tmp';
+    try{
+      await fs.writeFile(temp,JSON.stringify(data),{mode:0o600,flag:'wx'});
+      await fs.rename(temp,file);
+    }finally{await fs.unlink(temp).catch(()=>{});}
+  };
+  const write=async(s:Scope,job:AgentJob)=>{
+    await fs.mkdir(s.folder,{recursive:true,mode:0o700});
+    const file=filename(s,job.id);
+    // A large drawing is needed only for comparing or accepting a result.
+    // Keep it out of the small receipt read while polling other requests.
+    if(job.state==='done'&&job.source)await atomic(file+'.drawing',job.source);
+    await atomic(file,summary(job));
+  };
+  const diskRecord=async(file:string)=>{
+    const stat=await fs.lstat(file).catch((e:any)=>{if(e.code!=='ENOENT')throw e;});
+    if(!stat)return;
+    requireValue(stat.isFile()&&stat.nlink===1&&stat.size<8*1024*1024,invalid);
+    return JSON.parse(await fs.readFile(file,'utf8'));
+  };
+  const read=async(s:Scope,id:string,detail=false):Promise<AgentJob|undefined>=>{
+    requireValue(uid(id));
+    const file=filename(s,id);
+    const wasActive=active.get(id)?.key===s.key;
+    const job:AgentJob=await diskRecord(file);
+    if(!job)return;
+    requireValue(job.id===id&&job.projectId===s.projectId,invalid);
+    if(job.state==='running' && !wasActive && active.get(id)?.key!==s.key)
+      return {...job,state:'interrupted',issue:stopped};
+    if(detail && job.reply?.drafts?.length && !job.source) {
+      job.source=await diskRecord(file+'.drawing');
+      requireValue(job.source?.id===job.versionId,'The original request is unavailable.',404);
+    }
+    return job;
+  };
+  const connection=async(b:Pick<AgentBrief,'agent'|'engine'|'localModel'>)=>{
+    selection(b);
+    const c=await connect(b.agent,b.engine,b.localModel);
+    requireValue(c.status.agent===b.agent&&c.status.engine===b.engine,unavailable,409);
+    return verified.has(c.stamp)?{...c,status:{...c.status,verified:true}}:c;
+  };
+  const reserved=()=>Math.round([...active.values()].reduce((n,w)=>n+w.credits,0)*1000)/1000;
+  app.post(prefix+'/status',route(async(_,req)=>(await connection(req.body)).status));
+  app.post(prefix+'/review',route(async(s,req)=>{
+    const b:AgentBrief=req.body;
+    validateBrief(b);
+    const {status,stamp}=await connection(b);
+    requireValue(!status.issue,status.issue,409);
+    requireValue(status.connected&&status.compatible&&!!stamp,unavailable,409);
+    requireValue(status.billing!=='unknown','Pricing is unavailable for this account or model. Sending is paused.',409);
+    requireValue(!b.images.length||status.images,'This assistant accepts text only. Remove the pictures or choose another assistant.');
+    const {v,sent}=target(await d.read(s.projectId),b);
+    const review:AgentReview={
+      id:randomUUID(),projectId:s.projectId,itemId:b.target.itemId,versionId:v.id,number:v.number,
+      revision:b.target.revision,mode:b.mode,status,prompt:b.prompt.trim(),summary:b.summary.trim(),
+      note:b.note?v.note:'',sent,expiresAt:Date.now()+5*60_000,reserved:reserved(),
+    };
+    review.credits=estimateAgentCredits(review,b.language);
+    if(plans.size>=8)plans.delete(plans.keys().next().value);
+    plans.set(review.id,{key:s.key,review,stamp,brief:b,original:signature(v)});
+    const expiry=setTimeout(()=>plans.delete(review.id),5*60_000);
+    expiry.unref();
+    return review;
+  }));
+  app.post(prefix+'/dismiss',route(async(s,req)=>{
+    const id=req.body?.id;
+    if(plans.get(id)?.key===s.key)plans.delete(id);
+    return {ok:true};
+  }));
+  const execute=async(s:Scope,job:AgentJob,plan:Pending,cli:Connection,controller:AbortController)=>{
+    const {brief,review}=plan;
+    const timer=setTimeout(()=>controller.abort(),160000);
+    try {
+      const {rules,input}=workshopPrompt(review,brief.language);
+      const {text,usage,model}=await cli.run({mode:review.mode,language:brief.language,instructions:rules,
+        text:input,images:brief.images.map(pic=>pic.jpeg),signal:controller.signal});
+      if(controller.signal.aborted)throw Error(stopped);
+      job.usage=usage;
+      if(model) job.model=model;
+      job.reply=parseAgentReply(text,review.mode,job.source);
+      job.state='done';
+      verified.add(cli.stamp);
+    } catch(e:any) {
+      job.state=controller.signal.aborted?'cancelled':'failed';
+      job.issue=controller.signal.aborted?stopped:publicFailure(e);
+    } finally {
+      clearTimeout(timer);
+      if(!job.reply?.drafts.length)delete job.source;
+      // Keep the initial running receipt on an I/O error. After restart it is
+      // classified as interrupted; it must never become an automatic retry.
+      try{await write(s,job);} finally {active.delete(job.id);}
+    }
+  };
+  app.post(prefix+'/send',route(async(s,req)=>{
+    requireValue(fields(req.body,['id','confirmed','budget','allowAccount','includeGlobal']));
+    const {id,confirmed,budget,allowAccount,includeGlobal}=req.body??{};
+    requireValue(uid(id)&&confirmed===true,'Review this request before sending.',409);
+    const existing=await read(s,id);
+    if(existing)return summary(existing);
+    const plan=plans.get(id);
+    requireValue(plan?.key===s.key,stale,409);
+    const {review,brief}=plan;
+    requireValue(review.status.billing!=='account'||allowAccount===true,'Confirm one request on your CLI account.',409);
+    requireValue(!review.status.globalInstructions||includeGlobal===true,'Review your CLI instructions before sending.',409);
+    const cli=await connection(brief);
+    return d.lock(s.projectId,async()=>{
+      const prior=await read(s,id);
+      if(prior)return summary(prior);
+      requireValue(cli.stamp===plan.stamp&&!cli.status.issue&&cli.status.compatible&&cli.status.connected&&
+        cli.status.billing===review.status.billing&&cli.status.model===review.status.model&&
+        cli.status.destination===review.status.destination&&cli.status.globalInstructions===review.status.globalInstructions&&
+        (!brief.images.length||cli.status.images)&&
+        (await scope(s.projectId)).key===s.key,stale,409);
+      const {v}=target(await d.read(s.projectId),brief);
+      requireValue(plans.get(id)===plan&&review.expiresAt>Date.now()&&signature(v)===plan.original,stale,409);
+      requireValue(!shuttingDown&&active.size<5,'Other assistant requests are running. Try again shortly.',409);
+      if(review.credits!==undefined)requireValue(Number.isFinite(budget) && Math.round((review.credits+reserved())*1000)/1000<=budget,
+        'The credit limit must cover this request and pending work.',409);
+      const job:AgentJob={
+        id,projectId:s.projectId,itemId:review.itemId,versionId:v.id,number:v.number,revision:review.revision,
+        agent:brief.agent,engine:brief.engine,model:review.status.model,mode:review.mode,prompt:review.prompt,
+        note:review.note,summary:review.summary,sent:review.sent,credits:review.credits,
+        createdAt:new Date().toISOString(),state:'running',source:review.mode==='draft'?v:undefined,
+      };
+      const controller=new AbortController();
+      const work={key:s.key,controller,credits:review.credits??0,task:Promise.resolve()};
+      active.set(id,work);
+      try{await write(s,job);}catch(e){active.delete(id);throw e;}
+      plans.delete(id);
+      const receipt=summary(job);
+      work.task=execute(s,job,plan,cli,controller).catch(()=>{});
+      return receipt;
+    });
+  }));
+  app.get(prefix+'/jobs',route(async(s,req)=>{
+    const {design,take}=req.query;
+    requireValue(design===undefined||typeof design==='string'&&design.length<=100);
+    requireValue(take===undefined||typeof take==='string'&&/^[1-9]\d{0,6}$/.test(take));
+    const limit=Number(take??50);
+    const files=await fs.readdir(s.folder).catch((e:any)=>{if(e.code==='ENOENT')return [];throw e;});
+    const ids=files.filter(f=>f.endsWith('.json')).map(f=>f.slice(0,-5)).filter(uid);
+    if(!indexes.has(s.key)){
+      if(indexes.size>=4)indexes.delete(indexes.keys().next().value);
+      indexes.set(s.key,new Map());
+    }
+    const index=indexes.get(s.key);
+    const missing=ids.filter(id=>!index.has(id));
+    for(let i=0;i<missing.length;i+=8){
+      await Promise.all(missing.slice(i,i+8).map(async id=>{
+        const record=await read(s,id);
+        if(record)index.set(id,{itemId:record.itemId,createdAt:record.createdAt});
+      }));
+    }
+    const sorted=ids.filter(id=>index.has(id)).sort((a,b)=>
+      index.get(b).createdAt.localeCompare(index.get(a).createdAt)||b.localeCompare(a));
+    let selected=0;
+    const wanted=sorted.filter((id,i)=>{
+      const here=design&&index.get(id).itemId===design;
+      if(here)selected++;
+      return i<50||active.get(id)?.key===s.key||(here&&selected<=limit);
+    });
+    const jobs:Omit<AgentJob,'source'>[]=[];
+    for(let i=0;i<wanted.length;i+=8){
+      const rows=await Promise.all(wanted.slice(i,i+8).map(id=>read(s,id)));
+      for(const row of rows)if(row)jobs.push(summary(row));
+    }
+    return jobs;
+  }));
+  app.get(prefix+'/jobs/:id',route(async(s,req)=>{
+    const job=await read(s,String(req.params.id),true);
+    requireValue(job,'The original request is unavailable.',404);
+    return job;
+  }));
+  app.post(prefix+'/cancel',route(async(s,req)=>{
+    const id=req.body?.id;
+    const job=await read(s,id);
+    requireValue(job,'The original request is unavailable.',404);
+    const work=active.get(id);
+    if(work?.key===s.key && job.state==='running')work.controller.abort();
+    return {ok:true};
+  }));
+  app.locals.stopWorkshopAgents=async()=>{
+    shuttingDown=true;
+    plans.clear();
+    const running=[...active.values()];
+    running.forEach(w=>w.controller.abort());
+    await Promise.allSettled(running.map(w=>w.task));
+  };
+}
+
+// Never surface a process log, thrown OS path or provider response as UI text.
+function publicFailure(e:any):string {
+  const safe=[
+    'The assistant returned an invalid proposal. Your drawing is unchanged.',
+    'The model could not complete the request. Check the connection, model and credits.',
+    'Could not reach the local model. Check the server, model and image support.',
+    'Sign in with this CLI on your Mac, then check again.',
+    'The assistant reached its account limit.',
+    'The CLI did not return a usable answer. Check sign-in and account limits.',
+    'The CLI timed out. Check account usage before sending again.',
+    'The CLI reply was too large.',
+    'This CLI lacks the required isolation or output options. Update it and check again.',
+  ];
+  return safe.includes(e?.message)?e.message:'No usable answer was received. Check the assistant and your account before trying again.';
+}

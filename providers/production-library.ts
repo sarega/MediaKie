@@ -15,6 +15,10 @@ import {createSharedLibrary,sharedId} from './shared-library';
 import {extractAudioFromVideo} from './media-audio';
 import {installWorkshopAnimatics} from './workshop-animatic';
 import {validateStudio} from '../src/models/production';
+import {
+  activeDesign, approveDesign, assertApprovalsUnchanged, designAssetIds, designRoles, designVersion,
+  DESIGN_WIDTH, DESIGN_HEIGHT, type DesignRole,
+} from '../src/models/workshopDesign';
 
 const run = promisify(execFile);
 export const MAX_IMPORT_BYTES = 250 * 1024 * 1024;
@@ -210,6 +214,8 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
   };
   const protectedUrls = async (id: string) => (await read(id)).assets.map(a => a.url);
   const assertStudioUnused = (data: ProductionLibrary, assets: ProductionAsset[]) => {
+    const drafts = new Set(designAssetIds(data.studio?.development));
+    if (assets.some(a => drafts.has(a.id))) throw new LibraryError('This image is used in Workshop. Remove the design references first.', 409);
     const used = new Set([...studioAssetIds(data.studio),...bundleAssetIds(data.studio)]);
     const pendingOutputs=new Set(data.studio?.shootingTakes?.jobs.map(j=>j.requestId));
     if (assets.some(a => used.has(a.id)||a.generationLogId&&pendingOutputs.has(a.generationLogId))) throw new LibraryError('Media is used by the Board or saved sequence, including Shooting bundles. Remove its references there first.', 409);
@@ -484,7 +490,10 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
   app.put('/api/projects/:projectId/studio', route(async (req, res, id) => {
     res.json(await d.lock(id, async () => {
       const data = await reconcile(id); assertRevision(data, req.body?.revision);
-      try {validateStudio(req.body?.studio, data.assets);} catch (error: any) {throw new LibraryError(error.message);}
+      try {
+        validateStudio(req.body?.studio, data.assets);
+        assertApprovalsUnchanged(data.studio?.development, req.body.studio.development);
+      } catch (error: any) {throw new LibraryError(error.message);}
       const incoming:ProductionLibrary['studio']=req.body.studio;
       await backupStudio(id,data,!!(incoming.sequence.session||incoming.savedSequences?.some(s=>s.sequence.session)),
         !!(incoming.shootingTakes||incoming.sequence.shooting||incoming.savedSequences?.some(s=>s.sequence.shooting)));
@@ -557,6 +566,24 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     }
     res.json(await d.lock(id, async () => {
       const data = await reconcile(id); assertRevision(data, Number(req.headers['x-library-revision']));
+      // Store the approved bitmap and its frozen design in one catalog revision.
+      // A late upload must never attach to a different draft or a changed crop.
+      const versionId = req.get('x-workshop-version');
+      const role = req.get('x-workshop-role') as DesignRole | undefined;
+      if (versionId !== undefined || role !== undefined) {
+        const version = designVersion(activeDesign(data.studio?.development));
+        if (!version || !versionId || version.id !== versionId || version.approval)
+          throw new LibraryError('The draft changed. Review it before approving.', 409);
+        // Only a completed, bounded canvas export is valid here. A PNG
+        // signature and a plausible size alone also match a truncated upload.
+        if (!designRoles.includes(role) || mime !== 'image/png' || req.body.length < 57 ||
+          req.body.length > 8 * 1024 * 1024 ||
+          req.body.readUInt32BE(8) !== 13 || req.body.toString('ascii',12,16) !== 'IHDR' ||
+          !req.body.includes(Buffer.from('IDAT')) || req.body.subarray(-8,-4).toString('ascii') !== 'IEND' ||
+          req.body.readUInt32BE(16) !== (version.crop?.width ?? DESIGN_WIDTH) ||
+          req.body.readUInt32BE(20) !== (version.crop?.height ?? DESIGN_HEIGHT))
+          throw new LibraryError('Check the approval area and its role.');
+      }
       const filename = `${randomUUID()}.${format.ext}`;
       const file = path.join(d.libraryDir(id), filename);
       try {
@@ -564,6 +591,15 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
         const defaultRole = format.kind === 'video' ? 'video' : format.kind === 'audio' ? 'music' : 'other';
         const asset: ProductionAsset = {id: `a_${randomUUID()}`, name, kind: format.kind, role: defaultRole, tags: parsedTags, url: d.libraryUrl(id, filename), source: 'imported', createdAt: new Date().toISOString(), metadata: await metadata(file, mime)};
         const next = {...data, revision: data.revision + 1, assets: [asset, ...data.assets]};
+        if (versionId) {
+          try {
+            const development = approveDesign(data.studio.development, versionId, {
+              id: randomUUID(), assetId: asset.id, role, approvedAt: asset.createdAt,
+            });
+            next.studio = { ...data.studio, development };
+            validateStudio(next.studio, next.assets);
+          } catch (error: any) { throw new LibraryError(error.message); }
+        }
         await write(id, next); return next;
       } catch (error) {await fs.unlink(file).catch(() => {}); throw error;}
     }));

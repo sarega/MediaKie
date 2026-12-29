@@ -1,0 +1,101 @@
+/* Keep the Agent independent of the drawing viewport and its scroll position. */
+.draft-workshop .dw-agent-button {color: var(--dw-mint); border-color: #41645c;}
+.dw-agent-button > span {background: var(--dw-mint); color: #102a26; padding-inline: 5px; border-radius: 10px;}
+.wa-panel {
+  background: var(--dw-panel);
+  border-left: 1px solid var(--dw-line);
+  flex: 0 0 clamp(334px,28%,432px);
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+}
+.wa-panel[hidden] {display: none;}
+.wa-panel[data-floating=true] {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: min(386px,100% - 20px);
+  height: min(780px,100% - 20px);
+  z-index: 25;
+  border: 1px solid #516461;
+  border-radius: 14px;
+  box-shadow: 0 15px 70px #0009,0 2px 6px #0005;
+}
+.wa-title {display: flex; align-items: center; padding: 9px 12px; gap: 8px; border-bottom: 1px solid var(--dw-line);}
+.wa-title > svg,.wa-title h3 {color: var(--dw-mint);}
+.wa-title > div {flex: 1; min-width: 0;}
+.wa-title span {display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;}
+.draft-workshop .wa-handle {touch-action: none; cursor: move; background: none; padding-inline: 4px;}
+.wa-scroll,.wa-composer,.wa-context,.wa-review,.wa-block,.wa-job,.wa-picker {
+  display: flex; flex-direction: column; gap: 9px; min-width: 0;
+}
+.wa-scroll {flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 12px 18px;}
+.wa-scroll > * {flex-shrink: 0;}
+.wa-providers,.wa-segments,.wa-options,.wa-pictures {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px;
+}
+.wa-providers {
+  grid-template-columns: 1fr 1fr 1.3fr;
+  position: sticky; top: 0; z-index: 3;
+  padding: 11px 0 8px;
+  background: var(--dw-panel); margin-bottom: -7px;
+}
+.wa-providers button {padding-inline: 3px; min-height: 37px; font-size: 12px; white-space: nowrap;}
+.wa-scroll :is(input,textarea,select,button,summary,details,.wa-job) {scroll-margin-block: 65px 8px;}
+.wa-info,.wa-block,.wa-job,.wa-context {
+  background: var(--dw-dark); border: 1px solid var(--dw-line); padding: 10px; border-radius: 10px;
+}
+.wa-panel :is(small,figcaption),.wa-title span,.wa-info {font-size: 12px; color: var(--dw-muted); line-height: 1.5;}
+.wa-panel small {display: block;}
+.wa-info {padding-block: 7px 10px;}
+.wa-info strong {color: #d9e8e6; font-weight: 500;}
+.wa-info > :not(:first-child) {margin-top: 3px;}
+.wa-info a {display: inline-flex; align-items: center; gap: 4px; color: var(--dw-mint); text-decoration: underline; min-height: 34px;}
+.wa-light {display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 100%; background: #e0b05b;}
+.wa-info[data-state=ready] .wa-light {background: var(--dw-mint);}
+.wa-info .dw-heading {flex-wrap: nowrap;}
+.wa-info .dw-heading button,.wa-login button {flex-shrink: 0;}
+.wa-login {display: grid; gap: 6px; padding-top: 6px;}
+.wa-login code {flex: 1; color: #e8f1f1; user-select: all;}
+.wa-loading {padding-block: 10px;}
+.wa-panel .wa-composer {border: 0; margin: 0; padding: 0;}
+.wa-quick,.wa-allow,.wa-error {display: flex; justify-content: space-between; align-items: center; gap: 7px;}
+.wa-quick,.wa-actions,.wa-allow {flex-wrap: wrap;}
+.wa-allow {padding-block: 3px;}
+.wa-allow > span {flex: 1 1 140px;}
+.wa-allow button[role=switch] {padding: 4px; min-height: 39px; border: 1px solid transparent; background: transparent; font-size: 12px;}
+.wa-error {background: #3c2021; color: #ffcbc2; padding: 8px; border-radius: 8px;}
+.wa-context label {display: grid; gap: 5px;}
+.wa-picker button {justify-content: start; text-align: start;}
+.wa-picker button img {width: 46px; height: 35px; flex-shrink: 0; object-fit: contain;}
+.wa-picker button span {flex: 1;}
+.wa-block,.wa-job {gap: 6px;}
+.wa-block :is(strong,h4),.wa-job strong,.wa-panel .wa-local {color: var(--dw-mint);}
+.wa-copy {white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; line-height: 1.65;}
+.wa-job details .wa-copy {font-size: 12px; margin-block: 5px;}
+.wa-job details:not([open]) summary {overflow: hidden; white-space: nowrap; text-overflow: ellipsis;}
+.wa-job details[open] {padding-bottom: 8px; border-bottom: 1px solid var(--dw-line);}
+.wa-options button {display: flex; flex-direction: column; justify-content: start; align-items: stretch; padding: 5px;}
+.wa-options canvas,.wa-pictures img {width: 100%; aspect-ratio: 1.5; object-fit: contain; border-radius: 5px; background: #090d0f;}
+.wa-pictures figure {min-width: 0; margin: 0;}
+.wa-options button small {color: var(--dw-mint);}
+.wa-options svg {display: inline; margin-right: 5px;}
+.wa-actions button {flex: 1 1 auto;}
+.wa-activity {border-top: 1px solid var(--dw-line); margin-top: 6px; padding-top: 6px;}
+.wa-elsewhere button {width: 100%; justify-content: start; margin-block: 2px; text-align: start;}
+@container (max-width: 895px) {
+  .wa-panel,.wa-panel[data-floating=true] {
+    order: -2; position: static; flex: 1 0 100%; width: 100%; height: min(640px,75vh);
+    border: 0; border-bottom: 1px solid var(--dw-line); box-shadow: none; border-radius: 0;
+  }
+  .wa-panel .wa-float,.wa-panel .wa-handle {display: none;}
+  .wa-scroll {overscroll-behavior: auto;}
+}
+@container (max-width: 360px) {
+  .wa-scroll {padding-inline: 7px;}
+  .wa-providers {gap: 3px;}
+  .wa-providers button {font-size: 11px; white-space: normal;}
+}

@@ -1,0 +1,321 @@
+// Integration tests for the real request ledger and validation boundary. No outside
+// service, machine account, real project, provider credentials or charge is used.
+import assert from 'node:assert/strict';
+import express from 'express';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { promises as fs } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { installWorkshopAgents } from '../providers/workshop-agents';
+import { mediaConnection, noPrice } from '../providers/workshop-agent-model';
+import { cliConnection, type AgentToolInput, type Connection } from '../providers/workshop-agent-cli';
+import { activeDesign, approveDesign, attachSources, changeVersion, designVersion, newDesign, putDesign } from '../src/models/workshopDesign';
+import { agentOptions, parseAgentReply, receiveAgentDrafts, type AgentBrief, type AgentJob, type Assistant } from '../src/models/workshopAgent';
+import { validateStudio } from '../src/models/production';
+import { emptyStudio, type ProductionLibrary } from '../src/models/assets';
+
+const root=await fs.mkdtemp(join(tmpdir(),'workshop-requests-'));
+const projectDir=(id:string)=>join(root,'projects',id);
+const createProject=async(id:string)=>{
+  await fs.mkdir(projectDir(id),{recursive:true});
+  await fs.writeFile(join(projectDir(id),'project.json'),JSON.stringify({id,createdAt:'2026-12-29T09:11:00Z'}));
+};
+const jpg=(size:string)=>'data:image/jpeg;base64,'+execFileSync(process.env.FFMPEG_PATH||'ffmpeg',[
+  '-v','error','-f','lavfi','-i','color=c=red:s='+size+':d=1','-frames:v','1','-c:v','mjpeg','-f','image2pipe','-',
+]).toString('base64');
+const jpeg=jpg('32x32');
+const item=changeVersion(attachSources(newDesign('private workshop title'),['view','hidden']),{
+  note:'private reference', direction:'do not auto-send this',sources:[
+    {assetId:'view',enabled:true,role:'picture'},{assetId:'hidden',enabled:false,role:'reference'},
+  ],
+});
+const v=designVersion(item);
+const library:ProductionLibrary={
+  schemaVersion:1,revision:3,
+  assets:['view','hidden','approved'].map(id=>({
+    id,kind:'image',role:'other',tags:[],url:'/library/'+id+'.jpg',metadata:{},name:id,createdAt:'',source:'imported',
+  })),studio:{...emptyStudio(),development:putDesign(undefined,item)},
+};
+const original=structuredClone(library);
+const brief:AgentBrief={
+  agent:'mediakie',engine:'device',prompt:'ร่างบ้านและต้นไม้',language:'th',mode:'draft',summary:'',images:[],
+  note:false,target:{itemId:item.id,versionId:v.id,revision:3},
+};
+const asCli=(agent:'codex'|'claude')=>({...brief,agent,engine:undefined});
+const line={color:'#345678',size:3,points:[25,50,210,290]};
+const draft={label:'Evening',layout:'keep',look:'keep',moon:null,lines:[line]};
+const raw=JSON.stringify({answer:'Look left',drafts:[draft,{...draft,label:'Moon',moon:{x:390,y:150,radius:95}}]});
+const partial=parseAgentReply(JSON.stringify({answer:'One only',drafts:[draft,{...draft,approval:'yes'}]}),'draft',v);
+assert.equal(partial.partial,true);
+assert.equal(partial.drafts.length,1);
+assert.equal(parseAgentReply(JSON.stringify({answer:'Only advice',drafts:[]}),'draft',v).partial,true);
+assert.throws(()=>parseAgentReply(raw,'chat',v));
+assert.throws(()=>parseAgentReply('{"answer":"Hello","drafts":[],"execute":"change-shot"}','draft',v));
+for(const invalid of [{lines:[{...line,points:[0,0,100,801]}]},{lines:[{...line,color:'url(file:///test)'}]},
+  {moon:{x:0,y:250,radius:100}},{lines:[line],command:'approve'},{lines:[]}]){
+  assert.throws(()=>parseAgentReply(JSON.stringify({answer:'bad',drafts:[{...draft,...invalid}]}),'draft',v));
+}
+const transport:any[]=[];
+let hold:Promise<void>|undefined;
+const mockFetch:typeof fetch=async(url,opts)=>{
+  assert.equal(opts.redirect,'error');
+  if(String(url).endsWith('/api/tags'))return new Response(null,{status:404});
+  const body=JSON.parse(String(opts.body));
+  transport.push({url:String(url),body});
+  if(String(url).startsWith('http://127.0.0.1:')){
+    assert.equal((opts.headers as any).Authorization,undefined);
+    return Response.json({choices:[{message:{content:'local fixture'}}],usage:{prompt_tokens:8,completion_tokens:4}});
+  }
+  assert.equal((opts.headers as any).Authorization,'Bearer fake-for-test');
+  if(String(url).includes('gemini/'))return new Response('data: '+JSON.stringify({
+    candidates:[{content:{parts:[{text:'gemini fixture'}]}}],usageMetadata:{promptTokenCount:10,candidatesTokenCount:2},
+  })+'\n\ndata: [DONE]\n');
+  assert.equal(String(url),'https://api.kie.ai/openai/v1/responses');
+  await hold;
+  return Response.json({output_text:'deepseek fixture',usage:{input_tokens:14,output_tokens:4,credits:.004}});
+};
+let stamp='test-1',claudeSignedIn=false,globalInstructions=false;
+const calls:{agent:Assistant;input:AgentToolInput;finish:(value:string)=>void;fail:()=>void}[]=[];
+const fakeCli=(agent:Assistant):Connection=>{
+  const signed=agent==='codex'||claudeSignedIn;
+  return {
+    stamp:agent+stamp,status:{agent,model:agent+'-model',installed:true,connected:signed,compatible:true,
+      images:true,billing:'account',destination:'fixture',globalInstructions,
+      ...(!signed?{issue:'Sign in with this CLI on your Mac, then check again.'}:{})},
+    run:input=>new Promise((resolve,reject)=>{
+      input.signal.addEventListener('abort',()=>reject(Error('stopped')),{once:true});
+      calls.push({agent,input,finish:text=>resolve({text,usage:{input:40,output:80}}),
+        fail:()=>reject(Error('private log /Users/example/tokens'))});
+    }),
+  };
+};
+let queue=Promise.resolve();
+const lock=<T>(id:string,fn:()=>Promise<T>)=>{
+  const response=queue.then(fn);
+  queue=response.then(()=>{},()=>{});
+  return response;
+};
+const app=express();
+app.use(express.json({limit:'6mb'}));
+app.use((req,res,next)=>{
+  res.locals.remoteAccess=!!req.get('Test-Remote');
+  res.locals.browserAccess=!!req.get('Test-Browser');
+  next();
+});
+installWorkshopAgents(app,{
+  desktop:true,dataDir:root,projectId:id=>['a','b'].includes(String(id))?String(id):'',
+  projectDir,read:async()=>structuredClone(library),lock,
+},async(agent,engine)=>agent==='mediakie'?mediaConnection(engine,root,mockFetch):fakeCli(agent));
+const server=app.listen(0,'127.0.0.1');
+await once(server,'listening');
+const host='http://127.0.0.1:'+(server.address() as any).port;
+async function api(path:string,body?:any,status=200,project='a',extra:Record<string,string>={}){
+  const response=await fetch(host+'/api/projects/'+project+'/workshop-agent/'+path,{
+    method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json','X-MediaKie-Workshop':'1',...extra},
+    ...(body!==undefined?{body:JSON.stringify(body)}:{}),
+  });
+  const value=await response.json();
+  assert.equal(response.status,status,path+' returned '+response.status+' '+(value.error??''));
+  assert.equal(response.headers.get('cache-control'),'no-store');
+  return value;
+}
+const waitJob=async(id:string,state='done'):Promise<AgentJob>=>{
+  for(let i=0;i<150;i++){
+    const job=await api('jobs/'+id);
+    if(job.state!=='running'){assert.equal(job.state,state,job.issue);return job;}
+    await delay(20);
+  }
+  throw Error('Job did not settle');
+};
+const send=(id:string,opts={},expected=200)=>api('send',{id,confirmed:true,...opts},expected);
+const allow={allowAccount:true};
+try {
+  await createProject('a');await createProject('b');
+  await fs.writeFile(join(root,'providers.json'),JSON.stringify({keys:{kie:'fake-for-test'}}));
+  await api('jobs',undefined,403,'a',{'X-MediaKie-Workshop':'0'});
+  for(const key of ['Test-Remote','Test-Browser'])await api('status',{agent:'codex'},403,'a',{[key]:'1'});
+  assert.ok((await cliConnection('codex',false)).status.issue);
+  assert.ok((await api('status',{agent:'claude'})).issue);
+  await api('review',asCli('claude'),409);
+  await api('review',{...brief,agent:'shell'},400);
+  await api('review',{...brief,command:'non-supported tool'},400);
+  await api('review',{...brief,prompt:' '.repeat(4)},400);
+  await api('review',{...brief,target:{...brief.target,revision:4}},409);
+  const image={source:'image',assetId:'view',jpeg};
+  for(const images of [[{...image,jpeg:'/private/art.jpg'}],[{...image,jpeg:jpg('770x32')}],[{...image,path:'file'}],
+    [{...image,jpeg:jpeg.slice(0,110)}],[image,image]])await api('review',{...asCli('codex'),images},400);
+  await api('review',{...asCli('codex'),images:[{...image,assetId:'hidden'}]},409);
+  await api('review',{...brief,images:[image]},400);
+  assert.equal(calls.length,0);
+  const local=await api('review',brief);
+  assert.ok(local.status.billing==='free'&&!local.note&&!local.credits);
+  await api('send',{id:local.id},409);
+  await api('send',{id:local.id,confirmed:true},409,'b');
+  await send(local.id);
+  const completed=await waitJob(local.id);
+  assert.equal(completed.reply.drafts.length,2);
+  assert.ok(completed.reply.drafts.every(d=>d.lines.length>10));
+  assert.ok(/[\u0e00-\u0e7f]/.test(completed.reply.answer));
+  assert.deepEqual(library,original);
+  await api('jobs/'+local.id,undefined,404,'b');
+  assert.ok(!(await api('jobs'))[0].source);
+  const plan=await api('review',asCli('codex'));
+  await send(plan.id,{},409);
+  stamp='test-2';
+  await send(plan.id,allow,409);
+  globalInstructions=true;
+  const global=await api('review',asCli('codex'));
+  await send(global.id,allow,409);
+  await api('dismiss',{id:global.id});
+  await send(global.id,{...allow,includeGlobal:true},409);
+  globalInstructions=false;
+  const stale=await api('review',asCli('codex'));
+  library.revision++;
+  await send(stale.id,allow,409);
+  library.revision--;
+  assert.equal(calls.length,0);
+  const first=await api('review',{...asCli('codex'),prompt:'Try a new angle'});
+  const pair=await Promise.all([send(first.id,allow),send(first.id,allow)]);
+  assert.equal(pair[0].id,pair[1].id);
+  assert.equal(calls.length,1);
+  assert.deepEqual(JSON.parse(calls[0].input.text),{instruction:'Try a new angle'});
+  assert.deepEqual(calls[0].input.images,[]);
+  claudeSignedIn=true;
+  const second=await api('review',{...asCli('claude'),images:[image,{source:'canvas',jpeg}],
+    summary:'Only this summary',note:true,prompt:'Try blue'});
+  assert.ok(!JSON.stringify(second).includes('base64'));
+  assert.equal(calls.length,1);
+  await send(second.id,allow);
+  assert.deepEqual(calls.map(c=>c.agent),['codex','claude']);
+  assert.deepEqual(JSON.parse(calls[1].input.text),{instruction:'Try blue',directorSummary:'Only this summary',
+    referenceNote:v.note,images:['picture','canvas']});
+  assert.deepEqual(calls[1].input.images,[jpeg,jpeg]);
+  calls[1].finish(raw);
+  assert.equal((await waitJob(second.id)).agent,'claude');
+  assert.equal((await api('status',{agent:'claude'})).verified,true);
+  assert.equal((await api('status',{agent:'codex'})).verified,undefined);
+  // Keep drawing in place, approve it and move to another design before Codex replies.
+  const changed=changeVersion(item,{note:'revised',strokes:[line]});
+  const approved=approveDesign(putDesign(undefined,changed),v.id,{
+    role:'design',id:'review-1',assetId:'approved',approvedAt:'2026-12-29T00:00:00Z',
+  });
+  const other=newDesign('Another drawing');
+  const continued=putDesign(approved,other);
+  library.studio.development=continued;
+  library.revision++;
+  calls[0].finish(raw);
+  const after=await waitJob(first.id);
+  assert.equal(after.source.note,'private reference');
+  assert.equal(after.source.strokes.length,0);
+  assert.equal(library.studio.development,continued);
+  assert.equal(activeDesign(continued),other);
+  const options=agentOptions(after);
+  assert.ok(options.every(d=>!d.approval&&d.parentId===v.id&&d.strokes.length===1));
+  const received=receiveAgentDrafts('a',continued,after);
+  assert.equal(activeDesign(received),other);
+  assert.equal(received.items[0].activeVersionId,v.id);
+  assert.deepEqual(received.items[0].versions[0],continued.items[0].versions[0]);
+  assert.equal(received.items[0].versions.length,3);
+  validateStudio({...library.studio,development:received},library.assets);
+  assert.equal(receiveAgentDrafts('a',received,after),received);
+  assert.throws(()=>receiveAgentDrafts('b',received,after));
+  assert.throws(()=>receiveAgentDrafts('a',putDesign(undefined,other),after));
+  assert.equal((await send(first.id,allow)).state,'done');
+  assert.equal(calls.length,2);
+  library.studio.development=original.studio.development;
+  library.revision=3;
+  const cancellation=await api('review',asCli('claude'));
+  await send(cancellation.id,allow);
+  await api('cancel',{id:cancellation.id});
+  assert.equal((await waitJob(cancellation.id,'cancelled')).reply,undefined);
+  assert.equal(calls.at(-1).input.signal.aborted,true);
+  const failed=await api('review',asCli('codex'));
+  await send(failed.id,allow);
+  calls.at(-1).fail();
+  assert.doesNotMatch(JSON.stringify(await waitJob(failed.id,'failed')),/private log|Users/);
+  const network={...brief,mode:'chat',images:[image]};
+  const settings=async(data:any)=>fs.writeFile(join(root,'prompt-llm.json'),JSON.stringify(data));
+  await settings({localBaseUrl:'https://example.invalid/v1',kieDeepseekModel:'price-unknown'});
+  const unknown=await api('status',{agent:'mediakie',engine:'kie-deepseek'});
+  assert.equal(unknown.issue,noPrice);
+  await api('review',{...network,engine:'local'},409);
+  await api('review',{...network,engine:'kie-deepseek'},409);
+  await settings({});
+  const ollamaFetch:typeof fetch=async(url,opts)=>{
+    if(String(url).endsWith('/api/tags'))return Response.json({models:[
+      {model:'offline:4b',size:2**44,digest:'synthetic-digest',capabilities:['vision','completion','thinking']},
+      {model:'text-only:latest',size:40000,capabilities:['completion']},
+      {model:'remote:cloud',remote_host:'test'},{model:'remote-b:cloud'},
+    ]});
+    assert.equal(String(url),'http://127.0.0.1:11434/api/chat');
+    const data=JSON.parse(String(opts.body));
+    assert.ok(data.format.properties.drafts);
+    assert.equal(data.think,false);
+    assert.equal(data.keep_alive,0);
+    assert.equal(data.messages[1].images[0],jpeg.split(',')[1]);
+    return Response.json({done:true,done_reason:'stop',message:{content:raw},prompt_eval_count:20,eval_count:32});
+  };
+  assert.ok((await mediaConnection('local',root,ollamaFetch)).status.issue);
+  assert.ok((await mediaConnection('local',root,ollamaFetch,'remote:cloud')).status.issue);
+  assert.equal((await mediaConnection('local',root,ollamaFetch,'text-only:latest')).status.images,false);
+  const ollama=await mediaConnection('local',root,ollamaFetch,'offline:4b');
+  assert.deepEqual(ollama.status.localModels,['offline:4b','text-only:latest']);
+  assert.ok(ollama.status.images&&ollama.status.memoryWarning);
+  const offline=await ollama.run({...calls[0].input,images:[jpeg]});
+  assert.equal(offline.text,raw);assert.deepEqual(offline.usage,{input:20,output:32});
+  const chat=await api('review',{...network,engine:'local'});
+  assert.equal(transport.length,0);
+  await send(chat.id);
+  assert.equal((await waitJob(chat.id)).reply.answer,'local fixture');
+  assert.equal(transport[0].body.messages[1].content[1].image_url.url,jpeg);
+  const deep=await api('review',{...network,engine:'kie-deepseek'});
+  assert.ok(deep.credits>0);
+  await send(deep.id,{},409);
+  await send(deep.id,{budget:deep.credits-.001},409);
+  assert.equal(transport.length,1);
+  let resume:()=>void;
+  hold=new Promise<void>(resolve=>{resume=resolve;});
+  await send(deep.id,{budget:deep.credits});
+  const pending=await api('review',{...network,engine:'kie-gemini'},200,'b');
+  assert.equal(pending.reserved,deep.credits);
+  await api('send',{id:pending.id,confirmed:true,budget:pending.credits},409,'b');
+  assert.equal(transport.length,2);
+  resume();
+  assert.equal((await waitJob(deep.id)).usage.credits,.004);
+  assert.equal(transport[1].body.input[0].content[0].image_url,jpeg);
+  const gemini=await api('review',{...network,engine:'kie-gemini'});
+  assert.equal(gemini.reserved,0);
+  await send(gemini.id,{budget:gemini.credits});
+  assert.equal((await waitJob(gemini.id)).reply.answer,'gemini fixture');
+  assert.deepEqual((await waitJob(gemini.id)).usage,{input:10,output:2});
+  assert.equal(transport[2].body.contents[0].parts[1].inline_data.data,jpeg.split(',')[1]);
+  assert.deepEqual(library,original);
+  const dir=join(root,'workshop-agents',(await fs.readdir(join(root,'workshop-agents')))[0]);
+  for(const f of await fs.readdir(dir))assert.doesNotMatch(await fs.readFile(join(dir,f),'utf8'),/base64|fake-for-test/);
+  const orphan={...completed,id:randomUUID(),state:'running',reply:undefined,source:undefined};
+  await fs.writeFile(join(dir,orphan.id+'.json'),JSON.stringify(orphan));
+  assert.equal((await send(orphan.id)).state,'interrupted');
+  assert.equal(calls.length,4);
+  // After producing many shots, the original drawing must still have its
+  // replies and unaccepted sketches, even outside the recent project list.
+  for(let i=0;i<53;i++) {
+    const record={...orphan,id:randomUUID(),itemId:other.id,state:'done',createdAt:new Date(Date.now()+i+5000).toISOString()};
+    await fs.writeFile(join(dir,record.id+'.json'),JSON.stringify(record));
+  }
+  assert.equal((await api('jobs')).length,50);
+  const recent=await api('jobs?design='+item.id+'&take=5');
+  assert.equal(recent.filter((r:AgentJob)=>r.itemId===item.id).length,5);
+  assert.ok((await api('jobs?design='+item.id+'&take=20')).some((r:AgentJob)=>r.id===completed.id));
+  await api('jobs?design='+item.id+'&take=-2',undefined,400);
+  await fs.rename(projectDir('a'),projectDir('a-old'));
+  await createProject('a');
+  assert.deepEqual(await api('jobs'),[]);
+  console.log('Workshop agents passed · isolation, consent, budget, CLI handoff, idempotency, cancellation, restart, A/B, late and private replies.');
+}finally{
+  await app.locals.stopWorkshopAgents();
+  server.close();
+  await fs.rm(root,{recursive:true,force:true});
+}

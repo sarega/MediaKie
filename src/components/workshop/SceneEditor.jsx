@@ -111,6 +111,7 @@ function dataUrl(bytes) {
 }
 
 export function SceneEditor({
+  views,
   s,
   edit,
   scenes,
@@ -669,10 +670,10 @@ export function SceneEditor({
       }}
     >
       <header className="lab-head">
-        <h2>
+        {views ?? <h2>
           <Aperture size={21} />
           Camera Lab
-        </h2>
+        </h2>}
         <select
           aria-label={ui('Choose scene')}
           value={s.id}

@@ -51,10 +51,12 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version `2.68.1`
+Current version `2.69.0`
 
 ## What is included
 
+- [Workshop → Draft & Sketch](docs/virtual-production/v3/PHASE-01.md) for reference boards, editable sketches, approved crops and per-shot links
+- [Workshop → Draft & Sketch → Agent](docs/virtual-production/v3/PHASE-02.md) to switch between MediaKie Agent, Codex CLI and Claude Code CLI, review attachments and compare proposed drafts
 - [Workshop → Camera Lab](docs/virtual-production/WORKSHOP_PREVIS.md#camera-lab-in-app) for local 3D shot planning, camera moves, editable animatics and per-shot references
 - English and Thai interface labels with live preview in Settings → General & Providers → Interface language
 - Text-to-image, image-to-image, text-to-video, image-to-video, video-to-video and text-to-speech workspaces
@@ -132,6 +134,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.69.0 — 2026-12-29
+
+- Open **Workshop → Draft & Sketch** and try the cinema poster example or start from a Library image. Draw over references, compare versions and approve a crop. Link that version to one or more shots. A new draft keeps the existing approval and shot links intact.
+- Open **Agent** in the same workspace. Use the built-in drawing tools offline or select a configured model. The desktop app also supports locally installed, signed-in Codex CLI and Claude Code CLI. Review the text, images and cost information before sending. You can switch assistants while a request runs, then compare A/B and add the drafts as editable versions with one Undo.
+- These are the first two stages of the [MediaKie 3.0 roadmap](docs/virtual-production/v3/IMPLEMENTATION.md#slices). The [Workshop guide](docs/virtual-production/v3/PHASE-02.md) covers setup, account checks and the limits of local tests. The desktop app includes the interface fonts for offline use.
 
 ### 2.68.1 — 2026-12-29
 

@@ -1,0 +1,169 @@
+{
+  "format": "MediaKie.CameraLab",
+  "version": 3,
+  "scene": {
+    "id": "mali-cinema",
+    "title": "รอบสุดท้าย · โรงหนังแสงดาว",
+    "place": "โรงหนังแสงดาว",
+    "idea": "คืนสุดท้ายก่อนโรงหนังปิด มะลิจำลายเรือบนโปสเตอร์ที่พ่อวาดได้",
+    "fps": 24,
+    "ratio": "16:9",
+    "resolution": "720p",
+    "set": "cinema",
+    "night": true,
+    "actor": "มะลิ",
+    "ax": -1.04,
+    "az": 1.94,
+    "px": 1.18,
+    "gate": 36,
+    "prop": {
+      "type": "case",
+      "x": -0.48,
+      "z": 3.1,
+      "yaw": -21,
+      "height": 0.66
+    },
+    "extras": [],
+    "shots": [
+      {
+        "id": "mali-A",
+        "name": "A · หน้าโรงหนัง",
+        "action": "มะลิอยู่หน้าโรงหนัง เห็นโปสเตอร์ทางขวา",
+        "subject": "sign",
+        "mode": "manual",
+        "smooth": "ease",
+        "frameCount": 96,
+        "start": {
+          "mm": 28,
+          "d": 10.3,
+          "orbit": -7,
+          "pan": -6.4,
+          "tilt": 2,
+          "roll": 0,
+          "elevation": 5,
+          "truck": -0.22,
+          "pedestal": 0,
+          "focus": "target",
+          "focusM": 10.3,
+          "fstop": 5.6,
+          "curve": "smooth"
+        },
+        "keys": [],
+        "end": {
+          "mm": 28,
+          "d": 6.4,
+          "orbit": -7,
+          "pan": -12,
+          "tilt": -4,
+          "roll": 0,
+          "elevation": 5,
+          "truck": 0.13,
+          "pedestal": 0,
+          "focus": "target",
+          "focusM": 6.4,
+          "fstop": 5.6,
+          "curve": "ease"
+        }
+      },
+      {
+        "id": "mali-B",
+        "name": "B · มะลิ",
+        "action": "ภาพใกล้ใบหน้ามะลิ เธอถามว่า “ยังเก็บไว้เหรอ”",
+        "subject": "actor",
+        "mode": "manual",
+        "smooth": "ease",
+        "frameCount": 72,
+        "start": {
+          "mm": 65,
+          "d": 2.4,
+          "orbit": 7,
+          "pan": 3,
+          "tilt": -2,
+          "roll": 0,
+          "elevation": 2,
+          "truck": 0,
+          "pedestal": 0,
+          "focus": "target",
+          "focusM": 2.4,
+          "fstop": 2.8,
+          "curve": "ease"
+        },
+        "keys": [],
+        "end": {
+          "mm": 65,
+          "d": 2.18,
+          "orbit": 7,
+          "pan": 3,
+          "tilt": -2,
+          "roll": 0,
+          "elevation": 2,
+          "truck": 0,
+          "pedestal": 0,
+          "focus": "target",
+          "focusM": 2.18,
+          "fstop": 2.8,
+          "curve": "ease"
+        }
+      },
+      {
+        "id": "mali-C",
+        "name": "C · โปสเตอร์ของพ่อ",
+        "action": "ตัดข้ามประโยคไปที่โปสเตอร์ เลื่อนกล้องเข้าโดยคงเลนส์ 50 มม.",
+        "subject": "sign",
+        "mode": "manual",
+        "smooth": "ease",
+        "frameCount": 72,
+        "start": {
+          "mm": 50,
+          "d": 4,
+          "orbit": 0,
+          "pan": 0,
+          "tilt": 0,
+          "roll": 0,
+          "elevation": 0,
+          "truck": 0,
+          "pedestal": 0,
+          "focus": "target",
+          "focusM": 4,
+          "fstop": 5.6,
+          "curve": "smooth"
+        },
+        "keys": [
+          {
+            "frame": 36,
+            "key": {
+              "mm": 50,
+              "d": 3.3,
+              "orbit": 0,
+              "pan": 0,
+              "tilt": 0,
+              "roll": 0,
+              "elevation": 0,
+              "truck": 0,
+              "pedestal": 0,
+              "focus": "target",
+              "focusM": 3.3,
+              "fstop": 5.6,
+              "curve": "smooth"
+            }
+          }
+        ],
+        "end": {
+          "mm": 50,
+          "d": 2.7,
+          "orbit": 0,
+          "pan": 0,
+          "tilt": 0,
+          "roll": 0,
+          "elevation": 0,
+          "truck": 0,
+          "pedestal": 0,
+          "focus": "target",
+          "focusM": 2.7,
+          "fstop": 5.6,
+          "curve": "ease"
+        }
+      }
+    ]
+  }
+}

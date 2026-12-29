@@ -1,5 +1,6 @@
 import {isProjectRatio,projectFormatError} from './projectFormat';
 import {validateWorkshop} from './cameraLab';
+import {shotDesigns, validateDevelopment} from './workshopDesign';
 import {validSound,routes,validateSoundSlots,soundSlots} from './audioEdit';
 import {emptyStudio,type SequenceAudio} from './assets';
 import {validAudioKeys,validVisual,validCurve} from './automation';
@@ -170,6 +171,7 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
   if (s.savedSequences !== undefined && (!s.activeSequence || !Array.isArray(s.savedSequences) || s.savedSequences.length > 99 || s.savedSequences.some(v=>!v || !text(v.id,100) || !v.id || !text(v.name,200) || !v.name.trim()) || new Set([s.activeSequence?.id,...s.savedSequences.map(v=>v.id)]).size!==s.savedSequences.length+1)) fail();
   if(s.promptAssets!==undefined&&!validPrompts(s.promptAssets))fail();
   if(s.workshop!==undefined)validateWorkshop(s.workshop);
+  validateDevelopment(s, assets);
   if(s.shootingTakes!==undefined&&!validTakeStore(s.shootingTakes,assets))fail();
   const media=new Map(assets.map(a=>[a.id,a]));
   for (const q of [s.sequence,...(s.savedSequences||[]).map(v=>v.sequence)]) {
@@ -324,9 +326,15 @@ export function shotRequest(studio: ProductionStudio, shot: ProductionStudio['sh
   if (!model || model.unavailableReason) throw new Error('Choose an available model');
   const input: Record<string, any> = {...defaultsFor(model), ...shot.settings, prompt:directionPrompt(studio,shot)};
   if (!input.prompt.trim() && !model.allowsPromptlessGeneration) throw new Error('Enter shot action before generating');
-  const refs = [...new Set([...(shot.inheritReferences===false?[]:studio.defaultReferenceAssetIds), ...shot.referenceAssetIds,...selectedReferenceSheets(studio,shot).flatMap(sheet=>sheet.assetIds)])].map(id => assets.find(a => a.id === id)!);
-  if (refs.some(a => !a) || shot.storyboardAssetId && !assets.some(a => a.id === shot.storyboardAssetId)) throw new Error('A shot reference is unavailable. Reload the Library and reassign it.');
-  if (shot.storyboardAssetId && !refs.some(a => a.id === shot.storyboardAssetId)) refs.unshift(assets.find(a => a.id === shot.storyboardAssetId)!);
+  const ids = [...new Set([...(shot.inheritReferences===false?[]:studio.defaultReferenceAssetIds), ...shot.referenceAssetIds,...selectedReferenceSheets(studio,shot).flatMap(sheet=>sheet.assetIds)])];
+  if (shot.storyboardAssetId && !ids.includes(shot.storyboardAssetId)) ids.unshift(shot.storyboardAssetId);
+  // Keep existing numbered references in their original slots. A Workshop
+  // guide goes last, and only once if it was already selected separately.
+  for (const {send,approval} of shotDesigns(studio,shot)) {
+    if (send && !ids.includes(approval.assetId)) ids.push(approval.assetId);
+  }
+  const refs = ids.map(id => assets.find(a => a.id === id)!);
+  if (refs.some(a => !a)) throw new Error('A shot reference is unavailable. Reload the Library and reassign it.');
   for (const kind of ['image','video','audio'] as const) {
     const matching = refs.filter(a => a?.kind === kind);
     if (!matching.length) continue;

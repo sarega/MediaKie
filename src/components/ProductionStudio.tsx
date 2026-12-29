@@ -36,8 +36,12 @@ import {findLowResolutionClips, resolutionLabel, type LowResClipEntry} from '../
 import {MediaThumbnail} from './MediaThumbnail';
 import {RevealInFinder} from './RevealInFinder';
 import {CreditBalanceButton} from '../ui/CreditBalanceButton';
-import {ArrowDown, ArrowUp, ChevronDown, Clapperboard, Copy, Film, FolderOpen, Layers, PanelLeftOpen, Plus, Save, Settings as SettingsIcon, Sparkles, Trash2, X} from 'lucide-react';
+import {Aperture, ArrowDown, ArrowUp, ChevronDown, Clapperboard, Copy, Film, FolderOpen, Layers, PanelLeftOpen, Pencil, Plus, Save, Settings as SettingsIcon, Sparkles, Trash2, X} from 'lucide-react';
 
+import { activeDesign, attachSources, designApprovals, designVersion, newDesign, putDesign, shotDesigns, MAX_DESIGNS, type DesignRole } from '../models/workshopDesign';
+import { ShotDesigns } from './workshop/ShotDesigns';
+
+const DraftWorkshop = React.lazy(()=>import('./workshop/DraftWorkshop'));
 const CameraLab = React.lazy(()=>import('./workshop/CameraLab'));
 const field = 'w-full rounded-lg border border-neutral-700/80 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-violet-500 focus:outline-none';
 const button = 'inline-flex items-center justify-center gap-1.5 rounded-lg border border-neutral-700/80 bg-neutral-900/80 px-2.5 py-1.5 text-xs font-medium text-neutral-200 hover:bg-neutral-800 disabled:opacity-40';
@@ -56,7 +60,7 @@ type AppBarBridge = {
   onOpenActivity: () => void;
   onOpenSettings: () => void;
 };
-type Props = {workshopPage?:boolean;onWorkspace?:(page:'Studio'|'Video Editor'|'Workshop')=>void;onOpenShortcuts?:()=>void;active?:boolean;editOnly?:boolean; projectId:string; logs:GenerationLog[]; onGenerate:(prompt:string, image?:string, video?:string, params?:Record<string,any>) => Promise<void>; onHistoryChanged?: (logs: GenerationLog[], changedIds: string[]) => void; appBar?: AppBarBridge};
+type Props = {sketchInput?:string[];clearSketchInput?:()=>void;workshopPage?:boolean;onWorkspace?:(page:'Studio'|'Video Editor'|'Workshop')=>void;onOpenShortcuts?:()=>void;active?:boolean;editOnly?:boolean; projectId:string; logs:GenerationLog[]; onGenerate:(prompt:string, image?:string, video?:string, params?:Record<string,any>) => Promise<void>; onHistoryChanged?: (logs: GenerationLog[], changedIds: string[]) => void; appBar?: AppBarBridge};
 
 const STYLE_PRESETS = [
   'Cinematic realistic',
@@ -76,12 +80,23 @@ const STATUS_BADGE: Record<string, string> = {
   Draft: 'border-neutral-700 bg-neutral-800/80 text-neutral-400',
 };
 
-export function ProductionStudio({workshopPage=false,onWorkspace,projectId,logs,onGenerate,onHistoryChanged,editOnly=false,active=true,appBar,onOpenShortcuts}:Props) {
+export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=false,onWorkspace,projectId,logs,onGenerate,onHistoryChanged,editOnly=false,active=true,appBar,onOpenShortcuts}:Props) {
   const {disabledIds}=useModelManager();
   const [data,setData] = useState<ProductionLibrary>();
   const [studio,setStudio] = useState<StudioData>(emptyStudio);
   const [tab,setTab] = useState('Board');
   const activeTab = workshopPage ? 'Workshop' : editOnly ? 'Edit' : tab;
+  const [workshopView,setWorkshopView] = useState<'draft'|'camera'>();
+  const cameraView = (workshopView ?? (studio.workshop&&!studio.development?'camera':'draft')) === 'camera';
+  const workshopViews = <div className="workshop-views" role="group" aria-label={ui('Workshop')}>
+    {(['draft','camera'] as const).map(view=>{
+      const name=view==='draft' ? ui('Draft & Sketch') : ui('Camera Lab');
+      return <button type="button" key={view} aria-pressed={cameraView===(view==='camera')}
+        aria-label={name} title={name} data-workshop-view={view} onClick={()=>setWorkshopView(view)}>
+        {view==='draft' ? <Pencil size={15}/> : <Aperture size={16}/>}<span>{name}</span>
+      </button>;
+    })}
+  </div>;
   const [editorHeaderSlot,setEditorHeaderSlot]=useState<HTMLDivElement|null>(null);
   const [sequenceMenuOpen,setSequenceMenuOpen]=useState(false);
   const sequenceMenuRef=useRef<HTMLDivElement>(null);
@@ -265,7 +280,7 @@ export function ProductionStudio({workshopPage=false,onWorkspace,projectId,logs,
     let next: ProductionLibrary;
     const checkBase=(snapshot:ProductionLibrary)=>{
       const base=sceneBase.current;
-      if(base&&snapshot.revision>base.revision&&(studio.workshop||base.studio?.workshop||snapshot.studio?.workshop||studio.story||base.studio?.story||snapshot.studio?.story||studio.sequence?.session||base.studio?.sequence?.session||snapshot.studio?.sequence?.session)
+      if(base&&snapshot.revision>base.revision&&(studio.development||base.studio?.development||snapshot.studio?.development||studio.workshop||base.studio?.workshop||snapshot.studio?.workshop||studio.story||base.studio?.story||snapshot.studio?.story||studio.sequence?.session||base.studio?.sequence?.session||snapshot.studio?.sequence?.session)
         &&JSON.stringify(base.studio)!==JSON.stringify(snapshot.studio??null)
         &&JSON.stringify(studio)!==JSON.stringify(snapshot.studio??null))
         throw new Error('The saved scene changed in another editor. Draft retained. Review the other edits before reloading.');
@@ -397,14 +412,14 @@ export function ProductionStudio({workshopPage=false,onWorkspace,projectId,logs,
   };
   const autoSaveInFlight = useRef(false);
   useEffect(()=>{
-    if((!editOnly&&!studio.shootingTakes&&!studio.workshop)||!dirty||!data||error||busy)return;
+    if((!editOnly&&!workshopPage&&!studio.shootingTakes&&!studio.workshop&&!studio.development&&!sceneBase.current?.studio?.development)||!dirty||!data||error||busy)return;
     const timer=setTimeout(()=>{
       if(running.current||autoSaveInFlight.current)return;
       autoSaveInFlight.current=true;
       void save().catch((e:any)=>{if(alive.current){setError(e.message);if(dirtyRef.current)setStatus('Not saved · draft retained');}}).finally(()=>{autoSaveInFlight.current=false;});
     },1500);
     return()=>clearTimeout(timer);
-  },[editOnly,dirty,studio,data?.revision,error,busy]);
+  },[editOnly,workshopPage,dirty,studio,data?.revision,error,busy]);
   const [lowResPrompt,setLowResPrompt]=useState<{delivery:boolean;profile:string;items:LowResClipEntry[]}|null>(null);
   const [externalSelection,setExternalSelection]=useState<{ids:string[];nonce:number}|null>(null);
   const exportSequence = async (delivery=false,profile='standard',force=false) => {
@@ -567,16 +582,117 @@ export function ProductionStudio({workshopPage=false,onWorkspace,projectId,logs,
     if(!dirtyRef.current)return data??undefined;
     return await save();
   };
+  const prepareAgent=async(item:ReturnType<typeof newDesign>)=>{
+    const current=latestStudio.current.development;
+    if (!alive.current || current && activeDesign(current)!==item) throw Error('The design or assistant changed. Review this request again.');
+    if(!current)change(prev=>({...prev,development:putDesign(undefined,item)}));
+    await saveQueue.current;
+    if(dirtyRef.current)await save();
+    if (!alive.current || dirtyRef.current || activeDesign(latestStudio.current.development)!==item)
+      throw Error('The design or assistant changed. Review this request again.');
+    return Math.max(data.revision,sceneBase.current?.revision??0);
+  };
+  const incomingSketch = useRef<string[]>();
+  useEffect(()=>{
+    if (!data || activeTab!=='Workshop' || !sketchInput || incomingSketch.current===sketchInput || busy) return;
+    incomingSketch.current=sketchInput;
+    setWorkshopView('draft');
+    clearSketchInput?.();
+    const attach = (library:ProductionLibrary) => {
+      if(!alive.current)return;
+      if(latestStudio.current.development?.items.length>=MAX_DESIGNS) {
+        setError(ui('This project has reached its design limit.'));
+        return;
+      }
+      if(!sketchInput.every(id=>library.assets.some(a=>a.id===id && a.kind==='image'))) {
+        setError(ui('Some source images are missing. Reopen the Library and select them again.'));
+        return;
+      }
+      const next=attachSources(newDesign(ui('Design {0}',(latestStudio.current.development?.items.length??0)+1)),sketchInput);
+      change(prev=>({...prev,development:putDesign(prev.development,next)}));
+    };
+    if (sketchInput.every(id=>data.assets.some(a=>a.id===id))) attach(data);
+    else void act(async()=>{
+      const fresh=await request('/production');
+      if (!alive.current) return;
+      setData(fresh);
+      attach(fresh);
+    });
+  },[data,activeTab,sketchInput,busy]);
+  const storeDesignFiles=async(files:File[], approval?:{versionId:string;role:DesignRole})=>{
+    if (running.current || !alive.current || !files.length) throw Error('Wait for the current operation to finish.');
+    running.current=true;
+    ++loadCounter.current;
+    setBusy(true);
+    setError('');
+    const expected=latestStudio.current.development;
+    const ids:string[]=[];
+    try{
+      await saveQueue.current;
+      let library=await flushSaveBeforeLibraryEdit();
+      // An autosave may have completed since this event handler captured
+      // "data". Use that committed revision without adopting a different
+      // editor's draft just because its version ID still matches.
+      const saved = sceneBase.current;
+      if (library.revision < (saved?.revision ?? 0)) {
+        const fresh:ProductionLibrary=await request('/production');
+        if(JSON.stringify(fresh.studio??null)!==JSON.stringify(saved.studio))
+          throw Error('The saved scene changed in another editor. Draft retained. Review the other edits before reloading.');
+        library=fresh;
+      }
+      if(!alive.current || latestStudio.current.development!==expected ||
+         (approval && (files.length!==1 || designVersion(activeDesign(expected))?.id!==approval.versionId ||
+           JSON.stringify(library.studio?.development)!==JSON.stringify(expected))))
+        throw Error('The draft changed. Review it before approving.');
+      for (const file of files) {
+        if (!alive.current) throw Error('Project closed before submission.');
+        const response=await fetch(base+'/assets/import',{
+          method:'POST',body:file,
+          headers:{
+            'Content-Type':file.type || 'application/octet-stream',
+            'X-File-Name':encodeURIComponent(file.name),
+            'X-Library-Revision':String(library.revision),
+            ...(approval?{'X-Workshop-Version':approval.versionId,'X-Workshop-Role':approval.role,
+              'X-Asset-Tags':encodeURIComponent(JSON.stringify(['Workshop',approval.role]))}:{}),
+          },
+        });
+        const next=await response.json();
+        if(!response.ok) throw Error(next.error||'Unable to import this image.');
+        library=next;
+        ids.push(library.assets[0].id);
+        if (!alive.current) throw Error('Project closed before submission.');
+        setData(library);
+      }
+      if (approval) {
+        sceneBase.current={revision:library.revision,studio:library.studio};
+        if (latestStudio.current.development!==expected) throw Error('The draft changed. Review it before approving.');
+        const next={...latestStudio.current,development:library.studio.development};
+        latestStudio.current=next;
+        setStudio(next);
+        setStatus('Saved to project');
+      }
+      return {ids,assets:library.assets};
+    } finally {
+      if(ids.length)notifyLibraryChanged(projectId,{localProjectUpdated:true});
+      running.current=false;
+      if(alive.current)setBusy(false);
+    }
+  };
   const orderedShots = studio.scenes.flatMap(scene=>studio.shots.filter(s=>s.sceneId===scene.id));
   const shot = studio.shots.find(s=>s.id===selected);
   const updateShot = (patch:Partial<ProductionShot>) => shot && change({...studio,shots:studio.shots.map(s=>s.id===shot.id?{...s,...patch}:s)});
   const models = enabledModels(disabledIds).filter(m=>m.id!==decompositionModelId && !m.unavailableReason && ['text-to-image','image-to-image','text-to-video','image-to-video','video-to-video'].includes(m.category));
   const model = shot && MODEL_REGISTRY.find(m=>m.id===shot.modelId && m.category===shot.category);
   const addScene = () => change({...studio,scenes:[...studio.scenes,{id:createLocalId(),title:`Scene ${studio.scenes.length+1}`,notes:''}]});
-  const addShot = (sceneId:string) => {
-    const m=models.find(m=>m.id==='minimax-h3/text-to-video') || models[0];
+  const buildShot = (sceneId:string,forDesign=false):ProductionShot|undefined => {
+    const m=(forDesign && models.find(m=>m.id==='minimax-h3/reference-to-video')) ||
+      models.find(m=>m.id==='minimax-h3/text-to-video') || models[0];
     if(!m){setError(ui('Enable a model in Settings → Model Manager before adding a shot.'));return;}
-    const s:ProductionShot={id:createLocalId(),sceneId,title:`Shot ${studio.shots.filter(s=>s.sceneId===sceneId).length+1}`,action:'',camera:'',lighting:'',dialogue:'',duration:6,referenceAssetIds:[],modelId:m.id,category:m.category,settings:{...defaultsFor(m),duration:6}};
+    return {id:createLocalId(),sceneId,title:`Shot ${studio.shots.filter(s=>s.sceneId===sceneId).length+1}`,action:'',camera:'',lighting:'',dialogue:'',duration:6,referenceAssetIds:[],modelId:m.id,category:m.category,settings:{...defaultsFor(m),duration:6}};
+  };
+  const addShot = (sceneId:string) => {
+    const s=buildShot(sceneId);
+    if(!s)return;
     change({...studio,shots:[...studio.shots,s]});setSelected(s.id);
   };
   const move = <T extends {id:string;sceneId?:string}>(list:T[],id:string,delta:number) => {const next=[...list];const index=next.findIndex(v=>v.id===id);if(index<0)return next;const siblings=next.map((v,i)=>({v,i})).filter(({v})=>!next[index].sceneId||v.sceneId===next[index].sceneId);const position=siblings.findIndex(({i})=>i===index);const target=siblings[position+delta]?.i;if(target!==undefined)[next[index],next[target]]=[next[target],next[index]];return next;};
@@ -588,7 +704,9 @@ export function ProductionStudio({workshopPage=false,onWorkspace,projectId,logs,
     if(requests.some(p=>!modelIsEnabled(p.model,disabledIds)))throw new Error('A selected shot uses a disabled model. Enable it or choose another model.');
     const plans=await Promise.all(requests.map(async p=>({...p,...await jsonRequest('/api/generation/estimate',{logicalModel:p.model.logicalId,input:p.input,sourceType:p.sourceType,sourceDuration:p.sourceDuration})})));
     if(!alive.current)return;
-    const summary=batchEstimate(plans);
+    const designs=targets.flatMap(s=>shotDesigns(studio,s).filter(use=>use.send)
+      .map(({item,version})=>ui('{0} · {1} · Version {2}',s.title,item.name,version.number)));
+    const summary=[batchEstimate(plans),...(designs.length?[ui('Workshop designs'),...designs]:[])].join('\n');
     if(!window.confirm(ui('Generate {0} shot(s)? {1} Existing approved takes remain unchanged. This may spend provider credits.', plans.length, summary)))return;
     await save();
     for(const p of plans){if(!alive.current)break;await onGenerate(p.input.prompt,p.input.__sourceImage,p.input.__sourceVideo,{...p.input,__studioModel:p.model.logicalId,__studioShotId:p.shot.id,__sourceDuration:p.sourceDuration,__sourceType:p.sourceType,__policy:'manual',__provider:p.provider});}
@@ -644,7 +762,13 @@ export function ProductionStudio({workshopPage=false,onWorkspace,projectId,logs,
   </div>;
 
   const shotTakes = shot ? assets.filter(a=>a.generationLogId&&logs.some(l=>l.id===a.generationLogId&&l.productionShotId===shot.id)) : [];
-  const shotThumb = shot ? assets.find(a=>a.id===(shot.approvedAssetId||shot.storyboardAssetId)) : undefined;
+  const boardDesigns = React.useMemo(()=>activeTab==='Board' ? designApprovals(studio.development) : undefined,
+    [activeTab,studio.development]);
+  const boardThumb = (s:ProductionShot) => {
+    const id=s.approvedAssetId || s.storyboardAssetId || boardDesigns?.get(s.workshopUses?.[0]?.approvalId)?.approval.assetId;
+    return id ? assets.find(a=>a.id===id) : undefined;
+  };
+  const shotThumb = shot && boardThumb(shot);
 
   return <section className="flex min-h-0 flex-1 flex-col">
     {/* Keep the editor controls together when a narrow workspace needs a second row. */}
@@ -903,10 +1027,17 @@ export function ProductionStudio({workshopPage=false,onWorkspace,projectId,logs,
     {error&&<p role="alert" className="mx-3 mt-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">{ui(error)}</p>}
 
     {!data?<p className="p-6 text-sm text-neutral-400">{ui('Loading studio…')}</p>:<fieldset disabled={busy} className="flex min-h-0 min-w-0 flex-1 flex-col">
-    {activeTab==='Workshop' && active && <React.Suspense fallback={<p className="p-6 text-sm text-neutral-400">{ui('Loading Camera Lab…')}</p>}>
-      <CameraLab projectId={projectId} sequence={studio.sequence} workshop={studio.workshop} onChange={changeWorkshop}
-        full={(studio.savedSequences?.length??0)>=99} rendering={exportJob?.status==='rendering'} onSave={prepareWorkshop} onSent={openAnimatic}/>
-    </React.Suspense>}
+    {activeTab==='Workshop' && active && <>
+      <React.Suspense fallback={<p className="p-6 text-sm text-neutral-400">{ui('Loading Workshop…')}</p>}>
+        {cameraView ? <CameraLab views={workshopViews} projectId={projectId} sequence={studio.sequence} workshop={studio.workshop} onChange={changeWorkshop}
+          full={(studio.savedSequences?.length??0)>=99} rendering={exportJob?.status==='rendering'} onSave={prepareWorkshop} onSent={openAnimatic}/>
+        : <DraftWorkshop views={workshopViews} status={ui(status)} studio={studio} assets={assets} storeFiles={storeDesignFiles} busy={busy}
+            projectId={projectId} revision={data.revision} prepareAgent={prepareAgent} openSettings={appBar?.onOpenSettings}
+            buildShot={id=>buildShot(id,true)}
+            onChange={patch=>change(prev=>({...prev,...patch}))}
+            openShot={id=>{setSelected(id);setInspectorTab('references');openTab('Board');}}/>}
+      </React.Suspense>
+    </>}
     {activeTab!=='Edit' && activeTab!=='Workshop' && <div className="studio-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-3 sm:p-4">
     {activeTab==='Overview'&&<div className="grid gap-5 lg:grid-cols-12">
       <div className="space-y-4 rounded-xl border border-neutral-800 bg-neutral-900/50 p-4 lg:col-span-7">
@@ -1026,7 +1157,8 @@ export function ProductionStudio({workshopPage=false,onWorkspace,projectId,logs,
               <textarea aria-label={ui('Scene notes')} className="mt-1.5 w-full resize-none rounded-lg border border-neutral-800/70 bg-neutral-950/50 px-2.5 py-1.5 text-xs text-neutral-300 placeholder:text-neutral-600 focus:border-violet-500 focus:outline-none" rows={1} placeholder={ui('Scene notes…')} value={scene.notes} onChange={e=>change({...studio,scenes:studio.scenes.map(s=>s.id===scene.id?{...s,notes:e.target.value}:s)})}/>
               <div className={`mt-3 grid gap-3 ${shot?'sm:grid-cols-2 lg:grid-cols-3':'sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'}`}>
                 {sceneShots.map((s,idx)=>{
-                  const a=assets.find(a=>a.id===(s.approvedAssetId||s.storyboardAssetId));
+                  const pinned=s.workshopUses??[];
+                  const a=boardThumb(s);
                   const shotState=state(s);
                   const takeCount=assets.filter(item=>item.generationLogId&&logs.some(l=>l.id===item.generationLogId&&l.productionShotId===s.id)).length;
                   return <article key={s.id} className={`group flex flex-col overflow-hidden rounded-xl border bg-neutral-950/80 transition-all ${selected===s.id?'border-violet-500 ring-1 ring-violet-500/50':'border-neutral-800 hover:border-neutral-600'}`}>
@@ -1041,6 +1173,7 @@ export function ProductionStudio({workshopPage=false,onWorkspace,projectId,logs,
                     <button type="button" className="block w-full text-left" onClick={()=>setSelected(s.id)}>
                       {a?<MediaThumbnail alt={a.name} url={a.url} type={a.kind} duration={a.metadata.duration} className="aspect-video w-full"/>:<div className="flex aspect-video items-center justify-center bg-neutral-900 text-xs text-neutral-500">{ui('Storyboard')}</div>}
                       <div className="px-2.5 pt-2">
+                        {pinned.length>0 && <span className="mb-1 block text-xs text-emerald-300">{ui('Workshop guides · {0}',pinned.length)}</span>}
                         <p className="line-clamp-2 text-xs text-neutral-400">{s.action||ui('Add shot direction')}</p>
                       </div>
                     </button>
@@ -1087,6 +1220,11 @@ export function ProductionStudio({workshopPage=false,onWorkspace,projectId,logs,
             </>}
 
             {inspectorTab==='references' && <>
+              <ShotDesigns studio={studio} assets={assets} shot={shot} onChange={updateShot} open={(itemId,versionId)=>{
+                const item=studio.development.items.find(i=>i.id===itemId);
+                change(prev=>({...prev,development:putDesign(prev.development,{...item,activeVersionId:versionId})}));
+                setWorkshopView('draft');openTab('Workshop');
+              }}/>
               <div className="flex items-center justify-between rounded-lg border border-neutral-800 bg-neutral-950/50 px-3 py-2 text-xs">
                 <span className="text-neutral-200">{ui('Use project references')}</span>
                 <ToggleSwitch label={ui('Use project references')} checked={shot.inheritReferences!==false} onChange={inheritReferences=>updateShot({inheritReferences})}/>
