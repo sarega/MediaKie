@@ -197,7 +197,7 @@ export default function StoryWorkspace({projectId,studio:s,assets,sceneId,onScen
             <Aperture size={15}/>{camera?ui('Open cameras'):ui('Block in 3D')}</button>
         </div>
         {camera&&!linked&&<div className="sb-notice">{ui('Camera timing or order differs. Keep the original or create a retimed copy.')}
-          <button type="button" onClick={()=>safe(()=>open3D(true))}>{ui('Copy for cut {0}',b.active)}</button></div>}
+          <button type="button" data-testid="retime-camera-copy" onClick={()=>safe(()=>open3D(true))}>{ui('Copy for cut {0}',b.active)}</button></div>}
         <React.Fragment key={b.sceneId}><StoryMonitor projectId={projectId} b={b} studio={s} assets={assets} shot={shot} panel={panel} frame={frame} seek={seek} transport={transport}/></React.Fragment>
         <div className="sb-strip">
           {rows.map((row,i)=>{

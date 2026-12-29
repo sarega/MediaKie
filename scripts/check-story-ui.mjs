@@ -270,6 +270,18 @@ export async function checkStoryUI(host,api,projectId,dir){
   assert.equal(beforeQ.audio.length,1);
   assert.equal(beforeQ.audio[0].assetId,sound.id);
   const audio=await pcm(initial);
+  const transferSample=async(name)=>{
+    const download=await fetch(endpoint+'/export');
+    assert.equal(download.status,200);
+    const file=Buffer.from(await download.arrayBuffer());
+    await writeFile(join(process.env.STORY_SAMPLE,name+'.kaiproject.zip'),file);
+    const restored=await fetch(host+'/api/project-archives/import?mode=new',{method:'POST',headers:{'Content-Type':'application/zip'},body:file});
+    assert.equal(restored.status,200);
+    const imported=host+'/api/projects/'+(await restored.json()).project.id;
+    const fresh=await(await fetch(imported+'/production')).json();
+    assert.deepEqual(fresh.studio.sequence.animatic,(await read()).studio.sequence.animatic);
+  };
+  if(process.env.STORY_SAMPLE)await transferSample('Mali-Start');
   await run('location.hash="workspace=Workshop"');
   await pickCamera();
   await click('[data-shot-id="mali-C"]');
@@ -403,4 +415,38 @@ export async function checkStoryUI(host,api,projectId,dir){
   if(process.env.STORY_SAMPLE){
     await writeFile(join(process.env.STORY_SAMPLE,'verification','story.json'),JSON.stringify(sourceData,null,2));
   }
+  // Roll B/C and publish a distinct retimed cut. Compare the actual PCM from
+  // both 240-frame edits, including a spoken cue that straddles either cut.
+  await run('location.hash="workspace=Workshop"');
+  await choose();
+  await click('[data-workshop-view=story]');
+  await click('[data-story-panel="1"]');
+  if(!await run('!!'+get(test('roll-cut'))))await click('.sb-right .sb-flex button:first-child');
+  await until(get(test('roll-cut')));
+  await run(get(test('roll-cut'))+'.focus()');
+  await cmd('Input.insertText',{text:'156'});await wait(130);
+  await cmd('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Enter',code:'Enter'});
+  await cmd('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter'});
+  await until(get(test('retime-camera-copy')));
+  await save();
+  await snap('story-roll');
+  await click(test('retime-camera-copy'));
+  await until(get('[data-set-ready=true]'));
+  const copied=await save();
+  assert.deepEqual(copied.studio.workshop.scenes[0],sourceData.studio.workshop.scenes[0]);
+  assert.deepEqual(copied.studio.workshop.scenes.at(-1).shots.map(s=>s.frameCount),[96,60,84]);
+  await labButton('Send to Animatic');
+  await click('[data-send=editing]');
+  const moved=await waitEditor(),cut=moved.studio.sequence;
+  assert.deepEqual(cut.animatic.slots.map(p=>p.frames),[96,60,84]);
+  assert.deepEqual(cut.animatic.slots.map(p=>p.from),[0,96,156]);
+  assert.equal((beforeQ.animatic.slots[2].from-cut.animatic.slots[2].from)*48000/cut.fps,24000);
+  assert.equal(cut.audio.length,1);assert.equal(cut.audio[0].assetId,sound.id);
+  const retained=moved.studio.savedSequences.find(v=>v.id===initial.studio.activeSequence.id);
+  assert.deepEqual(retained.sequence.animatic,restoredQ.animatic);
+  const secondPcm=await pcm(moved);
+  assert.ok(audio.subarray(288000*4,384000*4).equals(secondPcm.subarray(288000*4,384000*4)));
+  assert.ok(audio.equals(secondPcm),'a visual roll must not shift, split, filter or retrigger dialogue');
+  if(process.env.STORY_SAMPLE)await transferSample('Mali-Cut-156');
+  console.log('Roll passed · actual second animatic, B/C 168 → 156, retimed camera copy, original timeline retained, identical 480,000 stereo sample frames including [288000,384000).');
 }
