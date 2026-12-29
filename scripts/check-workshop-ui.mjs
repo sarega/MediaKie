@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { once } from 'node:events';
 import { setTimeout as wait } from 'node:timers/promises';
 import assert from 'node:assert/strict';
+import { checkStoryUI } from './check-story-ui.mjs';
 import { checkDesignUI } from './check-workshop-design-ui.mjs';
 import { checkAgentUI } from './check-workshop-agent-ui.mjs';
 async function browser(host, callback, desktopCookie) {
@@ -863,8 +864,16 @@ try {
     assert.ok(created.ok);
     projectId = (await created.json()).project.id;
   }
-  if (!process.env.WORKSHOP_DESIGN_ONLY) await browser(host, (api) => checks(host, api, projectId,dir));
-  if (!process.env.WORKSHOP_SAMPLE_DIR) {
+  const storyOnly=!!process.env.WORKSHOP_STORY_ONLY;
+  if (!storyOnly&&!process.env.WORKSHOP_DESIGN_ONLY) await browser(host, (api) => checks(host, api, projectId,dir));
+  if(!process.env.WORKSHOP_DESIGN_ONLY&&!process.env.WORKSHOP_SAMPLE_DIR){
+    const project=await fetch(host+'/api/projects',{method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({name:'Workshop · โรงหนังแสงดาว'})});
+    assert.ok(project.ok);
+    const storyId=(await project.json()).project.id;
+    await browser(host, api=>checkStoryUI(host,api,storyId,dir));
+  }
+  if (!storyOnly&&!process.env.WORKSHOP_SAMPLE_DIR) {
     const created = await fetch(host + '/api/projects', {
       method: 'POST', headers: { 'Content-Type':'application/json' },
       body: JSON.stringify({name: 'Workshop · Drawings'}),
@@ -882,4 +891,4 @@ try {
   await rm(dir, { recursive: true, force: true });
 }
 }
-if (!process.env.WORKSHOP_SAMPLE_DIR&&!process.env.WORKSHOP_DESIGN_ONLY)await checkAgentUI(browser);
+if (!process.env.WORKSHOP_STORY_ONLY&&!process.env.WORKSHOP_SAMPLE_DIR&&!process.env.WORKSHOP_DESIGN_ONLY)await checkAgentUI(browser);

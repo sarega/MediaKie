@@ -5,6 +5,7 @@
 @import "./ui/productionBar.css";
 @import "./components/workshop/cameraLab.css";
 @import "./components/workshop/draftWorkshop.css";
+@import "./components/workshop/storyBoard.css";
 @import "./components/workshop/workshopAgent.css";
 
 @theme {

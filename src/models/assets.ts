@@ -1,3 +1,4 @@
+import {storyMedia, type StoryBoard} from './storyBoard';
 import {designAssetIds, type Development, type WorkshopUse} from './workshopDesign';
 import type {ProjectRatio,FrameSize} from './projectFormat';
 import type {Axis,Curve,ExtraLane,Point} from './automation';
@@ -52,6 +53,7 @@ export const SHEET_KINDS=['character','location','object','style'] as const;
 export type SheetKind=typeof SHEET_KINDS[number];
 export interface ReferenceSheet {id:string;name:string;kind:SheetKind;notes:string;assetIds:string[];}
 export interface ProductionShot {
+  lockDesigns?: boolean;
   workshopUses?: WorkshopUse[];
   id: string; sceneId: string; title: string; action: string; camera: string; lighting: string; dialogue: string;
   duration: number; referenceAssetIds: string[]; storyboardAssetId?: string; approvedAssetId?: string;
@@ -174,6 +176,7 @@ export interface SequenceAudio extends SequenceClip {
 export type ProductionSequence = {session?:SceneSession; binAssetIds?:string[]; shooting?: ShootingPlan; clips: SequenceClip[]; audio: SequenceAudio[]; overlays?: SequenceOverlay[]; titles?: SequenceTitle[]; adjustments?: SequenceAdjustmentLayer[]; audioMix?: SequenceAudioMix; ratio: ProjectRatio; frameSize?: FrameSize; resolution: SequenceResolution; fps: SequenceFps; dropFrame?: boolean; markers?: TimelineMarker[]; audioTrackCount?: number; overlayTrackCount?: number; underlayTrackCount?: number; trackStates?: Record<string, TrackState>;};
 export interface NamedSequence {id: string; name: string; sequence: ProductionSequence;}
 export interface ProductionStudio {
+  storyboard?: StoryBoard;
   development?: Development;
   workshop?: import('./cameraLab').Workshop;
   pendingGapFills?: import('./gapPlacement').GapTarget[];
@@ -190,7 +193,7 @@ export interface ProductionStudio {
 }
 export const emptyStudio = (): ProductionStudio => ({brief:'', look:'', defaultReferenceAssetIds:[], scenes:[], shots:[], sequence:{clips:[],audio:[],ratio:'16:9',resolution:'720p',fps:24}});
 export function studioAssetIds(studio?: ProductionStudio): string[] {
-  return studio ? [...designAssetIds(studio.development), ...studio.defaultReferenceAssetIds, ...(studio.referenceSheets||[]).flatMap(s=>s.assetIds), ...(studio.story?.placements||[]).map(p=>p.renderInPlace?.assetId).filter(Boolean) as string[], ...studio.shots.flatMap(s => [...s.referenceAssetIds, ...Object.keys(s.takeNotes||{}), s.storyboardAssetId, s.approvedAssetId].filter(Boolean) as string[]), ...[studio.sequence, ...(studio.savedSequences || []).map(s=>s.sequence)].flatMap(q=>[...sessionAssetIds(q), ...referenceIds(q.shooting), ...[...q.clips, ...q.audio, ...(q.overlays||[])].flatMap(c=>[c.assetId,...(c.takeStack?.comps??[]).flatMap(comp=>comp.segments.map(s=>s.assetId)), c.upscale?.originalAssetId, c.upscale?.upscaledAssetId].filter(Boolean) as string[])])] : [];
+  return studio ? [...storyMedia(studio.storyboard), ...designAssetIds(studio.development), ...studio.defaultReferenceAssetIds, ...(studio.referenceSheets||[]).flatMap(s=>s.assetIds), ...(studio.story?.placements||[]).map(p=>p.renderInPlace?.assetId).filter(Boolean) as string[], ...studio.shots.flatMap(s => [...s.referenceAssetIds, ...Object.keys(s.takeNotes||{}), s.storyboardAssetId, s.approvedAssetId].filter(Boolean) as string[]), ...[studio.sequence, ...(studio.savedSequences || []).map(s=>s.sequence)].flatMap(q=>[...sessionAssetIds(q), ...referenceIds(q.shooting), ...[...q.clips, ...q.audio, ...(q.overlays||[])].flatMap(c=>[c.assetId,...(c.takeStack?.comps??[]).flatMap(comp=>comp.segments.map(s=>s.assetId)), c.upscale?.originalAssetId, c.upscale?.upscaledAssetId].filter(Boolean) as string[])])] : [];
 }
 export function localMediaUrls(value: unknown): string[] {
   if (typeof value === 'string') return value.startsWith('/library/') || value.startsWith('/projects/') ? [value] : [];

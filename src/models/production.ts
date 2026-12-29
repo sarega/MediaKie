@@ -1,6 +1,7 @@
 import {isProjectRatio,projectFormatError} from './projectFormat';
 import {validateWorkshop} from './cameraLab';
-import {shotDesigns, validateDevelopment} from './workshopDesign';
+import {validateBoard} from './storyBoard';
+import {shotDesigns, validateDevelopment, withdrawn} from './workshopDesign';
 import {validSound,routes,validateSoundSlots,soundSlots} from './audioEdit';
 import {emptyStudio,type SequenceAudio} from './assets';
 import {validAudioKeys,validVisual,validCurve} from './automation';
@@ -172,6 +173,7 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
   if(s.promptAssets!==undefined&&!validPrompts(s.promptAssets))fail();
   if(s.workshop!==undefined)validateWorkshop(s.workshop);
   validateDevelopment(s, assets);
+  validateBoard(s, assets);
   if(s.shootingTakes!==undefined&&!validTakeStore(s.shootingTakes,assets))fail();
   const media=new Map(assets.map(a=>[a.id,a]));
   for (const q of [s.sequence,...(s.savedSequences||[]).map(v=>v.sequence)]) {
@@ -331,7 +333,14 @@ export function shotRequest(studio: ProductionStudio, shot: ProductionStudio['sh
   // Keep existing numbered references in their original slots. A Workshop
   // guide goes last, and only once if it was already selected separately.
   for (const {send,approval} of shotDesigns(studio,shot)) {
+    if (withdrawn(studio, approval.id) && (send || ids.includes(approval.assetId))) throw Error('Review the withdrawn approval before using it again.');
     if (send && !ids.includes(approval.assetId)) ids.push(approval.assetId);
+  }
+  if (studio.storyboard?.decisions.length) for (const item of studio.development?.items??[]) {
+    for (const {approval} of item.versions) {
+      if(approval&&ids.includes(approval.assetId)&&withdrawn(studio,approval.id))
+        throw Error('Review the withdrawn approval before using it again.');
+    }
   }
   const refs = ids.map(id => assets.find(a => a.id === id)!);
   if (refs.some(a => !a)) throw new Error('A shot reference is unavailable. Reload the Library and reassign it.');

@@ -41,6 +41,8 @@ import {Aperture, ArrowDown, ArrowUp, ChevronDown, Clapperboard, Copy, Film, Fol
 import { activeDesign, attachSources, designApprovals, designVersion, newDesign, putDesign, shotDesigns, MAX_DESIGNS, type DesignRole } from '../models/workshopDesign';
 import { ShotDesigns } from './workshop/ShotDesigns';
 
+import {removeFromStory} from '../models/storyBoard';
+const StoryWorkspace = React.lazy(()=>import('./workshop/StoryWorkspace'));
 const DraftWorkshop = React.lazy(()=>import('./workshop/DraftWorkshop'));
 const CameraLab = React.lazy(()=>import('./workshop/CameraLab'));
 const field = 'w-full rounded-lg border border-neutral-700/80 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-violet-500 focus:outline-none';
@@ -86,14 +88,16 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
   const [studio,setStudio] = useState<StudioData>(emptyStudio);
   const [tab,setTab] = useState('Board');
   const activeTab = workshopPage ? 'Workshop' : editOnly ? 'Edit' : tab;
-  const [workshopView,setWorkshopView] = useState<'draft'|'camera'>();
-  const cameraView = (workshopView ?? (studio.workshop&&!studio.development?'camera':'draft')) === 'camera';
+  const [workshopView,setWorkshopView] = useState<'draft'|'story'|'camera'>();
+  const [storyScene,setStoryScene]=useState<string>();
+  const workshopMode=workshopView ?? (studio.workshop&&!studio.development?'camera':'draft');
+  const cameraView=workshopMode==='camera';
   const workshopViews = <div className="workshop-views" role="group" aria-label={ui('Workshop')}>
-    {(['draft','camera'] as const).map(view=>{
-      const name=view==='draft' ? ui('Draft & Sketch') : ui('Camera Lab');
-      return <button type="button" key={view} aria-pressed={cameraView===(view==='camera')}
+    {(['draft','story','camera'] as const).map(view=>{
+      const name=view==='draft' ? ui('Draft & Sketch') : view==='story' ? ui('Story Board') : ui('Camera Lab');
+      return <button type="button" key={view} aria-pressed={workshopMode===view}
         aria-label={name} title={name} data-workshop-view={view} onClick={()=>setWorkshopView(view)}>
-        {view==='draft' ? <Pencil size={15}/> : <Aperture size={16}/>}<span>{name}</span>
+        {view==='draft' ? <Pencil size={15}/> : view==='story'? <Film size={15}/> : <Aperture size={16}/>}<span>{name}</span>
       </button>;
     })}
   </div>;
@@ -280,7 +284,7 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
     let next: ProductionLibrary;
     const checkBase=(snapshot:ProductionLibrary)=>{
       const base=sceneBase.current;
-      if(base&&snapshot.revision>base.revision&&(studio.development||base.studio?.development||snapshot.studio?.development||studio.workshop||base.studio?.workshop||snapshot.studio?.workshop||studio.story||base.studio?.story||snapshot.studio?.story||studio.sequence?.session||base.studio?.sequence?.session||snapshot.studio?.sequence?.session)
+      if(base&&snapshot.revision>base.revision&&(studio.storyboard||base.studio?.storyboard||snapshot.studio?.storyboard||studio.development||base.studio?.development||snapshot.studio?.development||studio.workshop||base.studio?.workshop||snapshot.studio?.workshop||studio.story||base.studio?.story||snapshot.studio?.story||studio.sequence?.session||base.studio?.sequence?.session||snapshot.studio?.sequence?.session)
         &&JSON.stringify(base.studio)!==JSON.stringify(snapshot.studio??null)
         &&JSON.stringify(studio)!==JSON.stringify(snapshot.studio??null))
         throw new Error('The saved scene changed in another editor. Draft retained. Review the other edits before reloading.');
@@ -687,6 +691,7 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
   const buildShot = (sceneId:string,forDesign=false):ProductionShot|undefined => {
     const m=(forDesign && models.find(m=>m.id==='minimax-h3/reference-to-video')) ||
       models.find(m=>m.id==='minimax-h3/text-to-video') || models[0];
+    if(!m&&forDesign)return {id:createLocalId(),sceneId,title:ui('Shot {0}',studio.shots.filter(s=>s.sceneId===sceneId).length+1),action:'',camera:'',lighting:'',dialogue:'',duration:6,referenceAssetIds:[],modelId:'',category:'',settings:{}};
     if(!m){setError(ui('Enable a model in Settings → Model Manager before adding a shot.'));return;}
     return {id:createLocalId(),sceneId,title:`Shot ${studio.shots.filter(s=>s.sceneId===sceneId).length+1}`,action:'',camera:'',lighting:'',dialogue:'',duration:6,referenceAssetIds:[],modelId:m.id,category:m.category,settings:{...defaultsFor(m),duration:6}};
   };
@@ -1031,6 +1036,11 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
       <React.Suspense fallback={<p className="p-6 text-sm text-neutral-400">{ui('Loading Workshop…')}</p>}>
         {cameraView ? <CameraLab views={workshopViews} projectId={projectId} sequence={studio.sequence} workshop={studio.workshop} onChange={changeWorkshop}
           full={(studio.savedSequences?.length??0)>=99} rendering={exportJob?.status==='rendering'} onSave={prepareWorkshop} onSent={openAnimatic}/>
+        : workshopMode==='story' ? <StoryWorkspace key={projectId} views={workshopViews} assets={assets} studio={studio}
+            sceneId={storyScene} onScene={setStoryScene} status={ui(status)} onChange={patch=>change(prev=>({...prev,...patch}))}
+            buildShot={id=>buildShot(id,true)} openDesign={()=>setWorkshopView('draft')}
+            openCamera={()=>setWorkshopView('camera')}
+            openShot={id=>{setSelected(id);setInspectorTab('references');openTab('Board');}}/>
         : <DraftWorkshop views={workshopViews} status={ui(status)} studio={studio} assets={assets} storeFiles={storeDesignFiles} busy={busy}
             projectId={projectId} revision={data.revision} prepareAgent={prepareAgent} openSettings={appBar?.onOpenSettings}
             buildShot={id=>buildShot(id,true)}
@@ -1041,7 +1051,8 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
     {activeTab!=='Edit' && activeTab!=='Workshop' && <div className="studio-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-3 sm:p-4">
     {activeTab==='Overview'&&<div className="grid gap-5 lg:grid-cols-12">
       <div className="space-y-4 rounded-xl border border-neutral-800 bg-neutral-900/50 p-4 lg:col-span-7">
-        <h3 className="text-sm font-semibold text-neutral-200">{ui('Story & Visual Direction')}</h3>
+        <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-semibold text-neutral-200">{ui('Story & Visual Direction')}</h3>
+          <button type="button" className={button} onClick={()=>{setWorkshopView('story');openTab('Workshop');}}><Film size={16}/>{ui('Story Board')}</button></div>
         <label className="block text-xs font-medium text-neutral-300">{ui('Project brief')}<textarea className={`${field} mt-1.5`} rows={4} placeholder={ui('Describe the premise, tone, and arc…')} value={studio.brief} onChange={e=>change({...studio,brief:e.target.value})}/></label>
         <div className="space-y-2">
           <label className="block text-xs font-medium text-neutral-300">{ui('Visual style preset')}
@@ -1152,7 +1163,7 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
                 <button type="button" className={button} onClick={()=>change({...studio,scenes:move(studio.scenes,scene.id,-1)})} aria-label={ui('Move scene up')}><ArrowUp size={12}/></button>
                 <button type="button" className={button} onClick={()=>change({...studio,scenes:move(studio.scenes,scene.id,1)})} aria-label={ui('Move scene down')}><ArrowDown size={12}/></button>
                 <button type="button" className="inline-flex items-center gap-1 rounded-lg bg-violet-600/20 px-2.5 py-1.5 text-xs font-medium text-violet-200 hover:bg-violet-600/35" onClick={()=>addShot(scene.id)}><Plus size={12}/>{ui('Shot')}</button>
-                <button type="button" className={button} onClick={()=>{if(window.confirm(ui('Remove scene and its shots? Media and saved timeline clips are retained.')))change({...studio,scenes:studio.scenes.filter(s=>s.id!==scene.id),shots:studio.shots.filter(s=>s.sceneId!==scene.id)});}}>{ui('Remove')}</button>
+                <button type="button" className={button} onClick={()=>{if(window.confirm(ui('Remove scene and its shots? Media and saved timeline clips are retained.')))change({...studio,...removeFromStory(studio,scene.id)});}}>{ui('Remove')}</button>
               </div>
               <textarea aria-label={ui('Scene notes')} className="mt-1.5 w-full resize-none rounded-lg border border-neutral-800/70 bg-neutral-950/50 px-2.5 py-1.5 text-xs text-neutral-300 placeholder:text-neutral-600 focus:border-violet-500 focus:outline-none" rows={1} placeholder={ui('Scene notes…')} value={scene.notes} onChange={e=>change({...studio,scenes:studio.scenes.map(s=>s.id===scene.id?{...s,notes:e.target.value}:s)})}/>
               <div className={`mt-3 grid gap-3 ${shot?'sm:grid-cols-2 lg:grid-cols-3':'sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'}`}>
@@ -1253,7 +1264,7 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
                 {!shotTakes.length&&<p className="rounded-lg border border-dashed border-neutral-800 p-4 text-center text-xs text-neutral-500">{ui('No generated takes for this shot yet.')}</p>}
                 <label className="block text-xs text-neutral-300">{ui('Assign existing library take')}<select className={`${field} mt-1`} value={shot.approvedAssetId||''} onChange={e=>updateShot({approvedAssetId:e.target.value||undefined})}><option value="">{ui('Not approved')}</option>{assets.filter(a=>a.kind!=='audio').map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
               </div>
-              <button type="button" className="w-full rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-300 hover:bg-red-500/20" onClick={()=>{if(window.confirm(ui('Remove this shot? Takes and saved sequence clips remain in Library.'))){change({...studio,shots:studio.shots.filter(s=>s.id!==shot.id)});setSelected('');}}}>{ui('Remove shot')}</button>
+              <button type="button" className="w-full rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-300 hover:bg-red-500/20" onClick={()=>{if(window.confirm(ui('Remove this shot? Takes and saved sequence clips remain in Library.'))){change({...studio,...removeFromStory(studio,shot.sceneId,shot.id)});setSelected('');}}}>{ui('Remove shot')}</button>
             </>}
           </div>
 

@@ -5,7 +5,7 @@ import { assistantNames } from '../../models/workshopAgent';
 import { createLocalId } from '../../lib/localId';
 import type { ProductionAsset, ProductionShot, ProductionStudio } from '../../models/assets';
 import {
-  designApprovals, designRoles, hasArtwork, studyKinds, suggestedStudy, assignDesign, MAX_VERSIONS,
+  withdrawn, designApprovals, designRoles, hasArtwork, studyKinds, suggestedStudy, assignDesign, MAX_VERSIONS,
   type DesignItem, type DesignRole, type DesignVersion, type StudyKind,
 } from '../../models/workshopDesign';
 import { roleLabel, studyLabel, versionLabel } from './designLabels';
@@ -26,6 +26,7 @@ export function ApprovedShots({ item, version: v, assets, studio, onChange, buil
   const [sceneId,setSceneId] = useState('');
   const scene = studio.scenes.find(s=>s.id===sceneId) ?? studio.scenes[0];
   const {approval} = v;
+  const retired=withdrawn(studio,approval.id);
   const asset = assets.find(a=>a.id===approval.assetId);
   const index = designApprovals(studio.development);
   function findUse(shot: ProductionShot) {
@@ -49,7 +50,7 @@ export function ApprovedShots({ item, version: v, assets, studio, onChange, buil
   }
   return <>
     <div className="dw-heading">
-      <h3 className="dw-success"><CheckCircle2 size={16}/>{ui('Approved')}</h3>
+      <h3 className="dw-success"><CheckCircle2 size={16}/>{retired?ui('Withdrawn'):ui('Approved')}</h3>
       <span>{uiDate(approval.approvedAt,true)}</span>
     </div>
     {asset && localImage(asset) && <img className="dw-approved-image" src={asset.url}
@@ -78,13 +79,13 @@ export function ApprovedShots({ item, version: v, assets, studio, onChange, buil
         {shots.map(shot=>{
           const use = findUse(shot), here = use?.version.id===v.id, selected = targets.includes(shot.id);
           return <div className="dw-row" key={shot.id}>
-            <button type="button" data-shot-target={shot.id} data-linked={here} disabled={here}
+            <button type="button" data-shot-target={shot.id} data-linked={here} disabled={here||retired||shot.lockDesigns}
               aria-pressed={here || selected} onClick={()=>setTargets(selected ? targets.filter(id=>id!==shot.id) : [...targets,shot.id])}>
               {(here || selected) && <Check size={14}/>}
               <span className="dw-ellipsis">{shot.title}</span>
               {use && <small>{versionLabel(use.version)}</small>}
             </button>
-            {here && <button type="button" data-unlink-shot={shot.id} title={ui('Unlink from shot')}
+            {here && <button type="button" data-unlink-shot={shot.id} disabled={shot.lockDesigns} title={ui('Unlink from shot')}
               aria-label={ui('Unlink from {0}',shot.title)} onClick={()=>unlink(shot.id)}><Link2Off size={15}/></button>}
             <button type="button" aria-label={ui('Open {0} in Board',shot.title)} title={ui('Open in Board')}
               data-open-shot={shot.id} onClick={()=>openShot(shot.id)}><ArrowUpRight size={16}/></button>
@@ -94,7 +95,7 @@ export function ApprovedShots({ item, version: v, assets, studio, onChange, buil
     })}
     {!!replacing.length && <p className="dw-warning">{ui('Replace the same role in {0} selected shots. The new version starts with sending off.',replacing.length)}</p>}
     {pinned.length<studio.shots.length && <>
-      <button type="button" className="dw-primary dw-wide" data-testid="pin-design" disabled={!chosen.length}
+      <button type="button" className="dw-primary dw-wide" data-testid="pin-design" disabled={!chosen.length||retired||chosen.some(s=>s.lockDesigns)}
         onClick={()=>{
           try {
             onChange({shots:assignDesign(studio,approval.id,chosen.map(s=>s.id))});

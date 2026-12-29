@@ -27,7 +27,18 @@ export type DesignStroke = {
 export type DesignCrop = { x: number; y: number; width: number; height: number };
 export type DesignMoon = { x: number; y: number; radius: number };
 export type DesignApproval = { id: string; assetId: string; role: DesignRole; approvedAt: string };
-export type WorkshopUse = { approvalId: string; send: boolean };
+export type WorkshopUse = {
+  approvalId: string;
+  send: boolean;
+  scope?: { kind: 'scene'|'beat'|'shot'; id?: string; from?: number; to?: number };
+};
+export function withdrawn(s: ProductionStudio, approvalId: string) {
+  const decisions=s.storyboard?.decisions;
+  if (decisions) for(let i=decisions.length-1;i>=0;--i) {
+    if (decisions[i].approvalId===approvalId) return decisions[i].withdrawn;
+  }
+  return false;
+}
 export interface DesignVersion {
   id: string;
   number: number;
@@ -163,6 +174,7 @@ export function validateDevelopment(studio: ProductionStudio, assets: Production
     check(itemIds.has(d.activeItemId));
   }
   for (const shot of shots) {
+    check(shot.lockDesigns===undefined||typeof shot.lockDesigns==='boolean');
     if (shot.workshopUses === undefined) continue;
     const uses = shot.workshopUses;
     check(Array.isArray(uses) && uses.length <= 100 && uses.every(u =>
@@ -280,6 +292,8 @@ export function assignDesign(studio: ProductionStudio, approvalId: string, shotI
   const selected = new Set(shotIds);
   const index = designApprovals(studio.development);
   const proposed = index.get(approvalId);
+  if (withdrawn(studio,approvalId)) throw Error('Review the withdrawn approval before using it again.');
+  if (studio.shots.some(s=>selected.has(s.id)&&s.lockDesigns)) throw Error('Unlock the shot designs before replacing them.');
   if (!proposed || !selected.size || studio.shots.filter(s => selected.has(s.id)).length !== selected.size)
     throw Error('Review the selected shots and approval.');
   return studio.shots.map(shot => {
