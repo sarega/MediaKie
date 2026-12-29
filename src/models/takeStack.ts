@@ -358,7 +358,7 @@ export function placeTakes(
   for (const snapshot of [...store.snapshots].reverse()) {
     const i = jobIndices.get(snapshot.snapshotId) ?? -1,
       job = jobs[i];
-    if (!job || snapshot.sequenceId !== seqId || snapshot.target === 'Storyboard') continue;
+    if (!job || snapshot.sequenceId !== seqId || snapshot.target === 'Storyboard' || snapshot.guideDeliveryId) continue;
     if (job.status !== 'ready' && !(manual === snapshot.snapshotId && job.status === 'inserted')) continue;
     const id = snapshot.shotId ?? snapshot.snapshotId;
     const existing = [...next.clips, ...(next.overlays ?? [])].filter((c) => c.takeStack?.shotId === id);

@@ -33,6 +33,7 @@ function validTakeStore(store: NonNullable<ProductionStudio['shootingTakes']>, a
       !s ||
       !validTakeId(s.snapshotId) ||
       !validTakeId(s.requestId) ||
+      (s.guideDeliveryId!==undefined&&(!validTakeId(s.guideDeliveryId)||s.autoPlace)) ||
       !validTakeId(s.sequenceId) ||
       byTake.has(s.snapshotId) ||
       (s.target !== 'Storyboard' && !isShootingTarget(s.target)) ||

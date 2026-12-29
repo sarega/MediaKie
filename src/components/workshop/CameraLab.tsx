@@ -14,6 +14,8 @@ import { SceneEditor } from './SceneEditor';
 
 export interface LabProps {
   views?: React.ReactNode;
+  initialShot?:string;
+  onSelected?:()=>void;
   studio:ProductionStudio;
   assets:ProductionAsset[];
   projectId: string;
@@ -28,6 +30,7 @@ export interface LabProps {
 
 export default function CameraLab(props: LabProps) {
   const { workshop, onChange, sequence, onSave } = props;
+  React.useEffect(()=>{if(props.initialShot)props.onSelected?.();},[props.initialShot]);
   // Opening the page alone must not modify an existing project.
   const [initial] = useState<Workshop>(() => {
     const scene = makeCameraScene(sequence);
@@ -82,6 +85,7 @@ export default function CameraLab(props: LabProps) {
   return (
     <React.Fragment key={s.id}>
       <SceneEditor
+        initialShot={props.initialShot}
         views={props.views}
         studio={props.studio}
         assets={props.assets}

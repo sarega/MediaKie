@@ -9,6 +9,7 @@ import { independentShot } from './shootingBundles';
 import type { ShootingTakeStore } from './shootingTakes';
 
 export interface SessionShot {
+  guideDeliveryId?:string;
   takeId?:string;
   clipId: string;
   anchorFrame: number;
@@ -168,6 +169,7 @@ function bundleDirection(q:ProductionSequence,d:ShotBundle['draft']) {
 }
 
 export function liveShotBundle(q:ProductionSequence,shot:SessionShot):ShotBundle{
+  if(shot.guideDeliveryId)return shot.bundle;
   const clip=pictureLocation(q,shot.clipId)?.clip;
   if(!shot.takeId)return clip?.bundle??shot.bundle;
   const draft=clip?.takeDrafts?.find(d=>d.takeId===shot.takeId)?.content??shot.bundle.draft;

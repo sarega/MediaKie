@@ -22,6 +22,7 @@ export type TakeJobStatus =
   | 'unknown';
 
 export interface TakeSnapshot {
+  guideDeliveryId?: string;
   shotId?:string;
   placement?:string;
   autoPlace?:boolean;
@@ -199,6 +200,7 @@ export function validateTakeInsertion(
   currentSequenceId: string,
   sequence: ProductionSequence,
 ): { ok: boolean; reason?: string } {
+  if (snapshot.guideDeliveryId) return {ok:false,reason:'Review guide results in Workshop Production.'};
   if (job.status === 'inserted') return { ok: false, reason: 'Take already inserted' };
   if (job.status !== 'ready') return { ok: false, reason: `Take status is ${job.status}, expected ready` };
   if (snapshot.sequenceId !== currentSequenceId) {

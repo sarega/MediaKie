@@ -1,3 +1,4 @@
+import {checkGuideProduction} from './check-guide-production';
 import assert from 'node:assert/strict';
 import {emptyStudio,studioAssetIds,type ProductionAsset,type ProductionStudio} from '../src/models/assets';
 import {retimeCameraShot,shotSeconds,type CameraScene} from '../src/models/cameraLab';
@@ -26,6 +27,7 @@ for (const fps of [24,29.97] as const) {
   const k=scene.shots[2];
   const initial=emptyStudio();
   const {studio:s,assets}=appendAnimatic(initial,[],scene,'guide',mediaFor(scene),'cut');
+  checkGuideProduction(s,assets);
   const q=s.sequence;
   const c=q.clips[2];
   const slots=(v:ProductionStudio)=>guideLocations(v,scene,k);

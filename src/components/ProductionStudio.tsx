@@ -41,7 +41,9 @@ import {Aperture, ArrowDown, ArrowUp, ChevronDown, Clapperboard, Copy, Film, Fol
 import { activeDesign, attachSources, designApprovals, designVersion, newDesign, putDesign, shotDesigns, MAX_DESIGNS, type DesignRole } from '../models/workshopDesign';
 import { ShotDesigns } from './workshop/ShotDesigns';
 
+import {exportGuideReport} from '../models/guideProduction';
 import {removeFromStory} from '../models/storyBoard';
+const WorkshopProduction = React.lazy(()=>import('./workshop/WorkshopProduction'));
 const StoryWorkspace = React.lazy(()=>import('./workshop/StoryWorkspace'));
 const DraftWorkshop = React.lazy(()=>import('./workshop/DraftWorkshop'));
 const CameraLab = React.lazy(()=>import('./workshop/CameraLab'));
@@ -88,16 +90,24 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
   const [studio,setStudio] = useState<StudioData>(emptyStudio);
   const [tab,setTab] = useState('Board');
   const activeTab = workshopPage ? 'Workshop' : editOnly ? 'Edit' : tab;
-  const [workshopView,setWorkshopView] = useState<'draft'|'story'|'camera'>();
+  const [workshopView,setWorkshopView] = useState<'draft'|'story'|'camera'|'production'>();
+  const [guideClip,setGuideClip]=useState<string>();
+  const showProduction=(clipId?:string)=>{
+    setGuideClip(clipId);
+    setWorkshopView('production');
+    onWorkspace?.('Workshop');
+    if(!onWorkspace)setTab('Workshop');
+  };
+  const [cameraSelection,setCameraSelection]=useState<{id:string;shot:string}>();
   const [storyScene,setStoryScene]=useState<string>();
   const workshopMode=workshopView ?? (studio.workshop&&!studio.development?'camera':'draft');
   const cameraView=workshopMode==='camera';
   const workshopViews = <div className="workshop-views" role="group" aria-label={ui('Workshop')}>
-    {(['draft','story','camera'] as const).map(view=>{
-      const name=view==='draft' ? ui('Draft & Sketch') : view==='story' ? ui('Story Board') : ui('Camera Lab');
+    {(['draft','story','camera','production'] as const).map(view=>{
+      const name=view==='draft' ? ui('Draft & Sketch') : view==='story' ? ui('Story Board') : view==='camera' ? ui('Camera Lab') : ui('Production');
       return <button type="button" key={view} aria-pressed={workshopMode===view}
         aria-label={name} title={name} data-workshop-view={view} onClick={()=>setWorkshopView(view)}>
-        {view==='draft' ? <Pencil size={15}/> : view==='story'? <Film size={15}/> : <Aperture size={16}/>}<span>{name}</span>
+        {view==='draft' ? <Pencil size={15}/> : view==='story'? <Film size={15}/> : view==='camera' ? <Aperture size={16}/> : <Clapperboard size={16}/>}<span>{name}</span>
       </button>;
     })}
   </div>;
@@ -313,7 +323,7 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
   // must never silently insert when that sequence is opened later.
   const activeSequenceId = sequenceIdentity(studio).id;
   const storyPositions=useRef(new Map<string,number>());
-  const [storyTarget,setStoryTarget]=useState<{project:string;id:string;clipId?:string;time:number}|null>(null);
+  const [storyTarget,setStoryTarget]=useState<{project:string;id:string;clipId?:string;time:number;guideDeliveryId?:string;pictureOnly?:boolean}|null>(null);
   const changeStory=(next:StudioData, time:number, clipId?:string)=>{
     // A long render may finish after navigation or further edits. Merge
     // only its cache reference into the current graph, preserving the draft.
@@ -424,19 +434,27 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
     },1500);
     return()=>clearTimeout(timer);
   },[editOnly,workshopPage,dirty,studio,data?.revision,error,busy]);
-  const [lowResPrompt,setLowResPrompt]=useState<{delivery:boolean;profile:string;items:LowResClipEntry[]}|null>(null);
+  const [guidePrompt,setGuidePrompt]=useState<{profile:string;report:ReturnType<typeof exportGuideReport>;source:StudioData}|null>(null);
+  const [lowResPrompt,setLowResPrompt]=useState<{delivery:boolean;profile:string;items:LowResClipEntry[];guideCopy?:boolean}|null>(null);
   const [externalSelection,setExternalSelection]=useState<{ids:string[];nonce:number}|null>(null);
-  const exportSequence = async (delivery=false,profile='standard',force=false) => {
+  const exportSequence = async (delivery=false,profile='standard',force=false,guideCopy?:boolean) => {
     closeExportMenu();
+    if(!delivery&&guideCopy===undefined) {
+      const report=exportGuideReport(studio);
+      if(report.rows.length||report.voices){
+        setGuidePrompt({profile,report,source:studio});
+        return;
+      }
+    }
     if(!force&&!delivery){
       const lowRes=findLowResolutionClips(storyPlayback(studio),assets);
       if(lowRes.length>0){
-        setLowResPrompt({delivery,profile,items:lowRes});
+        setLowResPrompt({delivery,profile,items:lowRes,guideCopy});
         return;
       }
     }
     const saved=await save();
-    const response=await fetch(base+(delivery?'/sequence/delivery':'/sequence/export'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:saved.revision,profile,...(!delivery?{hardware}:{})})});
+    const response=await fetch(base+(delivery?'/sequence/delivery':'/sequence/export'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:saved.revision,profile,...(!delivery?{hardware,guideCopy}:{})})});
     if(!response.ok){const body=await response.json();throw new Error(body.error||'Export failed');}
     if(delivery){const blob=await response.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='production-delivery.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);setStatus('Delivery ZIP downloaded');}
     else {
@@ -491,6 +509,10 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
     try{desktopStorage().removeItem(draftKey);}catch{}
     setData(next);setStudio(next.studio);setError('');
     setStartShooting(target==='shooting');
+    if(placement){
+      setGuideClip(placement.clipId);
+      setStoryTarget({project:projectId,id:placement.sequenceId,clipId:placement.clipId,time:placement.from/next.studio.sequence.fps,pictureOnly:true});
+    }else setGuideClip(undefined);
     setTab('Edit');setSequenceMenuOpen(false);
     setStatus(ui('Saved {0}',sequenceIdentity(next.studio).name));
     notifyLibraryChanged(projectId,{localProjectUpdated:true});
@@ -780,6 +802,7 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
   const videoExportMenu=<div data-monitor-popup className="absolute right-0 top-full z-40 mt-1.5 grid w-60 gap-1.5 rounded-xl border border-neutral-700 bg-neutral-900 p-2.5 shadow-2xl">
     <p className="px-0.5 text-[10px] font-semibold uppercase tracking-wide text-neutral-400">{ui('Render edited video')}</p>
     {exportButtons}
+    {studio.sequence.animatic&&<button type="button" className={button} onClick={()=>{closeExportMenu();showProduction(guideClip);}}>{ui('Review in Production')}</button>}
     <div className="my-0.5 border-t border-neutral-800"/>
     <button type="button" className={button} disabled={busy||!data||!hasSequenceMedia} title={ui('Download original clip, overlay, and audio source files with edit manifest JSON')} onClick={()=>void act(()=>exportSequence(true))}>{ui('Delivery ZIP (assets + manifest)')}</button>
   </div>;
@@ -1016,6 +1039,26 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
       </div>
     )}
 
+    {guidePrompt&&<div data-monitor-popup className="fixed inset-0 z-[102] grid place-items-center bg-black/70 p-4" onKeyDown={e=>{if(e.key==='Escape')setGuidePrompt(null);}}>
+      <div role="dialog" aria-modal="true" aria-label={ui('Before final export')} data-testid="guide-export-check" className="max-h-[86vh] w-full max-w-lg space-y-4 overflow-auto rounded-xl border border-neutral-700 bg-neutral-900 p-5 text-sm text-neutral-200">
+        <h3 className="text-base font-semibold text-amber-200">{ui('Before final export')}</h3>
+        {!!guidePrompt.report.rows.length&&<>
+          <p>{ui('Review {0} guides, test takes or changed clips, including linked edits.',guidePrompt.report.rows.length)}</p>
+          <ul className="max-h-48 space-y-1 overflow-auto rounded-lg bg-black/30 p-3">
+            {guidePrompt.report.rows.map((row,i)=><li key={i}>{row.name} · {row.frame} f · {ui(row.reason)}</li>)}
+          </ul>
+        </>}
+        {!!guidePrompt.report.voices&&<p>{ui('{0} guide audio cues are excluded from the final mix.',guidePrompt.report.voices)}</p>}
+        <div className="flex flex-wrap gap-2">
+          <button type="button" autoFocus className={button} onClick={()=>setGuidePrompt(null)}>{ui('Cancel')}</button>
+          <button type="button" className={button} onClick={()=>{const row=guidePrompt.report.rows[0];setGuidePrompt(null);
+            if(row)change(switchSequence(studio,row.id));showProduction(row?.clipId);}}>{ui('Review in Production')}</button>
+          {([true,false] as const).map(copy=><button type="button" className={button} key={String(copy)} data-export-guide={String(copy)}
+            onClick={()=>{const p=guidePrompt;setGuidePrompt(null);void act(()=>exportSequence(false,p.profile,false,p.source===latestStudio.current?copy:undefined));}}>
+            {copy?ui('Export as guide'):ui('Reviewed · export picture')}</button>)}
+        </div>
+      </div>
+    </div>}
     {lowResPrompt&&<div data-monitor-popup role="dialog" aria-modal="true" aria-label={ui('Low-resolution clips before export')} data-testid="low-res-export-dialog" className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
       <div className="w-full max-w-md space-y-3 rounded-2xl border border-amber-500/40 bg-neutral-900 p-4 text-xs shadow-2xl">
         <div className="flex items-start justify-between gap-2">
@@ -1037,7 +1080,7 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
           <button type="button" onClick={()=>setLowResPrompt(null)} className="rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 font-medium text-neutral-300 hover:bg-neutral-700 hover:text-white">
             {ui('Cancel')}
           </button>
-          <button type="button" data-testid="export-keep-original-btn" onClick={()=>{const req=lowResPrompt;setLowResPrompt(null);void act(()=>exportSequence(req.delivery,req.profile,true));}} className="rounded-lg border border-neutral-600 bg-neutral-800 px-3 py-1.5 font-medium text-neutral-100 hover:bg-neutral-700">
+          <button type="button" data-testid="export-keep-original-btn" onClick={()=>{const req=lowResPrompt;setLowResPrompt(null);void act(()=>exportSequence(req.delivery,req.profile,true,req.guideCopy));}} className="rounded-lg border border-neutral-600 bg-neutral-800 px-3 py-1.5 font-medium text-neutral-100 hover:bg-neutral-700">
             {ui('Export Anyway')}
           </button>
           <button type="button" data-testid="export-select-upscale-btn" onClick={()=>{const ids=lowResPrompt.items.map(i=>i.clipId);setLowResPrompt(null);setTab('Edit');setExternalSelection({ids,nonce:Date.now()});}} className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-500">
@@ -1052,8 +1095,26 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
     {!data?<p className="p-6 text-sm text-neutral-400">{ui('Loading studio…')}</p>:<fieldset disabled={busy} className="flex min-h-0 min-w-0 flex-1 flex-col">
     {activeTab==='Workshop' && active && <>
       <React.Suspense fallback={<p className="p-6 text-sm text-neutral-400">{ui('Loading Workshop…')}</p>}>
-        {cameraView ? <CameraLab views={workshopViews} studio={studio} assets={assets} projectId={projectId} sequence={studio.sequence} workshop={studio.workshop} onChange={changeWorkshop}
+        {cameraView ? <CameraLab initialShot={cameraSelection?.id===studio.workshop?.activeId?cameraSelection?.shot:undefined}
+          onSelected={()=>setCameraSelection(undefined)} views={workshopViews} studio={studio} assets={assets} projectId={projectId} sequence={studio.sequence} workshop={studio.workshop} onChange={changeWorkshop}
           full={(studio.savedSequences?.length??0)>=99} rendering={exportJob?.status==='rendering'} onSave={prepareWorkshop} onSent={openAnimatic}/>
+        : workshopMode==='production' ? <WorkshopProduction key={projectId} views={workshopViews} projectId={projectId} revision={data.revision}
+            studio={studio} assets={assets} disabledIds={disabledIds} status={ui(status)} clipId={guideClip} choose={setGuideClip}
+            rendering={exportJob?.status==='rendering'} onChange={next=>change(next)}
+            camera={(id,shot)=>{
+              if(id&&studio.workshop?.scenes.some(c=>c.id===id)){
+                changeWorkshop({...studio.workshop,activeId:id});
+                setCameraSelection({id,shot});
+              }
+              setWorkshopView('camera');
+            }}
+            openStory={id=>{setStoryScene(id);setWorkshopView('story');}}
+            openEdit={(next,clipId,time,guideDeliveryId)=>{
+              change(next);
+              setStoryTarget({project:projectId,id:sequenceIdentity(next).id,clipId,time,guideDeliveryId,pictureOnly:!guideDeliveryId});
+              setStartShooting(!!guideDeliveryId);setTab('Edit');setSequenceMenuOpen(false);
+              onWorkspace?.(guideDeliveryId?'Studio':'Video Editor');
+            }}/>
         : workshopMode==='story' ? <StoryWorkspace key={projectId} projectId={projectId} views={workshopViews} assets={assets} studio={studio}
             sceneId={storyScene} onScene={setStoryScene} status={ui(status)} onChange={patch=>change(prev=>({...prev,...patch}))}
             buildShot={id=>buildShot(id,true)} openDesign={()=>setWorkshopView('draft')}
@@ -1298,7 +1359,7 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
     </>}
     </div>}
 
-    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><TakeContext.Provider value={{store:takeStore,update:updateTakes,refresh:refreshTakes}}><SequenceEditor onOpenShortcuts={onOpenShortcuts} generateForGap={generateForGap} startShooting={startShooting} editorActive={active} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy} externalSelection={externalSelection} exporting={exportJob?.status==='rendering'} projectId={projectId} sequenceId={activeSequence.id} revision={data.revision} assets={assets} sequence={studio.sequence} studio={studio} onChangeStudio={changeStory} storyTarget={storyTarget?.project===projectId&&storyTarget.id===activeSequenceId?storyTarget:undefined} consumeStoryTarget={()=>setStoryTarget(null)} logs={logs} onGenerate={onGenerate}
+    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><TakeContext.Provider value={{store:takeStore,update:updateTakes,refresh:refreshTakes}}><SequenceEditor onProduction={showProduction} onOpenShortcuts={onOpenShortcuts} generateForGap={generateForGap} startShooting={startShooting} editorActive={active} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy} externalSelection={externalSelection} exporting={exportJob?.status==='rendering'} projectId={projectId} sequenceId={activeSequence.id} revision={data.revision} assets={assets} sequence={studio.sequence} studio={studio} onChangeStudio={changeStory} storyTarget={storyTarget?.project===projectId&&storyTarget.id===activeSequenceId?storyTarget:undefined} consumeStoryTarget={()=>setStoryTarget(null)} logs={logs} onGenerate={onGenerate}
       onChange={sequence=>change(prev=>sequenceIdentity(prev).id===activeSequence.id?{...prev,sequence}:prev)}
       onAssetsChanged={onSharedAttached}
       onFlushSave={flushSaveBeforeLibraryEdit}

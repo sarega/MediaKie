@@ -116,7 +116,7 @@ function dataUrl(bytes) {
 }
 
 export function SceneEditor({
-  views, studio,assets,presets,setPresets,
+  initialShot,views, studio,assets,presets,setPresets,
   s,
   edit,
   scenes,
@@ -147,7 +147,7 @@ export function SceneEditor({
     strip = useRef();
   const [pass, setPass] = useState('guide'),
     [tab, setTab] = useState('camera');
-  const [now, go] = useState(0),
+  const [now, go] = useState(()=>startAt(s,Math.max(0,s.shots.findIndex(k=>k.id===initialShot)))),
     [playing, setPlay] = useState(false),
     [selection, choose] = useState(-1),
     [thumbs, setThumbs] = useState({});

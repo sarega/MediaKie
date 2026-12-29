@@ -7,6 +7,7 @@ import {useModelManager} from '../models/modelManager';
 import {ShootingVoice} from './ShootingVoice';
 import { ShotContext, TakeContext } from './TakeProject';
 import { bundlePlan, missingInputs, relinkInput, sameRequest, snapshotParameters } from '../models/shootingBundles';
+import { submissionIssue } from '../models/guideProduction';
 import { placementKey, takeNumbers } from '../models/takeStack';
 import { referenceIds,shootingTargets,validPlan } from '../models/shooting';
 // B4: Shooting Director Panel — Text/Settings/State authoring, Live Compiled Plan,
@@ -115,6 +116,8 @@ export function ShootingDirectorPanel({
   const referenceBundleId = referenceShot?.id;
   const shot = React.useContext(ShotContext);
   const store = project?.store ?? { jobs: [], snapshots: [], versions: [] };
+  const deliveryId=shot.session?.guideDeliveryId??shot.source?.guideDeliveryId;
+  const delivery=deliveryId&&sequence.animatic?.deliveries.find(d=>d.id===deliveryId);
   const parentTakeId = shot.session?.bundle.parentTakeId ?? shot.source?.snapshotId;
   const independent = !!shot.version && shot.version.shotId !== shot.source?.shotId;
   const bundleHeader = useRef<HTMLDivElement>(null);
@@ -626,8 +629,10 @@ export function ShootingDirectorPanel({
     modality === 'video' && !!(firstFrameAssetId || lastFrameAssetId) && !activeCap.supportsFirstLast;
   const session = shot.session?.bundle ?? shot.source?.bundle?.session;
   const restricted = session?.draft.media.some(link=>link.range?.localOnly&&compiled.manifest.some(m=>m.assetId===link.assetId&&m.status==='included'));
+  const deliveryProblem=deliveryId?(!delivery||!shot.studio?'This handoff is outdated. Prepare the current shot again.':
+    modality!=='video'||draftVideo?'Choose Final Video for this handoff.':submissionIssue(shot.studio,delivery,compiled,target,disabledIds)):'';
   const blocked =
-    (modality==='image'&&!boardModel)||compiled.capability.modality!==modality||
+    !!deliveryProblem||(modality==='image'&&!boardModel)||compiled.capability.modality!==modality||
     restricted || frameConflict || !onGenerate || !project || !params || compiled.status === 'blocked' || !!missing.length;
   const submitPlan = async () => {
     if (blocked || isDuplicateActive || justQueued || submitting.current || !params || !project || !onGenerate) return;
@@ -648,7 +653,8 @@ export function ShootingDirectorPanel({
     });
     snapshot.shotId = shotId;
     snapshot.versionId = shot.version?.id;
-    snapshot.autoPlace = modality === 'video' && !draftVideo && autoInsertTakes && (!shot.source || independent);
+    if(deliveryId)snapshot.guideDeliveryId=deliveryId;
+    snapshot.autoPlace = !deliveryId && modality === 'video' && !draftVideo && autoInsertTakes && (!shot.source || independent);
     snapshot.placement = placementKey(sequence);
     const frozenPlan = bundlePlan(shotPlan, snapshot.requestRange, currentDirectorState);
     const pinned = new Set(referenceIds(frozenPlan));
@@ -771,7 +777,13 @@ export function ShootingDirectorPanel({
         setDirectionText(text);setPromptOverride(null);syncPromptToTrack(text);go(returnPage.current==='voice'?'image':returnPage.current);
       }}/>}
       {panelTab!=='prompts'&&panelTab!=='tracks'&&<>
-      {session&&<div data-testid="session-shooting"  className="space-y-2 rounded-lg border border-teal-700 bg-teal-950/40 p-2">
+      {deliveryId&&<div data-testid="guide-shooting" className="space-y-2 rounded-lg border border-teal-700 bg-teal-950/40 p-2">
+        <strong className="text-teal-200">{ui('Approved guide')} · {startFrame}–{endFrame-1} · {target}</strong>
+        <p>{ui('Results wait for picture review in Production. Your master audio stays in place.')}</p>
+        {deliveryProblem&&<p className="text-amber-200" role="status">{ui(deliveryProblem)}</p>}
+        <button className={btn} data-testid="back-production" onClick={()=>shot.onProduction?.(delivery?.clipId)}>{ui('Back to Production')}</button>
+      </div>}
+      {session&&!deliveryId&&<div data-testid="session-shooting"  className="space-y-2 rounded-lg border border-teal-700 bg-teal-950/40 p-2">
         <strong className="text-teal-200">{ui('Shot Bundle ·')} {session.draft.prompts.length} {ui('prompts ·')} {session.draft.audio.length} {ui('audio lanes')}</strong>
         <p className="text-neutral-300">{shot.session?ui('Reference edits save with this Bundle. Generation freezes a separate take.'):ui('Saved with this take.')}</p>
         {session.draft.audio.map(a=><p key={a.id} className="truncate">{a.cue.department} · {a.cue.takes.length} {ui('takes ·')} {a.cue.guide?ui('Guide'):ui('Mix')}</p>)}
@@ -1524,6 +1536,8 @@ export function ShootingDirectorPanel({
         )}
         {modality === 'image'||draftVideo ? (
           <p>{ui('Review the draft below, then add it to a guide or reference track.')}</p>
+        ) : deliveryId ? (
+          <p>{ui('Compare the result in Production before using the picture.')}</p>
         ) : source && !independent ? (
           <p className="text-teal-200">{ui('New take in this stack · current comp stays active')}</p>
         ) : (
@@ -1675,6 +1689,10 @@ export function ShootingDirectorPanel({
                             startFromStill(readyAssetId,snap.anchorFrame/snap.fps);
                           }}>{ui('Use as First Frame')}</button>}
                         </>
+                      ) : snap.guideDeliveryId ? (
+                        <button className={btn} onClick={()=>shot.onProduction?.(sequence.animatic?.deliveries.find(d=>d.id===snap.guideDeliveryId)?.clipId)}>
+                          {ui('Review in Production')}
+                        </button>
                       ) : (
                         <button
                           className={btn}

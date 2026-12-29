@@ -1,3 +1,4 @@
+import { validPlan, referenceIds, type ShootingPlan } from './shooting';
 import type { ProductionAsset, ProductionSequence, ProductionStudio } from './assets';
 import { cameraNote, validateCameraScene, type CameraPass, type CameraScene, type CameraShot, passes } from './cameraLab';
 import type { DesignRole } from './workshopDesign';
@@ -19,14 +20,14 @@ export type GuideSlot = {
 };
 export type Intent = {keep:string;vary:string;check:string};
 export type GuideApproval = Intent & {
-  id:string; guideId:string; at:string; clipId:string; from:number; frames:number; version:number;
+  id:string; guideId:string; at:string; clipId:string; from:number; frames:number; version:number; pictureKey:string;
 };
 export type GuideDelivery = {
-  id:string; clipId:string; approvalId:string; target:string; refId:string;
-  mode:'ends'|'video'|'refs'; send:string[]; at:string;
+  id:string; clipId:string; approvalId:string; target:'V2'|'V3'|'V4'|'V5'; refId:string;
+  mode:'ends'|'video'|'refs'; send:string[]; at:string; sequenceId:string; plan:ShootingPlan; maxCredits:number; modelId:string;
 };
 export type PictureDecision = {
-  id:string; clipId:string; deliveryId:string; overlayId:string; assetId:string; at:string; active:boolean;
+  id:string; clipId:string; deliveryId:string; overlayId:string; assetId:string; at:string; active:boolean; sourceIn:number; test:boolean; overlayKey:string;
 };
 export type GuideBook = {
   version:1; renders:Render[]; slots:GuideSlot[];
@@ -35,6 +36,7 @@ export type GuideBook = {
 export const newBook=():GuideBook=>({version:1,renders:[],slots:[],approvals:[],deliveries:[],decisions:[]});
 export const guideMedia=(q:ProductionSequence)=>q?.animatic?[
   ...q.animatic.renders.flatMap(r=>r.guides.flatMap(g=>[g.video,g.start,g.end,...g.pins.map(p=>p.assetId)])),
+  ...q.animatic.deliveries.flatMap(d=>[...d.send,...referenceIds(d.plan)]),
   ...q.animatic.decisions.map(d=>d.assetId),
 ]:[];
 export function findGuide(q:ProductionSequence,id:string) {
@@ -132,13 +134,19 @@ export function validateGuides(q:ProductionSequence,media:Map<string,ProductionA
     p.clipId===guides.get(p.guideId).clipId&&typeof p.picture==='boolean'&&/^(V[1-9]|B[12])$/.test(p.track));
   check(unique(book.approvals.map(p=>p.id))&&unique(book.deliveries.map(p=>p.id))&&unique(book.decisions.map(p=>p.id)));
   for(const p of book.approvals)check(id(p.id)&&id(p.clipId)&&guides.has(p.guideId)&&frame(p.from)&&frame(p.frames,1)&&
-    frame(p.version,1)&&date(p.at)&&[p.keep,p.vary,p.check].every(v=>text(v,2000)));
+    frame(p.version,1)&&text(p.pictureKey,200000)&&guides.get(p.guideId).clipId===p.clipId&&
+    guides.get(p.guideId).length===p.frames&&date(p.at)&&[p.keep,p.vary,p.check].every(v=>text(v,2000)));
   for(const p of book.deliveries) {
     const approval=book.approvals.find(a=>a.id===p.approvalId&&a.clipId===p.clipId);
-    check(id(p.id)&&id(p.refId)&&approval&&/^V[2-5]$/.test(p.target)&&date(p.at)&&['ends','video','refs'].includes(p.mode)&&
-      array(p.send,150)&&unique(p.send)&&p.send.every(id=>media.has(id)));
+    const g=approval&&guides.get(approval.guideId);
+    const allowed=g&&new Set([...(p.mode==='ends'?[g.start,g.end]:p.mode==='video'?[g.video]:[]),...g.pins.map(i=>i.assetId)]);
+    check(id(p.id)&&id(p.refId)&&approval&&id(p.sequenceId)&&id(p.modelId)&&
+      Number.isFinite(p.maxCredits)&&p.maxCredits>=0&&p.maxCredits<=1000000&&
+      validPlan(p.plan,p.plan?.fps,[...media.values()])&&p.plan.fps===book.renders.find(r=>r.guides.includes(g))?.scene.fps&&/^V[2-5]$/.test(p.target)&&date(p.at)&&['ends','video','refs'].includes(p.mode)&&
+      array(p.send,150)&&unique(p.send)&&p.send.every(id=>media.has(id)&&allowed.has(id)));
   }
   for(const p of book.decisions)check(id(p.id)&&id(p.overlayId)&&media.get(p.assetId)?.kind==='video'&&date(p.at)&&
+    frame(p.sourceIn)&&text(p.overlayKey,20000)&&typeof p.test==='boolean'&&
     typeof p.active==='boolean'&&book.deliveries.some(d=>d.id===p.deliveryId&&d.clipId===p.clipId));
 }
 

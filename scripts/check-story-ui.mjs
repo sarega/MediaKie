@@ -54,8 +54,8 @@ export async function checkStoryUI(host,api,projectId,dir){
   function assertFit(sel) {
     return run(all(sel)+'.map(el=>[el.className,el.scrollWidth-el.clientWidth]).filter(x=>x[1]>3)').then(a=>assert.deepEqual(a,[]));
   }
-  const media=await fetch(endpoint+'/assets/import',{method:'POST',headers:{'X-File-Name':'Clock.wav','Content-Type':'audio/wav',
-    'X-Library-Revision':String((await read()).revision)},body:clockWav()});
+  const media=await fetch(endpoint+'/assets/import',{method:'POST',headers:{'X-File-Name':process.env.STORY_MASTER?'Mali-dialogue.wav':'Clock.wav','Content-Type':'audio/wav',
+    'X-Library-Revision':String((await read()).revision)},body:process.env.STORY_MASTER?await readFile(process.env.STORY_MASTER):clockWav()});
   assert.ok(media.ok,await media.text().then(s=>s.slice(0,170)));
   await cmd('Page.reload',{ignoreCache:true});await wait(1150);
   await choose();
@@ -290,7 +290,117 @@ export async function checkStoryUI(host,api,projectId,dir){
   assert.equal(q.animatic.renders[1].guides[0].cameraId,'mali-C');
   assert.ok(audio.equals(await pcm(after)),'the entire 48 kHz dialogue must be bit identical');
   console.log('Animatic passed · three camera shots with 480,000 stereo samples, re-render C only with same cut and unchanged master.');
+  await run('location.hash="workspace=Workshop"');
+  await click('[data-workshop-view=production]');
+  await click('[data-review-camera="mali-C"]');
+  await until(get(test('compare-guide'))+'?.readyState>=2');
+  await snap('production-guide');
+  await assertFit('.gp-side,.gp-center,.gp-left,.gp-tabs,.gp-body,.dw-head');
+  await set('[data-intent=vary]','Cooler light from the lobby');
+  await click(test('approve-guide'));
+  await until(get(test('prepare-guide')));
+  await click('[data-guide-mode=video]');
+  await click('[data-guide-mode=ends]');
+  await snap('production-plan');
+  await click(test('prepare-guide'));
+  const ready=await save();
+  const rq=ready.studio.sequence,d=rq.animatic.deliveries[0];
+  assert.equal(rq.animatic.approvals[0].vary,'Cooler light from the lobby');
+  assert.equal(d.maxCredits,0);assert.equal(d.target,'V2');assert.equal(d.mode,'ends');
+  const currentGuide=rq.animatic.renders[1].guides[0];
+  assert.deepEqual(d.send,[currentGuide.start,currentGuide.end]);
+  assert.deepEqual(rq.clips,q.clips);
+  await click(test('open-shooting-guide'));
+  await until(get(test('guide-shooting')));
+  await until(get(test('guide-shooting'))+'.textContent.includes("168–239")');
+  await wait(450);
+  await snap('production-shooting');
+  await click(test('back-production'));
+  await until(get(test('review-take')));
+  const mixed=await save();
+  assert.equal(mixed.studio.shootingTakes?.jobs?.length??0,0);
+  assert.deepEqual(mixed.studio.sequence.shooting,rq.shooting);
+  const take=rq.animatic.renders[0].guides[0].video;
+  await set(test('review-take'),take);
+  await until(get(test('compare-take'))+'?.readyState>=2');
+  await click(test('comparison-sound'));
+  await until(get('.gp-player audio')+'?.readyState>=2');
+  await click('[data-compare-frame="36"]');
+  await until(all('.gp-screen video')+'.every(v=>Math.abs(v.currentTime-1.5)<.04)');
+  await snap('production-comparison');
+  await click('[data-compare-frame="71"]');
+  await until(all('.gp-screen video')+'.every(v=>Math.abs(v.currentTime-71/24)<.04)');
+  await click('[data-compare-frame="0"]');
+  await click(test('compare-play'));
+  await until(get('.gp-player audio')+'.currentTime>.18');
+  await until(all('.gp-screen video')+'.every(v=>v.currentTime>.14)');
+  await click(test('compare-play'));
+  await click(test('accept-picture'));
+  const result=await save();
+  const accepted=result.studio.sequence;
+  assert.equal(accepted.overlays.length,1);
+  assert.equal(accepted.overlays[0].offset,7);assert.equal(accepted.overlays[0].end,3);
+  assert.equal(accepted.overlays[0].muted,true);assert.deepEqual(accepted.clips,q.clips);
+  assert.deepEqual(accepted.audio,q.audio);assert.ok(audio.equals(await pcm(result)));
+  await click(test('guide-undo'));
+  assert.equal((await save()).studio.sequence.overlays?.length??0,0);
+  await click(test('guide-undo'));
+  assert.equal((await save()).studio.sequence.overlays.length,1);
+  await cmd('Page.reload',{ignoreCache:true});await wait(1200);await choose();
+  await click('[data-workshop-view=production]');
+  await click('[data-review-camera="mali-C"]');
+  await click(test('restore-picture'));
+  const restoredQ=(await save()).studio.sequence;
+  assert.deepEqual(restoredQ.overlays,[]);assert.deepEqual(restoredQ.clips,q.clips);
+  assert.equal(restoredQ.animatic.decisions[0].active,false);
+  await click(test('review-camera'));
+  await until(get('[data-set-ready=true]'));
+  await until(get('[data-shot-id="mali-C"][aria-pressed=true]'));
+  await snap('production-return');
+  await click('[data-workshop-view=production]');
+  await click('[data-review-camera="mali-C"]');
+  const sourceData=await read();
+  const archive=await fetch(endpoint+'/export');
+  assert.equal(archive.status,200);
+  const zip=Buffer.from(await archive.arrayBuffer());
+  const transferred=await fetch(host+'/api/project-archives/import?mode=new',{method:'POST',headers:{'Content-Type':'application/zip'},body:zip});
+  assert.equal(transferred.status,200,await transferred.clone().text());
+  const id=(await transferred.json()).project.id;
+  const check=(await (await fetch(host+'/api/projects/'+id+'/production')).json());
+  assert.deepEqual(check.studio.sequence.animatic,sourceData.studio.sequence.animatic);
+  assert.ok(check.studio.workshop.scenes[1].extras[0].modelUrl.startsWith('/projects/'+id+'/library/'));
+  assert.ok(check.assets.every(a=>a.url.startsWith('/projects/'+id+'/library/')));
   if(process.env.STORY_SAMPLE){
-    await writeFile(join(process.env.STORY_SAMPLE,'story.json'),JSON.stringify(await read(),null,2));
+    await writeFile(join(process.env.STORY_SAMPLE,'Mali-Workshop.kaiproject.zip'),zip);
+  }
+  await click(test('review-edit'));
+  await until(get(label('Playhead time')));
+  await click('[data-ui-role=export-video]');
+  const exportBtn=all('button')+'.find(b=>b.innerText.trim()==="Export MP4 + audio")';
+  await until(exportBtn+'&&!'+exportBtn+'.disabled');await run(exportBtn+'.click()');
+  await until(get(test('guide-export-check')));
+  await snap('production-export');
+  await click('[data-export-guide=true]');
+  await wait(350);
+  if(await run('!!'+get(test('export-keep-original-btn'))))await click(test('export-keep-original-btn'));
+  let final;
+  for(let i=0;i<240;i++){
+    final=(await read()).assets.find(a=>a.tags.includes('animatic-guide'));
+    if(final)break;
+    await wait(500);
+  }
+  assert.ok(final,await run('document.body.innerText.slice(0,620)'));
+  assert.match(final.name,/Guide/);
+  assert.ok(Math.abs(final.metadata.duration-10)<.15);
+  const manifest=await(await fetch(host+final.sequenceManifestUrl)).json();
+  assert.equal(manifest.purpose,'guide');
+  if(process.env.STORY_SAMPLE){
+    const guideMovie=Buffer.from(await(await fetch(host+final.url)).arrayBuffer());
+    await writeFile(join(process.env.STORY_SAMPLE,'Mali-Animatic-Guide.mp4'),guideMovie);
+  }
+  console.log('Guide export passed · warning, explicit review purpose in Library and manifest, project archive round trip with GLB, history and bundle.');
+  console.log('Production passed · C only, start + end, no paid request, synchronized comparison at 0 / 36 / 71, 48 kHz audio, V2 only, undo, redo and restore after reload.');
+  if(process.env.STORY_SAMPLE){
+    await writeFile(join(process.env.STORY_SAMPLE,'verification','story.json'),JSON.stringify(sourceData,null,2));
   }
 }

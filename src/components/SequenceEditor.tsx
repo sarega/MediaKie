@@ -32,6 +32,7 @@ import {ProductionSessionPanel} from './session/ProductionSessionPanel';
 import type { SessionProps } from './session/controls';
 import {AssetPromptDetails} from './AssetPromptDetails';
 import {newPrompt,planSession,applySession,type SessionCommand} from '../models/sessionCommands';
+import {openDelivery,editDelivery} from '../models/guideProduction';
 import {keepSessionPlan,keepImportedPrompt,liveShotBundle,sessionShooting,type SessionShot} from '../models/sessionShooting';
 import {promptText,sessionAssetIds,seconds,sceneEnd,pictureClips} from '../models/productionSession';
 import {TakeContext,ShotContext} from './TakeProject';
@@ -165,7 +166,8 @@ type Props = {
   sequence: Sequence;
   studio?: ProductionStudio;
   onChangeStudio?: (studio: ProductionStudio,time:number,clipId?:string) => void;
-  storyTarget?:{clipId?:string;time:number};
+  storyTarget?:{clipId?:string;time:number;guideDeliveryId?:string;pictureOnly?:boolean};
+  onProduction?:(clipId?:string)=>void;
   consumeStoryTarget?:()=>void;
   onChange: (sequence:Sequence) => void;
   onAssetsChanged?: (library: ProductionLibrary) => void;
@@ -188,7 +190,7 @@ const button = 'inline-flex items-center justify-center gap-1 rounded-lg border 
 const timelineTool = button+' h-8 min-w-8 shrink-0 px-1.5!';
 const iconBtn = 'inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-300 hover:bg-neutral-800 hover:text-white disabled:opacity-35';
 
-export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],projectId,sequenceId,revision,assets,sequence,studio,onChangeStudio,storyTarget,consumeStoryTarget,onChange,onAssetsChanged,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive=true,onOpenShortcuts,externalSelection=null,headerSlot,logs=[],onGenerate,generateForGap}:Props) {
+export function SequenceEditor({onProduction,startShooting=false,editorActive=true,sheets=[],projectId,sequenceId,revision,assets,sequence,studio,onChangeStudio,storyTarget,consumeStoryTarget,onChange,onAssetsChanged,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive=true,onOpenShortcuts,externalSelection=null,headerSlot,logs=[],onGenerate,generateForGap}:Props) {
   const shortcuts=useEditorShortcuts();
   const [libraryOpen,setLibraryOpen]=useState(()=>{try{return localStorage.getItem('mediakie-editor-library-collapsed')!=='1';}catch{return true;}});
   const [outputOpen,setOutputOpen]=useState(false);
@@ -1738,7 +1740,17 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     if(!storyTarget)return;
     const item=sequenceLayout(sequence.clips,sequence.fps).find(c=>c.clip.id===storyTarget.clipId);
     if(item)setSelectedIds([item.clip.id]);
-    showSession(item?'bundle':'story');
+    if(storyTarget.guideDeliveryId){
+      try {
+        const {plan,shot}=openDelivery(sequence,storyTarget.guideDeliveryId,sequenceId);
+        setOpened({draft:{id:createLocalId(),sequenceId,shotId:shot.bundle.shotId,parentTakeId:'',
+          ratio:sequence.ratio,anchorFrame:shot.anchorFrame,plan},persistent:false,session:shot});
+        switchMode(true);
+        setSelectedGapId(null);setInspectorOpen(true);setExpanded(false);
+      }catch(e){setEditNotice(e.message);switchMode(false);}
+    }else if(storyTarget.pictureOnly){
+      setSessionPanel(undefined);setPreviewMode('timeline');setLibraryPreview(null);
+    }else showSession(item?'bundle':'story');
     seek(item?.offset??storyTarget.time,true);
     consumeStoryTarget?.();
   },[storyTarget]);
@@ -1862,7 +1874,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     if(opened.session){
       try{
         const q=latestSequenceRef.current;
-        const next=keepSessionPlan(q,opened.session,updated);
+        const next=opened.session.guideDeliveryId?editDelivery(q,opened.session.guideDeliveryId,updated):keepSessionPlan(q,opened.session,updated);
         if(JSON.stringify(q)!==JSON.stringify(next)&&!latestCommitRef.current(next,separate,'shooting'))return false;
       }catch(e){setEditNotice(e.message);return false;}
     }
@@ -1963,7 +1975,8 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
     latestSequenceRef.current=next;
     if (shooting && opened?.session) {
       try {
-        const {plan,shot}=sessionShooting(next,opened.session.clipId,assets,takes?.store,opened.session.takeId);
+        const {plan,shot}=opened.session.guideDeliveryId?openDelivery(next,opened.session.guideDeliveryId,sequenceId):
+          sessionShooting(next,opened.session.clipId,assets,takes?.store,opened.session.takeId);
         setOpened({...opened,session:shot,draft:{...opened.draft,plan,anchorFrame:shot.anchorFrame}});
       } catch (error) {
         setOpened(undefined);
@@ -4763,9 +4776,9 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           picture={id=>{setSelectedIds([id]);setExpanded(true);setSessionPanel(undefined)}}/>
         :editingStack&&selected&&takes?<TakeLanes key={selected.id} clip={selected} rows={stackRowsForClip} open={openBundle}
         locked={stackLocked} close={()=>setExpanded(false)} change={changeStack}/>:shooting?<ShotContext.Provider
-          key={opened?.draft.id??'live'} value={{source:sourceTake,session:opened?.session?{...opened.session,bundle:liveShotBundle(sequence,opened.session)}:undefined,version:opened?.persistent?opened.draft:undefined,
+          key={opened?.draft.id??'live'} value={{studio,onProduction,source:sourceTake,session:opened?.session?{...opened.session,bundle:liveShotBundle(sequence,opened.session)}:undefined,version:opened?.persistent?opened.draft:undefined,
             keepPrompt:text=>{try{if(opened.session.takeId)return commit(keepImportedPrompt(sequence,opened.session,text),true);runSession({op:'prompt.save',clipId:opened.session.clipId,text});return true}catch(e){setEditNotice(e.message);return false}},
-            open:openBundle,savePlan,place:s=>placeReady(s.snapshotId),close:()=>opened?.session?showSession('bundle'):setOpened(undefined)}}>{refs.inspector}</ShotContext.Provider>:inspectorOpen&&(rightPanelMode==='ai-gen'?<TimelineGeneratePanel key={panelKey} panelPrompt={panelPrompt} consumePrompt={()=>setPanelPrompt(undefined)} savePrompt={saveFramePrompt}
+            open:openBundle,savePlan,place:s=>placeReady(s.snapshotId),close:()=>opened?.session?.guideDeliveryId?onProduction?.(opened.session.clipId):opened?.session?showSession('bundle'):setOpened(undefined)}}>{refs.inspector}</ShotContext.Provider>:inspectorOpen&&(rightPanelMode==='ai-gen'?<TimelineGeneratePanel key={panelKey} panelPrompt={panelPrompt} consumePrompt={()=>setPanelPrompt(undefined)} savePrompt={saveFramePrompt}
             selectedClipId={selected?.id} studio={studio} sequenceId={sequenceId??'main'} liveScales={liveScales} onContinuity={()=>showSession('continuity')} projectId={projectId} assets={assets} sequence={sequence} playhead={playhead} selectedGap={selectedGap} onClearGap={()=>setSelectedGapId(null)} jobs={aiGenJobs} canGenerate={Boolean(onGenerate)} onSeek={t=>{player.current?.pause();seek(t,true);}} onDismissJob={id=>setAiGenJobs(old=>old.filter(j=>j.requestId!==id))} onInsertJob={handleInsertAiGenJob} onSubmitJob={handleSubmitAiGenJob} sceneRules={plan.directorState?.sceneRules} onChangeSceneRules={updateSequenceSceneRules} onSwitchToInspector={()=>setRightPanelMode('inspector')} onClose={()=>setRightPanelMode('inspector')}/>:(adjustmentInspector||titleInspector||inspector||
           <div data-testid="empty-inspector" className="flex h-full min-h-0 flex-col rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3">
             <div className="flex items-center justify-between text-sm font-semibold text-neutral-200">
