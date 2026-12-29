@@ -1,5 +1,6 @@
 import {isProjectRatio,projectFormatError} from './projectFormat';
 import {validateWorkshop} from './cameraLab';
+import {validateGuides} from './guideData';
 import {validateSetLinks} from './setPresets';
 import {validateBoard} from './storyBoard';
 import {shotDesigns, validateDevelopment, withdrawn} from './workshopDesign';
@@ -180,6 +181,7 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
   const media=new Map(assets.map(a=>[a.id,a]));
   for (const q of [s.sequence,...(s.savedSequences||[]).map(v=>v.sequence)]) {
   if (!q || projectFormatError(q) || !(SUPPORTED_FPS as readonly number[]).includes(q.fps) || (q.dropFrame!==undefined&&typeof q.dropFrame!=='boolean') || !Array.isArray(q.clips) || !Array.isArray(q.audio) || q.clips.length > 2000 || q.audio.length > 600) fail();
+  validateGuides(q,media);
   if(q.binAssetIds!==undefined&&(!Array.isArray(q.binAssetIds)||q.binAssetIds.some(id=>!text(id,200))||new Set(q.binAssetIds).size!==q.binAssetIds.length))fail();
   if(q.shooting!==undefined&&!validPlan(q.shooting,q.fps,assets))fail();
   for (const [clips, audio, overlay] of [[q.clips,false,false],[q.audio,true,false],[(q.overlays||[]),false,true]] as const) {

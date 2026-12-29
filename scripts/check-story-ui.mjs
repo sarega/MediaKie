@@ -245,6 +245,51 @@ export async function checkStoryUI(host,api,projectId,dir){
   await until(get('[data-set-ready=true]'));
   await save();
   console.log('3D kit passed · drop on camera and plan, independent names/colors, saved preset, GNM and GLB swap, tracked target, portable file and reopen.');
+  const pcm=async(data,sequence=data.studio.sequence)=>{
+    const response=await fetch(endpoint+'/sequence/radio-play',{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({revision:data.revision,sequence,monitor:'dialogue',from:0,to:480000})});
+    if(!response.ok)throw Error(await response.text());
+    const wav=Buffer.from(await response.arrayBuffer()),start=wav.indexOf('data')+8;
+    const data16=wav.subarray(start);
+    assert.equal(data16.length,480000*4);
+    assert(data16.some(n=>n!==0));
+    return data16;
+  };
+  const waitEditor=async()=>{
+    await until('!'+get('.camera-lab'),180000);
+    await until(get(label('Playhead time')));
+    await wait(500);
+    return read();
+  };
+  await labButton('Send to Animatic');
+  await click('[data-send=shooting]');
+  const initial=await waitEditor(),beforeQ=initial.studio.sequence;
+  assert.deepEqual(beforeQ.animatic.slots.map(p=>p.frames),[96,72,72]);
+  assert.equal(beforeQ.animatic.renders[0].guides[2].pins[0].approvalId,second.id);
+  assert.equal(beforeQ.animatic.renders[0].guides[0].pins[0].approvalId,first.id);
+  assert.equal(beforeQ.audio.length,1);
+  assert.equal(beforeQ.audio[0].assetId,sound.id);
+  const audio=await pcm(initial);
+  await run('location.hash="workspace=Workshop"');
+  await pickCamera();
+  await click('[data-shot-id="mali-C"]');
+  await click(labTab(1));await click(label('85 mm'));
+  await wait(490);await save();
+  await labButton('Send to Animatic');
+  await click(test('update-existing'));
+  await snap('guide-update');
+  await click(test('update-guide'));
+  const after=await waitEditor(),q=after.studio.sequence;
+  assert.equal(after.studio.activeSequence.id,initial.studio.activeSequence.id);
+  assert.deepEqual(q.clips.slice(0,2),beforeQ.clips.slice(0,2));
+  assert.notEqual(q.clips[2].assetId,beforeQ.clips[2].assetId);
+  assert.deepEqual(q.audio,beforeQ.audio);
+  assert.equal(q.animatic.renders.length,2);
+  assert.equal(q.animatic.renders[1].guides.length,1);
+  assert.equal(after.assets.length,initial.assets.length+3);
+  assert.equal(q.animatic.renders[1].guides[0].cameraId,'mali-C');
+  assert.ok(audio.equals(await pcm(after)),'the entire 48 kHz dialogue must be bit identical');
+  console.log('Animatic passed · three camera shots with 480,000 stereo samples, re-render C only with same cut and unchanged master.');
   if(process.env.STORY_SAMPLE){
     await writeFile(join(process.env.STORY_SAMPLE,'story.json'),JSON.stringify(await read(),null,2));
   }

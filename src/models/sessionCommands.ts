@@ -257,7 +257,7 @@ export function sceneReference(q: ProductionSequence, span: Span, before: number
   };
 }
 
-function asCue(a: SequenceAudio, asset: ProductionAsset, department: Department): SequenceAudio {
+export function asCue(a: SequenceAudio, asset: ProductionAsset, department: Department): SequenceAudio {
   const id = uid(),
     takeId = uid(),
     samples = sample(lengthOf(asset));

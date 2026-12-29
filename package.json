@@ -33,7 +33,7 @@
     "check:sessions": "node --import tsx scripts/check-agent-cli.ts && node --import tsx scripts/check-story-hierarchy.ts && node --import tsx scripts/check-post-delivery.ts && node --import tsx scripts/check-p7-p8-integration.ts && node --import tsx scripts/check-package.ts && node --import tsx scripts/check-continuity.ts && node --import tsx scripts/check-sound.ts && node --import tsx scripts/check-sound-cues.ts && node --import tsx scripts/check-production-session.ts && node --import tsx scripts/check-radio-play.ts",
     "check:project-format": "node --import tsx scripts/check-project-format.ts",
     "check:language": "node --import tsx scripts/check-language.ts",
-    "check:storyboard": "node --import tsx scripts/check-story.ts && node --import tsx scripts/check-set.ts",
+    "check:storyboard": "node --import tsx scripts/check-story.ts && node --import tsx scripts/check-set.ts && node --import tsx scripts/check-guides.ts",
     "check:design": "node --import tsx scripts/check-workshop-design.ts",
     "check:workshop-agents": "node --import tsx scripts/check-workshop-agents.ts",
     "check:workshop:cli": "node --import tsx scripts/check-workshop-agent-cli.ts",

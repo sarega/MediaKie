@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { emptyStudio } from '../src/models/assets.ts';
 import { makeCameraScene, arrangeShots, guideDimensions, startAt } from '../src/models/cameraLab.ts';
+import { guideLocations } from '../src/models/guideUpdates.ts';
 import { referenceBundles } from '../src/models/referenceBundles.ts';
 import { validateStudio } from '../src/models/production.ts';
 import { sequenceLayout } from '../src/models/sequence.ts';
@@ -171,6 +172,38 @@ async function check() {
     assert.equal(streams[0].r_frame_rate, '30000/1001');
   }
   assert.deepEqual(await read(), concurrent);
+  const tampered=structuredClone(concurrent.studio);
+  tampered.sequence.animatic.renders[0].scene.shots[0].start.mm=85;
+  await post(project+'/studio',{revision:concurrent.revision,studio:tampered},400,'PUT');
+  const changed=structuredClone(concurrent.studio);
+  const shot=changed.workshop.scenes[0].shots[2];
+  const dest=guideLocations(changed,s,shot)[0].target;
+  shot.frameCount+=3;
+  const rev=await post(project+'/studio',{revision:concurrent.revision,studio:changed},200,'PUT');
+  options.revision=rev.revision;
+  await post(route,{...options,shotId:shot.id,placement:dest},422);
+  const trim={shotId:shot.id,placement:{...dest,trim:true,sourceIn:2}};
+  const updateJob=await start(trim);
+  await frames(updateJob,0,0,Buffer.concat([blue,blue,red,blue,blue,blue,red,blue]));
+  const updated=await post(updateJob+'/finish',{});
+  const g=updated.studio.sequence.animatic.renders.at(-1).guides[0];
+  for(const id of [g.start,g.end]) {
+    const bytes=await (await fetch(host+updated.assets.find(a=>a.id===id).url)).arrayBuffer();
+    assert.deepEqual(Buffer.from(bytes),red.subarray(4),'trimmed head/tail in the middle of a batch');
+  }
+  assert.deepEqual(updated.studio.sequence.clips.slice(0,2),q.clips.slice(0,2));
+  assert.equal(updated.assets.length,15);
+  options.revision=updated.revision;
+  await post(route,{...options,...trim},422);
+  const late=await start({...trim,placement:{...trim.placement,previous:g.id}});
+  await fill(late,[shot]);
+  const locked=structuredClone(updated.studio);
+  locked.sequence.shooting.tracks[3].locked=true;
+  const protectedCut=await post(project+'/studio',{revision:updated.revision,studio:locked},200,'PUT');
+  await post(late+'/finish',{},409);
+  await post(route,{...options,...trim,revision:protectedCut.revision,placement:{...trim.placement,previous:g.id}},422);
+  assert.deepEqual(await read(),protectedCut);
+  console.log('Guide service passed · immutable render, interior head and tail, stale frame selection, late result and locked camera.');
   const zip = await (await fetch(host + project + '/export')).arrayBuffer();
   const restored = await fetch(host + '/api/project-archives/import?mode=new', {
     method: 'POST',
@@ -180,8 +213,8 @@ async function check() {
   assert.equal(restored.status, 200);
   const transferred = '/api/projects/' + (await restored.json()).project.id;
   const copy = await (await fetch(host + transferred + '/production')).json();
-  assert.deepEqual(copy.studio, concurrent.studio);
-  assert.equal(copy.assets.length, 12);
+  assert.deepEqual(copy.studio, protectedCut.studio);
+  assert.equal(copy.assets.length, 15);
   // Validate the edit is a real exportable cut, including after a project transfer.
   const exported = await post(transferred + '/sequence/export', { revision: copy.revision }, 202);
   let jobStatus;
@@ -225,14 +258,14 @@ async function check() {
   assert.equal(colors.length, 3 * startAt(s));
   assert.deepEqual(
     Array.from({ length: startAt(s) }, (_, i) => i).filter((i) => colors[3 * i] > colors[3 * i + 2]),
-    [0, 3, 7, 12],
+    [0, 3, 7, 11, 12],
   );
   assert.deepEqual(
     (await readdir(dir)).filter((x) => x.startsWith('camera-lab-')),
     [],
   );
   console.log(
-    'Workshop server passed · cancellation, conflict, 4 clips, 12 assets, 2 timelines, 29.97 fps, portrait, first/last reference frames, downloads, portable archive and frame-checked timeline export.',
+    'Workshop server passed · cancellation, conflict, 4 clips, 15 assets, 2 timelines, 29.97 fps, portrait, first/last reference frames, downloads, portable archive and frame-checked timeline export.',
   );
 }
 try {

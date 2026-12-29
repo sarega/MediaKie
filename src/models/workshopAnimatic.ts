@@ -13,7 +13,9 @@ import {
 import { newSequence, sequenceIdentity, suggestDuplicateName } from './namedSequences';
 import { frameToAudioSample } from './timebase';
 import { manualPackage, inspectProductionPackage } from './productionPackage';
-import { createStoryboardSession } from './sessionCommands';
+import { createLocalId } from '../lib/localId';
+import { boardMaster, describeGuide, newBook, renderSnapshot } from './guideData';
+import { asCue, createStoryboardSession } from './sessionCommands';
 import { validateStudio } from './production';
 import type { ReferenceTrack } from './shooting';
 
@@ -78,6 +80,7 @@ export function appendAnimatic(
   pass: CameraPass,
   media: ShotMedia[],
   sequenceId: string,
+  includeSound=true,
 ) {
   validateCameraScene(scene);
   if (
@@ -152,6 +155,25 @@ export function appendAnimatic(
   );
   sequence.binAssetIds = rendered.map((a) => a.id);
   sequence.shooting = { version: 1, fps: scene.fps, durationFrames: cursor, tracks };
+  const guides=scene.shots.map((k,i)=>{
+    const clip=sequence.clips[i];
+    return describeGuide(studio,scene,k,media[i],clip.id,clip.takeStack?.shotId??clip.id,tracks[0].regions[i].inFrame);
+  });
+  sequence.animatic={...newBook(),renders:[renderSnapshot(scene,pass,guides)],slots:guides.map(g=>({
+    clipId:g.clipId,guideId:g.id,refId:'lab-'+g.cameraId,from:g.originalFrame,frames:g.frames,
+    sourceIn:0,track:'V1',picture:true,
+  }))};
+  const master=includeSound&&boardMaster(studio,scene,assets);
+  if(master) {
+    const {asset,start,end}=master;
+    // One continuous, sample-accurate cue. Picture edits never slice it.
+    const audio=asCue({id:createLocalId(),track:1,assetId:asset.id,offset:0,
+      start:start/48000,end:end/48000,volume:1,muted:false},asset,'Dialogue');
+    sequence.audio=[audio];
+    sequence.audioTrackCount=2;
+    sequence.trackStates={A2:{label:'Master · Dialogue',department:'Dialogue'}};
+    sequence.binAssetIds.push(asset.id);
+  }
   next.sequence = sequence;
   const combined = [...rendered, ...assets];
   validateStudio(next, combined);

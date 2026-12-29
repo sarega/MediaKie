@@ -14,6 +14,7 @@ import {ASSET_ROLES, localMediaUrls, bundleAssetIds, studioAssetIds, type Produc
 import {createSharedLibrary,sharedId} from './shared-library';
 import {linkMedia, projectAssets, readLayers, UsageCheckIncomplete, withoutMembers} from './project-assets';
 import {extractAudioFromVideo} from './media-audio';
+import {assertGuideHistory} from '../src/models/guideData';
 import {installWorkshopAnimatics} from './workshop-animatic';
 import {validateStudio} from '../src/models/production';
 import {
@@ -517,6 +518,7 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       try {
         validateStudio(req.body?.studio, data.assets);
         assertApprovalsUnchanged(data.studio?.development, req.body.studio.development);
+        assertGuideHistory(data.studio,req.body.studio);
       } catch (error: any) {throw new LibraryError(error.message);}
       const incoming:ProductionLibrary['studio']=req.body.studio;
       await backupStudio(id,data,!!(incoming.sequence.session||incoming.savedSequences?.some(s=>s.sequence.session)),

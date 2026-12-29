@@ -1273,3 +1273,16 @@
   .lab-head .workshop-views button[aria-pressed=false] svg {display:block;}
   .lab-head .workshop-views button[aria-pressed=false] span {display:none;}
 }
+
+.camera-lab .lab-guide {display:grid; gap:7px; min-width:0;}
+.camera-lab .lab-guide .guide-warn {background:#3d2e20; padding:10px; border-radius:8px; color:#ffda91;}
+.camera-lab .lab-guide p {margin:6px 0; font-size:13px;}
+.camera-lab .guide-pair {display:grid; grid-template-columns:1fr 1fr; gap:9px;}
+.camera-lab .guide-pair :is(img,video) {background:black; border-radius:6px; width:100%; aspect-ratio:16/9; object-fit:contain;}
+.camera-lab .guide-update {display:grid; grid-template-columns:minmax(0,1fr); gap:9px;}
+.camera-lab .guide-update select {width:100%; text-overflow:ellipsis;}
+.camera-lab .guide-update summary {cursor:pointer; color:var(--mint);}
+.camera-lab .guide-update .guide-warn button {display:flex; width:100%; margin-top:8px;}
+.camera-lab .guide-update .guide-warn input {margin-left:8px; background:#0f1419; width:80px;}
+.camera-lab .lab-guide button[role=switch] {flex:none; margin:0; border:0; background:none; padding:4px;}
+.camera-lab .lab-guide .export {white-space:normal;}

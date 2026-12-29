@@ -1,5 +1,6 @@
 import { createLocalId } from '../../lib/localId';
 import { kit, placeItem, sceneArt, swapItem, targetIndex } from '../../models/setPresets';
+import { GuideDialog } from './GuideDialog';
 import { presetType, presetName } from './SetLibrary';
 import { modelURLs, readModel } from './setRenderer';
 import { ui } from '../../i18n';
@@ -614,7 +615,7 @@ export function SceneEditor({
       setImporting(false);
     }
   }
-  async function send(target) {
+  async function send(target,placement,includeSound) {
     if (abort.current) return;
     stop();
     show('');
@@ -649,7 +650,7 @@ export function SceneEditor({
         scene: s,
         selected: k,
         pass: view,
-        target,
+        target,placement,includeSound,
         projectId,
         canvas: el.current,
         render: (...args) => {
@@ -660,7 +661,7 @@ export function SceneEditor({
         signal,
         report,
       });
-      if (next) onSent(next, target);
+      if (next) onSent(next, target, placement);
       else say(ui('Video saved.'));
     } catch (e) {
       if (gl.current)
@@ -1184,48 +1185,7 @@ export function SceneEditor({
             <strong>{s.title || 'Camera Lab'}</strong> · {s.shots.length}{' '}
             {s.shots.length === 1 ? ui('shot ·') : ui('shots ·')} {time(total)} · {s.fps} fps
           </p>
-          <p>
-            {ui('View')} {ui(passes[view])} · {size.width} × {size.height} {ui('px · silent')}
-          </p>
-          <p>
-            {ui(
-              'Creates a timeline in this project. Edit and export the clips on V1. Your previous timeline stays available.',
-            )}
-          </p>
-          <button
-            className="export"
-            data-send="shooting"
-            disabled={full || rendering}
-            onClick={() => send('shooting')}
-          >
-            <Clapperboard size={22} />
-            <span>
-              <b>{ui('Shooting')}</b>
-              <small>
-                {ui('Open the monitor with bundled references, start and end frames and camera notes.')}
-              </small>
-            </span>
-            <ChevronRight size={17} />
-          </button>
-          <button
-            className="export"
-            data-send="editing"
-            disabled={full || rendering}
-            onClick={() => send('editing')}
-          >
-            <Scissors size={22} />
-            <span>
-              <b>{ui('Editing')}</b>
-              <small>{ui('Open one clip per shot in the Video Editor.')}</small>
-            </span>
-            <ChevronRight size={17} />
-          </button>
-          {full && (
-            <p role="alert">
-              {ui('This project already has 100 timelines. Use Export files to save an MP4.')}
-            </p>
-          )}
-          {rendering && <p role="alert">{ui('Wait for the current timeline to finish rendering.')}</p>}
+          <GuideDialog {...{s,k,studio,assets,view,full,rendering,send}} thumb={thumbs[k.id]}/>
         </Dialog>
       )}
       {popup === 'export' && (

@@ -1,3 +1,4 @@
+import type { GuideTarget } from '../../models/guideUpdates';
 import { guideDimensions, type CameraScene, type CameraShot, type CameraPass } from '../../models/cameraLab';
 import type { ProductionLibrary } from '../../models/assets';
 import type { CameraOutput } from '../../models/workshopAnimatic';
@@ -9,6 +10,8 @@ type Input = {
   selected: CameraShot;
   pass: CameraPass;
   target: CameraOutput;
+  placement?:GuideTarget;
+  includeSound?:boolean;
   render: (scene: CameraScene, k: CameraShot, at: number, pass: CameraPass) => void;
   canvas: HTMLCanvasElement;
   signal: AbortSignal;
@@ -40,6 +43,8 @@ export async function publishCamera({
   selected,
   pass,
   target,
+  placement,
+  includeSound,
   canvas,
   render,
   signal,
@@ -55,7 +60,7 @@ export async function publishCamera({
     }
     return response;
   };
-  const indices = scene.shots.flatMap((k, i) => (target === 'shot' && selected.id !== k.id ? [] : [i]));
+  const indices = scene.shots.flatMap((k, i) => ((placement||target === 'shot') && selected.id !== k.id ? [] : [i]));
   const total = indices.reduce((sum, i) => sum + scene.shots[i].frameCount, 0);
   report({ current: 0, total, index: indices[0], finishing: false });
   const saved = await prepare();
@@ -69,6 +74,8 @@ export async function publishCamera({
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       target,
+      placement,
+      includeSound,
       pass,
       shotId: selected.id,
       sceneId: scene.id,

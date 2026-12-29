@@ -20,6 +20,9 @@ import {
   type CameraScene,
   type CameraPass,
 } from '../src/models/cameraLab';
+import {inspectUpdate,updateGuide,type GuideTarget} from '../src/models/guideUpdates';
+import {boardMaster} from '../src/models/guideData';
+import {validateStudio} from '../src/models/production';
 import { appendAnimatic, type CameraOutput, type ShotMedia } from '../src/models/workshopAnimatic';
 import { fpsFfmpegString } from '../src/models/timebase';
 
@@ -43,6 +46,8 @@ type Job = {
   revision: number;
   scene: CameraScene;
   target: CameraOutput;
+  placement?:GuideTarget;
+  includeSound:boolean;
   pass: CameraPass;
   indices: number[];
   part: number;
@@ -223,7 +228,7 @@ export function installWorkshopAnimatics(app: Express, d: Dependencies) {
   app.post(
     prefix,
     d.route(async (req, res, id) => {
-      const { revision, sceneId, target, pass, shotId } = req.body ?? {};
+      const { revision, sceneId, target, pass, shotId, placement, includeSound } = req.body ?? {};
       if (
         !['shooting', 'editing', 'movie', 'shot'].includes(target) ||
         typeof pass !== 'string' ||
@@ -235,10 +240,16 @@ export function installWorkshopAnimatics(app: Express, d: Dependencies) {
       const scene = data.studio?.workshop?.scenes.find((s) => s.id === sceneId);
       if (!scene) throw fail('Save this camera scene before sending it.');
       validateCameraScene(scene);
-      if ((target === 'shooting' || target === 'editing') && (data.studio.savedSequences?.length ?? 0) >= 99)
+      if(placement!==undefined&&(!placement||!['shooting','editing'].includes(target))||
+        includeSound!==undefined&&typeof includeSound!=='boolean')throw fail('Invalid guide options.');
+      if (!placement&&(target === 'shooting' || target === 'editing') && (data.studio.savedSequences?.length ?? 0) >= 99)
         throw fail('This project already contains 100 timelines. Export a movie instead.');
-      const indices = scene.shots.flatMap((s, i) => (target !== 'shot' || s.id === shotId ? [i] : []));
+      const indices = scene.shots.flatMap((s, i) => (!placement&&target !== 'shot' || s.id === shotId ? [i] : []));
       if (indices.length === 0) throw fail('The selected shot no longer exists.');
+      try {
+        if(placement)inspectUpdate(data.studio,scene,scene.shots[indices[0]],placement);
+        else if(includeSound!==false&&['shooting','editing'].includes(target))boardMaster(data.studio,scene,data.assets);
+      }catch(e){throw fail(e.message,422);}
       if (jobs.size >= 8)
         throw fail('Camera Lab render queue is full. Finish or cancel another render first.', 429);
       const dir = await fs.mkdtemp(path.join(d.scratch() || os.tmpdir(), 'camera-lab-'));
@@ -249,6 +260,8 @@ export function installWorkshopAnimatics(app: Express, d: Dependencies) {
         revision,
         scene,
         target,
+        placement,
+        includeSound:includeSound!==false,
         pass: pass as CameraPass,
         indices,
         part: 0,
@@ -292,9 +305,13 @@ export function installWorkshopAnimatics(app: Express, d: Dependencies) {
       job.busy = true;
       try {
         if (!download(job)) {
-          if (!job.offset) await fs.writeFile(file(job, job.part + '-start.jpg'), batch[0]);
-          if (job.offset + batch.length === shot.frameCount)
-            await fs.writeFile(file(job, job.part + '-end.jpg'), batch.at(-1));
+          // Store the actual head and last included frame of the selected
+          // source window, including when either falls inside a JPEG batch.
+          const head=job.placement?.sourceIn??0;
+          const tail=head+(job.placement?.frames??shot.frameCount)-1;
+          for(const [n,label] of [[head,'start'],[tail,'end']] as const)
+            if(n>=job.offset&&n<job.offset+batch.length)
+              await fs.writeFile(file(job,job.part+'-'+label+'.jpg'),batch[n-job.offset]);
         }
         await fs.appendFile(file(job, 'frames.mjpg'), Buffer.concat(batch));
         job.offset += batch.length;
@@ -341,9 +358,10 @@ export function installWorkshopAnimatics(app: Express, d: Dependencies) {
           const staged: { from: string; to: string }[] = [],
             created: string[] = [];
           const media: ShotMedia[] = [];
-          for (const [i, k] of scene.shots.entries()) {
+          for (const [part,i] of job.indices.entries()) {
+            const k=scene.shots[i];
             const build = async (suffix: string, label: string, video = false): Promise<ProductionAsset> => {
-              const from = file(job, i + suffix),
+              const from = file(job, part + suffix),
                 bytes = (await fs.stat(from)).size;
               const filename = randomUUID() + (video ? '.mp4' : '.jpg');
               staged.push({ from, to: path.join(d.libraryDir(id), filename) });
@@ -381,7 +399,10 @@ export function installWorkshopAnimatics(app: Express, d: Dependencies) {
           }
           let update: ReturnType<typeof appendAnimatic>;
           try {
-            update = appendAnimatic(data.studio, data.assets, scene, job.pass, media, randomUUID());
+            if(job.placement){
+              update=updateGuide(data.studio,data.assets,scene,job.pass,media[0],job.placement);
+              validateStudio(update.studio,update.assets);
+            }else update = appendAnimatic(data.studio, data.assets, scene, job.pass, media, randomUUID(),job.includeSound);
           } catch (e: any) {
             throw fail(e.message, 422);
           }

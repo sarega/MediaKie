@@ -21,7 +21,7 @@ export interface LabProps {
   sequence: ProductionSequence;
   onChange: (value: Workshop) => void;
   onSave: (value: Workshop) => Promise<ProductionLibrary>;
-  onSent: (value: ProductionLibrary, target: WorkshopTarget) => void;
+  onSent: (value: ProductionLibrary, target: WorkshopTarget, placement?:import('../../models/guideUpdates').GuideTarget) => void;
   full: boolean;
   rendering: boolean;
 }

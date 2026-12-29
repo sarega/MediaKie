@@ -453,10 +453,28 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
     if(latestStudio.current.workshop!==workshop)throw Error('Review the current Workshop scene before sending.');
     return await flushSaveBeforeLibraryEdit();
   };
-  const openAnimatic=(next:ProductionLibrary,target:'shooting'|'editing')=>{
+  const openAnimatic=(next:ProductionLibrary,target:'shooting'|'editing',placement?:import('../models/guideUpdates').GuideTarget)=>{
     if(!alive.current||!next.studio)return;
     if((sceneBase.current?.revision??0)>next.revision)return;
     ++loadCounter.current;
+    const previous=sceneBase.current?.studio;
+    if(placement&&dirtyRef.current){
+      const current=latestStudio.current;
+      const locate=(value:StudioData)=>value&&(sequenceIdentity(value).id===placement.sequenceId?value.sequence:
+        value.savedSequences?.find(t=>t.id===placement.sequenceId)?.sequence);
+      if(!locate(previous)||JSON.stringify(locate(current))!==JSON.stringify(locate(previous))){
+        // Keep the prior revision as a conflict barrier. The ordinary save
+        // path will refuse to overwrite a newer cut with a stale local draft.
+        setError(ui('The saved scene changed in another editor. Draft retained. Review the other edits before reloading.'));
+        return;
+      }
+      sceneBase.current={revision:next.revision,studio:next.studio};
+      setData(next);
+      change(prev=>sequenceIdentity(prev).id===placement.sequenceId?{...prev,sequence:next.studio.sequence}:
+        {...prev,savedSequences:prev.savedSequences?.map(t=>t.id===placement.sequenceId?{...t,sequence:next.studio.sequence}:t)});
+      notifyLibraryChanged(projectId,{localProjectUpdated:true});
+      return;
+    }
     sceneBase.current={revision:next.revision,studio:next.studio};
     if(dirtyRef.current){
       // A background take may have arrived after the snapshot was committed.
@@ -474,7 +492,7 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
     setData(next);setStudio(next.studio);setError('');
     setStartShooting(target==='shooting');
     setTab('Edit');setSequenceMenuOpen(false);
-    setStatus(ui('Saved {0}',next.studio.activeSequence.name));
+    setStatus(ui('Saved {0}',sequenceIdentity(next.studio).name));
     notifyLibraryChanged(projectId,{localProjectUpdated:true});
     onWorkspace?.(target==='shooting'?'Studio':'Video Editor');
   };
