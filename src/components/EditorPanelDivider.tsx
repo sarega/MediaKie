@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import React,{useRef} from 'react';
 type Props={label:string;orientation:'vertical'|'horizontal';value:number;min:number;max:number;onChange:(value:number)=>void;onReset:()=>void;direction?:1|-1};
 export function EditorPanelDivider({label,orientation,value,min,max,onChange,onReset,direction=1}:Props){
@@ -5,8 +6,8 @@ export function EditorPanelDivider({label,orientation,value,min,max,onChange,onR
  const vertical=orientation==='vertical';
  const coordinate=(e:React.PointerEvent)=>vertical?e.clientX:e.clientY;
  const update=(next:number)=>onChange(Math.max(min,Math.min(max,next)));
- return <div role="separator" aria-label={label} aria-orientation={orientation} aria-valuemin={Math.round(min)} aria-valuemax={Math.round(max)} aria-valuenow={Math.round(value)} aria-valuetext={Math.round(value)+' pixels'} tabIndex={0}
-  title={label+' · Drag or use arrow keys · Double-click to reset'}
+ return <div role="separator" aria-label={label} aria-orientation={orientation} aria-valuemin={Math.round(min)} aria-valuemax={Math.round(max)} aria-valuenow={Math.round(value)} aria-valuetext={Math.round(value)+' ' + ui('pixels')} tabIndex={0}
+  title={label+' ' + ui('· Drag or use arrow keys · Double-click to reset')}
   className={`group relative z-10 flex shrink-0 touch-none select-none items-center justify-center rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-400 ${vertical?'w-2 cursor-col-resize':'h-2 w-full cursor-row-resize'} hover:bg-violet-500/25`}
   onPointerDown={e=>{if(e.button!==0)return;e.preventDefault();e.currentTarget.focus({preventScroll:true});e.currentTarget.setPointerCapture(e.pointerId);drag.current={pointer:e.pointerId,start:coordinate(e),value};}}
   onPointerMove={e=>{const d=drag.current;if(d?.pointer===e.pointerId&&e.currentTarget.hasPointerCapture(e.pointerId))update(d.value+(coordinate(e)-d.start)*direction);}}

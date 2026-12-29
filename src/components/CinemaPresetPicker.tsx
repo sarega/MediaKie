@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import React, { useMemo, useState } from 'react';
 import { Aperture, Camera, Clapperboard, Film, Sparkles, Sun, X } from 'lucide-react';
 import {
@@ -323,7 +324,7 @@ export function CinemaPresetPicker({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Cinema Camera & Lens Presets"
+      aria-label={ui('Cinema Camera & Lens Presets')}
       data-testid="cinema-preset-modal"
       className="fixed inset-0 z-[130] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
     >
@@ -335,16 +336,16 @@ export function CinemaPresetPicker({
               <Camera className="h-4 w-4" />
             </div>
             <div>
-              <h3 className="text-sm font-semibold text-white">Cinema Camera, Lens & Lighting Presets</h3>
+              <h3 className="text-sm font-semibold text-white">{ui('Cinema Camera, Lens & Lighting Presets')}</h3>
               <p className="text-[11px] text-neutral-400">
-                เลือกเลนส์ มุมกล้อง การเคลื่อนกล้อง รูรับแสง และแสง เพื่อรวมเป็นภาษาภาพยนตร์ลงใน Prompt อัตโนมัติ
+                {ui('Choose the lens, angle, movement, aperture and lighting to add camera direction to your prompt.')}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close cinema presets"
+            aria-label={ui('Close cinema presets')}
             className="grid h-7 w-7 place-items-center rounded-lg text-neutral-400 hover:bg-neutral-800 hover:text-white"
           >
             <X className="h-4 w-4" />
@@ -355,14 +356,14 @@ export function CinemaPresetPicker({
         <div className="border-b border-neutral-800/80 bg-neutral-900/50 px-4 py-2.5">
           <div className="mb-1.5 flex items-center justify-between">
             <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-violet-300">
-              <Sparkles className="h-3 w-3" /> Quick Cinema Looks
+              <Sparkles className="h-3 w-3" /> {ui('Quick Cinema Looks')}
             </span>
             <button
               type="button"
               onClick={() => setDraft({})}
               className="text-[11px] text-neutral-400 hover:text-white"
             >
-              Clear all
+              {ui('Clear all')}
             </button>
           </div>
           <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
@@ -373,8 +374,8 @@ export function CinemaPresetPicker({
                 onClick={() => setDraft({ ...b.settings })}
                 className="rounded-lg border border-neutral-800 bg-neutral-950/80 px-2.5 py-1.5 text-left transition hover:border-violet-400/60 hover:bg-violet-500/10"
               >
-                <div className="font-semibold text-neutral-100">{b.name}</div>
-                <div className="truncate text-[10px] text-neutral-400">{b.tagline}</div>
+                <div className="font-semibold text-neutral-100">{ui(b.name)}</div>
+                <div className="truncate text-[10px] text-neutral-400">{ui(b.tagline)}</div>
               </button>
             ))}
           </div>
@@ -397,7 +398,7 @@ export function CinemaPresetPicker({
                 }`}
               >
                 {t.icon}
-                <span>{t.label}</span>
+                <span>{ui(t.label)}</span>
               </button>
             );
           })}
@@ -425,14 +426,14 @@ export function CinemaPresetPicker({
                     <CinemaVisualDiagram visualKey={opt.visualKey} active={selected} />
                   </div>
                   <div className="flex items-center justify-between gap-1">
-                    <span className={`font-semibold ${selected ? 'text-teal-200' : 'text-neutral-100'}`}>{opt.label}</span>
+                    <span className={`font-semibold ${selected ? 'text-teal-200' : 'text-neutral-100'}`}>{ui(opt.label)}</span>
                     {selected && (
                       <span className="rounded bg-teal-500/30 px-1 py-0.5 text-[9px] font-bold uppercase text-teal-200">
                         ON
                       </span>
                     )}
                   </div>
-                  <span className="mt-0.5 text-[10px] leading-snug text-neutral-400">{opt.subtitle}</span>
+                  <span className="mt-0.5 text-[10px] leading-snug text-neutral-400">{ui(opt.subtitle)}</span>
                 </button>
               );
             })}
@@ -443,13 +444,13 @@ export function CinemaPresetPicker({
         <div className="space-y-2.5 border-t border-neutral-800 bg-neutral-900/70 px-4 py-3">
           <div>
             <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
-              Compiled Cinematography Prompt Preview
+              {ui('Compiled Cinematography Prompt Preview')}
             </div>
             <div
               data-testid="cinema-prompt-preview"
               className="min-h-10 rounded-lg border border-neutral-800 bg-neutral-950 px-3 py-2 font-mono text-[11px] leading-relaxed text-teal-100"
             >
-              {previewText || <span className="text-neutral-500">Select any lens, framing, movement, aperture, or lighting card above…</span>}
+              {previewText || <span className="text-neutral-500">{ui('Select any lens, framing, movement, aperture, or lighting card above…')}</span>}
             </div>
           </div>
 
@@ -459,7 +460,7 @@ export function CinemaPresetPicker({
               onClick={onClose}
               className="min-h-8 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs font-medium text-neutral-200 hover:bg-neutral-700"
             >
-              Cancel
+              {ui('Cancel')}
             </button>
             <button
               type="button"
@@ -470,7 +471,7 @@ export function CinemaPresetPicker({
               }}
               className="min-h-8 rounded-lg border border-violet-500/60 bg-violet-600/25 px-3 py-1.5 text-xs font-semibold text-violet-100 hover:bg-violet-600/40"
             >
-              Apply to Current Take
+              {ui('Apply to Current Take')}
             </button>
             <button
               type="button"
@@ -482,7 +483,7 @@ export function CinemaPresetPicker({
               }}
               className="min-h-8 rounded-lg bg-teal-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-500 disabled:opacity-40"
             >
-              Add to Timeline Track ({spanSec}s)
+              {ui('Add to Timeline Track (')}{spanSec}{ui('s)')}
             </button>
           </div>
         </div>

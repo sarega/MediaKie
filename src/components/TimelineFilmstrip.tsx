@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import React from 'react';
 import type {ProductionAsset, SequenceClip} from '../models/assets';
 import {clipFlipTransform, clipSourceTime, clipSpeed, timelineFilmstrip, timelineTimecode} from '../models/sequence';
@@ -51,7 +52,7 @@ export const TimelineFilmstrip = React.memo(function TimelineFilmstrip({
         : local ? '/api/media/frame?url=' + encodeURIComponent(media.url) + '&time=' + time.toFixed(6) + mode : undefined;
       return <span key={tile.frame+'-'+source.toFixed(6)} data-frame-time={tile.timelineTime}
         data-source-time={source} data-frame-endpoint={endpoint} data-frame-asset={media.id}
-        title={`Timeline ${timelineTimecode(tile.timelineTime,fps)} · Source ${source.toFixed(3)} s`}
+        title={ui('Timeline {0} · Source {1} s', timelineTimecode(tile.timelineTime,fps), source.toFixed(3))}
         className="absolute inset-y-0 overflow-hidden border-r border-black/60 bg-neutral-800"
         style={{left:tile.left,width:tile.width}}>
         {media.kind==='image'

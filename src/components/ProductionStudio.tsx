@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import {notifyLibraryChanged,useLibraryRevision} from '../lib/libraryEvents';
 import {placeGapResult,type GapTarget} from '../models/gapPlacement';
 import {storyPlayback} from '../models/storyHierarchy';
@@ -37,6 +38,7 @@ import {RevealInFinder} from './RevealInFinder';
 import {CreditBalanceButton} from '../ui/CreditBalanceButton';
 import {ArrowDown, ArrowUp, ChevronDown, Clapperboard, Copy, Film, FolderOpen, Layers, PanelLeftOpen, Plus, Save, Settings as SettingsIcon, Sparkles, Trash2, X} from 'lucide-react';
 
+const CameraLab = React.lazy(()=>import('./workshop/CameraLab'));
 const field = 'w-full rounded-lg border border-neutral-700/80 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-violet-500 focus:outline-none';
 const button = 'inline-flex items-center justify-center gap-1.5 rounded-lg border border-neutral-700/80 bg-neutral-900/80 px-2.5 py-1.5 text-xs font-medium text-neutral-200 hover:bg-neutral-800 disabled:opacity-40';
 type AppBarBridge = {
@@ -54,7 +56,7 @@ type AppBarBridge = {
   onOpenActivity: () => void;
   onOpenSettings: () => void;
 };
-type Props = {onOpenShortcuts?:()=>void;active?:boolean;editOnly?:boolean; projectId:string; logs:GenerationLog[]; onGenerate:(prompt:string, image?:string, video?:string, params?:Record<string,any>) => Promise<void>; onHistoryChanged?: (logs: GenerationLog[], changedIds: string[]) => void; appBar?: AppBarBridge};
+type Props = {workshopPage?:boolean;onWorkspace?:(page:'Studio'|'Video Editor'|'Workshop')=>void;onOpenShortcuts?:()=>void;active?:boolean;editOnly?:boolean; projectId:string; logs:GenerationLog[]; onGenerate:(prompt:string, image?:string, video?:string, params?:Record<string,any>) => Promise<void>; onHistoryChanged?: (logs: GenerationLog[], changedIds: string[]) => void; appBar?: AppBarBridge};
 
 const STYLE_PRESETS = [
   'Cinematic realistic',
@@ -74,12 +76,12 @@ const STATUS_BADGE: Record<string, string> = {
   Draft: 'border-neutral-700 bg-neutral-800/80 text-neutral-400',
 };
 
-export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,editOnly=false,active=true,appBar,onOpenShortcuts}:Props) {
+export function ProductionStudio({workshopPage=false,onWorkspace,projectId,logs,onGenerate,onHistoryChanged,editOnly=false,active=true,appBar,onOpenShortcuts}:Props) {
   const {disabledIds}=useModelManager();
   const [data,setData] = useState<ProductionLibrary>();
   const [studio,setStudio] = useState<StudioData>(emptyStudio);
   const [tab,setTab] = useState('Board');
-  const activeTab = editOnly ? 'Edit' : tab;
+  const activeTab = workshopPage ? 'Workshop' : editOnly ? 'Edit' : tab;
   const [editorHeaderSlot,setEditorHeaderSlot]=useState<HTMLDivElement|null>(null);
   const [sequenceMenuOpen,setSequenceMenuOpen]=useState(false);
   const sequenceMenuRef=useRef<HTMLDivElement>(null);
@@ -171,7 +173,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
   },[logSignature,active,libraryRevision]);
   useEffect(()=>{
     dirtyRef.current=dirty;
-    if(dirty&&data){try{desktopStorage().setItem(draftKey,JSON.stringify({revision:sceneBase.current?.revision??data.revision,savedStudio:sceneBase.current?.studio??null,studio}));}catch{setError('Browser draft storage unavailable. Save before navigating away.');}}
+    if(dirty&&data){try{desktopStorage().setItem(draftKey,JSON.stringify({revision:sceneBase.current?.revision??data.revision,savedStudio:sceneBase.current?.studio??null,studio}));}catch{setError(ui('Browser draft storage unavailable. Save before navigating away.'));}}
   },[dirty,studio,data?.revision]);
   useEffect(()=>{try{if(exportJob)desktopStorage().setItem(`mediakie-render:${projectId}`,JSON.stringify(exportJob));else desktopStorage().removeItem(`mediakie-render:${projectId}`);}catch{}},[exportJob]);
   useEffect(()=>{
@@ -203,7 +205,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
         if(current){setData(current);setStatus('Export saved in Library');}
         setExportJob(next);
         if(next.status==='rendering')timer=setTimeout(poll,600);
-        else if(next.status!=='completed')setError(next.error||'Export stopped');
+        else if(next.status!=='completed')setError(next.error||ui('Export stopped'));
       }catch(e:any){
         if(!active || canceledExportIdRef.current===jobId)return;
         if(!e?.fatal && consecutiveNetErrors<8){
@@ -263,7 +265,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     let next: ProductionLibrary;
     const checkBase=(snapshot:ProductionLibrary)=>{
       const base=sceneBase.current;
-      if(base&&snapshot.revision>base.revision&&(studio.story||base.studio?.story||snapshot.studio?.story||studio.sequence?.session||base.studio?.sequence?.session||snapshot.studio?.sequence?.session)
+      if(base&&snapshot.revision>base.revision&&(studio.workshop||base.studio?.workshop||snapshot.studio?.workshop||studio.story||base.studio?.story||snapshot.studio?.story||studio.sequence?.session||base.studio?.sequence?.session||snapshot.studio?.sequence?.session)
         &&JSON.stringify(base.studio)!==JSON.stringify(snapshot.studio??null)
         &&JSON.stringify(studio)!==JSON.stringify(snapshot.studio??null))
         throw new Error('The saved scene changed in another editor. Draft retained. Review the other edits before reloading.');
@@ -334,7 +336,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
       if(logs.some(l=>l.id===target.requestId&&l.status==='failed'))return false;
       if(!data.assets.some(a=>a.generationLogId===target.requestId&&a.kind==='video'&&a.metadata?.duration))return true;
       try{next=placeGapResult(next,target,data.assets,takeStore);}
-      catch(e){setStatus('Gap held · '+e.message);}
+      catch(e){setStatus(ui('Gap held ·')+' '+e.message);}
       return false;
     });
     if(pending.length===prev.pendingGapFills.length)return;
@@ -395,14 +397,14 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
   };
   const autoSaveInFlight = useRef(false);
   useEffect(()=>{
-    if((!editOnly&&!studio.shootingTakes)||!dirty||!data||error)return;
+    if((!editOnly&&!studio.shootingTakes&&!studio.workshop)||!dirty||!data||error||busy)return;
     const timer=setTimeout(()=>{
       if(running.current||autoSaveInFlight.current)return;
       autoSaveInFlight.current=true;
       void save().catch((e:any)=>{if(alive.current){setError(e.message);if(dirtyRef.current)setStatus('Not saved · draft retained');}}).finally(()=>{autoSaveInFlight.current=false;});
     },1500);
     return()=>clearTimeout(timer);
-  },[editOnly,dirty,studio,data?.revision,error]);
+  },[editOnly,dirty,studio,data?.revision,error,busy]);
   const [lowResPrompt,setLowResPrompt]=useState<{delivery:boolean;profile:string;items:LowResClipEntry[]}|null>(null);
   const [externalSelection,setExternalSelection]=useState<{ids:string[];nonce:number}|null>(null);
   const exportSequence = async (delivery=false,profile='standard',force=false) => {
@@ -426,13 +428,49 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
   const assets = data?.assets || [];
   const activeSequence=sequenceIdentity(studio);
   const [startShooting,setStartShooting]=useState(false);
+  const changeWorkshop=(workshop:StudioData['workshop'])=>change(prev=>({...prev,workshop}));
+  const prepareWorkshop=async(workshop:StudioData['workshop'])=>{
+    if(!latestStudio.current.workshop)changeWorkshop(workshop);
+    if(latestStudio.current.workshop!==workshop)throw Error('Review the current Workshop scene before sending.');
+    return await flushSaveBeforeLibraryEdit();
+  };
+  const openAnimatic=(next:ProductionLibrary,target:'shooting'|'editing')=>{
+    if(!alive.current||!next.studio)return;
+    if((sceneBase.current?.revision??0)>next.revision)return;
+    ++loadCounter.current;
+    sceneBase.current={revision:next.revision,studio:next.studio};
+    if(dirtyRef.current){
+      // A background take may have arrived after the snapshot was committed.
+      // Keep the current edit active, with the rendered cut in the timeline list.
+      const published={...sequenceIdentity(next.studio),sequence:next.studio.sequence};
+      setData(next);
+      change(prev=>({...prev,savedSequences:[...(prev.savedSequences??[]),published]}));
+      setStatus('Animatic saved in the timeline list. Newer edits kept open.');
+      notifyLibraryChanged(projectId,{localProjectUpdated:true});
+      return;
+    }
+    latestStudio.current=next.studio;
+    dirtyRef.current=false;setDirty(false);
+    try{desktopStorage().removeItem(draftKey);}catch{}
+    setData(next);setStudio(next.studio);setError('');
+    setStartShooting(target==='shooting');
+    setTab('Edit');setSequenceMenuOpen(false);
+    setStatus(ui('Saved {0}',next.studio.activeSequence.name));
+    notifyLibraryChanged(projectId,{localProjectUpdated:true});
+    onWorkspace?.(target==='shooting'?'Studio':'Video Editor');
+  };
+  const openTab=(key:string)=>{
+    if(key==='Workshop'&&onWorkspace){onWorkspace('Workshop');return}
+    setTab(key);
+    if(workshopPage)onWorkspace?.('Studio');
+  };
   const setSequenceName=async()=>{
     const name=await workspaceDialog('Rename session','Session name','Rename',activeSequence.name);
     if(name)change({...studio,activeSequence:{...activeSequence,name}});
   };
   const createSequence=async(shooting=false)=>{
     const mode=shooting?'Shooting':'Edit';
-    const name=await workspaceDialog('New '+mode+' session','Start with an empty timeline, reference tracks and session bin. Your current session stays in the session list.','Create',mode+' '+((studio.savedSequences?.length||0)+2));
+    const name=await workspaceDialog(shooting?ui('New Shooting session'):ui('New Edit session'),'Start with an empty timeline, reference tracks and session bin. Your current session stays in the session list.','Create',mode+' '+((studio.savedSequences?.length||0)+2));
     if(!name)return;
     setStartShooting(shooting);
     change(newSequence(studio,createLocalId(),name));
@@ -450,7 +488,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     const existingNames=listStudioSequences(working).map(e=>e.name);
     const suggested=suggestDuplicateName(sourceName,existingNames);
     const chosen=await workspaceDialog(
-      `Duplicate "${sourceName}"`,
+      ui('Duplicate "{0}"',sourceName),
       'Creates an independent new version with all clips, audio, titles, shooting reference tracks, and Scene Rules. The original version stays untouched.',
       'Duplicate',
       suggested,
@@ -466,7 +504,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     setStartShooting(false);
     change(next);
     setTab('Edit');
-    setStatus(`Duplicated "${sourceName}" → "${chosen}"`);
+    setStatus(ui('Duplicated "{0}" → "{1}"',sourceName,chosen));
   };
   const openSceneInWorkspace=(sceneId:string,shooting=false)=>{
     setStartShooting(shooting);
@@ -490,7 +528,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     change(result.studio);
     setAssembleModalOpen(false);
     setTab('Edit');
-    setStatus(`Assembled ${result.assembledCount} scene(s) into Master Cut (${result.totalDurationSec.toFixed(1)}s)`);
+    setStatus(ui('Assembled {0} scene(s) into Master Cut ({1}s)',result.assembledCount,result.totalDurationSec.toFixed(1)));
   };
   const addSheet=()=>{
     if(sheets.length>=200)return;
@@ -498,20 +536,20 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     change({...studio,referenceSheets:[...sheets,item]});setCurrentSheet(item.id);
   };
   const updateSheet=(patch:Partial<ReferenceSheet>)=>{if(sheet)change({...studio,referenceSheets:sheets.map(v=>v.id===sheet.id?{...v,...patch}:v)});};
-  const removeSheet=()=>{if(sheet&&window.confirm('Remove this reference group? Its media files will remain in the Library.')){
+  const removeSheet=()=>{if(sheet&&window.confirm(ui('Remove this reference group? Its media files will remain in the Library.'))){
     change({...studio,referenceSheets:sheets.filter(v=>v.id!==sheet.id),defaultReferenceSheetIds:(studio.defaultReferenceSheetIds||[]).filter(id=>id!==sheet.id),shots:studio.shots.map(s=>({...s,referenceSheetIds:(s.referenceSheetIds||[]).filter(id=>id!==sheet.id)}))});setCurrentSheet('');
   }};
   const sheetPicker=(ids:string[],onChange:(ids:string[])=>void)=><div className="space-y-1.5">{sheets.map(v=>{
     const thumb=assets.find(a=>v.assetIds.includes(a.id));
     return <div key={v.id} className="flex items-center gap-2 rounded-lg border border-neutral-800/80 bg-neutral-950/60 p-2 text-xs">
-      <SelectionToggle label={'Select '+v.name+' reference sheet'} checked={ids.includes(v.id)} onChange={next=>onChange(next?[...ids,v.id]:ids.filter(id=>id!==v.id))}/>
+      <SelectionToggle label={ui('Select') + ' '+v.name+' ' + ui('reference sheet')} checked={ids.includes(v.id)} onChange={next=>onChange(next?[...ids,v.id]:ids.filter(id=>id!==v.id))}/>
       {thumb&&<MediaThumbnail url={thumb.url} type={thumb.kind} alt="" className="h-8 w-8 shrink-0 rounded object-cover"/>}
       <div className="min-w-0 flex-1">
         <p className="truncate font-medium text-neutral-200">{v.name}</p>
-        <p className="text-[11px] text-neutral-500">{v.kind} · {v.assetIds.length} image{v.assetIds.length===1?'':'s'}</p>
+        <p className="text-[11px] text-neutral-500">{ui(v.kind)} · {v.assetIds.length} {v.assetIds.length===1?ui('image'):ui('images')}</p>
       </div>
     </div>;
-  })}{!sheets.length&&<p className="text-xs text-neutral-500">Create reference groups in the References tab.</p>}</div>;
+  })}{!sheets.length&&<p className="text-xs text-neutral-500">{ui('Create reference groups in the References tab.')}</p>}</div>;
   const onSharedAttached=(next:ProductionLibrary)=>{
     notifyLibraryChanged(projectId,{localProjectUpdated:true});
     ++loadCounter.current;
@@ -537,7 +575,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
   const addScene = () => change({...studio,scenes:[...studio.scenes,{id:createLocalId(),title:`Scene ${studio.scenes.length+1}`,notes:''}]});
   const addShot = (sceneId:string) => {
     const m=models.find(m=>m.id==='minimax-h3/text-to-video') || models[0];
-    if(!m){setError('Enable a model in Settings → Model Manager before adding a shot.');return;}
+    if(!m){setError(ui('Enable a model in Settings → Model Manager before adding a shot.'));return;}
     const s:ProductionShot={id:createLocalId(),sceneId,title:`Shot ${studio.shots.filter(s=>s.sceneId===sceneId).length+1}`,action:'',camera:'',lighting:'',dialogue:'',duration:6,referenceAssetIds:[],modelId:m.id,category:m.category,settings:{...defaultsFor(m),duration:6}};
     change({...studio,shots:[...studio.shots,s]});setSelected(s.id);
   };
@@ -551,16 +589,16 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     const plans=await Promise.all(requests.map(async p=>({...p,...await jsonRequest('/api/generation/estimate',{logicalModel:p.model.logicalId,input:p.input,sourceType:p.sourceType,sourceDuration:p.sourceDuration})})));
     if(!alive.current)return;
     const summary=batchEstimate(plans);
-    if(!window.confirm(`Generate ${plans.length} shot(s)?\n${summary}\nExisting approved takes remain unchanged. This may spend provider credits.`))return;
+    if(!window.confirm(ui('Generate {0} shot(s)? {1} Existing approved takes remain unchanged. This may spend provider credits.', plans.length, summary)))return;
     await save();
     for(const p of plans){if(!alive.current)break;await onGenerate(p.input.prompt,p.input.__sourceImage,p.input.__sourceVideo,{...p.input,__studioModel:p.model.logicalId,__studioShotId:p.shot.id,__sourceDuration:p.sourceDuration,__sourceType:p.sourceType,__policy:'manual',__provider:p.provider});}
     if(alive.current){setStatus('Submitted. Review results in Takes / Activity.');const next=await request('/production');setData(next);}
   };
   const addApproved = () => {
-    if(orderedShots.some(s=>s.approvedAssetId&&!assets.some(a=>a.id===s.approvedAssetId))){setError('An approved take is unavailable. Reassign it before adding clips.');return;}
+    if(orderedShots.some(s=>s.approvedAssetId&&!assets.some(a=>a.id===s.approvedAssetId))){setError(ui('An approved take is unavailable. Reassign it before adding clips.'));return;}
     const clips=orderedShots.filter(s=>s.approvedAssetId).map(s=>{const a=assets.find(a=>a.id===s.approvedAssetId)!;return{id:createLocalId(),assetId:a.id,shotId:s.id,start:0,end:a.metadata.duration || s.duration,volume:1};});
-    if(!clips.length){setError('Approve image or video takes first');return;}
-    if(!window.confirm('Append approved takes to the saved sequence? Later approvals will not change these clips.'))return;
+    if(!clips.length){setError(ui('Approve image or video takes first'));return;}
+    if(!window.confirm(ui('Append approved takes to the saved sequence? Later approvals will not change these clips.')))return;
     change({...studio,sequence:{...studio.sequence,clips:[...studio.sequence.clips,...clips]}});
   };
   let preview:any;let previewError='';
@@ -570,7 +608,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
       const checkedRef=selectedIds.includes(a.id);
       return <div key={a.id} className={`flex flex-col overflow-hidden rounded-lg border bg-neutral-900/80 ${checkedRef?'border-violet-400 ring-1 ring-violet-400/40':'border-neutral-800'}`}>
         <div className="relative">
-          <SelectionToggle className="absolute left-1.5 top-1.5 z-10" label={`Select reference ${a.name}`} checked={checkedRef} onChange={next=>onChange(next?[...selectedIds,a.id]:selectedIds.filter(id=>id!==a.id))}/>
+          <SelectionToggle className="absolute left-1.5 top-1.5 z-10" label={ui('Select reference {0}', a.name)} checked={checkedRef} onChange={next=>onChange(next?[...selectedIds,a.id]:selectedIds.filter(id=>id!==a.id))}/>
           <MediaThumbnail url={a.url} type={a.kind} alt={a.name} className="aspect-video w-full"/>
         </div>
         <div className="p-1.5 text-[11px]">
@@ -579,30 +617,30 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
         </div>
       </div>;
     })}
-    {!assets.length&&<p className="col-span-full p-2 text-xs text-neutral-500">Import references in Library first.</p>}
+    {!assets.length&&<p className="col-span-full p-2 text-xs text-neutral-500">{ui('Import references in Library first.')}</p>}
   </div>;
   const hasSequenceMedia = !!studio.story?.placements.some(p=>p.parentSequenceId===activeSequenceId) || studio.sequence.clips.length > 0 || studio.sequence.audio.length > 0 || (studio.sequence.overlays?.length ?? 0) > 0 || (studio.sequence.titles?.length ?? 0) > 0;
   const exportButtons=<>
     {exportJob?.status==='rendering'&&(
       <div className="mb-1 space-y-1.5 rounded-lg border border-violet-500/40 bg-violet-950/40 p-2 text-[11px]">
         <div className="flex items-center justify-between text-violet-200">
-          <span className="font-medium">Exporting · {exportJob.progress ?? 0}%</span>
+          <span className="font-medium">{ui('Exporting ·')} {exportJob.progress ?? 0}%</span>
           <span className="font-mono text-neutral-400">{String(Math.floor(exportElapsedSec/60)).padStart(2,'0')}:{String(exportElapsedSec%60).padStart(2,'0')}</span>
         </div>
-        <p className="truncate text-neutral-300">{exportJob.stage||'Rendering…'}</p>
+        <p className="truncate text-neutral-300">{exportJob.stage||ui('Rendering…')}</p>
         <button type="button" disabled={cancelingExport} onClick={()=>void cancelExport()} className="w-full rounded-lg border border-rose-500/50 bg-rose-500/20 px-2.5 py-1.5 text-xs font-semibold text-rose-100 hover:bg-rose-500/30 disabled:opacity-50">
-          {cancelingExport?'Canceling…':'Cancel Current Export'}
+          {cancelingExport?ui('Canceling…'):ui('Cancel Current Export')}
         </button>
       </div>
     )}
-    {(window as any).__MEDIAKIE_DESKTOP__&&<div className="flex items-center justify-between gap-2 text-xs text-neutral-300" title="Uses Apple VideoToolbox GPU Media Engine (auto-falls back to CPU if unavailable)"><span>GPU Hardware Encode</span><ToggleSwitch label="GPU Hardware Encode" checked={hardware} onChange={toggleHardware}/></div>}
-    {[['standard','Export MP4 + audio'],['high','Export MP4 High Quality'],['prores-lt','Export ProRes LT (.mov)']].map(([profile,label])=><button key={profile} type="button" className={button} disabled={busy||!data||!hasSequenceMedia||exportJob?.status==='rendering'} onClick={()=>void act(()=>exportSequence(false,profile))}>{label}</button>)}
+    {(window as any).__MEDIAKIE_DESKTOP__&&<div className="flex items-center justify-between gap-2 text-xs text-neutral-300" title={ui('Uses Apple VideoToolbox GPU Media Engine (auto-falls back to CPU if unavailable)')}><span>{ui('GPU Hardware Encode')}</span><ToggleSwitch label={ui('GPU Hardware Encode')} checked={hardware} onChange={toggleHardware}/></div>}
+    {[['standard','Export MP4 + audio'],['high','Export MP4 High Quality'],['prores-lt','Export ProRes LT (.mov)']].map(([profile,label])=><button key={profile} type="button" className={button} disabled={busy||!data||!hasSequenceMedia||exportJob?.status==='rendering'} onClick={()=>void act(()=>exportSequence(false,profile))}>{ui(label)}</button>)}
   </>;
   const videoExportMenu=<div data-monitor-popup className="absolute right-0 top-full z-40 mt-1.5 grid w-60 gap-1.5 rounded-xl border border-neutral-700 bg-neutral-900 p-2.5 shadow-2xl">
-    <p className="px-0.5 text-[10px] font-semibold uppercase tracking-wide text-neutral-400">Render edited video</p>
+    <p className="px-0.5 text-[10px] font-semibold uppercase tracking-wide text-neutral-400">{ui('Render edited video')}</p>
     {exportButtons}
     <div className="my-0.5 border-t border-neutral-800"/>
-    <button type="button" className={button} disabled={busy||!data||!hasSequenceMedia} title="Download original clip, overlay, and audio source files with edit manifest JSON" onClick={()=>void act(()=>exportSequence(true))}>Delivery ZIP (assets + manifest)</button>
+    <button type="button" className={button} disabled={busy||!data||!hasSequenceMedia} title={ui('Download original clip, overlay, and audio source files with edit manifest JSON')} onClick={()=>void act(()=>exportSequence(true))}>{ui('Delivery ZIP (assets + manifest)')}</button>
   </div>;
 
   const shotTakes = shot ? assets.filter(a=>a.generationLogId&&logs.some(l=>l.id===a.generationLogId&&l.productionShotId===shot.id)) : [];
@@ -617,22 +655,22 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
             <button
               type="button"
               onClick={appBar.onToggleSidebar}
-              aria-label="Toggle navigation sidebar"
-              title="Toggle sidebar (⌘\)"
+              aria-label={ui('Toggle navigation sidebar')}
+              title={ui('Toggle sidebar (⌘\\)')}
               className="inline-flex h-7 items-center gap-1 rounded-md border border-neutral-800 bg-neutral-950/70 px-2 text-xs text-neutral-300 hover:bg-neutral-800 hover:text-white"
             >
               <PanelLeftOpen className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">Menu</span>
+              <span className="hidden xl:inline">{ui('Menu')}</span>
             </button>
             <div className="flex items-center gap-1 rounded-lg border border-neutral-800/90 bg-neutral-950/70 px-2 py-1">
               <FolderOpen className="h-3.5 w-3.5 shrink-0 text-violet-300" />
               <select
-                aria-label="Current project"
+                aria-label={ui('Current project')}
                 value={appBar.currentProjectId || ''}
                 onChange={(event) => appBar.onSelectProject(event.target.value || null)}
                 className="max-w-[125px] truncate bg-transparent text-xs font-medium text-neutral-200 focus:outline-none"
               >
-                <option value="">No project open</option>
+                <option value="">{ui('No project open')}</option>
                 {appBar.projects.map((project) => (
                   <option key={project.id} value={project.id} className="bg-neutral-900">
                     {project.name}
@@ -642,8 +680,8 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
               <button
                 type="button"
                 onClick={appBar.onNewProject}
-                title="New project"
-                aria-label="Create new project"
+                title={ui('New project')}
+                aria-label={ui('Create new project')}
                 className="grid h-5 w-5 place-items-center rounded text-neutral-400 hover:bg-neutral-800 hover:text-violet-200"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -652,13 +690,13 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
           </>
         )}
         <h2 className={appBar ? (editOnly ? 'hidden xl:inline truncate text-xs font-semibold text-neutral-300' : 'sr-only') : 'text-sm font-semibold text-neutral-100'}>
-          {editOnly ? 'Video Editor' : 'Production studio'}
+          {editOnly ? ui('Video Editor') : ui('Production studio')}
         </h2>
       </div>
 
       {!editOnly && (
-        <nav className="flex shrink-0 items-center gap-0.5 rounded-lg border border-neutral-800 bg-neutral-950/70 p-0.5" aria-label="Project workspace">
-          {([['Overview','Story'],['References','References'],['Board','Scenes'],['Edit','Edit']] as const).map(([key,label])=><button key={key} type="button" className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${tab===key?'bg-violet-600 text-white shadow-sm':'text-neutral-400 hover:text-neutral-100'}`} onClick={()=>setTab(key)}>{label}{key==='Board'&&studio.scenes.length>0?` (${studio.scenes.length})`:''}</button>)}
+        <nav className="flex shrink-0 items-center gap-0.5 rounded-lg border border-neutral-800 bg-neutral-950/70 p-0.5" data-ui-role="project-workspace" aria-label={ui('Project workspace')}>
+          {([['Workshop','Workshop'],['Overview','Story'],['References','References'],['Board','Scenes'],['Edit','Edit']] as const).map(([key,label])=><button key={key} type="button" className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${activeTab===key?'bg-violet-600 text-white shadow-sm':'text-neutral-400 hover:text-neutral-100'}`} onClick={()=>openTab(key)} data-tab={key}>{key==='Edit'?ui('Editing'):ui(label)}{key==='Board'&&studio.scenes.length>0?` (${studio.scenes.length})`:''}</button>)}
         </nav>
       )}
 
@@ -668,13 +706,13 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
             <button
               type="button"
               aria-expanded={sequenceMenuOpen}
-              aria-label="Switch scene or timeline" title="Switch scene/timeline, create a new scene, or assemble Master Cut"
+              aria-label={ui('Switch scene or timeline')} title={ui('Switch scene/timeline, create a new scene, or assemble Master Cut')}
               onClick={()=>setSequenceMenuOpen(v=>!v)}
               className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-violet-500/40 bg-neutral-950/90 px-2 text-xs font-medium text-neutral-100 hover:bg-neutral-800"
             >
               <Film size={12} className="shrink-0 text-violet-300"/>
               <span className={`rounded px-1 py-0.5 text-[9px] font-bold uppercase tracking-wider ${activeSeqEntry?.kind==='master'?'bg-amber-500/20 text-amber-200':activeSeqEntry?.kind==='scene'?'bg-teal-500/20 text-teal-200':'bg-violet-500/20 text-violet-200'}`}>
-                {activeSeqEntry?.kind==='master'?'Master':activeSeqEntry?.kind==='scene'?'Scene':'Edit'}
+                {activeSeqEntry?.kind==='master'?ui('Master'):activeSeqEntry?.kind==='scene'?ui('Scene'):ui('Edit')}
               </span>
               <span className="sequence-name max-w-[120px] truncate" title={activeSequence.name}>{activeSequence.name}</span>
               {allSequences.length>1&&<span className="rounded-full bg-neutral-800 px-1.5 text-[10px] font-mono text-neutral-400">{allSequences.length}</span>}
@@ -682,7 +720,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
             </button>
             <div data-monitor-popup className={sequenceMenuOpen ? 'absolute right-0 top-full z-40 mt-1.5 w-72 space-y-2.5 rounded-xl border border-neutral-700 bg-neutral-900 p-2.5 shadow-2xl' : 'hidden'}>
               <div className="space-y-1">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">Project Scenes &amp; Timelines ({allSequences.length})</p>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">{ui('Project Scenes & Timelines (')}{allSequences.length})</p>
                 <div className="max-h-44 space-y-1 overflow-y-auto pr-0.5">
                   {allSequences.map(entry=><div key={entry.id} className={`flex items-center gap-1 rounded-lg border transition-colors ${entry.isActive?'border-violet-400 bg-violet-500/20 text-white':'border-neutral-800 bg-neutral-950/60 text-neutral-300 hover:bg-neutral-800'}`}>
                     <button type="button" disabled={busy||exportJob?.status==='rendering'}
@@ -690,15 +728,15 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
                       className="flex min-w-0 flex-1 items-center justify-between gap-2 px-2 py-1.5 text-left text-xs">
                       <span className="flex min-w-0 items-center gap-1.5">
                         <span className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-bold uppercase ${entry.kind==='master'?'bg-amber-500/20 text-amber-200':entry.kind==='scene'?'bg-teal-500/20 text-teal-200':'bg-neutral-800 text-neutral-400'}`}>
-                          {entry.kind==='master'?'Master':entry.kind==='scene'?'Scene':'Edit'}
+                          {entry.kind==='master'?ui('Master'):entry.kind==='scene'?ui('Scene'):ui('Edit')}
                         </span>
                         <span className="truncate font-medium">{entry.name}</span>
                       </span>
-                      <span className="shrink-0 font-mono text-[10px] text-neutral-400">{entry.clipCount}c · {entry.durationSec.toFixed(1)}s</span>
+                      <span className="shrink-0 font-mono text-[10px] text-neutral-400">{entry.clipCount}{ui('c ·')} {entry.durationSec.toFixed(1)}{ui('s')}</span>
                     </button>
                     <button type="button" data-testid={`duplicate-sequence-${entry.id}`}
-                      aria-label={`Duplicate ${entry.name}`}
-                      title={`Duplicate "${entry.name}" as a new version`}
+                      aria-label={ui('Duplicate {0}', entry.name)}
+                      title={ui('Duplicate "{0}" as a new version', entry.name)}
                       disabled={busy||exportJob?.status==='rendering'||(studio.savedSequences?.length||0)>=99}
                       onClick={e=>{e.stopPropagation();setSequenceMenuOpen(false);void duplicateSequenceSession(entry.id,entry.name,entry.kind);}}
                       className="mr-1 shrink-0 rounded p-1 text-neutral-400 hover:bg-neutral-700/80 hover:text-white disabled:opacity-40">
@@ -708,19 +746,19 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
                 </div>
               </div>
               <label className="sr-only">
-                Editing timeline
-                <select aria-label="Editing timeline" value={activeSequence.id} disabled={busy||exportJob?.status==='rendering'} onChange={e=>{setStartShooting(false);change(switchSequence(studio,e.target.value));}}>
+                {ui('Editing timeline')}
+                <select aria-label={ui('Editing timeline')} value={activeSequence.id} disabled={busy||exportJob?.status==='rendering'} onChange={e=>{setStartShooting(false);change(switchSequence(studio,e.target.value));}}>
                   <option value={activeSequence.id}>{activeSequence.name}</option>
                   {studio.savedSequences?.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
                 </select>
               </label>
               <div className="grid grid-cols-2 gap-1.5 border-t border-neutral-800 pt-2">
-                <button type="button" className={`${button} border-teal-500/40 bg-teal-500/10 text-teal-200 hover:bg-teal-500/20`} disabled={busy||exportJob?.status==='rendering'||(studio.savedSequences?.length||0)>=99} onClick={()=>{void createSceneSession(false);setSequenceMenuOpen(false);}}>+ New Scene</button>
-                <button type="button" className={`${button} border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20`} disabled={busy||exportJob?.status==='rendering'||allSequences.filter(e=>e.id!==MASTER_SEQUENCE_ID).length<1} onClick={openAssembleModal}><Layers size={12}/>Assemble Master</button>
-                <button type="button" className={button} disabled={busy||exportJob?.status==='rendering'||(studio.savedSequences?.length||0)>=99} onClick={()=>{createSequence();setSequenceMenuOpen(false);}}>+ New edit</button>
-                <button type="button" className={button} disabled={busy||exportJob?.status==='rendering'||(studio.savedSequences?.length||0)>=99} onClick={()=>{createSequence(true);setSequenceMenuOpen(false);}}>+ New shooting</button>
-                <button type="button" data-testid="duplicate-current-sequence-btn" className={`${button} border-violet-500/40 bg-violet-500/10 text-violet-200 hover:bg-violet-500/20`} disabled={busy||exportJob?.status==='rendering'||(studio.savedSequences?.length||0)>=99} onClick={()=>{setSequenceMenuOpen(false);void duplicateSequenceSession(activeSequence.id,activeSequence.name,activeSeqEntry?.kind||'edit');}}><Copy size={11}/>Duplicate current</button>
-                <button type="button" className={button} disabled={busy||exportJob?.status==='rendering'} onClick={()=>{setSequenceName();setSequenceMenuOpen(false);}}>Rename current</button>
+                <button type="button" className={`${button} border-teal-500/40 bg-teal-500/10 text-teal-200 hover:bg-teal-500/20`} disabled={busy||exportJob?.status==='rendering'||(studio.savedSequences?.length||0)>=99} onClick={()=>{void createSceneSession(false);setSequenceMenuOpen(false);}}>{ui('+ New Scene')}</button>
+                <button type="button" className={`${button} border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20`} disabled={busy||exportJob?.status==='rendering'||allSequences.filter(e=>e.id!==MASTER_SEQUENCE_ID).length<1} onClick={openAssembleModal}><Layers size={12}/>{ui('Assemble Master')}</button>
+                <button type="button" className={button} disabled={busy||exportJob?.status==='rendering'||(studio.savedSequences?.length||0)>=99} onClick={()=>{createSequence();setSequenceMenuOpen(false);}}>{ui('+ New edit')}</button>
+                <button type="button" className={button} disabled={busy||exportJob?.status==='rendering'||(studio.savedSequences?.length||0)>=99} onClick={()=>{createSequence(true);setSequenceMenuOpen(false);}}>{ui('+ New shooting')}</button>
+                <button type="button" data-testid="duplicate-current-sequence-btn" className={`${button} border-violet-500/40 bg-violet-500/10 text-violet-200 hover:bg-violet-500/20`} disabled={busy||exportJob?.status==='rendering'||(studio.savedSequences?.length||0)>=99} onClick={()=>{setSequenceMenuOpen(false);void duplicateSequenceSession(activeSequence.id,activeSequence.name,activeSeqEntry?.kind||'edit');}}><Copy size={11}/>{ui('Duplicate current')}</button>
+                <button type="button" className={button} disabled={busy||exportJob?.status==='rendering'} onClick={()=>{setSequenceName();setSequenceMenuOpen(false);}}>{ui('Rename current')}</button>
               </div>
             </div>
           </div>
@@ -730,20 +768,20 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
 
         <button
           type="button"
-          title="Browse Shared Library"
+          title={ui('Browse Shared Library')}
           className={`inline-flex h-7 items-center gap-1 rounded-lg border border-neutral-700/80 bg-neutral-950/70 text-xs font-medium text-neutral-200 hover:bg-neutral-800 disabled:opacity-40 ${appBar && activeTab==='Edit' ? 'w-7 justify-center px-0' : 'px-2'}`}
           disabled={!data||busy}
           onClick={()=>setSharedOpen(true)}
         >
           <FolderOpen size={13} className="shrink-0 text-violet-300"/>
-          <span className={appBar && activeTab==='Edit' ? 'sr-only' : 'hidden xl:inline'}>Browse Shared Library</span>
+          <span className={appBar && activeTab==='Edit' ? 'sr-only' : 'hidden xl:inline'}>{ui('Browse Shared Library')}</span>
         </button>
 
-        <span className="production-status hidden w-32 shrink-0 truncate text-[11px] text-neutral-400 2xl:inline" title={status} role="status">{status}</span>
+        <span className="production-status hidden w-32 shrink-0 truncate text-[11px] text-neutral-400 2xl:inline" title={ui(status)} role="status">{ui(status)}</span>
 
-        <button type="button" aria-label="Save project" title={status?'Save project · '+status:'Save project'} className={dirty?`${button} h-7 border-violet-500 bg-violet-600 text-white hover:bg-violet-500`:`${button} h-7`} disabled={busy||!data} onClick={()=>void act(save)}>
+        <button type="button" aria-label={ui('Save project')} title={status?ui('Save project ·') + ' '+ui(status):ui('Save project')} className={dirty?`${button} h-7 border-violet-500 bg-violet-600 text-white hover:bg-violet-500`:`${button} h-7`} disabled={busy||!data} onClick={()=>void act(save)}>
           <Save size={12}/>
-          <span className={activeTab==='Edit'?'save-label hidden lg:inline':'save-label'}>Save project</span>
+          <span className={activeTab==='Edit'?'save-label hidden lg:inline':'save-label'}>{ui('Save project')}</span>
         </button>
 
         {activeTab==='Edit' ? (
@@ -751,25 +789,25 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
             <div className="export-progress flex items-center gap-1">
               <span role="status" className="inline-flex h-7 items-center justify-center gap-1.5 rounded-lg border border-violet-500/50 bg-violet-600/25 px-2.5 text-xs font-medium text-violet-100">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-violet-300"/>
-                <span className="tabular-nums" aria-label={'Exporting '+(exportJob.progress ?? 0)+'%'}><span className="export-label">Export </span>{exportJob.progress ?? 0}%</span>
+                <span className="tabular-nums" aria-label={ui('Exporting') + ' '+(exportJob.progress ?? 0)+'%'}><span className="export-label">{ui('Export')} </span>{exportJob.progress ?? 0}%</span>
               </span>
-              <button type="button" disabled={cancelingExport} onClick={()=>void cancelExport()} className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-500/60 bg-rose-600/25 px-2.5 text-xs font-semibold text-rose-100 hover:bg-rose-600/40 disabled:opacity-50" aria-label={cancelingExport?'Stopping…':'Cancel export'} title="Stop current video export">
+              <button type="button" disabled={cancelingExport} onClick={()=>void cancelExport()} className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-500/60 bg-rose-600/25 px-2.5 text-xs font-semibold text-rose-100 hover:bg-rose-600/40 disabled:opacity-50" aria-label={cancelingExport?ui('Stopping…'):ui('Cancel export')} title={ui('Stop current video export')}>
                 <X size={12}/>
-                <span className="sr-only">{cancelingExport?'Stopping…':'Cancel'}</span>
+                <span className="sr-only">{cancelingExport?ui('Stopping…'):ui('Cancel')}</span>
               </button>
             </div>
           ) : (
             <details ref={exportMenuRef} className="relative" onKeyDown={e=>{if(e.key==='Escape'){e.currentTarget.open=false;e.currentTarget.querySelector('summary')?.focus();}}}>
-              <summary aria-label="Export Video" className="inline-flex h-7 cursor-pointer list-none items-center gap-1 rounded-lg bg-violet-600 px-2.5 text-xs font-medium text-white hover:bg-violet-500" title="Render and export the edited movie">
+              <summary data-ui-role="export-video" aria-label={ui('Export Video')} className="inline-flex h-7 cursor-pointer list-none items-center gap-1 rounded-lg bg-violet-600 px-2.5 text-xs font-medium text-white hover:bg-violet-500" title={ui('Render and export the edited movie')}>
                 <Film size={12}/>
-                <span className="export-label">Export Video</span>
+                <span className="export-label">{ui('Export Video')}</span>
                 <ChevronDown size={12}/>
               </summary>
               {videoExportMenu}
             </details>
           )
         ) : (
-          <button type="button" className={`${button} h-7`} disabled={busy} onClick={()=>{if(!dirty||window.confirm('Discard unsaved studio edits and reload?')){desktopStorage().removeItem(draftKey);void load();}}}>Reload</button>
+          <button type="button" className={`${button} h-7`} disabled={busy} onClick={()=>{if(!dirty||window.confirm(ui('Discard unsaved studio edits and reload?'))){desktopStorage().removeItem(draftKey);void load();}}}>{ui('Reload')}</button>
         )}
 
         {appBar && (
@@ -779,8 +817,8 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
             <button
               type="button"
               onClick={appBar.onOpenActivity}
-              aria-label="Open activity drawer"
-              title={'Activity Log · '+appBar.activeJobCount+' running'}
+              data-ui-role="open-activity-drawer" aria-label={ui('Open activity drawer')}
+              title={ui('Activity Log ·') + ' '+appBar.activeJobCount+' ' + ui('running')}
               className="inline-flex h-7 w-12 shrink-0 items-center justify-center gap-1 rounded-md border border-neutral-800 bg-neutral-950/70 px-2 text-xs text-neutral-300 hover:bg-neutral-800"
             >
               <span className={`h-1.5 w-1.5 rounded-full ${appBar.hasGeneratingLogs ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400/70'}`} />
@@ -789,8 +827,8 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
             <button
               type="button"
               onClick={appBar.onOpenSettings}
-              aria-label="Open settings"
-              title="Settings"
+              aria-label={ui('Open settings')}
+              title={ui('Settings')}
               className="grid h-7 w-7 place-items-center rounded-md border border-neutral-800 bg-neutral-950/70 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
             >
               <SettingsIcon className="h-3.5 w-3.5" />
@@ -807,93 +845,97 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
           <>
             <span className="inline-flex items-center gap-1.5 rounded-md bg-violet-500/20 px-2 py-0.5 text-[11px] font-medium text-violet-200" role="status">
               <span className="h-2 w-2 animate-pulse rounded-full bg-violet-400"/>
-              {exportJob.encoder&&exportJob.encoder+' · '}{exportJob.profile==='high'?'High Quality':exportJob.profile==='prores-lt'?'ProRes LT':'Standard'} · {exportJob.progress ?? 0}%
+              {exportJob.encoder&&exportJob.encoder+' · '}{exportJob.profile==='high'?ui('High Quality'):exportJob.profile==='prores-lt'?'ProRes LT':ui('Standard')} · {exportJob.progress ?? 0}%
             </span>
             <div className="h-2 w-40 overflow-hidden rounded-full bg-neutral-800 sm:w-56" aria-hidden="true">
               <div className="h-full rounded-full bg-violet-500 transition-[width] duration-300" style={{width:`${Math.max(2,Math.min(100,exportJob.progress||0))}%`}}/>
             </div>
-            <span className="truncate text-[11px] text-neutral-300">{cancelingExport?'Canceling render…':(exportJob.stage||'Rendering…')}</span>
+            <span className="truncate text-[11px] text-neutral-300">{cancelingExport?ui('Canceling render…'):(exportJob.stage||ui('Rendering…'))}</span>
             <span className="font-mono text-[11px] tabular-nums text-neutral-500">{String(Math.floor(exportElapsedSec/60)).padStart(2,'0')}:{String(exportElapsedSec%60).padStart(2,'0')}</span>
             <button type="button" disabled={cancelingExport} onClick={()=>void cancelExport()} className="ml-auto inline-flex items-center gap-1 rounded-lg border border-rose-500/50 bg-rose-500/20 px-3 py-1 text-xs font-semibold text-rose-100 hover:bg-rose-500/35 disabled:opacity-50">
-              {cancelingExport?'Canceling…':'Cancel render'}
+              {cancelingExport?ui('Canceling…'):ui('Cancel render')}
             </button>
           </>
         ):(
           <>
             <span className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${exportJob.status==='completed'?'bg-emerald-500/20 text-emerald-200':exportJob.status==='canceled'?'bg-amber-500/20 text-amber-200':'bg-rose-500/20 text-rose-200'}`} role="status">
-              {exportJob.status==='completed'&&exportJob.url?(exportJob.profile==='prores-lt'?'ProRes LT saved to Project Library':'MP4 saved to Project Library'):exportJob.status==='canceled'?'Render canceled':`Render failed · ${exportJob.progress ?? 0}%`}
+              {exportJob.status==='completed'&&exportJob.url?(exportJob.profile==='prores-lt'?ui('ProRes LT saved to Project Library'):ui('MP4 saved to Project Library')):exportJob.status==='canceled'?ui('Render canceled'):ui('Render failed · {0}%', exportJob.progress ?? 0)}
             </span>
-            {exportJob.status==='completed'&&exportJob.url&&<><RevealInFinder url={exportJob.url} projectId={projectId} className={button}/><a href={exportJob.url} download className="text-xs text-violet-300 underline hover:text-violet-200">Download a copy</a></>}
+            {exportJob.status==='completed'&&exportJob.url&&<><RevealInFinder url={exportJob.url} projectId={projectId} className={button}/><a href={exportJob.url} download className="text-xs text-violet-300 underline hover:text-violet-200">{ui('Download a copy')}</a></>}
             {exportJob.encoder&&<span className="text-neutral-400">{exportJob.encoder}</span>}
-            <button type="button" onClick={()=>{setExportJob(null);setError('');}} className="ml-auto rounded px-2 py-0.5 text-[11px] text-neutral-400 hover:bg-neutral-800 hover:text-white">Dismiss</button>
+            <button type="button" onClick={()=>{setExportJob(null);setError('');}} className="ml-auto rounded px-2 py-0.5 text-[11px] text-neutral-400 hover:bg-neutral-800 hover:text-white">{ui('Dismiss')}</button>
           </>
         )}
       </div>
     )}
 
-    {lowResPrompt&&<div data-monitor-popup role="dialog" aria-modal="true" aria-label="Low-resolution clips before export" data-testid="low-res-export-dialog" className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+    {lowResPrompt&&<div data-monitor-popup role="dialog" aria-modal="true" aria-label={ui('Low-resolution clips before export')} data-testid="low-res-export-dialog" className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
       <div className="w-full max-w-md space-y-3 rounded-2xl border border-amber-500/40 bg-neutral-900 p-4 text-xs shadow-2xl">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <h3 className="text-sm font-semibold text-amber-200">Clips below {(studio.sequence.frameSize?studio.sequence.frameSize.width+'×'+studio.sequence.frameSize.height:resolutionLabel(studio.sequence.resolution))} detected</h3>
+            <h3 className="text-sm font-semibold text-amber-200">{ui('Clips below')} {(studio.sequence.frameSize?studio.sequence.frameSize.width+'×'+studio.sequence.frameSize.height:resolutionLabel(studio.sequence.resolution))} {ui('detected')}</h3>
             <p className="mt-1 text-neutral-300">
-              {lowResPrompt.items.length} clip{lowResPrompt.items.length===1?' is':'s are'} lower than your {(studio.sequence.frameSize?studio.sequence.frameSize.width+'×'+studio.sequence.frameSize.height:resolutionLabel(studio.sequence.resolution))} export target. Upscale and approve them first, or export keeping their original resolution?
+              {lowResPrompt.items.length} {lowResPrompt.items.length===1?ui('clip is'):ui('clips are')} {ui('lower than your')} {(studio.sequence.frameSize?studio.sequence.frameSize.width+'×'+studio.sequence.frameSize.height:resolutionLabel(studio.sequence.resolution))} {ui('export target. Upscale and approve them first, or export keeping their original resolution?')}
             </p>
           </div>
         </div>
         <ul className="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-neutral-800 bg-neutral-950/70 p-2 font-mono text-[11px] text-neutral-300">
           {lowResPrompt.items.slice(0,8).map(item=><li key={item.clipId} className="flex items-center justify-between gap-2">
             <span className="truncate">{item.assetName}</span>
-            <span className="shrink-0 text-amber-300">{item.sourceHeight}p{item.upscaleStatus==='pending'?' · Review ready':''}</span>
+            <span className="shrink-0 text-amber-300">{item.sourceHeight}p{item.upscaleStatus==='pending'?' ' + ui('· Review ready'):''}</span>
           </li>)}
-          {lowResPrompt.items.length>8&&<li className="text-neutral-500">+{lowResPrompt.items.length-8} more…</li>}
+          {lowResPrompt.items.length>8&&<li className="text-neutral-500">+{lowResPrompt.items.length-8} {ui('more…')}</li>}
         </ul>
         <div className="flex flex-wrap justify-end gap-2 pt-1">
           <button type="button" onClick={()=>setLowResPrompt(null)} className="rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 font-medium text-neutral-300 hover:bg-neutral-700 hover:text-white">
-            Cancel
+            {ui('Cancel')}
           </button>
           <button type="button" data-testid="export-keep-original-btn" onClick={()=>{const req=lowResPrompt;setLowResPrompt(null);void act(()=>exportSequence(req.delivery,req.profile,true));}} className="rounded-lg border border-neutral-600 bg-neutral-800 px-3 py-1.5 font-medium text-neutral-100 hover:bg-neutral-700">
-            Export Anyway
+            {ui('Export Anyway')}
           </button>
           <button type="button" data-testid="export-select-upscale-btn" onClick={()=>{const ids=lowResPrompt.items.map(i=>i.clipId);setLowResPrompt(null);setTab('Edit');setExternalSelection({ids,nonce:Date.now()});}} className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-500">
-            Upscale Before Export
+            {ui('Upscale Before Export')}
           </button>
         </div>
       </div>
     </div>}
     {sharedOpen&&<SharedLibraryPicker projectId={projectId} onAttached={onSharedAttached} onHistoryChanged={onHistoryChanged} onClose={()=>setSharedOpen(false)}/>}
-    {error&&<p role="alert" className="mx-3 mt-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">{error}</p>}
+    {error&&<p role="alert" className="mx-3 mt-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">{ui(error)}</p>}
 
-    {!data?<p className="p-6 text-sm text-neutral-400">Loading studio…</p>:<fieldset disabled={busy} className="flex min-h-0 min-w-0 flex-1 flex-col">
-    {activeTab!=='Edit' && <div className="studio-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-3 sm:p-4">
+    {!data?<p className="p-6 text-sm text-neutral-400">{ui('Loading studio…')}</p>:<fieldset disabled={busy} className="flex min-h-0 min-w-0 flex-1 flex-col">
+    {activeTab==='Workshop' && active && <React.Suspense fallback={<p className="p-6 text-sm text-neutral-400">{ui('Loading Camera Lab…')}</p>}>
+      <CameraLab projectId={projectId} sequence={studio.sequence} workshop={studio.workshop} onChange={changeWorkshop}
+        full={(studio.savedSequences?.length??0)>=99} rendering={exportJob?.status==='rendering'} onSave={prepareWorkshop} onSent={openAnimatic}/>
+    </React.Suspense>}
+    {activeTab!=='Edit' && activeTab!=='Workshop' && <div className="studio-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-3 sm:p-4">
     {activeTab==='Overview'&&<div className="grid gap-5 lg:grid-cols-12">
       <div className="space-y-4 rounded-xl border border-neutral-800 bg-neutral-900/50 p-4 lg:col-span-7">
-        <h3 className="text-sm font-semibold text-neutral-200">Story & Visual Direction</h3>
-        <label className="block text-xs font-medium text-neutral-300">Project brief<textarea className={`${field} mt-1.5`} rows={4} placeholder="Describe the premise, tone, and arc…" value={studio.brief} onChange={e=>change({...studio,brief:e.target.value})}/></label>
+        <h3 className="text-sm font-semibold text-neutral-200">{ui('Story & Visual Direction')}</h3>
+        <label className="block text-xs font-medium text-neutral-300">{ui('Project brief')}<textarea className={`${field} mt-1.5`} rows={4} placeholder={ui('Describe the premise, tone, and arc…')} value={studio.brief} onChange={e=>change({...studio,brief:e.target.value})}/></label>
         <div className="space-y-2">
-          <label className="block text-xs font-medium text-neutral-300">Visual style preset
+          <label className="block text-xs font-medium text-neutral-300">{ui('Visual style preset')}
             <select className={`${field} mt-1.5`} value="" onChange={e=>{if(e.target.value)change({...studio,look:e.target.value});}}>
-              <option value="">Choose a starting style…</option>
-              {STYLE_PRESETS.map(style=><option key={style}>{style}</option>)}
+              <option value="">{ui('Choose a starting style…')}</option>
+              {STYLE_PRESETS.map(style=><option key={style} value={style}>{ui(style)}</option>)}
             </select>
           </label>
           <div className="flex flex-wrap gap-1.5">
-            {STYLE_PRESETS.map(style=><button key={style} type="button" onClick={()=>change({...studio,look:style})} className={`rounded-md border px-2 py-1 text-[11px] transition-colors ${studio.look===style?'border-violet-500 bg-violet-500/20 text-violet-200':'border-neutral-800 bg-neutral-950/60 text-neutral-400 hover:text-neutral-200'}`}>{style}</button>)}
+            {STYLE_PRESETS.map(style=><button key={style} type="button" onClick={()=>change({...studio,look:style})} className={`rounded-md border px-2 py-1 text-[11px] transition-colors ${studio.look===style?'border-violet-500 bg-violet-500/20 text-violet-200':'border-neutral-800 bg-neutral-950/60 text-neutral-400 hover:text-neutral-200'}`}>{ui(style)}</button>)}
           </div>
         </div>
-        <label className="block text-xs font-medium text-neutral-300">Visual direction<textarea className={`${field} mt-1.5`} rows={3} placeholder="Color palette, lens feel, lighting atmosphere…" value={studio.look} onChange={e=>change({...studio,look:e.target.value})}/></label>
+        <label className="block text-xs font-medium text-neutral-300">{ui('Visual direction')}<textarea className={`${field} mt-1.5`} rows={3} placeholder={ui('Color palette, lens feel, lighting atmosphere…')} value={studio.look} onChange={e=>change({...studio,look:e.target.value})}/></label>
       </div>
       <div className="space-y-4 rounded-xl border border-neutral-800 bg-neutral-900/50 p-4 lg:col-span-5">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-neutral-200">Project Default References</h3>
-          <button type="button" className={button} onClick={()=>setSharedOpen(true)}>+ Shared Library</button>
+          <h3 className="text-sm font-semibold text-neutral-200">{ui('Project Default References')}</h3>
+          <button type="button" className={button} onClick={()=>setSharedOpen(true)}>{ui('+ Shared Library')}</button>
         </div>
         <div className="space-y-2">
-          <h4 className="text-xs font-medium text-neutral-400">Default reference sheets</h4>
+          <h4 className="text-xs font-medium text-neutral-400">{ui('Default reference sheets')}</h4>
           {sheetPicker(studio.defaultReferenceSheetIds||[],ids=>change({...studio,defaultReferenceSheetIds:ids}))}
         </div>
         <div className="space-y-2">
-          <h4 className="text-xs font-medium text-neutral-400">Default references</h4>
+          <h4 className="text-xs font-medium text-neutral-400">{ui('Default references')}</h4>
           {referencePicker(studio.defaultReferenceAssetIds,ids=>change({...studio,defaultReferenceAssetIds:ids}))}
         </div>
       </div>
@@ -901,16 +943,16 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
 
     {activeTab==='References'&&<div className="grid gap-4 md:grid-cols-[260px_minmax(0,1fr)]">
       <aside className="space-y-3 rounded-xl border border-neutral-800 bg-neutral-900/50 p-3">
-        <div className="flex items-center justify-between"><h3 className="text-sm font-semibold text-neutral-200">Reference sheets</h3><span className="text-xs text-neutral-500">{sheets.length}</span></div>
+        <div className="flex items-center justify-between"><h3 className="text-sm font-semibold text-neutral-200">{ui('Reference sheets')}</h3><span className="text-xs text-neutral-500">{sheets.length}</span></div>
         <div className="flex gap-1.5">
-          <select aria-label="Reference sheet type" className={`${field} py-1.5 text-xs`} value={sheetKind} onChange={e=>setSheetKind(e.target.value as SheetKind)}>{SHEET_KINDS.map(kind=><option key={kind}>{kind}</option>)}</select>
-          <button type="button" className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-40" onClick={addSheet} disabled={sheets.length>=200}>+ Add</button>
+          <select aria-label={ui('Reference sheet type')} className={`${field} py-1.5 text-xs`} value={sheetKind} onChange={e=>setSheetKind(e.target.value as SheetKind)}>{SHEET_KINDS.map(kind=><option key={kind} value={kind}>{ui(kind)}</option>)}</select>
+          <button type="button" className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-40" onClick={addSheet} disabled={sheets.length>=200}>{ui('+ Add')}</button>
         </div>
         <div className="space-y-3">
           {SHEET_KINDS.map(kind=>{
             const group=sheets.filter(v=>v.kind===kind);
             return <div key={kind}>
-              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">{kind}</p>
+              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">{ui(kind)}</p>
               {group.map(v=>{
                 const thumbs=assets.filter(a=>v.assetIds.includes(a.id)).slice(0,3);
                 return <button key={v.id} type="button" className={`mb-1 flex w-full items-center gap-2 rounded-lg border p-2 text-left text-xs transition-colors ${v.id===currentSheet?'border-violet-500/60 bg-violet-500/15 text-violet-100':'border-transparent hover:bg-neutral-800/70 text-neutral-300'}`} onClick={()=>setCurrentSheet(v.id)}>
@@ -921,45 +963,45 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
                   <span className="rounded bg-neutral-800 px-1.5 py-0.5 font-mono text-[10px] text-neutral-400">{v.assetIds.length}</span>
                 </button>;
               })}
-              {!group.length&&<p className="px-2 text-[11px] text-neutral-600">None yet</p>}
+              {!group.length&&<p className="px-2 text-[11px] text-neutral-600">{ui('None yet')}</p>}
             </div>;
           })}
         </div>
       </aside>
       {sheet?<div className="space-y-4 rounded-xl border border-neutral-800 bg-neutral-900/50 p-4">
         <div className="flex flex-wrap items-end gap-3 border-b border-neutral-800 pb-3">
-          <label className="min-w-48 flex-1 text-xs font-medium text-neutral-300">Name<input className={`${field} mt-1`} value={sheet.name} onChange={e=>updateSheet({name:e.target.value})}/></label>
-          <button type="button" className={button} onClick={()=>setSharedOpen(true)}>Add images from Shared Library</button>
-          <button type="button" className={`${button} border-red-500/30 text-red-300 hover:bg-red-500/10`} onClick={removeSheet}><Trash2 size={12}/>Remove sheet</button>
+          <label className="min-w-48 flex-1 text-xs font-medium text-neutral-300">{ui('Name')}<input className={`${field} mt-1`} value={sheet.name} onChange={e=>updateSheet({name:e.target.value})}/></label>
+          <button type="button" className={button} onClick={()=>setSharedOpen(true)}>{ui('Add images from Shared Library')}</button>
+          <button type="button" className={`${button} border-red-500/30 text-red-300 hover:bg-red-500/10`} onClick={removeSheet}><Trash2 size={12}/>{ui('Remove sheet')}</button>
         </div>
-        <label className="block text-xs font-medium text-neutral-300">Continuity notes / view descriptions<textarea className={`${field} mt-1`} rows={2} placeholder="Describe wardrobe, lighting rules, or view angles…" value={sheet.notes} onChange={e=>updateSheet({notes:e.target.value})}/></label>
+        <label className="block text-xs font-medium text-neutral-300">{ui('Continuity notes / view descriptions')}<textarea className={`${field} mt-1`} rows={2} placeholder={ui('Describe wardrobe, lighting rules, or view angles…')} value={sheet.notes} onChange={e=>updateSheet({notes:e.target.value})}/></label>
         {sheet.assetIds.length>0&&<div className="space-y-2 rounded-xl border border-violet-500/25 bg-violet-500/5 p-3">
-          <p className="text-xs font-medium text-violet-200">{sheet.assetIds.length} images selected in this sheet</p>
+          <p className="text-xs font-medium text-violet-200">{sheet.assetIds.length} {ui('images selected in this sheet')}</p>
           <div className="flex gap-2 overflow-x-auto pb-1">
             {assets.filter(a=>sheet.assetIds.includes(a.id)).map(a=><div key={a.id} className="relative w-28 shrink-0 overflow-hidden rounded-lg border border-violet-400/50 bg-neutral-950">
               <MediaThumbnail url={a.url} type={a.kind} alt={a.name} className="aspect-video w-full"/>
-              <button type="button" aria-label={`Remove ${a.name} from sheet`} onClick={()=>updateSheet({assetIds:sheet.assetIds.filter(id=>id!==a.id)})} className="absolute right-1 top-1 rounded bg-black/75 p-0.5 text-neutral-200 hover:text-white"><X size={11}/></button>
+              <button type="button" aria-label={ui('Remove {0} from sheet', a.name)} onClick={()=>updateSheet({assetIds:sheet.assetIds.filter(id=>id!==a.id)})} className="absolute right-1 top-1 rounded bg-black/75 p-0.5 text-neutral-200 hover:text-white"><X size={11}/></button>
               <p className="truncate p-1 text-[10px] text-neutral-300">{a.name}</p>
             </div>)}
           </div>
         </div>}
         <div className="space-y-2">
-          <input className={field} value={sheetSearch} onChange={e=>setSheetSearch(e.target.value)} placeholder="Search working-bin images…" aria-label="Search reference images"/>
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">{assets.filter(a=>a.kind==='image'&&[a.name,a.role,...a.tags].join(' ').toLowerCase().includes(sheetSearch.toLowerCase())).map(a=><article key={a.id} className={`relative overflow-hidden rounded-xl border bg-neutral-950/70 ${sheet.assetIds.includes(a.id)?'border-violet-400 ring-1 ring-violet-400/40':'border-neutral-800'}`}><SelectionToggle className="absolute left-2 top-2 z-10" checked={sheet.assetIds.includes(a.id)} label={'Include '+a.name} onChange={next=>updateSheet({assetIds:next?[...sheet.assetIds,a.id]:sheet.assetIds.filter(id=>id!==a.id)})}/><MediaThumbnail url={a.url} type={a.kind} alt={a.name} className="aspect-video w-full"/><p className="truncate p-2 text-xs text-neutral-300">{a.name}</p></article>)}</div>
+          <input className={field} value={sheetSearch} onChange={e=>setSheetSearch(e.target.value)} placeholder={ui('Search working-bin images…')} aria-label={ui('Search reference images')}/>
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">{assets.filter(a=>a.kind==='image'&&[a.name,a.role,...a.tags].join(' ').toLowerCase().includes(sheetSearch.toLowerCase())).map(a=><article key={a.id} className={`relative overflow-hidden rounded-xl border bg-neutral-950/70 ${sheet.assetIds.includes(a.id)?'border-violet-400 ring-1 ring-violet-400/40':'border-neutral-800'}`}><SelectionToggle className="absolute left-2 top-2 z-10" checked={sheet.assetIds.includes(a.id)} label={ui('Include') + ' '+a.name} onChange={next=>updateSheet({assetIds:next?[...sheet.assetIds,a.id]:sheet.assetIds.filter(id=>id!==a.id)})}/><MediaThumbnail url={a.url} type={a.kind} alt={a.name} className="aspect-video w-full"/><p className="truncate p-2 text-xs text-neutral-300">{a.name}</p></article>)}</div>
         </div>
-        <p className="text-xs text-neutral-400">{sheet.assetIds.length} images selected. Choose this sheet as a project default or on individual shots.</p>
-      </div>:<div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-neutral-800 p-12 text-center"><p className="text-sm text-neutral-400">Create a character, location, object or style sheet to organize consistent references.</p></div>}
+        <p className="text-xs text-neutral-400">{sheet.assetIds.length} {ui('images selected. Choose this sheet as a project default or on individual shots.')}</p>
+      </div>:<div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-neutral-800 p-12 text-center"><p className="text-sm text-neutral-400">{ui('Create a character, location, object or style sheet to organize consistent references.')}</p></div>}
     </div>}
 
     {activeTab==='Board'&&<>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={`${button} border-teal-500/40 bg-teal-500/15 text-teal-100 hover:bg-teal-500/25`} onClick={addScene}><Plus size={13}/>New Scene</button>
-          <button type="button" className={`${button} border-amber-500/40 bg-amber-500/15 text-amber-100 hover:bg-amber-500/25`} disabled={allSequences.filter(e=>e.id!==MASTER_SEQUENCE_ID).length<1} onClick={openAssembleModal}><Layers size={13}/>Assemble Master Cut</button>
-          <button type="button" className={checked.length?`${button} border-violet-500 bg-violet-600 text-white hover:bg-violet-500`:button} onClick={()=>void act(()=>generate(checked))}><Sparkles size={13}/>Generate selected ({checked.length})</button>
-          <button type="button" className={button} onClick={()=>void act(()=>generate(studio.shots.filter(s=>!s.approvedAssetId&&!logs.some(l=>l.productionShotId===s.id&&['generating','success'].includes(l.status))).map(s=>s.id)))}>Generate missing takes</button>
+          <button type="button" className={`${button} border-teal-500/40 bg-teal-500/15 text-teal-100 hover:bg-teal-500/25`} onClick={addScene}><Plus size={13}/>{ui('New Scene')}</button>
+          <button type="button" className={`${button} border-amber-500/40 bg-amber-500/15 text-amber-100 hover:bg-amber-500/25`} disabled={allSequences.filter(e=>e.id!==MASTER_SEQUENCE_ID).length<1} onClick={openAssembleModal}><Layers size={13}/>{ui('Assemble Master Cut')}</button>
+          <button type="button" className={checked.length?`${button} border-violet-500 bg-violet-600 text-white hover:bg-violet-500`:button} onClick={()=>void act(()=>generate(checked))}><Sparkles size={13}/>{ui('Generate selected (')}{checked.length})</button>
+          <button type="button" className={button} onClick={()=>void act(()=>generate(studio.shots.filter(s=>!s.approvedAssetId&&!logs.some(l=>l.productionShotId===s.id&&['generating','success'].includes(l.status))).map(s=>s.id)))}>{ui('Generate missing takes')}</button>
         </div>
-        <p className="text-xs text-neutral-400">Each scene opens its own Edit / Shooting timeline. Use <strong>Assemble Master Cut</strong> to combine scenes into one story.</p>
+        <p className="text-xs text-neutral-400">{ui('Each scene opens its own Edit / Shooting timeline. Use')} <strong>{ui('Assemble Master Cut')}</strong> {ui('to combine scenes into one story.')}</p>
       </div>
       <div className={`grid items-start gap-4 ${shot?'xl:grid-cols-[minmax(0,1fr)_360px]':''}`}>
         <div className="space-y-4">
@@ -969,19 +1011,19 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
             return <section key={scene.id} className="rounded-xl border border-neutral-800 bg-neutral-900/40 p-3.5">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded-md bg-neutral-800 px-2 py-0.5 font-mono text-[11px] font-semibold text-neutral-400">S{String(sceneIdx+1).padStart(2,'0')}</span>
-                <input aria-label="Scene title" className="min-w-32 flex-1 rounded-lg border border-transparent bg-transparent px-2 py-1 text-sm font-semibold text-neutral-100 hover:border-neutral-800 focus:border-violet-500 focus:bg-neutral-950 focus:outline-none" value={scene.title} onChange={e=>change(renameSceneWithSequence(studio,scene.id,e.target.value))}/>
+                <input aria-label={ui('Scene title')} className="min-w-32 flex-1 rounded-lg border border-transparent bg-transparent px-2 py-1 text-sm font-semibold text-neutral-100 hover:border-neutral-800 focus:border-violet-500 focus:bg-neutral-950 focus:outline-none" value={scene.title} onChange={e=>change(renameSceneWithSequence(studio,scene.id,e.target.value))}/>
                 <span className="rounded-full border border-neutral-800 bg-neutral-950/80 px-2 py-0.5 font-mono text-[10px] text-neutral-400">
-                  {linkedSeq&&linkedSeq.clipCount>0?`${linkedSeq.clipCount} clips · ${linkedSeq.durationSec.toFixed(1)}s`:'Empty timeline'}
+                  {linkedSeq&&linkedSeq.clipCount>0?ui('{0} clips · {1}s', linkedSeq.clipCount, linkedSeq.durationSec.toFixed(1)):ui('Empty timeline')}
                 </span>
-                <button type="button" className="inline-flex items-center gap-1 rounded-lg border border-teal-500/40 bg-teal-500/15 px-2.5 py-1.5 text-xs font-medium text-teal-100 hover:bg-teal-500/30" onClick={()=>openSceneInWorkspace(scene.id,true)} title="Open this scene in Shooting Mode with its own Reference Tracks & Scene Bin"><Clapperboard size={12}/>Shoot Scene</button>
-                <button type="button" className="inline-flex items-center gap-1 rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1.5 text-xs font-medium text-violet-100 hover:bg-violet-500/30" onClick={()=>openSceneInWorkspace(scene.id,false)} title="Open this scene in Video Editor"><Film size={12}/>Edit Scene</button>
-                <button type="button" className={button} disabled={(studio.savedSequences?.length||0)>=99} onClick={()=>{const prepared=linkedSeq?studio:openSceneSequence(studio,scene.id);const targetSeqId=sceneSequenceId(scene.id);void duplicateSequenceSession(targetSeqId,scene.title,'scene',prepared);}} title="Duplicate this scene & timeline as a new version"><Copy size={12}/>Duplicate</button>
-                <button type="button" className={button} onClick={()=>change({...studio,scenes:move(studio.scenes,scene.id,-1)})} aria-label="Move scene up"><ArrowUp size={12}/></button>
-                <button type="button" className={button} onClick={()=>change({...studio,scenes:move(studio.scenes,scene.id,1)})} aria-label="Move scene down"><ArrowDown size={12}/></button>
-                <button type="button" className="inline-flex items-center gap-1 rounded-lg bg-violet-600/20 px-2.5 py-1.5 text-xs font-medium text-violet-200 hover:bg-violet-600/35" onClick={()=>addShot(scene.id)}><Plus size={12}/>Shot</button>
-                <button type="button" className={button} onClick={()=>{if(window.confirm('Remove scene and its shots? Media and saved timeline clips are retained.'))change({...studio,scenes:studio.scenes.filter(s=>s.id!==scene.id),shots:studio.shots.filter(s=>s.sceneId!==scene.id)});}}>Remove</button>
+                <button type="button" className="inline-flex items-center gap-1 rounded-lg border border-teal-500/40 bg-teal-500/15 px-2.5 py-1.5 text-xs font-medium text-teal-100 hover:bg-teal-500/30" onClick={()=>openSceneInWorkspace(scene.id,true)} title={ui('Open this scene in Shooting Mode with its own Reference Tracks & Scene Bin')}><Clapperboard size={12}/>{ui('Shoot Scene')}</button>
+                <button type="button" className="inline-flex items-center gap-1 rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1.5 text-xs font-medium text-violet-100 hover:bg-violet-500/30" onClick={()=>openSceneInWorkspace(scene.id,false)} title={ui('Open this scene in Video Editor')}><Film size={12}/>{ui('Edit Scene')}</button>
+                <button type="button" className={button} disabled={(studio.savedSequences?.length||0)>=99} onClick={()=>{const prepared=linkedSeq?studio:openSceneSequence(studio,scene.id);const targetSeqId=sceneSequenceId(scene.id);void duplicateSequenceSession(targetSeqId,scene.title,'scene',prepared);}} title={ui('Duplicate this scene & timeline as a new version')}><Copy size={12}/>{ui('Duplicate')}</button>
+                <button type="button" className={button} onClick={()=>change({...studio,scenes:move(studio.scenes,scene.id,-1)})} aria-label={ui('Move scene up')}><ArrowUp size={12}/></button>
+                <button type="button" className={button} onClick={()=>change({...studio,scenes:move(studio.scenes,scene.id,1)})} aria-label={ui('Move scene down')}><ArrowDown size={12}/></button>
+                <button type="button" className="inline-flex items-center gap-1 rounded-lg bg-violet-600/20 px-2.5 py-1.5 text-xs font-medium text-violet-200 hover:bg-violet-600/35" onClick={()=>addShot(scene.id)}><Plus size={12}/>{ui('Shot')}</button>
+                <button type="button" className={button} onClick={()=>{if(window.confirm(ui('Remove scene and its shots? Media and saved timeline clips are retained.')))change({...studio,scenes:studio.scenes.filter(s=>s.id!==scene.id),shots:studio.shots.filter(s=>s.sceneId!==scene.id)});}}>{ui('Remove')}</button>
               </div>
-              <textarea aria-label="Scene notes" className="mt-1.5 w-full resize-none rounded-lg border border-neutral-800/70 bg-neutral-950/50 px-2.5 py-1.5 text-xs text-neutral-300 placeholder:text-neutral-600 focus:border-violet-500 focus:outline-none" rows={1} placeholder="Scene notes…" value={scene.notes} onChange={e=>change({...studio,scenes:studio.scenes.map(s=>s.id===scene.id?{...s,notes:e.target.value}:s)})}/>
+              <textarea aria-label={ui('Scene notes')} className="mt-1.5 w-full resize-none rounded-lg border border-neutral-800/70 bg-neutral-950/50 px-2.5 py-1.5 text-xs text-neutral-300 placeholder:text-neutral-600 focus:border-violet-500 focus:outline-none" rows={1} placeholder={ui('Scene notes…')} value={scene.notes} onChange={e=>change({...studio,scenes:studio.scenes.map(s=>s.id===scene.id?{...s,notes:e.target.value}:s)})}/>
               <div className={`mt-3 grid gap-3 ${shot?'sm:grid-cols-2 lg:grid-cols-3':'sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'}`}>
                 {sceneShots.map((s,idx)=>{
                   const a=assets.find(a=>a.id===(s.approvedAssetId||s.storyboardAssetId));
@@ -989,24 +1031,24 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
                   const takeCount=assets.filter(item=>item.generationLogId&&logs.some(l=>l.id===item.generationLogId&&l.productionShotId===s.id)).length;
                   return <article key={s.id} className={`group flex flex-col overflow-hidden rounded-xl border bg-neutral-950/80 transition-all ${selected===s.id?'border-violet-500 ring-1 ring-violet-500/50':'border-neutral-800 hover:border-neutral-600'}`}>
                     <div className="flex items-center gap-2 px-2.5 py-2">
-                      <SelectionToggle label={`Select ${s.title}`} checked={checked.includes(s.id)} onChange={next=>setChecked(next?[...checked,s.id]:checked.filter(id=>id!==s.id))}/>
+                      <SelectionToggle label={ui('Select {0}', s.title)} checked={checked.includes(s.id)} onChange={next=>setChecked(next?[...checked,s.id]:checked.filter(id=>id!==s.id))}/>
                       <button type="button" className="min-w-0 flex-1 truncate text-left text-xs font-semibold text-neutral-100" onClick={()=>setSelected(s.id)}>
                         <span className="mr-1.5 font-mono text-neutral-500">{String(idx+1).padStart(2,'0')}</span>
                         {s.title}
                       </button>
-                      <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium ${STATUS_BADGE[shotState]||STATUS_BADGE.Draft}`}>{shotState}</span>
+                      <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium ${STATUS_BADGE[shotState]||STATUS_BADGE.Draft}`}>{ui(shotState)}</span>
                     </div>
                     <button type="button" className="block w-full text-left" onClick={()=>setSelected(s.id)}>
-                      {a?<MediaThumbnail alt={a.name} url={a.url} type={a.kind} duration={a.metadata.duration} className="aspect-video w-full"/>:<div className="flex aspect-video items-center justify-center bg-neutral-900 text-xs text-neutral-500">Storyboard</div>}
+                      {a?<MediaThumbnail alt={a.name} url={a.url} type={a.kind} duration={a.metadata.duration} className="aspect-video w-full"/>:<div className="flex aspect-video items-center justify-center bg-neutral-900 text-xs text-neutral-500">{ui('Storyboard')}</div>}
                       <div className="px-2.5 pt-2">
-                        <p className="line-clamp-2 text-xs text-neutral-400">{s.action||'Add shot direction'}</p>
+                        <p className="line-clamp-2 text-xs text-neutral-400">{s.action||ui('Add shot direction')}</p>
                       </div>
                     </button>
                     <div className="mt-auto flex items-center justify-between gap-2 px-2.5 py-2 text-[11px] text-neutral-500">
-                      <span className="font-mono">{s.duration}s · {takeCount} take{takeCount===1?'':'s'}</span>
+                      <span className="font-mono">{s.duration}{ui('s ·')} {takeCount} {takeCount===1?ui('take'):ui('takes')}</span>
                       <div className="flex gap-1 opacity-75 group-hover:opacity-100">
-                        <button type="button" className="rounded border border-neutral-800 px-1.5 py-0.5 hover:bg-neutral-800 hover:text-white" aria-label={`Move ${s.title} up`} onClick={()=>change({...studio,shots:move(studio.shots,s.id,-1)})}>↑</button>
-                        <button type="button" className="rounded border border-neutral-800 px-1.5 py-0.5 hover:bg-neutral-800 hover:text-white" aria-label={`Move ${s.title} down`} onClick={()=>change({...studio,shots:move(studio.shots,s.id,1)})}>↓</button>
+                        <button type="button" className="rounded border border-neutral-800 px-1.5 py-0.5 hover:bg-neutral-800 hover:text-white" aria-label={ui('Move {0} up', s.title)} onClick={()=>change({...studio,shots:move(studio.shots,s.id,-1)})}>↑</button>
+                        <button type="button" className="rounded border border-neutral-800 px-1.5 py-0.5 hover:bg-neutral-800 hover:text-white" aria-label={ui('Move {0} down', s.title)} onClick={()=>change({...studio,shots:move(studio.shots,s.id,1)})}>↓</button>
                       </div>
                     </div>
                   </article>;
@@ -1014,7 +1056,7 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
               </div>
             </section>;
           })}
-          {!studio.scenes.length&&<p className="rounded-xl border border-dashed border-neutral-800 p-8 text-center text-sm text-neutral-400">Create a scene, then add shots. Library originals remain separate from Board edits.</p>}
+          {!studio.scenes.length&&<p className="rounded-xl border border-dashed border-neutral-800 p-8 text-center text-sm text-neutral-400">{ui('Create a scene, then add shots. Library originals remain separate from Board edits.')}</p>}
         </div>
 
         {/* Tabbed Shot Inspector with Sticky Generate Footer */}
@@ -1023,41 +1065,41 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
             {shotThumb?<MediaThumbnail url={shotThumb.url} type={shotThumb.kind} alt="" className="h-9 w-14 shrink-0 rounded object-cover"/>:<div className="h-9 w-14 shrink-0 rounded bg-neutral-950"/>}
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-semibold text-neutral-100">{shot.title}</p>
-              <span className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-medium ${STATUS_BADGE[state(shot)]||STATUS_BADGE.Draft}`}>{state(shot)}</span>
+              <span className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-medium ${STATUS_BADGE[state(shot)]||STATUS_BADGE.Draft}`}>{ui(state(shot))}</span>
             </div>
-            <button type="button" aria-label="Close shot inspector" onClick={()=>setSelected('')} className="rounded p-1 text-neutral-400 hover:bg-neutral-800 hover:text-white"><X size={15}/></button>
+            <button type="button" aria-label={ui('Close shot inspector')} onClick={()=>setSelected('')} className="rounded p-1 text-neutral-400 hover:bg-neutral-800 hover:text-white"><X size={15}/></button>
           </div>
 
-          <div role="tablist" aria-label="Shot inspector sections" className="grid grid-cols-3 border-b border-neutral-800 bg-neutral-950/60 p-1 text-xs">
-            {([['direction','Direction'],['references','References'],['takes',`Takes (${shotTakes.length})`]] as const).map(([key,label])=>(
-              <button key={key} type="button" role="tab" aria-selected={inspectorTab===key} onClick={()=>setInspectorTab(key)} className={`rounded-lg py-1.5 font-medium transition-colors ${inspectorTab===key?'bg-violet-600 text-white':'text-neutral-400 hover:text-neutral-100'}`}>{label}</button>
+          <div role="tablist" aria-label={ui('Shot inspector sections')} className="grid grid-cols-3 border-b border-neutral-800 bg-neutral-950/60 p-1 text-xs">
+            {([['direction','Direction'],['references','References'],['takes',ui('Takes ({0})',shotTakes.length)]] as const).map(([key,label])=>(
+              <button key={key} type="button" role="tab" aria-selected={inspectorTab===key} onClick={()=>setInspectorTab(key)} className={`rounded-lg py-1.5 font-medium transition-colors ${inspectorTab===key?'bg-violet-600 text-white':'text-neutral-400 hover:text-neutral-100'}`}>{ui(label)}</button>
             ))}
           </div>
 
           <div className="studio-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-3.5">
             {inspectorTab==='direction' && <>
-              <label className="block text-xs font-medium text-neutral-300">Shot title<input className={`${field} mt-1`} value={shot.title} onChange={e=>updateShot({title:e.target.value})}/></label>
-              {(['action','camera','lighting','dialogue'] as const).map(key=><label className="block text-xs font-medium capitalize text-neutral-300" key={key}>{key}<textarea rows={key==='action'?3:2} className={`${field} mt-1`} value={shot[key]} onChange={e=>updateShot({[key]:e.target.value})}/></label>)}
-              <label className="block text-xs font-medium text-neutral-300">Camera preset (prompt only)<select className={`${field} mt-1`} value="" onChange={e=>updateShot({camera:e.target.value})}><option value="">Choose preset…</option>{['Wide establishing shot, static camera','Close-up, shallow depth of field','Slow dolly in','Tracking shot','Over-the-shoulder shot'].map(v=><option key={v}>{v}</option>)}</select></label>
-              <label className="block text-xs font-medium text-neutral-300">Model<select className={`${field} mt-1`} value={model?.logicalId||''} onChange={e=>{const m=models.find(m=>m.logicalId===e.target.value)!;updateShot({modelId:m.id,category:m.category,settings:defaultsFor(m)});}}>{model&&!modelIsEnabled(model,disabledIds)&&<option value={model.logicalId} disabled>{model.name} (disabled)</option>}{!model&&<option value="" disabled>Choose an enabled model</option>}{models.map(m=><option key={m.logicalId} value={m.logicalId}>{m.name} · {m.category}</option>)}</select></label>
-              <details open className="rounded-lg border border-neutral-800 bg-neutral-950/40 p-2.5"><summary className="cursor-pointer text-xs font-semibold text-neutral-200">Parameters</summary><div className="mt-2 grid gap-2 sm:grid-cols-2">{model?.params?.filter(p=>p.type!=='file').map(p=><label className="text-xs text-neutral-300" key={p.key}>{p.name}{p.options?<select className={`${field} mt-1`} multiple={p.multiple} value={p.multiple?(Array.isArray(shot.settings[p.key])?shot.settings[p.key] as string[]:[]):String(shot.settings[p.key]??p.defaultValue??'')} onChange={e=>updateShot({settings:{...shot.settings,[p.key]:p.multiple?Array.from(e.target.selectedOptions,(o:HTMLOptionElement)=>p.options!.find(v=>String(v.value)===o.value)!.value):p.options!.find(o=>String(o.value)===e.target.value)!.value}})}>{p.options.map(o=><option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}</select>:p.type==='boolean'?<div className="mt-1"><ToggleSwitch label={p.name} checked={Boolean(shot.settings[p.key]??p.defaultValue)} onChange={next=>updateShot({settings:{...shot.settings,[p.key]:next}})}/></div>:<input className={`${field} mt-1`} type={['number','slider'].includes(p.type)?'number':'text'} min={p.min} max={p.max} step={p.step} value={String(shot.settings[p.key]??p.defaultValue??'')} onChange={e=>updateShot({settings:{...shot.settings,[p.key]:['number','slider'].includes(p.type)&&e.target.value!==''?Number(e.target.value):e.target.value}})}/>}</label>)}</div></details>
-              <details className="rounded-lg border border-neutral-800 bg-neutral-950/40 p-2.5"><summary className="cursor-pointer text-xs font-semibold text-neutral-200">Request JSON</summary><pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-neutral-400">{previewError||JSON.stringify(preview,null,2)}</pre><p className="mt-1 text-[11px] text-neutral-500">Local references are uploaded before submission. The saved take keeps final provider settings.</p></details>
+              <label className="block text-xs font-medium text-neutral-300">{ui('Shot title')}<input className={`${field} mt-1`} value={shot.title} onChange={e=>updateShot({title:e.target.value})}/></label>
+              {(['action','camera','lighting','dialogue'] as const).map(key=><label className="block text-xs font-medium capitalize text-neutral-300" key={key}>{ui(key)}<textarea rows={key==='action'?3:2} className={`${field} mt-1`} value={shot[key]} onChange={e=>updateShot({[key]:e.target.value})}/></label>)}
+              <label className="block text-xs font-medium text-neutral-300">{ui('Camera preset (prompt only)')}<select className={`${field} mt-1`} value="" onChange={e=>updateShot({camera:e.target.value})}><option value="">{ui('Choose preset…')}</option>{['Wide establishing shot, static camera','Close-up, shallow depth of field','Slow dolly in','Tracking shot','Over-the-shoulder shot'].map(v=><option key={v} value={v}>{ui(v)}</option>)}</select></label>
+              <label className="block text-xs font-medium text-neutral-300">{ui('Model')}<select className={`${field} mt-1`} value={model?.logicalId||''} onChange={e=>{const m=models.find(m=>m.logicalId===e.target.value)!;updateShot({modelId:m.id,category:m.category,settings:defaultsFor(m)});}}>{model&&!modelIsEnabled(model,disabledIds)&&<option value={model.logicalId} disabled>{model.name} {ui('(disabled)')}</option>}{!model&&<option value="" disabled>{ui('Choose an enabled model')}</option>}{models.map(m=><option key={m.logicalId} value={m.logicalId}>{m.name} · {m.category}</option>)}</select></label>
+              <details open className="rounded-lg border border-neutral-800 bg-neutral-950/40 p-2.5"><summary className="cursor-pointer text-xs font-semibold text-neutral-200">{ui('Parameters')}</summary><div className="mt-2 grid gap-2 sm:grid-cols-2">{model?.params?.filter(p=>p.type!=='file').map(p=><label className="text-xs text-neutral-300" key={p.key}>{ui(p.name)}{p.options?<select className={`${field} mt-1`} multiple={p.multiple} value={p.multiple?(Array.isArray(shot.settings[p.key])?shot.settings[p.key] as string[]:[]):String(shot.settings[p.key]??p.defaultValue??'')} onChange={e=>updateShot({settings:{...shot.settings,[p.key]:p.multiple?Array.from(e.target.selectedOptions,(o:HTMLOptionElement)=>p.options!.find(v=>String(v.value)===o.value)!.value):p.options!.find(o=>String(o.value)===e.target.value)!.value}})}>{p.options.map(o=><option key={String(o.value)} value={String(o.value)}>{ui(o.label)}</option>)}</select>:p.type==='boolean'?<div className="mt-1"><ToggleSwitch label={ui(p.name)} checked={Boolean(shot.settings[p.key]??p.defaultValue)} onChange={next=>updateShot({settings:{...shot.settings,[p.key]:next}})}/></div>:<input className={`${field} mt-1`} type={['number','slider'].includes(p.type)?'number':'text'} min={p.min} max={p.max} step={p.step} value={String(shot.settings[p.key]??p.defaultValue??'')} onChange={e=>updateShot({settings:{...shot.settings,[p.key]:['number','slider'].includes(p.type)&&e.target.value!==''?Number(e.target.value):e.target.value}})}/>}</label>)}</div></details>
+              <details className="rounded-lg border border-neutral-800 bg-neutral-950/40 p-2.5"><summary className="cursor-pointer text-xs font-semibold text-neutral-200">{ui('Request JSON')}</summary><pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-neutral-400">{previewError||JSON.stringify(preview,null,2)}</pre><p className="mt-1 text-[11px] text-neutral-500">{ui('Local references are uploaded before submission. The saved take keeps final provider settings.')}</p></details>
             </>}
 
             {inspectorTab==='references' && <>
               <div className="flex items-center justify-between rounded-lg border border-neutral-800 bg-neutral-950/50 px-3 py-2 text-xs">
-                <span className="text-neutral-200">Use project references</span>
-                <ToggleSwitch label="Use project references" checked={shot.inheritReferences!==false} onChange={inheritReferences=>updateShot({inheritReferences})}/>
+                <span className="text-neutral-200">{ui('Use project references')}</span>
+                <ToggleSwitch label={ui('Use project references')} checked={shot.inheritReferences!==false} onChange={inheritReferences=>updateShot({inheritReferences})}/>
               </div>
               <div>
-                <h4 className="mb-1.5 text-xs font-medium text-neutral-400">Reference sheets</h4>
+                <h4 className="mb-1.5 text-xs font-medium text-neutral-400">{ui('Reference sheets')}</h4>
                 {sheetPicker(shot.referenceSheetIds||[],ids=>updateShot({referenceSheetIds:ids}))}
               </div>
               <div>
-                <h4 className="mb-1.5 text-xs font-medium text-neutral-400">Individual references</h4>
+                <h4 className="mb-1.5 text-xs font-medium text-neutral-400">{ui('Individual references')}</h4>
                 {referencePicker(shot.referenceAssetIds,ids=>updateShot({referenceAssetIds:ids}))}
               </div>
-              <label className="block text-xs font-medium text-neutral-300">Storyboard still<select className={`${field} mt-1`} value={shot.storyboardAssetId||''} onChange={e=>updateShot({storyboardAssetId:e.target.value||undefined})}><option value="">None</option>{assets.filter(a=>a.kind==='image').map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+              <label className="block text-xs font-medium text-neutral-300">{ui('Storyboard still')}<select className={`${field} mt-1`} value={shot.storyboardAssetId||''} onChange={e=>updateShot({storyboardAssetId:e.target.value||undefined})}><option value="">{ui('None')}</option>{assets.filter(a=>a.kind==='image').map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
             </>}
 
             {inspectorTab==='takes' && <>
@@ -1065,23 +1107,23 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
                 {shotTakes.map(a=><article key={a.id} className={`space-y-2 rounded-xl border p-2.5 ${shot.approvedAssetId===a.id?'border-emerald-500/60 bg-emerald-500/5':'border-neutral-800 bg-neutral-950/60'}`}>
                   {a.kind==='image'?<img alt={a.name} src={a.url} className="max-h-40 w-full rounded object-contain bg-black"/>:a.kind==='video'?<video src={a.url} controls className="max-h-44 w-full rounded bg-black"/>:<audio src={a.url} controls className="w-full"/>}
                   <p className="truncate text-xs font-medium text-neutral-200">{a.name}</p>
-                  <label className="block text-[11px] text-neutral-400">Take notes<textarea className={`${field} mt-1 text-xs`} rows={2} value={shot.takeNotes?.[a.id]||""} onChange={e=>updateShot({takeNotes:Object.fromEntries(Object.entries({...shot.takeNotes,[a.id]:String(e.target.value)}).filter(([,v])=>v)) as Record<string,string>})}/></label>
-                  <details className="text-[11px] text-neutral-400"><summary className="cursor-pointer">Prompt / settings</summary><pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-all font-mono">{JSON.stringify(logs.find(l=>l.id===a.generationLogId)?.settingsSnapshot,null,2)}</pre></details>
-                  <button type="button" className={`w-full rounded-lg px-3 py-1.5 text-xs font-medium ${shot.approvedAssetId===a.id?'bg-emerald-600 text-white':'border border-neutral-700 bg-neutral-900 text-neutral-200 hover:bg-neutral-800'}`} onClick={()=>updateShot({approvedAssetId:a.id})}>{shot.approvedAssetId===a.id?'Approved':'Approve take'}</button>
+                  <label className="block text-[11px] text-neutral-400">{ui('Take notes')}<textarea className={`${field} mt-1 text-xs`} rows={2} value={shot.takeNotes?.[a.id]||""} onChange={e=>updateShot({takeNotes:Object.fromEntries(Object.entries({...shot.takeNotes,[a.id]:String(e.target.value)}).filter(([,v])=>v)) as Record<string,string>})}/></label>
+                  <details className="text-[11px] text-neutral-400"><summary className="cursor-pointer">{ui('Prompt / settings')}</summary><pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-all font-mono">{JSON.stringify(logs.find(l=>l.id===a.generationLogId)?.settingsSnapshot,null,2)}</pre></details>
+                  <button type="button" className={`w-full rounded-lg px-3 py-1.5 text-xs font-medium ${shot.approvedAssetId===a.id?'bg-emerald-600 text-white':'border border-neutral-700 bg-neutral-900 text-neutral-200 hover:bg-neutral-800'}`} onClick={()=>updateShot({approvedAssetId:a.id})}>{shot.approvedAssetId===a.id?ui('Approved'):ui('Approve take')}</button>
                 </article>)}
                 {logs.filter(l=>l.productionShotId===shot.id&&l.status!=='success').map(l=><p className="rounded-lg border border-neutral-800 bg-neutral-950/60 p-2 text-xs text-neutral-300" key={l.id}>{l.status}: {l.error||l.modelName}</p>)}
-                {!shotTakes.length&&<p className="rounded-lg border border-dashed border-neutral-800 p-4 text-center text-xs text-neutral-500">No generated takes for this shot yet.</p>}
-                <label className="block text-xs text-neutral-300">Assign existing library take<select className={`${field} mt-1`} value={shot.approvedAssetId||''} onChange={e=>updateShot({approvedAssetId:e.target.value||undefined})}><option value="">Not approved</option>{assets.filter(a=>a.kind!=='audio').map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+                {!shotTakes.length&&<p className="rounded-lg border border-dashed border-neutral-800 p-4 text-center text-xs text-neutral-500">{ui('No generated takes for this shot yet.')}</p>}
+                <label className="block text-xs text-neutral-300">{ui('Assign existing library take')}<select className={`${field} mt-1`} value={shot.approvedAssetId||''} onChange={e=>updateShot({approvedAssetId:e.target.value||undefined})}><option value="">{ui('Not approved')}</option>{assets.filter(a=>a.kind!=='audio').map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
               </div>
-              <button type="button" className="w-full rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-300 hover:bg-red-500/20" onClick={()=>{if(window.confirm('Remove this shot? Takes and saved sequence clips remain in Library.')){change({...studio,shots:studio.shots.filter(s=>s.id!==shot.id)});setSelected('');}}}>Remove shot</button>
+              <button type="button" className="w-full rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-300 hover:bg-red-500/20" onClick={()=>{if(window.confirm(ui('Remove this shot? Takes and saved sequence clips remain in Library.'))){change({...studio,shots:studio.shots.filter(s=>s.id!==shot.id)});setSelected('');}}}>{ui('Remove shot')}</button>
             </>}
           </div>
 
           <div className="border-t border-neutral-800 bg-neutral-900/90 p-3">
-            {previewError&&<p className="mb-2 text-xs text-amber-300">{previewError}</p>}
+            {previewError&&<p className="mb-2 text-xs text-amber-300">{ui(previewError)}</p>}
             <button type="button" className="flex w-full items-center justify-center gap-2 rounded-lg bg-violet-600 px-3 py-2 text-xs font-semibold text-white hover:bg-violet-500 disabled:opacity-40" disabled={!!previewError} onClick={()=>void act(()=>generate([shot.id]))}>
               <Sparkles size={13}/>
-              Generate take · {preview?(()=>{const c=estimateCost(model!,model!.mappings[0].provider,preview.input,preview.sourceType,preview.sourceDuration);return c.credits?`${c.credits} cr`:c.usd!==null?`~$${c.usd.toFixed(3)}`:'Price unknown';})():'Unavailable'}
+              {ui('Generate take ·')} {preview?(()=>{const c=estimateCost(model!,model!.mappings[0].provider,preview.input,preview.sourceType,preview.sourceDuration);return c.credits?`${c.credits} cr`:c.usd!==null?`~$${c.usd.toFixed(3)}`:'Price unknown';})():ui('Unavailable')}
             </button>
           </div>
         </aside>}
@@ -1098,14 +1140,14 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
     </fieldset>}
 
     {assembleModalOpen && (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-label="Assemble Master Cut">
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-label={ui('Assemble Master Cut')}>
         <div className="w-full max-w-lg space-y-4 rounded-2xl border border-neutral-700 bg-neutral-900 p-5 shadow-2xl">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h3 className="flex items-center gap-2 text-base font-semibold text-white"><Layers size={16} className="text-amber-300"/>Assemble Master Cut</h3>
-              <p className="mt-0.5 text-xs text-neutral-400">Combine your individual scene timelines in order into one Master Cut. Individual scenes remain intact.</p>
+              <h3 className="flex items-center gap-2 text-base font-semibold text-white"><Layers size={16} className="text-amber-300"/>{ui('Assemble Master Cut')}</h3>
+              <p className="mt-0.5 text-xs text-neutral-400">{ui('Combine your individual scene timelines in order into one Master Cut. Individual scenes remain intact.')}</p>
             </div>
-            <button type="button" onClick={()=>setAssembleModalOpen(false)} aria-label="Close assemble modal" className="rounded-lg p-1.5 text-neutral-400 hover:bg-neutral-800 hover:text-white"><X size={16}/></button>
+            <button type="button" onClick={()=>setAssembleModalOpen(false)} aria-label={ui('Close assemble modal')} className="rounded-lg p-1.5 text-neutral-400 hover:bg-neutral-800 hover:text-white"><X size={16}/></button>
           </div>
           <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
             {(() => {
@@ -1125,19 +1167,19 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
                       onClick={() => setAssembleOrder(prev => included ? prev.filter(id => id !== entry.id) : [...prev, entry.id])}
                       className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${included ? 'border-amber-400 bg-amber-500 text-neutral-950' : 'border-neutral-700 bg-neutral-900 text-neutral-300 hover:bg-neutral-800'}`}
                     >
-                      {included ? `#${idx + 1} Included` : 'Include'}
+                      {included ? ui('#{0} Included', idx + 1) : ui('Include')}
                     </button>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
-                        <span className={`rounded px-1 py-0.5 text-[9px] font-bold uppercase ${entry.kind === 'scene' ? 'bg-teal-500/20 text-teal-200' : 'bg-neutral-800 text-neutral-400'}`}>{entry.kind === 'scene' ? 'Scene' : 'Edit'}</span>
+                        <span className={`rounded px-1 py-0.5 text-[9px] font-bold uppercase ${entry.kind === 'scene' ? 'bg-teal-500/20 text-teal-200' : 'bg-neutral-800 text-neutral-400'}`}>{entry.kind === 'scene' ? ui('Scene') : ui('Edit')}</span>
                         <span className="truncate font-medium text-neutral-100">{entry.name}</span>
                       </div>
-                      <p className="mt-0.5 font-mono text-[10px] text-neutral-400">{entry.clipCount} clip(s) · {entry.durationSec.toFixed(1)}s</p>
+                      <p className="mt-0.5 font-mono text-[10px] text-neutral-400">{entry.clipCount} {ui('clip(s) ·')} {entry.durationSec.toFixed(1)}{ui('s')}</p>
                     </div>
                     {included && (
                       <div className="flex items-center gap-1">
-                        <button type="button" disabled={idx === 0} aria-label={`Move ${entry.name} up`} onClick={() => setAssembleOrder(prev => { const n = [...prev]; [n[idx - 1], n[idx]] = [n[idx], n[idx - 1]]; return n; })} className={button}><ArrowUp size={12}/></button>
-                        <button type="button" disabled={idx === assembleOrder.length - 1} aria-label={`Move ${entry.name} down`} onClick={() => setAssembleOrder(prev => { const n = [...prev]; [n[idx + 1], n[idx]] = [n[idx], n[idx + 1]]; return n; })} className={button}><ArrowDown size={12}/></button>
+                        <button type="button" disabled={idx === 0} aria-label={ui('Move {0} up', entry.name)} onClick={() => setAssembleOrder(prev => { const n = [...prev]; [n[idx - 1], n[idx]] = [n[idx], n[idx - 1]]; return n; })} className={button}><ArrowUp size={12}/></button>
+                        <button type="button" disabled={idx === assembleOrder.length - 1} aria-label={ui('Move {0} down', entry.name)} onClick={() => setAssembleOrder(prev => { const n = [...prev]; [n[idx + 1], n[idx]] = [n[idx], n[idx + 1]]; return n; })} className={button}><ArrowDown size={12}/></button>
                       </div>
                     )}
                   </div>
@@ -1147,12 +1189,12 @@ export function ProductionStudio({projectId,logs,onGenerate,onHistoryChanged,edi
           </div>
           <div className="flex items-center justify-between gap-2 border-t border-neutral-800 pt-3">
             <span className="font-mono text-xs text-neutral-300">
-              {assembleOrder.length} selected · Total {allSequences.filter(e => assembleOrder.includes(e.id)).reduce((sum, e) => sum + e.durationSec, 0).toFixed(1)}s
+              {assembleOrder.length} {ui('selected · Total')} {allSequences.filter(e => assembleOrder.includes(e.id)).reduce((sum, e) => sum + e.durationSec, 0).toFixed(1)}{ui('s')}
             </span>
             <div className="flex items-center gap-2">
-              <button type="button" className={button} onClick={()=>setAssembleModalOpen(false)}>Cancel</button>
+              <button type="button" className={button} onClick={()=>setAssembleModalOpen(false)}>{ui('Cancel')}</button>
               <button type="button" disabled={!assembleOrder.length} onClick={runAssembleMaster} className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-semibold text-neutral-950 hover:bg-amber-400 disabled:opacity-40">
-                <Layers size={13}/>Assemble into Master Cut
+                <Layers size={13}/>{ui('Assemble into Master Cut')}
               </button>
             </div>
           </div>

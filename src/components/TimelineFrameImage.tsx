@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import React, { useEffect, useState } from 'react';
 import { browserFrame } from '../models/browserFrame';
 import { hasTile, nearbyTile, rememberTile, scheduleTile } from '../models/filmstripQueue';
@@ -69,7 +70,7 @@ export function TimelineFrameImage({
       )}
       {!loadedSrc && (
         <span className="absolute inset-0 flex items-center justify-center text-[9px] text-neutral-500">
-          {failed ? 'Unavailable' : '…'}
+          {failed ? ui('Unavailable') : '…'}
         </span>
       )}
       {src && (

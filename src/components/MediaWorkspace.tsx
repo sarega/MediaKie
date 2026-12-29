@@ -1,3 +1,4 @@
+import {ui,uiDate} from '../i18n';
 import {MusicScoreResult} from './MusicScoreResult';
 import {VoiceModelSelect} from './VoiceControls';
 import {isScoreModel} from '../models/music';
@@ -471,7 +472,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
       }
       const maxMB=pv7?(kind==='image'&&selectedModel.id.endsWith('/reference-to-video')?10:pixverse7Media[kind].maxMB):happyWanMedia[kind].maxMB;
       if (param.multiple && (selectedModel.id==='pixverse-v7/image-to-video'?0:valuesAsArray(paramValues[param.key]).length)+files.length > (param.maxFiles ?? Infinity))
-        throw new Error(`${param.name} can contain at most ${param.maxFiles} files. Remove files or select a smaller batch.`);
+        throw new Error(`${ui(param.name)} can contain at most ${param.maxFiles} files. Remove files or select a smaller batch.`);
       const blobs = await Promise.all(files.map(async file => {
         const format = pv7?pixverse7FileType(kind,file.type,file.name):happyWanFileType(kind,file.type,file.name);
         if (!format) throw new Error(`${file.name} is not a supported ${kind} format.`);
@@ -498,7 +499,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
       for (const item of urls) if (!['http:','https:'].includes(new URL(item).protocol)) throw new Error();
       const unique = new Set([...valuesAsArray(paramValues[param.key]),...urls]);
       if (unique.size > (param.maxFiles ?? Infinity)) {
-        setReferenceError(`${param.name} can contain at most ${param.maxFiles} files.`);
+        setReferenceError(`${ui(param.name)} can contain at most ${param.maxFiles} files.`);
         return;
       }
       appendParamFiles(param,urls);
@@ -510,10 +511,10 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     const media = param.accept?.match(/^(image|video|audio)\//)?.[1];
     if (!media) return null;
     const label = media === 'image' ? 'Library / Video frame' : 'Choose from Library';
-    return <button type="button" aria-label={`Choose ${param.name} from Library`}
+    return <button type="button" aria-label={ui('Choose {0} from Library', ui(param.name))}
       className="rounded-lg border border-violet-500/40 px-3 py-2 text-xs text-violet-200 hover:bg-violet-500/10"
       disabled={selectedModel.id!=='pixverse-v7/image-to-video'&&!!param.multiple && valuesAsArray(paramValues[param.key]).length >= (param.maxFiles ?? Infinity)}
-      onClick={() => setLibraryPicker(param)}>{label}</button>;
+      onClick={() => setLibraryPicker(param)}>{ui(label)}</button>;
   };
 
   const removeParamFile = (param: ModelParamConfig, index: number) => {
@@ -681,8 +682,8 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
       return (
         <div className="flex flex-col items-center justify-center h-full text-indigo-400">
           <Loader2 className="w-10 h-10 animate-spin mb-4" />
-          <p className="font-medium">{latestLog?.normalizedStatus==='queued'?'Queued — waiting for an available slot':latestLog?.normalizedStatus==='preparing'?'Saving reference…':latestLog?.normalizedStatus==='uploading'?'Uploading reference to Kie…':latestLog?.normalizedStatus==='submitting'?'Submitting task…':latestLog?.normalizedStatus==='saving-archive'?'Saving 3D model ZIP…':'Creating your media…'}</p>
-          <p className="text-xs text-neutral-500 mt-2">Using {latestLog?.modelName}</p>{latestLog?.providerTaskId&&<p className="text-xs break-all text-neutral-500">Kie task: {latestLog.providerTaskId}</p>}
+          <p className="font-medium">{latestLog?.normalizedStatus==='queued'?ui('Queued — waiting for an available slot'):latestLog?.normalizedStatus==='preparing'?ui('Saving reference…'):latestLog?.normalizedStatus==='uploading'?ui('Uploading reference to Kie…'):latestLog?.normalizedStatus==='submitting'?ui('Submitting task…'):latestLog?.normalizedStatus==='saving-archive'?ui('Saving 3D model ZIP…'):ui('Creating your media…')}</p>
+          <p className="text-xs text-neutral-500 mt-2">{ui('Using')} {latestLog?.modelName}</p>{latestLog?.providerTaskId&&<p className="text-xs break-all text-neutral-500">{ui('Kie task:')} {latestLog.providerTaskId}</p>}
         </div>
       );
     }
@@ -695,7 +696,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
           <div className={`grid gap-6 items-center justify-center ${urls.length > 1 ? 'min-h-full grid-cols-1 md:grid-cols-2 lg:grid-cols-3' : 'h-full min-h-0 grid-cols-1 grid-rows-1'}`}>
             {urls.map((url, idx) => (
               <div key={idx} className={cn('relative group/item flex flex-col items-center justify-center gap-2', urls.length === 1 && 'h-full min-h-0')}>
-                {latestLog.type==='archive'?<Seed3dPreview url={url} format={latestLog.settingsSnapshot?.file_format} storageError={latestLog.resultStorageError}/>:latestLog.type === 'audio' ? <div className="w-full space-y-2">{selectedModel.musicWorkflow==='text-to-music'&&<p className="text-xs text-neutral-400">{url.match(/\.(mp3|wav|flac|aac|ogg|m4a)(?:$|[?#])/i)?.[1]?.toUpperCase()||'Audio format'}</p>}<audio controls src={url} className="w-full"/></div> : latestLog.type === 'video' ? (
+                {latestLog.type==='archive'?<Seed3dPreview url={url} format={latestLog.settingsSnapshot?.file_format} storageError={latestLog.resultStorageError}/>:latestLog.type === 'audio' ? <div className="w-full space-y-2">{selectedModel.musicWorkflow==='text-to-music'&&<p className="text-xs text-neutral-400">{url.match(/\.(mp3|wav|flac|aac|ogg|m4a)(?:$|[?#])/i)?.[1]?.toUpperCase()||ui('Audio format')}</p>}<audio controls src={url} className="w-full"/></div> : latestLog.type === 'video' ? (
                   <video 
                     src={url} 
                     className={cn('max-w-full rounded-lg shadow-2xl ring-1 ring-white/10 object-contain', urls.length === 1 ? 'flex-1 w-full min-h-0 max-h-full' : 'max-h-[65vh]')}
@@ -707,30 +708,30 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                 ) : (
                   <img 
                     src={url} 
-                    alt="Generated Result" 
+                    alt={ui('Generated Result')}
                     className={cn('max-w-full rounded-lg shadow-2xl ring-1 ring-white/10 object-contain', urls.length === 1 ? 'flex-1 min-h-0 max-h-full w-full' : 'max-h-[65vh]')}
                   />
                 )}
                 
                 <div className="order-first flex w-full shrink-0 flex-wrap items-center justify-end gap-1.5">
-                  {onRemix&&(latestLog.type==='image'||latestLog.type==='video')&&<><button type="button" className="rounded-lg bg-violet-600 px-3 py-2 text-xs text-white" onClick={e=>onRemix(latestLog,url,latestLog.type==='image'?'image':'first',e.currentTarget.parentElement?.parentElement?.querySelector('video'))}>{latestLog.type==='image'?'Remix Image':'Remix Video · Start frame'}</button>{latestLog.type==='video'&&<button type="button" className="rounded-lg bg-violet-500/20 px-3 py-2 text-xs text-violet-200" onClick={e=>onRemix(latestLog,url,'reference',e.currentTarget.parentElement?.parentElement?.querySelector('video'))}>Remix Video · Reference</button>}</>}
-                  {onTranscribeMusic&&selectedModel.musicWorkflow==='text-to-music'&&latestLog.type==='audio'&&<button type="button" className="rounded-lg bg-violet-500/20 px-3 py-2 text-xs text-violet-200" onClick={()=>onTranscribeMusic(url)}>Transcribe to score</button>}
-                  {onRegenerate&&<button type="button" className="rounded-lg bg-neutral-800 px-3 py-2 text-xs" onClick={()=>onRegenerate(latestLog)}>Regenerate</button>}
+                  {onRemix&&(latestLog.type==='image'||latestLog.type==='video')&&<><button type="button" className="rounded-lg bg-violet-600 px-3 py-2 text-xs text-white" onClick={e=>onRemix(latestLog,url,latestLog.type==='image'?'image':'first',e.currentTarget.parentElement?.parentElement?.querySelector('video'))}>{latestLog.type==='image'?ui('Remix Image'):ui('Remix Video · Start frame')}</button>{latestLog.type==='video'&&<button type="button" className="rounded-lg bg-violet-500/20 px-3 py-2 text-xs text-violet-200" onClick={e=>onRemix(latestLog,url,'reference',e.currentTarget.parentElement?.parentElement?.querySelector('video'))}>{ui('Remix Video · Reference')}</button>}</>}
+                  {onTranscribeMusic&&selectedModel.musicWorkflow==='text-to-music'&&latestLog.type==='audio'&&<button type="button" className="rounded-lg bg-violet-500/20 px-3 py-2 text-xs text-violet-200" onClick={()=>onTranscribeMusic(url)}>{ui('Transcribe to score')}</button>}
+                  {onRegenerate&&<button type="button" className="rounded-lg bg-neutral-800 px-3 py-2 text-xs" onClick={()=>onRegenerate(latestLog)}>{ui('Regenerate')}</button>}
                   {['image','video'].includes(latestLog.type)&&<button type="button" className="rounded-lg border border-violet-400/40 bg-neutral-900/90 px-3 py-2 text-xs text-violet-200 shadow" onClick={event => {
                     if (latestLog.type === 'video') {
                       const video = event.currentTarget.parentElement?.parentElement?.querySelector('video');
                       video?.pause();
                       onUseVideoFrame(url, video?.currentTime || 0);
                     } else onUseImage(url);
-                  }}>{latestLog.type === 'video' ? 'Use video frame…' : 'Send image…'}</button>}
-                  {latestLog.lastFrameUrl&&<a className="rounded-lg border border-neutral-700 px-2 py-2 text-xs" href={`/api/download?url=${encodeURIComponent(latestLog.lastFrameUrl)}&filename=last-frame.jpg`}>Download last frame</a>}
+                  }}>{latestLog.type === 'video' ? ui('Use video frame…') : ui('Send image…')}</button>}
+                  {latestLog.lastFrameUrl&&<a className="rounded-lg border border-neutral-700 px-2 py-2 text-xs" href={`/api/download?url=${encodeURIComponent(latestLog.lastFrameUrl)}&filename=last-frame.jpg`}>{ui('Download last frame')}</a>}
                   {onRevealFile && isLocalLibraryUrl(url) && (
                     <button
                       type="button"
                       onClick={() => onRevealFile(url)}
                       className="flex items-center gap-2 rounded-lg border border-white/10 bg-neutral-900/90 p-2 text-white shadow backdrop-blur transition-colors hover:bg-neutral-800"
-                      title="Reveal file in Finder"
-                      aria-label="Reveal file in Finder"
+                      title={ui('Reveal file in Finder')}
+                      aria-label={ui('Reveal file in Finder')}
                     >
                       <FolderOpen className="h-4 w-4" />
                     </button>
@@ -739,10 +740,10 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                     type="button"
                     onClick={() => downloadMedia(url, `generated-${latestLog.type}-${Date.now()}-${idx}`)}
                     className="flex items-center gap-2 rounded-lg border border-white/10 bg-neutral-900/90 p-2 text-white shadow backdrop-blur transition-colors hover:bg-neutral-800"
-                    title="Download"
-                    aria-label="Download"
+                    title={ui('Download')}
+                    aria-label={ui('Download')}
                   >
-                    <Download className="w-4 h-4" />{urls.length===1&&<span className="text-xs">Download</span>}
+                    <Download className="w-4 h-4" />{urls.length===1&&<span className="text-xs">{ui('Download')}</span>}
                   </button>
                 </div>
               </div>
@@ -757,12 +758,12 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
       let result:any;try{result=JSON.parse(latestLog.textResult||'').resultObject;}catch{/* display raw result */}
       const score=latestLog.modelId.startsWith('ace-'),value=score?result?.abc:result?.text;
       const downloads=score?[['Full MIDI',result?.full_mid_url,'full.mid'],['Melody MIDI',result?.melody_mid_url,'melody.mid']]:[['Full transcript JSON',result?.url,'transcript.json']];
-      return <section className="space-y-3 overflow-auto p-4"><h2 className="font-medium">{score?'Transcribed ABC score':'Transcription'}</h2>
+      return <section className="space-y-3 overflow-auto p-4"><h2 className="font-medium">{score?ui('Transcribed ABC score'):ui('Transcription')}</h2>
         <pre className="whitespace-pre-wrap break-words rounded-lg border border-neutral-700 bg-neutral-950 p-3 text-sm">{value||latestLog.textResult}</pre>
-        <div className="flex flex-wrap gap-3"><button className="rounded-lg border border-neutral-700 px-3 py-2 text-xs" onClick={()=>navigator.clipboard?.writeText(value||latestLog.textResult||'')}>Copy {score?'ABC':'text'}</button>
-          {typeof value==='string'&&<button className="rounded-lg border border-neutral-700 px-3 py-2 text-xs" onClick={()=>{const u=URL.createObjectURL(new Blob([value],{type:'text/plain'}));const a=document.createElement('a');a.href=u;a.download=score?'score.abc':'transcript.txt';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}}>Download {score?'ABC':'text'}</button>}
-          {downloads.filter(x=>typeof x[1]==='string'&&/^https?:\/\//i.test(x[1])).map(([label,url,name])=><a key={label} className="rounded-lg border border-neutral-700 px-3 py-2 text-xs" href={'/api/download?url='+encodeURIComponent(url)+'&filename='+name}>{label}</a>)}
-        </div><p className="text-xs text-neutral-400">Download provider files before their temporary links expire.</p>
+        <div className="flex flex-wrap gap-3"><button className="rounded-lg border border-neutral-700 px-3 py-2 text-xs" onClick={()=>navigator.clipboard?.writeText(value||latestLog.textResult||'')}>{ui('Copy')} {score?'ABC':ui('text')}</button>
+          {typeof value==='string'&&<button className="rounded-lg border border-neutral-700 px-3 py-2 text-xs" onClick={()=>{const u=URL.createObjectURL(new Blob([value],{type:'text/plain'}));const a=document.createElement('a');a.href=u;a.download=score?'score.abc':'transcript.txt';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}}>{ui('Download')} {score?'ABC':ui('text')}</button>}
+          {downloads.filter(x=>typeof x[1]==='string'&&/^https?:\/\//i.test(x[1])).map(([label,url,name])=><a key={label} className="rounded-lg border border-neutral-700 px-3 py-2 text-xs" href={'/api/download?url='+encodeURIComponent(url)+'&filename='+name}>{ui(label)}</a>)}
+        </div><p className="text-xs text-neutral-400">{ui('Download provider files before their temporary links expire.')}</p>
       </section>;
     }
     if (showTextOutput) {
@@ -774,25 +775,25 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
         } catch { /* Keep the raw provider result visible. */ }
       }
       if (segments.length) return <section className="space-y-3 overflow-auto p-4">
-        <h2 className="font-semibold">Choose a segment to edit</h2>
+        <h2 className="font-semibold">{ui('Choose a segment to edit')}</h2>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{segments.map(segment => <button key={segment.index}
           className="rounded border border-neutral-700 p-2" onClick={() => {
             const taskId = latestLog.settingsSnapshot?.task_id || latestLog.providerTaskId;
             if (taskId) onEditSegment?.(taskId,segment.index);
           }}><img src={segment.maskUrl} alt="" className="aspect-square w-full object-contain"/>
-          <span>{segment.name || 'Segment '+segment.index}</span></button>)}</div>
+          <span>{segment.name || ui('Segment') + ' '+segment.index}</span></button>)}</div>
       </section>;
       return (
         <div className="flex h-full items-center justify-center p-8">
           <div className="w-full max-w-2xl rounded-lg border border-neutral-800 bg-neutral-950/80 p-5 shadow-2xl">
             <div className="mb-3 flex items-center justify-between gap-3">
-              <p className="text-sm font-medium text-neutral-200">Generated result</p>
+              <p className="text-sm font-medium text-neutral-200">{ui('Generated result')}</p>
               <button
                 onClick={() => navigator.clipboard?.writeText(latestLog.textResult || '')}
                 className="flex items-center gap-2 rounded-md border border-neutral-800 px-3 py-1.5 text-xs text-neutral-400 transition hover:bg-neutral-800 hover:text-neutral-100"
               >
                 <Copy className="h-3.5 w-3.5" />
-                Copy
+                {ui('Copy')}
               </button>
             </div>
             <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded-md bg-neutral-900 p-4 font-mono text-sm text-neutral-100">
@@ -807,9 +808,9 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
       return (
         <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
           <AlertCircle className="h-10 w-10 text-amber-400" />
-          <p className="font-medium text-neutral-200">{latestLog.normalizedStatus === 'stalled' ? 'Generation stalled' : latestLog.normalizedStatus === 'canceled' ? 'Tracking stopped' : 'Generation failed'}</p>
-          <p className="max-w-md text-sm text-neutral-500">{latestLog.error || 'The provider did not return a result.'}</p>
-          {latestLog.pollingState === 'timed-out' && <button onClick={onOpenActivityPane} className="rounded-lg bg-violet-500/15 px-4 py-2 text-sm text-violet-200 hover:bg-violet-500/25">Open Activity to check or stop</button>}
+          <p className="font-medium text-neutral-200">{latestLog.normalizedStatus === 'stalled' ? ui('Generation stalled') : latestLog.normalizedStatus === 'canceled' ? ui('Tracking stopped') : ui('Generation failed')}</p>
+          <p className="max-w-md text-sm text-neutral-500">{latestLog.error || ui('The provider did not return a result.')}</p>
+          {latestLog.pollingState === 'timed-out' && <button onClick={onOpenActivityPane} className="rounded-lg bg-violet-500/15 px-4 py-2 text-sm text-violet-200 hover:bg-violet-500/25">{ui('Open Activity to check or stop')}</button>}
         </div>
       );
     }
@@ -817,7 +818,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     return (
       <div className="flex flex-col items-center justify-center h-full text-neutral-400 space-y-4 p-4 text-center">
         <Sparkles className="w-12 h-12 text-violet-400/60" />
-        <p className="text-sm tracking-wide">Ready to create</p><p className="text-xs text-neutral-500">{isScoreModel(selectedModel.id)?'Attach a recording to transcribe its score and MIDI.':selectedModel.musicWorkflow==='text-to-music'?'Describe a song, optionally add lyrics or ABC notation.':'Start with a prompt. Your results stay in this workspace.'}</p>
+        <p className="text-sm tracking-wide">{ui('Ready to create')}</p><p className="text-xs text-neutral-500">{isScoreModel(selectedModel.id)?ui('Attach a recording to transcribe its score and MIDI.'):selectedModel.musicWorkflow==='text-to-music'?ui('Describe a song, optionally add lyrics or ABC notation.'):ui('Start with a prompt. Your results stay in this workspace.')}</p>
       </div>
     );
   };
@@ -851,8 +852,8 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                 type="button"
                 onClick={onOpenModelPane}
                 className="grid h-8 w-8 place-items-center rounded-md text-neutral-500 transition hover:bg-neutral-800 hover:text-neutral-100"
-                title="Open model pane"
-                aria-label="Open model pane"
+                title={ui('Open model pane')}
+                aria-label={ui('Open model pane')}
               >
                 <PanelLeftOpen className="h-4 w-4" />
               </button>
@@ -860,8 +861,8 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                 type="button"
                 onClick={onOpenActivityPane}
                 className="grid h-8 w-8 place-items-center rounded-md text-neutral-500 transition hover:bg-neutral-800 hover:text-neutral-100"
-                title="Open activity pane"
-                aria-label="Open activity pane"
+                title={ui('Open activity pane')}
+                aria-label={ui('Open activity pane')}
               >
                 <PanelRightOpen className="h-4 w-4" />
               </button>
@@ -869,7 +870,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
           )}
           <div className="min-w-0">
           <h2 className="max-w-[48vw] truncate text-sm sm:text-base font-semibold tracking-tight text-neutral-100 sm:max-w-none">
-            {showControls?(sectionForModel(selectedModel)==='music'?'Music Studio':sectionForModel(selectedModel)==='audio'?'Audio Studio':isSeed3d(selectedModel.id)?'3D workspace':selectedModel.category.includes('video')?'Video workspace':'Image workspace'):selectedModel.name}
+            {showControls?(sectionForModel(selectedModel)==='music'?ui('Music Studio'):sectionForModel(selectedModel)==='audio'?ui('Audio Studio'):isSeed3d(selectedModel.id)?ui('3D workspace'):selectedModel.category.includes('video')?ui('Video workspace'):ui('Image workspace')):selectedModel.name}
           </h2>
           </div>
         </div>
@@ -882,31 +883,31 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
               className="flex items-center gap-2 rounded-lg border border-neutral-700 px-3 py-2 text-sm text-neutral-200 hover:bg-neutral-800"
             >
               {showControls ? <PanelBottomClose className="h-4 w-4" /> : <PanelBottomOpen className="h-4 w-4" />}
-              {showControls ? 'Hide inputs' : 'Show inputs'}
+              {showControls ? ui('Hide inputs') : ui('Show inputs')}
             </button>
-          {onStartNew && <button type="button" onClick={() => {setShowControls(true); onStartNew();}} className="rounded-lg border border-neutral-800 px-3 py-2 text-sm text-neutral-300 hover:bg-neutral-800">New creation</button>}
+          {onStartNew && <button type="button" onClick={() => {setShowControls(true); onStartNew();}} className="rounded-lg border border-neutral-800 px-3 py-2 text-sm text-neutral-300 hover:bg-neutral-800">{ui('New creation')}</button>}
 
         </div>
       </div>)}
 
       <div ref={splitRef} className={cn("flex min-h-0 flex-1 flex-col overflow-hidden",!phoneLayout&&"min-[850px]:flex-row")} data-testid="generation-split">
-        <aside ref={inputPanelRef} aria-label="Generation input" style={{'--input-width':inputWidth?inputWidth+'px':'35%'} as React.CSSProperties} id={controlsId} hidden={phoneLayout?mobilePanel!=='create':!showControls} className={cn("relative z-10 flex min-h-0 min-w-0 flex-col overflow-hidden bg-neutral-900/65",phoneLayout?(mobilePanel==='create'?"w-full flex-1":"!hidden"):(showControls?"shrink-0 border-t border-neutral-800 min-[850px]:order-first min-[850px]:border-r min-[850px]:border-t-0 max-h-[56%] w-full min-[850px]:max-h-none min-[850px]:w-[clamp(300px,var(--input-width),min(52%,620px))]":"!hidden"))}>
-          {!phoneLayout&&<div className="flex min-h-11 shrink-0 items-center justify-between border-b border-neutral-800 px-3 py-2"><h3 className="text-sm font-semibold text-neutral-200">Create</h3><span className="text-xs text-neutral-400">{selectedModel.provider || modelVendor(selectedModel)}</span></div>}
+        <aside ref={inputPanelRef} data-ui-role="generation-input" aria-label={ui('Generation input')} style={{'--input-width':inputWidth?inputWidth+'px':'35%'} as React.CSSProperties} id={controlsId} hidden={phoneLayout?mobilePanel!=='create':!showControls} className={cn("relative z-10 flex min-h-0 min-w-0 flex-col overflow-hidden bg-neutral-900/65",phoneLayout?(mobilePanel==='create'?"w-full flex-1":"!hidden"):(showControls?"shrink-0 border-t border-neutral-800 min-[850px]:order-first min-[850px]:border-r min-[850px]:border-t-0 max-h-[56%] w-full min-[850px]:max-h-none min-[850px]:w-[clamp(300px,var(--input-width),min(52%,620px))]":"!hidden"))}>
+          {!phoneLayout&&<div className="flex min-h-11 shrink-0 items-center justify-between border-b border-neutral-800 px-3 py-2"><h3 className="text-sm font-semibold text-neutral-200">{ui('Create')}</h3><span className="text-xs text-neutral-400">{selectedModel.provider || modelVendor(selectedModel)}</span></div>}
           <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-3 custom-scrollbar" data-testid="generation-input-scroll">
             <div className="flex flex-col gap-3">
-          {sectionForModel(selectedModel)==='music'&&onInspectLog&&<label className="text-xs text-neutral-400">Music results <select aria-label="Open previous music result" value="" onChange={e=>{const log=projectLogs.find(l=>l.id===e.target.value);if(log)onInspectLog(log);}} className="mt-1 w-full rounded-lg border border-neutral-700 bg-neutral-950 p-2 text-neutral-200"><option value="">Open previous results…</option>{projectLogs.filter(l=>l.status==='success'&&enabledModels([]).some(m=>m.id===l.modelId&&m.musicWorkflow)).slice(0,30).map(l=><option key={l.id} value={l.id}>{l.prompt||l.modelName} · {new Date(l.timestamp).toLocaleDateString()}</option>)}</select></label>}
-          {isSeed3d(selectedModel.id)&&<div role="group" aria-label="3D workflows" className="grid grid-cols-2 gap-2">
-            {WORKFLOWS.filter(w=>w.modality==='3d').map(w=><button key={w.id} type="button" aria-pressed={workflow===w.id} disabled={!enabledModels(disabledIds).some(m=>supportsWorkflow(m,w.id))} onClick={()=>{onWorkflowChange(w.id);setShowInputSettings(true);}} className={cn('rounded-xl border px-3 py-3 text-left text-sm disabled:opacity-40',workflow===w.id?'border-violet-400/60 bg-violet-500/15 text-violet-200':'border-neutral-700 text-neutral-300 hover:bg-neutral-800')}>{w.label}</button>)}
+          {sectionForModel(selectedModel)==='music'&&onInspectLog&&<label className="text-xs text-neutral-400">{ui('Music results')} <select aria-label={ui('Open previous music result')} value="" onChange={e=>{const log=projectLogs.find(l=>l.id===e.target.value);if(log)onInspectLog(log);}} className="mt-1 w-full rounded-lg border border-neutral-700 bg-neutral-950 p-2 text-neutral-200"><option value="">{ui('Open previous results…')}</option>{projectLogs.filter(l=>l.status==='success'&&enabledModels([]).some(m=>m.id===l.modelId&&m.musicWorkflow)).slice(0,30).map(l=><option key={l.id} value={l.id}>{l.prompt||l.modelName} · {uiDate(l.timestamp,true)}</option>)}</select></label>}
+          {isSeed3d(selectedModel.id)&&<div role="group" aria-label={ui('3D workflows')} className="grid grid-cols-2 gap-2">
+            {WORKFLOWS.filter(w=>w.modality==='3d').map(w=><button key={w.id} type="button" aria-pressed={workflow===w.id} disabled={!enabledModels(disabledIds).some(m=>supportsWorkflow(m,w.id))} onClick={()=>{onWorkflowChange(w.id);setShowInputSettings(true);}} className={cn('rounded-xl border px-3 py-3 text-left text-sm disabled:opacity-40',workflow===w.id?'border-violet-400/60 bg-violet-500/15 text-violet-200':'border-neutral-700 text-neutral-300 hover:bg-neutral-800')}>{ui(w.label)}</button>)}
           </div>}
           {isDec28Tts(selectedModel.id)&&onSelectModel&&<VoiceModelSelect model={selectedModel} choose={m=>onSelectModel(m,'text-to-speech')}/>}
           <ComposerControls part="model" visible={visible} showQuickParameters={showInputSettings} model={selectedModel} workflow={workflow} onSelectModel={onSelectModel} values={displayedParams} onChange={(key,value)=>setParamValues(current=>({...current,[key]:value}))} onModels={()=>onOpenModelPane?.()} onMore={()=>setShowSettings(true)} policy={policy} onPolicy={setPolicy} provider={provider} onProvider={setProvider}/>
-              {!isSeed3d(selectedModel.id)&&!isDec28Transcription(selectedModel.id)&&<><label htmlFor={controlsId+'-prompt'} className="text-xs font-medium text-neutral-300">{isAceSong(selectedModel.id)?'Song description':isDec28Tts(selectedModel.id)?'Speaker 1 text':'Prompt'}</label>
+              {!isSeed3d(selectedModel.id)&&!isDec28Transcription(selectedModel.id)&&<><label htmlFor={controlsId+'-prompt'} className="text-xs font-medium text-neutral-300">{isAceSong(selectedModel.id)?ui('Song description'):isDec28Tts(selectedModel.id)?ui('Speaker 1 text'):ui('Prompt')}</label>
             <div className="w-full min-h-[100px] relative rounded-xl border border-neutral-700/50 bg-neutral-950 flex focus-within:ring-2 ring-indigo-500/50 focus-within:border-indigo-500/50 transition-all">
               <textarea
-                id={controlsId+'-prompt'} aria-label={isDec28Tts(selectedModel.id)?'Speech prompt':'Prompt'}
+                id={controlsId+'-prompt'} aria-label={isDec28Tts(selectedModel.id)?ui('Speech prompt'):ui('Prompt')}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
-                placeholder={isDec28Tts(selectedModel.id)?'Write the words Speaker 1 should speak…':`Describe what you want to create with ${selectedModel.name}...`}
+                placeholder={isDec28Tts(selectedModel.id)?ui('Write the words Speaker 1 should speak…'):ui('Describe what you want to create with {0}...', selectedModel.name)}
                 className="w-full min-h-[100px] max-h-64 resize-y bg-transparent p-3 text-sm text-neutral-100 placeholder:text-neutral-600 focus:outline-none"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
@@ -916,24 +917,24 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                 }}
               />
             </div>
-            {selectedModel.description&&isDec28Model(selectedModel.id)&&<p className="text-xs text-neutral-400">{selectedModel.description}</p>}
+            {selectedModel.description&&isDec28Model(selectedModel.id)&&<p className="text-xs text-neutral-400">{ui(selectedModel.description)}</p>}
             {isVideoSection && (
               <div data-testid="video-no-music-row" className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-950/15 px-2.5 py-1.5 text-xs">
                 <div className="min-w-0">
-                  <span className="font-semibold text-amber-100">No Music</span>
-                  <span className="ml-1.5 text-[11px] text-amber-300/75">Dialogue &amp; foley only</span>
+                  <span className="font-semibold text-amber-100">{ui('No Music')}</span>
+                  <span className="ml-1.5 text-[11px] text-amber-300/75">{ui('Dialogue & foley only')}</span>
                 </div>
-                <ToggleSwitch label="No Music (Dialogue and foley only)" checked={noMusic} onChange={toggleNoMusic} />
+                <ToggleSwitch label={ui('No Music (Dialogue and foley only)')} checked={noMusic} onChange={toggleNoMusic} />
               </div>
             )}</>}
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" aria-expanded={showInputSettings} aria-controls={inputSettingsId}
               className="rounded-lg border border-neutral-700 px-3 py-1.5 text-xs text-neutral-200"
               onClick={() => setShowInputSettings(value => !value)}>
-              {showInputSettings ? 'Hide inputs & settings' : 'Show inputs & settings'}
+              {showInputSettings ? ui('Hide inputs & settings') : ui('Show inputs & settings')}
             </button>
             {happyWan && ['text-to-video','image-to-video','frames','reference'].includes(workflow) &&
-              <div className="flex flex-wrap gap-1" role="group" aria-label="HappyWan media inputs">
+              <div className="flex flex-wrap gap-1" role="group" aria-label={ui('HappyWan media inputs')}>
                 {([{label:'First / last frame',mode:'image-to-video',active:workflow==='image-to-video'||workflow==='frames'},
                   {label:'Reference media',mode:'reference',active:workflow==='reference'}] as const).map(option =>
                   <button key={option.mode} type="button" aria-pressed={option.active}
@@ -942,46 +943,46 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                     onClick={() => {
                       if (!option.active) onWorkflowChange(option.mode);
                       setShowInputSettings(true);
-                    }}>{option.label}</button>)}
+                    }}>{ui(option.label)}</button>)}
               </div>}
           </div>
-          {!modelEnabled&&<p role="alert" className="text-xs text-amber-300">This model is disabled. Choose an enabled model or open Settings → Model Manager.</p>}
-          {draftError && <p role="status" className="text-xs text-amber-300">{draftError}</p>}
-          {referenceError && <p role="alert" className="text-xs text-red-300">{referenceError}</p>}
+          {!modelEnabled&&<p role="alert" className="text-xs text-amber-300">{ui('This model is disabled. Choose an enabled model or open Settings → Model Manager.')}</p>}
+          {draftError && <p role="status" className="text-xs text-amber-300">{ui(draftError)}</p>}
+          {referenceError && <p role="alert" className="text-xs text-red-300">{ui(referenceError)}</p>}
           <div id={inputSettingsId} hidden={!showInputSettings}>
           <div className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1">{!isSeed3d(selectedModel.id)&&<label className="flex items-center justify-between gap-2 text-xs text-neutral-400">Workflow <select aria-label="Generation workflow" value={workflow} onChange={e=>onWorkflowChange(e.target.value as Workflow)} className="min-w-0 rounded-lg border border-violet-500/30 bg-neutral-950 px-2 py-2 text-violet-200">{WORKFLOWS.filter(w=>w.id!=='all'&&(w.modality==='all'||w.modality===sectionForModel(selectedModel))&&enabledModels(disabledIds).some(m=>sectionForModel(m)===sectionForModel(selectedModel)&&supportsWorkflow(m,w.id))).map(w=><option key={w.id} value={w.id}>{w.label}</option>)}</select></label>}<span className="text-xs text-neutral-500">{WORKFLOWS.find(w=>w.id===workflow)?.hint}</span></div>
+          <div className="flex flex-col gap-1">{!isSeed3d(selectedModel.id)&&<label className="flex items-center justify-between gap-2 text-xs text-neutral-400">{ui('Workflow')} <select aria-label={ui('Generation workflow')} value={workflow} onChange={e=>onWorkflowChange(e.target.value as Workflow)} className="min-w-0 rounded-lg border border-violet-500/30 bg-neutral-950 px-2 py-2 text-violet-200">{WORKFLOWS.filter(w=>w.id!=='all'&&(w.modality==='all'||w.modality===sectionForModel(selectedModel))&&enabledModels(disabledIds).some(m=>sectionForModel(m)===sectionForModel(selectedModel)&&supportsWorkflow(m,w.id))).map(w=><option key={w.id} value={w.id}>{ui(w.label)}</option>)}</select></label>}<span className="text-xs text-neutral-500">{ui(WORKFLOWS.find(w=>w.id===workflow)?.hint??'')}</span></div>
           {isMiniMaxH3 && <div className="rounded-xl border border-violet-500/25 bg-violet-500/5 p-3">
             <div className="flex flex-wrap items-center gap-3">
-              <span className="flex items-center gap-1.5 text-xs font-medium text-violet-200"><Sparkles className="h-3.5 w-3.5"/>H3 Prompt Director</span>
-              <select aria-label="H3 prompt mode" value={h3PromptMode} onChange={e=>setH3PromptMode(e.target.value as H3PromptMode)} className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-xs">
-                <option value="original">Off · Original prompt</option><option value="enhanced">On · H3 enhanced</option><option value="compare">A/B · Generate both</option>
+              <span className="flex items-center gap-1.5 text-xs font-medium text-violet-200"><Sparkles className="h-3.5 w-3.5"/>{ui('H3 Prompt Director')}</span>
+              <select aria-label={ui('H3 prompt mode')} value={h3PromptMode} onChange={e=>setH3PromptMode(e.target.value as H3PromptMode)} className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-xs">
+                <option value="original">{ui('Off · Original prompt')}</option><option value="enhanced">{ui('On · H3 enhanced')}</option><option value="compare">{ui('A/B · Generate both')}</option>
               </select>
-              {h3PromptMode!=='original'&&<><label className="text-xs text-neutral-400">Creativity <select aria-label="H3 creativity" value={h3Creativity} onChange={e=>setH3Creativity(e.target.value as typeof h3Creativity)} className="ml-2 rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-xs text-neutral-200"><option value="restrained">Restrained</option><option value="balanced">Balanced</option><option value="bold">Bold</option><option value="extreme">Extreme</option></select></label><button type="button" disabled={isCompilingH3||!prompt.trim()} onClick={()=>void compileH3Prompt().catch(()=>{})} className="rounded-lg border border-violet-500/30 px-3 py-2 text-xs text-violet-200 disabled:opacity-40">{isCompilingH3?'Compiling…':'Preview shot plan'}</button></>}
-              {h3PromptMode==='compare'&&<span className="text-[11px] text-amber-300">Creates 2 videos · estimated {estimatedCredits==null?'2× cost':`${estimatedCredits*2} credits total`}</span>}
+              {h3PromptMode!=='original'&&<><label className="text-xs text-neutral-400">{ui('Creativity')} <select aria-label={ui('H3 creativity')} value={h3Creativity} onChange={e=>setH3Creativity(e.target.value as typeof h3Creativity)} className="ml-2 rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-xs text-neutral-200"><option value="restrained">{ui('Restrained')}</option><option value="balanced">{ui('Balanced')}</option><option value="bold">{ui('Bold')}</option><option value="extreme">{ui('Extreme')}</option></select></label><button type="button" disabled={isCompilingH3||!prompt.trim()} onClick={()=>void compileH3Prompt().catch(()=>{})} className="rounded-lg border border-violet-500/30 px-3 py-2 text-xs text-violet-200 disabled:opacity-40">{isCompilingH3?ui('Compiling…'):ui('Preview shot plan')}</button></>}
+              {h3PromptMode==='compare'&&<span className="text-[11px] text-amber-300">{ui('Creates 2 videos · estimated')} {estimatedCredits==null?ui('2× cost'):ui('{0} credits total', estimatedCredits*2)}</span>}
             </div>
-            {h3Error&&<p className="mt-2 text-xs text-red-300">{h3Error} · Start open-h3-ir locally or switch this option off.</p>}
-            {h3Compilation&&<details className="mt-3 rounded-lg border border-neutral-800 bg-neutral-950/70 p-3 text-xs"><summary className="cursor-pointer text-violet-200">Compiled shot plan · {h3Compilation.plan?.shots?.length||0} shots</summary><div className="mt-3 space-y-2 text-neutral-400">{h3Compilation.plan?.shots?.map(shot=><div key={shot.n}><span className="text-neutral-200">{shot.from}s–{shot.to}s</span> · {shot.what_happens}<span className="text-neutral-500"> · {shot.camera}</span></div>)||<p>Context-IR is ready.</p>}<details><summary className="cursor-pointer text-neutral-300">View compiled Context-IR</summary><pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-black p-3 text-[10px]">{h3Compilation.prompt}</pre></details></div></details>}
+            {h3Error&&<p className="mt-2 text-xs text-red-300">{h3Error} {ui('· Start open-h3-ir locally or switch this option off.')}</p>}
+            {h3Compilation&&<details className="mt-3 rounded-lg border border-neutral-800 bg-neutral-950/70 p-3 text-xs"><summary className="cursor-pointer text-violet-200">{ui('Compiled shot plan ·')} {h3Compilation.plan?.shots?.length||0} {ui('shots')}</summary><div className="mt-3 space-y-2 text-neutral-400">{h3Compilation.plan?.shots?.map(shot=><div key={shot.n}><span className="text-neutral-200">{shot.from}{ui('s–')}{shot.to}{ui('s')}</span> · {shot.what_happens}<span className="text-neutral-500"> · {shot.camera}</span></div>)||<p>{ui('Context-IR is ready.')}</p>}<details><summary className="cursor-pointer text-neutral-300">{ui('View compiled Context-IR')}</summary><pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-black p-3 text-[10px]">{h3Compilation.prompt}</pre></details></div></details>}
           </div>}
-          {pixverse7Reference&&<p className="text-xs text-neutral-400">Refer to assets by the displayed @Image1, @Video1 or @Audio1 names followed by a space. Reference video seconds are also billed.</p>}
+          {pixverse7Reference&&<p className="text-xs text-neutral-400">{ui('Refer to assets by the displayed @Image1, @Video1 or @Audio1 names followed by a space. Reference video seconds are also billed.')}</p>}
           {inlineFiles.length > 0 && <div className="flex flex-wrap gap-3">
             {inlineFiles.map(param => <div key={param.key} className="min-w-0 flex-1 basis-[145px] rounded-lg border border-neutral-700 p-2" onDragOver={e => {if (e.dataTransfer.types.includes('application/x-kie-media') || e.dataTransfer.types.includes('Files')) e.preventDefault();}} onDrop={e => applyParamSourceDrop(e, param)}>
-              <p className="mb-2 text-xs font-medium text-neutral-200">{param.name}{param.multiple && ` · ${valuesAsArray(paramValues[param.key]).length}/${param.maxFiles}`}</p>
+              <p className="mb-2 text-xs font-medium text-neutral-200">{ui(param.name)}{param.multiple && ` · ${valuesAsArray(paramValues[param.key]).length}/${param.maxFiles}`}</p>
               <div className="flex flex-wrap gap-2">
                 {libraryButton(param)}
-                <label className="cursor-pointer rounded-lg border border-neutral-700 px-3 py-2 text-xs text-neutral-400 focus-within:ring-2 focus-within:ring-violet-400">Add from Finder<input aria-label={`Upload ${param.name}`} className="sr-only" type="file" accept={param.accept} multiple={param.multiple} onChange={e => {const files=Array.from(e.target.files || []) as File[]; e.target.value=''; void uploadParamFiles(param,files);}}/></label>
+                <label className="cursor-pointer rounded-lg border border-neutral-700 px-3 py-2 text-xs text-neutral-400 focus-within:ring-2 focus-within:ring-violet-400">{ui('Add from Finder')}<input aria-label={ui('Upload {0}', param.name)} className="sr-only" type="file" accept={param.accept} multiple={param.multiple} onChange={e => {const files=Array.from(e.target.files || []) as File[]; e.target.value=''; void uploadParamFiles(param,files);}}/></label>
               </div>
               {(usingHappyWanReferences||isDec28Model(selectedModel.id)||isSeed3d(selectedModel.id)||isKling45(selectedModel.id)||pixverse7Reference) && <details className="mt-2 text-xs text-neutral-300">
-                <summary className="cursor-pointer">Add public URLs</summary>
-                <textarea aria-label={`${param.name} URLs`} placeholder="One URL per line" rows={2}
+                <summary className="cursor-pointer">{ui('Add public URLs')}</summary>
+                <textarea aria-label={ui('{0} URLs', ui(param.name))} placeholder={ui('One URL per line')} rows={2}
                   className="mt-1 w-full rounded border border-neutral-700 bg-neutral-950 p-2"
                   value={referenceLinks[param.key] || ''} onChange={event => setReferenceLinks(current => ({...current,[param.key]:event.target.value}))}/>
-                <button type="button" className="rounded border border-neutral-700 px-2 py-1" onClick={() => addReferenceLinks(param)}>Add links</button>
+                <button type="button" className="rounded border border-neutral-700 px-2 py-1" onClick={() => addReferenceLinks(param)}>{ui('Add links')}</button>
               </details>}
-              <div className="mt-2 flex flex-wrap gap-2">{valuesAsArray(paramValues[param.key]).map((url,index) => <div key={index} className="flex items-center gap-1">{param.key==='mesh_url'&&<span className="text-xs text-green-300">GLB attached</span>}{param.accept?.includes('image') && <img src={String(url)} alt={`${param.name} ${index+1}`} className="h-14 w-20 rounded object-cover"/>}{param.accept?.includes('audio')&&(isScoreModel(selectedModel.id)?<audio controls preload="metadata" className="w-full max-w-[250px]" src={String(url)} aria-label="Source recording"/>:<span className="text-xs text-neutral-300">Audio / media attached</span>)}{param.accept?.includes('video')&&!param.accept?.includes('audio')&&<MediaThumbnail url={String(url)} type="video" alt={param.name+' '+(index+1)} className="h-14 w-20 rounded"/>}
+              <div className="mt-2 flex flex-wrap gap-2">{valuesAsArray(paramValues[param.key]).map((url,index) => <div key={index} className="flex items-center gap-1">{param.key==='mesh_url'&&<span className="text-xs text-green-300">{ui('GLB attached')}</span>}{param.accept?.includes('image') && <img src={String(url)} alt={`${ui(param.name)} ${index+1}`} className="h-14 w-20 rounded object-cover"/>}{param.accept?.includes('audio')&&(isScoreModel(selectedModel.id)?<audio controls preload="metadata" className="w-full max-w-[250px]" src={String(url)} aria-label={ui('Source recording')}/>:<span className="text-xs text-neutral-300">{ui('Audio / media attached')}</span>)}{param.accept?.includes('video')&&!param.accept?.includes('audio')&&<MediaThumbnail url={String(url)} type="video" alt={param.name+' '+(index+1)} className="h-14 w-20 rounded"/>}
                 {param.multiple && <span className="text-[10px] text-neutral-400">#{index+1}</span>}
-                {param.multiple && <div className="flex flex-col"><button type="button" disabled={index===0} onClick={()=>moveParamFile(param,index,-1)} aria-label={'Move '+param.name+' '+(index+1)+' earlier'} className="text-xs disabled:opacity-30">←</button><button type="button" disabled={index===valuesAsArray(paramValues[param.key]).length-1} onClick={()=>moveParamFile(param,index,1)} aria-label={'Move '+param.name+' '+(index+1)+' later'} className="text-xs disabled:opacity-30">→</button></div>}
-                {(usingHappyWanReferences||pixverse7Reference) && <span className="rounded bg-neutral-800 px-1.5 py-1 text-xs">{pixverse7Reference?'@':''}{param.key === 'reference_video_urls'?'Video':param.key === 'reference_audio_urls'?'Audio':'Image'}{index+1}</span>}<button type="button" onClick={() => removeParamFile(param,index)} aria-label={`Remove ${param.name} ${index+1}`} className="p-1 text-neutral-400 hover:text-white">×</button></div>)}</div>
+                {param.multiple && <div className="flex flex-col"><button type="button" disabled={index===0} onClick={()=>moveParamFile(param,index,-1)} aria-label={ui('Move') + ' '+param.name+' '+(index+1)+' ' + ui('earlier')} className="text-xs disabled:opacity-30">←</button><button type="button" disabled={index===valuesAsArray(paramValues[param.key]).length-1} onClick={()=>moveParamFile(param,index,1)} aria-label={ui('Move') + ' '+param.name+' '+(index+1)+' ' + ui('later')} className="text-xs disabled:opacity-30">→</button></div>}
+                {(usingHappyWanReferences||pixverse7Reference) && <span className="rounded bg-neutral-800 px-1.5 py-1 text-xs">{pixverse7Reference?'@':''}{param.key === 'reference_video_urls'?ui('Video'):param.key === 'reference_audio_urls'?ui('Audio'):ui('Image')}{index+1}</span>}<button type="button" onClick={() => removeParamFile(param,index)} data-remove-input aria-label={ui('Remove {0} {1}', param.name, index+1)} className="p-1 text-neutral-400 hover:text-white">×</button></div>)}</div>
             </div>)}
           </div>}
 
@@ -1003,13 +1004,13 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                     {fileData.type === 'video' ? (
                        <video src={fileData.bgUrl} className="w-full h-full object-cover" />
                     ) : (
-                       <img src={fileData.bgUrl} alt="Upload" className="w-full h-full object-cover" />
+                       <img src={fileData.bgUrl} alt={ui('Upload')} className="w-full h-full object-cover" />
                     )}
                     <button
                       onClick={() => setFileData(null)}
                       className="absolute inset-0 bg-black/60 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity text-xs font-semibold text-white"
                     >
-                      Remove
+                      {ui('Remove')}
                     </button>
                   </div>
                 )}
@@ -1019,9 +1020,9 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                   className="group flex h-16 w-20 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-neutral-700 text-neutral-400 transition-all hover:border-neutral-500 hover:bg-neutral-800"
                 >
                   <Upload className="w-5 h-5 group-hover:-translate-y-1 transition-transform" />
-                  <span className="text-xs font-medium text-center leading-tight">{['image-to-video','frames'].includes(workflow)?'Add starting image':workflow==='reference'?'Add reference':selectedModel.supportsVideoUpload&&!selectedModel.supportsImageUpload?'Add video':'Add image'}</span>
+                  <span className="text-xs font-medium text-center leading-tight">{['image-to-video','frames'].includes(workflow)?ui('Add starting image'):workflow==='reference'?ui('Add reference'):selectedModel.supportsVideoUpload&&!selectedModel.supportsImageUpload?ui('Add video'):ui('Add image')}</span>
                 </button>
-                {selectedModel.supportsImageUpload && <button type="button" className="rounded-xl border border-violet-500/40 px-3 py-2 text-xs text-violet-200" onClick={() => setLibraryPicker('source')}>Library / Video frame</button>}
+                {selectedModel.supportsImageUpload && <button type="button" className="rounded-xl border border-violet-500/40 px-3 py-2 text-xs text-violet-200" onClick={() => setLibraryPicker('source')}>{ui('Library / Video frame')}</button>}
                 <input
                   type="file"
                   ref={fileInputRef}
@@ -1032,9 +1033,9 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
               </div>
             )}
           <ComposerControls part="parameters" visible={visible} showQuickParameters={showInputSettings} model={selectedModel} workflow={workflow} onSelectModel={onSelectModel} values={displayedParams} onChange={(key,value)=>setParamValues(current=>({...current,[key]:value}))} onModels={()=>onOpenModelPane?.()} onMore={()=>setShowSettings(true)} policy={policy} onPolicy={setPolicy} provider={provider} onProvider={setProvider}/>
-              {showSettings && selectedModel.params && <section role="region" aria-label="Advanced parameters" className="min-w-0 rounded-lg border border-neutral-700 bg-neutral-950/50 p-3">
+              {showSettings && selectedModel.params && <section role="region" aria-label={ui('Advanced parameters')} className="min-w-0 rounded-lg border border-neutral-700 bg-neutral-950/50 p-3">
                 <div className="mb-3 flex shrink-0 items-center justify-between gap-3">
-                  <button onClick={()=>setShowSettings(false)} aria-label="Close parameters" className="text-xs text-neutral-400">✕ Advanced parameters</button>
+                  <button onClick={()=>setShowSettings(false)} aria-label={ui('Close parameters')} className="text-xs text-neutral-400">{ui('✕ Advanced parameters')}</button>
                   <div className="grid grid-cols-2 gap-1 rounded-md border border-neutral-800 bg-neutral-950 p-1">
                     <button
                       type="button"
@@ -1044,7 +1045,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                         settingsView === 'form' ? 'bg-neutral-700 text-neutral-100' : 'text-neutral-500 hover:text-neutral-200'
                       )}
                     >
-                      Form
+                      {ui('Form')}
                     </button>
                     <button
                       type="button"
@@ -1061,14 +1062,14 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                 {settingsView === 'json' ? (
                   <div className="flex min-h-0 flex-1 flex-col gap-3">
                     <div className="flex shrink-0 items-center justify-between gap-2">
-                      <span className="text-xs text-neutral-500">Current input</span>
+                      <span className="text-xs text-neutral-500">{ui('Current input')}</span>
                       <button
                         type="button"
                         onClick={() => navigator.clipboard?.writeText(inputJson)}
                         className="flex items-center gap-1.5 rounded-md border border-neutral-800 px-2 py-1 text-xs text-neutral-400 transition hover:bg-neutral-800 hover:text-neutral-100"
                       >
                         <Copy className="h-3 w-3" />
-                        Copy
+                        {ui('Copy')}
                       </button>
                     </div>
                     <pre className="min-h-0 flex-1 overflow-auto rounded-lg border border-neutral-800 bg-neutral-950 p-3 font-mono text-[11px] leading-relaxed text-neutral-300 custom-scrollbar">
@@ -1077,27 +1078,27 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                   </div>
                 ) : (
                   <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1 custom-scrollbar">
-                {advancedParams.length === 0 && <p className="text-sm text-neutral-400">This model’s settings are in the composer. Use JSON to inspect the current input.</p>}
+                {advancedParams.length === 0 && <p className="text-sm text-neutral-400">{ui('This model’s settings are in the composer. Use JSON to inspect the current input.')}</p>}
                 {advancedParams.map((param) => (
                   <div key={param.key} className="space-y-2">
                     <label className="text-sm font-medium text-neutral-300 block">
-                      {param.name}
+                      {ui(param.name)}
                     </label>
                     {param.description && (
                       <p className="text-xs leading-relaxed text-neutral-500">
-                        {param.description}
+                        {ui(param.description)}
                       </p>
                     )}
                     {param.type === 'select' && param.options && (
                       <select
-                        aria-label={param.name}
+                        aria-label={ui(param.name)}
                         value={displayedParams[param.key] ?? param.defaultValue ?? ''}
                         onChange={(e) => setParamValues({...paramValues, [param.key]: e.target.value})}
                         className="w-full bg-neutral-950 border border-neutral-800 rounded-lg p-2 text-sm text-neutral-200 focus:outline-none focus:border-indigo-500 transition-colors cursor-pointer"
                       >
-                        {param.key === 'model' && retiredVeo && <option value={paramValues.model} disabled>Retired Veo tier. Select Lite to continue.</option>}
+                        {param.key === 'model' && retiredVeo && <option value={paramValues.model} disabled>{ui('Retired Veo tier. Select Lite to continue.')}</option>}
                         {param.options.map(opt => (
-                          <option key={opt.value} value={opt.value}>{opt.label}</option>
+                          <option key={opt.value} value={opt.value}>{ui(opt.label)}</option>
                         ))}
                       </select>
                     )}
@@ -1113,8 +1114,8 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                         >
                           <span className="truncate">
                             {getVoiceValues(param).length > 0
-                              ? getVoiceValues(param).map((value) => param.options?.find((option) => String(option.value) === value)?.label || value).join(', ')
-                              : 'Select voice'}
+                              ? getVoiceValues(param).map((value) => ui(param.options?.find((option) => String(option.value) === value)?.label || value)).join(', ')
+                              : ui('Select voice')}
                           </span>
                           <span className="text-xs text-neutral-500">
                             {param.multiple ? `${getVoiceValues(param).length}/${param.maxItems || param.options.length}` : ''}
@@ -1129,7 +1130,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                                 <input
                                   value={voiceSearch}
                                   onChange={(event) => setVoiceSearch(event.target.value)}
-                                  placeholder="Search voices..."
+                                  placeholder={ui('Search voices...')}
                                   className="w-full bg-transparent text-xs text-neutral-200 placeholder:text-neutral-600 focus:outline-none"
                                 />
                               </div>
@@ -1137,7 +1138,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                             <div className="max-h-72 overflow-y-auto p-1">
                               {param.options
                                 .filter((option) => {
-                                  const haystack = `${option.label} ${option.value} ${option.description || ''} ${option.group || ''}`.toLowerCase();
+                                  const haystack = `${option.label} ${ui(option.label)} ${option.value} ${option.description || ''} ${option.group || ''}`.toLowerCase();
                                   return haystack.includes(voiceSearch.trim().toLowerCase());
                                 })
                                 .map((option) => {
@@ -1160,8 +1161,8 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                                           {option.label.slice(0, 1)}
                                         </span>
                                         <span className="min-w-0">
-                                          <span className="block truncate text-sm font-medium">{option.label}</span>
-                                          <span className="block truncate text-xs text-neutral-500">{option.description}</span>
+                                          <span className="block truncate text-sm font-medium">{ui(option.label)}</span>
+                                          <span className="block truncate text-xs text-neutral-500">{ui(option.description??'')}</span>
                                         </span>
                                       </button>
                                       {selected && <Check className="h-4 w-4 shrink-0 text-indigo-300" />}
@@ -1185,21 +1186,21 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                       />
                     )}
                     {param.type === 'text' && param.key === taskKey && eligibleTasks.length > 0 && <select
-                      aria-label="Prior project task" className="w-full bg-neutral-950 p-2" value={paramValues[taskKey] || ''}
+                      aria-label={ui('Prior project task')} className="w-full bg-neutral-950 p-2" value={paramValues[taskKey] || ''}
                       onChange={e => {
                         const log = eligibleTasks.find(item => item.providerTaskId === e.target.value);
                         setParamValues({...paramValues,[taskKey]:e.target.value,
                           ...(selectedModel.id === 'google/gemini-omni-flash-1-2-extend' ?
                             {__inheritedResolution:log?.settingsSnapshot?.resolution || log?.settingsSnapshot?.__inheritedResolution,
                               __inheritedDuration:log?.settingsSnapshot?.__resultDuration ?? log?.settingsSnapshot?.duration} : {})});
-                      }}><option value="">Choose a prior task</option>
+                      }}><option value="">{ui('Choose a prior task')}</option>
                       {eligibleTasks.map(log => <option key={log.id} value={log.providerTaskId}>{log.prompt || log.modelName}</option>)}</select>}
                     {param.type === 'text' && (
                       <textarea
                         value={paramValues[param.key] || ''}
                         onChange={(e) => setParamValues({...paramValues, [param.key]: e.target.value,...(param.key === taskKey ? {__inheritedResolution:undefined,__inheritedDuration:undefined} : {})})}
                         className="w-full h-20 resize-none bg-neutral-950 border border-neutral-800 rounded-lg p-2 text-sm text-neutral-200 focus:outline-none focus:border-indigo-500 transition-colors"
-                        placeholder="Optional"
+                        placeholder={ui('Optional')}
                       />
                     )}
                     {param.type === 'slider' && (
@@ -1221,7 +1222,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                       </div>
                     )}
                     {param.type === 'boolean' && (
-                      <ToggleSwitch label={param.name} checked={Boolean(paramValues[param.key] ?? false)} onChange={next=>setParamValues(current=>({...current,[param.key]:next}))}/>
+                      <ToggleSwitch label={ui(param.name)} checked={Boolean(paramValues[param.key] ?? false)} onChange={next=>setParamValues(current=>({...current,[param.key]:next}))}/>
                     )}
                     {param.type === 'file' && (
                       <div
@@ -1251,19 +1252,19 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                                 ) : getParamPreviewKind(param.accept, value) === 'image' ? (
                                   <img
                                     src={String(value)}
-                                    alt={`${param.name} preview ${index + 1}`}
+                                    alt={ui('{0} preview {1}', ui(param.name), index + 1)}
                                     className="h-16 w-full object-cover"
                                   />
                                 ) : (
                                   <div className="flex h-16 items-center px-3 text-xs text-neutral-400">
-                                    {String(value).split('/').pop() || 'Attached file'}
+                                    {String(value).split('/').pop() || ui('Attached file')}
                                   </div>
                                 )}
                                 <button
                                   className="absolute inset-0 flex items-center justify-center bg-black/60 text-xs font-semibold text-white opacity-0 transition-opacity group-hover:opacity-100"
                                   onClick={() => removeParamFile(param, index)}
                                 >
-                                  Remove
+                                  {ui('Remove')}
                                 </button>
                               </div>
                             ))}
@@ -1284,13 +1285,13 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                             input.click();
                           }}
                         >
-                          {param.multiple ? 'Upload files' : 'Upload file'}
+                          {param.multiple ? ui('Upload files') : ui('Upload file')}
                         </button>
                         {libraryButton(param)}
                         {valuesAsArray(paramValues[param.key]).length > 0 && (
                           <div className="flex items-center gap-1">
                             <span className="text-xs text-green-400 truncate w-20">
-                              {param.multiple ? `${valuesAsArray(paramValues[param.key]).length} loaded` : 'Loaded'}
+                              {param.multiple ? ui('{0} loaded', valuesAsArray(paramValues[param.key]).length) : ui('Loaded')}
                             </span>
                             <button className="text-neutral-500 hover:text-red-400" onClick={() => setParamValues({...paramValues, [param.key]: param.multiple ? [] : ''})}>&times;</button>
                           </div>
@@ -1298,7 +1299,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                         </div>
                         <div className="mt-2 flex items-center gap-1.5 text-[11px] text-neutral-500">
                           <Link2 className="h-3 w-3" />
-                          <span>Drop matching media from Activity Log here</span>
+                          <span>{ui('Drop matching media from Activity Log here')}</span>
                         </div>
                       </div>
                     )}
@@ -1312,26 +1313,26 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
           </div>
           <div data-testid="generate-footer" className="relative shrink-0 space-y-2 border-t border-neutral-800 bg-neutral-900 px-3 py-2.5">
           {shortfall !== null && <p role="status" className="text-left text-xs font-medium text-red-300">
-            Short by {shortfall} Kie credits. Top up or adjust the generation settings.
+            {ui('Short by')} {shortfall} {ui('Kie credits. Top up or adjust the generation settings.')}
           </p>}
           {estimate && estimatedUsd !== null ? (
             <div className="flex items-start justify-start gap-2 text-xs text-neutral-400">
               <Wallet className="w-3.5 h-3.5 text-emerald-400" />
               <span>
-                Estimated · {estimate.provider}: <span className="font-semibold text-neutral-200">${(Number(estimatedUsd)*batchMultiplier).toFixed(4)}</span>{totalCredits != null && <> · <span className={shortfall !== null?'font-semibold text-red-300':'font-semibold text-neutral-200'}>{totalCredits} credits</span></>}
-                <span> · Final cost reported separately</span>
+                {ui('Estimated ·')} {estimate.provider}: <span className="font-semibold text-neutral-200">${(Number(estimatedUsd)*batchMultiplier).toFixed(4)}</span>{totalCredits != null && <> · <span className={shortfall !== null?'font-semibold text-red-300':'font-semibold text-neutral-200'}>{totalCredits} {ui('credits')}</span></>}
+                <span> {ui('· Final cost reported separately')}</span>
                 {fileData?.type === 'video' && fileData.duration && selectedModel.creditEstimator?.billsSourceVideoDuration && (
-                  <span> (includes {formatSeconds(fileData.duration)} source)</span>
+                  <span> {ui('(includes')} {formatSeconds(fileData.duration)} {ui('source)')}</span>
                 )}
               </span>
               {selectedModel.creditEstimator?.label && (
-                <span className="text-neutral-600">({selectedModel.creditEstimator.label})</span>
+                <span className="text-neutral-600">({ui(selectedModel.creditEstimator.label)})</span>
               )}
             </div>
           ) : (
             <div className="flex items-start justify-start gap-2 text-xs text-amber-400/80">
               <Wallet className="w-3.5 h-3.5" />
-              <span>{estimateError || estimate?.cost.source || 'Checking estimated cost…'}</span>
+              <span>{estimateError?.startsWith('Required input: ')?ui('Required input: {0}', estimateError.slice(16)):ui(estimateError || estimate?.cost.source || '') || ui('Checking estimated cost…')}</span>
             </div>
           )}            <button
               onClick={handleGenerate}
@@ -1346,30 +1347,30 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
               {isSubmitting ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  Submitting...
+                  {ui('Submitting...')}
                 </>
               ) : (
                 <>
                   <Sparkles className="w-4 h-4" />
-                  {totalCredits != null && <span className={shortfall !== null?'font-semibold text-red-300':undefined}>{totalCredits} cr</span>}
-                  {h3PromptMode==='compare'&&isMiniMaxH3?'Generate A/B':isSeed3d(selectedModel.id)?'Generate 3D':workflow==='score-transcription'?'Transcribe score':workflow==='text-to-music'?'Generate song':'Generate'}
+                  {totalCredits != null && <span className={shortfall !== null?'font-semibold text-red-300':undefined}>{totalCredits} {ui('cr')}</span>}
+                  {h3PromptMode==='compare'&&isMiniMaxH3?ui('Generate A/B'):isSeed3d(selectedModel.id)?ui('Generate 3D'):workflow==='score-transcription'?ui('Transcribe score'):workflow==='text-to-music'?ui('Generate song'):ui('Generate')}
                 </>
               )}
             </button>
           </div>
         </aside>
-        {!phoneLayout&&showControls&&<div role="separator" tabIndex={0} aria-label="Resize input panel" aria-orientation="vertical" aria-valuemin={300} aria-valuemax={620} aria-valuenow={inputWidth??380} aria-valuetext={inputWidth?inputWidth+' pixels':'Automatic width'}
+        {!phoneLayout&&showControls&&<div role="separator" tabIndex={0} aria-label={ui('Resize input panel')} aria-orientation="vertical" aria-valuemin={300} aria-valuemax={620} aria-valuenow={inputWidth??380} aria-valuetext={inputWidth?inputWidth+' ' + ui('pixels'):ui('Automatic width')}
           className="order-2 hidden w-1.5 shrink-0 cursor-col-resize touch-none bg-neutral-800/60 transition-colors hover:bg-violet-500 focus-visible:bg-violet-500 focus-visible:outline-none min-[850px]:block"
           onPointerDown={event=>{if(event.button!==0)return;event.currentTarget.setPointerCapture(event.pointerId);}}
           onPointerMove={event=>{if(event.currentTarget.hasPointerCapture(event.pointerId)&&splitRef.current)resizeInput(event.clientX-splitRef.current.getBoundingClientRect().left);}}
           onPointerUp={event=>{if(event.currentTarget.hasPointerCapture(event.pointerId))event.currentTarget.releasePointerCapture(event.pointerId);}}
           onKeyDown={event=>{if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();resizeInput((inputPanelRef.current?.clientWidth||380)+(event.key==='ArrowRight'?24:-24));}}}/>}
-        <section ref={outputPanelRef} aria-label="Output preview" hidden={phoneLayout&&mobilePanel!=='results'} className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-neutral-950",phoneLayout?(mobilePanel==='results'?"w-full":"!hidden"):"order-first min-[850px]:order-last")}>
+        <section ref={outputPanelRef} data-ui-role="output-preview" aria-label={ui('Output preview')} hidden={phoneLayout&&mobilePanel!=='results'} className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-neutral-950",phoneLayout?(mobilePanel==='results'?"w-full":"!hidden"):"order-first min-[850px]:order-last")}>
           <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-neutral-800 px-3 py-2">
-            <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-neutral-200">Preview</h3>{legacyRemix&&<span className="text-xs text-amber-300" title="Older results may contain expired links or missing references. Review inputs before generating.">Legacy recipe</span>}<span role="status" className="text-xs text-neutral-400">{isActiveLogGenerating?'Generating…':latestLog?.status==='failed'?'Failed':showFileOutput||showTextOutput?'Ready':'Idle'}</span></div>
+            <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-neutral-200">{ui('Preview')}</h3>{legacyRemix&&<span className="text-xs text-amber-300" title={ui('Older results may contain expired links or missing references. Review inputs before generating.')}>{ui('Legacy recipe')}</span>}<span role="status" className="text-xs text-neutral-400">{isActiveLogGenerating?ui('Generating…'):latestLog?.status==='failed'?ui('Failed'):showFileOutput||showTextOutput?ui('Ready'):ui('Idle')}</span></div>
             <div className="flex flex-wrap items-center gap-1.5">
-              {latestLog?.type==='image'&&latestLog.mediaUrl&&onEditImage&&<button type="button" className="rounded-lg border border-violet-500/30 px-2 py-1.5 text-xs text-violet-200" onClick={()=>onEditImage(latestLog.mediaUrl!)}>Edit image</button>}
-              {(latestLog?.mediaUrl||showTextOutput) && <button type="button" onClick={onInspect} className="flex items-center gap-1 rounded-lg border border-neutral-700 px-2 py-1.5 text-xs text-neutral-200" title="Open full-size result"><Maximize2 className="h-3.5 w-3.5"/>Inspect</button>}
+              {latestLog?.type==='image'&&latestLog.mediaUrl&&onEditImage&&<button type="button" className="rounded-lg border border-violet-500/30 px-2 py-1.5 text-xs text-violet-200" onClick={()=>onEditImage(latestLog.mediaUrl!)}>{ui('Edit image')}</button>}
+              {(latestLog?.mediaUrl||showTextOutput) && <button type="button" onClick={onInspect} className="flex items-center gap-1 rounded-lg border border-neutral-700 px-2 py-1.5 text-xs text-neutral-200" title={ui('Open full-size result')}><Maximize2 className="h-3.5 w-3.5"/>{ui('Inspect')}</button>}
             </div>
           </div>
           <div className="flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden relative">
@@ -1390,7 +1391,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
       </div>
       {libraryPicker && <MediaSourcePicker projectId={projectId}
         kind={libraryPicker === 'source' ? 'image' : libraryPicker.accept?.startsWith('video/') ? 'video' :
-          libraryPicker.accept?.startsWith('audio/') ? 'audio' : 'image'} title={`Choose ${libraryPicker === 'source' ? (['image-to-video','frames'].includes(workflow) ? 'First frame' : 'Reference image') : libraryPicker.name}`} onClose={() => setLibraryPicker(null)}
+          libraryPicker.accept?.startsWith('audio/') ? 'audio' : 'image'} title={ui('Choose {0}', libraryPicker === 'source' ? (['image-to-video','frames'].includes(workflow) ? 'First frame' : 'Reference image') : libraryPicker.name)} onClose={() => setLibraryPicker(null)}
         multiple={selectedModel.id!=='pixverse-v7/image-to-video'&&libraryPicker!=='source' && !!libraryPicker.multiple}
         maxSelection={libraryPicker==='source'||selectedModel.id==='pixverse-v7/image-to-video' ? 1 : Math.max(0,(libraryPicker.maxFiles ?? Infinity)-valuesAsArray(paramValues[libraryPicker.key]).length)}
         excludedUrls={libraryPicker==='source'||selectedModel.id==='pixverse-v7/image-to-video' ? [] : valuesAsArray(paramValues[libraryPicker.key]).map(String)}

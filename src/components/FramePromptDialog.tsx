@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ScanEye, X } from 'lucide-react';
@@ -23,7 +24,7 @@ function serverLabel(url?: string) {
   try {
     return new URL(url).origin;
   } catch {
-    return 'Configured server';
+    return ui('Configured server');
   }
 }
 const intents: Record<FrameIntent, string> = {
@@ -101,7 +102,7 @@ export function FramePromptButton(props: Props) {
         }}
       >
         <ScanEye size={15} />
-        {props.label || 'Frame to Prompt'}
+        {props.label || ui('Frame to Prompt')}
       </button>
       {source &&
         createPortal(
@@ -162,7 +163,7 @@ function FramePromptDialog({
         }
       })
       .catch(() => {
-        if (!signal.aborted) setError('Cannot read the LLM settings. Close and try again.');
+        if (!signal.aborted) setError(ui('Cannot read the LLM settings. Close and try again.'));
       });
     // Library previews outside the editor can use the saved project. Editing supplies the live cut.
     if (snapshot.context === undefined && snapshot.source) {
@@ -195,7 +196,7 @@ function FramePromptDialog({
       return;
     }
     const img = new Image();
-    const failed = () => setError('Cannot read that frame. Try another source or check the original media.');
+    const failed = () => setError(ui('Cannot read that frame. Try another source or check the original media.'));
     img.onload = () => {
       try {
         setJpeg(toJpeg(img, img.naturalWidth, img.naturalHeight));
@@ -236,9 +237,9 @@ function FramePromptDialog({
       if (!res.ok || !data.ok || !data.prompt?.trim())
         throw Error(data.reason || 'Analysis failed. Check the model in Settings.');
       setDraft(data.prompt.trim());
-      setNotice('Draft from ' + data.model + ' · ' + intents[intent]);
+      setNotice(ui('Draft from') + ' ' + data.model + ' · ' + ui(intents[intent]));
     } catch (e) {
-      if (!controller.signal.aborted) setError(e.message || 'Cannot analyze this frame.');
+      if (!controller.signal.aborted) setError(e.message || ui('Cannot analyze this frame.'));
     } finally {
       if (!controller.signal.aborted) setBusy(false);
     }
@@ -253,13 +254,13 @@ function FramePromptDialog({
       onKeyDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       aria-modal="true"
-      aria-label="Frame to Prompt"
+      aria-label={ui('Frame to Prompt')}
       className="studio-scroll m-auto max-h-[92vh] w-[min(760px,94vw)] overflow-auto rounded-2xl border border-neutral-700 bg-neutral-900 p-4 text-sm text-neutral-200 shadow-2xl backdrop:bg-black/75"
     >
       <header className="mb-3 flex items-center gap-2">
         <ScanEye size={19} className="text-violet-300" />
-        <h3 className="flex-1 font-semibold">Frame to Prompt</h3>
-        <button type="button" className={btn} onClick={close} aria-label="Close Frame to Prompt">
+        <h3 className="flex-1 font-semibold">{ui('Frame to Prompt')}</h3>
+        <button type="button" className={btn} onClick={close} aria-label={ui('Close Frame to Prompt')}>
           <X size={16} />
         </button>
       </header>
@@ -267,26 +268,26 @@ function FramePromptDialog({
         <div className="min-w-0 space-y-2">
           <div className="grid h-48 place-items-center overflow-hidden rounded-lg bg-black">
             {jpeg ? (
-              <img src={jpeg} alt="Frame for analysis" className="h-48 w-full object-contain" />
+              <img src={jpeg} alt={ui('Frame for analysis')} className="h-48 w-full object-contain" />
             ) : (
               <span className="text-xs text-neutral-400">
-                {error || rendered.error ? 'Frame unavailable' : 'Reading frame…'}
+                {error || rendered.error ? ui('Frame unavailable') : ui('Reading frame…')}
               </span>
             )}
           </div>
           <label className="block text-xs">
-            Vision model
+            {ui('Vision model')}
             <select
-              aria-label="Vision model"
+              aria-label={ui('Vision model')}
               disabled={!config || busy}
               value={engine ?? ''}
               onChange={(e) => setEngine(e.target.value as FrameEngine)}
               className={field + ' mt-1'}
             >
-              {!config && <option value="">Loading settings…</option>}
+              {!config && <option value="">{ui('Loading settings…')}</option>}
               {Object.entries(engines).map(([value, name]) => (
                 <option key={value} value={value}>
-                  {name}
+                  {ui(name)}
                 </option>
               ))}
             </select>
@@ -298,16 +299,16 @@ function FramePromptDialog({
           {!!context && (
             <div>
               <div className="flex items-center justify-between gap-1 text-xs font-medium">
-                Include story & timeline
+                {ui('Include story & timeline')}
                 <ToggleSwitch
-                  label="Include story and timeline"
+                  label={ui('Include story and timeline')}
                   checked={include}
                   onChange={setInclude}
                   disabled={busy}
                 />
               </div>
               <details className="text-xs">
-                <summary className="cursor-pointer py-1 text-violet-300">Review context</summary>
+                <summary className="cursor-pointer py-1 text-violet-300">{ui('Review context')}</summary>
                 <pre className="studio-scroll mt-1 max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-neutral-950 p-2 font-sans text-neutral-300">
                   {context}
                 </pre>
@@ -315,15 +316,15 @@ function FramePromptDialog({
             </div>
           )}
           <p className="text-xs leading-relaxed text-neutral-400">
-            Analyze sends this frame, your notes{include && context ? ' and the context above' : ''} to{' '}
-            {engine === 'local' ? 'your configured server. Choose a vision model.' : 'Kie. Credits may apply.'}
+            {ui('Analyze sends this frame, your notes')}{include && context ? ' ' + ui('and the context above') : ''} {ui('to')}{' '}
+            {engine === 'local' ? ui('your configured server. Choose a vision model.') : ui('Kie. Credits may apply.')}
           </p>
         </div>
         <div className="min-w-0 space-y-2">
           <label className="block text-xs">
-            Shot direction
+            {ui('Shot direction')}
             <select
-              aria-label="Shot direction"
+              aria-label={ui('Shot direction')}
               className={field + ' mt-1'}
               value={intent}
               disabled={busy}
@@ -331,15 +332,15 @@ function FramePromptDialog({
             >
               {Object.entries(intents).map(([id, label]) => (
                 <option key={id} value={id}>
-                  {label}
+                  {ui(label)}
                 </option>
               ))}
             </select>
           </label>
           <label className="block text-xs">
-            Director’s notes
+            {ui('Director’s notes')}
             <textarea
-              aria-label="Director’s notes"
+              aria-label={ui('Director’s notes')}
               className={field + ' mt-1'}
               rows={3}
               maxLength={maxFrameDirection}
@@ -347,8 +348,8 @@ function FramePromptDialog({
               disabled={busy}
               placeholder={
                 intent === 'before'
-                  ? 'เช่น ก่อนเข้าห้องนั่งเล่น ให้เขากำลังเปิดประตูบ้าน'
-                  : 'Describe the action or change you want…'
+                  ? ui('For example, show him opening the front door before entering the living room.')
+                  : ui('Describe the action or change you want…')
               }
               onChange={(e) => setDirection(e.target.value)}
             />
@@ -359,12 +360,12 @@ function FramePromptDialog({
             disabled={!config || !jpeg || busy}
             onClick={analyze}
           >
-            {busy ? 'Analyzing…' : draft ? 'Analyze again · replace draft' : 'Analyze frame'}
+            {busy ? ui('Analyzing…') : draft ? ui('Analyze again · replace draft') : ui('Analyze frame')}
           </button>
           <label className="block text-xs">
-            Editable prompt
+            {ui('Editable prompt')}
             <textarea
-              aria-label="Editable frame prompt"
+              aria-label={ui('Editable frame prompt')}
               rows={6}
               value={draft}
               onChange={(e) => {
@@ -373,19 +374,19 @@ function FramePromptDialog({
               }}
               disabled={busy}
               className={field + ' mt-1'}
-              placeholder="Review and edit the prompt here…"
+              placeholder={ui('Review and edit the prompt here…')}
             />
           </label>
         </div>
       </div>
       {(error || rendered.error) && (
         <p role="alert" className="pt-2 text-xs text-red-300">
-          {error || rendered.error}
+          {ui(error || rendered.error)}
         </p>
       )}
       {notice && (
         <p role="status" className="pt-2 text-xs text-emerald-300">
-          {notice}
+          {ui(notice)}
         </p>
       )}
       <footer className="mt-3 flex flex-wrap justify-end gap-2 border-t border-neutral-800 pt-3">
@@ -396,13 +397,13 @@ function FramePromptDialog({
           onClick={async () => {
             try {
               await navigator.clipboard.writeText(draft.trim());
-              setNotice('Copied');
+              setNotice(ui('Copied'));
             } catch {
-              setError('Select the draft and copy it manually.');
+              setError(ui('Select the draft and copy it manually.'));
             }
           }}
         >
-          Copy
+          {ui('Copy')}
         </button>
         {onSave && (
           <button
@@ -412,13 +413,13 @@ function FramePromptDialog({
             onClick={() => {
               try {
                 onSave(draft.trim());
-                setNotice('Saved in project prompts');
+                setNotice(ui('Saved in project prompts'));
               } catch (e) {
                 setError(e.message);
               }
             }}
           >
-            Save prompt
+            {ui('Save prompt')}
           </button>
         )}
         {onApply && (
@@ -431,7 +432,7 @@ function FramePromptDialog({
               close();
             }}
           >
-            {applyLabel || 'Use in AI Gen'}
+            {applyLabel || ui('Use in AI Gen')}
           </button>
         )}
       </footer>

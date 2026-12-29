@@ -1,10 +1,11 @@
+import {ui,uiDate} from '../i18n';
 import {LibraryFeedback} from '../ui/LibraryFeedback';
 import {notifyLibraryChanged, useLibraryRevision} from '../lib/libraryEvents';
 import {confirmLibraryDelete, deleteLibraryAssets, deletionStatus} from '../ui/libraryDelete';
 import {useHiddenAssets} from '../ui/useHiddenAssets';
 import { SharedLibraryPicker } from './SharedLibraryPicker';
 import type { ResultRemixRole } from '../models/resultRemix';
-import {libraryDateLabel,  assetDate, matchesAsset, sortAssets, librarySortOptions, type LibrarySort } from '../models/librarySort';
+import {assetDate, matchesAsset, sortAssets, librarySortOptions, type LibrarySort } from '../models/librarySort';
 import { SelectionToggle } from '../ui/ToggleSwitch';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -223,7 +224,7 @@ export function ProductionLibrary({
 
   const remove = async (ids: string[]) => {
     if(ids.some(id=>bundleUsedIds.has(id))){
-      setError('Selection includes media saved in a Shooting bundle.');
+      setError(ui('Selection includes media saved in a Shooting bundle.'));
       return;
     }
     if(!data||!ids.length||busy)return;
@@ -324,11 +325,11 @@ export function ProductionLibrary({
   const detailLog = detail?.generationLogId ? logsById.get(detail.generationLogId) : undefined;
 
   return (
-    <section aria-label="Production library" className="space-y-4">
+    <section aria-label={ui('Production library')} className="space-y-4">
       {/* Scope Switcher Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-800/80 pb-3">
         <nav
-          aria-label="Library scope"
+          aria-label={ui('Library scope')}
           className="inline-flex rounded-xl border border-neutral-800 bg-neutral-900/70 p-1"
         >
           {(['shared', 'project'] as const).map((value) => (
@@ -346,7 +347,7 @@ export function ProductionLibrary({
                 if (value === 'project') void load();
               }}
             >
-              {value === 'shared' ? 'All projects' : 'This project'}
+              {value === 'shared' ? ui('All projects') : ui('This project')}
             </button>
           ))}
         </nav>
@@ -354,13 +355,13 @@ export function ProductionLibrary({
         <div className="flex items-center gap-2">
           <span className="text-xs text-neutral-500">
             {scope === 'project'
-              ? `${matches.length} asset${matches.length === 1 ? '' : 's'} in project`
-              : 'Master catalog across all projects'}
+              ? (matches.length === 1 ? ui('{0} asset in project',matches.length) : ui('{0} assets in project',matches.length))
+              : ui('Master catalog across all projects')}
           </span>
           <div
             className="hidden items-center rounded-lg border border-neutral-800 bg-neutral-900/70 p-0.5 sm:inline-flex"
             role="group"
-            aria-label="Grid card size"
+            aria-label={ui('Grid card size')}
           >
             {(
               [
@@ -372,8 +373,8 @@ export function ProductionLibrary({
               <button
                 key={value}
                 type="button"
-                title={title}
-                aria-label={title}
+                title={ui(title)}
+                aria-label={ui(title)}
                 aria-pressed={density === value}
                 onClick={() => changeDensity(value)}
                 className={`rounded-md p-1.5 transition-colors ${
@@ -438,18 +439,18 @@ export function ProductionLibrary({
                 className="inline-flex items-center gap-2 rounded-lg bg-violet-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-violet-500 disabled:opacity-40"
               >
                 <Upload size={15} />
-                {busy ? 'Saving…' : 'Import media'}
+                {busy ? ui('Saving…') : ui('Import media')}
               </button>
 
-              <button type="button" aria-pressed={visibility.showing} className="rounded-lg border border-neutral-700 px-3 py-2 text-xs" onClick={()=>{setSelected([]);visibility.setShowing(!visibility.showing);}}>{visibility.showing?'Back to assets':'Hidden assets'}</button>
+              <button type="button" aria-pressed={visibility.showing} className="rounded-lg border border-neutral-700 px-3 py-2 text-xs" onClick={()=>{setSelected([]);visibility.setShowing(!visibility.showing);}}>{visibility.showing?ui('Back to assets'):ui('Hidden assets')}</button>
               <div className="relative min-w-44 flex-1">
                 <Search
                   size={14}
                   className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500"
                 />
                 <input
-                  aria-label="Search production library"
-                  placeholder="Search name, filename, tag, model or prompt…"
+                  aria-label={ui('Search production library')}
+                  placeholder={ui('Search name, filename, tag, model or prompt…')}
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   className={`${inputStyle} pl-9`}
@@ -457,46 +458,46 @@ export function ProductionLibrary({
               </div>
 
               <select
-                aria-label="Sort library"
+                data-ui-role="sort-library" aria-label={ui('Sort library')}
                 value={sort}
                 onChange={(e) => setSort(e.target.value as LibrarySort)}
                 className={selectStyle}
               >
                 {librarySortOptions.map(([value, label]) => (
                   <option key={value} value={value}>
-                    {label}
+                    {ui(label)}
                   </option>
                 ))}
               </select>
               <select
-                aria-label="Filter asset role"
+                aria-label={ui('Filter asset role')}
                 className={selectStyle}
                 value={role}
                 onChange={(e) => setRole(e.target.value)}
               >
-                <option value="all">All roles</option>
+                <option value="all">{ui('All roles')}</option>
                 {ASSET_ROLES.map((v) => (
                   <option key={v} value={v}>
-                    {v}
+                    {ui(v)}
                   </option>
                 ))}
               </select>
               <select
-                aria-label="Filter asset source"
+                aria-label={ui('Filter asset source')}
                 className={selectStyle}
                 value={source}
                 onChange={(e) => setSource(e.target.value)}
               >
                 {['all', 'imported', 'generated'].map((v) => (
                   <option key={v} value={v}>
-                    {v === 'all' ? 'All sources' : v}
+                    {v === 'all' ? ui('All sources') : ui(v)}
                   </option>
                 ))}
               </select>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div role="group" aria-label="Filter media type" className="flex flex-wrap items-center gap-1.5">
+              <div role="group" aria-label={ui('Filter media type')} className="flex flex-wrap items-center gap-1.5">
                 {KIND_FILTERS.map((item) => (
                   <button
                     key={item.id}
@@ -509,12 +510,12 @@ export function ProductionLibrary({
                         : 'border border-neutral-800 bg-neutral-950/60 text-neutral-400 hover:text-neutral-200'
                     }`}
                   >
-                    {item.label}
+                    {ui(item.label)}
                   </button>
                 ))}
               </div>
               <p className="text-[11px] text-neutral-500">
-                Drop files from Finder anywhere here · Max 250 MB per file
+                {ui('Drop files from Finder anywhere here · Max 250 MB per file')}
               </p>
             </div>
           </div>
@@ -524,14 +525,14 @@ export function ProductionLibrary({
 
           {selected.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-violet-500/30 bg-violet-500/10 px-4 py-2.5 text-sm">
-              <span className="mr-auto font-medium text-violet-200">{selected.length} selected</span>
+              <span className="mr-auto font-medium text-violet-200">{selected.length} {ui('selected')}</span>
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => setSelected(matches.map((a) => a.id))}
                 className="rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-1.5 text-xs hover:bg-neutral-800"
               >
-                Select all visible
+                {ui('Select all visible')}
               </button>
               <button
                 type="button"
@@ -539,7 +540,7 @@ export function ProductionLibrary({
                 onClick={() => setSelected([])}
                 className="rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-1.5 text-xs hover:bg-neutral-800"
               >
-                Clear
+                {ui('Clear')}
               </button>
               <button
                 type="button"
@@ -548,7 +549,7 @@ export function ProductionLibrary({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-1.5 text-xs hover:bg-neutral-800"
               >
                 <Download size={14} />
-                Export ZIP
+                {ui('Export ZIP')}
               </button>
               <button
                 type="button"
@@ -557,21 +558,21 @@ export function ProductionLibrary({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/15 px-3 py-1.5 text-xs text-red-200 hover:bg-red-500/25"
               >
                 <Trash2 size={14} />
-                Delete
+                {ui('Delete')}
               </button>
             </div>
           )}
 
           {!data ? (
             <p className="p-12 text-center text-sm text-neutral-500">
-              {error ? 'Library could not be loaded.' : 'Loading library…'}
+              {error ? ui('Library could not be loaded.') : ui('Loading library…')}
             </p>
           ) : !matches.length ? (
             <div className="rounded-2xl border border-dashed border-neutral-800 p-12 text-center">
               <p className="text-sm text-neutral-400">
                 {data.assets.length
-                  ? 'No assets match these filters.'
-                  : 'Import references or generate media to begin.'}
+                  ? ui('No assets match these filters.')
+                  : ui('Import references or generate media to begin.')}
               </p>
             </div>
           ) : (
@@ -594,7 +595,7 @@ export function ProductionLibrary({
                         checked={isSelected}
                         onChange={() => toggle(asset.id)}
                         disabled={busy}
-                        label={`Select ${asset.name}`}
+                        label={ui('Select {0}', asset.name)}
                         className="absolute left-2.5 top-2.5 z-10 shadow-md"
                       />
                       <RevealInFinder
@@ -607,7 +608,7 @@ export function ProductionLibrary({
                         type="button"
                         onClick={() => open(asset)}
                         className="block w-full text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-400"
-                        aria-label={`Open ${asset.name}`}
+                        aria-label={ui('Open {0}', asset.name)}
                       >
                         <MediaThumbnail
                           url={asset.url}
@@ -621,7 +622,7 @@ export function ProductionLibrary({
                             data-testid="library-in-use-badge"
                             className="pointer-events-none absolute bottom-2 right-2 rounded bg-emerald-950/90 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300 ring-1 ring-emerald-500/40"
                           >
-                            {inBundle ? 'In Shooting bundle' : 'In timeline'}
+                            {inBundle ? ui('In Shooting bundle') : ui('In timeline')}
                           </span>
                         )}
                         <span
@@ -629,7 +630,7 @@ export function ProductionLibrary({
                           className="pointer-events-none absolute right-2.5 top-2.5 flex items-center gap-1 rounded-md bg-black/70 px-2 py-1 text-[11px] font-medium text-white opacity-0 backdrop-blur-sm transition-opacity group-hover:opacity-100"
                         >
                           <Maximize2 size={11} />
-                          Preview
+                          {ui('Preview')}
                         </span>
                       </button>
                     </div>
@@ -644,7 +645,7 @@ export function ProductionLibrary({
                           {asset.name}
                         </p>
                         <p className="mt-0.5 truncate text-xs text-neutral-400">
-                          {asset.role} · {asset.source} · {libraryDateLabel(timestamp)}
+                          {ui(asset.role)} · {ui(asset.source)} · {uiDate(timestamp)}
                         </p>
                       </button>
 
@@ -674,7 +675,7 @@ export function ProductionLibrary({
                             onClick={() => onUse(asset, 'send')}
                           >
                             {asset.kind === 'video' ? <Frame size={13} /> : <Send size={13} />}
-                            {asset.kind === 'video' ? 'Use video frame…' : 'Send image to model…'}
+                            {asset.kind === 'video' ? ui('Use video frame…') : ui('Send image to model…')}
                           </button>
                         )}
                         {asset.kind === 'archive' && (
@@ -684,7 +685,7 @@ export function ProductionLibrary({
                             onClick={() => open(asset)}
                           >
                             <Maximize2 size={13} />
-                            Inspect 3D
+                            {ui('Inspect 3D')}
                           </button>
                         )}
                         {onRemix &&
@@ -698,22 +699,22 @@ export function ProductionLibrary({
                               className="inline-flex items-center gap-1 rounded-lg bg-violet-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-violet-500"
                             >
                               <Sparkles size={12} />
-                              {asset.kind === 'image' ? 'Remix Image' : 'Remix Video'}
+                              {asset.kind === 'image' ? ui('Remix Image') : ui('Remix Video')}
                             </button>
                           )}
                         {onRegenerate && log && (
                           <button
                             type="button"
-                            title="Regenerate"
-                            aria-label="Regenerate"
+                            title={ui('Regenerate')}
+                            aria-label={ui('Regenerate')}
                             onClick={() => onRegenerate(log)}
                             className="inline-flex items-center gap-1 rounded-lg border border-neutral-700/80 bg-neutral-900 px-2.5 py-1.5 text-xs text-neutral-200 hover:bg-neutral-800"
                           >
                             <RefreshCw size={12} />
-                            Regenerate
+                            {ui('Regenerate')}
                           </button>
                         )}
-                        <button type="button" className="rounded-lg border border-neutral-700 px-2 py-1.5 text-xs" onClick={()=>{setSelected(ids=>ids.filter(id=>id!==asset.id));visibility.toggle(asset.id);}}>{visibility.showing?'Unhide':'Hide'}</button>
+                        <button type="button" className="rounded-lg border border-neutral-700 px-2 py-1.5 text-xs" onClick={()=>{setSelected(ids=>ids.filter(id=>id!==asset.id));visibility.toggle(asset.id);}}>{visibility.showing?ui('Unhide'):ui('Hide')}</button>
                         <RevealInFinder
                           url={asset.url}
                           projectId={projectId}
@@ -723,8 +724,8 @@ export function ProductionLibrary({
                           type="button"
                           data-testid="library-remove-asset"
                           disabled={busy || inUse}
-                          title={inBundle ? 'Saved in a Shooting bundle' : inUse ? 'Used in timeline or Studio — remove from timeline first' : 'Delete from project and Shared Library…'}
-                          aria-label={`Remove ${asset.name} from project`}
+                          title={inBundle ? ui('Saved in a Shooting bundle') : inUse ? ui('Used in timeline or Studio — remove from timeline first') : ui('Delete from project and Shared Library…')}
+                          aria-label={ui('Remove {0} from project', asset.name)}
                           onClick={() => void remove([asset.id])}
                           className="rounded-lg border border-neutral-700/80 bg-neutral-900 px-2.5 py-1.5 text-xs text-red-300 hover:border-red-500/40 hover:bg-red-500/15 disabled:opacity-35"
                         >
@@ -793,7 +794,7 @@ export function ProductionLibrary({
                         setDetail(null);
                       }}
                     >
-                      {detail.kind === 'video' ? 'Use video frame…' : 'Send image to model…'}
+                      {detail.kind === 'video' ? ui('Use video frame…') : ui('Send image to model…')}
                     </button>
                   )}
                   {detail.kind === 'image' && (
@@ -806,7 +807,7 @@ export function ProductionLibrary({
                         setDetail(null);
                       }}
                     >
-                      Edit selected area…
+                      {ui('Edit selected area…')}
                     </button>
                   )}
                   {onRemix &&
@@ -827,7 +828,7 @@ export function ProductionLibrary({
                           }}
                           className="rounded-lg bg-violet-600 px-3 py-2 text-xs font-medium text-white hover:bg-violet-500"
                         >
-                          {detail.kind === 'image' ? 'Remix Image' : 'Remix Video · Start frame'}
+                          {detail.kind === 'image' ? ui('Remix Image') : ui('Remix Video · Start frame')}
                         </button>
                         {detail.kind === 'video' && (
                           <button
@@ -839,7 +840,7 @@ export function ProductionLibrary({
                             }}
                             className="rounded-lg bg-violet-500/20 px-3 py-2 text-xs font-medium text-violet-200 hover:bg-violet-500/30"
                           >
-                            Remix Video · Reference
+                            {ui('Remix Video · Reference')}
                           </button>
                         )}
                       </>
@@ -854,7 +855,7 @@ export function ProductionLibrary({
                       }}
                       className="rounded-lg bg-neutral-800 px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-700"
                     >
-                      Regenerate
+                      {ui('Regenerate')}
                     </button>
                   )}
                   <button
@@ -866,7 +867,7 @@ export function ProductionLibrary({
                     }}
                     className="rounded-lg bg-neutral-800 px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-700"
                   >
-                    Use as input
+                    {ui('Use as input')}
                   </button>
                   <a
                     className="rounded-lg bg-neutral-800 px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-700"
@@ -876,7 +877,7 @@ export function ProductionLibrary({
                         : `${detail.name}.${detail.url.split('?')[0].split('.').pop() || detail.kind}`,
                     )}`}
                   >
-                    Download
+                    {ui('Download')}
                   </a>
                   <button
                     type="button"
@@ -884,7 +885,7 @@ export function ProductionLibrary({
                     onClick={() => exportSelected([detail.id])}
                     className="rounded-lg bg-neutral-800 px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-700"
                   >
-                    Export ZIP
+                    {ui('Export ZIP')}
                   </button>
                   <RevealInFinder
                     url={detail.url}

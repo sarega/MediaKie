@@ -1,8 +1,9 @@
+import {ui,uiDate} from '../i18n';
 import {LibraryFeedback} from '../ui/LibraryFeedback';
 import {notifyLibraryChanged, useLibraryRevision} from '../lib/libraryEvents';
 import {confirmLibraryDelete, deleteLibraryAssets, deletionStatus} from '../ui/libraryDelete';
 import type {GenerationLog} from '../types';
-import {libraryDateLabel, sortAssets, matchesAsset, inProject as isInProject, librarySortOptions, type LibrarySort} from '../models/librarySort';
+import {sortAssets, matchesAsset, inProject as isInProject, librarySortOptions, type LibrarySort} from '../models/librarySort';
 import {workspaceDialog} from '../ui/workspaceDialog';
 import {useHiddenAssets} from '../ui/useHiddenAssets';
 import {RevealInFinder} from './RevealInFinder';
@@ -312,11 +313,11 @@ export function SharedLibraryPicker({
     const includeOrphans = cleanupIncludeOrphans && cleanupReport.orphanFilesCount > 0;
     if (!cleanupSelected.length && !includeOrphans) return;
     const parts: string[] = [];
-    if (cleanupSelected.length) parts.push(`${cleanupSelected.length} unused shared asset${cleanupSelected.length === 1 ? '' : 's'}`);
-    if (includeOrphans) parts.push(`${cleanupReport.orphanFilesCount} stray media file${cleanupReport.orphanFilesCount === 1 ? '' : 's'}`);
+    if (cleanupSelected.length) parts.push(cleanupSelected.length===1?ui('1 unused shared asset'):ui('{0} unused shared assets',cleanupSelected.length));
+    if (includeOrphans) parts.push(cleanupReport.orphanFilesCount===1?ui('1 stray media file'):ui('{0} stray media files',cleanupReport.orphanFilesCount));
     const confirmed = await workspaceDialog(
       'Delete unused shared assets?',
-      `Permanently remove ${parts.join(' and ')} (${formatBytes(cleanupSelectedBytes)}) from Shared Asset Library? Assets used by any currently active project are protected and will not be touched.`,
+      ui('Permanently remove {0} ({1}) from Shared Asset Library? Assets used by any currently active project are protected and will not be touched.',parts.join(' '+ui('and')+' '),formatBytes(cleanupSelectedBytes)),
       'Delete permanently',
     );
     if (!confirmed) return;
@@ -399,9 +400,9 @@ export function SharedLibraryPicker({
     >
       <header className="flex flex-wrap items-center gap-2">
         <div className="mr-auto">
-          <h2 className="text-base font-semibold text-neutral-100">Shared Asset Library</h2>
+          <h2 className="text-base font-semibold text-neutral-100">{ui('Shared Asset Library')}</h2>
           <p className="text-xs text-neutral-400">
-            Browse every project. Add assets to this project&apos;s working bin without modifying original media.
+            {ui('Browse every project. Add assets to this project\'s working bin without modifying original media.')}
           </p>
         </div>
         <input
@@ -419,9 +420,9 @@ export function SharedLibraryPicker({
           onClick={() => files.current?.click()}
         >
           <Upload size={14} />
-          Import from Finder
+          {ui('Import from Finder')}
         </button>
-        <button type="button" className={button} aria-pressed={visibility.showing} onClick={()=>{setSelected([]);visibility.setShowing(!visibility.showing);}}>{visibility.showing?'Back to assets':'Hidden assets'}</button>
+        <button type="button" className={button} aria-pressed={visibility.showing} onClick={()=>{setSelected([]);visibility.setShowing(!visibility.showing);}}>{visibility.showing?ui('Back to assets'):ui('Hidden assets')}</button>
         <button
           type="button"
           data-testid="shared-cleanup-scan-btn"
@@ -430,15 +431,15 @@ export function SharedLibraryPicker({
           onClick={() => void scanUnused()}
         >
           <Trash2 size={13} />
-          {cleanupScanning ? 'Scanning…' : 'Cleanup Unused'}
+          {cleanupScanning ? ui('Scanning…') : ui('Cleanup Unused')}
         </button>
         <button type="button" disabled={busy} className={button} onClick={() => void load()}>
           <RefreshCw size={13} />
-          Refresh
+          {ui('Refresh')}
         </button>
         {onClose && (
           <button type="button" className={button} disabled={busy} onClick={onClose}>
-            Close
+            {ui('Close')}
           </button>
         )}
       </header>
@@ -446,14 +447,14 @@ export function SharedLibraryPicker({
       {cleanupOpen && (
         <section
           data-testid="shared-cleanup-panel"
-          aria-label="Unused shared assets cleanup"
+          aria-label={ui('Unused shared assets cleanup')}
           className="space-y-3 rounded-xl border border-amber-500/35 bg-neutral-900/90 p-4"
         >
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <h3 className="text-sm font-semibold text-amber-200">Unused Shared Assets Cleanup</h3>
+              <h3 className="text-sm font-semibold text-amber-200">{ui('Unused Shared Assets Cleanup')}</h3>
               <p className="mt-0.5 text-xs text-neutral-400">
-                Scans Shared Asset Library against currently available projects only (archived projects are excluded). Assets referenced by any active project are protected and never deleted.
+                {ui('Scans Shared Asset Library against currently available projects only (archived projects are excluded). Assets referenced by any active project are protected and never deleted.')}
               </p>
             </div>
             <div className="flex items-center gap-1.5">
@@ -464,47 +465,47 @@ export function SharedLibraryPicker({
                 onClick={() => void scanUnused()}
               >
                 <RefreshCw size={12} />
-                {cleanupScanning ? 'Scanning…' : 'Rescan'}
+                {cleanupScanning ? ui('Scanning…') : ui('Rescan')}
               </button>
               <button
                 type="button"
                 disabled={cleanupDeleting}
                 className={button}
-                aria-label="Close cleanup panel"
+                aria-label={ui('Close cleanup panel')}
                 onClick={() => setCleanupOpen(false)}
               >
                 <X size={13} />
-                Close
+                {ui('Close')}
               </button>
             </div>
           </div>
 
           {cleanupScanning && !cleanupReport ? (
             <p className="py-4 text-center text-xs text-neutral-400">
-              Scanning active projects and shared media…
+              {ui('Scanning active projects and shared media…')}
             </p>
           ) : cleanupReport ? (
             <>
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <span className="rounded-md border border-neutral-700/80 bg-neutral-950/70 px-2.5 py-1 text-neutral-300">
-                  Active projects: <strong className="text-neutral-100">{cleanupReport.activeProjectCount}</strong>
+                  {ui('Active projects:')} <strong className="text-neutral-100">{cleanupReport.activeProjectCount}</strong>
                 </span>
                 <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-emerald-200">
-                  Protected (in use): <strong>{cleanupReport.inUseCount}</strong>
+                  {ui('Protected (in use):')} <strong>{cleanupReport.inUseCount}</strong>
                 </span>
                 <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-amber-200">
-                  Unused: <strong>{cleanupReport.unusedCount}</strong> ({formatBytes(cleanupReport.totalUnusedBytes)})
+                  {ui('Unused:')} <strong>{cleanupReport.unusedCount}</strong> ({formatBytes(cleanupReport.totalUnusedBytes)})
                 </span>
                 {cleanupReport.orphanFilesCount > 0 && (
                   <span className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-rose-200">
-                    Stray media files: <strong>{cleanupReport.orphanFilesCount}</strong> ({formatBytes(cleanupReport.orphanFilesBytes)})
+                    {ui('Stray media files:')} <strong>{cleanupReport.orphanFilesCount}</strong> ({formatBytes(cleanupReport.orphanFilesBytes)})
                   </span>
                 )}
               </div>
 
               {cleanupReport.unusedCount === 0 && cleanupReport.orphanFilesCount === 0 ? (
                 <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-200">
-                  All shared assets are currently used by active projects. Nothing to clean up.
+                  {ui('All shared assets are currently used by active projects. Nothing to clean up.')}
                 </p>
               ) : (
                 <>
@@ -515,7 +516,7 @@ export function SharedLibraryPicker({
                       className={button}
                       onClick={() => setCleanupSelected(cleanupReport.unused.map((a) => a.id))}
                     >
-                      Select all ({cleanupReport.unused.length})
+                      {ui('Select all (')}{cleanupReport.unused.length})
                     </button>
                     <button
                       type="button"
@@ -523,18 +524,18 @@ export function SharedLibraryPicker({
                       className={button}
                       onClick={() => setCleanupSelected([])}
                     >
-                      Clear
+                      {ui('Clear')}
                     </button>
                     {cleanupReport.orphanFilesCount > 0 && (
                       <div className="ml-1 flex items-center gap-2">
                         <span className="text-neutral-300">
-                          Include {cleanupReport.orphanFilesCount} stray file{cleanupReport.orphanFilesCount === 1 ? '' : 's'}
+                          {ui('Include')} {cleanupReport.orphanFilesCount} {cleanupReport.orphanFilesCount===1?ui('stray file'):ui('stray files')}
                         </span>
                         <ToggleSwitch
                           checked={cleanupIncludeOrphans}
                           onChange={setCleanupIncludeOrphans}
                           disabled={cleanupDeleting}
-                          label={`Include ${cleanupReport.orphanFilesCount} stray file${cleanupReport.orphanFilesCount === 1 ? '' : 's'}`}
+                          label={cleanupReport.orphanFilesCount === 1 ? ui('Include {0} stray file',1) : ui('Include {0} stray files',cleanupReport.orphanFilesCount)}
                         />
                       </div>
                     )}
@@ -551,8 +552,8 @@ export function SharedLibraryPicker({
                     >
                       <Trash2 size={13} />
                       {cleanupDeleting
-                        ? 'Deleting…'
-                        : `Delete selected (${cleanupSelected.length}${cleanupIncludeOrphans && cleanupReport.orphanFilesCount > 0 ? ` + ${cleanupReport.orphanFilesCount} stray` : ''} · ${formatBytes(cleanupSelectedBytes)})`}
+                        ? ui('Deleting…')
+                        : ui('Delete selected ({0}{1} · {2})', cleanupSelected.length, cleanupIncludeOrphans && cleanupReport.orphanFilesCount > 0 ? ` + ${cleanupReport.orphanFilesCount} stray` : '', formatBytes(cleanupSelectedBytes))}
                     </button>
                   </div>
 
@@ -572,7 +573,7 @@ export function SharedLibraryPicker({
                             <SelectionToggle
                               checked={checked}
                               disabled={cleanupDeleting}
-                              label={`Select unused asset ${asset.name}`}
+                              label={ui('Select unused asset {0}', asset.name)}
                               onChange={(next) =>
                                 setCleanupSelected((ids) =>
                                   next ? [...ids, asset.id] : ids.filter((id) => id !== asset.id),
@@ -583,7 +584,7 @@ export function SharedLibraryPicker({
                               type="button"
                               onClick={() => open(asset)}
                               className="shrink-0 overflow-hidden rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-400"
-                              aria-label={`Preview ${asset.name}`}
+                              aria-label={ui('Preview {0}', asset.name)}
                             >
                               <MediaThumbnail
                                 url={asset.url}
@@ -598,11 +599,11 @@ export function SharedLibraryPicker({
                                 {asset.name}
                               </p>
                               <p className="truncate text-[11px] text-neutral-400">
-                                {asset.kind} · Origin: {asset.originProjectName}
+                                {asset.kind} {ui('· Origin:')} {asset.originProjectName}
                               </p>
                             </div>
                             <span className="shrink-0 font-mono text-[11px] tabular-nums text-neutral-300">
-                              {asset.fileExists ? formatBytes(asset.sizeBytes) : 'Missing file'}
+                              {asset.fileExists ? formatBytes(asset.sizeBytes) : ui('Missing file')}
                             </span>
                             {asset.available && (
                               <RevealInFinder
@@ -634,22 +635,22 @@ export function SharedLibraryPicker({
             />
             <input
               className="w-full rounded-lg border border-neutral-700/80 bg-neutral-900/90 py-2 pl-9 pr-3 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-violet-500 focus:outline-none"
-              aria-label="Search shared assets"
-              placeholder="Search name, file, model, prompt or project…"
+              aria-label={ui('Search shared assets')}
+              placeholder={ui('Search name, file, model, prompt or project…')}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
-          <select aria-label="Sort shared library" className={selectStyle} value={sort} onChange={e=>setSort(e.target.value as LibrarySort)}>
-            {librarySortOptions.map(([value,label])=><option key={value} value={value}>{label}</option>)}
+          <select aria-label={ui('Sort shared library')} className={selectStyle} value={sort} onChange={e=>setSort(e.target.value as LibrarySort)}>
+            {librarySortOptions.map(([value,label])=><option key={value} value={value}>{ui(label)}</option>)}
           </select>
           <select
-            aria-label="Filter source project"
+            aria-label={ui('Filter source project')}
             className={selectStyle}
             value={origin}
             onChange={(e) => setOrigin(e.target.value)}
           >
-            <option value="all">All projects</option>
+            <option value="all">{ui('All projects')}</option>
             {projects.map(([id, projectName]) => (
               <option key={id} value={id}>
                 {projectName}
@@ -657,22 +658,22 @@ export function SharedLibraryPicker({
             ))}
           </select>
           <select
-            aria-label="Filter shared asset role"
+            aria-label={ui('Filter shared asset role')}
             className={selectStyle}
             value={role}
             onChange={(e) => setRole(e.target.value)}
           >
-            <option value="all">All roles</option>
+            <option value="all">{ui('All roles')}</option>
             {ASSET_ROLES.map((v) => (
               <option key={v} value={v}>
-                {v}
+                {ui(v)}
               </option>
             ))}
           </select>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div role="group" aria-label="Filter shared media type" className="flex flex-wrap items-center gap-1.5">
+          <div role="group" aria-label={ui('Filter shared media type')} className="flex flex-wrap items-center gap-1.5">
             {KIND_FILTERS.map((item) => (
               <button
                 key={item.id}
@@ -685,14 +686,14 @@ export function SharedLibraryPicker({
                     : 'border border-neutral-800 bg-neutral-950/60 text-neutral-400 hover:text-neutral-200'
                 }`}
               >
-                {item.label}
+                {ui(item.label)}
               </button>
             ))}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-neutral-400">
-              {matches.length} assets · {selected.length} selected
+              {matches.length} {ui('assets ·')} {selected.length} {ui('selected')}
             </span>
             <button
               type="button"
@@ -707,7 +708,7 @@ export function SharedLibraryPicker({
                 )
               }
             >
-              Select visible
+              {ui('Select visible')}
             </button>
             <button
               type="button"
@@ -715,17 +716,17 @@ export function SharedLibraryPicker({
               disabled={busy || !selected.length}
               onClick={() => setSelected([])}
             >
-              Clear
+              {ui('Clear')}
             </button>
             {selected.length>0&&<button type="button" className={button+' text-red-300'} disabled={busy}
-              onClick={()=>void removeMasters(selected)}><Trash2 size={14}/>Delete selected ({selected.length})</button>}
+              onClick={()=>void removeMasters(selected)}><Trash2 size={14}/>{ui('Delete selected (')}{selected.length})</button>}
             <button
               type="button"
               className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-40"
               disabled={busy || !selected.length || selected.length > 500}
               onClick={() => void attach(selected)}
             >
-              Add to project ({selected.length})
+              {ui('Add to project (')}{selected.length})
             </button>
           </div>
         </div>
@@ -741,11 +742,11 @@ export function SharedLibraryPicker({
 
       {!data ? (
         <p className="p-10 text-center text-sm text-neutral-400">
-          {busy ? 'Indexing asset library…' : 'No library data'}
+          {busy ? ui('Indexing asset library…') : ui('No library data')}
         </p>
       ) : !matches.length ? (
         <p className="rounded-2xl border border-dashed border-neutral-800 p-10 text-center text-sm text-neutral-400">
-          No matching assets.
+          {ui('No matching assets.')}
         </p>
       ) : (
         <div className={`grid ${inline ? GRID_CLASSES[density] : 'grid-cols-2 gap-3 md:grid-cols-3'}`}>
@@ -762,7 +763,7 @@ export function SharedLibraryPicker({
                 <div className="relative">
                   <SelectionToggle
                     className="absolute left-2.5 top-2.5 z-10 shadow-md"
-                    label={'Select ' + a.name}
+                    label={ui('Select') + ' ' + a.name}
                     checked={isSelected}
                     disabled={busy || !a.available}
                     onChange={(next) =>
@@ -772,7 +773,7 @@ export function SharedLibraryPicker({
                   {inProject && (
                     <span className="pointer-events-none absolute right-2.5 top-2.5 z-10 inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-950/85 px-2 py-0.5 text-[10px] font-medium text-emerald-200 backdrop-blur-sm">
                       <Check size={10} />
-                      In project
+                      {ui('In project')}
                     </span>
                   )}
                   {a.available && (
@@ -786,7 +787,7 @@ export function SharedLibraryPicker({
                   <button
                     type="button"
                     className="block w-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-400"
-                    aria-label={'Preview ' + a.name}
+                    aria-label={ui('Preview') + ' ' + a.name}
                     onClick={() => open(a)}
                   >
                     <MediaThumbnail
@@ -801,7 +802,7 @@ export function SharedLibraryPicker({
                       className="pointer-events-none absolute bottom-2 right-2 flex items-center gap-1 rounded-md bg-black/70 px-2 py-1 text-[11px] font-medium text-white opacity-0 backdrop-blur-sm transition-opacity group-hover:opacity-100"
                     >
                       <Maximize2 size={11} />
-                      Preview
+                      {ui('Preview')}
                     </span>
                   </button>
                 </div>
@@ -815,7 +816,7 @@ export function SharedLibraryPicker({
                       {a.originProjectName} · {a.role}
                     </p>
                     <p className="truncate text-[11px] tabular-nums text-neutral-400">
-                      {a.kind} · {libraryDateLabel(a.createdAt)}
+                      {ui(a.kind)} · {uiDate(a.createdAt)}
                     </p>
                   </button>
 
@@ -834,8 +835,8 @@ export function SharedLibraryPicker({
 
                   <div className="flex flex-wrap gap-1">
                     {a.available&&<RevealInFinder projectId={projectId} url={a.url} className={button}/>}
-                    <button type="button" className={button} onClick={()=>{setSelected(ids=>ids.filter(id=>id!==a.id));visibility.toggle(a.id);}}>{visibility.showing?'Unhide':'Hide'}</button>
-                    <button type="button" className={button+' text-red-300'} disabled={busy} onClick={()=>void removeMasters([a.id])}>Delete</button>
+                    <button type="button" className={button} onClick={()=>{setSelected(ids=>ids.filter(id=>id!==a.id));visibility.toggle(a.id);}}>{visibility.showing?ui('Unhide'):ui('Hide')}</button>
+                    <button type="button" className={button+' text-red-300'} disabled={busy} onClick={()=>void removeMasters([a.id])}>{ui('Delete')}</button>
                   </div>
                   <button
                     type="button"
@@ -846,10 +847,10 @@ export function SharedLibraryPicker({
                     {a.available ? (
                       <>
                         <Plus size={13} />
-                        Add to project
+                        {ui('Add to project')}
                       </>
                     ) : (
-                      'Source not saved locally'
+                      ui('Source not saved locally')
                     )}
                   </button>
                 </div>
@@ -889,7 +890,7 @@ export function SharedLibraryPicker({
                 onClick={() => void attach([detail.id])}
                 className="rounded-lg bg-violet-600 px-3 py-2 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-40"
               >
-                {detail.available ? 'Add to project' : 'Source not saved locally'}
+                {detail.available ? ui('Add to project') : ui('Source not saved locally')}
               </button>
               <a
                 className="rounded-lg bg-neutral-800 px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-700"
@@ -899,7 +900,7 @@ export function SharedLibraryPicker({
                     : `${detail.name}.${detail.url.split('?')[0].split('.').pop() || detail.kind}`,
                 )}`}
               >
-                Download
+                {ui('Download')}
               </a>
             </>
           )}
@@ -917,7 +918,7 @@ export function SharedLibraryPicker({
         e.preventDefault();
         if (!busy && !detail) onClose?.();
       }}
-      aria-label="Shared Asset Library"
+      aria-label={ui('Shared Asset Library')}
     >
       {content}
     </dialog>

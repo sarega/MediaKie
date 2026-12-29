@@ -164,6 +164,7 @@ export interface SequenceAudio extends SequenceClip {
 export type ProductionSequence = {session?:SceneSession; binAssetIds?:string[]; shooting?: ShootingPlan; clips: SequenceClip[]; audio: SequenceAudio[]; overlays?: SequenceOverlay[]; titles?: SequenceTitle[]; adjustments?: SequenceAdjustmentLayer[]; audioMix?: SequenceAudioMix; ratio: ProjectRatio; frameSize?: FrameSize; resolution: SequenceResolution; fps: SequenceFps; dropFrame?: boolean; markers?: TimelineMarker[]; audioTrackCount?: number; overlayTrackCount?: number; underlayTrackCount?: number; trackStates?: Record<string, TrackState>;};
 export interface NamedSequence {id: string; name: string; sequence: ProductionSequence;}
 export interface ProductionStudio {
+  workshop?: import('./cameraLab').Workshop;
   pendingGapFills?: import('./gapPlacement').GapTarget[];
   promptAssets?: import('./productionSession').PromptAsset[];
   shootingTakes?:import("./shootingTakes").ShootingTakeStore;

@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import React, { useRef, useState } from 'react';
 import type { SequenceClip } from '../models/assets';
 import {takeWindow,paintTake,type TakeRow as Row} from '../models/audition';
@@ -50,9 +51,9 @@ export function SwipeLane({
       className="relative h-9 w-full touch-none select-none overflow-hidden rounded border border-neutral-700 bg-neutral-950 text-left text-[11px] text-white hover:border-teal-300 disabled:opacity-60"
       data-take-lane=""
       data-testid={(trim ? 'take-lane-' : 'take-track-') + (index + 1)}
-      aria-label={'Use Take ' + (index + 1)}
+      aria-label={ui('Use Take') + ' ' + (index + 1)}
       disabled={locked || last <= range.start || first>=range.end}
-      title={'Click for whole take or drag a range · ' + row.prompt}
+      title={ui('Click for whole take or drag a range ·') + ' ' + row.prompt}
       onClick={(e) => {
         e.stopPropagation();
         if (e.detail === 0) apply(0, stack.frames);
@@ -113,7 +114,7 @@ export function SwipeLane({
         />
       )}
       <span className="relative block truncate px-2 font-mono drop-shadow">
-        T{index + 1} · {row.asset.metadata.duration!.toFixed(2)}s
+        T{index + 1} · {row.asset.metadata.duration!.toFixed(2)}{ui('s')}
       </span>
     </button>
   );
@@ -168,18 +169,18 @@ export function TakeLanes({
   const cuts = drag ? activeComp(moveCut(stack, drag.index, drag.frame)).segments : comp.segments;
   return (
     <aside
-      aria-label="Take comping"
+      data-ui-role="take-comping" aria-label={ui('Take comping')}
       className="studio-scroll h-full space-y-3 overflow-y-auto rounded-xl border border-neutral-700 bg-neutral-900 p-3 text-xs text-neutral-200"
     >
       <div className="flex items-center justify-between">
-        <strong>Take stack · {rows.length}</strong>
+        <strong>{ui('Take stack ·')} {rows.length}</strong>
         <button className={btn} onClick={close}>
-          Collapse
+          {ui('Collapse')}
         </button>
       </div>
       <div className="flex flex-wrap gap-1">
         <select
-          aria-label="Active comp"
+          aria-label={ui('Active comp')}
           className={btn}
           disabled={locked}
           value={stack.active}
@@ -187,20 +188,20 @@ export function TakeLanes({
         >
           {stack.comps.map((c) => (
             <option key={c.id} value={c.id}>
-              Comp {c.id}
+              {ui('Comp')} {c.id}
             </option>
           ))}
         </select>
         <button className={btn} disabled={locked} onClick={() => add(false)}>
-          New Comp
+          {ui('New Comp')}
         </button>
         <button className={btn} disabled={locked} onClick={() => add(true)}>
-          Duplicate Comp
+          {ui('Duplicate Comp')}
         </button>
       </div>
-      {locked && <p className="text-amber-200">Unlock the clip and track to edit the comp.</p>}
+      {locked && <p className="text-amber-200">{ui('Unlock the clip and track to edit the comp.')}</p>}
       <p className="font-mono text-[11px] text-teal-200">
-        0 – {stack.frames}f · {stack.fps} fps · Edit {trim.start} – {trim.end}f
+        0 – {stack.frames}{ui('f ·')} {stack.fps} {ui('fps · Edit')} {trim.start} – {trim.end}{ui('f')}
       </p>
       <div className="relative h-10 rounded bg-black">
         {cuts.map((s, i) => {
@@ -209,8 +210,8 @@ export function TakeLanes({
           return (
             <React.Fragment key={i}>
               <button
-                title={'Open bundle · frames ' + s.startFrame + '–' + s.endFrame}
-                aria-label={'Open segment ' + (i + 1) + ' in Shooting'}
+                title={ui('Open bundle · frames') + ' ' + s.startFrame + '–' + s.endFrame}
+                aria-label={ui('Open segment') + ' ' + (i + 1) + ' ' + ui('in Shooting')}
                 className={
                   'absolute inset-y-0 truncate text-center text-white ' +
                   (number ? colors[(number - 1) % colors.length] : 'bg-neutral-600')
@@ -221,7 +222,7 @@ export function TakeLanes({
                 }}
                 onClick={() => open(s.takeId)}
               >
-                {number ? 'T' + number : 'Missing'}
+                {number ? 'T' + number : ui('Missing')}
               </button>
               {bounds && (
                 <button
@@ -229,8 +230,8 @@ export function TakeLanes({
                   aria-valuemin={bounds.min}
                   aria-valuemax={bounds.max}
                   aria-valuenow={s.startFrame}
-                  aria-label={'Cut ' + i + ' at frame ' + s.startFrame}
-                  title="Drag cut or use arrow keys"
+                  aria-label={ui('Cut') + ' ' + i + ' ' + ui('at frame') + ' ' + s.startFrame}
+                  title={ui('Drag cut or use arrow keys')}
                   className="absolute inset-y-0 z-10 w-5 -translate-x-1/2 cursor-ew-resize touch-none border-x border-white/25 bg-black/40 font-bold hover:bg-white/30"
                   disabled={locked}
                   style={{ left: pct(s.startFrame / stack.frames) }}
@@ -272,12 +273,12 @@ export function TakeLanes({
       </div>
       <p className="text-neutral-400">
         {drag
-          ? 'Cut at frame ' + cuts[drag.index]?.startFrame
-          : 'Click a lane to use its available frames, or drag across a range. Shading shows trim.'}
+          ? ui('Cut at frame') + ' ' + cuts[drag.index]?.startFrame
+          : ui('Click a lane to use its available frames, or drag across a range. Shading shows trim.')}
       </p>
       <div className="flex flex-wrap gap-2">
         <label>
-          From{' '}
+          {ui('From')}{' '}
           <input
             className="w-16 rounded bg-neutral-950 px-1 py-2"
             type="number"
@@ -288,7 +289,7 @@ export function TakeLanes({
           />
         </label>
         <label>
-          To (excl.){' '}
+          {ui('To (excl.)')}{' '}
           <input
             className="w-16 rounded bg-neutral-950 px-1 py-2"
             type="number"
@@ -301,7 +302,7 @@ export function TakeLanes({
       </div>
       {previewRow && (
         <video
-          aria-label="Take preview"
+          aria-label={ui('Take preview')}
           key={previewRow.id}
           src={previewRow.asset.url}
           controls
@@ -324,20 +325,20 @@ export function TakeLanes({
                 !Number.isInteger(from) ||
                 !Number.isInteger(to)
               }
-              aria-label={'Use range from Take ' + row.number}
+              aria-label={ui('Use range from Take') + ' ' + row.number}
               onClick={() => change(paintTake(stack,row,from,to))}
             >
-              Use range
+              {ui('Use range')}
             </button>
             <button
               className={btn}
               aria-pressed={preview === row.id}
               onClick={() => setPreview(preview === row.id ? undefined : row.id)}
             >
-              Preview
+              {ui('Preview')}
             </button>
             <button className={btn} onClick={() => open(row.id)}>
-              Bundle ↗
+              {ui('Bundle ↗')}
             </button>
           </div>
         </div>

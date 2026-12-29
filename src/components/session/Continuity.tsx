@@ -1,3 +1,4 @@
+import {ui} from '../../i18n';
 import {getShootingCapability} from '../../models/shootingModels';
 import {rememberVideoResolution,videoResolution,videoResolutionPreference} from '../../models/videoGenPreferences';
 import React, { useEffect, useRef, useState } from 'react';
@@ -29,20 +30,20 @@ function History() {
           <div key={r.id} className={card}>
             <div className={row}>
               <strong>
-                {r.bridge ? 'Bridge' : 'Continue'} · {timelineTimecode(r.startFrame / q.fps, q.fps)}
+                {r.bridge ? ui('Bridge') : ui('Continue')} · {timelineTimecode(r.startFrame / q.fps, q.fps)}
               </strong>
-              <span className={hint}>{r.credits} cr est.</span>
+              <span className={hint}>{r.credits} {ui('cr est.')}</span>
             </div>
-            {changes.length > 0 && <p className="text-amber-300">Outdated · {changes.join(', ')}</p>}
+            {changes.length > 0 && <p className="text-amber-300">{ui('Outdated ·')} {changes.join(', ')}</p>}
             <details>
-              <summary className="cursor-pointer py-1">Saved direction</summary>
+              <summary className="cursor-pointer py-1">{ui('Saved direction')}</summary>
               <p className={hint + ' break-words whitespace-pre-wrap'}>{r.prompt}</p>
             </details>
             {result ? (
               <video className="w-full" src={result.url} controls preload="none" />
             ) : (
               <p className={hint}>
-                {job?.error || job?.status || 'Awaiting result · check Activity before retrying'}
+                {job?.error || job?.status || ui('Awaiting result · check Activity before retrying')}
               </p>
             )}
             {placed ? (
@@ -53,7 +54,7 @@ function History() {
                   switchPanel('bundle');
                 }}
               >
-                Open Bundle
+                {ui('Open Bundle')}
               </button>
             ) : (
               <div className={row}>
@@ -69,7 +70,7 @@ function History() {
                       }
                     }}
                   >
-                    Place muted Bundle · {speed.toFixed(3)}×
+                    {ui('Place muted Bundle ·')} {speed.toFixed(3)}×
                   </button>
                 )}
                 <button
@@ -77,7 +78,7 @@ function History() {
                   disabled={job?.status === 'generating'}
                   onClick={() => run({ op: 'continuity.discard', id: r.id })}
                 >
-                  Remove record only
+                  {ui('Remove record only')}
                 </button>
               </div>
             )}
@@ -161,7 +162,7 @@ export function Continuity() {
   if (!q.clips.some((c) => c.id === leftId))
     return (
       <>
-        <p>Select a shot on V1.</p>
+        <p>{ui('Select a shot on V1.')}</p>
         <History />
       </>
     );
@@ -211,9 +212,9 @@ export function Continuity() {
     <div className="space-y-2" data-testid="continuity">
       <div className={card}>
         <label>
-          From shot · V1
+          {ui('From shot · V1')}
           <select
-            aria-label="Continue from"
+            aria-label={ui('Continue from')}
             value={leftId}
             className={input}
             onChange={(e) => {
@@ -234,21 +235,21 @@ export function Continuity() {
         </label>
         <div className={row}>
           <button className={btn} aria-pressed={!bridge} onClick={() => toggle(false)}>
-            Continue Shot
+            {ui('Continue Shot')}
           </button>
           <button className={btn} disabled={!gap} aria-pressed={bridge} onClick={() => toggle(true)}>
-            Fit the Gap
+            {ui('Fit the Gap')}
           </button>
         </div>
         <p className="font-mono text-teal-200">
           {tc(from)} → {tc(to)}
         </p>
         <p className={hint}>
-          Output · {(to - from).toFixed(3)}s · V1 only. Keeps neighboring shots and Scene audio in place.
+          {ui('Output ·')} {(to - from).toFixed(3)}{ui('s · V1 only. Keeps neighboring shots and Scene audio in place.')}
         </p>
         <select
           className={input}
-          aria-label="Continuity model"
+          aria-label={ui('Continuity model')}
           value={modelId}
           onChange={(e) => model(e.target.value)}
         >
@@ -260,19 +261,19 @@ export function Continuity() {
         </select>
         <p className={hint}>
           {models.length
-            ? 'Only verified first / last frame models are listed.'
-            : 'Enable Wan 3.0 or HappyWan Prime in Model Manager.'}
+            ? ui('Only verified first / last frame models are listed.')
+            : ui('Enable Wan 3.0 or HappyWan Prime in Model Manager.')}
         </p>
-        {capability && <label>Resolution
-          <select aria-label="Continuity resolution" className={input} value={resolution}
+        {capability && <label>{ui('Resolution')}
+          <select aria-label={ui('Continuity resolution')} className={input} value={resolution}
             onChange={e => { prefer(e.target.value); rememberVideoResolution(e.target.value); }}>
             {capability.supportedResolutions.map(r => <option key={r} value={r}>{r}</option>)}
           </select>
         </label>}
         <label>
-          Generate seconds
+          {ui('Generate seconds')}
           <input
-            aria-label="Generate seconds"
+            aria-label={ui('Generate seconds')}
             className={input}
             type="number"
             step="1"
@@ -284,13 +285,12 @@ export function Continuity() {
         </label>
         {bridge && Math.abs(seconds - (to - from)) > 0.0001 && (
           <p className="text-amber-300">
-            Fit will use about {(seconds / (to - from)).toFixed(3)}× picture speed. Confirm the actual speed when
-            placing.
+            {ui('Fit will use about')} {(seconds / (to - from)).toFixed(3)}{ui('× picture speed. Confirm the actual speed when placing.')}
           </p>
         )}
       </div>
       <div className={card}>
-        <h4 className="font-semibold">Continuity</h4>
+        <h4 className="font-semibold">{ui('Continuity')}</h4>
         {info.beats.map((b) => (
           <p className={hint} key={b.id}>
             {b.label} · {b.intent}
@@ -298,10 +298,10 @@ export function Continuity() {
         ))}
         {info.cues.length > 0 && (
           <>
-            <p className={hint}>Nearby cues · monitor only</p>
+            <p className={hint}>{ui('Nearby cues · monitor only')}</p>
             {info.cues.map((c) => (
               <p key={c.id} className="line-clamp-2 break-words">
-                {c.cue.text || c.cue.department}
+                {c.cue.text || ui(c.cue.department)}
               </p>
             ))}
             <button
@@ -319,7 +319,7 @@ export function Continuity() {
                 }
               }}
             >
-              Listen across cut
+              {ui('Listen across cut')}
             </button>
             {url && <audio src={url} controls autoPlay className="h-9 w-full" />}
           </>
@@ -333,10 +333,10 @@ export function Continuity() {
               <summary className="cursor-pointer py-1 capitalize break-words">
                 {key} ·{' '}
                 <span className={conflict && !o ? 'text-amber-300' : hint}>
-                  {lock ? 'Locked' : conflict && !o ? 'Choose value' : o?.use || candidates[0]?.origin || 'Unset'}
+                  {lock ? ui('Locked') : conflict && !o ? ui('Choose value') : o?.use || candidates[0]?.origin || ui('Unset')}
                 </span>
                 <span className="block truncate normal-case text-neutral-300">
-                  {o?.use === 'exclude' ? 'Excluded' : value}
+                  {o?.use === 'exclude' ? ui('Excluded') : value}
                 </span>
               </summary>
               {candidates.map((c, i) => (
@@ -353,7 +353,7 @@ export function Continuity() {
                 <>
                   <input
                     className={input}
-                    aria-label={'Override ' + key}
+                    aria-label={ui('Override') + ' ' + key}
                     maxLength={1000}
                     value={value}
                     onChange={(e) => change('override', e.target.value)}
@@ -365,10 +365,10 @@ export function Continuity() {
                       aria-pressed={o?.use === 'lock'}
                       onClick={() => change('lock', value)}
                     >
-                      Lock
+                      {ui('Lock')}
                     </button>
                     <button className={btn} aria-pressed={o?.use === 'exclude'} onClick={() => change('exclude')}>
-                      Exclude
+                      {ui('Exclude')}
                     </button>
                     <button
                       className={btn}
@@ -378,7 +378,7 @@ export function Continuity() {
                         choose(next);
                       }}
                     >
-                      Reset
+                      {ui('Reset')}
                     </button>
                   </div>
                 </>
@@ -389,14 +389,14 @@ export function Continuity() {
       </div>
       {info.previousPrompt && (
         <button className={btn} onClick={() => write([direction, info.previousPrompt].filter(Boolean).join('\n'))}>
-          Append previous prompt
+          {ui('Append previous prompt')}
         </button>
       )}
       <textarea
         className={input}
         rows={4}
-        aria-label="Next shot direction"
-        placeholder="What happens next?"
+        aria-label={ui('Next shot direction')}
+        placeholder={ui('What happens next?')}
         value={direction}
         onChange={(e) => write(e.target.value)}
       />
@@ -404,28 +404,28 @@ export function Continuity() {
         <p role="status">{busy}</p>
       ) : !ready ? (
         <button className={primary} disabled={!flush || !models.length} onClick={preview}>
-          Review frames & prompt
+          {ui('Review frames & prompt')}
         </button>
       ) : (
         <div className={card}>
           <div className={row}>
-            <ReviewFrame blob={ready.frames[0]} label="Last of left" />
-            {ready.frames[1] && <ReviewFrame blob={ready.frames[1]} label="First of right" />}
+            <ReviewFrame blob={ready.frames[0]} label={ui('Last of left')} />
+            {ready.frames[1] && <ReviewFrame blob={ready.frames[1]} label={ui('First of right')} />}
           </div>
-          <p className={hint}>Isolated shot comp at 720p. Overlays, titles, transitions and audio are excluded.</p>
+          <p className={hint}>{ui('Isolated shot comp at 720p. Overlays, titles, transitions and audio are excluded.')}</p>
           <p className="break-words whitespace-pre-wrap">{ready.r.prompt}</p>
           <details>
-            <summary className="cursor-pointer py-1">Model settings</summary>
+            <summary className="cursor-pointer py-1">{ui('Model settings')}</summary>
             <pre className="whitespace-pre-wrap break-all">{JSON.stringify(ready.r.params, null, 2)}</pre>
           </details>
-          <p>Est. {ready.r.credits} credits · Kie</p>
-          <Switch label="Allow frames and charges" value={consent} change={allow} />
+          <p>{ui('Est.')} {ready.r.credits} {ui('credits · Kie')}</p>
+          <Switch label={ui('Allow frames and charges')} value={consent} change={allow} />
           <button
             className={primary}
             disabled={!consent || !models.some((m) => m.logicalId === modelId)}
             onClick={submit}
           >
-            Generate shot
+            {ui('Generate shot')}
           </button>
         </div>
       )}

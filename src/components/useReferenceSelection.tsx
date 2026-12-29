@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Layers, Trash2, Ungroup, CopyPlus } from 'lucide-react';
 import { workspaceDialog } from '../ui/workspaceDialog';
@@ -143,9 +144,9 @@ export function useReferenceSelection(props: Props) {
     if (!list.length) return;
     if (list.some(t => t.locked)) return report('Unlock the selected tracks before deleting.');
     const count = list.reduce((n, t) => n + t.regions.length, 0);
-    const title = list.length === 1 ? 'Delete “' + list[0].label + '”?' : 'Delete ' + list.length + ' reference tracks?';
+    const title = list.length === 1 ? ui('Delete “{0}”?',list[0].label) : ui('Delete {0} reference tracks?',list.length);
     if (count && !await workspaceDialog(title,
-      'This removes ' + count + ' reference' + (count === 1 ? '' : 's') + ' from the timeline. Library files and saved takes stay intact.',
+      count === 1 ? ui('This removes 1 reference from the timeline. Library files and saved takes stay intact.') : ui('This removes {0} references from the timeline. Library files and saved takes stay intact.',count),
       list.length === 1 ? 'Delete track' : 'Delete tracks')) return;
     if (!currentContext()) return;
     change(() => editReferences(tracks, new Set(list.map(t => t.id)), 'deleteTracks'), new Set());
@@ -167,42 +168,42 @@ export function useReferenceSelection(props: Props) {
   };
   const paste = (clips: ReferenceClip[]) => change(() => placeReferences(tracks, clips, frame - referenceBounds(clips).inFrame));
   const from = props.marked?.start ?? frame, to = props.marked?.end ?? frame + span;
-  const rangeName = props.marked ? 'In/Out' : 'span';
+  const rangeName = props.marked ? ui('In/Out') : ui('span');
   const hits = headers.size ? headerTracks.flatMap(t => t.regions) : selected.map(c => c.region);
   const canSlice = !related.length && hits.length > 1 &&
     hits.every(r => r.kind !== 'state' && r.inFrame < to && r.outFrame > from) &&
     hits.some(r => r.inFrame < from || r.outFrame > to);
   const selectSpan = () => selectIds(new Set(tracks.flatMap(t => t.regions
     .filter(r => r.inFrame < to && r.outFrame > from).map(r => r.id))));
-  const selectionCount = headers.size ? headers.size + (headers.size === 1 ? ' track' : ' tracks') : ids.size + ' selected';
-  const tools = <div role="group" aria-label="Reference selection" data-testid="reference-actions"
+  const selectionCount = headers.size ? headers.size + ' ' + (headers.size === 1 ? ui('track') : ui('tracks')) : ui('{0} selected',ids.size);
+  const tools = <div role="group" aria-label={ui('Reference selection')} data-testid="reference-actions"
     className="studio-scroll flex h-9 min-w-0 items-center gap-1.5 overflow-x-auto whitespace-nowrap text-neutral-200 sm:flex-1 [&>*]:shrink-0">
     {error && <button type="button" className="max-w-xs truncate rounded bg-amber-950 px-2 py-1.5 text-xs text-amber-200" title={error}
-      onClick={() => report('')}><span role="alert">{error}</span> ×</button>}
+      onClick={() => report('')}><span role="alert">{ui(error)}</span> ×</button>}
     {focused && <button type="button" className={button + ' border-violet-500 text-violet-200'} onClick={clearShot}
-      title="Include all reference bundles in the director again">Shooting · {focused.name} ×</button>}
+      title={ui('Include all reference bundles in the director again')}>{ui('Shooting ·')} {focused.name} ×</button>}
     <span className="text-[11px] font-medium text-teal-200" aria-live="polite">{selectionCount}</span>
     <button type="button" data-testid="bundle-references" className={button + ' border-teal-600 bg-teal-950 text-teal-100'}
-      {...shortcutHint(shortcuts.link, 'Bundle selected references')} disabled={!canGroup || locked} onClick={bundle}>
-      <Layers size={14}/>{canAdd ? 'Add to ' + single.name : related.length > 1 ? 'Regroup' : 'Bundle'}</button>
+      {...shortcutHint(shortcuts.link, ui('Bundle selected references'))} disabled={!canGroup || locked} onClick={bundle}>
+      <Layers size={14}/>{canAdd ? ui('Add to') + ' ' + single.name : related.length > 1 ? ui('Regroup') : ui('Bundle')}</button>
     {canSlice && <button type="button" className={button + ' text-teal-200'} data-testid="bundle-portion"
-      title="Split selected references at the range edges and bundle only the inside portions" disabled={locked}
-      onClick={() => change(() => bundlePortion(plan, members, from, to))}>Bundle {rangeName} only</button>}
+      title={ui('Split selected references at the range edges and bundle only the inside portions')} disabled={locked}
+      onClick={() => change(() => bundlePortion(plan, members, from, to))}>{ui('Bundle')} {rangeName} {ui('only')}</button>}
     <button type="button" className={button} data-testid="ungroup-references" disabled={!related.length || locked}
-      {...shortcutHint(shortcuts.unlink, 'Detach selected references without deleting them')} onClick={ungroup}>
-      <Ungroup size={14}/>{single && !single.members.every(id => members.has(id)) ? 'Detach' : 'Ungroup'}</button>
+      {...shortcutHint(shortcuts.unlink, ui('Detach selected references without deleting them'))} onClick={ungroup}>
+      <Ungroup size={14}/>{single && !single.members.every(id => members.has(id)) ? ui('Detach') : ui('Ungroup')}</button>
     {exact && useShot && <button type="button" className={button + ' text-violet-200'} onClick={() => useShot(exact)}
-      title="Set the shoot range and use only this bundle with shared guides">Use for shot</button>}
+      title={ui('Set the shoot range and use only this bundle with shared guides')}>{ui('Use for shot')}</button>}
     <button type="button" className={button} disabled={!members.size || locked} onClick={duplicate}
-      aria-label="Duplicate selected references" {...shortcutHint(shortcuts.duplicateRegion, 'Duplicate after this range')}><CopyPlus size={14}/>Duplicate</button>
+      aria-label={ui('Duplicate selected references')} {...shortcutHint(shortcuts.duplicateRegion, ui('Duplicate after this range'))}><CopyPlus size={14}/>{ui('Duplicate')}</button>
     <button type="button" data-testid="delete-references" className={button + ' text-rose-200'} disabled={locked || (!headers.size && !ids.size)}
-      {...shortcutHint(shortcuts.remove, 'Delete selected tracks or references')} onClick={remove}><Trash2 size={13}/>{headers.size ? 'Delete track' + (headers.size > 1 ? 's' : '') : 'Delete'}</button>
-    <button type="button" className={button} onClick={clear} disabled={!ids.size && !headers.size}>Deselect</button>
+      {...shortcutHint(shortcuts.remove, ui('Delete selected tracks or references'))} onClick={remove}><Trash2 size={13}/>{headers.size ? (headers.size > 1 ? ui('Delete tracks') : ui('Delete track')) : ui('Delete')}</button>
+    <button type="button" className={button} onClick={clear} disabled={!ids.size && !headers.size}>{ui('Deselect')}</button>
     {exact && <button type="button" className={button} onClick={() => foldGroup(exact)} aria-expanded={!folded.has(exact.id)}>
-      {folded.has(exact.id) ? 'Expand bundle' : 'Collapse bundle'}</button>}
-    {exact && <button type="button" className={button} disabled={exact.locked} onClick={() => void rename(exact)}>Rename bundle</button>}
-    <button type="button" className={button} disabled={!tracks.length} onClick={selectSpan} title={props.marked ? 'Select all references between In and Out' : 'Select all references in the purple Shoot range'}>Select {rangeName}</button>
-    {members.size < 2 && <span className="text-[11px] text-neutral-400">Shift / ⌘ / Ctrl + click or drag a box</span>}
+      {folded.has(exact.id) ? ui('Expand bundle') : ui('Collapse bundle')}</button>}
+    {exact && <button type="button" className={button} disabled={exact.locked} onClick={() => void rename(exact)}>{ui('Rename bundle')}</button>}
+    <button type="button" className={button} disabled={!tracks.length} onClick={selectSpan} title={props.marked ? ui('Select all references between In and Out') : ui('Select all references in the purple Shoot range')}>{ui('Select')} {rangeName}</button>
+    {members.size < 2 && <span className="text-[11px] text-neutral-400">{ui('Shift / ⌘ / Ctrl + click or drag a box')}</span>}
   </div>;
   return { groups, folded, foldGroup, allFolded, visibleTracks, ids, members, headers, current, region, selected, exact, tools, header, focusTrack, choose, selectIds, toggleIds, clear, remove,
     deleteTracks, bundle, ungroup, attachTo, move, duplicate, paste, rename };

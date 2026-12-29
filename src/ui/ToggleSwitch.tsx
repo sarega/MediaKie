@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import React from 'react';
 
 type Props={label:string;checked:boolean;onChange:(next:boolean)=>void;disabled?:boolean;className?:string};
@@ -15,6 +16,6 @@ export function ToggleSwitch({label,checked,onChange,disabled=false,className=''
 export function SelectionToggle({label,checked,onChange,disabled=false,className=''}:Props){
  return <button type="button" aria-label={label} aria-pressed={checked} disabled={disabled}
   onClick={()=>onChange(!checked)} className={'inline-flex min-h-9 shrink-0 items-center justify-center rounded-lg border px-3 py-1.5 text-xs font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-400 disabled:opacity-40 '+(checked?'border-violet-400 bg-violet-600 text-white':'border-neutral-500 bg-neutral-900 text-neutral-200')+' '+className}>
-  {checked?'Selected':'Select'}
+  {checked?ui('Selected'):ui('Select')}
  </button>;
 }

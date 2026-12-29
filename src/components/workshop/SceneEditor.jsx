@@ -1,0 +1,1257 @@
+import { ui } from '../../i18n';
+import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
+import {
+  Aperture,
+  Camera,
+  Box,
+  Map,
+  Download,
+  Undo2,
+  Film,
+  FolderOpen,
+  FileJson,
+  Play,
+  Pause,
+  Repeat2,
+  StepForward,
+  StepBack,
+  Image,
+  Info,
+  X,
+  Layers,
+  Clapperboard,
+  ChevronRight,
+  Plus,
+  Copy,
+  Trash2,
+  ArrowLeft,
+  ArrowRight,
+  Scissors,
+  Settings2,
+  Grid2x2,
+  ShoppingCart,
+} from 'lucide-react';
+import { cameraAt, bake, readSceneFile } from './camera';
+import { CameraTimeline } from './CameraTimeline';
+import { applyCameraMove, editCameraChannel } from '../../models/cameraMotion';
+import {
+  startAt,
+  timelineAt,
+  frames,
+  clamp,
+  round,
+  passes,
+  modes,
+  shotTitle,
+  shotSeconds,
+  arrangeShots,
+  cameraPoints,
+  putCameraKey,
+  setCameraMode,
+  moveCameraKey,
+  deleteCameraKey,
+  retimeCameraShot,
+  removePrimitive,
+  guideDimensions,
+  MAX_CAMERA_SHOTS,
+  MAX_WORKSHOP_SCENES,
+  validateCameraScene,
+} from '../../models/cameraLab';
+import { timelineTimecode } from '../../models/sequence';
+import { ToggleSwitch } from '../../ui/ToggleSwitch';
+import { fpsExact, frameToSeconds } from '../../models/timebase';
+import { player } from './view';
+import { Icon, CameraControls, Props, Plan, fmt, num } from './controls';
+import { addShape } from './blocks';
+import { publishCamera, saveFile } from './publish';
+import gnmLicense from './LICENSE-GNM.txt?raw';
+
+function Dialog({ title, close, children, locked = false }) {
+  const ref = useRef();
+  useLayoutEffect(() => {
+    const node = ref.current;
+    node.showModal();
+    return () => node.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className="lab-modal"
+      aria-label={title}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!locked) close();
+      }}
+    >
+      <div className="bar">
+        <h2>{title}</h2>
+        <span className="grow" />
+        <Icon Icon={X} label={ui('Close')} disabled={locked} onClick={close} />
+      </div>
+      {children}
+    </dialog>
+  );
+}
+const passHint = {
+  guide: 'Basic shapes',
+  wire: 'Wireframe',
+  clean: 'Clean set',
+  depth: 'Relative depth',
+  ids: 'Colors by category',
+  look: 'Local detail preview',
+};
+const toBytes = (data) => Uint8Array.from(atob(data.split(',').at(-1)), (c) => c.charCodeAt(0));
+function dataUrl(bytes) {
+  const r = new FileReader();
+  return new Promise((ok, no) => {
+    r.onerror = () => no(r.error);
+    r.onload = () => ok(r.result);
+    r.readAsDataURL(new Blob([bytes]));
+  });
+}
+
+export function SceneEditor({
+  s,
+  edit,
+  scenes,
+  insert,
+  create,
+  removeScene,
+  selectScene,
+  projectId,
+  prepare,
+  onSent,
+  full,
+  rendering,
+  starter,
+}) {
+  const el = useRef(),
+    gl = useRef(),
+    tick = useRef(),
+    timer = useRef(),
+    abort = useRef(),
+    model = useRef(),
+    undo = useRef([]),
+    side = useRef(),
+    monitorDrag = useRef(),
+    retiming = useRef();
+  const fileInput = useRef(),
+    modelInput = useRef(),
+    dragShot = useRef(),
+    strip = useRef();
+  const [pass, setPass] = useState('guide'),
+    [tab, setTab] = useState('camera');
+  const [now, go] = useState(0),
+    [playing, setPlay] = useState(false),
+    [selection, choose] = useState(-1),
+    [thumbs, setThumbs] = useState({});
+  const [toast, note] = useState(''),
+    [popup, show] = useState(''),
+    [job, report] = useState(null),
+    [error, failure] = useState(''),
+    [canUndo, enableUndo] = useState(false);
+  const [dragging, setDragging] = useState(false),
+    [groupList, groupSel] = useState([]);
+  const [importing, setImporting] = useState(false),
+    [modelLoaded, setModelLoaded] = useState(false);
+  const total = startAt(s),
+    frame = clamp(now, 0, total - 1),
+    { i, k, t, first, last } = timelineAt(s, frame);
+  const local = frame - first;
+  const v = cameraAt(s, k, t),
+    size = guideDimensions(s);
+  const live = useRef();
+  live.current = { s, k, t, pass };
+  const time = (n) => timelineTimecode(frameToSeconds(n, s.fps), s.fps, s.dropFrame);
+  const say = (msg) => {
+    note(msg);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => note(''), 4400);
+  };
+  const stop = () => {
+    cancelAnimationFrame(tick.current);
+    setPlay(false);
+  };
+  const dialog = (p) => {
+    stop();
+    show(p);
+  };
+  const changePass = (p) => {
+    stop();
+    setPass(p);
+  };
+  function at(f) {
+    stop();
+    go(f);
+  }
+  function pick(idx, where = 'start') {
+    at(where === 'start' ? startAt(s, idx) : startAt(s, idx + 1) - 1);
+  }
+  function play(one = false) {
+    if (!gl.current) return;
+    if (playing) {
+      stop();
+      return;
+    }
+    const begin = one ? first : frame >= total - 1 ? 0 : frame,
+      end = one ? last : total - 1,
+      anchor = performance.now();
+    stop();
+    setPlay(true);
+    go(begin);
+    const advance = (now) => {
+      const next = Math.min(end, begin + Math.max(0, Math.floor(((now - anchor) * fpsExact(s.fps)) / 1000)));
+      go(next);
+      if (next >= end) {
+        setPlay(false);
+        return;
+      }
+      tick.current = requestAnimationFrame(advance);
+    };
+    tick.current = requestAnimationFrame(advance);
+  }
+  useLayoutEffect(() => {
+    try {
+      gl.current = player(el.current);
+    } catch (e) {
+      failure(ui('Could not start WebGL 2') + ' · ' + e.message);
+    }
+    return () => {
+      cancelAnimationFrame(tick.current);
+      clearTimeout(timer.current);
+      abort.current?.abort();
+      gl.current?.dispose();
+      gl.current = null;
+    };
+  }, []);
+  useEffect(() => {
+    setModelLoaded(false);
+    model.current = null;
+    if (!s.glbUrl || !gl.current) return;
+    const controller = new AbortController();
+    (async () => {
+      const expected = projectId === 'default' ? '/library/' : '/projects/' + projectId + '/library/';
+      if (!s.glbUrl.startsWith(expected)) throw Error('GLB is outside this project.');
+      const r = await fetch(s.glbUrl, { signal: controller.signal });
+      if (!r.ok) throw Error('Could not load the project GLB.');
+      const bytes = new Uint8Array(await r.arrayBuffer());
+      controller.signal.throwIfAborted();
+      await gl.current.loadProp(bytes, { signal: controller.signal });
+      controller.signal.throwIfAborted();
+      model.current = bytes;
+      setModelLoaded(true);
+    })().catch((e) => {
+      if (!controller.signal.aborted) {
+        setPass('guide');
+        say(ui(e.message));
+      }
+    });
+    return () => controller.abort();
+  }, [s.glbUrl, projectId]);
+  const lookReady = s.set === 'cinema' && (s.prop.type !== 'glb' || modelLoaded);
+  const view = pass === 'look' && !lookReady ? 'guide' : pass;
+  live.current.pass = view;
+  useLayoutEffect(() => {
+    if (!gl.current || abort.current) return;
+    try {
+      gl.current.resize(size);
+      gl.current.render(s, k, t, view);
+    } catch (e) {
+      if (view !== 'guide') {
+        say(ui(e.message));
+        setPass('guide');
+      } else failure(e.message);
+    }
+  }, [s, view, frame]);
+  useLayoutEffect(() => {
+    if (side.current) side.current.scrollTop = 0;
+  }, [tab]);
+  useEffect(() => {
+    const container = strip.current,
+      node = container?.children[i];
+    if (!node) return;
+    if (
+      node.offsetLeft < container.scrollLeft ||
+      node.offsetLeft + node.offsetWidth > container.scrollLeft + container.clientWidth
+    )
+      container.scrollLeft = node.offsetLeft - Math.max(0, (container.clientWidth - node.offsetWidth) / 2);
+  }, [k.id, i]);
+  // Work in small batches so a long board never blocks a scrub or camera drag.
+  useEffect(() => {
+    if (playing || job || !gl.current) return;
+    let timer,
+      step = 0;
+    const list = [i, ...s.shots.map((_, j) => j).filter((j) => j !== i)];
+    const work = () => {
+      const g = gl.current;
+      if (!g || abort.current) return;
+      try {
+        g.resize(guideDimensions(s, 300));
+        const next = {};
+        for (let count = 0; count < 4 && step < list.length; count++) {
+          const shot = s.shots[list[step++]];
+          g.render(s, shot, 0.5, view);
+          next[shot.id] = g.frame();
+        }
+        setThumbs((old) => ({ ...old, ...next }));
+        if (step < list.length) timer = setTimeout(work, 50);
+      } finally {
+        const current = live.current;
+        g.resize(guideDimensions(current.s));
+        g.render(current.s, current.k, current.t, current.pass);
+      }
+    };
+    timer = setTimeout(work, Object.keys(thumbs).length ? 300 : 10);
+    return () => clearTimeout(timer);
+  }, [s, view, playing, !!job]);
+  const commit = (next, newFrame = frame, index = selection) => {
+    stop();
+    const now = performance.now(),
+      latest = undo.current.at(-1);
+    if (!dragging || !latest || latest.end || now - latest.time > 1400) {
+      undo.current.push({ s, frame, selection, pass, time: now, end: !dragging });
+      if (undo.current.length > 70) undo.current.shift();
+    } else latest.time = now;
+    enableUndo(true);
+    go(clamp(newFrame, 0, startAt(next) - 1));
+    choose(index);
+    edit(next);
+
+    if (next.set === 'empty' && pass === 'look') setPass('guide');
+  };
+  function revert() {
+    stop();
+    const h = undo.current.pop();
+    if (!h) return;
+    enableUndo(undo.current.length > 0);
+    edit(h.s);
+    go(h.frame);
+    choose(h.selection);
+    setPass(h.pass);
+    groupSel([]);
+  }
+  function patch(p) {
+    commit({ ...s, ...p });
+  }
+  function replaceShot(shot, target = local) {
+    if (shot === k) return;
+    const next = { ...s, shots: s.shots.map((o, j) => (j === i ? shot : o)) };
+    commit(next, first + clamp(target, 0, shot.frameCount - 1));
+  }
+  function editShot(part) {
+    if (part.frameCount !== undefined) {
+      // Retime from the initial key spacing throughout a slider gesture.
+      const source = retiming.current ?? { k, local };
+      const shot = retimeCameraShot(source.k, part.frameCount);
+      const idx = source.k.keys?.findIndex((p) => p.frame === source.local) ?? -1;
+      const to =
+        idx < 0
+          ? Math.round((source.local * (shot.frameCount - 1)) / (source.k.frameCount - 1))
+          : shot.keys[idx].frame;
+      replaceShot(shot, to);
+    } else replaceShot({ ...k, ...part });
+  }
+  function editCamera(part, source = k) {
+    replaceShot(putCameraKey(source, local, { ...v.key, ...part }));
+  }
+  function addKey(at = local) {
+    if (cameraPoints(k).some((p) => p.frame === at)) return;
+    const pose = cameraAt(s, k, at / (k.frameCount - 1)).key;
+    replaceShot(putCameraKey(k, at, pose), at);
+  }
+  function setCurve(point, curve) {
+    const p = cameraPoints(k).find((p) => p.frame === point);
+    if (p) replaceShot(putCameraKey(k, point, { ...p.key, curve }));
+  }
+  const setMain = (part) => patch({ prop: { ...s.prop, ...part } });
+  function dragCam(point) {
+    const rx = point[0] - v.target[0],
+      rz = point[1] - v.target[2];
+    const radius = Math.sqrt(Math.max(0, rx * rx + rz * rz - v.key.truck ** 2));
+    const raw = ((Math.atan2(rx, rz) - Math.atan2(v.key.truck, radius)) * 180) / Math.PI;
+    const angle = raw + 360 * Math.round((v.orbit - raw) / 360);
+    const orbit = round(clamp(angle, -360, 360), 1);
+    const d = round(clamp(radius / Math.cos((v.elevation * Math.PI) / 180), 0.4, 20));
+    editCamera({ orbit, d }, setCameraMode(k, 'manual'));
+  }
+  function dragHead(e) {
+    const drag = monitorDrag.current;
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x,
+      dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    drag.moved = true;
+    editCamera({
+      pan: round(clamp(drag.pan + dx * drag.perPixel, -360, 360), 1),
+      tilt: round(clamp(drag.tilt - dy * drag.perPixel, -90, 90), 1),
+    });
+  }
+  function editExtra(index, patches) {
+    if (!s.extras[index]) return;
+    const old = s.extras[index],
+      affected = s.extras.filter((x, j) => j === index || (old.group && x.group === old.group));
+    const changes = {};
+    for (const [field, lo, hi] of [
+      ['x', -10, 10],
+      ['y', 0, 6],
+      ['z', -5, 14],
+      ['dx', -10, 10],
+      ['dy', -6, 6],
+      ['dz', -10, 10],
+    ]) {
+      if (!(field in patches)) continue;
+      const min = Math.max(
+        ...affected.map((o) => Math.max(lo - o[field], ['y', 'dy'].includes(field) ? -o.y - o.dy : -100)),
+      );
+      const max = Math.min(...affected.map((o) => hi - o[field]));
+      changes[field] = clamp(patches[field] - old[field], min, max);
+    }
+    patch({
+      extras: s.extras.map((x, j) => {
+        if (!affected.includes(x)) return x;
+        const item = j === index ? { ...x, ...patches } : { ...x };
+        for (const [field, delta] of Object.entries(changes)) item[field] = round(x[field] + delta, 4);
+        return item;
+      }),
+    });
+  }
+  function add(shape) {
+    if (s.extras.length >= 48) return say(ui('Each scene supports up to 48 objects.'));
+    commit({ ...s, extras: [...s.extras, addShape(shape, s.extras.length)] }, frame, s.extras.length);
+    setPass('guide');
+    groupSel([]);
+  }
+  function clone() {
+    if (s.extras.length >= 48) return say(ui('Object limit reached.'));
+    const p = s.extras[selection];
+    if (!p) return;
+    const extra = {
+      ...p,
+      group: 0,
+      x: round(clamp(p.x + (p.x > 8 ? -1 : 1) * Math.min(p.w + 0.16, 1.75), -10, 10)),
+    };
+    commit({ ...s, extras: [...s.extras, extra] }, frame, s.extras.length);
+  }
+  function remove() {
+    if (selection < 0) return;
+    if (s.shots.some((sh) => sh.subject === 'moving' && (sh.targetIndex ?? 0) === selection))
+      say(ui('The target was removed. The camera now follows the main prop.'));
+    commit(removePrimitive(s, selection), frame, -1);
+    groupSel([]);
+  }
+  function groupSelected() {
+    const used = s.extras.map((b) => b.group);
+    let id = 1;
+    while (used.includes(id)) id++;
+    const root = s.extras[groupList[0]];
+    patch({
+      extras: s.extras.map((x, j) =>
+        groupList.includes(j)
+          ? {
+              ...x,
+              group: id,
+              dx: root.dx,
+              dy: Math.max(-Math.min(...groupList.map((z) => s.extras[z].y)), root.dy),
+              dz: root.dz,
+            }
+          : x,
+      ),
+    });
+    groupSel([]);
+    say(ui('Grouped. Move any member to set the path.'));
+  }
+  useEffect(() => {
+    const key = (e) => {
+      if (
+        job ||
+        popup ||
+        importing ||
+        e.defaultPrevented ||
+        document.querySelector('dialog[open]') ||
+        e.target.isContentEditable ||
+        (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName) &&
+          !(e.code === 'KeyK' && e.target.type === 'range'))
+      )
+        return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        revert();
+        return;
+      }
+      if (e.code === 'Space' && e.target.tagName !== 'BUTTON') {
+        e.preventDefault();
+        play();
+        return;
+      }
+      if (e.code === 'KeyK' && !e.altKey && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        if (!e.repeat) addKey();
+        return;
+      }
+      if (e.target.closest?.('.time-rail, .motion-graph')) return;
+      if (['ArrowLeft', 'ArrowRight'].includes(e.code) && !e.altKey && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        at(clamp(frame + (e.code === 'ArrowRight' ? 1 : -1), 0, total - 1));
+      }
+      if (tab === 'props' && selection >= 0 && ['Delete', 'Backspace'].includes(e.key)) {
+        e.preventDefault();
+        remove();
+      }
+    };
+    const up = () => {
+      retiming.current = null;
+      setDragging(false);
+      const last = undo.current.at(-1);
+      if (last) last.end = true;
+    };
+    window.addEventListener('keydown', key, true);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    return () => {
+      window.removeEventListener('keydown', key, true);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+  });
+  function arrange(action, from = i) {
+    const result = arrangeShots(s, from, action);
+    commit(result.scene, result.frame);
+    setTab('camera');
+  }
+  async function openFile(e, glb = false) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || importing || abort.current) return;
+    stop();
+    setImporting(true);
+    try {
+      if (file.size > (glb ? 16 : 128) * 1024 * 1024) throw Error('File too large.');
+      const doc = glb ? null : JSON.parse(await file.text()),
+        next = glb ? structuredClone(s) : readSceneFile(doc);
+      if (glb || doc?.sceneGLB) {
+        const bytes = glb ? new Uint8Array(await file.arrayBuffer()) : toBytes(doc.sceneGLB);
+        if (!gl.current) return;
+        // Don't displace the model in the working scene if validation or the
+        // project write fails. Only the active scene URL installs a model.
+        const dims = await gl.current.loadProp(bytes, { inspectOnly: true });
+        if (!gl.current) return;
+        const response = await fetch(
+          '/api/projects/' + encodeURIComponent(projectId) + '/generation-reference',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'model/gltf-binary' },
+            body: bytes,
+          },
+        );
+        if (!response.ok) throw Error('Could not save the GLB in this project.');
+        next.glbUrl = (await response.json()).url;
+        next.glbDims = dims;
+        if (glb) {
+          next.prop.type = 'glb';
+          next.set = 'cinema';
+        }
+      }
+      validateCameraScene(next);
+      if (!gl.current) return;
+      if (glb) {
+        if (next.glbUrl !== s.glbUrl) setModelLoaded(false);
+        commit(next, frame, -1);
+        setPass('look');
+        say(ui('GLB saved. Switch to Look to see the details.'));
+      } else insert(next);
+    } catch (e) {
+      if (gl.current) say(ui('Cannot open ·') + ' ' + ui(e.message).slice(0, 130));
+    } finally {
+      setImporting(false);
+    }
+  }
+  async function send(target) {
+    if (abort.current) return;
+    stop();
+    show('');
+    note('');
+    const g = gl.current;
+    if (!g) return;
+    try {
+      if (target === 'scene') {
+        if (s.glbUrl && !model.current) throw Error('Wait for the GLB to load.');
+        const doc = bake(s);
+        if (s.glbUrl) doc.sceneGLB = await dataUrl(model.current);
+        saveFile(JSON.stringify(doc), 'Camera-Lab.previs.json', 'application/json');
+        return;
+      }
+      if (target === 'still') {
+        saveFile(toBytes(g.frame()), 'Frame-' + frame + '.jpg', 'image/jpeg');
+        return;
+      }
+      if (target === 'mesh') {
+        saveFile(await g.saveProp(s), 'Proxy.glb', 'model/gltf-binary');
+        return;
+      }
+      const signal = (abort.current = new AbortController()).signal;
+      const next = await publishCamera({
+        scene: s,
+        selected: k,
+        pass: view,
+        target,
+        projectId,
+        canvas: el.current,
+        render: (...args) => {
+          if (g.lost()) throw Error('WebGL disconnected. Reload the saved scene to try again.');
+          g.render(...args);
+        },
+        prepare,
+        signal,
+        report,
+      });
+      if (next) onSent(next, target);
+      else say(ui('Video saved.'));
+    } catch (e) {
+      if (gl.current)
+        say(abort.current?.signal.aborted ? ui('Render canceled') : ui(String(e?.message || e)));
+    } finally {
+      abort.current = null;
+      if (gl.current) {
+        report(null);
+        g.resize(size);
+        g.render(s, k, t, view);
+      }
+    }
+  }
+  const handler = {
+    s,
+    k,
+    i,
+    frame,
+    patch,
+    selection,
+    choose,
+    editShot,
+    local,
+    current: v.key,
+    editCamera,
+    changeMode: (mode) => replaceShot(setCameraMode(k, mode)),
+    cue: (move) =>
+      replaceShot(
+        applyCameraMove(k, local, v.key, move),
+        k.keys?.find((p) => p.frame > local)?.frame ?? k.frameCount - 1,
+      ),
+    pick,
+    setMain,
+    editExtra,
+    dragCam,
+    glbLoaded: modelLoaded,
+    loadGlb: () => modelInput.current?.click(),
+    add,
+    remove,
+    clone,
+    split: () => editExtra(selection, { group: 0 }),
+    focusStep: (t) => at(Math.round(first + t * (last - first))),
+  };
+  const atLimit = s.shots.length >= MAX_CAMERA_SHOTS;
+  const addTemplate = (kind) => {
+    show('');
+    create(kind);
+  };
+  if (error)
+    return (
+      <div className="p-6 text-sm text-amber-200" role="alert">
+        {ui(error)}
+      </div>
+    );
+  return (
+    <div
+      className="camera-lab"
+      data-testid="camera-lab"
+      onPointerDown={(e) => {
+        if (e.target.type === 'range' && e.target.closest('.lab-duration')) retiming.current = { k, local };
+        if (e.target.type === 'range' || e.target.closest?.('.handle,canvas')) setDragging(true);
+      }}
+    >
+      <header className="lab-head">
+        <h2>
+          <Aperture size={21} />
+          Camera Lab
+        </h2>
+        <select
+          aria-label={ui('Choose scene')}
+          value={s.id}
+          onChange={(e) => {
+            stop();
+            selectScene(e.target.value);
+          }}
+        >
+          {scenes.map((scene, index) => (
+            <option key={scene.id} value={scene.id}>
+              {scene.title.trim() || ui('Scene') + ' ' + num(index)}
+            </option>
+          ))}
+        </select>
+        <Icon Icon={Settings2} label={ui('Scene settings')} onClick={() => dialog('scene')} />
+        <button type="button" onClick={() => dialog('new')} disabled={scenes.length >= MAX_WORKSHOP_SCENES}>
+          <Plus size={16} />
+          {ui('New scene')}
+        </button>
+        <span className="grow" />
+        <span className="live">
+          <i />
+          {ui('Local · 0 credits')}
+        </span>
+        <input
+          type="file"
+          ref={fileInput}
+          accept=".json"
+          hidden
+          aria-label={ui('Camera Lab scene file')}
+          onChange={(e) => openFile(e)}
+        />
+        <input
+          type="file"
+          ref={modelInput}
+          accept=".glb"
+          hidden
+          aria-label={ui('GLB prop file')}
+          onChange={(e) => openFile(e, true)}
+        />
+        <Icon
+          Icon={FolderOpen}
+          label={ui('Open scene file')}
+          disabled={scenes.length >= MAX_WORKSHOP_SCENES}
+          onClick={() => {
+            stop();
+            fileInput.current?.click();
+          }}
+        />
+        <Icon Icon={Undo2} label={ui('Undo')} disabled={!canUndo} onClick={revert} />
+        <Icon Icon={Download} label={ui('Export files')} onClick={() => dialog('export')} />
+        <button type="button" className="primary" onClick={() => dialog('send')}>
+          <Film size={16} />
+          {ui('Send to Animatic')}
+          <ChevronRight size={15} />
+        </button>
+      </header>
+      <nav aria-label={ui('Camera view')}>
+        {Object.entries(passes).map(([p, name]) => (
+          <button
+            key={p}
+            title={ui(passHint[p])}
+            aria-pressed={view === p}
+            disabled={p === 'look' && !lookReady}
+            onClick={() => changePass(p)}
+          >
+            {ui(name)}
+          </button>
+        ))}
+        <span className="grow" />
+        <small>
+          {s.ratio} · {s.fps} fps
+        </small>
+        <Icon Icon={Info} label={ui('About and examples')} onClick={() => dialog('about')} />
+      </nav>
+      <main>
+        <div className="editor">
+          <section className="player">
+            <div className="strip">
+              <span>CAM {num(i)}</span>
+              <b>{k.subject === 'moving' ? ui('Tracking') : ui(modes[k.mode])}</b>
+              <span className="grow" />
+              <b>{round(v.focal, 1)} mm</b>
+              <span>{fmt(v.d)} m</span>
+              <span className="metric">ƒ/{fmt(v.fstop, 1)}</span>
+              <span className="metric">HFOV {fmt(v.hfov, 1)}°</span>
+              <Icon Icon={Image} label={ui('Save this frame')} onClick={() => send('still')} />
+            </div>
+            <div className="viewport">
+              <canvas
+                ref={el}
+                aria-label={ui('Camera preview')}
+                data-testid="camera-lab-monitor"
+                title={ui('Drag to pan and tilt · Click to select an object')}
+                onPointerDown={(e) => {
+                  if (e.button !== 0 || !e.isPrimary) return;
+                  stop();
+                  const el = e.currentTarget;
+                  el.setPointerCapture(e.pointerId);
+                  const r = el.getBoundingClientRect();
+                  monitorDrag.current = {
+                    id: e.pointerId,
+                    x: e.clientX,
+                    y: e.clientY,
+                    pan: v.pan,
+                    tilt: v.tilt,
+                    perPixel: v.hfov / Math.min(r.width, r.height * v.aspect),
+                  };
+                }}
+                onPointerMove={dragHead}
+                onPointerCancel={() => {
+                  monitorDrag.current = null;
+                }}
+                onLostPointerCapture={() => {
+                  if (monitorDrag.current) monitorDrag.current.id = null;
+                }}
+                onClick={(e) => {
+                  if (monitorDrag.current?.moved) return;
+                  const rect = el.current.getBoundingClientRect(),
+                    aspect = size.width / size.height;
+                  const w = Math.min(rect.width, rect.height * aspect),
+                    h = w / aspect;
+                  const u = ((e.clientX - rect.left - rect.width * 0.5) * 2) / w,
+                    y = (-(e.clientY - rect.top - rect.height * 0.5) * 2) / h;
+                  if (Math.abs(u) > 1 || Math.abs(y) > 1) return;
+                  const hit = gl.current?.select(u, y);
+                  if (!hit || hit.group < 2) return;
+                  stop();
+                  choose(hit.group === 4 ? -2 : hit.group === 2 ? -1 : hit.idx);
+                  setTab('props');
+                }}
+              />
+              {v.warnings.length > 0 && (
+                <span className="warn">{v.warnings.map((w) => ui(w)).join(' · ')}</span>
+              )}
+            </div>
+            <div className="transport">
+              <Icon Icon={StepBack} label={ui('Previous frame')} onClick={() => at(Math.max(0, frame - 1))} />
+              <Icon
+                Icon={playing ? Pause : Play}
+                label={playing ? ui('Pause') : ui('Play scene')}
+                onClick={() => play()}
+              />
+              <Icon
+                Icon={StepForward}
+                label={ui('Next frame')}
+                onClick={() => at(Math.min(total - 1, frame + 1))}
+              />
+              <code>{time(frame)}</code>
+              <input
+                className="scrub"
+                type="range"
+                aria-label={ui('Scrub scene')}
+                min={0}
+                max={total - 1}
+                value={frame}
+                onChange={(e) => at(+e.target.value)}
+                style={{ '--end': (frame / (total - 1)) * 100 + '%' }}
+              />
+              <code>{time(total)}</code>
+              <Icon Icon={Repeat2} label={ui('Play shot from start')} onClick={() => play(true)} />
+            </div>
+            <CameraTimeline
+              shot={k}
+              frame={local}
+              index={i}
+              seek={(f) => at(first + f)}
+              add={addKey}
+              setValue={(f, field, n) => replaceShot(editCameraChannel(k, f, field, n), f)}
+              remove={(f) => replaceShot(deleteCameraKey(k, f), f)}
+              move={(from, to) => replaceShot(moveCameraKey(k, from, to), to)}
+              setCurve={setCurve}
+            />
+          </section>
+          <section className="board" aria-label={ui('Camera shots')}>
+            <div className="bar">
+              <h2>{ui('Animatic')}</h2>
+              <small>
+                {s.shots.length} {s.shots.length === 1 ? ui('shot ·') : ui('shots ·')}{' '}
+                {round(frameToSeconds(total, s.fps), 2)} {ui('s')}
+              </small>
+              <span className="grow" />
+              <Icon
+                Icon={ArrowLeft}
+                label={ui('Move shot left')}
+                disabled={i === 0}
+                onClick={() => arrange(i - 1)}
+              />
+              <Icon
+                Icon={ArrowRight}
+                label={ui('Move shot right')}
+                disabled={i === s.shots.length - 1}
+                onClick={() => arrange(i + 1)}
+              />
+              <Icon
+                Icon={Copy}
+                label={ui('Duplicate shot')}
+                disabled={atLimit}
+                onClick={() => arrange('duplicate')}
+              />
+              <Icon
+                Icon={Trash2}
+                label={ui('Delete shot')}
+                disabled={s.shots.length === 1}
+                onClick={() => arrange('remove')}
+              />
+              <button
+                type="button"
+                className="add-shot"
+                data-testid="camera-add-shot"
+                disabled={atLimit}
+                onClick={() => arrange('add')}
+              >
+                <Plus size={15} />
+                {ui('Add shot')}
+              </button>
+            </div>
+            <div className="cards" ref={strip}>
+              {s.shots.map((shot, j) => (
+                <button
+                  type="button"
+                  className="card"
+                  data-shot-id={shot.id}
+                  key={shot.id}
+                  aria-pressed={j === i}
+                  draggable
+                  onDragStart={(e) => {
+                    stop();
+                    dragShot.current = j;
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', shot.id);
+                  }}
+                  onDragOver={(e) => {
+                    if (dragShot.current != null) e.preventDefault();
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const from = dragShot.current;
+                    dragShot.current = null;
+                    if (from != null && from !== j) arrange(j, from);
+                  }}
+                  onDragEnd={() => (dragShot.current = null)}
+                  onClick={() => pick(j)}
+                >
+                  <div className="thumbnail">
+                    {thumbs[shot.id] && <img draggable={false} alt="" src={thumbs[shot.id]} />}
+                    <em>{num(j)}</em>
+                  </div>
+                  <span>
+                    <b>{shotTitle(shot, j)}</b>
+                    <small>
+                      {round(shotSeconds(s, shot))}
+                      {ui('s')}
+                    </small>
+                  </span>
+                  <small className="camera-note">
+                    {shot.subject === 'moving' ? ui('Tracking') : ui(modes[shot.mode])} · {shot.start.mm}
+                    {shot.end.mm !== shot.start.mm && shot.mode !== 'dolly' ? ' → ' + shot.end.mm : ''} mm
+                  </small>
+                </button>
+              ))}
+              {!atLimit && i === s.shots.length - 1 && (
+                <button type="button" className="next-shot" onClick={() => arrange('add')}>
+                  <Plus size={21} />
+                  <b>{ui('Add next shot')}</b>
+                  <small>{ui('From last key')}</small>
+                </button>
+              )}
+              {starter && (
+                <div className="lab-examples">
+                  <small>{ui('Try a sample')}</small>
+                  <button type="button" onClick={() => addTemplate('motion')}>
+                    <Camera size={16} />
+                    {ui('Camera moves')}
+                  </button>
+                  <button type="button" onClick={() => addTemplate('camera')}>
+                    <Aperture size={16} />
+                    {ui('Compare lenses')}
+                  </button>
+                  <button type="button" onClick={() => addTemplate('story')}>
+                    <ShoppingCart size={16} />
+                    {ui('Trolley · 3 shots')}
+                  </button>
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+        <aside ref={side} aria-label={ui('Shot inspector')} tabIndex={0}>
+          <div className="buttons tabs">
+            {[
+              ['camera', 'Camera', Camera],
+              ['props', 'Objects', Box],
+              ['map', 'Plan', Map],
+            ].map(([key, name, Sym]) => (
+              <button
+                key={key}
+                aria-pressed={tab === key}
+                onClick={() => {
+                  stop();
+                  setTab(key);
+                }}
+              >
+                <Sym size={15} />
+                {ui(name)}
+              </button>
+            ))}
+          </div>
+          {tab === 'camera' ? (
+            <CameraControls {...handler} />
+          ) : tab === 'props' ? (
+            <>
+              <Props {...handler} />
+              {s.extras.length > 1 && (
+                <>
+                  <div className="rule" />
+                  <div className="bar">
+                    <Layers size={16} />
+                    <b>{ui('Group objects')}</b>
+                  </div>
+                  <div className="multi">
+                    {s.extras.map((q, j) => (
+                      <button
+                        key={j}
+                        aria-pressed={groupList.includes(j)}
+                        onClick={() =>
+                          groupSel(
+                            groupList.includes(j) ? groupList.filter((y) => y !== j) : [...groupList, j],
+                          )
+                        }
+                      >
+                        {num(j)}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="hint">{ui("The group follows the first selected object's path.")}</p>
+                  <button onClick={groupSelected} disabled={groupList.length < 2}>
+                    {ui('Group')} {groupList.length} {ui('objects')}
+                  </button>
+                </>
+              )}
+            </>
+          ) : (
+            <Plan {...handler} />
+          )}
+        </aside>
+      </main>
+      {popup === 'new' && (
+        <Dialog title={ui('New scene')} close={() => show('')}>
+          <p>{ui('The scene uses the current timeline format. Start with a grid or try a sample.')}</p>
+          {[
+            ['empty', Grid2x2, 'Start with a grid', 'One shot · A scale figure and a box'],
+            ['motion', Camera, 'Camera moves', 'Four keyframes · Pan, tilt, truck and dolly'],
+            ['camera', Aperture, 'Compare lenses', 'Zoom · Dolly · Dolly Zoom'],
+            ['story', ShoppingCart, 'Trolley · 3 shots', 'Nine objects moving continuously across cuts'],
+            ['copy', Copy, 'Duplicate this scene', 'Keep all objects, cameras and shots'],
+          ].map(([key, Sym, title, sub]) => (
+            <button className="export" key={key} data-template={key} onClick={() => addTemplate(key)}>
+              <Sym size={19} />
+              <span>
+                <b>{ui(title)}</b>
+                <small>{ui(sub)}</small>
+              </span>
+              <ChevronRight size={15} />
+            </button>
+          ))}
+        </Dialog>
+      )}
+      {popup === 'scene' && (
+        <Dialog title={ui('Scene settings')} close={() => show('')}>
+          <label className="lab-field">
+            {ui('Scene name')}
+            <input
+              aria-label={ui('Scene name')}
+              maxLength={100}
+              value={s.title}
+              placeholder={ui('Scene')}
+              onChange={(e) => patch({ title: e.target.value })}
+            />
+          </label>
+          <label className="lab-field">
+            {ui('Location')}
+            <input
+              aria-label={ui('Location')}
+              maxLength={100}
+              value={s.place ?? ''}
+              placeholder={s.set === 'cinema' ? ui('Saeng Dao Cinema') : ui('Studio')}
+              onChange={(e) => patch({ place: e.target.value })}
+            />
+          </label>
+          <label className="lab-field">
+            {ui('Idea')}
+            <input
+              aria-label={ui('Scene idea')}
+              maxLength={500}
+              value={s.idea ?? ''}
+              placeholder={ui('What happens in this scene?')}
+              onChange={(e) => patch({ idea: e.target.value })}
+            />
+          </label>
+          <div className="bar">
+            <span>{ui('Night lighting')}</span>
+            <span className="grow" />
+            <ToggleSwitch
+              label={ui('Night lighting')}
+              checked={s.night}
+              onChange={(night) => patch({ night })}
+            />
+          </div>
+          <p>
+            {s.shots.length} {s.shots.length === 1 ? ui('shot ·') : ui('shots ·')} {total} {ui('frames ·')}{' '}
+            {s.fps} fps · {s.ratio}
+          </p>
+          <div className="buttons">
+            <button
+              disabled={scenes.length === 1}
+              onClick={() => {
+                show('');
+                void removeScene();
+              }}
+            >
+              <Trash2 size={15} />
+              {ui('Delete scene')}
+            </button>
+            <button className="primary" onClick={() => show('')}>
+              {ui('Done')}
+            </button>
+          </div>
+        </Dialog>
+      )}
+      {popup === 'send' && (
+        <Dialog title={ui('Send to Animatic')} close={() => show('')}>
+          <p>
+            <strong>{s.title || 'Camera Lab'}</strong> · {s.shots.length}{' '}
+            {s.shots.length === 1 ? ui('shot ·') : ui('shots ·')} {time(total)} · {s.fps} fps
+          </p>
+          <p>
+            {ui('View')} {ui(passes[view])} · {size.width} × {size.height} {ui('px · silent')}
+          </p>
+          <p>
+            {ui(
+              'Creates a timeline in this project. Edit and export the clips on V1. Your previous timeline stays available.',
+            )}
+          </p>
+          <button
+            className="export"
+            data-send="shooting"
+            disabled={full || rendering}
+            onClick={() => send('shooting')}
+          >
+            <Clapperboard size={22} />
+            <span>
+              <b>{ui('Shooting')}</b>
+              <small>
+                {ui('Open the monitor with bundled references, start and end frames and camera notes.')}
+              </small>
+            </span>
+            <ChevronRight size={17} />
+          </button>
+          <button
+            className="export"
+            data-send="editing"
+            disabled={full || rendering}
+            onClick={() => send('editing')}
+          >
+            <Scissors size={22} />
+            <span>
+              <b>{ui('Editing')}</b>
+              <small>{ui('Open one clip per shot in the Video Editor.')}</small>
+            </span>
+            <ChevronRight size={17} />
+          </button>
+          {full && (
+            <p role="alert">
+              {ui('This project already has 100 timelines. Use Export files to save an MP4.')}
+            </p>
+          )}
+          {rendering && <p role="alert">{ui('Wait for the current timeline to finish rendering.')}</p>}
+        </Dialog>
+      )}
+      {popup === 'export' && (
+        <Dialog title={ui('Export files')} close={() => show('')}>
+          <p>
+            {s.shots.length} {s.shots.length === 1 ? ui('shot ·') : ui('shots ·')} {ui(passes[view])} ·{' '}
+            {size.width} × {size.height} · {s.fps} fps
+          </p>
+          {[
+            ['movie', Film, 'Animatic · MP4', 'Guide video for the full scene'],
+            ['shot', Camera, ui('Shot {0} only · MP4', num(i)), ui('{0} frames', frames(k))],
+            ['scene', FileJson, 'Save scene and camera', '.previs.json file with per-frame camera data'],
+            ['mesh', Box, 'Main prop · GLB', 'Primitive model at the chosen scale'],
+          ].map(([key, Sym, title, sub]) => (
+            <button className="export" key={key} data-export={key} onClick={() => send(key)}>
+              <Sym size={19} />
+              <span>
+                <b>{ui(title)}</b>
+                <small>{ui(sub)}</small>
+              </span>
+              <Download size={15} />
+            </button>
+          ))}
+          {s.glbUrl && <p>{ui('The scene file includes a copy of the imported GLB.')}</p>}
+        </Dialog>
+      )}
+      {popup === 'about' && (
+        <Dialog title={ui('Workshop · Camera Lab')} close={() => show('')}>
+          <h3>{ui('Animate a shot')}</h3>
+          <p>
+            {ui(
+              'New scene → Camera moves opens a four-key example. Press Play to see how the camera and lens change between diamonds.',
+            )}
+          </p>
+          <p>
+            {ui(
+              'Scrub the shot ruler and press K or adjust the camera to add a keyframe. Drag a diamond to retime it. Use Alt + ← / → to move a focused key one frame. Delete removes an interior key. Drag the image to pan and tilt.',
+            )}
+          </p>
+          <p>
+            {ui(
+              'Open Motion curves beside the easing menu. Choose a channel and drag a dot up or down to adjust that key. Use ↑ or ↓ for fine control.',
+            )}
+          </p>
+          <p>
+            {ui(
+              'Easing applies to the highlighted interval. To combine moves, return to its first key and apply another preset. Lock off copies the camera pose to the next key.',
+            )}
+          </p>
+          <p>
+            {ui(
+              'Choose New scene to compare lenses or try the three-shot trolley scene. Click an object in Blockout to resize it or drag it on the floor plan.',
+            )}
+          </p>
+          <p>
+            {ui(
+              'Add a shot to continue from the last key. Duplicate a shot to keep all its keys. Drag cards or use the arrows on the Animatic bar to reorder shots. Press ⌘Z or Ctrl+Z to undo.',
+            )}
+          </p>
+          <p>
+            {ui(
+              'Objects move across the entire scene. Check the timing at cuts after adding or retiming a shot. Each shot has its own camera keys.',
+            )}
+          </p>
+          <p>
+            {ui(
+              'WebGL simulates a rectilinear lens and depth of field. Depth shows relative distance. IDs groups objects by color. Clean hides actors and props. Look adds detail to the cinema set.',
+            )}
+          </p>
+          <p>
+            Google GNM Body v4.0 preview · Copyright 2026 Google LLC. Modified vertex selection and skeletal
+            approximation used in Look. https://huggingface.co/google/gnm-v4
+          </p>
+          <pre>{gnmLicense}</pre>
+        </Dialog>
+      )}
+      {importing && (
+        <Dialog title={ui('Opening file')} locked close={() => {}}>
+          <p>{ui('Checking the model and scene locally…')}</p>
+        </Dialog>
+      )}
+      {job && (
+        <Dialog
+          title={job.finishing ? ui('Saving') : ui('Rendering locally')}
+          locked={job.finishing}
+          close={() => abort.current?.abort()}
+        >
+          <p>
+            {ui('Shot')} {num(job.index)} · {job.current} / {job.total} {ui('frames')}
+          </p>
+          <progress max={job.total} value={job.current} aria-label={ui('Frames rendered')} />
+          <button className="long" disabled={job.finishing} onClick={() => abort.current?.abort()}>
+            {ui('Cancel')}
+          </button>
+        </Dialog>
+      )}
+      {toast && (
+        <div className="toast" role="status">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

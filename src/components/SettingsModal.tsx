@@ -9,6 +9,7 @@ import {ModelManager} from './ModelManager';
 import {StorageSettingsPanel} from './StorageSettingsPanel';
 import {EditorShortcutsPanel} from './EditorShortcutsPanel';
 import {saveEditorShortcuts,useEditorShortcuts} from './useEditorShortcuts';
+import {ui,languages,previewLanguage,saveLanguage,useLanguage,type Language} from '../i18n';
 
 const sections=[
   {id:'general',label:'General & Providers',short:'General',icon:SlidersHorizontal},
@@ -53,20 +54,24 @@ function VersionStatus(){
   },[]);
   const match=server===appVersion;
   const pending=server===null;
-  const status=pending?'Checking running server…':!server?'Could not verify server version. The server may need updating.':
-    match?'App and server versions match.':'Version mismatch. Refresh the app or restart the updated server.';
-  return <section aria-label="Application version" className="settings-version" title={status}>
-    <span className="tabular-nums"><span className="sr-only">App version </span>v{appVersion}</span>
+  const status=ui(pending?'Checking running server…':!server?'Could not verify server version. The server may need updating.':
+    match?'App and server versions match.':'Version mismatch. Refresh the app or restart the updated server.');
+  return <section aria-label={ui('Application version')} className="settings-version" title={status}>
+    <span className="tabular-nums"><span className="sr-only">{ui('App version')} </span>v{appVersion}</span>
     <span aria-hidden className="settings-divider"/>
     <span className={'version-dot '+(pending?'bg-neutral-500':match?'bg-emerald-400':'bg-amber-400')}/>
-    <span className="server-version">Server <span className="sr-only">version </span>{pending?'Checking…':server?'v'+server:'Unavailable'}</span>
+    <span className="server-version">{ui('Server')} <span className="sr-only">{ui('version')} </span>{pending?ui('Checking…'):server?'v'+server:ui('Unavailable')}</span>
     <span role="status" className={match||pending?'sr-only':'settings-warning'}>
-      {match||pending?status:<><span className="sr-only">{status}</span><span aria-hidden>{server?'Version mismatch':'Check server'}</span></>}
+      {match||pending?status:<><span className="sr-only">{status}</span><span aria-hidden>{server?ui('Version mismatch'):ui('Check server')}</span></>}
     </span>
   </section>;
 }
 
 function SettingsDialog({initialTab='general',autoplayVideos,theme,onClose,onSaveSettings}:Props){
+  const language=useLanguage();
+  const originalLanguage=useRef(language);
+  const languageDirty=language!==originalLanguage.current;
+  useLayoutEffect(()=>()=>previewLanguage(originalLanguage.current),[]);
   const dialog=useRef<HTMLDialogElement>(null);
   const generalPane=useRef<HTMLDivElement>(null);
   const generalScroll=useRef(0);
@@ -119,8 +124,8 @@ function SettingsDialog({initialTab='general',autoplayVideos,theme,onClose,onSav
     setTab(id);
     setVisited(before=>before.has(id)?before:new Set([...before,id]));
   }
-  const showSave=generalDirty||keysDirty||tab==='general'||tab==='shortcuts';
-  const saveGeneral=generalDirty||(tab==='general'&&!keysDirty);
+  const showSave=languageDirty||generalDirty||keysDirty||tab==='general'||tab==='shortcuts';
+  const saveGeneral=generalDirty||(tab==='general'&&!keysDirty&&!languageDirty);
   async function save(){
     setSaving(true);
     setError('');
@@ -141,6 +146,10 @@ function SettingsDialog({initialTab='general',autoplayVideos,theme,onClose,onSav
         onSaveSettings(autoplay,appearance);
       }
       if(keysDirty)saveEditorShortcuts(keys);
+      if(languageDirty){
+        await saveLanguage(language);
+        originalLanguage.current=language;
+      }
       onClose();
     }catch(e){setError((e as Error).message);}
     finally{setSaving(false);}
@@ -152,17 +161,17 @@ function SettingsDialog({initialTab='general',autoplayVideos,theme,onClose,onSav
       setChecks(c=>({...c,[id]:result.message}));
     }catch(e){setChecks(c=>({...c,[id]:(e as Error).message}));}
   };
-  return <dialog ref={dialog} role="dialog" aria-modal="true" aria-label="Settings" className="settings-dialog"
+  return <dialog ref={dialog} role="dialog" aria-modal="true" aria-label={ui('Settings')} className="settings-dialog"
     onCancel={e=>{e.preventDefault();if(!saving)onClose();}}
     onKeyDown={e=>{e.stopPropagation();if(e.key==='Escape'){e.preventDefault();if(!saving)onClose();}}}>
     <div className="settings-frame" data-testid="settings-frame">
       <header className="settings-heading">
-        <h2><Settings2 size={18} aria-hidden/>Settings</h2>
+        <h2><Settings2 size={18} aria-hidden/>{ui('Settings')}</h2>
         <VersionStatus/>
-        <button type="button" aria-label="Close settings" className="settings-close" disabled={saving} onClick={onClose}><X size={18}/></button>
+        <button type="button" aria-label={ui('Close settings')} className="settings-close" disabled={saving} onClick={onClose}><X size={18}/></button>
       </header>
       <div className="settings-body">
-        <nav className="settings-sections studio-scroll" role="group" aria-label="Settings sections"
+        <nav className="settings-sections studio-scroll" role="group" aria-label={ui('Settings sections')}
           onKeyDown={e=>{
             const keys=['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'];
             if(!keys.includes(e.key))return;
@@ -172,34 +181,44 @@ function SettingsDialog({initialTab='general',autoplayVideos,theme,onClose,onSav
             e.currentTarget.querySelectorAll('button')[next].focus();
             go(sections[next].id);
           }}>
-          {sections.map(({id,label,short,icon:Icon})=><button key={id} type="button" aria-label={label} aria-pressed={tab===id}
+          {sections.map(({id,label,short,icon:Icon})=><button key={id} type="button" aria-label={ui(label)} aria-pressed={tab===id}
             aria-controls={visited.has(id)?'settings-'+id:undefined} onClick={e=>{e.currentTarget.focus({preventScroll:true});go(id);}}>
             <Icon size={16} aria-hidden/>
-            <span data-short={short}>{label}</span>
-            {(id==='general'&&generalDirty||id==='shortcuts'&&keysDirty)&&<i title="Unsaved changes"/>}
+            <span data-short={ui(short)}>{ui(label)}</span>
+            {(id==='general'&&(languageDirty||generalDirty)||id==='shortcuts'&&keysDirty)&&<i title={ui('Unsaved changes')}/>}
           </button>)}
         </nav>
         <div className="settings-panels">
           {visited.has('general')&&<div ref={generalPane} className="settings-pane studio-scroll" id="settings-general" hidden={tab!=='general'}
-            aria-label="General settings" role="region" onChange={()=>setGeneralDirty(true)}>
-            {tab==='general'&&(loadError?<p role="alert" className="settings-warning">{loadError}</p>:!config?
-              <p className="text-sm text-neutral-400">Loading provider settings…</p>:<>
+            aria-label={ui('General settings')} role="region" onChange={event=>{if(!(event.target as HTMLElement).closest('[data-language]'))setGeneralDirty(true);}}>
+            {tab==='general'&&<section className="settings-section" data-language>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="interface-language" className="font-semibold">{ui('Interface language')}</label>
+                <select id="interface-language" aria-label={ui('Interface language')} className={field} value={language}
+                  disabled={saving} onChange={e=>previewLanguage(e.target.value as Language)}>
+                  {languages.map(({id,name})=><option key={id} lang={id} value={id}>{name}</option>)}
+                </select>
+              </div>
+              <p>{ui('Names, scripts and prompts stay as written.')}</p>
+            </section>}
+            {tab==='general'&&(loadError?<p role="alert" className="settings-warning">{ui(loadError)}</p>:!config?
+              <p className="text-sm text-neutral-400">{ui('Loading provider settings…')}</p>:<>
               <section className="settings-section">
-                <h3>Appearance & playback</h3>
+                <h3>{ui('Appearance & playback')}</h3>
                 <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1">
-                  <label className="flex items-center gap-3">Theme
+                  <label className="flex items-center gap-3">{ui('Theme')}
                     <select className={field} value={appearance} onChange={e=>setAppearance(e.target.value as AppTheme)}>
-                      <option value="dark">Dark</option><option value="light">Light</option>
+                      <option value="dark">{ui('Dark')}</option><option value="light">{ui('Light')}</option>
                     </select>
                   </label>
-                  <div className="flex items-center gap-3">Autoplay video results
-                    <ToggleSwitch label="Autoplay video results" checked={autoplay} onChange={v=>{setAutoplay(v);setGeneralDirty(true);}}/>
+                  <div className="flex items-center gap-3">{ui('Autoplay video results')}
+                    <ToggleSwitch label={ui('Autoplay video results')} checked={autoplay} onChange={v=>{setAutoplay(v);setGeneralDirty(true);}}/>
                   </div>
                 </div>
               </section>
               <section className="settings-section">
-                <h3>Providers</h3>
-                <p>Keys stay on this computer’s server. Leave the fields blank to keep saved credentials.</p>
+                <h3>{ui('Providers')}</h3>
+                <p>{ui('Keys stay on this computer’s server. Leave the fields blank to keep saved credentials.')}</p>
                 <div className="provider-grid">
                   {(['kie','higgsfield'] as const).map(id=>{
                     const configured=config.providers.find(p=>p.id===id)?.configured;
@@ -209,82 +228,82 @@ function SettingsDialog({initialTab='general',autoplayVideos,theme,onClose,onSav
                         <h4 className="font-semibold text-neutral-100">{name}</h4>
                         <span className="inline-flex items-center gap-1.5 text-[11px] text-neutral-400">
                           <span className={'version-dot '+(configured?'bg-emerald-400':'bg-neutral-500')}/>
-                          {configured?'Configured':'Not configured'}
+                          {configured?ui('Configured'):ui('Not configured')}
                         </span>
                       </div>
-                      {id==='kie'?<label>API key<input type="password" autoComplete="new-password" className={field} value={kie} onChange={e=>setKie(e.target.value)}/></label>:
+                      {id==='kie'?<label>{ui('API key')}<input type="password" autoComplete="new-password" className={field} value={kie} onChange={e=>setKie(e.target.value)}/></label>:
                         <div className="grid grid-cols-2 gap-2">
-                          <label>Key ID<input type="password" autoComplete="new-password" className={field} value={hfId} onChange={e=>setHfId(e.target.value)}/></label>
-                          <label>Key secret<input type="password" autoComplete="new-password" className={field} value={hfSecret} onChange={e=>setHfSecret(e.target.value)}/></label>
+                          <label>{ui('Key ID')}<input type="password" autoComplete="new-password" className={field} value={hfId} onChange={e=>setHfId(e.target.value)}/></label>
+                          <label>{ui('Key secret')}<input type="password" autoComplete="new-password" className={field} value={hfSecret} onChange={e=>setHfSecret(e.target.value)}/></label>
                         </div>}
                       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                        <label className="flex items-center gap-2">Concurrent jobs
-                          <input type="number" min="1" max="20" aria-label={name+' concurrent jobs'} className={field} value={config.limits[id]}
+                        <label className="flex items-center gap-2">{ui('Concurrent jobs')}
+                          <input type="number" min="1" max="20" aria-label={name+' ' + ui('concurrent jobs')} className={field} value={config.limits[id]}
                             onChange={e=>setConfig({...config,limits:{...config.limits,[id]:Number(e.target.value)}})}/>
                         </label>
-                        <button type="button" className="settings-link" aria-label={'Check saved connection for '+name} onClick={()=>void checkConnection(id)}>
-                          Check saved key<ChevronRight size={13}/>
+                        <button type="button" className="settings-link" aria-label={ui('Check saved connection for') + ' '+name} onClick={()=>void checkConnection(id)}>
+                          {ui('Check saved key')}<ChevronRight size={13}/>
                         </button>
                       </div>
-                      {checks[id]&&<p role="status" className="break-words text-xs text-neutral-400">{checks[id]}</p>}
+                      {checks[id]&&<p role="status" className="break-words text-xs text-neutral-400">{ui(checks[id])}</p>}
                     </div>;
                   })}
                 </div>
                 {config.soundKeys && <>
-                  <h4 className="mt-3 font-semibold">Sound Studio</h4>
-                  <p>The Codex draft uses your desktop account. The optional API keys below are stored by this computer’s server and billed separately. Kie uses the key above for stills and Seed.</p>
+                  <h4 className="mt-3 font-semibold">{ui('Sound Studio')}</h4>
+                  <p>{ui('The Codex draft uses your desktop account. The optional API keys below are stored by this computer’s server and billed separately. Kie uses the key above for stills and Seed.')}</p>
                   <div className="provider-grid">
                     {(['openai','elevenlabs'] as const).map(id=><div key={id} className="provider-card">
-                      <span>{id==='openai'?'OpenAI · Astra video':'ElevenLabs · Foley & voice'}</span>
+                      <span>{id==='openai'?ui('OpenAI · Astra video'):ui('ElevenLabs · Foley & voice')}</span>
                       <input type="password" className={field} autoComplete="new-password"
-                        aria-label={id==='openai'?'OpenAI API key':'ElevenLabs API key'}
-                        placeholder={soundKeys[id]===null?'Remove on save':config.soundKeys[id]?'Configured · leave blank to keep':'API key'}
+                        aria-label={id==='openai'?ui('OpenAI API key'):ui('ElevenLabs API key')}
+                        placeholder={soundKeys[id]===null?ui('Remove on save'):config.soundKeys[id]?ui('Configured · leave blank to keep'):ui('API key')}
                         value={soundKeys[id]??''} disabled={soundKeys[id]===null}
                         onChange={e=>setSoundKeys({...soundKeys,[id]:e.target.value})}/>
                       {config.savedSoundKeys?.[id] && <button type="button" className="settings-link min-h-8"
-                        aria-label={(soundKeys[id]===null?'Keep saved ':'Remove saved ')+id+' key'}
+                        aria-label={(soundKeys[id]===null?ui('Keep saved') + ' ':ui('Remove saved') + ' ')+id+' ' + ui('key')}
                         onClick={()=>{setSoundKeys({...soundKeys,[id]:soundKeys[id]===null?'':null});setGeneralDirty(true);}}>
-                        {soundKeys[id]===null?'Keep saved key':'Remove saved key'}
+                        {soundKeys[id]===null?ui('Keep saved key'):ui('Remove saved key')}
                       </button>}
                       {config.soundKeys[id] && config.savedSoundKeys && !config.savedSoundKeys[id] &&
-                        <span className="text-xs text-neutral-400">Configured by server environment</span>}
+                        <span className="text-xs text-neutral-400">{ui('Configured by server environment')}</span>}
                     </div>)}
                   </div>
                 </>}
               </section>
               <section className="settings-section">
-                <h3>Generation defaults</h3>
+                <h3>{ui('Generation defaults')}</h3>
                 <div className="defaults-grid generation-grid">
-                  <label>Provider selection<select className={field} value={config.policy} onChange={e=>setConfig({...config,policy:e.target.value})}>
-                    <option value="auto">Auto</option><option value="manual">Manual</option><option value="lowest-cost">Lowest cost</option>
-                    <option value="preferred">Preferred</option><option value="fastest">Fastest / preferred</option>
+                  <label>{ui('Provider selection')}<select className={field} value={config.policy} onChange={e=>setConfig({...config,policy:e.target.value})}>
+                    <option value="auto">{ui('Auto')}</option><option value="manual">{ui('Manual')}</option><option value="lowest-cost">{ui('Lowest cost')}</option>
+                    <option value="preferred">{ui('Preferred')}</option><option value="fastest">{ui('Fastest / preferred')}</option>
                   </select></label>
-                  <label>Preferred provider<select className={field} value={config.priority[0]} onChange={e=>setConfig({...config,priority:e.target.value==='kie'?['kie','higgsfield']:['higgsfield','kie']})}>
+                  <label>{ui('Preferred provider')}<select className={field} value={config.priority[0]} onChange={e=>setConfig({...config,priority:e.target.value==='kie'?['kie','higgsfield']:['higgsfield','kie']})}>
                     <option value="kie">Kie.ai</option><option value="higgsfield">Higgsfield</option>
                   </select></label>
-                  <label>Max concurrent jobs<input aria-label="Maximum concurrent jobs" className={field} type="number" min="1" max="20" value={config.maxConcurrent} onChange={e=>setConfig({...config,maxConcurrent:Number(e.target.value)})}/></label>
-                  <label>Est. spend cap (USD)<input aria-label="Local estimated spend cap (USD)" className={field} type="number" min="0.01" step="0.01" placeholder="No cap" value={config.spendCap??''} onChange={e=>setConfig({...config,spendCap:e.target.value===''?null:Number(e.target.value)})}/></label>
+                  <label>{ui('Max concurrent jobs')}<input aria-label={ui('Maximum concurrent jobs')} className={field} type="number" min="1" max="20" value={config.maxConcurrent} onChange={e=>setConfig({...config,maxConcurrent:Number(e.target.value)})}/></label>
+                  <label>{ui('Est. spend cap (USD)')}<input aria-label={ui('Local estimated spend cap (USD)')} className={field} type="number" min="0.01" step="0.01" placeholder={ui('No cap')} value={config.spendCap??''} onChange={e=>setConfig({...config,spendCap:e.target.value===''?null:Number(e.target.value)})}/></label>
                 </div>
-                <p>Fastest uses priority until latency data is available. The local cap reserves estimated costs and blocks unknown prices. Provider billing limits still apply.</p>
+                <p>{ui('Fastest uses priority until latency data is available. The local cap reserves estimated costs and blocks unknown prices. Provider billing limits still apply.')}</p>
               </section>
               <section className="settings-section">
-                <h3>Prompt Enhancer <span className="ml-1 text-xs font-normal text-neutral-400">Shooting Mode</span></h3>
-                <p>Refine prompts with your Kie API key or a local model running in Ollama or LM Studio.</p>
+                <h3>{ui('Prompt Enhancer')} <span className="ml-1 text-xs font-normal text-neutral-400">{ui('Shooting Mode')}</span></h3>
+                <p>{ui('Refine prompts with your Kie API key or a local model running in Ollama or LM Studio.')}</p>
                 <div className="enhancer-options" data-local={llmConfig.engine==='local'}>
-                  <div role="group" aria-label="Prompt enhancer engine">
-                    <div className="mb-1.5 text-xs">Engine</div>
+                  <div role="group" aria-label={ui('Prompt enhancer engine')}>
+                    <div className="mb-1.5 text-xs">{ui('Engine')}</div>
                     <div className="flex flex-wrap gap-2">
                       {([['kie-deepseek','Kie · DeepSeek'],['kie-gemini','Kie · Gemini Flash'],['local','Local (Ollama / Gemma)']] as const).map(([id,label])=>
                         <button key={id} type="button" aria-pressed={llmConfig.engine===id}
                           onClick={()=>{setGeneralDirty(true);setLlmConfig({...llmConfig,engine:id});}}
-                          className="settings-choice">{label}</button>)}
+                          className="settings-choice">{ui(label)}</button>)}
                     </div>
                   </div>
-                  {llmConfig.engine==='kie-deepseek'&&<label>DeepSeek model ID<input className={field} value={llmConfig.kieDeepseekModel} onChange={e=>setLlmConfig({...llmConfig,kieDeepseekModel:e.target.value})}/></label>}
-                  {llmConfig.engine==='kie-gemini'&&<label>Gemini model ID<input className={field} value={llmConfig.kieGeminiModel} onChange={e=>setLlmConfig({...llmConfig,kieGeminiModel:e.target.value})}/></label>}
+                  {llmConfig.engine==='kie-deepseek'&&<label>{ui('DeepSeek model ID')}<input className={field} value={llmConfig.kieDeepseekModel} onChange={e=>setLlmConfig({...llmConfig,kieDeepseekModel:e.target.value})}/></label>}
+                  {llmConfig.engine==='kie-gemini'&&<label>{ui('Gemini model ID')}<input className={field} value={llmConfig.kieGeminiModel} onChange={e=>setLlmConfig({...llmConfig,kieGeminiModel:e.target.value})}/></label>}
                   {llmConfig.engine==='local'&&<div className="defaults-grid">
-                    <label>Local OpenAI-compatible URL<input className={field} value={llmConfig.localBaseUrl} onChange={e=>setLlmConfig({...llmConfig,localBaseUrl:e.target.value})} placeholder="http://127.0.0.1:11434/v1"/></label>
-                    <label>Local model (e.g. gemma3, qwen2.5)<input className={field} value={llmConfig.localModel} onChange={e=>setLlmConfig({...llmConfig,localModel:e.target.value})}/></label>
+                    <label>{ui('Local OpenAI-compatible URL')}<input className={field} value={llmConfig.localBaseUrl} onChange={e=>setLlmConfig({...llmConfig,localBaseUrl:e.target.value})} placeholder="http://127.0.0.1:11434/v1"/></label>
+                    <label>{ui('Local model (e.g. gemma3, qwen2.5)')}<input className={field} value={llmConfig.localModel} onChange={e=>setLlmConfig({...llmConfig,localModel:e.target.value})}/></label>
                   </div>}
                 </div>
               </section>
@@ -298,11 +317,11 @@ function SettingsDialog({initialTab='general',autoplayVideos,theme,onClose,onSav
         </div>
       </div>
       <footer className="settings-footer">
-        {error&&<p role="alert" className="settings-warning">{error}</p>}
-        <button className="settings-plain" type="button" disabled={saving} onClick={onClose}>{showSave?'Cancel':'Close'}</button>
+        {error&&<p role="alert" className="settings-warning">{ui(error)}</p>}
+        <button className="settings-plain" type="button" disabled={saving} onClick={onClose}>{showSave?ui('Cancel'):ui('Close')}</button>
         {showSave&&<button type="button" className="settings-save" onClick={()=>void save()}
-          disabled={saving||(saveGeneral?!config:!keysDirty)}>
-          {saving?'Saving…':saveGeneral?'Save settings':'Save shortcuts'}
+          disabled={saving||(saveGeneral?!config:!keysDirty&&!languageDirty)}>
+          {saving?ui('Saving…'):saveGeneral||languageDirty?ui('Save settings'):ui('Save shortcuts')}
         </button>}
       </footer>
     </div>

@@ -33,10 +33,6 @@ export function sortLibrary<T>(items: readonly T[], sort: LibrarySort, describe:
   }).map(({item}) => item);
 }
 
-export function libraryDateLabel(date:string) {
-  return Number.isFinite(Date.parse(date)) ? new Date(date).toLocaleString() : 'Date unavailable';
-}
-
 export function assetFilename(asset:ProductionAsset) {
   if (asset.url.startsWith('data:'))return asset.name;
   const name=asset.url.split(/[?#]/)[0].split('/').at(-1) || asset.name;

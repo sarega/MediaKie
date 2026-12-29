@@ -1,3 +1,4 @@
+import {ui,uiDate} from '../i18n';
 import React,{useEffect,useRef,useState} from 'react';
 import {LayoutGrid,List,Search,Folder,MoreHorizontal,Upload,Download,ShieldCheck,AlertTriangle,Archive as ArchiveIcon} from 'lucide-react';
 import type {archiveEditCounts} from '../models/productionSession';
@@ -50,12 +51,12 @@ export function ProjectManager(p:Props){
     const controller=new AbortController();
     fetch('/api/project-overview',{signal:controller.signal}).then(r=>r.json()).then(data=>{
       setStats(Object.fromEntries(data.items.map((s:Stats)=>[s.id,s])));setError('');
-    }).catch(()=>{if(!controller.signal.aborted)setError('Unable to read project details.');});
+    }).catch(()=>{if(!controller.signal.aborted)setError(ui('Unable to read project details.'));});
     return()=>controller.abort();
   },[p.projects]);
   async function consolidate(project:Project){
     if(busy)return;
-    setBusy(project.id);setError('');setNotice('Checking linked media in '+project.name+'…');
+    setBusy(project.id);setError('');setNotice(ui('Checking linked media in') + ' '+project.name+'…');
     try{
       if([localStorage,sessionStorage].some(store=>store.getItem('mediakie-studio-draft:'+project.id)))
         throw Error('Save the editor draft first, then consolidate again.');
@@ -63,13 +64,13 @@ export function ProjectManager(p:Props){
       const result=await response.json();
       if(!response.ok)throw Error(result.error||'Unable to consolidate project.');
       if(result.copied)await p.consolidated(project.id);
-      setNotice(project.name+' · '+(result.copied?'Copied and verified '+result.copied+(result.copied===1?' linked file.':' linked files.'):'No links to other projects or Shared Library.'));
+      setNotice(project.name+' · '+(result.copied?ui('Copied and verified') + ' '+result.copied+(result.copied===1?' ' + ui('linked file.'):' ' + ui('linked files.')):ui('No links to other projects or Shared Library.')));
     }catch(e:any){setNotice('');setError(e.message);}
     finally{setBusy('');}
   }
   async function exportPackage(project:Project){
     if(busy)return;
-    setBusy('export:'+project.id);setError('');setNotice(`Packaging “${project.name}” (consolidating media & verifying checksums)…`);
+    setBusy('export:'+project.id);setError('');setNotice(ui('Packaging “{0}” (consolidating media & verifying checksums)…', project.name));
     try{
       if([localStorage,sessionStorage].some(store=>store.getItem('mediakie-studio-draft:'+project.id)))
         throw Error('Save your Video Editor or Shooting draft before exporting the project package.');
@@ -86,12 +87,12 @@ export function ProjectManager(p:Props){
       const a=document.createElement('a');
       a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();
       setTimeout(()=>URL.revokeObjectURL(url),30000);
-      setNotice(`Exported portable package “${filename}” (${(blob.size/1048576).toFixed(1)} MB) — ready to import on another computer.`);
+      setNotice(ui('Exported portable package “{0}” ({1} MB) — ready to import on another computer.', filename, (blob.size/1048576).toFixed(1)));
     }catch(e:any){setNotice('');setError(e.message);}
     finally{setBusy('');}
   }
   async function commitImport(file:File,info:InspectResult,mode:'new'|'replace',targetProjectId?:string,allowMissing=false){
-    setBusy('import');setError('');setNotice(mode==='replace'?'Updating existing project from package…':'Importing project package…');
+    setBusy('import');setError('');setNotice(mode==='replace'?ui('Updating existing project from package…'):ui('Importing project package…'));
     try{
       if(mode==='replace'&&targetProjectId&&[localStorage,sessionStorage].some(store=>store.getItem('mediakie-studio-draft:'+targetProjectId)))
         throw Error('Save or close the unsaved draft in the target project before updating it.');
@@ -108,14 +109,14 @@ export function ProjectManager(p:Props){
       const extra=result.missingMedia?.length?` (${result.missingMedia.length} external file(s) missing from legacy backup)`:'';
       const summary=archiveSummary(info).join(' · ');
       setNotice((result.replaced
-        ?`Updated existing project “${result.project.name}” from package.${extra}`
-        :`Imported “${result.project.name}” into Workspace.${extra}`)+(summary?' '+summary:''));
+        ?ui('Updated existing project “{0}” from package.{1}', result.project.name, extra)
+        :ui('Imported “{0}” into Workspace.{1}', result.project.name, extra))+(summary?' '+summary:''));
     }catch(e:any){setNotice('');setError(e.message);}
     finally{setBusy('');}
   }
   async function handleSelectImportFile(file:File){
     if(busy)return;
-    setBusy('inspect');setError('');setNotice('Inspecting project package…');
+    setBusy('inspect');setError('');setNotice(ui('Inspecting project package…'));
     try{
       const response=await fetch('/api/project-archives/inspect',{
         method:'POST',headers:{'Content-Type':'application/zip'},body:file,
@@ -143,31 +144,31 @@ export function ProjectManager(p:Props){
   return <section className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h2 className="text-lg font-semibold">Projects</h2>
-        <p className="text-xs text-neutral-400">Export a portable <code className="text-neutral-300">.kaiproject.zip</code> to move work between computers, or import one below.</p>
+        <h2 className="text-lg font-semibold">{ui('Projects')}</h2>
+        <p className="text-xs text-neutral-400">{ui('Export a portable')} <code className="text-neutral-300">.kaiproject.zip</code> {ui('to move work between computers, or import one below.')}</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <input hidden ref={importInputRef} type="file" accept=".zip,.kaiproject.zip,application/zip" onChange={e=>{const zip=e.target.files?.[0];e.target.value='';if(zip)void handleSelectImportFile(zip);}}/>
         <button type="button" className={button+' border-violet-500/50 bg-violet-500/10 text-violet-200 hover:bg-violet-500/20'} disabled={!!busy} onClick={()=>importInputRef.current?.click()}>
-          <Upload size={14}/>{busy==='inspect'||busy==='import'?'Importing…':'Import Project…'}
+          <Upload size={14}/>{busy==='inspect'||busy==='import'?ui('Importing…'):ui('Import Project…')}
         </button>
-        <button type="button" className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-500" onClick={p.create}>+ New project</button>
+        <button type="button" className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-500" onClick={p.create}>{ui('+ New project')}</button>
       </div>
     </div>
 
-    {pendingImport&&<div className="rounded-xl border border-violet-500/50 bg-violet-500/10 p-4 space-y-3" role="region" aria-label="Import project package options">
+    {pendingImport&&<div className="rounded-xl border border-violet-500/50 bg-violet-500/10 p-4 space-y-3" role="region" aria-label={ui('Import project package options')}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
             {pendingImport.info.hasChecksum?<ShieldCheck size={16} className="text-emerald-400"/>:<AlertTriangle size={16} className="text-amber-400"/>}
-            <span>Import “{pendingImport.info.name}”</span>
+            <span>{ui('Import “')}{pendingImport.info.name}”</span>
             <span className="rounded-full border border-neutral-700 bg-neutral-900/80 px-2 py-0.5 text-[11px] font-normal text-neutral-300">
-              {pendingImport.info.hasChecksum?'Verified Portable Package':'Legacy Backup ZIP'}
+              {pendingImport.info.hasChecksum?ui('Verified Portable Package'):ui('Legacy Backup ZIP')}
             </span>
           </h3>
           <p className="mt-1 text-xs text-neutral-300">
-            {pendingImport.info.files} files · {pendingImport.info.assets} assets · {pendingImport.info.generations} generations · {pendingImport.info.sessions} timeline session(s)
-            {pendingImport.info.exportedAt?` · Exported ${new Date(pendingImport.info.exportedAt).toLocaleString()}`:''}
+            {pendingImport.info.files} {ui('files ·')} {pendingImport.info.assets} {ui('assets ·')} {pendingImport.info.generations} {ui('generations ·')} {pendingImport.info.sessions} {ui('timeline session(s)')}
+            {pendingImport.info.exportedAt?' ' + ui('· Exported {0}', uiDate(pendingImport.info.exportedAt)):''}
           </p>
           {archiveSummary(pendingImport.info).map(line=>
             <p className="mt-1 text-xs text-teal-200" key={line}>{line}</p>)}
@@ -178,70 +179,70 @@ export function ProjectManager(p:Props){
       </ul>}
       {pendingImport.info.existingMatch&&<div className="space-y-2">
         <p className="text-xs text-neutral-200">
-          This computer already has a matching project: <strong>“{pendingImport.info.existingMatch.name}”</strong>
-          {pendingImport.info.existingMatch.matchBy==='origin'?' (same project origin)':' (same name)'}. Choose how to import:
+          {ui('This computer already has a matching project:')} <strong>“{pendingImport.info.existingMatch.name}”</strong>
+          {pendingImport.info.existingMatch.matchBy==='origin'?' ' + ui('(same project origin)'):' ' + ui('(same name)')}{ui('. Choose how to import:')}
         </p>
         <div className="flex flex-wrap gap-2">
           <button type="button" aria-pressed={pendingImport.mode==='new'} onClick={()=>setPendingImport({...pendingImport,mode:'new'})}
             className={`rounded-lg border px-3 py-2 text-xs font-medium ${pendingImport.mode==='new'?'border-violet-400 bg-violet-600 text-white':'border-neutral-700 bg-neutral-900 text-neutral-300 hover:bg-neutral-800'}`}>
-            Import as New Project (keep existing)
+            {ui('Import as New Project (keep existing)')}
           </button>
           <button type="button" aria-pressed={pendingImport.mode==='replace'} onClick={()=>setPendingImport({...pendingImport,mode:'replace'})}
             className={`rounded-lg border px-3 py-2 text-xs font-medium ${pendingImport.mode==='replace'?'border-amber-400 bg-amber-600 text-white':'border-neutral-700 bg-neutral-900 text-neutral-300 hover:bg-neutral-800'}`}>
-            Update Existing “{pendingImport.info.existingMatch.name}”
+            {ui('Update Existing “')}{pendingImport.info.existingMatch.name}”
           </button>
         </div>
       </div>}
       <div className="flex flex-wrap justify-end gap-2 pt-1">
-        <button type="button" className={button} disabled={!!busy} onClick={()=>setPendingImport(null)}>Cancel</button>
+        <button type="button" className={button} disabled={!!busy} onClick={()=>setPendingImport(null)}>{ui('Cancel')}</button>
         <button type="button" className="rounded-lg bg-violet-600 px-4 py-2 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-50" disabled={!!busy}
           onClick={()=>void commitImport(pendingImport.file,pendingImport.info,pendingImport.mode,pendingImport.info.existingMatch?.id,pendingImport.info.missingMedia.length>0)}>
-          {pendingImport.mode==='replace'?'Confirm Update':'Confirm Import'}
+          {pendingImport.mode==='replace'?ui('Confirm Update'):ui('Confirm Import')}
         </button>
       </div>
     </div>}
 
     <div className="flex flex-wrap items-center gap-2">
       <label className="flex min-w-44 flex-1 items-center gap-2 rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2">
-        <Search size={16} className="text-neutral-400"/><input type="search" aria-label="Search projects and archives" placeholder="Search projects and archives…" value={query} onChange={e=>setQuery(e.target.value)} className="min-w-0 flex-1 bg-transparent text-sm"/>
+        <Search size={16} className="text-neutral-400"/><input type="search" aria-label={ui('Search projects and archives')} placeholder={ui('Search projects and archives…')} value={query} onChange={e=>setQuery(e.target.value)} className="min-w-0 flex-1 bg-transparent text-sm"/>
       </label>
-      <select aria-label="Sort projects and archives" className={button+' bg-neutral-900'} value={sort} onChange={e=>setSort(e.target.value)}>
-        <option value="recent">Recently updated</option><option value="created">Newest created</option><option value="oldest">Oldest updated</option><option value="name">Name A–Z</option><option value="reverse">Name Z–A</option>
+      <select aria-label={ui('Sort projects and archives')} className={button+' bg-neutral-900'} value={sort} onChange={e=>setSort(e.target.value)}>
+        <option value="recent">{ui('Recently updated')}</option><option value="created">{ui('Newest created')}</option><option value="oldest">{ui('Oldest updated')}</option><option value="name">{ui('Name A–Z')}</option><option value="reverse">{ui('Name Z–A')}</option>
       </select>
-      {['List','Grid'].map((v,i)=><button key={v} aria-pressed={grid===!!i} onClick={()=>{setGrid(!!i);localStorage.setItem('kai-project-view',v.toLowerCase());}} className={button+(grid===!!i?' bg-violet-500/20 text-violet-200 border-violet-400':'')}>{i?<LayoutGrid size={15}/>:<List size={15}/>}{v}</button>)}
+      {['List','Grid'].map((v,i)=><button key={v} aria-pressed={grid===!!i} onClick={()=>{setGrid(!!i);localStorage.setItem('kai-project-view',v.toLowerCase());}} className={button+(grid===!!i?' bg-violet-500/20 text-violet-200 border-violet-400':'')}>{i?<LayoutGrid size={15}/>:<List size={15}/>}{ui(v)}</button>)}
     </div>
 
-    <div><h3 className="font-medium">Workspace · {visible.length} / {p.projects.length}</h3>
-      <p className="text-xs text-neutral-400 mt-1">Export Package automatically bundles linked media into a single portable file. Consolidate copies linked media directly into this project.</p></div>
-    {notice&&<p role="status" className="text-sm text-violet-200">{notice}</p>}
-    {error&&<p role="alert" className="text-sm text-red-300">{error}</p>}
-    {!visible.length&&<p className="py-6 text-center text-neutral-400">No matching projects</p>}
+    <div><h3 className="font-medium">{ui('Workspace ·')} {visible.length} / {p.projects.length}</h3>
+      <p className="text-xs text-neutral-400 mt-1">{ui('Export Package automatically bundles linked media into a single portable file. Consolidate copies linked media directly into this project.')}</p></div>
+    {notice&&<p role="status" className="text-sm text-violet-200">{ui(notice)}</p>}
+    {error&&<p role="alert" className="text-sm text-red-300">{ui(error)}</p>}
+    {!visible.length&&<p className="py-6 text-center text-neutral-400">{ui('No matching projects')}</p>}
     <div className={grid?'grid gap-3 sm:grid-cols-2 2xl:grid-cols-3':'space-y-2'}>
       {visible.map(item=>{
         const info=stats[item.id],current=item.id===p.current;
         return <article key={item.id} className={'rounded-xl border p-4 '+(current?'border-violet-500/60 bg-violet-500/5':'border-neutral-800 bg-neutral-900/60')}>
           <div className={grid?'space-y-4':'flex flex-wrap items-center gap-4'}>
             <div className="min-w-0 flex-1 basis-48">
-              <h4 className="flex items-center gap-2 font-medium"><Folder size={16} className="shrink-0 text-violet-300"/><span className="truncate" title={item.name}>{item.name}</span>{current&&<span className="shrink-0 text-xs text-violet-300">Open now</span>}</h4>
-              <p className="mt-1 text-xs text-neutral-400" title={'Created '+new Date(item.createdAt).toLocaleString()}>Updated {new Date(item.updatedAt).toLocaleString()}</p>
+              <h4 className="flex items-center gap-2 font-medium"><Folder size={16} className="shrink-0 text-violet-300"/><span className="truncate" title={item.name}>{item.name}</span>{current&&<span className="shrink-0 text-xs text-violet-300">{ui('Open now')}</span>}</h4>
+              <p className="mt-1 text-xs text-neutral-400" title={ui('Created') + ' '+uiDate(item.createdAt)}>{ui('Updated')} {uiDate(item.updatedAt)}</p>
             </div>
-            <div className="text-xs leading-5 text-neutral-300 flex-1 basis-56">{info&&!info.error?<><p>{info.assets} assets · {info.generations} generations · {info.sessions} sessions</p>
-              <span className={info.external?'text-amber-300':'text-emerald-400'}>{info.external?info.external+(info.external===1?' linked file':' linked files'):'Self-contained (no external links)'}</span></>:'Details unavailable'}</div>
+            <div className="text-xs leading-5 text-neutral-300 flex-1 basis-56">{info&&!info.error?<><p>{info.assets} {ui('assets ·')} {info.generations} {ui('generations ·')} {info.sessions} {ui('sessions')}</p>
+              <span className={info.external?'text-amber-300':'text-emerald-400'}>{info.external?info.external+(info.external===1?' ' + ui('linked file'):' ' + ui('linked files')):ui('Self-contained (no external links)')}</span></>:ui('Details unavailable')}</div>
             <div className="flex flex-wrap items-center gap-2">
-              <button className={button+' text-violet-200'} onClick={()=>p.open(item.id)}>Open</button>
-              <button className={button} disabled={!!busy} title="Export a self-contained .kaiproject.zip to move to another computer" onClick={()=>void exportPackage(item)}>
-                <Download size={13}/>{busy==='export:'+item.id?'Packaging…':'Export Package'}
+              <button className={button+' text-violet-200'} onClick={()=>p.open(item.id)}>{ui('Open')}</button>
+              <button className={button} disabled={!!busy} title={ui('Export a self-contained .kaiproject.zip to move to another computer')} onClick={()=>void exportPackage(item)}>
+                <Download size={13}/>{busy==='export:'+item.id?ui('Packaging…'):ui('Export Package')}
               </button>
-              <button className={button} disabled={!!busy} onClick={()=>void consolidate(item)}>{busy===item.id?'Checking…':'Consolidate'}</button>
-              <button aria-label={'More actions for '+item.name} aria-expanded={more===item.id} className={button} onClick={()=>setMore(more===item.id?'':item.id)}><MoreHorizontal size={16}/></button>
+              <button className={button} disabled={!!busy} onClick={()=>void consolidate(item)}>{busy===item.id?ui('Checking…'):ui('Consolidate')}</button>
+              <button aria-label={ui('More actions for') + ' '+item.name} aria-expanded={more===item.id} className={button} onClick={()=>setMore(more===item.id?'':item.id)}><MoreHorizontal size={16}/></button>
             </div>
           </div>
           {more===item.id&&<div className="mt-3 flex flex-wrap justify-end gap-2 border-t border-neutral-800 pt-3">
-            <button className={button} onClick={()=>p.rename(item)}>Rename</button>
-            <button className={button} disabled={!!busy} title="Compress into data/archives and optionally remove from active workspace" onClick={()=>{setMore('');setTarget(item);}}>
-              <ArchiveIcon size={13}/>Archive to cold storage…
+            <button className={button} onClick={()=>p.rename(item)}>{ui('Rename')}</button>
+            <button className={button} disabled={!!busy} title={ui('Compress into data/archives and optionally remove from active workspace')} onClick={()=>{setMore('');setTarget(item);}}>
+              <ArchiveIcon size={13}/>{ui('Archive to cold storage…')}
             </button>
-            <button className={button+' text-red-300'} disabled={!!busy} onClick={()=>p.clear(item)}>Clear generations</button>
+            <button className={button+' text-red-300'} disabled={!!busy} onClick={()=>p.clear(item)}>{ui('Clear generations')}</button>
           </div>}
         </article>;
       })}

@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpCircle, Brush, Columns2, Crop, Eraser, FlipHorizontal2, FlipVertical2,
@@ -407,7 +408,7 @@ export function ImageEditor({ projectId, logs, onGenerate, isSubmitting, initial
   function down(e: React.PointerEvent<HTMLCanvasElement>) {
     if (isPanning || e.button === 1) return;
     if (pending || compare || splitCompare || !tools.includes(tool) || e.button !== 0) return;
-    if (method === 'box' && strokes.length >= 2) { setError('Wan supports up to two boxes. Undo or clear a box first.'); return; }
+    if (method === 'box' && strokes.length >= 2) { setError(ui('Wan supports up to two boxes. Undo or clear a box first.')); return; }
     setError(''); setSelectionNotice('');
     e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId);
     const s: Stroke = { tool, points: [point(e)], size };
@@ -562,7 +563,7 @@ export function ImageEditor({ projectId, logs, onGenerate, isSubmitting, initial
       }
       setSavedNotice('Saved to Project Library');
       setTimeout(() => setSavedNotice(''), 3000);
-    } catch (e: any) { setError(e.message || 'Save failed.'); }
+    } catch (e: any) { setError(e.message || ui('Save failed.')); }
     finally { setSavingLib(false); }
   }
 
@@ -652,24 +653,24 @@ export function ImageEditor({ projectId, logs, onGenerate, isSubmitting, initial
       {/* Compact Studio Header */}
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-800/90 bg-neutral-950 px-3 py-2">
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="mr-1 text-base font-semibold tracking-tight">Image Editor</h1>
+          <h1 className="mr-1 text-base font-semibold tracking-tight">{ui('Image Editor')}</h1>
           <label className={btn + ' cursor-pointer'}>
-            <ImagePlus className="h-3.5 w-3.5 text-neutral-400" />Open from Finder
-            <input type="file" aria-label="Open image from Finder" accept="image/*" className="sr-only" disabled={!!pending} onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; void read(f); }} />
+            <ImagePlus className="h-3.5 w-3.5 text-neutral-400" />{ui('Open from Finder')}
+            <input type="file" aria-label={ui('Open image from Finder')} accept="image/*" className="sr-only" disabled={!!pending} onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; void read(f); }} />
           </label>
-          <button className={btn} disabled={!!pending} onClick={() => setLibrary('source')}>Browse Library</button>
+          <button className={btn} disabled={!!pending} onClick={() => setLibrary('source')}>{ui('Browse Library')}</button>
           <span className="rounded-md bg-neutral-900 px-2 py-1 font-mono text-[11px] text-neutral-400">
-            {dims.w ? `${dims.w} × ${dims.h} px` : 'Open an image'}
+            {dims.w ? `${dims.w} × ${dims.h} px` : ui('Open an image')}
           </span>
           {sourceHistory.length > 0 && (
-            <button className={btn} disabled={!!pending} title={`Back to before: ${sourceHistory.at(-1)!.label}`} onClick={revertSource}>
-              <History className="h-3.5 w-3.5 text-amber-300" />Revert source
+            <button className={btn} disabled={!!pending} title={ui('Back to before: {0}', sourceHistory.at(-1)!.label)} onClick={revertSource}>
+              <History className="h-3.5 w-3.5 text-amber-300" />{ui('Revert source')}
             </button>
           )}
         </div>
 
         {/* Mode Switcher */}
-        <div role="tablist" aria-label="Editor mode" className="inline-flex items-center rounded-lg border border-neutral-800 bg-neutral-900 p-0.5">
+        <div role="tablist" aria-label={ui('Editor mode')} className="inline-flex items-center rounded-lg border border-neutral-800 bg-neutral-900 p-0.5">
           {([['quick', 'Quick Tools', Wand2], ['inpaint', 'Inpaint', Brush], ['whole', 'Whole Image', Sparkles]] as const).map(([id, label, Icon]) => (
             <button
               key={id}
@@ -680,7 +681,7 @@ export function ImageEditor({ projectId, logs, onGenerate, isSubmitting, initial
               onClick={() => { setMode(id); if (id !== 'quick') setCropBox(null); }}
               className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition ${mode === id ? 'bg-violet-600 text-white shadow-sm' : 'text-neutral-400 hover:text-neutral-200'}`}
             >
-              <Icon className="h-3.5 w-3.5" />{label}
+              <Icon className="h-3.5 w-3.5" />{ui(label)}
             </button>
           ))}
         </div>
@@ -692,10 +693,10 @@ export function ImageEditor({ projectId, logs, onGenerate, isSubmitting, initial
             data-testid="quick-remove-bg"
             disabled={!removeBgEnabled || !source || !!pending || isSubmitting}
             onClick={() => void runQuickTool(removeBgModel)}
-            title="1-click remove background (Recraft Remove BG · 1 credit)"
+            title={ui('1-click remove background (Recraft Remove BG · 1 credit)')}
             className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-40"
           >
-            <Sparkles className="h-3.5 w-3.5" />Remove BG <span className="font-mono text-[10px] text-emerald-300/80">1 cr</span>
+            <Sparkles className="h-3.5 w-3.5" />{ui('Remove BG')} <span className="font-mono text-[10px] text-emerald-300/80">{ui('1 cr')}</span>
           </button>
           <button
             type="button"
@@ -704,9 +705,9 @@ export function ImageEditor({ projectId, logs, onGenerate, isSubmitting, initial
             onClick={() => void saveToLibrary()}
             className={btn}
           >
-            <Save className="h-3.5 w-3.5 text-violet-300" />{savingLib ? 'Saving…' : 'Save to Library'}
+            <Save className="h-3.5 w-3.5 text-violet-300" />{savingLib ? ui('Saving…') : ui('Save to Library')}
           </button>
-          {savedNotice && <span className="text-xs text-emerald-300">{savedNotice}</span>}
+          {savedNotice && <span className="text-xs text-emerald-300">{ui(savedNotice)}</span>}
         </div>
       </header>
 
@@ -719,13 +720,13 @@ export function ImageEditor({ projectId, logs, onGenerate, isSubmitting, initial
               {source && (
                 <button
                   type="button"
-                  aria-label="Pan hand tool"
+                  aria-label={ui('Pan hand tool')}
                   aria-pressed={handMode}
-                  title="Hand / Pan tool (H or hold Space)"
+                  title={ui('Hand / Pan tool (H or hold Space)')}
                   className={`${btn} ${handMode ? btnActive : ''}`}
                   onClick={() => setHandMode(v => !v)}
                 >
-                  <Hand className="h-3.5 w-3.5" />Pan
+                  <Hand className="h-3.5 w-3.5" />{ui('Pan')}
                 </button>
               )}
 
@@ -739,57 +740,57 @@ export function ImageEditor({ projectId, logs, onGenerate, isSubmitting, initial
                       disabled={!!pending || method === 'segments'}
                       onClick={() => { setHandMode(false); setTool(t); setCompare(false); setSplitCompare(false); }}
                     >
-                      {toolIcon(t)}{t === 'rectangle' ? 'Box' : t[0].toUpperCase() + t.slice(1)}
+                      {toolIcon(t)}{t === 'rectangle' ? ui('Box') : ui(t[0].toUpperCase() + t.slice(1))}
                     </button>
                   ))}
                   {tools.includes('brush') && (
                     <label className="ml-1 flex items-center gap-1.5 rounded-lg border border-neutral-800 bg-neutral-950/60 px-2 py-1 text-xs text-neutral-300">
-                      <span>Brush {size}px</span>
-                      <input aria-label="Brush size" className="w-20 accent-violet-500" type="range" min="4" max="400" value={size} onChange={e => setSize(Number(e.target.value))} />
+                      <span>{ui('Brush')} {size}px</span>
+                      <input aria-label={ui('Brush size')} className="w-20 accent-violet-500" type="range" min="4" max="400" value={size} onChange={e => setSize(Number(e.target.value))} />
                     </label>
                   )}
                   {tools.includes('brush') && source && (
                     <>
-                      <button className={btn} disabled={!!pending || method === 'segments'} onClick={selectAll} title="Select entire image">Select All</button>
-                      <button className={btn} disabled={!!pending || method === 'segments'} onClick={invertSelection} title="Invert current selection">Invert</button>
+                      <button className={btn} disabled={!!pending || method === 'segments'} onClick={selectAll} title={ui('Select entire image')}>{ui('Select All')}</button>
+                      <button className={btn} disabled={!!pending || method === 'segments'} onClick={invertSelection} title={ui('Invert current selection')}>{ui('Invert')}</button>
                     </>
                   )}
-                  <button className={btn} disabled={!strokes.length || !!pending} onClick={undo} title="Undo (Cmd/Ctrl+Z)"><Undo2 className="h-3.5 w-3.5" />Undo</button>
-                  <button className={btn} disabled={!redo.length || !!pending} onClick={redoOne} title="Redo (Cmd/Ctrl+Shift+Z)"><Redo2 className="h-3.5 w-3.5" />Redo</button>
-                  <button className={btn} disabled={!!pending || !strokes.length} onClick={() => { setStrokes([]); setRedo([]); }}><Trash2 className="h-3.5 w-3.5" />Clear selection</button>
+                  <button className={btn} disabled={!strokes.length || !!pending} onClick={undo} title={ui('Undo (Cmd/Ctrl+Z)')}><Undo2 className="h-3.5 w-3.5" />{ui('Undo')}</button>
+                  <button className={btn} disabled={!redo.length || !!pending} onClick={redoOne} title={ui('Redo (Cmd/Ctrl+Shift+Z)')}><Redo2 className="h-3.5 w-3.5" />{ui('Redo')}</button>
+                  <button className={btn} disabled={!!pending || !strokes.length} onClick={() => { setStrokes([]); setRedo([]); }}><Trash2 className="h-3.5 w-3.5" />{ui('Clear selection')}</button>
                 </>
               )}
 
               {mode === 'quick' && cropBox && (
                 <div className="flex flex-wrap items-center gap-1.5">
                   {CROP_RATIOS.map(r => (
-                    <button key={r.label} className={`${btn} ${cropRatio === r.value ? btnActive : ''}`} onClick={() => startCrop(r.value)}>{r.label}</button>
+                    <button key={r.label} className={`${btn} ${cropRatio === r.value ? btnActive : ''}`} onClick={() => startCrop(r.value)}>{ui(r.label)}</button>
                   ))}
-                  <button className="rounded-lg bg-violet-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-violet-500" onClick={applyLocalCrop}>Apply crop</button>
-                  <button className={btn} onClick={() => setCropBox(null)}><X className="h-3.5 w-3.5" />Cancel</button>
+                  <button className="rounded-lg bg-violet-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-violet-500" onClick={applyLocalCrop}>{ui('Apply crop')}</button>
+                  <button className={btn} onClick={() => setCropBox(null)}><X className="h-3.5 w-3.5" />{ui('Cancel')}</button>
                 </div>
               )}
 
               {mode === 'quick' && !cropBox && (
-                <span className="text-xs text-neutral-400">1-click AI utilities & lossless frame tools · Scroll to zoom, Space + drag to pan</span>
+                <span className="text-xs text-neutral-400">{ui('1-click AI utilities & lossless frame tools · Scroll to zoom, Space + drag to pan')}</span>
               )}
 
               {mode === 'whole' && (
-                <span className="text-xs text-neutral-400">Full-image AI editing · no mask selection required</span>
+                <span className="text-xs text-neutral-400">{ui('Full-image AI editing · no mask selection required')}</span>
               )}
             </div>
 
             {/* Viewport Zoom & Fit Group */}
             <div className="flex flex-wrap items-center gap-1.5">
-              <button className={btn} disabled={!source} onClick={() => setZoom(z => Math.max(0.25, Number((z / 1.25).toFixed(2))))} aria-label="Zoom out"><ZoomOut className="h-3.5 w-3.5" /></button>
+              <button className={btn} disabled={!source} onClick={() => setZoom(z => Math.max(0.25, Number((z / 1.25).toFixed(2))))} aria-label={ui('Zoom out')}><ZoomOut className="h-3.5 w-3.5" /></button>
               <label className="flex items-center gap-1.5 text-xs text-neutral-300">
-                <input aria-label="Zoom" className="w-20 accent-violet-500" type="range" min="0.25" max="8" step="0.05" value={zoom} onChange={e => setZoom(Number(e.target.value))} />
+                <input aria-label={ui('Zoom')} className="w-20 accent-violet-500" type="range" min="0.25" max="8" step="0.05" value={zoom} onChange={e => setZoom(Number(e.target.value))} />
                 <span className="w-11 text-right font-mono text-[11px] tabular-nums text-neutral-300">{dims.w ? `${zoomPct}%` : '—'}</span>
               </label>
-              <button className={btn} disabled={!source} onClick={() => setZoom(z => Math.min(8, Number((z * 1.25).toFixed(2))))} aria-label="Zoom in"><ZoomIn className="h-3.5 w-3.5" /></button>
-              <button className={`${btn} ${fitMode === 'screen' && zoom === 1 ? btnActive : ''}`} onClick={() => { setFitMode('screen'); setZoom(1); }} title="Fit entire image on screen (0)"><Maximize2 className="h-3.5 w-3.5" />Fit</button>
-              <button className={`${btn} ${fitMode === 'width' && zoom === 1 ? btnActive : ''}`} onClick={() => { setFitMode('width'); setZoom(1); }}>Fit width</button>
-              <button className={`${btn} ${fitMode === 'actual' && zoom === 1 ? btnActive : ''}`} onClick={() => { setFitMode('actual'); setZoom(1); }} title="Actual 100% pixels (1)"><Scan className="h-3.5 w-3.5" />100%</button>
+              <button className={btn} disabled={!source} onClick={() => setZoom(z => Math.min(8, Number((z * 1.25).toFixed(2))))} aria-label={ui('Zoom in')}><ZoomIn className="h-3.5 w-3.5" /></button>
+              <button className={`${btn} ${fitMode === 'screen' && zoom === 1 ? btnActive : ''}`} onClick={() => { setFitMode('screen'); setZoom(1); }} title={ui('Fit entire image on screen (0)')}><Maximize2 className="h-3.5 w-3.5" />{ui('Fit')}</button>
+              <button className={`${btn} ${fitMode === 'width' && zoom === 1 ? btnActive : ''}`} onClick={() => { setFitMode('width'); setZoom(1); }}>{ui('Fit width')}</button>
+              <button className={`${btn} ${fitMode === 'actual' && zoom === 1 ? btnActive : ''}`} onClick={() => { setFitMode('actual'); setZoom(1); }} title={ui('Actual 100% pixels (1)')}><Scan className="h-3.5 w-3.5" />100%</button>
             </div>
           </div>
 
@@ -811,7 +812,7 @@ export function ImageEditor({ projectId, logs, onGenerate, isSubmitting, initial
                 >
                   <img
                     src={splitCompare && preview ? source : compare && preview ? preview : source}
-                    alt={compare ? 'Edited result' : 'Original source'}
+                    alt={compare ? ui('Edited result') : ui('Original source')}
                     draggable={false}
                     className="pointer-events-none absolute inset-0 h-full w-full object-contain"
                   />
@@ -821,18 +822,18 @@ export function ImageEditor({ projectId, logs, onGenerate, isSubmitting, initial
                     <div className="pointer-events-none absolute inset-0 overflow-hidden">
                       <img
                         src={preview}
-                        alt="Edited result"
+                        alt={ui('Edited result')}
                         draggable={false}
                         className="h-full w-full object-contain"
                         style={{ clipPath: `inset(0 0 0 ${splitPos}%)` }}
                       />
                       <div className="absolute inset-y-0 w-0.5 bg-violet-400 shadow-[0_0_8px_rgba(139,92,246,0.9)]" style={{ left: `${splitPos}%` }}>
                         <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-violet-300 bg-neutral-950/90 px-1.5 py-0.5 text-[10px] font-medium text-violet-200">
-                          Split
+                          {ui('Split')}
                         </div>
                       </div>
                       <input
-                        aria-label="Compare split slider"
+                        aria-label={ui('Compare split slider')}
                         type="range"
                         min="0"
                         max="100"
@@ -846,7 +847,7 @@ export function ImageEditor({ projectId, logs, onGenerate, isSubmitting, initial
                   {/* Interactive Selection Canvas (Kept as sole <canvas> when inpaint active) */}
                   {mode === 'inpaint' && (
                     <canvas
-                      aria-label="Selection canvas"
+                      data-ui-role="selection-canvas" aria-label={ui('Selection canvas')}
                       ref={canvas}
                       width={dims.w}
                       height={dims.h}
@@ -900,7 +901,7 @@ export function ImageEditor({ projectId, logs, onGenerate, isSubmitting, initial
               </div>
             ) : (
               <div className="grid h-full min-h-48 place-items-center text-sm text-neutral-400">
-                Drop an image here, open from Finder, or browse your Library
+                {ui('Drop an image here, open from Finder, or browse your Library')}
               </div>
             )}
           </div>
@@ -912,8 +913,8 @@ export function ImageEditor({ projectId, logs, onGenerate, isSubmitting, initial
           {mode === 'quick' && (
             <div data-testid="quick-tools-panel" className="space-y-3">
               <div className="rounded-xl border border-neutral-800 bg-neutral-900/50 p-3 space-y-2">
-                <p className="text-xs font-semibold uppercase tracking-wider text-emerald-300">Background Removal</p>
-                <p className="text-xs text-neutral-400">1-click cutout to transparent PNG without painting a mask.</p>
+                <p className="text-xs font-semibold uppercase tracking-wider text-emerald-300">{ui('Background Removal')}</p>
+                <p className="text-xs text-neutral-400">{ui('1-click cutout to transparent PNG without painting a mask.')}</p>
                 <button
                   type="button"
                   data-testid="quick-remove-bg-btn"
@@ -921,7 +922,7 @@ export function ImageEditor({ projectId, logs, onGenerate, isSubmitting, initial
                   onClick={() => void runQuickTool(removeBgModel)}
                   className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-3 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-40"
                 >
-                  <Sparkles className="h-4 w-4" />{pending ? 'Processing…' : 'Remove Background · 1 credit'}
+                  <Sparkles className="h-4 w-4" />{pending ? ui('Processing…') : ui('Remove Background · 1 credit')}
                 </button>
                 <button
                   type="button"
@@ -935,14 +936,14 @@ export function ImageEditor({ projectId, logs, onGenerate, isSubmitting, initial
                   }}
                   className={`${btn} w-full`}
                 >
-                  <Wand2 className="h-3.5 w-3.5 text-violet-300" />AI Cutout with Custom Prompt…
+                  <Wand2 className="h-3.5 w-3.5 text-violet-300" />{ui('AI Cutout with Custom Prompt…')}
                 </button>
               </div>
 
               <div className="rounded-xl border border-neutral-800 bg-neutral-900/50 p-3 space-y-2">
-                <p className="text-xs font-semibold uppercase tracking-wider text-violet-300">AI Upscale</p>
+                <p className="text-xs font-semibold uppercase tracking-wider text-violet-300">{ui('AI Upscale')}</p>
                 <select
-                  aria-label="Upscale model"
+                  aria-label={ui('Upscale model')}
                   className={`${inputCls} w-full`}
                   value={upscaleModel?.logicalId || ''}
                   disabled={!!pending}
@@ -952,45 +953,45 @@ export function ImageEditor({ projectId, logs, onGenerate, isSubmitting, initial
                 </select>
                 {upscaleResOptions.length > 0 && (
                   <label className="flex items-center justify-between gap-2 text-xs">
-                    <span>Resolution</span>
+                    <span>{ui('Resolution')}</span>
                     <select className={inputCls} value={upscaleRes} onChange={e => setUpscaleRes(e.target.value)}>
-                      {upscaleResOptions.map(o => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}
+                      {upscaleResOptions.map(o => <option key={String(o.value)} value={String(o.value)}>{ui(o.label)}</option>)}
                     </select>
                   </label>
                 )}
                 {upscaleFactorOptions.length > 0 && (
                   <label className="flex items-center justify-between gap-2 text-xs">
-                    <span>Factor</span>
+                    <span>{ui('Factor')}</span>
                     <select className={inputCls} value={upscaleFactor} onChange={e => setUpscaleFactor(e.target.value)}>
-                      {upscaleFactorOptions.map(o => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}
+                      {upscaleFactorOptions.map(o => <option key={String(o.value)} value={String(o.value)}>{ui(o.label)}</option>)}
                     </select>
                   </label>
                 )}
-                <p className="text-[11px] text-neutral-400">{cost.credits == null ? 'Price varies by output pixels.' : `Estimated ${cost.credits} credits`}</p>
+                <p className="text-[11px] text-neutral-400">{cost.credits == null ? ui('Price varies by output pixels.') : ui('Estimated {0} credits', cost.credits)}</p>
                 <button
                   type="button"
                   disabled={!upscaleModel || !modelIsEnabled(upscaleModel, disabledIds) || !source || !!pending || isSubmitting}
                   onClick={() => void runQuickTool(upscaleModel, { resolution: upscaleRes, upscaleFactor })}
                   className="flex w-full items-center justify-center gap-2 rounded-lg bg-violet-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-violet-500 disabled:opacity-40"
                 >
-                  <ArrowUpCircle className="h-4 w-4" />{pending ? 'Processing…' : 'Upscale Image'}
+                  <ArrowUpCircle className="h-4 w-4" />{pending ? ui('Processing…') : ui('Upscale Image')}
                 </button>
               </div>
 
               <div className="rounded-xl border border-neutral-800 bg-neutral-900/50 p-3 space-y-2">
-                <p className="text-xs font-semibold uppercase tracking-wider text-neutral-300">Crop & Transform (Free)</p>
+                <p className="text-xs font-semibold uppercase tracking-wider text-neutral-300">{ui('Crop & Transform (Free)')}</p>
                 <div className="grid grid-cols-2 gap-1.5">
                   <button className={`${btn} ${cropBox ? btnActive : ''}`} disabled={!source || !!pending} onClick={() => cropBox ? setCropBox(null) : startCrop(null)}>
-                    <Crop className="h-3.5 w-3.5" />Crop / Frame
+                    <Crop className="h-3.5 w-3.5" />{ui('Crop / Frame')}
                   </button>
                   <button className={btn} disabled={!source || !!pending} onClick={() => applyFlipRotate('rotate-cw')}>
-                    <RotateCw className="h-3.5 w-3.5" />Rotate 90°
+                    <RotateCw className="h-3.5 w-3.5" />{ui('Rotate 90°')}
                   </button>
                   <button className={btn} disabled={!source || !!pending} onClick={() => applyFlipRotate('flip-x')}>
-                    <FlipHorizontal2 className="h-3.5 w-3.5" />Flip H
+                    <FlipHorizontal2 className="h-3.5 w-3.5" />{ui('Flip H')}
                   </button>
                   <button className={btn} disabled={!source || !!pending} onClick={() => applyFlipRotate('flip-y')}>
-                    <FlipVertical2 className="h-3.5 w-3.5" />Flip V
+                    <FlipVertical2 className="h-3.5 w-3.5" />{ui('Flip V')}
                   </button>
                 </div>
               </div>
@@ -1001,37 +1002,37 @@ export function ImageEditor({ projectId, logs, onGenerate, isSubmitting, initial
           {mode === 'inpaint' && (
             <>
               <div className="space-y-2 rounded-xl border border-neutral-800 bg-neutral-900/50 p-2.5">
-                <label className="block text-[11px] font-medium text-neutral-400">Model</label>
-                <select aria-label="Edit model" className={`${inputCls} w-full`} value={modelId} disabled={!!pending} onChange={e => chooseModel(e.target.value)}>
-                  {!modelEnabled && <option value={modelId} disabled>{model.name} (disabled)</option>}
-                  {inpaintModels.filter(m => modelIsEnabled(m, disabledIds)).map(m => <option key={m.logicalId} value={m.logicalId}>{m.name} · {methodLabel[editMethods(m)[0]]}</option>)}
+                <label className="block text-[11px] font-medium text-neutral-400">{ui('Model')}</label>
+                <select aria-label={ui('Edit model')} className={`${inputCls} w-full`} value={modelId} disabled={!!pending} onChange={e => chooseModel(e.target.value)}>
+                  {!modelEnabled && <option value={modelId} disabled>{model.name} {ui('(disabled)')}</option>}
+                  {inpaintModels.filter(m => modelIsEnabled(m, disabledIds)).map(m => <option key={m.logicalId} value={m.logicalId}>{m.name} · {ui(methodLabel[editMethods(m)[0]])}</option>)}
                 </select>
                 {methods.length > 1 && (
-                  <select aria-label="Edit method" value={method} className={`${inputCls} w-full`} disabled={!!pending} onChange={e => chooseMethod(e.target.value as EditMethod)}>
-                    {methods.map(m => <option key={m} value={m}>{methodLabel[m]}</option>)}
+                  <select aria-label={ui('Edit method')} value={method} className={`${inputCls} w-full`} disabled={!!pending} onChange={e => chooseMethod(e.target.value as EditMethod)}>
+                    {methods.map(m => <option key={m} value={m}>{ui(methodLabel[m])}</option>)}
                   </select>
                 )}
-                <p className="text-xs font-medium text-violet-200">{methodLabel[method]}</p>
+                <p className="text-xs font-medium text-violet-200">{ui(methodLabel[method])}</p>
                 <p className="text-[11px] text-neutral-400">
                   {method === 'box'
-                    ? 'Wan receives up to two exact pixel rectangles. Draw a box, not a brush mask.'
+                    ? ui('Wan receives up to two exact pixel rectangles. Draw a box, not a brush mask.')
                     : method === 'coordinates'
-                      ? 'Draw rectangular regions. Seedream receives the original image and normalized coordinate tags (0–999), not a mask.'
+                      ? ui('Draw rectangular regions. Seedream receives the original image and normalized coordinate tags (0–999), not a mask.')
                       : method === 'segments'
-                        ? 'Analyze objects, then select the segment thumbnails.'
-                        : 'Paint the area to change (or use Select All / Invert). The adapter exports an original-size PNG mask.'}
+                        ? ui('Analyze objects, then select the segment thumbnails.')
+                        : ui('Paint the area to change (or use Select All / Invert). The adapter exports an original-size PNG mask.')}
                 </p>
               </div>
 
               {method === 'segments' && (
                 <div className="space-y-2">
-                  <button className={btn} disabled={!segmentMapEnabled || !source || !!pending || isSubmitting} onClick={() => void segmentMap()}>Analyze objects</button>
+                  <button className={btn} disabled={!segmentMapEnabled || !source || !!pending || isSubmitting} onClick={() => void segmentMap()}>{ui('Analyze objects')}</button>
                   {mapJob?.status === 'failed' && <p className="text-xs text-red-300">{mapJob.error}</p>}
-                  {mapJob?.status === 'success' && !segments.length && <p className="text-xs text-amber-300">No readable segments returned. See Activity for the provider result.</p>}
+                  {mapJob?.status === 'success' && !segments.length && <p className="text-xs text-amber-300">{ui('No readable segments returned. See Activity for the provider result.')}</p>}
                   <div className="grid grid-cols-3 gap-2">
                     {segments.map(s => (
                       <button key={s.index} aria-pressed={selectedSegments.includes(s.index)} className={`${btn} flex-col ${selectedSegments.includes(s.index) ? btnActive : ''}`} disabled={!!pending} onClick={() => setSelectedSegments(old => old.includes(s.index) ? old.filter(v => v !== s.index) : [...old, s.index])}>
-                        <img src={s.maskUrl} className="aspect-square w-full object-contain" alt={'Segment ' + s.index} />{s.name || s.index}
+                        <img src={s.maskUrl} className="aspect-square w-full object-contain" alt={ui('Segment') + ' ' + s.index} />{s.name || s.index}
                       </button>
                     ))}
                   </div>
@@ -1040,61 +1041,61 @@ export function ImageEditor({ projectId, logs, onGenerate, isSubmitting, initial
 
               {model.id === 'ideogram/character-edit' && (
                 <div className="space-y-2 rounded-lg border border-neutral-800 p-2 text-xs">
-                  <p>Character reference: {characterRef ? 'custom' : 'source image (default)'}</p>
-                  {characterRef && <img src={characterRef} alt="Character reference" className="h-16 object-contain" />}
+                  <p>{ui('Character reference:')} {characterRef ? ui('custom') : ui('source image (default)')}</p>
+                  {characterRef && <img src={characterRef} alt={ui('Character reference')} className="h-16 object-contain" />}
                   <div className="flex flex-wrap gap-2">
-                    <button className={btn} disabled={!!pending} onClick={() => setLibrary('character')}>Choose reference</button>
-                    <label className={btn + ' cursor-pointer'}>Finder<input aria-label="Character reference file" type="file" accept="image/*" className="sr-only" disabled={!!pending} onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void fileUrl(f).then(setCharacterRef).catch(x => setError(String(x))); }} /></label>
-                    {characterRef && <button className={btn} onClick={() => setCharacterRef(null)}>Use source</button>}
+                    <button className={btn} disabled={!!pending} onClick={() => setLibrary('character')}>{ui('Choose reference')}</button>
+                    <label className={btn + ' cursor-pointer'}>Finder<input aria-label={ui('Character reference file')} type="file" accept="image/*" className="sr-only" disabled={!!pending} onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void fileUrl(f).then(setCharacterRef).catch(x => setError(String(x))); }} /></label>
+                    {characterRef && <button className={btn} onClick={() => setCharacterRef(null)}>{ui('Use source')}</button>}
                   </div>
                 </div>
               )}
 
               <label className="block text-xs">
-                Edit prompt
-                <textarea aria-label="Edit prompt" className={`${inputCls} mt-1 w-full`} rows={3} placeholder="What should change in the selected region?" value={prompt} onChange={e => setPrompt(e.target.value)} />
+                {ui('Edit prompt')}
+                <textarea aria-label={ui('Edit prompt')} className={`${inputCls} mt-1 w-full`} rows={3} placeholder={ui('What should change in the selected region?')} value={prompt} onChange={e => setPrompt(e.target.value)} />
               </label>
 
               {!!resolutionOptions.length && (
                 <label className="flex items-center justify-between gap-2 text-xs">
-                  <span>Resolution</span>
-                  <select aria-label="Edit resolution" className={inputCls} value={resolution} onChange={e => setResolution(e.target.value)}>
-                    {resolutionOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  <span>{ui('Resolution')}</span>
+                  <select aria-label={ui('Edit resolution')} className={inputCls} value={resolution} onChange={e => setResolution(e.target.value)}>
+                    {resolutionOptions.map(o => <option key={o.value} value={o.value}>{ui(o.label)}</option>)}
                   </select>
                 </label>
               )}
 
               {source && (
-                <div className="space-y-1 rounded-lg border border-neutral-800 bg-neutral-900/40 p-2 text-xs" aria-label="Output aspect ratio">
-                  <p>Source: {dims.w} × {dims.h} px</p>
-                  <p className={aspect.unsupported ? 'text-amber-300' : 'text-neutral-300'}>Output ratio: {aspect.label}</p>
-                  {aspect.unsupported && <p className="text-amber-300">Generation blocked to avoid silently cropping or changing the source proportions.</p>}
+                <div className="space-y-1 rounded-lg border border-neutral-800 bg-neutral-900/40 p-2 text-xs" aria-label={ui('Output aspect ratio')}>
+                  <p>{ui('Source:')} {dims.w} × {dims.h} px</p>
+                  <p className={aspect.unsupported ? 'text-amber-300' : 'text-neutral-300'}>{ui('Output ratio:')} {ui(aspect.label)}</p>
+                  {aspect.unsupported && <p className="text-amber-300">{ui('Generation blocked to avoid silently cropping or changing the source proportions.')}</p>}
                 </div>
               )}
 
               {method === 'coordinates' && (
                 <>
-                  <p className="break-all text-xs text-neutral-400" aria-label="Selection coordinates">{tags || 'Draw a box to see the coordinates.'}</p>
+                  <p className="break-all text-xs text-neutral-400" aria-label={ui('Selection coordinates')}>{tags || ui('Draw a box to see the coordinates.')}</p>
                   <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 p-2 text-xs text-amber-200">
-                    <ToggleSwitch label="Accept coordinate editing limitations" checked={allowCoordinates} onChange={setAllowCoordinates} disabled={!!pending} />
-                    <span className="min-w-32 flex-1">Coordinate editing is documented by ByteDance but not live-verified via Kie. Results may vary; charges apply.</span>
+                    <ToggleSwitch label={ui('Accept coordinate editing limitations')} checked={allowCoordinates} onChange={setAllowCoordinates} disabled={!!pending} />
+                    <span className="min-w-32 flex-1">{ui('Coordinate editing is documented by ByteDance but not live-verified via Kie. Results may vary; charges apply.')}</span>
                   </div>
                 </>
               )}
 
-              <p className="text-xs text-neutral-400">{cost.credits == null ? 'Price varies; check provider billing.' : 'Estimated ' + cost.credits + ' credits'}</p>
-              {!modelEnabled && <p className="text-xs text-amber-300">This model is disabled. Choose another model or enable it in Settings → Model Manager.</p>}
-              {selectionNotice && <p className="text-xs text-amber-300">{selectionNotice}</p>}
+              <p className="text-xs text-neutral-400">{cost.credits == null ? ui('Price varies; check provider billing.') : ui('Estimated') + ' ' + cost.credits + ' ' + ui('credits')}</p>
+              {!modelEnabled && <p className="text-xs text-amber-300">{ui('This model is disabled. Choose another model or enable it in Settings → Model Manager.')}</p>}
+              {selectionNotice && <p className="text-xs text-amber-300">{ui(selectionNotice)}</p>}
               <button
                 className="w-full rounded-lg bg-violet-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-violet-500 disabled:opacity-40"
                 disabled={!modelEnabled || !source || !prompt.trim() || !!pending || isSubmitting || aspect.unsupported || (method === 'coordinates' && (!allowCoordinates || !tags)) || !(method === 'segments' ? selectedSegments.length : strokes.length)}
                 onClick={() => void generateInpaint()}
               >
-                {pending ? 'Processing…' : 'Generate selected edit'}
+                {pending ? ui('Processing…') : ui('Generate selected edit')}
               </button>
               {source && strokes.length > 0 && !boxMode && method !== 'segments' && (
                 <button className={`${btn} w-full`} disabled={!!pending} onClick={() => download(maskPng(paintSelection(makeCanvas(dims.w, dims.h), strokes), method !== 'black-mask'), 'selection-mask.png')}>
-                  Export mask PNG
+                  {ui('Export mask PNG')}
                 </button>
               )}
             </>
@@ -1104,13 +1105,13 @@ export function ImageEditor({ projectId, logs, onGenerate, isSubmitting, initial
           {mode === 'whole' && (
             <div data-testid="whole-image-panel" className="space-y-3">
               <div className="space-y-2 rounded-xl border border-neutral-800 bg-neutral-900/50 p-2.5">
-                <label className="block text-[11px] font-medium text-neutral-400">Whole-Image Model</label>
-                <select aria-label="Whole image model" className={`${inputCls} w-full`} value={wholeModel.logicalId} disabled={!!pending} onChange={e => chooseWholeModel(e.target.value)}>
+                <label className="block text-[11px] font-medium text-neutral-400">{ui('Whole-Image Model')}</label>
+                <select aria-label={ui('Whole image model')} className={`${inputCls} w-full`} value={wholeModel.logicalId} disabled={!!pending} onChange={e => chooseWholeModel(e.target.value)}>
                   {wholeModels.filter(m => modelIsEnabled(m, disabledIds)).map(m => <option key={m.logicalId} value={m.logicalId}>{m.name}</option>)}
                 </select>
                 {supportsTransparentBackground(wholeModel) && (
                   <div className="space-y-1">
-                    <span className="text-[11px] text-neutral-400">Background</span>
+                    <span className="text-[11px] text-neutral-400">{ui('Background')}</span>
                     <div className="grid grid-cols-3 gap-1">
                       {(['auto', 'transparent', 'opaque'] as const).map(bg => (
                         <button
@@ -1131,9 +1132,9 @@ export function ImageEditor({ projectId, logs, onGenerate, isSubmitting, initial
               {supportsReferenceImages(wholeModel) && (
                 <div className="space-y-2 rounded-xl border border-neutral-800 bg-neutral-900/40 p-2.5 text-xs">
                   <div className="flex items-center justify-between">
-                    <span className="text-neutral-300">Reference images ({wholeRefs.length})</span>
+                    <span className="text-neutral-300">{ui('Reference images (')}{wholeRefs.length})</span>
                     <div className="flex gap-1">
-                      <button className={btn} disabled={!!pending} onClick={() => setLibrary('whole-ref')}>+ Library</button>
+                      <button className={btn} disabled={!!pending} onClick={() => setLibrary('whole-ref')}>{ui('+ Library')}</button>
                       <label className={btn + ' cursor-pointer'}>+ Finder<input type="file" accept="image/*" className="sr-only" disabled={!!pending} onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void fileUrl(f).then(u => setWholeRefs(r => [...r, u])).catch(x => setError(String(x))); }} /></label>
                     </div>
                   </div>
@@ -1141,8 +1142,8 @@ export function ImageEditor({ projectId, logs, onGenerate, isSubmitting, initial
                     <div className="flex flex-wrap gap-1.5">
                       {wholeRefs.map((refUrl, idx) => (
                         <div key={idx} className="group relative h-12 w-12 overflow-hidden rounded border border-neutral-700">
-                          <img src={refUrl} alt={`Reference ${idx + 1}`} className="h-full w-full object-cover" />
-                          <button type="button" aria-label={`Remove reference ${idx + 1}`} onClick={() => setWholeRefs(r => r.filter((_, i) => i !== idx))} className="absolute right-0.5 top-0.5 rounded bg-black/75 p-0.5 text-neutral-200 hover:text-red-300"><X className="h-3 w-3" /></button>
+                          <img src={refUrl} alt={ui('Reference {0}', idx + 1)} className="h-full w-full object-cover" />
+                          <button type="button" aria-label={ui('Remove reference {0}', idx + 1)} onClick={() => setWholeRefs(r => r.filter((_, i) => i !== idx))} className="absolute right-0.5 top-0.5 rounded bg-black/75 p-0.5 text-neutral-200 hover:text-red-300"><X className="h-3 w-3" /></button>
                         </div>
                       ))}
                     </div>
@@ -1151,7 +1152,7 @@ export function ImageEditor({ projectId, logs, onGenerate, isSubmitting, initial
               )}
 
               <div className="space-y-1.5">
-                <span className="text-[11px] text-neutral-400">Quick prompts</span>
+                <span className="text-[11px] text-neutral-400">{ui('Quick prompts')}</span>
                 <div className="flex flex-wrap gap-1">
                   {WHOLE_PRESETS.map(p => (
                     <button
@@ -1160,74 +1161,74 @@ export function ImageEditor({ projectId, logs, onGenerate, isSubmitting, initial
                       className="rounded-md border border-neutral-700/80 bg-neutral-900 px-2 py-1 text-[11px] text-neutral-300 hover:border-violet-400 hover:text-violet-200"
                       onClick={() => { setPrompt(p.text); if (p.bg && supportsTransparentBackground(wholeModel)) setWholeBg(p.bg); }}
                     >
-                      {p.label}
+                      {ui(p.label)}
                     </button>
                   ))}
                 </div>
               </div>
 
               <label className="block text-xs">
-                Whole-image instruction
-                <textarea aria-label="Whole image prompt" className={`${inputCls} mt-1 w-full`} rows={3} placeholder="Describe the edit across the entire image..." value={prompt} onChange={e => setPrompt(e.target.value)} />
+                {ui('Whole-image instruction')}
+                <textarea aria-label={ui('Whole image prompt')} className={`${inputCls} mt-1 w-full`} rows={3} placeholder={ui('Describe the edit across the entire image...')} value={prompt} onChange={e => setPrompt(e.target.value)} />
               </label>
 
               {!!wholeResOptions.length && (
                 <label className="flex items-center justify-between gap-2 text-xs">
-                  <span>Resolution</span>
-                  <select aria-label="Whole image resolution" className={inputCls} value={wholeRes} onChange={e => setWholeRes(e.target.value)}>
-                    {wholeResOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  <span>{ui('Resolution')}</span>
+                  <select aria-label={ui('Whole image resolution')} className={inputCls} value={wholeRes} onChange={e => setWholeRes(e.target.value)}>
+                    {wholeResOptions.map(o => <option key={o.value} value={o.value}>{ui(o.label)}</option>)}
                   </select>
                 </label>
               )}
 
               {source && (
                 <div className="space-y-1 rounded-lg border border-neutral-800 bg-neutral-900/40 p-2 text-xs">
-                  <p className={wholeAspect.unsupported ? 'text-amber-300' : 'text-neutral-300'}>Output ratio: {wholeAspect.label}</p>
+                  <p className={wholeAspect.unsupported ? 'text-amber-300' : 'text-neutral-300'}>{ui('Output ratio:')} {ui(wholeAspect.label)}</p>
                 </div>
               )}
 
-              <p className="text-xs text-neutral-400">{cost.credits == null ? 'Price varies; check provider billing.' : 'Estimated ' + cost.credits + ' credits'}</p>
+              <p className="text-xs text-neutral-400">{cost.credits == null ? ui('Price varies; check provider billing.') : ui('Estimated') + ' ' + cost.credits + ' ' + ui('credits')}</p>
               <button
                 type="button"
                 className="w-full rounded-lg bg-violet-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-violet-500 disabled:opacity-40"
                 disabled={!wholeEnabled || !source || !prompt.trim() || !!pending || isSubmitting || wholeAspect.unsupported}
                 onClick={() => void generateWholeImage()}
               >
-                {pending ? 'Processing…' : 'Generate whole-image edit'}
+                {pending ? ui('Processing…') : ui('Generate whole-image edit')}
               </button>
             </div>
           )}
 
-          {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+          {error && <p role="alert" className="text-sm text-red-300">{ui(error)}</p>}
           {job?.status === 'failed' && <p role="alert" className="text-sm text-red-300">{job.error}</p>}
 
           {/* SHARED RESULT & COMPOSITE INSPECTOR */}
           {result && (
             <div className="space-y-2 border-t border-neutral-800 pt-3">
               <div className="overflow-hidden rounded-lg border border-neutral-800 p-1" style={checkerBg}>
-                <img src={preview} alt="Generated candidate" className="max-h-48 w-full object-contain" />
+                <img src={preview} alt={ui('Generated candidate')} className="max-h-48 w-full object-contain" />
               </div>
-              {resultDims && <p className="text-xs text-neutral-400">Provider output: {resultDims.w} × {resultDims.h} px</p>}
+              {resultDims && <p className="text-xs text-neutral-400">{ui('Provider output:')} {resultDims.w} × {resultDims.h} px</p>}
               {aspectMismatch && (
-                <p role="alert" className="text-xs text-amber-300">The provider returned a different aspect ratio. Local compositing is disabled; the raw result is available without stretching.</p>
+                <p role="alert" className="text-xs text-amber-300">{ui('The provider returned a different aspect ratio. Local compositing is disabled; the raw result is available without stretching.')}</p>
               )}
               <div className="flex flex-wrap gap-1.5">
-                <button className={btn} onClick={() => { setSplitCompare(false); setCompare(v => !v); }}>{compare ? 'Show original' : 'Show result'}</button>
-                <button className={`${btn} ${splitCompare ? btnActive : ''}`} onClick={() => { setCompare(false); setSplitCompare(v => !v); }}><Columns2 className="h-3.5 w-3.5" />Split</button>
+                <button className={btn} onClick={() => { setSplitCompare(false); setCompare(v => !v); }}>{compare ? ui('Show original') : ui('Show result')}</button>
+                <button className={`${btn} ${splitCompare ? btnActive : ''}`} onClick={() => { setCompare(false); setSplitCompare(v => !v); }}><Columns2 className="h-3.5 w-3.5" />{ui('Split')}</button>
                 {submittedMode.current === 'inpaint' && submittedMethod.current !== 'segments' && submitted.current.length > 0 && (
                   <div className="flex w-full items-center gap-2 pt-1">
                     <label className="flex flex-1 items-center gap-1.5 text-[11px] text-neutral-400">
-                      Feather {feather}px
+                      {ui('Feather')} {feather}px
                       <input type="range" min="0" max="24" step="1" value={feather} onChange={e => setFeather(Number(e.target.value))} className="w-20 accent-violet-500" />
                     </label>
-                    <button className={btn} disabled={aspectMismatch || !resultDims} onClick={() => void preserve()}>Preserve outside selection</button>
+                    <button className={btn} disabled={aspectMismatch || !resultDims} onClick={() => void preserve()}>{ui('Preserve outside selection')}</button>
                   </div>
                 )}
-                <button className={btn} onClick={() => applyDerivedSource(preview!, 'AI edit')}>Use result as new source</button>
+                <button className={btn} onClick={() => applyDerivedSource(preview!, 'AI edit')}>{ui('Use result as new source')}</button>
                 {composite ? (
-                  <button className={btn} onClick={() => download(composite, 'local-edit.png')}>Export composite PNG</button>
+                  <button className={btn} onClick={() => download(composite, 'local-edit.png')}>{ui('Export composite PNG')}</button>
                 ) : (
-                  <a className={btn} href={'/api/download?url=' + encodeURIComponent(result) + '&filename=image-edit.png'}>Download result</a>
+                  <a className={btn} href={'/api/download?url=' + encodeURIComponent(result) + '&filename=image-edit.png'}>{ui('Download result')}</a>
                 )}
               </div>
             </div>
@@ -1238,7 +1239,7 @@ export function ImageEditor({ projectId, logs, onGenerate, isSubmitting, initial
       {library && (
         <MediaSourcePicker
           projectId={projectId}
-          title={library === 'character' ? 'Choose character reference' : library === 'whole-ref' ? 'Add reference image' : 'Choose source image'}
+          title={library === 'character' ? ui('Choose character reference') : library === 'whole-ref' ? ui('Add reference image') : ui('Choose source image')}
           kind="image"
           onClose={() => setLibrary(false)}
           onChoose={url => {

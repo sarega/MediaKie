@@ -13,8 +13,8 @@
 .production-actions .production-status { text-align: right; }
 .production-bar .shortcut-popover { width: min(350px, 94vw); }
 .production-bar .shortcut-popover > :first-child { flex: none; }
-.production-bar [aria-label="Project workspace"] { margin-left: auto; }
-.production-bar summary[aria-label="Export Video"], .production-bar .export-progress {
+.production-bar [data-ui-role="project-workspace"] { margin-left: auto; }
+.production-bar summary[data-ui-role="export-video"], .production-bar .export-progress {
   width: var(--export-width, 128px);
   justify-content: center;
 }
@@ -38,7 +38,7 @@
 }
 @media (max-width: 1340px) {
   .production-bar[data-mode="editor"] .save-label { display: none; }
-  .production-bar[data-mode="studio-edit"] [aria-label="Project workspace"] button { padding-inline: 6px; }
+  .production-bar[data-mode="studio-edit"] [data-ui-role="project-workspace"] button { padding-inline: 6px; }
 }
 @media (max-width: 1279px) {
   .production-actions :is(.output-label,.save-label) { display: none; }
@@ -65,7 +65,7 @@
   .production-bar[data-mode="editor"] .sequence-name { display: none; }
   .production-actions .production-sequence [data-monitor-popup],
   .production-controls .production-output { left: 0; right: auto; }
-  .production-bar [aria-label="Project workspace"] button { padding-inline: 5px; }
+  .production-bar [data-ui-role="project-workspace"] button { padding-inline: 5px; }
 }
 @media (max-width: 900px) {
   .production-bar[data-mode="editor"] .production-sequence > button span { display: none; }
@@ -74,7 +74,7 @@
   .production-bar .credit-balance > svg { display: none; }
   .production-bar .production-project > div > svg { display: none; }
   .production-bar .production-sequence > button { padding-inline: 6px; }
-  .production-bar .production-actions [aria-label="Open activity drawer"] { width: 42px; padding-inline: 4px; }
+  .production-bar .production-actions [data-ui-role="open-activity-drawer"] { width: 42px; padding-inline: 4px; }
 }
 @media (max-width: 767px) {
   .production-bar[data-desktop="false"] { height: auto; min-height: 44px; flex-wrap: wrap; gap: 4px; padding-block: 4px; }

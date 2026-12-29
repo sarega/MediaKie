@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import {createLocalId} from '../lib/localId';
 import {useWorkspaceText} from '../models/workspaceDraft';
 import {ToggleSwitch} from '../ui/ToggleSwitch';
@@ -137,7 +138,7 @@ export function LayerEditor({projectId,logs,onGenerate,isSubmitting,preserveDraf
   }
 
   async function open(url:Promise<string>|string) {
-    if (busy || pending || (doc && !window.confirm('Replace this composition with a different original?'))) return;
+    if (busy || pending || (doc && !window.confirm(ui('Replace this composition with a different original?')))) return;
     setError('');
     setBusy(true);
     try {
@@ -222,10 +223,10 @@ export function LayerEditor({projectId,logs,onGenerate,isSubmitting,preserveDraf
     if (kind === 'edit' && (!layer || !prompt.trim())) return;
     const model = MODEL_REGISTRY.find(model => model.category === 'image-to-image' &&
       model.id === (kind === 'split'?decompositionModelId:'nano-banana-3'));
-    if (!model||!modelIsEnabled(model,disabledIds)) {setError('Enable this AI model in Settings → Model Manager.');return;}
+    if (!model||!modelIsEnabled(model,disabledIds)) {setError(ui('Enable this AI model in Settings → Model Manager.'));return;}
     const summary = kind === 'split' ? `${unit} credits per returned image, including the background. Total unknown.`
       : `Estimated ${unit} credits to edit ${layer!.name}.`;
-    if (!window.confirm(summary+' Submit to Kie?')) return;
+    if (!window.confirm(summary+' ' + ui('Submit to Kie?'))) return;
     const instruction = kind === 'edit' ? `${prompt.trim()}\nPreserve the subject and its placement unless the edit explicitly requests a change. Preserve transparency around the subject.` : '';
     const request:LayerRequest = {historyId:createLocalId(),kind,documentId:doc.id,
       target:kind === 'edit' && layer ? {...layer,revisions:[]} : undefined,prompt:instruction,unitCredits:unit};
@@ -279,41 +280,41 @@ export function LayerEditor({projectId,logs,onGenerate,isSubmitting,preserveDraf
       .map((url,index) => ({url,id:log.id+'-'+index,name:log.prompt || log.modelName})));
 
   return <div className="flex-1 space-y-4 overflow-auto p-5">
-    <h1 className="text-xl font-semibold">Layer Editor</h1>
+    <h1 className="text-xl font-semibold">{ui('Layer Editor')}</h1>
     <div className="flex flex-wrap items-center gap-2">
-      <label className={button}>Import image<input className="ml-2 max-w-48 text-xs" type="file" accept="image/png,image/jpeg,image/webp"
+      <label className={button}>{ui('Import image')}<input className="ml-2 max-w-48 text-xs" type="file" accept="image/png,image/jpeg,image/webp"
         disabled={!ready||busy||!!pending} onChange={e => {const file = e.currentTarget.files?.[0]; if (file) void open(readFile(file)); e.currentTarget.value = '';}}/></label>
-      <button className={button} disabled={!ready||busy||!!pending} onClick={() => setLibrary(true)}>Project library</button>
-      <select className={field} aria-label="Generated image history" disabled={!ready||busy||!!pending||!imageHistory.length} value=""
+      <button className={button} disabled={!ready||busy||!!pending} onClick={() => setLibrary(true)}>{ui('Project library')}</button>
+      <select className={field} aria-label={ui('Generated image history')} disabled={!ready||busy||!!pending||!imageHistory.length} value=""
         onChange={e => {const image = imageHistory.find(item => item.id === e.target.value); if (image) void open(image.url);}}>
-        <option value="">Generated image history</option>{imageHistory.map(image => <option value={image.id} key={image.id}>{image.name}</option>)}
+        <option value="">{ui('Generated image history')}</option>{imageHistory.map(image => <option value={image.id} key={image.id}>{image.name}</option>)}
       </select>
-      <label className="text-sm">AI resolution <select className={field} value={resolution} onChange={e => setResolution(e.target.value)}>
+      <label className="text-sm">{ui('AI resolution')} <select className={field} value={resolution} onChange={e => setResolution(e.target.value)}>
         {Object.keys(banana3Rates).map(value => <option key={value}>{value}</option>)}</select></label>
-      <button className={button} disabled={!allowed(decompositionModelId)||!doc||busy||!!pending||isSubmitting} title={!allowed(decompositionModelId)?'Enable in Settings → Model Manager':undefined} onClick={() => void run('split')}>AI Decompose</button>
+      <button className={button} disabled={!allowed(decompositionModelId)||!doc||busy||!!pending||isSubmitting} title={!allowed(decompositionModelId)?ui('Enable in Settings → Model Manager'):undefined} onClick={() => void run('split')}>{ui('AI Decompose')}</button>
       <button className={button} disabled={!allowLocalEdits||!undo.length} onClick={() => {
         if (doc) void save({...state,doc:undo.at(-1)!,undo:undo.slice(0,-1),redo:[...redo,doc]});
-      }}>Undo</button>
+      }}>{ui('Undo')}</button>
       <button className={button} disabled={!allowLocalEdits||!redo.length} onClick={() => {
         if (doc) void save({...state,doc:redo.at(-1)!,redo:redo.slice(0,-1),undo:[...undo.slice(-39),doc]});
-      }}>Redo</button>
-      <button className={button} disabled={!doc} onClick={() => void exportPng()}>Export PNG</button>
+      }}>{ui('Redo')}</button>
+      <button className={button} disabled={!doc} onClick={() => void exportPng()}>{ui('Export PNG')}</button>
     </div>
-    <p className="text-sm text-neutral-400">Decomposition costs {unit} credits per returned image, including the background. The total depends on the number of layers. A lower AI resolution can reduce detail.</p>
-    {error && <p role="alert" className="text-red-300">{error}</p>}
-    {saveError && <p role="alert" className="text-red-300">Project save failed. {saveError} <button className={button} onClick={() => void save(latest.current)}>Retry save</button></p>}
-    {pending && <p className="text-sm">Tracking AI {pending.kind === 'split'?'decomposition':'edit'}.
-      {(!result || result.status !== 'generating') && <button className={button} disabled={busy} onClick={() => void save({...state,pending:null})}>Stop tracking</button>}
+    <p className="text-sm text-neutral-400">{ui('Decomposition costs')} {unit} {ui('credits per returned image, including the background. The total depends on the number of layers. A lower AI resolution can reduce detail.')}</p>
+    {error && <p role="alert" className="text-red-300">{ui(error)}</p>}
+    {saveError && <p role="alert" className="text-red-300">{ui('Project save failed.')} {ui(saveError)} <button className={button} onClick={() => void save(latest.current)}>{ui('Retry save')}</button></p>}
+    {pending && <p className="text-sm">{ui('Tracking AI')} {pending.kind === 'split'?ui('decomposition'):ui('edit')}.
+      {(!result || result.status !== 'generating') && <button className={button} disabled={busy} onClick={() => void save({...state,pending:null})}>{ui('Stop tracking')}</button>}
     </p>}
     {doc && <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
       <div className="min-w-0 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm">{doc.width} × {doc.height} canvas · {doc.originalWidth} × {doc.originalHeight} original</span>
-          <button className={button} onClick={() => {setZoom(1);viewport.current?.scrollTo(0,0);}}>Fit</button>
-          <label className="text-sm">Zoom <input type="range" min=".25" max="8" step=".25" value={zoom} onChange={e => setZoom(Number(e.target.value))}/> {Math.round(zoom*100)}%</label>
-          <button className={button} aria-pressed={compare} onClick={() => setCompare(!compare)}>{compare?'Show composition':'Show original'}</button>
+          <span className="text-sm">{doc.width} × {doc.height} {ui('canvas ·')} {doc.originalWidth} × {doc.originalHeight} {ui('original')}</span>
+          <button className={button} onClick={() => {setZoom(1);viewport.current?.scrollTo(0,0);}}>{ui('Fit')}</button>
+          <label className="text-sm">{ui('Zoom')} <input type="range" min=".25" max="8" step=".25" value={zoom} onChange={e => setZoom(Number(e.target.value))}/> {Math.round(zoom*100)}%</label>
+          <button className={button} aria-pressed={compare} onClick={() => setCompare(!compare)}>{compare?ui('Show composition'):ui('Show original')}</button>
         </div>
-        <p className="text-xs text-neutral-400">Drag the selected layer to move it. Hold Shift while dragging to pan.</p>
+        <p className="text-xs text-neutral-400">{ui('Drag the selected layer to move it. Hold Shift while dragging to pan.')}</p>
         <div ref={viewport} className="max-h-[65vh] overflow-auto rounded bg-neutral-900"
           onPointerDown={e => {
             if (e.button !== 0) return;
@@ -331,62 +332,62 @@ export function LayerEditor({projectId,logs,onGenerate,isSubmitting,preserveDraf
           }}
           onPointerCancel={() => {drag.current = null;setDragging(null);}}
           onPointerUp={() => {if (dragging) patch(dragging);drag.current = null;setDragging(null);}}>
-          {compare ? <img draggable={false} src={doc.original} alt="Original image" className="max-w-none" style={{...checker,...dimensions}}/>
-            : <canvas aria-label="Layer composition" ref={canvas} width={doc.width} height={doc.height} className="block max-w-none touch-none" style={{...checker,...dimensions}}/>}
+          {compare ? <img draggable={false} src={doc.original} alt={ui('Original image')} className="max-w-none" style={{...checker,...dimensions}}/>
+            : <canvas aria-label={ui('Layer composition')} ref={canvas} width={doc.width} height={doc.height} className="block max-w-none touch-none" style={{...checker,...dimensions}}/>}
         </div>
         {doc.decomposition && <details>
-          <summary className="text-sm">{doc.decomposition.urls.length} decomposition images · {doc.decomposition.urls.length*doc.decomposition.unitCredits} calculated credits
-            {doc.decomposition.chargedCredits != null && ` · ${doc.decomposition.chargedCredits} charged credits`}</summary>
+          <summary className="text-sm">{doc.decomposition.urls.length} {ui('decomposition images ·')} {doc.decomposition.urls.length*doc.decomposition.unitCredits} {ui('calculated credits')}
+            {doc.decomposition.chargedCredits != null && ' ' + ui('· {0} charged credits', doc.decomposition.chargedCredits)}</summary>
           <div className="flex flex-wrap gap-2 pt-2">{doc.decomposition.urls.map((url,index) =>
-            <a href={url} download key={index}><img src={url} alt={`Download returned image ${index+1}`} className="h-20 w-20 object-contain" style={checker}/></a>)}</div>
+            <a href={url} download key={index}><img src={url} alt={ui('Download returned image {0}', index+1)} className="h-20 w-20 object-contain" style={checker}/></a>)}</div>
         </details>}
       </div>
       <aside className="space-y-3">
         {[...doc.layers].reverse().map(item => <div key={item.id} className={`flex items-center gap-2 rounded border p-2 ${selected===item.id?'border-violet-400':'border-neutral-700'}`}>
-          <ToggleSwitch label={`Show ${item.name}`} checked={item.visible} disabled={!allowLocalEdits} onChange={visible=>commit(patchLayer(doc,item.id,{visible}))}/>
-          <button className="flex-1 truncate text-left" aria-pressed={selected===item.id} onClick={() => setSelected(item.id)}>{item.name || 'Untitled layer'}</button>
+          <ToggleSwitch label={ui('Show {0}', item.name)} checked={item.visible} disabled={!allowLocalEdits} onChange={visible=>commit(patchLayer(doc,item.id,{visible}))}/>
+          <button className="flex-1 truncate text-left" aria-pressed={selected===item.id} onClick={() => setSelected(item.id)}>{item.name || ui('Untitled layer')}</button>
         </div>)}
         {layer && <fieldset className="space-y-2" disabled={!allowLocalEdits}>
-          <input aria-label="Layer name" className={`${field} w-full`} value={layer.name} onChange={e => patch({name:e.target.value})}/>
+          <input aria-label={ui('Layer name')} className={`${field} w-full`} value={layer.name} onChange={e => patch({name:e.target.value})}/>
           {editable.map(key => <label key={key} className="flex justify-between text-sm">{key}<input type="number" className={`${field} w-24`}
             value={layer[key]} step={key==='scale'||key==='opacity'?.05:1}
             min={key==='scale'?.01:key==='opacity'?0:undefined} max={key==='opacity'?1:undefined}
             onChange={e => {const value = e.target.valueAsNumber;if (Number.isFinite(value) && e.target.validity.valid) patch({[key]:value});}}/></label>)}
-          <div className="flex gap-2"><button className={button} onClick={() => commit(moveLayer(doc,layer.id,1))}>Move up</button>
-            <button className={button} onClick={() => commit(moveLayer(doc,layer.id,-1))}>Move down</button></div>
-          <textarea aria-label="AI edit instructions" className={`${field} w-full`} placeholder="Describe the change to this layer" value={prompt} onChange={e => setPrompt(e.target.value)}/>
-          <button className={button} disabled={!allowed('nano-banana-3')||!!pending||isSubmitting||!prompt.trim()} title={!allowed('nano-banana-3')?'Enable in Settings → Model Manager':undefined} onClick={() => void run('edit')}>AI Edit Selected Layer · {unit} credits</button>
+          <div className="flex gap-2"><button className={button} onClick={() => commit(moveLayer(doc,layer.id,1))}>{ui('Move up')}</button>
+            <button className={button} onClick={() => commit(moveLayer(doc,layer.id,-1))}>{ui('Move down')}</button></div>
+          <textarea aria-label={ui('AI edit instructions')} className={`${field} w-full`} placeholder={ui('Describe the change to this layer')} value={prompt} onChange={e => setPrompt(e.target.value)}/>
+          <button className={button} disabled={!allowed('nano-banana-3')||!!pending||isSubmitting||!prompt.trim()} title={!allowed('nano-banana-3')?ui('Enable in Settings → Model Manager'):undefined} onClick={() => void run('edit')}>{ui('AI Edit Selected Layer ·')} {unit} {ui('credits')}</button>
         </fieldset>}
         {candidate && <section className="space-y-2 rounded border border-neutral-600 p-2">
-          <h2 className="font-medium">Review AI candidate</h2>
-          <p className="text-xs">{candidate.width} × {candidate.height} · {candidate.estimatedCredits} estimated credits
-            {candidate.chargedCredits != null && ` · ${candidate.chargedCredits} charged credits`}</p>
-          {!candidate.hasTransparency && <p role="alert" className="text-amber-300">No transparent pixels found in the candidate.</p>}
+          <h2 className="font-medium">{ui('Review AI candidate')}</h2>
+          <p className="text-xs">{candidate.width} × {candidate.height} · {candidate.estimatedCredits} {ui('estimated credits')}
+            {candidate.chargedCredits != null && ' ' + ui('· {0} charged credits', candidate.chargedCredits)}</p>
+          {!candidate.hasTransparency && <p role="alert" className="text-amber-300">{ui('No transparent pixels found in the candidate.')}</p>}
           {(candidate.width !== candidate.baseLayer.width || candidate.height !== candidate.baseLayer.height) &&
-            <p className="text-amber-300">The candidate has different dimensions. Check placement and scale before confirming.</p>}
+            <p className="text-amber-300">{ui('The candidate has different dimensions. Check placement and scale before confirming.')}</p>}
           <div className="grid grid-cols-2 gap-2">
             {[['Original layer',candidate.baseLayer.url],['Candidate',candidate.url]].map(([label,url]) =>
-              <figure key={label} className="overflow-auto"><figcaption className="text-xs">{label}</figcaption>
-                <img src={url} alt={label} className="max-w-none" style={{...checker,width:`${edgeZoom*100}%`}}/></figure>)}
+              <figure key={label} className="overflow-auto"><figcaption className="text-xs">{ui(label)}</figcaption>
+                <img src={url} alt={ui(label)} className="max-w-none" style={{...checker,width:`${edgeZoom*100}%`}}/></figure>)}
           </div>
-          <label className="text-sm">Edge zoom <input type="range" min="1" max="8" step=".5" value={edgeZoom} onChange={e => setEdgeZoom(Number(e.target.value))}/></label>
+          <label className="text-sm">{ui('Edge zoom')} <input type="range" min="1" max="8" step=".5" value={edgeZoom} onChange={e => setEdgeZoom(Number(e.target.value))}/></label>
           {editable.filter(key => key !== 'opacity').map(key => <label className="flex justify-between text-sm" key={key}>{key}
             <input type="number" className={`${field} w-24`} step={key === 'scale'?.05:1} min={key === 'scale'?.01:undefined}
               value={candidate[key]} onChange={e => {if (Number.isFinite(e.target.valueAsNumber) && e.target.validity.valid) updateCandidate({[key]:e.target.valueAsNumber});}}/></label>)}
-          <div className="flex items-center gap-2 text-sm"><ToggleSwitch label="Preview in composition" checked={preview} onChange={setPreview}/> Preview in composition</div>
+          <div className="flex items-center gap-2 text-sm"><ToggleSwitch label={ui('Preview in composition')} checked={preview} onChange={setPreview}/> {ui('Preview in composition')}</div>
           <div className="flex flex-wrap gap-2">
             <button className={button} disabled={!!pending} onClick={() => {
               const updated = applyCandidate(doc,candidate,true);
-              if (!updated) {setError('The target layer changed after submission. Restore it or create a new candidate.');return;}
+              if (!updated) {setError(ui('The target layer changed after submission. Restore it or create a new candidate.'));return;}
               commit(updated,{candidate:null});setPreview(false);
-            }}>Confirm replacement</button>
-            <button className={button} disabled={!!pending} onClick={() => {void save({...state,candidate:null});setPreview(false);}}>Discard</button>
-            <button className={button} disabled={!!pending} onClick={() => {setSelected(candidate.targetId);setPrompt(candidate.prompt.split('\nPreserve the subject')[0]);setPreview(false);}}>Revise instructions</button>
+            }}>{ui('Confirm replacement')}</button>
+            <button className={button} disabled={!!pending} onClick={() => {void save({...state,candidate:null});setPreview(false);}}>{ui('Discard')}</button>
+            <button className={button} disabled={!!pending} onClick={() => {setSelected(candidate.targetId);setPrompt(candidate.prompt.split('\nPreserve the subject')[0]);setPreview(false);}}>{ui('Revise instructions')}</button>
           </div>
         </section>}
       </aside>
     </div>}
-    {library && <MediaSourcePicker projectId={projectId} title="Import an image from the project library"
+    {library && <MediaSourcePicker projectId={projectId} title={ui('Import an image from the project library')}
       onClose={() => setLibrary(false)} onChoose={url => {setLibrary(false);void open(url);}}/>}
   </div>;
 }

@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import { Trash2, ChevronsDownUp, ChevronsUpDown } from 'lucide-react';
 import { useReferenceSelection, additive } from './useReferenceSelection';
 import { ReferenceLanes, bundleBandHeight } from './ReferenceLanes';
@@ -184,7 +185,7 @@ function Guide({
               .catch(() => setBlocked(true))
           }
         >
-          Play guide · {asset.name}
+          {ui('Play guide ·')} {asset.name}
         </button>
       )}
     </>
@@ -668,10 +669,10 @@ export function useShootingTracks({
     <>
       {!!groups.length && <button type="button" style={{ height: bundleBandHeight(groups) }}
         onClick={() => selection.foldGroup()} aria-expanded={!selection.allFolded}
-        aria-label={selection.allFolded ? 'Expand all bundles' : 'Collapse all bundles'}
-        title={selection.allFolded ? 'Show reference tracks inside bundles' : 'Show bundles as single blocks'}
+        aria-label={selection.allFolded ? ui('Expand all bundles') : ui('Collapse all bundles')}
+        title={selection.allFolded ? ui('Show reference tracks inside bundles') : ui('Show bundles as single blocks')}
         className="flex w-full items-center justify-between border-b border-neutral-700 bg-neutral-900 px-1.5 text-[11px] font-semibold text-teal-200 hover:bg-teal-950">
-        Bundles · {groups.length}{selection.allFolded ? <ChevronsUpDown size={15}/> : <ChevronsDownUp size={15}/>}
+        {ui('Bundles ·')} {groups.length}{selection.allFolded ? <ChevronsUpDown size={15}/> : <ChevronsDownUp size={15}/>}
       </button>}
       {selection.visibleTracks.map((t) => {
         const isDropAbove = trackDropTarget?.id === t.id && trackDropTarget.position === 'above';
@@ -726,14 +727,14 @@ export function useShootingTracks({
           >
             <span
               className={`flex h-full w-4 shrink-0 select-none items-center justify-center text-[10px] text-neutral-500 ${t.locked ? 'opacity-30' : 'cursor-grab hover:text-teal-300'}`}
-              title={t.locked ? 'Locked track' : 'Drag up or down to reorder track'}
+              title={t.locked ? ui('Locked track') : ui('Drag up or down to reorder track')}
               aria-hidden="true"
             >
               ⋮⋮
             </span>
             {editingTrackId === t.id ? (
               <input
-                aria-label={'Rename ' + t.label}
+                aria-label={ui('Rename') + ' ' + t.label}
                 data-testid="ref-track-rename-input"
                 autoFocus
                 maxLength={80}
@@ -760,10 +761,10 @@ export function useShootingTracks({
               />
             ) : (
               <button
-                type="button" data-testid="reference-track-label" aria-label={'Select reference track ' + t.label}
+                type="button" data-testid="reference-track-label" aria-label={ui('Select reference track') + ' ' + t.label}
                 aria-pressed={selection.headers.has(t.id)}
                 className={'min-w-0 flex-1 self-start truncate px-1 text-left text-xs text-white ' + (height(t) > 32 ? 'h-[27px]' : 'mr-6 h-full')}
-                title={`${t.label} · ${t.role} · Double-click to rename · Mention @${t.label} in prompt`}
+                title={ui('{0} · {1} · Double-click to rename · Mention @{2} in prompt', t.label, t.role, t.label)}
                 onClick={(e) => selection.header(t.id, e)}
                 onDoubleClick={(e) => {
                   e.stopPropagation();
@@ -778,19 +779,19 @@ export function useShootingTracks({
             {editingTrackId !== t.id && (
               <div className="pointer-events-none absolute bottom-0 right-0 flex h-7 w-full items-center justify-end gap-0.5 [&_button]:pointer-events-auto">
                 {height(t) > 32 && <>
-                  <span className="pointer-events-none min-w-0 flex-1 truncate pl-1 text-[10px] text-neutral-400">{t.mute || t.solo ? (t.mute ? 'Mute' : 'Solo') : t.role.slice(0,4)}</span>
-                  <button type="button" disabled={t.locked} aria-label={'Rename ' + t.label}
-                    title={'Rename track (use @' + t.label + ' in prompt)'}
+                  <span className="pointer-events-none min-w-0 flex-1 truncate pl-1 text-[10px] text-neutral-400">{t.mute || t.solo ? (t.mute ? ui('Mute') : ui('Solo')) : t.role.slice(0,4)}</span>
+                  <button type="button" disabled={t.locked} aria-label={ui('Rename') + ' ' + t.label}
+                    title={ui('Rename track (use @') + t.label + ' ' + ui('in prompt)')}
                     className="h-7 w-6 shrink-0 hover:text-teal-300 disabled:opacity-50"
                     onClick={() => { choose(t.id); setEditingTrackId(t.id); setEditingTrackDraft(t.label); }}>
                     {t.locked ? '🔒' : '✎'}
                   </button>
-                  <button type="button" disabled={t.locked} aria-label={'Delete reference track ' + t.label}
-                    title={t.locked ? 'Unlock track to delete' : 'Delete reference track'}
+                  <button type="button" disabled={t.locked} aria-label={ui('Delete reference track') + ' ' + t.label}
+                    title={t.locked ? ui('Unlock track to delete') : ui('Delete reference track')}
                     className="flex h-7 w-6 shrink-0 items-center justify-center hover:text-rose-300 disabled:opacity-40"
                     onClick={() => void selection.deleteTracks([t])}><Trash2 size={14}/></button>
                 </>}
-                <button type="button" aria-label={'Collapse ' + t.label} aria-expanded={height(t) > 32}
+                <button type="button" aria-label={ui('Collapse') + ' ' + t.label} aria-expanded={height(t) > 32}
                   className="h-7 w-6 shrink-0 hover:text-teal-300"
                   onClick={() => fold(height(t) > 32 ? [...folded, t.id] : folded.filter((id) => id !== t.id))}>
                   {height(t) > 32 ? '−' : '+'}
@@ -801,7 +802,7 @@ export function useShootingTracks({
         );
       })}
       <button className="h-10 w-full bg-teal-950 text-xs text-teal-200" onClick={() => add()}>
-        + Reference
+        {ui('+ Reference')}
       </button>
     </>
   );
@@ -818,18 +819,18 @@ export function useShootingTracks({
           className="pointer-events-none absolute inset-y-0 z-[15] border-x border-violet-400/75 bg-violet-500/12"
         >
           <span className="sticky top-0 inline-block rounded-br bg-violet-600/90 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-white shadow">
-            Shoot · {+spanSecPreview.toFixed(1)}s
+            {ui('Shoot ·')} {+spanSecPreview.toFixed(1)}{ui('s')}
           </span>
           {/* Draggable right-edge handle to resize Shoot Duration directly on the timeline */}
           <div
             role="slider"
             tabIndex={0}
-            aria-label="Resize shoot duration on timeline"
+            aria-label={ui('Resize shoot duration on timeline')}
             aria-valuemin={1}
             aria-valuemax={45}
             aria-valuenow={+spanSecPreview.toFixed(1)}
             data-testid="shooting-span-resize-handle"
-            title="Drag to adjust Shoot Duration (whole seconds · hold ⌘/⌥ for 0.1s fine)"
+            title={ui('Drag to adjust Shoot Duration (whole seconds · hold ⌘/⌥ for 0.1s fine)')}
             onPointerDown={(e) => {
               if (e.button !== 0) return;
               e.stopPropagation();
@@ -932,9 +933,9 @@ export function useShootingTracks({
                   ? 'border-neutral-700 bg-neutral-900 text-neutral-300 hover:text-white'
                   : 'border-teal-500/50 bg-teal-500/15 text-teal-200'
               }`}
-              title={showLabels ? 'Hide reference captions for unobstructed preview' : 'Show reference captions'}
+              title={showLabels ? ui('Hide reference captions for unobstructed preview') : ui('Show reference captions')}
             >
-              {showLabels ? 'Hide labels' : 'Show labels'}
+              {showLabels ? ui('Hide labels') : ui('Show labels')}
             </button>
           )}
         </div>
@@ -953,8 +954,8 @@ export function useShootingTracks({
       )}
       {!active.bindings.length && (
         <div className="m-auto text-center text-sm text-neutral-400">
-          No references at {timelineTimecode(time, fps)}
-          <p className="mt-1 text-xs">Drag media from the Library onto + Reference.</p>
+          {ui('No references at')} {timelineTimecode(time, fps)}
+          <p className="mt-1 text-xs">{ui('Drag media from the Library onto + Reference.')}</p>
         </div>
       )}
       {mediaEntries.length > 0 && (
@@ -980,7 +981,7 @@ export function useShootingTracks({
                       type="button"
                       onClick={() => setInspectRef({ url: a.url, name: a.name, trackLabel: b.track.label, color: b.track.color })}
                       className="flex h-full w-full cursor-zoom-in items-center justify-center focus:outline-none focus:ring-1 focus:ring-teal-400"
-                      title={`${b.track.label} · ${a.name} (Click to inspect full size)`}
+                      title={ui('{0} · {1} (Click to inspect full size)', b.track.label, a.name)}
                     >
                       <img src={a.url} className="h-full w-full object-contain transition group-hover:scale-[1.02]" alt={a.name} />
                     </button>
@@ -1008,7 +1009,7 @@ export function useShootingTracks({
         <div
           role="dialog"
           aria-modal="true"
-          aria-label={`Reference preview: ${inspectRef.name}`}
+          aria-label={ui('Reference preview: {0}', inspectRef.name)}
           className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/85 p-6 backdrop-blur-sm"
           onClick={() => setInspectRef(null)}
         >
@@ -1024,7 +1025,7 @@ export function useShootingTracks({
                 onClick={() => setInspectRef(null)}
                 className="rounded border border-neutral-700 bg-neutral-900 px-2.5 py-1 text-xs font-medium text-neutral-200 hover:bg-neutral-800 hover:text-white"
               >
-                Close
+                {ui('Close')}
               </button>
             </div>
             <div className="flex min-h-0 flex-1 items-center justify-center bg-black p-3">
@@ -1042,9 +1043,9 @@ export function useShootingTracks({
       : (options[0]?.id ?? '');
   const trackEditor=<>
       <div className="flex flex-wrap items-center justify-between">
-        <strong className="text-teal-200">Active references · {active.bindings.length}</strong>
+        <strong className="text-teal-200">{ui('Active references ·')} {active.bindings.length}</strong>
         <button className={button} onClick={() => fold(folded.length ? [] : tracks.map((t) => t.id))}>
-          {folded.length ? 'Expand all' : 'Collapse all'}
+          {folded.length ? ui('Expand all') : ui('Collapse all')}
         </button>
       </div>
       <div data-testid="active-references" className="space-y-1">
@@ -1063,35 +1064,35 @@ export function useShootingTracks({
       </div>
       <details data-testid="shooting-range" onToggle={(e) => setShowRange(e.currentTarget.open)}>
         <summary className="cursor-pointer text-teal-200">
-          Next {+activeSpanSec.toFixed(1)}s {showRange ? '· ' + segments.length + ' intervals' : ''}
+          {ui('Next')} {+activeSpanSec.toFixed(1)}{ui('s')} {showRange ? '· ' + segments.length + ' ' + ui('intervals') : ''}
         </summary>
-        <Seconds label="Shoot Duration (s)" frames={Math.round(activeSpanSec * fps)} fps={fps} change={(n) => updateDirectorState({ spanSec: Math.max(1, Math.min(45, +(n / fps).toFixed(1))) })} />
+        <Seconds label={ui('Shoot Duration (s)')} frames={Math.round(activeSpanSec * fps)} fps={fps} change={(n) => updateDirectorState({ spanSec: Math.max(1, Math.min(45, +(n / fps).toFixed(1))) })} />
         {segments.map((s) => (
           <p key={s.start} className="mt-2 break-words">
             <span className="text-teal-300">
               {timelineTimecode(s.start / fps, fps)} – {timelineTimecode(s.end / fps, fps)}
             </span>{' '}
-            {s.bindings.map(title).join(' / ') || 'Empty'}
+            {s.bindings.map(title).join(' / ') || ui('Empty')}
           </p>
         ))}
       </details>
       {error && (
         <p role="alert" className="text-amber-300">
-          {error}
+          {ui(error)}
         </p>
       )}
       {clipboardNotice && (
         <p role="status" className="text-[11px] text-teal-300">
-          {clipboardNotice}
+          {ui(clipboardNotice)}
         </p>
       )}
-      <select className={input} aria-label="Reference source" value={key} onChange={(e) => setSource(e.target.value)}>
-        {!options.length && <option value="">Import media into Library</option>}
+      <select className={input} aria-label={ui('Reference source')} value={key} onChange={(e) => setSource(e.target.value)}>
+        {!options.length && <option value="">{ui('Import media into Library')}</option>}
         {sheets
           .filter((s) => s.assetIds.length)
           .map((s) => (
             <option key={s.id} value={'sheet:' + s.id}>
-              Sheet · {s.name}
+              {ui('Sheet ·')} {s.name}
             </option>
           ))}
         {options.map((a) => (
@@ -1102,12 +1103,12 @@ export function useShootingTracks({
       </select>
       <div className="flex flex-wrap gap-1">
         <button className={accent} disabled={!key || current?.locked} onClick={() => void place(key, frame, current)}>
-          Add at playhead
+          {ui('Add at playhead')}
         </button>
         <button className={button} disabled={!key} onClick={() => void place(key, frame)}>
-          New track
+          {ui('New track')}
         </button>
-        {copiedSet && <button className={button} onClick={() => pasteCopiedRegion()}>Paste {copiedSet.length} refs</button>}
+        {copiedSet && <button className={button} onClick={() => pasteCopiedRegion()}>{ui('Paste')} {copiedSet.length} {ui('refs')}</button>}
         {copiedRegion && (
           <button
             className="min-h-8 rounded border border-teal-500/50 bg-teal-500/15 px-2 text-xs text-teal-100 hover:bg-teal-500/30 disabled:opacity-40"
@@ -1115,17 +1116,17 @@ export function useShootingTracks({
             onClick={() => pasteCopiedRegion(current)}
             {...shortcutHint(shortcuts.paste,`Paste "${label(copiedRegion.region)}" onto "${current?.label ?? 'track'}" at playhead`)}
           >
-            Paste ref{shortcuts.paste.length?' ('+shortcutText(shortcuts.paste)+')':''}
+            {ui('Paste ref')}{shortcuts.paste.length?' ('+shortcutText(shortcuts.paste)+')':''}
           </button>
         )}
       </div>
       {current && (
         <section key={current.id} className="space-y-2 border-t border-neutral-700 pt-2">
           <div className="flex items-center justify-between">
-            <strong>Track</strong>
-            Lock
+            <strong>{ui('Track')}</strong>
+            {ui('Lock')}
             <ToggleSwitch
-              label="Lock reference track"
+              label={ui('Lock reference track')}
               checked={current.locked}
               onChange={(locked) => patch(current, { locked })}
             />
@@ -1136,13 +1137,13 @@ export function useShootingTracks({
                 <p className="truncate text-teal-200">{label(region)}</p>
                 <div className="grid grid-cols-2 gap-1">
                   <Seconds
-                    label="Start (s)"
+                    label={ui('Start (s)')}
                     frames={region.inFrame}
                     fps={fps}
                     change={(n) => selection.ids.size > 1 || region.refBundle ? selection.move(selection.ids, n - region.inFrame) : replace(current, editRegion(region, 'move', n - region.inFrame, fps))}
                   />
                   <Seconds
-                    label="End (s)"
+                    label={ui('End (s)')}
                     frames={region.outFrame}
                     fps={fps}
                     change={(n) => replace(current, editRegion(region, 'right', n - region.outFrame, fps))}
@@ -1150,8 +1151,8 @@ export function useShootingTracks({
                 </div>
                 {region.kind === 'media' && region.sourceDuration !== undefined && (
                   <p>
-                    Source · {region.sourceIn.toFixed(2)} –{' '}
-                    {(region.sourceIn + (region.outFrame - region.inFrame) / fps).toFixed(2)}s
+                    {ui('Source ·')} {region.sourceIn.toFixed(2)} –{' '}
+                    {(region.sourceIn + (region.outFrame - region.inFrame) / fps).toFixed(2)}{ui('s')}
                   </p>
                 )}
                 <div className="flex flex-wrap gap-1">
@@ -1160,54 +1161,54 @@ export function useShootingTracks({
                     disabled={frame <= region.inFrame || frame >= region.outFrame}
                     onClick={() => replace(current, editRegion(region, 'left', frame - region.inFrame, fps))}
                   >
-                    Trim start
+                    {ui('Trim start')}
                   </button>
                   <button
                     className={button}
                     disabled={frame <= region.inFrame || frame >= region.outFrame}
                     onClick={() => replace(current, editRegion(region, 'right', frame - region.outFrame, fps))}
                   >
-                    Trim end
+                    {ui('Trim end')}
                   </button>
                   <button
                     className={button}
                     disabled={!actions.canSplit}
                     onClick={split}
                   >
-                    Split
+                    {ui('Split')}
                   </button>
                   <button
                     className={button}
                     onClick={copySelectedRegion}
-                    {...shortcutHint(shortcuts.copy,'Copy reference region')}
+                    {...shortcutHint(shortcuts.copy,ui('Copy reference region'))}
                   >
-                    Copy{shortcuts.copy.length?' ('+shortcutText(shortcuts.copy)+')':''}
+                    {ui('Copy')}{shortcuts.copy.length?' ('+shortcutText(shortcuts.copy)+')':''}
                   </button>
                   <button
                     className={button}
-                    {...shortcutHint(shortcuts.duplicateRegion,'Duplicate region')}
+                    {...shortcutHint(shortcuts.duplicateRegion,ui('Duplicate region'))}
                     onClick={duplicate}
                   >
-                    {selection.ids.size > 1 ? 'Duplicate selected' : 'Duplicate'}
+                    {selection.ids.size > 1 ? ui('Duplicate selected') : ui('Duplicate')}
                   </button>
                   <button className={button} onClick={remove}>
-                    {selection.ids.size > 1 ? 'Remove ' + selection.ids.size + ' selected' : 'Remove'}
+                    {selection.ids.size > 1 ? ui('Remove') + ' ' + selection.ids.size + ' ' + ui('selected') : ui('Remove')}
                   </button>
                   {region.kind === 'media' && !region.sourceDuration && (
                     <button
                       className={button}
                       onClick={() => replace(current, { ...region, outFrame: plan.durationFrames })}
                     >
-                      To session end
+                      {ui('To session end')}
                     </button>
                   )}
                 </div>
                 {region.kind === 'media' && (
                   <>
                     <div className="flex items-center justify-between">
-                      Preview only
+                      {ui('Preview only')}
                       <ToggleSwitch
-                        label="Preview only"
+                        label={ui('Preview only')}
                         checked={region.usage === 'preview'}
                         onChange={(v) => replace(current, { ...region, usage: v ? 'preview' : 'reference' })}
                       />
@@ -1221,7 +1222,7 @@ export function useShootingTracks({
                             key={s.id}
                             onClick={() => replace(current, { ...region, assetIds: [...s.assetIds] })}
                           >
-                            Refresh from {s.name}
+                            {ui('Refresh from')} {s.name}
                           </button>
                         ))}
                   </>
@@ -1230,7 +1231,7 @@ export function useShootingTracks({
             )}
             <input
               className={input}
-              aria-label="Track name"
+              aria-label={ui('Track name')}
               key={current.label}
               maxLength={200}
               defaultValue={current.label}
@@ -1245,12 +1246,12 @@ export function useShootingTracks({
             />
             <select
               className={input}
-              aria-label="Reference role"
+              aria-label={ui('Reference role')}
               value={current.role}
               onChange={(e) => patch(current, { role: e.target.value as Track['role'] })}
             >
               {referenceRoles.map((role) => (
-                <option key={role}>{role}</option>
+                <option key={role} value={role}>{ui(role)}</option>
               ))}
             </select>
             {tracks.some((t) => t !== current && t.role === current.role) && (
@@ -1265,7 +1266,7 @@ export function useShootingTracks({
                   );
                 }}
               >
-                Collapse / expand {current.role} tracks
+                {ui('Collapse / expand')} {ui(current.role)} {ui('tracks')}
               </button>
             )}
             <div className="flex flex-wrap gap-1">
@@ -1274,51 +1275,51 @@ export function useShootingTracks({
                   className="h-8 w-8 rounded-full border-[6px] border-neutral-900 aria-pressed:ring-1"
                   style={{ backgroundColor: color }}
                   key={color}
-                  aria-label={'Track color ' + color}
+                  aria-label={ui('Track color') + ' ' + color}
                   aria-pressed={current.color === color}
                   onClick={() => patch(current, { color })}
                 />
               ))}
             </div>
             <div className="flex items-center justify-between">
-              Mute
+              {ui('Mute')}
               <ToggleSwitch
-                label="Mute reference"
+                label={ui('Mute reference')}
                 checked={current.mute}
                 onChange={(mute) => patch(current, { mute })}
               />
             </div>
             <div className="flex items-center justify-between">
-              Solo
+              {ui('Solo')}
               <ToggleSwitch
-                label="Solo reference"
+                label={ui('Solo reference')}
                 checked={current.solo}
                 onChange={(solo) => patch(current, { solo })}
               />
             </div>
             <div className="flex flex-wrap gap-1">
               <button className={button} onClick={() => reorder(-1)}>
-                Move up
+                {ui('Move up')}
               </button>
               <button className={button} onClick={() => reorder(1)}>
-                Move down
+                {ui('Move down')}
               </button>
               <button
                 className={button}
                 onClick={() => void selection.deleteTracks([current])}
               >
-                Delete track
+                {ui('Delete track')}
               </button>
             </div>
           </fieldset>
         </section>
       )}
       <div className="flex items-center justify-between">
-        Monitor mute
-        <ToggleSwitch label="Monitor mute" checked={silent} onChange={setSilent} />
+        {ui('Monitor mute')}
+        <ToggleSwitch label={ui('Monitor mute')} checked={silent} onChange={setSilent} />
       </div>
-      <Seconds label="Session duration (s)" frames={plan.durationFrames} fps={fps} change={(n) => update(tracks, n)} />
-      <Seconds label="Playhead (s)" frames={frame} fps={fps} change={(n) => seek(n / fps)} />
+      <Seconds label={ui('Session duration (s)')} frames={plan.durationFrames} fps={fps} change={(n) => update(tracks, n)} />
+      <Seconds label={ui('Playhead (s)')} frames={frame} fps={fps} change={(n) => seek(n / fps)} />
   </>;
   const inspector = (
     <aside

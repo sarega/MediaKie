@@ -1,3 +1,4 @@
+import {ui} from '../../i18n';
 import React, { useMemo, useState } from 'react';
 import type { ProductionAsset, ProductionLibrary, ProductionSequence, ProductionStudio } from '../../models/assets';
 import { sequenceIdentity } from '../../models/namedSequences';
@@ -79,39 +80,39 @@ export function PostDeliveryPanel({
   };
 
   return (
-    <section aria-label="Post Delivery & Stems" data-testid="post-delivery-panel" className="space-y-3 text-xs text-neutral-200">
+    <section aria-label={ui('Post Delivery & Stems')} data-testid="post-delivery-panel" className="space-y-3 text-xs text-neutral-200">
       <div className={card}>
         <div className="flex items-center justify-between gap-2">
-          <span className="font-medium text-teal-100">Stem Routing (48 kHz Stereo)</span>
+          <span className="font-medium text-teal-100">{ui('Stem Routing (48 kHz Stereo)')}</span>
           {isFlattenedStory && (
             <span className="rounded bg-teal-900/70 px-1.5 py-0.5 text-[10px] font-medium text-teal-100">
-              Story Flattened · {activeName}
+              {ui('Story Flattened ·')} {activeName}
             </span>
           )}
         </div>
         <div className="grid grid-cols-3 gap-2 text-center">
           <div className="rounded bg-neutral-950 p-2">
-            <div className="text-[10px] text-neutral-400">DX (Dialogue)</div>
+            <div className="text-[10px] text-neutral-400">{ui('DX (Dialogue)')}</div>
             <div className="text-sm font-semibold text-teal-200">{plan.dx.length}</div>
           </div>
           <div className="rounded bg-neutral-950 p-2">
-            <div className="text-[10px] text-neutral-400">FX (Foley/SFX)</div>
+            <div className="text-[10px] text-neutral-400">{ui('FX (Foley/SFX)')}</div>
             <div className="text-sm font-semibold text-teal-200">{plan.fx.length}</div>
           </div>
           <div className="rounded bg-neutral-950 p-2">
-            <div className="text-[10px] text-neutral-400">MX (Music)</div>
+            <div className="text-[10px] text-neutral-400">{ui('MX (Music)')}</div>
             <div className="text-sm font-semibold text-teal-200">{plan.mx.length}</div>
           </div>
         </div>
         <div className={hint}>
-          TC {plan.timecodeStart} · {plan.totalSamples.toLocaleString()} samples ({plan.durationSeconds.toFixed(2)}s) ·{' '}
-          {plan.fps} fps · {plan.excludedGuides.length} guide track(s) excluded
+          TC {plan.timecodeStart} · {plan.totalSamples.toLocaleString()} {ui('samples (')}{plan.durationSeconds.toFixed(2)}{ui('s) ·')}{' '}
+          {plan.fps} fps · {plan.excludedGuides.length} {ui('guide track(s) excluded')}
         </div>
       </div>
 
       {plan.warnings.length > 0 && (
         <div role="status" className="space-y-1 rounded-lg border border-amber-700/60 bg-amber-950/40 p-2.5 text-amber-100">
-          <div className="font-medium">Routing warnings</div>
+          <div className="font-medium">{ui('Routing warnings')}</div>
           {plan.warnings.map((w, i) => (
             <p key={i} className="text-[11px] leading-relaxed">
               {w}
@@ -122,7 +123,7 @@ export function PostDeliveryPanel({
 
       <div className={card}>
         <Switch
-          label="Include post-master mix (limiter / loudness)"
+          label={ui('Include post-master mix (limiter / loudness)')}
           value={includeMaster}
           change={setIncludeMaster}
         />
@@ -132,11 +133,11 @@ export function PostDeliveryPanel({
           onClick={exportArchive}
           className={primary + ' w-full'}
         >
-          {exporting ? 'Rendering stems & archive…' : 'Export DX / FX / MX / M&E + Archive'}
+          {exporting ? ui('Rendering stems & archive…') : ui('Export DX / FX / MX / M&E + Archive')}
         </button>
         {status && (
           <div role="status" className="text-[11px] text-teal-200">
-            {status}
+            {ui(status)}
           </div>
         )}
       </div>

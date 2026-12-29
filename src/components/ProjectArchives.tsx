@@ -1,3 +1,4 @@
+import {ui,uiDate} from '../i18n';
 import React, {useEffect, useRef, useState} from 'react';
 import {Archive as ArchiveIcon, ChevronDown, ChevronRight} from 'lucide-react';
 import {workspaceDialog} from '../ui/workspaceDialog';
@@ -38,14 +39,14 @@ export function ProjectArchives({target,clearTarget,onChanged,term="",sort="rece
   useEffect(()=>{
     if(!target)return;
     clearTarget();
-    if(active.current){setError('Wait for the current archive operation to finish.');return;}
+    if(active.current){setError(ui('Wait for the current archive operation to finish.'));return;}
     void run('Creating and verifying local archive…',async()=>{
       const {id,name}=target;
       const draft=()=>[localStorage,sessionStorage].some(store=>store.getItem('mediakie-studio-draft:'+id));
       if(draft())throw Error('Save your Video Editor or Shooting draft before archiving.');
       const saved:Archive=await request('/api/projects/'+encodeURIComponent(id)+'/archive',{method:'POST'});
       await load();
-      if(!await workspaceDialog('Archive verified', 'Saved “'+name+'” with '+saved.files+' files in Local Archives (Cold Storage). Remove it from your active workspace? Shared Library masters remain.'+(id==='default'?' A fresh Default Project will replace it.':''),'Remove original',undefined,'Keep original'))
+      if(!await workspaceDialog('Archive verified', ui('Saved “{0}” with {1} files in Local Archives (Cold Storage). Remove it from your active workspace? Shared Library masters remain.',name,saved.files)+(id==='default'?' '+ui('A fresh Default Project will replace it.'):''),'Remove original',undefined,'Keep original'))
         return 'Archive verified. Original kept.';
       if(draft())throw Error('A new draft exists. Original kept.');
       await request(base+'/'+saved.file+'/remove-original',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({projectId:id})});
@@ -56,30 +57,30 @@ export function ProjectArchives({target,clearTarget,onChanged,term="",sort="rece
   const restore=(item:Archive)=>run('Restoring archived project…',async()=>{
     const result=await request(base+'/'+item.file+'/restore',{method:'POST'});
     await onChanged(result.project.id,false);
-    return 'Restored “'+result.project.name+'” into Workspace.';
+    return ui('Restored “{0}” into Workspace.',result.project.name);
   });
   const visible=items.filter(i=>i.name.toLowerCase().includes(term)).sort((a,b)=>{
     const name=a.name.localeCompare(b.name,undefined,{numeric:true});
     return sort==='name'?name:sort==='reverse'?-name:sort==='oldest'?a.createdAt.localeCompare(b.createdAt):b.createdAt.localeCompare(a.createdAt);
   });
-  return <section className="rounded-xl border border-neutral-800 bg-neutral-900/50 p-4" aria-label="Project archives">
+  return <section className="rounded-xl border border-neutral-800 bg-neutral-900/50 p-4" aria-label={ui('Project archives')}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <button type="button" onClick={()=>setExpanded(v=>!v)} aria-expanded={expanded} className="flex items-center gap-2 text-left font-medium text-neutral-200 hover:text-white">
         {expanded?<ChevronDown size={15} className="text-neutral-400"/>:<ChevronRight size={15} className="text-neutral-400"/>}
         <ArchiveIcon size={15} className="text-neutral-400"/>
-        <span>Local Archives · Cold Storage ({visible.length} / {items.length})</span>
+        <span>{ui('Local Archives · Cold Storage (')}{visible.length} / {items.length})</span>
       </button>
     </div>
-    <p className="mt-1 text-xs text-neutral-400">Stored locally in <code className="text-neutral-300">data/archives</code> for retiring completed projects and freeing workspace. To transfer an active project to another computer, use <strong>Export Package</strong> and <strong>Import Project</strong> above.</p>
-    {status&&<p role="status" className="mt-2 text-sm text-violet-200">{status}</p>}
-    {error&&<p role="alert" className="mt-2 text-sm text-red-300">{error}</p>}
+    <p className="mt-1 text-xs text-neutral-400">{ui('Stored locally in')} <code className="text-neutral-300">data/archives</code> {ui('for retiring completed projects and freeing workspace. To transfer an active project to another computer, use')} <strong>{ui('Export Package')}</strong> {ui('and')} <strong>{ui('Import Project')}</strong> {ui('above.')}</p>
+    {status&&<p role="status" className="mt-2 text-sm text-violet-200">{ui(status)}</p>}
+    {error&&<p role="alert" className="mt-2 text-sm text-red-300">{ui(error)}</p>}
     {expanded&&<div className={"mt-3 max-h-56 overflow-auto "+(grid?"grid gap-3 lg:grid-cols-2":"")}>
-      {!visible.length&&<p className="py-2 text-xs text-neutral-500">No local archives stored yet. Use <strong>••• → Archive to cold storage…</strong> on any project to retire it here.</p>}
+      {!visible.length&&<p className="py-2 text-xs text-neutral-500">{ui('No local archives stored yet. Use')} <strong>{ui('••• → Archive to cold storage…')}</strong> {ui('on any project to retire it here.')}</p>}
       {visible.map(item=><div key={item.file} className={"flex flex-wrap items-center gap-2 border-neutral-800 py-2 "+(grid?"rounded-lg border p-3":"border-t")}>
-        <span className={"mr-auto break-words text-sm "+(grid?"w-full":"")}>{item.name} · {item.files} files · {new Date(item.createdAt).toLocaleString()} · {(item.bytes/1048576).toFixed(1)} MB</span>
-        <button disabled={busy} className={button} onClick={()=>void restore(item)}>Restore</button>
-        <a href={base+'/'+item.file+'/download'} download className={button}>Download ZIP</a>
-        <button disabled={busy} className={button} onClick={()=>void run('Locating archive…',async()=>{await request(base+'/'+item.file+'/reveal',{method:'POST'});return '';})}>{/Win/.test(navigator.platform)?'Show in Explorer':'Reveal in Finder'}</button>
+        <span className={"mr-auto break-words text-sm "+(grid?"w-full":"")}>{item.name} · {item.files} {ui('files ·')} {uiDate(item.createdAt)} · {(item.bytes/1048576).toFixed(1)} MB</span>
+        <button disabled={busy} className={button} onClick={()=>void restore(item)}>{ui('Restore')}</button>
+        <a href={base+'/'+item.file+'/download'} download className={button}>{ui('Download ZIP')}</a>
+        <button disabled={busy} className={button} onClick={()=>void run('Locating archive…',async()=>{await request(base+'/'+item.file+'/reveal',{method:'POST'});return '';})}>{/Win/.test(navigator.platform)?ui('Show in Explorer'):ui('Reveal in Finder')}</button>
       </div>)}
     </div>}
   </section>;

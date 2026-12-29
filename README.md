@@ -51,10 +51,12 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.66.0`
+Current version `2.68.1`
 
 ## What is included
 
+- [Workshop → Camera Lab](docs/virtual-production/WORKSHOP_PREVIS.md#camera-lab-in-app) for local 3D shot planning, camera moves, editable animatics and per-shot references
+- English and Thai interface labels with live preview in Settings → General & Providers → Interface language
 - Text-to-image, image-to-image, text-to-video, image-to-video, video-to-video and text-to-speech workspaces
 - Kie API key setup from `.env.local` or the in-app settings panel
 - Project-specific last-used models and workflows for Image, Video, and Audio
@@ -130,6 +132,27 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.68.1 — 2026-12-29
+
+- This release combines the Workshop and Camera Lab changes from 2.67.0 and 2.68.0 with Thai and English interface languages. Existing scenes and timelines stay editable. Back up a project before opening it in an older build that only supports start and end camera keys.
+- The desktop app saves the interface language alongside the window preferences so it can restore the choice even if the web view loses its last write.
+- The Mac package check now compares both app version fields with the version used by the interface and server. The browser test also checks that switching languages in Shooting keeps the selected Start + End destination track.
+
+### 2.68.0 — 2026-12-29
+
+- In Workshop, choose **New scene → Camera moves** for a five-second shot with four keys. The upper scrubber spans the scene. The ruler beneath it edits frames within the current shot. Press **K** on an empty frame or adjust the camera to create a key. Drag a diamond to change its time. Use **Alt/Option + ←/→** for a one-frame nudge and **Delete** to remove an interior key.
+- Drag the monitor to pan and tilt, combine 21 move presets, and choose easing for each interval. Open **Curves** to inspect ten camera channels. Drag a dot vertically to edit only that value. The preview, exported camera samples and Animatic use the same interpolation.
+- Camera, Objects and Plan scroll independently of the desktop preview. On narrow layouts the whole Workshop scrolls. Camera files now write version 3 and still accept versions 1 and 2.
+- Pick **English** or **ไทย** under **Settings → General & Providers → Interface language**. Save to keep the language on this device. Cancel restores the previous language. Project content, model identifiers and generation parameters retain their original values.
+- Run `npm run check:language` for translation coverage, `npm run check:camera` for camera math and file compatibility, and `npm run check:workshop` for interactive and media tests. See [Camera Lab notes](docs/virtual-production/WORKSHOP_PREVIS.md#camera-keys) for the workflow.
+
+### 2.67.0 — 2026-12-29
+
+- Open Workshop from the sidebar or Studio. Camera Lab starts with a scale figure and a box. The lens and trolley examples are editable scenes. Create, duplicate, reorder and delete shots, then set start and end keys, lens, duration, focus, roll and a tracking target per shot. The floor plan and viewfinder share scene coordinates.
+- Send an animatic to Shooting or Editing. Both create a new named timeline with individual V1 clips. Shooting also shows the preview, start and end frames, camera, object and action notes in one reference bundle per shot. Each new send keeps earlier timelines and their audio intact.
+- The WebGL 2 view and local FFmpeg render silent guides with the project's frame rate, aspect ratio and a maximum long edge of 1280 pixels. No model call is required. Projects retain editable cameras. Standalone exports include single-shot or scene MP4, JPEG, GLB proxy and portable camera JSON.
+- `npm run check:workshop` runs camera, transfer, FFmpeg and Chrome tests. After packaging on macOS, `npm run desktop:workshop` exercises an isolated app copy and a restart.
 
 ### 2.66.0 — 2026-12-29
 

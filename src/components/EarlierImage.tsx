@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import {generationRatioChoice} from '../models/generationRatio';
 import { referenceFrameKey } from '../models/gapFrameBinding';
 import React, { useMemo, useState } from 'react';
@@ -109,14 +110,14 @@ export function EarlierImage({
         __provider: 'kie',
       });
     } catch (e) {
-      setError(e.message || 'Cannot create the opening still.');
+      setError(e.message || ui('Cannot create the opening still.'));
     } finally {
       setBusy(false);
     }
   };
   return (
     <div className="space-y-2 border-t border-neutral-800 pt-2">
-      <p className="font-medium text-violet-200">Create an earlier still</p>
+      <p className="font-medium text-violet-200">{ui('Create an earlier still')}</p>
       <FramePromptButton
         projectId={projectId}
         intent="before"
@@ -130,16 +131,16 @@ export function EarlierImage({
       />
       <textarea
         className={field}
-        aria-label="Earlier image prompt"
+        aria-label={ui('Earlier image prompt')}
         rows={3}
         value={prompt}
-        placeholder="Earlier moment, e.g. the same man opening the door before entering this room."
+        placeholder={ui('Earlier moment, e.g. the same man opening the door before entering this room.')}
         onChange={(e) => change(e.target.value)}
       />
       {model ? (
         <>
           <select
-            aria-label="Earlier image model"
+            aria-label={ui('Earlier image model')}
             className={field}
             value={model.logicalId}
             onChange={(e) => setId(e.target.value)}
@@ -158,15 +159,14 @@ export function EarlierImage({
             disabled={busy || !target || !frame.url || !prompt.trim() || !canGenerate}
           >
             <ImagePlus size={14} />
-            {busy ? 'Submitting…' : 'Generate earlier image'} · {cost?.credits ?? '—'} cr
+            {busy ? ui('Submitting…') : ui('Generate earlier image')} · {cost?.credits ?? '—'} {ui('cr')}
           </button>
           <p className="text-[11px] text-neutral-400">
-            Uses the locked end frame as a reference. Review the still in Library, then choose it as the video
-            start.
+            {ui('Uses the locked end frame as a reference. Review the still in Library, then choose it as the video start.')}
           </p>
         </>
       ) : (
-        <p>Enable Nano Banana or Seedream image editing in Model Manager, or choose a Library image.</p>
+        <p>{ui('Enable Nano Banana or Seedream image editing in Model Manager, or choose a Library image.')}</p>
       )}
     </div>
   );

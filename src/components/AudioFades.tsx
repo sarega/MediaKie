@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import React,{useRef,useState} from 'react';
 import type {SequenceAudio} from '../models/assets';
 import {clipFadeRange} from '../models/clipControls';
@@ -30,8 +31,8 @@ export function AudioFades({clip,left,width,selected,apply}:{clip:SequenceAudio;
       const name=start?'Audio fade in':'Audio fade out';
       const pos=Math.max(8,Math.min(width-8,start?incoming:width-outgoing));
       return <button key={edge} type="button" role="slider" aria-label={name} aria-valuemin={0} aria-valuemax={max}
-        aria-valuenow={value(edge)} aria-valuetext={value(edge).toFixed(3)+' s'}
-        title={name+' · '+value(edge).toFixed(3)+' s · Double-click to reset'}
+        aria-valuenow={value(edge)} aria-valuetext={value(edge).toFixed(3)+' ' + ui('s')}
+        title={name+' · '+value(edge).toFixed(3)+' ' + ui('s · Double-click to reset')}
         className="pointer-events-auto absolute z-[24] flex h-5 w-5 touch-none cursor-ew-resize items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-white"
         style={{left:pos-10,top:!start&&Math.abs(width-incoming-outgoing)<20?12:-8}}
         onPointerDown={e=>{
@@ -54,7 +55,7 @@ export function AudioFades({clip,left,width,selected,apply}:{clip:SequenceAudio;
           apply({[edge]:e.key==='Home'?0:e.key==='End'?max:clamp(value(edge)+(e.key==='ArrowRight'?1:-1)*direction*(e.shiftKey ? 0.1 : 0.01))});
         }}>
         <span className="h-3 w-3 rounded-full border border-teal-950 bg-teal-200 shadow"/>
-        {draft?.edge===edge&&<span className="absolute top-5 rounded bg-neutral-950 px-1 text-xs text-teal-100">{draft.value.toFixed(3)}s</span>}
+        {draft?.edge===edge&&<span className="absolute top-5 rounded bg-neutral-950 px-1 text-xs text-teal-100">{draft.value.toFixed(3)}{ui('s')}</span>}
       </button>;
     })}
   </div>;

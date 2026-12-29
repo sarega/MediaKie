@@ -111,14 +111,14 @@ export function editorShortcut(event:KeyEvent,map=defaultShortcuts):EditorComman
   return key?shortcutOwner(map,key):undefined;
 }
 
-export function updateShortcut(map:ShortcutMap,id:EditorCommand,keys:readonly string[]):ShortcutMap{
+export function updateShortcut(map:ShortcutMap,id:EditorCommand,keys:readonly string[],conflict?:(label:string)=>string):ShortcutMap{
   if(keys.length>2||new Set(keys).size!==keys.length)throw Error('This command already uses that shortcut.');
   for(const key of keys){
     const base=key.replace(/^(Mod\+)?(Alt\+)?(Shift\+)?/,'');
     if(!namedKeys.includes(base)&&!/^([A-Z0-9]|F([1-9]|1\d|2[0-4]))$/.test(base))throw Error('Choose a different key.');
     if(isReserved(key))throw Error('This shortcut is reserved by the app or system.');
     const owner=shortcutOwner(map,key);
-    if(owner&&owner!==id)throw Error('Already assigned to “'+commandLabel(owner)+'”. Clear it there first.');
+    if(owner&&owner!==id)throw Error(conflict?.(commandLabel(owner))??'Already assigned to “'+commandLabel(owner)+'”. Clear it there first.');
   }
   return {...map,[id]:[...keys]};
 }

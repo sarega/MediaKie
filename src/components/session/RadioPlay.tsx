@@ -1,3 +1,4 @@
+import {ui} from '../../i18n';
 import { soundVoices } from '../../models/shootingModels';
 import { SoundStudio } from './SoundStudio';
 import React, { useEffect, useRef, useState } from 'react';
@@ -68,28 +69,28 @@ function Monitor({ range }: { range: Span }) {
     <div className="rounded-lg border border-teal-900 bg-teal-950/25 px-2.5 pb-2 pt-1">
       <div className="flex flex-wrap items-center justify-between gap-x-2">
         <span className="font-mono text-teal-200">{time(end)}</span>
-        <Switch label="Guides" value={guides} change={set} />
+        <Switch label={ui('Guides')} value={guides} change={set} />
       </div>
       <div className={row}>
         <button className={primary + ' flex-1'} disabled={busy || !end} onClick={() => play({ from: 0, to: end })}>
-          {busy ? 'Mixing…' : 'Play scene'}
+          {busy ? ui('Mixing…') : ui('Play scene')}
         </button>
         <button
           className={btn + ' flex-1'}
           disabled={busy || !end || range.to > end || !(range.to > range.from)}
           onClick={() => play(range)}
         >
-          Play range
+          {ui('Play range')}
         </button>
       </div>
       <audio
         ref={audio}
-        aria-label="Radio monitor"
+        aria-label={ui('Radio monitor')}
         controls
         className={url ? 'mt-2 h-9 w-full' : 'hidden'}
         onPlay={stop}
       />
-      <p className={'mt-1 ' + hint}>Scene + Bundle lanes · No camera audio. Guides stay out of export.</p>
+      <p className={'mt-1 ' + hint}>{ui('Scene + Bundle lanes · No camera audio. Guides stay out of export.')}</p>
     </div>
   );
 }
@@ -116,23 +117,23 @@ function Profiles() {
           </button>
         ))}
         <button className={btn} aria-pressed={!form.id} onClick={() => set(empty)}>
-          + Speaker
+          {ui('+ Speaker')}
         </button>
       </div>
       <div className={card}>
-        <h4 className="font-semibold">{form.id ? 'Voice profile' : 'New voice track'}</h4>
+        <h4 className="font-semibold">{form.id ? ui('Voice profile') : ui('New voice track')}</h4>
         <label className="block">
-          Character
+          {ui('Character')}
           <input
             className={input}
-            aria-label="Character name"
+            aria-label={ui('Character name')}
             value={form.name}
             maxLength={100}
             onChange={(e) => set({ ...form, name: e.target.value })}
           />
         </label>
         <label className="block">
-          Language / accent
+          {ui('Language / accent')}
           <input
             className={input}
             value={form.language}
@@ -141,38 +142,37 @@ function Profiles() {
           />
         </label>
         <label className="block space-y-1">
-          <span>Dialogue voice · ElevenLabs</span>
-          <select className={input} aria-label="Character dialogue voice" value={form.soundVoice ?? ''}
+          <span>{ui('Dialogue voice · ElevenLabs')}</span>
+          <select className={input} aria-label={ui('Character dialogue voice')} value={form.soundVoice ?? ''}
             onChange={e => set({ ...form, soundVoice: e.target.value || undefined })}>
-            <option value="">Choose per request</option>
+            <option value="">{ui('Choose per request')}</option>
             {soundVoices.map(([name, id]) => <option key={id} value={id}>{name}</option>)}
           </select>
-          <p className={hint}>Reuse this voice when you select the performer in Sound Studio.</p>
+          <p className={hint}>{ui('Reuse this voice when you select the performer in Sound Studio.')}</p>
         </label>
         <MediaSelect
           kind="audio"
-          label="Voice reference (optional)"
+          label={ui('Voice reference (optional)')}
           value={form.referenceId ?? ''}
           onChange={(referenceId) => set({ ...form, referenceId: referenceId || undefined })}
         />
         {form.referenceId && <VoiceSample id={form.referenceId} />}
         <textarea
           className={input}
-          placeholder="Pronunciation, performance and consent notes"
-          aria-label="Voice notes"
+          placeholder={ui('Pronunciation, performance and consent notes')}
+          aria-label={ui('Voice notes')}
           rows={3}
           value={form.notes}
           maxLength={10000}
           onChange={(e) => set({ ...form, notes: e.target.value })}
         />
         <Switch
-          label="Provider use cleared"
+          label={ui('Provider use cleared')}
           value={form.permission === 'provider'}
           change={(v) => set({ ...form, permission: v ? 'provider' : 'local' })}
         />
         <p className={hint}>
-          Required for provider use, including a Seed voice reference. Leave off to keep this voice local.
-          No audio is submitted here.
+          {ui('Required for provider use, including a Seed voice reference. Leave off to keep this voice local. No audio is submitted here.')}
         </p>
         <button
           className={primary}
@@ -181,7 +181,7 @@ function Profiles() {
             if (run({ op: 'voice.save', voice: form })) set(empty);
           }}
         >
-          {form.id ? 'Save profile' : 'Add voice track'}
+          {form.id ? ui('Save profile') : ui('Add voice track')}
         </button>
       </div>
     </div>
@@ -193,7 +193,7 @@ function VoiceSample({ id }: { id: string }) {
     <audio
       controls
       preload="none"
-      aria-label="Voice sample"
+      aria-label={ui('Voice sample')}
       className="h-9 w-full"
       onPlay={stop}
       src={assets.find((a) => a.id === id)?.url}
@@ -250,7 +250,7 @@ function Beats({
             <h4 className="break-words font-semibold">{selected.label}</h4>
             <p className={hint}>{selected.intent}</p>
             <details>
-              <summary className="cursor-pointer py-2">Beat direction</summary>
+              <summary className="cursor-pointer py-2">{ui('Beat direction')}</summary>
               <ContextEditor key={selected.id + JSON.stringify(selected.context)} level="beat" id={selected.id} />
             </details>
             <div className={row}>
@@ -261,7 +261,7 @@ function Beats({
                   choose({ from: selected.to, to: selected.to + sample(5) });
                 }}
               >
-                Next beat
+                {ui('Next beat')}
               </button>
               <button
                 className={btn}
@@ -269,11 +269,11 @@ function Beats({
                   if (run({ op: 'beat.remove', id: selected.id })) setId();
                 }}
               >
-                Remove
+                {ui('Remove')}
               </button>
             </div>
             <details>
-              <summary className="cursor-pointer py-1">Edit beat</summary>
+              <summary className="cursor-pointer py-1">{ui('Edit beat')}</summary>
               <form
                 className="space-y-2"
                 onSubmit={(e) => {
@@ -292,7 +292,7 @@ function Beats({
               >
                 <input
                   key={selected.id}
-                  aria-label="Edit beat title"
+                  aria-label={ui('Edit beat title')}
                   className={input}
                   name="label"
                   maxLength={200}
@@ -300,13 +300,13 @@ function Beats({
                 />
                 <textarea
                   key={'note' + selected.id}
-                  aria-label="Edit beat intent"
+                  aria-label={ui('Edit beat intent')}
                   className={input}
                   name="intent"
                   defaultValue={selected.intent}
                 />
                 <button className={btn} type="submit">
-                  Update beat and range
+                  {ui('Update beat and range')}
                 </button>
               </form>
             </details>
@@ -314,16 +314,16 @@ function Beats({
         ) : (
           <>
             <input
-              aria-label="Beat title"
-              placeholder="Beat title"
+              aria-label={ui('Beat title')}
+              placeholder={ui('Beat title')}
               className={input}
               maxLength={200}
               value={label}
               onChange={(e) => name(e.target.value)}
             />
             <textarea
-              aria-label="Beat intent"
-              placeholder="Action, intention or emotional turn"
+              aria-label={ui('Beat intent')}
+              placeholder={ui('Action, intention or emotional turn')}
               className={input}
               rows={2}
               maxLength={10000}
@@ -331,17 +331,17 @@ function Beats({
               onChange={(e) => direct(e.target.value)}
             />
             <button className={primary} disabled={!label.trim()} onClick={addBeat}>
-              Add beat
+              {ui('Add beat')}
             </button>
           </>
         )}
       </div>
       <div className={card}>
-        <h4 className="font-semibold">Storyboard → animatic</h4>
+        <h4 className="font-semibold">{ui('Storyboard → animatic')}</h4>
         <p className={hint}>
-          Place a picture on V1 for this range. Existing shots and scene audio stay at their times.
+          {ui('Place a picture on V1 for this range. Existing shots and scene audio stay at their times.')}
         </p>
-        <MediaSelect kind="picture" label="Storyboard picture" value={assetId} onChange={pick} />
+        <MediaSelect kind="picture" label={ui('Storyboard picture')} value={assetId} onChange={pick} />
         <button
           className={primary}
           disabled={!assetId}
@@ -353,7 +353,7 @@ function Beats({
             seek(seconds(range.from));
           }}
         >
-          Place shot
+          {ui('Place shot')}
         </button>
       </div>
     </div>
@@ -405,7 +405,7 @@ export function RadioPlay() {
           <ContextEditor key={JSON.stringify(q.session?.context)} />
           {(['story', 'act'] as const).map((level) => (
             <details key={level}>
-              <summary className="cursor-pointer p-2 capitalize">{level} defaults</summary>
+              <summary className="cursor-pointer p-2 capitalize">{ui(level)} {ui('defaults')}</summary>
               <ContextEditor key={JSON.stringify(q.session?.[level])} level={level} />
             </details>
           ))}
@@ -414,24 +414,24 @@ export function RadioPlay() {
         <>
           <details open={tab === 'Beats' || undefined} className={card}>
             <summary className="cursor-pointer font-medium">
-              Scene range · {time(range.from)} – {time(range.to)}
+              {ui('Scene range ·')} {time(range.from)} – {time(range.to)}
             </summary>
             <RangeFields prefix="Scene" value={range} change={choose} />
             <div className={row}>
               <button className={btn} onClick={() => choose({ ...range, from: here })}>
-                In here
+                {ui('In here')}
               </button>
               <button className={btn} onClick={() => choose({ ...range, to: here })}>
-                Out here
+                {ui('Out here')}
               </button>
               {cue && (
                 <button className={btn} onClick={() => choose(cueSpan(cue))}>
-                  Fit cue
+                  {ui('Fit cue')}
                 </button>
               )}
               {beat && (
                 <button className={btn} onClick={() => choose({ from: beat.from, to: beat.to })}>
-                  Fit beat
+                  {ui('Fit beat')}
                 </button>
               )}
             </div>
@@ -452,14 +452,14 @@ export function RadioPlay() {
                     <CueList items={q.audio} open={edit} />
                   ) : (
                     <p className={hint}>
-                      Start with Voices to create a track per character, or add sound directly from the Library.
+                      {ui('Start with Voices to create a track per character, or add sound directly from the Library.')}
                     </p>
                   )}
                   {beat && (
                     <div className={row}>
-                      <span className="min-w-0 flex-1 truncate">Beat · {beat.label}</span>
+                      <span className="min-w-0 flex-1 truncate">{ui('Beat ·')} {beat.label}</span>
                       <button className={btn} onClick={() => setId(undefined)}>
-                        Clear beat
+                        {ui('Clear beat')}
                       </button>
                     </div>
                   )}
@@ -470,18 +470,18 @@ export function RadioPlay() {
           )}
           {pictureClips(q).some((c) => c.bundle) && (
             <details>
-              <summary className="cursor-pointer py-2 font-medium text-teal-200">Send dialogue to a shot</summary>
+              <summary className="cursor-pointer py-2 font-medium text-teal-200">{ui('Send dialogue to a shot')}</summary>
               <select
-                aria-label="Target Bundle"
+                aria-label={ui('Target Bundle')}
                 className={input + ' mb-2'}
                 value={shot?.id ?? ''}
                 onChange={(e) => setShot(e.target.value)}
               >
-                <option value="">Choose a Bundle</option>
+                <option value="">{ui('Choose a Bundle')}</option>
                 {pictureClips(q).map((c, i) =>
                   c.bundle ? (
                     <option key={c.id} value={c.id}>
-                      Shot {i + 1} ·{' '}
+                      {ui('Shot')} {i + 1} ·{' '}
                       {q.session?.beats.find((b) => b.id === c.bundle.draft.beatId)?.label ?? c.id.slice(0, 8)}
                     </option>
                   ) : null,
@@ -494,7 +494,7 @@ export function RadioPlay() {
           )}
           {visual && (
             <button className={btn} onClick={() => switchPanel('bundle')}>
-              Open selected shot
+              {ui('Open selected shot')}
             </button>
           )}
         </>

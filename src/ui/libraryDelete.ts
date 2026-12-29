@@ -1,5 +1,6 @@
 import {bundleAssetIds, studioAssetIds, type ProductionLibrary, type ProductionStudio, type SharedAsset} from '../models/assets';
 import type {GenerationLog} from '../types';
+import {ui} from '../i18n';
 import {workspaceDialog} from './workspaceDialog';
 
 export type LibraryDeleteResult=ProductionLibrary & {
@@ -12,8 +13,7 @@ export type LibraryDeleteResult=ProductionLibrary & {
 
 type From='project'|'shared';
 export function confirmLibraryDelete(from:From,names:string[]) {
-  const subject=names.length===1?'“'+names[0]+'”':names.length+' selected assets';
-  return workspaceDialog('Delete '+subject+'?',
+  return workspaceDialog(names.length===1 ? ui('Delete “{0}”?',names[0]) : ui('Delete {0} selected assets?',names.length),
     'This permanently removes the selected media from the locations below. Copies in other projects stay intact. If any selection is in use, nothing is deleted.',
     'Delete',undefined,'Cancel',{label:'Delete from',items:[
       ['both','This project and Shared Library'],
@@ -52,8 +52,8 @@ export async function deleteLibraryAssets(projectId:string, from:From, ids:strin
 }
 
 export function deletionStatus(result:LibraryDeleteResult) {
-  const locations=[result.removedCount?'this project ('+result.removedCount+')':'',
-    result.sharedRemovedCount?'Shared Library ('+result.sharedRemovedCount+')':''].filter(Boolean);
-  const message='Deleted from '+locations.join(' and ')+'. Other projects are unchanged.';
-  return result.cleanupPending?message+' Some temporary files could not be cleared.':message;
+  const locations=[result.removedCount?ui('this project ({0})',result.removedCount):'',
+    result.sharedRemovedCount?ui('Shared Library ({0})',result.sharedRemovedCount):''].filter(Boolean);
+  const message=ui('Deleted from {0}. Other projects are unchanged.',locations.join(' '+ui('and')+' '));
+  return result.cleanupPending?message+' '+ui('Some temporary files could not be cleared.'):message;
 }

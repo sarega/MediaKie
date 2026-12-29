@@ -26,6 +26,9 @@ try {
     const field = async (name) => (await exec('plutil', ['-extract', name, 'raw', plist])).stdout.trim();
     assert.equal(await field('CFBundleDisplayName'), 'Kai Media Studio');
     assert.equal(await field('CFBundleIdentifier'), 'studio.mediakie.desktop');
+    const { version } = JSON.parse(await readFile('package.json', 'utf8'));
+    assert.equal(await field('CFBundleShortVersionString'), version, 'App version differs from package.json');
+    assert.equal(await field('CFBundleVersion'), version, 'Mac build number differs from package.json');
     const icon = await field('CFBundleIconFile');
     const packaged = await readFile(join(bundle, 'Contents/Resources', icon));
     assert.ok(packaged.equals(await readFile('src-tauri/icons/icon.icns')), 'Unexpected Mac app icon');

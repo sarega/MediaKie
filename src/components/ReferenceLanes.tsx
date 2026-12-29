@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import React, { useEffect, useRef, useState } from 'react';
 import { Layers, Lock, ChevronDown, ChevronRight } from 'lucide-react';
 import { editRegion, type ReferenceRegion as Region, type ReferenceTrack as Track } from '../models/shooting';
@@ -201,7 +202,7 @@ export function ReferenceLanes({ tracks, fps, zoom, snap, targets, seek, label, 
     const selected = s.members.has(r.id);
     return <button type="button" key={r.id} data-testid="reference-region" data-region-id={r.id} data-bundle-id={group?.id}
       aria-label={t.label + ' · ' + label(r)} aria-pressed={selected}
-      title={(group ? group.name + ' · ' : '') + label(r) + ' · Shift / ⌘ / Ctrl + click to toggle'}
+      title={(group ? group.name + ' · ' : '') + label(r) + ' ' + ui('· Shift / ⌘ / Ctrl + click to toggle')}
       className={'absolute inset-y-1 touch-none select-none overflow-hidden rounded-md border text-left text-xs text-white ' +
         (selected ? 'z-10 ring-1 ring-white ' : '') + (t.locked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing')}
       style={{ left: toPx(r.inFrame), width: Math.max(3, toPx(r.outFrame - r.inFrame)), backgroundColor: tint + (selected ? '55' : '25'), borderColor: tint }}
@@ -237,14 +238,14 @@ export function ReferenceLanes({ tracks, fps, zoom, snap, targets, seek, label, 
             backgroundColor: hot ? '#ffffff' : tint + (active ? '' : folded ? '52' : '32'),
             borderColor: tint, color: active || hot ? '#101818' : tint }}>
           {width >= 76 && <button type="button" className="flex w-7 shrink-0 items-center justify-center border-r border-current/20 hover:bg-black/15"
-            aria-label={(folded ? 'Expand ' : 'Collapse ') + g.name} aria-expanded={!folded}
-            title={folded ? 'Show member tracks' : 'Fold into one block'}
+            aria-label={(folded ? ui('Expand') + ' ' : ui('Collapse') + ' ') + g.name} aria-expanded={!folded}
+            title={folded ? ui('Show member tracks') : ui('Fold into one block')}
             onPointerDown={e => e.stopPropagation()} onClick={() => s.foldGroup(g)} {...drop(undefined, g)}>
             {folded ? <ChevronRight size={15}/> : <ChevronDown size={15}/>}
           </button>}
           <button type="button" data-testid="reference-bundle" data-bundle-id={g.id}
-          {...drop(undefined, g)} aria-label={g.name + ' · ' + g.members.length + ' references'} aria-pressed={active}
-          title={g.name + ' · Drag to move together · Drop references here to add · Double-click to rename'}
+          {...drop(undefined, g)} aria-label={g.name + ' · ' + g.members.length + ' ' + ui('references')} aria-pressed={active}
+          title={g.name + ' ' + ui('· Drag to move together · Drop references here to add · Double-click to rename')}
           onPointerDown={e => begin(e, undefined, undefined, g)} {...pointer}
           onDoubleClick={() => { if (!g.locked) void s.rename(g); }}
           onClick={e => {
@@ -256,7 +257,7 @@ export function ReferenceLanes({ tracks, fps, zoom, snap, targets, seek, label, 
             (g.locked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing')}>
           <span className="sticky left-0 inline-flex max-w-full items-center gap-1 truncate px-1.5">
             {g.locked ? <Lock size={12}/> : <Layers size={13}/>}
-            {hot ? 'Add to ' : ''}{g.name} · {g.members.length}
+            {hot ? ui('Add to') + ' ' : ''}{g.name} · {g.members.length}
           </span>
           </button>
         </div>;
@@ -271,7 +272,7 @@ export function ReferenceLanes({ tracks, fps, zoom, snap, targets, seek, label, 
         {t.regions.map(r => s.folded.has(r.refBundle?.id) ? null : tile(t, r))}
       </div>)}
       <div {...drop()} data-testid="reference-drop" className="h-10 border-y border-dashed border-teal-800 bg-teal-950/30 py-2 text-xs text-teal-300">
-        <span className="sticky left-3">Drop an image, video or audio guide to create a track</span>
+        <span className="sticky left-3">{ui('Drop an image, video or audio guide to create a track')}</span>
       </div>
     </div>
     {box && <div className="pointer-events-none absolute z-30 border border-teal-300 bg-teal-400/15"

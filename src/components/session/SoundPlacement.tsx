@@ -1,3 +1,4 @@
+import {ui} from '../../i18n';
 import React, { useEffect, useRef, useState } from 'react';
 import { clipSpeedRange, validClipParameter } from '../../models/clipControls';
 import { sample, type Span } from '../../models/productionSession';
@@ -51,32 +52,32 @@ export function SoundPlacement({ command, range, duration, guide = false }: {
     <div className="space-y-2" data-testid="sound-placement">
       <p className={hint}>
         {time(range.from)}–{time(range.to)} · {time(length)}
-        {fit ? ' · full take at ' + rate.toFixed(3) + '×' : delta > 0 ? ' · trim ' + time(delta) + ' from tail' : delta < 0 ? ' · ends ' + time(-delta) + ' early' : ''}
+        {fit ? ' ' + ui('· full take at') + ' ' + rate.toFixed(3) + '×' : delta > 0 ? ' ' + ui('· trim') + ' ' + time(delta) + ' ' + ui('from tail') : delta < 0 ? ' ' + ui('· ends') + ' ' + time(-delta) + ' ' + ui('early') : ''}
       </p>
-      {canFit && <Switch label="Fit full take to range" value={fit} change={setStretch} />}
-      {fit && (rate > 1.2 || rate < .8) && <p className={hint}>A large tempo change can affect the performance.</p>}
-      {!guide && <Switch label="Replace V1 sound" value={replace} change={setReplace} />}
+      {canFit && <Switch label={ui('Fit full take to range')} value={fit} change={setStretch} />}
+      {fit && (rate > 1.2 || rate < .8) && <p className={hint}>{ui('A large tempo change can affect the performance.')}</p>}
+      {!guide && <Switch label={ui('Replace V1 sound')} value={replace} change={setReplace} />}
       {replace && (
         <p className="text-xs text-amber-200">
-          Fade out all camera sound in this interval, including background and other voices.
-          {!fit && delta < 0 && ' The rest of the interval will have no camera sound.'}
+          {ui('Fade out all camera sound in this interval, including background and other voices.')}
+          {!fit && delta < 0 && ' ' + ui('The rest of the interval will have no camera sound.')}
         </p>
       )}
       {compareSound && (
         <>
-          <div className={row} role="group" aria-label="Loop on picture">
-            <button className={btn} aria-pressed={compareKey === key + 'A'} onClick={() => audition('A')}>A · Original</button>
-            <button className={btn} aria-pressed={compareKey === key + 'B'} onClick={() => audition('B')}>B · Preview</button>
-            {listening && <button className={btn} onClick={() => compareSound()}>Stop loop</button>}
+          <div className={row} role="group" aria-label={ui('Loop on picture')}>
+            <button className={btn} aria-pressed={compareKey === key + 'A'} onClick={() => audition('A')}>{ui('A · Original')}</button>
+            <button className={btn} aria-pressed={compareKey === key + 'B'} onClick={() => audition('B')}>{ui('B · Preview')}</button>
+            {listening && <button className={btn} onClick={() => compareSound()}>{ui('Stop loop')}</button>}
           </div>
-          <p className={hint}>Loop with up to 0.5s on each side. Check speech against lip movement.</p>
+          <p className={hint}>{ui('Loop with up to 0.5s on each side. Check speech against lip movement.')}</p>
         </>
       )}
       <button className={primary} onClick={() => {
         if (listening) compareSound?.();
         if (run(choice)) notice('Placed at ' + time(range.from) + '. Undo restores the previous mix.');
       }}>
-        {guide ? 'Add as guide' : replace ? 'Place and replace V1 sound' : 'Add lane'} · {time(range.from)}
+        {guide ? ui('Add as guide') : replace ? ui('Place and replace V1 sound') : ui('Add lane')} · {time(range.from)}
       </button>
     </div>
   );

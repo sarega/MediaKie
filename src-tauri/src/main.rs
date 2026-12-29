@@ -21,8 +21,8 @@ mod monitor;
 mod storage;
 #[cfg(target_os = "macos")]
 mod tray;
-mod workspace;
 mod window_prefs;
+mod workspace;
 const PORT: u16 = 48361;
 pub(crate) static RESTARTING: AtomicBool = AtomicBool::new(false);
 fn executable(runtime: &Path, name: &str) -> PathBuf {
@@ -129,6 +129,21 @@ struct AppStorageState {
     active_workspace: PathBuf,
     active_cache: Option<PathBuf>,
     default_new_workspace: PathBuf,
+}
+
+#[tauri::command]
+fn get_interface_language(prefs: tauri::State<window_prefs::WindowPrefs>) -> Option<String> {
+    prefs.language()
+}
+
+#[tauri::command]
+fn save_interface_language(
+    prefs: tauri::State<window_prefs::WindowPrefs>,
+    language: String,
+) -> Result<(), String> {
+    prefs
+        .save_language(&language)
+        .map_err(|err| err.to_string())
 }
 
 fn expand_tilde(app: &tauri::AppHandle, raw: &str) -> PathBuf {
@@ -490,6 +505,8 @@ fn main() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         monitor::monitor,
         preview_fullscreen,
+        get_interface_language,
+        save_interface_language,
         get_storage_config,
         pick_folder,
         inspect_workspace_folder,
@@ -500,6 +517,8 @@ fn main() {
     #[cfg(not(target_os = "macos"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
         preview_fullscreen,
+        get_interface_language,
+        save_interface_language,
         get_storage_config,
         pick_folder,
         inspect_workspace_folder,

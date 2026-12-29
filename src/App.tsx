@@ -1,3 +1,4 @@
+import {ui,useLanguage} from './i18n';
 import {MusicScoreResult} from './components/MusicScoreResult';
 import {archiveScoreMidi,isScoreModel,parseMusicScore} from './models/music';
 import {isDec28Model,isDec28Transcription,dec28UploadRule} from './models/dec28';
@@ -57,6 +58,7 @@ import {
   AudioLines,
   Music2,
   Box,
+  Aperture,
   Clapperboard,
   Download,
   Edit3,
@@ -203,6 +205,8 @@ function WorkspacePanel({active,name,children,scroll=false}:{active:boolean;name
 }
 
 export default function App() {
+  // Refresh all mounted workspaces in place, preserving unsaved editor state.
+  useLanguage();
   const {disabledIds}=useModelManager();
   const availableModels=enabledModels(disabledIds);
   const {page,visited,navigate}=useWorkspaceNavigation();
@@ -294,7 +298,7 @@ export default function App() {
   const activeLog = logs.find((log) => log.id === activeLogId);
   useEffect(()=>{if(inspected){const updated=logs.find(log=>log.id===inspected.id);if(updated&&updated!==inspected)setInspected(updated);}},[logs,inspected]);
   useEffect(()=>{
-    if(!creationSections.some(area=>visited.has(workspacePage(area)))&&!['Image Editor','Video Editor','Layers','Studio'].some(p=>visited.has(p as WorkspacePage)))return;
+    if(!creationSections.some(area=>visited.has(workspacePage(area)))&&!['Image Editor','Video Editor','Layers','Studio','Workshop'].some(p=>visited.has(p as WorkspacePage)))return;
     const protect=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};
     window.addEventListener('beforeunload',protect);return()=>window.removeEventListener('beforeunload',protect);
   },[visited]);
@@ -669,7 +673,7 @@ export default function App() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Unable to reveal file in Finder.');
     } catch (error: any) {
-      alert(error.message || 'Unable to reveal file in Finder.');
+      alert(error.message || ui('Unable to reveal file in Finder.'));
     }
   };
 
@@ -679,9 +683,9 @@ export default function App() {
     const selectedLogs = logs.filter((item) => selectedIds.has(item.id));
     if (!projectId || !selectedLogs.length) return false;
     const message = selectedLogs.length === 1
-      ? 'Delete this item and its saved local media? This cannot be undone.'
-      : `Delete ${selectedLogs.length} selected items and their saved local media? This cannot be undone.`;
-    const title = selectedLogs.length === 1 ? 'Delete generation?' : `Delete ${selectedLogs.length} generations?`;
+      ? ui('Delete this item and its saved local media? This cannot be undone.')
+      : ui('Delete {0} selected items and their saved local media? This cannot be undone.', selectedLogs.length);
+    const title = selectedLogs.length === 1 ? ui('Delete generation?') : ui('Delete {0} generations?',selectedLogs.length);
     if (!(await workspaceDialog(title, message, 'Delete', undefined, 'Cancel'))) return false;
     selectedLogs.forEach((log) => cancelledLogKeysRef.current.add(logKey(projectId, log.id)));
 
@@ -900,10 +904,10 @@ export default function App() {
   const handleGenerate = async (prompt: string, imageBase64?: string, videoBase64?: string, params?: Record<string, any>,composerModel?:AIModel,composerRevision?:number,editorPage?:WorkspacePage): Promise<void> => {
     const generationModel = params?.__studioModel ? SUPPORTED_MODELS.find(m => m.logicalId === params.__studioModel) : composerModel||selectedModel;
     if (!generationModel || generationModel.unavailableReason) throw new Error('Selected production model is unavailable');
-    if(!modelIsEnabled(generationModel,disabledIds)){const message='Model disabled. Enable it in Settings → Model Manager.';if(params?.__studioModel)throw new Error(message);alert(message);return;}
+    if(!modelIsEnabled(generationModel,disabledIds)){const message=ui('Model disabled. Enable it in Settings → Model Manager.');if(params?.__studioModel)throw new Error(message);alert(message);return;}
     if (veoTierIsRetired(generationModel.id,params?.model)) throw new Error('This Veo tier was retired. Select Lite explicitly before submitting.');
     if (!currentProjectId) {
-      alert('Open or create a project before generating media.');
+      alert(ui('Open or create a project before generating media.'));
       return;
     }
     const projectId = currentProjectId;
@@ -1221,7 +1225,7 @@ export default function App() {
   };
   const restoreGeneration = (log:GenerationLog) => {
     const model=modelForGeneration(log);
-    if(!model||resolveModel(model).unavailableReason||!modelIsEnabled(model,disabledIds)){alert('The original generation model is unavailable or disabled. Enable it in Settings before regenerating.');return;}
+    if(!model||resolveModel(model).unavailableReason||!modelIsEnabled(model,disabledIds)){alert(ui('The original generation model is unavailable or disabled. Enable it in Settings before regenerating.'));return;}
     const settings=legacyGenerationSettings(log,model);
     const area=sectionForModel(model);
     resetCreation(area);selectModel(model,remixWorkflow(model,settings));setPage(workspacePage(area));
@@ -1233,7 +1237,7 @@ export default function App() {
   const applyResultRemix=(log:GenerationLog,url:string,role:ResultRemixRole)=>{
     const area=role==='image'?'image':'video';
     const target=resultRemixTarget(availableModels.filter(m=>!m.unavailableReason),role,modelForGeneration(log),creations[area].model);
-    if(!target){alert('No enabled model accepts this remix input. Enable a compatible model in Settings.');return;}
+    if(!target){alert(ui('No enabled model accepts this remix input. Enable a compatible model in Settings.'));return;}
     const settings=resultRemixSettings(log,target,url);
     resetCreation(area);selectModel(target.model,target.workflow);setPage(workspacePage(area));
     lastSubmissionRef.current=null;
@@ -1266,7 +1270,7 @@ export default function App() {
       setProjects((current) => [data.project, ...current.filter((project) => project.id !== data.project.id)]);
       setCurrentProjectId(data.project.id);
     } catch (error: any) {
-      alert(error.message || 'Unable to create project.');
+      alert(error.message || ui('Unable to create project.'));
     }
   };
 
@@ -1283,7 +1287,7 @@ export default function App() {
       }
       await refreshProjects();
     } catch (error: any) {
-      alert(error.message || 'Unable to rename project.');
+      alert(error.message || ui('Unable to rename project.'));
     }
   };
 
@@ -1303,7 +1307,7 @@ export default function App() {
   const handleClearProject = async (project = currentProject) => {
     if (!project) return;
     const projectId = project.id;
-    if (!await workspaceDialog('Clear generations?',`Remove generation history and unused generated media from “${project.name}”? Imported media and the project remain. This cannot be undone.`,'Clear generations')) return;
+    if (!await workspaceDialog('Clear generations?',ui('Remove generation history and unused generated media from “{0}”? Imported media and the project remain. This cannot be undone.',project.name),'Clear generations')) return;
     const projectLogs = projectId === currentProjectId ? logs : [];
     const cancelledKeys = projectLogs.map((log) => logKey(projectId, log.id));
     cancelledKeys.forEach((key) => cancelledLogKeysRef.current.add(key));
@@ -1319,13 +1323,13 @@ export default function App() {
       await refreshProjects();
     } catch (error: any) {
       cancelledKeys.forEach((key) => cancelledLogKeysRef.current.delete(key));
-      alert(error.message || 'Unable to clear project.');
+      alert(error.message || ui('Unable to clear project.'));
     }
   };
 
   const handleExportProject = (project: Project) => {
     if([localStorage,sessionStorage].some(store=>store.getItem('mediakie-studio-draft:'+project.id))){
-      alert('Save your Video Editor or Shooting draft before exporting this project.');
+      alert(ui('Save your Video Editor or Shooting draft before exporting this project.'));
       return;
     }
     const link = document.createElement('a');
@@ -1368,7 +1372,7 @@ export default function App() {
     setInspected(null);setLeftPaneOpen(true);
   };
   const useProductionAsset = (asset: ProductionAsset, action: 'animate' | 'reference' | 'input' | 'send' | 'edit') => {
-    if(asset.kind==='archive'){alert('Download and extract the ZIP first. Use a GLB in Mesh to Texture.');return;}
+    if(asset.kind==='archive'){alert(ui('Download and extract the ZIP first. Use a GLB in Mesh to Texture.'));return;}
     if (action==='edit' && asset.kind==='image'){openImageEditor(asset.url);return;}
     if (action === 'send') {if (asset.kind === 'video') handleGrabVideoFrame(asset.url); else if (asset.kind === 'image') setTransferImage(asset.url); return;}
     if (asset.kind === 'image' && action !== 'input') {
@@ -1379,7 +1383,7 @@ export default function App() {
       (asset.kind === 'image' && model.supportsImageUpload || asset.kind === 'video' && model.supportsVideoUpload ||
         (model.params || []).some(p => p.type === 'file' && p.accept?.includes(asset.kind)));
     const candidate = accepts(selectedModel) ? selectedModel : availableModels.find(m=>sectionForModel(m)===sectionRef.current&&accepts(m)) || availableModels.find(accepts);
-    if (!candidate) {alert(`No enabled model accepts ${asset.kind} inputs.`); return;}
+    if (!candidate) {alert(ui('No enabled model accepts {0} inputs.', asset.kind)); return;}
     const parameter = candidate.params?.find(p => p.type === 'file' && p.accept?.includes(asset.kind));
     resetCreation(sectionForModel(candidate));selectModel(candidate); setPage(workspacePage(sectionForModel(candidate)));
     setSourceAsset({id:createLocalId(), type:asset.kind, url:asset.url, label:asset.name,
@@ -1388,9 +1392,9 @@ export default function App() {
   };
   const transcribeSong = (url:string) => {
     const model=availableModels.find(m=>m.musicWorkflow==='score-transcription'&&!m.unavailableReason);
-    if(!model){alert('No score transcription model is enabled. Enable one in Model Manager.');return;}
+    if(!model){alert(ui('No score transcription model is enabled. Enable one in Model Manager.'));return;}
     const parameter=model.params?.find(p=>p.type==='file'&&p.accept?.includes('audio'));
-    if(!parameter){alert('The selected transcription model does not accept audio.');return;}
+    if(!parameter){alert(ui('The selected transcription model does not accept audio.'));return;}
     resetCreation('music');selectModel(model,'score-transcription');setPage('Music');
     setSourceAsset({id:createLocalId(),type:'audio',url,label:'Generated song',parameterKey:parameter.key,replaceInputs:true});
     setInspected(null);
@@ -1428,7 +1432,7 @@ export default function App() {
     const area=creationSection(item);
     if(area)openCreationSection(area);else setPage(item);
   };
-  const isFocusWorkspace = page === 'Video Editor' || page === 'Studio';
+  const isFocusWorkspace = page === 'Video Editor' || page === 'Studio' || page === 'Workshop';
   const showDesktopSidebar = !phoneLayout && (!isFocusWorkspace || sidebarOverlayOpen);
   const isRailSidebar = !isFocusWorkspace && sidebarMode === 'rail';
   const toggleSidebar = () => {
@@ -1455,7 +1459,7 @@ export default function App() {
         isDeleteKey(event) ||
         ((event.metaKey || event.ctrlKey) && (event.key === '[' || event.key === ']')) ||
         (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) ||
-        ((page === 'Video Editor' || page === 'Studio') && (event.metaKey || event.ctrlKey) && (event.key === 'ArrowLeft' || event.key === 'ArrowRight'))
+        ((page === 'Video Editor' || page === 'Studio' || page === 'Workshop') && (event.metaKey || event.ctrlKey) && (event.key === 'ArrowLeft' || event.key === 'ArrowRight'))
       ) {
         event.preventDefault();
       }
@@ -1503,6 +1507,7 @@ export default function App() {
     {
       label: 'Studio & Edit',
       items: [
+        { id: 'Workshop', icon: Aperture },
         { id: 'Studio', icon: Clapperboard },
         { id: 'Video Editor', icon: Scissors },
         { id: 'Image Editor', icon: Paintbrush },
@@ -1524,18 +1529,18 @@ export default function App() {
 
   return (
     <div data-testid="app-shell" data-mobile-layout={phoneLayout?'true':'false'} className={'flex bg-neutral-950 text-neutral-100 font-sans overflow-hidden '+(phoneLayout?'mobile-app flex-col':'h-screen')}>
-      {phoneLayout&&<MobileNavigation page={page} projectName={currentProject?.name||'Creative workspace'} version={appVersion} credits={creditError?'—':String(credits??(isLoadingCredits?'…':'—'))} activeJobs={activeJobCount} onNavigate={navigateWorkspace} onSettings={()=>openSettings('general')} onActivity={()=>openPane('right')} onRefreshCredits={fetchCredits}/>}
+      {phoneLayout&&<MobileNavigation page={page} projectName={currentProject?.name||ui('Creative workspace')} version={appVersion} credits={creditError?'—':String(credits??(isLoadingCredits?'…':'—'))} activeJobs={activeJobCount} onNavigate={navigateWorkspace} onSettings={()=>openSettings('general')} onActivity={()=>openPane('right')} onRefreshCredits={fetchCredits}/>}
       {!phoneLayout && isFocusWorkspace && sidebarOverlayOpen && (
         <button
           type="button"
-          aria-label="Close navigation sidebar"
+          aria-label={ui('Close navigation sidebar')}
           onClick={() => setSidebarOverlayOpen(false)}
           className="fixed inset-0 z-30 bg-black/50 backdrop-blur-[1px]"
         />
       )}
       {showDesktopSidebar && (
         <aside
-          aria-label="Sidebar navigation"
+          aria-label={ui('Sidebar navigation')}
           className={`${
             isFocusWorkspace
               ? 'fixed inset-y-0 left-0 z-40 w-[200px] shadow-2xl bg-neutral-900'
@@ -1553,19 +1558,19 @@ export default function App() {
             <button
               type="button"
               onClick={toggleSidebar}
-              aria-label="Collapse sidebar"
-              title="Toggle sidebar (⌘\)"
+              aria-label={ui('Collapse sidebar')}
+              title={ui('Toggle sidebar (⌘\\)')}
               className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
             >
               {isRailSidebar ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
             </button>
           </div>
-          <nav aria-label="Workspaces" className="studio-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5">
+          <nav aria-label={ui('Workspaces')} className="studio-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5">
             {navGroups.map((group, groupIdx) => (
               <div key={group.label || groupIdx} className="flex flex-col gap-0.5">
                 {group.label && !isRailSidebar && (
                   <span className="px-2 pb-1 pt-0.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
-                    {group.label}
+                    {ui(group.label)}
                   </span>
                 )}
                 {group.items.map(({ id: item, icon: Icon }) => {
@@ -1574,8 +1579,9 @@ export default function App() {
                   return (
                     <button
                       key={item}
+                      data-workspace-page={item}
                       type="button"
-                      title={isRailSidebar ? item : undefined}
+                      title={isRailSidebar ? ui(item) : undefined}
                       onClick={() => {
                         if (item === 'Settings') {
                           setSidebarOverlayOpen(false);
@@ -1593,17 +1599,17 @@ export default function App() {
                     >
                       <span className="flex min-w-0 items-center gap-2">
                         <Icon aria-hidden="true" className={`h-4 w-4 shrink-0 ${isActive ? 'text-violet-300' : 'text-neutral-400 group-hover:text-neutral-200'}`} />
-                        <span className={isRailSidebar ? 'sr-only' : 'truncate'}>{item}</span>
+                        <span className={isRailSidebar ? 'sr-only' : 'truncate'}>{ui(item)}</span>
                       </span>
                       {!isRailSidebar && showDot && (
                         <span
                           aria-hidden="true"
-                          title={runningWorkspace(item) ? 'Generating' : 'Workspace open'}
+                          title={runningWorkspace(item) ? ui('Generating') : ui('Workspace open')}
                           className={`h-1.5 w-1.5 shrink-0 rounded-full ${runningWorkspace(item) ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400/80'}`}
                         />
                       )}
                       {!isRailSidebar && item === 'Settings' && catalogPending !== null && catalogPending > 0 && (
-                        <span title={catalogPending + ' Kie endpoints not integrated'} className="ml-1 inline-block rounded bg-amber-500/15 px-1 text-[10px] text-amber-300">
+                        <span title={catalogPending + ' ' + ui('Kie endpoints not integrated')} className="ml-1 inline-block rounded bg-amber-500/15 px-1 text-[10px] text-amber-300">
                           {catalogPending}
                         </span>
                       )}
@@ -1616,8 +1622,8 @@ export default function App() {
           <div className="mt-auto space-y-1 border-t border-neutral-800/80 pt-2">
             <button
               type="button"
-              aria-label="Application version"
-              title="Version and server status"
+              aria-label={ui('Application version')}
+              title={ui('Version and server status')}
               onClick={() => openSettings('general')}
               className={`w-full rounded-lg px-2 py-1 text-xs text-neutral-500 hover:bg-neutral-800 hover:text-neutral-300 ${isRailSidebar ? 'text-center' : 'text-left'}`}
             >
@@ -1626,10 +1632,10 @@ export default function App() {
             <button
               type="button"
               onClick={() => openPane('right')}
-              title="Activity Log"
+              title={ui('Activity Log')}
               className={`flex w-full items-center ${isRailSidebar ? 'justify-center px-1' : 'justify-between gap-1 px-2'} rounded-lg py-1.5 text-left text-xs text-neutral-300 hover:bg-neutral-800`}
             >
-              <span className={isRailSidebar ? 'sr-only' : ''}>Activity</span>
+              <span className={isRailSidebar ? 'sr-only' : ''}>{ui('Activity')}</span>
               {isRailSidebar ? (
                 <span aria-hidden="true" className={`h-2 w-2 rounded-full ${hasGeneratingLogs ? 'bg-amber-400 animate-pulse' : 'bg-neutral-500'}`} />
               ) : (
@@ -1639,14 +1645,14 @@ export default function App() {
             <button
               type="button"
               onClick={fetchCredits}
-              title={creditError || 'Refresh Kie credit balance'}
-              aria-label="Refresh Kie credit balance"
+              title={ui(creditError) || ui('Refresh Kie credit balance')}
+              aria-label={ui('Refresh Kie credit balance')}
               className={`flex w-full items-center ${isRailSidebar ? 'justify-center px-1' : 'gap-2 px-2'} rounded-lg py-1.5 text-xs text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200`}
             >
               <Wallet className="h-3.5 w-3.5 shrink-0 text-violet-300" />
               {!isRailSidebar && (
                 <span className="truncate">
-                  Kie · {creditError?'Unavailable':credits!=null?`${credits} cr`:isLoadingCredits?'Checking…':'—'}
+                  Kie · {creditError?ui('Unavailable'):credits!=null?ui('{0} cr', credits):isLoadingCredits?ui('Checking…'):'—'}
                 </span>
               )}
             </button>
@@ -1663,23 +1669,23 @@ export default function App() {
                 <button
                   type="button"
                   onClick={toggleSidebar}
-                  aria-label="Toggle navigation sidebar"
-                  title="Toggle sidebar (⌘\)"
+                  aria-label={ui('Toggle navigation sidebar')}
+                  title={ui('Toggle sidebar (⌘\\)')}
                   className="inline-flex h-7 items-center gap-1.5 rounded-md border border-neutral-800 bg-neutral-900 px-2 text-xs text-neutral-300 hover:bg-neutral-800 hover:text-white"
                 >
                   <PanelLeftOpen className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Menu</span>
+                  <span className="hidden sm:inline">{ui('Menu')}</span>
                 </button>
               )}
               <div className="flex items-center gap-1.5 rounded-lg border border-neutral-800/90 bg-neutral-900/80 px-2 py-1">
                 <FolderOpen className="h-3.5 w-3.5 shrink-0 text-violet-300" />
                 <select
-                  aria-label="Current project"
+                  aria-label={ui('Current project')}
                   value={currentProjectId || ''}
                   onChange={(event) => setCurrentProjectId(event.target.value || null)}
                   className="max-w-[180px] truncate bg-transparent text-xs font-medium text-neutral-200 focus:outline-none"
                 >
-                  <option value="">No project open</option>
+                  <option value="">{ui('No project open')}</option>
                   {projects.map((project) => (
                     <option key={project.id} value={project.id} className="bg-neutral-900">
                       {project.name}
@@ -1689,15 +1695,15 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setProjectDialog({ mode: 'create', name: `Project ${projects.length + 1}` })}
-                  title="New project"
-                  aria-label="Create new project"
+                  title={ui('New project')}
+                  aria-label={ui('Create new project')}
                   className="grid h-5 w-5 place-items-center rounded text-neutral-400 hover:bg-neutral-800 hover:text-violet-200"
                 >
                   <Plus className="h-3.5 w-3.5" />
                 </button>
               </div>
               <span className="hidden text-xs text-neutral-500 sm:inline">/</span>
-              <span className="hidden truncate text-xs font-medium text-neutral-300 sm:inline">{page}</span>
+              <span className="hidden truncate text-xs font-medium text-neutral-300 sm:inline">{ui(page)}</span>
             </div>
             <div className="flex items-center gap-2">
               <CreditBalanceButton className="hidden md:inline-flex" credits={credits} isLoadingCredits={isLoadingCredits}
@@ -1705,17 +1711,17 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => openPane('right')}
-                aria-label="Open activity drawer"
+                data-ui-role="open-activity-drawer" aria-label={ui('Open activity drawer')}
                 className="inline-flex items-center gap-1.5 rounded-md border border-neutral-800 bg-neutral-900/70 px-2.5 py-1 text-xs text-neutral-300 hover:bg-neutral-800"
               >
                 <span className={`h-1.5 w-1.5 rounded-full ${hasGeneratingLogs ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400/70'}`} />
-                <span className="inline-block w-[4.6rem] whitespace-nowrap text-center tabular-nums" title={activeJobCount+' jobs'}>Jobs · {activeJobCount>99?'99+':activeJobCount}</span>
+                <span className="inline-block w-[4.6rem] whitespace-nowrap text-center tabular-nums" title={activeJobCount+' ' + ui('jobs')}>{ui('Jobs ·')} {activeJobCount>99?'99+':activeJobCount}</span>
               </button>
               <button
                 type="button"
                 onClick={() => openSettings('general')}
-                aria-label="Open settings"
-                title="Settings"
+                aria-label={ui('Open settings')}
+                title={ui('Settings')}
                 className="grid h-7 w-7 place-items-center rounded-md border border-neutral-800 bg-neutral-900/70 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
               >
                 <SettingsIcon className="h-3.5 w-3.5" />
@@ -1724,13 +1730,13 @@ export default function App() {
           </div>
         )}
         {visited.has('Image Editor') && currentProjectId&&loadedProjectId===currentProjectId && <WorkspacePanel key={currentProjectId+':'+imageEditorRevision} name="Image Editor" active={page==='Image Editor'}><ImageEditor preserveDraft projectId={currentProjectId} logs={logs} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,undefined,undefined,'Image Editor')} isSubmitting={isCreateTaskPending} initialSource={editImage}/></WorkspacePanel>}
-        {(visited.has('Video Editor')||visited.has('Studio')) && currentProjectId&&loadedProjectId===currentProjectId&&historyLoaded && <WorkspacePanel key={'production:'+currentProjectId} name="Production" active={page==='Studio'||page==='Video Editor'}><ProductionStudio onOpenShortcuts={()=>openSettings('shortcuts')} active={page==='Studio'||page==='Video Editor'} projectId={currentProjectId} logs={logs} onHistoryChanged={syncServerHistory} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,undefined,undefined,page==='Video Editor'?'Video Editor':'Studio')} editOnly={page==='Video Editor'} appBar={!phoneLayout?{projects,currentProjectId,onSelectProject:setCurrentProjectId,onNewProject:()=>setProjectDialog({mode:'create',name:`Project ${projects.length+1}`}),onToggleSidebar:toggleSidebar,credits,isLoadingCredits,creditError,onRefreshCredits:fetchCredits,activeJobCount,hasGeneratingLogs,onOpenActivity:()=>openPane('right'),onOpenSettings:()=>openSettings('general')}:undefined}/></WorkspacePanel>}
+        {(visited.has('Video Editor')||visited.has('Studio')||visited.has('Workshop')) && currentProjectId&&loadedProjectId===currentProjectId&&historyLoaded && <WorkspacePanel key={'production:'+currentProjectId} name="Production" active={page==='Studio'||page==='Video Editor'||page==='Workshop'}><ProductionStudio workshopPage={page==='Workshop'} onWorkspace={navigateWorkspace} onOpenShortcuts={()=>openSettings('shortcuts')} active={page==='Studio'||page==='Video Editor'||page==='Workshop'} projectId={currentProjectId} logs={logs} onHistoryChanged={syncServerHistory} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,undefined,undefined,page==='Video Editor'?'Video Editor':'Studio')} editOnly={page==='Video Editor'} appBar={!phoneLayout?{projects,currentProjectId,onSelectProject:setCurrentProjectId,onNewProject:()=>setProjectDialog({mode:'create',name:`Project ${projects.length+1}`}),onToggleSidebar:toggleSidebar,credits,isLoadingCredits,creditError,onRefreshCredits:fetchCredits,activeJobCount,hasGeneratingLogs,onOpenActivity:()=>openPane('right'),onOpenSettings:()=>openSettings('general')}:undefined}/></WorkspacePanel>}
         {visited.has('Layers') && currentProjectId&&loadedProjectId===currentProjectId && <WorkspacePanel key={'layers:'+currentProjectId} name="Layers" active={page==='Layers'}><LayerEditor preserveDraft projectId={currentProjectId} logs={logs} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,undefined,undefined,'Layers')} isSubmitting={isCreateTaskPending}/></WorkspacePanel>}
-        {['Image Editor','Video Editor','Layers','Studio'].includes(page)&&(!currentProjectId||loadedProjectId!==currentProjectId||((page==='Studio'||page==='Video Editor')&&!historyLoaded))&&<p className="p-5">{currentProjectId?'Loading project…':'Open a project to use this editor.'}</p>}
+        {['Image Editor','Video Editor','Layers','Studio','Workshop'].includes(page)&&(!currentProjectId||loadedProjectId!==currentProjectId||((page==='Studio'||page==='Video Editor'||page==='Workshop')&&!historyLoaded))&&<p className="p-5">{currentProjectId?ui('Loading project…'):ui('Open a project to use this editor.')}</p>}
         {['Home','Library','Projects'].includes(page) && <div data-testid="collection-page" className="studio-scroll overflow-y-auto overflow-x-hidden min-h-0 flex-1 p-4 sm:p-6">
-          <div className="flex items-center justify-between mb-5 gap-2"><h1 className="text-xl sm:text-2xl font-semibold tracking-tight">{page === 'Home' ? 'What will you create today?' : page}</h1>{!phoneLayout&&<button className="rounded-lg border border-neutral-800 bg-neutral-900/70 px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800" onClick={()=>openPane('right')}>Activity · {activeJobCount}</button>}</div>
-          {page === 'Home' && <div className={"grid gap-4 mb-10 "+(phoneLayout?"grid-cols-2":"sm:grid-cols-2 xl:grid-cols-4")}>{(['Image','Video','Audio','Music','3D'] as const).map(item=><button key={item} className={"text-left rounded-2xl border border-violet-500/20 bg-gradient-to-br from-violet-500/15 to-neutral-900 "+(phoneLayout?"p-4":"p-7")} onClick={()=>openCreationSection(item.toLowerCase() as StudioSection)}><h2 className="text-xl">{visited.has(item)?'Resume':'Create'} {item}</h2><p className="text-sm text-neutral-400 mt-2">{item==='Image'?'Explore a visual idea, edit or build a reference.':item==='Video'?'Bring a scene or still image to life.':item==='3D'?'Generate a 3D model from photos or texture a GLB mesh.':item==='Music'?'Create a song or transcribe a recording into ABC and MIDI.':'Turn a script into directed speech.'}</p></button>)}</div>}
-          {page === 'Home' && <section className="mb-8"><div className="flex flex-wrap items-center justify-between gap-2 mb-3"><h2 className="text-neutral-300">Your projects</h2><div className="flex items-center gap-3"><button className="text-neutral-400 hover:text-neutral-200 text-xs" onClick={()=>navigateWorkspace('Projects')}>Manage · Import / Export →</button><button className="text-violet-300 text-sm" onClick={()=>setProjectDialog({mode:'create',name:'New project'})}>+ New project</button></div></div><div className="flex gap-3 flex-wrap">{projects.map(p=><button key={p.id} className={`rounded-lg border px-4 py-3 text-sm ${p.id===currentProjectId?'border-violet-500 text-violet-200':'border-neutral-800'}`} onClick={()=>setCurrentProjectId(p.id)}>{p.name}</button>)}</div></section>}
+          <div className="flex items-center justify-between mb-5 gap-2"><h1 className="text-xl sm:text-2xl font-semibold tracking-tight">{page === 'Home' ? ui('What will you create today?') : ui(page)}</h1>{!phoneLayout&&<button className="rounded-lg border border-neutral-800 bg-neutral-900/70 px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800" onClick={()=>openPane('right')}>{ui('Activity ·')} {activeJobCount}</button>}</div>
+          {page === 'Home' && <div className={"grid gap-4 mb-10 "+(phoneLayout?"grid-cols-2":"sm:grid-cols-2 xl:grid-cols-4")}>{(['Image','Video','Audio','Music','3D'] as const).map(item=><button key={item} className={"text-left rounded-2xl border border-violet-500/20 bg-gradient-to-br from-violet-500/15 to-neutral-900 "+(phoneLayout?"p-4":"p-7")} onClick={()=>openCreationSection(item.toLowerCase() as StudioSection)}><h2 className="text-xl">{visited.has(item)?ui('Resume'):ui('Create')} {ui(item)}</h2><p className="text-sm text-neutral-400 mt-2">{item==='Image'?ui('Explore a visual idea, edit or build a reference.'):item==='Video'?ui('Bring a scene or still image to life.'):item==='3D'?ui('Generate a 3D model from photos or texture a GLB mesh.'):item==='Music'?ui('Create a song or transcribe a recording into ABC and MIDI.'):ui('Turn a script into directed speech.')}</p></button>)}</div>}
+          {page === 'Home' && <section className="mb-8"><div className="flex flex-wrap items-center justify-between gap-2 mb-3"><h2 className="text-neutral-300">{ui('Your projects')}</h2><div className="flex items-center gap-3"><button className="text-neutral-400 hover:text-neutral-200 text-xs" onClick={()=>navigateWorkspace('Projects')}>{ui('Manage · Import / Export →')}</button><button className="text-violet-300 text-sm" onClick={()=>setProjectDialog({mode:'create',name:'New project'})}>{ui('+ New project')}</button></div></div><div className="flex gap-3 flex-wrap">{projects.map(p=><button key={p.id} className={`rounded-lg border px-4 py-3 text-sm ${p.id===currentProjectId?'border-violet-500 text-violet-200':'border-neutral-800'}`} onClick={()=>setCurrentProjectId(p.id)}>{p.name}</button>)}</div></section>}
           {page==='Projects'&&<ProjectManager projects={projects} current={currentProjectId||''}
             create={()=>setProjectDialog({mode:'create',name:'New project'})}
             open={id=>{setCurrentProjectId(id);navigateWorkspace('Home');}}
@@ -1746,9 +1752,9 @@ export default function App() {
             if(removed&&id==='default'){window.location.reload();return;}
             setCurrentProjectId(removed?next.projects.find((p:Project)=>p.id!==id)?.id||'default':id);
           }}/>}
-          {page === 'Library' && <><h2 className="mb-4 text-neutral-300">Asset Library</h2>{currentProjectId && loadedProjectId === currentProjectId && historyLoaded ? <div key={currentProjectId}><ProductionLibrary onRemix={remixResult} onRegenerate={restoreGeneration} projectId={currentProjectId} logs={logs} onUse={useProductionAsset} onUseVideoFrame={handleGrabVideoFrame} onHistoryChanged={syncServerHistory}/></div> : <p className="text-neutral-500">{currentProjectId ? 'Loading project…' : 'Open a project to use its library.'}</p>}</>}
-          {page === 'Home' && <><h2 className="mb-4 text-neutral-300">Recent generations</h2><LibraryGallery projectId={currentProjectId || 'default'} onRemix={remixResult} onRegenerate={restoreGeneration} logs={logs} onInspect={log=>setInspected(log)} onAnimate={log=>animateImage(log)} onReference={log=>animateImage(log,true)} onDelete={handleDeleteLogs} onExport={handleExportLogs}/></>}
-          {page==='Home' && <p className="text-xs text-neutral-500 mt-8">{logs.length} generations in this project</p>}
+          {page === 'Library' && <><h2 className="mb-4 text-neutral-300">{ui('Asset Library')}</h2>{currentProjectId && loadedProjectId === currentProjectId && historyLoaded ? <div key={currentProjectId}><ProductionLibrary onRemix={remixResult} onRegenerate={restoreGeneration} projectId={currentProjectId} logs={logs} onUse={useProductionAsset} onUseVideoFrame={handleGrabVideoFrame} onHistoryChanged={syncServerHistory}/></div> : <p className="text-neutral-500">{currentProjectId ? ui('Loading project…') : ui('Open a project to use its library.')}</p>}</>}
+          {page === 'Home' && <><h2 className="mb-4 text-neutral-300">{ui('Recent generations')}</h2><LibraryGallery projectId={currentProjectId || 'default'} onRemix={remixResult} onRegenerate={restoreGeneration} logs={logs} onInspect={log=>setInspected(log)} onAnimate={log=>animateImage(log)} onReference={log=>animateImage(log,true)} onDelete={handleDeleteLogs} onExport={handleExportLogs}/></>}
+          {page==='Home' && <p className="text-xs text-neutral-500 mt-8">{logs.length} {ui('generations in this project')}</p>}
         </div>}
         {creationSections.map(area=>{
           const draft=creations[area], areaPage=workspacePage(area), active=page===areaPage;
@@ -1794,7 +1800,7 @@ export default function App() {
 
       </div>
 
-      {rightPaneOpen && <button onClick={()=>closePane('right')} className="fixed inset-0 z-30 bg-black/40" aria-label="Close activity drawer"/>}
+      {rightPaneOpen && <button onClick={()=>closePane('right')} className="fixed inset-0 z-30 bg-black/40" aria-label={ui('Close activity drawer')}/>}
       {/* Right Sidebar - Activity Log */}
       {rightPaneOpen ? (
         <div
@@ -1809,15 +1815,15 @@ export default function App() {
                 type="button"
                 onClick={() => closePane('right')}
                 className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-neutral-500 transition hover:bg-neutral-800 hover:text-neutral-100"
-                title="Collapse activity pane"
+                title={ui('Collapse activity pane')}
               >
                 <PanelRightClose className="h-4 w-4" />
               </button>
-              <h2 className="min-w-0 flex-1 truncate font-medium text-sm text-neutral-400 uppercase tracking-wider">Activity Log</h2>
+              <h2 className="min-w-0 flex-1 truncate font-medium text-sm text-neutral-400 uppercase tracking-wider">{ui('Activity Log')}</h2>
               <button
                 onClick={() => setProjectDialog({ mode: 'create', name: `Project ${projects.length + 1}` })}
                 className="h-8 w-8 rounded-md bg-indigo-500 text-white grid place-items-center hover:bg-indigo-400 transition-colors"
-                title="New project"
+                title={ui('New project')}
               >
                 <Plus className="w-4 h-4" />
               </button>
@@ -1825,14 +1831,14 @@ export default function App() {
             <div className="rounded-lg border border-neutral-800 bg-neutral-950/60 p-3 space-y-2">
               <div className="flex items-center gap-2 text-xs text-neutral-500">
                 <FolderOpen className="w-3.5 h-3.5 text-indigo-300" />
-                <span>Project</span>
+                <span>{ui('Project')}</span>
               </div>
               <select
                 value={currentProjectId || ''}
                 onChange={(event) => setCurrentProjectId(event.target.value || null)}
                 className="w-full bg-neutral-950 border border-neutral-800 rounded-md px-2 py-2 text-sm text-neutral-100 focus:outline-none focus:border-indigo-500"
               >
-                <option value="">No project open</option>
+                <option value="">{ui('No project open')}</option>
                 {projects.map((project) => (
                   <option key={project.id} value={project.id}>
                     {project.name}
@@ -1844,7 +1850,7 @@ export default function App() {
                   onClick={() => currentProject && setProjectDialog({ mode: 'rename', name: currentProject.name, projectId: currentProject.id })}
                   disabled={!currentProject}
                   className="h-8 rounded-md border border-neutral-800 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 disabled:opacity-40 disabled:hover:bg-transparent"
-                  title="Rename project"
+                  title={ui('Rename project')}
                 >
                   <Edit3 className="w-3.5 h-3.5 mx-auto" />
                 </button>
@@ -1852,7 +1858,7 @@ export default function App() {
                   onClick={() => handleClearProject()}
                   disabled={!currentProject || logs.length === 0}
                   className="h-8 rounded-md border border-neutral-800 text-neutral-400 hover:bg-red-500/10 hover:text-red-300 disabled:opacity-40 disabled:hover:bg-transparent"
-                  title="Clear generations and unused generated files"
+                  title={ui('Clear generations and unused generated files')}
                 >
                   <Trash2 className="w-3.5 h-3.5 mx-auto" />
                 </button>
@@ -1860,7 +1866,7 @@ export default function App() {
                   onClick={handleCloseProject}
                   disabled={!currentProject}
                   className="h-8 rounded-md border border-neutral-800 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 disabled:opacity-40 disabled:hover:bg-transparent"
-                  title="Close project"
+                  title={ui('Close project')}
                 >
                   <X className="w-3.5 h-3.5 mx-auto" />
                 </button>
@@ -1869,7 +1875,7 @@ export default function App() {
           </div>
           {historySaveError && (
             <div className="mx-4 mt-3 flex items-start gap-2 rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-300" role="alert">
-              <span className="min-w-0 flex-1">{historySaveError}</span>
+              <span className="min-w-0 flex-1">{ui(historySaveError)}</span>
               <button
                 type="button"
                 onClick={() => {
@@ -1878,7 +1884,7 @@ export default function App() {
                 }}
                 className="shrink-0 font-medium text-red-200 underline underline-offset-2 hover:text-white"
               >
-                Retry
+                {ui('Retry')}
               </button>
             </div>
           )}
@@ -1898,7 +1904,7 @@ export default function App() {
               />
             ) : (
               <div className="p-8 text-center text-sm text-neutral-500">
-                Open or create a project to view activity.
+                {ui('Open or create a project to view activity.')}
               </div>
             )}
           </div>
@@ -1914,28 +1920,28 @@ export default function App() {
             <div className="px-5 py-4 border-b border-neutral-800 flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-semibold text-neutral-100">
-                  {projectDialog.mode === 'create' ? 'New Project' : 'Rename Project'}
+                  {projectDialog.mode === 'create' ? ui('New Project') : ui('Rename Project')}
                 </h3>
-                <p className="text-xs text-neutral-500 mt-1">Project logs and library media stay separate.</p>
+                <p className="text-xs text-neutral-500 mt-1">{ui('Project logs and library media stay separate.')}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setProjectDialog(null)}
                 className="p-2 rounded-md text-neutral-500 hover:text-white hover:bg-neutral-800"
-                title="Close"
+                title={ui('Close')}
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             <div className="p-5 space-y-4">
               <label className="space-y-2 block">
-                <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500">Project Name</span>
+                <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500">{ui('Project Name')}</span>
                 <input
                   autoFocus
                   value={projectDialog.name}
                   onChange={(event) => setProjectDialog((current) => current ? { ...current, name: event.target.value } : current)}
                   className="w-full rounded-lg border border-neutral-800 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 focus:outline-none focus:border-indigo-500"
-                  placeholder="Untitled Project"
+                  placeholder={ui('Untitled Project')}
                 />
               </label>
               <div className="flex justify-end gap-2">
@@ -1944,13 +1950,13 @@ export default function App() {
                   onClick={() => setProjectDialog(null)}
                   className="px-4 py-2 rounded-lg border border-neutral-800 text-sm text-neutral-400 hover:bg-neutral-900 hover:text-neutral-200"
                 >
-                  Cancel
+                  {ui('Cancel')}
                 </button>
                 <button
                   type="submit"
                   className="px-4 py-2 rounded-lg bg-indigo-500 text-sm font-medium text-white hover:bg-indigo-400"
                 >
-                  {projectDialog.mode === 'create' ? 'Create' : 'Save'}
+                  {projectDialog.mode === 'create' ? ui('Create') : ui('Save')}
                 </button>
               </div>
             </div>
@@ -1958,21 +1964,21 @@ export default function App() {
         </div>
       )}
 
-      {inspected && <div className="fixed inset-0 z-50 bg-black/90 flex flex-col p-5" role="dialog" aria-modal="true" aria-label="Result inspector" onKeyDown={e=>{if(e.key==='Escape')setInspected(null);}}>
-        <div className="flex justify-between items-center mb-3"><h2>{inspected.modelName}</h2><button autoFocus onClick={()=>setInspected(null)} aria-label="Close result inspector">✕ Close</button></div>
-        <div className="min-h-0 flex-1 flex justify-center items-center">{inspected.status==='success'&&isScoreModel(inspected.modelId)?<MusicScoreResult key={inspected.id} log={inspected}/>:inspected.mediaUrl ? inspected.type==='video'?<video ref={inspectorVideoRef} controls playsInline src={inspected.mediaUrl} className="max-h-full max-w-full"/>:inspected.type==='audio'?<audio controls src={inspected.mediaUrl} className="w-full max-w-2xl"/>:inspected.type==='archive'?<Seed3dPreview url={inspected.mediaUrl} format={inspected.settingsSnapshot?.file_format} storageError={inspected.resultStorageError}/>:<img src={inspected.mediaUrl} alt={inspected.prompt} className="max-h-full max-w-full object-contain"/>:<p>{inspected.error || 'Generation in progress'}</p>}</div>
+      {inspected && <div className="fixed inset-0 z-50 bg-black/90 flex flex-col p-5" role="dialog" aria-modal="true" data-ui-role="result-inspector" aria-label={ui('Result inspector')} onKeyDown={e=>{if(e.key==='Escape')setInspected(null);}}>
+        <div className="flex justify-between items-center mb-3"><h2>{inspected.modelName}</h2><button autoFocus onClick={()=>setInspected(null)} aria-label={ui('Close result inspector')}>{ui('✕ Close')}</button></div>
+        <div className="min-h-0 flex-1 flex justify-center items-center">{inspected.status==='success'&&isScoreModel(inspected.modelId)?<MusicScoreResult key={inspected.id} log={inspected}/>:inspected.mediaUrl ? inspected.type==='video'?<video ref={inspectorVideoRef} controls playsInline src={inspected.mediaUrl} className="max-h-full max-w-full"/>:inspected.type==='audio'?<audio controls src={inspected.mediaUrl} className="w-full max-w-2xl"/>:inspected.type==='archive'?<Seed3dPreview url={inspected.mediaUrl} format={inspected.settingsSnapshot?.file_format} storageError={inspected.resultStorageError}/>:<img src={inspected.mediaUrl} alt={inspected.prompt} className="max-h-full max-w-full object-contain"/>:<p>{inspected.error || ui('Generation in progress')}</p>}</div>
         <p className="text-sm text-neutral-400 my-3 inspected-prompt">{inspected.prompt}</p>
         <div className="flex gap-3 flex-wrap text-sm">
-          {inspected.mediaUrl && inspected.type!=='text' && <a className="px-3 py-2 rounded bg-neutral-800 hover:bg-neutral-700" href={`/api/download?url=${encodeURIComponent(inspected.mediaUrl)}&filename=${inspected.id}.${inspected.type==='video'?'mp4':inspected.type==='audio'?'mp3':inspected.type==='archive'?'zip':'png'}`}>Download</a>}
+          {inspected.mediaUrl && inspected.type!=='text' && <a className="px-3 py-2 rounded bg-neutral-800 hover:bg-neutral-700" href={`/api/download?url=${encodeURIComponent(inspected.mediaUrl)}&filename=${inspected.id}.${inspected.type==='video'?'mp4':inspected.type==='audio'?'mp3':inspected.type==='archive'?'zip':'png'}`}>{ui('Download')}</a>}
           {inspected.mediaUrl && <RevealInFinder url={inspected.mediaUrl} projectId={currentProjectId || 'default'} className="inline-flex items-center gap-1.5 rounded bg-neutral-800 px-3 py-2 text-neutral-200 hover:bg-neutral-700" />}
-          {inspected.status==='success'&&inspected.type==='audio'&&inspected.mediaUrl&&modelForGeneration(inspected)?.musicWorkflow==='text-to-music'&&<button className="px-3 py-2 rounded bg-violet-500/20 text-violet-200" onClick={()=>transcribeSong(inspected.mediaUrl!)}>Transcribe to score</button>}
-          {(inspected.type!=='text'||isScoreModel(inspected.modelId))&&<button className="px-3 py-2 rounded bg-violet-500/20 text-violet-200" onClick={()=>restoreGeneration(inspected)}>Regenerate</button>}
-          {inspected.status==='success'&&inspected.mediaUrl&&inspected.type==='image'&&<button className="rounded bg-violet-600 px-3 py-2" onClick={()=>remixResult(inspected,inspected.mediaUrl!,'image')}>Remix Image</button>}
-          {inspected.status==='success'&&inspected.mediaUrl&&inspected.type==='video'&&<><button className="rounded bg-violet-600 px-3 py-2" onClick={()=>remixResult(inspected,inspected.mediaUrl!,'first',inspectorVideoRef.current)}>Remix Video · Start frame</button><button className="rounded bg-violet-500/20 px-3 py-2 text-violet-200" onClick={()=>remixResult(inspected,inspected.mediaUrl!,'reference',inspectorVideoRef.current)}>Remix Video · Reference</button></>}
-          {!inspected.settingsSnapshot?.__recipeVersion&&<span className="self-center text-xs text-amber-300">Older generation: original references may be incomplete.</span>}
-          {inspected.mediaUrl && inspected.type === 'video' && <button className="rounded bg-violet-500/20 px-3 py-2 text-violet-200" onClick={() => {inspectorVideoRef.current?.pause(); handleGrabVideoFrame(inspected.mediaUrl!, inspectorVideoRef.current?.currentTime || 0);}}>Use video frame…</button>}
-          {inspected.mediaUrl && inspected.type==='image' && <button className="rounded bg-violet-500/20 px-3 py-2 text-violet-200" onClick={()=>openImageEditor(inspected.mediaUrl!)}>Edit selected area…</button>}
-          {inspected.mediaUrl && inspected.type === 'image' && <button className="rounded bg-violet-500/20 px-3 py-2 text-violet-200" onClick={() => {setTransferImage(inspected.mediaUrl!); setInspected(null);}}>Send image to model…</button>}
+          {inspected.status==='success'&&inspected.type==='audio'&&inspected.mediaUrl&&modelForGeneration(inspected)?.musicWorkflow==='text-to-music'&&<button className="px-3 py-2 rounded bg-violet-500/20 text-violet-200" onClick={()=>transcribeSong(inspected.mediaUrl!)}>{ui('Transcribe to score')}</button>}
+          {(inspected.type!=='text'||isScoreModel(inspected.modelId))&&<button className="px-3 py-2 rounded bg-violet-500/20 text-violet-200" onClick={()=>restoreGeneration(inspected)}>{ui('Regenerate')}</button>}
+          {inspected.status==='success'&&inspected.mediaUrl&&inspected.type==='image'&&<button className="rounded bg-violet-600 px-3 py-2" onClick={()=>remixResult(inspected,inspected.mediaUrl!,'image')}>{ui('Remix Image')}</button>}
+          {inspected.status==='success'&&inspected.mediaUrl&&inspected.type==='video'&&<><button className="rounded bg-violet-600 px-3 py-2" onClick={()=>remixResult(inspected,inspected.mediaUrl!,'first',inspectorVideoRef.current)}>{ui('Remix Video · Start frame')}</button><button className="rounded bg-violet-500/20 px-3 py-2 text-violet-200" onClick={()=>remixResult(inspected,inspected.mediaUrl!,'reference',inspectorVideoRef.current)}>{ui('Remix Video · Reference')}</button></>}
+          {!inspected.settingsSnapshot?.__recipeVersion&&<span className="self-center text-xs text-amber-300">{ui('Older generation: original references may be incomplete.')}</span>}
+          {inspected.mediaUrl && inspected.type === 'video' && <button className="rounded bg-violet-500/20 px-3 py-2 text-violet-200" onClick={() => {inspectorVideoRef.current?.pause(); handleGrabVideoFrame(inspected.mediaUrl!, inspectorVideoRef.current?.currentTime || 0);}}>{ui('Use video frame…')}</button>}
+          {inspected.mediaUrl && inspected.type==='image' && <button className="rounded bg-violet-500/20 px-3 py-2 text-violet-200" onClick={()=>openImageEditor(inspected.mediaUrl!)}>{ui('Edit selected area…')}</button>}
+          {inspected.mediaUrl && inspected.type === 'image' && <button className="rounded bg-violet-500/20 px-3 py-2 text-violet-200" onClick={() => {setTransferImage(inspected.mediaUrl!); setInspected(null);}}>{ui('Send image to model…')}</button>}
         </div>
       </div>}
       {showMobileQr && <MobileAccessModal onClose={() => setShowMobileQr(false)} />}
@@ -1990,7 +1996,7 @@ export default function App() {
         }}
       />
 
-      {frameGrabber && <MediaSourcePicker projectId={currentProjectId} title={frameGrabber.remix?(frameGrabber.remix.role==='first'?'Remix Video · Start frame':'Remix Video · Reference'):"Pick a video frame"} initialVideo={frameGrabber} onClose={() => setFrameGrabber(null)} onChoose={url => {const pending=frameGrabber.remix;setFrameGrabber(null);if(pending)applyResultRemix(pending.log,url,pending.role);else setTransferImage(url);}}/>}
+      {frameGrabber && <MediaSourcePicker projectId={currentProjectId} title={frameGrabber.remix?(frameGrabber.remix.role==='first'?ui('Remix Video · Start frame'):ui('Remix Video · Reference')):ui('Pick a video frame')} initialVideo={frameGrabber} onClose={() => setFrameGrabber(null)} onChoose={url => {const pending=frameGrabber.remix;setFrameGrabber(null);if(pending)applyResultRemix(pending.log,url,pending.role);else setTransferImage(url);}}/>}
       {transferImage && <ImageDestinationDialog url={transferImage} models={availableModels.filter(model => model.id !== decompositionModelId)} selectedModel={selectedModel} onClose={() => setTransferImage(null)} onChoose={(model, role) => {
         const target = imageDestination(model, role);
         if (!target) return;

@@ -466,6 +466,7 @@ async function startServer() {
   };
 
   const productionLibrary = installProductionLibrary(app, {
+    scratch:()=>storagePaths.activeScratchSession,
     projectDir: getProjectDir, sharedDir: path.join(dataDir,'shared-library'), listProjects, libraryDir: getProjectLibraryDir, libraryUrl: libraryUrlFor,
     projectId: safeProjectId, readHistory, writeHistoryFile, lock: withHistoryWrite,
     resolveFile: resolveLocalLibraryFile, hideJobs: (id, ids) => ids.length ? providerService.hideProjectJobs(id, ids) : Promise.resolve(),

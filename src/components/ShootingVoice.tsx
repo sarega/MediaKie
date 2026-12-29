@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import React,{useState} from 'react';
 import {createLocalId} from '../lib/localId';
 import type {ProductionAsset} from '../models/assets';
@@ -85,32 +86,32 @@ export function ShootingVoice({projectId,sequenceId,plan,frame,assets,logs,save,
   }
   return <div className="space-y-3 text-xs" data-testid="shooting-voice">
     <div className="space-y-2 rounded-xl border border-teal-800/70 bg-teal-950/20 p-2">
-      <div className="flex justify-between"><strong>Storyboard</strong><span className="font-mono text-teal-200">{time(frame)}</span></div>
-      {board.length>0&&<button type="button" className={button+' w-full'} onClick={()=>seek(board[0].r.inFrame/fps)}>Go to board start</button>}
-      <div className="flex gap-1 overflow-x-auto">{board.map(({r,asset},i)=><button type="button" key={r.id} aria-label={'Go to still '+(i+1)} aria-pressed={current?.r.id===r.id}
+      <div className="flex justify-between"><strong>{ui('Storyboard')}</strong><span className="font-mono text-teal-200">{time(frame)}</span></div>
+      {board.length>0&&<button type="button" className={button+' w-full'} onClick={()=>seek(board[0].r.inFrame/fps)}>{ui('Go to board start')}</button>}
+      <div className="flex gap-1 overflow-x-auto">{board.map(({r,asset},i)=><button type="button" key={r.id} aria-label={ui('Go to still') + ' '+(i+1)} aria-pressed={current?.r.id===r.id}
         className="w-20 shrink-0 rounded-md border border-neutral-700 p-1 aria-pressed:border-teal-300 aria-pressed:bg-teal-900" onClick={()=>seek(r.inFrame/fps)}>
-        <img className="h-10 w-full object-contain" src={asset.url} alt={asset.name}/>{i+1} · {+((r.outFrame-r.inFrame)/fps).toFixed(2)}s</button>)}</div>
+        <img className="h-10 w-full object-contain" src={asset.url} alt={asset.name}/>{i+1} · {+((r.outFrame-r.inFrame)/fps).toFixed(2)}{ui('s')}</button>)}</div>
       {still?<><div className="flex gap-2"><img src={still.url} alt="" className="h-10 w-14 object-contain"/>
-        <select aria-label="Storyboard still" className={voiceField} value={still.id} onChange={e=>setImage(e.target.value)}>{images.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></div>
-        <div className="flex items-end gap-2"><label className="w-20">Seconds<input className={voiceField} type="number" min={0.1} max={45} step={0.1} value={seconds||''} onChange={e=>setSeconds(Number(e.target.value))}/></label>
-        <button type="button" className={button+' flex-1'} disabled={seconds<0.1||seconds>45} onClick={()=>place(still,board.at(-1)?.r.outFrame??frame)}>{board.length?'Append still':'Add still at playhead'}</button></div></>
-        :<p>Add images from the Library to start a board.</p>}
-      {current&&<button type="button" className={button+' w-full text-teal-200'} onClick={()=>video(current.asset.id,current.r.inFrame,(current.r.outFrame-current.r.inFrame)/fps)}>Use still as video start frame →</button>}
+        <select aria-label={ui('Storyboard still')} className={voiceField} value={still.id} onChange={e=>setImage(e.target.value)}>{images.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></div>
+        <div className="flex items-end gap-2"><label className="w-20">{ui('Seconds')}<input className={voiceField} type="number" min={0.1} max={45} step={0.1} value={seconds||''} onChange={e=>setSeconds(Number(e.target.value))}/></label>
+        <button type="button" className={button+' flex-1'} disabled={seconds<0.1||seconds>45} onClick={()=>place(still,board.at(-1)?.r.outFrame??frame)}>{board.length?ui('Append still'):ui('Add still at playhead')}</button></div></>
+        :<p>{ui('Add images from the Library to start a board.')}</p>}
+      {current&&<button type="button" className={button+' w-full text-teal-200'} onClick={()=>video(current.asset.id,current.r.inFrame,(current.r.outFrame-current.r.inFrame)/fps)}>{ui('Use still as video start frame →')}</button>}
     </div>
     <VoiceModelSelect model={model} choose={m=>{select(m.id);writeWorkspaceDraft(projectId,scope,'model',m.id);pick(readWorkspaceDraft(projectId,scope,'voice-'+m.id))}}/>
     {model&&<>
-      <label className="block">Script · {current?'Still '+(board.indexOf(current)+1):'Playhead'}<textarea className={voiceField} rows={4} aria-label="Shooting script" value={text} placeholder="Enter dialogue or narration…" onChange={e=>updateScript({text:e.target.value})}/></label>
+      <label className="block">{ui('Script ·')} {current?ui('Still') + ' '+(board.indexOf(current)+1):ui('Playhead')}<textarea className={voiceField} rows={4} aria-label={ui('Shooting script')} value={text} placeholder={ui('Enter dialogue or narration…')} onChange={e=>updateScript({text:e.target.value})}/></label>
       <VoiceControls key={model.id} model={model} text={text} voice={voice} choose={v=>{pick(v);writeWorkspaceDraft(projectId,scope,'voice-'+model.id,v)}} cast={cast} setCast={c=>updateScript({cast:c})}/>
-      {model.familyId==='google-gemini-tts'&&<label>Speaking style<input className={voiceField} value={style} onChange={e=>setStyle(e.target.value)}/></label>}
-      <button type="button" className={primary} disabled={!generate||busy||!text.trim()||!voice} onClick={create}>{busy?'Submitting…':'Generate speech'}{cost!=null?' · ~'+cost+' cr':' · variable cost'}</button>
+      {model.familyId==='google-gemini-tts'&&<label>{ui('Speaking style')}<input className={voiceField} value={style} onChange={e=>setStyle(e.target.value)}/></label>}
+      <button type="button" className={primary} disabled={!generate||busy||!text.trim()||!voice} onClick={create}>{busy?ui('Submitting…'):ui('Generate speech')}{cost!=null?' · ~'+cost+' ' + ui('cr'):' ' + ui('· variable cost')}</button>
     </>}
     {last&&<p role="status" className="break-words">{last.modelName} · {last.error||last.status}</p>}
-    <label className="block">Voice take<select aria-label="Voice take" className={voiceField} value={sound?.id??''} onChange={e=>setAudio(e.target.value)}>
-      <option value="">Latest result</option>{sounds.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+    <label className="block">{ui('Voice take')}<select aria-label={ui('Voice take')} className={voiceField} value={sound?.id??''} onChange={e=>setAudio(e.target.value)}>
+      <option value="">{ui('Latest result')}</option>{sounds.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
     {sound&&<><audio controls className="w-full" preload="metadata" src={sound.url}/>
-      <div className="flex flex-wrap gap-1">{Number.isFinite(origin)&&<button type="button" className={button} onClick={()=>place(sound,Math.round(origin*fps))}>Place at {time(Math.round(origin*fps))}</button>}
-      <button type="button" className={button} onClick={()=>place(sound,frame)}>Place at playhead</button><button type="button" className={button} onClick={()=>place(sound,frame,'reference')}>Use as audio Ref</button></div></>}
-    {error&&<p role="alert" className="text-amber-300">{error}</p>}
-    <p className="text-neutral-400">Press Play to review stills with dialogue. Board and voice guides are preview-only. Audio Ref can be sent to compatible video models. Drag their edges on the timeline to adjust timing.</p>
+      <div className="flex flex-wrap gap-1">{Number.isFinite(origin)&&<button type="button" className={button} onClick={()=>place(sound,Math.round(origin*fps))}>{ui('Place at')} {time(Math.round(origin*fps))}</button>}
+      <button type="button" className={button} onClick={()=>place(sound,frame)}>{ui('Place at playhead')}</button><button type="button" className={button} onClick={()=>place(sound,frame,'reference')}>{ui('Use as audio Ref')}</button></div></>}
+    {error&&<p role="alert" className="text-amber-300">{ui(error)}</p>}
+    <p className="text-neutral-400">{ui('Press Play to review stills with dialogue. Board and voice guides are preview-only. Audio Ref can be sent to compatible video models. Drag their edges on the timeline to adjust timing.')}</p>
   </div>
 }

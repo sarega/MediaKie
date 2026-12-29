@@ -1,3 +1,5 @@
+import {ui} from '../i18n';
+
 // Tauri WebViews do not consistently support window.prompt / confirm.
 type DialogInput = string | { value: string; label: string; maxLength?: number };
 export function workspaceDialog(title: string, message: string, action: string, initial?: DialogInput, dismiss = 'Cancel', choice?:{label:string;items:[string,string][]}) {
@@ -8,17 +10,17 @@ export function workspaceDialog(title: string, message: string, action: string, 
     form.className = 'space-y-4';
     const heading = document.createElement('h2');
     heading.className = 'break-words text-lg font-semibold';
-    heading.textContent = title;
-    dialog.setAttribute('aria-label', title);
+    heading.textContent = ui(title);
+    dialog.setAttribute('aria-label', ui(title));
     const body = document.createElement('p');
     body.className = 'break-words text-sm text-neutral-300';
-    body.textContent = message;
+    body.textContent = ui(message);
     form.append(heading, body);
     const input = document.createElement('input');
     if (initial !== undefined) {
       input.className = 'w-full rounded-lg border border-neutral-600 bg-neutral-950 p-2 text-sm';
       const field = typeof initial === 'string' ? { value: initial, label: 'Session name' } : initial;
-      input.setAttribute('aria-label', field.label);
+      input.setAttribute('aria-label', ui(field.label));
       input.value = field.value;
       input.maxLength = field.maxLength ?? 200;
       input.required = true;
@@ -28,9 +30,9 @@ export function workspaceDialog(title: string, message: string, action: string, 
     if (choice) {
       const label=document.createElement('label');
       label.className='block text-sm text-neutral-300';
-      label.textContent=choice.label;
+      label.textContent=ui(choice.label);
       select.className='mt-1 block w-full rounded-lg border border-neutral-600 bg-neutral-950 p-2 text-neutral-100';
-      for(const [value,text] of choice.items)select.add(new Option(text,value));
+      for(const [value,text] of choice.items)select.add(new Option(ui(text),value));
       label.append(select);
       form.append(label);
     }
@@ -39,11 +41,11 @@ export function workspaceDialog(title: string, message: string, action: string, 
     const cancel = document.createElement('button');
     cancel.type = 'button';
     cancel.className = 'rounded-lg border border-neutral-600 px-3 py-2';
-    cancel.textContent = dismiss;
+    cancel.textContent = ui(dismiss);
     cancel.onclick = () => dialog.close();
     const ok = document.createElement('button');
     ok.className = 'rounded-lg bg-violet-600 px-3 py-2 text-white hover:bg-violet-500';
-    ok.textContent = action;
+    ok.textContent = ui(action);
     buttons.append(cancel, ok);
     form.append(buttons);
     form.onsubmit = (e) => {

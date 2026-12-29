@@ -13,6 +13,7 @@ import {promisify} from 'node:util';
 import {ASSET_ROLES, localMediaUrls, bundleAssetIds, studioAssetIds, type ProductionAsset, type ProductionLibrary, type SharedAsset} from '../src/models/assets';
 import {createSharedLibrary,sharedId} from './shared-library';
 import {extractAudioFromVideo} from './media-audio';
+import {installWorkshopAnimatics} from './workshop-animatic';
 import {validateStudio} from '../src/models/production';
 
 const run = promisify(execFile);
@@ -50,6 +51,7 @@ const urlsFromLog = (log: any): string[] => [...new Set<string>([log?.mediaUrl, 
 const generatedId = (logId: string, index: number) => `g_${createHash('sha256').update(`${logId}:${index}`).digest('hex').slice(0, 32)}`;
 
 type Dependencies = {
+  scratch?: () => string|undefined;
   projectDir: (id: string) => string;
   sharedDir: string;
   listProjects: () => Promise<{id:string;name:string}[]>;
@@ -469,23 +471,23 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
   app.get('/api/projects/:projectId/production', route(async (_req, res, id) => {
     res.json(await d.lock(id, () => reconcile(id)));
   }));
+  // Both interactive edits and the first Workshop publish can introduce
+  // session/shooting metadata. Preserve each pre-migration backup only once.
+  const backupStudio=async(id:string,data:ProductionLibrary,sessions=true,shooting=true)=>{
+    for(const name of [sessions&&'sessions',shooting&&'shooting'].filter(Boolean)){
+      try{
+        await fs.writeFile(path.join(d.projectDir(id),'production.before-'+name+'.json'),JSON.stringify(data),{flag:'wx',mode:0o600});
+      }catch(error:any){if(error.code!=='EEXIST')throw error;}
+    }
+  };
+  installWorkshopAnimatics(app,{route,lock:d.lock,reconcile,write,backup:backupStudio,scratch:d.scratch??(()=>undefined),libraryDir:d.libraryDir,libraryUrl:d.libraryUrl});
   app.put('/api/projects/:projectId/studio', route(async (req, res, id) => {
     res.json(await d.lock(id, async () => {
       const data = await reconcile(id); assertRevision(data, req.body?.revision);
       try {validateStudio(req.body?.studio, data.assets);} catch (error: any) {throw new LibraryError(error.message);}
-      // Keep the pre-Shooting metadata intact for older builds. Never replace an earlier backup.
       const incoming:ProductionLibrary['studio']=req.body.studio;
-      if(incoming.sequence.session||incoming.savedSequences?.some(s=>s.sequence.session)){
-        // Preserve the last pre-session edit separately from the older Shooting backup.
-        try{
-          await fs.writeFile(path.join(d.projectDir(id),'production.before-sessions.json'),JSON.stringify(data),{flag:'wx',mode:0o600});
-        }catch(error:any){if(error.code!=='EEXIST')throw error;}
-      }
-      if(incoming.shootingTakes||incoming.sequence.shooting||incoming.savedSequences?.some(s=>s.sequence.shooting)){
-        try{
-          await fs.writeFile(path.join(d.projectDir(id),'production.before-shooting.json'),JSON.stringify(data),{flag:'wx',mode:0o600});
-        }catch(error:any){if(error.code!=='EEXIST')throw error;}
-      }
+      await backupStudio(id,data,!!(incoming.sequence.session||incoming.savedSequences?.some(s=>s.sequence.session)),
+        !!(incoming.shootingTakes||incoming.sequence.shooting||incoming.savedSequences?.some(s=>s.sequence.shooting)));
       const next = {...data, revision:data.revision + 1, studio:req.body.studio};
       await write(id,next); return next;
     }));

@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import {generationRatioParam,generationRatioChoice} from '../models/generationRatio';
 import {projectDimensions,projectRatioLabel} from '../models/projectFormat';
 import { StartEndFrames, type FramePair } from './StartEndFrames';
@@ -188,13 +189,13 @@ export function TimelineGeneratePanel({
   const startImage=useGapFrame(projectId,mode === 'after' ? adjacentFrame : editedFrame(startResolved,true));
   const endImage=useGapFrame(projectId,mode === 'before' ? adjacentFrame : editedFrame(endResolved,false));
   const viewFrame=(frame:typeof startImage,label:string)=>frame.url?
-    <button type="button" className="block w-full cursor-zoom-in" aria-label={'Inspect '+label}
+    <button type="button" className="block w-full cursor-zoom-in" aria-label={ui('Inspect') + ' '+ui(label)}
       onClick={e=>e.currentTarget.nextElementSibling instanceof HTMLDialogElement&&e.currentTarget.nextElementSibling.showModal()}>
-      <img src={frame.url} alt={label} className="h-16 w-full object-contain"/>
-    </button>:<p role="status" className="p-1 text-[10px]">{frame.error||(!frame.key?'Missing V1 media':'Rendering V1…')}</p>;
+      <img src={frame.url} alt={ui(label)} className="h-16 w-full object-contain"/>
+    </button>:<p role="status" className="p-1 text-[10px]">{frame.error||(!frame.key?ui('Missing V1 media'):ui('Rendering V1…'))}</p>;
   const fullFrame=(frame:typeof startImage,label:string)=><dialog className="m-auto max-h-[90vh] max-w-[90vw] bg-black p-2 text-white backdrop:bg-black/80"
-    onClick={e=>e.currentTarget.close()}><button type="button" className="p-2 text-xs">{label} · Close ×</button>
-    {frame.url&&<img src={frame.url} alt={label} className="max-h-[80vh] max-w-full object-contain"/>}</dialog>;
+    onClick={e=>e.currentTarget.close()}><button type="button" className="p-2 text-xs">{ui(label)} {ui('· Close ×')}</button>
+    {frame.url&&<img src={frame.url} alt={ui(label)} className="max-h-[80vh] max-w-full object-contain"/>}</dialog>;
   const effectiveEndResolved = skipEndFrame ? null : endResolved;
   const hasEndFrame = mode === 'before' || pairMode || (mode === 'fill-gap' && Boolean(capturedEnd || effectiveEndResolved));
   const modelListMode: TimelineGenMode = mode === 'before' ? 'fill-gap' : mode === 'after' ? 'start-frame' :
@@ -459,7 +460,7 @@ export function TimelineGeneratePanel({
 
   async function captureResolvedFrame(resolved: ReturnType<typeof resolveTimelineFrameAt>, slot: 'start' | 'end' | 'ref') {
     if (!resolved) {
-      setError('Add a video or image clip to the timeline first.');
+      setError(ui('Add a video or image clip to the timeline first.'));
       return null;
     }
     setCapturing(true);
@@ -485,7 +486,7 @@ export function TimelineGeneratePanel({
       else setRefImages(old => [...old.slice(-9), entry]);
       return entry;
     } catch (e: any) {
-      setError(e.message || 'Could not capture full-res frame.');
+      setError(e.message || ui('Could not capture full-res frame.'));
       return null;
     } finally {
       setCapturing(false);
@@ -500,7 +501,7 @@ export function TimelineGeneratePanel({
   async function runAutoPick() {
     const picks = autoPickTimelineFrames(sequence, assets, anchorTime, 3);
     if (!picks.length) {
-      setError('Add clips before the playhead to auto-pick reference frames.');
+      setError(ui('Add clips before the playhead to auto-pick reference frames.'));
       return;
     }
     setCapturing(true);
@@ -521,7 +522,7 @@ export function TimelineGeneratePanel({
       }
       setRefImages(built);
     } catch (e: any) {
-      setError(e.message || 'Auto-pick frame capture failed.');
+      setError(e.message || ui('Auto-pick frame capture failed.'));
     } finally {
       setCapturing(false);
     }
@@ -615,7 +616,7 @@ export function TimelineGeneratePanel({
         __provider: 'kie',
       });
     } catch (e: any) {
-      setError(e.message || 'Generation failed.');
+      setError(e.message || ui('Generation failed.'));
     } finally {
       setSubmitting(false);
     }
@@ -672,13 +673,13 @@ export function TimelineGeneratePanel({
     || (mode === 'mixed' && !refImages.length && !selectedVideos.length);
 
   const overlayTracks = pairMode ? 4 : Math.max(overlayTrackCountFor(sequence), targetTrack.startsWith('V') ? Number(targetTrack.slice(1)) - 1 : 0);
-  const placementWarning = pairMode && autoInsert && (sequence.trackStates?.[targetTrack]?.locked ? targetTrack + ' is locked.'
-    : occupied(sequence, targetTrack, anchorTime, anchorTime + (Number(duration) || 5)) ? targetTrack + ' is occupied.' : '');
+  const placementWarning = pairMode && autoInsert && (sequence.trackStates?.[targetTrack]?.locked ? ui('{0} is locked.',targetTrack)
+    : occupied(sequence, targetTrack, anchorTime, anchorTime + (Number(duration) || 5)) ? ui('{0} is occupied.',targetTrack) : '');
   const underlayTracks = underlayTrackCountFor(sequence);
   const trackChoices: [string, string][] = [
-    ['V1', 'V1 Main'],
-    ...Array.from({ length: overlayTracks }, (_, i) => [`V${i + 2}`, `V${i + 2}${i === 0 ? ' B-Roll' : ''}`] as [string, string]),
-    ...Array.from({ length: underlayTracks }, (_, i) => [`B${i + 1}`, `B${i + 1} Below`] as [string, string]),
+    ['V1', ui('V1 Main')],
+    ...Array.from({ length: overlayTracks }, (_, i) => [`V${i + 2}`, i===0?ui('V2 B-Roll'):`V${i+2}`] as [string, string]),
+    ...Array.from({ length: underlayTracks }, (_, i) => [`B${i + 1}`, ui('B{0} Below',i+1)] as [string, string]),
   ];
 
   const jobAsset = (j?: TimelineGenJob) => j?.assetId && assets.find(a => a.id === j.assetId);
@@ -701,16 +702,16 @@ export function TimelineGeneratePanel({
     try {
       assertAdjacentTarget(sequence,assets,sequenceId,j.adjacent,liveScales);
       const plan = adjacentPlan(sequence, j.adjacent.clipId, j.adjacent.side, asset.kind === 'image' ? 4 : asset.metadata.duration);
-      message = plan.shift ? `Picture + audio move by ${plan.shift.toFixed(2)}s` : 'Fits without moving other clips';
+      message = plan.shift ? ui('Picture + audio move by {0}s',plan.shift.toFixed(2)) : ui('Fits without moving other clips');
     } catch (e) { message = e.message; blocked = true; }
     return <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-      {!preview && <button type="button" className={btn} onClick={() => setPreviewJob(j)}>Preview</button>}
-      {asset.kind === 'image' && before && matchesTarget(j) && <button type="button" className={btn} onClick={() => chooseStart(asset)}>Use as first frame</button>}
+      {!preview && <button type="button" className={btn} onClick={() => setPreviewJob(j)}>{ui('Preview')}</button>}
+      {asset.kind === 'image' && before && matchesTarget(j) && <button type="button" className={btn} onClick={() => chooseStart(asset)}>{ui('Use as first frame')}</button>}
       {j.status === 'ready' && <>
         <button type="button" className={btn + ' text-violet-200'} disabled={blocked} onClick={() => {
           setPreviewJob(undefined); onInsertJob(j.requestId);
-        }}>{before ? 'Insert Before' : 'Insert After'}</button>
-        <span className={blocked ? 'text-amber-300' : 'text-neutral-400'}>{asset.kind === 'image' && 'Still · 4s · '}{message}</span>
+        }}>{before ? ui('Insert Before') : ui('Insert After')}</button>
+        <span className={blocked ? 'text-amber-300' : 'text-neutral-400'}>{asset.kind === 'image' && ui('Still · 4s ·') + ' '}{ui(message)}</span>
       </>}
     </div>;
   };
@@ -735,7 +736,7 @@ export function TimelineGeneratePanel({
   }
   return (
     <aside
-      aria-label={pairMode ? 'Start and end frame generator' : embeddedInShooting ? 'Shooting Fit Gap Generator' : 'AI Generate at Playhead'}
+      aria-label={pairMode ? ui('Start and end frame generator') : embeddedInShooting ? ui('Shooting Fit Gap Generator') : ui('AI Generate at Playhead')}
       data-testid={embeddedInShooting ? 'shooting-fit-gap-panel' : 'timeline-ai-gen-panel'}
       className={
         embeddedInShooting
@@ -746,24 +747,24 @@ export function TimelineGeneratePanel({
       {/* Header & Switcher (hidden when embedded inside Shooting Mode Fit Gap tab) */}
       {!embeddedInShooting && (
         <div className="flex items-center justify-between gap-2 border-b border-neutral-800 pb-2">
-          <div className="inline-flex rounded-lg border border-neutral-800 bg-neutral-950 p-0.5" role="tablist" aria-label="Right panel mode">
+          <div className="inline-flex rounded-lg border border-neutral-800 bg-neutral-950 p-0.5" role="tablist" aria-label={ui('Right panel mode')}>
             {onSwitchToInspector && (
               <button type="button" role="tab" aria-selected={false} onClick={onSwitchToInspector} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-neutral-400 hover:text-neutral-200">
-                <Sliders size={11} />Details
+                <Sliders size={11} />{ui('Details')}
               </button>
             )}
             <button type="button" role="tab" aria-selected={true} className="inline-flex items-center gap-1 rounded-md bg-violet-600 px-2 py-1 text-[11px] font-semibold text-white">
-              <Sparkles size={11} />AI Gen
+              <Sparkles size={11} />{ui('AI Gen')}
             </button>
           </div>
-          <button type="button" aria-label="Close AI Generate panel" onClick={onClose} className="rounded-md p-1 text-neutral-400 hover:bg-neutral-800 hover:text-white">
+          <button type="button" aria-label={ui('Close AI Generate panel')} onClick={onClose} className="rounded-md p-1 text-neutral-400 hover:bg-neutral-800 hover:text-white">
             <X size={14} />
           </button>
         </div>
       )}
 
       {/* Mode Selector */}
-      {!(pairMode && embeddedInShooting) && <div className={'grid shrink-0 gap-1 ' + (embeddedInShooting ? 'grid-cols-3' : 'grid-cols-4')} role="group" aria-label="Generation mode">
+      {!(pairMode && embeddedInShooting) && <div className={'grid shrink-0 gap-1 ' + (embeddedInShooting ? 'grid-cols-3' : 'grid-cols-4')} role="group" aria-label={ui('Generation mode')}>
         {modeButtons.map(([id, label]) => (
           <button
             key={id}
@@ -781,7 +782,7 @@ export function TimelineGeneratePanel({
             }}
             className={`min-h-8 rounded-md border px-1 py-1.5 text-[11px] font-medium transition ${mode === id ? 'border-violet-400 bg-violet-500/20 text-violet-100' : 'border-neutral-800 bg-neutral-950/60 text-neutral-400 hover:text-neutral-200'}`}
           >
-            {label}
+            {ui(label)}
           </button>
         ))}
       </div>}
@@ -794,7 +795,7 @@ export function TimelineGeneratePanel({
       <div className="space-y-2 rounded-lg border border-neutral-800 bg-neutral-950/70 p-2">
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           <div className="flex items-center gap-1.5">
-            <span className="text-[11px] text-neutral-400">Anchor</span>
+            <span className="text-[11px] text-neutral-400">{ui('Anchor')}</span>
             <span data-testid="ai-gen-anchor-time" className="rounded bg-violet-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-violet-200">
               {timelineTimecode(anchorTime, sequence.fps)}
             </span>
@@ -802,18 +803,18 @@ export function TimelineGeneratePanel({
           <div className="flex items-center gap-1">
             {anchorLocked && Math.round(lockedTime * sequence.fps) !== Math.round(playhead * sequence.fps) && (
               <button type="button" className="rounded border border-neutral-700 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:bg-neutral-800" onClick={() => setLockedTime(playhead)}>
-                Sync
+                {ui('Sync')}
               </button>
             )}
             <button
               type="button"
               aria-pressed={anchorLocked}
-              title={anchorLocked ? 'Unlock to follow playhead' : 'Pin this timestamp'}
+              title={anchorLocked ? ui('Unlock to follow playhead') : ui('Pin this timestamp')}
               onClick={() => { if (!anchorLocked) setLockedTime(playhead); setAnchorLocked(v => !v); }}
               className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] ${anchorLocked ? 'border-amber-500/50 bg-amber-500/15 text-amber-200' : 'border-neutral-700 text-neutral-400 hover:text-white'}`}
             >
               {anchorLocked ? <Lock size={10} /> : <Unlock size={10} />}
-              {anchorLocked ? 'Pinned' : 'Follow'}
+              {anchorLocked ? ui('Pinned') : ui('Follow')}
             </button>
           </div>
         </div>
@@ -832,33 +833,33 @@ export function TimelineGeneratePanel({
             </button>
           ))}
         </div>
-        {placementWarning && <p role="status" className="text-[11px] text-amber-200">{placementWarning} The result will wait in Timeline Generations for manual placement.</p>}
+        {placementWarning && <p role="status" className="text-[11px] text-amber-200">{placementWarning} {ui('The result will wait in Timeline Generations for manual placement.')}</p>}
 
         <div className="flex items-center justify-between pt-0.5 text-[11px] text-neutral-300">
-          <span>Auto-insert when ready</span>
-          <ToggleSwitch label="Auto-insert when ready" checked={autoInsert} onChange={setAutoInsert} />
+          <span>{ui('Auto-insert when ready')}</span>
+          <ToggleSwitch label={ui('Auto-insert when ready')} checked={autoInsert} onChange={setAutoInsert} />
         </div>
       </div>
 
       )}
       {side && <div data-testid="adjacent-shot" className="shrink-0 space-y-2 rounded-lg border border-violet-500/30 bg-neutral-950/70 p-2">
-        <label className="block text-[11px] font-medium text-violet-200">{side === 'before' ? 'Lead into' : 'Continue from'} · V1
-          <select className={field + ' mt-1 w-full'} aria-label="Anchor shot" value={anchor?.clip.id ?? ''}
+        <label className="block text-[11px] font-medium text-violet-200">{side === 'before' ? ui('Lead into') : ui('Continue from')} · V1
+          <select className={field + ' mt-1 w-full'} aria-label={ui('Anchor shot')} value={anchor?.clip.id ?? ''}
             onChange={e => {setAnchorId(e.target.value); setError('');}}>
-            {!anchor && <option value="">Add an enabled shot to V1</option>}
+            {!anchor && <option value="">{ui('Add an enabled shot to V1')}</option>}
             {sequenceLayout(sequence.clips,sequence.fps).filter(i => !i.clip.disabled).map(i =>
-              <option key={i.clip.id} value={i.clip.id}>{timelineTimecode(i.offset,sequence.fps)} · {assets.find(a => a.id === i.clip.assetId)?.name || 'Missing shot'}</option>)}
+              <option key={i.clip.id} value={i.clip.id}>{timelineTimecode(i.offset,sequence.fps)} · {assets.find(a => a.id === i.clip.assetId)?.name || ui('Missing shot')}</option>)}
           </select>
         </label>
         <div className="grid grid-cols-2 items-start gap-2">
           {side === 'before' && <div className="space-y-1">
-            <p className="text-[11px]">Earlier · Start</p>
-            {capturedStart ? <img alt="Earlier opening frame" src={capturedStart.previewUrl} className="h-16 w-full rounded bg-black object-contain"/> :
+            <p className="text-[11px]">{ui('Earlier · Start')}</p>
+            {capturedStart ? <img alt={ui('Earlier opening frame')} src={capturedStart.previewUrl} className="h-16 w-full rounded bg-black object-contain"/> :
               <div className="grid h-16 place-items-center rounded border border-dashed border-neutral-700 text-neutral-400"><ImagePlus size={20}/></div>}
-            <button type="button" className={btn + ' w-full'} onClick={() => setPickerOpen('start-frame')}>Library</button>
+            <button type="button" className={btn + ' w-full'} onClick={() => setPickerOpen('start-frame')}>{ui('Library')}</button>
           </div>}
           <div className={side === 'after' ? 'col-span-2 space-y-1' : 'space-y-1'}>
-            <p className="flex items-center gap-1 text-[11px]"><Lock size={10}/>{side === 'before' ? 'First → End' : 'Last → Start'}</p>
+            <p className="flex items-center gap-1 text-[11px]"><Lock size={10}/>{side === 'before' ? ui('First → End') : ui('Last → Start')}</p>
             <div className="overflow-hidden rounded bg-black">
               {viewFrame(side === 'before' ? endImage : startImage,'Anchor frame')}
               {fullFrame(side === 'before' ? endImage : startImage,'Anchor frame')}
@@ -866,15 +867,15 @@ export function TimelineGeneratePanel({
             <p className="text-center font-mono text-[10px] text-violet-200">{timelineTimecode(anchorTime,sequence.fps)}</p>
           </div>
         </div>
-        <p className="text-[11px] text-neutral-400">{side === 'before' ? 'Motion runs from the earlier still into this first edited frame.' : 'Motion starts from this last edited frame.'} Review in Library before inserting.</p>
+        <p className="text-[11px] text-neutral-400">{side === 'before' ? ui('Motion runs from the earlier still into this first edited frame.') : ui('Motion starts from this last edited frame.')} {ui('Review in Library before inserting.')}</p>
         {side === 'before' && <>
           <EarlierImage projectId={projectId} engine={enhanceEngine} anchorTime={anchorTime} target={target} frame={endImage}
             ratio={sequence.ratio} context={getContext} prompt={earlierPrompt} change={setEarlierPrompt} canGenerate={canGenerate && !submitting}
             onSubmit={onSubmitJob} setError={setError} onSave={savePrompt}/>
           {latestStill && <div className="space-y-1 rounded-lg bg-neutral-900 p-2">
-            <p className="text-[11px] text-violet-200">{latestStill.status === 'generating' ? 'Creating earlier image…' : latestStill.error || 'Earlier image · Library'}</p>
+            <p className="text-[11px] text-violet-200">{latestStill.status === 'generating' ? ui('Creating earlier image…') : latestStill.error || ui('Earlier image · Library')}</p>
             {jobAsset(latestStill) && <button type="button" className="block w-full" onClick={() => setPreviewJob(latestStill)}>
-              <img alt="Generated earlier still" src={jobAsset(latestStill).url} className="h-24 w-full rounded object-contain"/></button>}
+              <img alt={ui('Generated earlier still')} src={jobAsset(latestStill).url} className="h-24 w-full rounded object-contain"/></button>}
             {resultActions(latestStill)}
           </div>}
         </>}
@@ -885,60 +886,60 @@ export function TimelineGeneratePanel({
         <SceneRulesCard rules={activeSceneRules} onChange={updateSceneRules} compact />
       )}
 
-      {!side&&onContinuity&&sequence.clips.length>0&&<button type="button" onClick={onContinuity} className="min-h-9 rounded-md border border-teal-700 bg-teal-950 px-2 py-1 font-semibold text-teal-100">Continue Shot / Fit the Gap · Bundle</button>}
+      {!side&&onContinuity&&sequence.clips.length>0&&<button type="button" onClick={onContinuity} className="min-h-9 rounded-md border border-teal-700 bg-teal-950 px-2 py-1 font-semibold text-teal-100">{ui('Continue Shot / Fit the Gap · Bundle')}</button>}
       {/* FILL GAP (START + END FRAME) CONTEXT */}
       {mode === 'fill-gap' && (
         <div data-testid="ai-gen-fill-gap-box" className="space-y-2 rounded-lg border border-violet-500/35 bg-neutral-950/70 p-2">
           <div className="flex items-center justify-between gap-1">
             <span className="text-[11px] font-medium text-violet-200">
               {gapResolved.gap
-                ? `Gap · ${timelineTimecode(gapResolved.gap.start, sequence.fps)} → ${timelineTimecode(gapResolved.gap.end, sequence.fps)} (${gapResolved.gap.duration.toFixed(2)}s)`
-                : 'Start → End Frame Bridge'}
+                ? ui('Gap · {0} → {1} ({2}s)', timelineTimecode(gapResolved.gap.start, sequence.fps), timelineTimecode(gapResolved.gap.end, sequence.fps), gapResolved.gap.duration.toFixed(2))
+                : ui('Start → End Frame Bridge')}
             </span>
             {selectedGap && onClearGap && (
-              <button type="button" onClick={onClearGap} className="text-[10px] text-neutral-400 hover:text-white">Clear</button>
+              <button type="button" onClick={onClearGap} className="text-[10px] text-neutral-400 hover:text-white">{ui('Clear')}</button>
             )}
           </div>
-          <p className="text-[11px] text-neutral-400">Click an edited V1 frame to inspect it. A video fitted between both clips will be checked at both cuts.</p>
+          <p className="text-[11px] text-neutral-400">{ui('Click an edited V1 frame to inspect it. A video fitted between both clips will be checked at both cuts.')}</p>
           <div className="grid grid-cols-2 gap-1.5">
             {/* Start Frame (Last frame of opening clip) */}
             <div className="space-y-1 rounded border border-neutral-800 bg-neutral-900/60 p-1.5">
               <div className="flex items-center justify-between gap-1">
-                <span className="text-[10px] font-semibold text-emerald-300">Start Frame</span>
+                <span className="text-[10px] font-semibold text-emerald-300">{ui('Start Frame')}</span>
                 <div className="flex gap-0.5">
-                  <button type="button" title="Capture start frame" className="rounded border border-neutral-700 px-1 py-0.5 text-[9px] text-neutral-300 hover:bg-neutral-800" disabled={!startResolved || capturing} onClick={() => void captureResolvedFrame(startResolved, 'start')}>Cap</button>
-                  <button type="button" title="Pick start frame from Library" className="rounded border border-neutral-700 px-1 py-0.5 text-[9px] text-neutral-300 hover:bg-neutral-800" onClick={() => setPickerOpen('start-frame')}>Lib</button>
+                  <button type="button" title={ui('Capture start frame')} className="rounded border border-neutral-700 px-1 py-0.5 text-[9px] text-neutral-300 hover:bg-neutral-800" disabled={!startResolved || capturing} onClick={() => void captureResolvedFrame(startResolved, 'start')}>{ui('Cap')}</button>
+                  <button type="button" title={ui('Pick start frame from Library')} className="rounded border border-neutral-700 px-1 py-0.5 text-[9px] text-neutral-300 hover:bg-neutral-800" onClick={() => setPickerOpen('start-frame')}>{ui('Lib')}</button>
                 </div>
               </div>
               {capturedStart ? (
                 <div className="relative overflow-hidden rounded border border-emerald-500/40 bg-black">
-                  <img src={capturedStart.previewUrl} alt="Captured start frame" className="h-16 w-full object-contain" />
+                  <img src={capturedStart.previewUrl} alt={ui('Captured start frame')} className="h-16 w-full object-contain" />
                   <button type="button" onClick={() => setCapturedStart(null)} className="absolute right-0.5 top-0.5 rounded bg-black/80 px-1 text-[9px] text-neutral-300 hover:text-white">×</button>
                 </div>
               ) : startResolved ? (
                 <div className="overflow-hidden rounded border border-neutral-800 bg-black">
                   {viewFrame(startImage,'Start frame')}
                   {fullFrame(startImage,'Start frame')}
-                  <div className="truncate bg-neutral-900/90 px-1 py-0.5 text-[9px] text-neutral-400">Tail · {startResolved.sourceTime.toFixed(2)}s</div>
+                  <div className="truncate bg-neutral-900/90 px-1 py-0.5 text-[9px] text-neutral-400">{ui('Tail ·')} {startResolved.sourceTime.toFixed(2)}{ui('s')}</div>
                 </div>
               ) : (
-                <p className="flex h-16 items-center justify-center rounded border border-dashed border-neutral-800 p-1 text-center text-[9px] text-neutral-500">No preceding clip</p>
+                <p className="flex h-16 items-center justify-center rounded border border-dashed border-neutral-800 p-1 text-center text-[9px] text-neutral-500">{ui('No preceding clip')}</p>
               )}
             </div>
 
             {/* End Frame (Optional — First frame of following clip, or omit for open-ended continuation) */}
             <div className="space-y-1 rounded border border-neutral-800 bg-neutral-900/60 p-1.5">
               <div className="flex items-center justify-between gap-1">
-                <span className="text-[10px] font-semibold text-sky-300">End <span className="font-normal text-neutral-400">(opt)</span></span>
+                <span className="text-[10px] font-semibold text-sky-300">{ui('End')} <span className="font-normal text-neutral-400">{ui('(opt)')}</span></span>
                 <div className="flex gap-0.5">
-                  <button type="button" title="Capture end frame" className="rounded border border-neutral-700 px-1 py-0.5 text-[9px] text-neutral-300 hover:bg-neutral-800" disabled={!endResolved || capturing} onClick={() => { setSkipEndFrame(false); void captureResolvedFrame(endResolved, 'end'); }}>Cap</button>
-                  <button type="button" title="Pick end frame from Library" className="rounded border border-neutral-700 px-1 py-0.5 text-[9px] text-neutral-300 hover:bg-neutral-800" onClick={() => { setSkipEndFrame(false); setPickerOpen('end-frame'); }}>Lib</button>
+                  <button type="button" title={ui('Capture end frame')} className="rounded border border-neutral-700 px-1 py-0.5 text-[9px] text-neutral-300 hover:bg-neutral-800" disabled={!endResolved || capturing} onClick={() => { setSkipEndFrame(false); void captureResolvedFrame(endResolved, 'end'); }}>{ui('Cap')}</button>
+                  <button type="button" title={ui('Pick end frame from Library')} className="rounded border border-neutral-700 px-1 py-0.5 text-[9px] text-neutral-300 hover:bg-neutral-800" onClick={() => { setSkipEndFrame(false); setPickerOpen('end-frame'); }}>{ui('Lib')}</button>
                 </div>
               </div>
               {capturedEnd ? (
                 <div className="relative overflow-hidden rounded border border-sky-500/40 bg-black">
-                  <img src={capturedEnd.previewUrl} alt="Captured end frame" className="h-16 w-full object-contain" />
-                  <button type="button" title="Remove end frame" onClick={() => { setCapturedEnd(null); setSkipEndFrame(true); }} className="absolute right-0.5 top-0.5 rounded bg-black/80 px-1 text-[9px] text-neutral-300 hover:text-white">×</button>
+                  <img src={capturedEnd.previewUrl} alt={ui('Captured end frame')} className="h-16 w-full object-contain" />
+                  <button type="button" title={ui('Remove end frame')} onClick={() => { setCapturedEnd(null); setSkipEndFrame(true); }} className="absolute right-0.5 top-0.5 rounded bg-black/80 px-1 text-[9px] text-neutral-300 hover:text-white">×</button>
                 </div>
               ) : effectiveEndResolved ? (
                 <div className="relative overflow-hidden rounded border border-neutral-800 bg-black">
@@ -947,24 +948,24 @@ export function TimelineGeneratePanel({
                   <button
                     type="button"
                     data-testid="skip-end-frame-btn"
-                    title="Skip end frame (generate from Start Frame only)"
+                    title={ui('Skip end frame (generate from Start Frame only)')}
                     onClick={() => setSkipEndFrame(true)}
                     className="absolute right-0.5 top-0.5 rounded bg-black/80 px-1 text-[9px] text-neutral-300 hover:text-white"
                   >
-                    Skip
+                    {ui('Skip')}
                   </button>
-                  <div className="truncate bg-neutral-900/90 px-1 py-0.5 text-[9px] text-neutral-400">Head · {effectiveEndResolved.sourceTime.toFixed(2)}s</div>
+                  <div className="truncate bg-neutral-900/90 px-1 py-0.5 text-[9px] text-neutral-400">{ui('Head ·')} {effectiveEndResolved.sourceTime.toFixed(2)}{ui('s')}</div>
                 </div>
               ) : skipEndFrame && endResolved ? (
                 <div className="flex h-16 flex-col items-center justify-center gap-1 rounded border border-dashed border-teal-500/40 bg-teal-950/20 p-1 text-center text-[9px] text-teal-200">
-                  <span>Start-frame only</span>
+                  <span>{ui('Start-frame only')}</span>
                   <button type="button" onClick={() => setSkipEndFrame(false)} className="rounded border border-teal-500/40 px-1.5 py-0.5 text-[9px] text-teal-100 hover:bg-teal-500/20">
-                    Restore End
+                    {ui('Restore End')}
                   </button>
                 </div>
               ) : (
                 <p className="flex h-16 items-center justify-center rounded border border-dashed border-teal-500/35 bg-teal-950/15 p-1 text-center text-[9px] text-teal-200/90">
-                  {gapResolved.gap?'End frame unavailable · Choose an image':'No End Frame · Continue from Start ✓'}
+                  {gapResolved.gap?ui('End frame unavailable · Choose an image'):ui('No End Frame · Continue from Start ✓')}
                 </p>
               )}
             </div>
@@ -972,8 +973,8 @@ export function TimelineGeneratePanel({
           {!gapResolved.gap && (
             <p className="text-[10px] text-neutral-400">
               {hasEndFrame
-                ? 'Start → End bridge ready. Click Skip on End Frame to continue freely from Start Frame only.'
-                : 'Ready to continue/extend from the last frame (no End Frame needed). Drag a trailing clip right anytime to create a gap with an End Frame.'}
+                ? ui('Start → End bridge ready. Click Skip on End Frame to continue freely from Start Frame only.')
+                : ui('Ready to continue/extend from the last frame (no End Frame needed). Drag a trailing clip right anytime to create a gap with an End Frame.')}
             </p>
           )}
         </div>
@@ -983,24 +984,24 @@ export function TimelineGeneratePanel({
       {mode === 'start-frame' && (
         <div data-testid="ai-gen-start-frame-box" className="space-y-2 rounded-lg border border-neutral-800 bg-neutral-950/60 p-2">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium text-neutral-300">Start frame before playhead</span>
+            <span className="text-[11px] font-medium text-neutral-300">{ui('Start frame before playhead')}</span>
             <div className="flex gap-1">
               <button type="button" className="rounded border border-neutral-700 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:bg-neutral-800" disabled={!startResolved || capturing} onClick={() => void captureFrameAt(anchorTime, 'before', 'start')}>
-                <RefreshCw size={10} className="inline mr-0.5" />Capture
+                <RefreshCw size={10} className="inline mr-0.5" />{ui('Capture')}
               </button>
               <button type="button" className="rounded border border-neutral-700 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:bg-neutral-800" onClick={() => setPickerOpen('start-frame')}>
-                Library
+                {ui('Library')}
               </button>
             </div>
           </div>
 
           {capturedStart ? (
             <div className="relative overflow-hidden rounded border border-violet-500/40 bg-black">
-              <img src={capturedStart.previewUrl} alt="Captured start frame" className="h-24 w-full object-contain" />
+              <img src={capturedStart.previewUrl} alt={ui('Captured start frame')} className="h-24 w-full object-contain" />
               <div className="flex items-center justify-between gap-1 bg-neutral-900/90 px-2 py-1 text-[10px] text-neutral-300">
                 <span className="truncate">{capturedStart.label}</span>
                 {capturedStart.width && capturedStart.height && <span className="shrink-0 font-mono text-[9px] text-violet-300">{capturedStart.width}×{capturedStart.height}</span>}
-                <button type="button" onClick={() => setCapturedStart(null)} className="shrink-0 text-neutral-400 hover:text-white">Reset</button>
+                <button type="button" onClick={() => setCapturedStart(null)} className="shrink-0 text-neutral-400 hover:text-white">{ui('Reset')}</button>
               </div>
             </div>
           ) : startResolved ? (
@@ -1018,19 +1019,19 @@ export function TimelineGeneratePanel({
               )}
               <div className="flex items-center justify-between bg-neutral-900/90 px-2 py-1 text-[10px] text-neutral-300">
                 <span className="truncate">{startResolved.label}</span>
-                <span className="font-mono text-neutral-400">{startResolved.sourceTime.toFixed(2)}s</span>
+                <span className="font-mono text-neutral-400">{startResolved.sourceTime.toFixed(2)}{ui('s')}</span>
               </div>
             </div>
           ) : (
             <p className="rounded border border-dashed border-neutral-800 p-2 text-center text-[11px] text-neutral-500">
-              No clip on timeline yet — add media or pick from Library.
+              {ui('No clip on timeline yet — add media or pick from Library.')}
             </p>
           )}
 
           <button type="button" className={btn + ' w-full'} onClick={() => {
             if (capturedStart) setPair(old => ({ ...old, start: capturedStart }));
             setMode('start-end');
-          }}>Add end frame → Start + End</button>
+          }}>{ui('Add end frame → Start + End')}</button>
         </div>
       )}
 
@@ -1038,16 +1039,16 @@ export function TimelineGeneratePanel({
       {(mode === 'ref-images' || mode === 'mixed') && (
         <div data-testid="ai-gen-ref-images-box" className="space-y-2 rounded-lg border border-neutral-800 bg-neutral-950/60 p-2">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium text-neutral-300">Reference images ({refImages.length})</span>
+            <span className="text-[11px] font-medium text-neutral-300">{ui('Reference images (')}{refImages.length})</span>
             <div className="flex gap-1">
               <button type="button" disabled={capturing || !sequence.clips.length} onClick={() => void captureFrameAt(playhead, 'before', 'ref')} className="rounded border border-violet-500/40 bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-200 hover:bg-violet-500/25 disabled:opacity-40">
-                <Camera size={10} className="inline mr-0.5" />+ Capture
+                <Camera size={10} className="inline mr-0.5" />{ui('+ Capture')}
               </button>
-              <button type="button" disabled={capturing || !sequence.clips.length} onClick={() => void runAutoPick()} className="rounded border border-neutral-700 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:bg-neutral-800 disabled:opacity-40" title="Auto-pick frames from previous clips">
-                <Wand2 size={10} className="inline mr-0.5" />Auto Pick
+              <button type="button" disabled={capturing || !sequence.clips.length} onClick={() => void runAutoPick()} className="rounded border border-neutral-700 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:bg-neutral-800 disabled:opacity-40" title={ui('Auto-pick frames from previous clips')}>
+                <Wand2 size={10} className="inline mr-0.5" />{ui('Auto Pick')}
               </button>
               <button type="button" onClick={() => setPickerOpen('ref-image')} className="rounded border border-neutral-700 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:bg-neutral-800">
-                <ImagePlus size={10} className="inline mr-0.5" />Lib
+                <ImagePlus size={10} className="inline mr-0.5" />{ui('Lib')}
               </button>
             </div>
           </div>
@@ -1059,7 +1060,7 @@ export function TimelineGeneratePanel({
                   <img src={img.previewUrl} alt={img.label} className="h-14 w-full object-cover" />
                   <span className="absolute left-0.5 top-0.5 rounded bg-black/75 px-1 font-mono text-[9px] text-violet-200">#{i + 1}</span>
                   {img.width && img.height && <span className="absolute bottom-0.5 left-0.5 rounded bg-black/75 px-1 font-mono text-[8px] text-neutral-200">{img.width}×{img.height}</span>}
-                  <button type="button" aria-label={`Remove reference image ${i + 1}`} onClick={() => setRefImages(old => old.filter(x => x.id !== img.id))} className="absolute right-0.5 top-0.5 rounded bg-black/75 p-0.5 text-neutral-300 hover:text-red-300">
+                  <button type="button" aria-label={ui('Remove reference image {0}', i + 1)} onClick={() => setRefImages(old => old.filter(x => x.id !== img.id))} className="absolute right-0.5 top-0.5 rounded bg-black/75 p-0.5 text-neutral-300 hover:text-red-300">
                     <X size={10} />
                   </button>
                 </div>
@@ -1067,7 +1068,7 @@ export function TimelineGeneratePanel({
             </div>
           ) : (
             <p className="rounded border border-dashed border-neutral-800 p-2 text-center text-[10px] text-neutral-500">
-              Scrub timeline and click + Capture or Auto Pick.
+              {ui('Scrub timeline and click + Capture or Auto Pick.')}
             </p>
           )}
         </div>
@@ -1076,7 +1077,7 @@ export function TimelineGeneratePanel({
       {/* REFERENCE VIDEOS CONTEXT */}
       {(mode === 'ref-videos' || mode === 'mixed') && (
         <div data-testid="ai-gen-ref-videos-box" className="space-y-1.5 rounded-lg border border-neutral-800 bg-neutral-950/60 p-2">
-          <span className="block text-[11px] font-medium text-neutral-300">Timeline video clips ({selectedVideos.length} selected)</span>
+          <span className="block text-[11px] font-medium text-neutral-300">{ui('Timeline video clips (')}{selectedVideos.length} {ui('selected)')}</span>
           {timelineVideos.length > 0 ? (
             <div className="max-h-28 space-y-1 overflow-y-auto">
               {timelineVideos.map(v => {
@@ -1091,29 +1092,29 @@ export function TimelineGeneratePanel({
                   >
                     <span className="flex min-w-0 items-center gap-1.5 truncate"><Film size={11} className="shrink-0" /><span className="truncate">{v.name}</span></span>
                     <span className="flex shrink-0 items-center gap-1 font-mono text-[10px]">
-                      {v.duration.toFixed(1)}s{picked && <Check size={11} className="text-violet-300" />}
+                      {v.duration.toFixed(1)}{ui('s')}{picked && <Check size={11} className="text-violet-300" />}
                     </span>
                   </button>
                 );
               })}
             </div>
           ) : (
-            <p className="text-[10px] text-neutral-500">No video clips on timeline yet.</p>
+            <p className="text-[10px] text-neutral-500">{ui('No video clips on timeline yet.')}</p>
           )}
         </div>
       )}
 
       {/* MODEL, PROMPT & PARAMS */}
       <label className="block space-y-1">
-        <span className="text-[11px] font-medium text-neutral-400">Model</span>
-        <select aria-label="AI generation model" className={`${field} w-full`} value={model?.logicalId || ''} onChange={e => setModelId(e.target.value)}>
+        <span className="text-[11px] font-medium text-neutral-400">{ui('Model')}</span>
+        <select aria-label={ui('AI generation model')} className={`${field} w-full`} value={model?.logicalId || ''} onChange={e => setModelId(e.target.value)}>
           {models.map(m => <option key={m.logicalId} value={m.logicalId}>{m.name}</option>)}
         </select>
       </label>
 
       {!pairMode && model && usesNamedRefTags(model) && (refImages.length > 0 || selectedVideos.length > 0) && (
         <div className="flex flex-wrap items-center gap-1">
-          <span className="text-[10px] text-neutral-400">Insert tag:</span>
+          <span className="text-[10px] text-neutral-400">{ui('Insert tag:')}</span>
           {refImages.map((_, i) => (
             <button key={`img-${i}`} type="button" onClick={() => setPrompt(p => `${p}${p && !p.endsWith(' ') ? ' ' : ''}@Image${i + 1} `)} className="rounded border border-violet-500/40 bg-violet-500/15 px-1.5 py-0.5 font-mono text-[10px] text-violet-200 hover:bg-violet-500/25">
               @Image{i + 1}
@@ -1136,8 +1137,8 @@ export function TimelineGeneratePanel({
             aria-expanded={showModelParams}
             className="flex w-full items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-neutral-300 hover:text-white"
           >
-            <span>{showModelParams ? '▾' : '▸'} Model Parameters ({extraModelParams.length})</span>
-            <span className="font-normal normal-case text-neutral-500">Same as Video Gen</span>
+            <span>{showModelParams ? '▾' : '▸'} {ui('Model Parameters (')}{extraModelParams.length})</span>
+            <span className="font-normal normal-case text-neutral-500">{ui('Same as Video Gen')}</span>
           </button>
           {showModelParams && (
             <div className="space-y-2 pt-1">
@@ -1168,7 +1169,7 @@ export function TimelineGeneratePanel({
                         }}
                       >
                         {p.options.map((o) => (
-                          <option key={String(o.value)} value={String(o.value)}>{o.label}</option>
+                          <option key={String(o.value)} value={String(o.value)}>{ui(o.label)}</option>
                         ))}
                       </select>
                     </label>
@@ -1212,7 +1213,7 @@ export function TimelineGeneratePanel({
       <div className="space-y-1.5 rounded-lg border border-neutral-800 bg-neutral-950/60 p-2">
         <div className="flex items-center justify-between gap-1.5">
           <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
-            <Camera size={11} className="text-violet-300" /> Cinema Presets
+            <Camera size={11} className="text-violet-300" /> {ui('Cinema Presets')}
           </span>
           <div className="flex items-center gap-1">
             {cinemaBadges.length > 0 && (
@@ -1221,7 +1222,7 @@ export function TimelineGeneratePanel({
                 onClick={() => { setCinemaSettings({}); setPromptOverride(null); }}
                 className="rounded border border-neutral-700 px-1.5 py-0.5 text-[10px] text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
               >
-                Clear
+                {ui('Clear')}
               </button>
             )}
             <button
@@ -1229,7 +1230,7 @@ export function TimelineGeneratePanel({
               onClick={() => setCinemaPickerOpen(true)}
               className="rounded border border-violet-500/40 bg-violet-500/15 px-2 py-0.5 text-[10px] font-medium text-violet-200 hover:bg-violet-500/25"
             >
-              {cinemaBadges.length ? 'Edit Lens / Lighting' : '+ Lens / Camera / Lighting'}
+              {cinemaBadges.length ? ui('Edit Lens / Lighting') : ui('+ Lens / Camera / Lighting')}
             </button>
           </div>
         </div>
@@ -1237,46 +1238,46 @@ export function TimelineGeneratePanel({
           <div className="flex flex-wrap gap-1">
             {cinemaBadges.map((b) => (
               <span key={b.key} className="rounded-md border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 text-[10px] text-violet-200">
-                {b.label}
+                {ui(b.label)}
               </span>
             ))}
           </div>
         ) : (
-          <p className="text-[10px] text-neutral-500">Optional: add lens, framing, camera move &amp; lighting into the final prompt.</p>
+          <p className="text-[10px] text-neutral-500">{ui('Optional: add lens, framing, camera move & lighting into the final prompt.')}</p>
         )}
       </div>
 
       {/* PROMPT + AI ENHANCER */}
       <div className="space-y-1.5">
         <div className="flex flex-wrap items-center justify-between gap-1">
-          <span className="text-[11px] font-medium text-neutral-400">Prompt</span>
+          <span className="text-[11px] font-medium text-neutral-400">{ui('Prompt')}</span>
           <div className="flex items-center gap-1">
             <select
-              aria-label="Prompt enhancer engine"
+              aria-label={ui('Prompt enhancer engine')}
               value={enhanceEngine ?? ''}
               onChange={(e) => setEnhanceEngine(e.target.value as 'kie-deepseek' | 'kie-gemini' | 'local')}
               className="rounded border border-neutral-700 bg-neutral-950 px-1.5 py-0.5 text-[10px] text-neutral-300"
             >
-              {!enhanceEngine && <option value="">Use Settings</option>}
+              {!enhanceEngine && <option value="">{ui('Use Settings')}</option>}
               <option value="kie-deepseek">DeepSeek</option>
               <option value="kie-gemini">Gemini Flash</option>
-              <option value="local">Local LLM</option>
+              <option value="local">{ui('Local LLM')}</option>
             </select>
             <button
               type="button"
               disabled={enhancing || !effectivePrompt}
               onClick={() => void runEnhancePrompt()}
               className="inline-flex items-center gap-1 rounded border border-violet-500/50 bg-violet-500/15 px-2 py-0.5 text-[10px] font-medium text-violet-200 hover:bg-violet-500/25 disabled:opacity-40"
-              title="Enhance prompt with cinematic detail while preserving @Image/@Video tags"
+              title={ui('Enhance prompt with cinematic detail while preserving @Image/@Video tags')}
             >
               <Wand2 size={10} />
-              {enhancing ? 'Enhancing…' : 'Enhance'}
+              {enhancing ? ui('Enhancing…') : ui('Enhance')}
             </button>
           </div>
         </div>
         {mode === 'before' ? <>
-          <p className="text-[11px] font-medium text-violet-200">Video motion · earlier still → anchor</p>
-          {capturedStart && <FramePromptButton projectId={projectId} intent="bridge" label="Draft motion from still"
+          <p className="text-[11px] font-medium text-violet-200">{ui('Video motion · earlier still → anchor')}</p>
+          {capturedStart && <FramePromptButton projectId={projectId} intent="bridge" label={ui('Draft motion from still')}
             engine={enhanceEngine} direction={prompt} onApply={usePrompt} onSave={savePrompt} applyLabel="Use for video"
             getSource={()=>({image:capturedStart.previewUrl,context:('The current shot is the destination. Move forward into its opening frame.\\n'+getContext()).slice(0,maxFrameContext)})}/>}
         </> :
@@ -1285,10 +1286,10 @@ export function TimelineGeneratePanel({
             disabled={pairMode ? !pair.start : (mode === 'after' || mode === 'fill-gap') && !capturedStart && !startImage.url}
             getSource={framePromptSource} onSave={savePrompt} onApply={usePrompt} applyLabel="Use prompt"/>}
         <textarea ref={motionField}
-          aria-label="Timeline generation prompt"
+          aria-label={ui('Timeline generation prompt')}
           rows={3}
           className={`${field} w-full resize-y`}
-          placeholder="Describe motion, camera angle, and what happens next at this cut..."
+          placeholder={ui('Describe motion, camera angle, and what happens next at this cut...')}
           value={prompt}
           onChange={(e) => { setPrompt(e.target.value); if (promptOverride !== null) setPromptOverride(null); }}
         />
@@ -1316,7 +1317,7 @@ export function TimelineGeneratePanel({
               aria-expanded={showFinalPrompt}
               className="text-[10px] font-semibold text-neutral-300 hover:text-white"
             >
-              {showFinalPrompt ? '▾' : '▸'} Final Prompt ({effectivePrompt.length} chars){promptOverride !== null ? ' · Enhanced/Edited' : cinemaBadges.length ? ' · +Technical' : ''}
+              {showFinalPrompt ? '▾' : '▸'} {ui('Final Prompt (')}{effectivePrompt.length} {ui('chars)')}{promptOverride !== null ? ' ' + ui('· Enhanced/Edited') : cinemaBadges.length ? ' ' + ui('· +Technical') : ''}
             </button>
             {promptOverride !== null && (
               <button
@@ -1324,17 +1325,17 @@ export function TimelineGeneratePanel({
                 onClick={() => { setPromptOverride(null); setEnhanceNotice(null); }}
                 className="text-[10px] text-amber-300 hover:text-amber-200"
               >
-                Reset to auto
+                {ui('Reset to auto')}
               </button>
             )}
           </div>
           {showFinalPrompt && (
             <textarea
-              aria-label="Final compiled prompt"
+              aria-label={ui('Final compiled prompt')}
               rows={4}
               value={promptOverride ?? compiledFinalPrompt}
               onChange={(e) => setPromptOverride(e.target.value)}
-              placeholder="Final prompt sent to the model (combines your prompt + Cinema Presets)..."
+              placeholder={ui('Final prompt sent to the model (combines your prompt + Cinema Presets)...')}
               className={`${field} mt-1.5 w-full resize-y font-mono text-[11px] text-violet-100`}
             />
           )}
@@ -1364,10 +1365,10 @@ export function TimelineGeneratePanel({
       <div className="grid grid-cols-2 gap-2">
         {durParam && (
           <label className="space-y-1">
-            <span className="text-[10px] text-neutral-400">Duration (s)</span>
+            <span className="text-[10px] text-neutral-400">{ui('Duration (s)')}</span>
             {durParam.options?.length ? (
               <select
-                aria-label="Duration"
+                aria-label={ui('Duration')}
                 className={`${field} w-full`}
                 value={duration}
                 onChange={e => {
@@ -1377,11 +1378,11 @@ export function TimelineGeneratePanel({
                   if (Number.isFinite(n) && n > 0) onDurationSecChange?.(n);
                 }}
               >
-                {durParam.options.map(o => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}
+                {durParam.options.map(o => <option key={String(o.value)} value={String(o.value)}>{ui(o.label)}</option>)}
               </select>
             ) : (
               <input
-                aria-label="Duration"
+                aria-label={ui('Duration')}
                 type="number"
                 className={`${field} w-full`}
                 min={Math.max(1, durParam.min ?? 2)}
@@ -1399,34 +1400,34 @@ export function TimelineGeneratePanel({
         )}
         {resOptions.length > 0 && (
           <label className="space-y-1">
-            <span className="text-[10px] text-neutral-400">Resolution</span>
-            <select aria-label="Resolution" className={`${field} w-full`} value={resolution} onChange={e => {setPreferredResolution(e.target.value);rememberVideoResolution(e.target.value);}}>
-              {resOptions.map(o => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}
+            <span className="text-[10px] text-neutral-400">{ui('Resolution')}</span>
+            <select aria-label={ui('Resolution')} className={`${field} w-full`} value={resolution} onChange={e => {setPreferredResolution(e.target.value);rememberVideoResolution(e.target.value);}}>
+              {resOptions.map(o => <option key={String(o.value)} value={String(o.value)}>{ui(o.label)}</option>)}
             </select>
             {preferredResolution && preferredResolution.toLowerCase()!==resolution.toLowerCase() &&
-              <span className="block text-[10px] text-amber-200">{preferredResolution} unavailable on this model. Using {resolution}.</span>}
+              <span className="block text-[10px] text-amber-200">{preferredResolution} {ui('unavailable on this model. Using')} {resolution}.</span>}
           </label>
         )}
       </div>
 
       {ratioParam&&ratioChoice&&<label className="block space-y-1 text-xs text-neutral-300">
-        <span>Generation aspect ratio</span>
+        <span>{ui('Generation aspect ratio')}</span>
         <select className={field+' w-full'} value={extraParams[ratioParam.key]===undefined?'__project':String(extraParams[ratioParam.key])} onChange={e=>setExtraParams(prev=>{
           const next={...prev};if(e.target.value==='__project')delete next[ratioParam.key];else next[ratioParam.key]=e.target.value;return next;
         })}>
-          <option value="__project">Match project · {String(ratioChoice.value)}</option>
-          {ratioParam.options?.map(o=><option key={String(o.value)} value={String(o.value)}>{o.label||String(o.value)}</option>)}
+          <option value="__project">{ui('Match project ·')} {String(ratioChoice.value)}</option>
+          {ratioParam.options?.map(o=><option key={String(o.value)} value={String(o.value)}>{o.label?ui(o.label):String(o.value)}</option>)}
         </select>
-        {!ratioChoice.matchesProject&&<span className="block text-[10px] text-amber-200">Project {projectRatioLabel(sequence.ratio)} · Model {String(ratioChoice.value)||'default'}. Generated footage will be fitted to the project.</span>}
+        {!ratioChoice.matchesProject&&<span className="block text-[10px] text-amber-200">{ui('Project')} {projectRatioLabel(sequence.ratio)} {ui('· Model')} {String(ratioChoice.value)||ui('default')}{ui('. Generated footage will be fitted to the project.')}</span>}
       </label>}
       {model && supportsAudioToggle(model) && (
         <div className="flex items-center justify-between text-[11px] text-neutral-300">
-          <span>Generate audio</span>
-          <ToggleSwitch label="Generate audio" checked={audioEnabled} onChange={setAudioEnabled} />
+          <span>{ui('Generate audio')}</span>
+          <ToggleSwitch label={ui('Generate audio')} checked={audioEnabled} onChange={setAudioEnabled} />
         </div>
       )}
 
-      {error && <p role="alert" className="rounded bg-red-500/10 p-1.5 text-[11px] text-red-300">{error}</p>}
+      {error && <p role="alert" className="rounded bg-red-500/10 p-1.5 text-[11px] text-red-300">{ui(error)}</p>}
 
       {previewApiPayload && (
         <div className="space-y-1 rounded-lg border border-neutral-800 bg-neutral-950/70 p-2">
@@ -1436,8 +1437,8 @@ export function TimelineGeneratePanel({
             onClick={() => setShowPayloadJson(v => !v)}
             className="flex w-full items-center justify-between text-[10px] font-medium text-neutral-300 hover:text-white"
           >
-            <span>Inspect Exact API Payload (JSON)</span>
-            <span className="font-mono text-[9px] text-violet-300">{showPayloadJson ? 'Hide' : 'Show'}</span>
+            <span>{ui('Inspect Exact API Payload (JSON)')}</span>
+            <span className="font-mono text-[9px] text-violet-300">{showPayloadJson ? ui('Hide') : ui('Show')}</span>
           </button>
           {showPayloadJson && (
             <pre
@@ -1459,28 +1460,28 @@ export function TimelineGeneratePanel({
       >
         <Sparkles size={13} />
         {submitting
-          ? 'Submitting…'
+          ? ui('Submitting…')
           : capturing
-            ? 'Capturing frame…'
-            : side ? (side === 'before' ? 'Generate Before video' : 'Generate After video')
-            : pairMode ? 'Generate Start + End · ' + targetTrack + ' at ' + timelineTimecode(anchorTime, sequence.fps)
+            ? ui('Capturing frame…')
+            : side ? (side === 'before' ? ui('Generate Before video') : ui('Generate After video'))
+            : pairMode ? ui('Generate Start + End ·') + ' ' + targetTrack + ' ' + ui('at') + ' ' + timelineTimecode(anchorTime, sequence.fps)
             : mode === 'fill-gap'
               ? hasEndFrame
-                ? `Fill Gap (Start → End) at ${timelineTimecode(gapResolved.gapStart, sequence.fps)}`
-                : `Continue from Last Frame at ${timelineTimecode(gapResolved.gapStart, sequence.fps)}`
-              : `Generate at ${timelineTimecode(anchorTime, sequence.fps)}`}
+                ? ui('Fill Gap (Start → End) at {0}', timelineTimecode(gapResolved.gapStart, sequence.fps))
+                : ui('Continue from Last Frame at {0}', timelineTimecode(gapResolved.gapStart, sequence.fps))
+              : ui('Generate at {0}', timelineTimecode(anchorTime, sequence.fps))}
       </button>
 
       {previewCost && (
         <p className="text-center text-[10px] text-neutral-400">
-          {previewCost.credits != null ? `Estimated ~${previewCost.credits} credits` : 'Check Activity for final credit charge'}
+          {previewCost.credits != null ? ui('Estimated ~{0} credits', previewCost.credits) : ui('Check Activity for final credit charge')}
         </p>
       )}
 
       {/* JOB QUEUE */}
       {jobs.length > 0 && (
         <div className="space-y-1.5 border-t border-neutral-800 pt-2">
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">Timeline Generations ({jobs.length})</p>
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">{ui('Timeline Generations (')}{jobs.length})</p>
           {jobs.map(j => (
             <div key={j.requestId} data-testid="timeline-gen-job-card" className="space-y-1 rounded-lg border border-neutral-800 bg-neutral-950/80 p-2">
               <div className="flex items-center justify-between gap-1">
@@ -1491,24 +1492,24 @@ export function TimelineGeneratePanel({
                       : j.status === 'failed' ? 'bg-red-500/20 text-red-300'
                         : 'bg-amber-500/20 text-amber-200'
                 }`}>
-                  {j.status === 'generating' ? 'Generating…' : j.status === 'inserted' ? 'Inserted ✓' : j.status === 'ready' ? 'Ready' : 'Failed'}
+                  {j.status === 'generating' ? ui('Generating…') : j.status === 'inserted' ? ui('Inserted ✓') : j.status === 'ready' ? ui('Ready') : ui('Failed')}
                 </span>
               </div>
               <div className="flex items-center justify-between text-[10px] text-neutral-400">
-                <span>{j.adjacent ? (j.adjacent.side === 'before' ? 'Before' : 'After') : 'At'} {timelineTimecode(j.anchorTime, sequence.fps)} · {j.targetTrack}</span>
+                <span>{j.adjacent ? (j.adjacent.side === 'before' ? ui('Before') : ui('After')) : ui('At')} {timelineTimecode(j.anchorTime, sequence.fps)} · {j.targetTrack}</span>
                 <div className="flex items-center gap-1">
-                  <button type="button" onClick={() => onSeek(j.anchorTime)} className="hover:text-white"><Play size={10} className="inline mr-0.5" />Go</button>
+                  <button type="button" onClick={() => onSeek(j.anchorTime)} className="hover:text-white"><Play size={10} className="inline mr-0.5" />{ui('Go')}</button>
                   {!j.adjacent && !j.framePair && (j.status === 'ready' || j.status === 'inserted') && j.assetId && (
                     <>
                       <button type="button" onClick={() => onInsertJob(j.requestId, 'V1')} className="text-violet-300 hover:text-violet-200">+V1</button>
                       <button type="button" onClick={() => onInsertJob(j.requestId, 'V2')} className="text-indigo-300 hover:text-indigo-200">+V2</button>
                     </>
                   )}
-                  <button type="button" onClick={() => onDismissJob(j.requestId)} aria-label="Dismiss job" className="text-neutral-500 hover:text-white"><Plus className="rotate-45" size={11} /></button>
+                  <button type="button" onClick={() => onDismissJob(j.requestId)} aria-label={ui('Dismiss job')} className="text-neutral-500 hover:text-white"><Plus className="rotate-45" size={11} /></button>
                 </div>
               </div>
               {j.framePair && j.assetId && <div className="flex flex-wrap items-center gap-1">
-                <button type="button" className={btn} onClick={() => setPreviewJob(j)}>Preview</button>
+                <button type="button" className={btn} onClick={() => setPreviewJob(j)}>{ui('Preview')}</button>
                 {j.status === 'ready' && ['V1', 'V2', 'V3', 'V4', 'V5'].map(track => <button key={track}
                   type="button" className={btn + ' text-violet-200'} disabled={!!sequence.trackStates?.[track]?.locked}
                   onClick={() => onInsertJob(j.requestId, track)}>+{track}</button>)}
@@ -1530,7 +1531,7 @@ export function TimelineGeneratePanel({
       {pickerOpen && (
         <MediaSourcePicker
           projectId={projectId}
-          title={pickerOpen === 'start-frame' ? 'Pick start frame image' : pickerOpen === 'end-frame' ? 'Pick end frame image' : 'Add reference image'}
+          title={pickerOpen === 'start-frame' ? ui('Pick start frame image') : pickerOpen === 'end-frame' ? ui('Pick end frame image') : ui('Add reference image')}
           kind="image"
           onClose={() => setPickerOpen(false)}
           onChoose={url => {

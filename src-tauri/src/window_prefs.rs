@@ -42,6 +42,14 @@ pub struct WindowPrefs {
     size: Mutex<Size>,
 }
 
+// Only a locale tag belongs here. The UI catalog determines which tags it supports.
+fn valid_language(tag: &str) -> bool {
+    (2..=35).contains(&tag.len())
+        && tag.split('-').all(|part| {
+            (1..=8).contains(&part.len()) && part.bytes().all(|c| c.is_ascii_alphanumeric())
+        })
+}
+
 impl WindowPrefs {
     pub fn load(dir: &Path) -> Self {
         let size = fs::read(dir.join("window-size.json"))
@@ -81,10 +89,27 @@ impl WindowPrefs {
             .size
             .lock()
             .map_err(|_| io::Error::other("Unable to save window size"))?;
+        self.write("window-size.json", &serde_json::to_vec(&size)?)
+    }
+    pub fn language(&self) -> Option<String> {
+        fs::read_to_string(self.dir.join("interface-language.txt"))
+            .ok()
+            .filter(|tag| valid_language(tag))
+    }
+    pub fn save_language(&self, tag: &str) -> io::Result<()> {
+        if !valid_language(tag) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Invalid language",
+            ));
+        }
+        self.write("interface-language.txt", tag.as_bytes())
+    }
+    fn write(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
         fs::create_dir_all(&self.dir)?;
-        let file = self.dir.join("window-size.json");
+        let file = self.dir.join(name);
         let stage = file.with_extension(format!("{}.tmp", std::process::id()));
-        fs::write(&stage, serde_json::to_vec(&size)?)?;
+        fs::write(&stage, bytes)?;
         fs::rename(stage, file)
     }
 }
@@ -146,6 +171,21 @@ pub fn event(app: &AppHandle, event: &RunEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn language_survives_restart_and_is_independent_of_window_size() {
+        let dir = std::env::temp_dir().join(format!("mk-lang-{}", std::process::id()));
+        let prefs = WindowPrefs::load(&dir);
+        prefs.save_language("th").unwrap();
+        prefs.save().unwrap();
+        assert_eq!(WindowPrefs::load(&dir).language().as_deref(), Some("th"));
+        assert!(prefs.save_language("../other").is_err());
+        assert_eq!(prefs.language().as_deref(), Some("th"));
+        prefs.save_language("en-US").unwrap();
+        assert_eq!(WindowPrefs::load(&dir).language().as_deref(), Some("en-US"));
+        fs::write(dir.join("interface-language.txt"), b"\0oops").unwrap();
+        assert_eq!(prefs.language(), None);
+        fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn bounds_after_display_change() {
         let large = Size {

@@ -1,3 +1,4 @@
+import {ui,uiDate} from '../../i18n';
 import {SelectionToggle} from '../ToggleSwitch';
 import React, {useEffect,useState} from 'react';
 import {jsonRequest} from '../../generation/client';
@@ -43,7 +44,7 @@ export function KieCatalogUpdates() {
         try {localStorage.setItem(snapshotKey,JSON.stringify(current));} catch { /* Optional comparison across visits. */ }
       }
     } catch (error) {
-      setError(error instanceof Error ? error.message : 'Unable to check the Kie catalog.');
+      setError(error instanceof Error ? error.message : ui('Unable to check the Kie catalog.'));
     } finally {setLoading(false);}
   }
   useEffect(() => {void check();},[]);
@@ -83,38 +84,38 @@ export function KieCatalogUpdates() {
       'Implement or update model registry, workflow-specific UI, validation, adapter, billing estimator and mocked regression tests. Do not guess unsupported features or prices. Do not perform paid generation without approval.',
       'Run lint, complete test suite, production build, and diff checks. Update version and changelog; commit and push main only after tests pass. Report any unresolved API or live-generation limitations. Do not add LLM API keys or automatically execute external agents.'].join('\n'));
   };
-  return <section aria-label="Kie model updates" className="space-y-4 text-sm">
+  return <section aria-label={ui('Kie model updates')} className="space-y-4 text-sm">
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div><h3 className="font-semibold text-lg">Kie model updates</h3><p className="mt-1 text-xs text-neutral-400">Compare the live Kie media catalog with enabled Kai Media Studio endpoints. A catalog entry does not mean its API has been implemented or tested.</p></div>
-      <button type="button" className="rounded-lg bg-violet-600 px-3 py-2 text-sm disabled:opacity-50" disabled={loading} onClick={()=>void check(true)}>{loading?'Checking…':'Check now'}</button>
+      <div><h3 className="font-semibold text-lg">{ui('Kie model updates')}</h3><p className="mt-1 text-xs text-neutral-400">{ui('Compare the live Kie media catalog with enabled Kai Media Studio endpoints. A catalog entry does not mean its API has been implemented or tested.')}</p></div>
+      <button type="button" className="rounded-lg bg-violet-600 px-3 py-2 text-sm disabled:opacity-50" disabled={loading} onClick={()=>void check(true)}>{loading?ui('Checking…'):ui('Check now')}</button>
     </div>
-    <p role="status" className="text-xs text-neutral-400">{checkedAt?'Last successful check: '+new Date(checkedAt).toLocaleString():'No live check completed yet.'}</p>
-    {error&&<p role="alert" className="rounded-lg border border-red-500/40 p-3 text-red-300">{error} {catalog?'Showing last successful report.':'The local integrated list is still available.'}</p>}
-    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2" role="group" aria-label="Model update filters">
-      {filters.map(f=><button type="button" key={f.id} aria-pressed={filter===f.id} onClick={()=>{setFilter(f.id);setCopyStatus('');}} className={'rounded-lg border p-3 text-left '+(filter===f.id?'border-violet-400 bg-violet-500/10':'border-neutral-700 hover:border-neutral-500')}><span className="block text-xs text-neutral-300">{f.label}</span><span className="text-xl font-semibold tabular-nums">{!catalog&&f.id!=='integrated'?'—':f.rows.length}</span></button>)}
+    <p role="status" className="text-xs text-neutral-400">{checkedAt?ui('Last successful check:') + ' '+uiDate(checkedAt):ui('No live check completed yet.')}</p>
+    {error&&<p role="alert" className="rounded-lg border border-red-500/40 p-3 text-red-300">{ui(error)} {catalog?ui('Showing last successful report.'):ui('The local integrated list is still available.')}</p>}
+    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2" role="group" aria-label={ui('Model update filters')}>
+      {filters.map(f=><button type="button" key={f.id} aria-pressed={filter===f.id} onClick={()=>{setFilter(f.id);setCopyStatus('');}} className={'rounded-lg border p-3 text-left '+(filter===f.id?'border-violet-400 bg-violet-500/10':'border-neutral-700 hover:border-neutral-500')}><span className="block text-xs text-neutral-300">{ui(f.label)}</span><span className="text-xl font-semibold tabular-nums">{!catalog&&f.id!=='integrated'?'—':f.rows.length}</span></button>)}
     </div>
     <div className="flex flex-wrap gap-2">
-      <input className="min-w-40 flex-1 rounded-lg border border-neutral-700 bg-neutral-950 p-2" aria-label="Search catalog updates" placeholder="Search model name, endpoint, task…" value={query} onChange={e=>{setQuery(e.target.value);setCopyStatus('');}}/>
-      <button type="button" disabled={!rows.length} className="rounded-lg border border-neutral-700 px-3 py-2 disabled:opacity-50" onClick={()=>{if(!navigator.clipboard){setCopyStatus('Clipboard unavailable; select the report text instead.');return;}navigator.clipboard.writeText(report()).then(()=>setCopyStatus('Copied')).catch(()=>setCopyStatus('Could not copy; select the report text instead.'));}}>Copy report</button>
+      <input className="min-w-40 flex-1 rounded-lg border border-neutral-700 bg-neutral-950 p-2" aria-label={ui('Search catalog updates')} placeholder={ui('Search model name, endpoint, task…')} value={query} onChange={e=>{setQuery(e.target.value);setCopyStatus('');}}/>
+      <button type="button" disabled={!rows.length} className="rounded-lg border border-neutral-700 px-3 py-2 disabled:opacity-50" onClick={()=>{if(!navigator.clipboard){setCopyStatus('Clipboard unavailable; select the report text instead.');return;}navigator.clipboard.writeText(report()).then(()=>setCopyStatus('Copied')).catch(()=>setCopyStatus('Could not copy; select the report text instead.'));}}>{ui('Copy report')}</button>
     </div>
     <div className="flex flex-wrap items-center gap-2 text-xs">
-      <span className="mr-auto text-neutral-400">{selectedRows.filter(eligible).length} endpoints selected for integration / update</span>
-      <button type="button" className="rounded-lg border border-neutral-700 px-3 py-2" onClick={()=>setSelected(old=>[...new Set([...old,...rows.filter(eligible).map(m=>m.id)])])}>Select matching updates</button>
-      <button type="button" className="rounded-lg border border-neutral-700 px-3 py-2" onClick={()=>{setSelected([]);setIntegrationRequest('');}}>Clear selection</button>
-      <button type="button" disabled={!selectedRows.some(eligible)} className="rounded-lg bg-violet-600 px-3 py-2 disabled:opacity-40" onClick={prepare}>Prepare integration request</button>
+      <span className="mr-auto text-neutral-400">{selectedRows.filter(eligible).length} {ui('endpoints selected for integration / update')}</span>
+      <button type="button" className="rounded-lg border border-neutral-700 px-3 py-2" onClick={()=>setSelected(old=>[...new Set([...old,...rows.filter(eligible).map(m=>m.id)])])}>{ui('Select matching updates')}</button>
+      <button type="button" className="rounded-lg border border-neutral-700 px-3 py-2" onClick={()=>{setSelected([]);setIntegrationRequest('');}}>{ui('Clear selection')}</button>
+      <button type="button" disabled={!selectedRows.some(eligible)} className="rounded-lg bg-violet-600 px-3 py-2 disabled:opacity-40" onClick={prepare}>{ui('Prepare integration request')}</button>
     </div>
-    {integrationRequest&&<div className="space-y-2 rounded-lg border border-neutral-700 p-3"><h4 className="font-semibold">Development request for ChatGPT / Codex</h4><p className="text-xs text-neutral-400">Copy this request into your existing development session. No agent is started and no extra AI key or usage charge is required.</p><textarea aria-label="Integration request" readOnly rows={9} className="w-full rounded-lg bg-neutral-950 p-3 text-xs" value={integrationRequest}/><button type="button" className="rounded border border-neutral-700 px-3 py-2" onClick={()=>{if(!navigator.clipboard){setCopyStatus('Select and copy the request text.');return;}navigator.clipboard.writeText(integrationRequest).then(()=>setCopyStatus('Integration request copied')).catch(()=>setCopyStatus('Select and copy the request text.'));}}>Copy integration request</button></div>}
-    {copyStatus&&<p role="status" className="text-xs text-neutral-400">{copyStatus}</p>}
-    <div className="flex items-center justify-between"><h4 className="font-semibold">{active.label}</h4>{filter==='changed'&&!!result?.changed.length&&<button type="button" className="text-xs text-violet-300" onClick={()=>{try{localStorage.removeItem(changesKey);}catch{}setResult(old=>old?{...old,changed:[]}:old);}}>Mark changes reviewed</button>}<span className="text-xs text-neutral-400">{rows.length} endpoints</span></div>
+    {integrationRequest&&<div className="space-y-2 rounded-lg border border-neutral-700 p-3"><h4 className="font-semibold">{ui('Development request for ChatGPT / Codex')}</h4><p className="text-xs text-neutral-400">{ui('Copy this request into your existing development session. No agent is started and no extra AI key or usage charge is required.')}</p><textarea aria-label={ui('Integration request')} readOnly rows={9} className="w-full rounded-lg bg-neutral-950 p-3 text-xs" value={integrationRequest}/><button type="button" className="rounded border border-neutral-700 px-3 py-2" onClick={()=>{if(!navigator.clipboard){setCopyStatus('Select and copy the request text.');return;}navigator.clipboard.writeText(integrationRequest).then(()=>setCopyStatus('Integration request copied')).catch(()=>setCopyStatus('Select and copy the request text.'));}}>{ui('Copy integration request')}</button></div>}
+    {copyStatus&&<p role="status" className="text-xs text-neutral-400">{ui(copyStatus)}</p>}
+    <div className="flex items-center justify-between"><h4 className="font-semibold">{ui(active.label)}</h4>{filter==='changed'&&!!result?.changed.length&&<button type="button" className="text-xs text-violet-300" onClick={()=>{try{localStorage.removeItem(changesKey);}catch{}setResult(old=>old?{...old,changed:[]}:old);}}>{ui('Mark changes reviewed')}</button>}<span className="text-xs text-neutral-400">{rows.length} {ui('endpoints')}</span></div>
     <div className="divide-y divide-neutral-800 rounded-lg border border-neutral-800">
       {rows.map(m=><article key={m.id} className="flex items-center gap-2 px-3 py-1.5 text-xs">
-        {eligible(m)&&<SelectionToggle label={'Select '+m.id+' for integration'} checked={selected.includes(m.id)} onChange={next=>setSelected(old=>next?[...new Set([...old,m.id])]:old.filter(id=>id!==m.id))}/>}
+        {eligible(m)&&<SelectionToggle label={ui('Select') + ' '+m.id+' ' + ui('for integration')} checked={selected.includes(m.id)} onChange={next=>setSelected(old=>next?[...new Set([...old,m.id])]:old.filter(id=>id!==m.id))}/>}
         <div className={'min-w-0 flex-1 truncate '+(eligible(m)?'text-amber-300':'text-neutral-300')} title={[m.title,m.id,m.tasks.join(' · '),m.pricing].filter(Boolean).join(' | ')}>{m.title} <code className="opacity-75">· {m.id}</code></div>
         {m.pricing&&<span title={m.pricing} className="hidden max-w-48 truncate text-neutral-400 lg:inline">{m.pricing}</span>}
-        <span className={'shrink-0 '+(eligible(m)?'text-amber-300':'text-green-400')}>{!integratedIds.has(m.id)?'Not integrated':eligible(m)?'Updated':'Integrated'}</span>
+        <span className={'shrink-0 '+(eligible(m)?'text-amber-300':'text-green-400')}>{!integratedIds.has(m.id)?ui('Not integrated'):eligible(m)?ui('Updated'):ui('Integrated')}</span>
       </article>)}
-      {!rows.length&&<p className="p-4 text-neutral-400">{loading?'Checking catalog…':!catalog&&filter!=='integrated'?'Check the live catalog to view this list.':query?'No matching endpoints.':'No endpoints in this category.'}</p>}
+      {!rows.length&&<p className="p-4 text-neutral-400">{loading?ui('Checking catalog…'):!catalog&&filter!=='integrated'?ui('Check the live catalog to view this list.'):query?ui('No matching endpoints.'):ui('No endpoints in this category.')}</p>}
     </div>
-    <p className="text-xs text-neutral-500">Counts refer to unique Kie API endpoint IDs, not model families or workflow variants. Integrated means an enabled local mapping exists; it does not guarantee live availability or successful generation.</p>
+    <p className="text-xs text-neutral-500">{ui('Counts refer to unique Kie API endpoint IDs, not model families or workflow variants. Integrated means an enabled local mapping exists; it does not guarantee live availability or successful generation.')}</p>
   </section>;
 }

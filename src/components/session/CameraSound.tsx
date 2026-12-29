@@ -1,3 +1,4 @@
+import {ui} from '../../i18n';
 import React, { useEffect, useRef, useState } from 'react';
 import type { Span } from '../../models/productionSession';
 import { renderShotSource } from '../../models/sessionSubmit';
@@ -32,11 +33,10 @@ export function CameraSound({range}: {range: Span}) {
   }
   return (
     <div className="space-y-1 border-l-2 border-amber-400 pl-2">
-      <p className={hint}>Original V1 audio · {time(range.from)}–{time(range.to)}. Includes muted camera sound.
-        Only this audio is sent. Check for background voices first.</p>
-      {url ? <audio className="h-9 w-full" aria-label="Camera audio preview" controls src={url} /> :
+      <p className={hint}>{ui('Original V1 audio ·')} {time(range.from)}–{time(range.to)}{ui('. Includes muted camera sound. Only this audio is sent. Check for background voices first.')}</p>
+      {url ? <audio className="h-9 w-full" aria-label={ui('Camera audio preview')} controls src={url} /> :
         <button className={btn} disabled={loading} onClick={() => void listen()}>
-          {loading ? 'Preparing…' : 'Listen to source locally'}
+          {loading ? ui('Preparing…') : ui('Listen to source locally')}
         </button>}
     </div>
   );

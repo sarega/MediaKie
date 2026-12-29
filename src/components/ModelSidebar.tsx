@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import {modelVendor} from '../models/vendors';
 import {decompositionModelId} from '../models/december';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -43,7 +44,7 @@ const modelKey = (model: AIModel) => `${model.category}:${model.id}:${model.name
 const getFamilyName = (model: AIModel) => model.familyName || model.name;
 const getModeName = (model: AIModel) => model.modeName || CATEGORY_NAMES[model.category];
 const getModelLabel = (model: AIModel) => {
-  if (model.familyName || model.modeName) return `${getFamilyName(model)} - ${getModeName(model)}`;
+  if (model.familyName || model.modeName) return `${getFamilyName(model)} - ${ui(getModeName(model))}`;
   return `${model.name} - ${modelVendor(model)}`;
 };
 
@@ -149,7 +150,7 @@ export function ModelSidebar({
               organizeBy === 'use-case' ? "bg-indigo-500 text-white" : "text-neutral-500 hover:text-neutral-200"
             )}
           >
-            Use Case
+            {ui('Use Case')}
           </button>
           <button
             type="button"
@@ -159,20 +160,20 @@ export function ModelSidebar({
               organizeBy === 'provider' ? "bg-indigo-500 text-white" : "text-neutral-500 hover:text-neutral-200"
             )}
           >
-            Provider
+            {ui('Provider')}
           </button>
         </div>
 
         <div className="space-y-2">
           <label className="text-xs font-semibold uppercase tracking-wider text-neutral-500">
-            Search
+            {ui('Search')}
           </label>
           <div className="flex items-center gap-2 rounded-lg border border-neutral-800 bg-neutral-950 px-3 py-2.5">
             <Search className="h-4 w-4 shrink-0 text-neutral-500" />
             <input
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder="Find model or mode..."
+              placeholder={ui('Find model or mode...')}
               className="w-full bg-transparent text-sm text-neutral-100 placeholder:text-neutral-600 focus:outline-none"
             />
           </div>
@@ -195,7 +196,7 @@ export function ModelSidebar({
                 >
                   <Icon className="w-4 h-4 mb-1" />
                   <span className="block text-[11px] font-semibold uppercase leading-tight">
-                    {CATEGORY_NAMES[category]}
+                    {ui(CATEGORY_NAMES[category])}
                   </span>
                 </button>
               );
@@ -206,7 +207,7 @@ export function ModelSidebar({
         {!trimmedSearch && organizeBy === 'provider' && (
           <div className="space-y-2">
             <label className="text-xs font-semibold uppercase tracking-wider text-neutral-500">
-              Provider
+              {ui('Provider')}
             </label>
             <select
               value={activeProvider}
@@ -224,7 +225,7 @@ export function ModelSidebar({
 
         <div className="space-y-2">
           <label className="text-xs font-semibold uppercase tracking-wider text-neutral-500">
-            {trimmedSearch ? `Results (${displayModels.length})` : 'Model'}
+            {trimmedSearch ? ui('Results ({0})', displayModels.length) : ui('Model')}
           </label>
           <select
             value={selectedVisible ? modelKey(selectedModel) : ''}
@@ -236,7 +237,7 @@ export function ModelSidebar({
           >
             {!selectedVisible && (
               <option value="" disabled>
-                Select a matching model
+                {ui('Select a matching model')}
               </option>
             )}
             {displayModels.map((model) => (
@@ -251,7 +252,7 @@ export function ModelSidebar({
           <p className="text-sm font-medium text-neutral-100">{getFamilyName(selectedModel)}</p>
           <p className="text-xs text-neutral-500 mt-1">{selectedModel.provider}</p>
           <p className="text-[11px] uppercase tracking-wider text-neutral-600 mt-3">
-            {getModeName(selectedModel)} · {CATEGORY_NAMES[selectedModel.category]}
+            {ui(getModeName(selectedModel))} · {ui(CATEGORY_NAMES[selectedModel.category])}
           </p>
         </div>
       </div>
@@ -262,9 +263,9 @@ export function ModelSidebar({
             <div className="flex items-center gap-2 min-w-0">
               <Wallet className="w-4 h-4 text-emerald-400 shrink-0" />
               <div className="min-w-0">
-                <p className="text-[11px] uppercase tracking-wider text-neutral-500">Credits</p>
+                <p className="text-[11px] uppercase tracking-wider text-neutral-500">{ui('Credits')}</p>
                 <p className="text-sm font-semibold text-neutral-100 truncate">
-                  {isLoadingCredits ? 'Loading...' : credits ?? '-'}
+                  {isLoadingCredits ? ui('Loading...') : credits ?? '-'}
                 </p>
               </div>
             </div>
@@ -272,13 +273,13 @@ export function ModelSidebar({
               onClick={onRefreshCredits}
               disabled={isLoadingCredits}
               className="p-1.5 rounded-md text-neutral-500 hover:text-white hover:bg-neutral-800 transition disabled:opacity-50"
-              title="Refresh credits"
+              title={ui('Refresh credits')}
             >
               <RefreshCw className={`w-4 h-4 ${isLoadingCredits ? 'animate-spin' : ''}`} />
             </button>
           </div>
           {creditError && (
-            <p className="text-[11px] text-red-400 mt-2 line-clamp-2">{creditError}</p>
+            <p className="text-[11px] text-red-400 mt-2 line-clamp-2">{ui(creditError)}</p>
           )}
         </div>
         <button
@@ -286,7 +287,7 @@ export function ModelSidebar({
           className="w-full flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm text-neutral-400 hover:bg-neutral-800/50 hover:text-neutral-200 transition-colors text-left"
         >
           <Settings className="w-4 h-4" />
-          <span>Settings</span>
+          <span>{ui('Settings')}</span>
         </button>
       </div>
     </div>

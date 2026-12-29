@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import React,{useState} from 'react';
 
 export type ShootingPage='image'|'motion'|'voice'|'final'|'start-end'|'fit-gap'|'prompts'|'tracks';
@@ -8,20 +9,20 @@ export function ShootingNavigation({page,go,gaps}:{page:ShootingPage;go:(p:Shoot
     <button key={id} type="button" role="tab" aria-selected={active}
       data-testid={'shooting-tab-'+(label==='Draft'?'draft':label==='Final Video'?'timeline':id)} onClick={()=>go(id)}
       className={'min-h-9 min-w-0 rounded-md px-1 py-1 text-[11px] font-semibold transition '+(active?
-        (final?'bg-violet-600 text-white':'bg-teal-300 text-neutral-950'):'text-neutral-300 hover:bg-neutral-800')}>{label}</button>
+        (final?'bg-violet-600 text-white':'bg-teal-300 text-neutral-950'):'text-neutral-300 hover:bg-neutral-800')}>{ui(label)}</button>
   );
   return <div className="sticky top-0 z-20 space-y-1.5 border-b border-neutral-700 bg-neutral-900 pb-2">
-    <div className="grid grid-cols-[1fr_1.4fr_1fr_1fr] gap-0.5 rounded-lg bg-neutral-950 p-0.5" role="tablist" aria-label="Shooting workspace">
+    <div className="grid grid-cols-[1fr_1.4fr_1fr_1fr] gap-0.5 rounded-lg bg-neutral-950 p-0.5" role="tablist" aria-label={ui('Shooting workspace')}>
       {tab('image','Draft',draft)}{tab('final','Final Video',final)}{tab('prompts','Prompts')}{tab('tracks','Tracks')}
     </div>
-    {draft&&<div className="grid grid-cols-3 gap-1" role="tablist" aria-label="Draft media">
+    {draft&&<div className="grid grid-cols-3 gap-1" role="tablist" aria-label={ui('Draft media')}>
       {tab('image','Image / Board')}{tab('motion','Video Ref')}{tab('voice','Voice')}
     </div>}
-    {final&&<div className="grid grid-cols-3 gap-1" role="tablist" aria-label="Timeline video">
-      {tab('final','Video Take')}{tab('start-end','Start + End')}{tab('fit-gap','Fit Gap / Continue'+(gaps?' · '+gaps:''))}
+    {final&&<div className="grid grid-cols-3 gap-1" role="tablist" aria-label={ui('Timeline video')}>
+      {tab('final','Video Take')}{tab('start-end','Start + End')}{tab('fit-gap',ui('Fit Gap / Continue')+(gaps?' · '+gaps:''))}
     </div>}
     {(draft||final)&&<div className={'text-[11px] '+(draft?'text-teal-200':'text-violet-200')}>
-      {draft?'Draft → Reference tracks only':'Final Video → Editing timeline'}
+      {draft?ui('Draft → Reference tracks only'):ui('Final Video → Editing timeline')}
     </div>}
   </div>
 }
@@ -31,15 +32,15 @@ export function PromptShelf({prompts,current,save,use}:{prompts:string[];current
   const [query,search]=useState('');
   const matches=prompts.filter(p=>p.toLowerCase().includes(query.trim().toLowerCase()));
   return <div className="space-y-3">
-    <strong className="text-teal-200">Project prompts · {prompts.length}</strong>
-    <textarea aria-label="Prompt asset" rows={5} className="w-full rounded-lg border border-neutral-700 bg-neutral-950 p-2" maxLength={20000}
-      placeholder="Write a reusable direction or paste a prompt" value={text} onChange={e=>write(e.target.value)}/>
+    <strong className="text-teal-200">{ui('Project prompts ·')} {prompts.length}</strong>
+    <textarea aria-label={ui('Prompt asset')} rows={5} className="w-full rounded-lg border border-neutral-700 bg-neutral-950 p-2" maxLength={20000}
+      placeholder={ui('Write a reusable direction or paste a prompt')} value={text} onChange={e=>write(e.target.value)}/>
     <div className="flex flex-wrap gap-2">
-      <button type="button" className="rounded-lg bg-teal-300 px-3 py-2 font-semibold text-neutral-950 disabled:opacity-40" disabled={!save||!text.trim()||prompts.includes(text.trim())} onClick={()=>save(text.trim())}>Save prompt</button>
-      <button type="button" className="rounded-lg border border-neutral-600 px-2 py-2 disabled:opacity-40" disabled={!text.trim()||text.length>10000} onClick={()=>use(text)}>Use on Prompt Track</button>
+      <button type="button" className="rounded-lg bg-teal-300 px-3 py-2 font-semibold text-neutral-950 disabled:opacity-40" disabled={!save||!text.trim()||prompts.includes(text.trim())} onClick={()=>save(text.trim())}>{ui('Save prompt')}</button>
+      <button type="button" className="rounded-lg border border-neutral-600 px-2 py-2 disabled:opacity-40" disabled={!text.trim()||text.length>10000} onClick={()=>use(text)}>{ui('Use on Prompt Track')}</button>
     </div>
-    {text.length>10000&&<p>Shorten to 10,000 characters to use on the track.</p>}
-    <input aria-label="Search project prompts" className="w-full rounded-lg border border-neutral-700 bg-neutral-950 p-2" value={query} placeholder="Search saved prompts" onChange={e=>search(e.target.value)}/>
+    {text.length>10000&&<p>{ui('Shorten to 10,000 characters to use on the track.')}</p>}
+    <input aria-label={ui('Search project prompts')} className="w-full rounded-lg border border-neutral-700 bg-neutral-950 p-2" value={query} placeholder={ui('Search saved prompts')} onChange={e=>search(e.target.value)}/>
     {matches.map((p,i)=><button type="button" key={i} onClick={()=>write(p)} aria-pressed={p===text} className="block w-full whitespace-pre-wrap break-words rounded-lg border border-neutral-700 p-2 text-left aria-pressed:border-teal-400"><span className="line-clamp-4">{p}</span></button>)}
   </div>
 }

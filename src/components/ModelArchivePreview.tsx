@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import React,{useEffect,useRef,useState} from 'react';
 import {Box,Download,RotateCcw} from 'lucide-react';
 import * as THREE from 'three';
@@ -14,7 +15,7 @@ export function ModelArchivePreview({url,format,storageError}:{url:string;format
  const modelUrl='/api/seed3d/preview?url='+encodeURIComponent(url);
  useEffect(()=>{
   setState('loading');setMessage('');
-  if(!local||!glb){setState('unavailable');setMessage(!local?'The ZIP is not saved locally yet. Download it now or reload to check storage.':'Interactive preview is available for GLB. Download the ZIP for this format.');return;}
+  if(!local||!glb){setState('unavailable');setMessage(!local?ui('The ZIP is not saved locally yet. Download it now or reload to check storage.'):ui('Interactive preview is available for GLB. Download the ZIP for this format.'));return;}
   const element=mount.current!;
   let renderer:THREE.WebGLRenderer|undefined,controls:OrbitControls|undefined,scene:THREE.Scene|undefined,observer:ResizeObserver|undefined,disposed=false;
   const abort=new AbortController();
@@ -52,22 +53,22 @@ export function ModelArchivePreview({url,format,storageError}:{url:string;format
     observer=new ResizeObserver(resize);observer.observe(element);resize();
     renderer.setAnimationLoop(()=>{controls!.update();renderer!.render(scene!,camera);});
     setState('ready');
-   }catch(error:any){if(!disposed){setState('unavailable');setMessage(error?.message||'3D preview unavailable on this device.');}}
+   }catch(error:any){if(!disposed){setState('unavailable');setMessage(error?.message||ui('3D preview unavailable on this device.'));}}
   };
   void start();
   return ()=>{disposed=true;abort.abort();observer?.disconnect();controls?.dispose();renderer?.setAnimationLoop(null);renderer?.dispose();renderer?.domElement.remove();if(scene)cleanModel(scene);reset.current=()=>{};};
  },[url,local,glb,modelUrl]);
  return <div className="flex h-full min-h-0 w-full flex-col gap-2 rounded-xl border border-neutral-700 bg-neutral-900 p-2" data-testid="seed3d-result">
-  <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><span className="inline-flex items-center gap-2 font-semibold"><Box size={18}/>3D model · {format?.toUpperCase()||'GLB / ZIP'}</span><button type="button" disabled={state!=='ready'} onClick={()=>reset.current()} className="rounded border border-neutral-700 px-3 py-2 disabled:opacity-40"><RotateCcw className="inline h-4 w-4"/> Reset view</button></div>
-  {storageError&&<p role="alert" className="text-xs text-amber-300">{storageError}</p>}
+  <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><span className="inline-flex items-center gap-2 font-semibold"><Box size={18}/>{ui('3D model ·')} {format?.toUpperCase()||'GLB / ZIP'}</span><button type="button" disabled={state!=='ready'} onClick={()=>reset.current()} className="rounded border border-neutral-700 px-3 py-2 disabled:opacity-40"><RotateCcw className="inline h-4 w-4"/> {ui('Reset view')}</button></div>
+  {storageError&&<p role="alert" className="text-xs text-amber-300">{ui(storageError)}</p>}
   <div className="relative min-h-[180px] flex-1 overflow-hidden rounded-lg bg-neutral-950">
    <div ref={mount} className="absolute inset-0"/>
-   {state!=='ready'&&<div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-3 text-center text-sm text-neutral-300" role="status"><Box className="h-10 w-10 text-violet-400"/>{state==='loading'?'Loading 3D model…':message}</div>}
+   {state!=='ready'&&<div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-3 text-center text-sm text-neutral-300" role="status"><Box className="h-10 w-10 text-violet-400"/>{state==='loading'?ui('Loading 3D model…'):message}</div>}
   </div>
-  {state==='ready'&&<p className="text-xs text-neutral-400">Drag to orbit · Pinch or scroll to zoom · Two fingers to pan</p>}
+  {state==='ready'&&<p className="text-xs text-neutral-400">{ui('Drag to orbit · Pinch or scroll to zoom · Two fingers to pan')}</p>}
   <div className="flex flex-wrap gap-2">
-   <a className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-violet-600 px-3 py-2.5 text-sm font-medium text-white" href={'/api/download?url='+encodeURIComponent(url)+'&filename=seed3d-model.zip'}><Download size={16}/> Download ZIP</a>
-   {local&&glb&&state==='ready'&&<a className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-neutral-700 px-3 py-2.5 text-sm" href={modelUrl+'&download=1'}><Download size={16}/> Download GLB</a>}
+   <a className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-violet-600 px-3 py-2.5 text-sm font-medium text-white" href={'/api/download?url='+encodeURIComponent(url)+'&filename=seed3d-model.zip'}><Download size={16}/> {ui('Download ZIP')}</a>
+   {local&&glb&&state==='ready'&&<a className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-neutral-700 px-3 py-2.5 text-sm" href={modelUrl+'&download=1'}><Download size={16}/> {ui('Download GLB')}</a>}
   </div>
  </div>;
 }

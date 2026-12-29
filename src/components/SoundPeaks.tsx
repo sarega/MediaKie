@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import React,{useEffect,useRef,useState} from 'react';
 import type {ProductionAsset} from '../models/assets';
 
@@ -62,6 +63,6 @@ export function SoundPeaks({project,asset,start,end,left,width,dim,layer=0,layer
   return <div className={'pointer-events-none absolute overflow-hidden text-center text-[10px] text-neutral-400 '+(dim?'opacity-30':'opacity-70')}
     style={{left,width,top:26+layer*height,height,lineHeight:height+'px'}}>
     {data?.peaks.length?<canvas ref={canvas} data-testid="sound-peaks" className="h-full w-full"/>:
-      width>64?(data===undefined?'Reading audio…':data===null?'Waveform unavailable':'No audio stream'):null}
+      width>64?(data===undefined?ui('Reading audio…'):data===null?ui('Waveform unavailable'):ui('No audio stream')):null}
   </div>;
 }

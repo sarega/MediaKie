@@ -1,3 +1,4 @@
+import {ui} from '../../i18n';
 import React, { useMemo, useRef, useState } from 'react';
 import { pictureClips, sample, type Span } from '../../models/productionSession';
 import { inspectProductionPackage, packageLimit, refKind, type ScriptShot } from '../../models/productionPackage';
@@ -78,7 +79,7 @@ function ImportPanel({ select }: { select: (id: string) => void }) {
   return (
     <details ref={root} className={card} open={!doc}>
       <summary className="cursor-pointer py-1 font-semibold text-teal-100">
-        {doc ? 'Review another revision' : 'Start a script'}
+        {doc ? ui('Review another revision') : ui('Start a script')}
       </summary>
       {!doc && (
         <Tabs
@@ -95,14 +96,14 @@ function ImportPanel({ select }: { select: (id: string) => void }) {
       {mode === 'PromptPrim' ? (
         <>
           <p className={hint}>
-            ProductionPackage v1 · UTF-8 JSON up to 2 MiB. Media stays in your Library. No uploads.
+            {ui('ProductionPackage v1 · UTF-8 JSON up to 2 MiB. Media stays in your Library. No uploads.')}
           </p>
           <input
             ref={file}
             className="hidden"
             type="file"
             accept=".json,application/json"
-            aria-label="Production package file"
+            aria-label={ui('Production package file')}
             onChange={async (e) => {
               const f = e.target.files?.[0];
               e.target.value = '';
@@ -119,19 +120,19 @@ function ImportPanel({ select }: { select: (id: string) => void }) {
             }}
           />
           <button className={btn} onClick={() => file.current.click()}>
-            Choose package…
+            {ui('Choose package…')}
           </button>
         </>
       ) : (
         <>
           <p className={hint}>
-            One shot per line. Write a direction, or separate character, dialogue and direction with |.
+            {ui('One shot per line. Write a direction, or separate character, dialogue and direction with |.')}
           </p>
           <textarea
             className={input}
             rows={6}
-            aria-label="Manual script"
-            placeholder="มายา | กลับมาแล้วเหรอ | เธอหันมองประตู"
+            aria-label={ui('Manual script')}
+            placeholder={ui('Maya | Are you back? | She turns to the door')}
             value={text}
             onChange={(e) => {
               write(e.target.value);
@@ -139,7 +140,7 @@ function ImportPanel({ select }: { select: (id: string) => void }) {
             }}
           />
           <button className={btn} disabled={!text.trim()} onClick={() => review({ manual: text })}>
-            Inspect script
+            {ui('Inspect script')}
           </button>
         </>
       )}
@@ -153,32 +154,32 @@ function ImportPanel({ select }: { select: (id: string) => void }) {
           </h4>
           <p className={hint}>{plan.pack.packageId}</p>
           <p>
-            {plan.pack.scenes.length} scenes · {plan.rows.length} shots · {plan.pack.entities.length} entities
+            {plan.pack.scenes.length} {ui('scenes ·')} {plan.rows.length} {ui('shots ·')} {plan.pack.entities.length} {ui('entities')}
           </p>
           {plan.missing.length > 0 && (
             <p className="text-amber-200">
-              Missing · {plan.missing.map((a) => a.name).join(', ')}. Relink after accepting.
+              {ui('Missing ·')} {plan.missing.map((a) => a.name).join(', ')}{ui('. Relink after accepting.')}
             </p>
           )}
           {stale ? (
             <button className={btn} onClick={() => review(preview.input)}>
-              Scene changed · review again
+              {ui('Scene changed · review again')}
             </button>
           ) : plan.identical ? (
             <p role="status" className="text-teal-200">
-              Already imported · no changes
+              {ui('Already imported · no changes')}
             </p>
           ) : (
             <>
               {[...plan.sceneChanges, ...plan.deletedScenes].length > 0 && (
-                <p>Changed scenes · {[...plan.sceneChanges, ...plan.deletedScenes].join(', ')}</p>
+                <p>{ui('Changed scenes ·')} {[...plan.sceneChanges, ...plan.deletedScenes].join(', ')}</p>
               )}
               {plan.removals.map((r) => (
                 <label key={r.id} className="block rounded-md bg-amber-950/50 p-2">
-                  Removed · {r.id} · {r.bundles.length} Bundles retained
+                  {ui('Removed ·')} {r.id} · {r.bundles.length} {ui('Bundles retained')}
                   <select
                     className={input}
-                    aria-label={'Match ' + r.id}
+                    aria-label={ui('Match') + ' ' + r.id}
                     value={r.target ?? ''}
                     onChange={(e) => {
                       const next = mapping.filter((p) => p.before !== r.id);
@@ -186,12 +187,12 @@ function ImportPanel({ select }: { select: (id: string) => void }) {
                       review(preview.input, next);
                     }}
                   >
-                    <option value="">Keep separate</option>
+                    <option value="">{ui('Keep separate')}</option>
                     {plan.rows
                       .filter((row) => row.state === 'new' || row.prior === r.id)
                       .map((row) => (
                         <option key={row.id} value={row.id}>
-                          {r.suggestions.includes(row.id) ? 'Same paragraph · ' : ''}
+                          {r.suggestions.includes(row.id) ? ui('Same paragraph ·') + ' ' : ''}
                           {row.id} · {row.current.shot.description}
                         </option>
                       ))}
@@ -203,7 +204,7 @@ function ImportPanel({ select }: { select: (id: string) => void }) {
                 .map((r) => (
                   <details className="rounded-md bg-neutral-950 p-2" key={r.id}>
                     <summary className="cursor-pointer">
-                      {r.state} · {r.id} · {r.bundles.length} linked
+                      {r.state} · {r.id} · {r.bundles.length} {ui('linked')}
                     </summary>
                     <p>{r.current.shot.description || r.current.shot.dialogue}</p>
                     {r.original &&
@@ -230,17 +231,16 @@ function ImportPanel({ select }: { select: (id: string) => void }) {
                   </details>
                 ))}
               <p className={hint}>
-                Existing takes, edits and timing stay in place. Update each linked Bundle separately. Undo reverts
-                this import.
+                {ui('Existing takes, edits and timing stay in place. Update each linked Bundle separately. Undo reverts this import.')}
               </p>
               {plan.conflict && (
                 <div className="space-y-1 text-amber-200">
-                  <p>Conflict · reused package ID or source revision with different content.</p>
-                  <Switch label="Accept conflicting revision" value={accept} change={confirm} />
+                  <p>{ui('Conflict · reused package ID or source revision with different content.')}</p>
+                  <Switch label={ui('Accept conflicting revision')} value={accept} change={confirm} />
                 </div>
               )}
               <button className={primary} disabled={plan.conflict && !accept} onClick={submit}>
-                Accept script revision
+                {ui('Accept script revision')}
               </button>
             </>
           )}
@@ -258,25 +258,24 @@ function References() {
   return (
     <details className={card} open={missing > 0}>
       <summary className={'cursor-pointer py-1 ' + (missing ? 'text-amber-200' : '')}>
-        References · {missing} missing
+        {ui('References ·')} {missing} {ui('missing')}
       </summary>
       <p className={hint}>
-        Link by source ID and type. Check the file before choosing it. Clear to unlink. New links enter a Bundle as
-        Guides.
+        {ui('Link by source ID and type. Check the file before choosing it. Clear to unlink. New links enter a Bundle as Guides.')}
       </p>
       {doc.source.assets.map((a) => {
         const id = doc.links.find((l) => l.refId === a.id)?.assetId;
         return (
           <div key={a.id} className="space-y-1 break-words">
             <p>
-              {!id && <span className="text-amber-200">Missing · </span>}
+              {!id && <span className="text-amber-200">{ui('Missing ·')} </span>}
               {a.name}
             </p>
             <p className={hint}>
               {a.id} · {a.mimeType} · {a.sizeBytes} B {a.checksum}
             </p>
             <MediaSelect
-              label={'Relink ' + a.name}
+              label={ui('Relink') + ' ' + a.name}
               kind={refKind(a)}
               value={id ?? ''}
               onChange={(assetId) => run({ op: 'script.relink', refId: a.id, assetId: assetId || undefined })}
@@ -301,7 +300,7 @@ function LinePanel({ slot, shot }: { slot: string; shot: ScriptShot }) {
   const script = { ...scriptEntry(q.session.script, slot).target, line, text: shot[line] };
   return (
     <div className={card}>
-      <h4 className="font-semibold">Scene audio</h4>
+      <h4 className="font-semibold">{ui('Scene audio')}</h4>
       <div className={row}>
         {lines.map((k) => (
           <button
@@ -319,7 +318,7 @@ function LinePanel({ slot, shot }: { slot: string; shot: ScriptShot }) {
       </div>
       <p className="whitespace-pre-wrap break-words">{shot[line]}</p>
       <p className={hint}>
-        Confirm timing{spoken ? ' and speaker' : ''} before placing. Use Radio Play to create voice profiles.
+        {ui('Confirm timing')}{spoken ? ' ' + ui('and speaker') : ''} {ui('before placing. Use Radio Play to create voice profiles.')}
       </p>
       {spoken && (
         <SoundStudio
@@ -330,16 +329,16 @@ function LinePanel({ slot, shot }: { slot: string; shot: ScriptShot }) {
         />
       )}
       <details className="space-y-2">
-        <summary className="cursor-pointer py-1 text-teal-200">Use a Library recording</summary>
-        <MediaSelect label="Script recording" kind="audio" value={recording} onChange={choose} />
+        <summary className="cursor-pointer py-1 text-teal-200">{ui('Use a Library recording')}</summary>
+        <MediaSelect label={ui('Script recording')} kind="audio" value={recording} onChange={choose} />
         {spoken && (
           <select
-            aria-label="Script speaker"
+            aria-label={ui('Script speaker')}
             className={input}
             value={speaker}
             onChange={(e) => cast(e.target.value)}
           >
-            <option value="">Confirm speaker</option>
+            <option value="">{ui('Confirm speaker')}</option>
             {q.session.voices.map((v) => (
               <option key={v.id} value={v.id}>
                 {v.name}
@@ -347,8 +346,8 @@ function LinePanel({ slot, shot }: { slot: string; shot: ScriptShot }) {
             ))}
           </select>
         )}
-        <ClockInput label="Cue start" value={offset} change={at} />
-        <Switch label="Guide only" value={guide} change={setGuide} />
+        <ClockInput label={ui('Cue start')} value={offset} change={at} />
+        <Switch label={ui('Guide only')} value={guide} change={setGuide} />
         <button
           className={btn}
           disabled={!recording || (spoken && !speaker)}
@@ -368,11 +367,11 @@ function LinePanel({ slot, shot }: { slot: string; shot: ScriptShot }) {
             }
           }}
         >
-          Place cue
+          {ui('Place cue')}
         </button>
       </details>
       <button className={btn} onClick={() => switchPanel('radio')}>
-        Radio Play
+        {ui('Radio Play')}
       </button>
     </div>
   );
@@ -409,13 +408,13 @@ function ShotPanel({ slot }: { key?: string; slot: string }) {
       <div className={card + ' break-words'}>
         <h4 className="font-semibold">{shot.description || shot.subject || scene.title}</h4>
         <p className={hint}>
-          {shot.shotId} · {shot.duration ? shot.duration + 's suggested' : 'Time unconfirmed'}
+          {shot.shotId} · {shot.duration ? shot.duration + ui('s suggested') : ui('Time unconfirmed')}
         </p>
         {entities.length > 0 && <p>{entities.map((e) => e.title).join(' · ')}</p>}
         <details>
-          <summary className="cursor-pointer py-1 text-teal-100">Source, prompts & direction</summary>
+          <summary className="cursor-pointer py-1 text-teal-100">{ui('Source, prompts & direction')}</summary>
           <p className={hint}>
-            {shot.sourceDocumentId} · {shot.sourceRevision} · paragraphs {shot.sourceParagraphIds.join(', ')} · text{' '}
+            {shot.sourceDocumentId} · {shot.sourceRevision} {ui('· paragraphs')} {shot.sourceParagraphIds.join(', ')} {ui('· text')}{' '}
             {shot.sourceTextRange.from}–{shot.sourceTextRange.to}
           </p>
           {Object.entries({
@@ -437,34 +436,33 @@ function ShotPanel({ slot }: { key?: string; slot: string }) {
             ))}
           {refs.map((r, i) => (
             <p key={i} className={r.local ? hint : 'text-amber-200'}>
-              {r.local ? 'Guide' : 'Missing'} · {r.role} · {r.assetId}
+              {r.local ? ui('Guide') : ui('Missing')} · {ui(r.role)} · {r.assetId}
             </p>
           ))}
         </details>
         {attached.map((c) => (
           <button key={c.id} className={btn + ' w-full'} onClick={() => open(c.id)}>
-            Open Bundle · {sourceStatus(doc, c.bundle.draft.script)} · {c.id.slice(0, 6)}
+            {ui('Open Bundle ·')} {sourceStatus(doc, c.bundle.draft.script)} · {c.id.slice(0, 6)}
           </button>
         ))}
       </div>
       <LinePanel slot={slot} shot={shot} />
       <div className={card}>
-        <h4 className="font-semibold">Beat & picture</h4>
+        <h4 className="font-semibold">{ui('Beat & picture')}</h4>
         <RangeFields prefix="Script shot" value={range} change={choose} />
-        <p className={hint}>Review this proposed range on the timeline. A Beat never trims a recording.</p>
+        <p className={hint}>{ui('Review this proposed range on the timeline. A Beat never trims a recording.')}</p>
         {beat ? (
           <p className={hint}>
-            Beat · {beat.label} · {sourceStatus(doc, beat.script)}
+            {ui('Beat ·')} {beat.label} · {sourceStatus(doc, beat.script)}
           </p>
         ) : (
           <button className={btn} onClick={() => run({ op: 'script.beat', slot, range })}>
-            Create Beat at range
+            {ui('Create Beat at range')}
           </button>
         )}
-        <Switch label="Use script direction" value={direction} change={useDirection} />
+        <Switch label={ui('Use script direction')} value={direction} change={useDirection} />
         <p className={hint}>
-          Keep local overrides and existing takes. New references and alternative prompts are Guides. Review them in
-          the Bundle before Shooting.
+          {ui('Keep local overrides and existing takes. New references and alternative prompts are Guides. Review them in the Bundle before Shooting.')}
         </p>
         {current && (
           <button
@@ -474,10 +472,10 @@ function ShotPanel({ slot }: { key?: string; slot: string }) {
               if (next) open(current.id);
             }}
           >
-            {current.bundle.draft.script?.slot === slot ? 'Update selected Bundle' : 'Link selected Bundle'}
+            {current.bundle.draft.script?.slot === slot ? ui('Update selected Bundle') : ui('Link selected Bundle')}
           </button>
         )}
-        <MediaSelect label="Storyboard or video" kind="picture" value={picture} onChange={set} />
+        <MediaSelect label={ui('Storyboard or video')} kind="picture" value={picture} onChange={set} />
         <button
           className={primary + ' w-full'}
           disabled={!picture}
@@ -490,7 +488,7 @@ function ShotPanel({ slot }: { key?: string; slot: string }) {
             }
           }}
         >
-          Place new Bundle
+          {ui('Place new Bundle')}
         </button>
       </div>
     </>
@@ -508,11 +506,11 @@ export function ProductionScript() {
     <div className="min-w-0 space-y-2" data-testid="production-script">
       <div className={row}>
         <button className={btn} onClick={() => switchPanel('radio')}>
-          Radio Play
+          {ui('Radio Play')}
         </button>
         {doc && (
           <span className={hint}>
-            {doc.origin === 'manual' ? 'Manual' : 'PromptPrim'} · revision {doc.revision}
+            {doc.origin === 'manual' ? ui('Manual') : 'PromptPrim'} {ui('· revision')} {doc.revision}
           </span>
         )}
       </div>
@@ -527,7 +525,7 @@ export function ProductionScript() {
             {slot ? (
               <select
                 className={input}
-                aria-label="Script shot"
+                aria-label={ui('Script shot')}
                 value={slot.id}
                 onChange={(e) => pick(e.target.value)}
               >
@@ -542,7 +540,7 @@ export function ProductionScript() {
                 ))}
               </select>
             ) : (
-              <p>No shots in this chapter yet.</p>
+              <p>{ui('No shots in this chapter yet.')}</p>
             )}
           </div>
           <References />

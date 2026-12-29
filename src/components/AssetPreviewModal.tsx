@@ -1,5 +1,5 @@
+import {ui,uiDate} from '../i18n';
 import { FramePromptButton, sourceSnapshot, type FramePromptActions } from './FramePromptDialog';
-import {libraryDateLabel} from '../models/librarySort';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
@@ -163,7 +163,7 @@ export function AssetPreviewModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-2 backdrop-blur-sm sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Asset details"
+      aria-label={ui('Asset details')}
       onClick={(event) => {
         if (event.target === event.currentTarget && !busy) onClose();
       }}
@@ -228,11 +228,11 @@ export function AssetPreviewModal({
           {/* Media-specific Controls */}
           <div className="flex flex-wrap items-center gap-1.5">
             {asset.kind === 'image' && (
-              <div className="flex items-center gap-1 rounded-lg border border-neutral-800 bg-neutral-950/70 px-1.5 py-1" role="group" aria-label="Image zoom controls">
+              <div className="flex items-center gap-1 rounded-lg border border-neutral-800 bg-neutral-950/70 px-1.5 py-1" role="group" aria-label={ui('Image zoom controls')}>
                 <button
                   type="button"
                   className="rounded p-1 text-neutral-300 hover:bg-neutral-800 hover:text-white disabled:opacity-40"
-                  aria-label="Zoom out"
+                  aria-label={ui('Zoom out')}
                   disabled={zoom <= 0.25}
                   onClick={() => setBoundedZoom(zoom / 1.25)}
                 >
@@ -244,7 +244,7 @@ export function AssetPreviewModal({
                 <button
                   type="button"
                   className="rounded p-1 text-neutral-300 hover:bg-neutral-800 hover:text-white disabled:opacity-40"
-                  aria-label="Zoom in"
+                  aria-label={ui('Zoom in')}
                   disabled={zoom >= 4}
                   onClick={() => setBoundedZoom(zoom * 1.25)}
                 >
@@ -255,7 +255,7 @@ export function AssetPreviewModal({
                   className={`${pillBtn} ${zoom === 1 ? 'border-violet-500/60 text-violet-200' : ''}`}
                   onClick={resetView}
                 >
-                  Fit
+                  {ui('Fit')}
                 </button>
                 <button
                   type="button"
@@ -268,7 +268,7 @@ export function AssetPreviewModal({
                   <button
                     type="button"
                     className="rounded p-1 text-neutral-400 hover:bg-neutral-800 hover:text-white"
-                    aria-label="Reset image zoom"
+                    aria-label={ui('Reset image zoom')}
                     onClick={resetView}
                   >
                     <RotateCcw size={13} />
@@ -278,7 +278,7 @@ export function AssetPreviewModal({
             )}
 
             {asset.kind === 'video' && (
-              <div className="flex items-center gap-1 rounded-lg border border-neutral-800 bg-neutral-950/70 px-1.5 py-1" role="group" aria-label="Playback speed">
+              <div className="flex items-center gap-1 rounded-lg border border-neutral-800 bg-neutral-950/70 px-1.5 py-1" role="group" aria-label={ui('Playback speed')}>
                 {[0.5, 1, 1.5, 2].map((rate) => (
                   <button
                     key={rate}
@@ -302,7 +302,7 @@ export function AssetPreviewModal({
                       onUseVideoFrame(asset.url, videoEl?.currentTime || 0);
                     }}
                   >
-                    Use frame…
+                    {ui('Use frame…')}
                   </button>
                 )}
               </div>
@@ -314,7 +314,7 @@ export function AssetPreviewModal({
                   type="button"
                   className={pillBtn}
                   disabled={!hasPrev}
-                  aria-label="Previous asset"
+                  aria-label={ui('Previous asset')}
                   onClick={goPrev}
                 >
                   <ChevronLeft size={14} />
@@ -323,7 +323,7 @@ export function AssetPreviewModal({
                   type="button"
                   className={pillBtn}
                   disabled={!hasNext}
-                  aria-label="Next asset"
+                  aria-label={ui('Next asset')}
                   onClick={goNext}
                 >
                   <ChevronRight size={14} />
@@ -332,7 +332,7 @@ export function AssetPreviewModal({
             )}
 
             {(asset.kind === 'image' || asset.kind === 'video') && <FramePromptButton projectId={projectId}
-              label={asset.kind === 'image' ? 'Image to Prompt' : 'Frame to Prompt'} className={pillBtn + ' min-h-8'}
+              label={asset.kind === 'image' ? ui('Image to Prompt') : ui('Frame to Prompt')} className={pillBtn + ' min-h-8'}
               onApply={framePrompt?.onApply} onSave={framePrompt?.onSave}
               getSource={() => ({ ...sourceSnapshot(asset, videoEl), context: framePrompt?.context?.() })}/>}
             {projectId && <RevealInFinder url={asset.url} projectId={projectId} className={pillBtn} />}
@@ -341,19 +341,19 @@ export function AssetPreviewModal({
             <button
               type="button"
               className={pillBtn}
-              aria-label="Toggle expanded preview"
+              aria-label={ui('Toggle expanded preview')}
               aria-pressed={expanded}
-              title={expanded ? 'Show details panel' : 'Expand preview'}
+              title={expanded ? ui('Show details panel') : ui('Expand preview')}
               onClick={() => setExpanded((value) => !value)}
             >
               {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-              <span className="hidden sm:inline">{expanded ? 'Exit expand' : 'Expand'}</span>
+              <span className="hidden sm:inline">{expanded ? ui('Exit expand') : ui('Expand')}</span>
             </button>
 
             <button
               type="button"
               className="hidden rounded-md border border-neutral-700/80 bg-neutral-900 p-1.5 text-neutral-300 hover:bg-neutral-800 md:inline-flex"
-              aria-label={expanded ? 'Show details drawer' : 'Hide details drawer'}
+              aria-label={expanded ? ui('Show details drawer') : ui('Hide details drawer')}
               onClick={() => setExpanded((value) => !value)}
             >
               {expanded ? <PanelRightOpen size={15} /> : <PanelRightClose size={15} />}
@@ -364,7 +364,7 @@ export function AssetPreviewModal({
               type="button"
               autoFocus
               disabled={busy}
-              aria-label="Close asset details"
+              aria-label={ui('Close asset details')}
               onClick={onClose}
               className="rounded-md p-1.5 text-neutral-400 hover:bg-neutral-800 hover:text-white disabled:opacity-40"
             >
@@ -436,7 +436,7 @@ export function AssetPreviewModal({
 
             {asset.kind === 'image' && (
               <span className="pointer-events-none absolute bottom-3 left-3 rounded-md bg-black/70 px-2.5 py-1 text-[11px] text-neutral-300 backdrop-blur-sm">
-                Scroll to zoom · Double-click to toggle 200%{zoom > 1 ? ' · Drag to pan' : ''}
+                {ui('Scroll to zoom · Double-click to toggle 200%')}{zoom > 1 ? ' ' + ui('· Drag to pan') : ''}
               </span>
             )}
           </div>
@@ -444,12 +444,12 @@ export function AssetPreviewModal({
           {/* Right Collapsible Metadata & Actions Drawer */}
           {onSave && !expanded && (
             <aside
-              aria-label="Asset metadata and actions"
+              aria-label={ui('Asset metadata and actions')}
               className="studio-scroll flex max-h-[43%] w-full shrink-0 flex-col gap-4 overflow-y-auto md:max-h-none border-t border-neutral-800 bg-neutral-900/60 p-4 md:w-[350px] md:border-l md:border-t-0"
             >
               {error && (
                 <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">
-                  {error}
+                  {ui(error)}
                   {onReload && (
                     <button
                       type="button"
@@ -457,7 +457,7 @@ export function AssetPreviewModal({
                       className="ml-2 underline hover:text-white"
                       onClick={onReload}
                     >
-                      Reload library
+                      {ui('Reload library')}
                     </button>
                   )}
                 </div>
@@ -465,8 +465,8 @@ export function AssetPreviewModal({
 
               <div className="rounded-xl border border-neutral-800 bg-neutral-950/60 p-3 text-xs text-neutral-400">
                 <p className="break-words leading-relaxed">
-                  {technicalText || 'Technical metadata unavailable'} · {asset.source} ·{' '}
-                  {libraryDateLabel(asset.createdAt)}
+                  {technicalText || ui('Technical metadata unavailable')} · {asset.source} ·{' '}
+                  {uiDate(asset.createdAt)}
                 </p>
                 {'sequenceManifestUrl' in asset && asset.sequenceManifestUrl && (
                   <a
@@ -474,7 +474,7 @@ export function AssetPreviewModal({
                     href={asset.sequenceManifestUrl}
                     download
                   >
-                    Download sequence provenance JSON
+                    {ui('Download sequence provenance JSON')}
                   </a>
                 )}
               </div>
@@ -482,7 +482,7 @@ export function AssetPreviewModal({
               {generationInfo && (
                 <details className="rounded-xl border border-neutral-800 bg-neutral-950/50 p-3 text-xs text-neutral-400">
                   <summary className="cursor-pointer font-medium text-neutral-200">
-                    Generation source and settings
+                    {ui('Generation source and settings')}
                   </summary>
                   <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-neutral-300">
                     {JSON.stringify(
@@ -496,14 +496,14 @@ export function AssetPreviewModal({
                           ? '[media data omitted]'
                           : value,
                       2,
-                    ) || 'Generation source unavailable'}
+                    ) || ui('Generation source unavailable')}
                   </pre>
                 </details>
               )}
 
               <form onSubmit={onSave} className="space-y-3">
                 <label className="block text-xs font-medium text-neutral-300">
-                  Name
+                  {ui('Name')}
                   <input
                     required
                     maxLength={200}
@@ -514,7 +514,7 @@ export function AssetPreviewModal({
                 </label>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="block text-xs font-medium text-neutral-300">
-                    Role
+                    {ui('Role')}
                     <select
                       value={role}
                       onChange={(event) => onRoleChange(event.target.value as AssetRole)}
@@ -522,13 +522,13 @@ export function AssetPreviewModal({
                     >
                       {ASSET_ROLES.map((item) => (
                         <option key={item} value={item}>
-                          {item}
+                          {ui(item)}
                         </option>
                       ))}
                     </select>
                   </label>
                   <label className="block text-xs font-medium text-neutral-300">
-                    Tags (comma separated)
+                    {ui('Tags (comma separated)')}
                     <input
                       value={tags}
                       onChange={(event) => onTagsChange(event.target.value)}
@@ -542,7 +542,7 @@ export function AssetPreviewModal({
                   disabled={busy || !name.trim()}
                   className="w-full rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-500 disabled:opacity-40"
                 >
-                  {busy ? 'Saving…' : saveLabel}
+                  {busy ? ui('Saving…') : saveLabel}
                 </button>
               </form>
 
@@ -562,7 +562,7 @@ export function AssetPreviewModal({
                     onClick={onDelete}
                     className="w-full rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-300 hover:bg-red-500/20 disabled:opacity-40"
                   >
-                    Delete asset
+                    {ui('Delete asset')}
                   </button>
                 </div>
               )}
@@ -571,9 +571,9 @@ export function AssetPreviewModal({
         </div>
         {!onSave&&<footer className="flex shrink-0 flex-wrap items-center gap-3 border-t border-neutral-800 px-4 py-3">
           <div className="min-w-0 flex-1 text-xs text-neutral-300">
-            <p className="truncate">{originLabel} · {libraryDateLabel(asset.createdAt)}</p>
+            <p className="truncate">{originLabel} · {uiDate(asset.createdAt)}</p>
             {asset.generationPrompt?.original&&<p className="mt-1 line-clamp-2 break-words text-neutral-400">{asset.generationPrompt.original}</p>}
-            {error&&<p role="alert" className="text-red-300">{error}</p>}
+            {error&&<p role="alert" className="text-red-300">{ui(error)}</p>}
           </div>
           {renderActions?.({videoEl})}
         </footer>}

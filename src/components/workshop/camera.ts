@@ -1,0 +1,266 @@
+import * as T from 'three';
+import { createLocalId } from '../../lib/localId';
+import { projectDimensions } from '../../models/projectFormat';
+import { fpsRational } from '../../models/timebase';
+import { cameraSegment } from '../../models/cameraMotion';
+import {
+  round,
+  cameraPoints,
+  solveKey,
+  clamp,
+  frames,
+  startAt,
+  validateCameraScene,
+  cameraNote,
+  modes,
+  guideDimensions,
+  cameraFormat,
+  MAX_CAMERA_SHOTS,
+  type CameraScene,
+  type CameraShot,
+  type CameraKey,
+} from '../../models/cameraLab';
+
+const rad = T.MathUtils.degToRad,
+  deg = T.MathUtils.radToDeg;
+export function focusPoint(s: CameraScene, key: string, u = 0, idx = 0): number[] {
+  if (key === 'moving' && s.extras[idx]) {
+    const p = s.extras[idx];
+    return [p.x + p.dx * u, p.y + p.h / 2 + p.dy * u, p.z + p.dz * u];
+  }
+  if (key === 'actor') return [s.ax + 0.068, 1.566, s.az + 0.054];
+  if (key === 'sign') return [s.px, 1.565, 0.533];
+  return [
+    s.prop.x,
+    s.prop.height *
+      { projector: 0.685, case: 0.46, bench: 0.58, glb: 0.5, box: 0.5, cylinder: 0.5, cone: 0.5, ball: 0.5 }[
+        s.prop.type
+      ],
+    s.prop.z,
+  ];
+}
+export function cameraAt(s: CameraScene, k: CameraShot, t: number) {
+  const { a, b, get, interpolate, t: local, curve } = cameraSegment(k, t);
+  const filmFrame =
+    startAt(
+      s,
+      s.shots.findIndex((o) => o.id === k.id),
+    ) +
+    t * (frames(k) - 1);
+  const target = focusPoint(s, k.subject, filmFrame / (startAt(s) - 1), k.targetIndex);
+  const orbit = get('orbit'),
+    elevation = get('elevation'),
+    focal = get('mm'),
+    d = get('d');
+  const base = new T.Vector3(...target);
+  const origin = new T.Vector3().setFromSphericalCoords(d, rad(90 - elevation), rad(orbit)).add(base);
+  const aim = new T.Matrix4().lookAt(origin, base, new T.Vector3(0, 1, 0));
+  const rot = new T.Quaternion().setFromRotationMatrix(aim);
+  // Translate the rig without re-aiming the head. Truck runs across the
+  // base rail, pedestal runs straight up. Orbit still aims at the subject.
+  const truck = get('truck'),
+    pedestal = get('pedestal');
+  origin.x += truck * Math.cos(rad(orbit));
+  origin.y += pedestal;
+  origin.z -= truck * Math.sin(rad(orbit));
+  const pan = get('pan'),
+    tilt = get('tilt'),
+    roll = get('roll');
+  rot.multiply(new T.Quaternion().setFromEuler(new T.Euler(rad(tilt), -rad(pan), -rad(roll), 'YXZ')));
+  const opticalAxis = new T.Vector3(0, 0, -1).applyQuaternion(rot);
+  const depthOf = (pt: number[]) => new T.Vector3(...pt).sub(origin).dot(opticalAxis);
+  const focusDepth = (key: CameraKey) =>
+    key.focus === 'manual' ? key.focusM : depthOf(key.focus === 'target' ? target : focusPoint(s, key.focus));
+  const focus = Math.max(0.2, interpolate(focusDepth));
+  const focusMode =
+    local === 0 || (curve === 'hold' && local < 1) || a.focus === b.focus
+      ? a.focus
+      : local === 1
+        ? b.focus
+        : 'manual';
+  const fstop = get('fstop'),
+    gate = s.gate;
+  const key: CameraKey = {
+    mm: focal,
+    d,
+    orbit,
+    elevation,
+    pan,
+    tilt,
+    roll,
+    truck,
+    pedestal,
+    fstop,
+    focus: focusMode,
+    focusM: focusMode === 'manual' ? clamp(focus, 0.2, 30) : get('focusM'),
+    curve: local === 1 ? (b.curve ?? k.smooth) : curve,
+  };
+  const { width, height } = projectDimensions(s),
+    aspect = width / height;
+  const hfov = deg(2 * Math.atan(gate / 2 / focal)),
+    vfov = deg(2 * Math.atan(gate / 2 / aspect / focal));
+  return {
+    key,
+    at: origin.toArray(),
+    target,
+    forward: opticalAxis.toArray(),
+    rot: rot.toArray(),
+    d,
+    focal,
+    gate,
+    hfov,
+    vfov,
+    orbit,
+    elevation,
+    pan,
+    tilt,
+    roll,
+    focus,
+    fstop,
+    aspect,
+    subjectDepth: depthOf(target),
+    frameWidth: (d * gate) / focal,
+    warnings: [
+      origin.y < 0.08 ? 'Camera below floor' : null,
+      s.set === 'cinema' && origin.z < 0.81 ? 'Camera behind cinema wall' : null,
+      d > 20 || d < 0.37 ? 'Outside the stage' : null,
+    ].filter(Boolean),
+  };
+}
+export function setCamera(camera: T.PerspectiveCamera, v: ReturnType<typeof cameraAt>) {
+  camera.position.fromArray(v.at);
+  camera.quaternion.fromArray(v.rot);
+  camera.aspect = v.aspect;
+  camera.filmGauge = v.gate / Math.min(1, v.aspect);
+  camera.zoom = 1;
+  camera.setFocalLength(v.focal);
+  camera.updateMatrixWorld(true);
+}
+export const sizes = {
+  box: 1,
+  cylinder: 1,
+  ball: 1,
+  cone: 1,
+  projector: 1.52,
+  case: 0.6,
+  bench: 0.85,
+  glb: 1.25,
+};
+
+// Scene files remain portable. Only embed an optional self-contained model,
+// and never honour a project URL supplied by a file.
+export function readSceneFile(data: any): CameraScene {
+  if (
+    data?.format !== 'MediaKie.CameraLab' ||
+    ![1, 2, 3].includes(data.version) ||
+    !Array.isArray(data.scene?.shots) ||
+    data.scene.shots.length > MAX_CAMERA_SHOTS ||
+    !Array.isArray(data.scene?.extras) ||
+    data.scene.extras.length > 48
+  )
+    throw Error('Choose a Camera Lab .previs.json file.');
+  if (data.sceneGLB !== undefined && (typeof data.sceneGLB !== 'string' || data.sceneGLB.length > 22_370_000))
+    throw Error('The GLB file must be 16 MB or smaller.');
+  // Discard sampled cuts, project paths and fields outside the editable schema.
+  const source = data.scene;
+  const pick = (value: any, fields: string) =>
+    Object.fromEntries(
+      fields
+        .split(' ')
+        .filter((k) => Object.hasOwn(value, k))
+        .map((k) => [k, value[k]]),
+    );
+  const camera = (v: any) =>
+    pick(v, 'mm d orbit elevation pan tilt roll truck pedestal focus focusM fstop curve');
+  const points = (k: any) => {
+    if (k.keys === undefined) return {};
+    if (!Array.isArray(k.keys) || k.keys.length > 60 * 60 || k.keys.length > k.frameCount - 2)
+      throw Error('Invalid camera keyframes.');
+    return { keys: k.keys.map((p: any) => ({ frame: p.frame, key: camera(p.key) })) };
+  };
+  const scene = {
+    ...cameraFormat(source),
+    id: createLocalId(),
+    ...pick(source, 'title place idea set night actor ax az px gate glbDims'),
+    ...(source.frameSize ? { frameSize: pick(source.frameSize, 'width height') } : {}),
+    prop: pick(source.prop, 'type x z yaw height'),
+    extras: source.extras.map((v) => pick(v, 'shape x y z w h d group yaw color dx dy dz')),
+    shots: source.shots.map((k) => ({
+      ...pick(k, 'id name action mode subject targetIndex smooth frameCount'),
+      start: camera(k.start),
+      end: camera(k.end),
+      ...points(k),
+    })),
+  } as CameraScene;
+  if (data.version === 1) {
+    Object.assign(scene, { ratio: '16:9', fps: 24, resolution: '720p' });
+    scene.shots = scene.shots.map((k, i) => ({
+      ...k,
+      name: modes[k.mode],
+      action: '',
+      frameCount: Math.round(source.shots[i].duration * 24),
+    }));
+    if (scene.prop.type !== 'glb') delete scene.glbDims;
+  }
+  validateCameraScene(scene, true);
+  if (scene.prop.type === 'glb' && !data.sceneGLB)
+    throw Error('The scene is missing its embedded GLB model.');
+  if (!data.sceneGLB) delete scene.glbDims;
+  return scene;
+}
+
+export function bake(s: CameraScene) {
+  const { glbUrl, ...scene } = s;
+  const fps = fpsRational(s.fps);
+  const { width, height } = projectDimensions(s);
+  const compact = (a: number[]) => a.map((n) => round(n, 7));
+  return {
+    format: 'MediaKie.CameraLab',
+    version: 3,
+    units: {
+      world: 'm',
+      lens: 'mm',
+      angle: 'deg',
+      space: 'right-handed +Y up, camera forward -Z, rotation XYZW, lower centre prop pivot',
+      time: 'frames, [inFrame, outFrame)',
+    },
+    sensor: {
+      widthMm: s.gate,
+      heightMm: (s.gate * height) / width,
+      fit: 'horizontal',
+      projection: 'rectilinear',
+    },
+    ...guideDimensions(s),
+    fps: [fps.num, fps.den],
+    scene,
+    cuts: s.shots.map((k, i) => {
+      const n = frames(k),
+        first = startAt(s, i);
+      return {
+        shotId: k.id,
+        bundleId: 'lab-' + k.id,
+        inFrame: first,
+        outFrame: first + n,
+        info: cameraNote(s, k),
+        keys: cameraPoints(k).map(({ frame, key }) => ({
+          ...solveKey(k, key),
+          frame,
+          curve: key.curve ?? k.smooth,
+        })),
+        samples: Array.from({ length: n }, (_, j) => {
+          const v = cameraAt(s, k, j / (n - 1));
+          return {
+            frame: first + j,
+            positionM: compact(v.at),
+            quaternion: compact(v.rot),
+            lensMm: round(v.focal, 6),
+            focusM: round(v.focus, 6),
+            fStop: round(v.fstop, 6),
+            fovX: round(v.hfov, 6),
+            fovY: round(v.vfov, 6),
+          };
+        }),
+      };
+    }),
+  };
+}

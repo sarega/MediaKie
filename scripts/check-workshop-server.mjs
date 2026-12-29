@@ -1,0 +1,262 @@
+import assert from 'node:assert/strict';
+import { cp, mkdtemp, rm, readdir, writeFile } from 'node:fs/promises';
+import { spawn, execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { emptyStudio } from '../src/models/assets.ts';
+import { makeCameraScene, arrangeShots, guideDimensions, startAt } from '../src/models/cameraLab.ts';
+import { referenceBundles } from '../src/models/referenceBundles.ts';
+import { validateStudio } from '../src/models/production.ts';
+import { sequenceLayout } from '../src/models/sequence.ts';
+import { frameToAudioSample } from '../src/models/timebase.ts';
+import { resolveHybridPlaybackFrame } from '../src/models/shootingPhaseC.ts';
+const dir = await mkdtemp(join(tmpdir(), 'mk-lab-http-'));
+const port = 37000 + Math.floor(1000 * Math.random()),
+  host = 'http://127.0.0.1:' + port;
+await cp('dist', join(dir, 'dist'), { recursive: true });
+const server = spawn(process.execPath, [resolve('dist/server.cjs')], {
+  cwd: dir,
+  env: {
+    PATH: process.env.PATH,
+    TMPDIR: dir,
+    TMP: dir,
+    TEMP: dir,
+    HOME: dir,
+    HOST: '127.0.0.1',
+    PORT: String(port),
+    NODE_ENV: 'production',
+  },
+  stdio: ['ignore', 'pipe', 'pipe'],
+});
+const project = '/api/projects/default',
+  route = project + '/workshop/animatics';
+const post = async (path, body, status = 200, method = 'POST') => {
+  const r = await fetch(host + path, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const text = await r.text();
+  assert.equal(r.status, status, path + ' returned ' + r.status + ' ' + text.slice(0, 200));
+  return text ? JSON.parse(text) : {};
+};
+const read = async () => await (await fetch(host + project + '/production')).json();
+const jpeg = (color, s) => {
+  const { width, height } = guideDimensions(s);
+  const b = execFileSync(process.env.FFMPEG_PATH || 'ffmpeg', [
+    '-v',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=' + color + ':s=' + width + 'x' + height,
+    '-frames:v',
+    '1',
+    '-c:v',
+    'mjpeg',
+    '-f',
+    'image2pipe',
+    '-',
+  ]);
+  const header = Buffer.alloc(4);
+  header.writeUInt32BE(b.length);
+  return Buffer.concat([header, b]);
+};
+async function check() {
+  const lib = await read(),
+    studio = emptyStudio();
+  studio.brief = 'Keep this';
+  studio.sequence = { ...studio.sequence, ratio: '9:16', fps: 29.97, frameSize: { width: 180, height: 320 } };
+  let s = makeCameraScene(studio.sequence, 'story');
+  s = arrangeShots(s, 1, 'add').scene;
+  s.shots.forEach((k, i) => {
+    k.frameCount = 3 + i;
+  });
+  studio.workshop = { version: 1, activeId: s.id, scenes: [s] };
+  const saved = await post(project + '/studio', { revision: lib.revision, studio }, 200, 'PUT');
+  const options = { target: 'shooting', sceneId: s.id, pass: 'guide', revision: saved.revision };
+  const start = async (overrides = {}) => route + '/' + (await post(route, { ...options, ...overrides })).id;
+  const frames = async (job, part, offset, body, status = 200) => {
+    const res = await fetch(host + job + '/frames?part=' + part + '&offset=' + offset, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body,
+    });
+    const text = await res.text();
+    assert.equal(res.status, status, text.slice(0, 180));
+  };
+  const red = jpeg('red', s),
+    blue = jpeg('blue', s);
+  const fill = async (job, shots = s.shots) => {
+    for (const [i, shot] of shots.entries()) {
+      await frames(job, i, 0, red);
+      await frames(job, i, 1, Buffer.concat(Array.from({ length: shot.frameCount - 1 }, () => blue)));
+    }
+  };
+  const cancel = await start();
+  await frames(cancel, 0, 0, Buffer.alloc(10), 400);
+  await frames(cancel, 0, 2, red, 409);
+  await frames(cancel, 0, 0, red);
+  await post(cancel + '/finish', {}, 409);
+  await post(cancel, undefined, 204, 'DELETE');
+  await post(cancel + '/finish', {}, 404);
+  assert.deepEqual(await read(), saved);
+  const job = await start();
+  await fill(job);
+  const done = await post(job + '/finish', {});
+  assert.equal(done.revision, saved.revision + 1);
+  assert.equal(done.assets.length, 12);
+  assert.deepEqual(done.studio.savedSequences[0].sequence, studio.sequence);
+  assert.deepEqual(done.studio.workshop, studio.workshop);
+  const q = done.studio.sequence;
+  assert.equal(q.clips.length, 4);
+  assert.equal(q.fps, 29.97);
+  assert.equal(q.ratio, '9:16');
+  assert.equal(q.session.beats.length, 4);
+  assert.equal(referenceBundles(q.shooting.tracks).length, 4);
+  assert.equal(q.shooting.durationFrames, startAt(s));
+  validateStudio(done.studio, done.assets);
+  for (const [i, c] of sequenceLayout(q.clips, q.fps).entries()) {
+    const frame = startAt(s, i);
+    assert.equal(Math.round(c.offset * q.fps), frame);
+    assert.equal(q.session.beats[i].from, frameToAudioSample(frame, s.fps));
+    const vf = resolveHybridPlaybackFrame({
+      sequence: q,
+      assets: done.assets,
+      plan: q.shooting,
+      timeSec: c.offset,
+      mode: 'animatic',
+    });
+    assert.equal(vf.assetId, c.clip.assetId);
+    const still = async (j) =>
+      Buffer.from(
+        await (
+          await fetch(
+            host + done.assets.find((a) => a.id === q.shooting.tracks[j].regions[i].assetIds[0]).url,
+          )
+        ).arrayBuffer(),
+      );
+    assert.deepEqual(await still(1), red.subarray(4));
+    assert.deepEqual(await still(2), blue.subarray(4));
+  }
+  await post(job + '/finish', {}, 404);
+  options.revision = done.revision;
+  const race = await start({ target: 'editing' });
+  const concurrent = await post(
+    project + '/studio',
+    { revision: done.revision, studio: { ...done.studio, brief: 'Newer edit' } },
+    200,
+    'PUT',
+  );
+  await fill(race);
+  await post(race + '/finish', {}, 409);
+  assert.deepEqual(await read(), concurrent);
+  options.revision = concurrent.revision;
+  for (const target of ['shot', 'movie']) {
+    const index = 1,
+      render = await start({ target, shotId: s.shots[index].id });
+    await fill(render, target === 'shot' ? [s.shots[index]] : s.shots);
+    const resp = await fetch(host + render + '/finish', { method: 'POST' });
+    assert.equal(resp.status, 200);
+    const buffer = Buffer.from(await resp.arrayBuffer());
+    const { streams } = JSON.parse(
+      execFileSync(
+        process.env.FFPROBE_PATH || 'ffprobe',
+        ['-v', 'error', '-show_streams', '-count_frames', '-of', 'json', 'pipe:0'],
+        { input: buffer },
+      ),
+    );
+    assert.equal(+streams[0].nb_read_frames, target === 'shot' ? s.shots[index].frameCount : startAt(s));
+    assert.equal(streams[0].r_frame_rate, '30000/1001');
+  }
+  assert.deepEqual(await read(), concurrent);
+  const zip = await (await fetch(host + project + '/export')).arrayBuffer();
+  const restored = await fetch(host + '/api/project-archives/import?mode=new', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/zip' },
+    body: zip,
+  });
+  assert.equal(restored.status, 200);
+  const transferred = '/api/projects/' + (await restored.json()).project.id;
+  const copy = await (await fetch(host + transferred + '/production')).json();
+  assert.deepEqual(copy.studio, concurrent.studio);
+  assert.equal(copy.assets.length, 12);
+  // Validate the edit is a real exportable cut, including after a project transfer.
+  const exported = await post(transferred + '/sequence/export', { revision: copy.revision }, 202);
+  let jobStatus;
+  for (let i = 0; i < 300; i++) {
+    jobStatus = await (await fetch(host + transferred + '/sequence/export/' + exported.id)).json();
+    if (jobStatus.status !== 'rendering') break;
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  assert.equal(jobStatus.status, 'completed', JSON.stringify(jobStatus).slice(0, 400));
+  const movie = join(dir, 'exported.mp4');
+  await writeFile(movie, Buffer.from(await (await fetch(host + jobStatus.url)).arrayBuffer()));
+  const { streams } = JSON.parse(
+    execFileSync(process.env.FFPROBE_PATH || 'ffprobe', [
+      '-v',
+      'error',
+      '-show_streams',
+      '-count_frames',
+      '-of',
+      'json',
+      movie,
+    ]),
+  );
+  const output = streams.find((x) => x.codec_type === 'video');
+  assert.equal(+output.nb_read_frames, startAt(s));
+  assert.deepEqual([output.width, output.height], [180, 320]);
+  // The first frame of every shot is red, all other frames are blue.
+  const colors = execFileSync(process.env.FFMPEG_PATH || 'ffmpeg', [
+    '-v',
+    'error',
+    '-i',
+    movie,
+    '-vf',
+    'scale=1:1',
+    '-an',
+    '-pix_fmt',
+    'rgb24',
+    '-f',
+    'rawvideo',
+    'pipe:1',
+  ]);
+  assert.equal(colors.length, 3 * startAt(s));
+  assert.deepEqual(
+    Array.from({ length: startAt(s) }, (_, i) => i).filter((i) => colors[3 * i] > colors[3 * i + 2]),
+    [0, 3, 7, 12],
+  );
+  assert.deepEqual(
+    (await readdir(dir)).filter((x) => x.startsWith('camera-lab-')),
+    [],
+  );
+  console.log(
+    'Workshop server passed · cancellation, conflict, 4 clips, 12 assets, 2 timelines, 29.97 fps, portrait, first/last reference frames, downloads, portable archive and frame-checked timeline export.',
+  );
+}
+try {
+  await new Promise((ok, no) => {
+    const timeout = setTimeout(() => no(Error('Server startup timed out.')), 10000);
+    const output = (b) => {
+      if (String(b).includes('Server running on ' + host)) {
+        clearTimeout(timeout);
+        ok();
+      }
+    };
+    server.stdout.on('data', output);
+    server.stderr.on('data', output);
+    server.once('exit', () => {
+      clearTimeout(timeout);
+      no(Error('Server stopped'));
+    });
+  });
+  await check();
+} finally {
+  if (server.exitCode === null) {
+    const exited = once(server, 'exit');
+    server.kill();
+    await exited;
+  }
+  await rm(dir, { recursive: true, force: true });
+}

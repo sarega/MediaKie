@@ -1,3 +1,4 @@
+import {ui} from '../../i18n';
 import {phoneLayoutMatches} from '../mobile/layout';
 import React, {useEffect,useId,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
@@ -76,13 +77,13 @@ export function QuickModelPicker({model,workflow,onSelect,onBrowse}:{
   }
 
   return <>
-    <button type="button" ref={button} aria-label={`Choose model: ${model.name}`} aria-haspopup="dialog" aria-expanded={!!position}
+    <button type="button" ref={button} aria-label={ui('Choose model: {0}', model.name)} aria-haspopup="dialog" aria-expanded={!!position}
       aria-controls={position ? id : undefined} onClick={() => {if(phoneLayoutMatches()){setPosition(null);onBrowse();return;}setAllModels(false);setPosition(position ? null : locate());}}
       className="flex max-w-full items-center gap-2 rounded-lg border border-violet-500/30 bg-violet-500/15 px-3 py-2 text-violet-200">
-      <span className="truncate">{model.name}{enabledModels(disabledIds).some(m=>modelKey(m)===modelKey(model))?'':' (disabled)'}</span><ChevronDown className="h-3.5 w-3.5 shrink-0"/>
+      <span className="truncate">{model.name}{enabledModels(disabledIds).some(m=>modelKey(m)===modelKey(model))?'':' ' + ui('(disabled)')}</span><ChevronDown className="h-3.5 w-3.5 shrink-0"/>
     </button>
     {position && createPortal(
-      <div id={id} ref={panel} role="dialog" aria-label="Quick model picker" style={position}
+      <div id={id} ref={panel} role="dialog" aria-label={ui('Quick model picker')} style={position}
         className="fixed z-40 flex flex-col overflow-hidden rounded-xl border border-neutral-700 bg-neutral-950 text-neutral-100 shadow-2xl"
         onBlur={event => {
           if (event.relatedTarget instanceof Node && !panel.current?.contains(event.relatedTarget) && !button.current?.contains(event.relatedTarget)) setPosition(null);
@@ -103,11 +104,11 @@ export function QuickModelPicker({model,workflow,onSelect,onBrowse}:{
           }
         }}>
         <div className="flex shrink-0 gap-2 border-b border-neutral-800 p-2 text-xs">
-          <button type="button" aria-pressed={!allModels} className={allModels?'text-neutral-400':'text-violet-200'} onClick={()=>setAllModels(false)}>{WORKFLOWS.find(w=>w.id===workflow)?.label||'Current workflow'}</button>
-          <button type="button" aria-pressed={allModels} className={allModels?'text-violet-200':'text-neutral-400'} onClick={()=>setAllModels(true)}>All models</button>
+          <button type="button" aria-pressed={!allModels} className={allModels?'text-neutral-400':'text-violet-200'} onClick={()=>setAllModels(false)}>{ui(WORKFLOWS.find(w=>w.id===workflow)?.label||'Current workflow')}</button>
+          <button type="button" aria-pressed={allModels} className={allModels?'text-violet-200':'text-neutral-400'} onClick={()=>setAllModels(true)}>{ui('All models')}</button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5">
-          {!groups.size&&<p className="p-3 text-xs text-neutral-400">No enabled models for this workflow. Check Settings → Model Manager.</p>}
+          {!groups.size&&<p className="p-3 text-xs text-neutral-400">{ui('No enabled models for this workflow. Check Settings → Model Manager.')}</p>}
           {Array.from(groups,([vendor,options]) => <section key={vendor} aria-label={vendor}>
             <h3 className="sticky top-0 bg-neutral-950 px-2 py-1.5 text-xs font-semibold text-neutral-400">{vendor}</h3>
             {options.map(item => {
@@ -121,14 +122,14 @@ export function QuickModelPicker({model,workflow,onSelect,onBrowse}:{
                   button.current?.focus();
                 }}>
                 <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                {next !== workflow && <span className="shrink-0 text-[10px] text-neutral-400">{WORKFLOWS.find(choice => choice.id === next)?.label}</span>}
+                {next !== workflow && <span className="shrink-0 text-[10px] text-neutral-400">{ui(WORKFLOWS.find(choice => choice.id === next)?.label??'')}</span>}
                 {selected && <Check aria-hidden="true" className="h-4 w-4 shrink-0"/>}
               </button>;
             })}
           </section>)}
         </div>
         <button type="button" className="flex shrink-0 items-center gap-2 border-t border-neutral-800 px-3 py-2.5 text-left text-sm text-violet-200 hover:bg-neutral-800"
-          onClick={() => {setPosition(null);onBrowse();}}><SlidersHorizontal className="h-4 w-4"/>Browse models &amp; favorites</button>
+          onClick={() => {setPosition(null);onBrowse();}}><SlidersHorizontal className="h-4 w-4"/>{ui('Browse models & favorites')}</button>
       </div>,document.body)}
   </>;
 }

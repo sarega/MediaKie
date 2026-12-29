@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import React,{useEffect,useRef,useState} from 'react';
 import type {ProductionSequence as Sequence,TrackState} from '../models/assets';
 import {meterTracks,routes,type LiveMeters,type MixReading,type StripReading} from '../models/audioEdit';
@@ -38,14 +39,14 @@ type Props={
 };
 const db=(x:number)=>x==null?'—':x.toFixed(1);
 function Meter({track,reading,realtime}:{track:string;reading?:StripReading;realtime:boolean}){
-  return <div className="space-y-0.5" aria-label={track+' levels'}>
+  return <div className="space-y-0.5" aria-label={track+' ' + ui('levels')}>
     <div className="flex items-center gap-1">
       <div className="relative h-2 min-w-0 flex-1 overflow-hidden rounded-sm bg-neutral-950">
         <div className="absolute inset-0 bg-gradient-to-r from-emerald-600 via-emerald-400 to-yellow-300" data-meter={track}
           style={{clipPath:'inset(0 '+(!realtime&&reading?.peak!=null?cap(-reading.peak/60*100,0,100):100)+'% 0 0)',transition:'clip-path 60ms linear'}}/>
         <i className="absolute inset-y-0 left-[90%] w-px bg-neutral-600"/>
       </div>
-      <span data-level={track} className="w-12 text-right font-mono text-[11px] tabular-nums text-neutral-300">{realtime?'−∞':'Peak'}</span>
+      <span data-level={track} className="w-12 text-right font-mono text-[11px] tabular-nums text-neutral-300">{realtime?'−∞':ui('Peak')}</span>
     </div>
     {reading&&<div className="flex justify-between gap-2 font-mono text-[10px] tabular-nums text-neutral-300" data-testid={'levels-'+track}>
       <span className={reading.peak>=0&&reading.peak!=null?'text-red-300':''}>{db(reading.peak)} dBTP</span><span>{db(reading.lufs)} LUFS-I</span>
@@ -58,7 +59,7 @@ function StripControl({track,label,value,stage,update,locked}:{key?:string;track
   const [draft,setDraft]=useState<number>();
   const active=useRef(false);
   const fader=label==='Fader',min=fader?0:-100,max=fader?200:100;
-  const shown=draft??value,name=track+' '+label.toLowerCase();
+  const shown=draft??value,name=track+' '+ui(label).toLowerCase();
   const finish=(cancel:boolean)=>{
     if(!active.current)return;
     active.current=false;
@@ -66,8 +67,8 @@ function StripControl({track,label,value,stage,update,locked}:{key?:string;track
     setDraft(undefined);stage();
   };
   return <div className="grid grid-cols-[2.2rem_minmax(0,1fr)_3.7rem] items-center gap-2">
-    <span className="text-neutral-400">{label}</span>
-    <input type="range" aria-label={name} title={fader?'Track fader % · double-click for unity':'Stereo balance · double-click to centre'}
+    <span className="text-neutral-400">{ui(label)}</span>
+    <input type="range" aria-label={name} title={fader?ui('Track fader % · double-click for unity'):ui('Stereo balance · double-click to centre')}
       className="h-6 w-full min-w-0 accent-teal-400" min={min} max={max} step={1} value={shown} disabled={locked}
       onDoubleClick={()=>update(fader?100:0)}
       onPointerDown={e=>{active.current=true;e.currentTarget.setPointerCapture?.(e.pointerId);}}
@@ -130,24 +131,24 @@ export function TrackMixer({project,revision,sequence:q,playback,range,realtime,
     }catch(e){if(!controller.signal.aborted)setError((e as Error).message);}
     finally{if(pending.current===controller){pending.current=undefined;setBusy(false);}}
   }
-  return <aside ref={root} data-testid="track-mixer" aria-label="Track mixer"
+  return <aside ref={root} data-testid="track-mixer" aria-label={ui('Track mixer')}
     className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900 text-[11px]">
     <div className="space-y-1 border-b border-neutral-700/80 bg-neutral-950/70 px-2.5 pb-2 pt-1.5">
       <div className="flex items-center justify-between gap-1">
-        <h3 className="text-sm font-semibold">Mixer</h3>
-        <span className="text-[10px] text-teal-300">{realtime?'Live · dBFS':'Pre-master'}</span>
-        <button type="button" aria-label="Close mixer" onClick={close} className={btn}>Done</button>
+        <h3 className="text-sm font-semibold">{ui('Mixer')}</h3>
+        <span className="text-[10px] text-teal-300">{realtime?ui('Live · dBFS'):ui('Pre-master')}</span>
+        <button type="button" aria-label={ui('Close mixer')} onClick={close} className={btn}>{ui('Done')}</button>
       </div>
       <div className="flex items-center gap-1">
-        <span className="mr-auto font-semibold">Master</span>
-        {busy?<button type="button" className={btn} onClick={()=>pending.current?.abort()}>Cancel scan</button>:<>
-          <button type="button" className={btn} aria-label="Measure full mix" onClick={()=>void measure(false)}>Measure LUFS</button>
-          {range&&<button type="button" className={btn} aria-label="Measure In to Out" onClick={()=>void measure(true)}>I–O</button>}
+        <span className="mr-auto font-semibold">{ui('Master')}</span>
+        {busy?<button type="button" className={btn} onClick={()=>pending.current?.abort()}>{ui('Cancel scan')}</button>:<>
+          <button type="button" className={btn} aria-label={ui('Measure full mix')} onClick={()=>void measure(false)}>{ui('Measure LUFS')}</button>
+          {range&&<button type="button" className={btn} aria-label={ui('Measure In to Out')} onClick={()=>void measure(true)}>I–O</button>}
         </>}
       </div>
       <Meter track="Master" realtime={realtime} reading={result?.strips.Master}/>
-      {error&&<div role="alert" className="max-h-14 overflow-auto break-words text-amber-300">{error}</div>}
-      {result&&<p className="text-[10px] text-neutral-400">{(result.from/48000).toFixed(2)}–{(result.to/48000).toFixed(2)} s · {result.ducked?'Ducked':'Pre-limiter'} · {result.to-result.from<19200?'LUFS needs 0.4 s':'Pre-normalization'}</p>}
+      {error&&<div role="alert" className="max-h-14 overflow-auto break-words text-amber-300">{ui(error)}</div>}
+      {result&&<p className="text-[10px] text-neutral-400">{(result.from/48000).toFixed(2)}–{(result.to/48000).toFixed(2)} {ui('s ·')} {result.ducked?ui('Ducked'):ui('Pre-limiter')} · {result.to-result.from<19200?ui('LUFS needs 0.4 s'):ui('Pre-normalization')}</p>}
     </div>
     <div className="studio-scroll min-h-0 flex-1 divide-y divide-neutral-800 overflow-y-auto">
       {strips.map(key=>{
@@ -157,16 +158,16 @@ export function TrackMixer({project,revision,sequence:q,playback,range,realtime,
         const implicit=roles.size>1?'Mixed':roles.values().next().value??(key==='A1'?'Music':'Voice');
         const toggle=(k:'muted'|'solo')=>change(key,{[k]:!state[k]});
         const set=(k:'fader'|'pan',n:number)=>({[k]:k==='fader'?n/100:n});
-        return <section key={key} aria-label={key+' strip'} className="space-y-1 p-2.5">
+        return <section key={key} aria-label={key+' ' + ui('strip')} className="space-y-1 p-2.5">
           <div className="flex items-center gap-1.5">
             <b title={state.label} className="font-mono text-xs text-teal-200">{key}</b>
-            {audio?<select className={field+' flex-1 font-sans text-[11px]'} value={state.department??''} aria-label={key+' routing'}
+            {audio?<select className={field+' flex-1 font-sans text-[11px]'} value={state.department??''} aria-label={key+' ' + ui('routing')}
               disabled={locked} onChange={e=>change(key,{department:(e.target.value||undefined) as TrackState['department']})}>
-              <option value="">Auto · {implicit}</option>
-              {routes.map(role=><option key={role} value={role}>{role} · {role==='Dialogue'?'DX':role==='Music'?'MX':'FX'}</option>)}
-            </select>:<span className="min-w-0 flex-1 truncate text-neutral-400" title="Camera audio stays on DX. Bundle cues retain their roles.">Camera · DX</span>}
-            <button type="button" aria-pressed={!!state.muted} aria-label={'Mute '+key} className={btn+' aria-pressed:bg-red-800'} onClick={()=>toggle('muted')}>M</button>
-            <button type="button" aria-pressed={!!state.solo} aria-label={'Solo '+key} className={btn+' aria-pressed:bg-amber-700'} onClick={()=>toggle('solo')}>S</button>
+              <option value="">{ui('Auto ·')} {ui(implicit)}</option>
+              {routes.map(role=><option key={role} value={role}>{ui(role)} · {role==='Dialogue'?'DX':role==='Music'?'MX':'FX'}</option>)}
+            </select>:<span className="min-w-0 flex-1 truncate text-neutral-400" title={ui('Camera audio stays on DX. Bundle cues retain their roles.')}>{ui('Camera · DX')}</span>}
+            <button type="button" aria-pressed={!!state.muted} aria-label={ui('Mute') + ' '+key} className={btn+' aria-pressed:bg-red-800'} onClick={()=>toggle('muted')}>M</button>
+            <button type="button" aria-pressed={!!state.solo} aria-label={ui('Solo') + ' '+key} className={btn+' aria-pressed:bg-amber-700'} onClick={()=>toggle('solo')}>S</button>
           </div>
           {(['fader','pan'] as const).map(k=><StripControl key={k} track={key} label={k==='pan'?'Pan':'Fader'}
             value={k==='pan'?state.pan??0:(state.fader??1)*100} locked={locked}
@@ -175,9 +176,9 @@ export function TrackMixer({project,revision,sequence:q,playback,range,realtime,
         </section>;
       })}
       <div className="space-y-1.5 p-2.5 text-neutral-300">
-        <div className="flex items-center justify-between gap-1">Duck music<ToggleSwitch label="Duck music in mixer" checked={!!q.audioMix?.duckMusicUnderVoice} onChange={duck}/></div>
-        <p>Fader in %. Double-click for unity or centre. Strip readings are before ducking.</p>
-        <p>Guides stay out of delivery. M&amp;E contains FX and MX. Camera audio stays out of M&amp;E.</p>
+        <div className="flex items-center justify-between gap-1">{ui('Duck music')}<ToggleSwitch label={ui('Duck music in mixer')} checked={!!q.audioMix?.duckMusicUnderVoice} onChange={duck}/></div>
+        <p>{ui('Fader in %. Double-click for unity or centre. Strip readings are before ducking.')}</p>
+        <p>{ui('Guides stay out of delivery. M&E contains FX and MX. Camera audio stays out of M&E.')}</p>
       </div>
     </div>
   </aside>;

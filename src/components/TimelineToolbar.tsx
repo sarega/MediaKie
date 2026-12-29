@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import React,{useLayoutEffect,useRef,useState,type ReactNode,type RefObject} from 'react';
 import {createPortal} from 'react-dom';
 import {ChevronLeft,ChevronRight} from 'lucide-react';
@@ -31,12 +32,12 @@ export function TimelineToolbarScroll({children}:{children:ReactNode}){
     if(view)view.scrollBy({left:direction*Math.max(80,Math.round(view.clientWidth*.65)),behavior:'smooth'});
   };
   return <div ref={frame} className="flex h-10 min-w-0 flex-1 items-center gap-1" data-testid="timeline-tools">
-    {edges.overflow&&<button type="button" className={arrowClass} aria-label="Scroll timeline tools left" title="Scroll timeline tools left" disabled={!edges.left} onClick={()=>step(-1)}><ChevronLeft size={15}/></button>}
-    <div ref={viewport} role="group" aria-label="Timeline tools" data-testid="timeline-tools-scroll"
+    {edges.overflow&&<button type="button" className={arrowClass} aria-label={ui('Scroll timeline tools left')} title={ui('Scroll timeline tools left')} disabled={!edges.left} onClick={()=>step(-1)}><ChevronLeft size={15}/></button>}
+    <div ref={viewport} role="group" aria-label={ui('Timeline tools')} data-testid="timeline-tools-scroll"
       className="h-10 min-w-0 flex-1 overflow-x-auto overflow-y-hidden overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       <div ref={content} className="flex h-10 w-max flex-nowrap items-center gap-1 whitespace-nowrap [&>*]:shrink-0">{children}</div>
     </div>
-    {edges.overflow&&<button type="button" className={arrowClass} aria-label="Scroll timeline tools right" title="Scroll timeline tools right" disabled={!edges.right} onClick={()=>step(1)}><ChevronRight size={15}/></button>}
+    {edges.overflow&&<button type="button" className={arrowClass} aria-label={ui('Scroll timeline tools right')} title={ui('Scroll timeline tools right')} disabled={!edges.right} onClick={()=>step(1)}><ChevronRight size={15}/></button>}
   </div>;
 }
 
@@ -75,7 +76,7 @@ export function TimelineToolbarPopover({anchor,onClose,children}:{anchor:RefObje
     place();
     return ()=>{observer.disconnect();window.removeEventListener('resize',place);window.removeEventListener('scroll',place,true);document.removeEventListener('pointerdown',outside,true);document.removeEventListener('keydown',escape,true);};
   },[anchor]);
-  return createPortal(<div ref={popup} data-testid="insert-gap-popover" data-monitor-popup="" role="dialog" aria-label="Insert ripple gap at playhead"
+  return createPortal(<div ref={popup} data-testid="insert-gap-popover" data-monitor-popup="" role="dialog" aria-label={ui('Insert ripple gap at playhead')}
     style={{visibility:'hidden'}}
     className="fixed z-[90] w-64 max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto space-y-2.5 rounded-xl border border-neutral-700 bg-neutral-950 p-3 text-xs shadow-2xl">{children}</div>,document.body);
 }

@@ -1001,6 +1001,27 @@ function changeSession(
   };
 }
 
+// Build a fresh, unpublished sequence in a single transaction. Reuse the same
+// slot, frame and bundle rules as an interactive storyboard edit without
+// serialising a full undo plan twice per shot.
+export function createStoryboardSession(
+  input: ProductionSequence, assets: ProductionAsset[],
+  script: Extract<SessionCommand,{op:'script.import'}>,
+  entries: {shotId:string;range:Span;assetId:string}[],
+) {
+  check(!input.clips.length && !input.session, 'Use a new timeline for this storyboard.');
+  let q = changeSession(input, script, assets);
+  const slots = new Map(q.session.script.slots.map(s=>[s.shotId,s.id]));
+  for(const {shotId,range,assetId} of entries){
+    const slot = slots.get(shotId);
+    check(!!slot, 'Missing storyboard shot.');
+    q = changeSession(q, {op:'script.beat',slot,range}, assets);
+    q = changeSession(q, {op:'script.storyboard',slot,range,assetId,direction:true}, assets);
+  }
+  validateStudio({...emptyStudio(),sequence:q},assets);
+  return q;
+}
+
 // A plan freezes all generated IDs. Applying the same plan twice, applying after
 // another edit, or undoing across an intervening edit is a conflict, never a merge.
 export function planSession(

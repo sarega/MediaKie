@@ -1,0 +1,288 @@
+// Only the disposable copy gets a benchmark script. Exercise the real WebKit
+// canvas, sidecar, FFmpeg, restart and both project timeline workspaces.
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
+import { createServer } from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+
+async function exercise(pass, version) {
+  const report = (msg) => {
+    document.title = 'MK_TEST ' + msg;
+  };
+  const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  const get = (selector) => document.querySelector(selector);
+  const wait = async (predicate, name, timeout = 16000) => {
+    const end = Date.now() + timeout;
+    while (Date.now() < end) {
+      const value = await predicate();
+      if (value) return value;
+      await pause(75);
+    }
+    throw Error(name + ' · ' + location.hash + ' · ' + document.body.innerText.slice(-265));
+  };
+  const click = async (selector) => {
+    (
+      await wait(() => {
+        const el = get(selector);
+        return el && !el.disabled ? el : null;
+      }, selector)
+    ).click();
+    await pause(120);
+  };
+  const set = async (name, value) => {
+    const el = await wait(() => get('[aria-label="' + name + '"]'), name);
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, String(value));
+    el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+    await pause(110);
+  };
+  const read = async () => await (await fetch('/api/projects/default/production')).json();
+  const check = (value, label) => {
+    if (!value) throw Error(label);
+  };
+  const cards = () => Array.from(document.querySelectorAll('.camera-lab .card'));
+  const target = pass === 1 ? 'shooting' : 'editing';
+  try {
+    check(window.__MEDIAKIE_DESKTOP__ && window.__MK_AV__, 'Expected macOS desktop');
+    check((await (await fetch('/api/app-version')).json()).version === version, 'Unexpected runtime version');
+    const api = window.fetch.bind(window);
+    window.fetch = (path, init) => {
+      const url = new URL(path instanceof Request ? path.url : path, location.href);
+      // WebKit sends Tauri commands through a local custom protocol.
+      if (url.protocol === 'ipc:' && url.hostname === 'localhost') return api(path, init);
+      if (
+        url.protocol !== 'blob:' &&
+        (url.origin !== location.origin ||
+          /\/api\/(generation\/jobs|generate|upload-temp)/.test(url.pathname))
+      ) {
+        throw Error('Unexpected external operation');
+      }
+      return api(path, init);
+    };
+    const openPage = async (menu, name) => {
+      const button = await wait(
+        () =>
+          [...document.querySelectorAll('[aria-label="' + menu + '"] button')].find(
+            (b) => !b.disabled && b.getClientRects().length && b.textContent.trim() === name,
+          ),
+        menu + ' → ' + name,
+      );
+      button.click();
+    };
+    const language = async (id) => {
+      const th = document.documentElement.lang === 'th';
+      await click('.production-bar [aria-label="' + (th ? 'เปิดการตั้งค่า' : 'Open settings') + '"]');
+      await set(th ? 'ภาษาหน้าจอ' : 'Interface language', id);
+      await click('.settings-save');
+      await wait(() => document.documentElement.lang === id && !get('.settings-dialog'), 'settings ' + id);
+      check(localStorage.getItem('kie_interface_language') === id, 'Language not saved');
+    };
+    if (pass === 1) {
+      await click('[data-workspace-page="Workshop"]');
+      if (document.documentElement.lang === 'th') await language('en');
+    } else {
+      check(localStorage.getItem('kie_interface_language') === 'th', 'Thai did not survive restart');
+      await openPage('เมนูด้านข้าง', 'สตูดิโอ');
+      await openPage('หน้าทำงานโปรเจกต์', 'เวิร์กช็อป');
+    }
+    await wait(() => get('.camera-lab .thumbnail img'), 'Camera Lab thumbnails');
+    report('WORKSHOP ' + pass + ' restart ' + cards().length);
+    if (pass === 1) {
+      check(cards().length === 1, 'Default shot missing');
+      await set('Shot name', 'Opening');
+      await set('Frame count', 10);
+      await click('[data-testid=camera-key-add]');
+      await set('Pan', 15);
+      await set('Tilt', -7);
+      await set('Keyframe easing', 'smooth');
+      check(get('[data-point="4"]'), 'No midpoint');
+      await click('[data-testid=camera-graph-toggle]');
+      const curve = get('[data-graph-key="4"]');
+      check(curve && curve.getAttribute('aria-valuenow') === '15', 'No pan graph');
+      curve.dispatchEvent(
+        new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowUp', code: 'ArrowUp', shiftKey: true }),
+      );
+      await pause(180);
+      check(+get('[aria-label="Pan"]').value === 16, 'Graph not linked to camera');
+      await click('[aria-label="Undo"]');
+      check(+get('[aria-label="Pan"]').value === 15, 'Graph undo');
+      await click('[data-testid=camera-graph-toggle]');
+      const pane = get('.camera-lab aside');
+      pane.scrollTop = pane.scrollHeight;
+      await pause(170);
+      check(pane.scrollHeight <= pane.clientHeight || pane.scrollTop > 0, 'Inspector did not scroll');
+      pane.scrollTop = 0;
+      await click('.camera-lab .keys button:nth-child(2)');
+      await click('[aria-label="50 mm"]');
+      await click('[data-testid=camera-add-shot]');
+      await set('Frame count', 12);
+      await set('Shot name', 'Close-up');
+      await click('.camera-lab .keys button:nth-child(2)');
+      await click('[aria-label="85 mm"]');
+      await click('.camera-lab .next-shot');
+      await set('Frame count', 16);
+      await set('Shot name', 'Out');
+    } else {
+      check(get('[aria-label="ชื่อช็อต"]').value === 'Opening', 'Localized shot did not load');
+      await click('[data-point="4"]');
+      check(
+        get('[aria-label="แพน"]').value === '15' && get('[aria-label="ก้มเงย"]').value === '-7',
+        'Lost head controls',
+      );
+      await click('[data-testid=camera-graph-toggle]');
+      await set('ค่าที่แสดงบนกราฟ', 'tilt');
+      check(get('[data-graph-key="4"]').getAttribute('aria-valuenow') === '-7', 'No tilt graph in Thai');
+      await language('en');
+      check(get('[aria-label="Graph channel"]').value === 'tilt', 'Language reset the graph');
+      await click('[data-testid=camera-graph-toggle]');
+      check(get('[aria-label="Keyframe easing"]').value === 'smooth', 'Lost curve on language change');
+      const old = await read();
+      check(
+        old.studio.sequence.clips.length === 3 && old.assets.length === 9,
+        'Prior animatic did not survive restart',
+      );
+    }
+    check(cards().length === 3, 'Shot count');
+    await click('.camera-lab button.primary');
+    await click('[data-send=' + target + ']');
+    await wait(() => !get('.camera-lab'), 'render ' + (get('.toast')?.innerText || ''), 40000);
+    await wait(() => get('[aria-label="Playhead time"]'), 'timeline');
+    check((pass === 1) === !!get('[data-testid=director-monitor-canvas]'), 'Wrong editor ' + location.hash);
+    const result = await read();
+    const q = result.studio.sequence;
+    const s = result.studio.workshop.scenes[0];
+    check(s.shots.map((k) => k.start.mm).join(',') === '35,50,85', 'Key continuity');
+    check(s.shots.map((k) => k.name).join(',') === 'Opening,Close-up,Out', 'Lost shot names');
+    check(s.shots[0].keys[0].frame === 4 && s.shots[0].keys[0].key.pan === 15, 'Lost persisted camera key');
+    check(q.clips.length === 3 && q.shooting.durationFrames === 38, 'Clip count or guide duration');
+    check(
+      q.shooting.tracks.length === 6 && q.shooting.tracks.every((t) => t.regions.length === 3),
+      'Missing references',
+    );
+    check(
+      result.studio.savedSequences.length === pass && result.assets.length === 9 * pass,
+      'History missing',
+    );
+    report('WORKSHOP ' + target + ' clips ' + q.clips.length);
+    await click('[aria-label="Play timeline"]');
+    const current = () => get('[aria-label="Playhead time"]').textContent.trim().split(' ')[0];
+    const frame = () =>
+      current()
+        .split(/[:;]/)
+        .slice(-3)
+        .reduce((n, x, i) => n * (i === 2 ? 24 : 60) + Number(x), 0);
+    let lastLog = 0,
+      high = 0;
+    await wait(
+      () => {
+        high = Math.max(high, frame());
+        if (performance.now() - lastLog > 2000) {
+          const video = get('[data-testid=director-program-pane] video');
+          report(
+            [
+              'TRANSPORT',
+              current(),
+              'high',
+              high,
+              document.visibilityState,
+              document.hasFocus(),
+              get('[aria-label="Pause timeline"]') ? 'playing' : 'stopped',
+              video?.readyState,
+              video?.currentTime,
+              get('[data-native-guide]') ? 'native' : 'web',
+            ].join(' '),
+          );
+          lastLog = performance.now();
+        }
+        return high > 23;
+      },
+      'play across cuts',
+      20000,
+    );
+    if (pass === 1) {
+      if (get('[aria-label="Pause timeline"]')) await click('[aria-label="Pause timeline"]');
+      await language('th');
+      // Simulate a WebKit storage write that never reached disk. The next launch
+      // must restore Thai from the app preference in this isolated smoke home.
+      localStorage.removeItem('kie_interface_language');
+    }
+    report(
+      'DONE NATIVE_WORKSHOP ' +
+        target +
+        ' ' +
+        version +
+        ' ' +
+        q.clips.length +
+        ' shots / ' +
+        q.shooting.durationFrames +
+        ' frames / ' +
+        result.assets.length +
+        ' assets · ' +
+        (pass === 1 ? 'EN → TH' : 'TH → EN · ' + current()),
+    );
+  } catch (e) {
+    report(
+      'FAIL NATIVE_WORKSHOP ' +
+        target +
+        ' ' +
+        String(e).slice(0, 420) +
+        ' ' +
+        (get('.toast')?.innerText || '') +
+        ' ' +
+        (e.stack || '').slice(0, 130),
+    );
+  }
+}
+
+assert.equal(process.platform, 'darwin', 'Requires the macOS desktop app');
+const exec = promisify(execFile);
+const { version } = JSON.parse(await fs.readFile('package.json', 'utf8'));
+const source = path.resolve('src-tauri/target/release/bundle/macos/Kai Media Studio.app');
+const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'mk-ui-workshop-'));
+const app = path.join(temp, 'Kai Media Studio.app'),
+  runtime = app + '/Contents/Resources/runtime';
+try {
+  const probe = createServer();
+  await new Promise((done) => probe.listen(0, '127.0.0.1', done));
+  const port = probe.address().port;
+  await new Promise((done) => probe.close(done));
+  await fs.cp(source, app, { recursive: true, verbatimSymlinks: true });
+  await exec('codesign', ['--verify', '--deep', '--strict', app]);
+  for (const pass of [1, 2]) {
+    await fs.writeFile(
+      runtime + '/dist/benchmark.js',
+      '(' + exercise.toString() + ')(' + pass + ',' + JSON.stringify(version) + ');',
+    );
+    await exec('/usr/bin/codesign', ['--force', '--sign', '-', app]);
+    const { stdout } = await exec(
+      app + '/Contents/MacOS/mediakie',
+      ['--smoke-test', '--smoke-home', temp, '--smoke-port', String(port)],
+      {
+        cwd: temp,
+        timeout: 105000,
+        env: {
+          ...process.env,
+          PATH: '/usr/bin:/bin',
+          KIE_API_KEY: '',
+          HF_CREDENTIALS: '',
+          HF_API_KEY_ID: '',
+          HF_API_KEY_SECRET: '',
+        },
+      },
+    );
+    console.log(stdout.trim());
+    assert.match(stdout, /DONE NATIVE_WORKSHOP/);
+    assert.equal(
+      await fs.readFile(path.join(temp, 'interface-language.txt'), 'utf8'),
+      pass === 1 ? 'th' : 'en',
+    );
+  }
+} catch (e) {
+  console.error(e.stdout?.slice(-1100) || e.message);
+  if (e.stderr) console.error(e.stderr.slice(-400));
+  process.exitCode = 1;
+} finally {
+  await fs.rm(temp, { recursive: true, force: true, maxRetries: 3 });
+}

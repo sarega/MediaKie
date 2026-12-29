@@ -1,6 +1,7 @@
+import {ui,uiDate} from '../i18n';
 import {Maximize2,Search} from 'lucide-react';
 import {AssetPreviewModal} from './AssetPreviewModal';
-import {libraryDateLabel, assetFilename, matchesAsset, sortAssets, inProject} from '../models/librarySort';
+import {assetFilename, matchesAsset, sortAssets, inProject} from '../models/librarySort';
 import {notifyLibraryChanged, useLibraryRevision} from '../lib/libraryEvents';
 import React, {useEffect, useRef, useState} from 'react';
 import type {AIModel} from '../types';
@@ -37,7 +38,7 @@ export function MediaSourcePicker({projectId, title, kind = 'image', initialVide
   const toggle = (url:string) => {
     if (excludedUrls.includes(url)) return;
     if (selected.includes(url)) {setSelected(current=>current.filter(v=>v!==url));return;}
-    if (selected.length>=maxSelection) {setError('Reference limit reached. Deselect an item or add the selected files.');return;}
+    if (selected.length>=maxSelection) {setError(ui('Reference limit reached. Deselect an item or add the selected files.'));return;}
     setError('');
     setSelected(current=>[...current,url]);
   };
@@ -68,7 +69,7 @@ export function MediaSourcePicker({projectId, title, kind = 'image', initialVide
             const visible=new Set([...local,...others].map(a=>a.url));
             setSelected(current=>current.filter(url=>url.startsWith('data:')||visible.has(url)));
           }
-        }catch(error:any){if(!controller.signal.aborted){setShared([]);setError(error.message+'; current project files are still available.');}}
+        }catch(error:any){if(!controller.signal.aborted){setShared([]);setError(error.message+ui('; current project files are still available.'));}}
       })
       .catch(e => {if (!controller.signal.aborted) setError(e.message);})
       .finally(() => {if (!controller.signal.aborted) setLoading(false);});
@@ -132,57 +133,57 @@ export function MediaSourcePicker({projectId, title, kind = 'image', initialVide
       context.drawImage(source, 0, 0);
       const url=canvas.toDataURL('image/png');
       if(multiple){toggle(url);setClip(undefined);}else onChoose(url);
-    } catch {setError('Unable to read this frame. For remote videos, download and import the clip into Library first.');}
+    } catch {setError(ui('Unable to read this frame. For remote videos, download and import the clip into Library first.'));}
   };
   return <dialog ref={dialog} className="fixed inset-0 m-auto flex h-[92dvh] w-[96vw] max-w-[1380px] flex-col overflow-hidden rounded-2xl border border-neutral-700 bg-neutral-950 p-3 text-neutral-100 shadow-2xl backdrop:bg-black/80 sm:p-5" aria-modal="true" aria-label={title} onCancel={e => {e.preventDefault(); onClose();}}>
-    <div className="mb-3 flex shrink-0 items-center justify-between gap-3"><h2 className="min-w-0 truncate font-semibold" title={title}>{title}</h2><button autoFocus className={button} onClick={onClose}>Cancel</button></div>
-    {error && <p role="alert" className="mb-3 text-sm text-red-300">{error}</p>}
+    <div className="mb-3 flex shrink-0 items-center justify-between gap-3"><h2 className="min-w-0 truncate font-semibold" title={title}>{title}</h2><button autoFocus className={button} onClick={onClose}>{ui('Cancel')}</button></div>
+    {error && <p role="alert" className="mb-3 text-sm text-red-300">{ui(error)}</p>}
     {clip ? <div className="flex min-h-0 flex-col gap-3 overflow-y-auto">
-      <div className="flex flex-wrap items-center gap-2"><button className={button} onClick={() => {setClip(undefined); setError('');}}>← Library</button><span className="text-xs text-neutral-400">Pause at the frame you want, then use it below.</span></div>
+      <div className="flex flex-wrap items-center gap-2"><button className={button} onClick={() => {setClip(undefined); setError('');}}>{ui('← Library')}</button><span className="text-xs text-neutral-400">{ui('Pause at the frame you want, then use it below.')}</span></div>
       <video key={clip.url} ref={video} src={clip.url} crossOrigin="anonymous" controls playsInline preload="auto" className="min-h-0 w-full max-h-[62dvh] rounded-lg bg-black object-contain"
         onLoadedMetadata={e => {const v = e.currentTarget; const length = Number.isFinite(v.duration) ? v.duration : 0; setDuration(length); if (clip.time > 0) v.currentTime = Math.min(clip.time, lastFrameTime(length));}}
         onLoadedData={() => setReady(true)} onSeeking={() => setSeeking(true)} onSeeked={() => {setSeeking(false); setReady(true);}}
-        onTimeUpdate={e => setTime(e.currentTarget.currentTime)} onError={() => {setReady(false); setError('Unable to load this video. Try an imported local clip.');}}/>
-      <div className="flex items-center gap-3"><input aria-label="Frame time" type="range" min={0} max={lastFrameTime(duration)} step={0.001} value={Math.min(time, lastFrameTime(duration))} onChange={e => seek(Number(e.target.value))} className="min-w-0 flex-1 accent-violet-500"/><span className="text-xs tabular-nums">{time.toFixed(3)} / {duration.toFixed(3)}s</span></div>
-      <div className="flex flex-wrap gap-2"><button className={button} disabled={!ready} onClick={() => seek(0)}>Start of clip</button><button className={button} disabled={!ready} onClick={() => seek(lastFrameTime(duration))}>End of clip</button><button className={`${button} ml-auto border-violet-500 text-violet-200`} disabled={!ready || seeking} onClick={capture}>Use this frame</button></div>
+        onTimeUpdate={e => setTime(e.currentTarget.currentTime)} onError={() => {setReady(false); setError(ui('Unable to load this video. Try an imported local clip.'));}}/>
+      <div className="flex items-center gap-3"><input aria-label={ui('Frame time')} type="range" min={0} max={lastFrameTime(duration)} step={0.001} value={Math.min(time, lastFrameTime(duration))} onChange={e => seek(Number(e.target.value))} className="min-w-0 flex-1 accent-violet-500"/><span className="text-xs tabular-nums">{time.toFixed(3)} / {duration.toFixed(3)}{ui('s')}</span></div>
+      <div className="flex flex-wrap gap-2"><button className={button} disabled={!ready} onClick={() => seek(0)}>{ui('Start of clip')}</button><button className={button} disabled={!ready} onClick={() => seek(lastFrameTime(duration))}>{ui('End of clip')}</button><button className={`${button} ml-auto border-violet-500 text-violet-200`} disabled={!ready || seeking} onClick={capture}>{ui('Use this frame')}</button></div>
     </div> : <>
       <div className="mb-3 flex max-h-[40dvh] shrink-0 flex-wrap items-center gap-2 overflow-y-auto">
-        <div role="group" aria-label="Source library scope" className="flex gap-1">
-          <button type="button" aria-pressed={scope==='all'} className={segment(scope==='all')} onClick={()=>setScope('all')}>All projects</button>
-          <button type="button" aria-pressed={scope==='project'} className={segment(scope==='project')} onClick={()=>setScope('project')}>This project</button>
+        <div role="group" aria-label={ui('Source library scope')} className="flex gap-1">
+          <button type="button" aria-pressed={scope==='all'} className={segment(scope==='all')} onClick={()=>setScope('all')}>{ui('All projects')}</button>
+          <button type="button" aria-pressed={scope==='project'} className={segment(scope==='project')} onClick={()=>setScope('project')}>{ui('This project')}</button>
         </div>
-        {(kind==='image'||kind==='timeline')&&<div role="group" aria-label="Source media type" className="flex flex-wrap gap-1 sm:ml-2">
+        {(kind==='image'||kind==='timeline')&&<div role="group" aria-label={ui('Source media type')} className="flex flex-wrap gap-1 sm:ml-2">
           {(['all','image','video','audio'] as const).filter(type=>type!=='audio'||kind==='timeline').map(type=><button key={type} type="button" aria-pressed={type===media} className={segment(type===media)}
-            onClick={()=>setMedia(type)}>{type==='all'?'All media':type==='video'?'Videos':type==='audio'?'Audio':'Images'}</button>)}
+            onClick={()=>setMedia(type)}>{type==='all'?ui('All media'):type==='video'?ui('Videos'):type==='audio'?ui('Audio'):ui('Images')}</button>)}
         </div>}
         <div className="relative min-w-[min(100%,220px)] flex-1">
           <Search size={15} className="pointer-events-none absolute left-3 top-3 text-neutral-400"/>
-          <input type="search" aria-label="Search source library" placeholder="Name, prompt, file, tag or project…" value={search} onChange={e=>setSearch(e.target.value)}
+          <input type="search" aria-label={ui('Search source library')} placeholder={ui('Name, prompt, file, tag or project…')} value={search} onChange={e=>setSearch(e.target.value)}
             className="h-10 w-full rounded-lg border border-neutral-700 bg-neutral-900 py-2 pl-9 pr-2 text-sm"/>
         </div>
-        <select aria-label="Sort source library" value={sort} onChange={e=>setSort(e.target.value as typeof sort)} className={button}>
-          <option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="filename">Filename A–Z</option>
+        <select aria-label={ui('Sort source library')} value={sort} onChange={e=>setSort(e.target.value as typeof sort)} className={button}>
+          <option value="newest">{ui('Newest first')}</option><option value="oldest">{ui('Oldest first')}</option><option value="filename">{ui('Filename A–Z')}</option>
         </select>
       </div>
       <div className="mb-2 flex shrink-0 gap-3 text-xs text-neutral-400">
-        <span className="shrink-0 tabular-nums" role="status">{choices.length} results</span>
-        <span className="hidden sm:inline">Click a preview to compare details{kind==='image'?' or pick a frame from video.':'.'}</span>
+        <span className="shrink-0 tabular-nums" role="status">{choices.length} {ui('results')}</span>
+        <span className="hidden sm:inline">{ui('Click a preview to compare details')}{kind==='image'?' ' + ui('or pick a frame from video.'):'.'}</span>
       </div>
       <div ref={grid} className="studio-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1">
-        {loading?<p>Loading library…</p>:<div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,310px),1fr))] gap-4">
+        {loading?<p>{ui('Loading library…')}</p>:<div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,310px),1fr))] gap-4">
           {choices.map(asset=>{
             const picked=multiple&&selected.includes(asset.url);
             return <article key={asset.id} className={'min-w-0 overflow-hidden rounded-xl border bg-neutral-900 '+(picked?'border-violet-400 ring-1 ring-violet-400/40':'border-neutral-800 hover:border-neutral-600')}>
-              <button type="button" aria-label={'Preview '+asset.name} className="group relative block w-full text-left" onClick={e=>{lastPreview.current=e.currentTarget;setPreviewId(asset.id);}}>
+              <button type="button" aria-label={ui('Preview') + ' '+asset.name} className="group relative block w-full text-left" onClick={e=>{lastPreview.current=e.currentTarget;setPreviewId(asset.id);}}>
                 <MediaThumbnail url={asset.url} type={asset.kind} duration={asset.metadata?.duration} alt={asset.name} className="aspect-video w-full [&_img]:object-contain [&_video]:object-contain"/>
                 <span className="absolute left-2 top-2 rounded-md bg-black/80 px-2 py-1 text-[11px] font-medium capitalize text-white">{asset.kind}</span>
-                <span className="absolute right-2 top-2 flex items-center gap-1 rounded-md bg-black/75 px-2 py-1 text-xs text-white group-hover:bg-violet-700"><Maximize2 size={12}/> Preview</span>
+                <span className="absolute right-2 top-2 flex items-center gap-1 rounded-md bg-black/75 px-2 py-1 text-xs text-white group-hover:bg-violet-700"><Maximize2 size={12}/> {ui('Preview')}</span>
               </button>
               <div className="space-y-2 p-3">
                 <p className="truncate text-sm font-medium" title={asset.name+' · '+assetFilename(asset)}>{asset.name}</p>
-                <p className="truncate text-xs tabular-nums text-neutral-400" title={origin(asset)}>{libraryDateLabel(asset.createdAt)} · {origin(asset)}</p>
+                <p className="truncate text-xs tabular-nums text-neutral-400" title={origin(asset)}>{uiDate(asset.createdAt)} · {origin(asset)}</p>
                 <button type="button" disabled={blocked(asset)} aria-pressed={multiple&&!frame(asset)?picked:undefined}
-                  aria-label={kind==='timeline'?'Add to timeline · '+asset.name:(frame(asset)?'Pick frame from':'Use '+asset.kind)+' '+asset.name}
+                  aria-label={kind==='timeline'?ui('Add to timeline ·') + ' '+asset.name:(frame(asset)?ui('Pick frame from'):ui('Use') + ' '+asset.kind)+' '+asset.name}
                   onClick={()=>choose(asset)}
                   className={'w-full rounded-lg py-2 text-sm font-medium disabled:opacity-40 '+(picked?'bg-violet-600 text-white':'bg-violet-500/15 text-violet-200 hover:bg-violet-500/25')}>
                   {actionText(asset)}
@@ -192,8 +193,8 @@ export function MediaSourcePicker({projectId, title, kind = 'image', initialVide
           })}
         </div>}
         {!loading&&!choices.length&&<p className="rounded-xl border border-dashed border-neutral-700 p-6 text-center text-sm text-neutral-400">
-          {search||media!=='all'?'No matching media. Try another filter or search.':'No compatible media here. Import files in Library or upload them in the input slot.'}
-          {(search||media!=='all')&&<button type="button" className="ml-2 text-violet-300 underline" onClick={()=>{setSearch('');setMedia('all');}}>Clear filters</button>}
+          {search||media!=='all'?ui('No matching media. Try another filter or search.'):ui('No compatible media here. Import files in Library or upload them in the input slot.')}
+          {(search||media!=='all')&&<button type="button" className="ml-2 text-violet-300 underline" onClick={()=>{setSearch('');setMedia('all');}}>{ui('Clear filters')}</button>}
         </p>}
       </div>
       {preview&&<AssetPreviewModal projectId={projectId||undefined} asset={preview} assets={choices} busy={attaching} error={error} originLabel={origin(preview)}
@@ -203,9 +204,9 @@ export function MediaSourcePicker({projectId, title, kind = 'image', initialVide
           onClick={()=>choose(preview,videoEl?.currentTime||0)}>{actionText(preview)}</button>}/>}
     </>}
     {multiple && <div className="mt-3 flex shrink-0 flex-wrap items-center gap-2 border-t border-neutral-800 pt-3">
-      <span className="text-sm text-neutral-300">{selected.length} selected{Number.isFinite(maxSelection)?' / '+maxSelection+' available':''}</span>
-      <button className={button} onClick={()=>setSelected([])} disabled={!selected.length}>Clear selection</button>
-      <button className={button+' ml-auto border-violet-500 text-violet-200'} disabled={!selected.length||attaching} onClick={()=>void chooseUrls(selected)}>Add {selected.length} selected</button>
+      <span className="text-sm text-neutral-300">{selected.length} {ui('selected')}{Number.isFinite(maxSelection)?' / '+maxSelection+' ' + ui('available'):''}</span>
+      <button className={button} onClick={()=>setSelected([])} disabled={!selected.length}>{ui('Clear selection')}</button>
+      <button className={button+' ml-auto border-violet-500 text-violet-200'} disabled={!selected.length||attaching} onClick={()=>void chooseUrls(selected)}>{ui('Add')} {selected.length} {ui('selected')}</button>
     </div>}
   </dialog>;
 }
@@ -220,12 +221,12 @@ export function ImageDestinationDialog({url, models, selectedModel, onChoose, on
   useEffect(() => {dialog.current?.showModal();}, []);
   const candidates = models.filter(m => !resolveModel(m)?.unavailableReason && imageDestination(m, role));
   const model = candidates.find(m => `${m.category}:${m.id}` === modelKey) || candidates[0];
-  return <dialog ref={dialog} className={dialogStyle} aria-label="Send image to model" onCancel={e => {e.preventDefault(); onClose();}}>
-    <div className="mb-3 flex items-center justify-between gap-3"><h2 className="font-semibold">Send image to model</h2><button autoFocus className={button} onClick={onClose}>Cancel</button></div>
-    <img src={url} alt="Selected source frame" className="mb-4 min-h-0 max-h-[35dvh] w-full object-contain"/>
-    <div className="flex flex-wrap gap-2" role="group" aria-label="Image destination">{(Object.keys(IMAGE_INPUT_LABELS) as ImageInputRole[]).map(value => <button key={value} className={`${button} ${role === value ? 'border-violet-400 text-violet-200' : ''}`} aria-pressed={role === value} onClick={() => {if (model) setModelKey(`${model.category}:${model.id}`); setRole(value);}}>{IMAGE_INPUT_LABELS[value]}</button>)}</div>
-    <label className="mt-4 text-sm">Destination model<select aria-label="Destination model" className="mt-2 w-full rounded-lg border border-neutral-700 bg-neutral-900 p-2" value={model ? `${model.category}:${model.id}` : ''} onChange={e => setModelKey(e.target.value)}>{candidates.map(m => <option key={`${m.category}:${m.id}`} value={`${m.category}:${m.id}`}>{m.name} · {m.provider}</option>)}</select></label>
-    <p className="my-3 text-xs text-neutral-400">Only models accepting {IMAGE_INPUT_LABELS[role].toLowerCase()} are shown. This fills the input; generation starts only when you press Generate.</p>
-    <button className={`${button} border-violet-500 text-violet-200`} disabled={!model} onClick={() => model && onChoose(model, role)}>Send to {model?.name || 'model'} · {IMAGE_INPUT_LABELS[role]}</button>
+  return <dialog ref={dialog} className={dialogStyle} aria-label={ui('Send image to model')} onCancel={e => {e.preventDefault(); onClose();}}>
+    <div className="mb-3 flex items-center justify-between gap-3"><h2 className="font-semibold">{ui('Send image to model')}</h2><button autoFocus className={button} onClick={onClose}>{ui('Cancel')}</button></div>
+    <img src={url} alt={ui('Selected source frame')} className="mb-4 min-h-0 max-h-[35dvh] w-full object-contain"/>
+    <div className="flex flex-wrap gap-2" role="group" aria-label={ui('Image destination')}>{(Object.keys(IMAGE_INPUT_LABELS) as ImageInputRole[]).map(value => <button key={value} className={`${button} ${role === value ? 'border-violet-400 text-violet-200' : ''}`} aria-pressed={role === value} onClick={() => {if (model) setModelKey(`${model.category}:${model.id}`); setRole(value);}}>{ui(IMAGE_INPUT_LABELS[value])}</button>)}</div>
+    <label className="mt-4 text-sm">{ui('Destination model')}<select aria-label={ui('Destination model')} className="mt-2 w-full rounded-lg border border-neutral-700 bg-neutral-900 p-2" value={model ? `${model.category}:${model.id}` : ''} onChange={e => setModelKey(e.target.value)}>{candidates.map(m => <option key={`${m.category}:${m.id}`} value={`${m.category}:${m.id}`}>{m.name} · {m.provider}</option>)}</select></label>
+    <p className="my-3 text-xs text-neutral-400">{ui('Only models accepting')} {IMAGE_INPUT_LABELS[role].toLowerCase()} {ui('are shown. This fills the input; generation starts only when you press Generate.')}</p>
+    <button className={`${button} border-violet-500 text-violet-200`} disabled={!model} onClick={() => model && onChoose(model, role)}>{ui('Send to')} {model?.name || ui('model')} · {ui(IMAGE_INPUT_LABELS[role])}</button>
   </dialog>;
 }

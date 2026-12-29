@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ToggleSwitch } from '../ui/ToggleSwitch';
 
@@ -103,7 +104,7 @@ export function StorageSettingsPanel() {
         setCacheInput(infoRes.customCacheDir || '');
       }
     } catch (e: any) {
-      setError(e?.message || 'Unable to load storage settings.');
+      setError(e?.message || ui('Unable to load storage settings.'));
     } finally {
       setLoading(false);
     }
@@ -168,7 +169,7 @@ export function StorageSettingsPanel() {
         setCacheInput(picked);
       }
     } catch (e: any) {
-      setError(e?.message || 'Could not open folder picker.');
+      setError(e?.message || ui('Could not open folder picker.'));
     }
   }
 
@@ -177,7 +178,7 @@ export function StorageSettingsPanel() {
     try {
       await tauriInvoke('open_folder', { path: folderPath });
     } catch (e: any) {
-      setError(e?.message || 'Could not open folder.');
+      setError(e?.message || ui('Could not open folder.'));
     }
   }
 
@@ -192,11 +193,11 @@ export function StorageSettingsPanel() {
       if (data.info) setInfo(data.info);
       setNotice(
         data.freedBytes > 0
-          ? `Cleared ${formatBytes(data.freedBytes)} of cache. Projects and media library were not touched.`
-          : 'Cache is already clean.',
+          ? ui('Cleared {0} of cache. Projects and media library were not touched.', formatBytes(data.freedBytes))
+          : ui('Cache is already clean.'),
       );
     } catch (e: any) {
-      setError(e?.message || 'Failed to clear cache.');
+      setError(e?.message || ui('Failed to clear cache.'));
     } finally {
       setClearing(false);
     }
@@ -229,25 +230,25 @@ export function StorageSettingsPanel() {
       setCacheInput(result.cacheDir);
 
       if (restartAfter && result.restartRequired) {
-        setNotice('Saved storage paths. Restarting Kai Media Studio…');
+        setNotice(ui('Saved storage paths. Restarting Kai Media Studio…'));
         await tauriInvoke('restart_app');
         return;
       }
 
-      const parts: string[] = ['Storage paths saved.'];
+      const parts: string[] = [ui('Storage paths saved.')];
       if (result.copiedProjects) {
         parts.push(
-          `Copied ${result.filesCopied} files (${formatBytes(result.bytesCopied)}) to the new folder (original files kept intact).`,
+          ui('Copied {0} files ({1}) to the new folder (original files kept intact).',result.filesCopied,formatBytes(result.bytesCopied)),
         );
       } else if (result.copiedSettings) {
-        parts.push('Carried over saved provider keys and LLM settings.');
+        parts.push(ui('Carried over saved provider keys and LLM settings.'));
       }
       if (result.restartRequired) {
-        parts.push('Restart the app to start using the new folder.');
+        parts.push(ui('Restart the app to start using the new folder.'));
       }
       setNotice(parts.join(' '));
     } catch (e: any) {
-      setError(typeof e === 'string' ? e : e?.message || 'Failed to save storage paths.');
+      setError(typeof e === 'string' ? e : e?.message || ui('Failed to save storage paths.'));
     } finally {
       setSaving(false);
     }
@@ -258,7 +259,7 @@ export function StorageSettingsPanel() {
     try {
       await tauriInvoke('restart_app');
     } catch (e: any) {
-      setError(typeof e === 'string' ? e : e?.message || 'Failed to restart app.');
+      setError(typeof e === 'string' ? e : e?.message || ui('Failed to restart app.'));
     }
   }
 
@@ -266,28 +267,28 @@ export function StorageSettingsPanel() {
     'w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-xs font-mono text-neutral-100';
 
   if (loading) {
-    return <p className="text-sm text-neutral-400">Inspecting workspace and cache folders…</p>;
+    return <p className="text-sm text-neutral-400">{ui('Inspecting workspace and cache folders…')}</p>;
   }
 
   return (
     <div className="space-y-5">
       {error && (
         <div role="alert" className="rounded-xl border border-red-500/40 bg-red-950/40 px-4 py-3 text-xs text-red-200">
-          {error}
+          {ui(error)}
         </div>
       )}
       {notice && (
         <div role="status" className="rounded-xl border border-emerald-500/40 bg-emerald-950/30 px-4 py-3 text-xs text-emerald-200">
-          {notice}
+          {ui(notice)}
         </div>
       )}
 
       {isDesktop && desktopCfg?.restartPending && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-500/40 bg-violet-950/30 px-4 py-3 text-xs text-violet-100">
           <div>
-            <p className="font-semibold">New storage path saved — restart required</p>
+            <p className="font-semibold">{ui('New storage path saved — restart required')}</p>
             <p className="text-violet-300/90 mt-0.5">
-              Next launch will open <span className="font-mono">{desktopCfg.savedWorkspaceDir}</span>.
+              {ui('Next launch will open')} <span className="font-mono">{desktopCfg.savedWorkspaceDir}</span>.
             </p>
           </div>
           <button
@@ -295,16 +296,16 @@ export function StorageSettingsPanel() {
             onClick={() => void restartNow()}
             className="rounded-lg bg-violet-600 px-3 py-1.5 font-medium text-white hover:bg-violet-500"
           >
-            Restart App Now
+            {ui('Restart App Now')}
           </button>
         </div>
       )}
 
       {isDesktop && desktopCfg?.isUsingApplicationSupport && (
         <div className="rounded-xl border border-amber-500/35 bg-amber-950/25 px-4 py-3 text-xs text-amber-200">
-          <p className="font-semibold">Currently saving inside macOS Application Support</p>
+          <p className="font-semibold">{ui('Currently saving inside macOS Application Support')}</p>
           <p className="mt-1 text-amber-200/80">
-            Pick any normal folder (such as <span className="font-mono">{desktopCfg.defaultNewWorkspaceDir}</span> or an external SSD) below so your projects are easy to browse, back up, and move between Macs.
+            {ui('Pick any normal folder (such as')} <span className="font-mono">{desktopCfg.defaultNewWorkspaceDir}</span> {ui('or an external SSD) below so your projects are easy to browse, back up, and move between Macs.')}
           </p>
         </div>
       )}
@@ -314,10 +315,10 @@ export function StorageSettingsPanel() {
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0 flex-[1_1_220px]">
             <h3 className="font-semibold text-sm text-neutral-100">
-              Workspace Folder (Projects &amp; Shared Library)
+              {ui('Workspace Folder (Projects & Shared Library)')}
             </h3>
             <p className="text-xs text-neutral-400 mt-0.5">
-              Stores all projects, timelines, imported &amp; generated media, and provider settings inside{' '}
+              {ui('Stores all projects, timelines, imported & generated media, and provider settings inside')}{' '}
               <span className="font-mono text-neutral-300">data/</span>.
             </p>
           </div>
@@ -325,7 +326,7 @@ export function StorageSettingsPanel() {
             <div className="text-right text-xs text-neutral-300">
               <div className="font-semibold">{formatBytes(info.sizes.workspaceBytes)}</div>
               <div className="text-[11px] text-neutral-400">
-                {info.projectCount} {info.projectCount === 1 ? 'project' : 'projects'}
+                {info.projectCount} {info.projectCount === 1 ? ui('project') : ui('projects')}
               </div>
             </div>
           )}
@@ -334,7 +335,7 @@ export function StorageSettingsPanel() {
         <div className="flex flex-wrap gap-2">
           <input
             type="text"
-            aria-label="Workspace folder path"
+            aria-label={ui('Workspace folder path')}
             className={`${field} flex-[1_1_240px] min-w-0 max-w-full`}
             value={workspaceInput}
             readOnly={!isDesktop}
@@ -348,14 +349,14 @@ export function StorageSettingsPanel() {
                 onClick={() => void browseFolder('workspace')}
                 className="rounded-lg border border-violet-500/50 bg-violet-500/15 px-3 py-2 text-xs font-medium text-violet-100 hover:bg-violet-500/25"
               >
-                Browse…
+                {ui('Browse…')}
               </button>
               <button
                 type="button"
                 onClick={() => void openInFinder(activeWorkspace)}
                 className="rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-800"
               >
-                Open in Finder
+                {ui('Open in Finder')}
               </button>
             </>
           )}
@@ -363,28 +364,28 @@ export function StorageSettingsPanel() {
 
         {isDesktop && desktopCfg && workspaceInput.trim() !== desktopCfg.defaultNewWorkspaceDir && (
           <div className="flex flex-wrap items-center gap-2 text-[11px] text-neutral-400">
-            <span>Quick preset:</span>
+            <span>{ui('Quick preset:')}</span>
             <button
               type="button"
               onClick={() => setWorkspaceInput(desktopCfg.defaultNewWorkspaceDir)}
               className="rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1 text-neutral-200 hover:border-neutral-500"
             >
-              Use {desktopCfg.defaultNewWorkspaceDir}
+              {ui('Use')} {desktopCfg.defaultNewWorkspaceDir}
             </button>
           </div>
         )}
 
         {inspection?.adjustedFromDataDir && (
           <p className="text-xs text-sky-300">
-            Detected inner <span className="font-mono">data/</span> folder — will use parent workspace{' '}
-            <span className="font-mono">{inspection.normalizedPath}</span> automatically.
+            {ui('Detected inner')} <span className="font-mono">data/</span> {ui('folder — will use parent workspace')}{' '}
+            <span className="font-mono">{inspection.normalizedPath}</span> {ui('automatically.')}
           </p>
         )}
 
         {targetHasExisting && (
           <div className="rounded-lg border border-emerald-500/35 bg-emerald-950/30 px-3 py-2 text-xs text-emerald-200">
-            Existing Kai Media Studio workspace detected ({inspection?.existingProjectCount}{' '}
-            {inspection?.existingProjectCount === 1 ? 'project' : 'projects'}) — will open it directly without overwriting anything.
+            {ui('Existing Kai Media Studio workspace detected (')}{inspection?.existingProjectCount}{' '}
+            {inspection?.existingProjectCount === 1 ? ui('project') : ui('projects')}{ui(') — will open it directly without overwriting anything.')}
           </div>
         )}
 
@@ -392,18 +393,18 @@ export function StorageSettingsPanel() {
           <div className="rounded-lg border border-neutral-800 bg-neutral-900/70 p-3 space-y-1.5">
             <div className="flex items-center justify-between gap-3">
               <span className="text-xs font-medium text-neutral-100">
-                Copy existing projects &amp; library to new folder
+                {ui('Copy existing projects & library to new folder')}
               </span>
               <ToggleSwitch
-                label="Copy existing projects and library to new folder"
+                label={ui('Copy existing projects and library to new folder')}
                 checked={copyExisting}
                 onChange={setCopyExisting}
               />
             </div>
             <p className="text-[11px] text-neutral-400">
               {copyExisting
-                ? 'ON: Copies projects, shared library, archives, and settings into the new folder (skips caches). Your original folder stays intact as a backup.'
-                : 'OFF: Starts fresh in the new folder and only carries over your saved provider keys & LLM settings.'}
+                ? ui('ON: Copies projects, shared library, archives, and settings into the new folder (skips caches). Your original folder stays intact as a backup.')
+                : ui('OFF: Starts fresh in the new folder and only carries over your saved provider keys & LLM settings.')}
             </p>
           </div>
         )}
@@ -411,15 +412,15 @@ export function StorageSettingsPanel() {
         {info && (
           <div className="grid sm:grid-cols-3 gap-2 pt-1 text-[11px] text-neutral-400">
             <div className="rounded-lg bg-neutral-900/80 px-3 py-2">
-              <div className="text-neutral-500">Projects</div>
+              <div className="text-neutral-500">{ui('Projects')}</div>
               <div className="text-neutral-200 font-medium mt-0.5">{formatBytes(info.sizes.projectsBytes)}</div>
             </div>
             <div className="rounded-lg bg-neutral-900/80 px-3 py-2">
-              <div className="text-neutral-500">Shared Library</div>
+              <div className="text-neutral-500">{ui('Shared Library')}</div>
               <div className="text-neutral-200 font-medium mt-0.5">{formatBytes(info.sizes.sharedLibraryBytes)}</div>
             </div>
             <div className="rounded-lg bg-neutral-900/80 px-3 py-2">
-              <div className="text-neutral-500">Archives</div>
+              <div className="text-neutral-500">{ui('Archives')}</div>
               <div className="text-neutral-200 font-medium mt-0.5">{formatBytes(info.sizes.archivesBytes)}</div>
             </div>
           </div>
@@ -431,16 +432,16 @@ export function StorageSettingsPanel() {
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0 flex-[1_1_220px]">
             <h3 className="font-semibold text-sm text-neutral-100">
-              Cache &amp; Render Scratch Folder
+              {ui('Cache & Render Scratch Folder')}
             </h3>
             <p className="text-xs text-neutral-400 mt-0.5">
-              Thumbnails, decoded timeline audio, rendered previews, and temporary render scratch. Safe to move to a fast SSD or clear anytime.
+              {ui('Thumbnails, decoded timeline audio, rendered previews, and temporary render scratch. Safe to move to a fast SSD or clear anytime.')}
             </p>
           </div>
           {info && (
             <div className="text-right text-xs text-neutral-300">
               <div className="font-semibold">{formatBytes(info.sizes.cacheBytes)}</div>
-              <div className="text-[11px] text-neutral-400">Total cache</div>
+              <div className="text-[11px] text-neutral-400">{ui('Total cache')}</div>
             </div>
           )}
         </div>
@@ -448,12 +449,12 @@ export function StorageSettingsPanel() {
         <div className="flex flex-wrap gap-2">
           <input
             type="text"
-            aria-label="Cache folder path"
+            aria-label={ui('Cache folder path')}
             className={`${field} flex-[1_1_240px] min-w-0 max-w-full`}
             value={cacheInput}
             readOnly={!isDesktop}
             onChange={(e) => setCacheInput(e.target.value)}
-            placeholder={`Default (inside Workspace: ${activeWorkspace || 'workspace'})`}
+            placeholder={ui('Default (inside Workspace: {0})', activeWorkspace || 'workspace')}
           />
           {isDesktop && (
             <>
@@ -462,7 +463,7 @@ export function StorageSettingsPanel() {
                 onClick={() => void browseFolder('cache')}
                 className="rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-xs text-neutral-100 hover:bg-neutral-800"
               >
-                Browse…
+                {ui('Browse…')}
               </button>
               {cacheInput.trim() && (
                 <button
@@ -470,7 +471,7 @@ export function StorageSettingsPanel() {
                   onClick={() => setCacheInput('')}
                   className="rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-xs text-neutral-300 hover:bg-neutral-800"
                 >
-                  Use Workspace
+                  {ui('Use Workspace')}
                 </button>
               )}
               <button
@@ -478,7 +479,7 @@ export function StorageSettingsPanel() {
                 onClick={() => void openInFinder(activeCache || info?.cacheDir || activeWorkspace)}
                 className="rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-800"
               >
-                Open in Finder
+                {ui('Open in Finder')}
               </button>
             </>
           )}
@@ -487,10 +488,10 @@ export function StorageSettingsPanel() {
         {info && (
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <div className="flex flex-wrap gap-3 text-[11px] text-neutral-400">
-              <span>Thumbnails: <strong className="text-neutral-200">{formatBytes(info.sizes.thumbnailsBytes)}</strong></span>
-              <span>Audio: <strong className="text-neutral-200">{formatBytes(info.sizes.desktopAudioBytes)}</strong></span>
-              <span>Previews: <strong className="text-neutral-200">{formatBytes(info.sizes.previewCacheBytes)}</strong></span>
-              <span>Scratch: <strong className="text-neutral-200">{formatBytes(info.sizes.renderScratchBytes)}</strong></span>
+              <span>{ui('Thumbnails:')} <strong className="text-neutral-200">{formatBytes(info.sizes.thumbnailsBytes)}</strong></span>
+              <span>{ui('Audio:')} <strong className="text-neutral-200">{formatBytes(info.sizes.desktopAudioBytes)}</strong></span>
+              <span>{ui('Previews:')} <strong className="text-neutral-200">{formatBytes(info.sizes.previewCacheBytes)}</strong></span>
+              <span>{ui('Scratch:')} <strong className="text-neutral-200">{formatBytes(info.sizes.renderScratchBytes)}</strong></span>
             </div>
             <button
               type="button"
@@ -498,7 +499,7 @@ export function StorageSettingsPanel() {
               onClick={() => void handleClearCache()}
               className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/20 disabled:opacity-50"
             >
-              {clearing ? 'Clearing…' : 'Clear Cache'}
+              {clearing ? ui('Clearing…') : ui('Clear Cache')}
             </button>
           </div>
         )}
@@ -509,8 +510,8 @@ export function StorageSettingsPanel() {
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-800 bg-neutral-900/60 px-4 py-3">
           <div className="text-xs text-neutral-400">
             {hasPendingChanges
-              ? 'Save your new folder paths and restart Kai Media Studio to switch immediately.'
-              : 'All storage paths are active and up to date.'}
+              ? ui('Save your new folder paths and restart Kai Media Studio to switch immediately.')
+              : ui('All storage paths are active and up to date.')}
           </div>
           <div className="flex flex-wrap gap-2">
             <button
@@ -519,7 +520,7 @@ export function StorageSettingsPanel() {
               onClick={() => void applyChanges(false)}
               className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-800 disabled:opacity-40"
             >
-              {saving ? 'Applying…' : 'Save Only'}
+              {saving ? ui('Applying…') : ui('Save Only')}
             </button>
             <button
               type="button"
@@ -527,21 +528,21 @@ export function StorageSettingsPanel() {
               onClick={() => void applyChanges(true)}
               className="rounded-lg bg-violet-600 px-4 py-2 text-xs font-semibold text-white hover:bg-violet-500 disabled:opacity-40"
             >
-              {saving ? (copyExisting && workspaceChanged && !targetHasExisting ? 'Copying & Saving…' : 'Saving…') : 'Apply & Restart App'}
+              {saving ? (copyExisting && workspaceChanged && !targetHasExisting ? ui('Copying & Saving…') : ui('Saving…')) : ui('Apply & Restart App')}
             </button>
           </div>
         </section>
       ) : (
         <p className="text-xs text-neutral-400">
-          Running in web/browser mode. Open the Kai Media Studio desktop app to pick folders visually, or set <span className="font-mono">MEDIAKIE_CACHE_DIR</span> when starting the server.
+          {ui('Running in web/browser mode. Open the Kai Media Studio desktop app to pick folders visually, or set')} <span className="font-mono">MEDIAKIE_CACHE_DIR</span> {ui('when starting the server.')}
         </p>
       )}
 
       {/* Moving Between Macs Tip */}
       <section className="rounded-xl border border-neutral-800/80 bg-neutral-950/30 px-4 py-3 text-xs text-neutral-400 space-y-1">
-        <p className="font-medium text-neutral-300">Moving projects between Macs</p>
+        <p className="font-medium text-neutral-300">{ui('Moving projects between Macs')}</p>
         <p>
-          Put your Workspace Folder on an external SSD (or copy the folder over AirDrop/network), then point <strong className="text-neutral-200">Settings → Storage &amp; Paths</strong> to that folder on the other Mac. Kai Media Studio opens existing workspaces directly without copying into Application Support.
+          {ui('Put your Workspace Folder on an external SSD (or copy the folder over AirDrop/network), then point')} <strong className="text-neutral-200">{ui('Settings → Storage & Paths')}</strong> {ui('to that folder on the other Mac. Kai Media Studio opens existing workspaces directly without copying into Application Support.')}
         </p>
       </section>
     </div>

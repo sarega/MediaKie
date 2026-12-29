@@ -1,4 +1,5 @@
 import {isProjectRatio,projectFormatError} from './projectFormat';
+import {validateWorkshop} from './cameraLab';
 import {validSound,routes,validateSoundSlots,soundSlots} from './audioEdit';
 import {emptyStudio,type SequenceAudio} from './assets';
 import {validAudioKeys,validVisual,validCurve} from './automation';
@@ -168,6 +169,7 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
   if (s.activeSequence !== undefined && (!s.activeSequence || !text(s.activeSequence.id,100) || !s.activeSequence.id || !text(s.activeSequence.name,200) || !s.activeSequence.name.trim())) fail();
   if (s.savedSequences !== undefined && (!s.activeSequence || !Array.isArray(s.savedSequences) || s.savedSequences.length > 99 || s.savedSequences.some(v=>!v || !text(v.id,100) || !v.id || !text(v.name,200) || !v.name.trim()) || new Set([s.activeSequence?.id,...s.savedSequences.map(v=>v.id)]).size!==s.savedSequences.length+1)) fail();
   if(s.promptAssets!==undefined&&!validPrompts(s.promptAssets))fail();
+  if(s.workshop!==undefined)validateWorkshop(s.workshop);
   if(s.shootingTakes!==undefined&&!validTakeStore(s.shootingTakes,assets))fail();
   const media=new Map(assets.map(a=>[a.id,a]));
   for (const q of [s.sequence,...(s.savedSequences||[]).map(v=>v.sequence)]) {

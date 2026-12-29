@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import React from 'react';
 import { FolderOpen } from 'lucide-react';
 
@@ -48,7 +49,7 @@ export function RevealInFinder({
         throw new Error(data.error || 'Unable to reveal file in Finder.');
       }
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'Unable to reveal file in Finder.');
+      window.alert(error instanceof Error ? error.message : ui('Unable to reveal file in Finder.'));
     }
   };
   return (

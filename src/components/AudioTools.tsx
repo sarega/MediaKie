@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import type {ProductionSequence as Sequence,ProductionAsset,SequenceClip,CrossCurve} from '../models/assets';
 import {crossfade,cutWarning,editAudioEdge,moveVolumeKeys,neighbour,soundSlots,syncSound,type SoundSlot} from '../models/audioEdit';
@@ -57,60 +58,60 @@ export function SoundPanel({edit}:{edit:Edit}){
   const label=cameraMuted?'Bundle only · Camera muted':soundName;
   const head=clip.audioEdges?.head??0,tail=clip.audioEdges?.tail??0;
   const hasEdit=!!(head||tail||slot.incoming||slot.outgoing);
-  return <aside data-testid="sound-edit-panel" aria-label="Sound edit" className="studio-scroll h-full min-h-0 space-y-2 overflow-y-auto rounded-xl border border-neutral-800 bg-neutral-900 p-2.5 text-[11px]">
+  return <aside data-testid="sound-edit-panel" aria-label={ui('Sound edit')} className="studio-scroll h-full min-h-0 space-y-2 overflow-y-auto rounded-xl border border-neutral-800 bg-neutral-900 p-2.5 text-[11px]">
     <div className="flex items-center justify-between gap-1">
-      <h3 className="font-semibold text-neutral-100">Sound edit · <span className="font-mono text-teal-300">{slot.track}</span></h3>
-      <button className={btn} type="button" onClick={close}>Done</button>
+      <h3 className="font-semibold text-neutral-100">{ui('Sound edit ·')} <span className="font-mono text-teal-300">{slot.track}</span></h3>
+      <button className={btn} type="button" onClick={close}>{ui('Done')}</button>
     </div>
     <div className="flex items-center gap-2">
       <span data-testid="sound-source" title={label} className="min-w-0 flex-1 truncate font-semibold text-teal-200">{label}</span>
-      {clip.groupId&&<span className="text-violet-300">Linked</span>}
-      {clip.bundle&&<span className="text-violet-300">Bundle</span>}
-      <button type="button" className={btn} disabled={locked||!hasEdit} onClick={()=>attempt(()=>syncSound(q,assets,clip.id))}>Resync</button>
+      {clip.groupId&&<span className="text-violet-300">{ui('Linked')}</span>}
+      {clip.bundle&&<span className="text-violet-300">{ui('Bundle')}</span>}
+      <button type="button" className={btn} disabled={locked||!hasEdit} onClick={()=>attempt(()=>syncSound(q,assets,clip.id))}>{ui('Resync')}</button>
     </div>
     <div className="grid grid-cols-2 gap-2">
       {(['head','tail'] as const).map(side=>{
         const v=side==='head'?head:tail;
         return <label key={side} className="space-y-1 text-neutral-300">
-          <span className="flex justify-between gap-1">{side==='head'?'Start':'End'} (f) <span className="text-teal-300">{v===0?'Sync':v<0?'J-cut':'L-cut'}</span></span>
+          <span className="flex justify-between gap-1">{side==='head'?ui('Start'):ui('End')} {ui('(f)')} <span className="text-teal-300">{v===0?ui('Sync'):v<0?'J-cut':'L-cut'}</span></span>
           <SoundNumber name={'Sound '+side+' frames'} {...limits} disabled={locked} value={v}
             change={n=>{setEdge(side);attempt(()=>move(side,n));}}/>
         </label>;
       })}
     </div>
-    <div className="flex items-center justify-between gap-1">Roll adjacent audio
-      <ToggleSwitch label="Roll adjacent audio" checked={pair} onChange={setPair} disabled={locked}/>
+    <div className="flex items-center justify-between gap-1">{ui('Roll adjacent audio')}
+      <ToggleSwitch label={ui('Roll adjacent audio')} checked={pair} onChange={setPair} disabled={locked}/>
     </div>
     <div className="space-y-1.5 border-y border-neutral-700/70 py-2">
       <div className="flex items-center justify-between gap-1">
-        <b>Crossfade</b>
+        <b>{ui('Crossfade')}</b>
         <div className="flex gap-1">{(['head','tail'] as const).map(side=><button type="button" className={btn} key={side}
-          aria-pressed={edge===side} disabled={!join(side)} onClick={()=>setEdge(side)}>{side==='head'?'In':'Out'}</button>)}</div>
+          aria-pressed={edge===side} disabled={!join(side)} onClick={()=>setEdge(side)}>{side==='head'?ui('In'):ui('Out')}</button>)}</div>
       </div>
       {selected?<><div className="flex items-center gap-1">
         <div className="w-14"><SoundNumber name="Crossfade frames" value={selected.frames} min={0} max={3600}
           disabled={selected.locked} change={n=>attempt(()=>blend(edge,n,selected.curve))}/></div>
-        <span>f</span>
-        <select aria-label="Crossfade shape" disabled={selected.locked} className="min-w-0 flex-1 rounded border border-neutral-700 bg-neutral-950 p-1"
+        <span>{ui('f')}</span>
+        <select aria-label={ui('Crossfade shape')} disabled={selected.locked} className="min-w-0 flex-1 rounded border border-neutral-700 bg-neutral-950 p-1"
           value={selected.curve} onChange={e=>{const c=e.target.value as CrossCurve;setCurve(c);if(selected.frames)attempt(()=>blend(edge,selected.frames,c));}}>
-          <option>Linear</option><option>Equal Power</option>
+          <option value={'Linear'}>{ui('Linear')}</option><option value={'Equal Power'}>{ui('Equal Power')}</option>
         </select>
       </div>
       <div className="flex items-center gap-2">
         <button type="button" className={btn} disabled={selected.locked}
-          onClick={()=>attempt(()=>blend(edge,selected.frames?0:6,selected.curve))}>{selected.frames?'Remove':'Add 6f'}</button>
+          onClick={()=>attempt(()=>blend(edge,selected.frames?0:6,selected.curve))}>{selected.frames?ui('Remove'):ui('Add 6f')}</button>
         <span className="min-w-0 flex-1 leading-4 text-amber-200">{cutWarning(selected.left,selected.right,selected.curve)}</span>
-      </div></>:<p className="text-neutral-400">Use two touching clips on this track.</p>}
+      </div></>:<p className="text-neutral-400">{ui('Use two touching clips on this track.')}</p>}
     </div>
     <div className="flex items-center justify-between gap-2">
-      <span>Clip gain · dB</span><div className="w-20"><SoundNumber name="Clip gain dB" value={clip.clipGainDb??0}
+      <span>{ui('Clip gain · dB')}</span><div className="w-20"><SoundNumber name="Clip gain dB" value={clip.clipGainDb??0}
         max={12} min={-36} step={.1} disabled={locked} change={clipGainDb=>patch(clip,{clipGainDb})}/></div>
     </div>
-    <div className="flex items-center gap-1.5"><b>Volume</b><span className="mr-auto text-neutral-400">{clip.volumeKeys?.length??0} keys</span>
-      <button type="button" className={btn} onClick={()=>curves()}>Curves…</button>
+    <div className="flex items-center gap-1.5"><b>{ui('Volume')}</b><span className="mr-auto text-neutral-400">{clip.volumeKeys?.length??0} {ui('keys')}</span>
+      <button type="button" className={btn} onClick={()=>curves()}>{ui('Curves…')}</button>
     </div>
-    <p className="text-neutral-400">Double-click the waveform to add a key. Shift-click points, then drag together. Fades stay in Details. Track faders are in Mixer.</p>
-    {clip.bundle&&<p className="text-neutral-400">Gain and volume control camera audio. Cue levels stay in Bundle. Cuts and crossfades include both.</p>}
+    <p className="text-neutral-400">{ui('Double-click the waveform to add a key. Shift-click points, then drag together. Fades stay in Details. Track faders are in Mixer.')}</p>
+    {clip.bundle&&<p className="text-neutral-400">{ui('Gain and volume control camera audio. Cue levels stay in Bundle. Cuts and crossfades include both.')}</p>}
   </aside>;
 }
 
@@ -135,7 +136,7 @@ function Tracks({slots,q,assets,project,zoom,active,view}:{slots:SoundSlot[];q:S
       <div className={'pointer-events-none absolute inset-y-0 border-x '+(selected?'border-teal-300 bg-teal-800/30':'border-teal-800 bg-teal-950/50')}
         style={{left:s.start*zoom/hz,width:(s.end-s.start)*zoom/hz}}/>
       <span className="pointer-events-none absolute top-0.5 truncate text-center text-[10px] font-medium text-teal-100"
-        style={{left:from+17,width:Math.max(0,to-from-34)}}>{dim?'Muted · ':''}{name}{rows.length>1?' · '+rows.length+' layers':''}</span>
+        style={{left:from+17,width:Math.max(0,to-from-34)}}>{dim?ui('Muted ·') + ' ':''}{name}{rows.length>1?' · '+rows.length+' ' + ui('layers'):''}</span>
       {parts.map((part,i)=>{
         const asset=sources.get(part.assetId),rate=clipSpeed(part);
         if(!asset||asset.kind==='image')return null;
@@ -165,10 +166,10 @@ type Draft={sequence?:Sequence;keys?:Point[];message:string;error?:boolean};
 export const soundLaneHeight=132;
 export function SoundLabel({edit}:{edit:Edit}){
   return <div style={{height:soundLaneHeight}} className="flex flex-col items-start justify-center gap-1.5 border-b border-teal-900 bg-teal-950/40 px-2">
-    <b className="text-[11px] text-teal-200">Sound · {edit.slot.track}</b>
+    <b className="text-[11px] text-teal-200">{ui('Sound ·')} {edit.slot.track}</b>
     <span className="font-mono text-[10px] text-neutral-300">{label(edit.clip.audioEdges?.head??0)} → {label(edit.clip.audioEdges?.tail??0)}</span>
-    <button type="button" onClick={()=>edit.curves()} className={btn}>Volume ◇</button>
-    <button type="button" className={btn} onClick={edit.close} aria-label="Close sound edit">Done</button>
+    <button type="button" onClick={()=>edit.curves()} className={btn}>{ui('Volume ◇')}</button>
+    <button type="button" className={btn} onClick={edit.close} aria-label={ui('Close sound edit')}>{ui('Done')}</button>
   </div>;
 }
 
@@ -253,7 +254,7 @@ export function SoundLane({edit,zoom,view,project,seek}:{
   }
   useEffect(()=>{setPicked(old=>old.filter(i=>original[i]));},[clip.volumeKeys]);
   return <div ref={area} className="relative touch-none overflow-hidden border-b border-teal-800/70 bg-neutral-950"
-    style={{height:soundLaneHeight}} data-testid="sound-lane" aria-label="Expanded audio waveform"
+    style={{height:soundLaneHeight}} data-testid="sound-lane" aria-label={ui('Expanded audio waveform')}
     onPointerDown={e=>{fromGesture.current=false;e.stopPropagation();}} onPointerMove={e=>{if(gesture.current)setDraft(compute(e));}}
     onPointerUp={e=>finish(e)} onLostPointerCapture={e=>finish(e,true)} onPointerCancel={e=>finish(e,true)}
     onDoubleClick={add} onClick={e=>{
@@ -280,13 +281,13 @@ export function SoundLane({edit,zoom,view,project,seek}:{
         <div className="pointer-events-none absolute inset-y-0 z-[4] border-l border-dashed border-white/65" style={{left:marker}}/>
         {Math.abs(at-marker)>1&&<span className="pointer-events-none absolute bottom-1 h-1 rounded bg-teal-300" style={{left:Math.min(at,marker),width:Math.abs(at-marker)}}/>}
         {fade&&<button type="button" className="absolute top-0 z-[7] h-6 min-w-8 cursor-ew-resize touch-none rounded bg-violet-800 px-1 font-mono text-[11px] text-violet-50 hover:bg-violet-600 disabled:opacity-40"
-          style={{left:Math.max(0,at-16)}} disabled={fade.locked} aria-label={'Drag '+name+' crossfade'} title="Drag right to widen the crossfade, left to shorten"
+          style={{left:Math.max(0,at-16)}} disabled={fade.locked} aria-label={ui('Drag') + ' '+name+' ' + ui('crossfade')} title={ui('Drag right to widen the crossfade, left to shorten')}
           onPointerDown={e=>begin(e,{type:'fade',edge:side,start:fade.frames})} onDoubleClick={e=>e.stopPropagation()}
           onKeyDown={e=>keyChange(e,d=>attempt(()=>blend(side,Math.max(0,fade.frames+d),fade.curve)))}
-          onClick={()=>setEdge(side)}>{fade.frames?fade.frames+'f':'╳'}</button>}
-        <button type="button" aria-label={'Drag sound '+name} disabled={locked}
+          onClick={()=>setEdge(side)}>{fade.frames?fade.frames+ui('f'):'╳'}</button>}
+        <button type="button" aria-label={ui('Drag sound') + ' '+name} disabled={locked}
           className={'absolute bottom-0 z-[7] h-6 min-w-9 cursor-ew-resize touch-none rounded-t px-1.5 font-mono text-[11px] font-semibold text-teal-950 hover:bg-teal-100 disabled:opacity-50 '+(highlight===side?'bg-white':'bg-teal-300')}
-          style={{left:at,transform:head?'':'translateX(-100%)'}} title={'Drag sound '+name+' by frames'}
+          style={{left:at,transform:head?'':'translateX(-100%)'}} title={ui('Drag sound') + ' '+name+' ' + ui('by frames')}
           onPointerDown={e=>begin(e,{type:'edge',edge:side,start:offset})} onDoubleClick={e=>e.stopPropagation()}
           onKeyDown={e=>keyChange(e,d=>attempt(()=>move(side,offset+d)))} onClick={()=>setEdge(side)}>
           {head?'‹ ':''}{label(current.clip.audioEdges?.[side]??0)}{head?'':' ›'}
@@ -297,8 +298,8 @@ export function SoundLane({edit,zoom,view,project,seek}:{
       const x=left+p.time*zoom;
       if(x<lo-1||x>hi+1)return null;
       const active=picked.includes(i);
-      return <button type="button" key={i} aria-pressed={active} disabled={locked} aria-label={'Volume point '+(i+1)}
-        title={Math.round(p.value*100)+'% · '+Math.round(p.time*q.fps)+'f'}
+      return <button type="button" key={i} aria-pressed={active} disabled={locked} aria-label={ui('Volume point') + ' '+(i+1)}
+        title={Math.round(p.value*100)+'% · '+Math.round(p.time*q.fps)+ui('f')}
         className="absolute z-[6] grid h-6 w-6 cursor-move touch-none place-items-center rounded-full focus-visible:outline focus-visible:outline-amber-200"
         style={{left:x-12,top:pos(p.value)-12}} onKeyDown={e=>pointKey(e,i)}
         onPointerDown={e=>{

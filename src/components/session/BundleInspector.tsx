@@ -1,3 +1,4 @@
+import {ui} from '../../i18n';
 import { sourceStatus } from '../../models/scriptImport';
 import { bounceChanged } from '../../models/soundPlan';
 import { continuityChanges } from '../../models/continuity';
@@ -50,8 +51,8 @@ function RolePicker({
       onChange={(e) => change(e.target.value as LinkRole)}
     >
       {linkRoles.map((r) => (
-        <option key={r} disabled={local && r === 'Reference'}>
-          {r}
+        <option key={r} value={r} disabled={local && r === 'Reference'}>
+          {ui(r)}
         </option>
       ))}
     </select>
@@ -87,16 +88,16 @@ function Media({ clip }: { clip: SequenceClip }) {
     <div className="space-y-2">
       <div className={card}>
         <div className={row}>
-          <strong className="mr-auto">Picture</strong>
+          <strong className="mr-auto">{ui('Picture')}</strong>
           {clip.takeStack && (
             <button className={btn} onClick={() => picture(clipId)}>
-              Picture comp · {clip.takeStack.active}
+              {ui('Picture comp ·')} {clip.takeStack.active}
             </button>
           )}
         </div>
         {clip.takeStack && (
           <Switch
-            label="Original audio"
+            label={ui('Original audio')}
             value={!d.muteOriginal}
             change={(on) => run({ op: 'bundle.original', clipId, muted: !on })}
           />
@@ -104,7 +105,7 @@ function Media({ clip }: { clip: SequenceClip }) {
         {!clip.takeStack &&
           generated.map((assetId) => (
             <button key={assetId} className={btn} onClick={() => run({ op: 'picture.add', clipId, assetId })}>
-              Use {assets.find((a) => a.id === assetId)?.name} as picture
+              {ui('Use')} {assets.find((a) => a.id === assetId)?.name} {ui('as picture')}
             </button>
           ))}
       </div>
@@ -119,10 +120,10 @@ function Media({ clip }: { clip: SequenceClip }) {
         onDragLeave={() => setOver(false)}
         onDrop={drop}
       >
-        <p className="text-xs font-medium text-teal-200">Drop media here or choose a Library asset</p>
-        <MediaSelect label="Bundle asset" value={id} onChange={pick} />
+        <p className="text-xs font-medium text-teal-200">{ui('Drop media here or choose a Library asset')}</p>
+        <MediaSelect label={ui('Bundle asset')} value={id} onChange={pick} />
         <div className={row}>
-          <RolePicker value={role} label="New media role" change={assign} />
+          <RolePicker value={role} label={ui('New media role')} change={assign} />
           <button
             className={primary}
             disabled={!id}
@@ -130,7 +131,7 @@ function Media({ clip }: { clip: SequenceClip }) {
               if (add(id)) pick('');
             }}
           >
-            Link asset
+            {ui('Link asset')}
           </button>
         </div>
         {visual && (
@@ -140,13 +141,12 @@ function Media({ clip }: { clip: SequenceClip }) {
               if (run({ op: 'picture.add', clipId, assetId: id })) pick('');
             }}
           >
-            {clip.takeStack ? 'Add picture take' : 'Use video as picture'}
+            {clip.takeStack ? ui('Add picture take') : ui('Use video as picture')}
           </button>
         )}
       </div>
       <p className={hint}>
-        References enter Shooting. Guides stay in preview. Source, output and final links document the shot. Use
-        Audio for the mix.
+        {ui('References enter Shooting. Guides stay in preview. Source, output and final links document the shot. Use Audio for the mix.')}
       </p>
       {d.media.map((m) => {
         const a = assets.find((x) => x.id === m.assetId);
@@ -155,31 +155,31 @@ function Media({ clip }: { clip: SequenceClip }) {
             <div className={row}>
               {a?.kind === 'image' && <img alt="" src={a.url} className="h-9 w-12 rounded object-cover" />}
               <span className="min-w-0 flex-1 truncate" title={a?.name}>
-                {a?.name ?? 'Missing'}
+                {a?.name ?? ui('Missing')}
               </span>
-              <span className={hint}>{a?.kind}</span>
+              <span className={hint}>{a && ui(a.kind)}</span>
             </div>
             {m.range && (
               <p className={hint}>
-                {time(m.range.from)} – {time(m.range.to)} · {m.range.cueIds.length} cues
-                {m.range.localOnly ? ' · Local' : ''}
-                {bounceChanged(sequence, m.range) && ' · Outdated · bounce again'}
+                {time(m.range.from)} – {time(m.range.to)} · {m.range.cueIds.length} {ui('cues')}
+                {m.range.localOnly ? ' ' + ui('· Local') : ''}
+                {bounceChanged(sequence, m.range) && ' ' + ui('· Outdated · bounce again')}
               </p>
             )}
             {a?.kind === 'audio' && <audio controls className="h-8 w-full" preload="none" src={a.url} />}
             <div className={row}>
               <RolePicker
                 value={m.role}
-                label={'Role of ' + a?.name}
+                label={ui('Role of') + ' ' + a?.name}
                 local={m.range?.localOnly}
                 change={(role) => run({ op: 'media.role', clipId, id: m.id, role })}
               />
               <button
                 className={btn}
-                aria-label={'Unlink ' + a?.name}
+                aria-label={ui('Unlink') + ' ' + a?.name}
                 onClick={() => run({ op: 'media.remove', clipId, id: m.id })}
               >
-                Unlink
+                {ui('Unlink')}
               </button>
             </div>
           </div>
@@ -197,25 +197,25 @@ function PromptCard({ clipId, p }: { key?: string; clipId: string; p: PromptAsse
       <div className={row}>
         <RolePicker
           value={p.role}
-          label="Prompt role"
+          label={ui('Prompt role')}
           change={(role) => run({ op: 'prompt.role', clipId, id, role })}
         />
         <select
-          aria-label="Prompt revision"
+          aria-label={ui('Prompt revision')}
           className={input + ' flex-1'}
           value={p.active}
           onChange={(e) => run({ op: 'prompt.select', clipId, id, revisionId: e.target.value })}
         >
           {p.revisions.map((v, i) => (
             <option value={v.id} key={v.id}>
-              Rev {i + 1}
+              {ui('Rev')} {i + 1}
             </option>
           ))}
         </select>
       </div>
       <textarea
         value={text}
-        aria-label="Prompt text"
+        aria-label={ui('Prompt text')}
         rows={4}
         maxLength={50000}
         onChange={(e) => write(e.target.value)}
@@ -227,10 +227,10 @@ function PromptCard({ clipId, p }: { key?: string; clipId: string; p: PromptAsse
           disabled={!text.trim() || text === promptText(p)}
           onClick={() => run({ op: 'prompt.save', clipId, id, text })}
         >
-          Save revision
+          {ui('Save revision')}
         </button>
         <button className={btn} onClick={() => run({ op: 'prompt.remove', clipId, id })}>
-          Unlink
+          {ui('Unlink')}
         </button>
       </div>
     </div>
@@ -251,7 +251,7 @@ function Prompts({ clip }: { clip: SequenceClip }) {
   return (
     <div className="space-y-2">
       <p className={hint}>
-        Source, Reference and Final text go into Shot Direction. Guide and Output stay here for comparison.
+        {ui('Source, Reference and Final text go into Shot Direction. Guide and Output stay here for comparison.')}
       </p>
       {items.map((p) => (
         <PromptCard key={p.id + p.active} p={p} clipId={clipId} />
@@ -259,9 +259,9 @@ function Prompts({ clip }: { clip: SequenceClip }) {
       <div className={card}>
         <textarea
           className={input}
-          aria-label="New prompt"
+          aria-label={ui('New prompt')}
           rows={3}
-          placeholder="Add direction for this shot…"
+          placeholder={ui('Add direction for this shot…')}
           value={text}
           maxLength={50000}
           onChange={(e) => write(e.target.value)}
@@ -273,28 +273,28 @@ function Prompts({ clip }: { clip: SequenceClip }) {
             if (run({ op: 'prompt.save', clipId, text })) write('');
           }}
         >
-          Add prompt
+          {ui('Add prompt')}
         </button>
-        {!!studio?.promptAssets?.length&&<label className="block">Project prompts
-          <select className={input} aria-label="Project prompts" value="" onChange={e=>{
+        {!!studio?.promptAssets?.length&&<label className="block">{ui('Project prompts')}
+          <select className={input} aria-label={ui('Project prompts')} value="" onChange={e=>{
             const asset=studio.promptAssets.find(p=>p.id===e.target.value);
             if(asset)write(promptText(asset));
           }}>
-            <option value="">Load an extracted prompt…</option>
+            <option value="">{ui('Load an extracted prompt…')}</option>
             {studio.promptAssets.map(p=><option key={p.id} value={p.id}>{promptText(p).slice(0,90)}</option>)}
           </select>
         </label>}
         {!!reusable.length && (
           <select
             className={input}
-            aria-label="Reuse prompt"
+            aria-label={ui('Reuse prompt')}
             value=""
             onChange={(e) => {
               const x = reusable[Number(e.target.value)];
               if (x) run({ op: 'prompt.reuse', clipId, sourceClipId: x.sourceClipId, id: x.p.id });
             }}
           >
-            <option value="">Reuse another shot’s prompt</option>
+            <option value="">{ui('Reuse another shot’s prompt')}</option>
             {reusable.map(({ p }, i) => (
               <option key={i} value={i}>
                 {promptText(p).slice(0, 60)}
@@ -334,13 +334,12 @@ function Sound({ clip }: { clip: SequenceClip }) {
       <CueList items={audio} open={open} />
       {audio.length > 0 && (
         <details>
-          <summary className="cursor-pointer py-1 text-xs">Unpack to timeline</summary>
+          <summary className="cursor-pointer py-1 text-xs">{ui('Unpack to timeline')}</summary>
           <p className={hint}>
-            Save this version, then move the visible sound to scene tracks. The picture, prompts and refs stay
-            linked.
+            {ui('Save this version, then move the visible sound to scene tracks. The picture, prompts and refs stay linked.')}
           </p>
           <button className={btn} onClick={() => run({ op: 'bundle.unpack', clipId })}>
-            Unpack sound
+            {ui('Unpack sound')}
           </button>
         </details>
       )}
@@ -369,21 +368,21 @@ export function BundleInspector({ clip }: { key?: string; clip: SequenceClip }) 
       <div className={card}>
         <h3 className="break-words text-sm font-semibold">{source?.name}</h3>
         <p className={hint}>
-          Keep the full picture, alternate sound, references and prompt revisions together through trims and cuts.
+          {ui('Keep the full picture, alternate sound, references and prompt revisions together through trims and cuts.')}
         </p>
-        {original && <p className="text-teal-200">Includes this take’s saved direction and references.</p>}
+        {original && <p className="text-teal-200">{ui('Includes this take’s saved direction and references.')}</p>}
         <button
           className={primary}
           onClick={() => run({ op: 'bundle.make', clipId, takeId: original?.snapshotId })}
         >
-          Make Bundle
+          {ui('Make Bundle')}
         </button>
         {audioIds.length > 0 && (
           <button
             className={btn}
             onClick={() => run({ op: 'bundle.make', clipId, audioIds, takeId: original?.snapshotId })}
           >
-            Include {audioIds.length} selected audio clips
+            {ui('Include')} {audioIds.length} {ui('selected audio clips')}
           </button>
         )}
       </div>
@@ -397,26 +396,26 @@ export function BundleInspector({ clip }: { key?: string; clip: SequenceClip }) 
             {source?.name}
           </h3>
           <p className={hint}>
-            {b.draft.audio.length} lanes · {b.draft.prompts.length} prompts
+            {b.draft.audio.length} {ui('lanes ·')} {b.draft.prompts.length} {ui('prompts')}
           </p>
         </div>
         <button className={primary} onClick={() => shoot(clipId)}>
-          To Shooting ↗
+          {ui('To Shooting ↗')}
         </button>
       </div>
       {b.draft.script && (
         <button className={btn + ' w-full break-words'} onClick={() => switchPanel('script')}>
-          Script · {b.draft.script.shotId} · {sourceStatus(q.session?.script, b.draft.script)}
+          {ui('Script ·')} {b.draft.script.shotId} · {sourceStatus(q.session?.script, b.draft.script)}
         </button>
       )}
       {q.clips.includes(clip) && (
         <button className={btn + ' w-full text-teal-200'} onClick={() => switchPanel('continuity')}>
-          Continue Shot / Fit the Gap
+          {ui('Continue Shot / Fit the Gap')}
         </button>
       )}
       {q.session?.continuity?.some(
         (r) => r.id === b.draft.continuationId && continuityChanges(q, r, store).length > 0,
-      ) && <p className="text-amber-300">Outdated · source picture or performance changed</p>}
+      ) && <p className="text-amber-300">{ui('Outdated · source picture or performance changed')}</p>}
       <Tabs items={tabs} value={tab} onChange={set} />
       {tab === 'Audio' ? (
         <Sound clip={clip} />
@@ -428,32 +427,31 @@ export function BundleInspector({ clip }: { key?: string; clip: SequenceClip }) 
         <>
           <div className={row}>
             <button className={primary} onClick={() => run({ op: 'bundle.version', clipId })}>
-              Save Bundle version
+              {ui('Save Bundle version')}
             </button>
             <button className={btn} onClick={() => run({ op: 'bundle.fork', clipId, offset: sample(playhead) })}>
-              New Bundle at playhead
+              {ui('New Bundle at playhead')}
             </button>
           </div>
           <p className={hint}>
-            Choose a gap on V1 to start an independent shot using this media, sound and direction.
+            {ui('Choose a gap on V1 to start an independent shot using this media, sound and direction.')}
           </p>
           <p className={hint}>
-            Restoring saves the current draft first. Scene tracks stay in place, including sound you already
-            unpacked.
+            {ui('Restoring saves the current draft first. Scene tracks stay in place, including sound you already unpacked.')}
           </p>
           {b.versions
             .map((v, i) => (
               <div className={card} key={v.id}>
-                <strong>Version {i + 1}</strong>
+                <strong>{ui('Version')} {i + 1}</strong>
                 <p className={hint}>
-                  {v.content.audio.length} lanes · {v.content.media.length} assets · {v.content.prompts.length}{' '}
-                  prompts
+                  {v.content.audio.length} {ui('lanes ·')} {v.content.media.length} {ui('assets ·')} {v.content.prompts.length}{' '}
+                  {ui('prompts')}
                 </p>
                 {v.content.prompts[0] && (
                   <p className="line-clamp-2 break-words">{promptText(v.content.prompts[0])}</p>
                 )}
                 <button className={btn} onClick={() => run({ op: 'bundle.restore', clipId, versionId: v.id })}>
-                  Restore v{i + 1}
+                  {ui('Restore v')}{i + 1}
                 </button>
               </div>
             ))

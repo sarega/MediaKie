@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import {rememberVideoResolution, videoResolution} from '../models/videoGenPreferences';
 import {BoardModelPicker} from './BoardModelPicker';
 import {PromptShelf,ShootingNavigation,type ShootingPage} from './ShootingNavigation';
@@ -32,6 +33,19 @@ import {
   transitionTakeJob,
   type TakeSnapshot,
 } from '../models/shootingTakes';
+
+// Keep the compiler's original cost string in the take and provider preview.
+function displayEstimate(text:string) {
+  return text.split(' · ').map(part=>{
+    const fixed=part.match(/^(\d+(?:\.\d+)?) cr \(fixed\)$/);
+    if(fixed)return ui('{0} cr (fixed)',fixed[1]);
+    const amount=part.match(/^Estimated \$(\d+(?:\.\d+)?)$/);
+    if(amount)return ui('Estimated ${0}',amount[1]);
+    const video=part.match(/^([\d.]+)s out \+ ([\d.]+)s ref video$/);
+    if(video)return ui('{0}s out + {1}s ref video',video[1],video[2]);
+    return ui(part).replace(/^(\d+(?:\.\d+)?) cr\b/,(_,n)=>n+' '+ui('cr'));
+  }).join(' · ');
+}
 
 const btn =
   'min-h-7 rounded-md border border-neutral-700 bg-neutral-800 px-2 py-1 text-[11px] font-medium text-neutral-100 hover:bg-neutral-700 disabled:opacity-40';
@@ -189,7 +203,7 @@ export function ShootingDirectorPanel({
     const sourceModels=images.filter(m=>boardGroup(m)==='Image → Image');
     const preferred=sourceModels.find(m=>m.logicalId===lastImage.current)??sourceModels[0];
     if(preferred)selectImage(preferred.logicalId);
-    else setNotice('Enable an Image → Image model to use this frame as a reference.');
+    else setNotice(ui('Enable an Image → Image model to use this frame as a reference.'));
   },[capturedReference]);
   const activeCap = capabilities.find((c) => c.logicalId === modelId) || capabilities[0];
   const resolutionChoices = activeCap?.supportedResolutions?.length ? activeCap.supportedResolutions : [sequence.resolution];
@@ -688,7 +702,7 @@ export function ShootingDirectorPanel({
   function startFromStill(id:string,start:number){
     const caps=listShootingCapabilities('video').filter(c=>c.supportsFirstLast);
     const cap=caps.find(c=>c.logicalId===(modality==='video'?modelId:lastVideo.current))??caps[0];
-    if(!cap){setNotice('No video model supports a first frame.');return;}
+    if(!cap){setNotice(ui('No video model supports a first frame.'));return;}
     go('final');
     selectVideo(cap.logicalId);
     setFirstFrame(id);
@@ -697,18 +711,18 @@ export function ShootingDirectorPanel({
     if(cap.firstLastMutuallyExclusiveWithRefs){
       const active=shotPlan.tracks.flatMap(t=>t.regions.flatMap(r=>r.kind==='media'&&r.usage==='reference'&&r.outFrame>start*plan.fps&&r.inFrame<(start+spanSec)*plan.fps?r.assetIds:[]));
       setExcludedIds(old=>[...new Set([...old,...active])]);
-      setNotice('First Frame selected. Other references are excluded for this model.');
+      setNotice(ui('First Frame selected. Other references are excluded for this model.'));
     }else{
       setExcludedIds(old=>old.filter(a=>a!==id));
-      setNotice('First Frame selected. Review duration and direction before generating video.');
+      setNotice(ui('First Frame selected. Review duration and direction before generating video.'));
     }
   }
   const addBoard = (snap: TakeSnapshot, id: string, usage: 'preview' | 'reference',only=false) => {
     const asset=assets.find(a=>a.id===id);
-    if(!asset||!['video','image'].includes(asset.kind)){setNotice('The take is not available in the Library.');return;}
+    if(!asset||!['video','image'].includes(asset.kind)){setNotice(ui('The take is not available in the Library.'));return;}
     const video=asset.kind==='video';
     const duration=Number(asset.metadata?.duration);
-    if(video&&!(duration*plan.fps>=1)){setNotice('Video duration is unavailable. Check the Library.');return;}
+    if(video&&!(duration*plan.fps>=1)){setNotice(ui('Video duration is unavailable. Check the Library.'));return;}
     const start = Math.round((snap.anchorFrame * plan.fps) / snap.fps);
     const spanEnd=Math.max(start+1,Math.round(snap.requestRange[1]*plan.fps/snap.fps));
     const end=video?Math.min(spanEnd,start+Math.floor(duration*plan.fps)):spanEnd;
@@ -731,7 +745,7 @@ export function ShootingDirectorPanel({
         },
       ],
     };
-    if(!validPlan(next,plan.fps,assets)){setNotice('Check the source and track timing.');return;}
+    if(!validPlan(next,plan.fps,assets)){setNotice(ui('Check the source and track timing.'));return;}
     shot.savePlan(next);
     if(only){
       setExcludedIds([...new Set([...excludedIds,...plan.tracks.flatMap(t=>t.regions.flatMap(r=>r.kind==='media'&&r.usage==='reference'&&r.outFrame>start&&r.inFrame<spanEnd?r.assetIds:[]))])].filter(a=>a!==id));
@@ -742,7 +756,7 @@ export function ShootingDirectorPanel({
       setPromptOverride(null);
     }
     onSeek?.(start/plan.fps);
-    setNotice(only?'Next image uses this reference. Prior tracks are preserved and excluded.':'Added a '+usage+' track at the original shot.');
+    setNotice(only?ui('Next image uses this reference. Prior tracks are preserved and excluded.'):ui('Added a') + ' '+usage+' ' + ui('track at the original shot.'));
 
   };
 
@@ -758,13 +772,13 @@ export function ShootingDirectorPanel({
       }}/>}
       {panelTab!=='prompts'&&panelTab!=='tracks'&&<>
       {session&&<div data-testid="session-shooting"  className="space-y-2 rounded-lg border border-teal-700 bg-teal-950/40 p-2">
-        <strong className="text-teal-200">Shot Bundle · {session.draft.prompts.length} prompts · {session.draft.audio.length} audio lanes</strong>
-        <p className="text-neutral-300">{shot.session?'Reference edits save with this Bundle. Generation freezes a separate take.':'Saved with this take.'}</p>
-        {session.draft.audio.map(a=><p key={a.id} className="truncate">{a.cue.department} · {a.cue.takes.length} takes · {a.cue.guide?'Guide':'Mix'}</p>)}
-        {restricted&&<p role="alert" className="text-amber-300">Local voice guide. Return it to Preview before submitting.</p>}
+        <strong className="text-teal-200">{ui('Shot Bundle ·')} {session.draft.prompts.length} {ui('prompts ·')} {session.draft.audio.length} {ui('audio lanes')}</strong>
+        <p className="text-neutral-300">{shot.session?ui('Reference edits save with this Bundle. Generation freezes a separate take.'):ui('Saved with this take.')}</p>
+        {session.draft.audio.map(a=><p key={a.id} className="truncate">{a.cue.department} · {a.cue.takes.length} {ui('takes ·')} {a.cue.guide?ui('Guide'):ui('Mix')}</p>)}
+        {restricted&&<p role="alert" className="text-amber-300">{ui('Local voice guide. Return it to Preview before submitting.')}</p>}
         {shot.session&&<div className="flex flex-wrap gap-1">
-          <button className={btn} disabled={!directionText.trim()} onClick={()=>{if(shot.keepPrompt?.(directionText))setNotice('Saved a new prompt in the Bundle.')}}>Keep direction as prompt</button>
-          <button className={btn} onClick={shot.close}>Back to Bundle</button>
+          <button className={btn} disabled={!directionText.trim()} onClick={()=>{if(shot.keepPrompt?.(directionText))setNotice(ui('Saved a new prompt in the Bundle.'))}}>{ui('Keep direction as prompt')}</button>
+          <button className={btn} onClick={shot.close}>{ui('Back to Bundle')}</button>
         </div>}
       </div>}
       {source && (
@@ -775,34 +789,34 @@ export function ShootingDirectorPanel({
         >
           <strong className="text-teal-200">
             {takeLabel(source)} ·{' '}
-            {shot.version ? 'Bundle v' + (versions.findIndex((v) => v.id === shot.version?.id) + 1) : 'Working copy'}
+            {shot.version ? ui('Bundle v') + (versions.findIndex((v) => v.id === shot.version?.id) + 1) : ui('Working copy')}
           </strong>
           <p>
-            Original {source.anchorFrame}–{source.requestRange[1]}f · {source.fps} fps · {ratio} ·{' '}
+            {ui('Original')} {source.anchorFrame}–{source.requestRange[1]}{ui('f ·')} {source.fps} fps · {ratio} ·{' '}
             {source.bundle?.director.resolution}
           </p>
           <p className="text-neutral-300">
             {independent
-              ? 'New shot at frame ' + shot.version?.anchorFrame + '.'
-              : 'Generation stays at the original shot.'}{' '}
-            {shot.version ? 'Edits save to this version.' : 'Editing references or direction creates a separate version.'}
+              ? ui('New shot at frame') + ' ' + shot.version?.anchorFrame + '.'
+              : ui('Generation stays at the original shot.')}{' '}
+            {shot.version ? ui('Edits save to this version.') : ui('Editing references or direction creates a separate version.')}
           </p>
           <div className="flex flex-wrap gap-1">
             <button className={btn} onClick={() => shot.open(source.snapshotId, 'new')}>
-              New Bundle
+              {ui('New Bundle')}
             </button>
             <button className={btn} onClick={() => shot.open(source.snapshotId)}>
-              Restore Setup
+              {ui('Restore Setup')}
             </button>
             <button className={btn} onClick={() => shot.open(source.snapshotId, 'independent')}>
-              New shot at playhead
+              {ui('New shot at playhead')}
             </button>
             <button className={btn} onClick={shot.close}>
-              Live tracks
+              {ui('Live tracks')}
             </button>
           </div>
           <details>
-            <summary className="cursor-pointer">Original prompt &amp; inputs</summary>
+            <summary className="cursor-pointer">{ui('Original prompt & inputs')}</summary>
             <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all text-[11px]">
               {JSON.stringify(
                 {
@@ -822,7 +836,7 @@ export function ShootingDirectorPanel({
       {versions.length > 0 && (
         <select
           className={inp}
-          aria-label="Bundle versions"
+          aria-label={ui('Bundle versions')}
           value={shot.version?.id ?? ''}
           onChange={(e) => {
             const v = versions.find((v) => v.id === e.target.value);
@@ -830,7 +844,7 @@ export function ShootingDirectorPanel({
           }}
         >
           <option value="" disabled>
-            Open a Bundle version…
+            {ui('Open a Bundle version…')}
           </option>
           {versions.map((v, i) => (
             <option key={v.id} value={v.id}>
@@ -841,9 +855,9 @@ export function ShootingDirectorPanel({
       )}
       {missing.map((id) => (
         <label key={id} className="block text-amber-200">
-          Missing reference · {id}
+          {ui('Missing reference ·')} {id}
           <select
-            aria-label={'Relink ' + id}
+            aria-label={ui('Relink') + ' ' + id}
             className={inp}
             value=""
             onChange={(e) => {
@@ -851,7 +865,7 @@ export function ShootingDirectorPanel({
               if (!asset) return;
               const next = relinkInput(plan, id, asset);
               if (!validPlan(next, next.fps, assets, true)) {
-                setNotice('Choose compatible media with sufficient duration.');
+                setNotice(ui('Choose compatible media with sufficient duration.'));
                 return;
               }
               if (firstFrameAssetId === id) setFirstFrame(asset.id);
@@ -861,7 +875,7 @@ export function ShootingDirectorPanel({
               shot.savePlan(next);
             }}
           >
-            <option value="">Relink…</option>
+            <option value="">{ui('Relink…')}</option>
             {assets
               .filter(
                 (a) =>
@@ -877,10 +891,10 @@ export function ShootingDirectorPanel({
       ))}
       {notice && (
         <p role="status" className="text-amber-200">
-          {notice}
+          {ui(notice)}
         </p>
       )}
-      {panelTab!=='voice'&&<details><summary className="cursor-pointer py-1 text-neutral-300">Scene rules &amp; sound</summary>
+      {panelTab!=='voice'&&<details><summary className="cursor-pointer py-1 text-neutral-300">{ui('Scene rules & sound')}</summary>
         <SceneRulesCard rules={sceneRules} onChange={setSceneRules} trackChips={activeTrackChips}/>
       </details>}
 
@@ -926,7 +940,7 @@ export function ShootingDirectorPanel({
       <div className="space-y-2 rounded-lg border border-violet-500/30 bg-violet-950/15 p-2.5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-violet-200">
-            {modality==='image'?'Draft image':draftVideo?'Draft video':parentTakeId?'Final retake':'Final video'}
+            {modality==='image'?ui('Draft image'):draftVideo?ui('Draft video'):parentTakeId?ui('Final retake'):ui('Final video')}
           </span>
           <span
             data-testid="shooting-plan-status"
@@ -938,16 +952,16 @@ export function ShootingDirectorPanel({
                   : 'bg-rose-500/25 text-rose-200'
             }`}
           >
-            {compiled.status}
+            {ui(compiled.status)}
           </span>
         </div>
 
         {modality==='image'?<BoardModelPicker models={images} model={boardModel} choose={selectImage}
           settings={boardSettings} update={setBoardSettings} count={compiled.manifest.filter(m=>m.kind==='image'&&m.status==='included').length}/>:
-        <select aria-label="Shooting model" className={inp} value={modelId} onChange={(e) => selectVideo(e.target.value)}>
+        <select aria-label={ui('Shooting model')} className={inp} value={modelId} onChange={(e) => selectVideo(e.target.value)}>
           {capabilities.map((c) => (
             <option key={c.logicalId} value={c.logicalId}>
-              {c.name} ({c.maxImages}i/{c.maxVideos}v/{c.maxAudio}a)
+              {c.name} ({c.maxImages}{ui('i/')}{c.maxVideos}{ui('v/')}{c.maxAudio}{ui('a)')}
             </option>
           ))}
         </select>}
@@ -955,11 +969,11 @@ export function ShootingDirectorPanel({
         <div className="grid grid-cols-3 gap-1.5">
           <label className="text-[11px] text-neutral-400">
             <span className="flex items-center justify-between gap-1">
-              <span>Duration (s)</span>
+              <span>{ui('Duration (s)')}</span>
               <button
                 type="button"
                 aria-pressed={fineSpan}
-                title="Synced with the purple Shoot bracket on the timeline (drag its right edge or edit here). Default snaps to 1s; toggle 0.1s for fine precision."
+                title={ui('Synced with the purple Shoot bracket on the timeline (drag its right edge or edit here). Default snaps to 1s; toggle 0.1s for fine precision.')}
                 onClick={() => {
                   setFineSpan((v) => {
                     const next = !v;
@@ -969,7 +983,7 @@ export function ShootingDirectorPanel({
                 }}
                 className={`rounded border px-1 text-[9px] font-semibold ${fineSpan ? 'border-amber-400/60 bg-amber-500/20 text-amber-200' : 'border-neutral-700 bg-neutral-900 text-neutral-400 hover:text-neutral-200'}`}
               >
-                {fineSpan ? '0.1s' : '1s'}
+                {fineSpan ? ui('0.1s') : ui('1s')}
               </button>
             </span>
             <input
@@ -991,18 +1005,18 @@ export function ShootingDirectorPanel({
             />
           </label>
           <label className="text-[11px] text-neutral-400">
-            Resolution
-            <select aria-label="Generation resolution" className={inp} value={resolution} onChange={(e) => {setResolution(e.target.value);if(modality==='video')rememberVideoResolution(e.target.value);}}>
+            {ui('Resolution')}
+            <select aria-label={ui('Generation resolution')} className={inp} value={resolution} onChange={(e) => {setResolution(e.target.value);if(modality==='video')rememberVideoResolution(e.target.value);}}>
               {resolutionChoices.map((resOpt) => (
-                <option key={resOpt} value={resOpt}>{resOpt}</option>
+                <option key={resOpt} value={resOpt}>{ui(resOpt)}</option>
               ))}
             </select>
           </label>
           {modality === 'video' && !draftVideo && (
             <label className="text-[11px] text-neutral-400">
-              Target
-              <select aria-label="Video take target" className={inp} value={target} onChange={(e) => setTarget(e.target.value as TakeSnapshot['target'])}>
-                {shootingTargets.map(key => <option key={key} value={key}>{key}{sequence.trackStates?.[key]?.locked ? ' · Locked' : ''}</option>)}
+              {ui('Target')}
+              <select aria-label={ui('Video take target')} className={inp} value={target} onChange={(e) => setTarget(e.target.value as TakeSnapshot['target'])}>
+                {shootingTargets.map(key => <option key={key} value={key}>{key}{sequence.trackStates?.[key]?.locked ? ' ' + ui('· Locked') : ''}</option>)}
               </select>
             </label>
           )}
@@ -1011,15 +1025,15 @@ export function ShootingDirectorPanel({
         {onFitTracksToSpan && plan.tracks.length > 0 && (
           <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-400">
             <span>
-              Output: <strong className="font-mono text-violet-200">{compiled.durationSec}s</strong> · {resolution}
+              {ui('Output:')} <strong className="font-mono text-violet-200">{compiled.durationSec}{ui('s')}</strong> · {ui(resolution)}
             </span>
             <button
               type="button"
               onClick={() => onFitTracksToSpan(startFrame, endFrame)}
-              title="Extend unlocked reference/lens tracks active at the playhead to cover the exact Shoot Span"
+              title={ui('Extend unlocked reference/lens tracks active at the playhead to cover the exact Shoot Span')}
               className="rounded border border-teal-500/40 bg-teal-500/15 px-2 py-0.5 text-[10px] font-medium text-teal-200 hover:bg-teal-500/25"
             >
-              Align refs to {spanSec}s span
+              {ui('Align refs to')} {spanSec}{ui('s span')}
             </button>
           </div>
         )}
@@ -1028,8 +1042,8 @@ export function ShootingDirectorPanel({
           <div className="flex items-center justify-between gap-1 text-[10px] text-neutral-400">
             <span className={activePromptRegion ? 'font-medium text-violet-300' : 'text-teal-300'}>
               {activePromptRegion
-                ? `Prompt Track · ${timelineTimecode(activePromptRegion.inFrame / plan.fps, plan.fps)}–${timelineTimecode(activePromptRegion.outFrame / plan.fps, plan.fps)}`
-                : `New Prompt · ${timelineTimecode(startFrame / plan.fps, plan.fps)}–${timelineTimecode(endFrame / plan.fps, plan.fps)}`}
+                ? ui('Prompt Track · {0}–{1}', timelineTimecode(activePromptRegion.inFrame / plan.fps, plan.fps), timelineTimecode(activePromptRegion.outFrame / plan.fps, plan.fps))
+                : ui('New Prompt · {0}–{1}', timelineTimecode(startFrame / plan.fps, plan.fps), timelineTimecode(endFrame / plan.fps, plan.fps))}
             </span>
             <div className="flex items-center gap-1">
               {directionText.trim() && (
@@ -1047,16 +1061,16 @@ export function ShootingDirectorPanel({
                   }}
                   className="rounded border border-neutral-700 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:text-white"
                 >
-                  Clear
+                  {ui('Clear')}
                 </button>
               )}
             </div>
           </div>
           <textarea
             rows={2}
-            aria-label="Director note for take"
+            aria-label={ui('Director note for take')}
             className={inp}
-            placeholder="Type shot prompt here — auto-saved to the Prompt Track for this time span…"
+            placeholder={ui('Type shot prompt here — auto-saved to the Prompt Track for this time span…')}
             value={directionText}
             onChange={(e) => {
               const val = e.target.value;
@@ -1069,13 +1083,13 @@ export function ShootingDirectorPanel({
           />
           {activeTrackChips.length > 0 && (
             <div className="flex flex-wrap items-center gap-1 pt-0.5" data-testid="shooting-track-mention-chips">
-              <span className="text-[9px] uppercase tracking-wider text-neutral-500">Cite track:</span>
+              <span className="text-[9px] uppercase tracking-wider text-neutral-500">{ui('Cite track:')}</span>
               {activeTrackChips.map((tc) => (
                 <button
                   key={tc.label}
                   type="button"
                   onClick={() => insertTrackMentionIntoPrompt(tc.label)}
-                  title={`Click to insert @${tc.label} — auto-resolves to ${tc.tag} (${tc.label})`}
+                  title={ui('Click to insert @{0} — auto-resolves to {1} ({2})', tc.label, tc.tag, tc.label)}
                   className="inline-flex items-center gap-1 rounded border border-teal-500/40 bg-teal-500/15 px-1.5 py-0.5 font-mono text-[10px] text-teal-200 hover:bg-teal-500/30"
                 >
                   <span>@{tc.label}</span>
@@ -1086,7 +1100,7 @@ export function ShootingDirectorPanel({
           )}
           {promptResetNotice && (
             <div className="flex items-center justify-between gap-2 rounded border border-teal-500/35 bg-teal-950/30 px-2 py-1 text-[10px] text-teal-200">
-              <span>Cleared previous take prompt ({promptResetNotice.fromRange}) for new shot.</span>
+              <span>{ui('Cleared previous take prompt (')}{promptResetNotice.fromRange}{ui(') for new shot.')}</span>
               <button
                 type="button"
                 onClick={() => {
@@ -1095,24 +1109,24 @@ export function ShootingDirectorPanel({
                 }}
                 className="shrink-0 rounded border border-teal-400/40 px-1.5 py-0.5 text-[10px] font-medium text-teal-100 hover:bg-teal-500/20"
               >
-                Restore
+                {ui('Restore')}
               </button>
             </div>
           )}
         </div>
 
         <div className="flex flex-wrap gap-1">
-          <button type="button" className={btn} disabled={!savePrompt||!directionText.trim()||prompts.includes(directionText.trim())} onClick={()=>savePrompt?.(directionText.trim())}>{directionText.trim()&&prompts.includes(directionText.trim())?'Prompt saved':'Save prompt'}</button>
-          <button type="button" className={btn} onClick={()=>go('prompts')}>Load prompt</button>
-          {!!excludedIds.length&&<button type="button" className={btn} onClick={()=>setExcludedIds([])}>Include all refs</button>}
+          <button type="button" className={btn} disabled={!savePrompt||!directionText.trim()||prompts.includes(directionText.trim())} onClick={()=>savePrompt?.(directionText.trim())}>{directionText.trim()&&prompts.includes(directionText.trim())?ui('Prompt saved'):ui('Save prompt')}</button>
+          <button type="button" className={btn} onClick={()=>go('prompts')}>{ui('Load prompt')}</button>
+          {!!excludedIds.length&&<button type="button" className={btn} onClick={()=>setExcludedIds([])}>{ui('Include all refs')}</button>}
         </div>
-        <details><summary className="cursor-pointer py-1 text-neutral-300">Camera, lens &amp; track notes</summary>
+        <details><summary className="cursor-pointer py-1 text-neutral-300">{ui('Camera, lens & track notes')}</summary>
       {/* Visual Cinema Camera & Lens Presets Bar */}
       <div className="space-y-1.5 rounded-lg border border-teal-500/35 bg-teal-950/20 p-2">
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-teal-200">
             <Camera className="h-3.5 w-3.5 text-teal-300" />
-            Cinema Camera & Lens
+            {ui('Cinema Camera & Lens')}
           </span>
           <button
             type="button"
@@ -1120,7 +1134,7 @@ export function ShootingDirectorPanel({
             onClick={() => setShowCinemaModal(true)}
             className="min-h-7 rounded-md border border-teal-400/60 bg-teal-500/20 px-2 py-0.5 text-[11px] font-semibold text-teal-100 hover:bg-teal-500/35"
           >
-            Choose Lens / Look
+            {ui('Choose Lens / Look')}
           </button>
         </div>
         {cinemaBadges.length > 0 ? (
@@ -1130,7 +1144,7 @@ export function ShootingDirectorPanel({
                 key={b.key}
                 className="rounded-md border border-teal-500/40 bg-neutral-950/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-teal-200"
               >
-                {b.label}
+                {ui(b.label)}
               </span>
             ))}
             {Object.keys(cinemaOverride).length > 0 && (
@@ -1139,13 +1153,13 @@ export function ShootingDirectorPanel({
                 onClick={() => setCinemaOverride({})}
                 className="ml-auto text-[10px] text-neutral-400 hover:text-white"
               >
-                Reset
+                {ui('Reset')}
               </button>
             )}
           </div>
         ) : (
           <p className="text-[11px] text-neutral-400">
-            ยังไม่ได้ตั้งค่าเลนส์/กล้อง — กด Choose Lens / Look เพื่อเลือกพร้อมภาพประกอบ
+            {ui('No lens or camera set. Select Choose Lens / Look to see the illustrated options.')}
           </p>
         )}
       </div>
@@ -1153,10 +1167,10 @@ export function ShootingDirectorPanel({
       {/* Quick Region Authoring (Text / Technical Settings / Continuity State) */}
       <div className="space-y-1.5 rounded-lg border border-neutral-800 bg-neutral-950/70 p-2">
         <div className="flex items-center justify-between">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">Add Note / Setting / State</span>
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">{ui('Add Note / Setting / State')}</span>
           {authorMode !== 'none' && (
             <button type="button" className="text-[11px] text-neutral-400 hover:text-white" onClick={() => setAuthorMode('none')}>
-              Close
+              {ui('Close')}
             </button>
           )}
         </div>
@@ -1169,7 +1183,7 @@ export function ShootingDirectorPanel({
               onClick={() => setAuthorMode((cur) => (cur === m ? 'none' : m))}
               className={`rounded border px-1.5 py-1 text-[11px] capitalize ${authorMode === m ? 'border-teal-400 bg-teal-500/20 text-teal-100' : 'border-neutral-700 bg-neutral-900 text-neutral-300 hover:text-white'}`}
             >
-              + {m}
+              + {ui(m)}
             </button>
           ))}
         </div>
@@ -1178,7 +1192,7 @@ export function ShootingDirectorPanel({
             <textarea
               rows={2}
               className={inp}
-              placeholder="Direction, story beat, or dialogue…"
+              placeholder={ui('Direction, story beat, or dialogue…')}
               value={textDraft}
               onChange={(e) => setTextDraft(e.target.value)}
             />
@@ -1198,15 +1212,15 @@ export function ShootingDirectorPanel({
                 setAuthorMode('none');
               }}
             >
-              Add text region ({spanSec}s)
+              {ui('Add text region (')}{spanSec}{ui('s)')}
             </button>
           </div>
         )}
         {authorMode === 'settings' && (
           <div className="space-y-1.5 pt-1">
             <div className="grid grid-cols-2 gap-1">
-              <input className={inp} value={settingKey} onChange={(e) => setSettingKey(e.target.value)} placeholder="Field (e.g. lensMm)" />
-              <input className={inp} value={settingVal} onChange={(e) => setSettingVal(e.target.value)} placeholder="Value (e.g. 85)" />
+              <input className={inp} value={settingKey} onChange={(e) => setSettingKey(e.target.value)} placeholder={ui('Field (e.g. lensMm)')} />
+              <input className={inp} value={settingVal} onChange={(e) => setSettingVal(e.target.value)} placeholder={ui('Value (e.g. 85)')} />
             </div>
             <button
               type="button"
@@ -1224,15 +1238,15 @@ export function ShootingDirectorPanel({
                 setAuthorMode('none');
               }}
             >
-              Add setting ({settingKey}={settingVal})
+              {ui('Add setting (')}{settingKey}={settingVal})
             </button>
           </div>
         )}
         {authorMode === 'state' && (
           <div className="space-y-1.5 pt-1">
             <div className="grid grid-cols-2 gap-1">
-              <input className={inp} value={stateField} onChange={(e) => setStateField(e.target.value)} placeholder="State field (e.g. glass)" />
-              <input className={inp} value={stateVal} onChange={(e) => setStateVal(e.target.value)} placeholder="Value (empty = clear)" />
+              <input className={inp} value={stateField} onChange={(e) => setStateField(e.target.value)} placeholder={ui('State field (e.g. glass)')} />
+              <input className={inp} value={stateVal} onChange={(e) => setStateVal(e.target.value)} placeholder={ui('Value (empty = clear)')} />
             </div>
             <button
               type="button"
@@ -1250,7 +1264,7 @@ export function ShootingDirectorPanel({
                 setAuthorMode('none');
               }}
             >
-              {stateVal.trim() ? `Set state ${stateField}=${stateVal}` : `Clear state ${stateField}`}
+              {stateVal.trim() ? ui('Set state {0}={1}', stateField, stateVal) : ui('Clear state {0}', stateField)}
             </button>
           </div>
         )}
@@ -1260,8 +1274,8 @@ export function ShootingDirectorPanel({
         {/* Media Manifest */}
         <div className="space-y-1">
           <div className="flex items-center justify-between text-[11px] text-neutral-400">
-            <span>Media manifest ({compiled.manifest.filter((m) => m.status === 'included').length} sent)</span>
-            <span className="font-mono text-neutral-300">{compiled.costEstimate.breakdown}</span>
+            <span>{ui('Media manifest (')}{compiled.manifest.filter((m) => m.status === 'included').length} {ui('sent)')}</span>
+            <span className="font-mono text-neutral-300">{displayEstimate(compiled.costEstimate.breakdown)}</span>
           </div>
           {compiled.manifest.length > 0 && (
             <ul className="max-h-28 space-y-1 overflow-y-auto rounded border border-neutral-800 bg-neutral-950/70 p-1.5 text-[11px]">
@@ -1275,7 +1289,7 @@ export function ShootingDirectorPanel({
                   ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
                   : 'border-teal-500/40 bg-teal-500/15 text-teal-200';
                 return (
-                <li key={`${m.roleSlot}-${m.assetId}-${m.sourceIn}-${m.sourceOut}-${m.status}`} className="flex items-center justify-between gap-1">
+                <li key={`${m.roleSlot}-${m.assetId}-${m.sourceIn}-${m.sourceOut}-${ui(m.status)}`} className="flex items-center justify-between gap-1">
                   <span className="flex min-w-0 items-center gap-1 truncate">
                     <span className={`shrink-0 rounded border px-1 py-0.5 font-mono text-[9px] font-semibold ${badgeCls}`}>{slotBadge}</span>
                     {m.tag && <span className="shrink-0 font-mono text-teal-300">{m.tag}</span>}
@@ -1285,7 +1299,7 @@ export function ShootingDirectorPanel({
                       </span>
                     )}
                     <span className="truncate text-neutral-400" title={m.reason}>{m.assetName}</span>
-                    {m.status!=='included'&&<span className="shrink-0 text-amber-200">{m.status}</span>}
+                    {m.status!=='included'&&<span className="shrink-0 text-amber-200">{ui(m.status)}</span>}
                   </span>
                   {m.roleSlot==='reference' && m.status !== 'preview-only' && (
                     <button
@@ -1293,7 +1307,7 @@ export function ShootingDirectorPanel({
                       onClick={() => toggleExclude(m.assetId)}
                       className="shrink-0 rounded border border-neutral-700 px-1 text-[10px] text-neutral-300 hover:text-white"
                     >
-                      {excludedIds.includes(m.assetId) ? 'Include' : 'Exclude'}
+                      {excludedIds.includes(m.assetId) ? ui('Include') : ui('Exclude')}
                     </button>
                   )}
                 </li>
@@ -1311,7 +1325,7 @@ export function ShootingDirectorPanel({
                 key={idx}
                 className={`rounded border px-2 py-1 ${issue.severity === 'blocker' ? 'border-rose-500/40 bg-rose-500/10 text-rose-200' : 'border-amber-500/40 bg-amber-500/10 text-amber-200'}`}
               >
-                {issue.message}
+                {ui(issue.message)}
               </li>
             ))}
           </ul>
@@ -1321,25 +1335,25 @@ export function ShootingDirectorPanel({
         <div className="space-y-1.5 rounded border border-neutral-800 bg-neutral-950/60 p-1.5">
           <div className="flex flex-wrap items-center gap-1">
             <select
-              aria-label="Prompt enhancer engine"
+              aria-label={ui('Prompt enhancer engine')}
               className="min-h-7 min-w-0 flex-1 rounded-md border border-neutral-700 bg-neutral-900 px-1.5 py-0.5 text-[11px] text-neutral-200"
               value={enhanceEngine}
               onChange={(e) => setEnhanceEngine(e.target.value as 'kie-deepseek' | 'kie-gemini' | 'local')}
             >
               <option value="kie-deepseek">Kie · DeepSeek</option>
               <option value="kie-gemini">Kie · Gemini Flash</option>
-              <option value="local">Local (Ollama / Gemma)</option>
+              <option value="local">{ui('Local (Ollama / Gemma)')}</option>
             </select>
             <select
-              aria-label="Prompt enhancer style"
+              aria-label={ui('Prompt enhancer style')}
               className="min-h-7 rounded-md border border-neutral-700 bg-neutral-900 px-1.5 py-0.5 text-[11px] text-neutral-200"
               value={enhanceStyle}
               onChange={(e) => setEnhanceStyle(e.target.value as 'tight' | 'cinematic' | 'vivid')}
-              title="Tight = 1–2 short sentences · Cinematic = 2–4 sentences · Vivid = rich detail"
+              title={ui('Tight = 1–2 short sentences · Cinematic = 2–4 sentences · Vivid = rich detail')}
             >
-              <option value="tight">Tight</option>
-              <option value="cinematic">Cinematic</option>
-              <option value="vivid">Vivid</option>
+              <option value="tight">{ui('Tight')}</option>
+              <option value="cinematic">{ui('Cinematic')}</option>
+              <option value="vivid">{ui('Vivid')}</option>
             </select>
             <button
               type="button"
@@ -1349,12 +1363,12 @@ export function ShootingDirectorPanel({
               className="inline-flex min-h-7 items-center gap-1 rounded-md border border-violet-400/50 bg-violet-500/20 px-2 py-0.5 text-[11px] font-medium text-violet-100 hover:bg-violet-500/35 disabled:opacity-40"
             >
               <Sparkles className="h-3 w-3" />
-              {enhancing ? 'Enhancing…' : 'Enhance'}
+              {enhancing ? ui('Enhancing…') : ui('Enhance')}
             </button>
           </div>
           <div className="flex items-center justify-between gap-2 px-0.5 text-[10px]">
             <span className={promptOverride !== null ? 'font-medium text-violet-300' : 'font-medium text-teal-300'}>
-              {promptOverride !== null ? 'Prompt: Enhanced / Custom' : 'Prompt: Direct + Technical (No LLM)'}
+              {promptOverride !== null ? ui('Prompt: Enhanced / Custom') : ui('Prompt: Direct + Technical (No LLM)')}
             </span>
             {promptOverride !== null && (
               <button
@@ -1365,7 +1379,7 @@ export function ShootingDirectorPanel({
                 }}
                 className="rounded border border-neutral-700 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:text-white"
               >
-                Use Direct + Technical
+                {ui('Use Direct + Technical')}
               </button>
             )}
           </div>
@@ -1390,26 +1404,26 @@ export function ShootingDirectorPanel({
                   }}
                   className="mt-1 rounded border border-amber-400/50 bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-100 hover:bg-amber-500/30"
                 >
-                  Retry with Local (Gemma / Ollama)
+                  {ui('Retry with Local (Gemma / Ollama)')}
                 </button>
               )}
             </div>
           )}
           <div className="flex items-center gap-1">
             <button type="button" className={`${btn} flex-1`} onClick={() => setShowPrompt((v) => !v)}>
-              {showPrompt ? 'Hide prompt' : promptOverride !== null ? 'Edit custom prompt' : 'Preview / Edit prompt'}
+              {showPrompt ? ui('Hide prompt') : promptOverride !== null ? ui('Edit custom prompt') : ui('Preview / Edit prompt')}
             </button>
             {promptOverride !== null && (
               <button
                 type="button"
-                title="Reset prompt override to compiled timeline prompt"
+                title={ui('Reset prompt override to compiled timeline prompt')}
                 onClick={() => {
                   setPromptOverride(null);
                   setEnhanceNotice(null);
                 }}
                 className="inline-flex min-h-7 items-center gap-1 rounded-md border border-neutral-700 bg-neutral-900 px-2 text-[10px] text-neutral-300 hover:text-white"
               >
-                <RotateCcw className="h-3 w-3" /> Reset
+                <RotateCcw className="h-3 w-3" /> {ui('Reset')}
               </button>
             )}
           </div>
@@ -1417,7 +1431,7 @@ export function ShootingDirectorPanel({
             <textarea
               rows={4}
               data-testid="shooting-compiled-prompt"
-              aria-label="Compiled prompt for this take"
+              aria-label={ui('Compiled prompt for this take')}
               className="w-full rounded border border-neutral-800 bg-neutral-950 p-2 font-mono text-[10px] text-neutral-200 focus:border-teal-400 focus:outline-none"
               value={effectivePrompt}
               onChange={(e) => {
@@ -1435,8 +1449,8 @@ export function ShootingDirectorPanel({
             onClick={() => setShowPayloadJson((v) => !v)}
             className="flex w-full items-center justify-between text-[10px] font-medium text-neutral-300 hover:text-white"
           >
-            <span>Inspect Exact API Payload (JSON)</span>
-            <span className="font-mono text-[9px] text-teal-300">{showPayloadJson ? 'Hide' : 'Show'}</span>
+            <span>{ui('Inspect Exact API Payload (JSON)')}</span>
+            <span className="font-mono text-[9px] text-teal-300">{showPayloadJson ? ui('Hide') : ui('Show')}</span>
           </button>
           {showPayloadJson && (
             <pre
@@ -1481,21 +1495,21 @@ export function ShootingDirectorPanel({
 
         {frameConflict && (
           <p role="alert" className="text-amber-200">
-            Choose a model that supports first / last frame, or remove those frames.
+            {ui('Choose a model that supports first / last frame, or remove those frames.')}
           </p>
         )}
         {modality === 'video' && (
           <details open={!!firstFrameAssetId || !!lastFrameAssetId}>
-            <summary className="cursor-pointer text-neutral-300">First / last frame</summary>
+            <summary className="cursor-pointer text-neutral-300">{ui('First / last frame')}</summary>
             {[true, false].map((first) => (
               <label key={String(first)} className="block">
-                {first ? 'First frame' : 'Last frame'}
+                {first ? ui('First frame') : ui('Last frame')}
                 <select
                   className={inp}
                   value={(first ? firstFrameAssetId : lastFrameAssetId) ?? ''}
                   onChange={(e) => (first ? setFirstFrame : setLastFrame)(e.target.value || undefined)}
                 >
-                  <option value="">None</option>
+                  <option value="">{ui('None')}</option>
                   {assets
                     .filter((a) => a.kind === 'image')
                     .map((a) => (
@@ -1509,26 +1523,26 @@ export function ShootingDirectorPanel({
           </details>
         )}
         {modality === 'image'||draftVideo ? (
-          <p>Review the draft below, then add it to a guide or reference track.</p>
+          <p>{ui('Review the draft below, then add it to a guide or reference track.')}</p>
         ) : source && !independent ? (
-          <p className="text-teal-200">New take in this stack · current comp stays active</p>
+          <p className="text-teal-200">{ui('New take in this stack · current comp stays active')}</p>
         ) : (
           <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-400">
-            <span>Auto-insert first take in free space</span>
-            <ToggleSwitch label="Auto-insert takes" checked={autoInsertTakes} onChange={setAutoInsertTakes} />
+            <span>{ui('Auto-insert first take in free space')}</span>
+            <ToggleSwitch label={ui('Auto-insert takes')} checked={autoInsertTakes} onChange={setAutoInsertTakes} />
           </div>
         )}
         {!source && activeShotId && (
           <div className="flex items-center justify-between gap-2 text-teal-200">
-            <span>Same shot · new take</span>
+            <span>{ui('Same shot · new take')}</span>
             <button className={btn} onClick={() => setLiveShot(undefined)}>
-              New shot
+              {ui('New shot')}
             </button>
           </div>
         )}
         {isDuplicateActive && (
           <button className={btn} onClick={() => setPermittedRepeat(true)}>
-            Allow another identical take
+            {ui('Allow another identical take')}
           </button>
         )}
         <button
@@ -1541,17 +1555,17 @@ export function ShootingDirectorPanel({
           {isDuplicateActive ? (
             <>
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              <span>Check existing request before repeating</span>
+              <span>{ui('Check existing request before repeating')}</span>
             </>
           ) : justQueued ? (
             <>
               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-300" />
-              <span>Queued! Ready for next take…</span>
+              <span>{ui('Queued! Ready for next take…')}</span>
             </>
           ) : compiled.status === 'blocked' ? (
-            'Blocked — resolve issues above'
+            ui('Blocked — resolve issues above')
           ) : (
-            `Generate ${modality === 'image' ? 'Image Draft' : draftVideo?'Video Draft':activeShotId ? 'New Take' : 'Take'} · ${modality === 'video' ? `${compiled.durationSec}s · ` : ''}${resolution}${compiled.costEstimate.credits !== null ? ` (~${compiled.costEstimate.credits} cr)` : ''}`
+            ui('Generate {0} · {1}{2}{3}', ui(modality === 'image' ? 'Image Draft' : draftVideo?'Video Draft':activeShotId ? 'New Take' : 'Take'), modality === 'video' ? compiled.durationSec + ui('s') + ' · ' : '', ui(resolution), compiled.costEstimate.credits !== null ? ' (~' + compiled.costEstimate.credits + ' '+ui('cr')+')' : '')
           )}
         </button>
       </div>
@@ -1560,11 +1574,11 @@ export function ShootingDirectorPanel({
       {seqSnapshots.length > 0 && (
         <div className="space-y-1.5 rounded-lg border border-neutral-800 bg-neutral-950/60 p-2">
           <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
-            <span>{panelTab==='final'?'Takes':'Drafts'} ({seqSnapshots.length})</span>
+            <span>{panelTab==='final'?ui('Takes'):ui('Drafts')} ({seqSnapshots.length})</span>
             {hasActiveJobs && (
               <span className="inline-flex items-center gap-1 text-[10px] font-medium text-violet-300">
                 <Loader2 className="h-3 w-3 animate-spin" />
-                {store.jobs.filter((j) => j.status === 'submitting' || j.status === 'pending').length} running
+                {store.jobs.filter((j) => j.status === 'submitting' || j.status === 'pending').length} {ui('running')}
               </span>
             )}
           </div>
@@ -1594,53 +1608,53 @@ export function ShootingDirectorPanel({
                     {isRunning ? (
                       <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10px] text-violet-300">
                         <Loader2 className="h-3 w-3 animate-spin" />
-                        {status === 'submitting' ? 'Sending…' : `Generating · ${elapsedSec}s`}
+                        {status === 'submitting' ? ui('Sending…') : ui('Generating · {0}s', elapsedSec)}
                       </span>
                     ) : status === 'inserted' ? (
                       <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10px] text-emerald-300">
-                        <CheckCircle2 className="h-3 w-3" /> {linked ? 'In stack' : 'In Timeline'}
+                        <CheckCircle2 className="h-3 w-3" /> {linked ? ui('In stack') : ui('In Timeline')}
                       </span>
                     ) : (
                       <span
                         className={`shrink-0 font-mono text-[10px] uppercase ${status === 'failed' ? 'text-rose-300' : 'text-teal-300'}`}
                       >
-                        {status}
+                        {ui(status)}
                       </span>
                     )}
                   </div>
                   <div className="flex flex-wrap items-center gap-1">
                     <span className="text-neutral-400">
                       {timelineTimecode(snap.anchorFrame / snap.fps, snap.fps)} · {snap.bundle?.director.resolution}
-                      {source?.snapshotId === snap.snapshotId ? ' · Open' : ''}
+                      {source?.snapshotId === snap.snapshotId ? ' ' + ui('· Open') : ''}
                     </span>
                     {snap.bundle ? (
                       <>
                         <button type="button" className={btn} onClick={() => shot.open(snap.snapshotId)}>
-                          Retake
+                          {ui('Retake')}
                         </button>
                         <button className={btn} onClick={() => shot.open(snap.snapshotId, 'new')}>
-                          New Bundle
+                          {ui('New Bundle')}
                         </button>
                       </>
                     ) : (
                       <details>
-                        <summary>Legacy · incomplete setup</summary>
+                        <summary>{ui('Legacy · incomplete setup')}</summary>
                         <p>{snap.compiledPrompt}</p>
                         {snap.manifest.map((m) => (
                           <p key={m.assetId + m.tag}>
-                            {m.assetName} · {m.status}
+                            {m.assetName} · {ui(m.status)}
                           </p>
                         ))}
                       </details>
                     )}
                     {(status === 'unknown' || (status === 'ready' && !readyAssetId)) && (
                       <button className={btn} onClick={() => void project?.refresh()}>
-                        Check status
+                        {ui('Check status')}
                       </button>
                     )}
                     {job?.errorMessage && <p className="w-full text-amber-200">{job.errorMessage}</p>}
                     {candidates.length>0&&<div className="flex w-full gap-1 overflow-x-auto">
-                      {candidates.map((a,i)=><button key={a.id} type="button" aria-label={'Select draft image '+(i+1)} aria-pressed={readyAssetId===a.id}
+                      {candidates.map((a,i)=><button key={a.id} type="button" aria-label={ui('Select draft image') + ' '+(i+1)} aria-pressed={readyAssetId===a.id}
                         onClick={()=>selectOutput(old=>({...old,[snap.snapshotId]:a.id}))}
                         className="shrink-0 rounded border-2 border-neutral-700 aria-pressed:border-teal-300">
                         <img alt="" className="h-14 w-20 object-contain" loading="lazy" src={a.url}/>
@@ -1650,16 +1664,16 @@ export function ShootingDirectorPanel({
                       readyAssetId &&
                       (snap.target === 'Storyboard' ? (
                         <>
-                          {!snap.bundle?.director.draftVideo&&<button className={btn+' text-teal-200'} onClick={()=>addBoard(snap,readyAssetId,'reference',true)}>Use as next Ref</button>}
+                          {!snap.bundle?.director.draftVideo&&<button className={btn+' text-teal-200'} onClick={()=>addBoard(snap,readyAssetId,'reference',true)}>{ui('Use as next Ref')}</button>}
                           <button className={btn} onClick={() => addBoard(snap, readyAssetId, 'preview')}>
-                            {snap.bundle?.director.draftVideo?'Use as video guide':'Use as Board'}
+                            {snap.bundle?.director.draftVideo?ui('Use as video guide'):ui('Use as Board')}
                           </button>
                           <button className={btn} onClick={() => addBoard(snap, readyAssetId, 'reference')}>
-                            Use as Reference
+                            {ui('Use as Reference')}
                           </button>
                           {!snap.bundle?.director.draftVideo&&<button className={btn} onClick={()=>{
                             startFromStill(readyAssetId,snap.anchorFrame/snap.fps);
-                          }}>Use as First Frame</button>}
+                          }}>{ui('Use as First Frame')}</button>}
                         </>
                       ) : (
                         <button
@@ -1667,21 +1681,21 @@ export function ShootingDirectorPanel({
                           onClick={() =>
                             setNotice(
                               shot.place(snap)
-                                ? 'Take placed.'
-                                : 'Take kept. Check free space, media duration and track locks.',
+                                ? ui('Take placed.')
+                                : ui('Take kept. Check free space, media duration and track locks.'),
                             )
                           }
                         >
-                          Use Take
+                          {ui('Use Take')}
                         </button>
                       ))}
                     {readyAssetId && (
                       <details className="w-full">
-                        <summary className="cursor-pointer">Preview</summary>
+                        <summary className="cursor-pointer">{ui('Preview')}</summary>
                         {snap.target === 'Storyboard'&&!snap.bundle?.director.draftVideo ? (
                           <img
                             loading="lazy"
-                            alt="Board candidate"
+                            alt={ui('Board candidate')}
                             src={assets.find((a) => a.id === readyAssetId)?.url}
                           />
                         ) : (

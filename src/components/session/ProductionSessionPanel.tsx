@@ -1,3 +1,4 @@
+import {ui} from '../../i18n';
 import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { pictureClips } from '../../models/productionSession';
@@ -95,7 +96,7 @@ export function ProductionSessionPanel(props: Props) {
       <aside
         ref={root}
         data-testid="production-session"
-        aria-label={title}
+        aria-label={ui(title)}
         onPlayCapture={(event) => {
           if (props.compareKey) props.compareSound?.();
           props.stop();
@@ -107,8 +108,8 @@ export function ProductionSessionPanel(props: Props) {
       >
         <div className="sticky top-0 z-10 space-y-1 bg-neutral-950 py-2">
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-teal-100">{title}</h3>
-            <button className={btn} aria-label="Close session inspector" onClick={props.close}>
+            <h3 className="text-sm font-semibold text-teal-100">{ui(title)}</h3>
+            <button className={btn} aria-label={ui('Close session inspector')} onClick={props.close}>
               <X size={15} />
             </button>
           </div>
@@ -118,7 +119,7 @@ export function ProductionSessionPanel(props: Props) {
               className="w-full break-words rounded-md bg-amber-900/40 p-2 text-left text-xs text-amber-100"
               onClick={() => notice('')}
             >
-              {message}
+              {ui(message)}
             </button>
           )}
         </div>
@@ -157,9 +158,9 @@ export function ProductionSessionPanel(props: Props) {
           <BundleInspector key={visual.id} clip={visual} />
         ) : (
           <div className="space-y-2">
-            <p>Select a picture on the timeline, or place a storyboard in Radio Play.</p>
+            <p>{ui('Select a picture on the timeline, or place a storyboard in Radio Play.')}</p>
             <button className={btn} onClick={() => props.switchPanel('radio')}>
-              Radio Play
+              {ui('Radio Play')}
             </button>
           </div>
         )}

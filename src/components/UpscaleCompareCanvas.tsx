@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Pause, Play, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
 import type { ClipUpscaleInfo, ProductionAsset } from '../models/assets';
@@ -105,11 +106,11 @@ export function UpscaleCompareCanvas({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-800 bg-neutral-900/90 px-3 py-1.5 text-xs">
         <div className="flex items-center gap-2">
           <Sparkles size={13} className="text-emerald-300" />
-          <span className="font-semibold text-neutral-100">Compare Original vs Upscaled</span>
+          <span className="font-semibold text-neutral-100">{ui('Compare Original vs Upscaled')}</span>
           <span className="rounded bg-neutral-800 px-1.5 py-0.5 font-mono text-[10px] text-neutral-300">
             {origTag} → {upTag}
           </span>
-          <span className="hidden text-[11px] text-neutral-400 sm:inline">Drag divider to wipe</span>
+          <span className="hidden text-[11px] text-neutral-400 sm:inline">{ui('Drag divider to wipe')}</span>
         </div>
         <div className="flex items-center gap-1">
           <button
@@ -117,7 +118,7 @@ export function UpscaleCompareCanvas({
             className={`rounded border px-2 py-0.5 text-[11px] ${split >= 99 ? 'border-amber-400 bg-amber-500/20 text-amber-100' : 'border-neutral-700 bg-neutral-800 text-neutral-300 hover:text-white'}`}
             onClick={() => setSplit(100)}
           >
-            Original
+            {ui('Original')}
           </button>
           <button
             type="button"
@@ -131,12 +132,12 @@ export function UpscaleCompareCanvas({
             className={`rounded border px-2 py-0.5 text-[11px] ${split <= 1 ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100' : 'border-neutral-700 bg-neutral-800 text-neutral-300 hover:text-white'}`}
             onClick={() => setSplit(0)}
           >
-            Upscaled
+            {ui('Upscaled')}
           </button>
           <button
             type="button"
-            aria-label="Close compare"
-            title="Close compare (Esc)"
+            aria-label={ui('Close compare')}
+            title={ui('Close compare (Esc)')}
             onClick={onClose}
             className="ml-1 inline-flex h-6 w-6 items-center justify-center rounded border border-neutral-700 bg-neutral-800 text-neutral-300 hover:bg-neutral-700 hover:text-white"
           >
@@ -178,7 +179,7 @@ export function UpscaleCompareCanvas({
         ) : (
           <img
             src={upscaled.url}
-            alt={`Upscaled ${upscaled.name}`}
+            alt={ui('Upscaled {0}', upscaled.name)}
             draggable={false}
             className="pointer-events-none absolute inset-0 h-full w-full object-contain"
           />
@@ -214,7 +215,7 @@ export function UpscaleCompareCanvas({
           ) : (
             <img
               src={original.url}
-              alt={`Original ${original.name}`}
+              alt={ui('Original {0}', original.name)}
               draggable={false}
               className="h-full w-full object-contain"
             />
@@ -223,17 +224,17 @@ export function UpscaleCompareCanvas({
 
         {/* Corner Labels */}
         <div className="pointer-events-none absolute left-3 top-3 rounded-md border border-neutral-600/70 bg-black/75 px-2 py-0.5 text-[11px] font-medium text-neutral-200 backdrop-blur-sm">
-          Original · {origTag}
+          {ui('Original ·')} {origTag}
         </div>
         <div className="pointer-events-none absolute right-3 top-3 rounded-md border border-emerald-400/60 bg-emerald-950/80 px-2 py-0.5 text-[11px] font-semibold text-emerald-200 backdrop-blur-sm">
-          Upscaled · {upTag} ✨
+          {ui('Upscaled ·')} {upTag} ✨
         </div>
 
         {/* Draggable Vertical Wipe Line & Handle */}
         <div
           role="slider"
           tabIndex={0}
-          aria-label="Compare original and upscaled"
+          aria-label={ui('Compare original and upscaled')}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={Math.round(split)}
@@ -260,7 +261,7 @@ export function UpscaleCompareCanvas({
             <>
               <button
                 type="button"
-                aria-label={playing ? 'Pause comparison' : 'Play comparison'}
+                aria-label={playing ? ui('Pause comparison') : ui('Play comparison')}
                 onClick={togglePlay}
                 className="inline-flex h-7 w-8 items-center justify-center rounded-md bg-violet-600 text-white hover:bg-violet-500"
               >
@@ -268,7 +269,7 @@ export function UpscaleCompareCanvas({
               </button>
               <input
                 type="range"
-                aria-label="Comparison playhead"
+                aria-label={ui('Comparison playhead')}
                 min={0}
                 max={duration}
                 step={0.04}
@@ -277,7 +278,7 @@ export function UpscaleCompareCanvas({
                 className="min-w-24 flex-1 accent-cyan-400"
               />
               <span className="font-mono text-[11px] tabular-nums text-neutral-400">
-                {time.toFixed(1)}s / {duration.toFixed(1)}s
+                {time.toFixed(1)}{ui('s /')} {duration.toFixed(1)}{ui('s')}
               </span>
             </>
           )}
@@ -291,7 +292,7 @@ export function UpscaleCompareCanvas({
               className="inline-flex items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-500/15 px-2.5 py-1.5 font-medium text-amber-200 hover:bg-amber-500/25"
             >
               <RotateCcw size={13} />
-              Rollback to Original
+              {ui('Rollback to Original')}
             </button>
           ) : (
             <>
@@ -302,7 +303,7 @@ export function UpscaleCompareCanvas({
                 className="inline-flex items-center gap-1 rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 font-medium text-neutral-300 hover:bg-neutral-700 hover:text-white"
               >
                 <Trash2 size={13} />
-                Discard
+                {ui('Discard')}
               </button>
               <button
                 type="button"
@@ -311,7 +312,7 @@ export function UpscaleCompareCanvas({
                 className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white shadow-sm hover:bg-emerald-500"
               >
                 <Check size={13} />
-                Approve &amp; Replace ({upTag})
+                {ui('Approve & Replace (')}{upTag})
               </button>
             </>
           )}

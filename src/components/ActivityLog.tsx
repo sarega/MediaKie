@@ -1,3 +1,5 @@
+import {ui,useLanguage} from '../i18n';
+import {th} from 'date-fns/locale/th';
 import {generationDate,sortLibrary} from '../models/librarySort';
 import React, { useEffect, useRef, useState } from 'react';
 import {MediaThumbnail} from './MediaThumbnail';
@@ -29,13 +31,14 @@ const formatDuration = (ms: number) => {
   const seconds = Math.floor(ms / 1000);
   const minutes = Math.floor(seconds / 60);
   const remainingSeconds = seconds % 60;
-  if (minutes > 0) return `${minutes}m ${remainingSeconds}s`;
-  return `${remainingSeconds}s`;
+  if (minutes > 0) return ui('{0}m {1}s',minutes,remainingSeconds);
+  return ui('{0}s',remainingSeconds);
 };
 
 const isLocalLibraryUrl = (url: string) => url.startsWith('/library/') || url.startsWith('/projects/');
 
 export function ActivityLog({onCancelLog, logs, activeLogId, autoplayVideos, onSelectLog, onUseAsSource, onGrabVideoFrame, onRevealFile, onDeleteLog, onResumeLog }: Props) {
+  const language=useLanguage();
   const [now, setNow] = useState(Date.now());
   const [visibleCount, setVisibleCount] = useState(HISTORY_PAGE_SIZE);
 
@@ -52,7 +55,7 @@ export function ActivityLog({onCancelLog, logs, activeLogId, autoplayVideos, onS
   if (logs.length === 0) {
     return (
       <div className="p-8 text-center text-sm text-neutral-500">
-        No generation history yet.
+        {ui('No generation history yet.')}
       </div>
     );
   }
@@ -67,7 +70,7 @@ export function ActivityLog({onCancelLog, logs, activeLogId, autoplayVideos, onS
           key={log.id}
           role="button"
           tabIndex={0}
-          aria-label={`Select ${log.modelName} history item`}
+          aria-label={ui('Select {0} history item', log.modelName)}
           onClick={(event) => {
             if ((event.target as HTMLElement).closest('button, a')) return;
             onSelectLog(log.id);
@@ -86,9 +89,9 @@ export function ActivityLog({onCancelLog, logs, activeLogId, autoplayVideos, onS
               <span className="text-xs font-medium text-neutral-300 px-2 py-0.5 rounded-full bg-neutral-800">
                 {log.modelName}
               </span>
-              {log.h3PromptMode&&<span className={`rounded-full px-2 py-0.5 text-[10px] ${log.h3PromptMode==='enhanced'?'bg-violet-500/15 text-violet-300':'bg-neutral-800 text-neutral-400'}`}>{log.h3PromptMode==='enhanced'?'H3 Enhanced':'Original'}</span>}
+              {log.h3PromptMode&&<span className={`rounded-full px-2 py-0.5 text-[10px] ${log.h3PromptMode==='enhanced'?'bg-violet-500/15 text-violet-300':'bg-neutral-800 text-neutral-400'}`}>{log.h3PromptMode==='enhanced'?ui('H3 Enhanced'):ui('Original')}</span>}
               <span className="text-[10px] text-neutral-500 uppercase tracking-wider">
-                {formatDistanceToNow(new Date(generationDate(log)), { addSuffix: true })}
+                {formatDistanceToNow(new Date(generationDate(log)), { addSuffix: true,locale: language==='th'?th:undefined })}
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -100,20 +103,20 @@ export function ActivityLog({onCancelLog, logs, activeLogId, autoplayVideos, onS
                 type="button"
                 onClick={() => onDeleteLog(log.id)}
                 className="p-1 rounded-md text-neutral-500 hover:text-red-300 hover:bg-red-500/10 transition-colors"
-                title="Remove history item and saved local media"
-                aria-label="Remove history item and saved local media"
+                title={ui('Remove history item and saved local media')}
+                aria-label={ui('Remove history item and saved local media')}
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-neutral-500"><span>{log.provider} · {log.normalizedStatus || log.status}</span>{(log.status==='generating'||log.pollingState==='timed-out') && onCancelLog && <button onClick={()=>onCancelLog(log.id)} className="text-violet-300">{log.normalizedStatus==='queued'?'Cancel':'Stop tracking'}</button>}</div>
-          {log.estimatedCost && <p className="text-xs text-neutral-500">Estimated: {log.estimatedCost.usd == null ? 'Unverified' : `$${log.estimatedCost.usd.toFixed(4)}`} · Final: {log.finalCost?.usd == null ? 'Not reported' : `$${log.finalCost.usd.toFixed(4)}`}</p>}
-          {log.type==='archive'?<div className="text-xs text-neutral-400">3D model · {log.settingsSnapshot?.file_format?.toUpperCase()||'ZIP'}{log.providerTaskId&&<div className="break-all">Kie task: {log.providerTaskId}</div>}{log.resultStorageError&&<p className="text-amber-300">{log.resultStorageError}</p>}</div>:<div className="text-sm text-neutral-400 line-clamp-2 leading-relaxed">"{log.prompt}"</div>}
+          <div className="flex items-center gap-2 text-xs text-neutral-500"><span>{log.provider} · {ui(log.normalizedStatus || log.status)}</span>{(log.status==='generating'||log.pollingState==='timed-out') && onCancelLog && <button onClick={()=>onCancelLog(log.id)} className="text-violet-300">{log.normalizedStatus==='queued'?ui('Cancel'):ui('Stop tracking')}</button>}</div>
+          {log.estimatedCost && <p className="text-xs text-neutral-500">{ui('Estimated:')} {log.estimatedCost.usd == null ? ui('Unverified') : `$${log.estimatedCost.usd.toFixed(4)}`} {ui('· Final:')} {log.finalCost?.usd == null ? ui('Not reported') : `$${log.finalCost.usd.toFixed(4)}`}</p>}
+          {log.type==='archive'?<div className="text-xs text-neutral-400">{ui('3D model ·')} {log.settingsSnapshot?.file_format?.toUpperCase()||'ZIP'}{log.providerTaskId&&<div className="break-all">{ui('Kie task:')} {log.providerTaskId}</div>}{log.resultStorageError&&<p className="text-amber-300">{log.resultStorageError}</p>}</div>:<div className="text-sm text-neutral-400 line-clamp-2 leading-relaxed">"{log.prompt}"</div>}
 
           <div className="text-[11px] text-neutral-500">
-            Time: {log.status === 'generating'
+            {ui('Time:')} {log.status === 'generating'
               ? formatDuration(now - new Date(log.timestamp).getTime())
               : log.durationMs
                 ? formatDuration(log.durationMs)
@@ -122,7 +125,7 @@ export function ActivityLog({onCancelLog, logs, activeLogId, autoplayVideos, onS
 
           {log.pollingState === 'timed-out' && (
             <div className="flex items-start gap-2 rounded-md bg-amber-400/10 p-2 text-xs text-amber-300" role="status">
-              <span className="min-w-0 flex-1">{log.error || 'Task status needs attention.'}</span>
+              <span className="min-w-0 flex-1">{ui(log.error) || ui('Task status needs attention.')}</span>
               <button
                 type="button"
                 onClick={(event) => {
@@ -131,14 +134,14 @@ export function ActivityLog({onCancelLog, logs, activeLogId, autoplayVideos, onS
                 }}
                 className="shrink-0 font-medium underline underline-offset-2 hover:text-white"
               >
-                Check status
+                {ui('Check status')}
               </button>
             </div>
           )}
 
           {log.status === 'failed' && log.error && log.pollingState !== 'timed-out' && (
             <div className="text-xs text-red-400 bg-red-400/10 p-2 rounded-md">
-              {log.error}
+              {ui(log.error)}
             </div>
           )}
 
@@ -156,7 +159,7 @@ export function ActivityLog({onCancelLog, logs, activeLogId, autoplayVideos, onS
                     }}
                     className="relative rounded-md overflow-hidden bg-neutral-900 border border-neutral-800 flex-1 min-w-[45%] group/media"
                   >
-                     {log.type==='archive'?<div className="p-5 text-center text-xs text-violet-200">3D model · ZIP</div>:log.type==='audio'?<audio controls src={url} className="w-full"/>:<MediaPreview url={url} type={log.type === 'video' ? 'video' : 'image'} alt={log.prompt} autoplay={autoplayVideos} />}
+                     {log.type==='archive'?<div className="p-5 text-center text-xs text-violet-200">{ui('3D model · ZIP')}</div>:log.type==='audio'?<audio controls src={url} className="w-full"/>:<MediaPreview url={url} type={log.type === 'video' ? 'video' : 'image'} alt={log.prompt} autoplay={autoplayVideos} />}
                     <div className="absolute inset-x-1 bottom-1 flex justify-center gap-1 opacity-0 transition-opacity group-hover/media:opacity-100 group-focus-within/media:opacity-100">
                       {isSourceMedia && (
                         <button
@@ -167,8 +170,8 @@ export function ActivityLog({onCancelLog, logs, activeLogId, autoplayVideos, onS
                             }
                           }}
                           className="h-7 w-7 rounded-md bg-neutral-950/90 border border-white/10 text-white grid place-items-center hover:bg-neutral-800"
-                          title="Use as source"
-                          aria-label="Use as source"
+                          title={ui('Use as source')}
+                          aria-label={ui('Use as source')}
                         >
                           <ImagePlus className="w-3.5 h-3.5" />
                         </button>
@@ -178,8 +181,8 @@ export function ActivityLog({onCancelLog, logs, activeLogId, autoplayVideos, onS
                           type="button"
                           onClick={() => onGrabVideoFrame(url)}
                           className="h-7 w-7 rounded-md bg-neutral-950/90 border border-white/10 text-white grid place-items-center hover:bg-neutral-800"
-                          title="Grab frame as source image"
-                          aria-label="Grab frame as source image"
+                          title={ui('Grab frame as source image')}
+                          aria-label={ui('Grab frame as source image')}
                         >
                           <ScanLine className="w-3.5 h-3.5" />
                         </button>
@@ -192,8 +195,8 @@ export function ActivityLog({onCancelLog, logs, activeLogId, autoplayVideos, onS
                             onRevealFile(url);
                           }}
                           className="h-7 w-7 rounded-md border border-white/10 bg-neutral-950/90 text-white grid place-items-center hover:bg-neutral-800"
-                          title="Reveal file in Finder"
-                          aria-label="Reveal file in Finder"
+                          title={ui('Reveal file in Finder')}
+                          aria-label={ui('Reveal file in Finder')}
                         >
                           <FolderOpen className="w-3.5 h-3.5" />
                         </button>
@@ -204,8 +207,8 @@ export function ActivityLog({onCancelLog, logs, activeLogId, autoplayVideos, onS
                         rel="noreferrer"
                         onClick={(event) => event.stopPropagation()}
                         className="h-7 w-7 rounded-md bg-neutral-950/90 border border-white/10 text-white grid place-items-center hover:bg-neutral-800"
-                        title="Open media"
-                        aria-label="Open media"
+                        title={ui('Open media')}
+                        aria-label={ui('Open media')}
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
                       </a>
@@ -219,13 +222,13 @@ export function ActivityLog({onCancelLog, logs, activeLogId, autoplayVideos, onS
           {log.status === 'success' && log.textResult && (
             <div className="mt-2 rounded-md border border-neutral-800 bg-neutral-950 p-2">
               <div className="mb-2 flex items-center justify-between gap-2">
-                <span className="text-[11px] uppercase tracking-wider text-neutral-500">Generated ID</span>
+                <span className="text-[11px] uppercase tracking-wider text-neutral-500">{ui('Generated ID')}</span>
                 <button
                   type="button"
                   onClick={() => navigator.clipboard?.writeText(log.textResult || '')}
                   className="grid h-7 w-7 place-items-center rounded-md text-neutral-500 hover:bg-neutral-800 hover:text-neutral-100"
-                  title="Copy result"
-                  aria-label="Copy result"
+                  title={ui('Copy result')}
+                  aria-label={ui('Copy result')}
                 >
                   <Copy className="h-3.5 w-3.5" />
                 </button>
@@ -244,7 +247,7 @@ export function ActivityLog({onCancelLog, logs, activeLogId, autoplayVideos, onS
           onClick={() => setVisibleCount((count) => Math.min(logs.length, count + HISTORY_PAGE_SIZE))}
           className="mx-4 my-3 rounded-md border border-neutral-800 px-3 py-2 text-xs font-medium text-neutral-400 transition hover:bg-neutral-800 hover:text-neutral-100"
         >
-          Load older history ({logs.length - visibleCount})
+          {ui('Load older history (')}{logs.length - visibleCount})
         </button>
       )}
     </div>

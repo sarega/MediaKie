@@ -1,3 +1,4 @@
+import {ui} from '../i18n';
 import React,{useEffect,useRef,useState} from 'react';
 import type {ProductionAsset,ProductionSequence} from '../models/assets';
 import {cutPair,reviewImages,modes,type CompareMode,type ReviewTarget} from '../models/cutReview';
@@ -12,9 +13,9 @@ type Pair=ReturnType<typeof cutPair>;
 function PairLabels({pair}:{pair:Pair}){
   if(!pair)return null;
   return <div className="flex w-full flex-wrap items-center justify-between gap-1 px-1 text-[11px] tabular-nums">
-    <span className="text-amber-200">A · {pair.leftLabel} · {pair.leftFrame}f</span>
-    {pair.distance!==0&&<span className="text-neutral-300">{pair.distance>0?'Gap ':'Overlap '}{Math.abs(pair.distance)}f</span>}
-    <span className="text-teal-200">B · {pair.rightLabel} · {pair.rightFrame}f</span>
+    <span className="text-amber-200">A · {pair.leftLabel} · {pair.leftFrame}{ui('f')}</span>
+    {pair.distance!==0&&<span className="text-neutral-300">{pair.distance>0?ui('Gap') + ' ':ui('Overlap') + ' '}{Math.abs(pair.distance)}{ui('f')}</span>}
+    <span className="text-teal-200">B · {pair.rightLabel} · {pair.rightFrame}{ui('f')}</span>
   </div>;
 }
 export function CompareImages({a,b,mode,amount,ratio}:{a?:string;b?:string;mode:CompareMode;amount:number;ratio:string}){
@@ -26,7 +27,7 @@ export function CompareImages({a,b,mode,amount,ratio}:{a?:string;b?:string;mode:
     setImages(undefined);setError('');
     if(a&&b)void Promise.all([a,b].map(async url=>{
       const img=new Image();img.src=url;await img.decode();return img;
-    })).then(pair=>{if(active)setImages({pair,a,b});}).catch(()=>{if(active)setError('Unable to decode one of the comparison frames.');});
+    })).then(pair=>{if(active)setImages({pair,a,b});}).catch(()=>{if(active)setError(ui('Unable to decode one of the comparison frames.'));});
     return ()=>{active=false;};
   },[a,b]);
   const ready=images&&images.a===a&&images.b===b;
@@ -56,8 +57,8 @@ export function CompareImages({a,b,mode,amount,ratio}:{a?:string;b?:string;mode:
     }
   },[images,ready,mode,amount,ratio]);
   return <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black">
-    <canvas ref={canvas} data-testid="cut-image" aria-label={mode+' cut comparison'} className="h-full w-full object-contain" style={{visibility:ready?'visible':'hidden'}}/>
-    {!ready&&<p className="absolute text-xs text-neutral-400">{error||'Loading cut frames…'}</p>}
+    <canvas ref={canvas} data-testid="cut-image" aria-label={ui(mode)+' ' + ui('cut comparison')} className="h-full w-full object-contain" style={{visibility:ready?'visible':'hidden'}}/>
+    {!ready&&<p className="absolute text-xs text-neutral-400">{ui(error)||ui('Loading cut frames…')}</p>}
   </div>;
 }
 const blank='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180"/></svg>');
@@ -68,12 +69,12 @@ export function CutPictures({project,sequence,assets,target,scales,mode='Two-up'
   let frames:ReturnType<typeof reviewImages>,problem='';
   if(!composite)try{frames=reviewImages(sequence,target,assets,scales);}catch(e){problem=(e as Error).message;}
   const left=useGapFrame(project,frames?.a??null),right=useGapFrame(project,frames?.b??null);
-  if(!pair)return <p className="text-xs text-neutral-400">Choose an adjoining cut on V1.</p>;
+  if(!pair)return <p className="text-xs text-neutral-400">{ui('Choose an adjoining cut on V1.')}</p>;
   const src=(n:number)=>composite.replace(/\/media$/,'/frame')+'?view=cut&time='+frameToSeconds(n,sequence.fps).toFixed(7);
   const error=problem||left.error||right.error;
   return <div data-testid="cut-pictures" data-left-frame={pair.leftFrame} data-right-frame={pair.rightFrame} className="flex h-full min-h-0 w-full flex-col gap-1">
     <PairLabels pair={pair}/>
-    {error?<p role="alert" className="p-3 text-xs text-amber-200">{error}</p>:<CompareImages mode={mode} amount={amount} ratio={sequence.ratio}
+    {error?<p role="alert" className="p-3 text-xs text-amber-200">{ui(error)}</p>:<CompareImages mode={mode} amount={amount} ratio={sequence.ratio}
       a={composite?src(pair.leftFrame):frames?.a?left.url:blank}
       b={composite?src(pair.rightFrame):frames?.b?right.url:blank}/>}
   </div>;
@@ -87,17 +88,17 @@ export function CutViewer(props:PictureProps&{view:View;setView:(view:View)=>voi
   const setComposite=(composite:boolean)=>props.setView({...props.view,composite});
   return <div data-testid="cut-viewer" className="flex h-full min-h-0 w-full flex-col gap-1 bg-neutral-950 p-2">
     <div className="flex flex-wrap items-center gap-1">
-      {modes.map(name=><button key={name} type="button" className={btn} aria-pressed={mode===name} onClick={()=>setMode(name)}>{name}</button>)}
-      <select className={btn+' ml-auto'} aria-label="Compare source" value={composite?'all':'v1'}
+      {modes.map(name=><button key={name} type="button" className={btn} aria-pressed={mode===name} onClick={()=>setMode(name)}>{ui(name)}</button>)}
+      <select className={btn+' ml-auto'} aria-label={ui('Compare source')} value={composite?'all':'v1'}
         onChange={e=>{const all=e.target.value==='all';setComposite(all);if(all&&!props.compositeUrl)props.render();}}>
-        <option value="v1">V1 · Edited</option><option value="all">All tracks · Preview</option>
+        <option value="v1">{ui('V1 · Edited')}</option><option value="all">{ui('All tracks · Preview')}</option>
       </select>
       {(mode==='Onion Skin'||mode==='Wipe')&&<label className="flex items-center gap-2 text-xs">
-        <input aria-label={mode+' amount'} type="range" className="w-28 accent-teal-400" min="0" max="100" value={amount} onChange={e=>setAmount(+e.target.value)}/>{amount}%</label>}
+        <input aria-label={ui(mode)+' ' + ui('amount')} type="range" className="w-28 accent-teal-400" min="0" max="100" value={amount} onChange={e=>setAmount(+e.target.value)}/>{amount}%</label>}
     </div>
     {composite&&!props.compositeUrl?
-      <div className="m-auto text-center text-xs text-neutral-400"><p>{props.busy?'Rendering all tracks…':props.error||'Build the current composite to compare these frames.'}</p>
-        {!props.busy&&<button className={btn} onClick={props.render}>Render composite</button>}</div>:
+      <div className="m-auto text-center text-xs text-neutral-400"><p>{props.busy?ui('Rendering all tracks…'):ui(props.error)||ui('Build the current composite to compare these frames.')}</p>
+        {!props.busy&&<button className={btn} onClick={props.render}>{ui('Render composite')}</button>}</div>:
       <CutPictures {...props} mode={mode} amount={amount} composite={composite?props.compositeUrl:undefined}/>}
   </div>;
 }
@@ -110,33 +111,33 @@ export function CutControls({sequence,target,setTarget,pre,post,setPre,setPost,p
  suggestion?:'A'|'B';choose:(which:'A'|'B')=>void;accept:()=>void;note?:string;canMatch:boolean;trim:()=>void;
 }){
   const pair=cutPair(sequence,target);
-  const selector=(label:string,n:number,set:(v:number)=>void)=><label className="flex items-center gap-1 text-[11px]">{label}
-    <select aria-label={label+' cut'} className={btn} value={n} onChange={e=>set(+e.target.value)}>
-      {windowSizes.map(x=><option key={x} value={x}>{x}s</option>)}
+  const selector=(label:string,n:number,set:(v:number)=>void)=><label className="flex items-center gap-1 text-[11px]">{ui(label)}
+    <select aria-label={ui(label)+' ' + ui('cut')} className={btn} value={n} onChange={e=>set(+e.target.value)}>
+      {windowSizes.map(x=><option key={x} value={x}>{x}{ui('s')}</option>)}
     </select></label>;
-  return <aside aria-label="Cut review" className="studio-scroll h-full space-y-3 overflow-auto rounded-xl border border-neutral-800 bg-neutral-900 p-3 text-xs text-neutral-300">
-    <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold text-white">Compare cuts</h3>
-      <button className={btn} onClick={close}>Close comparison</button></div>
+  return <aside aria-label={ui('Cut review')} className="studio-scroll h-full space-y-3 overflow-auto rounded-xl border border-neutral-800 bg-neutral-900 p-3 text-xs text-neutral-300">
+    <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold text-white">{ui('Compare cuts')}</h3>
+      <button className={btn} onClick={close}>{ui('Close comparison')}</button></div>
     <div className="flex flex-wrap gap-2">
       {(['In','Out'] as const).map(side=><button className={btn} key={side} disabled={!cutPair(sequence,{...target,side})}
-        aria-pressed={target.side===side} onClick={()=>setTarget({...target,side})}>{side==='In'?'Incoming cut':'Outgoing cut'}</button>)}
+        aria-pressed={target.side===side} onClick={()=>setTarget({...target,side})}>{side==='In'?ui('Incoming cut'):ui('Outgoing cut')}</button>)}
     </div>
     <PairLabels pair={pair}/>
     <div className="flex flex-wrap gap-2">{selector('Before',pre,setPre)}{selector('After',post,setPost)}</div>
-    <button type="button" aria-pressed={playing} className={btn+' w-full'} disabled={!pair} onClick={play}>{playing?'Pause loop':'Play Around Cut'}</button>
-    <p className="text-neutral-400">Playback loops the full mix. Close to return to your original position and In/Out.</p>
+    <button type="button" aria-pressed={playing} className={btn+' w-full'} disabled={!pair} onClick={play}>{playing?ui('Pause loop'):ui('Play Around Cut')}</button>
+    <p className="text-neutral-400">{ui('Playback loops the full mix. Close to return to your original position and In/Out.')}</p>
     <div className="flex flex-wrap gap-2">
-      <button type="button" className={btn} onClick={trim}>Precision Trim…</button>
-      <button type="button" className={btn} disabled={!canMatch||busy} onClick={match}>Match both cuts</button>
+      <button type="button" className={btn} onClick={trim}>{ui('Precision Trim…')}</button>
+      <button type="button" className={btn} disabled={!canMatch||busy} onClick={match}>{ui('Match both cuts')}</button>
     </div>
     {note&&<p role="status" className="rounded-lg bg-neutral-950 p-2 text-amber-200">{note}</p>}
     {suggestion&&<>
       <div className="flex flex-wrap gap-1">
-        <button className={btn} aria-pressed={suggestion==='A'} onClick={()=>choose('A')}>A · Original</button>
-        <button className={btn} aria-pressed={suggestion==='B'} onClick={()=>choose('B')}>B · Matched</button>
+        <button className={btn} aria-pressed={suggestion==='A'} onClick={()=>choose('A')}>{ui('A · Original')}</button>
+        <button className={btn} aria-pressed={suggestion==='B'} onClick={()=>choose('B')}>{ui('B · Matched')}</button>
       </div>
-      <button className={btn+' w-full bg-teal-800'} disabled={suggestion!=='B'||!canMatch||busy} onClick={accept}>Accept match</button>
-      <p className="text-neutral-400">Close without accepting to discard the proposed correction. Check both cuts first.</p>
+      <button className={btn+' w-full bg-teal-800'} disabled={suggestion!=='B'||!canMatch||busy} onClick={accept}>{ui('Accept match')}</button>
+      <p className="text-neutral-400">{ui('Close without accepting to discard the proposed correction. Check both cuts first.')}</p>
     </>}
   </aside>;
 }
