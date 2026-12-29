@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { setRenderer } from './setRenderer.js';
 import { blocks } from './blocks.js';
 import { cameraAt, setCamera } from './camera';
 import { startAt, frames } from '../../models/cameraLab';
@@ -24,6 +25,7 @@ export function player(el) {
     lookItems = new T.Group();
   scene.add(proxy);
   const ray = new T.Raycaster();
+  const props=setRenderer();
   const geom = [
     new T.BoxGeometry(),
     new T.CylinderGeometry(0.5, 0.5, 1, 16),
@@ -83,6 +85,7 @@ export function player(el) {
     const mode = pass === 'clean' ? 'guide' : pass;
     proxy.clear();
     lookItems.clear();
+    props.setup(s,pass==='look'?lookItems:proxy,pass);
     nodes.forEach((b, i) => {
       const m = (meshes[i] ??= { main: new T.Mesh(geom[0], shadow), shadow: new T.Mesh(geom[0], shadow) });
       const o = m.main;
@@ -92,7 +95,7 @@ export function player(el) {
       o.scale.fromArray(b.size);
       o.position.fromArray(b.p);
       o.userData = { group: b.role, idx: b.extra ?? -1 };
-      o.visible = !(pass === 'clean' && b.role > 1);
+      o.visible = !(pass === 'clean' && b.role > 1) && !props.detailed(b.extra);
       if (pass === 'look' && b.extra !== undefined) lookItems.add(o);
       else proxy.add(o);
       if ((mode === 'guide' && b.role > 1 && o.visible) || (pass === 'look' && b.extra !== undefined)) {
@@ -114,8 +117,12 @@ export function player(el) {
     depth.uniforms.z0.value = v.d;
     const absolute = startAt(s, s.shots.indexOf(k)) + Math.round(t * (frames(k) - 1));
     const u = absolute / (startAt(s) - 1);
+    props.update(u);
+    const picture=pass==='guide'?props.picture(k):undefined;
     nodes.forEach((b, i) => {
       const { main, shadow } = meshes[i];
+      if(b.poster&&pass==='guide')main.material=picture?.material??material(b.color,'guide',b.role);
+      if(b.decoration&&pass==='guide')main.visible=!picture;
       main.position.set(...b.p.map((x, j) => x + u * b.travel[j]));
       if (shadow.parent) {
         main.updateMatrix();
@@ -123,7 +130,10 @@ export function player(el) {
         shadow.matrixWorldNeedsUpdate = true;
       }
     });
-    if (pass === 'look') return getRich().render(s, k, t);
+    if (pass === 'look') {
+      const stage=getRich();props.art(k,stage);
+      return stage.render(s, k, t);
+    }
     if (pass === 'guide' || pass === 'clean') draw(scene, camera, v);
     else renderer.render(scene, camera);
     return { view: v };
@@ -151,6 +161,7 @@ export function player(el) {
     return new Uint8Array(await new GLTFExporter().parseAsync(group, { binary: true }));
   }
   function dispose() {
+    props.dispose();
     rich?.dispose();
     draw.dispose();
     for (const g of geom) g.dispose();
@@ -167,6 +178,12 @@ export function player(el) {
     resize: ({ width, height }) => {
       if (el.width !== width || el.height !== height) renderer.setSize(width, height, false);
     },
+    floorPoint:(x,y)=>{
+      ray.setFromCamera({x,y},camera);
+      const point=ray.ray.intersectPlane(new T.Plane(new T.Vector3(0,1,0),0),new T.Vector3());
+      return point&&Math.abs(point.x)<=10&&point.z>=-5&&point.z<=14?{x:point.x,z:point.z}:null;
+    },
+    prepareSet:async(...args)=>{await props.prepare(...args);lastData=undefined;},
     loadProp: (bytes, options) => getRich().loadProp(bytes, options),
     saveProp: (s) => exportBlocks(s),
     select: (nx, ny) => {
@@ -176,8 +193,8 @@ export function player(el) {
         meshes
           .slice(0, nodes.length)
           .map((m) => m.main)
-          .filter((o) => o.visible),
-        false,
+          .filter((o) => o.visible).concat(props.roots()),
+        true,
       )[0]?.object?.userData;
     },
   };

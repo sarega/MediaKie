@@ -18,7 +18,7 @@ import { versionLabel } from './designLabels';
 import { localImage } from './designRender';
 
 type Props={
-  studio:ProductionStudio; assets:ProductionAsset[]; sceneId?:string; onScene:(id:string)=>void;
+  projectId:string; studio:ProductionStudio; assets:ProductionAsset[]; sceneId?:string; onScene:(id:string)=>void;
   status:string; views:React.ReactNode; onChange:(patch:StoryPatch)=>void;
   buildShot:(id:string)=>ProductionShot; openShot:(id:string)=>void; openDesign:()=>void; openCamera:()=>void;
 };
@@ -53,7 +53,7 @@ function Cue({c,b,shots,seek,update,remove}:{
     <button type="button" className="dw-quiet" onClick={()=>update({shotIds:cueOverlap(b,c)})}>{ui('Select shots in this range')}</button>
   </div>;
 }
-export default function StoryWorkspace({studio:s,assets,sceneId,onScene,status,views,onChange,buildShot,openShot,openDesign,openCamera}:Props) {
+export default function StoryWorkspace({projectId,studio:s,assets,sceneId,onScene,status,views,onChange,buildShot,openShot,openDesign,openCamera}:Props) {
   const [left,setLeft]=useState(true),[right,setRight]=useState(true);
   const [error,warn]=useState(''),[playhead,seek]=useState(0),[page,side]=useState<'shot'|'design'>('shot');
   const [drag,begin]=useState<number>(),[poster,selectPoster]=useState<string>();
@@ -118,6 +118,8 @@ export default function StoryWorkspace({studio:s,assets,sceneId,onScene,status,v
   function addExample() {
     const camera=structuredClone(rehearsal.scene) as CameraScene;
     camera.id=createLocalId();
+    const poster=approvals.find(r=>r.approval.id===chosenPoster);
+    if(poster) {camera.posterItemId=poster.item.id;camera.posterRole=poster.approval.role;}
     const target={id:createLocalId(),title:camera.title,notes:camera.idea};
     const patch=createRehearsal(s,buildShot,target,camera.shots.map(k=>({
       title:k.name,action:k.action,camera:ui('{0} mm',k.start.mm),
@@ -196,7 +198,7 @@ export default function StoryWorkspace({studio:s,assets,sceneId,onScene,status,v
         </div>
         {camera&&!linked&&<div className="sb-notice">{ui('Camera timing or order differs. Keep the original or create a retimed copy.')}
           <button type="button" onClick={()=>safe(()=>open3D(true))}>{ui('Copy for cut {0}',b.active)}</button></div>}
-        <React.Fragment key={b.sceneId}><StoryMonitor b={b} studio={s} assets={assets} shot={shot} panel={panel} frame={frame} seek={seek} transport={transport}/></React.Fragment>
+        <React.Fragment key={b.sceneId}><StoryMonitor projectId={projectId} b={b} studio={s} assets={assets} shot={shot} panel={panel} frame={frame} seek={seek} transport={transport}/></React.Fragment>
         <div className="sb-strip">
           {rows.map((row,i)=>{
             const p=shots.find(v=>v.id===row.shotId);

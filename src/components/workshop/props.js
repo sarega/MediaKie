@@ -184,7 +184,7 @@ function bench() {
   combine(p);
   return { root: p };
 }
-function buildShape(result) {
+export function buildShape(result) {
   const { root } = result;
   root.updateMatrixWorld(true);
   const bbox = new T.Box3().setFromObject(root, true);
@@ -198,7 +198,7 @@ function buildShape(result) {
   base.add(root);
   return { ...result, pivot, sz };
 }
-function clearLoaded(m) {
+export function clearLoaded(m) {
   const textures = new Set();
   m?.root.traverse((o) => {
     if (!o.isMesh) return;
@@ -256,51 +256,7 @@ export function propLibrary(scene) {
     return item.sz.clone().multiplyScalar(item.pivot.scale.y).toArray();
   }
   async function loadProp(bytes, { inspectOnly = false, signal } = {}) {
-    const bad = () => new Error('Use a self-contained GLB 2.0 file up to 16 MB.');
-    if (bytes.length < 32 || bytes.length > 16 * 1024 * 1024) throw bad();
-    const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length);
-    const d = new DataView(buf);
-    if (
-      d.getUint32(0, true) !== 0x46546c67 ||
-      d.getUint32(4, true) !== 2 ||
-      d.getUint32(8, true) !== buf.byteLength ||
-      d.getUint32(16, true) !== 0x4e4f534a
-    )
-      throw bad();
-    const size = d.getUint32(12, true);
-    if (size > buf.byteLength - 20 || size > 4e6) throw bad();
-    const doc = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, size)));
-    if (
-      !doc.meshes?.length ||
-      doc.buffers?.length !== 1 ||
-      doc.buffers[0]?.uri !== undefined ||
-      doc.images?.some((img) => img.uri !== undefined)
-    )
-      throw bad();
-    if (
-      doc.nodes?.length > 1200 ||
-      doc.accessors?.reduce((n, a) => n + (a.count || 0), 0) > 5200000 ||
-      doc.images?.length > 32
-    )
-      throw Error('Model too complex. Use a lower-detail GLB.');
-    if (
-      doc.extensionsRequired?.some((x) =>
-        ['KHR_draco_mesh_compression', 'EXT_meshopt_compression', 'KHR_texture_basisu'].includes(x),
-      )
-    )
-      throw Error('Export a preview GLB without Draco, Meshopt or KTX2 compression.');
-    const manager = new T.LoadingManager();
-    manager.setURLModifier((value) => {
-      if (value.startsWith('blob:')) return value;
-      throw bad();
-    });
-    const imported = await new GLTFLoader(manager).parseAsync(buf, '');
-    const detach = [];
-    imported.scene.traverse((o) => {
-      if (o.isCamera || o.isLight || o.isLine || o.isPoints) detach.push(o);
-    });
-    for (const o of detach) o.removeFromParent();
-    const shape = buildShape({ root: imported.scene });
+    const shape = await parseProp(bytes);
     if (inspectOnly || signal?.aborted) {
       const dims = shape.sz.toArray();
       clearLoaded(shape);
@@ -319,4 +275,53 @@ export function propLibrary(scene) {
       cache.clear();
     },
   };
+}
+
+export async function parseProp(bytes) {
+  const bad = () => new Error('Use a self-contained GLB 2.0 file up to 16 MB.');
+  if (bytes.length < 32 || bytes.length > 16 * 1024 * 1024) throw bad();
+  const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length);
+  const d = new DataView(buf);
+  if (
+    d.getUint32(0, true) !== 0x46546c67 ||
+    d.getUint32(4, true) !== 2 ||
+    d.getUint32(8, true) !== buf.byteLength ||
+    d.getUint32(16, true) !== 0x4e4f534a
+  )
+    throw bad();
+  const size = d.getUint32(12, true);
+  if (size > buf.byteLength - 20 || size > 4e6) throw bad();
+  const doc = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, size)));
+  if (
+    !doc.meshes?.length ||
+    doc.buffers?.length !== 1 ||
+    doc.buffers[0]?.uri !== undefined ||
+    doc.images?.some((img) => img.uri !== undefined)
+  )
+    throw bad();
+  if (
+    doc.nodes?.length > 1200 ||
+    doc.accessors?.reduce((n, a) => n + (a.count || 0), 0) > 5200000 ||
+    doc.images?.length > 32
+  )
+    throw Error('Model too complex. Use a lower-detail GLB.');
+  if (
+    doc.extensionsRequired?.some((x) =>
+      ['KHR_draco_mesh_compression', 'EXT_meshopt_compression', 'KHR_texture_basisu'].includes(x),
+    )
+  )
+    throw Error('Export a preview GLB without Draco, Meshopt or KTX2 compression.');
+  const manager = new T.LoadingManager();
+  manager.setURLModifier((value) => {
+    if (value.startsWith('blob:')) return value;
+    throw bad();
+  });
+  const imported = await new GLTFLoader(manager).parseAsync(buf, '');
+  const detach = [];
+  imported.scene.traverse((o) => {
+    if (o.isCamera || o.isLight || o.isLine || o.isPoints) detach.push(o);
+  });
+  for (const o of detach) o.removeFromParent();
+  const shape = buildShape({ root: imported.scene });
+  return shape;
 }

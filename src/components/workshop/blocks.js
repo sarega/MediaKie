@@ -1,3 +1,4 @@
+import { partList } from './setPieces.js';
 // Renderer-neutral dimensions are full extents in metres. Origin of each primitive is its centre.
 export const shapes = ['box', 'cylinder', 'ball', 'cone', 'panel'];
 export const shapeNames = ['Box', 'Cylinder', 'Sphere', 'Cone', 'Panel'];
@@ -57,7 +58,9 @@ export function blocks(s) {
     box(0x26343c, s.px, 1.56, 0.331, 2.11, 1.56, 0.29);
     box(0xedc16a, s.px, 1.56, 0.49, 1.99, 1.425, 0.05);
     box(0x36797f, s.px, 1.56, 0.523, 1.86, 1.3, 0.03);
+    data.at(-1).poster = true;
     tube(0xffd489, s.px + 0.42, 1.697, 0.547, 0.58, 0.016, 0.58, [pi / 2, 0, 0]);
+    data.at(-1).decoration = true;
     box(0x9f4f37, 3.14, 1.08, 0.5, 1.25, 2.16, 0.89);
     box(0x192631, 3.14, 1.51, 0.957, 1.04, 0.91, 0.03);
     box(0xd89150, 3.14, 1.06, 1, 1.36, 0.065, 0.38);
@@ -148,20 +151,12 @@ export function blocks(s) {
   }
   s.extras.forEach((v, i) => {
     role = 8;
-    const kind = v.shape === 4 ? 0 : v.shape;
-    add(
-      kind,
-      v.color,
-      v.x,
-      v.y + v.h * 0.5,
-      v.z,
-      v.w,
-      v.h,
-      kind === 0 ? v.d : v.w,
-      [0, (v.yaw * pi) / 180, 0],
-      [v.dx, v.dy, v.dz],
-    );
-    data.at(-1).extra = i;
+    const yaw = v.yaw*pi/180, co = Math.cos(yaw), si = Math.sin(yaw);
+    for (const p of partList(v)) {
+      add(p.kind,p.color,v.x+p.x*co+p.z*si,v.y+p.y,v.z+p.z*co-p.x*si,p.w,p.h,p.d,
+        [p.pitch,yaw,p.roll],[v.dx,v.dy,v.dz]);
+      data.at(-1).extra=i;
+    }
   });
   return data;
 }

@@ -1034,9 +1034,9 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
     {!data?<p className="p-6 text-sm text-neutral-400">{ui('Loading studio…')}</p>:<fieldset disabled={busy} className="flex min-h-0 min-w-0 flex-1 flex-col">
     {activeTab==='Workshop' && active && <>
       <React.Suspense fallback={<p className="p-6 text-sm text-neutral-400">{ui('Loading Workshop…')}</p>}>
-        {cameraView ? <CameraLab views={workshopViews} projectId={projectId} sequence={studio.sequence} workshop={studio.workshop} onChange={changeWorkshop}
+        {cameraView ? <CameraLab views={workshopViews} studio={studio} assets={assets} projectId={projectId} sequence={studio.sequence} workshop={studio.workshop} onChange={changeWorkshop}
           full={(studio.savedSequences?.length??0)>=99} rendering={exportJob?.status==='rendering'} onSave={prepareWorkshop} onSent={openAnimatic}/>
-        : workshopMode==='story' ? <StoryWorkspace key={projectId} views={workshopViews} assets={assets} studio={studio}
+        : workshopMode==='story' ? <StoryWorkspace key={projectId} projectId={projectId} views={workshopViews} assets={assets} studio={studio}
             sceneId={storyScene} onScene={setStoryScene} status={ui(status)} onChange={patch=>change(prev=>({...prev,...patch}))}
             buildShot={id=>buildShot(id,true)} openDesign={()=>setWorkshopView('draft')}
             openCamera={()=>setWorkshopView('camera')}

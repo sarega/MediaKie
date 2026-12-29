@@ -13,4 +13,4 @@
 
 เก็บการแก้บอร์ดใน `production.json` ส่วน `studio.storyboard` รุ่น 1 แยกจากกราฟการตัดต่อเดิม การย้อนกลับบนบอร์ดครอบคลุม 40 ชุดล่าสุดในหน้าที่เปิดอยู่ เมื่อปิดแล้วเปิดใหม่จะมีฉบับและการตัดสินใจที่บันทึกไว้ ประวัติย้อนกลับระหว่างเปิดหน้าจะเริ่มใหม่
 
-ตรวจโมเดลด้วย `npm run check:story` และตรวจการคลิกจริงในเบราว์เซอร์หลัง build ด้วย `WORKSHOP_STORY_ONLY=1 node --experimental-websocket scripts/check-workshop-ui.mjs` ชุดทดสอบใช้เฉพาะสัญญาณจับเวลาเสียงจำลองกับภาพตัวอย่างในเครื่อง
+ตรวจโมเดลด้วย `npm run check:storyboard` และตรวจการคลิกจริงในเบราว์เซอร์หลัง build ด้วย `WORKSHOP_STORY_ONLY=1 node --experimental-websocket scripts/check-workshop-ui.mjs` ชุดทดสอบใช้เฉพาะสัญญาณจับเวลาเสียงจำลองกับภาพตัวอย่างในเครื่อง

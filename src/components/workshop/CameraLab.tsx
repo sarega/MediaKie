@@ -1,7 +1,7 @@
 import { ui } from '../../i18n';
 import React, { useState } from 'react';
 import { createLocalId } from '../../lib/localId';
-import type { ProductionLibrary, ProductionSequence } from '../../models/assets';
+import type { ProductionAsset, ProductionStudio, ProductionLibrary, ProductionSequence } from '../../models/assets';
 import {
   makeCameraScene,
   MAX_WORKSHOP_SCENES,
@@ -14,6 +14,8 @@ import { SceneEditor } from './SceneEditor';
 
 export interface LabProps {
   views?: React.ReactNode;
+  studio:ProductionStudio;
+  assets:ProductionAsset[];
   projectId: string;
   workshop?: Workshop;
   sequence: ProductionSequence;
@@ -45,6 +47,7 @@ export default function CameraLab(props: LabProps) {
     while (w.scenes.some((o) => o.title === title)) title = base.slice(0, 92) + ' (' + ++n + ')';
     // A first example replaces just the unedited starter, never a saved scene.
     onChange({
+      ...w,
       version: 1,
       activeId: scene.id,
       scenes: [...(workshop ? w.scenes : []), { ...scene, title }],
@@ -80,6 +83,10 @@ export default function CameraLab(props: LabProps) {
     <React.Fragment key={s.id}>
       <SceneEditor
         views={props.views}
+        studio={props.studio}
+        assets={props.assets}
+        presets={w.presets??[]}
+        setPresets={presets=>onChange({...w,presets})}
         starter={!workshop}
         projectId={props.projectId}
         full={props.full}

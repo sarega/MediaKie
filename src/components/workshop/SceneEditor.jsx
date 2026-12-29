@@ -1,3 +1,7 @@
+import { createLocalId } from '../../lib/localId';
+import { kit, placeItem, sceneArt, swapItem, targetIndex } from '../../models/setPresets';
+import { presetType, presetName } from './SetLibrary';
+import { modelURLs, readModel } from './setRenderer';
 import { ui } from '../../i18n';
 import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import {
@@ -111,7 +115,7 @@ function dataUrl(bytes) {
 }
 
 export function SceneEditor({
-  views,
+  views, studio,assets,presets,setPresets,
   s,
   edit,
   scenes,
@@ -137,7 +141,7 @@ export function SceneEditor({
     monitorDrag = useRef(),
     retiming = useRef();
   const fileInput = useRef(),
-    modelInput = useRef(),
+    modelInput = useRef(), objectInput=useRef(),
     dragShot = useRef(),
     strip = useRef();
   const [pass, setPass] = useState('guide'),
@@ -249,6 +253,19 @@ export function SceneEditor({
     });
     return () => controller.abort();
   }, [s.glbUrl, projectId]);
+  const [setState,readySet]=useState({signature:'',error:''});
+  const posterURLs=sceneArt(studio,s,assets);
+  const signature=JSON.stringify([s.id,modelURLs(s),posterURLs]);
+  useEffect(()=>{
+    if(!gl.current)return;
+    const controller=new AbortController();
+    gl.current.prepareSet(s,posterURLs,projectId,controller.signal).then(()=>{
+      if(!controller.signal.aborted)readySet({signature,error:''});
+    }).catch(e=>{
+      if(!controller.signal.aborted){readySet({signature,error:e.message});say(ui(e.message));}
+    });
+    return ()=>controller.abort();
+  },[signature,projectId]);
   const lookReady = s.set === 'cinema' && (s.prop.type !== 'glb' || modelLoaded);
   const view = pass === 'look' && !lookReady ? 'guide' : pass;
   live.current.pass = view;
@@ -263,7 +280,7 @@ export function SceneEditor({
         setPass('guide');
       } else failure(e.message);
     }
-  }, [s, view, frame]);
+  }, [s, view, frame,setState]);
   useLayoutEffect(() => {
     if (side.current) side.current.scrollTop = 0;
   }, [tab]);
@@ -304,7 +321,7 @@ export function SceneEditor({
     };
     timer = setTimeout(work, Object.keys(thumbs).length ? 300 : 10);
     return () => clearTimeout(timer);
-  }, [s, view, playing, !!job]);
+  }, [s, view, playing, !!job,setState]);
   const commit = (next, newFrame = frame, index = selection) => {
     stop();
     const now = performance.now(),
@@ -416,9 +433,21 @@ export function SceneEditor({
       }),
     });
   }
+  function addPreset(id,point) {
+    if(s.extras.length>=48)return say(ui('Each scene supports up to 48 objects.'));
+    const preset=[...presets,...kit].find(p=>p.id===id);
+    if(!preset)return;
+    const name=presetName(preset);
+    let n=1, label=name;
+    while(s.extras.some(p=>p.name===label))label=name.slice(0,74)+' '+(++n);
+    const p=placeItem(preset,label,s.extras.length,point);
+    commit({...s,extras:[...s.extras,p]},frame,s.extras.length);
+    groupSel([]);setPass('guide');
+    if(tab==='props')requestAnimationFrame(()=>side.current?.querySelector('[data-testid=object-name]')?.scrollIntoView({block:'center'}));
+  }
   function add(shape) {
     if (s.extras.length >= 48) return say(ui('Each scene supports up to 48 objects.'));
-    commit({ ...s, extras: [...s.extras, addShape(shape, s.extras.length)] }, frame, s.extras.length);
+    commit({ ...s, extras: [...s.extras, {...addShape(shape, s.extras.length),id:createLocalId()}] }, frame, s.extras.length);
     setPass('guide');
     groupSel([]);
   }
@@ -428,6 +457,7 @@ export function SceneEditor({
     if (!p) return;
     const extra = {
       ...p,
+      id:createLocalId(),tags:p.tags?.slice(),name:p.name?(p.name.slice(0,72)+' '+(s.extras.length+1)):undefined,
       group: 0,
       x: round(clamp(p.x + (p.x > 8 ? -1 : 1) * Math.min(p.w + 0.16, 1.75), -10, 10)),
     };
@@ -435,7 +465,7 @@ export function SceneEditor({
   }
   function remove() {
     if (selection < 0) return;
-    if (s.shots.some((sh) => sh.subject === 'moving' && (sh.targetIndex ?? 0) === selection))
+    if (s.shots.some((sh) => sh.subject === 'moving' && targetIndex(s,sh) === selection))
       say(ui('The target was removed. The camera now follows the main prop.'));
     commit(removePrimitive(s, selection), frame, -1);
     groupSel([]);
@@ -519,6 +549,15 @@ export function SceneEditor({
     commit(result.scene, result.frame);
     setTab('camera');
   }
+  async function storeModel(bytes) {
+    if(!gl.current)throw Error('Camera preview closed.');
+    const dims=await gl.current.loadProp(bytes,{inspectOnly:true});
+    if(!gl.current)throw Error('Camera preview closed.');
+    const response=await fetch('/api/projects/'+encodeURIComponent(projectId)+'/generation-reference',
+      {method:'POST',headers:{'Content-Type':'model/gltf-binary'},body:bytes});
+    if(!response.ok)throw Error('Could not save the GLB in this project.');
+    return {dims,url:(await response.json()).url};
+  }
   async function openFile(e, glb = false) {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -529,24 +568,33 @@ export function SceneEditor({
       if (file.size > (glb ? 16 : 128) * 1024 * 1024) throw Error('File too large.');
       const doc = glb ? null : JSON.parse(await file.text()),
         next = glb ? structuredClone(s) : readSceneFile(doc);
+      if(glb==='object'){
+        const original=s.extras[selection];
+        if(!original)return;
+        const {url}=await storeModel(new Uint8Array(await file.arrayBuffer()));
+        if(!gl.current||live.current.s!==s)return;
+        editExtra(selection,swapItem(original,'glb',url));
+        setPass('guide');return;
+      }
+      if(!glb){
+        const slots=next.extras.filter(p=>p.kit==='glb');
+        if(slots.some(p=>!p.id||!Array.isArray(doc.objectsGLB)||!doc.objectsGLB.some(model=>model.ids?.includes(p.id))))
+          throw Error('The scene is missing its embedded GLB model.');
+        const ready=new Set();
+        for(const entry of doc.objectsGLB??[]){
+          if(!Array.isArray(entry.ids)||!entry.ids.length||entry.ids.length>slots.length||
+              entry.ids.some(id=>ready.has(id)||!slots.some(p=>p.id===id))||
+              typeof entry.data!=='string'||entry.data.length>22370000)throw Error('Choose a Camera Lab .previs.json file.');
+          const {url}=await storeModel(toBytes(entry.data));
+          for(const id of entry.ids){ready.add(id);slots.find(p=>p.id===id).modelUrl=url;}
+        }
+      }
       if (glb || doc?.sceneGLB) {
         const bytes = glb ? new Uint8Array(await file.arrayBuffer()) : toBytes(doc.sceneGLB);
+        const {dims,url}=await storeModel(bytes);
         if (!gl.current) return;
-        // Don't displace the model in the working scene if validation or the
-        // project write fails. Only the active scene URL installs a model.
-        const dims = await gl.current.loadProp(bytes, { inspectOnly: true });
-        if (!gl.current) return;
-        const response = await fetch(
-          '/api/projects/' + encodeURIComponent(projectId) + '/generation-reference',
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'model/gltf-binary' },
-            body: bytes,
-          },
-        );
-        if (!response.ok) throw Error('Could not save the GLB in this project.');
-        next.glbUrl = (await response.json()).url;
-        next.glbDims = dims;
+        next.glbUrl=url;
+        next.glbDims=dims;
         if (glb) {
           next.prop.type = 'glb';
           next.set = 'cinema';
@@ -578,9 +626,16 @@ export function SceneEditor({
         if (s.glbUrl && !model.current) throw Error('Wait for the GLB to load.');
         const doc = bake(s);
         if (s.glbUrl) doc.sceneGLB = await dataUrl(model.current);
+        for(const url of modelURLs(s)){
+          const data=await dataUrl(await readModel(url,projectId));
+          (doc.objectsGLB??=[]).push({ids:s.extras.filter(p=>p.modelUrl===url).map(p=>p.id),data});
+        }
+        if(JSON.stringify(doc).length>124*1024*1024)throw Error('File too large.');
         saveFile(JSON.stringify(doc), 'Camera-Lab.previs.json', 'application/json');
         return;
       }
+      if(setState.signature!==signature) throw Error('Wait for the set to load.');
+      if(setState.error)throw Error(setState.error);
       if (target === 'still') {
         saveFile(toBytes(g.frame()), 'Frame-' + frame + '.jpg', 'image/jpeg');
         return;
@@ -620,7 +675,8 @@ export function SceneEditor({
     }
   }
   const handler = {
-    s,
+    s,studio,presets,setPresets,addPreset,say,loadObject:()=>objectInput.current.click(),
+    follow:()=>editShot({subject:'moving',targetIndex:selection,targetId:s.extras[selection]?.id}),
     k,
     i,
     frame,
@@ -706,6 +762,7 @@ export function SceneEditor({
           aria-label={ui('Camera Lab scene file')}
           onChange={(e) => openFile(e)}
         />
+        <input type="file" ref={objectInput} accept=".glb" hidden aria-label={ui('GLB object file')} onChange={e=>openFile(e,'object')}/>
         <input
           type="file"
           ref={modelInput}
@@ -767,6 +824,23 @@ export function SceneEditor({
                 ref={el}
                 aria-label={ui('Camera preview')}
                 data-testid="camera-lab-monitor"
+                data-set-ready={setState.signature===signature&&!setState.error}
+                onDragOver={e=>{if(e.dataTransfer.types.includes(presetType)){e.preventDefault();e.dataTransfer.dropEffect='copy';}}}
+                onDrop={e=>{
+                  const id=e.dataTransfer.getData(presetType);
+                  if(!id)return;
+                  e.preventDefault();
+                  const r=el.current.getBoundingClientRect(), ratio=size.width/size.height;
+                  const w=Math.min(r.width,r.height*ratio),h=w/ratio;
+                  const x=2*(e.clientX-r.left-r.width*.5)/w,y=-2*(e.clientY-r.top-r.height*.5)/h;
+                  const point=gl.current?.floorPoint(x,y);
+                  if(point)addPreset(id,{x:round(point.x),z:round(point.z)});
+                  else {
+                    const focus=v.target;
+                    addPreset(id,{x:round(focus[0]+x*v.d*.5),z:round(focus[2])});
+                    say(ui('Placed near the aim point. Use Plan to adjust depth.'));
+                  }
+                }}
                 title={ui('Drag to pan and tilt · Click to select an object')}
                 onPointerDown={(e) => {
                   if (e.button !== 0 || !e.isPrimary) return;
@@ -1005,7 +1079,7 @@ export function SceneEditor({
                           )
                         }
                       >
-                        {num(j)}
+                        {q.name||num(j)}
                       </button>
                     ))}
                   </div>

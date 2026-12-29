@@ -31,6 +31,8 @@ import {
   shotSeconds,
 } from '../../models/cameraLab';
 import { fpsExact, secondsToFrame } from '../../models/timebase';
+import { ObjectDetails, SetLibrary, SetLabels, presetType } from './SetLibrary';
+import { targetIndex, objectName } from '../../models/setPresets';
 import { shapeNames, palette } from './blocks.js';
 const propNames = {
   box: 'Box',
@@ -132,7 +134,7 @@ export function CameraControls({
     ...(s.set === 'cinema' ? { sign: ui('Poster') } : {}),
   };
   for (const [j, b] of s.extras.entries())
-    targets['moving:' + j] = ui('Object') + ' ' + num(j) + ' · ' + ui(shapeNames[b.shape]);
+    targets['moving:' + j] = b.name?.trim() || ui('Object') + ' ' + num(j) + ' · ' + ui(shapeNames[b.shape]);
   const lockLens = channelLocked(k, local, 'mm');
   const set = (key, val) => editCamera({ [key]: val });
   function input(field) {
@@ -257,11 +259,12 @@ export function CameraControls({
       />
       <Select
         label={ui('Aim at')}
-        value={k.subject === 'moving' ? 'moving:' + (k.targetIndex ?? 0) : k.subject}
+        value={k.subject === 'moving' ? 'moving:' + targetIndex(s,k) : k.subject}
         items={targets}
         onChange={(value) => {
           const [subject, index] = value.split(':');
-          editShot({ subject, targetIndex: subject === 'moving' ? Number(index) : undefined });
+          editShot({ subject, targetIndex: subject === 'moving' ? Number(index) : undefined,
+            targetId:subject==='moving'?s.extras[Number(index)]?.id:undefined });
         }}
       />
       <Select
@@ -304,7 +307,7 @@ export function CameraControls({
             : k.mode === 'compensate'
               ? ui('Distance follows focal length to keep the subject the same size.')
               : ui('Adjust position, lens and angle freely at each key.')}
-        {k.subject === 'moving' ? ' ' + ui('· Tracking object') + ' ' + num(k.targetIndex ?? 0) : ''}
+        {k.subject === 'moving' ? ' ' + ui('· Tracking object') + ' ' + objectName(s.extras[targetIndex(s,k)],targetIndex(s,k)) : ''}
       </p>
       <div className="rule" />
       <div className="bar">
@@ -342,7 +345,7 @@ export function CameraControls({
   );
 }
 export function Props({
-  s,
+  s, studio,presets,setPresets,addPreset,loadObject,follow,say,
   patch,
   selection,
   choose,
@@ -364,7 +367,7 @@ export function Props({
   };
   for (const [j, b] of s.extras.entries())
     names[j] =
-      num(j) + ' · ' + ui(shapeNames[b.shape]) + (b.group ? ' / ' + ui('Group') + ' ' + b.group : '');
+      num(j) + ' · ' + (b.name?.trim()||ui(shapeNames[b.shape])) + (b.group ? ' / ' + ui('Group') + ' ' + b.group : '');
   const value = (field, label, min, max, step = 0.01, unit = 'm') => (
     <Range
       label={ui(label)}
@@ -379,6 +382,7 @@ export function Props({
   const ids = [Box, Cylinder, Circle, Cone, Square];
   return (
     <>
+      <SetLibrary add={addPreset} full={s.extras.length>=48} presets={presets} setPresets={setPresets}/>
       <div className="bar">
         <Package size={17} />
         <h2>{ui('Add primitives')}</h2>
@@ -409,6 +413,9 @@ export function Props({
       </select>
       {a ? (
         <>
+          <React.Fragment key={a.id??selection}>
+            <ObjectDetails {...{s,studio,selection,editExtra,presets,setPresets,loadObject,follow,say}}/>
+          </React.Fragment>
           <div className="buttons">
             <button onClick={clone}>
               <Copy size={15} /> {ui('Duplicate')}
@@ -582,7 +589,7 @@ export function Props({
   );
 }
 export function Plan({
-  s,
+  s,studio,presets,setPresets,addPreset,
   k,
   frame,
   i,
@@ -669,6 +676,7 @@ export function Plan({
   }
   return (
     <>
+      <SetLibrary compact add={addPreset} full={s.extras.length>=48} presets={presets} setPresets={setPresets}/>
       <div className="bar">
         <MapPin size={16} />
         <b>{ui('Floor plan · Top view')}</b>
@@ -678,6 +686,11 @@ export function Plan({
       <svg
         ref={svg}
         className="floor"
+        onDragOver={e=>{if(e.dataTransfer.types.includes(presetType)){e.preventDefault();e.dataTransfer.dropEffect='copy';}}}
+        onDrop={e=>{
+          const id=e.dataTransfer.getData(presetType);if(!id)return;
+          e.preventDefault();const [x,z]=coord(e);addPreset(id,{x:round(x),z:round(z)});
+        }}
         viewBox="0 0 354 366"
         onPointerMove={move}
         onLostPointerCapture={(e) => {
@@ -726,7 +739,8 @@ export function Plan({
           const at = grid(b.x + u * b.dx, b.z + u * b.dz),
             rect = b.shape === 0 || b.shape === 4;
           return (
-            <g key={j} className="handle" onPointerDown={(e) => begin(e, j)}>
+            <g key={b.id??j} className="handle" role="button" tabIndex={0} aria-label={objectName(b,j)} aria-pressed={selection===j}
+              onKeyDown={e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();choose(j);}}} onPointerDown={(e) => begin(e, j)}>
               {(b.dx !== 0 || b.dz !== 0) && (!b.group || j === 0) && (
                 <line
                   x1={grid(b.x, b.z)[0]}
@@ -747,6 +761,8 @@ export function Plan({
                 fill={'#' + b.color.toString(16).padStart(6, '0')}
                 stroke={selection === j ? '#fff' : '#25363a'}
               />
+              {s.planLabels!==false&&b.name&&<text x={clamp(at[0],40,314)} y={clamp(at[1]-b.d*sc*.5-6,14,352)}
+                stroke="#101820" strokeWidth="3" paintOrder="stroke" textAnchor="middle" fill="#e5f6ff" fontSize="12">{b.name.slice(0,22)}</text>}
             </g>
           );
         })}
@@ -787,6 +803,7 @@ export function Plan({
           </text>
         </g>
       </svg>
+      <SetLabels s={s} studio={studio} patch={patch}/>
       <p className="hint">
         {ui('Drag the green camera to edit a free key at F')}
         {local} ·{' '}

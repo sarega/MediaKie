@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {writeFile} from 'node:fs/promises';
+import {writeFile,readFile,access} from 'node:fs/promises';
 import {join} from 'node:path';
 
 // Non-musical calibration signal. Each alternating impulse identifies a
@@ -143,6 +143,108 @@ export async function checkStoryUI(host,api,projectId,dir){
   await until(get(test('continuity')));
   assert.deepEqual((await read()).studio,restored);
   console.log('Story Board passed · cinema, approvals, continuity, C only, undo/redo, 48 kHz master, A/B without seek, 3D and reload.');
+  const labTab=n=>'.camera-lab aside .tabs button:nth-child('+n+')';
+  const label=name=>'[aria-label="'+name+'"]';
+  const pickCamera=async()=>{
+    await click('[data-workshop-view=camera]');
+    await until(get('[data-set-ready=true]'));
+    await until(get('.thumbnail img'));
+  };
+  const labButton=async task=>{
+    const exp=all('.camera-lab button')+'.find(b=>b.innerText.trim()==='+JSON.stringify(task)+')';
+    await until(exp+'&& !'+exp+'.disabled');await run(exp+'.click()');await wait(140);
+  };
+  const drop=async(id,where,x,y)=>{
+    await run('(()=>{const item='+get('[data-preset="kit-'+id+'"]')+',target='+get(where)+';const dt=new DataTransfer();'+
+      'const dispatch=(el,evt,props={})=>el.dispatchEvent(new DragEvent(evt,{bubbles:true,cancelable:true,dataTransfer:dt,...props}));'+
+      'dispatch(item,"dragstart");const rect=target.getBoundingClientRect();dispatch(target,"dragover");dispatch(target,"drop",{clientX:rect.x+rect.width*'+x+',clientY:rect.y+rect.height*'+y+'});dispatch(item,"dragend")})()');
+    await wait(270);
+  };
+  const upload=async(name,file)=>{
+    const {root}=await cmd('DOM.getDocument');
+    const {nodeId}=await cmd('DOM.querySelector',{nodeId:root.nodeId,selector:label(name)});
+    await cmd('DOM.setFileInputFiles',{files:[file],nodeId});
+    await wait(470);
+  };
+  const download=async(type,name)=>{
+    await cmd('Page.setDownloadBehavior',{behavior:'allow',downloadPath:dir});
+    await click(label('Export files'));await click('[data-export='+type+']');
+    for(let i=0;i<200;i++){
+      if(await access(join(dir,name)).then(()=>true,()=>false))return join(dir,name);
+      await wait(100);
+    }
+    throw Error('Missing file '+name+' '+await run('document.body.innerText.slice(-300)'));
+  };
+  await pickCamera();
+  await click('[data-shot-id="mali-C"]');await wait(490);
+  await snap('story-project');
+  await labButton('New scene');await click('[data-template=copy]');
+  await click(labTab(2));
+  await until(get('[data-preset=kit-woman]'));
+  await snap('presets');
+  await drop('woman',test('camera-lab-monitor'),.33,.86);
+  await set(test('object-name'),'มะลิ');
+  await set(test('object-tags'),'daughter, โรงหนัง');
+  await set(label('Object color'),'#ffce22');
+  await click(test('track-object'));
+  await click(test('save-preset'));
+  const copy=(await save()).studio.workshop;
+  assert.equal(copy.scenes.length,2);
+  const item=copy.scenes[1].extras[0];
+  assert.equal(item.name,'มะลิ');assert.equal(item.color,0xffce22);
+  assert.equal(copy.scenes[1].shots[0].targetId,item.id);
+  assert.deepEqual(copy.presets[0].tags,['daughter','โรงหนัง']);
+  await click(labTab(3));
+  await drop('woman','.camera-lab .floor',.62,.50);
+  await until(all('.floor [role=button]')+'.length===2');
+  await snap('kit-plan');
+  await click(labTab(2));await set(test('object-name'),'พ่อ');await set(test('swap-model'),'man');
+  await set(label('Object color'),'#48ade9');
+  await set(label('Select object'),'0');await set(test('swap-model'),'gnm');
+  await wait(450);
+  const edited=(await save()).studio.workshop.scenes[1];
+  assert.equal(edited.extras[0].kit,'gnm');
+  assert.equal(edited.extras[1].kit,'man');
+  assert.notEqual(edited.extras[1].id,item.id);
+  assert.equal(edited.extras[0].color,item.color);
+  assert.equal(edited.shots[0].targetId,item.id);
+  assert.equal(edited.extras[0].x,item.x);
+  assert.equal(edited.extras[0].y,item.y);
+  assert.deepEqual(edited.shots,copy.scenes[1].shots);
+  await assertFit('.camera-lab, .camera-lab aside, .kit-detail, .kit-list, .lab-head');
+  await snap('kit-gnm');
+  const glb=await download('mesh','Proxy.glb');
+  await upload('GLB object file',glb);
+  await until(get(test('swap-model'))+'?.value==="glb"');
+  await until(get('[data-set-ready=true]'));
+  const replaced=(await save()).studio.workshop.scenes[1];
+  assert.equal(replaced.extras[0].id,item.id);
+  assert.ok(replaced.extras[0].modelUrl.includes('/library/reference-'));
+  assert.deepEqual(replaced.shots,edited.shots);
+  const file=await download('scene','Camera-Lab.previs.json');
+  const portable=JSON.parse(await readFile(file,'utf8'));
+  assert.equal(portable.scene.extras[0].modelUrl,undefined);
+  assert.equal(portable.objectsGLB.length,1);
+  await upload('Camera Lab scene file',file);
+  await until(get(label('Choose scene'))+'.options.length===3');
+  await until(get('[data-set-ready=true]'));
+  await save();
+  await cmd('Page.reload',{ignoreCache:true});await wait(1150);await choose();await pickCamera();
+  await click(labTab(2));
+  await set(label('Search presets'),'daughter');
+  await until(all('[data-preset]')+'.length===1');
+  await click('[data-preset]');
+  const again=(await save()).studio.workshop.scenes[2];
+  assert.equal(again.extras.length,3);
+  assert.equal(again.extras[0].modelUrl,replaced.extras[0].modelUrl);
+  assert.equal(again.extras[2].name,item.name+' 2','avoid two identical object labels on the plan');
+  assert.equal(again.extras[2].color,item.color);assert.deepEqual(again.extras[2].tags,item.tags);
+  assert.notEqual(again.extras[2].id,item.id);
+  assert.equal(again.extras[2].kit,'woman');
+  await set(label('Choose scene'),copy.scenes[0].id);
+  await until(get('[data-set-ready=true]'));
+  await save();
+  console.log('3D kit passed · drop on camera and plan, independent names/colors, saved preset, GNM and GLB swap, tracked target, portable file and reopen.');
   if(process.env.STORY_SAMPLE){
     await writeFile(join(process.env.STORY_SAMPLE,'story.json'),JSON.stringify(await read(),null,2));
   }

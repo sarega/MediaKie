@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { targetIndex } from '../../models/setPresets';
 import { createLocalId } from '../../lib/localId';
 import { projectDimensions } from '../../models/projectFormat';
 import { fpsRational } from '../../models/timebase';
@@ -47,7 +48,7 @@ export function cameraAt(s: CameraScene, k: CameraShot, t: number) {
       s.shots.findIndex((o) => o.id === k.id),
     ) +
     t * (frames(k) - 1);
-  const target = focusPoint(s, k.subject, filmFrame / (startAt(s) - 1), k.targetIndex);
+  const target = focusPoint(s, k.subject, filmFrame / (startAt(s) - 1), targetIndex(s,k));
   const orbit = get('orbit'),
     elevation = get('elevation'),
     focal = get('mm'),
@@ -181,12 +182,12 @@ export function readSceneFile(data: any): CameraScene {
   const scene = {
     ...cameraFormat(source),
     id: createLocalId(),
-    ...pick(source, 'title place idea set night actor ax az px gate glbDims'),
+    ...pick(source, 'title place idea set night actor ax az px gate glbDims planLabels guideLabels'),
     ...(source.frameSize ? { frameSize: pick(source.frameSize, 'width height') } : {}),
     prop: pick(source.prop, 'type x z yaw height'),
-    extras: source.extras.map((v) => pick(v, 'shape x y z w h d group yaw color dx dy dz')),
+    extras: source.extras.map((v) => pick(v, 'shape x y z w h d group yaw color dx dy dz id name tags kit shoulders legs')),
     shots: source.shots.map((k) => ({
-      ...pick(k, 'id name action mode subject targetIndex smooth frameCount'),
+      ...pick(k, 'id name action mode subject targetIndex targetId smooth frameCount'),
       start: camera(k.start),
       end: camera(k.end),
       ...points(k),
@@ -210,7 +211,9 @@ export function readSceneFile(data: any): CameraScene {
 }
 
 export function bake(s: CameraScene) {
-  const { glbUrl, ...scene } = s;
+  // Imported scene files cannot grant access to a project's assets.
+  const { glbUrl, posterItemId, posterRole, ...rest } = s;
+  const scene={...rest,extras:s.extras.map(({modelUrl,itemId,versionId,...v})=>v)};
   const fps = fpsRational(s.fps);
   const { width, height } = projectDimensions(s);
   const compact = (a: number[]) => a.map((n) => round(n, 7));

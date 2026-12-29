@@ -1,4 +1,6 @@
 import type { ProductionSequence } from './assets';
+import { targetIndex, validateCasting, validateSavedPresets, type Casting, type SetPreset } from './setPresets';
+import { designRoles, type DesignRole } from './workshopDesign';
 import { createLocalId } from '../lib/localId';
 import { projectDimensions, projectFormatError } from './projectFormat';
 import { fpsExact, frameToSeconds, SUPPORTED_FPS } from './timebase';
@@ -64,6 +66,7 @@ export type CameraShot = {
   action: string;
   mode: keyof typeof modes;
   subject: keyof typeof subjects;
+  targetId?: string;
   targetIndex?: number; // For a tracked primitive. Prototype files always used the first object.
   smooth: 'linear' | 'ease';
   frameCount: number;
@@ -71,7 +74,7 @@ export type CameraShot = {
   end: CameraKey;
   keys?: CameraPoint[]; // ordered, interior frames only
 };
-export type Primitive = {
+export type Primitive = Casting & {
   shape: number;
   x: number;
   y: number;
@@ -101,10 +104,14 @@ export type CameraScene = CameraFormat & {
   glbUrl?: string;
   glbDims?: number[];
   gate: number;
+  posterItemId?:string;
+  posterRole?:DesignRole;
+  planLabels?:boolean;
+  guideLabels?:boolean;
   extras: Primitive[];
   shots: CameraShot[];
 };
-export type Workshop = { version: 1; activeId: string; scenes: CameraScene[] };
+export type Workshop = { version: 1; presets?:SetPreset[]; activeId: string; scenes: CameraScene[] };
 export const MAX_CAMERA_SHOTS = 500; // Same capacity as a local script.
 export const MAX_WORKSHOP_SCENES = 100;
 export const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(x, hi));
@@ -226,7 +233,7 @@ export function cameraNote(s: CameraScene, k: CameraShot) {
       (k.subject === 'actor'
         ? s.actor
         : k.subject === 'moving'
-          ? 'วัตถุ ' + String((k.targetIndex ?? 0) + 1).padStart(2, '0')
+          ? s.extras[targetIndex(s,k)]?.name?.trim() || 'วัตถุ ' + String(targetIndex(s,k) + 1).padStart(2, '0')
           : subjects[k.subject]),
     'ƒ/' + pair(a.fstop, b.fstop),
     'orbit ' + pair(a.orbit, b.orbit) + '°',
@@ -444,6 +451,7 @@ export function arrangeShots(s: CameraScene, index: number, action: 'add' | 'dup
         ? { ...structuredClone(k), id, name: (shotTitle(k, index) + ' copy').slice(0, 80) }
         : {
             subject: k.subject,
+            ...(k.targetId && {targetId:k.targetId}),
             ...(k.targetIndex !== undefined && { targetIndex: k.targetIndex }),
             smooth: k.smooth,
             id,
@@ -475,8 +483,8 @@ export function removePrimitive(s: CameraScene, index: number) {
   const extras = s.extras.filter((_, i) => i !== index);
   const shots = s.shots.map((k): CameraShot => {
     if (k.subject !== 'moving') return k;
-    const tracked = k.targetIndex ?? 0;
-    if (tracked === index) return { ...k, subject: 'prop', targetIndex: undefined };
+    const tracked = targetIndex(s,k);
+    if (tracked === index) return { ...k, subject: 'prop', targetId: undefined, targetIndex: undefined };
     return tracked > index ? { ...k, targetIndex: tracked - 1 } : k;
   });
   return { ...s, extras, shots };
@@ -529,9 +537,13 @@ export function validateCameraScene(s: CameraScene, portable = false) {
     );
   }
   ok(Array.isArray(s.extras) && s.extras.length <= 48);
+  const ids=s.extras.map(o=>o?.id).filter(Boolean);
+  ok(new Set(ids).size===ids.length && (s.guideLabels===undefined||typeof s.guideLabels==='boolean') && (s.planLabels===undefined||typeof s.planLabels==='boolean') &&
+    (s.posterItemId===undefined||typeof s.posterItemId==='string'&&/^[\w-]{1,100}$/.test(s.posterItemId)) &&
+    (s.posterRole===undefined||designRoles.includes(s.posterRole)));
   for (const b of s.extras)
     ok(
-      b &&
+      b && validateCasting(b,portable) &&
         [0, 1, 2, 3, 4].includes(b.shape) &&
         num(b.x, -10, 10) &&
         num(b.y, 0, 6) &&
@@ -576,6 +588,8 @@ export function validateCameraScene(s: CameraScene, portable = false) {
         typeof k.subject === 'string' &&
         Object.hasOwn(subjects, k.subject) &&
         (k.subject !== 'moving' || s.extras.length > 0) &&
+        (k.targetId===undefined||k.subject==='moving'&&ids.includes(k.targetId)&&
+          (k.targetIndex===undefined||s.extras[k.targetIndex]?.id===k.targetId)) &&
         (k.targetIndex === undefined ||
           (k.subject === 'moving' &&
             Number.isInteger(k.targetIndex) &&
@@ -615,5 +629,6 @@ export function validateWorkshop(w: Workshop) {
     !w.scenes.some((s) => s?.id === w.activeId)
   )
     throw Error('Invalid Workshop scene list.');
+  validateSavedPresets(w);
   for (const s of w.scenes) validateCameraScene(s);
 }

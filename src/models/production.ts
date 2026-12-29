@@ -1,5 +1,6 @@
 import {isProjectRatio,projectFormatError} from './projectFormat';
 import {validateWorkshop} from './cameraLab';
+import {validateSetLinks} from './setPresets';
 import {validateBoard} from './storyBoard';
 import {shotDesigns, validateDevelopment, withdrawn} from './workshopDesign';
 import {validSound,routes,validateSoundSlots,soundSlots} from './audioEdit';
@@ -174,6 +175,7 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
   if(s.workshop!==undefined)validateWorkshop(s.workshop);
   validateDevelopment(s, assets);
   validateBoard(s, assets);
+  validateSetLinks(s);
   if(s.shootingTakes!==undefined&&!validTakeStore(s.shootingTakes,assets))fail();
   const media=new Map(assets.map(a=>[a.id,a]));
   for (const q of [s.sequence,...(s.savedSequences||[]).map(v=>v.sequence)]) {

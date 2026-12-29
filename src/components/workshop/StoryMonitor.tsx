@@ -7,6 +7,7 @@ import { frameToAudioSample, frameToSeconds, frameToTimecode, fpsExact } from '.
 import { totalFrames, type SceneBoard, type Panel } from '../../models/storyBoard';
 import { shotDesigns, type DesignVersion } from '../../models/workshopDesign';
 import { fullArtwork, loadDesignImage, localImage, paintDesignBase } from './designRender';
+import {sceneArt} from '../../models/setPresets';
 import { player } from './view';
 
 function Draft({draft, assets}:{draft:DesignVersion; assets:ProductionAsset[]}) {
@@ -22,23 +23,32 @@ function Draft({draft, assets}:{draft:DesignVersion; assets:ProductionAsset[]}) 
   },[draft,assets]);
   return missing?<p>{ui('Missing')}</p>:<canvas width="1200" height="800" ref={canvas}/>;
 }
-function CameraPreview({scene,camera,t}:{scene:CameraScene; camera:CameraShot; t:number}) {
+function CameraPreview({scene,camera,t,art,projectId}:{scene:CameraScene; camera:CameraShot; t:number; art:Record<string,string>;projectId:string}) {
   const el=useRef<HTMLCanvasElement>(null), g=useRef<ReturnType<typeof player>>(null);
   const [missing,setMissing]=useState(false);
   useEffect(()=>{
     try {g.current=player(el.current);} catch {setMissing(true);}
     return ()=>{g.current?.dispose();g.current=null;};
   },[]);
+  const [revision,refresh]=useState(0);
+  useEffect(()=>{
+    if(!g.current)return;
+    const controller=new AbortController();
+    g.current.prepareSet(scene,art,projectId,controller.signal)
+      .then(()=>!controller.signal.aborted&&refresh(n=>n+1))
+      .catch(()=>!controller.signal.aborted&&setMissing(true));
+    return ()=>controller.abort();
+  },[projectId,scene,JSON.stringify(art)]);
   useEffect(()=>{
     try {
       g.current?.resize(guideDimensions(scene,720));
       g.current?.render(scene,camera,t,'guide');
     } catch {setMissing(true);}
-  },[scene,camera,t]);
+  },[scene,camera,t,revision]);
   return missing?<p>{ui('3D preview is unavailable on this device.')}</p>:<canvas ref={el}/>;
 }
-export function StoryMonitor({b,studio,assets,shot,panel,frame,seek,transport}:{
-  b:SceneBoard; studio:ProductionStudio; assets:ProductionAsset[]; shot:ProductionShot;
+export function StoryMonitor({projectId,b,studio,assets,shot,panel,frame,seek,transport}:{
+  projectId:string; b:SceneBoard; studio:ProductionStudio; assets:ProductionAsset[]; shot:ProductionShot;
   panel:Panel & {first:number}; frame:number; seek:(n:number)=>void; transport:{current?:(n:number)=>void};
 }) {
   const sound=useRef<HTMLAudioElement>(null), anchor=useRef({time:0,frame:0});
@@ -96,7 +106,7 @@ export function StoryMonitor({b,studio,assets,shot,panel,frame,seek,transport}:{
   },[playing,total,rate,audio,offset,seek]);
   return <>
     <div className="sb-monitor">
-      {useCamera ? <CameraPreview scene={scene} camera={camera} t={(frame-panel.first)/(panel.frames-1)}/> :
+      {useCamera ? <CameraPreview scene={scene} camera={camera} projectId={projectId} art={sceneArt(studio,scene,assets)} t={(frame-panel.first)/(panel.frames-1)}/> :
         draft ? <Draft draft={draft} assets={assets}/> : still&&localImage(still)? <img alt={shot.title} src={still.url}/> :
         <div className="sb-slate"><strong>{shot.title}</strong><p>{still?ui('Missing'):shot.action||ui('Choose a picture or block this shot in Camera Lab.')}</p></div>}
       <div className="sb-stamp">{ui('Cut {0}',b.active)} · {shot.title} {draft&&!useCamera&&<em>{ui('Temporary draft')}</em>}</div>
