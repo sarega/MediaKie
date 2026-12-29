@@ -84,12 +84,29 @@ const STATUS_BADGE: Record<string, string> = {
   Draft: 'border-neutral-700 bg-neutral-800/80 text-neutral-400',
 };
 
+function TimelineWorkshop({busy,back,content}:{busy:boolean;back:()=>void;content:React.ReactNode}){
+  const dialog=useRef<HTMLDialogElement>();
+  React.useLayoutEffect(()=>{
+    const node=dialog.current;node.showModal();
+    return ()=>node.close();
+  },[]);
+  return <dialog ref={dialog} aria-label={ui('Draft from timeline')} data-testid="timeline-workshop"
+    onCancel={e=>{e.preventDefault();if(!busy&&e.target===dialog.current)back();}}
+    className="m-auto h-[96dvh] max-h-[96dvh] w-[97vw] max-w-[97vw] overflow-hidden rounded-xl border border-neutral-700 bg-neutral-950 p-0 text-neutral-100 backdrop:bg-black/75">
+    <div className="flex h-full min-h-0 flex-col">{content}</div>
+  </dialog>;
+}
+
 export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=false,onWorkspace,projectId,logs,onGenerate,onHistoryChanged,editOnly=false,active=true,appBar,onOpenShortcuts}:Props) {
   const {disabledIds}=useModelManager();
   const [data,setData] = useState<ProductionLibrary>();
   const [studio,setStudio] = useState<StudioData>(emptyStudio);
   const [tab,setTab] = useState('Board');
   const activeTab = workshopPage ? 'Workshop' : editOnly ? 'Edit' : tab;
+  // One project owns these buffers. Persist drafts across tabs in memory only.
+  const [starterDesign]=useState(()=>newDesign(ui('Design {0}',1)));
+  const unsentMessages=useRef(new Map<string,string>());
+  const [editorDraft,showDraft]=useState<import('../models/workshopSources').SampleRequest>();
   const [workshopView,setWorkshopView] = useState<'draft'|'story'|'camera'|'production'>();
   const [guideClip,setGuideClip]=useState<string>();
   const showProduction=(clipId?:string)=>{
@@ -322,6 +339,7 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
   // Once the user switches sequence, finishing jobs remain available but
   // must never silently insert when that sequence is opened later.
   const activeSequenceId = sequenceIdentity(studio).id;
+  useEffect(()=>{showDraft(undefined);},[activeSequenceId,activeTab,active,projectId]);
   const storyPositions=useRef(new Map<string,number>());
   const [storyTarget,setStoryTarget]=useState<{project:string;id:string;clipId?:string;time:number;guideDeliveryId?:string;pictureOnly?:boolean}|null>(null);
   const changeStory=(next:StudioData, time:number, clipId?:string)=>{
@@ -1120,7 +1138,7 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
             buildShot={id=>buildShot(id,true)} openDesign={()=>setWorkshopView('draft')}
             openCamera={()=>setWorkshopView('camera')}
             openShot={id=>{setSelected(id);setInspectorTab('references');openTab('Board');}}/>
-        : <DraftWorkshop views={workshopViews} status={ui(status)} studio={studio} assets={assets} storeFiles={storeDesignFiles} busy={busy}
+        : <DraftWorkshop starterDesign={starterDesign} unsentMessages={unsentMessages.current} views={workshopViews} status={ui(status)} studio={studio} assets={assets} storeFiles={storeDesignFiles} busy={busy}
             projectId={projectId} revision={data.revision} prepareAgent={prepareAgent} openSettings={appBar?.onOpenSettings}
             buildShot={id=>buildShot(id,true)}
             onChange={patch=>change(prev=>({...prev,...patch}))}
@@ -1359,12 +1377,22 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
     </>}
     </div>}
 
-    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><TakeContext.Provider value={{store:takeStore,update:updateTakes,refresh:refreshTakes}}><SequenceEditor onProduction={showProduction} onOpenShortcuts={onOpenShortcuts} generateForGap={generateForGap} startShooting={startShooting} editorActive={active} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy} externalSelection={externalSelection} exporting={exportJob?.status==='rendering'} projectId={projectId} sequenceId={activeSequence.id} revision={data.revision} assets={assets} sequence={studio.sequence} studio={studio} onChangeStudio={changeStory} storyTarget={storyTarget?.project===projectId&&storyTarget.id===activeSequenceId?storyTarget:undefined} consumeStoryTarget={()=>setStoryTarget(null)} logs={logs} onGenerate={onGenerate}
+    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><TakeContext.Provider value={{store:takeStore,update:updateTakes,refresh:refreshTakes}}><SequenceEditor onProduction={showProduction} onWorkshop={showDraft} onOpenShortcuts={onOpenShortcuts} generateForGap={generateForGap} startShooting={startShooting} editorActive={active&&!editorDraft} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy&&!editorDraft} externalSelection={externalSelection} exporting={exportJob?.status==='rendering'} projectId={projectId} sequenceId={activeSequence.id} revision={data.revision} assets={assets} sequence={studio.sequence} studio={studio} onChangeStudio={changeStory} storyTarget={storyTarget?.project===projectId&&storyTarget.id===activeSequenceId?storyTarget:undefined} consumeStoryTarget={()=>setStoryTarget(null)} logs={logs} onGenerate={onGenerate}
       onChange={sequence=>change(prev=>sequenceIdentity(prev).id===activeSequence.id?{...prev,sequence}:prev)}
       onAssetsChanged={onSharedAttached}
       onFlushSave={flushSaveBeforeLibraryEdit}
       onHistoryChanged={onHistoryChanged}
       onAppendApproved={orderedShots.some(s=>s.approvedAssetId) ? addApproved : undefined}/></TakeContext.Provider></div>}
+    {activeTab==='Edit'&&active&&editorDraft&&<TimelineWorkshop busy={busy} back={()=>showDraft(undefined)} content={
+      <React.Suspense fallback={<p className="p-4">{ui('Loading Workshop…')}</p>}>
+        <DraftWorkshop starterDesign={starterDesign} unsentMessages={unsentMessages.current} incoming={editorDraft}
+          views={<button type="button" className="dw-approve" data-testid="workshop-back-editor" onClick={()=>showDraft(undefined)}>{ui('Back to timeline')}</button>}
+          status={ui(status)} studio={studio} assets={assets} storeFiles={storeDesignFiles} busy={busy} projectId={projectId}
+          revision={data.revision} prepareAgent={prepareAgent} buildShot={id=>buildShot(id,true)}
+          onChange={patch=>change(prev=>({...prev,...patch}))}
+          openShot={id=>{showDraft(undefined);setSelected(id);setInspectorTab('references');openTab('Board');onWorkspace?.('Studio');}}/>
+      </React.Suspense>
+    }/>}
     </fieldset>}
 
     {assembleModalOpen && (

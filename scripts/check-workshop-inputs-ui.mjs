@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {writeFile} from 'node:fs/promises';
-import {sourceFixtures} from './check-workshop-media.mjs';
+import {sourceFixtures,uploadSource} from './check-workshop-media.mjs';
 function actions(api,name='mac'){
   const {run,wait,issues,snap}=api;
   const el=s=>'document.querySelector('+JSON.stringify(s)+')';
@@ -27,6 +27,7 @@ function actions(api,name='mac'){
   return {el,test,until,click,set};
 }
 export async function checkInputsUI(host,api,browser,dir){
+  if(process.env.WORKSHOP_EDITOR_ONLY)return checkEditorEntry(host,api,dir);
   const {cmd,run,wait,snap,size,requests}=api;
   const {el,test,until,click,set}=actions(api);
   const created=await fetch(host+'/api/projects',{method:'POST',headers:{'content-type':'application/json'},
@@ -112,6 +113,7 @@ export async function checkInputsUI(host,api,browser,dir){
   console.log('Two browser clients passed · local-only pairing, approved preview, Pencil strokes, offline send, refresh, accept, discard, revoke and single-step undo.');
   await checkVoice(api);
   await references();
+  await checkEditorEntry(host,api,dir);
 }
 
 async function checkVoice(api){
@@ -318,4 +320,78 @@ async function checkReferences(api,dir,save,endpoint){
   const freshInbox=await fetch(origin+'/api/projects/'+imported+'/workshop-agent/jobs',{headers:{'X-MediaKie-Workshop':'1'}});
   assert.deepEqual(await freshInbox.json(),[]);
   console.log('Reference drawer passed · highlight only, no link fetch, frame pair, camera copy, sample range, undo, per-field review and assistant grant reset.');
+}
+
+async function checkEditorEntry(host,api,dir){
+  const {cmd,run,snap,size,wait}=api;
+  const {el,test,until,click,set}=actions(api,'editor');
+  const created=await fetch(host+'/api/projects',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({name:'Workshop · Timeline return'})});
+  const id=(await created.json()).project.id;
+  const endpoint=host+'/api/projects/'+id;
+  const read=async()=>await(await fetch(endpoint+'/production')).json();
+  const temp=await (await import('node:fs/promises')).mkdtemp(join(dir,'editor-'));
+  const {audio,movie}=await sourceFixtures(temp);
+  const videoId=await uploadSource(endpoint,movie,'video/mp4');
+  const audioId=await uploadSource(endpoint,audio,'audio/wav');
+  const q={clips:[{id:'cut1',assetId:videoId,volume:1,start:0,end:2},{id:'cut2',assetId:videoId,volume:1,start:2,end:4}],
+    audio:[{id:'line',assetId:audioId,volume:1,muted:false,offset:1,start:0,end:1.5}],fps:24,resolution:'720p',ratio:'16:9'};
+  const saved=await fetch(endpoint+'/studio',{method:'PUT',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({revision:(await read()).revision,studio:{brief:'',look:'',defaultReferenceAssetIds:[],scenes:[],shots:[],sequence:q}})});
+  if(!saved.ok)throw Error(await saved.text());
+  await cmd('Page.reload',{ignoreCache:true});await wait(1150);
+  await set('[aria-label="Current project"]',id);
+  await until(el('[aria-label="Current project"]')+'.value==='+JSON.stringify(id));
+  await size(1280,720);
+  await run('location.hash="workspace=Video%20Editor"');
+  await until(el('[data-clip-id=cut1]'));
+  const key=async key=>{
+    await run('document.activeElement.blur()');
+    await cmd('Input.dispatchKeyEvent',{type:'rawKeyDown',key,code:'Key'+key.toUpperCase(),windowsVirtualKeyCode:key.toUpperCase().charCodeAt(0)});
+    await cmd('Input.dispatchKeyEvent',{type:'keyUp',key,code:'Key'+key.toUpperCase()});
+    await wait(200);
+  };
+  await click('[aria-label="Next frame"]');await key('i');
+  await click('[aria-label="Next frame"]');await click('[aria-label="Next frame"]');await key('o');
+  const before=await run(el(test('io-loop-badge'))+'?.innerText');
+  assert.ok(before&&before.includes('00:00:01')&&before.includes('00:00:03'),String(before));
+  const time=el('[aria-label="Playhead time"]');
+  const position=await run(time+'.textContent');
+  await click('[aria-label="Editor options"]');
+  await click(test('editor-open-workshop'));
+  await until(el(test('reference-dialog'))+'?.open');
+  assert.equal(await run(el(test('reference-media'))+'.value'),'v1');
+  assert.equal(await run(el(test('reference-in'))+'.value'),'1');
+  assert.equal(await run(el(test('reference-out'))+'.value'),'3');
+  await click('[data-reference-mode=pair]');
+  await click(test('prepare-reference'));
+  await until('document.querySelectorAll("[data-testid=reference-preview] img").length===2',50000);
+  await click(test('reference-save'));
+  await until(el(test('reference-list')));
+  await click(test('agent-panel'));
+  await set(test('agent-input'),'Keep my private wording');
+  await snap('editor-draft');
+  await click(test('workshop-back-editor'));
+  await until('!'+el(test('timeline-workshop')));
+  assert.equal(await run(time+'.textContent'),position);
+  assert.equal(await run(el(test('io-loop-badge'))+'.innerText'),before);
+  await click('[aria-label="Clear In Out range"]');
+  const line='[data-clip-id=line]';
+  await run(el(line)+'.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:400,clientY:410,button:2}))');
+  await click(test('clip-open-workshop'));
+  await until(el(test('reference-media'))+'?.value==="cue/line"');
+  assert.equal(await run(el(test('reference-in'))+'.value'),'48000');
+  assert.equal(await run(el(test('reference-out'))+'.value'),'120000');
+  await click(test('reference-dialog')+' [aria-label=Close]');
+  await click(test('agent-panel'));
+  await until(el(test('agent-input'))+'?.value==="Keep my private wording"');
+  await click(test('workshop-back-editor'));
+  await until(el(line)+'.getAttribute("aria-pressed")==="true"');
+  await wait(1200);
+  const result=await read();
+  assert.equal(result.studio.development.items[0].versions[0].references[0].span.frames.length,2);
+  assert.ok(!JSON.stringify(result).includes('Keep my private wording'));
+  assert.deepEqual(result.studio.sequence.clips,q.clips);
+  assert.deepEqual(result.studio.sequence.audio,q.audio);
+  console.log('Editor → Workshop passed · marked V1 pair, audio selection, same playhead, selection and range, no timeline edit or saved private message.');
 }

@@ -1,3 +1,4 @@
+import {editorReference} from '../models/workshopEntry';
 import {ui,uiDate} from '../i18n';
 import {ProjectFormatControls} from './ProjectFormatControls';
 import {TimedGuideVideo} from './TimedGuideVideo';
@@ -168,6 +169,7 @@ type Props = {
   onChangeStudio?: (studio: ProductionStudio,time:number,clipId?:string) => void;
   storyTarget?:{clipId?:string;time:number;guideDeliveryId?:string;pictureOnly?:boolean};
   onProduction?:(clipId?:string)=>void;
+  onWorkshop?:(sample:ReturnType<typeof editorReference>)=>void;
   consumeStoryTarget?:()=>void;
   onChange: (sequence:Sequence) => void;
   onAssetsChanged?: (library: ProductionLibrary) => void;
@@ -190,7 +192,7 @@ const button = 'inline-flex items-center justify-center gap-1 rounded-lg border 
 const timelineTool = button+' h-8 min-w-8 shrink-0 px-1.5!';
 const iconBtn = 'inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-300 hover:bg-neutral-800 hover:text-white disabled:opacity-35';
 
-export function SequenceEditor({onProduction,startShooting=false,editorActive=true,sheets=[],projectId,sequenceId,revision,assets,sequence,studio,onChangeStudio,storyTarget,consumeStoryTarget,onChange,onAssetsChanged,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive=true,onOpenShortcuts,externalSelection=null,headerSlot,logs=[],onGenerate,generateForGap}:Props) {
+export function SequenceEditor({onProduction,onWorkshop,startShooting=false,editorActive=true,sheets=[],projectId,sequenceId,revision,assets,sequence,studio,onChangeStudio,storyTarget,consumeStoryTarget,onChange,onAssetsChanged,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive=true,onOpenShortcuts,externalSelection=null,headerSlot,logs=[],onGenerate,generateForGap}:Props) {
   const shortcuts=useEditorShortcuts();
   const [libraryOpen,setLibraryOpen]=useState(()=>{try{return localStorage.getItem('mediakie-editor-library-collapsed')!=='1';}catch{return true;}});
   const [outputOpen,setOutputOpen]=useState(false);
@@ -3114,6 +3116,14 @@ export function SequenceEditor({onProduction,startShooting=false,editorActive=tr
   const stackOffset=stack&&selectedIndex>=0?sequenceLayout(sequence.clips,sequence.fps)[selectedIndex].offset:selectedOverlay?.offset??0;
   const chosenTake=stack&&selected?activeComp(stack).segments.find(s=>s.endFrame>clipSourceTime(selected,playhead-stackOffset,sequence.fps)*stack.fps):undefined;
   const selectedAudio=sequence.audio.find(c=>c.id===selected?.id);
+  const workshopInput=onWorkshop&&(contextMenu||moreOpen)
+    ? editorReference(sequence,assets,selected?.id,playhead,inPoint,outPoint) : undefined;
+  function openWorkshopSource(){
+    if(!workshopInput)return;
+    setContextMenu(null);setMoreOpen(false);
+    stopSessionPlayback();stopShuttle();
+    onWorkshop(workshopInput);
+  }
   const isVisualClip=selectedIndex>=0||Boolean(selectedOverlay);
   const trimHandles=(clip:SequenceClip,left:number,width:number,sourceDuration:number)=>{
     if(clip.id!==selected?.id||clip.locked||width<16)return null;
@@ -4094,6 +4104,10 @@ export function SequenceEditor({onProduction,startShooting=false,editorActive=tr
               <RotateCcw size={12} />{ui('Reset layout')}
             </button>
           </div>
+          {workshopInput&&<button type="button" className={button+' min-h-9 w-full shrink-0 justify-center text-teal-200'}
+            data-testid="editor-open-workshop" onClick={openWorkshopSource}>
+            {ui('Open in Workshop')} · {workshopInput.origin==='cue'?ui('Audio'):workshopInput.origin==='v1'?ui('Timeline V1'):ui('Original clip')}
+          </button>}
           <ShortcutGuide value={shortcuts}/>
           {onOpenShortcuts&&<button type="button" className={button+' min-h-9 w-full shrink-0 justify-center text-violet-300'}
             onClick={()=>{setMoreOpen(false);onOpenShortcuts();}}>{ui('Customize shortcuts…')}</button>}
@@ -5652,6 +5666,8 @@ export function SequenceEditor({onProduction,startShooting=false,editorActive=tr
       selection={activeSelectedSet} copied={copiedAttributes} takes={takes?.store} close={()=>setEditDialog(undefined)}
       apply={(q,expand)=>{if(commit(q,true)){setEditDialog(undefined);if(expand){setSessionPanel(undefined);setExpanded(true);}}}}/>}
     {contextMenu&&<div role="group"  aria-label={ui('Clip actions')} className="fixed z-50 grid max-h-[calc(100vh-16px)] w-60 gap-1.5 overflow-y-auto rounded-xl border border-neutral-700 bg-neutral-900 p-2.5 shadow-2xl" style={{left:contextMenu.x,top:contextMenu.y,maxHeight:window.innerHeight-contextMenu.y-8}}>
+      {workshopInput&&<button type="button" className={button+' text-teal-200'} data-testid="clip-open-workshop"
+        onClick={openWorkshopSource}>{ui('Open in Workshop')}</button>}
       {selected&&!shooting&&<>
         {selectedIndex>=0&&sequence.clips.length>1&&<button type="button" className={button} onClick={()=>openReview({id:selected.id,side:selectedIndex?'In':'Out'})}>{ui('Compare cuts…')}</button>}
         {stack&&<button type="button" className={button} disabled={stackLocked} onClick={beginTrial}>{ui('Audition…')}</button>}

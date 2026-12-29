@@ -249,7 +249,9 @@ async function checks(host, { cmd, run, size, snap, wait, issues }, projectId, d
     await until('performance.timeOrigin !== '+previous+' && document.readyState==="complete"',18000);
   };
   await loaded();
-  if (projectId !== 'default') {
+  // A previous import may have selected a project in host preferences, even
+  // with a new Chrome profile. Match the UI and API fixture explicitly.
+  if ((await run(el(label('Current project'))+'?.value')) !== projectId) {
     await set('Current project', projectId);
     await until(el(label('Current project')) + '.value===' + JSON.stringify(projectId));
     await loaded();

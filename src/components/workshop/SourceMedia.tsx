@@ -32,12 +32,13 @@ export function SavedRange({span,assets}:{span:SourceSpan;assets:ProductionAsset
   </>;
 }
 type Props={
+  incoming?:SampleRequest;
   assets:ProductionAsset[];q:ProductionSequence;projectId:string;prepare:()=>Promise<number>;
   importFile:(file:File)=>Promise<ProductionAsset>;preview?:Capture;onPreview:(c?:Capture)=>void;
   onKind:(audio:boolean,name:string)=>void;onExcerpt:(text:string)=>void;disabled:boolean;
   onBusy:(value:boolean)=>void;error:(s:string)=>void;
 };
-export function SourceMedia({assets,q,projectId,prepare,importFile,preview,onPreview,onKind,onExcerpt,disabled,onBusy,error}:Props){
+export function SourceMedia({assets,incoming,q,projectId,prepare,importFile,preview,onPreview,onKind,onExcerpt,disabled,onBusy,error}:Props){
   const library=assets.filter(a=>['audio','video'].includes(a.kind)&&localMedia(a));
   const input=useRef<HTMLInputElement>(),player=useRef<HTMLMediaElement>(),cancel=useRef<AbortController>();
   const mounted=useRef(false);
@@ -62,6 +63,10 @@ export function SourceMedia({assets,q,projectId,prepare,importFile,preview,onPre
   const clear=()=>{onPreview();error('');};
   useEffect(()=>{
     mounted.current=true;
+    if(incoming){
+      choose(incoming.origin==='v1'?'v1':incoming.origin+'/'+incoming.id);
+      start(incoming.from);end(incoming.to);change(incoming.mode);
+    }
     return ()=>{mounted.current=false;cancel.current?.abort();};
   },[]);
   function choose(next:string,added?:ProductionAsset){

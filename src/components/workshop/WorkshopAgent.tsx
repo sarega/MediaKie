@@ -29,6 +29,7 @@ type Props={
   development?:Development;
   visible:boolean;
   floating:boolean;
+  unsentMessages?:Map<string,string>;
   comparing?:string;
   prepare:(item:DesignItem)=>Promise<number>;
   onClose:()=>void;
@@ -53,7 +54,7 @@ function savedChoice(key:string):{agent:Assistant;engine:AgentEngine;localModel?
   return {agent:'mediakie',engine:'device'};
 }
 
-export function WorkshopAgent({item,version:v,assets,load,revision,prepare,projectId,visible,floating,
+export function WorkshopAgent({item,version:v,assets,load,revision,prepare,projectId,visible,floating,unsentMessages,
   comparing,onCompare,onClose,onFloat,onOpen,onRunning,onReceive,openSettings,development}:Props) {
   const lang=useLanguage();
   const client=useMemo(()=>agentClient(projectId),[projectId]);
@@ -87,7 +88,7 @@ export function WorkshopAgent({item,version:v,assets,load,revision,prepare,proje
   const turn=useRef(0);
   const poll=useRef(0);
   const noteBox=useRef<HTMLTextAreaElement>(null);
-  const unsent=useRef(new Map<string,string>());
+  const unsent=useRef(unsentMessages??new Map<string,string>());
   const awaiting=useRef<string>();
   const scrollToReply=useRef<string>();
   const active=useRef(v);

@@ -22,6 +22,9 @@ import { receiveAgentDrafts } from '../../models/workshopAgent';
 
 type Props = ShotTools & {
   projectId: string;
+  starterDesign?:DesignItem;
+  unsentMessages?:Map<string,string>;
+  incoming?:import('../../models/workshopSources').SampleRequest;
   revision: number;
   prepareAgent: (item:DesignItem)=>Promise<number>;
   openSettings?: ()=>void;
@@ -51,9 +54,9 @@ function useImageLoader(assets: ProductionAsset[]) {
   },[signature]);
 }
 
-export default function DraftWorkshop({views,status,studio,assets,busy,onChange,buildShot,openShot,storeFiles,projectId,revision,prepareAgent,openSettings}: Props) {
+export default function DraftWorkshop({views,starterDesign,unsentMessages,incoming,status,studio,assets,busy,onChange,buildShot,openShot,storeFiles,projectId,revision,prepareAgent,openSettings}: Props) {
   const d = studio.development;
-  const [starter] = useState(()=>newDesign(ui('Design {0}',1)));
+  const [starter] = useState(()=>starterDesign??newDesign(ui('Design {0}',1)));
   const item = activeDesign(d) ?? starter;
   const v = designVersion(item);
   const [left,setLeft] = useState(true);
@@ -285,7 +288,9 @@ export default function DraftWorkshop({views,status,studio,assets,busy,onChange,
         <fieldset className="dw-section" disabled={!!other}>
           {canEdit&&<button type="button" data-testid="pair-tablet" onClick={()=>pairTablet(v.id)}>
             <Tablet size={16}/>{ui('Draw on iPad')}</button>}
-          <ReferenceDrawer item={item} assets={assets} projectId={projectId} q={studio.sequence} prepare={prepareAgent} storeFiles={storeFiles}
+          {incoming&&v.approval&&<button type="button" data-testid="editor-branch" onClick={()=>branch()}>
+            {ui('Start a draft for your timeline reference')}</button>}
+          <ReferenceDrawer item={item} incoming={incoming} assets={assets} projectId={projectId} q={studio.sequence} prepare={prepareAgent} storeFiles={storeFiles}
             onSave={(references,frames)=>{
               if(!canEdit||d!==current.current)throw Error('The design or assistant changed. Review this request again.');
               const next=changeVersion(frames.length?attachSources(item,frames):item,{references});
@@ -316,7 +321,7 @@ export default function DraftWorkshop({views,status,studio,assets,busy,onChange,
             onStudy={branch} onApprove={approve}/>}
         </fieldset>
       </aside>}
-      {agentUsed && <WorkshopAgent projectId={projectId} revision={revision} prepare={prepareAgent} openSettings={openSettings}
+      {agentUsed && <WorkshopAgent projectId={projectId} unsentMessages={unsentMessages} revision={revision} prepare={prepareAgent} openSettings={openSettings}
         item={item} version={v} assets={assets} development={d} load={load} visible={agentOpen}
         floating={floating} onFloat={setFloating} onRunning={setAgentCount} onClose={()=>showAgent(false)}
         comparing={typeof compare==='object'?compare.id:undefined} onCompare={setCompare}

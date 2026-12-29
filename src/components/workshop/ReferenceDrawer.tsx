@@ -11,6 +11,7 @@ import './referenceDrawer.css';
 
 type Page='media'|'document'|'link';
 type Props={
+  incoming?:import('../../models/workshopSources').SampleRequest;
   item:DesignItem;projectId:string;assets:ProductionAsset[];q:ProductionSequence;
   storeFiles:(files:File[])=>Promise<{ids:string[];assets:ProductionAsset[]}>;
   prepare:(item:DesignItem)=>Promise<number>;
@@ -22,11 +23,11 @@ const entryPage=(r:DesignReference):Page=>r?.kind==='link'?'link':r?.kind==='doc
 function icon(page:Page){return page==='media'?<Video size={16}/>:page==='document'?<FileText size={16}/>:<Link2 size={16}/>;}
 
 export function ReferenceDrawer(props:Props){
-  const {item,projectId,q,assets,prepare,onSave,storeFiles}=props;
+  const {item,projectId,incoming,q,assets,prepare,onSave,storeFiles}=props;
   const v=designVersion(item);
   const readOnly=!!v.approval;
   const refs=v.references??[];
-  const [open,toggle]=useState(false);
+  const [open,toggle]=useState(!!incoming&&!readOnly);
   const [page,tab]=useState<Page>('media');
   const [active,choose]=useState<DesignReference>();
   const [label,name]=useState('');
@@ -135,7 +136,7 @@ export function ReferenceDrawer(props:Props){
       <div className="wr-columns">
         <section>
           {page==='media'&&(active?<SavedRange span={active.span} assets={assets}/>:
-            <SourceMedia q={q} projectId={projectId} assets={assets} prepare={()=>prepare(item)} importFile={importFile}
+            <SourceMedia q={q} incoming={incoming} projectId={projectId} assets={assets} prepare={()=>prepare(item)} importFile={importFile}
               preview={preview} onPreview={show} onKind={(isAudio,title)=>{
                 sound(isAudio);name(title.slice(0,160));scope(isAudio?'performance':'composition');write('');
               }} onExcerpt={s=>write(s.slice(0,MAX_EXCERPT))} disabled={busy} onBusy={lock} error={warn}/>)}

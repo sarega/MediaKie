@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {editorReference} from '../src/models/workshopEntry';
 import {emptyStudio,studioAssetIds,type ProductionAsset} from '../src/models/assets';
 import {validateStudio} from '../src/models/production';
 import {changeVersion,newDesign,putDesign,designVersion,approveDesign,branchDesign,assertApprovalsUnchanged} from '../src/models/workshopDesign';
@@ -64,3 +65,20 @@ assertApprovalsUnchanged(approved,putDesign(approved,fork));
 assert.equal(fork.versions[0].references.length,3);
 assert.equal(fork.versions[1].references.length,1);
 console.log('Workshop source records passed · 40,000 absolute frame boundaries, file guards, approved versions, typed grants and invalid data.');
+
+const q=emptyStudio().sequence;
+q.clips=[{id:'A',assetId:'movie',volume:1,start:0,end:4},{id:'B',assetId:'movie',volume:1,start:4,end:7}];
+q.audio=[{id:'line',assetId:'wav',start:0,end:4,offset:5,volume:1,muted:false}];
+q.overlays=[{id:'V2',assetId:'movie',volume:0,muted:true,start:2,end:4,offset:6,speed:2}];
+assert.deepEqual(editorReference(q,assets,undefined,4,null,null),
+  {origin:'v1',mode:'frame',fps:24,from:96,to:97,camera:false});
+assert.deepEqual(editorReference(q,assets,'B',0,null,null),
+  {origin:'v1',mode:'pair',fps:24,from:96,to:168,camera:false});
+assert.deepEqual(editorReference(q,assets,'A',0,2,6),
+  {origin:'v1',mode:'clip',fps:24,from:48,to:144,camera:false});
+assert.deepEqual(editorReference(q,assets,'line',0,6,8),
+  {origin:'cue',id:'line',mode:'sound',from:288000,to:384000,camera:false});
+assert.equal(editorReference(q,assets,'line',0,0,1),undefined);
+assert.deepEqual(editorReference(q,assets,'V2',6.5,null,null),
+  {origin:'library',id:'movie',mode:'frame',from:72,to:73,fps:24,camera:false});
+console.log('Editor references passed · head, shot, In/Out, actor line and retimed V2 source.');
