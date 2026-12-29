@@ -7,6 +7,8 @@ const item={id:'hero',kind:'image',role:'character',name:'Hero',createdAt:new Da
 const archive={file:'example.zip',files:2,bytes:1500,createdAt:item.createdAt,name:'Film'};
 let master=true,shows=0,deleted=false,removed=false,restored=false,stored=false;
 let imports=0;
+const project=()=>({schemaVersion:1,revision:deleted?2:1,
+  assets:deleted?[]:[{...item,id:'project-hero',globalAssetId:item.id,url:'/library/hero.png'}]});
 window.fetch=async(url,options)=>{
   const path=String(url);
   if(path==='/api/project-archives/inspect')return Response.json({
@@ -20,15 +22,27 @@ window.fetch=async(url,options)=>{
     return Response.json({project:{id:'copy',name:'Five Takes'},replaced:false});
   }
   if(path==='/api/project-overview')return Response.json({items:[{id:'b',assets:1,external:1,generations:0,sessions:1}]});
+  if(path==='/api/projects/b/assets/manager')return Response.json({
+    projects:[{id:'b',name:'Alpha',revision:2},{id:'c',name:'Other',revision:1},{id:'a',name:'Zulu',revision:1}],assets:[],
+  });
   if(path==='/api/projects/b/consolidate')return Response.json({copied:1});
-  if(path==='/api/shared-library')return Response.json({assets:master?[item]:[],warnings:[]});
-  if(path.endsWith('/production'))return Response.json({schemaVersion:1,revision:1,assets:deleted?[]:[{...item,id:'project-hero',url:'/library/hero.png'}]});
+  if(path==='/api/shared-library')return Response.json({
+    assets:master?[item]:[],warnings:[],memberships:{hero:deleted?[]:['fixture']},
+  });
+  if(path.endsWith('/production'))return Response.json(project());
+  if(path==='/api/projects/fixture/assets/transfer'){
+    const body=JSON.parse(String(options?.body));
+    if(options?.method!=='POST'||body.action!=='remove'||body.assetIds?.join(',')!=='project-hero'||body.revision!==1||body.targetProjectId)
+      throw Error('Incorrect project removal');
+    deleted=true;
+    return Response.json({project:project(),added:0,removed:1,alreadyPresent:0});
+  }
   if(path.endsWith('/assets/trash')){
     const body=JSON.parse(String(options?.body));
-    if(body.scope!=='both')throw Error('Trash did not default to project and Shared');
-    if(body.sharedAssetIds?.[0]==='hero')master=false;
-    if(body.assetIds?.[0]==='project-hero')deleted=true;
-    return Response.json({schemaVersion:1,revision:2,assets:deleted?[]:[{...item,id:'project-hero',url:'/library/hero.png'}],logs:[],changedLogIds:[],removedCount:Number(deleted),sharedRemovedCount:Number(!deleted)});
+    if(!deleted||body.scope!=='shared'||body.sharedAssetIds?.join(',')!=='hero'||body.revision!==2)
+      throw Error('Shared deletion must only delete unassigned media');
+    master=false;
+    return Response.json({...project(),logs:[],changedLogIds:[],removedCount:0,sharedRemovedCount:1});
   }
   if(new URL(path,window.location.href).pathname==='/api/reveal-file'){shows++;return Response.json({ok:true});}
   if(path==='/api/project-archives')return Response.json({items:stored?[archive]:[]});
@@ -44,7 +58,7 @@ const click=async(name:string,scope:ParentNode=host)=>{await wait(()=>button(nam
 const modal=async(name:string)=>{await wait(()=>document.querySelector('dialog[open]'),'Missing confirmation');await click(name,document.querySelector('dialog[open]')!);};
 (async()=>{
  root.render(<ProductionLibrary projectId="fixture" logs={[]} onHistoryChanged={()=>{}} onUse={()=>{}}/>);
- for(const tab of ['All projects','This project']){
+ for(const tab of ['This project','All projects']){
    await click(tab);
    await click(/Win/.test(navigator.platform)?'Show in Explorer':'Reveal in Finder');
    await click('Hide');await wait(()=>!button('Hide'),'Asset remained visible');
@@ -54,8 +68,13 @@ const modal=async(name:string)=>{await wait(()=>document.querySelector('dialog[o
      await click('Delete');await modal('Cancel');if(!master)throw Error('Cancel removed master');
      await click('Delete');await modal('Delete');await wait(()=>!master,'Delete master failed');
    }else{
-     host.querySelector<HTMLButtonElement>('[data-testid="library-remove-asset"]')!.click();
-     await modal('Delete');await wait(()=>deleted,'Delete project asset failed');
+     const remove=host.querySelector<HTMLButtonElement>('[data-testid="library-remove-asset"]')!;
+     remove.click();
+     await modal('Cancel');if(deleted||!master)throw Error('Cancel changed project membership');
+     remove.click();
+     await modal('Remove from project');
+     await wait(()=>deleted&&!host.querySelector('[data-testid="library-remove-asset"]'),'Project removal failed');
+     if(!master)throw Error('Project removal deleted the master');
    }
  }
  if(shows!==2)throw Error('Reveal did not call the server');
@@ -68,6 +87,13 @@ const modal=async(name:string)=>{await wait(()=>document.querySelector('dialog[o
  const noop=()=>{};
  root.render(<ProjectManager projects={projects} current="a" create={noop} open={noop} rename={noop} backup={noop} clear={noop} changed={async()=>{}} consolidated={async()=>{}}/>);
  await wait(()=>host.textContent?.includes('1 linked file'),'Missing project counts');
+ const manage=host.querySelector<HTMLButtonElement>('[data-testid="project-manage-assets"][data-project-id="b"]');
+ if(!manage)throw Error('Missing cross-project asset manager entry');
+ manage.click();
+ await wait(()=>host.querySelector<HTMLSelectElement>('[data-testid="manager-source"]')?.value==='b'&&
+   host.querySelector<HTMLSelectElement>('[data-testid="manager-target"]')?.value==='a','Project card did not open against the active project');
+ host.querySelector<HTMLButtonElement>('[data-testid="manager-close"]')!.click();
+ await wait(()=>!host.querySelector('[data-testid="asset-manager"]'),'Asset manager did not close');
  await click('Grid');
  await wait(()=>button('Grid')?.getAttribute('aria-pressed')==='true','Grid view unavailable');
  const sort=host.querySelector<HTMLSelectElement>('select[aria-label="Sort projects and archives"]')!;

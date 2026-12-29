@@ -32,12 +32,20 @@ export interface SharedAsset extends ProductionAsset {
   available: boolean;
   catalogOverride?: boolean;
 }
-export interface SharedLibrary {assets: SharedAsset[]; warnings: string[];}
+export interface SharedLibrary {
+  assets: SharedAsset[];
+  warnings: string[];
+  usageIncomplete?: boolean;
+  projects?: {id:string;name:string}[];
+  memberships?: Record<string,string[]>;
+}
 export interface ProductionLibrary {
   schemaVersion: 1;
   revision: number;
   assets: ProductionAsset[];
   studio?: ProductionStudio;
+  /** Outputs kept in history but explicitly moved out of this project bin. */
+  detachedOutputs?: {logId:string;url:string}[];
 }
 export interface ProductionScene {id: string; title: string; notes: string;}
 export const SHEET_KINDS=['character','location','object','style'] as const;
