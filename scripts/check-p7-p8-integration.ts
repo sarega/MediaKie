@@ -153,6 +153,10 @@ try {
     assert.equal(cached.audio.find(c=>c.assetId===cacheAsset.id)?.offset,4);
     assert(!cached.audio.some(c=>c.assetId==='mx'));
     assert(storyPlayback(data.studio!).audio.some(c=>c.assetId==='mx'));
+    const rehearsal=storyPlayback(data.studio!,data.assets,'radio');
+    assert(!rehearsal.audio.some(c=>c.assetId===cacheAsset.id),'Final cache cannot stand in for rehearsal dialogue');
+    assert.equal(rehearsal.audio.find(c=>c.assetId==='guide')?.offset,4);
+    assert(!storyPlayback(data.studio!).audio.some(c=>c.assetId==='guide'),'No persistent change to final mix');
 
     // 2. Test real HTTP Post Delivery (/sequence/post-delivery) on unflattened Story!
     // studio.sequence itself has 0 clips and 0 audio — server MUST flatten Story -> Act -> Scene 1 + Scene 2 (8s = 384,000 samples)!

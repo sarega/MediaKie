@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import { Aperture, ChevronLeft, ChevronRight, Film, PanelLeft, PanelRight, Plus, Redo2, Trash2, Undo2, X } from 'lucide-react';
 import { ui } from '../../i18n';
+import { ToggleSwitch } from '../../ui/ToggleSwitch';
 import { createLocalId } from '../../lib/localId';
 import type { ProductionAsset, ProductionShot, ProductionStudio } from '../../models/assets';
 import { frameToAudioSample, audioSampleToFrame, frameToSeconds, secondsToFrame } from '../../models/timebase';
@@ -182,6 +183,12 @@ export default function StoryWorkspace({projectId,studio:s,assets,sceneId,onScen
           {master&&<>
             <NumberField label={ui('Source start (s)')} value={b.master.startSample/48000} step={.001} max={master.metadata.duration||86400}
               done={v=>edit({...b,master:{...b.master,startSample:Math.round(v*48000)}})}/>
+            <div className="dw-row" data-testid="story-guide-only">
+              <span>{ui('Guide only')}</span><span className="dw-spacer"/>
+              <ToggleSwitch label={ui('Guide only')} checked={!!b.master.guide}
+                onChange={guide=>edit({...b,master:{...b.master,guide}})}/>
+            </div>
+            {b.master.guide&&<p className="dw-help">{ui('New animatics use this audio for rehearsal. The final mix excludes it.')}</p>}
             {available+.00001<frameToSeconds(total,b.fps)&&<p className="dw-warning">{ui('The master ends before the picture.')}</p>}
           </>}
           <div className="dw-heading"><h3>{ui('Beats')}</h3>

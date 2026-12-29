@@ -94,6 +94,7 @@ export function GuideDialog({s,k,studio,assets,view,full,rendering,send,thumb}:{
       <p>{ui('Creates a timeline in this project. Edit and export the clips on V1. Your previous timeline stays available.')}</p>
       {(master||issue)&&<div className="bar"><span>{ui('Master audio')} · {master?.asset.name}</span><span className="grow"/>
         <ToggleSwitch label={ui('Master audio')} checked={sound} onChange={setSound}/></div>}
+      {master?.board.master.guide&&sound&&<p className="guide-warn">{ui('New animatics use this audio for rehearsal. The final mix excludes it.')}</p>}
       {issue&&sound&&<p role="alert" className="guide-warn">{issue}</p>}
       {(['shooting','editing'] as const).map(target=>
         <button type="button" key={target} className="export" data-send={target} disabled={full||blocked||!!issue&&sound}

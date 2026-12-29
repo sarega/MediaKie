@@ -61,7 +61,7 @@ type Dependencies = {
   resolveFile:(url:string,id:string)=>string|null; lock:<T>(id:string,task:()=>Promise<T>)=>Promise<T>;
   reconcile:(id:string)=>Promise<ProductionLibrary>; write:(id:string,data:ProductionLibrary)=>Promise<void>;
 };
-type ExportJob = RangeMetrics & {guideCopy?:boolean;includeOriginal?:boolean;scopedPicture?:boolean;material?:'compound'|'audio'|'video'|'first'|'last';playhead?:number;transitionRanges?:RangeMetrics;audioReused?:boolean;hardware?:boolean;encoder?:string;profile?: 'standard'|'high'|'prores-lt';id:string; projectId:string; status:'rendering'|'completed'|'failed'|'canceled'; progress:number; stage?:string; error?:string; url?:string; assetId?:string; previewKey?:string; previewProtocol?:number; recipeSignature?:string; renderedDuration?:number; nativePreviewUrl?:string; previewDir?:string; createdAt?:number; lastUsedAt?:number; previewBytes?:number; clipDurations?:number[]; baseReused?:boolean;pictureReused?:boolean;proxyHits?:number; proxyMisses?:number; controller:AbortController; activeChild?:ChildProcess; activeChildren?:Set<ChildProcess>;};
+type ExportJob = RangeMetrics & {guideCopy?:boolean;guideAudio?:boolean;includeOriginal?:boolean;scopedPicture?:boolean;material?:'compound'|'audio'|'video'|'first'|'last';playhead?:number;transitionRanges?:RangeMetrics;audioReused?:boolean;hardware?:boolean;encoder?:string;profile?: 'standard'|'high'|'prores-lt';id:string; projectId:string; status:'rendering'|'completed'|'failed'|'canceled'; progress:number; stage?:string; error?:string; url?:string; assetId?:string; previewKey?:string; previewProtocol?:number; recipeSignature?:string; renderedDuration?:number; nativePreviewUrl?:string; previewDir?:string; createdAt?:number; lastUsedAt?:number; previewBytes?:number; clipDurations?:number[]; baseReused?:boolean;pictureReused?:boolean;proxyHits?:number; proxyMisses?:number; controller:AbortController; activeChild?:ChildProcess; activeChildren?:Set<ChildProcess>;};
 const publicJob = (job: ExportJob) => {
   const {controller:_c, previewDir:_p, activeChild:_a, activeChildren:_ac, ...rest} = job;
   return rest;
@@ -179,13 +179,13 @@ export function installProductionExport(app:Express,d:Dependencies) {
     }
     return file;
   };
-  const snapshot = async (id:string,revision:unknown,temporary:string,sequence?:unknown,prepare?:(studio:ProductionStudio,fingerprints:Record<string,string>)=>boolean|Promise<boolean>) => d.lock(id,async()=>{
+  const snapshot = async (id:string,revision:unknown,temporary:string,sequence?:unknown,prepare?:(studio:ProductionStudio,fingerprints:Record<string,string>)=>boolean|Promise<boolean>,guideAudio=false) => d.lock(id,async()=>{
     const data=await d.reconcile(id);
     if(revision!==data.revision)throw Object.assign(new Error('Project changed. Reload before exporting.'),{status:409});
     const original=sequence===undefined?data.studio:{...(data.studio||{brief:'',look:'',defaultReferenceAssetIds:[],scenes:[],shots:[]}),sequence} as ProductionStudio;
     if(!original)throw new Error('Save a sequence first');
     validateStudio(original,data.assets);
-    const studio={...original,sequence:sequence===undefined?storyPlayback(original):compSequence(original.sequence)};
+    const studio={...original,sequence:sequence===undefined?storyPlayback(original,undefined,guideAudio?'radio':'final'):compSequence(original.sequence)};
     if(studio.sequence!==original.sequence)validateStudio(studio,data.assets);
     if(crossesTakeCut(studio.sequence))throw new Error('Shorten the transition or move the take cut out of the transition before rendering.');
     if(!studio.sequence.clips.length&&!studio.sequence.audio.length&&!(studio.sequence.overlays?.length)&&!(studio.sequence.titles?.length))throw new Error('Add clips before exporting');
@@ -948,7 +948,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
         }else await fs.copyFile(mixed,destination,fs.constants.COPYFILE_EXCL);
         try {
           const id=`a_${randomUUID()}`;const url=d.libraryUrl(job.projectId,filename);
-          const manifestName=`sequence-${job.id}.json`;await fs.writeFile(path.join(d.libraryDir(job.projectId),manifestName),JSON.stringify({schemaVersion:1,createdAt:new Date().toISOString(),exportProfile:job.profile||'standard',...(job.guideCopy?{purpose:'guide'}:{}),studio,assets},null,2),{flag:'wx'});
+          const manifestName=`sequence-${job.id}.json`;await fs.writeFile(path.join(d.libraryDir(job.projectId),manifestName),JSON.stringify({schemaVersion:1,createdAt:new Date().toISOString(),exportProfile:job.profile||'standard',...(job.guideCopy?{purpose:'guide',includeGuideAudio:!!job.guideAudio}:{}),studio,assets},null,2),{flag:'wx'});
           await d.write(job.projectId,{...current,revision:current.revision+1,assets:[{id,name:`${job.guideCopy?'Animatic · Guide':'Sequence'} ${new Date().toLocaleString()}`,kind:'video',role:'video',source:'imported',tags:job.guideCopy?['sequence-export','animatic-guide']:['sequence-export'],url,createdAt:new Date().toISOString(),metadata:{mimeType:prores?'video/quicktime':'video/mp4',width:even(width),height:even(height),duration:Number(info.format.duration),bytes:(await fs.stat(destination)).size},sequenceManifestUrl:d.libraryUrl(job.projectId,manifestName)} as any,...current.assets]});
           job.url=url;job.assetId=id;
         }catch(e){await fs.unlink(destination).catch(()=>{});await fs.unlink(path.join(d.libraryDir(job.projectId),`sequence-${job.id}.json`)).catch(()=>{});throw e;}
@@ -1266,6 +1266,9 @@ export function installProductionExport(app:Express,d:Dependencies) {
   }));
   app.post(['/api/projects/:projectId/sequence/export','/api/projects/:projectId/sequence/preview'],route(async(req,res,id)=>{
     const isPreview=req.path.endsWith('/preview');
+    const guideCopy=!isPreview&&req.body?.guideCopy===true;
+    const guideAudio=guideCopy&&req.body?.includeGuideAudio===true;
+    if(!guideCopy&&req.body?.includeGuideAudio===true)throw new Error('Guide audio requires a guide export.');
     if(isPreview&&!req.body?.sequence)throw new Error('Preview requires a sequence');
     const profile=isPreview?'standard':req.body?.profile??'standard';
     if(profile!=='standard'&&profile!=='high'&&profile!=='prores-lt')throw new Error('Invalid export profile');
@@ -1300,9 +1303,9 @@ export function installProductionExport(app:Express,d:Dependencies) {
           await fs.rm(previewDir,{recursive:true,force:true});
         }
         if(active().length>=2||active().some(j=>j.projectId===id))throw Object.assign(new Error('A local render is already running. Wait or cancel it first.'),{status:409,retryAfter:2});
-        job={guideCopy:!isPreview&&req.body?.guideCopy===true,playhead:Number.isFinite(req.body?.playhead)?req.body.playhead:0,hardware:process.env.MEDIAKIE_DESKTOP==='1'&&!isPreview&&req.body?.hardware!==false,id:randomUUID(),projectId:id,status:'rendering',progress:0,stage:'Starting render…',profile,previewKey,previewProtocol:isPreview?sequencePreviewProtocol:undefined,recipeSignature:isPreview?previewRecipeSignature(studio.sequence):undefined,createdAt:Date.now(),controller:new AbortController(),activeChildren:new Set()};
+        job={guideCopy,guideAudio,playhead:Number.isFinite(req.body?.playhead)?req.body.playhead:0,hardware:process.env.MEDIAKIE_DESKTOP==='1'&&!isPreview&&req.body?.hardware!==false,id:randomUUID(),projectId:id,status:'rendering',progress:0,stage:'Starting render…',profile,previewKey,previewProtocol:isPreview?sequencePreviewProtocol:undefined,recipeSignature:isPreview?previewRecipeSignature(studio.sequence):undefined,createdAt:Date.now(),controller:new AbortController(),activeChildren:new Set()};
         jobs.set(job.id,job);return true;
-      });
+      },guideAudio);
       if(cached){cached.lastUsedAt=Date.now();res.json(publicJob(cached));await fs.rm(temporary,{recursive:true,force:true});return;}
       if(!job||shuttingDown)throw new Error('Render service is stopping');
       if(jobs.size>100)for(const [key,value] of jobs){if(jobs.size<=100)break;if(value.status!=='rendering'){jobs.delete(key);previewExtractors.delete(key);if(value.previewDir)await fs.rm(value.previewDir,{recursive:true,force:true});}}

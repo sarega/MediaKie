@@ -169,6 +169,7 @@ export function appendAnimatic(
     // One continuous, sample-accurate cue. Picture edits never slice it.
     const audio=asCue({id:createLocalId(),track:1,assetId:asset.id,offset:0,
       start:start/48000,end:end/48000,volume:1,muted:false},asset,'Dialogue');
+    if(master.board.master.guide)audio.cue.guide=true;
     sequence.audio=[audio];
     sequence.audioTrackCount=2;
     sequence.trackStates={A2:{label:'Master · Dialogue',department:'Dialogue'}};

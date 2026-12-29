@@ -1,4 +1,7 @@
 {
+  "New animatics use this audio for rehearsal. The final mix excludes it.": "ไทม์ไลน์ใหม่จะใช้เสียงนี้สำหรับซ้อมเท่านั้น มิกซ์สุดท้ายจะตัดเสียงนี้ออก",
+  "Include rehearsal audio in this guide copy": "ใส่เสียงซ้อมในไฟล์ไกด์ครั้งนี้",
+  "Guide audio requires a guide export.": "ใส่เสียงซ้อมได้เฉพาะเมื่อส่งออกฉบับไกด์",
   "Original clip": "คลิปต้นฉบับ",
   "Draft from timeline": "ร่างจากไทม์ไลน์",
   "Start a draft for your timeline reference": "เริ่มร่างเพื่อแนบช่วงจากไทม์ไลน์",

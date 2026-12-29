@@ -22,7 +22,7 @@ export type SceneBoard = {
   beats: Beat[];
   links: Relation[];
   cameras: Placement[];
-  master?: { assetId: string; startSample: number };
+  master?: { assetId: string; startSample: number; guide?: boolean };
 };
 export type StoryBoard = {
   version: 1;
@@ -171,7 +171,8 @@ export function validateBoard(s: ProductionStudio, assets: ProductionAsset[]) {
   for (const b of doc.scenes) {
     check(s.scenes.some(c=>c.id===b.sceneId)&&SUPPORTED_FPS.includes(b.fps)&&['A','B'].includes(b.active));
     const shots=new Set(s.shots.filter(shot=>shot.sceneId===b.sceneId).map(shot=>shot.id));
-    if (b.master!==undefined) check(media.get(b.master?.assetId)==='audio'&&integer(b.master.startSample));
+    if (b.master!==undefined) check(media.get(b.master?.assetId)==='audio'&&integer(b.master.startSample)&&
+      (b.master.guide===undefined||typeof b.master.guide==='boolean'));
     for (const cut of [b.cuts.A,b.cuts.B]) {
       check(list(cut,1000)&&unique(cut.map(p=>p.shotId)));
       for (const p of cut) check(shots.has(p.shotId)&&integer(p.frames,2,secondsToFrame(300,b.fps))&&

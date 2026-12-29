@@ -512,7 +512,7 @@ export function flattenHierarchy(
   studio: ProductionStudio,
   rootSequenceId: string,
   targetFps?: SequenceFps,
-  projection?: { caches?: ProductionAsset[] },
+  projection?: { caches?: ProductionAsset[]; monitor?:'final'|'radio' },
 ): FlattenedHierarchyResult {
   const root = getSequenceById(studio, rootSequenceId);
   if (!root) throw new StoryError('not-found', `Root sequence "${rootSequenceId}" not found.`);
@@ -540,7 +540,7 @@ export function flattenHierarchy(
 
     const entry = getSequenceById(studio, seqId);
     if (!entry) throw new StoryError('not-found', `Referenced sequence "${seqId}" not found.`);
-    const seq = projection ? compSequence(entry.sequence) : entry.sequence;
+    const seq = projection ? compSequence(entry.sequence,projection.monitor) : entry.sequence;
     const nested = trail.length > 0;
     const prefix = trail.map(t=>t.placementId).join('/');
     const key = (id:string) => nested ? 'flat_'+stableHash(JSON.stringify([prefix,id])) : id;
@@ -906,8 +906,10 @@ export function validateStoryGraph(studio: ProductionStudio, assets: ProductionA
 
 // Keep edit data and the disposable playback/export projection separate.
 // Final exports always resolve the source clips, never compressed preview media.
-export function storyPlayback(studio:ProductionStudio, caches?:ProductionAsset[]) {
+export function storyPlayback(studio:ProductionStudio, caches?:ProductionAsset[], monitor:'final'|'radio'='final') {
   const id = sequenceIdentity(studio).id;
-  if (!studio.story?.placements.some(p=>p.parentSequenceId===id)) return compSequence(studio.sequence);
-  return flattenHierarchy(studio,id,undefined,{caches}).sequence;
+  if (!studio.story?.placements.some(p=>p.parentSequenceId===id)) return compSequence(studio.sequence,monitor);
+  // A final-picture cache may omit temporary dialogue. Rebuild a rehearsal
+  // from its own cues without changing any of the director's saved flags.
+  return flattenHierarchy(studio,id,undefined,{caches:monitor==='final'?caches:undefined,monitor}).sequence;
 }

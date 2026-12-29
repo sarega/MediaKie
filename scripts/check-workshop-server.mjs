@@ -1,4 +1,5 @@
-import {checkWorkshopMedia} from './check-workshop-media.mjs';
+import {asCue} from '../src/models/sessionCommands.ts';
+import {checkWorkshopMedia,uploadSource} from './check-workshop-media.mjs';
 import assert from 'node:assert/strict';
 import { cp, mkdtemp, rm, readdir, writeFile } from 'node:fs/promises';
 import { spawn, execFileSync } from 'node:child_process';
@@ -267,6 +268,46 @@ async function check() {
     (await readdir(dir)).filter((x) => x.startsWith('camera-lab-')),
     [],
   );
+  // Confirm the rendered media itself, not just the guide flag in the form.
+  const readCopy=async()=>await(await fetch(host+transferred+'/production')).json();
+  const sound=join(dir,'rehearsal.wav');
+  execFileSync(process.env.FFMPEG_PATH||'ffmpeg',['-v','error','-f','lavfi','-i','sine=f=515:d=1:r=48000','-ac','2',sound]);
+  const audioId=await uploadSource(host+transferred,sound,'audio/wav');
+  const src=await readCopy();
+  const line=asCue({id:'rehearsal',assetId:audioId,track:0,muted:false,volume:1,start:0,end:.4,offset:0},
+    src.assets.find(a=>a.id===audioId),'Dialogue');
+  line.cue.guide=true;
+  src.studio.sequence.audio=[line];
+  const mark=await post(transferred+'/studio',{revision:src.revision,studio:src.studio},200,'PUT');
+  await post(transferred+'/sequence/export',{revision:mark.revision,includeGuideAudio:true},400);
+  for(const [purpose,include] of [['guide',true],['final',false],['guide',false]]){
+    const revision=(await readCopy()).revision;
+    const job=await post(transferred+'/sequence/export',{revision,guideCopy:purpose==='guide',includeGuideAudio:include},202);
+    let state;
+    for(let i=0;i<300;i++){
+      state=await(await fetch(host+transferred+'/sequence/export/'+job.id)).json();
+      if(state.status!=='rendering')break;
+      await new Promise(done=>setTimeout(done,100));
+    }
+    assert.equal(state.status,'completed',JSON.stringify(state).slice(0,350));
+    const saved=await readCopy();
+    assert.deepEqual(saved.studio.sequence.audio,[line]);
+    const asset=saved.assets.find(a=>a.url===state.url);
+    const manifest=await(await fetch(host+asset.sequenceManifestUrl)).json();
+    assert.equal(manifest.purpose==='guide',purpose==='guide');
+    assert.equal(!!manifest.includeGuideAudio,include);
+    const file=join(dir,purpose+'-'+include+'.mp4');
+    await writeFile(file,Buffer.from(await(await fetch(host+state.url)).arrayBuffer()));
+    const stream=execFileSync(process.env.FFPROBE_PATH||'ffprobe',['-v','error','-select_streams','a',
+      '-show_entries','stream=codec_type','-of','csv=p=0',file]).toString().trim();
+    let peak=0;
+    if(stream){
+      const raw=execFileSync(process.env.FFMPEG_PATH||'ffmpeg',['-v','error','-i',file,'-vn','-f','s16le','-']);
+      for(let i=0;i<raw.length;i+=2)peak=Math.max(peak,Math.abs(raw.readInt16LE(i)));
+    }
+    assert.ok(include?peak>500:peak===0,'unexpected rehearsal mix peak '+peak);
+    console.log('Guide cue · '+purpose+' · include '+include+' · decoded peak '+peak);
+  }
   console.log(
     'Workshop server passed · cancellation, conflict, 4 clips, 15 assets, 2 timelines, 29.97 fps, portrait, first/last reference frames, downloads, portable archive and frame-checked timeline export.',
   );

@@ -205,9 +205,9 @@ export function cameraParts(c:SequenceClip,offset:number,window?:SoundSlot){
       fadeIn:from>0?undefined:timed.fadeIn,fadeOut:end<timed.end?undefined:timed.fadeOut}];
   });
 }
-export function compSequence(input: ProductionSequence): ProductionSequence {
+export function compSequence(input: ProductionSequence, monitor:'final'|'radio'='final'): ProductionSequence {
   const windows=editedSound(input);
-  let q = projectSession(input,'final',windows);
+  let q = projectSession(input,monitor,windows);
   // Explicit audio choices resolve independently of the active picture Comp.
   if(windows.size||q.clips.some(c=>c.cameraAudio)||q.overlays?.some(c=>c.cameraAudio)){
     const audio=q.audio.slice();

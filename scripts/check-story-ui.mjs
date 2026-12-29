@@ -432,6 +432,10 @@ export async function checkStoryUI(host,api,projectId,dir){
   await until(get(test('retime-camera-copy')));
   await save();
   await snap('story-roll');
+  // Keep the sample audible in Editing. In a test run, mark the retimed
+  // master for rehearsal only and verify the independent export choice.
+  const temporary=!process.env.STORY_SAMPLE;
+  if(temporary)await click(test('story-guide-only')+' [role=switch]');
   await click(test('retime-camera-copy'));
   await until(get('[data-set-ready=true]'));
   const copied=await save();
@@ -449,6 +453,36 @@ export async function checkStoryUI(host,api,projectId,dir){
   const secondPcm=await pcm(moved);
   assert.ok(audio.subarray(288000*4,384000*4).equals(secondPcm.subarray(288000*4,384000*4)));
   assert.ok(audio.equals(secondPcm),'a visual roll must not shift, split, filter or retrigger dialogue');
-  if(process.env.STORY_SAMPLE)await transferSample('Mali-Cut-156');
+  assert.equal(cut.audio[0].cue.guide,temporary);
+  assert.equal(retained.sequence.audio[0].cue.guide,false);
+  if(temporary){
+    const mix=test('guide-mix')+' [role=switch]';
+    for(let pass=0;pass<2;pass++){
+      await click('[data-ui-role=export-video]');
+      await until(exportBtn+'&&!'+exportBtn+'.disabled');await run(exportBtn+'.click()');
+      await until(get(mix));
+      assert.equal(await run(get(mix)+'.getAttribute("aria-checked")'),'false');
+      await click(mix);
+      assert.equal(await run(get(mix)+'.getAttribute("aria-checked")'),'true');
+      if(!pass){
+        await snap('guide-audio');
+        await click(test('guide-export-check')+' button:first-child');
+      }else{
+        await click('[data-export-guide=true]');
+        for(let i=0;i<240;i++){
+          const next=(await read()).assets.find(a=>a.id!==final.id&&a.tags.includes('animatic-guide'));
+          if(next){
+            const proof=await(await fetch(host+next.sequenceManifestUrl)).json();
+            assert.equal(proof.includeGuideAudio,true);
+            break;
+          }
+          if(i===239)throw Error('No guide mix exported');
+          await wait(500);
+        }
+        assert.equal((await read()).studio.sequence.audio[0].cue.guide,true);
+      }
+    }
+    console.log('Guide mix UI passed · board choice, no effect on first cut, cancel resets the mix, exported guide only.');
+  }else await transferSample('Mali-Cut-156');
   console.log('Roll passed · actual second animatic, B/C 168 → 156, retimed camera copy, original timeline retained, identical 480,000 stereo sample frames including [288000,384000).');
 }

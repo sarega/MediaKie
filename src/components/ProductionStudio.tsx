@@ -452,27 +452,29 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
     },1500);
     return()=>clearTimeout(timer);
   },[editOnly,workshopPage,dirty,studio,data?.revision,error,busy]);
-  const [guidePrompt,setGuidePrompt]=useState<{profile:string;report:ReturnType<typeof exportGuideReport>;source:StudioData}|null>(null);
-  const [lowResPrompt,setLowResPrompt]=useState<{delivery:boolean;profile:string;items:LowResClipEntry[];guideCopy?:boolean}|null>(null);
+  type GuideChoice={source:StudioData;copy:boolean;includeAudio:boolean};
+  const [guidePrompt,setGuidePrompt]=useState<{profile:string;report:ReturnType<typeof exportGuideReport>;source:StudioData;includeAudio:boolean}|null>(null);
+  const [lowResPrompt,setLowResPrompt]=useState<{delivery:boolean;profile:string;items:LowResClipEntry[];review?:GuideChoice}|null>(null);
   const [externalSelection,setExternalSelection]=useState<{ids:string[];nonce:number}|null>(null);
-  const exportSequence = async (delivery=false,profile='standard',force=false,guideCopy?:boolean) => {
+  const exportSequence = async (delivery=false,profile='standard',force=false,review?:GuideChoice) => {
     closeExportMenu();
-    if(!delivery&&guideCopy===undefined) {
+    if(review?.source!==latestStudio.current)review=undefined;
+    if(!delivery&&!review) {
       const report=exportGuideReport(studio);
       if(report.rows.length||report.voices){
-        setGuidePrompt({profile,report,source:studio});
+        setGuidePrompt({profile,report,source:studio,includeAudio:false});
         return;
       }
     }
     if(!force&&!delivery){
       const lowRes=findLowResolutionClips(storyPlayback(studio),assets);
       if(lowRes.length>0){
-        setLowResPrompt({delivery,profile,items:lowRes,guideCopy});
+        setLowResPrompt({delivery,profile,items:lowRes,review});
         return;
       }
     }
     const saved=await save();
-    const response=await fetch(base+(delivery?'/sequence/delivery':'/sequence/export'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:saved.revision,profile,...(!delivery?{hardware,guideCopy}:{})})});
+    const response=await fetch(base+(delivery?'/sequence/delivery':'/sequence/export'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:saved.revision,profile,...(!delivery?{hardware,guideCopy:review?.copy,includeGuideAudio:!!(review?.copy&&review.includeAudio)}:{})})});
     if(!response.ok){const body=await response.json();throw new Error(body.error||'Export failed');}
     if(delivery){const blob=await response.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='production-delivery.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);setStatus('Delivery ZIP downloaded');}
     else {
@@ -1066,13 +1068,20 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
             {guidePrompt.report.rows.map((row,i)=><li key={i}>{row.name} · {row.frame} f · {ui(row.reason)}</li>)}
           </ul>
         </>}
-        {!!guidePrompt.report.voices&&<p>{ui('{0} guide audio cues are excluded from the final mix.',guidePrompt.report.voices)}</p>}
+        {!!guidePrompt.report.voices&&<>
+          <p>{ui('{0} guide audio cues are excluded from the final mix.',guidePrompt.report.voices)}</p>
+          <div className="flex items-center justify-between gap-3" data-testid="guide-mix">
+            <span>{ui('Include rehearsal audio in this guide copy')}</span>
+            <ToggleSwitch label={ui('Include rehearsal audio in this guide copy')} checked={guidePrompt.includeAudio}
+              onChange={includeAudio=>setGuidePrompt({...guidePrompt,includeAudio})}/>
+          </div>
+        </>}
         <div className="flex flex-wrap gap-2">
           <button type="button" autoFocus className={button} onClick={()=>setGuidePrompt(null)}>{ui('Cancel')}</button>
           <button type="button" className={button} onClick={()=>{const row=guidePrompt.report.rows[0];setGuidePrompt(null);
             if(row)change(switchSequence(studio,row.id));showProduction(row?.clipId);}}>{ui('Review in Production')}</button>
           {([true,false] as const).map(copy=><button type="button" className={button} key={String(copy)} data-export-guide={String(copy)}
-            onClick={()=>{const p=guidePrompt;setGuidePrompt(null);void act(()=>exportSequence(false,p.profile,false,p.source===latestStudio.current?copy:undefined));}}>
+            onClick={()=>{const p=guidePrompt;setGuidePrompt(null);void act(()=>exportSequence(false,p.profile,false,{source:p.source,copy,includeAudio:copy&&p.includeAudio}));}}>
             {copy?ui('Export as guide'):ui('Reviewed · export picture')}</button>)}
         </div>
       </div>
@@ -1098,7 +1107,7 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
           <button type="button" onClick={()=>setLowResPrompt(null)} className="rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 font-medium text-neutral-300 hover:bg-neutral-700 hover:text-white">
             {ui('Cancel')}
           </button>
-          <button type="button" data-testid="export-keep-original-btn" onClick={()=>{const req=lowResPrompt;setLowResPrompt(null);void act(()=>exportSequence(req.delivery,req.profile,true,req.guideCopy));}} className="rounded-lg border border-neutral-600 bg-neutral-800 px-3 py-1.5 font-medium text-neutral-100 hover:bg-neutral-700">
+          <button type="button" data-testid="export-keep-original-btn" onClick={()=>{const req=lowResPrompt;setLowResPrompt(null);void act(()=>exportSequence(req.delivery,req.profile,true,req.review));}} className="rounded-lg border border-neutral-600 bg-neutral-800 px-3 py-1.5 font-medium text-neutral-100 hover:bg-neutral-700">
             {ui('Export Anyway')}
           </button>
           <button type="button" data-testid="export-select-upscale-btn" onClick={()=>{const ids=lowResPrompt.items.map(i=>i.clipId);setLowResPrompt(null);setTab('Edit');setExternalSelection({ids,nonce:Date.now()});}} className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-500">
