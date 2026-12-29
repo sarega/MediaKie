@@ -14,8 +14,6 @@ import {fpsExact,frameToTimecode} from '../../models/timebase';
 import {bake} from './camera';
 import {roleLabel} from './designLabels';
 import GuideComparison from './GuideComparison';
-import './draftWorkshop.css';
-import './guideProduction.css';
 
 type Props={studio:ProductionStudio;assets:ProductionAsset[];clipId?:string;choose:(v?:string)=>void;
   status:string;projectId:string;revision:number;views:React.ReactNode;rendering:boolean;disabledIds:string[];

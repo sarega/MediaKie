@@ -37,7 +37,9 @@
 .sb-strip {display:flex; gap:5px; overflow:auto; padding:3px; scroll-snap-type:x proximity;}
 .story-workspace .sb-strip button {scroll-snap-align:start; flex:1 0 0; display:grid; grid-template-columns:1fr; gap:3px; min-width:96px; text-align:left; padding:7px 10px; cursor:grab;}
 .sb-strip button > * {min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
-.sb-strip img {height:36px; width:100%; object-fit:cover; border-radius:4px;}
+.sb-contact {display:block; height:clamp(44px,7vh,76px); position:relative; background:#0a1014; border-radius:4px;}
+.sb-contact img {height:100%; width:100%; object-fit:contain;}
+.sb-contact em {position:absolute; left:3px; bottom:3px; padding:0 4px; background:#0b141ac9; color:#d8faf1; border-radius:3px; font-style:normal; font-size:10px;}
 .sb-num {font-size:23px; font-weight:550; color:#89b6b8; line-height:36px;}
 .sb-notice,.sb-warn {color:#ffc786;}
 .sb-notice {display:flex; gap:8px; align-items:center; justify-content:space-between; background:#33291e; border:1px solid #675336; border-radius:8px; padding:8px;}

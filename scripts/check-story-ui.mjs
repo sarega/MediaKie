@@ -92,6 +92,8 @@ export async function checkStoryUI(host,api,projectId,dir){
   await click('[data-story-panel="2"]');
   await set(test('design-compare'),second.id);
   await until(all('[data-dependency]')+'.length===2');
+  await until(all(test('panel-camera'))+'.length===3');
+  assert.equal(await run('new Set('+all('.sb-contact img')+'.map(p=>p.src)).size'),3,'each shot shows its own camera view');
   await snap('story-versions');
   await assertFit('html,.dw-head,.sb-body,.sb-center,.sb-side');
   await click('[data-impact=position]');

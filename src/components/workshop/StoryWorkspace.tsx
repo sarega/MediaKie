@@ -1,4 +1,4 @@
-import React, {useRef, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import { Aperture, ChevronLeft, ChevronRight, Film, PanelLeft, PanelRight, Plus, Redo2, Trash2, Undo2, X } from 'lucide-react';
 import { ui } from '../../i18n';
 import { createLocalId } from '../../lib/localId';
@@ -12,6 +12,7 @@ import {
 import { blockBoard, bindCamera, matchesBoard, sceneForBoard } from '../../models/storyCamera';
 import { type CameraScene, MAX_WORKSHOP_SCENES } from '../../models/cameraLab';
 import rehearsal from '../../../docs/virtual-production/v3/mali-cinema.previs.json';
+import { useStoryPictures } from './useStoryPictures';
 import { StoryMonitor } from './StoryMonitor';
 import { StoryContinuity } from './StoryContinuity';
 import { versionLabel } from './designLabels';
@@ -67,6 +68,14 @@ export default function StoryWorkspace({projectId,studio:s,assets,sceneId,onScen
   const total=totalFrames(cut), frame=Math.max(0,Math.min(playhead,total-1));
   const index=rows.findIndex(p=>frame<p.end), panel=rows[index], shot=shots.find(p=>p.id===panel?.shotId);
   const camera=sceneForBoard(s,b), binding=b.cameras.find(c=>c.shotId===shot?.id);
+  const pictures=useStoryPictures(projectId,s,b,assets);
+  const strip=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    const el=strip.current,card=el?.children[index];
+    if(!card)return;
+    const bounds=el.getBoundingClientRect(),shot=card.getBoundingClientRect();
+    if(shot.left<bounds.left||shot.right>bounds.right)el.scrollLeft+=shot.left-bounds.left-(el.clientWidth-shot.width)/2;
+  },[index,b.active,b.sceneId]);
   const other=b.active==='A'?'B':'A';
   const linked=camera&&matchesBoard(camera,b);
   const approvals=[...designApprovals(s.development).values()].filter(r=>r.item.kind==='prop'&&!withdrawn(s,r.approval.id));
@@ -199,15 +208,19 @@ export default function StoryWorkspace({projectId,studio:s,assets,sceneId,onScen
         {camera&&!linked&&<div className="sb-notice">{ui('Camera timing or order differs. Keep the original or create a retimed copy.')}
           <button type="button" data-testid="retime-camera-copy" onClick={()=>safe(()=>open3D(true))}>{ui('Copy for cut {0}',b.active)}</button></div>}
         <React.Fragment key={b.sceneId}><StoryMonitor projectId={projectId} b={b} studio={s} assets={assets} shot={shot} panel={panel} frame={frame} seek={seek} transport={transport}/></React.Fragment>
-        <div className="sb-strip">
+        <div className="sb-strip" ref={strip}>
           {rows.map((row,i)=>{
             const p=shots.find(v=>v.id===row.shotId);
             const a=assets.find(a=>a.id===(row.stillId||p.storyboardAssetId||shotDesigns(s,p)[0]?.approval.assetId));
+            const cameraCard=!row.draftId&&!row.stillId&&!p.storyboardAssetId&&pictures.get('camera/'+p.id);
+            const picture=row.draftId?pictures.get('draft/'+row.draftId):cameraCard||(a&&localImage(a)?a.url:undefined);
             return <button type="button" key={p.id} data-story-panel={i} aria-pressed={i===index}
               style={{flexGrow:row.frames}} draggable onDragStart={e=>{begin(i);e.dataTransfer.setData('text/plain',p.id);}} onDragOver={e=>e.preventDefault()}
               onDrop={e=>{e.preventDefault();if(drag!=null)move(drag,i);begin(undefined);}} onDragEnd={()=>begin(undefined)}
               onClick={()=>jump(row.first)}>
-              {a&&localImage(a)&&!row.draftId?<img alt="" src={a.url}/>:<span className="sb-num">{String(i+1).padStart(2,'0')}</span>}
+              {picture?<span className="sb-contact"><img alt="" draggable={false} src={picture}/>
+                {cameraCard&&<em data-testid="panel-camera">{ui('3D')}</em>}{row.draftId&&<em>{ui('Draft')}</em>}</span>
+                :<span className="sb-num">{String(i+1).padStart(2,'0')}</span>}
               <span>{p.title}</span><small>{row.first}–{row.end-1} · {row.frames}</small>
             </button>;
           })}

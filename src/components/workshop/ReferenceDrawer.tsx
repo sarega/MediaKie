@@ -7,7 +7,6 @@ import {linkAllowed,MAX_EXCERPT,MAX_REFERENCES,sourceRoles,validReferences,type 
 import type {ProductionAsset,ProductionSequence} from '../../models/assets';
 import {SavedRange,SourceMedia} from './SourceMedia';
 import {capturedSpan,type Capture} from './sourceCapture';
-import './referenceDrawer.css';
 
 type Page='media'|'document'|'link';
 type Props={
