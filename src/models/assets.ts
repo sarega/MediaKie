@@ -34,6 +34,7 @@ export interface SharedAsset extends ProductionAsset {
 export interface SharedLibrary {
   assets: SharedAsset[];
   warnings: string[];
+  usageIncomplete?: boolean;
   projects?: {id:string;name:string}[];
   memberships?: Record<string,string[]>;
 }

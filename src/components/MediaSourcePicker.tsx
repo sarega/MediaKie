@@ -13,6 +13,7 @@ import {resolveModel} from '../models/registry';
 const button = 'rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-sm hover:bg-neutral-800 disabled:opacity-40';
 const dialogStyle = 'fixed inset-0 m-auto flex max-h-[90dvh] w-[calc(100%-24px)] max-w-3xl flex-col overflow-hidden rounded-xl border border-neutral-700 bg-neutral-950 p-4 text-neutral-100 shadow-2xl backdrop:bg-black/80';
 export type VideoFrameSource = {url: string; time: number};
+type PickerSource = {id?:string; url:string};
 
 type PickerProps = {
   projectId: string | null; title: string; kind?: AssetKind|'timeline'; initialVideo?: VideoFrameSource;
@@ -42,15 +43,23 @@ function MediaPicker({projectId, title, kind = 'image', initialVideo, onChoose, 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
-  const [selected, setSelected] = useState<string[]>([]);
-  const toggle = (url:string) => {
+  // A captured PNG has its own data URL. Its source clip determines which library it belongs to.
+  const [selection, setSelection] = useState<{url:string;source:PickerSource}[]>([]);
+  const selected=selection.map(entry=>entry.url);
+  const retainVisible=(visible:ProductionAsset[])=>{
+    const urlsById=new Map(visible.map(asset=>[asset.id,asset.url]));
+    setSelection(current=>current.filter(({source})=>source.id
+      ? urlsById.get(source.id)===source.url
+      : visible.some(asset=>asset.url===source.url)));
+  };
+  const toggle = (url:string,source:PickerSource) => {
     if (excludedUrls.includes(url)) return;
-    if (selected.includes(url)) {setSelected(current=>current.filter(v=>v!==url));return;}
+    if (selected.includes(url)) {setSelection(current=>current.filter(entry=>entry.url!==url));return;}
     if (selected.length>=maxSelection) {setError(ui('Reference limit reached. Deselect an item or add the selected files.'));return;}
     setError('');
-    setSelected(current=>[...current,url]);
+    setSelection(current=>[...current,{url,source}]);
   };
-  const [clip, setClip] = useState(kind === 'image' ? initialVideo : undefined);
+  const [clip, setClip] = useState<(VideoFrameSource & PickerSource) | undefined>(kind === 'image' ? initialVideo : undefined);
   const [time, setTime] = useState(initialVideo?.time || 0);
   const [duration, setDuration] = useState(0);
   const [ready, setReady] = useState(false);
@@ -83,14 +92,13 @@ function MediaPicker({projectId, title, kind = 'image', initialVideo, onChoose, 
       if(controller.signal.aborted)return;
       setAssets(local);
       setShared(others);
-      const visible=new Set([...local,...others].map(a=>a.url));
-      setSelected(current=>current.filter(url=>url.startsWith('data:')||visible.has(url)));
+      retainVisible([...local,...others]);
     };
     load().catch(error=>{
       if(controller.signal.aborted)return;
       setAssets([]);
       setShared([]);
-      setSelected([]);
+      setSelection([]);
       setError(error.message);
     }).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
     return () => controller.abort();
@@ -99,8 +107,7 @@ function MediaPicker({projectId, title, kind = 'image', initialVideo, onChoose, 
     if(next===scope||attaching)return;
     setPreviewId('');
     if(next==='project'){
-      const localUrls=new Set(assets.map(a=>a.url));
-      setSelected(current=>current.filter(url=>localUrls.has(url)));
+      retainVisible(assets);
       setShared([]);
     }
     setScope(next);
@@ -137,9 +144,9 @@ function MediaPicker({projectId, title, kind = 'image', initialVideo, onChoose, 
     if(kind==='timeline'){onChoose(asset.url,asset);return;}
     if(frame(asset)){
       setPreviewId('');setReady(false);setSeeking(false);setTime(time);setDuration(0);setError('');
-      setClip({url:asset.url,time});
+      setClip({id:asset.id,url:asset.url,time});
     }else if(multiple){
-      toggle(asset.url);
+      toggle(asset.url,asset);
     }else void chooseUrls([asset.url]);
   };
   const actionText=(asset:ProductionAsset)=>kind==='timeline'?'Add to timeline':frame(asset)?'Pick a video frame':multiple?
@@ -154,7 +161,7 @@ function MediaPicker({projectId, title, kind = 'image', initialVideo, onChoose, 
   };
   const capture = () => {
     const source = video.current;
-    if (!source || source.seeking || source.readyState < 2) return;
+    if (!clip || !source || source.seeking || source.readyState < 2) return;
     source.pause();
     try {
       const canvas = document.createElement('canvas');
@@ -163,7 +170,7 @@ function MediaPicker({projectId, title, kind = 'image', initialVideo, onChoose, 
       if (!context || !canvas.width || !canvas.height) throw new Error('This video frame is not ready. Try another position.');
       context.drawImage(source, 0, 0);
       const url=canvas.toDataURL('image/png');
-      if(multiple){toggle(url);setClip(undefined);}else onChoose(url);
+      if(multiple){toggle(url,clip);setClip(undefined);}else onChoose(url);
     } catch {setError(ui('Unable to read this frame. For remote videos, download and import the clip into Library first.'));}
   };
   return <dialog ref={dialog} className="fixed inset-0 m-auto flex h-[92dvh] w-[96vw] max-w-[1380px] flex-col overflow-hidden rounded-2xl border border-neutral-700 bg-neutral-950 p-3 text-neutral-100 shadow-2xl backdrop:bg-black/80 sm:p-5" aria-modal="true" aria-label={title} onCancel={e => {e.preventDefault(); onClose();}}>
@@ -236,7 +243,7 @@ function MediaPicker({projectId, title, kind = 'image', initialVideo, onChoose, 
     </>}
     {multiple && <div className="mt-3 flex shrink-0 flex-wrap items-center gap-2 border-t border-neutral-800 pt-3">
       <span className="text-sm text-neutral-300">{selected.length} {ui('selected')}{Number.isFinite(maxSelection)?' / '+maxSelection+' ' + ui('available'):''}</span>
-      <button className={button} onClick={()=>setSelected([])} disabled={!selected.length}>{ui('Clear selection')}</button>
+      <button className={button} onClick={()=>setSelection([])} disabled={!selected.length}>{ui('Clear selection')}</button>
       <button className={button+' ml-auto border-violet-500 text-violet-200'} disabled={!selected.length||attaching||loading} onClick={()=>void chooseUrls(selected)}>{ui('Add')} {selected.length} {ui('selected')}</button>
     </div>}
   </dialog>;

@@ -1,8 +1,26 @@
 import {sortAssets} from '../src/models/librarySort';
+import {constants,createReadStream} from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import type {ProductionAsset,SharedAsset} from '../src/models/assets';
+
+const conflict=(message:string)=>Object.assign(new Error(message),{status:409});
+async function digest(file:string){
+  const hash=createHash('sha256');
+  for await(const chunk of createReadStream(file))hash.update(chunk);
+  return hash.digest('hex');
+}
+
+// Older shared links may be independent copies. Only regular files pointing
+// to the same inode or with the same contents are safe to reuse.
+export async function verifySame(first:string,second:string){
+  const [a,b]=await Promise.all([fs.lstat(first,{bigint:true}),fs.lstat(second,{bigint:true})]);
+  if(!a.isFile()||!b.isFile())throw conflict('Media unavailable');
+  if(a.ino!==0n && a.dev===b.dev && a.ino===b.ino)return;
+  if(a.size!==b.size || await digest(first)!==await digest(second))
+    throw conflict('Media has changed outside the project. Export the changed file before continuing.');
+}
 
 // A durable master catalog; project libraries are bins with independent links.
 // Keep originals even if a project clears its history. Media is immutable.
@@ -36,14 +54,22 @@ export function createSharedLibrary(dir:string,resolve:(url:string,projectId:str
     const name=asset.url.slice('/shared-library/'.length);
     return name.startsWith(asset.id+'.')&&name===path.basename(name)?path.join(mediaDir,name):null;
   };
-  const link=async(from:string,to:string)=>{
+  // Return true only if this call created the media path. Recovery must never
+  // unlink pre-existing media, even when writing the new index fails.
+  const link=async(from:string,to:string,allowCopy=true)=>{
     const source=await fs.lstat(from);
-    if(!source.isFile()||source.isSymbolicLink())throw new Error('Expected regular media file');
-    try{await fs.link(from,to);}catch(e:any){
-      if(e.code==='EEXIST'){const target=await fs.lstat(to);if(!target.isFile()||target.isSymbolicLink()||target.size!==source.size)throw new Error('Conflicting shared media file');return;}
-      if(!['EXDEV','EPERM','ENOTSUP','EACCES'].includes(e.code))throw e;
-      await fs.copyFile(from,to,1);
+    if(!source.isFile())throw conflict('Expected regular media file');
+    try{await fs.link(from,to);return true;}catch(error:any){
+      if(error.code!=='EEXIST'){
+        if(!['EXDEV','EPERM','ENOTSUP','EACCES'].includes(error.code))throw error;
+        if(allowCopy){
+          try{await fs.copyFile(from,to,constants.COPYFILE_EXCL);return true;}
+          catch(copyError:any){if(copyError.code!=='EEXIST')throw copyError;}
+        }
+      }
     }
+    await verifySame(from,to);
+    return false;
   };
   const synchronized=new Map<string,string>();
   const sync=async(projectId:string,assets:ProductionAsset[])=>{
@@ -94,12 +120,12 @@ export function createSharedLibrary(dir:string,resolve:(url:string,projectId:str
       };
       let created=false;
       try{
-        await fs.link(original,target);
-        created=true;
+        created=await link(original,target,false);
         await write(restored);
       }catch(error:any){
         if(created)await fs.unlink(target).catch(()=>{});
-        throw Object.assign(Error(error.code==='EEXIST'?'Refresh the library before restoring this link.':'Could not link the existing file.'),{status:409});
+        if(error.status===409)throw error;
+        throw conflict('Could not restore the shared link.');
       }
       await fs.unlink(fileFor(id)+'.removed').catch(error=>{if(error.code!=='ENOENT')throw error;});
     });

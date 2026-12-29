@@ -1,12 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {createHash,randomUUID} from 'node:crypto';
-import {createReadStream} from 'node:fs';
+import {randomUUID} from 'node:crypto';
 import {
   studioAssetIds, bundleAssetIds, localMediaUrls,
   type ProductionAsset, type ProductionLibrary, type ProductionSequence,
 } from '../src/models/assets';
-import {sharedId, type createSharedLibrary} from './shared-library';
+import {sharedId, verifySame, type createSharedLibrary} from './shared-library';
 
 type Project = {id:string;name:string};
 type Catalog = ProductionLibrary;
@@ -16,7 +15,7 @@ type Store = {
   libraryUrl:(id:string,filename:string)=>string;
   resolveFile:(url:string,id:string)=>string|null;
   inputReferences:()=>Promise<any[]>;
-  listProjects:()=>Promise<Project[]>;
+  listProjects:(strict?:boolean)=>Promise<Project[]>;
   read:(id:string)=>Promise<Catalog>;
   reconcile:(id:string)=>Promise<Catalog>;
   writeCatalog:(id:string,catalog:Catalog)=>Promise<void>;
@@ -24,6 +23,10 @@ type Store = {
   shared:ReturnType<typeof createSharedLibrary>;
 };
 const conflict=(message:string)=>Object.assign(new Error(message),{status:409});
+export class UsageCheckIncomplete extends Error {
+  readonly status=409;
+  constructor(){super('Usage check incomplete');}
+}
 const bad=(message:string)=>Object.assign(new Error(message),{status:400});
 const regular=async(file:string|null)=>file && (await fs.lstat(file).catch(()=>null))?.isFile();
 
@@ -40,22 +43,6 @@ export async function linkMedia(source:string,target:string) {
   }
 }
 
-async function digest(file:string){
-  const hash=createHash('sha256');
-  for await(const chunk of createReadStream(file))hash.update(chunk);
-  return hash.digest('hex');
-}
-
-// Old attach-shared entries can be independent copies. A name or size alone
-// is insufficient evidence that a destructive operation can drop one.
-async function verifySame(first:string,second:string){
-  const [a,b]=await Promise.all([fs.lstat(first,{bigint:true}),fs.lstat(second,{bigint:true})]);
-  if(!a.isFile()||!b.isFile())throw conflict('Media unavailable');
-  if(a.dev===b.dev && a.ino===b.ino)return;
-  if(a.size!==b.size || await digest(first)!==await digest(second))
-    throw conflict('Media has changed outside the project. Export the changed file before continuing.');
-}
-
 function collectStrings(value:unknown,values=new Set<string>()){
   if(typeof value==='string')values.add(value);
   else if(value&&typeof value==='object')for(const item of Object.values(value))collectStrings(item,values);
@@ -63,10 +50,14 @@ function collectStrings(value:unknown,values=new Set<string>()){
 }
 
 export async function readLayers(folder:string){
-  try{return JSON.parse(await fs.readFile(path.join(folder,'layers.json'),'utf8'));}
+  try{
+    const layers=JSON.parse(await fs.readFile(path.join(folder,'layers.json'),'utf8'));
+    if(!layers||typeof layers!=='object'||Array.isArray(layers))throw new UsageCheckIncomplete();
+    return layers;
+  }
   catch(error:any){
     if(error.code==='ENOENT')return null;
-    throw conflict('Unable to check layer references. Repair the project before removing media.');
+    throw new UsageCheckIncomplete();
   }
 }
 
@@ -91,10 +82,31 @@ export function projectAssets(d:Store){
     const acquire=(i:number):Promise<T>=>i===keys.length?run():d.lock(keys[i],()=>acquire(i+1));
     return acquire(0);
   };
-  const allLocked=async<T>(run:()=>Promise<T>)=>locked((await d.listProjects()).map(p=>p.id),run);
-  const catalogs=async(id:string,source:Catalog)=>{
+  const allLocked=async<T>(run:(projects:Project[])=>Promise<T>,copy=false)=>{
+    const ids=new Set((await d.listProjects(!copy)).map(p=>p.id));
+    return locked([...ids],async()=>{
+      // An archive, import or new project may finish while we wait for a writer.
+      const current=await d.listProjects(!copy);
+      if(current.length!==ids.size || current.some(p=>!ids.has(p.id)))throw new UsageCheckIncomplete();
+      return run(current);
+    });
+  };
+  const browseProjects=async()=>{
+    try{return {projects:await d.listProjects(true),incomplete:false};}
+    catch(error){
+      if(!(error instanceof UsageCheckIncomplete))throw error;
+      return {projects:await d.listProjects(),incomplete:true};
+    }
+  };
+  const browseCatalog=async(id:string)=>{
+    try{return {data:await d.reconcile(id),incomplete:false};}
+    catch(error){
+      if(!(error instanceof UsageCheckIncomplete))throw error;
+      return {data:await d.read(id),incomplete:true};
+    }
+  };
+  const catalogs=async(id:string,source:Catalog,projects:Project[])=>{
     const rows=new Map<string,Catalog>();
-    const projects=await d.listProjects();
     let incomplete=false;
     for(const p of projects){
       try{rows.set(p.id,p.id===id?source:await d.read(p.id));}
@@ -104,7 +116,7 @@ export function projectAssets(d:Store){
     return {rows,incomplete,projects:projects.filter(p=>rows.has(p.id)).map(({id,name})=>({id,name,revision:rows.get(id)!.revision}))};
   };
 
-  async function usage(id:string,source:Catalog,rows:Map<string,Catalog>){
+  async function usage(id:string,source:Catalog,rows:Map<string,Catalog>,references?:any[]){
     const studio=new Set(studioAssetIds(source.studio));
     const shooting=bundleAssetIds(source.studio);
     const pending=new Set(source.studio?.shootingTakes?.jobs.map(j=>j.requestId));
@@ -123,9 +135,9 @@ export function projectAssets(d:Store){
         }
       }
     };
-    for(const log of await d.inputReferences()){
+    for(const log of references ?? await d.inputReferences()){
       mark([log.sourceMediaUrls,log.settingsSnapshot],log.projectId||id,'Generation input');
-      if(log.projectId!==id)mark([log.mediaUrl,log.mediaUrls],log.projectId||id,'Generation input');
+      if(log.projectId && log.projectId!==id)mark([log.mediaUrl,log.mediaUrls],log.projectId,'Generation input');
     }
     for(const [owner,data] of rows){
       mark(await readLayers(d.projectDir(owner)),owner,'Layers');
@@ -145,11 +157,24 @@ export function projectAssets(d:Store){
     };
   }
 
+  // Legacy trash and history deletion can unlink the same media as Move.
+  // Check the surviving logs and saved project documents before either path.
+  async function assertRemovable(id:string,source:Catalog,projects:Project[],items:ProductionAsset[],references?:any[]){
+    if(!items.length)return;
+    const {rows,incomplete}=await catalogs(id,source,projects);
+    if(incomplete)throw new UsageCheckIncomplete();
+    const reasons=await usage(id,source,rows,references);
+    for(const item of items){
+      const usedBy=reasons(item);
+      if(usedBy.length)throw conflict((item.name||'Media')+' — '+usedBy.join(', '));
+    }
+  }
+
   async function manager(id:string){
-    const source=await d.lock(id,()=>d.reconcile(id));
-    const {rows,projects,incomplete}=await catalogs(id,source);
-    const unknown=()=>['Usage check incomplete'];
-    const reasons=incomplete ? unknown : await usage(id,source,rows).catch(()=>unknown);
+    const index=await browseProjects();
+    const {data:source,incomplete:historyIncomplete}=await d.lock(id,()=>browseCatalog(id));
+    const {rows,projects,incomplete}=await catalogs(id,source,index.projects);
+    const reasons=incomplete||index.incomplete||historyIncomplete ? null : await usage(id,source,rows).catch(()=>null);
     const memberships=new Map<string,Set<string>>();
     for(const [owner,data] of rows)for(const item of data.assets){
       const key=sharedId(owner,item);
@@ -159,7 +184,7 @@ export function projectAssets(d:Store){
     const assets:(ProductionAsset & {globalAssetId:string; projectIds:string[]; usedBy:string[]})[]=[];
     for(const asset of source.assets){
       const globalAssetId=sharedId(id,asset);
-      const usedBy=reasons(asset);
+      const usedBy=reasons ? reasons(asset) : ['Usage check incomplete'];
       if(!await regular(d.resolveFile(asset.url,id)))usedBy.push('Media unavailable');
       else {
         const master=await d.shared.read(globalAssetId);
@@ -167,7 +192,7 @@ export function projectAssets(d:Store){
       }
       assets.push({...asset,globalAssetId,projectIds:[...memberships.get(globalAssetId)!],usedBy});
     }
-    return {projects,assets};
+    return {projects,assets,usageIncomplete:!reasons};
   }
 
   async function restore(id:string,body:any){
@@ -192,27 +217,17 @@ export function projectAssets(d:Store){
     if(remove?target!=null||targetRevision!=null:typeof target!=='string'||!target||target===id||!Number.isSafeInteger(targetRevision))
       throw bad('Select a different destination project');
     // Verify against enumerated projects before using any supplied identifier.
-    const projects=await d.listProjects();
-    if(!remove&&!projects.some(p=>p.id===target))throw bad('Unknown destination project');
-    return locked(projects.map(p=>p.id),async()=>{
-      if(!(await d.listProjects()).some(p=>p.id===id))throw conflict('Project is no longer available');
-      const source=await d.reconcile(id);
-      const {rows,incomplete}=await catalogs(id,source);
-      if(incomplete&&!copy)throw conflict('Usage check incomplete');
-      if(!remove&&!rows.has(target))throw conflict('Destination is no longer available');
+    return allLocked(async projects=>{
+      if(!remove&&!projects.some(p=>p.id===target))throw bad('Unknown destination project');
+      if(!projects.some(p=>p.id===id))throw conflict('Project is no longer available');
+      const source=copy ? (await browseCatalog(id)).data : await d.reconcile(id);
       const dest=remove?undefined:await d.reconcile(target);
       if(source.revision!==revision || dest&&dest.revision!==targetRevision)
         throw conflict('Library changed in another tab. Reload the library and try again; your edit has not been saved.');
       const ids=new Set<string>(assetIds);
       const chosen=source.assets.filter(a=>ids.has(a.id));
       if(chosen.length!==ids.size)throw conflict('Selection has changed. Refresh the library.');
-      if(!copy){
-        const reasons=await usage(id,source,rows);
-        for(const item of chosen){
-          const reasonsForItem=reasons(item);
-          if(reasonsForItem.length)throw conflict(item.name+' — '+reasonsForItem.join(', '));
-        }
-      }
+      if(!copy)await assertRemovable(id,source,projects,chosen);
 
       const existing=new Map(dest?.assets.map(a=>[sharedId(target,a),a]));
       const additions:ProductionAsset[]=[];
@@ -272,7 +287,7 @@ export function projectAssets(d:Store){
       const cleanup=copy?[]:await Promise.allSettled([...release].filter(f=>!keep.has(f)).map(f=>fs.unlink(f)));
       return {...(remove?{project:next}:{}),added:additions.length,removed:copy?0:chosen.length,
         alreadyPresent:dest?chosen.length-additions.length:0,cleanupPending:cleanup.some(r=>r.status==='rejected')};
-    });
+    },copy);
   }
-  return {manager,restore,transfer,allLocked};
+  return {manager,restore,transfer,allLocked,browseProjects,browseCatalog,assertRemovable};
 }

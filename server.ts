@@ -29,6 +29,7 @@ import {installH3Enhancer} from './providers/h3-ir';
 import {installPromptEnhancer} from './providers/prompt-enhancer';
 import {installTimelineAgent} from './providers/timeline-agent';
 import {installProductionLibrary} from './providers/production-library';
+import {UsageCheckIncomplete} from './providers/project-assets';
 import {renderScratch} from './providers/desktop-render-scratch';
 import {installStorageInfo, resolveStoragePaths} from './providers/storage-info';
 import {soundDesktop} from './providers/sound-handoff';
@@ -239,30 +240,60 @@ async function startServer() {
     }
   };
 
-  const ensureProject = async (projectId: string, name = 'Untitled Project') => {
-    const projectDir = getProjectDir(projectId);
-    await fs.mkdir(getProjectLibraryDir(projectId), { recursive: true });
-    const metaPath = getProjectMetaPath(projectId);
-    const existing = await readJson(metaPath, null);
-    if (existing?.id) return existing;
+  const projectMetadata = async (id: string) => {
+    const meta = await readJson(getProjectMetaPath(id), null);
+    return meta?.id === id && typeof meta.name === 'string' ? meta : null;
+  };
+  const validLogs = (logs: unknown): logs is any[] => Array.isArray(logs) &&
+    logs.every(log => log && typeof log === 'object' && !Array.isArray(log));
+  const historyDocument = async (id: string) => {
+    const history = await readJson(getProjectHistoryPath(id), null);
+    if (!validLogs(history?.logs)) throw new UsageCheckIncomplete();
+    return history;
+  };
+  const readHistory = async (id: string): Promise<any[]> => (await historyDocument(id)).logs;
+
+  const ensureProject = async (projectId: string, name = 'Untitled Project', bootstrap = false) => {
+    // Never replace an existing project's metadata or history. A download
+    // can create default/library before the first server start (e.g. Seed3D).
+    try {
+      await fs.mkdir(getProjectDir(projectId));
+    } catch (error: any) {
+      if (error.code !== 'EEXIST') throw error;
+      const existing = await projectMetadata(projectId);
+      if (existing) {
+        await fs.mkdir(getProjectLibraryDir(projectId), {recursive:true});
+        return existing;
+      }
+      if (!bootstrap || projectId !== defaultProjectId) throw new UsageCheckIncomplete();
+      const entries = await fs.readdir(getProjectDir(projectId), {withFileTypes:true});
+      if (entries.some(entry => entry.name !== 'library' || !entry.isDirectory())) throw new UsageCheckIncomplete();
+    }
 
     const now = new Date().toISOString();
     const project = { id: projectId, name: safeProjectName(name), createdAt: now, updatedAt: now };
-    await fs.writeFile(metaPath, JSON.stringify(project, null, 2));
-    await fs.writeFile(getProjectHistoryPath(projectId), JSON.stringify({ logs: [] }, null, 2)).catch(() => {});
+    await fs.mkdir(getProjectLibraryDir(projectId), {recursive:true});
+    await fs.writeFile(getProjectHistoryPath(projectId), JSON.stringify({ logs: [] }, null, 2), {flag:'wx'});
+    await fs.writeFile(getProjectMetaPath(projectId), JSON.stringify(project, null, 2), {flag:'wx'});
     return project;
   };
 
   const migrateLegacyProject = async () => {
     await fs.mkdir(projectsDir, { recursive: true });
-    await ensureProject(defaultProjectId, 'Default Project');
+    try {
+      await ensureProject(defaultProjectId, 'Default Project', true);
+    } catch (error: any) {
+      if (error instanceof UsageCheckIncomplete) return; // Healthy projects remain accessible.
+      throw error;
+    }
 
     if(await fs.stat(path.join(dataDir,'.default-archived')).catch(()=>null))return;
     const defaultHistoryPath = getProjectHistoryPath(defaultProjectId);
     const legacy = await readJson(legacyHistoryPath, { logs: [] });
-    const currentDefault = await readJson(defaultHistoryPath, { logs: [] });
-    if (Array.isArray(legacy.logs) && legacy.logs.length > 0 && (!Array.isArray(currentDefault.logs) || currentDefault.logs.length === 0)) {
-      await fs.writeFile(defaultHistoryPath, JSON.stringify({ logs: Array.isArray(legacy.logs) ? legacy.logs : [] }, null, 2));
+    const currentDefault = await readJson(defaultHistoryPath, null);
+    if (!validLogs(currentDefault?.logs)) return;
+    if (validLogs(legacy?.logs) && legacy.logs.length > 0 && !currentDefault.logs.length && !currentDefault.removedOutputs) {
+      await fs.writeFile(defaultHistoryPath, JSON.stringify({ ...currentDefault, logs: legacy.logs }, null, 2));
     }
 
     try {
@@ -305,16 +336,6 @@ async function startServer() {
     express.static(getProjectLibraryDir(projectId))(req, res, next);
   });
 
-  const readHistory = async (projectId = defaultProjectId) => {
-    try {
-      const raw = await fs.readFile(getProjectHistoryPath(projectId), 'utf8');
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed.logs) ? parsed.logs : [];
-    } catch {
-      return [];
-    }
-  };
-
   const selectedLogIds = (value: unknown): string[] => {
     let ids = value;
     if (typeof ids === 'string') {
@@ -342,11 +363,8 @@ async function startServer() {
     const historyPath = getProjectHistoryPath(projectId);
     const tempPath = `${historyPath}.${crypto.randomUUID()}.tmp`;
     try {
-      const previous = await fs.readFile(historyPath,'utf8').catch((error:any)=>{
-        if(error.code==='ENOENT')return '{}';
-        throw error;
-      });
-      const next = historyAfterRemovals(logs, JSON.parse(previous) ?? {}, removed);
+      const previous = await historyDocument(projectId);
+      const next = historyAfterRemovals(logs, previous, removed);
       await fs.writeFile(tempPath, JSON.stringify(next, null, 2));
       await fs.rename(tempPath, historyPath);
     } finally {
@@ -362,12 +380,15 @@ async function startServer() {
     return withHistoryWrite(projectId, () => writeHistoryFile(projectId, logs));
   };
 
-  const listProjects = async () => {
-    await migrateLegacyProject();
-    const ids = await fs.readdir(projectsDir).catch(() => []);
-    const projects = await Promise.all(ids.map((id) => readJson(getProjectMetaPath(id), null)));
-    return projects
-      .filter((project) => project?.id)
+  // Browsing may skip damaged entries. Usage checks must account for every
+  // project directory, including one with lost or mismatched metadata.
+  const listProjects = async (strict = false) => {
+    const entries = await fs.readdir(projectsDir, {withFileTypes:true}).catch(() => {throw new UsageCheckIncomplete();});
+    const folders = entries.filter(entry => entry.isDirectory() || entry.isSymbolicLink());
+    const projects = await Promise.all(folders.map(entry =>
+      entry.isDirectory() && safeProjectId(entry.name) ? projectMetadata(entry.name) : null));
+    if (strict && projects.includes(null)) throw new UsageCheckIncomplete();
+    return projects.filter(Boolean)
       .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
   };
 
@@ -448,8 +469,8 @@ async function startServer() {
     return urls.filter((url: unknown): url is string => typeof url === 'string');
   };
 
-  const removeUnreferencedMedia = async (projectId: string, removedLogs: any[], remainingLogs: any[]) => {
-    const retained = await productionLibrary.removeHistoryAssets(projectId, removedLogs, remainingLogs);
+  const removeUnreferencedMedia = async (projectId: string, removedLogs: any[], remainingLogs: any[], projects: {id:string; name:string}[]) => {
+    const retained = await productionLibrary.removeHistoryAssets(projectId, removedLogs, remainingLogs, projects);
     const remainingUrls = new Set([...remainingLogs.flatMap(mediaUrlsFromLog), ...retained]);
     const remainingFiles = new Set([...remainingUrls].map(url => resolveLibraryFile(url, projectId)).filter(Boolean));
     for (const log of removedLogs) {
@@ -471,8 +492,9 @@ async function startServer() {
     projectId: safeProjectId, readHistory, writeHistoryFile, lock: withHistoryWrite,
     resolveFile: resolveLocalLibraryFile, hideJobs: (id, ids) => ids.length ? providerService.hideProjectJobs(id, ids) : Promise.resolve(),
     inputReferences: async () => {
-      const ids = (await fs.readdir(projectsDir)).filter(id => safeProjectId(id));
-      const histories = await Promise.all(ids.map(async projectId => (await readHistory(projectId)).map((log: any) => ({...log, projectId}))));
+      const projects = await listProjects(true);
+      const histories = await Promise.all(projects.map(async ({id:projectId}) =>
+        (await readHistory(projectId)).map(log => ({...log, projectId}))));
       return [...providerService.inputReferences(), ...histories.flat()];
     },
     fetchRemote: async (url: string) => {
@@ -707,15 +729,15 @@ async function startServer() {
     }
   });
 
-  app.get('/api/projects', async (_req, res) => {
+  app.get('/api/projects', libraryErrors(async (_req, res) => {
     res.json({ projects: await listProjects(), defaultProjectId });
-  });
+  }));
 
-  app.post('/api/projects', async (req, res) => {
+  app.post('/api/projects', libraryErrors(async (req, res) => {
     const id = `p_${Date.now()}_${crypto.randomUUID().replace(/-/g, '')}`;
     const project = await ensureProject(id, req.body?.name || 'Untitled Project');
     res.json({ project });
-  });
+  }));
 
   app.patch('/api/projects/:projectId', async (req, res) => {
     const projectId = safeProjectId(req.params.projectId);
@@ -769,22 +791,23 @@ async function startServer() {
     }
   });
 
-  app.get('/api/projects/:projectId/history', async (req, res) => {
+  app.get('/api/projects/:projectId/history', libraryErrors(async (req, res) => {
     const projectId = safeProjectId(req.params.projectId);
     if (!projectId) return res.status(400).json({ error: 'Invalid project id' });
     await ensureProject(projectId);
     res.json({ logs: await readHistory(projectId) });
-  });
+  }));
 
-  app.put('/api/projects/:projectId/history', async (req, res) => {
+  app.put('/api/projects/:projectId/history', libraryErrors(async (req, res) => {
     const projectId = safeProjectId(req.params.projectId);
     if (!projectId) return res.status(400).json({ error: 'Invalid project id' });
-    const logs = Array.isArray(req.body?.logs) ? req.body.logs : [];
+    const logs = req.body?.logs;
+    if (!validLogs(logs)) return res.status(400).json({error:'Invalid history logs'});
     await writeHistory(projectId, logs);
     res.json({ ok: true });
-  });
+  }));
 
-  app.put('/api/projects/:projectId/history/:id', async (req, res) => {
+  app.put('/api/projects/:projectId/history/:id', libraryErrors(async (req, res) => {
     const projectId = safeProjectId(req.params.projectId);
     const logId = typeof req.params.id === 'string' ? req.params.id : '';
     const log = req.body?.log;
@@ -806,15 +829,15 @@ async function startServer() {
     });
 
     res.json({ ok: true });
-  });
+  }));
 
   app.delete('/api/projects/:projectId/history', libraryErrors(async (req, res) => {
     const projectId = safeProjectId(req.params.projectId);
     if (!projectId) return res.status(400).json({ error: 'Invalid project id' });
 
-    await withHistoryWrite(projectId, async () => {
+    await productionLibrary.withUsageLocks(async projects => {
       const currentLogs = await readHistory(projectId);
-      await removeUnreferencedMedia(projectId, currentLogs, []);
+      await removeUnreferencedMedia(projectId, currentLogs, [], projects);
       await providerService.hideProjectJobs(projectId);
       await writeHistoryFile(projectId, []);
     });
@@ -827,12 +850,12 @@ async function startServer() {
     if (!projectId) return res.status(400).json({ error: 'Invalid project id' });
     if (logIds.length === 0) return res.status(400).json({ error: 'Select at least one library item' });
 
-    const nextLogs = await withHistoryWrite(projectId, async () => {
+    const nextLogs = await productionLibrary.withUsageLocks(async projects => {
       const logs = await readHistory(projectId);
       const selected = new Set(logIds);
       const removed = logs.filter((log: any) => selected.has(log.id));
       const remaining = logs.filter((log: any) => !selected.has(log.id));
-      await removeUnreferencedMedia(projectId, removed, remaining);
+      await removeUnreferencedMedia(projectId, removed, remaining, projects);
       await providerService.hideProjectJobs(projectId, logIds);
       await writeHistoryFile(projectId, remaining);
       return remaining;
@@ -844,11 +867,11 @@ async function startServer() {
     const projectId = safeProjectId(req.params.projectId);
     if (!projectId) return res.status(400).json({ error: 'Invalid project id' });
 
-    const nextLogs = await withHistoryWrite(projectId, async () => {
+    const nextLogs = await productionLibrary.withUsageLocks(async projects => {
       const logs = await readHistory(projectId);
       const removed = logs.filter((log: any) => log.id === req.params.id);
       const nextLogs = logs.filter((log: any) => log.id !== req.params.id);
-      await removeUnreferencedMedia(projectId, removed, nextLogs);
+      await removeUnreferencedMedia(projectId, removed, nextLogs, projects);
       await providerService.hideProjectJobs(projectId, [req.params.id]);
       await writeHistoryFile(projectId, nextLogs);
       return nextLogs;
@@ -906,22 +929,23 @@ async function startServer() {
     }
   });
 
-  app.get('/api/history', async (_req, res) => {
+  app.get('/api/history', libraryErrors(async (_req, res) => {
     res.json({ logs: await readHistory(defaultProjectId) });
-  });
+  }));
 
-  app.put('/api/history', async (req, res) => {
-    const logs = Array.isArray(req.body?.logs) ? req.body.logs : [];
+  app.put('/api/history', libraryErrors(async (req, res) => {
+    const logs = req.body?.logs;
+    if (!validLogs(logs)) return res.status(400).json({error:'Invalid history logs'});
     await writeHistory(defaultProjectId, logs);
     res.json({ ok: true });
-  });
+  }));
 
   app.delete('/api/history/:id', libraryErrors(async (req, res) => {
-    const nextLogs = await withHistoryWrite(defaultProjectId, async () => {
+    const nextLogs = await productionLibrary.withUsageLocks(async projects => {
       const logs = await readHistory(defaultProjectId);
       const removed = logs.filter((log: any) => log.id === req.params.id);
       const nextLogs = logs.filter((log: any) => log.id !== req.params.id);
-      await removeUnreferencedMedia(defaultProjectId, removed, nextLogs);
+      await removeUnreferencedMedia(defaultProjectId, removed, nextLogs, projects);
       await writeHistoryFile(defaultProjectId, nextLogs);
       return nextLogs;
     });

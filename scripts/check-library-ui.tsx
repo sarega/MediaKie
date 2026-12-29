@@ -28,7 +28,7 @@ const orphan:SharedAsset={...other,id:'orphan',originAssetId:'old-take',name:'Un
 const late:ProductionAsset={...base,name:'After refresh',id:'late',url:'/library/last%20shot.jpg',createdAt:'2026-04-03T08:45:00Z'};
 const log={id:'log-v',modelName:'Lens',type:'video',timestamp:'2026-04-03T08:30:00Z',completedAt:video.createdAt,status:'success',mediaUrl:video.url} as GenerationLog;
 let assets=[base,video,revised],shared=[localMaster,other],attached=0,chosen='',revision=1,blocked=false;
-let sharedReads=0,trashRequests=0,targetRevision=1;
+let sharedReads=0,trashRequests=0,targetRevision=1,usageIncomplete=false;
 const destination=new Set<string>();
 const projects=()=>[{id:'p',name:'Pilot',revision},{id:'remote',name:'Second unit',revision:targetRevision}];
 let release:()=>void;
@@ -38,7 +38,7 @@ globalThis.fetch=async (input,init)=>{
  const path=String(input);
  if(path.endsWith('/production'))return Response.json(library());
  if(path==='/api/projects/p/assets/manager')return Response.json({
-   projects:projects(),
+   projects:projects(),usageIncomplete,
    assets:assets.map(a=>({...a,globalAssetId:'s-'+a.id,projectIds:destination.has(a.id)?['p','remote']:['p'],usedBy:a.id===base.id?['Timeline or Studio']:[]})),
  });
  if(path==='/api/projects/p/assets/transfer'){
@@ -58,7 +58,7 @@ globalThis.fetch=async (input,init)=>{
  }
  if(path.endsWith('/api/shared-library')){
    sharedReads++;
-   return Response.json({assets:shared,warnings:[],projects:projects(),memberships:{
+   return Response.json({assets:shared,warnings:[],projects:projects(),usageIncomplete,memberships:{
      's-a':destination.has('a')?['p','remote']:['p'],s:['remote'],orphan:[],
    }});
  }
@@ -180,6 +180,16 @@ async function exercise(){
  await wait(()=>!control('item-a')&&control('item-b'),'Unused filter included a timeline asset');
  await press('unused');
  await wait(()=>control('item-a'),'Unable to restore in-use media');
+ usageIncomplete=true;
+ notifyLibraryChanged('p');
+ await wait(()=>control('unused')?.disabled&&control('item-v')&&host.textContent?.includes('Usage check incomplete'),'Missing incomplete usage notice');
+ await press('item-v');
+ await wait(()=>control('copy')&&!control('copy')?.disabled,'Healthy media cannot be copied during an incomplete scan');
+ check(control('move')?.disabled&&control('remove')?.disabled,'Incomplete scan allowed a destructive action');
+ await press('item-v');
+ usageIncomplete=false;
+ notifyLibraryChanged('p');
+ await wait(()=>control('item-b')&&!control('unused')?.disabled,'Failed to clear warning after recovery');
  await press('item-b');
  await press('move');
  await wait(()=>control('confirm'),'Move review did not open');
@@ -190,8 +200,15 @@ async function exercise(){
  await press('close');
  await wait(()=>!host.querySelector('[data-testid="asset-manager"]')&&cards().length===2,'Source library remained stale after move');
  shared.push(orphan);
+ usageIncomplete=true;
  await click('All projects');
  await wait(()=>cards().length===3&&first()?.includes(other.name),'Shared list unsorted');
+ const cleanupButton=()=>host.querySelector<HTMLButtonElement>('[data-testid="shared-cleanup-scan-btn"]');
+ check(cleanupButton()?.disabled&&!find('Delete',cards()[0])&&!host.querySelector('option[value=":unassigned"]'),
+   'Incomplete index showed destructive controls or unassigned files');
+ usageIncomplete=false;
+ notifyLibraryChanged('p');
+ await wait(()=>cleanupButton()&&!cleanupButton()!.disabled&&find('Delete',cards()[0]),'Shared library did not recover');
  const sourceFilter=host.querySelector<HTMLSelectElement>('select[aria-label="Filter source project"]')!;
  sourceFilter.value='remote';sourceFilter.dispatchEvent(new Event('change',{bubbles:true}));
  await wait(()=>cards().length===2&&cards().some(a=>a.textContent?.includes(base.name)),'Filter used origin instead of current memberships');
@@ -230,24 +247,47 @@ async function exercise(){
  notifyLibraryChanged('p');
  await new Promise(r=>setTimeout(r,100));
  check(cards().length===2&&cards().every(a=>!a.textContent?.includes(revised.name)),'Moved entry returned on refresh');
- // A shared selection must not follow a scope or project switch.
- const many=(projectId:string)=>root.render(<MediaSourcePicker projectId={projectId} title="Pick multiple" multiple onChoose={()=>{}} onClose={()=>{}}/>);
+ // A scope switch keeps local stills and captured frames in selection order.
+ let picked:string[]=[];
+ const many=(projectId:string)=>root.render(<MediaSourcePicker projectId={projectId} title="Pick multiple" multiple onChoose={()=>{}} onChooseMany={urls=>{picked=urls;}} onClose={()=>{}}/>);
  many('p');
  await wait(()=>cards().length===2&&host.querySelector('dialog[aria-label="Pick multiple"]'),'Missing multi-select picker');
+ await click('Pick frame from '+video.name);
+ await click('Use this frame');
+ await wait(()=>find('Add 1 selected'),'Missing captured frame');
+ await click('Use image '+base.name);
+ await wait(()=>find('Add 2 selected'),'Missing local still');
  await click('All projects');
- await wait(()=>cards().length===3,'Shared choices missing');
+ await wait(()=>cards().length===3&&find('Add 2 selected'),'Opening shared catalog lost local selections');
  await click('Use image '+other.name);
- await wait(()=>find('Add 1 selected'),'Missing shared selection');
+ await wait(()=>find('Add 3 selected'),'Missing shared selection');
  await click('This project');
- await wait(()=>cards().length===2&&!find('Add 1 selected'),'Shared selections leaked into local scope');
+ await wait(()=>cards().length===2&&find('Add 2 selected')&&find('Use image '+base.name)?.getAttribute('aria-pressed')==='true',
+   'This project must retain its captured frame and still, and clear the shared still');
+ await click('Add 2 selected');
+ await wait(()=>picked.length===2&&picked[0].startsWith('data:image/png')&&picked[1]===base.url,'Captured frame or local still out of order');
+ await click('Clear selection');
+
+ // The same video bytes can be present in two projects with different asset IDs.
+ const sharedClip:SharedAsset={...other,id:'shared-video',originAssetId:'take',name:'Shared take',kind:'video',url:video.url};
+ shared.push(sharedClip);
  await click('All projects');
- await wait(()=>cards().length===3,'Shared picker failed to reopen');
+ await click('Pick frame from '+sharedClip.name);
+ await click('Use this frame');
+ await wait(()=>find('Add 1 selected'),'Missing shared frame');
+ await click('This project');
+ await wait(()=>cards().length===2&&host.textContent?.includes('Add 0 selected'),'Shared frame leaked into local scope');
+ await click('All projects');
+ await wait(()=>cards().length===4,'Shared picker failed to reopen');
+ await click('Pick frame from '+video.name);
+ await click('Use this frame');
+ await wait(()=>find('Add 1 selected'),'Cannot capture local video from All projects');
  await click('Use image '+other.name);
- await wait(()=>find('Add 1 selected'),'Missing second shared selection');
+ await wait(()=>find('Add 2 selected'),'Missing mixed selection');
  const beforeSwitch=sharedReads;
  many('q');
  await wait(()=>cards().length===2&&find('This project')?.getAttribute('aria-pressed')==='true','Project switch did not reset picker scope');
- check(!find('Add 1 selected')&&sharedReads===beforeSwitch&&attached===1,'Switching projects reused shared media');
+ check(host.textContent?.includes('Add 0 selected')&&sharedReads===beforeSwitch&&attached===1,'Switching projects reused selected media');
  root.unmount();document.body.innerText='LIBRARY_UI_PASS';
 }
 exercise().catch(e=>{document.body.innerText='LIBRARY_UI_FAIL '+e+' '+e?.stack;});

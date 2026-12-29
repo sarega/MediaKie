@@ -130,6 +130,11 @@ export function SharedLibraryPicker({
       const shared:SharedLibrary = await request('/api/shared-library');
       if(token!==loading.current)return;
       setData(shared);
+      if (shared.usageIncomplete) {
+        setOrigin(value=>value===':unassigned'?'all':value);
+        setCleanupReport(null);
+        setCleanupOpen(false);
+      }
       const visible=new Set(shared.assets.map(asset=>asset.id));
       setSelected(ids=>ids.filter(id=>visible.has(id)));
       setDetail(asset=>asset&&visible.has(asset.id)?asset:null);
@@ -268,7 +273,7 @@ export function SharedLibraryPicker({
   };
 
   const removeMasters=async(ids:string[])=>{
-    if(!data||!ids.length||busy)return;
+    if(!data||data.usageIncomplete||!ids.length||busy)return;
     const masters=data.assets.filter(asset=>ids.includes(asset.id));
     if(masters.some(a=>data.memberships?.[a.id]?.length || isInProject(a,projectId,localAttachedIds))){
       setDetail(null);
@@ -292,6 +297,8 @@ export function SharedLibraryPicker({
   };
 
   const scanUnused = async (keepStatus = false) => {
+    if (data?.usageIncomplete) return;
+    setCleanupReport(null);
     setCleanupOpen(true);
     setCleanupScanning(true);
     setError('');
@@ -314,7 +321,7 @@ export function SharedLibraryPicker({
     + (cleanupIncludeOrphans ? cleanupReport?.orphanFilesBytes || 0 : 0);
 
   const runCleanup = async () => {
-    if (!cleanupReport) return;
+    if (data?.usageIncomplete || !cleanupReport) return;
     const includeOrphans = cleanupIncludeOrphans && cleanupReport.orphanFilesCount > 0;
     if (!cleanupSelected.length && !includeOrphans) return;
     const parts: string[] = [];
@@ -348,6 +355,7 @@ export function SharedLibraryPicker({
       notifyLibraryChanged(projectId);
       await scanUnused(true);
     } catch (e: any) {
+      setCleanupReport(null);
       setError(e.message);
     } finally {
       setCleanupDeleting(false);
@@ -432,7 +440,7 @@ export function SharedLibraryPicker({
         <button
           type="button"
           data-testid="shared-cleanup-scan-btn"
-          disabled={busy || cleanupScanning || cleanupDeleting}
+          disabled={busy || data?.usageIncomplete || cleanupScanning || cleanupDeleting}
           className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/20 disabled:opacity-40"
           onClick={() => void scanUnused()}
         >
@@ -450,7 +458,10 @@ export function SharedLibraryPicker({
         )}
       </header>
 
-      {cleanupOpen && (
+      {data?.usageIncomplete && <p role="alert" className="rounded-lg bg-amber-950/60 p-3 text-xs text-amber-200">
+        {ui('Usage check incomplete. Check project files and refresh. Cleanup and deletion are disabled.')}
+      </p>}
+      {cleanupOpen && !data?.usageIncomplete && (
         <section
           data-testid="shared-cleanup-panel"
           aria-label={ui('Unused shared assets cleanup')}
@@ -657,7 +668,7 @@ export function SharedLibraryPicker({
             onChange={(e) => { setOrigin(e.target.value); setSelected([]); }}
           >
             <option value="all">{ui('All projects')}</option>
-            {data?.memberships && <option value=":unassigned">{ui('No project')}</option>}
+            {data?.memberships && !data.usageIncomplete && <option value=":unassigned">{ui('No project')}</option>}
             {projects.map(([id, projectName]) => (
               <option key={id} value={id}>
                 {projectName}
@@ -725,7 +736,7 @@ export function SharedLibraryPicker({
             >
               {ui('Clear')}
             </button>
-            {selected.length>0&&<button type="button" className={button+' text-red-300'} disabled={busy}
+            {selected.length>0&&<button type="button" className={button+' text-red-300'} disabled={busy || data?.usageIncomplete}
               onClick={()=>void removeMasters(selected)}><Trash2 size={14}/>{ui('Delete selected (')}{selected.length})</button>}
             <button
               type="button"
@@ -844,7 +855,7 @@ export function SharedLibraryPicker({
                   <div className="flex flex-wrap gap-1">
                     {a.available&&<RevealInFinder projectId={projectId} url={a.url} className={button}/>}
                     <button type="button" className={button} onClick={()=>{setSelected(ids=>ids.filter(id=>id!==a.id));visibility.toggle(a.id);}}>{visibility.showing?ui('Unhide'):ui('Hide')}</button>
-                    <button type="button" className={button+' text-red-300'} disabled={busy} onClick={()=>void removeMasters([a.id])}>{ui('Delete')}</button>
+                    <button type="button" className={button+' text-red-300'} disabled={busy || data.usageIncomplete} onClick={()=>void removeMasters([a.id])}>{ui('Delete')}</button>
                   </div>
                   <button
                     type="button"
@@ -888,7 +899,7 @@ export function SharedLibraryPicker({
           onTagsChange={setTags}
           saveLabel="Save shared details"
           onSave={(event) => void saveDetail(event)}
-          onDelete={()=>void removeMasters([detail.id])}
+          onDelete={data?.usageIncomplete ? undefined : ()=>void removeMasters([detail.id])}
           renderActions={() => (
             <>
               <RevealInFinder projectId={projectId} url={detail.url} className={button}/>

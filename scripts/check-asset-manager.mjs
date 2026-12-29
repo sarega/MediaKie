@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {cp, mkdtemp, readdir, rename, rm, stat, writeFile} from 'node:fs/promises';
+import {cp, lstat, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 
@@ -213,18 +213,62 @@ try {
   // the surviving local file, and restore it only when requested.
   const legacyMaster=latestIndex.assets.find(m=>m.id===imported[0].globalAssetId);
   const legacyIndex=disk('/shared-library/index/'+legacyMaster.id+'.json');
+  const sharedUrl='/shared-library/media/'+legacyMaster.url.split('/').pop();
+  const sharedFile=disk(sharedUrl);
   const localMember=(await catalog(archive)).assets[0];
   await rm(legacyIndex);
-  await rm(disk('/shared-library/media/'+legacyMaster.url.split('/').pop()));
+  await rm(sharedFile);
   await writeFile(legacyIndex+'.removed','removed');
   const detached=await manager(archive);
   assert.ok(detached.assets[0].usedBy.includes('Restore shared link'));
   const repair=api(archive)+'/assets/restore-link';
   const rev=(await catalog(archive)).revision;
+  const restore=(status=200)=>request(repair,{assetId:localMember.id,revision:rev},'POST',status);
   await request(repair,{assetId:localMember.id,revision:rev+1},'POST',409);
-  await request(repair,{assetId:localMember.id,revision:rev});
+  await restore();
   assert.deepEqual((await manager(archive)).assets[0].usedBy,[]);
-  assert.deepEqual(await inode(localMember.url),await inode('/shared-library/media/'+legacyMaster.url.split('/').pop()));
+  const originalInode=await inode(localMember.url);
+  assert.deepEqual(await inode(sharedUrl),originalInode);
+
+  // Lose only the index. Reopening the app and retrying repair must reuse
+  // both existing paths and publish the same shared ID exactly once.
+  await stop();
+  await rm(legacyIndex);
+  await start();
+  assert.ok((await manager(archive)).assets[0].usedBy.includes('Restore shared link'));
+  await restore();
+  await restore();
+  assert.deepEqual((await manager(archive)).assets[0].usedBy,[]);
+  assert.deepEqual(await inode(sharedUrl),originalInode);
+  assert.deepEqual((await masters()).filter(m=>m.id===legacyMaster.id&&m.available).map(m=>m.url),[legacyMaster.url]);
+
+  // A same-size impostor or a symlink must not be adopted or overwritten.
+  await rm(legacyIndex);
+  await rm(sharedFile);
+  const other=Buffer.from(png);
+  other[0]^=1;
+  await writeFile(sharedFile,other);
+  await restore(409);
+  await assert.rejects(stat(legacyIndex),{code:'ENOENT'});
+  assert.deepEqual(await readFile(sharedFile),other);
+  await rm(sharedFile);
+  if(process.platform!=='win32'){
+    await symlink(disk(localMember.url),sharedFile);
+    await restore(409);
+    assert.ok((await lstat(sharedFile)).isSymbolicLink());
+    await assert.rejects(stat(legacyIndex),{code:'ENOENT'});
+    await rm(sharedFile);
+  }
+
+  // Older catalogs may have an independent copy with identical bytes.
+  await writeFile(sharedFile,png);
+  const copyInode=await inode(sharedUrl);
+  assert.notDeepEqual(copyInode,originalInode);
+  await restore();
+  assert.deepEqual(await inode(sharedUrl),copyInode);
+  assert.deepEqual(await inode(localMember.url),originalInode);
+  assert.deepEqual(await readFile(disk(localMember.url)),png);
+  assert.deepEqual((await manager(archive)).assets[0].usedBy,[]);
 
   // /library is served from default even in an unrelated project's layer.
   const defaultCatalog=await catalog('default');

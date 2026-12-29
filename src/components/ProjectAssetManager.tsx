@@ -10,7 +10,7 @@ import {MediaThumbnail} from './MediaThumbnail';
 
 type Project = {id:string; name:string; revision:number};
 type Item = ProductionAsset & {globalAssetId:string; projectIds:string[]; usedBy:string[]};
-type Catalog = {projects:Project[]; assets:Item[]};
+type Catalog = {projects:Project[]; assets:Item[]; usageIncomplete:boolean};
 type Action = 'copy' | 'move' | 'remove';
 type Props = {
   projectId:string;
@@ -46,6 +46,7 @@ export function ProjectAssetManager({projectId, currentProjectId=projectId, init
   const [selected,setSelected] = useState(()=>new Set(initialAssetIds));
   const [query,setQuery] = useState('');
   const [unused,setUnused] = useState(false);
+  const [usageIncomplete,setUsageIncomplete] = useState(false);
   const [kind,setKind] = useState('all');
   const [previewId,setPreviewId] = useState('');
   const [action,setAction] = useState<Action | null>(null);
@@ -79,6 +80,8 @@ export function ProjectAssetManager({projectId, currentProjectId=projectId, init
       const data:Catalog = result;
       if (!data.projects.some(p=>p.id===sourceId)) throw Error(ui('Unable to load project assets.'));
       setProjects(data.projects);
+      setUsageIncomplete(!!data.usageIncomplete);
+      if (data.usageIncomplete) setUnused(false);
       setAssets(sortAssets(data.assets));
       setSelected(old=>new Set(data.assets.filter(a=>!missing(a)&&old.has(a.id)).map(a=>a.id)));
       setTargetId(id=>data.projects.some(p=>p.id===id && id!==sourceId)
@@ -99,7 +102,7 @@ export function ProjectAssetManager({projectId, currentProjectId=projectId, init
   ),[assets,query,unused,kind]);
   const chosen = visible.filter(a=>selected.has(a.id));
   const existing = chosen.filter(a=>a.projectIds.includes(targetId)).length;
-  const inUse = chosen.some(a=>a.usedBy.length>0);
+  const inUse = usageIncomplete || chosen.some(a=>a.usedBy.length>0);
   const unavailable = chosen.some(missing);
   const selectable=visible.filter(a=>!missing(a));
   const canSelect = !!chosen.length && chosen.length<=maxAssets && !!source && !busy && !loading;
@@ -212,6 +215,9 @@ export function ProjectAssetManager({projectId, currentProjectId=projectId, init
           onClick={onClose}><X size={17}/></button>
       </header>
       {error && <p role="alert" className="max-h-24 overflow-y-auto bg-red-950/60 px-4 py-2 text-xs text-red-200">{ui(error)}</p>}
+      {!loading && usageIncomplete && <p role="alert" className="bg-amber-950/60 px-4 py-2 text-xs text-amber-200">
+        {ui('Usage check incomplete. Check project files and refresh. You can still preview and copy available media.')}
+      </p>}
       {notice && <p role="status" data-testid="manager-status" className="bg-emerald-950/60 px-4 py-2 text-xs text-emerald-200">{notice}</p>}
       {action ? <>
         <div className="studio-scroll mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-3 overflow-auto p-4 sm:p-6">
@@ -271,7 +277,7 @@ export function ProjectAssetManager({projectId, currentProjectId=projectId, init
             <option value="audio">{ui('Audio')}</option>
             <option value="archive">{ui('3D')}</option>
           </select>
-          <button type="button" data-testid="manager-unused" aria-pressed={unused} className={button+(unused?' bg-violet-700':'')}
+          <button type="button" data-testid="manager-unused" disabled={usageIncomplete} aria-pressed={unused} className={button+(unused?' bg-violet-700':'')}
             onClick={()=>{resetFilter();setUnused(!unused);}}>{unused && <Check size={14}/>}{ui('Unused here')}</button>
           <button type="button" className={button} data-testid="manager-select-all" disabled={!selectable.length||busy}
             onClick={()=>{clear();if (chosen.length!==selectable.length) setSelected(new Set(selectable.map(a=>a.id)));}}>
@@ -313,6 +319,7 @@ export function ProjectAssetManager({projectId, currentProjectId=projectId, init
             <p className="font-semibold">{ui('{0} selected',chosen.length)}</p>
             <p className="text-xs text-neutral-300">{chosen.length>maxAssets ? ui('Select up to {0} assets at once.',maxAssets)
               : unavailable ? ui('Remove unavailable media from the selection.')
+              : usageIncomplete ? ui('Usage check incomplete')
               : inUse ? ui('In-use assets can be copied only.')
               : chosen.length && existing===chosen.length ? ui('Already in destination')
               : ui('Copy and Move link the same media without duplicating files.')}</p>
