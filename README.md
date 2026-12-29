@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version: `2.65.0`
+Current version: `2.65.1`
 
 ## What is included
 
@@ -130,6 +130,11 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.65.1 — 2026-12-29
+
+- Keep the Video Editor timeline’s first toolbar row at one height. Editing / Shooting stays pinned; other tools scroll horizontally with arrow controls when space is limited. Selection actions and zoom stay on their own row. Insert Gap opens above or below its button outside the clipped scroll area.
+- Browser regression covers 1120, 920 and 760 px workspaces, overflow navigation, stable ruler, popup access and mode switching.
 
 ### 2.65.0 — 2026-12-29
 

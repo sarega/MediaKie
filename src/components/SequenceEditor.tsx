@@ -1,3 +1,4 @@
+import {TimelineToolbarScroll,TimelineToolbarPopover} from './TimelineToolbar';
 import {MediaSourcePicker} from './MediaSourcePicker';
 import {libraryDateLabel, assetFilename as filename, inProject, matchesAsset, sortAssets} from '../models/librarySort';
 import {useLibraryRevision} from '../lib/libraryEvents';
@@ -1146,6 +1147,8 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
   const [snapGuideTime, setSnapGuideTime] = useState<number | null>(null);
   const [selectedGapId, setSelectedGapId] = useState<string | null>(null);
   const [gapPopoverOpen, setGapPopoverOpen] = useState(false);
+  const gapToolbarButton=useRef<HTMLButtonElement>(null);
+  useEffect(()=>{if(shooting||previewFullscreen)setGapPopoverOpen(false);},[shooting,previewFullscreen]);
   const [agentOpen, setAgentOpen] = useState(false);
   const [playbackPreviewMode, setPlaybackPreviewMode] = useState<PlaybackPreviewMode>('editing');
   const [guideAudioMuted, setGuideAudioMuted] = useState(false);
@@ -4772,11 +4775,13 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
 
     {/* Bottom NLE Visual Timeline */}
     {!previewFullscreen&&<section aria-label="Visual timeline" className="select-none relative min-w-0 overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/70">
-      <header ref={timelineHeader} className="flex flex-wrap items-center gap-1 border-b border-neutral-800 bg-neutral-900 px-2.5 py-1.5 text-xs">
-        <div className="flex rounded-lg bg-neutral-950 p-0.5" aria-label="Editor mode">
+      <header ref={timelineHeader} className="flex min-w-0 flex-col gap-1 border-b border-neutral-800 bg-neutral-900 px-2.5 py-1.5 text-xs">
+        <div data-testid="timeline-primary-toolbar" className="flex h-10 min-w-0 flex-nowrap items-center gap-1">
+        <div className="flex shrink-0 rounded-lg bg-neutral-950 p-0.5" aria-label="Editor mode">
           {['Editing','Shooting'].map((mode,i)=><button key={mode} type="button" aria-pressed={shooting===!!i} onClick={()=>i&&!shooting&&sessionVisual?.bundle?directBundle(sessionVisual.id):i&&!shooting&&chosenTake?openBundle(chosenTake.takeId):switchMode(!!i)}
             className="min-h-8 rounded-md px-3 font-semibold text-neutral-400 aria-pressed:bg-teal-800 aria-pressed:text-white">{mode}</button>)}
         </div>
+        <TimelineToolbarScroll>
         {shooting&&savedShots.length>0&&<select aria-label="Shooting Bundle" className="h-8 max-w-48 rounded-md border border-neutral-700 bg-neutral-950 px-2"
           value={opened?.session?.clipId??''} onChange={e=>{
             const id=e.target.value;
@@ -4834,10 +4839,10 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
           <ArrowRightFromLine size={15}/>
         </button>
         <div className="relative">
-          <button type="button" data-testid="insert-gap-btn" aria-expanded={gapPopoverOpen} aria-label="Insert ripple gap at playhead" title="Insert a whole-second gap at playhead, rippling all unlocked tracks together (locked tracks like BGM stay put)" onClick={()=>setGapPopoverOpen(v=>!v)} className={`${button} ${gapPopoverOpen?'border-teal-400 bg-teal-500/20 text-teal-100':''}`}>
+          <button ref={gapToolbarButton} type="button" data-testid="insert-gap-btn" aria-expanded={gapPopoverOpen} aria-label="Insert ripple gap at playhead" title="Insert a whole-second gap at playhead, rippling all unlocked tracks together (locked tracks like BGM stay put)" onClick={()=>setGapPopoverOpen(v=>!v)} className={`${button} ${gapPopoverOpen?'border-teal-400 bg-teal-500/20 text-teal-100':''}`}>
             <Plus size={12}/><span className="hidden sm:inline">Gap</span>
           </button>
-          {gapPopoverOpen&&<div data-testid="insert-gap-popover" role="dialog" aria-label="Insert ripple gap at playhead" className="absolute left-0 top-full z-[90] mt-1.5 w-64 space-y-2.5 rounded-xl border border-neutral-700 bg-neutral-950 p-3 text-xs shadow-2xl">
+          {gapPopoverOpen&&<TimelineToolbarPopover anchor={gapToolbarButton} onClose={()=>setGapPopoverOpen(false)}>
             <div className="flex items-center justify-between">
               <span className="font-semibold text-teal-200">Insert Gap at Playhead</span>
               <button type="button" onClick={()=>setGapPopoverOpen(false)} className="text-neutral-400 hover:text-white">✕</button>
@@ -4864,7 +4869,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
                 +{gapInsertSec}s &amp; AI Fill
               </button>
             </div>
-          </div>}
+          </TimelineToolbarPopover>}
         </div>
         <button type="button" className={timelineTool} aria-label="Add title" title="Add title / lyric at playhead" onClick={()=>addTitleAt(playhead)}><Type size={15}/></button>
         <button type="button" data-testid="add-adjustment-btn" className={timelineTool} aria-label="Add adjustment layer" title="Add Adjustment Layer (color/LUT grade across all clips underneath)" onClick={()=>addAdjustmentAt(playhead)}><Palette size={15} className="text-teal-300"/></button>
@@ -4891,7 +4896,9 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
         {sceneStatus&&<span role="status" className="text-[11px] text-neutral-400">{sceneStatus} · {sceneMarkers.length} possible cuts</span>}
         {sceneMarkers.length>0&&<><button type="button" className={timelineTool} title="Previous detected cut" aria-label="Previous detected cut" disabled={!sceneMarkers.some(m=>m.time<playhead-1/sequence.fps/2)} onClick={()=>{const marker=sceneMarkers.filter(m=>m.time<playhead-1/sequence.fps/2).at(-1);if(marker){player.current?.pause();select(marker.clipId);seek(marker.time,true);}}}><StepBack size={14}/></button><button type="button" className={timelineTool} title="Next detected cut" aria-label="Next detected cut" disabled={!sceneMarkers.some(m=>m.time>playhead+1/sequence.fps/2)} onClick={()=>{const marker=sceneMarkers.find(m=>m.time>playhead+1/sequence.fps/2);if(marker){player.current?.pause();select(marker.clipId);seek(marker.time,true);}}}><StepForward size={14}/></button></>}
         </>}
-        {/* Keep contextual actions out of the wrapping toolbar so changing selection cannot move the ruler. */}
+        </TimelineToolbarScroll>
+        </div>
+        {/* Keep contextual actions in their own row so changing selection cannot move the ruler. */}
         <div className="flex w-full min-w-0 flex-col items-stretch gap-1 sm:flex-row sm:items-center sm:gap-2">
           {shooting&&refs.tools}
           {!shooting&&<div role="group" aria-label="Selection actions" className="studio-scroll flex h-9 min-w-0 sm:flex-1 items-center gap-1.5 overflow-x-auto whitespace-nowrap [&>*]:shrink-0">
@@ -4933,7 +4940,7 @@ export function SequenceEditor({startShooting=false,editorActive=true,sheets=[],
               <span className="w-8 text-right font-mono text-[10px] text-violet-200">{Math.round(valueAt(selected,'volume',keyTime(selected))*100)}%</span>
             </label>}
           </div>}
-          <div className="ml-auto flex items-center gap-1.5">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
             <button type="button" className={button} onClick={fitTimeline} {...shortcutHint(shortcuts.fitTimeline,'Fit timeline')}>Fit</button>
             {!shooting&&<select aria-label="Track height" value={laneHeight} onChange={e=>setLaneHeight(Number(e.target.value))}
               className="h-8 rounded-md border border-neutral-700 bg-neutral-900 px-1 text-xs">
