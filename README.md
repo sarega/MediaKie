@@ -51,10 +51,11 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version `2.69.0`
+Current version `2.70.0`
 
 ## What is included
 
+- [Library → Manage assets](docs/PROJECT_ASSET_MANAGER.md) to preview, copy, move and remove media across projects while protecting files used by Workshop, Layers and saved edits
 - [Workshop → Draft & Sketch](docs/virtual-production/v3/PHASE-01.md) for reference boards, editable sketches, approved crops and per-shot links
 - [Workshop → Draft & Sketch → Agent](docs/virtual-production/v3/PHASE-02.md) to switch between MediaKie Agent, Codex CLI and Claude Code CLI, review attachments and compare proposed drafts
 - [Workshop → Camera Lab](docs/virtual-production/WORKSHOP_PREVIS.md#camera-lab-in-app) for local 3D shot planning, camera moves, editable animatics and per-shot references
@@ -134,6 +135,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 2.70.0 — 2026-12-29
+
+- Library and the media picker open on **This project**. Use **All projects** to browse other work. Switching back keeps local stills and captured video frames in selection order.
+- Open [Manage assets](docs/PROJECT_ASSET_MANAGER.md) in Library or on a project card. Select several items or Shift-click a range. **Copy** adds media to the destination and skips existing entries. **Move** transfers membership. **Remove from project** keeps the shared media and generation history.
+- If the app cannot check where media is used, it blocks moves and deletions until the records can be read. You can still preview and copy available media. **Restore shared link** can rebuild a missing index entry when the original file is intact.
 
 ### 2.69.0 — 2026-12-29
 
