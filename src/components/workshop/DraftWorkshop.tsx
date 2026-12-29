@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Bot, Check, PanelLeft, PanelRight, Plus, Redo2, Undo2, X } from 'lucide-react';
+import { TabletPair } from './TabletPair';
+import {addTabletBatch} from '../../models/tabletSketch';
+import { Bot, Tablet, Check, PanelLeft, PanelRight, Plus, Redo2, Undo2, X } from 'lucide-react';
 import { ui } from '../../i18n';
 import { workspaceDialog } from '../../ui/workspaceDialog';
 import type { ProductionAsset } from '../../models/assets';
@@ -55,6 +57,7 @@ export default function DraftWorkshop({views,status,studio,assets,busy,onChange,
   const v = designVersion(item);
   const [left,setLeft] = useState(true);
   const [right,setRight] = useState(true);
+  const [tablet,pairTablet]=useState('');
   const [agentOpen,setAgentOpen] = useState(false);
   const [agentUsed,setAgentUsed] = useState(false);
   const [floating,setFloating] = useState(false);
@@ -240,6 +243,14 @@ export default function DraftWorkshop({views,status,studio,assets,busy,onChange,
       e.preventDefault();e.stopPropagation();setDragging(false);
       if(canEdit)importFiles(Array.from(e.dataTransfer.files));
     }}>
+    {tablet===v.id&&!v.approval&&!other&&<TabletPair projectId={projectId} item={item} prepare={prepareAgent} close={()=>pairTablet('')} load={load}
+      apply={async batch=>{
+        if(!canEdit||current.current!==d)throw Error('Select and save an editable draft first.');
+        const strokes=addTabletBatch(v.strokes,batch);
+        const next=strokes===v.strokes?item:changeVersion(item,{strokes});
+        if(next!==item)commit({development:putDesign(d,next)});
+        await prepareAgent(next);
+      }}/>}
     <div className="dw-head">
       {views}
       <button type="button" aria-label={ui('Sources')} title={ui('Sources')} aria-expanded={left} data-panel="sources"
@@ -271,6 +282,8 @@ export default function DraftWorkshop({views,status,studio,assets,busy,onChange,
     <div className="dw-body">
       {left && <aside key={'left-'+v.id} className="dw-left" aria-label={ui('Sources')}>
         <fieldset className="dw-section" disabled={!!other}>
+          {canEdit&&<button type="button" data-testid="pair-tablet" onClick={()=>pairTablet(v.id)}>
+            <Tablet size={16}/>{ui('Draw on iPad')}</button>}
           <DesignSources version={v} assets={assets} onEdit={edit} onImport={importFiles}
             onExample={!d ? example : undefined} onAttach={attach}/>
         </fieldset>

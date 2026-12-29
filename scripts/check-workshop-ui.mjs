@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { once } from 'node:events';
 import { setTimeout as wait } from 'node:timers/promises';
 import assert from 'node:assert/strict';
+import { checkInputsUI } from './check-workshop-inputs-ui.mjs';
 import { checkStoryUI } from './check-story-ui.mjs';
 import { checkDesignUI } from './check-workshop-design-ui.mjs';
 import { checkAgentUI } from './check-workshop-agent-ui.mjs';
@@ -13,7 +14,7 @@ async function browser(host, callback, desktopCookie) {
   const tmp = await mkdtemp(join(tmpdir(), 'mk-workshop-'));
   const base = process.env.WORKSHOP_SNAPSHOTS;
   if (base) await mkdir(base, { recursive: true });
-  const path = host + '/#workspace=Workshop';
+  const path = host.includes('#')?host:host + '/#workspace=Workshop';
   const candidates = [
     process.env.CHROME_BIN,
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -865,6 +866,10 @@ try {
     projectId = (await created.json()).project.id;
   }
   const storyOnly=!!process.env.WORKSHOP_STORY_ONLY;
+  if(process.env.WORKSHOP_INPUTS_ONLY||(!storyOnly&&!process.env.WORKSHOP_DESIGN_ONLY&&!process.env.WORKSHOP_SAMPLE_DIR)){
+    await browser(host,api=>checkInputsUI(host,api,browser,dir));
+  }
+  if(!process.env.WORKSHOP_INPUTS_ONLY){
   if (!storyOnly&&!process.env.WORKSHOP_DESIGN_ONLY) await browser(host, (api) => checks(host, api, projectId,dir));
   if(!process.env.WORKSHOP_DESIGN_ONLY&&!process.env.WORKSHOP_SAMPLE_DIR){
     const project=await fetch(host+'/api/projects',{method:'POST', headers:{'Content-Type':'application/json'},
@@ -882,6 +887,7 @@ try {
     const id = (await created.json()).project.id;
     await browser(host, (api) => checkDesignUI(host, api, id));
   }
+  }
 } finally {
   if (server.exitCode === null) {
     const exited = once(server, 'exit');
@@ -891,4 +897,4 @@ try {
   await rm(dir, { recursive: true, force: true });
 }
 }
-if (!process.env.WORKSHOP_STORY_ONLY&&!process.env.WORKSHOP_SAMPLE_DIR&&!process.env.WORKSHOP_DESIGN_ONLY)await checkAgentUI(browser);
+if (!process.env.WORKSHOP_INPUTS_ONLY&&!process.env.WORKSHOP_STORY_ONLY&&!process.env.WORKSHOP_SAMPLE_DIR&&!process.env.WORKSHOP_DESIGN_ONLY)await checkAgentUI(browser);

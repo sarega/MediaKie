@@ -231,3 +231,25 @@
   .dw-layout {flex-wrap: wrap;}
   .dw-layout span {display: none;}
 }
+
+.dw-tablet{max-width:600px;overflow:auto}
+.dw-tablet>*{flex-shrink:0}
+.dw-tablet .dw-row,.dw-tablet label{display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap}
+.dw-tablet button[role=switch]{border:0;background:transparent}
+.dw-tablet .wt-setup{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.dw-tablet .wt-setup svg{width:min(100%,224px);background:white;padding:8px;border-radius:10px}
+.dw-tablet .wt-setup div{flex:1 1 160px;min-width:0;overflow-wrap:anywhere}
+.dw-tablet .wt-thumb{align-self:center;width:min(100%,390px);max-height:37vh;object-fit:contain;border-radius:8px}
+.dw-tablet strong{font-size:32px;text-align:center;letter-spacing:.2em;color:var(--dw-mint)}
+.dw-tablet input{width:100%;margin-bottom:6px}
+
+/* Four workspaces plus a selected design and undo controls fit on the 13-inch display. */
+@container (min-width:981px) and (max-width:1320px){
+ .dw-head .workshop-views button:not([aria-pressed=true]) svg{display:none}
+ .dw-head .dw-spacer span{display:none}
+ .dw-head .workshop-views button{padding-inline:7px}
+}
+@container (min-width:541px) and (max-width:1150px){
+ .dw-head .workshop-views button:not([aria-pressed=true]) span{display:none}
+ .dw-head .workshop-views button:not([aria-pressed=true]) svg{display:block}
+}

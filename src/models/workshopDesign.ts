@@ -19,6 +19,7 @@ export const MAX_DESIGNS = 300;
 const MAX_PROJECT_POINTS = 500000;
 export type DesignSource = { assetId: string; role: typeof referenceUses[number]; enabled: boolean };
 export type DesignStroke = {
+  tabletId?:string;
   color: string;
   size: number;
   // Integer x, y pairs in board coordinates. Never store raster data in production.json.
@@ -153,7 +154,12 @@ export function validateDevelopment(studio: ProductionStudio, assets: Production
         if (r !== undefined) check(r && number(r.x, 0, DESIGN_WIDTH - 1) && number(r.y, 0, DESIGN_HEIGHT - 1) &&
           number(r.width, 8, DESIGN_WIDTH - r.x) && number(r.height, 8, DESIGN_HEIGHT - r.y));
         check(Array.isArray(v.strokes) && v.strokes.length <= MAX_STROKES);
+        const tabletIds=new Set<string>();
         for (const stroke of v.strokes) {
+          if(stroke?.tabletId!==undefined){
+            check(typeof stroke.tabletId==='string'&&/^[0-9a-f]{32}-\d{1,2}$/.test(stroke.tabletId)&&!tabletIds.has(stroke.tabletId));
+            tabletIds.add(stroke.tabletId);
+          }
           check(stroke && text(stroke.color, 7) && /^#[\da-f]{6}$/i.test(stroke.color) &&
             number(stroke.size, 1, 80) && Array.isArray(stroke.points) && stroke.points.length >= 2 &&
             stroke.points.length % 2 === 0 && stroke.points.length <= MAX_POINTS * 2 &&
