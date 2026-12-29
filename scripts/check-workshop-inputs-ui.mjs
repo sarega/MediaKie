@@ -105,4 +105,81 @@ export async function checkInputsUI(host,api,browser,dir){
   await click('[aria-label=Redo]');
   assert.equal((await save()).studio.development.items[0].versions[0].strokes.length,2);
   console.log('Two browser clients passed · local-only pairing, approved preview, Pencil strokes, offline send, refresh, accept, discard, revoke and single-step undo.');
+  await checkVoice(api);
+}
+
+async function checkVoice(api){
+  const {run,snap,wait,requests}=api;
+  const {el,test,until,click,set}=actions(api);
+  const voice=name=>test('voice-'+name);
+  await click(test('agent-panel'));
+  const count=requests.length;
+  // Simulator never touches an audio device or speech service.
+  await run(`window.voiceStarts=[];window.SpeechRecognition=class Fake{
+    start(){window.voiceStarts.push(this);this.onstart()}
+    abort(){this.aborted=true}
+    stop(){this.onend()}
+    hear(words){this.onresult({results:[[{transcript:words}]]})}
+  };true`);
+  await set(test('agent-input'),'Keep the line.');
+  const network='[aria-label="Allow network recognition once"]';
+  const speak=async()=>{
+    await click(voice('open'));
+    assert.equal(await run(el(voice('listen'))+'.disabled'),true);
+    await set('#voice-language','th-TH');
+    await click(network);
+    await click(voice('listen'));
+    assert.equal(await run('window.voiceStarts.at(-1).lang'),'th-TH');
+    assert.equal(await run(el(voice('insert'))+'.disabled'),true);
+  };
+  await speak();
+  await run('window.voiceStarts[0].hear("เขียนผิด")');
+  await click(voice('cancel'));
+  await run('window.voiceStarts[0].hear("late private words")');
+  assert.ok(await run('window.voiceStarts[0].aborted'));
+  assert.equal(await run(el(test('agent-input'))+'.value'),'Keep the line.');
+  await speak();
+  await run('window.voiceStarts[1].hear("เรือใต้แสงจันทร์")');
+  await click(voice('stop'));
+  await until(el(voice('words'))+'.value==="เรือใต้แสงจันทร์"');
+  assert.equal(await run(el(network)+'.getAttribute("aria-checked")'),'false');
+  await set(voice('words'),'เรือใบใต้แสงจันทร์');
+  await snap('voice-review');
+  await click(voice('insert'));
+  assert.equal(await run(el(test('agent-input'))+'.value'),'Keep the line.\nเรือใบใต้แสงจันทร์');
+  await speak();
+  await run('window.voiceStarts[2].onerror({error:"not-allowed"})');
+  await until(el(voice('dialog')+' [role=alert]')+'?.textContent.includes("Microphone")');
+  await click(voice('cancel'));
+  await run(`window.__MEDIAKIE_DESKTOP__=window.__MK_AV__=true; window.invokes=[];
+    window.__TAURI_INTERNALS__={invoke:async(op,args)=>{
+      if(op!=='workshop_voice')throw Error("Unexpected command");
+      window.invokes.push(args);
+      if(args.op==="cancel")return {state:"idle"};
+      if(!args.allowNetwork)return {state:"ready",issue:"offline"};
+      if(args.op==="read")return {state:"listening",text:"keep a wide angle"};
+      if(args.op==="stop")return {state:"ready",text:"keep a wide angle"};
+      return {state:"permission"};
+    }};true`);
+  await click(voice('open'));
+  await click(voice('listen'));
+  await until(el(voice('dialog')+' [role=alert]')+'?.textContent.includes("On-device")');
+  await click(network);
+  await click(voice('listen'));
+  await until(el(voice('words'))+'.value==="keep a wide angle"');
+  await click(voice('stop'));
+  await click(voice('cancel'));
+  await wait(200);
+  const invoked=await run('window.invokes');
+  assert.deepEqual(invoked.map(i=>i.op).filter(op=>op!=='read'),['start','cancel','start','stop','cancel']);
+  assert.equal(invoked[0].allowNetwork,false);
+  assert.equal(invoked[2].allowNetwork,true);
+  assert.notEqual(invoked[0].token,invoked[2].token);
+  assert.ok(invoked.slice(2).every(a=>a.token===invoked[2].token));
+  assert.ok(invoked.every(a=>Object.keys(a).length===4));
+  assert.ok(!requests.slice(count).some(req=>/workshop-agent\/(preview|review|send)/.test(req.url)));
+  await run('delete window.__MEDIAKIE_DESKTOP__; delete window.__MK_AV__;delete window.__TAURI_INTERNALS__;delete window.SpeechRecognition;true');
+  await set(test('agent-input'),'');
+  await click(test('agent-close'));
+  console.log('Voice simulation passed · one-time consent, Thai, edit before insert, no auto-send, denial, late callback and Mac token isolation.');
 }

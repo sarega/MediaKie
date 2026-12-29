@@ -1,6 +1,8 @@
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=native/monitor.m");
+        println!("cargo:rerun-if-changed=native/workshop-speech.m");
+        println!("cargo:rerun-if-changed=Info.plist");
         println!("cargo:rerun-if-changed=native/reverse-scrub.h");
         println!("cargo:rerun-if-changed=native/reverse-scrub.m");
         println!("cargo:rerun-if-changed=native/compositor.m");
@@ -11,6 +13,7 @@ fn main() {
             .file("native/monitor.m")
             .file("native/reverse-scrub.m")
             .file("native/compositor.m")
+            .file("native/workshop-speech.m")
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .flag("-Wno-deprecated-declarations")
@@ -18,6 +21,7 @@ fn main() {
         for framework in [
             "AppKit",
             "AVFoundation",
+            "Speech",
             "CoreMedia",
             "CoreVideo",
             "CoreImage",

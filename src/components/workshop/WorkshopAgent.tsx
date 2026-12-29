@@ -14,6 +14,7 @@ import {versionLabel} from './designLabels';
 import {localImage, type ImageLoader} from './designRender';
 import {agentClient, attachment, paperKey, type JobSummary} from './agentClient';
 import {AgentHistory} from './AgentHistory';
+import {VoiceDirection} from './VoiceDirection';
 import {ConnectionInfo, ReviewAgentSend} from './AgentReview';
 
 type Props={
@@ -317,6 +318,7 @@ export function WorkshopAgent({item,version:v,assets,load,revision,prepare,proje
             <button type="button" data-testid="agent-context" aria-expanded={context} onClick={()=>setContext(!context)}>
               <CirclePlus size={13}/>{ui('Context')}{!!(picks.length||note||summary)&&' · '+(picks.length+Number(note)+Number(!!summary))}<ChevronDown size={13}/>
             </button>
+            {visible&&<React.Fragment key={projectId+'/'+bufferKey}><VoiceDirection message={prompt} onInsert={writePrompt}/></React.Fragment>}
             {v.direction&&<button type="button" className="dw-quiet" onClick={()=>writePrompt(v.direction)}>{ui('Use direction')}</button>}
           </div>
           {!context&&!summary&&!note&&!picks.length&&<small>{ui('Only your new message is included.')}</small>}

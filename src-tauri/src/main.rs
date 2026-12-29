@@ -18,6 +18,8 @@ use tauri::{webview::NewWindowResponse, Manager, WebviewUrl, WebviewWindowBuilde
 
 #[cfg(target_os = "macos")]
 mod monitor;
+#[cfg(target_os = "macos")]
+mod workshop_voice;
 mod storage;
 #[cfg(target_os = "macos")]
 mod tray;
@@ -504,6 +506,7 @@ fn main() {
     #[cfg(target_os = "macos")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         monitor::monitor,
+        workshop_voice::workshop_voice,
         preview_fullscreen,
         get_interface_language,
         save_interface_language,

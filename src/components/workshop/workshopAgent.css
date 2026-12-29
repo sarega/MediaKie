@@ -99,3 +99,11 @@
   .wa-providers {gap: 3px;}
   .wa-providers button {font-size: 11px; white-space: normal;}
 }
+
+.dw-dialog.wa-voice {width: min(490px,90vw); gap: 11px; overflow: auto; font-size: 14px;}
+.wa-voice :is(h3,.dw-row) {display:flex; align-items:center; gap: 8px; flex-wrap: wrap;}
+.wa-voice label {display: grid; gap: 6px;}
+.wa-voice .wa-allow select {width:auto; min-width: 148px;}
+.wa-voice [data-state=listening] {color: #ffad99;}
+.wa-voice .dw-warning {color: #ffcc9a;}
+.wa-voice > * {flex-shrink: 0;}
