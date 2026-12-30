@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {ArrowLeft,ArrowRight,Bot,Check,ChevronRight,Command,Keyboard,LoaderCircle,Pin,X} from 'lucide-react';
+import {ArrowLeft,ArrowRight,Bot,Box,Camera,Check,ChevronRight,Command,Keyboard,LoaderCircle,Pin,X} from 'lucide-react';
 import {ui,useLanguage} from '../../i18n';
 import {ToggleSwitch} from '../../ui/ToggleSwitch';
 import {commandNames,isDestination,numberBounds,textLimits,validAction,type AgentAction} from '../../models/agentActions';
@@ -10,6 +10,7 @@ import {WorkspaceChat} from './WorkspaceChat';
 
 type Peer=ReturnType<typeof useAgentPeer>;
 export type Choice={agent:Assistant;engine:AgentEngine;localModel?:string};
+export type DirectMode='chat'|'blockout'|'reframe';
 export type Suggest=(action:AgentAction,target:AgentSnapshot)=>void;
 type Suggestion={action:AgentAction;target:AgentSnapshot};
 const connectionLabel=()=>ui('Waiting for the Studio window…');
@@ -50,6 +51,8 @@ export function AgentWindow({id}:{id:string}){
 function AgentPanel({peer,state}:{key?:string;peer:Peer;state:AgentSnapshot}){
   const {focus,offline}=peer;
   const [choice,select]=useState<Choice>({agent:'mediakie',engine:'device'});
+  const [mode,task]=useState<DirectMode>('chat');
+  const direct=state.area==='Camera Lab'&&state.camera?mode:'chat';
   const [suggestion,review]=useState<Suggestion>();
   const [list,browse]=useState(false);
   const [working,wait]=useState(false);
@@ -68,13 +71,14 @@ function AgentPanel({peer,state}:{key?:string;peer:Peer;state:AgentSnapshot}){
   };
   useEffect(()=>{
     if(!focus||locked)return;
+    if(focus.direct&&state.area==='Camera Lab'){task('blockout');browse(false);review(undefined);notify('');warn('');}
     if(focus.command!=='toggle')choose({...choice,agent:focus.command});
     requestAnimationFrame(()=>input.current?.focus());
   },[focus]);
   // Leave the command browser open as Studio switches workspaces. The
   // keyed section below resets its filter and renders the new actions. An
   // effect here must not close a list opened just after a workspace change.
-  useEffect(()=>{notify('');warn('');},[state.area]);
+  useEffect(()=>{notify('');warn('');if(state.area!=='Camera Lab')task('chat');},[state.area]);
   const suggest:Suggest=(action,target)=>{
     if(working||unavailable)return;
     notify('');warn('');browse(false);review({action,target});
@@ -87,7 +91,7 @@ function AgentPanel({peer,state}:{key?:string;peer:Peer;state:AgentSnapshot}){
     if(issue)warn(issue);
     else{review(undefined);notify(ui('Applied · {0}',ui(commandNames[action.id])));}
   };
-  const key=JSON.stringify([state.area,choice.agent,choice.agent==='mediakie'?choice.engine:'',choice.engine==='local'&&choice.agent==='mediakie'?choice.localModel:'']);
+  const key=JSON.stringify([state.area,direct,choice.agent,choice.agent==='mediakie'?choice.engine:'',choice.engine==='local'&&choice.agent==='mediakie'?choice.localModel:'']);
   const active=!!(suggestion||list);
   return <>
     <section className="aw-scope" data-testid="agent-target">
@@ -98,6 +102,13 @@ function AgentPanel({peer,state}:{key?:string;peer:Peer;state:AgentSnapshot}){
     </section>
     {state.blocked&&<p className="aw-wait" role="status">{ui('Finish the current task or close the dialog in Studio to apply commands.')}</p>}
     <section className="aw-main" key={state.area}>
+      {state.camera&&!active&&!reviewing&&<div className="aw-modes" role="group" aria-label={ui('Camera assistant')}>
+        {(['chat','blockout','reframe'] as const).map(m=>
+          <button type="button" key={m} data-direct-mode={m} aria-pressed={direct===m} disabled={locked}
+            onClick={()=>{task(m);warn('');notify('');requestAnimationFrame(()=>input.current?.focus());}}>
+            {m==='chat'?<Bot size={14}/>:m==='blockout'?<Box size={14}/>:<Camera size={14}/>}
+            {m==='chat'?ui('Commands'):m==='blockout'?ui('Draft scene'):ui('Reframe')}</button>)}
+      </div>}
       <div className="aw-picker">
         <select aria-label={ui('Assistant')} data-testid="workspace-assistant" disabled={locked}
           value={choice.agent} onChange={e=>choose({...choice,agent:e.target.value as Assistant})}>
@@ -117,14 +128,14 @@ function AgentPanel({peer,state}:{key?:string;peer:Peer;state:AgentSnapshot}){
           suggestion={suggestion} stale={actionRevision(state,suggestion.action.id)!==actionRevision(suggestion.target,suggestion.action.id)}
           disabled={unavailable} working={working} apply={apply} back={()=>{review(undefined);warn('');}}/>:null}
       <div hidden={active} className="aw-chat">
-        {!reviewing&&<div className="aw-quick">
+        {!reviewing&&direct==='chat'&&<div className="aw-quick">
           {commands.slice(0,3).map(id=><button key={id} type="button" disabled={locked||unavailable}
             data-quick={id} onClick={()=>suggest({id},state)}>{ui(commandNames[id])}</button>)}
           <button data-testid="agent-all-commands" disabled={locked||unavailable} onClick={()=>{notify('');browse(true);}}>
             <Command size={14}/>{ui('All commands')}<ChevronRight size={14}/>
           </button>
         </div>}
-        <WorkspaceChat key={key} state={state} choice={choice} select={choose} input={input}
+        <WorkspaceChat key={key} direct={direct} preview3D={peer.preview} state={state} choice={choice} select={choose} input={input}
           buffers={buffers.current} bufferKey={key} disabled={active||offline} setBusy={setChatBusy} setReviewing={setReviewing}
           suggest={suggest} resetResult={()=>{notify('');warn('');}}/>
       </div>

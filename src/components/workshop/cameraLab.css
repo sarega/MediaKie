@@ -1268,3 +1268,67 @@
 .camera-lab .lab-head .workshop-views {font-size:13px}
 .camera-lab .lab-head .workshop-views button {min-width:34px}
 .camera-lab .lab-panels span {display:none}
+
+/* Camera Lab director. The film gate keeps the shot ratio at any window size. */
+.camera-lab .bo-direct {
+  color:var(--mint);background:var(--studio-selected);border-color:var(--studio-selected-line);
+  min-width:34px;white-space:nowrap;font-weight:550;
+}
+@container camera (max-width:1510px) {
+  .camera-lab .lab-head .live {display:none;}
+  .camera-lab .lab-head select {max-width:210px;}
+}
+@container camera (max-width:1120px) {
+  .camera-lab .bo-direct {padding:5px;}
+  .camera-lab .bo-direct span {display:none;}
+  .camera-lab .lab-head select {max-width:165px;}
+}
+@container camera (min-width:851px) {
+  .camera-lab .lab-head {flex-wrap:nowrap;}
+  .camera-lab .lab-head select {flex:0 1 230px;min-width:80px;text-overflow:ellipsis;}
+  .camera-lab .lab-head button {flex-shrink:0;}
+}
+.camera-lab .bo-review {
+  width:min(880px,94vw);height:min(760px,94dvh);max-height:94dvh;
+  margin:auto;padding:16px;overflow:auto;box-sizing:border-box;
+  background:var(--panel);color:var(--ink);border:1px solid var(--edge);
+  box-shadow:var(--studio-shadow);border-radius:16px;
+}
+.camera-lab .bo-review[open] {
+  display:flex;flex-direction:column;gap:12px;
+}
+/* Leave room for the floating Agent at its default desktop position. */
+@media (min-width:1030px) {
+  .camera-lab .bo-review[data-desktop=true] {
+    width:min(880px,calc(100vw - 476px));margin-right:max(460px,calc((100vw - 880px)/2));
+    height:min(94dvh,760px,calc(56vw - 14px));
+  }
+}
+.camera-lab .bo-review::backdrop {background:var(--studio-scrim,rgba(9,14,20,.6));backdrop-filter:blur(4px);}
+.bo-review :is(.bo-title,.bo-bottom,.bo-transport,.bo-ab) {
+  display:flex;align-items:center;gap:8px;flex:none;
+}
+.bo-review :is(.bo-title,.bo-bottom) {justify-content:space-between;}
+.bo-review .bo-title>div:first-child {min-width:0;flex:1;}
+.bo-review .bo-title h2 {font-weight:600;font-size:16px;line-height:1.5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.bo-review .bo-title span,.bo-review p {color:var(--sub);font-size:13px;}
+.bo-review .bo-picture {
+  position:relative;border-radius:9px;background:var(--studio-bg);display:grid;
+  place-items:center;flex:1;min-height:125px;overflow:hidden;
+}
+.camera-lab .bo-picture canvas {position:absolute;inset:0;width:100%;height:100%;object-fit:contain;cursor:default;pointer-events:none;}
+.bo-picture span {z-index:1;color:var(--ink);background:var(--panel);padding:8px 12px;border-radius:6px;}
+.bo-review .bo-transport {font-variant-numeric:tabular-nums;}
+.bo-review .bo-transport input {flex:1;min-width:30px;height:26px;accent-color:var(--mint);}
+.bo-review .bo-transport span {min-width:5ch;text-align:right;}
+.bo-review .bo-strip {display:flex;gap:7px;overflow-x:auto;flex:none;padding:2px;}
+.camera-lab .bo-strip button {position:relative;flex:1 0 96px;max-width:158px;flex-direction:column;padding:4px;gap:3px;overflow:hidden;font-size:12px;}
+.bo-strip button img {width:100%;height:54px;border-radius:5px;object-fit:contain;background:var(--studio-bg);}
+.bo-strip button svg {position:absolute;right:6px;top:6px;color:var(--gold);background:var(--panel);border-radius:4px;}
+.bo-review p[role] {color:var(--gold);}
+@media (max-height:640px),(max-width:540px) {
+  .camera-lab .bo-review[open]{gap:6px;padding:10px;}
+  .bo-review .bo-title {flex-wrap:wrap;}
+  .bo-review .bo-title .bo-ab {gap:4px;}
+  .bo-review .bo-strip button img {height:36px;}
+}

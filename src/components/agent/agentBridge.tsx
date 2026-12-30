@@ -6,6 +6,8 @@ import {shortcutHint} from '../../models/shortcutCatalog';
 import {useShortcutProfiles} from '../useEditorShortcuts';
 import {isDestination,validAction,type AgentArea,type AgentAction,type CommandId,type WorkspaceBrief} from '../../models/agentActions';
 
+import type {BlockoutContext,BlockoutProposal} from '../../models/blockout';
+
 type Value=string|number;
 export function appendText(previous:string,value:Value){
   return previous?previous+(previous.endsWith('\n')?'':'\n')+String(value).trim():String(value).trim();
@@ -23,6 +25,7 @@ export type AgentTools={
   label?:string;
   summary?:string;
   actions:Actions;
+  director?:{context:BlockoutContext;preview:(proposal:BlockoutProposal)=>void};
   // Object identity stays on this side of the window. Edit/playhead changes
   // invalidate an old proposal even if the displayed label remains the same.
   revision?:readonly unknown[];
@@ -31,6 +34,7 @@ export type AgentTools={
 };
 type RootTools=AgentTools&{area:AgentArea;projectId:string;projectName:string;language:Language};
 export type AgentSnapshot=WorkspaceBrief&{
+  camera?:BlockoutContext;
   revision:number;pageRevision:number;projectId:string;projectName:string;label:string;summary:string;language:Language;blocked:boolean;
 };
 // Switching pages does not depend on the active frame. Loading controls,
@@ -38,9 +42,11 @@ export type AgentSnapshot=WorkspaceBrief&{
 export function actionRevision(state:AgentSnapshot,id:CommandId){
   return isDestination(id)||id==='settings'||id==='shortcuts'||id==='showActivity'?state.pageRevision:state.revision;
 }
-type Request={type:'apply';token:string;revision:number;projectId:string;action:AgentAction};
-export type AgentMessage={type:'ready'|'bye'|'closed'|'ping'}|Request|
-  {type:'state';state:AgentSnapshot;choose?:AgentCommand}|{type:'result';token:string;ok:boolean;error?:string};
+export type AgentRequest={token:string;revision:number;projectId:string}&(
+  {type:'apply';action:AgentAction}|{type:'preview';proposal:BlockoutProposal}
+);
+export type AgentMessage={type:'ready'|'bye'|'closed'|'ping'}|AgentRequest|
+  {type:'state';state:AgentSnapshot;choose?:AgentCommand;direct?:boolean}|{type:'result';token:string;ok:boolean;error?:string};
 export const channelName=(id:string)=>'kai-agent-window-'+id;
 export const agentWindowId=()=>/^#agent\/([a-f0-9]{32})$/.exec(location.hash)?.[1];
 export const nativeShell=()=> (window as any).__MEDIAKIE_DESKTOP__ && (window as any).__TAURI_INTERNALS__?.invoke;
@@ -78,6 +84,7 @@ export function createWorkspaceHost(){
     }
   }
   let pending:AgentCommand|undefined;
+  let directing=false;
   let peer:Window|null=null;
   let timeout:number;
   let opening=false;
@@ -90,10 +97,12 @@ export function createWorkspaceHost(){
     let {area,label,summary,projectId,projectName,language}=root;
     const refs:unknown[]=[...(root.revision??[])];
     let blocked=!!root.blocked;
+    let director:AgentTools['director'];
     const actions:Actions={...root.actions};
     for(const item of layers){
       Object.assign(actions,item.actions);
       if(item.area)area=item.area;
+      if(item.director)director=item.director;
       if(item.label!=null)label=item.label;
       if(item.summary!=null)summary=item.summary;
       if(item.blocked)blocked=true;
@@ -101,14 +110,15 @@ export function createWorkspaceHost(){
     }
     blocked=blocked||modal();
     const commands=Object.keys(actions).filter(key=>typeof actions[key]==='function') as CommandId[];
-    const model={projectId,projectName,language,area,label:label||'',summary:summary?.slice(0,2000)||'',commands,blocked};
+    if(area!=='Camera Lab')director=undefined;
+    const model={projectId,projectName,language,area,...(director&&{camera:director.context}),label:label||'',summary:summary?.slice(0,2000)||'',commands,blocked};
     const pageKey=JSON.stringify([root.area,projectId,area,blocked]);
     if(pageKey!==page){page=pageKey;pageRevision++;}
     const text=JSON.stringify(model);
     if(text!==previous||refs.length!==last.length||refs.some((v,i)=>!Object.is(v,last[i]))){
       revision++;last=refs;previous=text;
     }
-    return {state:{...model,revision,pageRevision},actions};
+    return {state:{...model,revision,pageRevision},actions,director};
   }
   let posted=-1;
   function publish(force=false){
@@ -116,7 +126,7 @@ export function createWorkspaceHost(){
     const {state}=read();
     if(force||pending||posted!==state.revision){
       posted=state.revision;
-      send({type:'state',state,choose:pending});pending=undefined;
+      send({type:'state',state,choose:pending,...(directing&&{direct:true})});pending=undefined;directing=false;
     }
   }
   function changed(){
@@ -129,6 +139,22 @@ export function createWorkspaceHost(){
       link(true);window.clearTimeout(timeout);report('');publish(true);return;
     }
     if(data.type==='closed'){link(false);return;}
+    if(data.type==='preview'){
+      const {state,director}=read();
+      const {token,proposal}=data;
+      if(!linked||state.blocked||data.projectId!==state.projectId||data.revision!==state.revision||
+         !director||!proposal||(proposal.kind!=='blockout'&&proposal.kind!=='reframe')||
+         (proposal.kind==='blockout'&&!state.camera.canAdd)){
+        send({type:'result',token,ok:false,error:ui('The workspace changed. Review the command again.')});
+        publish(true);return;
+      }
+      // This opens a local preview only. The insert/commit callbacks are never
+      // reachable through a message from the floating window.
+      revision++;
+      try{director.preview(proposal);send({type:'result',token,ok:true});}
+      catch{send({type:'result',token,ok:false,error:ui('Cannot preview this camera move. Try a different angle or distance.')});}
+      changed();return;
+    }
     if(data.type!=='apply')return;
     const {state,actions}=read();
     const {action,token}=data;
@@ -147,7 +173,7 @@ export function createWorkspaceHost(){
     }
     changed();
   }
-  async function open(command:AgentCommand='toggle'){
+  async function open(command:AgentCommand='toggle',direct=false){
     if(opening)return;
     opening=true;
     try {
@@ -156,7 +182,7 @@ export function createWorkspaceHost(){
         channel=new BroadcastChannel(channelName(id));
         channel.onmessage=receive;
       }
-      pending=command;report('');
+      pending=command;directing=direct;report('');
       const invoke=nativeShell();
       if(invoke){
         const created=await invoke('open_agent_window',{channel:id});

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {blockoutContext} from '../src/components/workshop/blockoutCamera';
+import {makeCameraScene} from '../src/models/cameraLab';
 import {setTimeout as delay} from 'node:timers/promises';
 import {
   commandNames,localAction,parseWorkspaceReply,validAction,validScope,type AgentAction,type CommandId,
@@ -113,8 +115,26 @@ try {
   const beforeSwitch=await ping();studio('two');await apply(beforeSwitch,false);await apply(beforeSwitch,false,{id:'goStory'});
   const beforeMove=await ping();host.set(slot,tools('c'));await apply(beforeMove,true,{id:'goStory'});
   assert.equal(edits,2);
+  let previews=0;
+  const s=makeCameraScene({fps:24,ratio:'16:9',resolution:'720p'});
+  const camera=(frame:number)=>host.set(slot,{...tools('d'),director:{context:blockoutContext(s,frame,1),preview:()=>{previews++;}}});
+  const preview=async(target:AgentSnapshot,ok:boolean)=>{
+    peer.postMessage({type:'preview',projectId:target.projectId,revision:target.revision,token:'camera',
+      proposal:{kind:'reframe',camera:{mm:35,from:{width:4,orbit:7,height:1.7}}}});
+    assert.equal((await receive('result')).ok,ok);
+  };
+  camera(0);
+  const p0=await ping();
+  assert.equal(p0.camera.selected.frame,0);
+  camera(10);await preview(p0,false);
+  const p1=await ping();
+  await preview({...p1,projectId:'one'},false);
+  await preview(p1,true);await preview(p1,false);
+  const p2=await ping();modal=true;await preview(p2,false);modal=false;
+  assert.equal(previews,1);assert.equal(edits,2);
   host.set(slot,undefined);
   const idle=await ping();
+  await preview(idle,false);
   assert.deepEqual(idle.commands,['goStory']);assert.equal(idle.area,'Workshop');
   assert.equal(idle.projectId,'two');
 }finally{

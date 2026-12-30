@@ -7,7 +7,7 @@ import {setTimeout as wait} from 'node:timers/promises';
 
 const t=id=>'[data-testid="'+id+'"]';
 const get=s=>'document.querySelector('+JSON.stringify(s)+')';
-async function popup(port,host,issues){
+export async function popup(port,host,issues){
   const targets=async()=>(await (await fetch('http://127.0.0.1:'+port+'/json/list')).json())
     .filter(t=>t.type==='page'&&t.url.startsWith(host+'/#agent/'));
   let list=[];
@@ -50,7 +50,7 @@ async function popup(port,host,issues){
   };
   return {targets,id,requests,cmd,run,snap,size,issues,close:()=>socket.close()};
 }
-function driver(api){
+export function driver(api){
   const {run,cmd,issues,snap}=api;
   const until=async(expression,ms=12000)=>{
     for(const end=Date.now()+ms;Date.now()<end;){

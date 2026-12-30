@@ -7,6 +7,7 @@ import { cameraSegment } from '../../models/cameraMotion';
 import {
   round,
   cameraPoints,
+  focusPoint,
   solveKey,
   clamp,
   frames,
@@ -38,22 +39,7 @@ function bearing(ray: T.Vector3, polePan: number) {
   };
 }
 
-export function focusPoint(s: CameraScene, key: string, u = 0, idx = 0): number[] {
-  if (key === 'moving' && s.extras[idx]) {
-    const p = s.extras[idx];
-    return [p.x + p.dx * u, p.y + p.h / 2 + p.dy * u, p.z + p.dz * u];
-  }
-  if (key === 'actor') return [s.ax + 0.068, 1.566, s.az + 0.054];
-  if (key === 'sign') return [s.px, 1.565, 0.533];
-  return [
-    s.prop.x,
-    s.prop.height *
-      { projector: 0.685, case: 0.46, bench: 0.58, glb: 0.5, box: 0.5, cylinder: 0.5, cone: 0.5, ball: 0.5 }[
-        s.prop.type
-      ],
-    s.prop.z,
-  ];
-}
+export {focusPoint} from '../../models/cameraLab';
 export function cameraAt(s: CameraScene, k: CameraShot, t: number) {
   const { a, b, get, interpolate, t: local, curve } = cameraSegment(k, t);
   const filmFrame =

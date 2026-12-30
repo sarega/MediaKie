@@ -366,6 +366,23 @@ try {
     if(reply.id==='left')assert.deepEqual((await waitJob(plan.id)).reply.action,reply);
     else assert.match((await waitJob(plan.id,'failed')).issue,/invalid action/);
   }
+  const direct={...cliCamera,mode:'blockout',summary:'',workspace:{area:'Camera Lab',commands:[]},
+    prompt:'A short 3D scene',blockout:{kind:'blockout',ratio:'16:9',fps:24}};
+  for(const invalid of [
+    {mode:'chat'},{mode:'reframe'},{mode:'draft'},{blockout:undefined},{summary:'private'},
+    {blockout:{...direct.blockout,path:'forbidden'}},{workspace:camera.workspace},
+    {agent:'mediakie',engine:'device'},{note:true},{images:[image]},
+    {workspace:{area:'Story',commands:[]},target:{...direct.target,itemId:'workspace/Story'}},
+  ])await api('review',{...direct,...invalid},400);
+  const directPlan=await api('review',direct);
+  await send(directPlan.id,{},409);
+  const numCalls=calls.length;
+  await send(directPlan.id,allow);
+  const offered=calls[numCalls];
+  assert.equal(offered.input.mode,'blockout');
+  assert.deepEqual(JSON.parse(offered.input.text),{direction:direct.prompt,context:direct.blockout});
+  offered.finish(JSON.stringify({command:'write',context:'private'}));
+  assert.match((await waitJob(directPlan.id,'failed')).issue,/invalid 3D plan/);
   assert.equal(libraryReads,beforeReads);
   assert.deepEqual(library,original);
   console.log('Agent window passed · isolated page history, no implicit sources, consent, action validation and prompt boundaries.');

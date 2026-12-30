@@ -6,9 +6,9 @@ import type { AgentEngine, AgentStatus, AgentReview } from '../src/models/worksh
 import { DEFAULT_PROMPT_LLM_CONFIG, resolveLlmEndpoint, readVisionAnswer, type PromptLlmConfig } from './prompt-enhancer';
 import { maxOutput, type AgentToolInput, type Connection } from './workshop-agent-cli';
 import { localAction } from '../src/models/agentActions';
-import { runDeviceTools, sketchSchema, workshopPrompt } from './workshop-agent-prompt';
+import { runDeviceTools, agentSchema, workshopPrompt } from './workshop-agent-prompt';
 
-const outputLimit = (mode:AgentReview['mode'])=>mode==='chat'?1200:4096;
+const outputLimit = (mode:AgentReview['mode'])=>mode==='chat'||mode==='reframe'?1200:4096;
 export const noPrice='Pricing is unavailable for this account or model. Sending is paused.';
 // Published credits / 1M tokens. Deliberately ignore caching and use the
 // undiscounted Gemini rate for reservations. See docs/virtual-production/v3/PHASE-02.md.
@@ -147,12 +147,12 @@ export async function mediaConnection(engine:AgentEngine,dataDir:string,fetchImp
     const body=gemini ? {
       contents:[{role:'user',parts:[
         {text:instructions},...images.map(img=>({inline_data:{mime_type:'image/jpeg',data:img.split(',')[1]}})),{text},
-      ]}],generationConfig:{maxOutputTokens:limit,...(mode==='draft'?{responseMimeType:'application/json'}:{})},
+      ]}],generationConfig:{maxOutputTokens:limit,...(mode!=='chat'?{responseMimeType:'application/json'}:{})},
     } : ollama ? {
       model,stream:false,...(thinking?{think:false}:{}),
-      ...(mode==='draft'?{format:sketchSchema}:{}),
+      ...(agentSchema(mode)?{format:agentSchema(mode)}:{}),
       ...(status.memoryWarning?{keep_alive:0}:{}),
-      options:{num_ctx:4096,num_predict:mode==='draft'?1800:640,temperature:0.25},
+      options:{num_ctx:mode==='blockout'?8192:4096,num_predict:mode==='blockout'?4096:mode==='draft'?1800:640,temperature:0.25},
       messages:[
         {role:'system',content:instructions},
         {role:'user',content:text,...(images.length?{images:images.map(img=>img.split(',')[1])}:{})},

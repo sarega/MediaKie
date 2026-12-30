@@ -2,7 +2,9 @@ import { createLocalId } from '../../lib/localId';
 import { kit, placeItem, sceneArt, swapItem, targetIndex } from '../../models/setPresets';
 import { GuideDialog } from './GuideDialog';
 import { presetName, projectModels } from './SetLibrary';
-import { useAgentTools } from '../agent/agentBridge';
+import { AgentContext, useAgentTools } from '../agent/agentBridge';
+import { BlockoutReview } from './BlockoutReview';
+import { blockoutContext, prepareBlockout } from './blockoutCamera';
 import { useCameraPanels } from './CameraPanels';
 import { CameraViewport } from './CameraViewport';
 import { MAIN_PROP, POSTER, centerOn } from './cameraPicking';
@@ -37,6 +39,7 @@ import {
   ArrowRight,
   Settings2,
   Grid2x2,
+  WandSparkles,
   ShoppingCart,
 } from 'lucide-react';
 import { cameraAt, bake, readSceneFile } from './camera';
@@ -167,6 +170,8 @@ export function SceneEditor({
     [job, report] = useState(null),
     [error, failure] = useState(''),
     [canUndo, enableUndo] = useState(false);
+  const agentHost=React.useContext(AgentContext);
+  const [draft,setDraft]=useState();
   const [groupList, groupSel] = useState([]);
   const models = React.useMemo(() => projectModels(assets, projectId), [assets, projectId]);
   const [importing, setImporting] = useState(false),
@@ -745,7 +750,13 @@ export function SceneEditor({
   }
   const subjectLabel=objectLabel(s,aimSelection);
   const shotLabel=shotTitle(k,i)+' · '+subjectLabel;
+  const cameraBrief=React.useMemo(()=>playing?undefined:blockoutContext(s,frame,scenes.length),[s,frame,scenes.length,playing]);
   useAgentTools({
+    director:cameraBrief&&{context:cameraBrief,preview:proposal=>{
+      const preview=prepareBlockout(s,frame,proposal);
+      setDraft(preview);
+      dialog('blockout');
+    }},
     area:'Camera Lab',priority:3,label:playing?ui('Playing'):shotLabel+' · '+time(frame),
     summary:playing?'':[
       shotLabel, time(frame), Math.round(v.focal*100)/100+' mm',
@@ -861,6 +872,10 @@ export function SceneEditor({
           <Plus size={17} />
           <span className="sr-only">{ui('New scene')}</span>
         </button>
+        {agentHost&&<button type="button" className="bo-direct" data-testid="open-blockout" data-tip={ui('Draft scene with Agent')}
+          aria-label={ui('Draft scene with Agent')} onClick={()=>{stop();void agentHost.open('toggle',true);}}>
+          <WandSparkles size={16}/><span>{ui('Draft scene')}</span>
+        </button>}
         <span className="grow" />
         <span className="live">
           <i />
@@ -1148,6 +1163,15 @@ export function SceneEditor({
         </aside>
         {panels.stacked && panels.divider('inspector')}
       </main>
+      {popup==='blockout'&&draft&&<BlockoutReview draft={draft} projectId={projectId} posters={posterURLs}
+        stale={s!==draft.base||!!job||!!importing||(!draft.revision&&scenes.length>=MAX_WORKSHOP_SCENES)}
+        dismiss={()=>{show('');setDraft(undefined);}}
+        accept={()=>{
+          if(s!==draft.base||job||importing)return;
+          if(draft.revision)commit(draft.scene,draft.frame,selection,null);
+          else insert(draft.scene);
+          show('');setDraft(undefined);
+        }}/>}
       {popup === 'new' && (
         <Dialog title={ui('New scene')} close={() => show('')}>
           {[

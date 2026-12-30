@@ -3,7 +3,7 @@ import { constants, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AgentStatus, AgentJob, AgentMode } from '../src/models/workshopAgent';
-import { sketchSchema } from './workshop-agent-prompt';
+import { agentSchema } from './workshop-agent-prompt';
 
 type Tool = 'codex'|'claude';
 type Result = { code: number; stdout: string; stderr: string };
@@ -117,7 +117,7 @@ export function cliArgs(tool:Tool, mode:AgentMode, instructions:string, count:nu
       '-c','project_doc_max_bytes=0','-c','mcp_servers={}','-c','skills.include_instructions=false'];
     for (const key of ['apps','hooks','plugins','memories','shell_tool','unified_exec','image_generation',
       'browser_use','computer_use','multi_agent_v2','view_image','goals']) args.push('--disable',key);
-    if (mode==='draft') args.push('--output-schema','sketch.json');
+    if (agentSchema(mode)) args.push('--output-schema','sketch.json');
     for(let i=0;i<count;i++) args.push('--image','frame-'+i+'.jpg');
     args.push('-');
     return args;
@@ -125,7 +125,7 @@ export function cliArgs(tool:Tool, mode:AgentMode, instructions:string, count:nu
   const args=['-p','--safe-mode','--restricted','--strict-mcp-config','--tools','','--permission-mode','dontAsk',
     '--disable-slash-commands','--no-session-persistence','--no-chrome','--input-format','stream-json',
     '--output-format','stream-json','--verbose','--system-prompt',instructions];
-  if (mode==='draft') args.push('--json-schema',JSON.stringify(sketchSchema));
+  if (agentSchema(mode)) args.push('--json-schema',JSON.stringify(agentSchema(mode)));
   return args;
 }
 
@@ -149,7 +149,7 @@ export async function runCli(tool:Tool, file:string, request:AgentToolInput):Pro
     const {mode,text,instructions,images,signal}=request;
     let input:string;
     if (tool==='codex') {
-      if(mode==='draft')await fs.writeFile(path.join(dir,'sketch.json'),JSON.stringify(sketchSchema),{flag:'wx',mode:0o600});
+      if(agentSchema(mode))await fs.writeFile(path.join(dir,'sketch.json'),JSON.stringify(agentSchema(mode)),{flag:'wx',mode:0o600});
       for(const [index,image] of images.entries())
         await fs.writeFile(path.join(dir,'frame-'+index+'.jpg'),Buffer.from(image.split(',')[1],'base64'),{flag:'wx',mode:0o600});
       input=instructions+'\n\n'+text+'\n';

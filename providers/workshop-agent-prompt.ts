@@ -1,3 +1,4 @@
+import {blockoutPrompt,blockoutSchema,reframeSchema} from './blockout-prompt';
 import {commandSpec} from '../src/models/agentActions';
 import type { AgentReview, SketchOption } from '../src/models/workshopAgent';
 import type { DesignStroke } from '../src/models/workshopDesign';
@@ -5,6 +6,7 @@ import type { DesignStroke } from '../src/models/workshopDesign';
 // This is the entire provider-facing context. Never serialize a project,
 // request record, filename, previous chat, or local asset identifier into it.
 export function workshopPrompt(review: AgentReview, language: 'en' | 'th') {
+  if(review.blockout)return blockoutPrompt(review.blockout,review.prompt,language);
   if(review.workspace){
     const {area,commands}=review.workspace;
     return {rules:[
@@ -55,6 +57,8 @@ const option=object({
   lines:{type:'array',items:line},
 });
 export const sketchSchema=object({answer:label,drafts:{type:'array',items:option}});
+
+export const agentSchema=(mode:AgentReview['mode'])=>({draft:sketchSchema,blockout:blockoutSchema,reframe:reframeSchema,chat:undefined})[mode];
 
 // Draw with the same ordinary strokes as the director's pen. The horizontal
 // axis points into the frame for each blocking, so the view reverses with it.

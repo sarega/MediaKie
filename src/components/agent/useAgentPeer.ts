@@ -1,8 +1,9 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {previewLanguage,ui} from '../../i18n';
+import type {BlockoutProposal} from '../../models/blockout';
 import type {AgentAction} from '../../models/agentActions';
 import type {AgentCommand} from '../../models/workspaceShortcuts';
-import {actionRevision,channelName,nativeShell,useAgentShortcut,type AgentMessage,type AgentSnapshot} from './agentBridge';
+import {actionRevision,channelName,nativeShell,useAgentShortcut,type AgentMessage,type AgentRequest,type AgentSnapshot} from './agentBridge';
 
 export async function closeWindow(){
   const invoke=nativeShell();
@@ -13,7 +14,7 @@ export async function closeWindow(){
 export function useAgentPeer(id:string) {
   const [snapshot,update]=useState<AgentSnapshot>();
   const [offline,disconnect]=useState(false);
-  const [focus,request]=useState<{command:AgentCommand}>();
+  const [focus,request]=useState<{command:AgentCommand;direct?:boolean}>();
   useAgentShortcut(command=>request({command}));
   const channel=useRef<BroadcastChannel>();
   const pending=useRef<{token:string;resolve:(error?:string)=>void}>();
@@ -31,7 +32,7 @@ export function useAgentPeer(id:string) {
         disconnect(false);
         previewLanguage(data.state.language);
         update(previous=>previous?.revision===data.state.revision?previous:data.state);
-        if(data.choose)request({command:data.choose});
+        if(data.choose)request({command:data.choose,direct:data.direct});
       }
       if(data.type==='result'&&data.token===pending.current?.token){
         pending.current.resolve(data.ok?undefined:data.error||ui('This command is not available here right now.'));
@@ -62,7 +63,7 @@ export function useAgentPeer(id:string) {
       channel.current=undefined;
     };
   },[id]);
-  const apply=useCallback((target:AgentSnapshot,action:AgentAction)=>new Promise<string|undefined>(resolve=>{
+  const deliver=useCallback((target:AgentSnapshot,payload:{type:'apply';action:AgentAction}|{type:'preview';proposal:BlockoutProposal})=>new Promise<string|undefined>(resolve=>{
     if(!channel.current||pending.current){resolve(ui('Waiting for the Studio window…'));return;}
     const token=id+'-'+(++count.current);
     const finish=(error?:string)=>{
@@ -72,7 +73,10 @@ export function useAgentPeer(id:string) {
     };
     const timeout=window.setTimeout(()=>finish(ui('No confirmation from Studio. Check your workspace before trying again.')),8000);
     pending.current={token,resolve:finish};
-    channel.current.postMessage({type:'apply',token,action,projectId:target.projectId,revision:actionRevision(target,action.id)} satisfies AgentMessage);
+    const revision=payload.type==='apply'?actionRevision(target,payload.action.id):target.revision;
+    channel.current.postMessage({...payload,token,projectId:target.projectId,revision} satisfies AgentRequest);
   }),[id]);
-  return {snapshot,focus,offline,apply};
+  const apply=useCallback((target:AgentSnapshot,action:AgentAction)=>deliver(target,{type:'apply',action}),[deliver]);
+  const preview=useCallback((target:AgentSnapshot,proposal:BlockoutProposal)=>deliver(target,{type:'preview',proposal}),[deliver]);
+  return {snapshot,focus,offline,apply,preview};
 }

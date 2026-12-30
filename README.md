@@ -51,13 +51,14 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version `3.0.3` · [Director preview and hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
+Current version `3.0.4` · [Director preview and hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
 
 ## What is included
 
 - [Library → Manage assets](docs/PROJECT_ASSET_MANAGER.md) to preview, copy, move and remove media across projects while protecting files used by Workshop, Layers and saved edits
 - [Workshop → Draft & Sketch](docs/virtual-production/v3/PHASE-01.md) for reference boards, editable sketches, approved crops and per-shot links
 - [Agent window](docs/virtual-production/v3/AGENT-WINDOW.md) to use local commands, dictation, MediaKie Agent, Codex CLI or Claude Code CLI across workspaces
+- [Camera Lab → Draft scene](docs/virtual-production/v3/BLOCKOUT.md) to turn a brief into editable 3D shots and compare a new camera move at the current frame
 - [Workshop → Draft & Sketch → Sketch A/B](docs/virtual-production/v3/PHASE-02.md) to review attachments and compare proposed drafts
 - [Story Board](docs/virtual-production/v3/PHASE-03.md) for alternate cuts, continuity and dialogue cues
 - [Camera Lab](docs/virtual-production/v3/PHASE-04.md) for reusable 3D sets, camera moves, editable animatics and updates to an individual shot
@@ -139,6 +140,13 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 3.0.4 — 2026-12-30
+
+- **Workshop → Camera Lab → Draft scene** opens the Agent. Choose **Example → Preview 3D** for a local 10-second scene with four shots. Play, scrub or choose a thumbnail before adding a new scene.
+- Choose a configured model, Codex CLI or Claude Code CLI to interpret a custom brief. Review what will be sent and approve one request. Studio validates the returned shot plan, places objects and builds camera paths locally.
+- **Reframe** compares Before and After at the same frame. **Use camera** replaces the selected shot's camera keys, preserves the cut and surrounding shots, and supports Undo.
+- [3D direction and release checks](docs/virtual-production/v3/BLOCKOUT.md) cover Thai and English, light and dark themes, offline presets, simulated provider replies and the packaged Mac app.
 
 ### 3.0.3 — 2026-12-30
 
