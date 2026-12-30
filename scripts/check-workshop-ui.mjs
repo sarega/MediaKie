@@ -824,6 +824,7 @@ async function checks(host, { cmd, run, size, snap, wait, issues }, projectId, d
   console.log('Workshop browser UI checks complete');
 }
 
+const viewportOnly = process.argv.includes('--viewport');
 if (!process.env.WORKSHOP_AGENTS_ONLY) {
 const dir = await mkdtemp(join(tmpdir(), 'camera-lab-ui-'));
 const port = 41000 + Math.floor(Math.random() * 1000),
@@ -857,38 +858,43 @@ try {
       no(Error('Server stopped'));
     });
   });
-  let projectId = 'default';
-  if (process.env.WORKSHOP_SAMPLE_DIR) {
-    const created = await fetch(host + '/api/projects', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'Camera Lab · รถเข็นหน้าโรงหนัง' }),
-    });
-    assert.ok(created.ok);
-    projectId = (await created.json()).project.id;
-  }
-  const storyOnly=!!process.env.WORKSHOP_STORY_ONLY;
-  if(process.env.WORKSHOP_INPUTS_ONLY||(!storyOnly&&!process.env.WORKSHOP_DESIGN_ONLY&&!process.env.WORKSHOP_SAMPLE_DIR)){
-    await browser(host,api=>checkInputsUI(host,api,browser,dir));
-  }
-  if(!process.env.WORKSHOP_INPUTS_ONLY){
-  if (!storyOnly&&!process.env.WORKSHOP_DESIGN_ONLY) await browser(host, (api) => checks(host, api, projectId,dir));
-  if(!process.env.WORKSHOP_DESIGN_ONLY&&!process.env.WORKSHOP_SAMPLE_DIR){
-    const project=await fetch(host+'/api/projects',{method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({name:'Workshop · โรงหนังแสงดาว'})});
-    assert.ok(project.ok);
-    const storyId=(await project.json()).project.id;
-    await browser(host, api=>checkStoryUI(host,api,storyId,dir));
-  }
-  if (!storyOnly&&!process.env.WORKSHOP_SAMPLE_DIR) {
-    const created = await fetch(host + '/api/projects', {
-      method: 'POST', headers: { 'Content-Type':'application/json' },
-      body: JSON.stringify({name: 'Workshop · Drawings'}),
-    });
-    assert.ok(created.ok);
-    const id = (await created.json()).project.id;
-    await browser(host, (api) => checkDesignUI(host, api, id));
-  }
+  if (viewportOnly) {
+    const { checkViewportUI } = await import('./check-viewport-ui.mjs');
+    await browser(host, api => checkViewportUI(host, api, dir));
+  } else {
+    let projectId = 'default';
+    if (process.env.WORKSHOP_SAMPLE_DIR) {
+      const created = await fetch(host + '/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Camera Lab · รถเข็นหน้าโรงหนัง' }),
+      });
+      assert.ok(created.ok);
+      projectId = (await created.json()).project.id;
+    }
+    const storyOnly=!!process.env.WORKSHOP_STORY_ONLY;
+    if(process.env.WORKSHOP_INPUTS_ONLY||(!storyOnly&&!process.env.WORKSHOP_DESIGN_ONLY&&!process.env.WORKSHOP_SAMPLE_DIR)){
+      await browser(host,api=>checkInputsUI(host,api,browser,dir));
+    }
+    if(!process.env.WORKSHOP_INPUTS_ONLY){
+      if (!storyOnly&&!process.env.WORKSHOP_DESIGN_ONLY) await browser(host, (api) => checks(host, api, projectId,dir));
+      if(!process.env.WORKSHOP_DESIGN_ONLY&&!process.env.WORKSHOP_SAMPLE_DIR){
+        const project=await fetch(host+'/api/projects',{method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({name:'Workshop · โรงหนังแสงดาว'})});
+        assert.ok(project.ok);
+        const storyId=(await project.json()).project.id;
+        await browser(host, api=>checkStoryUI(host,api,storyId,dir));
+      }
+      if (!storyOnly&&!process.env.WORKSHOP_SAMPLE_DIR) {
+        const created = await fetch(host + '/api/projects', {
+          method: 'POST', headers: { 'Content-Type':'application/json' },
+          body: JSON.stringify({name: 'Workshop · Drawings'}),
+        });
+        assert.ok(created.ok);
+        const id = (await created.json()).project.id;
+        await browser(host, (api) => checkDesignUI(host, api, id));
+      }
+    }
   }
 } finally {
   if (server.exitCode === null) {
@@ -899,4 +905,4 @@ try {
   await rm(dir, { recursive: true, force: true });
 }
 }
-if (!process.env.WORKSHOP_INPUTS_ONLY&&!process.env.WORKSHOP_STORY_ONLY&&!process.env.WORKSHOP_SAMPLE_DIR&&!process.env.WORKSHOP_DESIGN_ONLY)await checkAgentUI(browser);
+if (!viewportOnly&&!process.env.WORKSHOP_INPUTS_ONLY&&!process.env.WORKSHOP_STORY_ONLY&&!process.env.WORKSHOP_SAMPLE_DIR&&!process.env.WORKSHOP_DESIGN_ONLY)await checkAgentUI(browser);

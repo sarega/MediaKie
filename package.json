@@ -1,7 +1,7 @@
 {
   "name": "kai-media-studio",
   "private": true,
-  "version": "3.0.0",
+  "version": "3.0.1",
   "type": "module",
   "scripts": {
     "dev": "tsx watch --clear-screen=false --exclude 'data/**' --exclude 'dist/**' server.ts",
@@ -38,8 +38,9 @@
     "check:workshop-inputs": "node --import tsx scripts/check-workshop-tablet.ts && node --import tsx scripts/check-workshop-sources.ts",
     "check:workshop-agents": "node --import tsx scripts/check-workshop-agents.ts",
     "check:workshop:cli": "node --import tsx scripts/check-workshop-agent-cli.ts",
-    "check:camera": "node --import tsx scripts/check-workshop.ts && npm run check:design && npm run check:storyboard && npm run check:workshop-agents",
-    "check:workshop": "npm run check:camera && npm run check:workshop-inputs && npm run build && node --import tsx scripts/check-workshop-server.mjs && node --experimental-websocket scripts/check-workshop-ui.mjs",
+    "check:camera": "node --import tsx scripts/check-workshop.ts && node --import tsx scripts/check-viewport.ts && npm run check:design && npm run check:storyboard && npm run check:workshop-agents",
+    "check:viewport": "node --experimental-websocket scripts/check-workshop-ui.mjs --viewport",
+    "check:workshop": "npm run check:camera && npm run check:workshop-inputs && npm run build && node --import tsx scripts/check-workshop-server.mjs && node --experimental-websocket scripts/check-workshop-ui.mjs && npm run check:viewport",
     "check:sequence": "npm run check:sessions && npm run check:shooting && npm run check:audit && node --import tsx scripts/check-preview-contract.ts && node --import tsx scripts/check-clip-controls.ts && node --import tsx scripts/check-automation.ts && node --import tsx scripts/check-curves.ts && node --import tsx scripts/check-audio-edit.ts && node --import tsx scripts/check-editing.ts && node --import tsx scripts/check-audition.ts && node --import tsx scripts/check-editing-render.ts && node --import tsx scripts/check-editor-layout.ts && node --import tsx scripts/check-editor-shortcuts.ts && node --import tsx scripts/check-sequence.ts && node --import tsx scripts/check-timeline-frames.ts && node --import tsx scripts/check-media-audio.ts && node --import tsx scripts/check-background-preview.ts && npm run check:layers",
     "check:dec17": "node --import tsx scripts/check-dec17-kie.ts",
     "check:dec24": "node --import tsx scripts/check-dec24.ts",

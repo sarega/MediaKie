@@ -1,4 +1,5 @@
 import { cameraAt, setCamera } from './camera';
+import { ACTOR, MAIN_PROP, POSTER } from './cameraPicking';
 import { propLibrary } from './props.js';
 import * as T from 'three';
 import { group, box, oval, pipe, curve, combine, mat, makeActor, texture, put } from './forms.js';
@@ -267,7 +268,7 @@ function buildSet(scene) {
   sky.side = T.BackSide;
   sky.fog = false;
   put(scene, new T.SphereGeometry(38, 24, 16), sky, 0, -22, 0);
-  return { sign, ref, art, theatre };
+  return { set: p, sign, ref, art, theatre };
 }
 export function studio(el, renderer, extras, draw) {
   const scene = new T.Scene(),
@@ -289,7 +290,7 @@ export function studio(el, renderer, extras, draw) {
   rim.position.set(-2.3, 2, 1);
   scene.add(rim);
   let lastPlace = 'แสงดาวรามา';
-  const { sign, ref, art, theatre } = buildSet(scene),
+  const { set, sign, ref, art, theatre } = buildSet(scene),
     actor = makeActor(scene);
   const props = propLibrary(scene);
   scene.add(extras);
@@ -360,5 +361,11 @@ export function studio(el, renderer, extras, draw) {
         }
     });
   }
-  return { render, changeArt, loadProp: props.loadProp, dispose };
+  const subjects = [
+    { root: set, index: null },
+    { root: actor.root, index: ACTOR },
+    { root: sign, index: POSTER },
+    { root: props.root, index: MAIN_PROP },
+  ];
+  return { render, changeArt, loadProp: props.loadProp, dispose, subjects, camera: cam };
 }

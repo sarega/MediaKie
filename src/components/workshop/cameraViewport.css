@@ -1,0 +1,220 @@
+/* Use the painted image as the hit area and the coordinate system for the
+   framing overlay. The black surround is never part of either one. */
+.camera-lab .player { container: monitor / size; }
+.camera-lab .viewport { container: gate / size; }
+.camera-lab .vp-gate {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: min(100cqw, calc(100cqh * var(--ratio)));
+  height: min(100cqh, calc(100cqw / var(--ratio)));
+  container: picture / size;
+  overflow: hidden;
+}
+.camera-lab .vp-gate canvas:focus-visible:not([data-pointer]) {outline: 2px solid var(--mint); outline-offset: -2px;}
+.camera-lab .vp-box {
+  position: absolute;
+  pointer-events: none;
+  outline: 1px solid #112429a8;
+  outline-offset: -3px;
+  border: 1px solid #98ffdda6;
+  --line: linear-gradient(#98ffdd 0 0);
+  --w: min(14px, 34%) 3px;
+  --h: 3px min(14px, 34%);
+  background:
+    var(--line) left top/var(--w), var(--line) left top/var(--h),
+    var(--line) right top/var(--w), var(--line) right top/var(--h),
+    var(--line) left bottom/var(--w), var(--line) left bottom/var(--h),
+    var(--line) right bottom/var(--w), var(--line) right bottom/var(--h);
+  background-repeat: no-repeat;
+  box-shadow: 0 0 0 1px #10282f55;
+}
+.camera-lab .vp-box span {
+  position: absolute;
+  bottom: calc(100% + 5px);
+  left: 0;
+  width: max-content;
+  max-width: min(160px, 90cqw);
+  transform: translate(min(0px, 100cqw - var(--left) - 100% - 6px), max(0px, 28px - var(--top)));
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #0d3028;
+  background: var(--mint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.camera-lab .vp-focus-spot {
+  position: absolute;
+  transform: translate(-50%,-50%);
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--gold);
+  box-shadow: 0 0 0 1px #0009;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.camera-lab .vp-readout {
+  pointer-events: none;
+  position: absolute;
+  bottom: 9px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+  padding: 4px 10px;
+  background: #0e1519ed;
+  color: var(--gold);
+  border-radius: 7px;
+  font-size: 12px;
+}
+
+.camera-lab .vp-strip {
+  position: relative;
+  z-index: 2;
+  gap: 2px;
+  padding-inline: 10px 4px;
+  white-space: nowrap;
+}
+.camera-lab .vp-strip :is(button,.vp-shot) {
+  min-height: 31px;
+  padding: 4px 7px;
+  gap: 5px;
+}
+.camera-lab .vp-strip .ic {
+  width: 32px;
+  height: 31px;
+  padding: 0;
+}
+.camera-lab .vp-shot {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+  color: var(--gold);
+  font: 12px ui-monospace, monospace;
+  padding-left: 0;
+}
+.camera-lab .vp-shot select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.camera-lab .vp-shot:focus-within {
+  outline: 2px solid var(--mint);
+  border-radius: 6px;
+}
+.camera-lab .vp-strip .vp-motion,
+.camera-lab .vp-strip [aria-expanded=true],
+.camera-lab .vp-pop [aria-pressed=true] {
+  color: var(--mint);
+  background: #203731;
+  border-color: #385b51;
+}
+.camera-lab .vp-strip .vp-motion span {overflow: hidden; text-overflow: ellipsis;}
+.camera-lab .vp-strip .vp-length {
+  display: flex;
+  align-items: center;
+  background: var(--inset);
+  border-radius: 8px;
+  margin-inline: 4px;
+}
+.camera-lab .vp-strip .vp-length button {padding-inline: 3px;}
+.camera-lab .vp-strip .vp-length .ic {width: 30px;}
+.camera-lab .vp-strip .vp-fstop {font-size: 12px; color: var(--sub);}
+.camera-lab .vp-pop {
+  position: absolute;
+  top: 100%;
+  right: 5px;
+  width: min(304px, 100% - 10px);
+  max-height: calc(100cqh - 42px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 7px 12px 13px;
+  border: 1px solid #41525b;
+  border-radius: 11px;
+  background: #191e25;
+  box-shadow: 0 8px 24px #0008;
+  white-space: normal;
+}
+.camera-lab .vp-pop.vp-tool {left: 5px;}
+.camera-lab .vp-strip .vp-pop button:not(.ic) {background: #242b34; border-color: #3c444f;}
+.camera-lab .vp-strip .vp-pop button[aria-pressed=true] {background: #203e36; border-color: #508472;}
+.camera-lab .vp-strip button:enabled:hover {background: #33404b; border-color: #576171;}
+.camera-lab .vp-choices, .camera-lab .vp-focus-actions {
+  display: grid;
+  gap: 5px;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+}
+.camera-lab .vp-choices button {justify-content: start; text-align: start;}
+.camera-lab .vp-pop .bar {gap: 5px;}
+.camera-lab .vp-pop .bar button {flex-shrink: 0;}
+.camera-lab .vp-pop .control label {grid-template-columns: 91px minmax(26px, 1fr);}
+.camera-lab .vp-pop .lens-pills button {padding: 4px 2px;}
+
+@container monitor (max-width: 760px) {
+  .camera-lab .vp-strip {font-size: 12px; padding-inline: 5px; gap: 0;}
+  .camera-lab .vp-strip .vp-fstop {display: none;}
+  .camera-lab .vp-strip :is(button,.vp-shot) {padding-inline: 5px; gap: 4px;}
+}
+@container monitor (max-width: 620px) {
+  .camera-lab .vp-shot span, .camera-lab [data-vp=focus] span {display: none;}
+  .camera-lab .vp-strip .vp-length {margin-inline: 1px;}
+  .camera-lab .vp-strip .vp-motion {max-width: 116px;}
+}
+@container monitor (max-width: 512px) {
+  .camera-lab .vp-strip .vp-motion span,
+  .camera-lab [data-vp=undo],
+  .camera-lab .vp-strip .vp-length .ic,
+  .camera-lab [data-vp=duration] svg {display: none;}
+}
+@container monitor (max-width: 368px) {
+  .camera-lab .vp-strip [data-vp=lens] svg {display: none;}
+  .camera-lab .vp-strip .vp-shot {font-size:11px;}
+  .camera-lab .vp-strip .ic {width: 28px;}
+  .camera-lab .vp-strip :is(button,.vp-shot) {padding-inline: 3px; gap: 2px;}
+  .camera-lab .vp-strip .vp-pop button {padding-inline: 5px;}
+  .camera-lab .vp-strip .vp-pop {padding-inline: 8px;}
+}
+
+/* Expanding keeps the transport and camera keys. H isolates just the image. */
+.camera-lab:is([data-expanded=true],[data-clean=true]) {
+  grid-template-rows: auto minmax(0,1fr);
+}
+.camera-lab:is([data-expanded=true],[data-clean=true]) :is(.lab-head, aside, .editor .board),
+.camera-lab[data-clean=true] > nav,
+.camera-lab[data-clean=true] .player > :not(.viewport),
+.camera-lab[data-clean=true] .toast {display: none;}
+.camera-lab:is([data-expanded=true],[data-clean=true]) main {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  grid-template-rows: minmax(0,1fr);
+  padding: 5px;
+  max-width: none;
+  height: 100%;
+  min-height: 0;
+}
+.camera-lab:is([data-expanded=true],[data-clean=true]) .editor {
+  display: grid;
+  grid-template-rows: minmax(0,1fr);
+}
+.camera-lab:is([data-expanded=true],[data-clean=true]) .editor .player {height: 100%;}
+.camera-lab[data-clean=true], .camera-lab[data-clean=true] .player {grid-template-rows: minmax(0,1fr);}
+.camera-lab[data-clean=true] main {padding: 0;}
+.camera-lab[data-clean=true] .player {border: 0; border-radius: 0;}
+.camera-lab[data-clean=true] .viewport canvas {cursor: default; outline: none;}
+.camera-lab .vp-restore {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  opacity: 0;
+  background: #11141aed;
+}
+.camera-lab .vp-restore:is(:hover,:focus-visible) {opacity: 1;}

@@ -267,6 +267,7 @@ export function propLibrary(scene) {
     return shape.sz.toArray();
   }
   return {
+    root,
     show,
     loadProp,
     dispose: () => {

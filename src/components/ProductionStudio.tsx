@@ -34,6 +34,7 @@ import type {GenerationLog, Project} from '../types';
 import {SequenceEditor} from './SequenceEditor';
 import {findLowResolutionClips, resolutionLabel, type LowResClipEntry} from '../models/clipUpscale';
 import {MediaThumbnail} from './MediaThumbnail';
+import {StudioReferenceGrid} from './StudioReferenceGrid';
 import {RevealInFinder} from './RevealInFinder';
 import {CreditBalanceButton} from '../ui/CreditBalanceButton';
 import {Aperture, ArrowDown, ArrowUp, ChevronDown, Clapperboard, Copy, Film, FolderOpen, Layers, PanelLeftOpen, Pencil, Plus, Save, Settings as SettingsIcon, Sparkles, Trash2, X} from 'lucide-react';
@@ -144,7 +145,17 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
   const [sheetSearch,setSheetSearch]=useState('');
   const [currentSheet,setCurrentSheet]=useState('');
   const sheets=studio.referenceSheets||[];
-  const sheet=sheets.find(v=>v.id===currentSheet);
+  const sheet=sheets.find(v=>v.id===currentSheet) ?? sheets[0];
+  const sheetGroups=React.useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(()=>{
+    const list=sheetGroups.current;
+    const row=list?.querySelector('[aria-pressed=true]');
+    if(!list||!row)return;
+    // Reveal the new sheet within the list, without scrolling the entire studio.
+    const outer=list.getBoundingClientRect(), inner=row.getBoundingClientRect();
+    if(inner.bottom>outer.bottom)list.scrollTop+=inner.bottom-outer.bottom;
+    else if(inner.top<outer.top)list.scrollTop+=inner.top-outer.top;
+  },[activeTab,sheet?.id]);
   const [selected,setSelected] = useState('');
   const [inspectorTab,setInspectorTab] = useState<'direction'|'references'|'takes'>('direction');
   const [checked,setChecked] = useState<string[]>([]);
@@ -1154,56 +1165,60 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
             openShot={id=>{setSelected(id);setInspectorTab('references');openTab('Board');}}/>}
       </React.Suspense>
     </>}
-    {activeTab!=='Edit' && activeTab!=='Workshop' && <div className="studio-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-3 sm:p-4">
-    {activeTab==='Overview'&&<div className="grid gap-5 lg:grid-cols-12">
-      <div className="space-y-4 rounded-xl border border-neutral-800 bg-neutral-900/50 p-4 lg:col-span-7">
+    {activeTab!=='Edit' && activeTab!=='Workshop' && <div key={activeTab} className={`studio-scroll min-h-0 flex-1 overflow-y-auto p-3 sm:p-4 ${activeTab==='Overview'||activeTab==='References'?'production-pages':'space-y-3'}`}>
+    {activeTab==='Overview'&&<div className="story-layout" data-testid="studio-story">
+      <div className="story-writing studio-scroll rounded-xl border border-neutral-800 bg-neutral-900/50">
         <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-semibold text-neutral-200">{ui('Story & Visual Direction')}</h3>
           <button type="button" className={button} onClick={()=>{setWorkshopView('story');openTab('Workshop');}}><Film size={16}/>{ui('Story Board')}</button></div>
-        <label className="block text-xs font-medium text-neutral-300">{ui('Project brief')}<textarea className={`${field} mt-1.5`} rows={4} placeholder={ui('Describe the premise, tone, and arc…')} value={studio.brief} onChange={e=>change({...studio,brief:e.target.value})}/></label>
-        <div className="space-y-2">
-          <label className="block text-xs font-medium text-neutral-300">{ui('Visual style preset')}
-            <select className={`${field} mt-1.5`} value="" onChange={e=>{if(e.target.value)change({...studio,look:e.target.value});}}>
+        <label className="story-text text-xs font-medium text-neutral-300">{ui('Project brief')}<textarea className={field} aria-label={ui('Project brief')} rows={4} placeholder={ui('Describe the premise, tone, and arc…')} value={studio.brief} onChange={e=>change({...studio,brief:e.target.value})}/></label>
+        <div className="story-styles">
+          <label className="text-xs font-medium text-neutral-300">{ui('Visual style preset')}
+            <select aria-label={ui('Visual style preset')} className={field} value={STYLE_PRESETS.includes(studio.look)?studio.look:''} onChange={e=>{if(e.target.value)change({...studio,look:e.target.value});}}>
               <option value="">{ui('Choose a starting style…')}</option>
               {STYLE_PRESETS.map(style=><option key={style} value={style}>{ui(style)}</option>)}
             </select>
           </label>
-          <div className="flex flex-wrap gap-1.5">
-            {STYLE_PRESETS.map(style=><button key={style} type="button" onClick={()=>change({...studio,look:style})} className={`rounded-md border px-2 py-1 text-[11px] transition-colors ${studio.look===style?'border-violet-500 bg-violet-500/20 text-violet-200':'border-neutral-800 bg-neutral-950/60 text-neutral-400 hover:text-neutral-200'}`}>{ui(style)}</button>)}
+          <div className="story-style-options" role="group" aria-label={ui('Visual style preset')}>
+            {STYLE_PRESETS.map(style=><button key={style} type="button" aria-pressed={studio.look===style} onClick={()=>change({...studio,look:style})} className={`rounded-md border px-2 py-1 text-[11px] transition-colors ${studio.look===style?'border-violet-500 bg-violet-500/20 text-violet-200':'border-neutral-800 bg-neutral-950/60 text-neutral-400 hover:text-neutral-200'}`}>{ui(style)}</button>)}
           </div>
         </div>
-        <label className="block text-xs font-medium text-neutral-300">{ui('Visual direction')}<textarea className={`${field} mt-1.5`} rows={3} placeholder={ui('Color palette, lens feel, lighting atmosphere…')} value={studio.look} onChange={e=>change({...studio,look:e.target.value})}/></label>
+        <label className="story-text text-xs font-medium text-neutral-300">{ui('Visual direction')}<textarea className={field} aria-label={ui('Visual direction')} rows={3} placeholder={ui('Color palette, lens feel, lighting atmosphere…')} value={studio.look} onChange={e=>change({...studio,look:e.target.value})}/></label>
       </div>
-      <div className="space-y-4 rounded-xl border border-neutral-800 bg-neutral-900/50 p-4 lg:col-span-5">
+      <div className="story-defaults studio-scroll rounded-xl border border-neutral-800 bg-neutral-900/50">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-neutral-200">{ui('Project Default References')}</h3>
           <button type="button" className={button} onClick={()=>setSharedOpen(true)}>{ui('+ Shared Library')}</button>
         </div>
-        <div className="space-y-2">
-          <h4 className="text-xs font-medium text-neutral-400">{ui('Default reference sheets')}</h4>
+        <div className="story-sheets">
+          <h4 className="flex items-center justify-between gap-2 text-xs font-medium text-neutral-400">
+            {ui('Default reference sheets')}
+            {!!sheets.length&&<span className="text-neutral-500">{ui('{0} of {1} selected',studio.defaultReferenceSheetIds?.length??0,sheets.length)}</span>}
+          </h4>
           {sheetPicker(studio.defaultReferenceSheetIds||[],ids=>change({...studio,defaultReferenceSheetIds:ids}))}
         </div>
-        <div className="space-y-2">
+        <div className="story-gallery">
           <h4 className="text-xs font-medium text-neutral-400">{ui('Default references')}</h4>
-          {referencePicker(studio.defaultReferenceAssetIds,ids=>change({...studio,defaultReferenceAssetIds:ids}))}
+          <StudioReferenceGrid assets={assets.filter(a=>a.kind==='image'||a.kind==='video')} selected={studio.defaultReferenceAssetIds}
+            change={ids=>change({...studio,defaultReferenceAssetIds:ids})}/>
         </div>
       </div>
     </div>}
 
-    {activeTab==='References'&&<div className="grid gap-4 md:grid-cols-[260px_minmax(0,1fr)]">
-      <aside className="space-y-3 rounded-xl border border-neutral-800 bg-neutral-900/50 p-3">
+    {activeTab==='References'&&<div className="sheets-layout" data-testid="studio-sheets">
+      <aside className="sheet-list rounded-xl border border-neutral-800 bg-neutral-900/50 p-3">
         <div className="flex items-center justify-between"><h3 className="text-sm font-semibold text-neutral-200">{ui('Reference sheets')}</h3><span className="text-xs text-neutral-500">{sheets.length}</span></div>
         <div className="flex gap-1.5">
           <select aria-label={ui('Reference sheet type')} className={`${field} py-1.5 text-xs`} value={sheetKind} onChange={e=>setSheetKind(e.target.value as SheetKind)}>{SHEET_KINDS.map(kind=><option key={kind} value={kind}>{ui(kind)}</option>)}</select>
           <button type="button" className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-40" onClick={addSheet} disabled={sheets.length>=200}>{ui('+ Add')}</button>
         </div>
-        <div className="space-y-3">
+        <div ref={sheetGroups} className="studio-scroll sheet-groups space-y-3">
           {SHEET_KINDS.map(kind=>{
             const group=sheets.filter(v=>v.kind===kind);
             return <div key={kind}>
               <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">{ui(kind)}</p>
               {group.map(v=>{
                 const thumbs=assets.filter(a=>v.assetIds.includes(a.id)).slice(0,3);
-                return <button key={v.id} type="button" className={`mb-1 flex w-full items-center gap-2 rounded-lg border p-2 text-left text-xs transition-colors ${v.id===currentSheet?'border-violet-500/60 bg-violet-500/15 text-violet-100':'border-transparent hover:bg-neutral-800/70 text-neutral-300'}`} onClick={()=>setCurrentSheet(v.id)}>
+                return <button key={v.id} type="button" aria-pressed={sheet?.id===v.id} className={`mb-1 flex w-full items-center gap-2 rounded-lg border p-2 text-left text-xs transition-colors ${v.id===sheet?.id?'border-violet-500/60 bg-violet-500/15 text-violet-100':'border-transparent hover:bg-neutral-800/70 text-neutral-300'}`} onClick={()=>setCurrentSheet(v.id)}>
                   <div className="flex -space-x-1.5 shrink-0">
                     {thumbs.length?thumbs.map(t=><span key={t.id} className="inline-block h-7 w-7 overflow-hidden rounded border border-neutral-900"><MediaThumbnail url={t.url} type={t.kind} alt="" className="h-full w-full object-cover"/></span>):<div className="h-7 w-7 rounded border border-neutral-800 bg-neutral-950"/>}
                   </div>
@@ -1216,7 +1231,7 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
           })}
         </div>
       </aside>
-      {sheet?<div className="space-y-4 rounded-xl border border-neutral-800 bg-neutral-900/50 p-4">
+      {sheet?<div key={sheet.id} className="studio-scroll sheet-details rounded-xl border border-neutral-800 bg-neutral-900/50">
         <div className="flex flex-wrap items-end gap-3 border-b border-neutral-800 pb-3">
           <label className="min-w-48 flex-1 text-xs font-medium text-neutral-300">{ui('Name')}<input className={`${field} mt-1`} value={sheet.name} onChange={e=>updateSheet({name:e.target.value})}/></label>
           <button type="button" className={button} onClick={()=>setSharedOpen(true)}>{ui('Add images from Shared Library')}</button>
@@ -1224,21 +1239,24 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
         </div>
         <label className="block text-xs font-medium text-neutral-300">{ui('Continuity notes / view descriptions')}<textarea className={`${field} mt-1`} rows={2} placeholder={ui('Describe wardrobe, lighting rules, or view angles…')} value={sheet.notes} onChange={e=>updateSheet({notes:e.target.value})}/></label>
         {sheet.assetIds.length>0&&<div className="space-y-2 rounded-xl border border-violet-500/25 bg-violet-500/5 p-3">
-          <p className="text-xs font-medium text-violet-200">{sheet.assetIds.length} {ui('images selected in this sheet')}</p>
+          <p className="text-xs font-medium text-violet-200">{ui('Selected images')} · {sheet.assetIds.length}</p>
           <div className="flex gap-2 overflow-x-auto pb-1">
             {assets.filter(a=>sheet.assetIds.includes(a.id)).map(a=><div key={a.id} className="relative w-28 shrink-0 overflow-hidden rounded-lg border border-violet-400/50 bg-neutral-950">
               <MediaThumbnail url={a.url} type={a.kind} alt={a.name} className="aspect-video w-full"/>
-              <button type="button" aria-label={ui('Remove {0} from sheet', a.name)} onClick={()=>updateSheet({assetIds:sheet.assetIds.filter(id=>id!==a.id)})} className="absolute right-1 top-1 rounded bg-black/75 p-0.5 text-neutral-200 hover:text-white"><X size={11}/></button>
-              <p className="truncate p-1 text-[10px] text-neutral-300">{a.name}</p>
+              <div className="flex items-center gap-1 pl-1.5">
+                <p className="min-w-0 flex-1 truncate text-[10px] text-neutral-300" title={a.name}>{a.name}</p>
+                <button type="button" aria-label={ui('Remove {0} from sheet', a.name)} onClick={()=>updateSheet({assetIds:sheet.assetIds.filter(id=>id!==a.id)})} className="grid size-7 shrink-0 place-items-center rounded text-neutral-300 hover:bg-neutral-800 hover:text-white"><X size={13}/></button>
+              </div>
             </div>)}
           </div>
         </div>}
-        <div className="space-y-2">
+        <div className="sheet-gallery">
           <input className={field} value={sheetSearch} onChange={e=>setSheetSearch(e.target.value)} placeholder={ui('Search working-bin images…')} aria-label={ui('Search reference images')}/>
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">{assets.filter(a=>a.kind==='image'&&[a.name,a.role,...a.tags].join(' ').toLowerCase().includes(sheetSearch.toLowerCase())).map(a=><article key={a.id} className={`relative overflow-hidden rounded-xl border bg-neutral-950/70 ${sheet.assetIds.includes(a.id)?'border-violet-400 ring-1 ring-violet-400/40':'border-neutral-800'}`}><SelectionToggle className="absolute left-2 top-2 z-10" checked={sheet.assetIds.includes(a.id)} label={ui('Include') + ' '+a.name} onChange={next=>updateSheet({assetIds:next?[...sheet.assetIds,a.id]:sheet.assetIds.filter(id=>id!==a.id)})}/><MediaThumbnail url={a.url} type={a.kind} alt={a.name} className="aspect-video w-full"/><p className="truncate p-2 text-xs text-neutral-300">{a.name}</p></article>)}</div>
+          <StudioReferenceGrid sheet selected={sheet.assetIds} change={assetIds=>updateSheet({assetIds})} searching={!!sheetSearch.trim()}
+            assets={assets.filter(a=>a.kind==='image'&&[a.name,a.role,...a.tags].join(' ').toLowerCase().includes(sheetSearch.toLowerCase()))}/>
         </div>
-        <p className="text-xs text-neutral-400">{sheet.assetIds.length} {ui('images selected. Choose this sheet as a project default or on individual shots.')}</p>
-      </div>:<div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-neutral-800 p-12 text-center"><p className="text-sm text-neutral-400">{ui('Create a character, location, object or style sheet to organize consistent references.')}</p></div>}
+        <p className="text-xs text-neutral-400">{ui('Choose this sheet as a project default or on individual shots.')}</p>
+      </div>:<div className="sheet-empty flex min-w-0 flex-col items-center justify-center rounded-xl border border-dashed border-neutral-800 p-6 text-center"><p className="max-w-lg text-sm text-neutral-400">{ui('Create a character, location, object or style sheet to organize consistent references.')}</p></div>}
     </div>}
 
     {activeTab==='Board'&&<>

@@ -1,7 +1,9 @@
 import { createLocalId } from '../../lib/localId';
 import { kit, placeItem, sceneArt, swapItem, targetIndex } from '../../models/setPresets';
 import { GuideDialog } from './GuideDialog';
-import { presetType, presetName } from './SetLibrary';
+import { presetName } from './SetLibrary';
+import { CameraViewport } from './CameraViewport';
+import { MAIN_PROP, POSTER } from './cameraPicking';
 import { modelURLs, readModel } from './setRenderer';
 import { ui } from '../../i18n';
 import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
@@ -20,18 +22,15 @@ import {
   Repeat2,
   StepForward,
   StepBack,
-  Image,
   Info,
   X,
   Layers,
-  Clapperboard,
   ChevronRight,
   Plus,
   Copy,
   Trash2,
   ArrowLeft,
   ArrowRight,
-  Scissors,
   Settings2,
   Grid2x2,
   ShoppingCart,
@@ -66,7 +65,7 @@ import { timelineTimecode } from '../../models/sequence';
 import { ToggleSwitch } from '../../ui/ToggleSwitch';
 import { fpsExact, frameToSeconds } from '../../models/timebase';
 import { player } from './view';
-import { Icon, CameraControls, Props, Plan, fmt, num } from './controls';
+import { Icon, CameraControls, Props, Plan, num } from './controls';
 import { addShape } from './blocks';
 import { publishCamera, saveFile } from './publish';
 import gnmLicense from './LICENSE-GNM.txt?raw';
@@ -139,7 +138,8 @@ export function SceneEditor({
     model = useRef(),
     undo = useRef([]),
     side = useRef(),
-    monitorDrag = useRef(),
+    marker = useRef(),
+    gesture = useRef(),
     retiming = useRef();
   const fileInput = useRef(),
     modelInput = useRef(), objectInput=useRef(),
@@ -149,15 +149,16 @@ export function SceneEditor({
     [tab, setTab] = useState('camera');
   const [now, go] = useState(()=>startAt(s,Math.max(0,s.shots.findIndex(k=>k.id===initialShot)))),
     [playing, setPlay] = useState(false),
-    [selection, choose] = useState(-1),
+    [selection, choose] = useState(null),
+    [expanded, expand] = useState(false),
+    [clean, hide] = useState(false),
     [thumbs, setThumbs] = useState({});
   const [toast, note] = useState(''),
     [popup, show] = useState(''),
     [job, report] = useState(null),
     [error, failure] = useState(''),
     [canUndo, enableUndo] = useState(false);
-  const [dragging, setDragging] = useState(false),
-    [groupList, groupSel] = useState([]);
+  const [groupList, groupSel] = useState([]);
   const [importing, setImporting] = useState(false),
     [modelLoaded, setModelLoaded] = useState(false);
   const total = startAt(s),
@@ -282,6 +283,17 @@ export function SceneEditor({
       } else failure(e.message);
     }
   }, [s, view, frame,setState]);
+  // The box lives on the DOM gate, never on the render or export canvas.
+  useLayoutEffect(() => {
+    const node = marker.current;
+    if (!node) return;
+    const box = !playing && !clean && !job && selection != null && gl.current?.bounds(selection);
+    node.hidden = !box;
+    if (!box) return;
+    for (const [key, value] of Object.entries(box)) node.style[key] = value * 100 + '%';
+    node.style.setProperty('--left', box.left * 100 + 'cqw');
+    node.style.setProperty('--top', box.top * 100 + 'cqh');
+  }, [s, view, frame, setState, selection, playing, clean, !!job]);
   useLayoutEffect(() => {
     if (side.current) side.current.scrollTop = 0;
   }, [tab]);
@@ -323,17 +335,15 @@ export function SceneEditor({
     timer = setTimeout(work, Object.keys(thumbs).length ? 300 : 10);
     return () => clearTimeout(timer);
   }, [s, view, playing, !!job,setState]);
-  const commit = (next, newFrame = frame, index = selection) => {
+  const commit = (next, newFrame = frame, index = selection, group = gesture.current) => {
     stop();
-    const now = performance.now(),
-      latest = undo.current.at(-1);
-    if (!dragging || !latest || latest.end || now - latest.time > 1400) {
-      undo.current.push({ s, frame, selection, pass, time: now, end: !dragging });
+    if (!group || undo.current.at(-1)?.group !== group) {
+      undo.current.push({ s, frame, selection, pass, group });
       if (undo.current.length > 70) undo.current.shift();
-    } else latest.time = now;
+    }
     enableUndo(true);
     go(clamp(newFrame, 0, startAt(next) - 1));
-    choose(index);
+    choose(index === POSTER && next.set !== 'cinema' ? null : index);
     edit(next);
 
     if (next.set === 'empty' && pass === 'look') setPass('guide');
@@ -352,10 +362,10 @@ export function SceneEditor({
   function patch(p) {
     commit({ ...s, ...p });
   }
-  function replaceShot(shot, target = local) {
+  function replaceShot(shot, target = local, group) {
     if (shot === k) return;
     const next = { ...s, shots: s.shots.map((o, j) => (j === i ? shot : o)) };
-    commit(next, first + clamp(target, 0, shot.frameCount - 1));
+    commit(next, first + clamp(target, 0, shot.frameCount - 1), selection, group);
   }
   function editShot(part) {
     if (part.frameCount !== undefined) {
@@ -370,8 +380,9 @@ export function SceneEditor({
       replaceShot(shot, to);
     } else replaceShot({ ...k, ...part });
   }
-  function editCamera(part, source = k) {
-    replaceShot(putCameraKey(source, local, { ...v.key, ...part }));
+  function editCamera(part, source = k, group) {
+    if (source === k && Object.entries(part).every(([field, value]) => v.key[field] === value)) return;
+    replaceShot(putCameraKey(source, local, { ...v.key, ...part }), local, group);
   }
   function addKey(at = local) {
     if (cameraPoints(k).some((p) => p.frame === at)) return;
@@ -393,31 +404,19 @@ export function SceneEditor({
     const d = round(clamp(radius / Math.cos((v.elevation * Math.PI) / 180), 0.4, 20));
     editCamera({ orbit, d }, setCameraMode(k, 'manual'));
   }
-  function dragHead(e) {
-    const drag = monitorDrag.current;
-    if (!drag || e.pointerId !== drag.id) return;
-    const dx = e.clientX - drag.x,
-      dy = e.clientY - drag.y;
-    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
-    drag.moved = true;
-    editCamera({
-      pan: round(clamp(drag.pan + dx * drag.perPixel, -360, 360), 1),
-      tilt: round(clamp(drag.tilt - dy * drag.perPixel, -90, 90), 1),
-    });
-  }
   function editExtra(index, patches) {
     if (!s.extras[index]) return;
     const old = s.extras[index],
       affected = s.extras.filter((x, j) => j === index || (old.group && x.group === old.group));
     const changes = {};
-    for (const [field, lo, hi] of [
+    for (const [field, lo, hi] of /** @type {[string, number, number][]} */ ([
       ['x', -10, 10],
       ['y', 0, 6],
       ['z', -5, 14],
       ['dx', -10, 10],
       ['dy', -6, 6],
       ['dz', -10, 10],
-    ]) {
+    ])) {
       if (!(field in patches)) continue;
       const min = Math.max(
         ...affected.map((o) => Math.max(lo - o[field], ['y', 'dy'].includes(field) ? -o.y - o.dy : -100)),
@@ -465,10 +464,10 @@ export function SceneEditor({
     commit({ ...s, extras: [...s.extras, extra] }, frame, s.extras.length);
   }
   function remove() {
-    if (selection < 0) return;
+    if (selection == null || selection < 0) return;
     if (s.shots.some((sh) => sh.subject === 'moving' && targetIndex(s,sh) === selection))
       say(ui('The target was removed. The camera now follows the main prop.'));
-    commit(removePrimitive(s, selection), frame, -1);
+    commit(removePrimitive(s, selection), frame, null);
     groupSel([]);
   }
   function groupSelected() {
@@ -501,6 +500,7 @@ export function SceneEditor({
         e.defaultPrevented ||
         document.querySelector('dialog[open]') ||
         e.target.isContentEditable ||
+        e.target.closest?.('.vp-pop') ||
         (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName) &&
           !(e.code === 'KeyK' && e.target.type === 'range'))
       )
@@ -515,7 +515,7 @@ export function SceneEditor({
         play();
         return;
       }
-      if (e.code === 'KeyK' && !e.altKey && !e.metaKey && !e.ctrlKey) {
+      if (!clean && e.code === 'KeyK' && !e.altKey && !e.metaKey && !e.ctrlKey) {
         e.preventDefault();
         if (!e.repeat) addKey();
         return;
@@ -525,16 +525,14 @@ export function SceneEditor({
         e.preventDefault();
         at(clamp(frame + (e.code === 'ArrowRight' ? 1 : -1), 0, total - 1));
       }
-      if (tab === 'props' && selection >= 0 && ['Delete', 'Backspace'].includes(e.key)) {
+      if (!clean && tab === 'props' && selection != null && selection >= 0 && ['Delete', 'Backspace'].includes(e.key)) {
         e.preventDefault();
         remove();
       }
     };
     const up = () => {
       retiming.current = null;
-      setDragging(false);
-      const last = undo.current.at(-1);
-      if (last) last.end = true;
+      gesture.current = null;
     };
     window.addEventListener('keydown', key, true);
     window.addEventListener('pointerup', up);
@@ -559,6 +557,7 @@ export function SceneEditor({
     if(!response.ok)throw Error('Could not save the GLB in this project.');
     return {dims,url:(await response.json()).url};
   }
+  /** @param {boolean | 'object'} [glb] */
   async function openFile(e, glb = false) {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -605,7 +604,7 @@ export function SceneEditor({
       if (!gl.current) return;
       if (glb) {
         if (next.glbUrl !== s.glbUrl) setModelLoaded(false);
-        commit(next, frame, -1);
+        commit(next, frame, MAIN_PROP);
         setPass('look');
         say(ui('GLB saved. Switch to Look to see the details.'));
       } else insert(next);
@@ -625,6 +624,7 @@ export function SceneEditor({
     try {
       if (target === 'scene') {
         if (s.glbUrl && !model.current) throw Error('Wait for the GLB to load.');
+        /** @type {ReturnType<typeof bake> & {sceneGLB?: string, objectsGLB?: {ids: string[], data: string}[]}} */
         const doc = bake(s);
         if (s.glbUrl) doc.sceneGLB = await dataUrl(model.current);
         for(const url of modelURLs(s)){
@@ -721,9 +721,12 @@ export function SceneEditor({
     <div
       className="camera-lab"
       data-testid="camera-lab"
-      onPointerDown={(e) => {
+      data-expanded={expanded}
+      data-clean={clean}
+      onPointerDownCapture={(e) => {
+        if (!e.isPrimary) return;
         if (e.target.type === 'range' && e.target.closest('.lab-duration')) retiming.current = { k, local };
-        if (e.target.type === 'range' || e.target.closest?.('.handle,canvas')) setDragging(true);
+        gesture.current = e.target.type === 'range' || e.target.closest?.('.handle,canvas') ? {} : null;
       }}
     >
       <header className="lab-head">
@@ -810,81 +813,14 @@ export function SceneEditor({
       <main>
         <div className="editor">
           <section className="player">
-            <div className="strip">
-              <span>CAM {num(i)}</span>
-              <b>{k.subject === 'moving' ? ui('Tracking') : ui(modes[k.mode])}</b>
-              <span className="grow" />
-              <b>{round(v.focal, 1)} mm</b>
-              <span>{fmt(v.d)} m</span>
-              <span className="metric">ƒ/{fmt(v.fstop, 1)}</span>
-              <span className="metric">HFOV {fmt(v.hfov, 1)}°</span>
-              <Icon Icon={Image} label={ui('Save this frame')} onClick={() => send('still')} />
-            </div>
-            <div className="viewport">
-              <canvas
-                ref={el}
-                aria-label={ui('Camera preview')}
-                data-testid="camera-lab-monitor"
-                data-set-ready={setState.signature===signature&&!setState.error}
-                onDragOver={e=>{if(e.dataTransfer.types.includes(presetType)){e.preventDefault();e.dataTransfer.dropEffect='copy';}}}
-                onDrop={e=>{
-                  const id=e.dataTransfer.getData(presetType);
-                  if(!id)return;
-                  e.preventDefault();
-                  const r=el.current.getBoundingClientRect(), ratio=size.width/size.height;
-                  const w=Math.min(r.width,r.height*ratio),h=w/ratio;
-                  const x=2*(e.clientX-r.left-r.width*.5)/w,y=-2*(e.clientY-r.top-r.height*.5)/h;
-                  const point=gl.current?.floorPoint(x,y);
-                  if(point)addPreset(id,{x:round(point.x),z:round(point.z)});
-                  else {
-                    const focus=v.target;
-                    addPreset(id,{x:round(focus[0]+x*v.d*.5),z:round(focus[2])});
-                    say(ui('Placed near the aim point. Use Plan to adjust depth.'));
-                  }
-                }}
-                title={ui('Drag to pan and tilt · Click to select an object')}
-                onPointerDown={(e) => {
-                  if (e.button !== 0 || !e.isPrimary) return;
-                  stop();
-                  const el = e.currentTarget;
-                  el.setPointerCapture(e.pointerId);
-                  const r = el.getBoundingClientRect();
-                  monitorDrag.current = {
-                    id: e.pointerId,
-                    x: e.clientX,
-                    y: e.clientY,
-                    pan: v.pan,
-                    tilt: v.tilt,
-                    perPixel: v.hfov / Math.min(r.width, r.height * v.aspect),
-                  };
-                }}
-                onPointerMove={dragHead}
-                onPointerCancel={() => {
-                  monitorDrag.current = null;
-                }}
-                onLostPointerCapture={() => {
-                  if (monitorDrag.current) monitorDrag.current.id = null;
-                }}
-                onClick={(e) => {
-                  if (monitorDrag.current?.moved) return;
-                  const rect = el.current.getBoundingClientRect(),
-                    aspect = size.width / size.height;
-                  const w = Math.min(rect.width, rect.height * aspect),
-                    h = w / aspect;
-                  const u = ((e.clientX - rect.left - rect.width * 0.5) * 2) / w,
-                    y = (-(e.clientY - rect.top - rect.height * 0.5) * 2) / h;
-                  if (Math.abs(u) > 1 || Math.abs(y) > 1) return;
-                  const hit = gl.current?.select(u, y);
-                  if (!hit || hit.group < 2) return;
-                  stop();
-                  choose(hit.group === 4 ? -2 : hit.group === 2 ? -1 : hit.idx);
-                  setTab('props');
-                }}
-              />
-              {v.warnings.length > 0 && (
-                <span className="warn">{v.warnings.map((w) => ui(w)).join(' · ')}</span>
-              )}
-            </div>
+            <CameraViewport
+              {...{ el, gl, marker, s, k, v, size, i, local, frame, view, selection, choose, pick, addPreset, say,
+                stop, playing, editCamera, editShot, expanded, expand, clean, hide, canUndo, revert }}
+              addShot={atLimit ? undefined : () => arrange('add')}
+              ready={setState.signature === signature && !setState.error}
+              save={() => send('still')}
+              changeMode={handler.changeMode}
+            />
             <div className="transport">
               <Icon Icon={StepBack} label={ui('Previous frame')} onClick={() => at(Math.max(0, frame - 1))} />
               <Icon
@@ -1214,6 +1150,9 @@ export function SceneEditor({
       )}
       {popup === 'about' && (
         <Dialog title={ui('Workshop · Camera Lab')} close={() => show('')}>
+          <h3>{ui('Camera preview')}</h3>
+          <p>{ui('Click to select · Double-click to focus · Scroll to zoom')}</p>
+          <p>{ui('Use the drag menu for camera moves. F expands the view. H hides controls. Click the picture or press Escape to return.')}</p>
           <h3>{ui('Animate a shot')}</h3>
           <p>
             {ui(
@@ -1237,7 +1176,7 @@ export function SceneEditor({
           </p>
           <p>
             {ui(
-              'Choose New scene to compare lenses or try the three-shot trolley scene. Click an object in Blockout to resize it or drag it on the floor plan.',
+              'Choose an object in the picture, then open Objects to change its size or position. Use Plan to move it on the floor.',
             )}
           </p>
           <p>

@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { cameraChannels, channelLocked, moveNames } from '../../models/cameraMotion';
 import { cameraAt, sizes } from './camera';
+import { ACTOR, MAIN_PROP, POSTER } from './cameraPicking';
 import {
   clamp,
   round,
@@ -109,6 +110,55 @@ export function Select({ label, items, value, onChange }) {
     </label>
   );
 }
+export function objectLabel(s, index) {
+  if (index === MAIN_PROP) return ui('Main prop') + ' · ' + ui(propNames[s.prop.type]);
+  if (index === ACTOR) return s.actor.trim() || ui('Actor');
+  if (index === POSTER) return ui('Poster');
+  const p = s.extras[index];
+  return p && (p.name?.trim() || ui(shapeNames[p.shape]) + ' ' + num(index));
+}
+
+export function ObjectPicker({ s, selection, choose, label = ui('Select object') }) {
+  const names = {
+    [MAIN_PROP]: objectLabel(s, MAIN_PROP),
+    [ACTOR]: ui('Actor') + ' · ' + s.actor,
+    ...(s.set === 'cinema' ? { [POSTER]: ui('Poster') } : {}),
+  };
+  for (const [j, b] of s.extras.entries())
+    names[j] =
+      num(j) + ' · ' + (b.name?.trim()||ui(shapeNames[b.shape])) + (b.group ? ' / ' + ui('Group') + ' ' + b.group : '');
+  return (
+    <select value={selection ?? ''} onChange={(e) => choose(e.target.value === '' ? null : +e.target.value)} aria-label={label}>
+      <option value="">{ui('Select object')}</option>
+      {Object.entries(names).map(([key, label]) => (
+        <option key={key} value={key}>
+          {label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+export function ShotLength({ s, k, editShot, compact = false }) {
+  const min = (k.keys?.length ?? 0) + 2;
+  return (
+    <div className="lab-duration">
+      <Range
+        label={compact ? ui('Seconds') : ui('Shot duration')}
+        value={shotSeconds(s, k)}
+        onChange={(sec) => editShot({ frameCount: Math.max(min, secondsToFrame(sec, s.fps)) })}
+        min={0} max={60} step={0.01} unit="s"
+      />
+      <Range
+        label={compact ? ui('Frames') : ui('Frame count')}
+        value={k.frameCount}
+        onChange={(frameCount) => editShot({ frameCount })}
+        min={min} max={Math.round(60 * fpsExact(s.fps))} step={1} unit="f"
+      />
+    </div>
+  );
+}
+
 export function CameraControls({
   s,
   k,
@@ -152,7 +202,7 @@ export function CameraControls({
         value={v[field]}
         min={min}
         max={max}
-        step={step}
+        step={field === 'mm' ? 0.1 : step}
         unit={unit}
         locked={locked}
         onChange={(n) => set(field, n)}
@@ -179,26 +229,7 @@ export function CameraControls({
           onChange={(e) => editShot({ name: e.target.value })}
         />
       </label>
-      <div className="lab-duration">
-        <Range
-          label={ui('Shot duration')}
-          value={shotSeconds(s, k)}
-          onChange={(sec) => editShot({ frameCount: Math.max(2, secondsToFrame(sec, s.fps)) })}
-          min={0}
-          max={60}
-          step={0.01}
-          unit="s"
-        />
-        <Range
-          label={ui('Frame count')}
-          value={k.frameCount}
-          onChange={(frameCount) => editShot({ frameCount })}
-          min={points.length}
-          max={Math.round(60 * fpsExact(s.fps))}
-          step={1}
-          unit="f"
-        />
-      </div>
+      <ShotLength s={s} k={k} editShot={editShot} />
       <div className="keys">
         {['start', 'end'].map((w, j) => (
           <button key={w} aria-pressed={local === (j ? frames(k) - 1 : 0)} onClick={() => pick(i, w)}>
@@ -361,13 +392,6 @@ export function Props({
   const a = s.extras[selection],
     p = s.prop;
   const count = (group) => s.extras.filter((e) => e.group === group).length;
-  const names = {
-    '-1': ui('Main prop') + ' · ' + ui(propNames[p.type]),
-    '-2': ui('Actor') + ' · ' + s.actor,
-  };
-  for (const [j, b] of s.extras.entries())
-    names[j] =
-      num(j) + ' · ' + (b.name?.trim()||ui(shapeNames[b.shape])) + (b.group ? ' / ' + ui('Group') + ' ' + b.group : '');
   const value = (field, label, min, max, step = 0.01, unit = 'm') => (
     <Range
       label={ui(label)}
@@ -401,16 +425,10 @@ export function Props({
         <b>{ui('Scene objects')}</b>
         <span className="grow" />
         <small>
-          {s.extras.length + 2} {ui('objects · Click to select')}
+          {s.extras.length + (s.set === 'cinema' ? 3 : 2)} {ui('objects · Click to select')}
         </small>
       </div>
-      <select value={selection} onChange={(e) => choose(+e.target.value)} aria-label={ui('Select object')}>
-        {Object.entries(names).map(([key, label]) => (
-          <option key={key} value={key}>
-            {label}
-          </option>
-        ))}
-      </select>
+      <ObjectPicker {...{s,selection,choose}}/>
       {a ? (
         <>
           <React.Fragment key={a.id??selection}>
@@ -472,7 +490,9 @@ export function Props({
           {value('dy', 'Lift Y', -a.y, 6)}
           {value('dz', 'Travel Z', -10, 10)}
         </>
-      ) : selection === -2 ? (
+      ) : selection === POSTER && s.set === 'cinema' ? (
+        <Range label={ui('Position X')} value={s.px} min={-5} max={5} unit="m" onChange={(px) => patch({ px })}/>
+      ) : selection === ACTOR ? (
         <>
           <h3>
             {s.actor} {ui('· Actor stand-in')}
@@ -506,7 +526,7 @@ export function Props({
             {ui('Blockout uses a mannequin. Look uses a figure built with parts of GNM Body.')}
           </p>
         </>
-      ) : (
+      ) : selection === MAIN_PROP && (
         <>
           <Select
             label={ui('Shape')}

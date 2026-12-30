@@ -2,7 +2,7 @@
 
 ร่างเพื่อทดลอง 0.1 · 29 ธันวาคม 2026 · อ้างอิงแอป 2.68.1 ที่ `a0c2fef`
 
-**สถานะ 30 ธันวาคม 2026** [รุ่นทดลอง 3.0.0 และผลแต่ละรอบ](PROGRESS.md) · [ลองฉากโรงหนังและจุดที่ต้องใช้อุปกรณ์จริง](TEST-MORNING.md) · [Story Board](PHASE-03.md) · [ฉาก 3D และ Animatic](PHASE-04.md) · [Production](PHASE-05.md) · [iPad เสียงและแหล่งอ้างอิง](PHASE-06.md)
+**สถานะ 30 ธันวาคม 2026** [รุ่นทดลอง 3.0.1 และผลแต่ละรอบ](PROGRESS.md) · [ลองฉากโรงหนังและจุดที่ต้องใช้อุปกรณ์จริง](TEST-MORNING.md) · [Story Board](PHASE-03.md) · [ฉาก 3D และ Animatic](PHASE-04.md) · [Production](PHASE-05.md) · [iPad เสียงและแหล่งอ้างอิง](PHASE-06.md)
 
 [ลองร่างภาพรอบ 01](PHASE-01.md) · [ลองสลับผู้ช่วยรอบ 02](PHASE-02.md) · [แผนลงมือและเกณฑ์ตรวจรับ](IMPLEMENTATION.md) · [ฉากตัวอย่างสำหรับ Camera Lab](mali-cinema.previs.json) · [Virtual Production ฉบับเดิม](../PRD.md)
 

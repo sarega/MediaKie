@@ -96,7 +96,6 @@ export function setRenderer() {
       copies.set(key,copy={stamp,root,materials,url:o.modelUrl});
     }
     const {root}=copy;
-    root.traverse(node=>{if(node.isMesh)node.userData={group:8,idx:index};});
     // Fit the normalized mesh in the object's existing box without moving
     // the base pivot, motion path or target of any camera.
     root.rotation.y=o.yaw*Math.PI/180;
@@ -147,7 +146,7 @@ export function setRenderer() {
     }
   }
   return {prepare,setup,update,art,picture, detailed:i=>!!active[i]?.root,
-    roots:()=>active.map(a=>a.root).filter(Boolean),
+    subjects:()=>active.flatMap(({root},index)=>root?[{root,index}]:[]),
     dispose(){
       for(const id of copies.keys()) dropCopy(id);
       for(const id of names.keys()) dropName(id);

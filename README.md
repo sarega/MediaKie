@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version `3.0.0` · [Director preview and hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
+Current version `3.0.1` · [Director preview and hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
 
 ## What is included
 
@@ -138,6 +138,11 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 3.0.1 — 2026-12-30
+
+- **Story** uses the available window height for Visual Direction and Project Details. Reference images keep their full aspect ratio. Open a thumbnail for a larger preview, or scroll the group to browse more media.
+- In **Camera Lab**, click a subject to see its name and selection frame. Double-click a surface to set focus while keeping the same framing. Drag to pan or tilt, scroll to zoom, and adjust shot duration beside the preview. Press **F** to expand the view and **H** to hide the controls. [Camera controls and shortcuts](docs/virtual-production/v3/PHASE-04.md)
 
 ### 3.0.0 — 2026-12-30
 

@@ -199,11 +199,55 @@ async function exercise(pass, version, checkCli, localModel) {
     check(versions[1].moon.x !== versions[2].moon.x && versions[0].strokes.length > 0, 'Sketch data missing');
     check(design.shots.length === 2 && design.shots.every(s =>
       s.workshopUses[0].approvalId === versions[2].approval.id && !s.workshopUses[0].send), 'Shot approval');
+    // Check actual WebKit layout against the project panel, including the
+    // media created in this profile, before returning to the camera.
+    await click('[data-tab=Overview]');
+    const grid = await wait(() => get('.story-gallery .project-ref-grid'), 'Story reference gallery');
+    await wait(() => grid.querySelector('img')?.naturalWidth > 0, 'Story working-bin image');
+    const story = get('.story-layout').getBoundingClientRect();
+    const text = get('.story-writing label:last-child textarea').getBoundingClientRect();
+    const gallery = grid.getBoundingClientRect();
+    if (story.width > 738) {
+      check(Math.abs(text.bottom-gallery.bottom)<4 && story.bottom-text.bottom<40, 'Story panels not filling screen');
+      check(gallery.height > story.height*.48, 'Reference panel clipped');
+    }
+    check(getComputedStyle(grid.querySelector('img')).objectFit==='contain', 'Cropped reference');
+    await click('.story-gallery article button:first-child');
+    await wait(() => get('dialog.reference-full[open] img')?.naturalWidth || get('dialog.reference-full[open] video')?.videoWidth, 'Native reference preview');
+    await click('dialog.reference-full button');
+    await click('[data-tab=References]');
+    await wait(() => get('.sheets-layout'), 'Reference page');
+    await click('[data-tab=Workshop]');
     await click('[data-workshop-view="camera"]');
     await wait(() => get('.camera-lab .thumbnail img'), 'Camera Lab thumbnails');
     report('WORKSHOP ' + pass + ' restart ' + cards().length);
     if (pass === 1) {
       check(cards().length === 1, 'Default shot missing');
+      const monitor = get('[data-testid=camera-lab-monitor]');
+      const r = monitor.getBoundingClientRect();
+      check(r.width>140 && Math.abs(r.width/r.height-monitor.width/monitor.height)<.005, 'Bad camera gate');
+      const pixels = monitor.toDataURL();
+      await click('[data-vp=focus]');
+      await set('Focus subject', '-2');
+      await click('.vp-pop .ic');
+      const marker = get('.vp-box'), bounds = marker.getBoundingClientRect();
+      check(!marker.hidden && marker.dataset.index==='-2' && bounds.width>6 && bounds.height>20, 'Actor frame');
+      check(monitor.toDataURL()===pixels, 'Selection changed the export canvas');
+      const pan=get('.camera-lab aside [aria-label=Pan]').value;
+      monitor.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,clientX:r.left+r.width*.367,clientY:r.top+r.height*.44}));
+      await wait(() => get('.camera-lab aside [aria-label=Focus]').value==='manual','Focus surface');
+      check(get('.camera-lab aside [aria-label=Pan]').value===pan,'Focus changed the composition');
+      await click('.camera-lab [aria-label=Undo]');
+      await click('[data-vp=increase]');
+      check(get('.camera-lab aside [aria-label="Frame count"]').value==='96','Viewport retime');
+      await click('.camera-lab [aria-label=Undo]');
+      await click('[data-vp=expand]');
+      await click('[data-vp=clean]');
+      check(marker.hidden && monitor.getBoundingClientRect().width>r.width,'Hide viewport controls');
+      await click('[data-vp=restore]');
+      await click('[data-vp=expand]');
+      check(!marker.hidden && get('.camera-lab aside').clientWidth>0,'Restore camera layout');
+      tools.push('Story / reference gallery / viewport focus / retime / clean frame');
       await set('Shot name', 'Opening');
       await set('Frame count', 10);
       await click('[data-testid=camera-key-add]');

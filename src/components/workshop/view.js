@@ -2,6 +2,7 @@ import * as T from 'three';
 import { setRenderer } from './setRenderer.js';
 import { blocks } from './blocks.js';
 import { cameraAt, setCamera } from './camera';
+import { pickSubject, subjectBounds, ACTOR, MAIN_PROP, POSTER } from './cameraPicking';
 import { startAt, frames } from '../../models/cameraLab';
 import { studio } from './stage.js';
 import { optics } from './optics.js';
@@ -94,7 +95,6 @@ export function player(el) {
       o.rotation.set(...b.rot, 'YXZ');
       o.scale.fromArray(b.size);
       o.position.fromArray(b.p);
-      o.userData = { group: b.role, idx: b.extra ?? -1 };
       o.visible = !(pass === 'clean' && b.role > 1) && !props.detailed(b.extra);
       if (pass === 'look' && b.extra !== undefined) lookItems.add(o);
       else proxy.add(o);
@@ -160,6 +160,19 @@ export function player(el) {
     group.rotation.y = (-s.prop.yaw * Math.PI) / 180;
     return new Uint8Array(await new GLTFExporter().parseAsync(group, { binary: true }));
   }
+  // Keep the monitor decoration entirely outside the render scene. Use only
+  // meshes in the current pass for picking (no shadows, grid labels or lights).
+  function subjects() {
+    const look = lastMode === 'look';
+    const list = look ? rich.subjects.slice() : [];
+    nodes.forEach((b, i) => {
+      const root = meshes[i].main;
+      if (!root.visible || (look && b.extra == null)) return;
+      const index = b.sign ? POSTER : b.role === 4 ? ACTOR : b.role === 2 ? MAIN_PROP : b.extra ?? null;
+      list.push({ root, index });
+    });
+    return list.concat(props.subjects());
+  }
   function dispose() {
     props.dispose();
     rich?.dispose();
@@ -186,16 +199,9 @@ export function player(el) {
     prepareSet:async(...args)=>{await props.prepare(...args);lastData=undefined;},
     loadProp: (bytes, options) => getRich().loadProp(bytes, options),
     saveProp: (s) => exportBlocks(s),
-    select: (nx, ny) => {
-      if (lastMode === 'look' || lastMode === 'clean' || !src) return;
-      ray.setFromCamera({ x: nx, y: ny }, camera);
-      return ray.intersectObjects(
-        meshes
-          .slice(0, nodes.length)
-          .map((m) => m.main)
-          .filter((o) => o.visible).concat(props.roots()),
-        true,
-      )[0]?.object?.userData;
-    },
+    select: (nx, ny) => src && lastMode !== 'clean'
+      ? pickSubject(lastMode === 'look' ? rich.camera : camera, subjects(), nx, ny) : undefined,
+    bounds: (index) => src && lastMode !== 'clean' && index != null
+      ? subjectBounds(lastMode === 'look' ? rich.camera : camera, subjects(), index) : undefined,
   };
 }

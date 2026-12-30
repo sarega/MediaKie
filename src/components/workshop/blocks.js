@@ -55,12 +55,14 @@ export function blocks(s) {
       box(0x414355, x, 1.56, 0.433, 0.84, 1.31, 0.04);
       box(0xffc787, x + (x < -2 ? 0.37 : -0.37), 1.05, 0.47, 0.045, 0.34, 0.05);
     }
+    const signStart = data.length;
     box(0x26343c, s.px, 1.56, 0.331, 2.11, 1.56, 0.29);
     box(0xedc16a, s.px, 1.56, 0.49, 1.99, 1.425, 0.05);
     box(0x36797f, s.px, 1.56, 0.523, 1.86, 1.3, 0.03);
     data.at(-1).poster = true;
     tube(0xffd489, s.px + 0.42, 1.697, 0.547, 0.58, 0.016, 0.58, [pi / 2, 0, 0]);
     data.at(-1).decoration = true;
+    for (let j = signStart; j < data.length; j++) data[j].sign = true;
     box(0x9f4f37, 3.14, 1.08, 0.5, 1.25, 2.16, 0.89);
     box(0x192631, 3.14, 1.51, 0.957, 1.04, 0.91, 0.03);
     box(0xd89150, 3.14, 1.06, 1, 1.36, 0.065, 0.38);
