@@ -1,5 +1,7 @@
 # Kai Media Studio
 
+Motion Graphics · [แผน 5 เฟสและโครงสร้าง](docs/MOTION_PLAN.md) · [สถานะล่าสุดและวิธีส่งต่องาน](docs/MOTION_HANDOFF.md)
+
 [Migration handoff 2.13.4](docs/MIGRATION_HANDOFF_2_13_4.md) · [Editor P0–P7 handoff](docs/EDITOR_P0_P7_HANDOFF.md) · [Phase A.5 — Native desktop and video engine](docs/NATIVE_DESKTOP_A5.md) follows the [Shooting Mode prototype](docs/SHOOTING_PLAN.md). Begin with baseline measurements. Phase B is on hold.
 
 Kai Media Studio is a local creative studio for generating images, videos, speech and 3D models through Kie.ai and Higgsfield, with provider routing and a shared model registry.
@@ -51,13 +53,15 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version `3.0.5` · [Camera Lab test scene and hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
+Current version `3.0.6` · [Object Control](docs/virtual-production/OBJECT_CONTROL.md) · [Camera Lab hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
 
 ## What is included
 
 - [Library → Manage assets](docs/PROJECT_ASSET_MANAGER.md) to preview, copy, move and remove media across projects while protecting files used by Workshop, Layers and saved edits
 - [Workshop → Draft & Sketch](docs/virtual-production/v3/PHASE-01.md) for reference boards, editable sketches, approved crops and per-shot links
 - [Agent window](docs/virtual-production/v3/AGENT-WINDOW.md) to use local commands, dictation, MediaKie Agent, Codex CLI or Claude Code CLI across workspaces
+- [Camera Lab → Objects](docs/virtual-production/OBJECT_CONTROL.md) to move, rotate, scale and pose actors and props across shots
+- [Editing → Motion](docs/MOTION_HANDOFF.md) to add editable graphics to a shot
 - [Camera Lab → Draft scene](docs/virtual-production/v3/BLOCKOUT.md) to turn a brief into editable 3D shots and compare a new camera move at the current frame
 - [Workshop → Draft & Sketch → Sketch A/B](docs/virtual-production/v3/PHASE-02.md) to review attachments and compare proposed drafts
 - [Story Board](docs/virtual-production/v3/PHASE-03.md) for alternate cuts, continuity and dialogue cues
@@ -140,6 +144,14 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 3.0.6 — 2026-12-30
+
+- In **Workshop → Camera Lab → Objects**, use **G** to move, **R** to rotate and **S** to resize. Drag an axis in Camera or World view, or type **R → X → 25 → Enter**. Move the playhead to key position, rotation or a held pose across cuts. Dimensions in metres apply to the whole scene.
+- Snap an object to the floor, set a jump or fall, match the height of two people, or have a character face the camera once or follow its heading. The preset library folds away after placement.
+- Try **New scene → Air pursuit**, **Car chase** or **On the run**. Select an object and use **Agent** to preview changes across several frames before applying them. [Object Control and test results](docs/virtual-production/OBJECT_CONTROL.md) include Thai prompts and project limits.
+- Camera Lab still uses Three.js. Short multi-shot MP4 downloads now use one encode. Shooting and Editing keep separate clips. Camera files with the new object data require **3.0.6 or later**. The importer reads `.previs.json` versions 1–5. Keep a separate project copy for older versions.
+- **Editing → Motion** includes the first phase of [editable shot graphics](docs/MOTION_HANDOFF.md). Preview a template or an Agent draft, apply it as a transparent overlay and reopen it to edit the cues. Later phases remain paused.
 
 ### 3.0.5 — 2026-12-30
 

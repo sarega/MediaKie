@@ -1,4 +1,5 @@
 import {isProjectRatio,projectFormatError} from './projectFormat';
+import {validMotionSource} from './motion';
 import {validateWorkshop} from './cameraLab';
 import {validateGuides} from './guideData';
 import {validateSetLinks} from './setPresets';
@@ -190,6 +191,7 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
     if (new Set(clips.map(c => c.id)).size !== clips.length) fail();
     for (const c of clips) {
       if(!c||!validSound(c))fail();
+      if(c.motionSource!==undefined&&(audio||!validMotionSource(c.motionSource)))fail();
       if(c?.takePart!==undefined&&(!c.takePart||audio||c.takeStack||!validTakeId(c.takePart.clipId)||!validFrame(c.takePart.frames)||!c.takePart.frames||
         !validFrame(c.takePart.fullFrames)||c.takePart.fullFrames<c.takePart.frames||c.takePart.fullFrames>14400*q.fps/clipSpeedRange.min||
         Math.abs((c.end-c.start)*q.fps/(c.speed??1)-c.takePart.frames)>1.01))fail();

@@ -8,6 +8,7 @@ import {
   type CameraScene,
 } from '../../models/cameraLab';
 import { ACTOR, MAIN_PROP, POSTER, centreAt, type XYZ } from '../../models/stageMotion';
+import { poseSize, rotatedSize, rotationAt, visibleObject } from '../../models/objectTransform';
 import { cameraAt, cameraHead } from './camera';
 import { axisPoint, freeRig, planPoint, translateRig, type PlanTarget } from './planMotion';
 
@@ -130,14 +131,7 @@ export function zoomBy(o: Observer, amount: number): Observer {
   return { ...o, fitted: false, distance: distanceLimit(o.distance * Math.exp(-amount)) };
 }
 export function frameTarget(o: Observer, s: CameraScene, frame: number, which: PlanTarget): Observer {
-  const item = typeof which === 'number' ? s.extras[which] : null;
-  const span = item
-    ? Math.max(item.h, item.w, item.d)
-    : which === MAIN_PROP
-      ? s.prop.height
-      : which === POSTER
-        ? 2.1
-        : 1.8;
+  const span = typeof which==='number'?Math.max(...poseSize(s,which,frame/(startAt(s)-1))):1.8;
   return {
     ...o,
     fitted: false,
@@ -156,13 +150,15 @@ export function frameScene(s: CameraScene, frame: number, aspect: number, previo
           points.push(vector(p).add(new Vector3(i, j, l)));
         }
   }
-  box(centreAt(s, ACTOR, u), 0.32, 0.87, 0.32);
-  box(centreAt(s, MAIN_PROP, u), s.prop.height * 0.5, s.prop.height * 0.5, s.prop.height * 0.5);
+  for (const i of [ACTOR, MAIN_PROP, ...s.extras.map((_,j)=>j)]) {
+    if(!visibleObject(s,i))continue;
+    const [w,h,d]=rotatedSize(poseSize(s,i,u),rotationAt(s,i,u));
+    box(centreAt(s,i,u),w/2,h/2,d/2);
+  }
   if (s.set === 'cinema') {
     box([0, 2.5, 0.22], 4.35, 2.5, 0.19);
     box(centreAt(s, POSTER, u), 1.05, 0.74, 0.09);
   }
-  s.extras.forEach((p, j) => box(centreAt(s, j, u), p.w * 0.5, p.h * 0.5, p.d * 0.5));
   for (const time of [t, ...cameraPoints(k).map((kp) => kp.frame / (k.frameCount - 1))]) {
     const v = cameraAt(s, k, time);
     box(v.at, 0.36, 0.38, 0.52);

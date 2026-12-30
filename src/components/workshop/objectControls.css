@@ -1,0 +1,51 @@
+.camera-lab .obj-controls {display:grid; gap:9px; min-width:0; grid-template-columns:minmax(0,1fr)}
+.camera-lab :is(.obj-modes,.obj-poses,.obj-row,.obj-fields) {
+  display:grid; grid-auto-columns:minmax(0,1fr); grid-auto-flow:column; gap:5px;
+}
+.camera-lab :is(.obj-modes,.obj-poses,.obj-row) button {
+  min-width:0; padding:5px 2px; gap:3px; min-height:34px; font-size:12px;
+}
+.camera-lab :is(.obj-modes,.obj-poses) button {flex-direction:column; line-height:1.3}
+.camera-lab .obj-modes.obj-compact {grid-auto-columns:32px; gap:3px}
+.camera-lab .obj-modes.obj-compact button {min-height:30px}
+.camera-lab .obj-caption {display:flex; align-items:center; justify-content:space-between; gap:5px; color:var(--sub); font-size:12px}
+.camera-lab .obj-caption button:not([role=switch]) {font-size:12px; min-height:27px; padding:1px 8px}
+.camera-lab .obj-fields label {min-width:0; font-size:12px; color:var(--sub); display:grid; gap:4px}
+.camera-lab .obj-fields label span {overflow:hidden; white-space:nowrap; text-overflow:ellipsis}
+.camera-lab .obj-fields label[data-axis] span {display:flex; gap:6px; align-items:center; font-weight:600; color:var(--ink)}
+.camera-lab .obj-fields label[data-axis] span:before {content:""; width:7px; height:7px; border-radius:50%; background:var(--axis)}
+.camera-lab .obj-fields input {display:block; width:100%; border-radius:7px; padding:6px; min-height:35px;
+  font-size:13px; font-variant-numeric:tabular-nums; background:var(--inset); border:1px solid var(--edge)}
+.camera-lab .obj-fields input:focus {outline:2px solid var(--mint); outline-offset:-2px}
+.camera-lab .obj-fields input:disabled {opacity:.55}
+.camera-lab .obj-controls .plan-keys {--plan-object:var(--mint); --plan-camera:var(--gold)}
+.camera-lab .obj-controls .plan-key-tools button {padding:3px}
+.camera-lab .obj-facing {display:grid; grid-template-columns:minmax(0,1fr); gap:5px}
+.camera-lab .obj-caption button[role=switch] {min-height:38px; padding:1px; background:transparent;border:none}
+.camera-lab .obj-options summary {color:var(--sub); font-size:12px; cursor:pointer; min-height:29px; padding:5px 0}
+.camera-lab .obj-options summary:hover, .camera-lab .obj-options summary:focus-visible {color:var(--mint)}
+.camera-lab .obj-options[open]>div,.camera-lab .obj-options[open]>button {margin-top:7px}
+.camera-lab .obj-options > .kit-library > .bar b {display:none}
+.camera-lab aside .obj-options:not(.obj-controls *) {border-top:1px solid var(--edge); padding-top:4px}
+.camera-lab aside .obj-options:not(.obj-controls *) summary {font-weight:600; color:var(--ink); font-size:13px; padding-block:7px}
+.camera-lab .obj-options .shape-set {margin-top:7px}
+.camera-lab .obj-options .control {min-height:37px}
+.camera-lab .obj-tools-title {display:flex; align-items:center; gap:6px}
+.camera-lab .obj-tools-title b {flex:1; min-width:0; white-space:nowrap; text-overflow:ellipsis; overflow:hidden}
+.camera-lab .obj-tools-title button,.camera-lab .object-plan-picker button {width:33px; height:33px; padding:0}
+.camera-lab .object-plan-picker {grid-template-columns:minmax(0,1fr) auto auto}
+.camera-lab .object-plan-picker select {min-height:34px}
+.camera-lab .obj-fields [data-axis='X'] {--axis:#ff5476}
+.camera-lab .obj-fields [data-axis='Y'] {--axis:#87bf39}
+.camera-lab .obj-fields [data-axis='Z'] {--axis:#55a3ff}
+.camera-lab .lab-time.obj-timeline {display:grid; grid-template-rows:minmax(0,1fr); align-items:center; padding:1px 8px}
+.camera-lab .obj-timeline .plan-keys {--plan-object:var(--mint); border:none; padding:0}
+.camera-lab .obj-timeline button {padding:3px}
+.camera-lab .obj-vp-name {color:var(--sub); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding-inline:6px}
+.camera-lab .world-move.obj-turn button {
+  width:25px; height:25px; background:#18222ee8; border:1.5px solid var(--axis); border-radius:50%;
+  font:700 12px system-ui,sans-serif; cursor:grab;
+}
+.camera-lab .world-move.obj-turn button:enabled:is(:hover,:focus-visible) {color:#121c28; background:var(--axis)}
+.camera-lab .obj-turn g:has([data-ring]:hover) path:nth-child(2) {stroke-width:4px}
+.camera-lab .obj-turn :is(path,button) {touch-action:none}

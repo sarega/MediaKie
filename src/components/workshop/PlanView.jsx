@@ -2,7 +2,8 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { Camera, Maximize2, Minimize2 } from 'lucide-react';
 import { ui } from '../../i18n';
 import { clamp, round } from '../../models/cameraLab';
-import { ACTOR, POSTER, MAIN_PROP, centreAt } from '../../models/stageMotion';
+import { ACTOR, POSTER, MAIN_PROP, centreAt, objectAngles } from '../../models/stageMotion';
+import { orient, poseSize, rotatedSize, visibleObject } from '../../models/objectTransform';
 import { objectLabel } from './controls';
 import { presetType } from './SetLibrary';
 import { axisPoint, dragPoint, planPoint, project, projections } from './planMotion';
@@ -292,6 +293,7 @@ export function PlanView({
     : ui('Double-click an object or press Enter to aim at this frame.');
   const labelBounds = [];
   const renderTarget = (which) => {
+    if(!visibleObject(s,which)&&target!==which)return null;
     const isLead = which === ACTOR,
       poster = which === POSTER,
       prop = which === MAIN_PROP;
@@ -307,15 +309,11 @@ export function PlanView({
         : prop
           ? '#e07d56'
           : '#' + item.color.toString(16).padStart(6, '0');
-    const size = item
-      ? [item.w, item.h, item.d]
-      : isLead
-        ? [0.55, 1.73, 0.32]
-        : poster
-          ? [2.1, 1.48, 0.12]
-          : [s.prop.height, s.prop.height, s.prop.height];
-    const width = top && which < 0 ? 22 : Math.max(12, unit * size[horizontal]);
-    const height = top && which < 0 ? (poster ? 12 : 20) : Math.max(12, unit * size[vertical]);
+    const angles=objectAngles(s,which,frame/end,v.at);
+    const size=rotatedSize(poseSize(s,which,frame/end),top?[angles[0],0,angles[2]]:angles);
+    const width = Math.max(12, unit * size[horizontal]);
+    const height = Math.max(12, unit * size[vertical]);
+    const [fx,fy]=project(orient([0,0,1],angles),plane);
     const text = (isLead ? s.actor : poster ? ui('Poster') : prop ? ui('Prop') : item.name)?.slice(0, 14);
     const labelWidth = (text?.length ?? 0) * 7 + 6;
     const lx = clamp(x, labelWidth / 2 + 3, w - labelWidth / 2 - 3);
@@ -331,6 +329,7 @@ export function PlanView({
       <g
         key={which}
         {...handle(which)}
+        opacity={visibleObject(s,which)?1:.45}
         data-plan-index={which}
         data-plan-locked={locked}
         aria-description={subjectHint}
@@ -345,12 +344,15 @@ export function PlanView({
           width={width}
           height={height}
           rx={isLead ? 7 : 2}
-          transform={top && item ? 'rotate(' + -item.yaw + ')' : undefined}
+          transform={top ? 'rotate(' + -angles[1] + ')' : undefined}
           fill={color}
           fillOpacity={selected || top ? 1 : 0.72}
           stroke={selected ? 'var(--plan-halo)' : locked ? 'var(--gold)' : '#14242e'}
           strokeWidth={selected || locked ? 2 : 1}
         />
+        {selected&&Math.hypot(fx,fy)>.15&&<path pointerEvents="none" d="M-4 3L0 12L4 3Z"
+          transform={'rotate('+(Math.atan2(-fx*direction,fy)*180/Math.PI)+')'}
+          fill="#162233" stroke="white" strokeWidth=".9"/>}
         {(selected || !top) && (
           <path d="M-3 0H3M0-3V3" pointerEvents="none" stroke="#162233" strokeWidth="1.4" />
         )}

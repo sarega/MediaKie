@@ -24,7 +24,7 @@ import {inspectUpdate,updateGuide,type GuideTarget} from '../src/models/guideUpd
 import {boardMaster} from '../src/models/guideData';
 import {validateStudio} from '../src/models/production';
 import { appendAnimatic, type CameraOutput, type ShotMedia } from '../src/models/workshopAnimatic';
-import { fpsFfmpegString } from '../src/models/timebase';
+import { fpsExact, fpsFfmpegString } from '../src/models/timebase';
 
 const run = promisify(execFile);
 type Dependencies = {
@@ -50,6 +50,7 @@ type Job = {
   includeSound:boolean;
   pass: CameraPass;
   indices: number[];
+  combinedFrames?: number;
   part: number;
   offset: number;
   signal: AbortController;
@@ -100,11 +101,11 @@ function readFrames(body: Buffer, scene: CameraScene) {
   return images;
 }
 async function encode(job: Job) {
-  const output = file(job, job.part + '.mp4'),
+  const output = file(job, (job.combinedFrames ? 0 : job.part) + '.mp4'),
     source = file(job, 'frames.mjpg');
   const cmd = { signal: job.signal.signal, timeout: 180000, maxBuffer: 256 * 1024 };
   const { width, height } = guideDimensions(job.scene);
-  const count = job.scene.shots[job.indices[job.part]].frameCount;
+  const count = job.combinedFrames ?? job.scene.shots[job.indices[job.part]].frameCount;
   const rate = fpsFfmpegString(job.scene.fps);
   try {
     await run(
@@ -160,13 +161,14 @@ async function encode(job: Job) {
     if (job.signal.signal.aborted) throw fail('Render cancelled.', 409);
     if (e.code === 'ENOENT') throw fail('Camera Lab needs FFmpeg and FFprobe on the MediaKie server.', 422);
     throw fail(
-      'Could not verify the video for shot ' + (job.part + 1) + '. Check free space and the FFmpeg encoder.',
+      (job.combinedFrames ? 'Could not verify the movie' : 'Could not verify the video for shot ' + (job.part + 1)) +
+        '. Check free space and the FFmpeg encoder.',
       422,
     );
   }
 }
 async function moviePath(job: Job) {
-  if (job.indices.length === 1) return file(job, '0.mp4');
+  if (job.combinedFrames || job.indices.length === 1) return file(job, '0.mp4');
   const list = file(job, 'cuts.txt'),
     output = file(job, 'movie.mp4');
   await fs.writeFile(list, job.indices.map((_, i) => 'file ' + i + '.mp4').join('\n') + '\n');
@@ -253,6 +255,13 @@ export function installWorkshopAnimatics(app: Express, d: Dependencies) {
       if (jobs.size >= 8)
         throw fail('Camera Lab render queue is full. Finish or cancel another render first.', 429);
       const dir = await fs.mkdtemp(path.join(d.scratch() || os.tmpdir(), 'camera-lab-'));
+      // Direct downloads don't need per-shot assets. Feed a continuous
+      // sequence of verified JPEGs to one encoder to preserve every cut and
+      // avoid a second lossy encode. Bound scratch space and encoder runtime
+      // by the existing maximum for one shot. Long movies still spool by shot.
+      const total = indices.reduce((frames, i) => frames + scene.shots[i].frameCount, 0);
+      const combinedFrames = target === 'movie' && indices.length > 1 && total <= Math.round(fpsExact(scene.fps)*60)
+        ? total : undefined;
       const job: Job = {
         id: randomUUID(),
         project: id,
@@ -264,6 +273,7 @@ export function installWorkshopAnimatics(app: Express, d: Dependencies) {
         includeSound:includeSound!==false,
         pass: pass as CameraPass,
         indices,
+        combinedFrames,
         part: 0,
         offset: 0,
         signal: new AbortController(),
@@ -316,7 +326,7 @@ export function installWorkshopAnimatics(app: Express, d: Dependencies) {
         await fs.appendFile(file(job, 'frames.mjpg'), Buffer.concat(batch));
         job.offset += batch.length;
         if (job.offset === shot.frameCount) {
-          await encode(job);
+          if (!job.combinedFrames || job.part === job.indices.length - 1) await encode(job);
           job.offset = 0;
           job.part++;
         }

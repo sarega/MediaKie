@@ -1,4 +1,6 @@
 import { positionAt } from '../../models/stageMotion';
+import { poseAt, sizeOf, visibleObject } from '../../models/objectTransform';
+import { placeRoot, sizeRoot } from './objectPlacement';
 import { cameraAt, setCamera } from './camera';
 import { ACTOR, MAIN_PROP, POSTER } from './cameraPicking';
 import { propLibrary } from './props.js';
@@ -328,30 +330,35 @@ export function studio(el, renderer, extras, draw) {
   }
   const propShadow = put(scene, new T.PlaneGeometry(1, 1), base);
   propShadow.rotation.x = -Math.PI / 2;
-  function render(s, shot, t = 0, u = 0) {
+  const signCentre=new T.Vector3(0,1.565,.533);
+  function render(s, shot, t = 0, u = 0, view = cameraAt(s,shot,t)) {
     const place = s.place?.trim() || 'แสงดาวรามา';
     if (place !== lastPlace) {
       theatre.image = labelCanvas(place, '#ffde93', '#972d2b', 1200, 198);
       theatre.needsUpdate = true;
       lastPlace = place;
     }
-    const view = cameraAt(s, shot, t);
     setCamera(cam, view);
-    const [x,y,z]=positionAt(s,MAIN_PROP,u),[ax,ay,az]=positionAt(s,ACTOR,u);
-    const [sx,sy,sz]=positionAt(s,POSTER,u);
-    const dims = props.show(s, [x,y,z]);
+    const [x,y,z]=positionAt(s,MAIN_PROP,u),[ax,,az]=positionAt(s,ACTOR,u);
+    const [sx]=positionAt(s,POSTER,u);
+    const dims = props.show(s,sizeOf(s,MAIN_PROP));
+    propKey.visible=props.root.visible=propShadow.visible=visibleObject(s,MAIN_PROP);
     propShadow.position.set(x, 0.006, z);
-    propShadow.rotation.z = (s.prop.yaw * Math.PI) / 180;
+    propShadow.rotation.z = placeRoot(props.root,s,MAIN_PROP,u,view.at);
     propShadow.scale.set(dims[0] * 1.78, dims[2] * 2.15, 1);
     propKey.position.set(x + 1.3, y+2.12, z + 0.75);
-    sign.position.set(sx,sy-1.565,sz-.533);
+    lamp.visible=sign.visible=visibleObject(s,POSTER);
+    sizeRoot(sign,s,POSTER);
+    placeRoot(sign,s,POSTER,u,view.at,signCentre);
     lamp.position.x = sx;
-    actor.root.position.set(ax, ay+.001, az);
+    actor.root.visible=shade.visible=visibleObject(s,ACTOR)&&poseAt(s,ACTOR,u)==='stand';
+    sizeRoot(actor.root,s,ACTOR);
+    shade.scale.copy(actor.root.scale);
     shade.position.set(ax, 0.009, az + 0.13);
-    const dir = Math.atan2(s.prop.x - s.ax, s.prop.z - s.az);
-    actor.root.rotation.y = dir + 0.09;
-    actor.upper.rotation.x = 0.015;
-    actor.head.rotation.set(0.143, -0.125, -0.035);
+    actor.upper.rotation.x = s.actorControl ? 0 : 0.015;
+    actor.head.rotation.set(...(s.actorControl?[0,0,0]:[0.143,-0.125,-0.035]));
+    if(actor.root.visible)placeRoot(actor.root,s,ACTOR,u,view.at);
+    if(!s.actorControl)actor.root.rotation.y+=.09;
     fill.intensity = s.night ? 0.47 : 1.32;
     sun.intensity = s.night ? 0.42 : 1.83;
     scene.fog.color.setHex(s.night ? 0x1e2b49 : 0x776879);
@@ -379,5 +386,5 @@ export function studio(el, renderer, extras, draw) {
     { root: sign, index: POSTER },
     { root: props.root, index: MAIN_PROP },
   ];
-  return { render, changeArt, loadProp: props.loadProp, dispose, subjects, facade, camera: cam };
+  return { render, changeArt, loadProp: props.loadProp, dispose, subjects, facade, actor:actor.root, camera: cam };
 }

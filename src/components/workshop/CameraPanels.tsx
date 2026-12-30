@@ -9,7 +9,7 @@ function initialLayout() {
   catch { return readCameraLayout(); }
 }
 
-export function useCameraPanels(expanded: boolean, clean: boolean) {
+export function useCameraPanels(expanded: boolean, clean: boolean, object=false) {
   const ref = useRef<HTMLElement>(null);
   const [graph, setGraph] = useState(false);
   const [prefs, setPrefs] = useState(initialLayout);
@@ -29,7 +29,7 @@ export function useCameraPanels(expanded: boolean, clean: boolean) {
     catch { /* Continue with the current window's settings in private mode. */ }
   }, [prefs]);
 
-  const layout = resolveCameraLayout(bounds, prefs, graph, expanded, clean);
+  const layout = resolveCameraLayout(bounds, prefs, graph&&!object, expanded, clean);
   const { keys, animatic, inspector } = layout;
   const stacked = bounds.stacked && !expanded && !clean;
   const style = {
@@ -73,5 +73,6 @@ export function useCameraPanels(expanded: boolean, clean: boolean) {
       direction={id === 'inspector' && stacked ? 1 : -1} min={min} max={max} value={value}
       onChange={change} onReset={() => change()} />;
   }
-  return { ...layout, ref, style, controls, reset, divider, graph, setGraph, stacked };
+  const showInspector=()=>setPrefs(p=>({...p,hidden:{...p.hidden,inspector:false}}));
+  return { ...layout, ref, style, controls, reset, divider, graph, setGraph, stacked,showInspector };
 }

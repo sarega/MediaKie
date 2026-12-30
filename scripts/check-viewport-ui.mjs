@@ -198,7 +198,8 @@ export async function checkViewportUI(host, { cmd, run, size, snap, wait, issues
   const aimOnly = process.env.VIEWPORT_AIM_ONLY === '1';
   const planOnly = process.argv.includes('--plan');
   const worldOnly=process.argv.includes('--world');
-  if (!aimOnly && !planOnly && !worldOnly && !process.env.VIEWPORT_CAMERA_ONLY) await story();
+  const objectOnly=process.argv.includes('--objects');
+  if (!aimOnly && !planOnly && !worldOnly && !objectOnly && !process.env.VIEWPORT_CAMERA_ONLY) await story();
 
   async function camera() {
     const canvas='[data-testid=camera-lab-monitor]', marker='.camera-lab .vp-box', root='.camera-lab';
@@ -370,6 +371,11 @@ export async function checkViewportUI(host, { cmd, run, size, snap, wait, issues
     };
     await size(1440,900);
     await openCamera();
+    if (objectOnly) {
+      const { checkObjectsUI } = await import('./check-objects-ui.mjs');
+      return checkObjectsUI({cmd,read,get,all,run,click,press,set,until,wait,box,size,snap,
+        back,openCamera,mouse,drag,canvas,marker,picture,lang,fit,dir});
+    }
     const checkAim=()=>checkCameraAimUI({
       read,get,all,run,click,press,set,until,wait,box,size,snap,back,openCamera,mouse,drag,canvas,marker,control,value,
     });

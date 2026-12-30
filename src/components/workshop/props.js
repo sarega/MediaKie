@@ -236,7 +236,7 @@ export function propLibrary(scene) {
     bench,
     ...Object.fromEntries(['box', 'cylinder', 'cone', 'ball'].map((k) => [k, () => simple(k)])),
   };
-  function show(s, position) {
+  function show(s, dims) {
     const p = s.prop;
     if (!cache.has(p.type)) {
       if (!Object.hasOwn(makers, p.type)) throw Error('No GLB file yet.');
@@ -248,11 +248,9 @@ export function propLibrary(scene) {
       root.add(item.pivot);
       active = item;
     }
-    root.position.fromArray(position);
-    root.rotation.y = (p.yaw * Math.PI) / 180;
-    item.pivot.scale.setScalar(p.height / item.sz.y);
-    root.updateMatrixWorld(true);
-    return item.sz.clone().multiplyScalar(item.pivot.scale.y).toArray();
+    if (s.propControl?.size) item.pivot.scale.set(...dims.map((v,i)=>v/Math.max(.0001,item.sz.getComponent(i))));
+    else item.pivot.scale.setScalar(p.height / item.sz.y);
+    return item.sz.clone().multiply(item.pivot.scale).toArray();
   }
   async function loadProp(bytes, { inspectOnly = false, signal } = {}) {
     const shape = await parseProp(bytes);

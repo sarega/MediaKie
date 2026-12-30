@@ -18,6 +18,9 @@ const fixture={
       {name:'สายตา',beat:'เหลียวมอง',subject:'lead',seconds:2.25,mm:65,from:{width:1.5,orbit:24,height:1.6,anchor:'left'},to:null},
       {name:'ถอยออก',beat:'รอในความเงียบ',subject:'lead',seconds:3,mm:36,from:{width:6.55,orbit:-2,height:2.62,anchor:'left'},to:{width:8.4,orbit:-9,height:3.5}},
     ]},
+  object:{size:[.6,1.86,.36],facing:'camera',visible:null,action:null,
+    marks:[{frame:84,at:[5,7,6],rotation:[12,90,-22],pose:'run'},
+      {frame:145,at:[0,0,4],rotation:[0,180,0],pose:'stand'}]},
   reframe:{mm:24,from:{width:6.5,orbit:60,height:.36,anchor:'center'},to:{width:6.25,orbit:32,height:.54}},
 };
 export async function checkAgentWindow(api,{read,calls,home,host}) {
@@ -129,6 +132,44 @@ export async function checkAgentWindow(api,{read,calls,home,host}) {
     await main.click('.camera-lab .lab-head [aria-label="ย้อนกลับ"]');
     const restored=await saved(s=>s?.shots[1]?.start.mm===35);
     assert.deepEqual(restored,initial);
+    // Target an actor while the camera tracks the car. The selected actor
+    // moves outside that frame, so inspect it without moving the shot rig.
+    await main.click('.camera-lab aside .tabs button:nth-child(2)');
+    await main.set('.object-plan-picker select','-2');
+    await main.click(t('open-object-agent'));
+    await agent.until(q(mode('object'))+'?.ariaPressed==="true"');
+    await agent.until(q('.aw-direct-row')+'?.innerText.includes("F'+frame+'")');
+    await agent.set(t('workspace-assistant'),'mediakie');
+    await submit('ทำท่าวิ่ง หันหากล้อง');
+    await ready();
+    await main.until(q(review)+'.dataset.kind==="object"');
+    await main.snap('object-local');
+    await main.click(back);
+    await main.until('!'+q(review));
+    assert.equal((await calls()).length,2);
+    assert.deepEqual(await current(),initial);
+    await send('codex','ให้ตัวที่เลือกวิ่งกระโดดแล้วหยุด หันตามกล้อง');
+    await ready();
+    const third=(await calls())[2].send;
+    assert.equal(third.context.kind,'object');
+    assert.equal(third.context.selected.kind,'actor');
+    assert.equal(third.context.selected.frame,frame);
+    assert.doesNotMatch(JSON.stringify(third),/มะลิ|รถสีแดง|รถเที่ยวสุดท้าย|หน้าโรงหนัง|library|projectId|targetId|itemId/);
+    assert.deepEqual(await current(),initial);
+    await main.click('[data-inspect=object]');
+    await main.until(q('[data-inspect=object]')+'.ariaPressed==="true"');
+    await main.snap('object-inspect');
+    await main.click('[data-blockout-view=before]');
+    assert.equal(await main.run(q(accept)+'.disabled'),true);
+    await main.click('[data-blockout-view=after]');
+    await main.click(accept);
+    const animated=await saved(s=>s?.actorControl?.faceCamera);
+    assert.equal(animated.actorControl.pose[1].value,'run');
+    assert.ok(Math.abs(animated.actorMotion[1].offset[1]-7)<1e-7);
+    assert.deepEqual(animated.shots,initial.shots);
+    assert.deepEqual(animated.extras,initial.extras);
+    await main.click('.camera-lab .lab-head [aria-label="ย้อนกลับ"]');
+    assert.deepEqual(await saved(s=>s&&!s.actorControl),initial);
     await agent.click(t('agent-window-close'));
     assert.equal(api.issues.length,0);
     assert.ok(!child.requests.some(({url})=>url.startsWith('https:')||url.includes('/generate')));

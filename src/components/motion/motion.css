@@ -1,0 +1,101 @@
+.mt-dialog {
+  color: var(--studio-ink);
+  background: var(--studio-panel);
+  margin: auto;
+  inset: 0;
+  border: 1px solid var(--studio-border);
+  border-radius: 16px;
+  box-shadow: var(--studio-shadow);
+  padding: 0;
+  font: 14px/1.4 var(--font-sans);
+  width: min(1110px,96vw);
+  max-width: 96vw;
+  max-height: 95dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.mt-dialog::backdrop {background: #03081099; backdrop-filter: blur(5px)}
+.mt-dialog .mt-row {display:flex; align-items:center;gap:8px;min-width:0}
+.mt-dialog header,.mt-dialog footer {padding:12px 16px}
+.mt-dialog header {border-bottom:1px solid var(--studio-border)}
+.mt-dialog header>svg {color:var(--studio-accent)}
+.mt-dialog header strong {font-size:16px}
+.mt-dialog header span,.mt-dialog output,.mt-dialog small {font-size:13px;color:var(--studio-muted);white-space:nowrap}
+.mt-dialog output {font-variant-numeric:tabular-nums;min-width:4ch;text-align:right}
+.mt-dialog footer {border-top:1px solid var(--studio-border)}
+.mt-dialog footer span {font-size:13px}
+.mt-dialog [role=alert] {color:var(--studio-warning)}
+.mt-dialog .mt-space {flex:1}
+.mt-dialog button,.mt-dialog select,.mt-dialog input:not([type=range]) {
+  background:var(--studio-control);color:var(--studio-ink);border:1px solid var(--studio-border);
+  border-radius:8px;min-height:36px;min-width:0;padding:6px 9px;line-height:1.4;font-size:14px;
+}
+.mt-dialog :is(button,select,input[type=color]) {cursor:pointer}
+.mt-dialog button {display:inline-flex;justify-content:center;align-items:center;gap:6px;flex-shrink:0}
+.mt-dialog svg {width:17px;height:17px;flex:none}
+.mt-dialog button:hover:enabled {background:var(--studio-hover)}
+.mt-dialog button[aria-pressed=true] {background:var(--studio-selected);border-color:var(--studio-selected-line);color:var(--studio-accent)}
+.mt-dialog button.mt-apply {background:var(--studio-accent);color:var(--studio-on-accent);padding-inline:18px;border-color:transparent;font-weight:650}
+.mt-dialog button.mt-apply:hover:enabled {background:var(--studio-accent-hover)}
+.mt-dialog :is(button,input,select):focus-visible {outline:2px solid var(--studio-accent);outline-offset:2px}
+.mt-dialog :is(button,input,select):disabled {opacity:.47;cursor:default}
+.mt-dialog input:not([type=range]),.mt-dialog select {background:var(--studio-input)}
+.mt-dialog input[type=range] {flex:1;min-width:0;height:30px;cursor:pointer;accent-color:var(--studio-accent)}
+.mt-dialog input[type=color] {padding:3px;width:38px}
+.mt-dialog fieldset {border:none;margin:0;min-width:0}
+.mt-body {display:grid;grid-template-columns:minmax(0,1fr) 278px}
+.mt-viewer {min-width:0;display:flex;flex-direction:column;background:var(--studio-bg)}
+.mt-matte {display:grid;place-items:center;container-type:size;flex:auto;height:clamp(300px,54dvh,520px);overflow:hidden;background:#0c0e11}
+.mt-frame {isolation:isolate;position:relative;overflow:hidden;background:#000}
+.mt-plate {position:absolute;inset:0;pointer-events:none}
+.mt-plate :is(img,video) {height:100%;width:100%;object-fit:contain}
+.mt-no-plate {position:absolute;bottom:4px;left:6px;color:#ddd;font-size:13px}
+.mt-handles {position:absolute;inset:0;pointer-events:none;z-index:3}
+.mt-dialog button.mt-handle {
+  pointer-events:auto;
+  appearance:none;position:absolute;z-index:3;transform:translate(-50%,-50%);touch-action:none;
+  width:36px;height:36px;border:0;padding:0;cursor:grab;background:none;
+}
+.mt-dialog .mt-handle span {
+  display:block;width:13px;height:13px;border-radius:50%;background:#31ceb0;
+  border:2px solid white;box-shadow:0 0 0 1px #0009,0 1px 4px #000c;
+}
+.mt-dialog .mt-handle[data-motion-handle=tip] span {background:transparent;width:21px;height:21px}
+.mt-dialog .mt-handle[data-motion-handle=anchor] span {
+  display:grid;place-items:center;width:29px;min-width:29px;height:18px;
+  background:var(--studio-accent);color:var(--studio-on-accent);border:1px solid white;border-radius:10px;
+}
+.mt-dialog .mt-handle[data-motion-handle=anchor] svg {pointer-events:none;width:16px;height:16px}
+.mt-dialog button.mt-handle:active {cursor:grabbing}
+.mt-dialog button.mt-handle:hover:enabled,.mt-dialog button.mt-handle:active {background:#0003}
+.mt-dialog .mt-transport {padding:11px 14px;border-top:1px solid var(--studio-border)}
+.mt-dialog .mt-transport button {background:none;border:none;padding:0;width:32px}
+.mt-dialog .mt-transport output {min-width:82px}
+.mt-inspector {border-left:1px solid var(--studio-border)!important}
+.mt-controls {display:flex;flex-direction:column;padding:18px 16px;gap:17px}
+.mt-cues select {flex:1;text-overflow:ellipsis}
+.mt-templates {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
+.mt-dialog .mt-templates button {height:42px}
+.mt-dialog .mt-templates svg {width:19px;height:19px}
+.mt-dialog label,.mt-stack {display:grid;gap:6px;min-width:0}
+.mt-dialog label {color:var(--studio-label);font-size:13px}
+.mt-timing {display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.mt-number {position:relative}
+.mt-number input {width:100%;padding-right:22px!important;font-variant-numeric:tabular-nums}
+.mt-number small {position:absolute;right:10px;top:9px;pointer-events:none}
+@media (max-width:800px) {
+  .mt-body {grid-template-columns:minmax(0,1fr)}
+  .mt-controls {display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .mt-timing {grid-column:1/-1}
+  .mt-matte {height:clamp(170px,38dvh,360px)}
+  .mt-inspector {border-left:0!important}
+  .mt-dialog footer {flex-wrap:wrap;position:sticky;bottom:0;z-index:5;background:var(--studio-panel)}
+}
+@media (max-width:540px) {
+  .mt-controls {display:flex;padding:12px}
+  .mt-matte {height:clamp(170px,27dvh,300px)}
+  .mt-dialog :is(header,footer,.mt-transport) {padding:8px;gap:4px}
+  .mt-dialog header span {display:none}
+  .mt-dialog footer span {order:-1;flex-basis:100%}
+  .mt-dialog .mt-transport output {min-width:72px;font-size:12px}
+}

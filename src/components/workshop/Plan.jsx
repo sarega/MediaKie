@@ -41,6 +41,7 @@ import { SetLabels, SetLibrary } from './SetLibrary';
 import { axisPoint, keyFrames, moveInPlan, planPoint } from './planMotion';
 import { PlanView } from './PlanView';
 import { axesFor } from './worldView';
+import { controlFrames, moveControlKey, poseAt, putControlKey, rotationAt } from '../../models/objectTransform';
 import './plan.css';
 
 function Tool({ icon: Glyph, label, ...props }) {
@@ -53,9 +54,10 @@ function Tool({ icon: Glyph, label, ...props }) {
 
 // The position row is scene-wide. Camera and aim keys are shot-local.
 // Every handle and the rail use the same absolute playhead internally.
-function PlanKeys({ s, k, frame, local, target, seek, commit, addKey, select, stop }) {
+export function PlanKeys({ s, k, frame, local, target, seek, commit, addKey, select, stop, channel='position', label }) {
   const object = typeof target === 'number';
-  const keys = keyFrames(s, target, frame);
+  const transform = object && channel !== 'position';
+  const keys = transform ? controlFrames(s,target,channel) : keyFrames(s, target, frame);
   const first = object ? 0 : frame - local;
   const end = object ? startAt(s) - 1 : first + k.frameCount - 1;
   const unit = (n) => (100 * (n - first)) / (end - first) + '%';
@@ -69,7 +71,7 @@ function PlanKeys({ s, k, frame, local, target, seek, commit, addKey, select, st
   function retime(from, to) {
     if (from === to || keys.includes(to) || to < first || to > end) return;
     if (object) {
-      const result = retimePosition(s, target, from, to);
+      const result = transform ? moveControlKey(s,target,channel,from,to) : retimePosition(s, target, from, to);
       if (result !== s) commit(result, to, target);
     } else {
       const shot = moveCameraKey(k, from - first, to - first);
@@ -77,6 +79,12 @@ function PlanKeys({ s, k, frame, local, target, seek, commit, addKey, select, st
     }
   }
   function addOrRemove() {
+    if(transform) {
+      const value=channel==='rotation'?rotationAt(s,target,frame/end):poseAt(s,target,frame/end);
+      const next=onKey?moveControlKey(s,target,channel,frame):putControlKey(s,target,frame,channel,value);
+      if(next!==s)commit(next,frame,target);
+      return;
+    }
     if (!onKey) {
       if (object) commit(moveInPlan(s, target, frame, planPoint(s, target, frame), true), frame, target);
       else addKey();
@@ -99,10 +107,10 @@ function PlanKeys({ s, k, frame, local, target, seek, commit, addKey, select, st
     show(null);
   };
   return (
-    <div className="plan-keys" data-track={object ? 'object' : 'camera'}>
+    <div className="plan-keys" data-track={object ? 'object' : 'camera'} data-channel={channel}>
       <div className="plan-key-tools">
         <span className="plan-target-name">
-          {object ? objectLabel(s, target) : target === 'aim' ? ui('Aim point') : ui('Camera')}
+          {label ?? (object ? objectLabel(s, target) : target === 'aim' ? ui('Aim point') : ui('Camera'))}
         </span>
         <code>F{frame}</code>
         <Tool
@@ -264,7 +272,8 @@ export function Plan({
       .concat([ACTOR, MAIN_PROP, ...(s.set === 'cinema' ? [POSTER] : [])])
       .map((index) => {
         const knots = motionOf(s, index) ?? [];
-        const ts = [...new Set([0, ...knots.map((p) => p.u), 1])];
+        const ts = [...new Set([0, ...knots.flatMap((p,i) => p.vertical && knots[i+1]
+          ? Array.from({length:10},(_,j)=>p.u+(knots[i+1].u-p.u)*j/10) : [p.u]), 1])];
         const keys = positionFrames(s, index).map((f) => ({ frame: f, point: centreAt(s, index, f / end) }));
         return { index, keys, path: ts.map((t) => centreAt(s, index, t)) };
       });
@@ -399,6 +408,8 @@ export function Plan({
         )}
       </section>
       {framingControls}
+      <details className="obj-options" key={'plan-kit-'+selection} open={selection==null}>
+        <summary>{ui('Preset library')}</summary>
       <SetLibrary
         compact
         models={models}
@@ -407,6 +418,7 @@ export function Plan({
         presets={presets}
         setPresets={setPresets}
       />
+      </details>
       <SetLabels s={s} studio={studio} patch={patch} />
       <div className="buttons">
         <button onClick={() => focusStep(0)}>{ui('Shot start')}</button>

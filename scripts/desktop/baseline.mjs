@@ -6,6 +6,7 @@ import { tmpdir, cpus, totalmem, platform, arch, release } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { build } from 'esbuild';
+import { browserFixtureImports } from '../browser-fixture-css.mjs';
 const exec = promisify(execFile);
 const dir = await mkdtemp(join(platform() === 'darwin' ? '/private/tmp' : tmpdir(), 'mediakie-baseline-'));
 const port = 39000 + Math.floor(Math.random() * 1000);
@@ -585,6 +586,7 @@ try {
       .join('');
     await build({
       entryPoints: ['scripts/desktop/measure.tsx'],
+      ...browserFixtureImports,
       bundle: true,
       jsx: 'automatic',
       define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },

@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
-  Aperture, ArrowUpDown, Check, ChevronDown, CircleDot, Clock3, Crosshair, Eye, EyeOff,
+  Aperture, ArrowUpDown, Box, Camera, Check, ChevronDown, CircleDot, Clock3, Crosshair, Eye, EyeOff,
   Focus, Hand, Image, LockKeyhole, Maximize2, Minimize2, Minus, Move,
   MoveHorizontal, Orbit, Plus, RotateCw, Undo2, X, ZoomIn,
 } from 'lucide-react';
@@ -19,6 +19,7 @@ import { Icon, ObjectPicker, Range, ShotLength, fmt, num, objectLabel } from './
 import { presetType } from './SetLibrary';
 import { ViewportNavigation, WorldHandles, WorldTools } from './ViewportNavigation';
 import { useWorldNavigation } from './useWorldNavigation';
+import { ObjectTools } from './ObjectControls';
 
 const tools = {
   head: [Move, 'Pan / Tilt', 'Drag sideways to pan or vertically to tilt.'],
@@ -136,6 +137,7 @@ function gatePoint(e, canvas) {
 }
 
 export function CameraViewport({
+  objectMode,objectTool,setObjectTool,exitObjects,linked,
   el, gl, marker, markerIndex, s, k, v, size, i, local, frame, view, ready, selection, choose, pick, addPreset, say,
   planMode, setPlanMode, locks, up, changeUp, world, setWorld, commit, replaceShot,
   stop, playing, save, editCamera, editShot, changeMode, framing, expanded, expand, clean, hide, canUndo, revert, addShot,
@@ -148,6 +150,7 @@ export function CameraViewport({
   const drag = useRef(), scroll = useRef(), touch = useRef(), timer = useRef(), strip = useRef();
   const opener = useRef();
   const nav=useWorldNavigation({
+    objectMode,objectTool,setObjectTool,linked,
     gl,s,v,local,frame,view,ready,world,setWorld,clean,playing,selection,choose,planMode,setPlanMode,locks,up,
     commit,replaceShot,stop,say,revert,addPreset,closePanel:()=>{open('');clearFeedback();},
   });
@@ -206,12 +209,16 @@ export function CameraViewport({
       if (panel && !strip.current?.contains(e.target)) open('');
     }
     function shortcut(e) {
-      if (e.defaultPrevented || e.repeat || drag.current ||
+      // The workspace intercepts Backspace/Delete in capture to prevent
+      // browser history navigation. Inside a numeric transform they edit it.
+      const erase = nav.editing && nav.axisKey && ['Backspace','Delete'].includes(e.key);
+      if ((!erase && e.defaultPrevented) || e.repeat || drag.current ||
           e.isComposing || e.keyCode === 229 || e.key === 'Process' || e.key === 'Dead') return;
       const command = cameraCommand(e,keys);
       const tool = shortcutTool(e,keys);
       const aiming = ['aim','lock','left','center','right','ground','eye','high','overhead'].includes(command);
-      const navigation=e.code?.startsWith('Numpad')||e.code==='Home'||e.key==='Escape'||(!command&&e.code==='Digit0');
+      const objectKey=selection!=null&&(!command&&['KeyG','KeyR','KeyS','KeyX','KeyY','KeyZ'].includes(e.code)||nav.axisKey);
+      const navigation=objectKey||e.code?.startsWith('Numpad')||e.code==='Home'||e.key==='Escape'||(!command&&e.code==='Digit0');
       if (!aiming && !tool && !navigation && command !== 'clean' && command !== 'expand') return;
       const target = e.target === document ? document.activeElement : e.target;
       const editing = target?.isContentEditable || target?.closest?.(
@@ -241,6 +248,7 @@ export function CameraViewport({
         else framing.lockAt(framing.index, 'center');
         if (panel) close();
       } else if (tool && !clean && (!panel || panel === 'tool')) {
+        if(objectMode)exitObjects();
         if (tool!=='slide'&&toolLocked(k, local, tool)) {
           say(ui(tools[tool][1])+' · '+ui('Linked to the first key by the camera rig'));
         } else {
@@ -267,6 +275,7 @@ export function CameraViewport({
     function wheel(e) {
       if (world || clean || playing || drag.current || !e.deltaY || e.defaultPrevented) return;
       e.preventDefault();
+      if(objectMode){nav.zoom(clamp(-e.deltaY*.002,-.45,.45));return;}
       if (locked) { open('lens'); return; }
       const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? canvas.clientHeight : 1;
       const scale = e.ctrlKey ? 0.01 : e.shiftKey ? 0.0006 : 0.002;
@@ -300,6 +309,11 @@ export function CameraViewport({
   }
   function startDrag(e) {
     if (e.button !== 0 || !e.isPrimary || clean) return;
+    if(objectMode){
+      const point=gatePoint(e,el.current);
+      nav.pickObject(e,point&&gl.current?.select(point.x,point.y)?.index);
+      return;
+    }
     stop();
     clearFeedback();
     scroll.current = null;
@@ -365,7 +379,7 @@ export function CameraViewport({
     flash('focus',point);
   }
   function doubleClick(e) {
-    if (clean || e.button !== 0 || e.nativeEvent.sourceCapabilities?.firesTouchEvents) return;
+    if (clean || objectMode || e.button !== 0 || e.nativeEvent.sourceCapabilities?.firesTouchEvents) return;
     const point = gatePoint(e,el.current);
     const hit = point && gl.current?.select(point.x,point.y);
     if (hit) focusSurface(hit, point);
@@ -404,6 +418,14 @@ export function CameraViewport({
           <option value="add" disabled={!addShot}>＋ {ui('Add next shot')}</option>
         </select>
       </label>
+      {objectMode ? <>
+        <Icon Icon={Camera} data-vp="camera-control" data-pinned={!!k.aimLock} data-lock-index={framing.lockedIndex}
+          title={pinName?ui('Camera controls')+' · '+ui('Locked on {0}',pinName):ui('Camera controls')}
+          label={ui('Camera controls')} onClick={exitObjects}/>
+        {selection!=null&&<ObjectTools tool={objectTool} change={setObjectTool} compact/>}
+        <span className="obj-vp-name" title={selected||ui('Select object')}>{selected||ui('Select object')}</span>
+      </> : <>
+      {selection!=null&&<Icon Icon={Box} data-vp="object-control" label={ui('Object controls')} onClick={()=>{open('');setObjectTool('position');}}/>}
       {nav.visible?<WorldTools nav={nav} changeUp={changeUp}/>:<>
       <button {...trigger('tool',shortcutHint(keys[active],ui('Drag the picture')+' · '+ui(title)).title)} className="vp-motion"
         data-active-tool={active}>
@@ -421,9 +443,10 @@ export function CameraViewport({
         {k.aimLock ? <LockKeyhole size={15}/> : <Crosshair size={16}/>}
         <span>{pinName || ui('Aim')}</span>
       </button>
+      </>}
       {expanded && <Icon Icon={Undo2} data-vp="undo" label={ui('Undo')} disabled={!canUndo} onClick={revert}/>}
       <span className="grow"/>
-      <button {...trigger('lens',ui('Lens')+' · '+ui('Aperture'))} className="vp-value">
+      {!objectMode&&<><button {...trigger('lens',ui('Lens')+' · '+round(v.focal,1)+' mm · '+ui('Aperture'))} className="vp-value">
         <Aperture size={16}/><b>{round(v.focal,1)} mm</b>
         <span className="vp-fstop">ƒ/{fmt(v.fstop,1)}</span>
       </button>
@@ -437,6 +460,7 @@ export function CameraViewport({
         <Icon Icon={Plus} data-vp="increase" label={ui('Extend shot by one second')} disabled={k.frameCount>=max}
           onClick={() => duration(1)}/>
       </div>
+      </>}
       <Icon Icon={Image} data-vp="save" label={ui('Save this frame')} onClick={() => { open(''); save(); }}/>
       <Icon Icon={EyeOff} data-vp="clean" label={ui('Hide controls')} {...shortcutHint(keys.clean,ui('Hide controls'))}
         onClick={() => hide(true)}/>
@@ -445,18 +469,25 @@ export function CameraViewport({
       {panel && <CameraTools {...{panel, tool:active, setTool, close, s, k, v, local, framing, editCamera, editShot,
         changeMode, selected, focusSelected, centerSelected, selection, choose, view}}/>}
     </div>
-    <div className="viewport" ref={nav.root} tabIndex={-1} data-world-view={nav.visible} {...nav.events} onClick={e => {
-      if (clean) hide(false);
-      else if (!nav.visible && e.target===e.currentTarget) { choose(null); clearFeedback(); }
-    }}>
+    <div className="viewport" ref={nav.root} tabIndex={-1} data-world-view={nav.visible} {...nav.events}
+      onPointerDown={e=>{
+        // Captured gizmo drags end with a click on this container. Only a
+        // press that started in the empty margins should clear selection.
+        if (!clean&&!nav.visible&&e.target===e.currentTarget&&e.button===0) { choose(null); clearFeedback(); }
+      }}
+      onClick={()=>{if(clean)hide(false);}}>
       <canvas ref={nav.canvas} className="world-canvas" data-testid="world-monitor" hidden={!nav.visible}
         aria-label={ui('World view')} tabIndex={nav.visible?0:-1} data-tool={nav.tool} data-grab={nav.grabbing}
         data-side={nav.pose?.side||''} data-ortho={nav.pose?.ortho}
         {...nav.stageEvents}/>
-      {nav.visible&&!playing&&!nav.crop&&<WorldHandles nav={nav}/>}
+      {(nav.editing||nav.visible&&!objectMode)&&!playing&&!nav.crop&&<WorldHandles nav={nav}/>}
+      {nav.axisKey&&nav.editing&&!playing&&<output className="vp-readout" data-object-axis={nav.axisKey.name}>
+        {nav.mode==='size'?ui('Size'):nav.mode==='rotation'?ui('Rotation'):ui('Move')} · {nav.axisKey.name} {nav.digits}
+        {nav.mode==='size'?'×':nav.mode==='rotation'?'°':' m'}
+      </output>}
       <div className="vp-gate" style={{'--ratio':size.width/size.height,...nav.gateStyle}}>
         <canvas ref={el} aria-label={ui('Camera preview')} data-testid="camera-lab-monitor" data-set-ready={ready}
-          tabIndex={nav.visible?-1:0} title={clean || nav.visible ? undefined : ui(hint)+' '+instructions}
+          tabIndex={nav.visible?-1:0} title={clean || nav.visible ? undefined : objectMode ? ui('Select object')+' · G / R / S' : ui(hint)+' '+instructions}
           onDragOver={e => {
             if (!clean && e.dataTransfer.types.includes(presetType)) {
               e.preventDefault();

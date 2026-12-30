@@ -44,9 +44,9 @@ async function browser(host, callback, desktopCookie) {
       '--disable-crashpad-for-testing',
       '--no-first-run',
       '--no-default-browser-check',
-      '--enable-unsafe-swiftshader',
-      '--use-angle=swiftshader',
-      '--disable-gpu',
+      ...(process.env.WORKSHOP_NATIVE_GPU === '1' ? [] : [
+        '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--disable-gpu',
+      ]),
       '--user-data-dir=' + tmp,
       '--remote-debugging-address=127.0.0.1',
       '--remote-debugging-port=0',
@@ -446,11 +446,16 @@ async function checks(host, { cmd, run, size, snap, wait, issues }, projectId, d
     await loaded();
   }
   await text('Objects');
-  await text('Box');
-  await text('Cone');
+  if (!await run(el('[data-object-library]')+'.open'))await click('[data-testid=object-library]');
+  await click('.shape-set '+label('Box'));
+  assert.ok(!await run(el('[data-object-library]')+'.open'),'Library should fold after adding');
+  await click('[data-testid=object-library]');
+  await click('.shape-set '+label('Cone'));
+  await click('details:has(>.multi) > summary');
   await click('.camera-lab .multi button:nth-child(10)');
   await click('.camera-lab .multi button:nth-child(11)');
   await text('Group 2 objects');
+  await click('details:has([aria-label="Travel X"]) > summary');
   await set('Travel X', 1.5);
   await set('Select object', '9');
   assert.equal(await run(el(label('Travel X')) + '.value'), '1.5');
@@ -826,8 +831,12 @@ async function checks(host, { cmd, run, size, snap, wait, issues }, projectId, d
 }
 
 const appearanceOnly = process.argv.includes('--appearance');
-const viewportOnly = process.argv.includes('--viewport');
+const objectsWebKit = process.argv.includes('--objects-webkit');
+const viewportOnly = objectsWebKit || process.argv.includes('--viewport');
 const agentWindowOnly=process.argv.includes('--agent-window');
+const motionWebKit=process.argv.includes('--motion-webkit');
+const motionSample=process.argv.includes('--motion-sample');
+const motionOnly=motionSample||motionWebKit||process.argv.includes('--motion');
 if (!agentWindowOnly&&!process.env.WORKSHOP_AGENTS_ONLY) {
 const dir = await mkdtemp(join(tmpdir(), 'camera-lab-ui-'));
 const port = 41000 + Math.floor(Math.random() * 1000),
@@ -861,7 +870,18 @@ try {
       no(Error('Server stopped'));
     });
   });
-  if (appearanceOnly) {
+  if(objectsWebKit) {
+    const {checkObjectsWebKit}=await import('./check-objects-ui.mjs');
+    await checkObjectsWebKit(host,dir);
+  } else if(motionSample){
+    const {makeMotionSample}=await import('./make-motion-sample.mjs');
+    await makeMotionSample(host,dir,browser);
+  } else if(motionOnly){
+    const {checkMotionUI,prepareMotion,checkMotionWebKit}=await import('./check-motion-ui.mjs');
+    const fixture=await prepareMotion(host,dir);
+    if(motionWebKit)await checkMotionWebKit(host,dir);
+    else await browser(host+'/#workspace=Video%20Editor',api=>checkMotionUI(api,fixture));
+  } else if (appearanceOnly) {
     const {checkAppearance} = await import('./check-appearance.mjs');
     await browser(host, api=>checkAppearance(api, host, dir));
   } else if (viewportOnly) {
@@ -908,7 +928,8 @@ try {
     server.kill();
     await exited;
   }
-  await rm(dir, { recursive: true, force: true });
+  // An in-flight thumbnail encoder may finish just after the server exits.
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
 }
 }
-if (!appearanceOnly&&!viewportOnly&&!process.env.WORKSHOP_INPUTS_ONLY&&!process.env.WORKSHOP_STORY_ONLY&&!process.env.WORKSHOP_SAMPLE_DIR&&!process.env.WORKSHOP_DESIGN_ONLY)await checkAgentUI(browser,agentWindowOnly);
+if (!motionOnly&&!appearanceOnly&&!viewportOnly&&!process.env.WORKSHOP_INPUTS_ONLY&&!process.env.WORKSHOP_STORY_ONLY&&!process.env.WORKSHOP_SAMPLE_DIR&&!process.env.WORKSHOP_DESIGN_ONLY)await checkAgentUI(browser,agentWindowOnly);

@@ -16,6 +16,7 @@ import {linkMedia, projectAssets, readLayers, UsageCheckIncomplete, withoutMembe
 import {extractAudioFromVideo} from './media-audio';
 import {assertGuideHistory} from '../src/models/guideData';
 import {installWorkshopAnimatics} from './workshop-animatic';
+import {installMotion} from './motion-render';
 import {validateStudio} from '../src/models/production';
 import {
   activeDesign, approveDesign, assertApprovalsUnchanged, designAssetIds, designRoles, designVersion,
@@ -512,6 +513,7 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     }
   };
   installWorkshopAnimatics(app,{route,lock:d.lock,reconcile,write,backup:backupStudio,scratch:d.scratch??(()=>undefined),libraryDir:d.libraryDir,libraryUrl:d.libraryUrl});
+  installMotion(app,{route,lock:d.lock,reconcile,write,scratch:d.scratch,libraryDir:d.libraryDir,libraryUrl:d.libraryUrl});
   app.put('/api/projects/:projectId/studio', route(async (req, res, id) => {
     res.json(await d.lock(id, async () => {
       const data = await reconcile(id); assertRevision(data, req.body?.revision);

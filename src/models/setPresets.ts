@@ -5,7 +5,7 @@ import { designApprovals } from './workshopDesign';
 
 export const kitKinds = [
   'man','woman','child','figure','gnm','chair','table','desk','bed','sofa',
-  'door','window','house','car','road','box','cylinder','sphere','cone','panel','glb',
+  'door','window','house','car','road','plane','box','cylinder','sphere','cone','panel','glb',
 ] as const;
 export type KitKind = typeof kitKinds[number];
 export type KitGroup = 'people'|'interior'|'set'|'transport'|'shapes'|'saved';
@@ -43,6 +43,7 @@ export const kit:SetPreset[]=[
   make('house','set','House',5.15,4.04,5.5,0xdd9764,'exterior','บ้าน'),
   make('car','transport','Car',1.84,1.52,4.3,0xd86450,'auto','รถยนต์'),
   make('road','transport','Road',6.4,.065,8,0x525863,'street','ถนน'),
+  make('plane','transport','Airplane',4.8,1.14,5.6,0x498bd8,'aircraft','plane','jet','เครื่องบิน'),
   make('box','shapes','Box',1,.8,.75,0x50c5ae,'กล่อง'),
   make('cylinder','shapes','Cylinder',.54,1.2,.54,0xf69048,'ทรงกระบอก'),
   make('sphere','shapes','Sphere',.5,.5,.5,0xffc063,'ทรงกลม'),
@@ -59,7 +60,7 @@ export function placeItem(p:SetPreset,name:string,n:number,point?:{x:number;y?:n
   return {
     id:createLocalId(),kit:p.kind,name:name.slice(0,80),tags:[...p.tags],shape:shape(p.kind),color:p.color,
     x:limit(point?.x??(1.1-(n%5)*.78),-10,10),
-    y:point?.y == null ? 0 : limit(point.y-h/2,0,6),
+    y:point?.y == null ? (p.kind==='plane'?2:0) : limit(point.y-h/2,0,6),
     z:limit(point?.z??(2.1+Math.floor(n/5)%3),-5,14),
     w,h,d,yaw:0,dx:0,dy:0,dz:0,...(p.modelUrl?{modelUrl:p.modelUrl}:{}),
     ...(human(p.kind)?{shoulders:p.shoulders??1,legs:p.legs??1}:{}),
@@ -76,6 +77,7 @@ export function saveItem(p:Primitive,name:string):SetPreset {
 export function swapItem(p:Primitive,kit:KitKind,modelUrl?:string):Primitive {
   const actor=human(kit);
   return {...p,id:p.id??createLocalId(),kit,shape:shape(kit),modelUrl:kit==='glb'?modelUrl:undefined,
+    ...(p.control?.pose&&!actor&&{control:{...p.control,pose:undefined}}),
     shoulders:actor?p.shoulders??1:undefined,legs:actor?p.legs??1:undefined};
 }
 export function targetIndex(s:CameraScene,k:Pick<CameraShot,'targetId'|'targetIndex'>) {

@@ -10,6 +10,8 @@ import {
   type CameraScene,
   type CameraPass,
 } from './cameraLab';
+import { MAIN_PROP, sizeOf, visibleObject } from './objectTransform';
+import { targetIndex } from './setPresets';
 import { newSequence, sequenceIdentity, suggestDuplicateName } from './namedSequences';
 import { frameToAudioSample } from './timebase';
 import { manualPackage, inspectProductionPackage } from './productionPackage';
@@ -47,7 +49,7 @@ function scriptFor(s: CameraScene, version: string) {
       shotId: k.id,
       action: actions[i],
       description: actions[i],
-      subject: s.actor,
+      subject: k.subject==='moving' ? s.extras[targetIndex(s,k)]?.name||s.actor : s.actor,
       lighting: section.time,
       environment: section.location,
       cameraIntent: cameraNote(s, k),
@@ -137,7 +139,9 @@ export function appendAnimatic(
     const script = pack.scenes[0].shots[i];
     [
       script.cameraIntent,
-      types[scene.prop.type] + ' · ' + scene.prop.height + ' m · ' + scene.extras.length + ' shapes',
+      (visibleObject(scene,MAIN_PROP) ? types[scene.prop.type] + ' · ' +
+        Number(sizeOf(scene,MAIN_PROP)[1].toFixed(3)) + ' m · ' : '') +
+        scene.extras.filter(p=>!p.control?.hidden).length + ' shapes',
       script.action,
     ].forEach((text, j) => tracks[j + 3].regions.push({ ...base(j + 3), kind: 'text', text }));
     return {

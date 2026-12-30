@@ -3,7 +3,9 @@ import { clone as cloneRig } from 'three/addons/utils/SkeletonUtils.js';
 import { makeActor } from './forms.js';
 import { buildShape, clearLoaded, parseProp } from './props.js';
 import { labelCanvas, paper, poster } from './art.js';
-import { extraAt } from '../../models/stageMotion';
+import { centreAt } from '../../models/stageMotion';
+import { poseAt, restHeight } from '../../models/objectTransform';
+import { placeRoot } from './objectPlacement';
 import { modelPath } from '../../models/setPresets';
 
 export const modelURLs = s=>[...new Set(s.extras.map(p=>p.modelUrl).filter(Boolean))];
@@ -99,7 +101,6 @@ export function setRenderer() {
     const {root}=copy;
     // Fit the normalized mesh in the object's existing box without moving
     // the base pivot, motion path or target of any camera.
-    root.rotation.y=o.yaw*Math.PI/180;
     root.scale.set(o.w/Math.max(.0001,source.sz.x),o.h/source.sz.y,o.d/Math.max(.0001,source.sz.z));
     parent.add(root);
     return root;
@@ -121,21 +122,23 @@ export function setRenderer() {
     return label.node;
   }
   let active=[];
-  function setup(scene,parent,pass) {
+  function setup(scene,parent,pass,u) {
     const keys=new Set(scene.extras.map((p,i)=>p.id??i));
     for(const key of copies.keys())if(!keys.has(key))dropCopy(key);
     for(const key of names.keys())if(!keys.has(key))dropName(key);
     active=scene.extras.map((p,i)=>({
-      p,root:['guide','look'].includes(pass)?addObject(parent,p,i):undefined,
-      label:scene.guideLabels&&pass==='guide'?addLabel(parent,p,i):undefined,
+      i,root:!p.control?.hidden&&['guide','look'].includes(pass)&&poseAt(scene,i,u)==='stand'?addObject(parent,p,i):undefined,
+      label:!p.control?.hidden&&scene.guideLabels&&pass==='guide'?addLabel(parent,p,i):undefined,
     }));
   }
-  function update(u) {
-    for(const {p,root,label} of active) {
+  function update(scene,u,eye) {
+    for(const {i,root,label} of active) {
       if(!root&&!label)continue;
-      const [x,y,z]=extraAt(p,u);
-      root?.position.set(x,y,z);
-      label?.position.set(x,y+p.h+.16,z);
+      if(root)placeRoot(root,scene,i,u,eye);
+      if(label){
+        const [x,y,z]=centreAt(scene,i,u);
+        label.position.set(x,y+restHeight(scene,i,u)+.16,z);
+      }
     }
   }
   function picture(k) {return Object.hasOwn(assigned,k.id)?pictures.get(assigned[k.id]):undefined;}

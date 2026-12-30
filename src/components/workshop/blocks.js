@@ -1,4 +1,5 @@
 import { partList } from './setPieces.js';
+import { ACTOR,poseAt } from '../../models/objectTransform';
 // Renderer-neutral dimensions are full extents in metres. Origin of each primitive is its centre.
 export const shapes = ['box', 'cylinder', 'ball', 'cone', 'panel'];
 export const shapeNames = ['Box', 'Cylinder', 'Sphere', 'Cone', 'Panel'];
@@ -28,7 +29,7 @@ export function addShape(shape, index = 0) {
 }
 const pi = Math.PI;
 const flat = [0, 0, 0];
-export function blocks(s) {
+export function blocks(s,u=0,neutral=false) {
   const data = [];
   let role = 0;
   const add = (kind, color, x, y, z, w, h, d, rot = flat, travel = flat) =>
@@ -74,7 +75,7 @@ export function blocks(s) {
   role = 4;
   // A mannequin is enough to check height, eyeline and occlusions.
   const { ax, az } = s,
-    dir = Math.atan2(s.prop.x - ax, s.prop.z - az),
+    dir = neutral ? 0 : Math.atan2(s.prop.x - ax, s.prop.z - az),
     body = [0, dir, 0];
   const bodyAt = (kind, c, x, y, z, w, h, d, r = 0) =>
     add(
@@ -88,6 +89,12 @@ export function blocks(s) {
       d,
       [0, dir, r],
     );
+  const pose=poseAt(s,ACTOR,u);
+  if(pose!=='stand'){
+    for(const p of partList({w:.59,h:1.73,d:.36,color:0xffab35,kit:'woman'},pose)){
+      add(p.kind,p.color,ax+p.x,p.y,az+p.z,p.w,p.h,p.d,[p.pitch,0,p.roll]);
+    }
+  }else{
   for (const n of [-1, 1]) {
     bodyAt(1, 0x233245, n * 0.102, 0.448, 0.01, 0.143, 0.791, 0.143);
     bodyAt(0, 0x192939, n * 0.102, 0.055, 0.052, 0.157, 0.11, 0.248);
@@ -101,8 +108,9 @@ export function blocks(s) {
   bodyAt(2, 0x232638, 0.04, 1.68, -0.134, 0.134, 0.132, 0.123);
   bodyAt(0, 0xd8996b, 0, 1.563, 0.124, 0.041, 0.055, 0.052);
   for (const side of [-1, 1]) bodyAt(2, 0x242638, side * 0.045, 1.58, 0.116, 0.023, 0.023, 0.018);
+  }
   role = 2;
-  const p = s.prop,
+  const p = neutral ? {...s.prop,yaw:0} : s.prop,
     co = Math.cos((p.yaw * pi) / 180),
     si = Math.sin((p.yaw * pi) / 180),
     ratio = p.height / 1.52;
@@ -153,8 +161,8 @@ export function blocks(s) {
   }
   s.extras.forEach((v, i) => {
     role = 8;
-    const yaw = v.yaw*pi/180, co = Math.cos(yaw), si = Math.sin(yaw);
-    for (const p of partList(v)) {
+    const yaw = neutral ? 0 : v.yaw*pi/180, co = Math.cos(yaw), si = Math.sin(yaw);
+    for (const p of partList(v,poseAt(s,i,u))) {
       add(p.kind,p.color,v.x+p.x*co+p.z*si,v.y+p.y,v.z+p.z*co-p.x*si,p.w,p.h,p.d,
         [p.pitch,yaw,p.roll],[v.dx,v.dy,v.dz]);
       data.at(-1).extra=i;

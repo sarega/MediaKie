@@ -15,6 +15,7 @@ import {
 import { ui } from '../../i18n';
 import { displayShortcut } from '../../models/shortcutCatalog';
 import { axesFor, directionInView, handleArrows, opposite } from './worldView';
+import { ringPath } from './objectGizmo';
 import './worldViewport.css';
 
 const sideName = (side) =>
@@ -271,12 +272,50 @@ function onScreen(nav, p) {
   return p && p.x >= 0 && p.y >= 0 && p.x <= nav.width && p.y <= nav.height;
 }
 
+function RotationRings({nav}) {
+  const {handle,target}=nav;
+  const radius=Math.min(76,Math.max(43,nav.height*.165));
+  const labels=[];
+  const rings=axesFor(nav.up).map(({index,name})=>{
+    const {d,points}=ringPath(handle,index,radius);
+    // Find separated handles even edge-on and near a viewport corner.
+    const score=([x,y])=>Math.min(Math.hypot(x,y),...labels.map(([a,b])=>Math.hypot(x-a,y-b)),
+      2*(handle.x+x),2*(nav.width-handle.x-x),2*(handle.y+y),2*(nav.height-handle.y-y));
+    const point=points.reduce((best,p)=>score(p)>score(best)?p:best);
+    labels.push(point);
+    return {index,name,d,x:point[0],y:point[1]};
+  });
+  return <div className="world-move obj-turn" data-target={target} style={{left:handle.x,top:handle.y}}>
+    <svg viewBox="-72 -72 144 144" aria-hidden="true">
+      {rings.map(({name,index,d})=><g key={name} data-axis={name}
+        opacity={nav.axisKey&&nav.axisKey.index!==index?.26:1}>
+        <path d={d} fill="none" stroke="#122030" strokeWidth="4" opacity=".65"/>
+        <path d={d} fill="none" stroke="var(--axis)" strokeWidth="2.3"/>
+        <path data-ring={name} d={d} fill="none" stroke="transparent" strokeWidth="14" pointerEvents="stroke"
+          cursor="grab" onPointerDown={e=>nav.transform(e,target,index)}/>
+      </g>)}
+    </svg>
+    {rings.map(({index,name,x,y})=><button type="button" key={name} data-axis={name}
+      data-rotate-axis={name} style={{left:x,top:y}} aria-label={ui('Rotate around {0}',name)}
+      title={ui('Rotate around {0}',name)+' · R '+name}
+      onPointerDown={e=>nav.transform(e,target,index)}
+      onClick={e=>{if(!e.detail)nav.step(index,.01);}}
+      onKeyDown={e=>{
+        if(!['ArrowLeft','ArrowRight','ArrowDown','ArrowUp'].includes(e.key))return;
+        e.preventDefault();e.stopPropagation();
+        nav.step(index,(e.shiftKey?.15:.01)*(['ArrowLeft','ArrowDown'].includes(e.key)?-1:1));
+      }}>{name}</button>)}
+  </div>;
+}
 export function WorldHandles({ nav }) {
   const { handle, aim, eye, target } = nav;
   const visible = onScreen(nav, handle);
+  if(nav.editing&&nav.mode==='rotation')return visible?<RotationRings nav={nav}/>:null;
+  const scale=nav.editing&&nav.mode==='size';
+  const locks=scale?[]:nav.locks;
   const points = visible ? handleArrows(handle, nav.up, nav.width, nav.height) : [];
   const marker = (which, at, Icon, label) =>
-    onScreen(nav, at) &&
+    !nav.editing && onScreen(nav, at) &&
     target !== which && (
       <Button
         className="world-point"
@@ -301,10 +340,10 @@ export function WorldHandles({ nav }) {
               <g
                 key={name}
                 data-axis={name}
-                opacity={nav.locks[index] ? 0.25 : 1}
+                opacity={locks[index] || (nav.axisKey&&nav.axisKey.index!==index) ? 0.25 : 1}
                 transform={'rotate(' + (Math.atan2(y, x) * 180) / Math.PI + ')'}
               >
-                {!nav.locks[index] && (
+                {!locks[index] && (
                   <path
                     d={'M12 0 H' + size}
                     stroke="transparent"
@@ -317,7 +356,7 @@ export function WorldHandles({ nav }) {
                 <path d={'M5 0 H' + (size - 3)} stroke="#102030" strokeOpacity=".76" strokeWidth="4" />
                 <path d={'M5 0 H' + (size - 3)} stroke="var(--axis)" strokeWidth="2.6" />
                 <path
-                  d={'M' + (size + 6) + ' 0 l-13 -5 v10z'}
+                  d={scale?'M'+(size-5)+' -5h10v10h-10z':'M' + (size + 6) + ' 0 l-13 -5 v10z'}
                   fill="var(--axis)"
                   stroke="#112032"
                   strokeWidth=".8"
@@ -326,14 +365,14 @@ export function WorldHandles({ nav }) {
             ))}
           </svg>
           {points.map(({ index, name, x, y, reverse }) => {
-            const label = nav.locks[index] ? ui('{0} is locked in Plan', name) : ui('Move along {0}', name);
+            const label = scale?ui('Scale along {0}',name):locks[index] ? ui('{0} is locked in Plan', name) : ui('Move along {0}', name);
             return (
               <button
                 type="button"
                 key={name}
                 data-world-axis={name}
                 data-axis={name}
-                disabled={nav.locks[index]}
+                disabled={locks[index]}
                 style={{ left: x, top: y }}
                 aria-label={label}
                 title={label}
@@ -362,11 +401,11 @@ export function WorldHandles({ nav }) {
             type="button"
             className="world-hub"
             data-world="move"
-            title={ui('Move in the view plane')}
-            aria-label={ui('Move in the view plane')}
+            title={scale?ui('Scale uniformly'):ui('Move in the view plane')}
+            aria-label={scale?ui('Scale uniformly'):ui('Move in the view plane')}
             onPointerDown={(e) => nav.transform(e, target)}
             onClick={(e) => {
-              if (!e.detail) nav.centre();
+              if (!e.detail) scale?nav.step(undefined,.1):nav.centre();
             }}
           />
         </div>

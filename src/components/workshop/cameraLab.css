@@ -1318,6 +1318,8 @@
 }
 .camera-lab .bo-picture canvas {position:absolute;inset:0;width:100%;height:100%;object-fit:contain;cursor:default;pointer-events:none;}
 .bo-picture span {z-index:1;color:var(--ink);background:var(--panel);padding:8px 12px;border-radius:6px;}
+.bo-review .bo-inspect {position:absolute;left:10px;top:10px;display:flex;gap:4px;padding:4px;border-radius:9px;background:var(--panel)}
+.bo-review .bo-inspect button {min-width:34px;min-height:32px;padding:4px 8px;gap:5px}
 .bo-review .bo-transport {font-variant-numeric:tabular-nums;}
 .bo-review .bo-transport input {flex:1;min-width:30px;height:26px;accent-color:var(--mint);}
 .bo-review .bo-transport span {min-width:5ch;text-align:right;}

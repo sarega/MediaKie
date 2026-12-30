@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Vector3 } from 'three';
+import { PerspectiveCamera, Vector3 } from 'three';
 import { ui } from '../../i18n';
 import { clamp, round } from '../../models/cameraLab';
 import { ACTOR, MAIN_PROP } from '../../models/stageMotion';
@@ -8,7 +8,6 @@ import { moveInPlan, planPoint } from './planMotion';
 import {
   alignCamera,
   axesFor,
-  axisMove,
   candidateFrame,
   frameScene,
   frameTarget,
@@ -25,6 +24,8 @@ import {
   zoomBy,
 } from './worldView';
 import { worldRenderer } from './worldRenderer';
+import { setCamera } from './camera';
+import { adjustObject, alongAxis, ringAngle } from './objectGizmo';
 
 // About 16 degrees for an 80-point horizontal drag in Blender's turntable.
 const orbitRate = Math.PI / 900;
@@ -59,6 +60,7 @@ export function useWorldNavigation({
   revert,
   addPreset,
   closePanel,
+  objectMode, objectTool, setObjectTool, linked,
 }) {
   const root = useRef(null),
     canvas = useRef(null),
@@ -72,6 +74,12 @@ export function useWorldNavigation({
   const [review, setReview] = useState(fullFrame);
   const [inset, positionInset] = useState({ x: 0, y: 1, scale: 1 });
   const [grabbing, grab] = useState('');
+  const [axisKey,constrain]=useState(null);
+  const [digits,typeNumber]=useState('');
+  const mode=objectMode && objectTool!=='pose'?objectTool:'position';
+  const editing=objectMode && selection!=null && !clean && view!=='clean';
+  const clearAxis=()=>{constrain(null);typeNumber('');};
+  useLayoutEffect(clearAxis,[selection,frame,up,objectMode,objectTool]);
   const [width, height] = size;
   const aspect = width / height;
   const visible = world && !clean;
@@ -109,8 +117,23 @@ export function useWorldNavigation({
     [pose, aspect, v.focal, v.gate, v.aspect, visible, preview, playing],
   );
   const camera = useMemo(() => pose && (crop?.camera ?? observerCamera(pose, aspect)), [pose, aspect, crop]);
-  const position = visible ? planPoint(s, target, frame) : null;
-  const handle = visible && camera ? worldHandle(camera, position, width, height) : null;
+  const position = visible || editing ? planPoint(s, target, frame) : null;
+  const gateCamera = useMemo(()=>{
+    if(visible||!objectMode)return null;
+    const result=new PerspectiveCamera(45,v.aspect,.035,120);
+    setCamera(result,v);
+    return result;
+  },[visible,objectMode,v]);
+  const projectionCamera=visible?camera:gateCamera;
+  function projectHandle(point) {
+    if(!projectionCamera||!point)return null;
+    if(visible)return worldHandle(projectionCamera,point,width,height);
+    const w=Math.min(width,height*v.aspect)*review.scale,h=w/v.aspect;
+    const p=worldHandle(projectionCamera,point,w,h);
+    if(p){p.x+=(width-w)/2+review.x*w;p.y+=(height-h)/2+review.y*h;}
+    return p;
+  }
+  const handle = projectHandle(position);
   const aim = visible && camera ? worldHandle(camera, planPoint(s, 'aim', frame), width, height) : null;
   const eye = visible && camera ? worldHandle(camera, v.at, width, height) : null;
   const base = () => pose ?? frameScene(s, frame, aspect);
@@ -253,6 +276,12 @@ export function useWorldNavigation({
   }, [visible]);
 
   function step(index, n) {
+    if (editing&&mode!=='position'){
+      const sign=axesFor(up).find(a=>a.index===index)?.sign??1;
+      const next=adjustObject(s,selection,frame,v.at,mode,mode==='size'&&linked?undefined:index,mode==='size'?1+n:n*100*sign);
+      if(next!==s) commit(next,frame,selection,null);
+      return;
+    }
     if (locks[index]) return;
     const point = [...position];
     point[index] += axesFor(up).find((a) => a.index === index).sign * n;
@@ -292,16 +321,37 @@ export function useWorldNavigation({
   function transform(e, which, axis) {
     if (e.button !== 0 || !e.isPrimary || drag.current) return;
     const point = planPoint(s, which, frame);
-    const projected = worldHandle(camera, point, width, height);
-    if (!projected || (axis != null && locks[axis])) return;
+    const projected = projectHandle(point);
+    const object=typeof which==='number'&&objectMode;
+    if (object && axis==null && axisKey)axis=axisKey.index;
+    if (!projected || (axis != null && locks[axis] && (!object||mode==='position'))) return;
     stop();
     select(which);
-    begin(e, 'translate', { which, point, axis, projected, rotation: camera.quaternion.clone() });
+    if(object && (mode==='rotation'||mode==='size')) {
+      const r=root.current.getBoundingClientRect(), cx=r.left+projected.x, cy=r.top+projected.y;
+      const angle=mode==='rotation'&&axis!=null?ringAngle(projected,axis,e.clientX-cx,e.clientY-cy):null;
+      const sign=axesFor(up).find(a=>a.index===axis)?.sign??1;
+      begin(e,mode,{which,point,axis,projected,cx,cy,angle,sign,turn:0,eye:v.at});
+    } else begin(e, 'translate', { which, point, axis, projected, rotation: projectionCamera.quaternion.clone() });
+  }
+  function pickObject(e,hit) {
+    if(!objectMode||e.button!==0||!e.isPrimary)return false;
+    if(axisKey && selection!=null)hit=selection;
+    if(typeof hit==='number'){
+      transform(e,hit);
+      return true;
+    }
+    if(!visible) {
+      stop();choose(null);return true;
+    }
+    return false;
   }
   function down(e) {
     if (e.button !== 0 || !e.isPrimary) return;
     if (tool === 'pan' || e.shiftKey) return begin(e, 'pan');
     const hit = renderer.current?.hit(...ndc(e, canvas.current));
+    if(pickObject(e,hit))return;
+    if(objectMode)return begin(e,'orbit',{pick:true,hit:null});
     if (hit === 'camera') return transform(e, 'camera');
     begin(e, 'orbit', { hit, pick: true });
   }
@@ -325,10 +375,30 @@ export function useWorldNavigation({
         x: clamp(g.inset.x + dx / roomX, 0, 1),
         y: clamp(g.inset.y + dy / roomY, 0, 1),
       });
+    } else if(g.kind==='rotation'||g.kind==='size'){
+      if(frame!==g.at)return;
+      let amount;
+      if(g.kind==='rotation'){
+        const a=g.angle===null?null:ringAngle(g.projected,g.axis,e.clientX-g.cx,e.clientY-g.cy);
+        if(a!==null){
+          g.turn+=Math.atan2(Math.sin(a-g.angle),Math.cos(a-g.angle))*180/Math.PI;
+          g.angle=a;
+        }else if(g.angle===null)g.turn=(dx-dy)*g.sign*.65;
+        amount=e.ctrlKey||e.metaKey?Math.round(g.turn/15)*15:g.turn*(e.shiftKey?.1:1);
+      }else {
+        const dir=g.projected.axes[g.axis];
+        const dist=dir&&Math.hypot(dir.x,dir.y)>1e-4?g.sign*(dx*dir.x+dy*dir.y)/Math.hypot(dir.x,dir.y):dx-dy;
+        amount=Math.exp(dist*(e.shiftKey?.001:.008));
+      }
+      const next=adjustObject(g.data,g.which,g.at,g.eye,g.kind,g.kind==='size'&&linked?undefined:g.axis,amount);
+      if(next!==g.data||g.changed){
+        g.changed=next!==g.data;
+        commit(next,g.at,g.which,g.group);
+      }
     } else if (g.kind === 'translate') {
       if (frame !== g.at) return;
       let to;
-      if (g.axis != null) to = axisMove(g.point, g.axis, g.projected.axes[g.axis], dx, dy);
+      if (g.axis != null) to = alongAxis(g.point, g.axis, g.projected, dx, dy);
       else {
         const d = new Vector3(dx, -dy, 0).divideScalar(g.projected.unit).applyQuaternion(g.rotation);
         // At exact top/front/side views a 90-degree rotation can still leave
@@ -353,7 +423,7 @@ export function useWorldNavigation({
     if (!g) return;
     if (g.inspecting) setReview(g.review);
     else if (g.kind === 'inset') positionInset(g.inset);
-    else if (g.kind === 'translate') {
+    else if (['translate','rotation','size'].includes(g.kind)) {
       if (g.changed) revert();
     } else if (g.moved) {
       move(g.previous);
@@ -368,6 +438,7 @@ export function useWorldNavigation({
     update(e);
     drag.current = null;
     grab('');
+    if(g.changed)clearAxis();
     if (g.moved) return;
     if (g.kind === 'inset') switchView();
     else if (g.side) snap(g.side);
@@ -382,6 +453,35 @@ export function useWorldNavigation({
         return true;
       }
       return false;
+    }
+    if(!clean&&!playing&&selection!=null&&!e.ctrlKey&&!e.metaKey&&!e.altKey) {
+      const key=({KeyG:'position',KeyR:'rotation',KeyS:'size'})[e.code];
+      if(key&&!e.shiftKey){clearAxis();setObjectTool(key);return true;}
+      if(editing) {
+        const a=axesFor(up).find(a=>e.code==='Key'+a.name);
+        if(a&&!e.shiftKey) {
+          if(mode==='position'&&locks[a.index])say(ui('{0} is locked in Plan',a.name));
+          else {constrain(axisKey?.index===a.index?null:a);typeNumber('');}
+          return true;
+        }
+        if(axisKey){
+          if(e.key==='Escape'){clearAxis();return true;}
+          if(e.key==='Backspace'){typeNumber(digits.slice(0,-1));return true;}
+          if(e.key==='Delete'){typeNumber('');return true;}
+          if(/^[0-9.-]$/.test(e.key)){
+            if(digits.length<9&&/^-?\d*\.?\d*$/.test(digits+e.key))typeNumber(digits+e.key);
+            return true;
+          }
+          if(e.key==='Enter'){
+            const n=Number(digits);
+            if(digits&&Number.isFinite(n)){
+              const next=adjustObject(s,selection,frame,v.at,mode,mode==='size'&&linked?undefined:axisKey.index,mode==='size'?n:n*axisKey.sign);
+              if(next!==s)commit(next,frame,selection,null);
+            }
+            clearAxis();return true;
+          }
+        }
+      }
     }
     if (e.key === 'Escape' && visible) {
       setWorld(false);
@@ -452,6 +552,7 @@ export function useWorldNavigation({
   return {
     root,
     canvas,
+    mode,editing,axisKey,digits,pickObject,objectMode,
     visible,
     tool,
     setTool,

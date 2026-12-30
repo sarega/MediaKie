@@ -1,3 +1,4 @@
+import { visibleObject } from '../../models/objectTransform';
 import { ui } from '../../i18n';
 import React, { useState } from 'react';
 import {
@@ -16,6 +17,8 @@ import {
   Spline,
   Eye,
   Package,
+  Plus,
+  Bot,
 } from 'lucide-react';
 import { cameraChannels, channelLocked, moveNames } from '../../models/cameraMotion';
 import { sizes } from './camera';
@@ -131,7 +134,7 @@ export function ObjectPicker({ s, selection, choose, label = ui('Select object')
       <option value="">{ui('Select object')}</option>
       {Object.entries(names).map(([key, label]) => (
         <option key={key} value={key}>
-          {label}
+          {visibleObject(s,Number(key))?label:label+' · '+ui('Hidden object')}
         </option>
       ))}
     </select>
@@ -379,7 +382,7 @@ export function CameraControls({
   );
 }
 export function Props({
-  up, s, studio,presets,setPresets,models,addPreset,loadObject,follow,say,openPlan,
+  up, s, studio,presets,setPresets,models,addPreset,loadObject,follow,say,openPlan,objectPanel,openObjectAgent,
   patch,
   selection,
   choose,
@@ -410,49 +413,41 @@ export function Props({
   const ids = [Box, Cylinder, Circle, Cone, Square];
   return (
     <>
-      <SetLibrary models={models} add={addPreset} full={s.extras.length>=48} presets={presets} setPresets={setPresets}/>
-      <div className="bar">
-        <Package size={17} />
-        <h2>{ui('Add primitives')}</h2>
-        <span className="grow" />
-        <span className="rev">{ui('0 credits')}</span>
-      </div>
-      <div className="shape-set">
-        {ids.map((Sym, j) => (
-          <button key={j} disabled={s.extras.length >= 48} onClick={() => add(j)} title={ui(shapeNames[j])}>
-            <Sym size={21} />
-            {ui(shapeNames[j])}
-          </button>
-        ))}
-      </div>
-      <div className="bar">
-        <b>{ui('Scene objects')}</b>
-        <span className="grow" />
-        <small>
-          {s.extras.length + (s.set === 'cinema' ? 3 : 2)} {ui('objects · Click to select')}
-        </small>
+      <div className="obj-tools-title">
+        <Box size={16}/><b>{ui('Scene objects')} · {s.extras.length+(s.set==='cinema'?3:2)}</b>
+        {selection!=null&&openObjectAgent&&<button type="button" data-testid="open-object-agent" title={ui('Edit object with Agent')}
+          aria-label={ui('Edit object with Agent')} onClick={openObjectAgent}><Bot size={16}/></button>}
+        {a&&<>
+          <button type="button" title={ui('Duplicate')} aria-label={ui('Duplicate')} onClick={clone}><Copy size={15}/></button>
+          <button type="button" title={ui('Delete object')} aria-label={ui('Delete object')} onClick={remove}><Trash2 size={15}/></button>
+        </>}
       </div>
       <div className="object-plan-picker">
         <ObjectPicker {...{s,selection,choose}}/>
-        {selection != null && (
-          <button type="button" data-testid="object-motion" data-tip={ui('Edit position in Plan')} onClick={openPlan}>
-            <Spline size={15}/>{ui('Position keys')}
-          </button>
-        )}
+        {selection!=null&&<button type="button" data-testid="object-motion" title={ui('Edit position in Plan')}
+          aria-label={ui('Edit position in Plan')} onClick={openPlan}><Spline size={16}/></button>}
+        <button type="button" data-testid="object-library" aria-label={ui('Preset library')} title={ui('Preset library')}
+          onClick={e=>{
+            const library=e.currentTarget.closest('aside').querySelector('[data-object-library]');
+            library.open=true;
+            library.scrollIntoView({block:'nearest'});
+            library.querySelector('input')?.focus({preventScroll:true});
+          }}><Plus size={17}/></button>
       </div>
+      {objectPanel}
+      <details className="obj-options" data-object-library="" key={'kit-'+selection} open={selection==null}>
+        <summary><Package size={15} style={{display:'inline'}}/> {ui('Preset library')}</summary>
+        <SetLibrary models={models} add={addPreset} full={s.extras.length>=48} presets={presets} setPresets={setPresets}/>
+        <div className="shape-set" aria-label={ui('Add primitives')}>
+          {ids.map((Sym,j)=><button type="button" key={j} disabled={s.extras.length>=48} onClick={()=>add(j)}
+            title={ui(shapeNames[j])} aria-label={ui(shapeNames[j])}><Sym size={20}/></button>)}
+        </div>
+      </details>
       {a ? (
         <>
-          <React.Fragment key={a.id??selection}>
+          <details className="obj-options" key={a.id??selection} data-object-details="">
+            <summary>{ui('Model and appearance')}</summary>
             <ObjectDetails {...{s,studio,selection,editExtra,presets,setPresets,loadObject,follow,say}}/>
-          </React.Fragment>
-          <div className="buttons">
-            <button onClick={clone}>
-              <Copy size={15} /> {ui('Duplicate')}
-            </button>
-            <button onClick={remove}>
-              <Trash2 size={15} /> {ui('Delete object')}
-            </button>
-          </div>
           {a.group > 0 && (
             <div className="bar">
               <Layers3 size={15} />
@@ -478,36 +473,25 @@ export function Props({
               </button>
             ))}
           </div>
-          <div className="bar">
-            <b>{ui('Dimensions')}</b>
-            <span className="grow" />
-            <small>{ui('Pivot at base center')}</small>
-          </div>
-          {value('w', a.shape === 0 || a.shape === 4 ? 'Width' : 'Diameter', 0.01, 8, 0.001)}
-          {value('h', 'Height', 0.01, 8, 0.001)}
-          {(a.shape === 0 || a.shape === 4) && value('d', 'Depth (m)', 0.01, 8, 0.001)}
-          {value('yaw', 'Rotation', -180, 180, 1, '°')}
-          <div className="rule" />
+          </details>
+          <details className="obj-options">
+          <summary>{ui('Base and travel')}</summary>
           <b>{ui('Position at scene start')}</b>
           {value('x', 'Axis X', -10, 10)}
           {value('y', 'Above ground', Math.max(0, -a.dy), 6)}
           {value('z', zUp?'Axis Y':'Axis Z', -5, 14,.01,'m',zUp)}
           <div className="rule" />
           <b>{ui('Travel over the scene')}</b>
-          <p className="hint">
-            {ui('Motion continues across cuts. Set all three distances to zero for a stationary object.')}
-          </p>
           {value('dx', 'Travel X', -10, 10)}
           {value('dy', zUp?'Lift Z':'Lift Y', -a.y, 6)}
           {value('dz', zUp?'Travel Y':'Travel Z', -10, 10,.01,'m',zUp)}
+          </details>
         </>
       ) : selection === POSTER && s.set === 'cinema' ? (
         <Range label={ui('Position X')} value={s.px} min={-5} max={5} unit="m" onChange={(px) => patch({ px })}/>
       ) : selection === ACTOR ? (
         <>
-          <h3>
-            {s.actor} {ui('· Actor stand-in')}
-          </h3>
+          <details className="obj-options"><summary>{ui('Character')} · {ui('Position at scene start')}</summary>
           <label className="lab-field">
             {ui('Character')}
             <input
@@ -533,9 +517,7 @@ export function Props({
             unit="m"
             onChange={(az) => patch({ az:zUp?-az:az })}
           />
-          <p className="hint">
-            {ui('Blockout uses a mannequin. Look uses a figure built with parts of GNM Body.')}
-          </p>
+          </details>
         </>
       ) : selection === MAIN_PROP && (
         <>
@@ -549,14 +531,7 @@ export function Props({
             )}
             onChange={(type) => setMain({ type, height: sizes[type] })}
           />
-          <Range
-            label={ui('Height')}
-            value={p.height}
-            min={0.25}
-            max={2.7}
-            unit="m"
-            onChange={(height) => setMain({ height })}
-          />
+          <details className="obj-options"><summary>{ui('Position at scene start')}</summary>
           <Range
             label={ui('Position X')}
             value={p.x}
@@ -573,24 +548,11 @@ export function Props({
             unit="m"
             onChange={(z) => setMain({ z:zUp?-z:z })}
           />
-          <Range
-            label={ui('Rotation')}
-            value={p.yaw}
-            min={-180}
-            max={180}
-            step={1}
-            unit="°"
-            onChange={(yaw) => setMain({ yaw })}
-          />
-          <div className="rule" />
-          <button onClick={loadGlb}>
+          </details>
+          <button onClick={loadGlb} title={ui('Look displays the imported model. Include all textures in a single file up to 16 MB. Blockout uses a box of the same size.')}>
             <Upload size={16} /> {ui('Use existing GLB')}
           </button>
-          <p className="hint">
-            {ui(
-              'Look displays the imported model. Include all textures in a single file up to 16 MB. Blockout uses a box of the same size.',
-            )}
-          </p>
+
         </>
       )}
       <div className="rule" />

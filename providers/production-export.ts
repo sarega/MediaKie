@@ -728,11 +728,14 @@ export function installProductionExport(app:Express,d:Dependencies) {
           const effectiveVolume=!ovTrackAudible||ov.muted?0:ov.volumeKeys?.length?1:ov.volume;
           const fi=Math.min(ovDur,Math.max(0,ov.fadeIn??0)), fo=Math.min(ovDur,Math.max(0,ov.fadeOut??0));
           const ovColorFilter=clipColorFfmpegFilter(mergeClipColors(ov.color,activeAdjustmentsAt(q.adjustments,ov.offset+ovDur/2)));
-          const hasOvKf=Boolean(ov.keyframes?.length)||needsGeometry(ov);
+          // zoompan loses alpha. Use the alpha-aware frame transform even
+          // when a Motion layer has a simple camera preset and no custom keys.
+          const hasOvKf=Boolean(ov.keyframes?.length)||needsGeometry(ov)||
+            Boolean(ov.motionSource&&ov.motion&&ov.motion!=='none');
           const assetW=asset.metadata?.width, assetH=asset.metadata?.height;
           const aspectMatches=Boolean(assetW&&assetH&&Math.abs((assetW/assetH)-(outW/outH))<0.02);
           const dissolve=alphaIds.has(ov.id)?ov.transitionIn?.duration:undefined;
-          const ovNeedsAlpha=!!dissolve||hasOvKf||overlayTrackIndex(ov)>=0&&(!ov.motion||ov.motion==='none')&&(
+          const ovNeedsAlpha=!!ov.motionSource||!!dissolve||hasOvKf||overlayTrackIndex(ov)>=0&&(!ov.motion||ov.motion==='none')&&(
             asset.kind==='image'||
             (ov.scale??1)<0.999||
             Math.abs(ov.x??0)>1e-4||

@@ -90,6 +90,8 @@ export function profileChanges(all:Profiles){
 
 export const shortcutTitles={editor:'Video Editor shortcuts',camera:'Camera Lab shortcuts',agent:'Agent shortcuts'};
 export const fixedCameraKeys=[
+  ['Object move / rotate / resize','G / R / S'],['Choose an axis, type a value, apply','X / Y / Z · Enter'],
+  ['Snap turn to 15°','Ctrl / ⌘'],['Fine adjustment','Shift'],
   ['World / Camera','0 / Num 0'],['Front / Right / Top','Num 1 / 3 / 7'],
   ['Opposite view','Num 9'],['Perspective / Orthographic','Num 5'],
   ['Orbit / Pan','MMB / Shift + MMB'],['Frame selection in World','Num .'],

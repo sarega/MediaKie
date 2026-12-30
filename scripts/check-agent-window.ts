@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {blockoutContext} from '../src/components/workshop/blockoutCamera';
 import {makeCameraScene} from '../src/models/cameraLab';
+import {defaultCue} from '../src/models/motion';
 import {setTimeout as delay} from 'node:timers/promises';
 import {
   commandNames,localAction,parseWorkspaceReply,validAction,validScope,type AgentAction,type CommandId,
@@ -73,11 +74,12 @@ const tools=(target:string):AgentTools=>({
   area:'Camera Lab',label:'Subject',revision:[target],
   actions:{lens:n=>{assert.equal(n,35);edits++;}},
 });
+const dialog={getClientRects:()=>[1],closest:()=>null} as unknown as HTMLDialogElement;
 Object.assign(globalThis,{
   window:{__MEDIAKIE_DESKTOP__:true,__TAURI_INTERNALS__:{invoke:async(name,options)=>{
     assert.equal(name,'open_agent_window');link=options.channel;return true;
   }},setTimeout,clearTimeout},
-  document:{querySelectorAll:()=>modal?[{getClientRects:()=>[1],closest:()=>null}]:[]},
+  document:{querySelectorAll:()=>modal?[dialog]:[]},
 });
 studio('one');host.set(slot,tools('a'));await host.open();
 assert.match(link,/^[0-9a-f]{32}$/);
@@ -132,6 +134,32 @@ try {
   await preview(p1,true);await preview(p1,false);
   const p2=await ping();modal=true;await preview(p2,false);modal=false;
   assert.equal(previews,1);assert.equal(edits,2);
+  const cue=defaultCue('callout',48,'เลนส์');
+  const testMotion=(frame:number,inDialog=false)=>host.set(slot,{area:'Editing',actions:{},revision:[frame],
+    motion:{request:{fps:24,frames:48,ratio:'16:9',cues:[]},dialog:inDialog?{current:dialog}:undefined,
+      preview:cues=>{assert.deepEqual(cues,[cue]);previews++;}}});
+  const propose=async(s:AgentSnapshot,ok:boolean,change={})=>{
+    peer.postMessage({type:'motion',token:'motion',revision:s.revision,projectId:s.projectId,cues:[{...cue,...change}]});
+    assert.equal((await receive('result')).ok,ok);
+  };
+  testMotion(0);
+  const old=await ping();
+  testMotion(1);
+  await propose(old,false);
+  const motion=await ping();
+  assert.ok(motion.motion&&!motion.camera);
+  await propose(motion,false,{start:1});
+  await propose({...motion,projectId:'wrong'},false);
+  await propose(motion,true);await propose(motion,false);
+  modal=true;
+  await propose(await ping(),false);
+  testMotion(1,true);
+  const held=await ping();
+  assert.ok(held.blocked&&held.motionOnly);
+  await apply(held,false,{id:'goStory'});
+  await propose(held,true);
+  assert.equal(previews,3);assert.equal(edits,2);
+  modal=false;
   host.set(slot,undefined);
   const idle=await ping();
   await preview(idle,false);

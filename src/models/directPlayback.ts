@@ -46,6 +46,9 @@ export function directPlaybackPlan(q: ProductionSequence, assets: ProductionAsse
       return;
     }
 
+    // A WebView video element cannot reliably decode ProRes 4444 with alpha.
+    // Keep native layers available, use the composited preview on other players.
+    if (!retainSilent && clip.motionSource) fallback = 'Motion';
     if (!retainSilent && (clip.color?.grain || clip.color?.vignette || clip.color?.sharpen)) fallback = 'Detailed color effects';
     if(!retainSilent&&(clip.clipGainDb||clip.mixRamps?.length||clip.submix||q.trackStates?.[key]?.pan||
         (q.trackStates?.[key]?.fader??1)!==1))fallback='Track mix';

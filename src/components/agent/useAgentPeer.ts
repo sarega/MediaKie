@@ -1,6 +1,7 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {previewLanguage,ui} from '../../i18n';
 import type {BlockoutProposal} from '../../models/blockout';
+import type {MotionCue} from '../../models/motion';
 import type {AgentAction} from '../../models/agentActions';
 import type {AgentCommand} from '../../models/workspaceShortcuts';
 import {actionRevision,channelName,nativeShell,useAgentShortcut,type AgentMessage,type AgentRequest,type AgentSnapshot} from './agentBridge';
@@ -14,7 +15,7 @@ export async function closeWindow(){
 export function useAgentPeer(id:string) {
   const [snapshot,update]=useState<AgentSnapshot>();
   const [offline,disconnect]=useState(false);
-  const [focus,request]=useState<{command:AgentCommand;direct?:boolean}>();
+  const [focus,request]=useState<{command:AgentCommand;direct?:boolean|'object'}>();
   useAgentShortcut(command=>request({command}));
   const channel=useRef<BroadcastChannel>();
   const pending=useRef<{token:string;resolve:(error?:string)=>void}>();
@@ -63,7 +64,7 @@ export function useAgentPeer(id:string) {
       channel.current=undefined;
     };
   },[id]);
-  const deliver=useCallback((target:AgentSnapshot,payload:{type:'apply';action:AgentAction}|{type:'preview';proposal:BlockoutProposal})=>new Promise<string|undefined>(resolve=>{
+  const deliver=useCallback((target:AgentSnapshot,payload:{type:'apply';action:AgentAction}|{type:'preview';proposal:BlockoutProposal}|{type:'motion';cues:MotionCue[]})=>new Promise<string|undefined>(resolve=>{
     if(!channel.current||pending.current){resolve(ui('Waiting for the Studio window…'));return;}
     const token=id+'-'+(++count.current);
     const finish=(error?:string)=>{
@@ -78,5 +79,6 @@ export function useAgentPeer(id:string) {
   }),[id]);
   const apply=useCallback((target:AgentSnapshot,action:AgentAction)=>deliver(target,{type:'apply',action}),[deliver]);
   const preview=useCallback((target:AgentSnapshot,proposal:BlockoutProposal)=>deliver(target,{type:'preview',proposal}),[deliver]);
-  return {snapshot,focus,offline,apply,preview};
+  const motion=useCallback((target:AgentSnapshot,cues:MotionCue[])=>deliver(target,{type:'motion',cues}),[deliver]);
+  return {snapshot,focus,offline,apply,preview,motion};
 }

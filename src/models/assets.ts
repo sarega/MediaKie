@@ -147,6 +147,7 @@ export interface ClipUpscaleInfo {
 /** Map source seconds onto a new shot without changing the original Bundle or Comp. */
 export interface SourceClock {start:number; end:number; speed:number; anchor:number}
 export interface SequenceClip extends Partial<Record<ExtraLane,number>> {
+  motionSource?:import('./motion').MotionSource;
   visualKeys?:Partial<Record<ExtraLane,Point[]>>;
   clipGainDb?:number;
   /** Local strip retained when a child scene is flattened or unpacked. */

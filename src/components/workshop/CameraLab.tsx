@@ -1,4 +1,6 @@
-import { ui } from '../../i18n';
+import { ui, useLanguage } from '../../i18n';
+import { actionBlockout, type Chase } from '../../models/actionBlockout';
+import { compileBlockout } from '../../models/blockout';
 import React, { useState } from 'react';
 import { createLocalId } from '../../lib/localId';
 import type { ProductionAsset, ProductionStudio, ProductionLibrary, ProductionSequence } from '../../models/assets';
@@ -30,6 +32,7 @@ export interface LabProps {
 }
 
 export default function CameraLab(props: LabProps) {
+  const language=useLanguage();
   const { workshop, onChange, sequence, onSave } = props;
   React.useEffect(()=>{if(props.initialShot)props.onSelected?.();},[props.initialShot]);
   // Opening the page alone must not modify an existing project.
@@ -57,7 +60,11 @@ export default function CameraLab(props: LabProps) {
       scenes: [...(workshop ? w.scenes : []), { ...scene, title }],
     });
   };
-  const create = (kind: 'camera' | 'story' | 'empty' | 'copy' | 'motion') => {
+  const create = (kind: 'camera' | 'story' | 'empty' | 'copy' | 'motion' | Chase) => {
+    if(kind==='air'||kind==='cars'||kind==='runners'){
+      insert(compileBlockout(actionBlockout(kind,sequence,language==='th'),sequence));
+      return;
+    }
     if (kind === 'copy') {
       const copy = structuredClone(s);
       copy.id = createLocalId();

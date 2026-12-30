@@ -232,7 +232,7 @@
 
 /* Shared framing controls stay reachable in Plan and while the inspector is folded. */
 .camera-lab .vp-strip .vp-aim-button { color: var(--ink); }
-.camera-lab .vp-strip .vp-aim-button[data-pinned=true] {
+.camera-lab .vp-strip [data-pinned=true] {
   color: var(--gold);
   background: var(--studio-warning-bg);
   border-color: #745a39;
@@ -289,7 +289,15 @@
   .camera-lab .vp-strip .vp-motion span, .camera-lab .vp-strip .vp-length .ic { display: none; }
 }
 @container monitor (max-width: 380px) {
-  .camera-lab .vp-strip [data-vp=save] { display: none; }
+  .camera-lab .vp-strip :is([data-vp=save],[data-vp=object-control]) { display: none; }
+  .camera-lab .vp-strip .obj-vp-name { display:none; }
+  .camera-lab .strip.vp-strip { padding-inline: 3px; gap: 0; }
+  .camera-lab .vp-strip .vp-motion > svg:last-child { display:none; }
+  .camera-lab .vp-strip > button { min-width: 28px; }
+}
+@container monitor (max-width: 342px) {
+  .camera-lab .vp-strip [data-vp=lens] b { display:none; }
+  .camera-lab .vp-strip [data-vp=lens] svg { display:block; }
 }
 
 .camera-lab .lab-framing kbd,.camera-lab .vp-strip .vp-motion kbd,.camera-lab .vp-choices kbd {

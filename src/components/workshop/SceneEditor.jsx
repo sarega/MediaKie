@@ -7,6 +7,8 @@ import { BlockoutReview } from './BlockoutReview';
 import { blockoutContext, prepareBlockout } from './blockoutCamera';
 import { useCameraPanels } from './CameraPanels';
 import { CameraViewport } from './CameraViewport';
+import { ObjectControls } from './ObjectControls';
+import { controlFrames, moveControlKey, personAt, poseAt, putControlKey, rotationAt } from '../../models/objectTransform';
 import { axisPreference } from './worldView';
 import { MAIN_PROP, POSTER, centerOn } from './cameraPicking';
 import { CameraFraming } from './CameraFraming';
@@ -42,6 +44,7 @@ import {
   Grid2x2,
   WandSparkles,
   ShoppingCart,
+  Plane,Car,PersonStanding,
 } from 'lucide-react';
 import { cameraAt, bake, readSceneFile } from './camera';
 import { useCameraShortcuts } from '../useEditorShortcuts';
@@ -77,7 +80,7 @@ import { ToggleSwitch } from '../../ui/ToggleSwitch';
 import { fpsExact, frameToSeconds } from '../../models/timebase';
 import { player } from './view';
 import { Icon, CameraControls, Props, num, objectLabel } from './controls';
-import { Plan } from './Plan';
+import { Plan, PlanKeys } from './Plan';
 import { alignPositionKeys, centreAt, positionFrames, putPosition, removePosition } from '../../models/stageMotion';
 import { addShape } from './blocks';
 import { publishCamera, saveFile } from './publish';
@@ -167,7 +170,8 @@ export function SceneEditor({
     [clean, hide] = useState(false),
     [thumbs, setThumbs] = useState({});
   const keys = useCameraShortcuts();
-  const panels = useCameraPanels(expanded, clean);
+  const timelineObject=tab==='props' && selection!=null;
+  const panels = useCameraPanels(expanded, clean,timelineObject);
   const [toast, note] = useState(''),
     [popup, show] = useState(''),
     [job, report] = useState(null),
@@ -179,6 +183,16 @@ export function SceneEditor({
   const [planMode, setPlanMode] = useState('camera');
   const [locks,lock] = useState([false,false,false]);
   const [world,setWorld] = useState(false);
+  const [objectTool,setObjectTool]=useState('position');
+  const [linked,setLinked]=useState(true);
+  const tool=objectTool==='pose'&&!personAt(s,selection)?'position':objectTool;
+  function objectMode(next) {
+    stop();
+    setTab('props');
+    setObjectTool(next);
+    if(pass==='clean')setPass('guide');
+    if(!expanded&&!panels.inspector.visible)panels.showInspector();
+  }
   const [up, setUp] = useState(() => {
     try { return localStorage.getItem(axisPreference) === 'Y' ? 'Y' : 'Z'; }
     catch { return 'Z'; }
@@ -226,7 +240,7 @@ export function SceneEditor({
   }
   function pick(idx, where = 'start') {
     const shot = s.shots[idx];
-    if (idx !== i && shot?.aimLock) choose(aimIndex(s, shot.aimLock));
+    if (idx !== i && shot?.aimLock && tab!=='props') choose(aimIndex(s, shot.aimLock));
     at(where === 'start' ? startAt(s, idx) : startAt(s, idx + 1) - 1);
   }
   function play(one = false) {
@@ -331,7 +345,7 @@ export function SceneEditor({
   }, [s, view, frame, setState, markerIndex, playing, clean, !!job]);
   useLayoutEffect(() => {
     if (side.current) side.current.scrollTop = 0;
-  }, [tab]);
+  }, [tab,tab==='props'?selection:null]);
   useEffect(() => {
     const container = strip.current,
       node = container?.children[i];
@@ -424,7 +438,7 @@ export function SceneEditor({
   // On a cut, framing controls belong to the incoming shot's saved target.
   // Selecting another object within that shot still leaves the lock intact.
   useLayoutEffect(() => {
-    if (lockedIndex != null && tab !== 'map') choose(lockedIndex);
+    if (lockedIndex != null && tab === 'camera') choose(lockedIndex);
   }, [k.id]);
   const aimSelection = selection ?? lockedIndex ?? aimIndex(s, k);
   function lockAt(index, anchor) {
@@ -459,7 +473,8 @@ export function SceneEditor({
     const p = cameraPoints(k).find((p) => p.frame === point);
     if (p) replaceShot(putCameraKey(k, point, { ...p.key, curve }));
   }
-  const setMain = (part) => patch({ prop: { ...s.prop, ...part } });
+  const setMain = (part) => patch({ prop: { ...s.prop, ...part },
+    ...(part.type && s.propControl?.size && {propControl:{...s.propControl,size:undefined}}) });
   function editExtra(index, patches) {
     if (!s.extras[index]) return;
     const old = s.extras[index],
@@ -503,11 +518,12 @@ export function SceneEditor({
     const p=placeItem(preset,label,s.extras.length,point);
     commit({...s,extras:[...s.extras,p]},frame,s.extras.length);
     groupSel([]);setPass('guide');
-    if(tab==='props')requestAnimationFrame(()=>side.current?.querySelector('[data-testid=object-name]')?.scrollIntoView({block:'center'}));
+    setObjectTool('position');
   }
   function add(shape) {
     if (s.extras.length >= 48) return say(ui('Each scene supports up to 48 objects.'));
     commit({ ...s, extras: [...s.extras, {...addShape(shape, s.extras.length),id:createLocalId()}] }, frame, s.extras.length);
+    setObjectTool('position');
     setPass('guide');
     groupSel([]);
   }
@@ -555,6 +571,7 @@ export function SceneEditor({
   }
   useEffect(() => {
     const key = (e) => {
+      if(['Backspace','Delete'].includes(e.key) && el.current?.closest('.camera-lab')?.querySelector('[data-object-axis]'))return;
       const command=cameraCommand(e,keys);
       if (
         !command || e.isComposing || e.keyCode===229 || (e.repeat&&!['previousFrame','nextFrame'].includes(command)) ||
@@ -580,7 +597,23 @@ export function SceneEditor({
         play();
         return;
       }
-      if (!clean && (tab === 'map' || world) && selection != null && !e.target.closest?.('.lab-time') && (command === 'key' || command === 'remove')) {
+      if(!clean && tab==='props' && selection!=null &&
+         (command==='key'||command==='remove'&&e.target.closest?.('.plan-key-track'))) {
+        e.preventDefault();
+        const u=frame/(total-1),removeKey=command==='remove';
+        if(tool==='pose'||tool==='rotation') {
+          if(controlFrames(s,selection,tool).includes(frame)===removeKey) {
+            const next=removeKey?moveControlKey(s,selection,tool,frame):putControlKey(s,selection,frame,tool,
+              tool==='pose'?poseAt(s,selection,u):rotationAt(s,selection,u));
+            if(next!==s)commit(next);
+          }
+        }else if((tool==='position'||tool==='size') && positionFrames(s,selection).includes(frame)===removeKey) {
+          const next=removeKey?removePosition(s,selection,frame):putPosition(s,selection,frame,centreAt(s,selection,u),true);
+          if(next!==s)commit(next);
+        }
+        return;
+      }
+      if (!clean && (tab === 'map' || (world && tab!=='props')) && selection != null && !e.target.closest?.('.lab-time') && (command === 'key' || command === 'remove')) {
         e.preventDefault();
         if (command === 'remove') {
           const next = removePosition(s, selection, frame);
@@ -783,10 +816,11 @@ export function SceneEditor({
   }
   const subjectLabel=objectLabel(s,aimSelection);
   const shotLabel=shotTitle(k,i)+' · '+subjectLabel;
-  const cameraBrief=React.useMemo(()=>playing?undefined:blockoutContext(s,frame,scenes.length),[s,frame,scenes.length,playing]);
+  const cameraBrief=React.useMemo(()=>playing?undefined:blockoutContext(s,frame,scenes.length,selection,up),
+    [s,frame,scenes.length,playing,selection,up]);
   useAgentTools({
     director:cameraBrief&&{context:cameraBrief,preview:proposal=>{
-      const preview=prepareBlockout(s,frame,proposal);
+      const preview=prepareBlockout(s,frame,proposal,selection);
       setDraft(preview);
       dialog('blockout');
     }},
@@ -796,7 +830,7 @@ export function SceneEditor({
       ui('Camera height')+' '+Math.round(v.at[1]*100)/100+' m',
       k.aimLock&&ui('Locked on {0}',objectLabel(s,lockedIndex))+' · '+k.aimLock.anchor,
     ].filter(Boolean).join(' · '),
-    revision:[s,k.id,playing,playing?undefined:frame,selection,pass,expanded,clean,tab],
+    revision:[s,k.id,playing,playing?undefined:frame,selection,pass,expanded,clean,tab,up],
     blocked:!!(job||popup||importing||error||el.current?.closest('fieldset:disabled')),
     actions:playing?{play:stop}:{
       ...(lockFor(s,aimSelection,'center')&&{
@@ -851,6 +885,9 @@ export function SceneEditor({
     editExtra,
     commit, seek: at, stop, addKey, planMode, setPlanMode, locks, lock, up, showCameraKeys: !panels.keys.visible,
     openPlan: () => { stop(); setTab('map'); },
+    openObjectAgent:agentHost?()=>{stop();void agentHost.open('toggle','object');}:undefined,
+    objectPanel:selection!=null&&<ObjectControls {...{s,k,selection,frame,local,commit,seek:at,stop,say,choose,up,
+      locks,eye:v.at,tool,setTool:setObjectTool,linked,setLinked,changeUp,showKeys:!panels.keys.visible}}/>,
     glbLoaded: modelLoaded,
     loadGlb: () => modelInput.current?.click(),
     add,
@@ -973,6 +1010,7 @@ export function SceneEditor({
         <div className="editor">
           <section className="player">
             <CameraViewport
+              objectMode={tab==='props'} linked={linked} objectTool={tool} setObjectTool={objectMode} exitObjects={()=>setTab('camera')}
               {...{ el, gl, marker, markerIndex, s, k, v, size, i, local, frame, view, selection, choose, pick, addPreset, say,
                 stop, playing, editCamera, editShot, framing, expanded, expand, clean, hide, canUndo, revert,
                 planMode, setPlanMode, locks, up, changeUp, world, setWorld, commit, replaceShot }}
@@ -1008,9 +1046,15 @@ export function SceneEditor({
               <Icon Icon={Repeat2} label={ui('Play shot from start')} onClick={() => play(true)} />
             </div>
             {panels.divider('keys')}
-            <CameraTimeline
-              plan={tab === 'map' || world}
-              addKeys={(tab === 'map' || world) && selection != null ? [] : keys.key}
+            {timelineObject ? (
+              <section id="lab-keys" className="lab-time obj-timeline" aria-label={ui('Object keyframes')}>
+                <PlanKeys {...{s,k,frame,local,target:selection,seek:at,commit,select:choose,stop}}
+                  channel={tool==='size'?'position':tool} label={objectLabel(s,selection)+' · '+
+                    (tool==='rotation'?ui('Rotation'):tool==='pose'?ui('Pose'):ui('Position'))}/>
+              </section>
+            ) : <CameraTimeline
+              plan={tab !== 'camera' || world}
+              addKeys={(tab !== 'camera' || world) && selection != null ? [] : keys.key}
               graph={panels.graph}
               setGraph={panels.setGraph}
               shot={k}
@@ -1022,7 +1066,7 @@ export function SceneEditor({
               remove={(f) => replaceShot(deleteCameraKey(k, f), f)}
               move={(from, to) => replaceShot(moveCameraKey(k, from, to), to)}
               setCurve={setCurve}
-            />
+            />}
           </section>
           {panels.divider('animatic')}
           <section id="lab-animatic" className="board" data-compact={panels.animatic.value < 120} aria-label={ui('Camera shots')}>
@@ -1152,6 +1196,7 @@ export function SceneEditor({
                 onClick={() => {
                   stop();
                   setTab(key);
+                  if(key==='props'&&pass==='clean')setPass('guide');
                 }}
               >
                 <Sym size={15} />
@@ -1165,12 +1210,8 @@ export function SceneEditor({
             <>
               <Props {...handler} />
               {s.extras.length > 1 && (
-                <>
-                  <div className="rule" />
-                  <div className="bar">
-                    <Layers size={16} />
-                    <b>{ui('Group objects')}</b>
-                  </div>
+                <details className="obj-options">
+                  <summary><Layers size={15} style={{display:'inline'}}/> {ui('Group objects')}</summary>
                   <div className="multi">
                     {s.extras.map((q, j) => (
                       <button
@@ -1190,7 +1231,7 @@ export function SceneEditor({
                   <button onClick={groupSelected} disabled={groupList.length < 2}>
                     {ui('Group')} {groupList.length} {ui('objects')}
                   </button>
-                </>
+                </details>
               )}
             </>
           ) : (
@@ -1204,12 +1245,20 @@ export function SceneEditor({
         dismiss={()=>{show('');setDraft(undefined);}}
         accept={()=>{
           if(s!==draft.base||job||importing)return;
-          if(draft.revision)commit(draft.scene,draft.frame,selection,null);
-          else insert(draft.scene);
+          if(draft.revision){
+            commit(draft.scene,draft.frame,selection,null);
+            if(draft.object!=null)objectMode('position');
+          }else insert(draft.scene);
           show('');setDraft(undefined);
         }}/>}
       {popup === 'new' && (
         <Dialog title={ui('New scene')} close={() => show('')}>
+          <div className="buttons">
+            {[[Plane,'air','Air pursuit'],[Car,'cars','Car chase'],[PersonStanding,'runners','On the run']].map(([Icon,id,title])=>
+              <button key={id} type="button" data-template={id} onClick={()=>addTemplate(id)}>
+                <Icon size={16}/>{ui(title)}
+              </button>)}
+          </div>
           {[
             ['empty', Grid2x2, 'Start with a grid', 'One shot · A scale figure and a box'],
             ['motion', Camera, 'Camera moves', 'Four keyframes · Pan, tilt, truck and dolly'],

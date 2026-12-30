@@ -1,14 +1,14 @@
 import type { CameraScene, Primitive } from './cameraLab';
+import { ACTOR, MAIN_PROP, POSTER, alignControlKeys, controlOf, faceEye, restHeight, rotationAt } from './objectTransform';
+export { ACTOR, MAIN_PROP, POSTER } from './objectTransform';
 
 // Shared by the plan, camera solver, picking, real-time monitor and exports.
 // Coordinates are metres, Y up. Object keys are displacements from the
 // original staging and linear travel so the existing placement controls can
 // still move a whole path. Scene time runs continuously across camera cuts.
-export const MAIN_PROP = -1,
-  ACTOR = -2,
-  POSTER = -3;
+export const stageLimit = 60;
 export type XYZ = [number, number, number];
-export type PositionKey = { u: number; offset: XYZ };
+export type PositionKey = { u: number; offset: XYZ; vertical?: 'rise' | 'fall' };
 export type PositionTrack = PositionKey[];
 const zero = (): XYZ => [0, 0, 0];
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -28,8 +28,9 @@ export function validTrack(track: PositionTrack | undefined) {
           key.u >= 0 &&
           key.u <= 1 &&
           (!i || key.u > track[i - 1].u) &&
-          validXYZ(key.offset, 60) &&
-          Object.keys(key).every((field) => field === 'u' || field === 'offset'),
+          validXYZ(key.offset, 90) &&
+          (key.vertical === undefined || key.vertical === 'rise' || key.vertical === 'fall') &&
+          Object.keys(key).every((field) => ['u','offset','vertical'].includes(field)),
       ))
   );
 }
@@ -43,7 +44,7 @@ export function motionOf(s: CameraScene, index: number): PositionTrack | undefin
         ? s.posterMotion
         : s.extras[index]?.motion;
 }
-export function offsetAt(track: PositionTrack | undefined, u: number): XYZ {
+export function offsetAt(track: PositionTrack | undefined, u: number, dy = 0): XYZ {
   if (!track?.length) return zero();
   if (u <= track[0].u) return track[0].offset;
   if (u >= track.at(-1).u) return track.at(-1).offset;
@@ -57,11 +58,16 @@ export function offsetAt(track: PositionTrack | undefined, u: number): XYZ {
   const a = track[lo],
     b = track[hi],
     t = (u - a.u) / (b.u - a.u);
-  return axes.map((i) => a.offset[i] + t * (b.offset[i] - a.offset[i])) as XYZ;
+  const result = axes.map((i) => a.offset[i] + t * (b.offset[i] - a.offset[i])) as XYZ;
+  if (a.vertical) {
+    const height = b.offset[1] - a.offset[1] + (b.u-a.u)*dy;
+    result[1] += height * t * (1-t) * (a.vertical === 'rise' ? 1 : -1);
+  }
+  return result;
 }
 
 export function extraAt(p: Primitive, u: number): XYZ {
-  const [x, y, z] = offsetAt(p.motion, u);
+  const [x, y, z] = offsetAt(p.motion, u, p.dy);
   return [p.x + p.dx * u + x, Math.max(0, p.y + p.dy * u + y), p.z + p.dz * u + z];
 }
 export function positionAt(s: CameraScene, index: number, u: number): XYZ {
@@ -75,12 +81,21 @@ export function positionAt(s: CameraScene, index: number, u: number): XYZ {
 
 // Side and front handles sit at the visual centre. Save ordinary floor-based
 // coordinates, so swapping an asset or changing its height keeps its feet put.
-export const centreHeight = (s: CameraScene, index: number) =>
-  index === ACTOR ? 0.865 : index === MAIN_PROP ? s.prop.height / 2 : index === POSTER ? 0 : s.extras[index].h / 2;
+export const centreHeight = (s: CameraScene, index: number,u=0) =>
+  index === POSTER ? 0 : restHeight(s,index,u);
 export function centreAt(s: CameraScene, index: number, u: number): XYZ {
   const point = positionAt(s, index, u);
-  point[1] += centreHeight(s, index);
+  point[1] += centreHeight(s, index,u);
   return point;
+}
+export function baseAt(s: CameraScene,index: number,u: number): XYZ {
+  const p=positionAt(s,index,u);
+  if(index===POSTER)p[1]=Math.max(0,p[1]-restHeight(s,index,u));
+  return p;
+}
+export function objectAngles(s: CameraScene,index: number,u: number,eye: number[]) {
+  const r=rotationAt(s,index,u);
+  return controlOf(s,index)?.faceCamera ? faceEye(r,positionAt(s,index,u),eye) : r;
 }
 const groupOf = (s: CameraScene, index: number) => {
   const group = s.extras[index]?.group;
@@ -125,8 +140,7 @@ export function putPosition(s: CameraScene, index: number, frame: number, point:
   const original = centreAt(s, index, u);
   const items = indices.map((j) => positionAt(s, j, u));
   const delta = axes.map((i) => {
-    const low = i === 1 ? 0 : -30,
-      high = i === 1 ? 18 : 30;
+    const low = i === 1 ? 0 : -stageLimit, high = stageLimit;
     return clamp(
       point[i] - original[i],
       Math.max(...items.map((p) => low - p[i])),
@@ -146,8 +160,9 @@ export function putPosition(s: CameraScene, index: number, frame: number, point:
       if (frame > 0) next.push({ u: 0, offset: zero() });
       if (frame < end && p && (p.dx || p.dy || p.dz)) next.push({ u: 1, offset: zero() });
     }
-    const offset = add(offsetAt(old, u), delta);
-    next.push({ u, offset });
+    const offset = add(offsetAt(old, u,p?.dy), delta);
+    const vertical=old.find(key=>Math.round(key.u*end)===frame)?.vertical;
+    next.push({ u, offset, ...(vertical && {vertical}) });
     return next.sort((a, b) => a.u - b.u);
   });
 }
@@ -163,13 +178,14 @@ function shiftKey(p: Primitive | undefined, key: PositionKey, u: number): Positi
   const dt = key.u - u;
   // Subtract linear movement at the new time, so the spatial handle stays put.
   const offset = p ? add(key.offset, [p.dx * dt, p.dy * dt, p.dz * dt]) : key.offset;
-  return { u, offset };
+  return { ...key,u,offset };
 }
 
 // Camera and object keys both need to land on whole frames after a duration
 // change. Keep the original subframes if there are more poses than frames,
 // so extending the scene later can recover all of them.
 export function alignPositionKeys(s: CameraScene): CameraScene {
+  s = alignControlKeys(s);
   const end = endFrame(s);
   const indices = [ACTOR, MAIN_PROP, POSTER, ...s.extras.map((_, j) => j)].filter((j) => motionOf(s, j)?.length);
   if (!indices.length) return s;
@@ -203,4 +219,46 @@ export function retimePosition(s: CameraScene, index: number, from: number, to: 
       .sort((a, b) => a.u - b.u),
   );
   return indices.every((j) => validTrack(motionOf(next, j))) ? next : s;
+}
+
+// Inspector and director operations refer to clearance above the floor.
+// Viewport handles and Plan use the visual centre of the same object.
+export function putBase(s: CameraScene,index: number,frame: number,base: XYZ,force=false) {
+  const centre: XYZ = [...base];
+  centre[1] += restHeight(s,index,frame/endFrame(s));
+  return putPosition(s,index,frame,centre,force);
+}
+export function groundObject(s: CameraScene,index: number,frame: number) {
+  const u=frame/endFrame(s), p=baseAt(s,index,u);
+  // A linked set lands together, at its lowest member (e.g. the wheels).
+  p[1]-=Math.min(...groupOf(s,index).map(j=>baseAt(s,j,u)[1]));
+  return putBase(s,index,frame,p,true);
+}
+export function verticalAction(s: CameraScene,index: number,frame: number,kind: 'jump'|'fall',
+  height: number,duration: number) {
+  const last=endFrame(s), to=frame+duration, mid=frame+Math.round(duration/2);
+  const jump=kind==='jump';
+  const indices=groupOf(s,index);
+  if (!Number.isInteger(frame) || frame<0 || !Number.isInteger(duration) || duration<(jump?2:1) || to>last ||
+    !Number.isFinite(height) || height<=0 || height>stageLimit ||
+    indices.some(j=>positionFrames(s,j).some(f=>f>frame && f<to))) return s;
+  const at=baseAt(s,index,frame/last), land=baseAt(s,index,to/last);
+  const low=(f:number)=>Math.min(...indices.map(j=>baseAt(s,j,f/last)[1]));
+  if (!jump && low(frame)<1e-7) at[1]+=height;
+  const apex=baseAt(s,index,mid/last);
+  apex[1]=at[1]+height;
+  if (!jump) land[1]-=low(to);
+  const keys: [number,XYZ,PositionKey['vertical']][]=[[frame,at,jump?'rise':'fall']];
+  if (jump) keys.push([mid,apex,'fall']);
+  keys.push([to,land,undefined]);
+  let result=s;
+  for (const [f,p,vertical] of keys) {
+    if (p[1]>stageLimit || indices.some(j=>baseAt(s,j,f/last)[1]+p[1]-baseAt(s,index,f/last)[1]>stageLimit)) return s;
+    const next=putBase(result,index,f,p,true);
+    if(next===result)return s;
+    result=next;
+    if (vertical) result=replaceTracks(next,indices,j=>motionOf(next,j).map(k=>
+      Math.round(k.u*last)===f?{...k,vertical}:k));
+  }
+  return result;
 }

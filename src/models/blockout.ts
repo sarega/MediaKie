@@ -1,4 +1,6 @@
 import { createLocalId } from '../lib/localId';
+import { applyObjectPlan, validObjectContext, validObjectPlan, type ObjectContext, type ObjectPlan } from './objectDirection';
+import { ACTOR, MAIN_PROP, POSTER } from './stageMotion';
 import { kit, placeItem, targetIndex } from './setPresets';
 import { fpsExact, SUPPORTED_FPS, type SequenceFps } from './timebase';
 import { isProjectRatio, type ProjectRatio } from './projectFormat';
@@ -20,16 +22,18 @@ export type BlockoutPlan = {
   prop:{kind:typeof propKinds[number];x:number;z:number;yaw:number;height:number};
   objects:{id:string;kind:string;name:string;at:XYZ;end?:XYZ|null;size?:XYZ|null;color?:string|null;yaw?:number}[];
   shots:Take[];
+  staging?:{subject:string;direction:ObjectPlan}[]|null;
 };
-export type BlockoutProposal = {kind:'blockout';plan:BlockoutPlan} | {kind:'reframe';camera:LensPlan};
+export type BlockoutProposal = {kind:'blockout';plan:BlockoutPlan} | {kind:'reframe';camera:LensPlan} |
+  {kind:'object';direction:ObjectPlan};
 type Format = {fps:SequenceFps;ratio:ProjectRatio};
 type Framing = {mm:number; width:number; height:number; orbit:number; pivot:number};
 // This is the entire camera context shared for a note. No names, project IDs,
 // URLs, shot text, source images or other shots are passed to the provider.
 export type ShotContext = {gate:number;shot:number;frame:number;first:number;last:number;
   subject:string;anchor:AimLock['anchor'];start:Framing;end:Framing};
-export type BlockoutContext = Format & {canAdd:boolean; selected:ShotContext};
-export type BlockoutRequest = Format & ({kind:'blockout'}|{kind:'reframe';selected:ShotContext});
+export type BlockoutContext = Format & {canAdd:boolean; selected:ShotContext;object?:ObjectContext};
+export type BlockoutRequest = Format & ({kind:'blockout'}|{kind:'reframe';selected:ShotContext}|{kind:'object';selected:ObjectContext});
 export const invalidBlockout='The assistant returned an invalid 3D plan. The scene is unchanged.';
 function check(ok:unknown):asserts ok { if(!ok)throw Error(invalidBlockout); }
 function exact(obj:unknown,keys:string){
@@ -47,8 +51,12 @@ function xyz(v:XYZ){
 
 export function validBlockoutRequest(r:BlockoutRequest){
   try{
-    check(r&&(r.kind==='blockout'||r.kind==='reframe')&&SUPPORTED_FPS.includes(r.fps)&&isProjectRatio(r.ratio));
+    check(r&&(r.kind==='blockout'||r.kind==='reframe'||r.kind==='object')&&SUPPORTED_FPS.includes(r.fps)&&isProjectRatio(r.ratio));
     if(r.kind==='blockout')exact(r,'kind fps ratio');
+    else if(r.kind==='object'){
+      exact(r,'kind fps ratio selected');
+      check(validObjectContext(r.selected,r.fps));
+    }
     else{
       exact(r,'kind fps ratio selected');
       const k=r.selected;
@@ -90,13 +98,14 @@ function rig(scene:CameraScene,aim:Aim,p:LensPlan,first:number,last:number,total
 }
 
 export function compileBlockout(plan:BlockoutPlan,format:CameraFormat):CameraScene {
-  exact(plan,'title idea stage night lead prop objects shots');
+  exact(plan,'title idea stage night lead prop objects shots staging');
   exact(plan.lead,'name x z');exact(plan.prop,'kind x z yaw height');
   check(['cinema','empty'].includes(plan.stage)&&typeof plan.night==='boolean');
   line(plan.title,100);line(plan.idea,500);line(plan.lead.name,60);
   check(propKinds.includes(plan.prop.kind)&&Array.isArray(plan.objects)&&plan.objects.length<=48);
   check(Array.isArray(plan.shots)&&plan.shots.length>=1&&plan.shots.length<=24);
-  const scene=makeCameraScene(format);
+  let scene=makeCameraScene(format);
+  const template=scene.shots[0];
   const {kind,...prop}=plan.prop;
   Object.assign(scene,{title:plan.title,idea:plan.idea,set:plan.stage,night:plan.night,actor:plan.lead.name,
     ax:plan.lead.x,az:plan.lead.z,prop:{...prop,type:kind},shots:[],guideLabels:false});
@@ -128,11 +137,27 @@ export function compileBlockout(plan:BlockoutPlan,format:CameraFormat):CameraSce
     return Math.round(seconds*fpsExact(scene.fps));
   });
   check(seconds<=60.000001);
+  // The duration is needed for absolute object keys. Solve the lens only
+  // after staging so a high flying target has its true pivot at each cut.
+  scene.shots=ends.map((n,i)=>({...template,id:createLocalId(),frameCount:n-(ends[i-1]??0)}));
+  validateCameraScene(scene);
+  if(plan.staging!=null){
+    check(Array.isArray(plan.staging)&&plan.staging.length<=51);
+    const assigned=new Set<string>();
+    for(const note of plan.staging){
+      exact(note,'subject direction');
+      const aim=targets.get(note.subject);
+      check(aim&&!assigned.has(note.subject));
+      assigned.add(note.subject);
+      const index=aim.subject==='actor'?ACTOR:aim.subject==='prop'?MAIN_PROP:aim.subject==='sign'?POSTER:targetIndex(scene,aim);
+      scene=applyObjectPlan(scene,index,0,note.direction);
+    }
+  }
   scene.shots=plan.shots.map((take,i)=>{
     const aim=targets.get(take.subject);
     check(aim);
     const first=ends[i-1]??0;
-    return {id:createLocalId(),name:take.name,action:take.beat,frameCount:ends[i]-first,
+    return {id:scene.shots[i].id,name:take.name,action:take.beat,frameCount:ends[i]-first,
       ...rig(scene,aim,take,first,ends[i]-1,ends.at(-1))};
   });
   validateCameraScene(scene);
@@ -163,6 +188,10 @@ export function parseBlockout(raw:string,req:BlockoutRequest):BlockoutProposal {
       // format here only to verify the proposed geometry and shot timing.
       compileBlockout(data,{ratio:'16:9',resolution:'720p',fps:req.fps});
       return {kind:req.kind,plan:data};
+    }
+    if(req.kind==='object'){
+      check(validObjectPlan(data,req.selected));
+      return {kind:'object',direction:data};
     }
     exact(data,'mm from to');
     const {start,end,gate,anchor}=req.selected;

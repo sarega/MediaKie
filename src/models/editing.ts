@@ -103,6 +103,8 @@ function replacementSource(c:Clip,asset:ProductionAsset,oldAsset:ProductionAsset
   }
   const seed:Clip={...c,start,end,speed,assetId:asset.id,takeStack:undefined,upscale:undefined,bundle:undefined,
     cameraAudio:undefined,bundleClock:undefined};
+  // A replacement asset is independent of the graphic that produced the old MOV.
+  if(c.assetId!==asset.id)delete seed.motionSource;
   const next=copyFields({id:c.id,assetId:asset.id,start,end,volume:1},seed,attributes.filter(a=>!opts.keep.includes(a)),q.fps,false);
   if(!opts.keep.includes('Transform')&&'opacity' in c)next.opacity=1;
   const take=snapshot(asset.id);

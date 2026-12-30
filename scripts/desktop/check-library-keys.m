@@ -54,7 +54,8 @@ int main(int argc, char **argv) {
             encoding:NSUTF8StringEncoding error:nil];
         if (!checks) return 4;
         [NSApplication sharedApplication];
-        [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        BOOL playback = getenv("MK_WEBKIT_ANIMATION") != NULL;
+        [NSApp setActivationPolicy:playback ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyProhibited];
         [NSApp finishLaunching];
         KeyHarness *fixture = [KeyHarness new];
         WKWebViewConfiguration *config = [WKWebViewConfiguration new];
@@ -70,6 +71,13 @@ int main(int argc, char **argv) {
         editor = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 1440, 900) configuration:config];
         editor.navigationDelegate = fixture;
         testWindow.contentView = editor;
+        // A hidden or entirely offscreen WKWebView suspends animation frames.
+        // The opt-in playback test uses a temporary, non-key preview window.
+        if (playback) {
+            [testWindow setContentSize:NSMakeSize(1050,700)];
+            [testWindow center];
+            [testWindow orderFrontRegardless];
+        }
         [testWindow makeFirstResponder:editor];
         [editor loadRequest:[NSURLRequest requestWithURL:url]];
         [NSApp run];

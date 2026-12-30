@@ -72,17 +72,21 @@ export function ReviewAgentSend({plan,images,assets,name,onBack,onSend,sending,s
   return <section className="wa-review" data-testid="agent-review">
     <h3>{local?ui('Review local request'):ui('Review before sending')}</h3>
     <div className="wa-block">
-      <strong>{assistantNames[status.agent]} · {plan.mode==='blockout'?ui('Draft scene'):plan.mode==='reframe'?ui('Reframe'):plan.mode==='draft'?ui('Sketch A/B'):ui('Chat')}</strong>
+      <strong>{assistantNames[status.agent]} · {plan.mode==='object'?ui('Object'):plan.mode==='motion'?ui('Motion'):plan.mode==='blockout'?ui('Draft scene'):plan.mode==='reframe'?ui('Reframe'):plan.mode==='draft'?ui('Sketch A/B'):ui('Chat')}</strong>
       <span>{status.engine==='device'?(plan.workspace?ui('Local commands'):ui('Built-in drawing tools')):[status.model,status.destination].join(' · ')}</span>
       <small>{plan.workspace?ui(plan.workspace.area):ui('Return to {0} · version {1}',name,plan.number)}</small>
     </div>
     <div className="wa-block">
       <h4>{ui('Message')}</h4><p className="wa-copy">{plan.prompt}</p>
       {plan.summary&&<><h4>{ui('Shared summary')}</h4><p className="wa-copy">{plan.summary}</p></>}
-      {plan.blockout?<details>
+      {plan.motion?<details>
+        <summary>{ui('Motion')} · {plan.motion.ratio} · {plan.motion.frames}f · {plan.motion.fps} fps</summary>
+        {plan.motion.selectedCue!==undefined&&<p>{ui('Motion cue')} {plan.motion.selectedCue+1}</p>}
+        <pre className="wa-copy">{JSON.stringify(plan.motion.cues,null,2)}</pre>
+      </details>:plan.blockout?<details>
         <summary>{plan.blockout.kind==='blockout'?ui('Frame format'):ui('Shot {0} · F{1}',plan.blockout.selected.shot,plan.blockout.selected.frame)}</summary>
         <span>{plan.blockout.ratio} · {plan.blockout.fps} fps</span>
-        {plan.blockout.kind==='reframe'&&<pre className="wa-copy">{JSON.stringify(plan.blockout.selected,null,2)}</pre>}
+        {plan.blockout.kind!=='blockout'&&<pre className="wa-copy">{JSON.stringify(plan.blockout.selected,null,2)}</pre>}
       </details>:plan.workspace?<details>
         <summary>{ui('Shared commands ({0})',plan.workspace.commands.length)}</summary>
         <p>{plan.workspace.commands.map(id=>ui(commandNames[id])).join(' · ')}</p>

@@ -173,6 +173,15 @@ async function check() {
       ),
     );
     assert.equal(+streams[0].nb_read_frames, target === 'shot' ? s.shots[index].frameCount : startAt(s));
+    assert.equal(streams[0].r_frame_rate,'30000/1001');
+    if (target==='movie') {
+      const colors=execFileSync(process.env.FFMPEG_PATH||'ffmpeg',[
+        '-v','error','-i','pipe:0','-vf','scale=1:1','-an','-pix_fmt','rgb24','-f','rawvideo','pipe:1',
+      ],{input:buffer});
+      assert.equal(colors.length,startAt(s)*3);
+      const redFrames=Array.from({length:startAt(s)},(_,i)=>i).filter(i=>colors[3*i]>colors[3*i+2]);
+      assert.deepEqual(redFrames,s.shots.map((_,i)=>startAt(s,i)),'Download moved a cut');
+    }
     assert.equal(streams[0].r_frame_rate, '30000/1001');
   }
   assert.deepEqual(await read(), concurrent);

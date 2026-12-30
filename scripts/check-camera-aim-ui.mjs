@@ -7,7 +7,7 @@ export async function checkCameraAimUI({
   mouse, drag, canvas, marker, control, value,
 }) {
   const side = '.camera-lab aside ';
-  const toggle = get('[data-vp=aim]');
+  const toggle = get('[data-vp=aim],[data-vp=camera-control]');
   const lockLine = '[data-testid=plan-lock-line]';
   const handle = index => '.floor [data-plan-index="' + index + '"]';
   const tab = index => click(side + '.tabs button:nth-child(' + index + ')');
@@ -140,8 +140,11 @@ export async function checkCameraAimUI({
   await lock(null);
   await undo();
   await lock(-3);
+  await click('[data-testid=object-library]');
   await click(side + '.shape-set button');
+  await click('[data-object-details] + details > summary');
   await set(control('Axis X'), -2.25);
+  await click('[data-object-details] > summary');
   await click('[data-testid=track-object]');
   await lock(0);
   await undo();

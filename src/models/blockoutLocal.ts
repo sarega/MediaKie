@@ -1,9 +1,15 @@
 import { clamp } from './cameraLab';
+import { localObject } from './objectLocal';
+import { actionBlockout } from './actionBlockout';
 import type { BlockoutPlan, BlockoutRequest, BlockoutProposal, View } from './blockout';
 
 // Free, deterministic coverage for a few simple briefs. These rules never
 // select a model or fall back to a network request.
 export function localBlockout(text:string,req:BlockoutRequest,language:'en'|'th'):BlockoutProposal|undefined {
+  if(req.kind==='object'){
+    const direction=localObject(text,req.selected,req.fps);
+    return direction ? {kind:'object',direction} : undefined;
+  }
   const th=language==='th';
   const say=(a:string,b:string)=>th?a:b;
   const note=text.toLowerCase().replace(/[๐-๙]/g,v=>String(v.charCodeAt(0)-3664));
@@ -28,7 +34,17 @@ export function localBlockout(text:string,req:BlockoutRequest,language:'en'|'th'
     };
     return {kind:'reframe',camera:{mm,from:move(start,false),to:move(end,true)}};
   }
-  const car=/รถ|แท็กซี่|taxi|\bcar\b|drive|vehicle/.test(note);
+  const car=/รถ|แท็กซี่|taxi|\bcar(s)?\b|drive|vehicle/.test(note);
+  const air=/เครื่องบิน|บินไล่|aircraft|airplane|\bplanes?\b|jet\b/.test(note);
+  const runners=/วิ่งหนี|วิ่งไล่|runner|foot chase|running away|chase on foot/.test(note);
+  const carChase=car&&/ไล่|แข่ง|chas|pursu|rac(e|ing)/.test(note)&&!/คนวิ่งหนี|foot chase|chase on foot/.test(note);
+  if(air||runners||carChase){
+    const seconds=Number(note.match(/(\d+(?:\.\d+)?)\s*(?:วิ(?:นาที)?|s(?:ec(?:ond)?s?)?\b)/)?.[1]??6);
+    const count=Number(note.match(/(\d+)\s*(?:ช็อ?[ตท]|ชอต|shots?\b)/)?.[1]??3);
+    if(count<1||count>8||seconds<count*.25||seconds>60)return;
+    return {kind:'blockout',plan:actionBlockout(air?'air':carChase?'cars':'runners',req,th,
+      seconds,text.replace(/\s+/g,' ').trim(),count)};
+  }
   const house=/บ้าน|ตึก|house|home/.test(note);
   const encounter=/สองคน|เจอ|พบกัน|สนทนา|คุย|สองตัวละคร|meet|talk|two people/.test(note);
   const cinema=/โรงหนัง|โรงภาพยนตร์|cinema|theat(?:er|re)/.test(note);

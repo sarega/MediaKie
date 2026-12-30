@@ -325,7 +325,9 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
     let next: ProductionLibrary;
     const checkBase=(snapshot:ProductionLibrary)=>{
       const base=sceneBase.current;
-      if(base&&snapshot.revision>base.revision&&(studio.storyboard||base.studio?.storyboard||snapshot.studio?.storyboard||studio.development||base.studio?.development||snapshot.studio?.development||studio.workshop||base.studio?.workshop||snapshot.studio?.workshop||studio.story||base.studio?.story||snapshot.studio?.story||studio.sequence?.session||base.studio?.sequence?.session||snapshot.studio?.sequence?.session)
+      const protectedEdit=(s?:StudioData|null)=>s&&(s.storyboard||s.development||s.workshop||s.story||s.sequence?.session||
+        s.sequence?.overlays?.some(o=>o.motionSource)||s.savedSequences?.some(item=>item.sequence.overlays?.some(o=>o.motionSource)));
+      if(base&&snapshot.revision>base.revision&&[studio,base.studio,snapshot.studio].some(protectedEdit)
         &&JSON.stringify(base.studio)!==JSON.stringify(snapshot.studio??null)
         &&JSON.stringify(studio)!==JSON.stringify(snapshot.studio??null))
         throw new Error('The saved scene changed in another editor. Draft retained. Review the other edits before reloading.');
@@ -674,6 +676,28 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
   const flushSaveBeforeLibraryEdit=async()=>{
     if(!dirtyRef.current)return data??undefined;
     return await save();
+  };
+  // Motion publishes the overlay and the media in the same project revision.
+  // Let SequenceEditor's normal external-change history add exactly one Undo.
+  const motionSaved=(next:ProductionLibrary,original:StudioData['sequence'])=>{
+    if(!alive.current||!next.studio||(sceneBase.current?.revision??0)>next.revision)return;
+    ++loadCounter.current;
+    const current=latestStudio.current;
+    if(sequenceIdentity(current).id!==sequenceIdentity(next.studio).id||
+      JSON.stringify(current.sequence)!==JSON.stringify(original)){
+      setError(ui('The saved scene changed in another editor. Draft retained. Review the other edits before reloading.'));
+      return;
+    }
+    sceneBase.current={revision:next.revision,studio:next.studio};
+    setData(next);
+    if(dirtyRef.current)change(prev=>({...prev,sequence:next.studio.sequence}));
+    else{
+      latestStudio.current=next.studio;
+      setStudio(next.studio);
+      setStatus(ui('Saved {0}',sequenceIdentity(next.studio).name));
+    }
+    setError('');
+    notifyLibraryChanged(projectId,{localProjectUpdated:true});
   };
   const prepareAgent=async(item:ReturnType<typeof newDesign>)=>{
     const current=latestStudio.current.development;
@@ -1450,6 +1474,7 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
     {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><TakeContext.Provider value={{store:takeStore,update:updateTakes,refresh:refreshTakes}}><SequenceEditor onProduction={showProduction} onWorkshop={showDraft} onOpenShortcuts={onOpenShortcuts} generateForGap={generateForGap} startShooting={agentTarget==='goShooting'||(agentTarget!=='goEditing'&&startShooting)} editorActive={active&&!editorDraft} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy&&!editorDraft} externalSelection={externalSelection} exporting={exportJob?.status==='rendering'} projectId={projectId} sequenceId={activeSequence.id} revision={data.revision} assets={assets} sequence={studio.sequence} studio={studio} onChangeStudio={changeStory} storyTarget={storyTarget?.project===projectId&&storyTarget.id===activeSequenceId?storyTarget:undefined} consumeStoryTarget={()=>setStoryTarget(null)} logs={logs} onGenerate={onGenerate}
       onChange={sequence=>change(prev=>sequenceIdentity(prev).id===activeSequence.id?{...prev,sequence}:prev)}
       onAssetsChanged={onSharedAttached}
+      onMotionSaved={motionSaved}
       onFlushSave={flushSaveBeforeLibraryEdit}
       onHistoryChanged={onHistoryChanged}
       onAppendApproved={orderedShots.some(s=>s.approvedAssetId) ? addApproved : undefined}/></TakeContext.Provider></div>}

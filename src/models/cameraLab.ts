@@ -1,5 +1,6 @@
 import type { ProductionSequence } from './assets';
-import { ACTOR, MAIN_PROP, POSTER, alignPositionKeys, positionAt, validTrack, validXYZ, type PositionTrack, type XYZ } from './stageMotion';
+import { ACTOR, MAIN_PROP, POSTER, alignPositionKeys, centreAt, positionAt, validTrack, validXYZ, type PositionTrack, type XYZ } from './stageMotion';
+import { orient, personAt, poseAt, poseSize, rotationAt, sizeOf, validControl, type ObjectControl } from './objectTransform';
 import { targetIndex, validateCasting, validateSavedPresets, type Casting, type SetPreset } from './setPresets';
 import { designRoles, type DesignRole } from './workshopDesign';
 import { createLocalId } from '../lib/localId';
@@ -98,6 +99,7 @@ export type Primitive = Casting & {
   dy: number;
   dz: number;
   motion?: PositionTrack;
+  control?: ObjectControl;
 };
 export type CameraScene = CameraFormat & {
   id: string;
@@ -113,6 +115,9 @@ export type CameraScene = CameraFormat & {
   actorMotion?: PositionTrack;
   propMotion?: PositionTrack;
   posterMotion?: PositionTrack;
+  actorControl?: ObjectControl;
+  propControl?: ObjectControl;
+  posterControl?: ObjectControl;
   prop: { type: keyof typeof types; x: number; z: number; yaw: number; height: number };
   glbUrl?: string;
   glbDims?: number[];
@@ -148,28 +153,32 @@ export function timelineAt(s: CameraScene, absolute: number) {
   throw Error('Select a camera shot.');
 }
 export function focusPoint(s: CameraScene, key: string, u = 0, idx = 0): XYZ {
-  if (key === 'moving' && s.extras[idx]) {
-    const p = positionAt(s,idx,u);
-    p[1] += s.extras[idx].h / 2;
-    return p;
-  }
+  if (key === 'moving' && s.extras[idx]) return centreAt(s,idx,u);
   if (key === 'actor') {
+    if (s.actorControl) {
+      const p=centreAt(s,ACTOR,u), pose=poseAt(s,ACTOR,u);
+      const [,h,d]=poseSize(s,ACTOR,u);
+      const offset=orient(pose==='lie'?[0,h*.17,-d*.41]:[0,h*(pose==='sit'?.37:.405),pose==='run'?d*.15:0],
+        rotationAt(s,ACTOR,u));
+      return [p[0]+offset[0],p[1]+offset[1],p[2]+offset[2]];
+    }
     const [x,y,z]=positionAt(s,ACTOR,u);
     return [x+.068,y+1.566,z+.054];
   }
   if (key === 'sign') return positionAt(s,POSTER,u);
-  const p=positionAt(s,MAIN_PROP,u);
-  p[1] += s.prop.height *
-    { projector: 0.685, case: 0.46, bench: 0.58, glb: 0.5, box: 0.5, cylinder: 0.5, cone: 0.5, ball: 0.5 }[s.prop.type];
-  return p;
+  const p=centreAt(s,MAIN_PROP,u);
+  const fraction={ projector: .185, case: -.04, bench: .08 }[s.prop.type] ?? 0;
+  const offset=orient([0,sizeOf(s,MAIN_PROP)[1]*fraction,0],rotationAt(s,MAIN_PROP,u));
+  return [p[0]+offset[0],p[1]+offset[1],p[2]+offset[2]];
 }
 // A camera aimed at the stand-in or main prop has a stationary base.
 // Authored tracking shots still follow the original continuous travel.
 export function pivotPoint(s:CameraScene,k:CameraShot,u:number):XYZ {
   if(k.fixedPivot)return k.fixedPivot;
   if(k.subject==='moving')return focusPoint(s,k.subject,u,targetIndex(s,k));
-  if(!s.actorMotion&&!s.propMotion&&!s.posterMotion)return focusPoint(s,k.subject);
-  return focusPoint({...s,actorMotion:undefined,propMotion:undefined,posterMotion:undefined},k.subject);
+  if(!s.actorMotion&&!s.propMotion&&!s.posterMotion&&!s.actorControl&&!s.propControl)return focusPoint(s,k.subject);
+  return focusPoint({...s,actorMotion:undefined,propMotion:undefined,posterMotion:undefined,
+    actorControl:undefined,propControl:undefined},k.subject);
 }
 export function solveKey(k: CameraShot, key: CameraKey) {
   const a = k.start,
@@ -561,6 +570,8 @@ export function validateCameraScene(s: CameraScene, portable = false) {
       (s.dropFrame === undefined || typeof s.dropFrame === 'boolean'),
   );
   ok(validTrack(s.actorMotion) && validTrack(s.propMotion) && validTrack(s.posterMotion));
+  ok(validControl(s.actorControl,true,true) && validControl(s.propControl,false,true) &&
+    validControl(s.posterControl,false,true));
   ok(gates.includes(s.gate) && num(s.ax, -2.7, 2.7) && num(s.az, 1, 3.92) && num(s.px, -5, 5));
   const p = s.prop;
   ok(
@@ -592,9 +603,9 @@ export function validateCameraScene(s: CameraScene, portable = false) {
   ok(new Set(ids).size===ids.length && (s.guideLabels===undefined||typeof s.guideLabels==='boolean') && (s.planLabels===undefined||typeof s.planLabels==='boolean') &&
     (s.posterItemId===undefined||typeof s.posterItemId==='string'&&/^[\w-]{1,100}$/.test(s.posterItemId)) &&
     (s.posterRole===undefined||designRoles.includes(s.posterRole)));
-  for (const b of s.extras)
+  for (const [i,b] of s.extras.entries())
     ok(
-      b && validateCasting(b,portable) && validTrack(b.motion) &&
+      b && validateCasting(b,portable) && validTrack(b.motion) && validControl(b.control,personAt(s,i),false) &&
         [0, 1, 2, 3, 4].includes(b.shape) &&
         num(b.x, -10, 10) &&
         num(b.y, 0, 6) &&

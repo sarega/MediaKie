@@ -95,6 +95,9 @@ import {defaultEditorLayout,editorLayoutKey,editorLibraryMin,editorInspectorMin,
 import {editorShortcut,shortcutHint,shortcutText} from '../models/editorShortcuts';
 import {ShortcutGuide} from './EditorShortcutsPanel';
 import {useAgentTools} from './agent/agentBridge';
+import {motionContext,motionDimensions,type MotionCue} from '../models/motion';
+import type {MotionDraft} from './motion/MotionDialog';
+import {WandSparkles} from 'lucide-react';
 import {useEditorShortcuts} from './useEditorShortcuts';
 import {TimelineFilmstrip} from './TimelineFilmstrip';
 import {previewRecipe,previewContractError,previewDurationMatches,previewRestartMessage,sequencePreviewProtocol} from '../models/sequencePreview';
@@ -159,6 +162,8 @@ import {
 } from 'lucide-react';
 
 type Sequence = ProductionStudio['sequence'];
+const MotionDialog=React.lazy(()=>import('./motion/MotionDialog'));
+const MotionLayer=React.lazy(()=>import('./motion/MotionLayer'));
 type Props = {
   startShooting?:boolean;
   sheets?:ProductionStudio['referenceSheets'];
@@ -175,6 +180,7 @@ type Props = {
   consumeStoryTarget?:()=>void;
   onChange: (sequence:Sequence) => void;
   onAssetsChanged?: (library: ProductionLibrary) => void;
+  onMotionSaved?: (library: ProductionLibrary,original:Sequence) => void;
   onAppendApproved?: () => void;
   exporting?:boolean;
   shortcutsActive?:boolean;
@@ -194,7 +200,7 @@ const button = 'inline-flex items-center justify-center gap-1 rounded-lg border 
 const timelineTool = button+' h-8 min-w-8 shrink-0 px-1.5!';
 const iconBtn = 'inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-300 hover:bg-neutral-800 hover:text-white disabled:opacity-35';
 
-export function SequenceEditor({onProduction,onWorkshop,startShooting=false,editorActive=true,sheets=[],projectId,sequenceId,revision,assets,sequence,studio,onChangeStudio,storyTarget,consumeStoryTarget,onChange,onAssetsChanged,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive=true,onOpenShortcuts,externalSelection=null,headerSlot,logs=[],onGenerate,generateForGap}:Props) {
+export function SequenceEditor({onProduction,onWorkshop,startShooting=false,editorActive=true,sheets=[],projectId,sequenceId,revision,assets,sequence,studio,onChangeStudio,storyTarget,consumeStoryTarget,onChange,onAssetsChanged,onMotionSaved,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive=true,onOpenShortcuts,externalSelection=null,headerSlot,logs=[],onGenerate,generateForGap}:Props) {
   const shortcuts=useEditorShortcuts();
   const [libraryOpen,setLibraryOpen]=useState(()=>{try{return localStorage.getItem('mediakie-editor-library-collapsed')!=='1';}catch{return true;}});
   const [outputOpen,setOutputOpen]=useState(false);
@@ -3893,8 +3899,20 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
   };
   const runningPreview=playing||guidePlaying;
   const agentPlay=()=>{stopShuttle();void playTimeline();};
+  const [motionDraft,setMotionDraft]=useState<MotionDraft>();
+  const motionAvailable=!!(editorActive&&shortcutsActive&&onMotionSaved&&onFlushSave&&sequenceId&&!shooting&&
+    !exporting&&!review&&!trial&&!libraryPreview&&!sessionPanel&&!editingStack&&!previewFullscreen);
+  const motion=React.useMemo(()=>motionAvailable&&!runningPreview?
+    motionContext(sequence,primaryId,playhead):undefined,[motionAvailable,runningPreview,sequence,primaryId,playhead]);
+  const openMotion=(initial?:MotionCue[],id?:string)=>{
+    const context=id?motionContext(sequence,id,playhead):motion;
+    if(!motionAvailable||!context||motionDraft)return;
+    stopSessionPlayback();stopShuttle();setContextMenu(null);setCanvasEditMode(false);
+    setMotionDraft({source:sequence,context,initial});
+  };
   useAgentTools(editorActive?{
     priority:3,area:shooting?'Shooting':'Editing',
+    ...(motion&&!motionDraft&&{motion:{request:motion.request,preview:openMotion}}),
     label:runningPreview?ui('Playing'):timelineTimecode(playhead,sequence.fps),
     summary:runningPreview?'':[timelineTimecode(playhead,sequence.fps),sequence.fps+' fps',
       ui('{0} clips',allClips.length),ui('{0} selected',validSelectedIds.length+refs.selectionCount)].join(' · '),
@@ -4145,6 +4163,18 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
   );
 
   return <div ref={editorRoot} tabIndex={0} aria-label={ui('Video editing workspace')} className="flex min-h-0 flex-1 min-w-0 flex-col gap-2 outline-none">
+    {motionDraft&&<React.Suspense fallback={<span role="status">{ui('Loading Motion…')}</span>}>
+      <MotionDialog {...motionDraft} projectId={projectId} sequenceId={sequenceId} assets={assets} picture={playback}
+        stale={!motionAvailable||JSON.stringify(motionDraft.source)!==signature}
+        flush={onFlushSave} close={()=>setMotionDraft(undefined)}
+        done={({library,clipId})=>{
+          setMotionDraft(undefined);
+          onMotionSaved(library,motionDraft.source);
+          const placed=library.studio.sequence.overlays.find(o=>o.id===clipId);
+          setSelectedGapId(null);setSelectedIds([clipId]);setPreviewMode('timeline');
+          if(placed)seek(placed.offset,true);
+        }}/>
+    </React.Suspense>}
     {browseTimeline&&editorActive&&<MediaSourcePicker projectId={projectId} title={ui('Add media to timeline')} kind="timeline"
       onClose={()=>setBrowseTimeline(false)}
       onChoose={(_,asset)=>{
@@ -4565,7 +4595,11 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
                   const oOp=valueAt(of.clip,'opacity',oRel)*clipOpacityAt(of.clip,oRel,of.duration);
                   const oCol=bypassColorPreview?undefined:clipColorCssFilter(oRes.color);
                   return <div key={'over-'+of.clip.id} className="pointer-events-none absolute inset-0" data-testid="timeline-overlay-scrub" style={{opacity:oOp}}>
-                    {oa.kind==='image'?<img src={oa.url} alt={oa.name} draggable={false} style={{...frameStyle(oRes,oRel),...(oCol?{filter:oCol}:{})}} className="h-full w-full select-none object-contain"/>:<ScrubVideo time={of.sourceTime} scrubbing={scrubbing} key={'ov-'+oa.url} src={oa.url} preload="metadata" style={{...frameStyle(oRes,oRel),...(oCol?{filter:oCol}:{})}} className="h-full w-full object-contain"/>}
+                    {of.clip.motionSource?<React.Suspense fallback={null}>
+                      <MotionLayer {...motionDimensions(sequence)} request={{...of.clip.motionSource,ratio:sequence.ratio}}
+                        cues={of.clip.motionSource.cues} style={{...frameStyle(oRes,oRel),...(oCol?{filter:oCol}:{})}}
+                        frame={Math.min(of.clip.motionSource.frames-1,Math.round(of.sourceTime*of.clip.motionSource.fps))}/>
+                    </React.Suspense>:oa.kind==='image'?<img src={oa.url} alt={oa.name} draggable={false} style={{...frameStyle(oRes,oRel),...(oCol?{filter:oCol}:{})}} className="h-full w-full select-none object-contain"/>:<ScrubVideo time={of.sourceTime} scrubbing={scrubbing} key={'ov-'+oa.url} src={oa.url} preload="metadata" style={{...frameStyle(oRes,oRel),...(oCol?{filter:oCol}:{})}} className="h-full w-full object-contain"/>}
                   </div>;
                 })}
                 {vignetteCss&&<div className="pointer-events-none absolute inset-0" style={{background:vignetteCss}}/>}
@@ -4933,6 +4967,9 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
           </TimelineToolbarPopover>}
         </div>
         <button type="button" className={timelineTool} aria-label={ui('Add title')} title={ui('Add title / lyric at playhead')} onClick={()=>addTitleAt(playhead)}><Type size={15}/></button>
+        {onMotionSaved&&!shooting&&<button type="button" data-testid="open-motion" className={timelineTool}
+          title={motion?ui('Motion graphics'):ui('Select a shot or an unlocked Motion clip.')} aria-label={ui('Motion graphics')}
+          disabled={!motion} onClick={()=>openMotion()}><WandSparkles size={15}/>{'Motion'}</button>}
         <button type="button" data-testid="add-adjustment-btn" className={timelineTool} aria-label={ui('Add adjustment layer')} data-tip={ui('Add Adjustment Layer (color/LUT grade across all clips underneath)')} onClick={()=>addAdjustmentAt(playhead)}><Palette size={15} className="text-teal-300"/></button>
         <button type="button" className={`${button} ${inspectorOpen&&rightPanelMode==='ai-gen'?'border-violet-400 bg-violet-500/20 text-violet-100':''}`} aria-label={ui('AI Generate at Playhead')} title={ui('Generate AI clip at playhead')} onClick={()=>{setInspectorOpen(true);setRightPanelMode(m=>m==='ai-gen'?'inspector':'ai-gen');}}><Sparkles size={15} className="text-violet-300"/><span className="hidden xl:inline">{ui('AI Gen')}</span></button>
         <button type="button" data-testid="open-timeline-agent-btn" className={`${button} ${agentOpen?'border-teal-400 bg-teal-500/20 text-teal-100':''}`} aria-label={ui('AI Timeline Co-Pilot')} {...shortcutHint(shortcuts.timelineAgent,ui('AI Timeline Co-Pilot — plan transitions, LUTs, gaps & audits with 1-Undo preview'))} onClick={()=>setAgentOpen(true)}><Bot size={15} className="text-teal-300"/><span className="hidden xl:inline">{ui('Co-Pilot')}</span></button>
@@ -5318,6 +5355,9 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
                     const isSelectedOv=draggingOv||selected?.id===ov.id||activeSelectedSet.has(ov.id);
                     return <React.Fragment key={ov.id}>
                       <button data-testid="timeline-overlay-clip" data-clip-id={ov.id}
+                        data-motion-version={ov.motionSource?.revision}
+                        title={ov.motionSource?ui('Double-click to edit Motion'):undefined}
+                        onDoubleClick={ov.motionSource?e=>{e.stopPropagation();openMotion(undefined,ov.id);}:undefined}
                         onDragOver={e=>e.preventDefault()} onDrop={e=>drop(e,ov.id,0,true,trackIdx)} aria-pressed={activeSelectedSet.has(ov.id)}
                         onClick={e=>{if(overlayDragStart.current?.moved||multiDragStart.current?.moved){e.stopPropagation();return;}select(ov.id,e);
                           const frame=(e.target as HTMLElement).closest<HTMLElement>('[data-frame-time]');

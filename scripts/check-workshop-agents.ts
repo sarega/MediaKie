@@ -16,6 +16,7 @@ import { activeDesign, approveDesign, attachSources, changeVersion, designVersio
 import { agentOptions, parseAgentReply, receiveAgentDrafts, type AgentBrief, type AgentJob, type Assistant } from '../src/models/workshopAgent';
 import { validateStudio } from '../src/models/production';
 import { emptyStudio, type ProductionLibrary } from '../src/models/assets';
+import {defaultCue} from '../src/models/motion';
 
 const root=await fs.mkdtemp(join(tmpdir(),'workshop-requests-'));
 const projectDir=(id:string)=>join(root,'projects',id);
@@ -383,6 +384,51 @@ try {
   assert.deepEqual(JSON.parse(offered.input.text),{direction:direct.prompt,context:direct.blockout});
   offered.finish(JSON.stringify({command:'write',context:'private'}));
   assert.match((await waitJob(directPlan.id,'failed')).issue,/invalid 3D plan/);
+  const object={...direct,mode:'object',prompt:'Bank right',blockout:{...direct.blockout,kind:'object',selected:{
+    kind:'plane',human:false,frame:0,end:143,shot:1,first:0,last:47,up:'Z',
+    at:[2,8,0],rotation:[0,90,0],size:[3.65,.87,4.35],pose:'stand',following:false,group:1,visible:true,
+  }}};
+  for(const bad of [{url:'hidden'},{frame:48},{rotation:[1]},{kind:'invalid'},{at:[1,84,1]}])
+    await api('review',{...object,blockout:{...object.blockout,selected:{...object.blockout.selected,...bad}}},400);
+  for(const valid of [true,false]){
+    const proposal=await api('review',object);
+    const n=calls.length;
+    await send(proposal.id,allow);
+    assert.equal(calls[n].input.mode,'object');
+    assert.deepEqual(JSON.parse(calls[n].input.text),{context:object.blockout,direction:object.prompt});
+    const direction={marks:[{frame:26,at:[5,9,1],rotation:[12,92,27]}]};
+    calls[n].finish(JSON.stringify({...direction,...(!valid&&{camera:{}})}));
+    if(valid)assert.deepEqual((await waitJob(proposal.id)).reply.blockout,{kind:'object',direction});
+    else assert.match((await waitJob(proposal.id,'failed')).issue,/invalid 3D plan/);
+  }
+  const cue=defaultCue('callout',48,'ม้วนฟิล์ม');
+  const motion={...cliCamera,mode:'motion',prompt:'ลดขนาด 20%',summary:'',
+    workspace:{area:'Editing',commands:[]},target:{...camera.target,itemId:'workspace/Editing'},
+    motion:{fps:24,frames:48,ratio:'16:9',cues:[cue],selectedCue:0}};
+  for(const invalid of [
+    {mode:'chat'},{mode:'draft'},{blockout:direct.blockout},{summary:'private'},{motion:undefined},
+    {agent:'mediakie',engine:'device'},{note:true},{images:[{source:'canvas',jpeg}]},
+    {workspace:{...motion.workspace,commands:['play']}},{workspace:camera.workspace,target:camera.target},
+    {motion:{...motion.motion,private:'path'}},{motion:{...motion.motion,cues:[{...cue,start:49}]}},
+  ])await api('review',{...motion,...invalid},400);
+  for(const agent of ['codex','claude']){
+    for(const valid of [false,true]){
+      const proposal=await api('review',{...motion,agent});
+      assert.deepEqual(proposal.motion,motion.motion);
+      await send(proposal.id,{},409);
+      const index=calls.length;
+      await send(proposal.id,allow);
+      const c=calls[index];
+      assert.equal(c.input.mode,'motion');
+      assert.deepEqual(c.input.images,[]);
+      assert.deepEqual(JSON.parse(c.input.text),{instruction:motion.prompt,...motion.motion});
+      const cues=[{...cue,size:80}];
+      c.finish(JSON.stringify({answer:'OK',cues,...(!valid&&{action:'apply'})}));
+      if(valid)assert.deepEqual((await waitJob(proposal.id)).reply.motion,cues);
+      else assert.match((await waitJob(proposal.id,'failed')).issue,/invalid Motion cues/);
+    }
+  }
+  console.log('Motion agent passed · Codex and Claude fixtures, consent, minimal context, rejected executable proposals.');
   assert.equal(libraryReads,beforeReads);
   assert.deepEqual(library,original);
   console.log('Agent window passed · isolated page history, no implicit sources, consent, action validation and prompt boundaries.');

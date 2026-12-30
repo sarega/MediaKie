@@ -90,16 +90,25 @@ export async function publishCamera({
       for (let offset = 0; offset < k.frameCount; ) {
         const batch: BlobPart[] = [];
         const first = offset;
-        while (offset < k.frameCount && offset - first < 10) {
+        const last = Math.min(first + 10, k.frameCount);
+        while (offset < last) {
+          // toBlob snapshots at call time. Bound the in-flight RGBA copies
+          // to five 720p frames. Promise.all preserves frame order even if
+          // the browser finishes compressing a later JPEG first.
+          const pending = Array.from({ length: Math.min(5, last - offset) }, async (_, n) => {
+            signal.throwIfAborted();
+            render(scene, k, (offset + n) / (k.frameCount - 1), pass);
+            return frameBlob(canvas);
+          });
+          const frames = await Promise.all(pending);
           signal.throwIfAborted();
-          // Evaluate in the original scene even when exporting a single cut.
-          render(scene, k, offset / (k.frameCount - 1), pass);
-          const b = await frameBlob(canvas);
-          const size = new ArrayBuffer(4);
-          new DataView(size).setUint32(0, b.size);
-          batch.push(size, b);
-          current++;
-          offset++;
+          for (const b of frames) {
+            const size = new ArrayBuffer(4);
+            new DataView(size).setUint32(0, b.size);
+            batch.push(size, b);
+          }
+          current += frames.length;
+          offset += frames.length;
           report({ current, total, index, finishing: false });
         }
         await route(endpoint + '/frames?part=' + part + '&offset=' + first, {

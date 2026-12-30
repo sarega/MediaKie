@@ -204,7 +204,7 @@ export const sizes = {
 export function readSceneFile(data: any): CameraScene {
   if (
     data?.format !== 'MediaKie.CameraLab' ||
-    ![1, 2, 3, 4].includes(data.version) ||
+    ![1, 2, 3, 4, 5].includes(data.version) ||
     !Array.isArray(data.scene?.shots) ||
     data.scene.shots.length > MAX_CAMERA_SHOTS ||
     !Array.isArray(data.scene?.extras) ||
@@ -233,10 +233,10 @@ export function readSceneFile(data: any): CameraScene {
   const scene = {
     ...cameraFormat(source),
     id: createLocalId(),
-    ...pick(source, 'title place idea set night actor ax az px gate glbDims planLabels guideLabels actorMotion propMotion posterMotion'),
+    ...pick(source, 'title place idea set night actor ax az px gate glbDims planLabels guideLabels actorMotion propMotion posterMotion actorControl propControl posterControl'),
     ...(source.frameSize ? { frameSize: pick(source.frameSize, 'width height') } : {}),
     prop: pick(source.prop, 'type x z yaw height'),
-    extras: source.extras.map((v) => pick(v, 'shape x y z w h d group yaw color dx dy dz id name tags kit shoulders legs motion')),
+    extras: source.extras.map((v) => pick(v, 'shape x y z w h d group yaw color dx dy dz id name tags kit shoulders legs motion control')),
     shots: source.shots.map((k) => ({
       ...pick(k, 'id name action mode subject targetIndex targetId smooth frameCount fixedPivot'),
       ...(k.aimLock === undefined ? {} : { aimLock: pick(k.aimLock ?? {}, 'subject targetIndex targetId anchor') }),
@@ -272,7 +272,9 @@ export function bake(s: CameraScene) {
   return {
     format: 'MediaKie.CameraLab',
     // Older apps must not silently discard choreography or a detached rail.
-    version: s.actorMotion||s.propMotion||s.posterMotion||s.extras.some(o=>o.motion)||
+    version: s.actorControl||s.propControl||s.posterControl||s.extras.some(o=>o.control||o.kit==='plane')||
+      [s.actorMotion,s.propMotion,s.posterMotion,...s.extras.map(p=>p.motion)].some(t=>t?.some(k=>k.vertical)) ? 5 :
+      s.actorMotion||s.propMotion||s.posterMotion||s.extras.some(o=>o.motion)||
       s.shots.some(k=>k.fixedPivot||cameraPoints(k).some(p=>p.key.railDepth!=null||p.key.aimDistance!=null)) ? 4 : 3,
     units: {
       world: 'm',

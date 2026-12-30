@@ -152,7 +152,7 @@ export async function mediaConnection(engine:AgentEngine,dataDir:string,fetchImp
       model,stream:false,...(thinking?{think:false}:{}),
       ...(agentSchema(mode)?{format:agentSchema(mode)}:{}),
       ...(status.memoryWarning?{keep_alive:0}:{}),
-      options:{num_ctx:mode==='blockout'?8192:4096,num_predict:mode==='blockout'?4096:mode==='draft'?1800:640,temperature:0.25},
+      options:{num_ctx:mode==='blockout'||mode==='motion'?8192:4096,num_predict:mode==='blockout'||mode==='motion'?4096:mode==='draft'?1800:640,temperature:0.25},
       messages:[
         {role:'system',content:instructions},
         {role:'user',content:text,...(images.length?{images:images.map(img=>img.split(',')[1])}:{})},

@@ -1,7 +1,9 @@
 // Low-cost blocking geometry. Every component shares one base pivot,
 // one travel vector and one selection ID, including the negative spaces
 // between the legs of a chair and the opening of a door.
-export function partList(p) {
+import { posedParts } from './mannequin.js';
+export function partList(p,pose='stand') {
+  if (pose !== 'stand') return posedParts(p,pose);
   const list=[], c=p.color, dark=0x26303e, steel=0x95a4b0, glass=0x668ba1, light=0xede9d9;
   const shade=((c&0xfefefe)>>1)+((c&0xfcfcfc)>>2);
   const {w,h,d}=p;
@@ -114,6 +116,23 @@ export function partList(p) {
       box(shade,0,h*.228,d*.46,w*.174,h*.456,d*.018);
       break;
     }
+    case 'plane':
+      // The nose, canopy and swept wings make pitch and bank legible even
+      // in the IDs pass. Keep the same +Z forward convention as the cars.
+      oval(c,0,h*.37,0,w*.143,h*.55,d);
+      oval(dark,0,h*.56,d*.17,w*.109,h*.41,d*.31);
+      oval(glass,0,h*.60,d*.192,w*.10,h*.375,d*.255);
+      tube(steel,0,h*.37,-d*.429,w*.092,d*.104,h*.385,Math.PI/2);
+      tube(dark,0,h*.37,-d*.494,w*.075,d*.012,h*.31,Math.PI/2);
+      for(const i of sides){
+        part(i<0?4:5,c,i*w*.261,h*.306,d*.037,w*.45,h*.078,d*.352);
+        box(light,i*w*.488,h*.365,-d*.164,w*.024,h*.048,d*.095);
+        box(shade,i*w*.133,h*.358,-d*.375,w*.19,h*.062,d*.123);
+        box(c,i*w*.06,h*.688,-d*.355,w*.018,h*.635,d*.115,-.30,-i*.22);
+        box(light,i*w*.09,h*.958,-d*.373,w*.017,h*.066,d*.103,-.30,-i*.22);
+        oval(steel,i*w*.178,h*.153,d*.002,w*.064,h*.306,d*.255);
+      }
+      break;
     case 'car':
       box(c,0,h*.386,0,w*.99,h*.378,d*.963);
       box(c,0,h*.59,0,w*.956,h*.14,d*.882);

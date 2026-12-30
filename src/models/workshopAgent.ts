@@ -1,6 +1,7 @@
 // Providers can return sketches, advice or a reviewed workspace suggestion.
 // They never receive an executable callback or direct access to the Studio.
 import type {BlockoutRequest,BlockoutProposal} from './blockout';
+import type {MotionRequest,MotionCue} from './motion';
 import type {AgentAction, WorkspaceBrief} from './agentActions';
 import type {SourceGrant,SentSource} from './workshopSources';
 import { createLocalId } from '../lib/localId';
@@ -14,7 +15,7 @@ export const assistants = ['mediakie','codex','claude'] as const;
 export const agentEngines = ['device','local','kie-deepseek','kie-gemini'] as const;
 export type Assistant = typeof assistants[number];
 export type AgentEngine = typeof agentEngines[number];
-export type AgentMode = 'chat' | 'draft' | 'blockout' | 'reframe';
+export type AgentMode = 'chat' | 'draft' | 'blockout' | 'reframe' | 'object' | 'motion';
 export const assistantNames = { mediakie: 'MediaKie Agent', codex: 'Codex CLI', claude: 'Claude Code CLI' };
 export const MAX_AGENT_IMAGES = 4;
 export const MAX_MESSAGE = 2000;
@@ -40,6 +41,7 @@ export type AgentStatus = {
 };
 export type AgentImage = { source: 'canvas' | 'image'; assetId?: string; jpeg: string };
 export type AgentBrief = {
+  motion?:MotionRequest;
   blockout?:BlockoutRequest;
   workspace?:WorkspaceBrief;
   references?:SourceGrant[];
@@ -55,6 +57,7 @@ export type AgentBrief = {
   language: 'en' | 'th';
 };
 export type AgentReview = {
+  motion?:MotionRequest;
   blockout?:BlockoutRequest;
   workspace?:WorkspaceBrief;
   references?:SentSource[];
@@ -81,7 +84,7 @@ export type SketchOption = {
   moon: DesignVersion['moon'] | null;
   lines: DesignStroke[];
 };
-export type AgentReply = { blockout?:BlockoutProposal; action?:AgentAction; answer: string; drafts: SketchOption[]; partial?: boolean };
+export type AgentReply = { motion?:MotionCue[]; blockout?:BlockoutProposal; action?:AgentAction; answer: string; drafts: SketchOption[]; partial?: boolean };
 export type AgentJob = {
   workspace?:WorkspaceBrief;
   references?:SentSource[];

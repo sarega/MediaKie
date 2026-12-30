@@ -164,16 +164,19 @@ fn expand_tilde(app: &tauri::AppHandle, raw: &str) -> PathBuf {
 }
 
 fn default_new_workspace_dir(app: &tauri::AppHandle, config_dir: &Path) -> PathBuf {
+    // A separately named preview build should suggest its own project folder.
+    // Existing installations still use their saved path in resolve_startup_paths.
+    let name = app.config().product_name.as_deref().unwrap_or("Kai Media Studio");
     if let Ok(home) = app.path().home_dir() {
         let movies = home.join("Movies");
         if movies.is_dir() {
-            return movies.join("Kai Media Studio");
+            return movies.join(name);
         }
         let documents = home.join("Documents");
         if documents.is_dir() {
-            return documents.join("Kai Media Studio");
+            return documents.join(name);
         }
-        return home.join("Kai Media Studio");
+        return home.join(name);
     }
     config_dir.to_path_buf()
 }

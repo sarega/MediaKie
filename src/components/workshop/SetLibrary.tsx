@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   Armchair, Baby, BedDouble, Box, Car, Circle, Cone, Cylinder, DoorOpen, House, LayoutPanelLeft,
-  PersonStanding, RectangleHorizontal, Route, Save, Table2, Trash2, UserRound, UsersRound,
+  PersonStanding, Plane, RectangleHorizontal, Route, Save, Table2, Trash2, UserRound, UsersRound,
 } from 'lucide-react';
 import { ui } from '../../i18n';
 import { ToggleSwitch } from '../../ui/ToggleSwitch';
@@ -16,7 +16,7 @@ const icons={
   man:UserRound, woman:UserRound, child:Baby, figure:PersonStanding, gnm:UsersRound,
   chair:Armchair, table:Table2, sofa:Armchair, desk:Table2, bed:BedDouble,
   door:DoorOpen, window:LayoutPanelLeft, house:House, car:Car, road:Route,
-  box:Box, cylinder:Cylinder, sphere:Circle, cone:Cone, panel:RectangleHorizontal, glb:Box,
+  box:Box, cylinder:Cylinder, sphere:Circle, cone:Cone, panel:RectangleHorizontal, glb:Box, plane:Plane,
 };
 export const presetType='application/x-mediakie-preset';
 export const presetName=(p:SetPreset)=>p.group==='saved'?p.name:ui(p.name);
