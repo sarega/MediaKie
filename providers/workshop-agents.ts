@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { Express, Request, Response } from 'express';
 import { agentEngines, assistants, MAX_AGENT_IMAGES, MAX_MESSAGE, parseAgentReply,
   type AgentBrief, type AgentJob, type AgentReview, type Assistant, type AgentEngine } from '../src/models/workshopAgent';
+import {parseWorkspaceReply,threadId,validScope,workspaceAreas,type AgentArea} from '../src/models/agentActions';
 import {shareSources,validGrants} from '../src/models/workshopSources';
 import { activeDesign, designVersion, type DesignVersion } from '../src/models/workshopDesign';
 import type { ProductionLibrary } from '../src/models/assets';
@@ -66,12 +67,16 @@ function resizedJpeg(body:Buffer) {
 function validateBrief(b:AgentBrief) {
   selection(b);
   const text=(s:unknown,n:number)=>typeof s==='string' && s.length<=n && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(s);
-  requireValue(fields(b,['agent','engine','localModel','target','mode','language','prompt','summary','note','images','references'])&&
+  requireValue(fields(b,['agent','engine','localModel','target','mode','language','prompt','summary','note','images','references','workspace'])&&
     (b.references===undefined||validGrants(b.references))&&
     fields(b.target,['itemId','versionId','revision'])&&text(b.target.itemId,100)&&text(b.target.versionId,100)&&
     Number.isSafeInteger(b.target.revision)&&['chat','draft'].includes(b.mode)&&['en','th'].includes(b.language)&&
     text(b.prompt,MAX_MESSAGE)&&b.prompt.trim()&&text(b.summary,MAX_MESSAGE)&&typeof b.note==='boolean'&&
     Array.isArray(b.images)&&b.images.length<=MAX_AGENT_IMAGES);
+  if(b.workspace!==undefined){
+    requireValue(validScope(b.workspace)&&b.mode==='chat'&&!b.images.length&&!b.references?.length&&!b.note&&
+      b.target.itemId===threadId(b.workspace.area)&&b.target.versionId==='workspace-v1'&&b.target.revision===0);
+  }
   const selected=new Set<string>();
   for(const pic of b.images) {
     requireValue(fields(pic,['source','assetId','jpeg'])&&(pic.source==='image'?text(pic.assetId,140)&&!!pic.assetId:pic.source==='canvas'&&pic.assetId===undefined));
@@ -197,16 +202,21 @@ export function installWorkshopAgents(app:Express,d:Deps,connect:Connect=(agent,
     requireValue(status.connected&&status.compatible&&!!stamp,unavailable,409);
     requireValue(status.billing!=='unknown','Pricing is unavailable for this account or model. Sending is paused.',409);
     requireValue(!b.images.length||status.images,'This assistant accepts text only. Remove the pictures or choose another assistant.');
-    const {v,sent,references}=target(await d.read(s.projectId),b);
+    // Workspace conversations have their own private thread. They never
+    // create a design, attach project files or acquire a project write lease.
+    const work=b.workspace;
+    const resolved=work?undefined:target(await d.read(s.projectId),b);
+    const v=resolved?.v;
     const review:AgentReview={
-      id:randomUUID(),projectId:s.projectId,itemId:b.target.itemId,versionId:v.id,number:v.number,
+      id:randomUUID(),projectId:s.projectId,itemId:b.target.itemId,versionId:b.target.versionId,number:v?.number??0,
+      ...(work&&{workspace:work}),
       revision:b.target.revision,mode:b.mode,status,prompt:b.prompt.trim(),summary:b.summary.trim(),
-      ...(references?{references}:{}),
-      note:b.note?v.note:'',sent,expiresAt:Date.now()+5*60_000,reserved:reserved(),
+      ...(resolved?.references?{references:resolved.references}:{}),
+      note:b.note?v.note:'',sent:resolved?.sent??[],expiresAt:Date.now()+5*60_000,reserved:reserved(),
     };
     review.credits=estimateAgentCredits(review,b.language);
     if(plans.size>=8)plans.delete(plans.keys().next().value);
-    plans.set(review.id,{key:s.key,review,stamp,brief:b,original:signature(v)});
+    plans.set(review.id,{key:s.key,review,stamp,brief:b,original:v?signature(v):''});
     const expiry=setTimeout(()=>plans.delete(review.id),5*60_000);
     expiry.unref();
     return review;
@@ -226,7 +236,7 @@ export function installWorkshopAgents(app:Express,d:Deps,connect:Connect=(agent,
       if(controller.signal.aborted)throw Error(stopped);
       job.usage=usage;
       if(model) job.model=model;
-      job.reply=parseAgentReply(text,review.mode,job.source);
+      job.reply=review.workspace?parseWorkspaceReply(text,review.workspace.commands):parseAgentReply(text,review.mode,job.source);
       job.state='done';
       verified.add(cli.stamp);
     } catch(e:any) {
@@ -260,13 +270,14 @@ export function installWorkshopAgents(app:Express,d:Deps,connect:Connect=(agent,
         cli.status.destination===review.status.destination&&cli.status.globalInstructions===review.status.globalInstructions&&
         (!brief.images.length||cli.status.images)&&
         (await scope(s.projectId)).key===s.key,stale,409);
-      const {v}=target(await d.read(s.projectId),brief);
-      requireValue(plans.get(id)===plan&&review.expiresAt>Date.now()&&signature(v)===plan.original,stale,409);
+      const v=brief.workspace?undefined:target(await d.read(s.projectId),brief).v;
+      requireValue(plans.get(id)===plan&&review.expiresAt>Date.now()&&(!v||signature(v)===plan.original),stale,409);
       requireValue(!shuttingDown&&active.size<5,'Other assistant requests are running. Try again shortly.',409);
       if(review.credits!==undefined)requireValue(Number.isFinite(budget) && Math.round((review.credits+reserved())*1000)/1000<=budget,
         'The credit limit must cover this request and pending work.',409);
       const job:AgentJob={
-        id,projectId:s.projectId,itemId:review.itemId,versionId:v.id,number:v.number,revision:review.revision,
+        id,projectId:s.projectId,itemId:review.itemId,versionId:review.versionId,number:review.number,revision:review.revision,
+        ...(review.workspace&&{workspace:review.workspace}),
         agent:brief.agent,engine:brief.engine,model:review.status.model,mode:review.mode,prompt:review.prompt,
         ...(review.references?.length?{references:review.references}:{}),
         note:review.note,summary:review.summary,sent:review.sent,credits:review.credits,
@@ -283,7 +294,8 @@ export function installWorkshopAgents(app:Express,d:Deps,connect:Connect=(agent,
     });
   }));
   app.get(prefix+'/jobs',route(async(s,req)=>{
-    const {design,take}=req.query;
+    const {design,take,area}=req.query;
+    requireValue(area===undefined||(typeof area==='string'&&workspaceAreas.includes(area as AgentArea)&&!design));
     requireValue(design===undefined||typeof design==='string'&&design.length<=100);
     requireValue(take===undefined||typeof take==='string'&&/^[1-9]\d{0,6}$/.test(take));
     const limit=Number(take??50);
@@ -305,6 +317,8 @@ export function installWorkshopAgents(app:Express,d:Deps,connect:Connect=(agent,
       index.get(b).createdAt.localeCompare(index.get(a).createdAt)||b.localeCompare(a));
     let selected=0;
     const wanted=sorted.filter((id,i)=>{
+      if(area!==undefined)return index.get(id).itemId===threadId(area as AgentArea)&&++selected<=limit;
+      if(design&&index.get(id).itemId.startsWith('workspace/'))return false;
       const here=design&&index.get(id).itemId===design;
       if(here)selected++;
       return i<50||active.get(id)?.key===s.key||(here&&selected<=limit);
@@ -342,6 +356,7 @@ export function installWorkshopAgents(app:Express,d:Deps,connect:Connect=(agent,
 function publicFailure(e:any):string {
   const safe=[
     'The assistant returned an invalid proposal. Your drawing is unchanged.',
+    'The assistant returned an invalid action. Nothing was changed.',
     'The model could not complete the request. Check the connection, model and credits.',
     'Could not reach the local model. Check the server, model and image support.',
     'Sign in with this CLI on your Mac, then check again.',

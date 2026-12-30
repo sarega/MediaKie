@@ -51,13 +51,14 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version `3.0.1` · [Director preview and hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
+Current version `3.0.2` · [Director preview and hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
 
 ## What is included
 
 - [Library → Manage assets](docs/PROJECT_ASSET_MANAGER.md) to preview, copy, move and remove media across projects while protecting files used by Workshop, Layers and saved edits
 - [Workshop → Draft & Sketch](docs/virtual-production/v3/PHASE-01.md) for reference boards, editable sketches, approved crops and per-shot links
-- [Workshop → Draft & Sketch → Agent](docs/virtual-production/v3/PHASE-02.md) to switch between MediaKie Agent, Codex CLI and Claude Code CLI, review attachments and compare proposed drafts
+- [Agent window](docs/virtual-production/v3/AGENT-WINDOW.md) to use local commands, dictation, MediaKie Agent, Codex CLI or Claude Code CLI across workspaces
+- [Workshop → Draft & Sketch → Sketch A/B](docs/virtual-production/v3/PHASE-02.md) to review attachments and compare proposed drafts
 - [Story Board](docs/virtual-production/v3/PHASE-03.md) for alternate cuts, continuity and dialogue cues
 - [Camera Lab](docs/virtual-production/v3/PHASE-04.md) for reusable 3D sets, camera moves, editable animatics and updates to an individual shot
 - [Production](docs/virtual-production/v3/PHASE-05.md) for comparing guides and takes, handing off to Shooting and restoring a previous picture
@@ -138,6 +139,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 3.0.2 — 2026-12-30
+
+- Press **⌘ Shift K** on Mac or **Ctrl Shift K** on Windows to open the [Agent window](docs/virtual-production/v3/AGENT-WINDOW.md). Resize it, pin it or move it to another display. Its command list follows the active workspace and selection. Review model requests before sending and confirm proposed changes before applying them.
+- In **Camera Lab**, double-click a subject in Plan or press **C** to aim at it. Press **L** to lock or release it, pick a framing anchor and adjust the camera height. Resize or fold the side panel, keyframes and Animatic to fit your screen.
+- **Settings → Shortcuts** now has separate Video Editor, Camera Lab and Agent categories. Assign direct shortcuts to MediaKie Agent, Codex CLI or Claude Code CLI. Existing editor bindings are preserved.
 
 ### 3.0.1 — 2026-12-30
 

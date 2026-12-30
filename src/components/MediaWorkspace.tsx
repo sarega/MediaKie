@@ -1,3 +1,4 @@
+import {useAgentTools,appendText} from './agent/agentBridge';
 import {ui,uiDate} from '../i18n';
 import {MusicScoreResult} from './MusicScoreResult';
 import {VoiceModelSelect} from './VoiceControls';
@@ -677,6 +678,15 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const canSubmit = !draftError && modelEnabled && reviewedReady && pixverse7Ready && wan30InputReady && initializedModelRef.current===selectedModel.category+':'+selectedModel.id+':'+(policy==='manual'?provider:'auto')+':'+workflow && !retiredVeo && Boolean(estimate && (prompt.trim() || fileData || selectedModel.allowsPromptlessGeneration));
   const inputJson = JSON.stringify({ prompt, ...previewJsonValue(generationParams) }, null, 2);
   
+  useAgentTools(visible?{
+    label:selectedModel.name,summary:[selectedModel.name,prompt].filter(Boolean).join('\n'),
+    revision:[selectedModel.id,workflow,prompt],
+    actions:{showModels:onOpenModelPane,...(isSeed3d(selectedModel.id)||isDec28Transcription(selectedModel.id)?{}:{
+      [isDec28Tts(selectedModel.id)?'appendSpeech':'appendPrompt']:value=>{
+        setMobilePanel('create');setShowControls(true);setPrompt(appendText(prompt,value));
+      },
+    })},
+  }:undefined);
   const renderOutput = () => {
     if (isActiveLogGenerating) {
       return (

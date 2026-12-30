@@ -1,3 +1,4 @@
+import {useAgentTools} from './agent/agentBridge';
 import {ui,uiDate} from '../i18n';
 import {LibraryFeedback} from '../ui/LibraryFeedback';
 import {notifyLibraryChanged, useLibraryRevision} from '../lib/libraryEvents';
@@ -390,6 +391,15 @@ export function SharedLibraryPicker({
       .filter(Boolean)
       .join(' · ');
 
+  useAgentTools(inline?{
+    blocked:busy,revision:[data,selected,query],priority:2,label:ui('Shared Library'),
+    summary:ui('{0} assets · {1} selected',matches.length,selected.length),
+    actions:{
+      search:value=>setQuery(String(value)),
+      ...(query&&{clearSearch:()=>setQuery('')}),
+      ...(selected.length>0&&{clearSelection:()=>setSelected([])}),
+    },
+  }:undefined);
   const content = (
     <div
       className={`space-y-4 rounded-2xl transition-colors ${

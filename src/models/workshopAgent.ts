@@ -1,5 +1,6 @@
-// The agent is allowed to return drawing operations and a message only.
-// It has no access to the Studio mutation API, the approval path or the timeline.
+// Providers can return sketches, advice or a reviewed workspace suggestion.
+// They never receive an executable callback or direct access to the Studio.
+import type {AgentAction, WorkspaceBrief} from './agentActions';
 import type {SourceGrant,SentSource} from './workshopSources';
 import { createLocalId } from '../lib/localId';
 import {
@@ -38,6 +39,7 @@ export type AgentStatus = {
 };
 export type AgentImage = { source: 'canvas' | 'image'; assetId?: string; jpeg: string };
 export type AgentBrief = {
+  workspace?:WorkspaceBrief;
   references?:SourceGrant[];
   target: { itemId: string; versionId: string; revision: number };
   agent: Assistant;
@@ -51,6 +53,7 @@ export type AgentBrief = {
   language: 'en' | 'th';
 };
 export type AgentReview = {
+  workspace?:WorkspaceBrief;
   references?:SentSource[];
   id: string;
   projectId: string;
@@ -75,8 +78,9 @@ export type SketchOption = {
   moon: DesignVersion['moon'] | null;
   lines: DesignStroke[];
 };
-export type AgentReply = { answer: string; drafts: SketchOption[]; partial?: boolean };
+export type AgentReply = { action?:AgentAction; answer: string; drafts: SketchOption[]; partial?: boolean };
 export type AgentJob = {
+  workspace?:WorkspaceBrief;
   references?:SentSource[];
   id: string;
   projectId: string;

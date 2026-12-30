@@ -1,6 +1,8 @@
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
+import {AgentWindow} from './components/agent/AgentWindow';
+import {agentWindowId} from './components/agent/agentBridge';
 import {restoreDesktopLanguage} from './i18n';
 import './index.css';
 
@@ -9,10 +11,11 @@ if (localStorage.getItem('kie_theme') === 'light') {
 }
 
 async function start() {
-  await restoreDesktopLanguage();
+  const agent=agentWindowId();
+  if(!agent)await restoreDesktopLanguage();
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      <App />
+      {agent?<AgentWindow id={agent}/>:<App />}
     </StrictMode>,
   );
 }

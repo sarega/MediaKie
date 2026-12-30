@@ -1,3 +1,4 @@
+import {useAgentTools} from './agent/agentBridge';
 import {ui,uiDate} from '../i18n';
 import React,{useEffect,useRef,useState} from 'react';
 import {LayoutGrid,List,Search,Folder,FolderSync,MoreHorizontal,Upload,Download,ShieldCheck,AlertTriangle,Archive as ArchiveIcon} from 'lucide-react';
@@ -144,6 +145,11 @@ export function ProjectManager(p:Props){
     if(sort==='oldest')return a.updatedAt.localeCompare(b.updatedAt);
     if(sort==='created')return b.createdAt.localeCompare(a.createdAt);
     return b.updatedAt.localeCompare(a.updatedAt);
+  });
+  useAgentTools({
+    blocked:!!busy,revision:[p.projects,query],
+    label:ui('{0} projects',visible.length),
+    actions:{searchProjects:value=>setQuery(String(value)),...(query&&{clearSearch:()=>setQuery('')})},
   });
   return <section className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3">

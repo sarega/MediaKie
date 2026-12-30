@@ -18,7 +18,8 @@ import {
   Package,
 } from 'lucide-react';
 import { cameraChannels, channelLocked, moveNames } from '../../models/cameraMotion';
-import { cameraAt, sizes } from './camera';
+import { cameraAt, focusPoint, sizes } from './camera';
+import { aimIndex } from './cameraAim';
 import { ACTOR, MAIN_PROP, POSTER } from './cameraPicking';
 import {
   clamp,
@@ -171,6 +172,7 @@ export function CameraControls({
   pick,
   changeMode,
   cue,
+  framingControls,
 }) {
   const [move, setMove] = useState('panRight');
   const a = k.start,
@@ -250,14 +252,15 @@ export function CameraControls({
           {points.length} {ui('keys')}
         </small>
       </div>
+      {framingControls}
       <div className="bar">
         <Compass size={16} />
         <b>{ui('Camera head')}</b>
         <span className="grow" />
-        <small>{ui('Drag the image to aim')}</small>
+        <small>{k.aimLock ? ui('Locked') : ui('Drag the image to aim')}</small>
       </div>
-      {input('pan')}
-      {input('tilt')}
+      {k.aimLock ? <p className="hint">{ui('Unlock the target to adjust Pan and Tilt.')}</p>
+        : <>{input('pan')}{input('tilt')}</>}
       {input('roll')}
       <div className="bar">
         <b>{ui('Move preset')}</b>
@@ -289,7 +292,7 @@ export function CameraControls({
         onChange={changeMode}
       />
       <Select
-        label={ui('Aim at')}
+        label={k.aimLock ? ui('Orbit pivot') : ui('Aim at')}
         value={k.subject === 'moving' ? 'moving:' + targetIndex(s,k) : k.subject}
         items={targets}
         onChange={(value) => {
@@ -593,6 +596,7 @@ export function Props({
             shots: s.shots.map((k) => ({
               ...k,
               subject: k.subject === 'sign' ? 'prop' : k.subject,
+              ...(v !== 'cinema' && k.aimLock?.subject === 'sign' && { aimLock: undefined }),
               ...(k.keys && {
                 keys: k.keys.map(({ frame, key }) => ({
                   frame,
@@ -620,13 +624,19 @@ export function Plan({
   patch,
   focusStep,
   dragCam,
+  aimAt,
+  framingControls,
   local,
 }) {
   const drag = useRef(null),
+    released = useRef(null),
     svg = useRef();
   const p = s.prop,
     u = frame / (startAt(s) - 1);
   const cam = cameraAt(s, k, clamp((frame - startAt(s, i)) / (frames(k) - 1), 0, 1));
+  const lockedIndex = k.aimLock && aimIndex(s, k.aimLock);
+  const aimHint = k.aimLock ? ui('Double-click an object or press Enter to change the lock for this shot.')
+    : ui('Double-click an object or press Enter to aim at this frame.');
   const [frozen, freeze] = useState(null);
   const { fit, path, stops } = useMemo(() => {
     // Include motion behind the subject and across a cut. A fixed transform
@@ -636,8 +646,13 @@ export function Plan({
       .sort((a, b) => a - b)
       .map((t) => cameraAt(s, k, t).at);
     const stops = times.map((t) => cameraAt(s, k, t).at);
-    const xs = [-5, 5, ...path.map((v) => v[0])],
-      zs = [0, 10, ...path.map((v) => v[2])];
+    const xs = [-5, 5, s.ax, p.x, ...path.map((v) => v[0])],
+      zs = [0, 10, s.az, p.z, ...path.map((v) => v[2])];
+    if (s.set === 'cinema') {
+      const [x, , z] = focusPoint(s, 'sign');
+      xs.push(x - 1, x + 1);
+      zs.push(z);
+    }
     for (const b of s.extras) {
       const pad = Math.hypot(b.w, b.shape === 0 || b.shape === 4 ? b.d : 0) / 2;
       xs.push(b.x - pad, b.x + pad, b.x + b.dx - pad, b.x + b.dx + pad);
@@ -659,6 +674,7 @@ export function Plan({
   const pos = (a) => grid(a[0], a[2]),
     ang = Math.atan2(cam.forward[0], cam.forward[2]),
     [xx, zz] = pos(cam.at);
+  const lockedPoint = cam.lockPoint && pos(cam.lockPoint);
   const end = (a) => [xx + Math.sin(a) * sc * cam.d * 1.16, zz + Math.cos(a) * sc * cam.d * 1.16];
   const corner = (cam.hfov * Math.PI) / 360;
   function coord(e) {
@@ -667,42 +683,78 @@ export function Plan({
   }
   function begin(e, index) {
     if (e.button !== 0 || drag.current) return;
-    e.preventDefault();
-    svg.current.setPointerCapture(e.pointerId);
+    // Capture on the object itself. Capturing on the outer SVG reroutes both
+    // clicks there and the object never receives its native double-click.
+    if (e.isTrusted) e.currentTarget.setPointerCapture(e.pointerId);
     freeze(fit);
-    const point = coord(e);
-    drag.current = { id: e.pointerId, index, point, offset: [cam.at[0] - point[0], cam.at[2] - point[1]] };
-    if (index !== -3) choose(index);
+    const origin = index === null ? [cam.at[0], cam.at[2]] : index === ACTOR ? [s.ax, s.az] :
+      index === POSTER ? [s.px, 0] : index === MAIN_PROP ? [p.x, p.z] : [s.extras[index].x, s.extras[index].z];
+    drag.current = { id: e.pointerId, index, origin, point: coord(e), x: e.clientX, y: e.clientY, moved: false };
+    if (index !== null) choose(index);
   }
   function move(e) {
-    if (!drag.current || e.pointerId !== drag.current.id) return;
-    const { index, point } = drag.current,
-      here = coord(e),
-      dx = here[0] - point[0],
-      dz = here[1] - point[1];
-    drag.current.point = here;
-    if (index === -3) {
-      dragCam(here.map((n, j) => n + drag.current.offset[j]));
-      return;
-    }
-    if (index === -1) setMain({ x: round(clamp(p.x + dx, -2.4, 2.4)), z: round(clamp(p.z + dz, 1.15, 3.9)) });
-    else if (index === -2)
-      patch({ ax: round(clamp(s.ax + dx, -2.7, 2.7)), az: round(clamp(s.az + dz, 1, 3.92)) });
-    else
-      editExtra(index, {
-        x: round(clamp(s.extras[index].x + dx, -10, 10)),
-        z: round(clamp(s.extras[index].z + dz, -5, 14)),
-      });
+    const g = drag.current;
+    if (!g || e.pointerId !== g.id) return;
+    if (!g.moved && Math.hypot(e.clientX - g.x, e.clientY - g.y) < 4) return;
+    g.moved = true;
+    const [x, z] = coord(e).map((n, j) => g.origin[j] + n - g.point[j]);
+    if (g.index === null) dragCam([x, z]);
+    else if (g.index === POSTER) patch({ px: round(clamp(x, -5, 5)) });
+    else if (g.index === ACTOR) patch({ ax: round(clamp(x, -2.7, 2.7)), az: round(clamp(z, 1, 3.92)) });
+    else if (g.index === MAIN_PROP) setMain({ x: round(clamp(x, -2.4, 2.4)), z: round(clamp(z, 1.15, 3.9)) });
+    else editExtra(g.index, { x: round(clamp(x, -10, 10)), z: round(clamp(z, -5, 14)) });
+  }
+  function finish(e) {
+    const g = drag.current;
+    if (!g || e.pointerId !== g.id) return;
+    drag.current = null;
+    freeze(null);
+    const prev = released.current;
+    const moved = e.type !== 'pointerup' || g.moved || Math.hypot(e.clientX - g.x, e.clientY - g.y) >= 4;
+    const touch = e.pointerType === 'touch';
+    const doubleTap = touch && !moved && g.index !== null && prev?.touch && !prev.moved &&
+      prev.index === g.index && e.timeStamp - prev.time < 350 && Math.hypot(g.x - prev.x, g.y - prev.y) < 18;
+    released.current = {
+      index: g.index, x: g.x, y: g.y, time: e.timeStamp, moved, touch: touch && !doubleTap,
+      // Either press of a native double-click may have been a drag. Touch
+      // browsers may also synthesize a mouse double-click after the second tap.
+      skipDouble: moved || prev?.moved || doubleTap,
+    };
+    if (doubleTap) aimAt(g.index);
+  }
+  function handle(index) {
+    return {
+      className: 'handle', role: 'button', tabIndex: 0, 'data-plan-index': index,
+      'aria-label': index < 0 ? objectLabel(s, index) : objectName(s.extras[index], index),
+      'aria-pressed': selection === index, 'aria-keyshortcuts': 'Enter Space',
+      'aria-description': aimHint, 'data-plan-locked': lockedIndex === index,
+      onPointerDown: e => begin(e, index),
+      onClick: () => choose(index),
+      onDoubleClick: e => {
+        const last = released.current;
+        if (e.button !== 0 || drag.current ||
+          (last?.index === index && last.skipDouble && e.timeStamp - last.time < 500)) return;
+        aimAt(index);
+      },
+      onKeyDown: e => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        if (e.repeat) return;
+        if (e.key === 'Enter') aimAt(index);
+        else choose(index);
+      },
+    };
   }
   return (
     <>
-      <SetLibrary compact add={addPreset} full={s.extras.length>=48} presets={presets} setPresets={setPresets}/>
+      {framingControls}
       <div className="bar">
         <MapPin size={16} />
         <b>{ui('Floor plan · Top view')}</b>
         <span className="grow" />
         <span className="rev">{ui('1 square = 1 m')}</span>
       </div>
+      <p className="hint">{aimHint}</p>
       <svg
         ref={svg}
         className="floor"
@@ -713,12 +765,9 @@ export function Plan({
         }}
         viewBox="0 0 354 366"
         onPointerMove={move}
-        onLostPointerCapture={(e) => {
-          if (drag.current?.id === e.pointerId) {
-            drag.current = null;
-            freeze(null);
-          }
-        }}
+        onPointerUp={finish}
+        onPointerCancel={finish}
+        onLostPointerCapture={finish}
         aria-label={ui('Drag objects on the plan')}
       >
         <defs>
@@ -759,10 +808,10 @@ export function Plan({
           const at = grid(b.x + u * b.dx, b.z + u * b.dz),
             rect = b.shape === 0 || b.shape === 4;
           return (
-            <g key={b.id??j} className="handle" role="button" tabIndex={0} aria-label={objectName(b,j)} aria-pressed={selection===j}
-              onKeyDown={e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();choose(j);}}} onPointerDown={(e) => begin(e, j)}>
+            <g key={b.id??j} {...handle(j)}>
               {(b.dx !== 0 || b.dz !== 0) && (!b.group || j === 0) && (
                 <line
+                  pointerEvents="none"
                   x1={grid(b.x, b.z)[0]}
                   y1={grid(b.x, b.z)[1]}
                   x2={grid(b.x + b.dx, b.z + b.dz)[0]}
@@ -779,7 +828,8 @@ export function Plan({
                 height={Math.max(6, (rect ? b.d : b.w) * sc)}
                 rx={rect ? 1 : 15}
                 fill={'#' + b.color.toString(16).padStart(6, '0')}
-                stroke={selection === j ? '#fff' : '#25363a'}
+                stroke={selection === j ? '#fff' : lockedIndex === j ? '#ffcf68' : '#25363a'}
+                strokeWidth={lockedIndex === j ? 2 : 1}
               />
               {s.planLabels!==false&&b.name&&<text x={clamp(at[0],40,314)} y={clamp(at[1]-b.d*sc*.5-6,14,352)}
                 stroke="#101820" strokeWidth="3" paintOrder="stroke" textAnchor="middle" fill="#e5f6ff" fontSize="12">{b.name.slice(0,22)}</text>}
@@ -787,31 +837,37 @@ export function Plan({
           );
         })}
         {[
-          [p.x, p.z, -1, ui('Prop'), '#e07d56'],
-          [s.ax, s.az, -2, s.actor.slice(0, 12), '#ffc36c'],
+          [p.x, p.z, MAIN_PROP, ui('Prop'), '#e07d56'],
+          [s.ax, s.az, ACTOR, s.actor.slice(0, 12), '#ffc36c'],
+          ...(s.set === 'cinema' ? [[s.px, focusPoint(s,'sign')[2], POSTER, ui('Poster'), '#7fa7ee']] : []),
         ].map(([x, z, j, name, c]) => (
           <g
             key={j}
             transform={'translate(' + grid(x, z).join(' ') + ')'}
-            className="handle"
-            onPointerDown={(e) => begin(e, j)}
+            {...handle(j)}
           >
             <rect
-              x="-10"
-              y="-9"
-              width="20"
-              height="18"
+              x={j === POSTER ? -14 : -11}
+              y={j === POSTER ? -7 : -10}
+              width={j === POSTER ? 28 : 22}
+              height={j === POSTER ? 14 : 20}
               fill={c}
-              rx={j === -1 ? 2 : 12}
-              stroke={selection === j ? 'white' : '#283235'}
+              rx={j === ACTOR ? 12 : 2}
+              stroke={selection === j ? 'white' : lockedIndex === j ? '#ffcf68' : '#283235'}
+              strokeWidth={lockedIndex === j ? 2 : 1}
             />
-            <text y="-14">{name}</text>
+            <text y={j === POSTER ? 4 : -14}>{name}</text>
           </g>
         ))}
+        {lockedPoint && <g pointerEvents="none" aria-hidden="true">
+          <line data-testid="plan-lock-line" x1={xx} y1={zz} x2={lockedPoint[0]} y2={lockedPoint[1]}
+            stroke="#ffcf68" strokeWidth="2" strokeDasharray="6 3"/>
+          <circle cx={lockedPoint[0]} cy={lockedPoint[1]} r="15" fill="none" stroke="#ffcf68" strokeWidth="2"/>
+        </g>}
         <g
           className="handle"
           data-testid="plan-camera"
-          onPointerDown={(e) => begin(e, -3)}
+          onPointerDown={(e) => begin(e, null)}
           transform={'translate(' + xx + ',' + zz + ')'}
         >
           <circle r="11" fill="#8ae6b6" />
@@ -823,6 +879,7 @@ export function Plan({
           </text>
         </g>
       </svg>
+      <SetLibrary compact add={addPreset} full={s.extras.length>=48} presets={presets} setPresets={setPresets}/>
       <SetLabels s={s} studio={studio} patch={patch}/>
       <p className="hint">
         {ui('Drag the green camera to edit a free key at F')}

@@ -1,0 +1,243 @@
+import React,{createContext,useContext,useEffect,useLayoutEffect,useRef,useState} from 'react';
+import { Bot, ArrowUpRight, X } from 'lucide-react';
+import {ui,useLanguage,type Language} from '../../i18n';
+import {agentCatalog, type AgentCommand} from '../../models/workspaceShortcuts';
+import {shortcutHint} from '../../models/shortcutCatalog';
+import {useShortcutProfiles} from '../useEditorShortcuts';
+import {isDestination,validAction,type AgentArea,type AgentAction,type CommandId,type WorkspaceBrief} from '../../models/agentActions';
+
+type Value=string|number;
+export function appendText(previous:string,value:Value){
+  return previous?previous+(previous.endsWith('\n')?'':'\n')+String(value).trim():String(value).trim();
+}
+export function adjacent(items:{id:string}[],id:string|undefined,select:(id:string)=>void):Actions {
+  const i=items.findIndex(item=>item.id===id);
+  return {
+    ...(i>0&&{selectPrevious:()=>select(items[i-1].id)}),
+    ...(i+1<items.length&&{selectNext:()=>select(items[i+1].id)}),
+  };
+}
+export type Actions=Partial<Record<CommandId,(value?:Value)=>void>>;
+export type AgentTools={
+  area?:AgentArea;
+  label?:string;
+  summary?:string;
+  actions:Actions;
+  // Object identity stays on this side of the window. Edit/playhead changes
+  // invalidate an old proposal even if the displayed label remains the same.
+  revision?:readonly unknown[];
+  priority?:number;
+  blocked?:boolean;
+};
+type RootTools=AgentTools&{area:AgentArea;projectId:string;projectName:string;language:Language};
+export type AgentSnapshot=WorkspaceBrief&{
+  revision:number;pageRevision:number;projectId:string;projectName:string;label:string;summary:string;language:Language;blocked:boolean;
+};
+// Switching pages does not depend on the active frame. Loading controls,
+// playback and autosaves must not invalidate a reviewed navigation request.
+export function actionRevision(state:AgentSnapshot,id:CommandId){
+  return isDestination(id)||id==='settings'||id==='shortcuts'||id==='showActivity'?state.pageRevision:state.revision;
+}
+type Request={type:'apply';token:string;revision:number;projectId:string;action:AgentAction};
+export type AgentMessage={type:'ready'|'bye'|'closed'|'ping'}|Request|
+  {type:'state';state:AgentSnapshot;choose?:AgentCommand}|{type:'result';token:string;ok:boolean;error?:string};
+export const channelName=(id:string)=>'kai-agent-window-'+id;
+export const agentWindowId=()=>/^#agent\/([a-f0-9]{32})$/.exec(location.hash)?.[1];
+export const nativeShell=()=> (window as any).__MEDIAKIE_DESKTOP__ && (window as any).__TAURI_INTERNALS__?.invoke;
+function modal(){
+  return Array.from(document.querySelectorAll('dialog[open],[aria-modal=true],[data-agent-block]'))
+    .some(el=>el.getClientRects().length && !el.closest('[hidden]'));
+}
+function newId(){
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
+}
+
+export function createWorkspaceHost(){
+  let root:RootTools;
+  const providers=new Map<symbol,AgentTools>();
+  let revision=0,pageRevision=0;
+  let page='';
+  let last:unknown[]=[];
+  let previous='';
+  let timer:number;
+  let channel:BroadcastChannel|undefined;
+  let linked=false;
+  let observer:MutationObserver|undefined;
+  function link(active:boolean){
+    if(linked===active)return;
+    linked=active;
+    if(!active){
+      observer?.disconnect();
+      observer=undefined;
+    }else if(typeof MutationObserver!=='undefined'){
+      // Dialogs can be opened by a nested tool without updating React's
+      // workspace state. Avoid observing the editor while the window is shut.
+      observer=new MutationObserver(changed);
+      observer.observe(document.body,{subtree:true,childList:true,attributes:true,
+        attributeFilter:['open','aria-modal','hidden','data-agent-block']});
+    }
+  }
+  let pending:AgentCommand|undefined;
+  let peer:Window|null=null;
+  let timeout:number;
+  let opening=false;
+  let report:(msg:string)=>void=()=>{};
+  let id='';
+  const send=(msg:AgentMessage)=>channel?.postMessage(msg);
+
+  function read(){
+    const layers=Array.from(providers.values()).sort((a,b)=>(a.priority??1)-(b.priority??1));
+    let {area,label,summary,projectId,projectName,language}=root;
+    const refs:unknown[]=[...(root.revision??[])];
+    let blocked=!!root.blocked;
+    const actions:Actions={...root.actions};
+    for(const item of layers){
+      Object.assign(actions,item.actions);
+      if(item.area)area=item.area;
+      if(item.label!=null)label=item.label;
+      if(item.summary!=null)summary=item.summary;
+      if(item.blocked)blocked=true;
+      refs.push(...(item.revision??[]));
+    }
+    blocked=blocked||modal();
+    const commands=Object.keys(actions).filter(key=>typeof actions[key]==='function') as CommandId[];
+    const model={projectId,projectName,language,area,label:label||'',summary:summary?.slice(0,2000)||'',commands,blocked};
+    const pageKey=JSON.stringify([root.area,projectId,area,blocked]);
+    if(pageKey!==page){page=pageKey;pageRevision++;}
+    const text=JSON.stringify(model);
+    if(text!==previous||refs.length!==last.length||refs.some((v,i)=>!Object.is(v,last[i]))){
+      revision++;last=refs;previous=text;
+    }
+    return {state:{...model,revision,pageRevision},actions};
+  }
+  let posted=-1;
+  function publish(force=false){
+    if(!linked||!root)return;
+    const {state}=read();
+    if(force||pending||posted!==state.revision){
+      posted=state.revision;
+      send({type:'state',state,choose:pending});pending=undefined;
+    }
+  }
+  function changed(){
+    if(!linked||timer)return;
+    timer=window.setTimeout(()=>{timer=0;publish();},65);
+  }
+  function receive({data}:MessageEvent<AgentMessage>){
+    if(!data||!root)return;
+    if(data.type==='ready'||data.type==='ping'){
+      link(true);window.clearTimeout(timeout);report('');publish(true);return;
+    }
+    if(data.type==='closed'){link(false);return;}
+    if(data.type!=='apply')return;
+    const {state,actions}=read();
+    const {action,token}=data;
+    if(!linked||state.blocked||data.projectId!==state.projectId||!validAction(action,state.commands)||
+      data.revision!==actionRevision(state,action.id)){
+      send({type:'result',token,ok:false,error:ui('The workspace changed. Review the command again.')});
+      publish(true);return;
+    }
+    // Consume before calling. Duplicate or delayed messages cannot apply twice.
+    revision++;pageRevision++;
+    try{
+      actions[action.id](action.value);
+      send({type:'result',token,ok:true});
+    }catch{
+      send({type:'result',token,ok:false,error:ui('This command is not available here right now.')});
+    }
+    changed();
+  }
+  async function open(command:AgentCommand='toggle'){
+    if(opening)return;
+    opening=true;
+    try {
+      if(!channel){
+        id=newId();
+        channel=new BroadcastChannel(channelName(id));
+        channel.onmessage=receive;
+      }
+      pending=command;report('');
+      const invoke=nativeShell();
+      if(invoke){
+        const created=await invoke('open_agent_window',{channel:id});
+        if(!created&&pending){link(true);publish(true);}
+      }else if(peer&&!peer.closed){
+        peer.focus();link(true);publish(true);
+      }else{
+        const url=new URL('/',location.href);
+        url.hash='agent/'+id;
+        peer=window.open(url.href,'kai_agent_'+id,'popup=yes,width=430,height=750,resizable=yes,scrollbars=yes');
+        if(!peer)throw Error('popup');
+      }
+      window.clearTimeout(timeout);
+      if(pending)timeout=window.setTimeout(()=>{if(pending)report(ui('The Agent window did not connect. Close it and try again.'));},12000);
+    }catch{report(ui('Could not open the Agent window. Allow pop-ups for this app and try again.'));}
+    finally{opening=false;}
+  }
+  function destroy(){
+    send({type:'bye'});channel?.close();channel=undefined;link(false);posted=-1;
+    window.clearTimeout(timer);timer=0;window.clearTimeout(timeout);
+  }
+  return {
+    open, destroy, changed,
+    setRoot(next:RootTools,notify:(msg:string)=>void){root=next;report=notify;changed();},
+    set(token:symbol,tools?:AgentTools){if(tools)providers.set(token,tools);else providers.delete(token);changed();},
+    area:()=>Array.from(providers.values()).sort((a,b)=>(b.priority??1)-(a.priority??1)).find(p=>p.area)?.area??root?.area,
+  };
+}
+
+type Host=ReturnType<typeof createWorkspaceHost>;
+export const AgentContext=createContext<Host|null>(null);
+export function useAgentTools(tools:AgentTools|undefined){
+  const host=useContext(AgentContext);
+  const slot=useRef<symbol>(null);
+  if(!slot.current)slot.current=Symbol();
+  useLayoutEffect(()=>{host?.set(slot.current,tools);});
+  useLayoutEffect(()=>()=>host?.set(slot.current),[host]);
+}
+// Install the same bindings in both top-level windows. An already focused
+// Agent must also accept a shortcut that switches to another assistant.
+export function useAgentShortcut(activate:(action:AgentCommand)=>void){
+  const {agent:keys}=useShortcutProfiles();
+  const callback=useRef(activate);
+  useLayoutEffect(()=>{callback.current=activate;});
+  useEffect(()=>{
+    function handle(e:KeyboardEvent){
+      if(e.defaultPrevented||e.repeat||e.isComposing||e.keyCode===229)return;
+      const action=agentCatalog.match(e,keys);
+      if(!action||modal())return;
+      const target=e.target instanceof Element?e.target:document.activeElement;
+      // Preserve native text navigation, editing, selection and paste. Let
+      // explicit Cmd/Ctrl+Shift letter bindings work mid-sentence.
+      if(target?.closest('input:not([type=range]),textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox],[role=combobox]')&&
+         !(e.shiftKey&&(e.ctrlKey||e.metaKey)&&!e.altKey&&/^Key[A-Z]$/.test(e.code)&&!/^Key[ACSVXYZ]$/.test(e.code)))return;
+      e.preventDefault();e.stopPropagation();
+      callback.current(action);
+    }
+    window.addEventListener('keydown',handle,true);
+    return ()=>window.removeEventListener('keydown',handle,true);
+  },[keys]);
+  return keys;
+}
+export function useAgentHost(options:Omit<RootTools,'language'>){
+  const language=useLanguage();
+  const [host]=useState(createWorkspaceHost);
+  const [error,report]=useState('');
+  const keys=useAgentShortcut(action=>void host.open(action));
+  useLayoutEffect(()=>host.setRoot({...options,language},report));
+  useEffect(()=>{
+    window.addEventListener('pagehide',host.destroy);
+    return ()=>{window.removeEventListener('pagehide',host.destroy);host.destroy();};
+  },[host]);
+  return {host,keys,error:error&&<div role="alert" className="agent-window-error">
+    {error}<button type="button" aria-label={ui('Dismiss')} onClick={()=>report('')}><X size={16}/></button>
+  </div>};
+}
+export function AgentButton({className}:{className?:string}){
+  const host=useContext(AgentContext);
+  const {agent:keys}=useShortcutProfiles();
+  if(!host)return null;
+  return <button type="button" data-testid="open-agent-window" className={'agent-trigger '+(className||'')}
+    aria-label={ui('Open Agent window')} {...shortcutHint(keys.toggle,ui('Open Agent window'))}
+    onClick={()=>void host.open()}><Bot size={16}/><span>{ui('Agent')}<ArrowUpRight size={12}/></span></button>;
+}

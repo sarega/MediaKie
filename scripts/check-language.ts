@@ -13,6 +13,8 @@ import {
 import th from '../src/i18n/th.json';
 import { cameraCurves, modes, passes } from '../src/models/cameraLab';
 import { cameraChannels, moveNames } from '../src/models/cameraMotion';
+import {agentGroups,cameraGroups,shortcutTitles,fixedCameraKeys} from '../src/models/workspaceShortcuts';
+import {commandNames,workspaceAreas} from '../src/models/agentActions';
 import { shortcutGroups } from '../src/models/editorShortcuts';
 import { MODEL_REGISTRY } from '../src/models/registry';
 import { WORKFLOWS } from '../src/models/workflows';
@@ -120,7 +122,11 @@ for (const item of [cameraCurves, modes, passes, moveNames, laneNames])
 for (const list of [presets, compareModes, referenceRoles, linkRoles, departments, contextKeys, ASSET_ROLES])
   list.forEach(requireLabel);
 for (const { label } of Object.values(soundModels)) requireLabel(label);
-for (const group of shortcutGroups) {
+Object.values(commandNames).forEach(requireLabel);
+Object.values(shortcutTitles).forEach(requireLabel);
+workspaceAreas.forEach(requireLabel);
+for(const [label] of fixedCameraKeys)requireLabel(label);
+for (const group of [...shortcutGroups,...cameraGroups,...agentGroups]) {
   requireLabel(group.label);
   for (const [, label] of group.commands) requireLabel(label);
 }

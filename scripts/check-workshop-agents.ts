@@ -107,9 +107,10 @@ app.use((req,res,next)=>{
   res.locals.browserAccess=!!req.get('Test-Browser');
   next();
 });
+let libraryReads=0;
 installWorkshopAgents(app,{
   desktop:true,dataDir:root,projectId:id=>['a','b'].includes(String(id))?String(id):'',
-  projectDir,read:async()=>structuredClone(library),lock,
+  projectDir,read:async()=>{libraryReads++;return structuredClone(library);},lock,
 },async(agent,engine)=>agent==='mediakie'?mediaConnection(engine,root,mockFetch):fakeCli(agent));
 const server=app.listen(0,'127.0.0.1');
 await once(server,'listening');
@@ -321,6 +322,53 @@ try {
   assert.equal(recent.filter((r:AgentJob)=>r.itemId===item.id).length,5);
   assert.ok((await api('jobs?design='+item.id+'&take=20')).some((r:AgentJob)=>r.id===completed.id));
   await api('jobs?design='+item.id+'&take=-2',undefined,400);
+  // A workspace request carries no implicit design, notes, files or grant.
+  const beforeReads=libraryReads;
+  const camera:AgentBrief={
+    ...brief,target:{itemId:'workspace/Camera Lab',versionId:'workspace-v1',revision:0},
+    workspace:{area:'Camera Lab',commands:['goStory','left','ground','lens']},
+    mode:'chat',prompt:'เลนส์ 66 มม.',
+  };
+  for(const invalid of [
+    {target:brief.target},{mode:'draft'},{note:true},{images:[{source:'canvas',jpeg}]},
+    {workspace:{...camera.workspace,commands:['left','left']}},
+    {workspace:{...camera.workspace,commands:['exec']}},
+    {workspace:{...camera.workspace,path:'a'}},{workspace:{...camera.workspace,area:'Directory'}},
+  ])await api('review',{...camera,...invalid},400);
+  const cameraPlan=await api('review',camera);
+  assert.deepEqual(cameraPlan.workspace,camera.workspace);
+  assert.equal(cameraPlan.note,'');
+  assert.equal(cameraPlan.summary,'');
+  await send(cameraPlan.id);
+  const suggestion=await waitJob(cameraPlan.id);
+  assert.deepEqual(suggestion.reply.action,{id:'lens',value:66});
+  assert.deepEqual(suggestion.reply.drafts,[]);
+  assert.ok(!suggestion.source && !suggestion.sent.length);
+  assert.equal((await api('jobs?area=Camera%20Lab&take=1'))[0].id,cameraPlan.id);
+  assert.deepEqual(await api('jobs?area=Editing'),[]);
+  assert.deepEqual(await api('jobs?area=Camera%20Lab',undefined,200,'b'),[]);
+  assert.ok(!(await api('jobs?design='+item.id)).some(j=>j.workspace));
+  await api('jobs?design='+item.id+'&area=Camera%20Lab',undefined,400);
+  await api('jobs?area=NotAWorkspace',undefined,400);
+  const cliCamera={...camera,agent:'codex',engine:undefined,summary:'Selected box only'};
+  for(const reply of [{id:'left'},{id:'appendStory',value:'not permitted'},{id:'lens',value:220}]){
+    const plan=await api('review',cliCamera);
+    await send(plan.id,{},409);
+    const n=calls.length;
+    await send(plan.id,allow);
+    assert.equal(calls.length,n+1);
+    const c=calls[n];
+    assert.deepEqual(JSON.parse(c.input.text),{
+      ...camera.workspace,instruction:camera.prompt,directorSummary:'Selected box only',
+    });
+    assert.deepEqual(c.input.images,[]);
+    c.finish(JSON.stringify({answer:'Try this',action:reply}));
+    if(reply.id==='left')assert.deepEqual((await waitJob(plan.id)).reply.action,reply);
+    else assert.match((await waitJob(plan.id,'failed')).issue,/invalid action/);
+  }
+  assert.equal(libraryReads,beforeReads);
+  assert.deepEqual(library,original);
+  console.log('Agent window passed · isolated page history, no implicit sources, consent, action validation and prompt boundaries.');
   await fs.rename(projectDir('a'),projectDir('a-old'));
   await createProject('a');
   assert.deepEqual(await api('jobs'),[]);

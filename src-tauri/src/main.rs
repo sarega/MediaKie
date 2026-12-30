@@ -21,6 +21,7 @@ mod monitor;
 #[cfg(target_os = "macos")]
 mod workshop_voice;
 mod storage;
+mod agent_window;
 #[cfg(target_os = "macos")]
 mod tray;
 mod window_prefs;
@@ -507,6 +508,8 @@ fn main() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         monitor::monitor,
         workshop_voice::workshop_voice,
+        agent_window::open_agent_window,
+        agent_window::agent_window_control,
         preview_fullscreen,
         get_interface_language,
         save_interface_language,
@@ -519,6 +522,8 @@ fn main() {
     ]);
     #[cfg(not(target_os = "macos"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        agent_window::open_agent_window,
+        agent_window::agent_window_control,
         preview_fullscreen,
         get_interface_language,
         save_interface_language,
@@ -707,6 +712,19 @@ fn main() {
         .expect("Kai Media Studio startup failed");
     app.run(move |handle, event| {
         window_prefs::event(handle, &event);
+        if let tauri::RunEvent::WindowEvent { label, event, .. } = &event {
+            match event {
+                tauri::WindowEvent::CloseRequested { .. } if label == agent_window::LABEL => {
+                    agent_window::remember(handle);
+                }
+                tauri::WindowEvent::Destroyed if label == "main" => {
+                    if let Some(agent) = handle.get_webview_window(agent_window::LABEL) {
+                        let _ = agent.destroy();
+                    }
+                }
+                _ => {}
+            }
+        }
         #[cfg(target_os = "macos")]
         if !smoke {
             tray::event(handle, &event);

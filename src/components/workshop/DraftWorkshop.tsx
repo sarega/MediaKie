@@ -1,3 +1,4 @@
+import {useAgentTools,appendText} from '../agent/agentBridge';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {ReferenceDrawer} from './ReferenceDrawer';
 import { TabletPair } from './TabletPair';
@@ -239,6 +240,21 @@ export default function DraftWorkshop({views,starterDesign,unsentMessages,incomi
     return ()=>{window.removeEventListener('paste',paste);window.removeEventListener('keydown',shortcut);};
   });
 
+  useAgentTools({
+    area:'Draft & Sketch',priority:3,label:item.name+' · '+versionLabel(v),
+    revision:[item,v,agentOpen,left,right,other,dragging],blocked:blocked||dragging||!!tablet,
+    summary:[item.name,v.direction,v.note].filter(Boolean).join('\n'),
+    actions:{
+      draftAgent:()=>showAgent(true),showSources:()=>setLeft(true),
+      showReview:()=>{if(agentOpen&&!floating)showAgent(false);setRight(true);},
+      ...(canEdit&&{appendDirection:value=>{
+        const next=appendText(v.direction,value);
+        if(next.length>2000)throw Error('Direction too long');
+        edit({direction:next});showAgent(false);setRight(true);
+      }}),
+      ...((actions.past.length||canUndoInk)&&{undo:()=>travel()}),
+    },
+  });
   return <fieldset disabled={blocked} className="draft-workshop" data-testid="draft-workshop"
     data-drag={dragging} onDragOver={e=>{
       if (e.dataTransfer.types.includes('Files')) {e.preventDefault();e.stopPropagation();if(canEdit)setDragging(true);}
@@ -275,7 +291,7 @@ export default function DraftWorkshop({views,starterDesign,unsentMessages,incomi
       <button type="button" data-testid="sketch-redo" aria-label={ui('Redo')} title={ui('Redo')}
         disabled={!actions.future.length} onClick={()=>travel(true)}><Redo2 size={16}/></button>
       <button type="button" className="dw-agent-button" aria-pressed={agentOpen} data-testid="agent-panel"
-        onClick={()=>showAgent(!agentOpen)}><Bot size={16}/>{ui('Agent')}{agentCount>0 && <span>{agentCount}</span>}</button>
+        title={ui('Open sketch assistant')} onClick={()=>showAgent(!agentOpen)}><Bot size={16}/>{ui('Sketch A/B')}{agentCount>0 && <span>{agentCount}</span>}</button>
       <button type="button" data-panel="review" aria-expanded={right&&(!agentOpen||floating)} aria-label={ui('Assistant and approval')}
         title={ui('Assistant and approval')} onClick={()=>{if(agentOpen&&!floating)showAgent(false);else setRight(!right);}}><PanelRight size={16}/></button>
     </div>

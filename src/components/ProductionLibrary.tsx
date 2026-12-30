@@ -1,3 +1,4 @@
+import {useAgentTools} from './agent/agentBridge';
 import {ui,uiDate} from '../i18n';
 import {LibraryFeedback} from '../ui/LibraryFeedback';
 import {notifyLibraryChanged, useLibraryRevision} from '../lib/libraryEvents';
@@ -329,6 +330,18 @@ export function ProductionLibrary({
     .map((asset) => asset.globalAssetId || asset.id)
     .filter(Boolean);
 
+  const canSketch=!busy&&!!selected.length&&selected.length<=MAX_SOURCES&&selected.every(id=>data?.assets.some(a=>a.id===id&&localImage(a)));
+  useAgentTools(scope==='project'?{
+    blocked:!!(busy||detail||manageIds),revision:[data,selected,search,source,kind,role,sort,visibility.showing],
+    label:ui('Project library'),summary:ui('{0} assets · {1} selected',matches.length,selected.length),
+    actions:{
+      search:value=>{setSelected([]);setSearch(String(value));},
+      ...(search&&{clearSearch:()=>{setSelected([]);setSearch('');}}),
+      ...(onSketch&&canSketch&&{sketchSelection:()=>onSketch(selected)}),
+      ...(matches.length>0&&{selectAll:()=>setSelected(matches.map(a=>a.id))}),
+      ...(selected.length>0&&{clearSelection:()=>setSelected([])}),
+    },
+  }:undefined);
   const detailLog = detail?.generationLogId ? logsById.get(detail.generationLogId) : undefined;
 
   return (
@@ -557,7 +570,7 @@ export function ProductionLibrary({
               {onSketch && <button type="button" data-testid="library-sketch"
                 className="rounded-lg border border-emerald-500/40 px-3 py-2 text-xs text-emerald-200 hover:bg-emerald-500/10 disabled:opacity-40"
                 title={ui('Select up to 12 local pictures for a new design.')}
-                disabled={busy || selected.length > MAX_SOURCES || !selected.every(id => data?.assets.some(a => a.id === id && localImage(a)))}
+                disabled={!canSketch}
                 onClick={()=>onSketch(selected)}>{ui('Sketch in Workshop')}</button>}
               <button
                 type="button"

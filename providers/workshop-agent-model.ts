@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { AgentEngine, AgentStatus, AgentReview } from '../src/models/workshopAgent';
 import { DEFAULT_PROMPT_LLM_CONFIG, resolveLlmEndpoint, readVisionAnswer, type PromptLlmConfig } from './prompt-enhancer';
 import { maxOutput, type AgentToolInput, type Connection } from './workshop-agent-cli';
+import { localAction } from '../src/models/agentActions';
 import { runDeviceTools, sketchSchema, workshopPrompt } from './workshop-agent-prompt';
 
 const outputLimit = (mode:AgentReview['mode'])=>mode==='chat'?1200:4096;
@@ -63,6 +64,13 @@ export async function mediaConnection(engine:AgentEngine,dataDir:string,fetchImp
     status,stamp:'device/1',
     run:async({text,mode,language})=>{
       const data=JSON.parse(text);
+      if(data.area&&Array.isArray(data.commands)){
+        const action=localAction(data.instruction,data.commands);
+        const answer=language==='th' ?
+          (action?'ตรวจคำสั่งด้านล่างก่อนใช้กับหน้าปัจจุบัน':'ลองเลือกคำสั่งของหน้านี้ หรือเปลี่ยนเป็นโมเดลสนทนาเมื่อต้องการคำแนะนำ') :
+          (action?'Review this command before applying it here.':'Choose a command for this workspace, or switch to a chat model for advice.');
+        return {text:JSON.stringify({answer,action})};
+      }
       const excerpts=(data.references||[]).filter(r=>r.part==='excerpt').map(r=>r.content);
       const note=[data.referenceNote,...excerpts].filter(Boolean).join('\n');
       return {text:runDeviceTools({mode,prompt:data.instruction,summary:data.directorSummary||'',note},language??'en')};

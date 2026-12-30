@@ -24,7 +24,7 @@ else {
   const count=codex?args.filter(a=>a==='--image').length:JSON.parse(stdin).message.content.filter(p=>p.type==='image').length;
   const send=codex?JSON.parse(stdin.trim().split('\\n').at(-1)):JSON.parse(JSON.parse(stdin).message.content.at(-1).text);
   fs.appendFileSync(path.join(home,'calls'),JSON.stringify({agent:codex?'codex':'claude',send,count})+'\\n');
-  const result={answer:codex?'Synthetic Codex response':'Synthetic Claude response',drafts:[{
+  const result=send.area?{answer:'Reviewed in '+send.area,action:send.area==='Camera Lab'?{id:'lens',value:78}:{id:'goCamera'}}:{answer:codex?'Synthetic Codex response':'Synthetic Claude response',drafts:[{
     label:'Test left',layout:'keep',look:'keep',moon:{x:420,y:180,radius:65},lines:[]
   },{label:'Test right',layout:'keep',look:'keep',moon:{x:770,y:130,radius:75},lines:[]}]};
   const finish=()=>{
@@ -33,7 +33,7 @@ else {
       emit({type:'turn.completed',usage:{input_tokens:18,output_tokens:20}});
     }else{
       emit({type:'system',subtype:'init',model:'claude-test'});
-      emit({type:'result',subtype:'success',is_error:false,result:result.answer});
+      emit({type:'result',subtype:'success',is_error:false,result:send.area?JSON.stringify(result):result.answer});
     }
   };
   if(codex){
@@ -43,7 +43,7 @@ else {
 `;
 }
 
-export async function checkAgentUI(browser) {
+export async function checkAgentUI(browser,windowOnly=false) {
   const root=await fs.mkdtemp(join(tmpdir(),'workshop-agent-desktop-'));
   const port=42100+Math.floor(Math.random()*600);
   const host='http://127.0.0.1:'+port;
@@ -88,7 +88,11 @@ export async function checkAgentUI(browser) {
     const cookie=start.headers.get('set-cookie').match(/mk_desktop=([a-f0-9]+)/)[1];
     const read=async()=>await (await fetch(host+'/api/projects/default/production',{headers:{cookie:'mk_desktop='+cookie}})).json();
     const calls=async()=>JSON.parse('['+(await fs.readFile(join(home,'calls'),'utf8').catch(()=>'')).trim().split('\n').join(',')+']');
-    await browser(host,api=>agentPanel(api,{read,calls,home,host,localPrompts}),cookie);
+    if(windowOnly){
+      const {checkAgentWindow}=await import('./check-agent-window-ui.mjs');
+      await fs.writeFile(join(home,'signed-in'),'1');
+      await browser(host,api=>checkAgentWindow(api,{read,calls,home,host,localPrompts}),cookie);
+    }else await browser(host,api=>agentPanel(api,{read,calls,home,host,localPrompts}),cookie);
   }finally{
     local.closeAllConnections();local.close();
     if(child.exitCode===null&&child.signalCode===null){

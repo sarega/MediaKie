@@ -1,3 +1,4 @@
+import { shortcutHint } from '../../models/shortcutCatalog';
 import { ui } from '../../i18n';
 import { nearestHandle } from './keyHandles';
 import React, { useRef, useState, useEffect } from 'react';
@@ -7,6 +8,9 @@ import { cameraCurves, cameraPoints, clamp, type CameraCurve, type CameraShot } 
 import { MotionGraph } from './MotionGraph';
 import type { CameraChannel } from '../../models/cameraMotion';
 interface Props {
+  addKeys: readonly string[];
+  graph: boolean;
+  setGraph: (show: boolean) => void;
   setValue: (at: number, field: CameraChannel, value: number) => void;
   shot: CameraShot;
   frame: number;
@@ -18,8 +22,7 @@ interface Props {
   setCurve: (at: number, curve: CameraCurve) => void;
 }
 
-export function CameraTimeline({ shot, frame, index, seek, add, remove, move, setCurve, setValue }: Props) {
-  const [graph, setGraph] = useState(false);
+export function CameraTimeline({ addKeys, graph, setGraph, shot, frame, index, seek, add, remove, move, setCurve, setValue }: Props) {
   const rail = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; from?: number; at: number; offset: number }>(null);
   const [ghost, showGhost] = useState<{ from: number; to: number }>(null);
@@ -58,7 +61,7 @@ export function CameraTimeline({ shot, frame, index, seek, add, remove, move, se
   }
   const tickCount = Math.min(end, 4);
   return (
-    <section className="lab-time" data-testid="camera-timeline" aria-label={ui('Shot keyframes')}>
+    <section id="lab-keys" className="lab-time" data-testid="camera-timeline" aria-label={ui('Shot keyframes')}>
       <div className="time-tools">
         <b>
           {ui('Keyframes')} <small>· {String(index + 1).padStart(2, '0')}</small>
@@ -103,7 +106,7 @@ export function CameraTimeline({ shot, frame, index, seek, add, remove, move, se
           data-testid="camera-key-add"
           disabled={occupied(insertAt)}
           aria-label={onKey ? ui('Insert midpoint key') : ui('Add keyframe')}
-          title={onKey ? ui('Insert midpoint key') : ui('Add keyframe (K)')}
+          {...shortcutHint(onKey?[]:addKeys,onKey?ui('Insert midpoint key'):ui('Add keyframe'))}
           onClick={() => {
             add(insertAt);
             jump(insertAt);
@@ -133,7 +136,7 @@ export function CameraTimeline({ shot, frame, index, seek, add, remove, move, se
         </button>
         <span className="grow" />
         <small className="time-help">
-          {canDelete ? ui('Drag a diamond to retime') : ui('Scrub · Press K or adjust the camera')}
+          {canDelete ? ui('Drag a diamond to retime') : shortcutHint(addKeys,ui('Add keyframe')).title}
         </small>
         <select
           aria-label={ui('Keyframe easing')}
@@ -167,7 +170,7 @@ export function CameraTimeline({ shot, frame, index, seek, add, remove, move, se
         tabIndex={0}
         role="group"
         aria-label={ui('Keyframe ruler')}
-        aria-keyshortcuts="K Delete Alt+ArrowLeft Alt+ArrowRight"
+        aria-keyshortcuts={shortcutHint([...addKeys,'Delete','Backspace','Alt+ArrowLeft','Alt+ArrowRight'],'')['aria-keyshortcuts']}
         onPointerDown={(e) => {
           if (e.button !== 0 || drag.current) return;
           const target = nearestHandle(e, '[data-point]');

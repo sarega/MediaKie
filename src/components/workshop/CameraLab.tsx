@@ -14,6 +14,7 @@ import { SceneEditor } from './SceneEditor';
 
 export interface LabProps {
   views?: React.ReactNode;
+  onOpenShortcuts?:()=>void;
   initialShot?:string;
   onSelected?:()=>void;
   studio:ProductionStudio;
@@ -87,6 +88,7 @@ export default function CameraLab(props: LabProps) {
       <SceneEditor
         initialShot={props.initialShot}
         views={props.views}
+        onOpenShortcuts={props.onOpenShortcuts}
         studio={props.studio}
         assets={props.assets}
         presets={w.presets??[]}

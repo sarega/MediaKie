@@ -60,14 +60,19 @@ export type CameraKey = {
   fstop: number;
 };
 export type CameraPoint = { frame: number; key: CameraKey };
-export type CameraShot = {
+type CameraTarget = {
+  subject: keyof typeof subjects;
+  targetId?: string;
+  targetIndex?: number; // Prototype shots without an index tracked the first object.
+};
+// Keep the original rig pivot independent of the subject framed by the head.
+export type AimLock = CameraTarget & { anchor: 'left' | 'center' | 'right' };
+export type CameraShot = CameraTarget & {
   id: string;
   name: string;
   action: string;
   mode: keyof typeof modes;
-  subject: keyof typeof subjects;
-  targetId?: string;
-  targetIndex?: number; // For a tracked primitive. Prototype files always used the first object.
+  aimLock?: AimLock;
   smooth: 'linear' | 'ease';
   frameCount: number;
   start: CameraKey;
@@ -224,22 +229,24 @@ export function cameraNote(s: CameraScene, k: CameraShot) {
     String(round(x)) + (Math.abs(x - y) < 0.0001 ? '' : ' → ' + round(y));
   const values = cameraPoints(k);
   const rails = values.some(({ key }) => key.truck || key.pedestal);
+  const targetName = (target: CameraTarget) => {
+    if (target.subject === 'actor') return s.actor;
+    if (target.subject !== 'moving') return subjects[target.subject];
+    const index = targetIndex(s, target);
+    return s.extras[index]?.name?.trim() || 'วัตถุ ' + String(index + 1).padStart(2, '0');
+  };
   return [
     k.subject === 'moving' ? 'Tracking' : modes[k.mode],
     pair(a.mm, b.mm) + ' mm',
     pair(a.d, b.d) + ' m',
     'gate ' + s.gate + ' mm',
-    'aim ' +
-      (k.subject === 'actor'
-        ? s.actor
-        : k.subject === 'moving'
-          ? s.extras[targetIndex(s,k)]?.name?.trim() || 'วัตถุ ' + String(targetIndex(s,k) + 1).padStart(2, '0')
-          : subjects[k.subject]),
+    ...(k.aimLock
+      ? ['pivot ' + targetName(k), 'aim locked on ' + targetName(k.aimLock) + ' · screen ' + k.aimLock.anchor]
+      : ['aim ' + targetName(k)]),
     'ƒ/' + pair(a.fstop, b.fstop),
     'orbit ' + pair(a.orbit, b.orbit) + '°',
     'elevation ' + pair(a.elevation, b.elevation) + '°',
-    'pan ' + pair(a.pan, b.pan) + '°',
-    'tilt ' + pair(a.tilt, b.tilt) + '°',
+    ...(k.aimLock ? [] : ['pan ' + pair(a.pan, b.pan) + '°', 'tilt ' + pair(a.tilt, b.tilt) + '°']),
     'roll ' + pair(a.roll, b.roll) + '°',
     ...(rails
       ? [
@@ -260,8 +267,7 @@ export function cameraNote(s: CameraScene, k: CameraShot) {
               [
                 round(p.mm) + 'mm',
                 round(p.d) + 'm',
-                'pan ' + round(p.pan),
-                'tilt ' + round(p.tilt),
+                ...(k.aimLock ? [] : ['pan ' + round(p.pan), 'tilt ' + round(p.tilt)]),
                 'roll ' + round(p.roll),
                 'orbit ' + round(p.orbit),
                 'elev ' + round(p.elevation),
@@ -453,6 +459,7 @@ export function arrangeShots(s: CameraScene, index: number, action: 'add' | 'dup
             subject: k.subject,
             ...(k.targetId && {targetId:k.targetId}),
             ...(k.targetIndex !== undefined && { targetIndex: k.targetIndex }),
+            ...(k.aimLock && { aimLock: { ...k.aimLock } }),
             smooth: k.smooth,
             id,
             name: '',
@@ -482,10 +489,19 @@ export function removePrimitive(s: CameraScene, index: number) {
   if (!s.extras[index]) return s;
   const extras = s.extras.filter((_, i) => i !== index);
   const shots = s.shots.map((k): CameraShot => {
-    if (k.subject !== 'moving') return k;
-    const tracked = targetIndex(s,k);
-    if (tracked === index) return { ...k, subject: 'prop', targetId: undefined, targetIndex: undefined };
-    return tracked > index ? { ...k, targetIndex: tracked - 1 } : k;
+    let next = k;
+    if (k.subject === 'moving') {
+      const tracked = targetIndex(s, k);
+      if (tracked === index) next = { ...k, subject: 'prop', targetId: undefined, targetIndex: undefined };
+      else if (tracked > index) next = { ...k, targetIndex: tracked - 1 };
+    }
+    if (k.aimLock?.subject === 'moving') {
+      const locked = targetIndex(s, k.aimLock);
+      if (locked === index) next = { ...next, aimLock: undefined };
+      else if (locked > index && k.aimLock.targetIndex !== undefined)
+        next = { ...next, aimLock: { ...k.aimLock, targetIndex: locked - 1 } };
+    }
+    return next;
   });
   return { ...s, extras, shots };
 }
@@ -574,6 +590,14 @@ export function validateCameraScene(s: CameraScene, portable = false) {
     ['target', 'manual', 'prop', 'actor', 'sign'].includes(v.focus) &&
     num(v.focusM, 0.2, 30) &&
     num(v.fstop, 1.4, 16);
+  const target = (v: CameraTarget, legacy: boolean) => {
+    if (!v || typeof v.subject !== 'string' || !Object.hasOwn(subjects, v.subject)) return false;
+    if (v.subject !== 'moving') return v.targetId === undefined && v.targetIndex === undefined;
+    if (v.targetId !== undefined && !ids.includes(v.targetId)) return false;
+    if (v.targetIndex === undefined) return v.targetId !== undefined || (legacy && s.extras.length > 0);
+    return Number.isInteger(v.targetIndex) && num(v.targetIndex, 0, s.extras.length - 1) &&
+      (v.targetId === undefined || s.extras[v.targetIndex].id === v.targetId);
+  };
   ok(Array.isArray(s.shots) && s.shots.length > 0 && s.shots.length <= MAX_CAMERA_SHOTS);
   const seen = new Set<string>();
   for (const k of s.shots) {
@@ -585,15 +609,12 @@ export function validateCameraScene(s: CameraScene, portable = false) {
         text(k.action, 300) &&
         typeof k.mode === 'string' &&
         Object.hasOwn(modes, k.mode) &&
-        typeof k.subject === 'string' &&
-        Object.hasOwn(subjects, k.subject) &&
-        (k.subject !== 'moving' || s.extras.length > 0) &&
-        (k.targetId===undefined||k.subject==='moving'&&ids.includes(k.targetId)&&
-          (k.targetIndex===undefined||s.extras[k.targetIndex]?.id===k.targetId)) &&
-        (k.targetIndex === undefined ||
-          (k.subject === 'moving' &&
-            Number.isInteger(k.targetIndex) &&
-            num(k.targetIndex, 0, s.extras.length - 1))) &&
+        target(k, true) &&
+        (k.aimLock === undefined || (
+          target(k.aimLock, false) &&
+          ['left', 'center', 'right'].includes(k.aimLock.anchor) &&
+          (k.aimLock.subject !== 'sign' || s.set === 'cinema')
+        )) &&
         ['ease', 'linear'].includes(k.smooth) &&
         Number.isInteger(k.frameCount) &&
         num(k.frameCount, 2, Math.round(60 * fpsExact(s.fps))) &&

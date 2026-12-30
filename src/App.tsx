@@ -39,6 +39,8 @@ import { MODEL_REGISTRY as SUPPORTED_MODELS, resolveModel, parametersFor } from 
 import { isStaleGeneration, jsonRequest, pollGeneration } from './generation/client';
 import {LibraryGallery} from './components/LibraryGallery';
 import {ProductionLibrary} from './components/ProductionLibrary';
+import {AgentButton,AgentContext,useAgentHost,type Actions} from './components/agent/agentBridge';
+import {destinations,type Destination} from './models/agentActions';
 import {ProductionStudio} from './components/ProductionStudio';
 import {RevealInFinder} from './components/RevealInFinder';
 import type {ProductionAsset} from './models/assets';
@@ -199,9 +201,10 @@ const getSavedModel = () => {
 };
 
 function WorkspacePanel({active,name,children,scroll=false}:{active:boolean;name:string;children:any;scroll?:boolean;key?:string}){
+  const agent=React.useContext(AgentContext);
   const panel=useRef<HTMLDivElement>(null);
   useEffect(()=>{if(!active)panel.current?.querySelectorAll('video,audio').forEach(media=>(media as HTMLMediaElement).pause());},[active]);
-  return <div ref={panel} data-workspace={name} hidden={!active} className={active?(scroll?'flex-1 overflow-y-auto p-3':'flex flex-col flex-1 min-h-0'):'hidden'}>{children}</div>;
+  return <div ref={panel} data-workspace={name} hidden={!active} className={active?(scroll?'flex-1 overflow-y-auto p-3':'flex flex-col flex-1 min-h-0'):'hidden'}><AgentContext.Provider value={active?agent:null}>{children}</AgentContext.Provider></div>;
 }
 
 export default function App() {
@@ -232,6 +235,7 @@ export default function App() {
   const [currentProjectId, setCurrentProjectId] = useState<string | null>(null);
   const [loadedProjectId, setLoadedProjectId] = useState<string | null>(null);
   const [logs, setLogs] = useState<GenerationLog[]>([]);
+  const [shortcutArea,setShortcutArea]=useState<'editor'|'camera'|'agent'>('editor');
   const [settingsPage,openSettings] = useState<'general'|'shortcuts'|null>(null);
   const [showMobileQr, setShowMobileQr] = useState(false);
   useEffect(() => {
@@ -1491,6 +1495,32 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [phoneLayout, isFocusWorkspace, sidebarOverlayOpen]);
 
+  // Hidden panels stay mounted to preserve work. Only the visible panel is
+  // connected to the AgentContext and can offer actions or receive commands.
+  const [agentTarget,setAgentTarget]=useState<Destination>();
+  const actions:Actions={
+    settings:()=>openSettings('general'),
+    shortcuts:()=>{setShortcutArea('agent');openSettings('shortcuts');},
+    showActivity:()=>openPane('right'),
+  };
+  for(const id of Object.keys(destinations) as Destination[]){
+    const target=destinations[id];
+    const studio=['goStory','goReferences','goScenes'].includes(id);
+    const workshop=['goDraft','goBoard','goCamera','goProduction'].includes(id);
+    const editor=id==='goEditing'||id==='goShooting';
+    if((studio||workshop||editor)&&(!currentProjectId||!historyLoaded||loadedProjectId!==currentProjectId))continue;
+    if(target===page)continue;
+    actions[id]=()=>{
+      setAgentTarget(studio||workshop||editor?id:undefined);
+      navigateWorkspace(workshop?'Workshop':studio?'Studio':editor?'Video Editor':target as WorkspacePage);
+    };
+  }
+  const agent=useAgentHost({
+    area:page,projectId:currentProjectId||'',projectName:currentProject?.name||'',actions,
+    blocked:!!(settingsPage||projectDialog||frameGrabber||transferImage||agentTarget),
+    revision:[loadedProjectId,historyLoaded],
+  });
+
   const navGroups: Array<{ label?: string; items: Array<{ id: WorkspacePage | 'Settings'; icon: React.ComponentType<{ className?: string }> }> }> = [
     {
       items: [{ id: 'Home', icon: Home }],
@@ -1529,6 +1559,8 @@ export default function App() {
   const activeJobCount = logs.filter((l) => l.status === 'generating').length;
 
   return (
+    <AgentContext.Provider value={agent.host}>
+    {agent.error}
     <div data-testid="app-shell" data-mobile-layout={phoneLayout?'true':'false'} className={'flex bg-neutral-950 text-neutral-100 font-sans overflow-hidden '+(phoneLayout?'mobile-app flex-col':'h-screen')}>
       {phoneLayout&&<MobileNavigation page={page} projectName={currentProject?.name||ui('Creative workspace')} version={appVersion} credits={creditError?'—':String(credits??(isLoadingCredits?'…':'—'))} activeJobs={activeJobCount} onNavigate={navigateWorkspace} onSettings={()=>openSettings('general')} onActivity={()=>openPane('right')} onRefreshCredits={fetchCredits}/>}
       {!phoneLayout && isFocusWorkspace && sidebarOverlayOpen && (
@@ -1718,6 +1750,7 @@ export default function App() {
                 <span className={`h-1.5 w-1.5 rounded-full ${hasGeneratingLogs ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400/70'}`} />
                 <span className="inline-block w-[4.6rem] whitespace-nowrap text-center tabular-nums" title={activeJobCount+' ' + ui('jobs')}>{ui('Jobs ·')} {activeJobCount>99?'99+':activeJobCount}</span>
               </button>
+              <AgentButton/>
               <button
                 type="button"
                 onClick={() => openSettings('general')}
@@ -1731,7 +1764,7 @@ export default function App() {
           </div>
         )}
         {visited.has('Image Editor') && currentProjectId&&loadedProjectId===currentProjectId && <WorkspacePanel key={currentProjectId+':'+imageEditorRevision} name="Image Editor" active={page==='Image Editor'}><ImageEditor preserveDraft projectId={currentProjectId} logs={logs} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,undefined,undefined,'Image Editor')} isSubmitting={isCreateTaskPending} initialSource={editImage}/></WorkspacePanel>}
-        {(visited.has('Video Editor')||visited.has('Studio')||visited.has('Workshop')) && currentProjectId&&loadedProjectId===currentProjectId&&historyLoaded && <WorkspacePanel key={'production:'+currentProjectId} name="Production" active={page==='Studio'||page==='Video Editor'||page==='Workshop'}><ProductionStudio sketchInput={sketchInput?.projectId===currentProjectId?sketchInput.ids:undefined} clearSketchInput={()=>setSketchInput(undefined)} workshopPage={page==='Workshop'} onWorkspace={navigateWorkspace} onOpenShortcuts={()=>openSettings('shortcuts')} active={page==='Studio'||page==='Video Editor'||page==='Workshop'} projectId={currentProjectId} logs={logs} onHistoryChanged={syncServerHistory} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,undefined,undefined,page==='Video Editor'?'Video Editor':'Studio')} editOnly={page==='Video Editor'} appBar={!phoneLayout?{projects,currentProjectId,onSelectProject:setCurrentProjectId,onNewProject:()=>setProjectDialog({mode:'create',name:`Project ${projects.length+1}`}),onToggleSidebar:toggleSidebar,credits,isLoadingCredits,creditError,onRefreshCredits:fetchCredits,activeJobCount,hasGeneratingLogs,onOpenActivity:()=>openPane('right'),onOpenSettings:()=>openSettings('general')}:undefined}/></WorkspacePanel>}
+        {(visited.has('Video Editor')||visited.has('Studio')||visited.has('Workshop')) && currentProjectId&&loadedProjectId===currentProjectId&&historyLoaded && <WorkspacePanel key={'production:'+currentProjectId} name="Production" active={page==='Studio'||page==='Video Editor'||page==='Workshop'}><ProductionStudio agentTarget={agentTarget} consumeAgentTarget={()=>setAgentTarget(undefined)} sketchInput={sketchInput?.projectId===currentProjectId?sketchInput.ids:undefined} clearSketchInput={()=>setSketchInput(undefined)} workshopPage={page==='Workshop'} onWorkspace={navigateWorkspace} onOpenShortcuts={(area='editor')=>{setShortcutArea(area);openSettings('shortcuts');}} active={page==='Studio'||page==='Video Editor'||page==='Workshop'} projectId={currentProjectId} logs={logs} onHistoryChanged={syncServerHistory} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,undefined,undefined,page==='Video Editor'?'Video Editor':'Studio')} editOnly={page==='Video Editor'} appBar={!phoneLayout?{projects,currentProjectId,onSelectProject:setCurrentProjectId,onNewProject:()=>setProjectDialog({mode:'create',name:`Project ${projects.length+1}`}),onToggleSidebar:toggleSidebar,credits,isLoadingCredits,creditError,onRefreshCredits:fetchCredits,activeJobCount,hasGeneratingLogs,onOpenActivity:()=>openPane('right'),onOpenSettings:()=>openSettings('general')}:undefined}/></WorkspacePanel>}
         {visited.has('Layers') && currentProjectId&&loadedProjectId===currentProjectId && <WorkspacePanel key={'layers:'+currentProjectId} name="Layers" active={page==='Layers'}><LayerEditor preserveDraft projectId={currentProjectId} logs={logs} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,undefined,undefined,'Layers')} isSubmitting={isCreateTaskPending}/></WorkspacePanel>}
         {['Image Editor','Video Editor','Layers','Studio','Workshop'].includes(page)&&(!currentProjectId||loadedProjectId!==currentProjectId||((page==='Studio'||page==='Video Editor'||page==='Workshop')&&!historyLoaded))&&<p className="p-5">{currentProjectId?ui('Loading project…'):ui('Open a project to use this editor.')}</p>}
         {['Home','Library','Projects'].includes(page) && <div data-testid="collection-page" className="studio-scroll overflow-y-auto overflow-x-hidden min-h-0 flex-1 p-4 sm:p-6">
@@ -1987,6 +2020,7 @@ export default function App() {
       <SettingsModal
         isOpen={!!settingsPage}
         initialTab={settingsPage??'general'}
+        shortcutArea={settingsPage==='shortcuts'?shortcutArea:settingsPage&&agent.host.area()==='Camera Lab'?'camera':'editor'}
         autoplayVideos={autoplayVideos}
         theme={theme}
         onClose={() => openSettings(null)}
@@ -2009,5 +2043,6 @@ export default function App() {
         setTransferImage(null); setInspected(null); setRightPaneOpen(false);
       }}/>}
     </div>
+    </AgentContext.Provider>
   );
 }

@@ -94,6 +94,7 @@ import {EditorPanelDivider} from './EditorPanelDivider';
 import {defaultEditorLayout,editorLayoutKey,editorLibraryMin,editorInspectorMin,editorUpperMin,readEditorLayout,resolveEditorLayout} from '../models/editorLayout';
 import {editorShortcut,shortcutHint,shortcutText} from '../models/editorShortcuts';
 import {ShortcutGuide} from './EditorShortcutsPanel';
+import {useAgentTools} from './agent/agentBridge';
 import {useEditorShortcuts} from './useEditorShortcuts';
 import {TimelineFilmstrip} from './TimelineFilmstrip';
 import {previewRecipe,previewContractError,previewDurationMatches,previewRestartMessage,sequencePreviewProtocol} from '../models/sequencePreview';
@@ -3874,6 +3875,44 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
     </div>
   </aside>;
 
+  function markRange(side:'markIn'|'markOut'){
+    const q=Math.round(playhead*sequence.fps)/sequence.fps;
+    if(side==='markIn'){
+      setInPoint(q);
+      if(outPoint!==null&&outPoint<=q)setOutPoint(null);
+      setEditNotice(`Marked In at ${timelineTimecode(q,sequence.fps)}${shortcuts.markOut.length?' · Mark Out with '+shortcutText(shortcuts.markOut):''}.`);
+    }else{
+      setOutPoint(q);
+      if(inPoint!==null&&inPoint>=q)setInPoint(null);
+      setEditNotice(`Marked Out at ${timelineTimecode(q,sequence.fps)} (looping I–O range).`);
+    }
+  }
+  const stepFrame=(n:number)=>{
+    stopShuttle();player.current?.pause();setPlaying(false);seek(playhead+n/sequence.fps,true);
+  };
+  const runningPreview=playing||guidePlaying;
+  const agentPlay=()=>{stopShuttle();void playTimeline();};
+  useAgentTools(editorActive?{
+    priority:3,area:shooting?'Shooting':'Editing',
+    label:runningPreview?ui('Playing'):timelineTimecode(playhead,sequence.fps),
+    summary:runningPreview?'':[timelineTimecode(playhead,sequence.fps),sequence.fps+' fps',
+      ui('{0} clips',allClips.length),ui('{0} selected',validSelectedIds.length+refs.selectionCount)].join(' · '),
+    revision:[sequenceId,sequence,shooting,opened,refs.selectionKey,selectedIds,selectedGapId,runningPreview,
+      runningPreview?undefined:playhead,inPoint,outPoint,agentOpen,previewFullscreen,zoom],
+    blocked:!!(exporting||review||trial||libraryPreview||!shortcutsActive),
+    actions:runningPreview?{play:agentPlay}:{
+      fitTimeline,markIn:()=>markRange('markIn'),markOut:()=>markRange('markOut'),
+      ...(duration>0&&{play:agentPlay,start:()=>seek(0,true),end:()=>seek(duration,true),
+        previousFrame:()=>stepFrame(-1),nextFrame:()=>stepFrame(1)}),
+      zoomIn:()=>changeZoom(zoom*1.25),zoomOut:()=>changeZoom(zoom*.8),
+      ...(!shooting&&!agentOpen&&{coPilot:()=>setAgentOpen(true)}),
+      ...(!editingVersion&&{marker:()=>addMarkerAt(playhead)}),
+      ...(activeHistory.past.length>0&&{undo:()=>{stopShuttle();undo();}}),
+      ...(shooting&&refs.referenceActions),
+      ...((validSelectedIds.length>0||refs.selectionCount>0)&&{clearSelection:()=>{if(shooting)refs.clear();clearSelection();}}),
+      switchMode:()=>switchMode(!shooting),goEditing:()=>switchMode(false),goShooting:()=>switchMode(true),
+    },
+  }:undefined);
   useLayoutEffect(()=>{
     shortcutHandler.current=(event)=>{
       const target=event.target instanceof Element?event.target:document.activeElement;
@@ -3898,7 +3937,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
       if(event.key==='Escape'&&previewFullscreen){event.preventDefault();event.stopPropagation();exitPreviewFullscreen();return;}
       if(event.key==='Escape'){if(shooting)refs.clear();clearSelection();return;}
       const command=editorShortcut(event,shortcuts);
-      if(!command||command==='duplicateRegion')return;
+      if(!command||command==='duplicateRegion'||(shooting&&command==='timelineAgent'))return;
       if(libraryPreview&&command==='remove'){event.preventDefault();event.stopPropagation();return;}
       const nudging=command.startsWith('nudge');
       if(shooting&&(command==='link'||command==='unlink')){
@@ -3926,6 +3965,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
       switch(command){
         case 'link':linkSelected();break;
         case 'unlink':unlinkSelected();break;
+        case 'timelineAgent':setAgentOpen(true);break;
         case 'fitTimeline':fitTimeline();break;
         case 'matchFrame':if(isVisualClip)matchFrame();break;
         case 'nextCut':case 'previousCut':
@@ -3939,26 +3979,13 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
         }
         case 'fullscreen':togglePreviewFullscreen();break;
         case 'zoomIn':case 'zoomOut':changeZoom(zoom*(command==='zoomIn'?1.25:0.8));break;
-        case 'play':stopShuttle();void playTimeline();break;
+        case 'play':agentPlay();break;
         case 'shuttleBack':stepShuttle(-1);break;
         case 'shuttlePause':stopShuttle();player.current?.pause();setPlaying(false);break;
         case 'shuttleForward':stepShuttle(1);break;
         case 'rippleTrimHead':runRippleTrim('head');break;
         case 'rippleTrimTail':runRippleTrim('tail');break;
-        case 'markIn':{
-          const q=Math.round(playhead*sequence.fps)/sequence.fps;
-          setInPoint(q);
-          if(outPoint!==null&&outPoint<=q)setOutPoint(null);
-          setEditNotice(`Marked In at ${timelineTimecode(q,sequence.fps)}${shortcuts.markOut.length?' · Mark Out with '+shortcutText(shortcuts.markOut):''}.`);
-          break;
-        }
-        case 'markOut':{
-          const q=Math.round(playhead*sequence.fps)/sequence.fps;
-          setOutPoint(q);
-          if(inPoint!==null&&inPoint>=q)setInPoint(null);
-          setEditNotice(`Marked Out at ${timelineTimecode(q,sequence.fps)} (looping I–O range).`);
-          break;
-        }
+        case 'markIn':case 'markOut':markRange(command);break;
         case 'clearInOut':
           setInPoint(null);setOutPoint(null);
           setEditNotice('Cleared In / Out range.');
@@ -3973,9 +4000,9 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
         case 'toggleClip':toggleClips();break;
         case 'remove':stopShuttle();remove();break;
         case 'previousFrame':case 'nextFrame':
-          stopShuttle();player.current?.pause();setPlaying(false);seek(playhead+(command==='previousFrame'?-1:1)/sequence.fps,true);break;
+          stepFrame(command==='previousFrame'?-1:1);break;
         case 'previousTenFrames':case 'nextTenFrames':
-          stopShuttle();player.current?.pause();setPlaying(false);seek(playhead+(command==='previousTenFrames'?-10:10)/sequence.fps,true);break;
+          stepFrame(command==='previousTenFrames'?-10:10);break;
       }
     };
   });
@@ -4908,7 +4935,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
         <button type="button" className={timelineTool} aria-label={ui('Add title')} title={ui('Add title / lyric at playhead')} onClick={()=>addTitleAt(playhead)}><Type size={15}/></button>
         <button type="button" data-testid="add-adjustment-btn" className={timelineTool} aria-label={ui('Add adjustment layer')} title={ui('Add Adjustment Layer (color/LUT grade across all clips underneath)')} onClick={()=>addAdjustmentAt(playhead)}><Palette size={15} className="text-teal-300"/></button>
         <button type="button" className={`${button} ${inspectorOpen&&rightPanelMode==='ai-gen'?'border-violet-400 bg-violet-500/20 text-violet-100':''}`} aria-label={ui('AI Generate at Playhead')} title={ui('Generate AI clip at playhead')} onClick={()=>{setInspectorOpen(true);setRightPanelMode(m=>m==='ai-gen'?'inspector':'ai-gen');}}><Sparkles size={15} className="text-violet-300"/><span className="hidden xl:inline">{ui('AI Gen')}</span></button>
-        <button type="button" data-testid="open-timeline-agent-btn" className={`${button} ${agentOpen?'border-teal-400 bg-teal-500/20 text-teal-100':''}`} aria-label={ui('AI Timeline Co-Pilot')} title={ui('AI Timeline Co-Pilot — plan transitions, LUTs, gaps & audits with 1-Undo preview')} onClick={()=>setAgentOpen(true)}><Bot size={15} className="text-teal-300"/><span className="hidden xl:inline">{ui('Co-Pilot')}</span></button>
+        <button type="button" data-testid="open-timeline-agent-btn" className={`${button} ${agentOpen?'border-teal-400 bg-teal-500/20 text-teal-100':''}`} aria-label={ui('AI Timeline Co-Pilot')} {...shortcutHint(shortcuts.timelineAgent,ui('AI Timeline Co-Pilot — plan transitions, LUTs, gaps & audits with 1-Undo preview'))} onClick={()=>setAgentOpen(true)}><Bot size={15} className="text-teal-300"/><span className="hidden xl:inline">{ui('Co-Pilot')}</span></button>
         </>}
         <div role="group" aria-label={ui('Markers')} className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-neutral-700 bg-neutral-950 p-0.5">
           <button type="button" className={iconBtn} title={ui('Previous marker')} aria-label={ui('Previous marker')} disabled={!markers.some(m=>m.time<playhead-1/sequence.fps/2)} onClick={()=>{const m=markers.filter(x=>x.time<playhead-1/sequence.fps/2).at(-1);if(m){player.current?.pause();seek(m.time,true);setActiveMarkerId(m.id);}}}><ChevronLeft size={16}/></button>

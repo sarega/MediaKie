@@ -25,6 +25,7 @@ export const cameraChannels = {
 export type CameraChannel = keyof typeof cameraChannels;
 
 export function channelLocked(k: CameraShot, at: number, field: CameraChannel) {
+  if (k.aimLock && (field === 'pan' || field === 'tilt')) return true;
   if (at === 0 || k.mode === 'manual') return false;
   if (field === 'mm') return k.mode === 'dolly';
   if (field === 'd') return k.mode === 'zoom' || k.mode === 'compensate';
@@ -134,6 +135,12 @@ export const moveNames = {
 export function applyCameraMove(k: CameraShot, frame: number, pose: CameraKey, move: keyof typeof moveNames) {
   const to = k.keys?.find((p) => p.frame > frame) ?? { frame: k.frameCount - 1, key: k.end };
   if (frame < 0 || frame >= to.frame || !Number.isInteger(frame) || !Object.hasOwn(moveNames, move)) return k;
+  if (k.aimLock) {
+    if (move === 'panLeft') move = 'orbitLeft';
+    if (move === 'panRight') move = 'orbitRight';
+    if (move === 'tiltUp') move = 'craneUp';
+    if (move === 'tiltDown') move = 'craneDown';
+  }
   const needsRail = [
     'left',
     'right',
@@ -203,7 +210,7 @@ export function applyCameraMove(k: CameraShot, frame: number, pose: CameraKey, m
     }
     case 'rack':
       b.focus =
-        pose.focus === 'actor' || (pose.focus === 'target' && k.subject === 'actor') ? 'prop' : 'actor';
+        pose.focus === 'actor' || (pose.focus === 'target' && (k.aimLock ?? k).subject === 'actor') ? 'prop' : 'actor';
       break;
     case 'still': {
       const frozen = { ...pose };

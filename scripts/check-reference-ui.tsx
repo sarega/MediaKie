@@ -1,5 +1,6 @@
 import React from 'react';
 import {createRoot} from 'react-dom/client';
+import {AgentContext,createWorkspaceHost,type AgentTools} from '../src/components/agent/agentBridge';
 import {SequenceEditor} from '../src/components/SequenceEditor';
 import {emptyStudio, type ProductionAsset} from '../src/models/assets';
 import {emptyPlan, type ReferenceTrack} from '../src/models/shooting';
@@ -12,6 +13,13 @@ host.style.height='96vh';
 host.className='flex flex-col bg-neutral-950 text-white';
 document.body.replaceChildren(host);
 const root=createRoot(host);
+// Observe the actions published by the actual timeline. The window and
+// message protocol are exercised separately by check:agent-window.
+let shootingTools:AgentTools;
+const observer={...createWorkspaceHost(),set(_slot:symbol,tools?:AgentTools){
+  if(tools?.area==='Shooting')shootingTools=tools;
+}};
+const actions=()=>shootingTools?.actions;
 const studio=emptyStudio();
 const image=(id:string,color:string)=>({...media(id,'image'),url:'data:image/svg+xml,'+
   encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="'+color+'"/></svg>')});
@@ -41,13 +49,13 @@ globalThis.fetch=async(url,init)=>{
   return Response.json({});
 };
 function draw(){
-  root.render(<div className="contents" key={version}><SequenceEditor projectId="ref" sequenceId="main" studio={studio} sequence={studio.sequence}
+  root.render(<AgentContext.Provider value={observer}><div className="contents" key={version}><SequenceEditor projectId="ref" sequenceId="main" studio={studio} sequence={studio.sequence}
     revision={revision} assets={[...assets]} logs={[...logs]} shortcutsActive
     onChange={q=>{studio.sequence=q;draw();}}
     onChangeStudio={value=>{Object.assign(studio,value);draw();}}
     onGenerate={async(prompt,_i,_v,params)=>{
       request=params;logs.push({id:params.__layerRequestId,prompt,status:'generating'});draw();
-    }}/></div>);
+    }}/></div></AgentContext.Provider>);
 }
 const tick=(n=25)=>new Promise(resolve=>setTimeout(resolve,n));
 const get=(s:string)=>document.querySelector<HTMLElement>(s);
@@ -128,6 +136,15 @@ async function run(){
   await click('Delete track',get('dialog[open]'));
   assert(tracks().length===2&&assets.length===3,'Track removal failed or removed media');
   await click('Undo');
+  await click('Select reference track Actor');
+  await tap(named('Select reference track Light'),{shiftKey:true});
+  assert(!shootingTools.blocked&&actions().bundle&&!actions().unbundle,'Agent cannot bundle the selected independent tracks');
+  actions().bundle();
+  await until(()=>groups().length===1&&actions().unbundle,'Agent bundle was not applied');
+  assert(groups()[0].members.join(',')==='a,b'&&!actions().bundle,'Wrong agent bundle membership');
+  actions().unbundle();
+  await until(()=>!groups().length&&!actions().unbundle,'Agent unbundle was not applied');
+  assert(tracks().length===3&&ref('a')&&ref('b'),'Agent unbundle removed references');
   await click('Select reference track Actor');
   await tap(named('Select reference track Light'),{shiftKey:true});
   await click('Bundle',test('reference-actions'));
@@ -213,6 +230,7 @@ async function run(){
   await click('Lock reference track');
   await drag(ref('b'),zoom);
   assert(start('a')===72&&start('b')===96,'Partial move through locked track');
+  assert(!actions().bundle&&!actions().unbundle,'Agent offered changing a locked bundle');
   await key('Delete','Delete');
   assert(groups()[0].members.length===3,'Partial delete through locked track');
   await tap(ref('a'));

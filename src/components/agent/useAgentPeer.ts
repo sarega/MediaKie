@@ -1,0 +1,78 @@
+import {useCallback,useEffect,useRef,useState} from 'react';
+import {previewLanguage,ui} from '../../i18n';
+import type {AgentAction} from '../../models/agentActions';
+import type {AgentCommand} from '../../models/workspaceShortcuts';
+import {actionRevision,channelName,nativeShell,useAgentShortcut,type AgentMessage,type AgentSnapshot} from './agentBridge';
+
+export async function closeWindow(){
+  const invoke=nativeShell();
+  if(invoke)await invoke('agent_window_control',{op:'close'});
+  else window.close();
+}
+
+export function useAgentPeer(id:string) {
+  const [snapshot,update]=useState<AgentSnapshot>();
+  const [offline,disconnect]=useState(false);
+  const [focus,request]=useState<{command:AgentCommand}>();
+  useAgentShortcut(command=>request({command}));
+  const channel=useRef<BroadcastChannel>();
+  const pending=useRef<{token:string;resolve:(error?:string)=>void}>();
+  const count=useRef(0);
+  useEffect(()=>{
+    document.title='Kai Media Studio · Agent';
+    const port=new BroadcastChannel(channelName(id));
+    channel.current=port;
+    let last=Date.now();
+    const closed=()=>port.postMessage({type:'closed'});
+    port.onmessage=({data}:MessageEvent<AgentMessage>)=>{
+      if(!data)return;
+      if(data.type==='state'){
+        last=Date.now();
+        disconnect(false);
+        previewLanguage(data.state.language);
+        update(previous=>previous?.revision===data.state.revision?previous:data.state);
+        if(data.choose)request({command:data.choose});
+      }
+      if(data.type==='result'&&data.token===pending.current?.token){
+        pending.current.resolve(data.ok?undefined:data.error||ui('This command is not available here right now.'));
+      }
+      if(data.type==='bye'){
+        disconnect(true);
+        void closeWindow().catch(()=>{});
+      }
+    };
+    port.postMessage({type:'ready'});
+    const timer=window.setInterval(()=>{
+      if(Date.now()-last>12000)disconnect(true);
+      port.postMessage({type:'ping'});
+    },2000);
+    const wake=()=>{
+      if(Date.now()-last>12000)disconnect(true);
+      port.postMessage({type:'ping'});
+    };
+    window.addEventListener('focus',wake);
+    document.addEventListener('visibilitychange',wake);
+    window.addEventListener('pagehide',closed);
+    return ()=>{
+      window.removeEventListener('focus',wake);
+      document.removeEventListener('visibilitychange',wake);
+      window.removeEventListener('pagehide',closed);
+      clearInterval(timer);
+      port.close();
+      channel.current=undefined;
+    };
+  },[id]);
+  const apply=useCallback((target:AgentSnapshot,action:AgentAction)=>new Promise<string|undefined>(resolve=>{
+    if(!channel.current||pending.current){resolve(ui('Waiting for the Studio window…'));return;}
+    const token=id+'-'+(++count.current);
+    const finish=(error?:string)=>{
+      clearTimeout(timeout);
+      if(pending.current?.token===token)pending.current=undefined;
+      resolve(error);
+    };
+    const timeout=window.setTimeout(()=>finish(ui('No confirmation from Studio. Check your workspace before trying again.')),8000);
+    pending.current={token,resolve:finish};
+    channel.current.postMessage({type:'apply',token,action,projectId:target.projectId,revision:actionRevision(target,action.id)} satisfies AgentMessage);
+  }),[id]);
+  return {snapshot,focus,offline,apply};
+}

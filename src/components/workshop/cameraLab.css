@@ -191,20 +191,19 @@
 }
 .camera-lab main {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(344px, 29vw, 420px);
-  gap: 13px;
+  grid-template-columns: minmax(0, 1fr) var(--lab-gap) var(--lab-side);
+  grid-template-rows: minmax(0, 1fr);
   padding: 13px 15px;
-  min-height: 0;
+  min-height: calc(var(--lab-min-height) + 26px);
   min-width: 0;
-  max-width: 2340px;
   width: 100%;
   margin: auto;
   height: 100%;
 }
 .camera-lab .editor {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
-  gap: 12px;
+  grid-template-rows: minmax(0, 1fr) var(--lab-gap) var(--lab-board);
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
 }
@@ -221,7 +220,7 @@
 .camera-lab .player {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 37px minmax(0, 1fr) 40px auto;
+  grid-template-rows: var(--lab-strip, 37px) minmax(0, 1fr) var(--lab-transport, 40px) var(--lab-gap) var(--lab-keys);
 }
 .camera-lab .strip {
   padding: 0 9px 0 15px;
@@ -420,7 +419,7 @@
 .camera-lab .graph-plot {
   position: relative;
   margin: 0 15px 3px;
-  height: clamp(52px, calc(17vh - 62px), 108px);
+  min-height: 0;
   border-radius: 4px;
   background: #0e1319;
   box-shadow: 0 0 0 1px var(--edge);
@@ -475,7 +474,7 @@
 }
 .camera-lab .time-rail {
   display: block;
-  height: 41px;
+  min-height: 37px;
   margin: 1px 15px 0;
   position: relative;
   touch-action: none;
@@ -612,10 +611,14 @@
   }
 }
 .camera-lab .board {
-  padding: 9px 12px 10px;
+  container: shots / size;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  padding: 7px 10px;
 }
 .camera-lab .board .bar {
-  margin-bottom: 9px;
+  margin-bottom: 5px;
   gap: 6px;
 }
 .camera-lab .board .bar small {
@@ -632,8 +635,12 @@
   scrollbar-color: #414c5c transparent;
 }
 .camera-lab .card {
-  display: block;
-  flex: 0 0 clamp(165px, 22%, 250px);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 0;
+  flex: 0 0 clamp(165px, max(22%, 128cqh), 560px);
   border-radius: 9px;
   overflow: hidden;
   padding: 0;
@@ -676,7 +683,8 @@
 }
 .camera-lab .thumbnail {
   position: relative;
-  height: clamp(58px, 9vh, 126px);
+  flex: 1;
+  min-height: 0;
   background: #0d1016;
   pointer-events: none;
 }
@@ -974,19 +982,13 @@
 @media (max-height: 780px) {
   .camera-lab main {
     padding: 8px 10px;
-    gap: 9px;
-  }
-  .camera-lab .editor {
-    gap: 8px;
+    min-height: calc(var(--lab-min-height) + 16px);
   }
   .camera-lab .board {
     padding: 6px 9px;
   }
   .camera-lab .board .bar {
     margin-bottom: 4px;
-  }
-  .camera-lab .thumbnail {
-    height: 58px;
   }
   .camera-lab .lab-head {
     padding-block: 5px;
@@ -998,8 +1000,7 @@
     display: none;
   }
   .camera-lab main {
-    grid-template-columns: minmax(0, 1fr) 338px;
-    gap: 8px;
+    min-height: calc(var(--lab-min-height) + 16px);
     padding: 8px;
   }
   .camera-lab .lab-head {
@@ -1021,19 +1022,13 @@
     margin-top: 0;
   }
   .camera-lab .editor {
-    display: flex;
-    flex-direction: column;
     flex: none;
-  }
-  .camera-lab .player {
-    height: clamp(368px, 68vw, 540px);
-  }
-  .camera-lab .player:has(.motion-graph) {
-    height: clamp(520px, 89vw, 695px);
+    height: var(--lab-editor-height);
   }
   .camera-lab aside {
-    overflow: visible;
+    margin-top: var(--lab-gap);
     flex: none;
+    height: var(--lab-side);
     overscroll-behavior-y: auto;
   }
   .camera-lab :is(.lab-head, nav) {
@@ -1102,29 +1097,13 @@
   .camera-lab .add-shot {
     padding-inline: 6px;
   }
-  .camera-lab .thumbnail {
-    height: 71px;
-  }
 }
 
 @media (max-height: 740px) {
   @container camera (min-width: 851px) {
-    .camera-lab .camera-note,
-    .camera-lab .board .lab-examples small {
-      display: none;
-    }
-    .camera-lab .thumbnail {
-      height: 44px;
-    }
-    .camera-lab .card span {
-      padding: 3px 7px;
-    }
-    .camera-lab .lab-examples {
-      gap: 3px;
-      grid-template-columns: repeat(3, auto);
-    }
     .camera-lab .player {
-      grid-template-rows: 33px minmax(0, 1fr) 36px auto;
+      --lab-strip: 33px;
+      --lab-transport: 36px;
     }
     .camera-lab .lab-time {
       padding-block: 3px 1px;
@@ -1134,108 +1113,6 @@
     }
   }
 }
-/* Use one row for the shots when the graph needs the preview's space. */
-@media (min-height: 606px) and (max-height: 950px) {
-  @container camera (min-width:851px) {
-    .camera-lab .editor:has(.motion-graph) .board {
-      display: flex;
-      align-items: center;
-      padding: 5px 8px;
-      gap: 10px;
-    }
-    .camera-lab .editor:has(.motion-graph) .board .bar {
-      margin: 0;
-    }
-    .camera-lab
-      .editor:has(.motion-graph)
-      :is(.board .bar small, .next-shot small, .camera-note, .lab-examples small) {
-      display: none;
-    }
-    .camera-lab .editor:has(.motion-graph) .cards {
-      flex: 1;
-      gap: 8px;
-    }
-    .camera-lab .editor:has(.motion-graph) .card {
-      display: flex;
-      flex-basis: 180px;
-    }
-    .camera-lab .editor:has(.motion-graph) .thumbnail {
-      height: 43px;
-      width: 74px;
-      flex: none;
-    }
-    .camera-lab .editor:has(.motion-graph) .thumbnail em {
-      left: 2px;
-      top: 2px;
-      padding: 0 2px;
-    }
-    .camera-lab .editor:has(.motion-graph) .card span {
-      padding: 0 8px 0 2px;
-      flex: 1;
-      min-width: 0;
-    }
-    .camera-lab .editor:has(.motion-graph) .next-shot {
-      flex-direction: row;
-    }
-    .camera-lab .editor:has(.motion-graph) .lab-examples {
-      grid-template-columns: repeat(3, auto);
-    }
-  }
-  @container camera (min-width:851px) and (max-width:1100px) {
-    .camera-lab .editor:has(.motion-graph) .board h2 {
-      display: none;
-    }
-    .camera-lab .editor:has(.motion-graph) .card {
-      flex-basis: 147px;
-    }
-    .camera-lab .editor:has(.motion-graph) .card small {
-      display: none;
-    }
-  }
-}
-@media (max-height: 605px) {
-  @container camera (min-width: 851px) {
-    .camera-lab .board {
-      display: flex;
-      padding: 4px 6px;
-      gap: 7px;
-    }
-    .camera-lab .board .bar {
-      margin-bottom: 0;
-    }
-    .camera-lab .board .bar :is(h2, small),
-    .camera-lab .thumbnail,
-    .camera-lab .next-shot small {
-      display: none;
-    }
-    .camera-lab .cards {
-      flex: 1;
-      gap: 5px;
-    }
-    .camera-lab .card {
-      flex-basis: 102px;
-    }
-    .camera-lab .next-shot,
-    .camera-lab .lab-examples {
-      display: flex;
-      flex-direction: row;
-    }
-    .camera-lab .next-shot {
-      font-size: 11px;
-    }
-  }
-}
-@media (max-height: 475px) {
-  @container camera (min-width: 851px) {
-    .camera-lab main {
-      min-height: 350px;
-    }
-    .camera-lab aside {
-      overscroll-behavior: auto;
-    }
-  }
-}
-
 /* The library is available above the controls on both the camera and plan. */
 .camera-lab .kit-library,.camera-lab .kit-detail {
   display:grid; grid-template-columns:minmax(0,1fr); gap:8px;
@@ -1280,3 +1157,107 @@
 .camera-lab .guide-update .guide-warn input {margin-left:8px; background:#0f1419; width:80px;}
 .camera-lab .lab-guide button[role=switch] {flex:none; margin:0; border:0; background:none; padding:4px;}
 .camera-lab .lab-guide .export {white-space:normal;}
+
+/* The toolbar remains available even when all three panels are folded. */
+.camera-lab .lab-panels {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  padding-inline: 9px 3px;
+  border-left: 1px solid var(--edge);
+}
+.camera-lab nav .lab-panels button {
+  flex: none;
+  font-size: 12px;
+  padding: 5px 8px;
+  min-width: 32px;
+  color: var(--sub);
+}
+.camera-lab nav .lab-panels button[aria-expanded=true] {
+  color: var(--mint);
+  background: #1c302e;
+}
+.camera-lab nav .lab-panels button:hover { background: #33404b; }
+@container camera (max-width: 950px) {
+  .camera-lab .lab-panels span { display: none; }
+}
+@container camera (max-width: 580px) {
+  .camera-lab .lab-panels { padding-inline: 0; border: none; }
+}
+.camera-lab main[data-side=false] { grid-template-columns: minmax(0, 1fr); }
+.camera-lab main[data-board=false] .editor { grid-template-rows: minmax(0, 1fr); }
+.camera-lab :where(main[data-keys=false]) .player {
+  grid-template-rows: var(--lab-strip, 37px) minmax(0, 1fr) var(--lab-transport, 40px);
+}
+.camera-lab main[data-side=false] aside,
+.camera-lab main[data-board=false] .board,
+.camera-lab main[data-keys=false] .lab-time { display: none; }
+.camera-lab [data-lab-resize] {
+  z-index: 1;
+  background: none;
+  border-radius: 5px;
+  width: 100%;
+  height: var(--lab-gap);
+  outline-color: var(--mint);
+}
+.camera-lab [data-lab-resize][aria-orientation=vertical] { height: 100%; }
+.camera-lab [data-lab-resize]::after { content: ''; position: absolute; inset: -3px 0; }
+.camera-lab [data-lab-resize][aria-orientation=vertical]::after { inset: 0 -3px; }
+.camera-lab [data-lab-resize] span { background: #616e7b; }
+.camera-lab [data-lab-resize]:is(:hover,:focus-visible,:active) { background: #72e4bb22; }
+.camera-lab [data-lab-resize]:is(:hover,:focus-visible,:active) span { background: var(--mint); }
+.camera-lab .lab-time {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  grid-template-rows: auto minmax(0,1fr);
+  min-height: 0;
+  padding-block: 3px 1px;
+}
+.camera-lab .lab-time:has(.motion-graph) { grid-template-rows: auto minmax(0,1fr) 42px; }
+.camera-lab .motion-graph {
+  display: grid;
+  min-height: 0;
+  grid-template-rows: auto minmax(0,1fr);
+  grid-template-columns: minmax(0,1fr);
+}
+.camera-lab .time-rail { --axis: calc(50% - 6px); }
+.camera-lab :is(.time-base,.time-span) { top: var(--axis); }
+.camera-lab .time-rail button { top: calc(var(--axis) - 14px); }
+.camera-lab .time-rail small { top: calc(var(--axis) + 11px); }
+.camera-lab .time-rail .time-ghost { top: calc(var(--axis) - 5px); }
+.camera-lab .time-head { height: calc(100% - 19px); }
+
+/* Adapt the card layout to the actual Animatic panel, including when dragging. */
+.camera-lab .board[data-compact=true] {
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  padding: 4px 7px;
+}
+.camera-lab .board[data-compact=true] .bar { margin: 0; }
+@container shots (max-height: 151px) {
+  .camera-lab :is(.camera-note,.lab-examples small) { display: none; }
+  .camera-lab .card span { padding: 2px 7px; }
+  .camera-lab .lab-examples { display: flex; align-items: center; }
+  .camera-lab .next-shot small { display: none; }
+}
+@container shots (max-height: 106px) {
+  .camera-lab .board .bar small { display: none; }
+  .camera-lab .cards { gap: 6px; }
+  .camera-lab .card { flex-direction: row; flex-basis: 178px; }
+  .camera-lab .card .thumbnail { flex: 0 0 45%; }
+  .camera-lab .card .thumbnail em { left: 2px; top: 2px; padding: 1px 3px; }
+  .camera-lab .card span { flex: 1; min-width: 0; padding: 3px 5px; }
+  .camera-lab .next-shot { flex-direction: row; font-size: 12px; }
+}
+@container shots (max-width: 660px) {
+  .camera-lab .board .bar small { display: none; }
+}
+@container shots (max-width: 715px) and (max-height: 106px) {
+  .camera-lab .board h2, .camera-lab .card small { display: none; }
+  .camera-lab .card { flex-basis: 145px; }
+}
+@container shots (max-width: 360px) {
+  .camera-lab .board .bar h2 { display: none; }
+  .camera-lab .board .bar { gap: 3px; }
+}

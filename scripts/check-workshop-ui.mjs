@@ -151,7 +151,7 @@ async function browser(host, callback, desktopCookie) {
     await cmd('Page.navigate', { url: path });
     await wait(1100);
     if (issues.length) throw Error(issues.join(' / ').slice(0, 500));
-    await callback({ run, cmd, snap, size, issues, wait, requests });
+    await callback({ run, cmd, snap, size, issues, wait, requests,port });
     if (issues.length) throw Error(issues.join(' / ').slice(0, 500));
   } finally {
     socket?.close();
@@ -825,7 +825,8 @@ async function checks(host, { cmd, run, size, snap, wait, issues }, projectId, d
 }
 
 const viewportOnly = process.argv.includes('--viewport');
-if (!process.env.WORKSHOP_AGENTS_ONLY) {
+const agentWindowOnly=process.argv.includes('--agent-window');
+if (!agentWindowOnly&&!process.env.WORKSHOP_AGENTS_ONLY) {
 const dir = await mkdtemp(join(tmpdir(), 'camera-lab-ui-'));
 const port = 41000 + Math.floor(Math.random() * 1000),
   host = 'http://127.0.0.1:' + port;
@@ -905,4 +906,4 @@ try {
   await rm(dir, { recursive: true, force: true });
 }
 }
-if (!viewportOnly&&!process.env.WORKSHOP_INPUTS_ONLY&&!process.env.WORKSHOP_STORY_ONLY&&!process.env.WORKSHOP_SAMPLE_DIR&&!process.env.WORKSHOP_DESIGN_ONLY)await checkAgentUI(browser);
+if (!viewportOnly&&!process.env.WORKSHOP_INPUTS_ONLY&&!process.env.WORKSHOP_STORY_ONLY&&!process.env.WORKSHOP_SAMPLE_DIR&&!process.env.WORKSHOP_DESIGN_ONLY)await checkAgentUI(browser,agentWindowOnly);

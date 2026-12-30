@@ -205,6 +205,12 @@ export function useReferenceSelection(props: Props) {
     <button type="button" className={button} disabled={!tracks.length} onClick={selectSpan} title={props.marked ? ui('Select all references between In and Out') : ui('Select all references in the purple Shoot range')}>{ui('Select')} {rangeName}</button>
     {members.size < 2 && <span className="text-[11px] text-neutral-400">{ui('Shift / ⌘ / Ctrl + click or drag a box')}</span>}
   </div>;
-  return { groups, folded, foldGroup, allFolded, visibleTracks, ids, members, headers, current, region, selected, exact, tools, header, focusTrack, choose, selectIds, toggleIds, clear, remove,
+  const agentActions = {
+    ...(canGroup&&!locked&&{bundle}),
+    ...(related.length>0&&!locked&&{unbundle:ungroup}),
+    ...(tracks.length>0&&{selectRange:selectSpan}),
+    ...(groups.length>0&&(allFolded?{unfoldBundles:()=>foldGroup()}:{foldBundles:()=>foldGroup()})),
+  };
+  return { agentActions, groups, folded, foldGroup, allFolded, visibleTracks, ids, members, headers, current, region, selected, exact, tools, header, focusTrack, choose, selectIds, toggleIds, clear, remove,
     deleteTracks, bundle, ungroup, attachTo, move, duplicate, paste, rename };
 }

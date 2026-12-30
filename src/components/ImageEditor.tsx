@@ -1,3 +1,4 @@
+import {useAgentTools,appendText} from './agent/agentBridge';
 import {ui} from '../i18n';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -644,6 +645,23 @@ export function ImageEditor({ projectId, logs, onGenerate, isSubmitting, initial
         : t === 'rectangle' ? <Square className="h-3.5 w-3.5" />
           : <Lasso className="h-3.5 w-3.5" />;
 
+  useAgentTools({
+    revision:[source,strokes,mode,method,tool,prompt,zoom,fitMode],blocked:pending,
+    label:source?dims.w+' × '+dims.h:'',summary:mode+' · '+method,
+    actions:{
+      ...(mode!=='quick'&&{appendPrompt:value=>setPrompt(appendText(prompt,value))}),
+      ...(source&&{
+        zoomFit:()=>{setFitMode('screen');setZoom(1);},
+        zoomIn:()=>setZoom(z=>Math.min(8,Number((z*1.25).toFixed(2)))),
+        zoomOut:()=>setZoom(z=>Math.max(.25,Number((z/1.25).toFixed(2)))),
+        ...(mode==='inpaint'&&{
+          ...(strokes.length>0&&{undo}),
+          ...(tools.includes('brush')&&{brush:()=>{setHandMode(false);setTool('brush');setCompare(false);setSplitCompare(false);}}),
+          ...(tools.includes('eraser')&&{eraser:()=>{setHandMode(false);setTool('eraser');setCompare(false);setSplitCompare(false);}}),
+        }),
+      }),
+    },
+  });
   return (
     <section
       className="flex h-full min-h-0 flex-col bg-neutral-950 text-neutral-100"

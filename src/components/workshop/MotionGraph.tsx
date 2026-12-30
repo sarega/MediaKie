@@ -52,7 +52,8 @@ type Drag = {
 };
 
 export function MotionGraph({ shot, frame, seek, setValue }: Props) {
-  const [field, choose] = useState<CameraChannel>('pan');
+  const [channel, choose] = useState<CameraChannel>('pan');
+  const field = shot.aimLock && (channel === 'pan' || channel === 'tilt') ? 'pedestal' : channel;
   const [drag, setDrag] = useState<Drag>(null);
   useEffect(() => setDrag(null), [shot.id]);
   const graph = useMemo(() => plot(shot, field), [shot, field]);
@@ -78,7 +79,7 @@ export function MotionGraph({ shot, frame, seek, setValue }: Props) {
           onChange={(e) => choose(e.currentTarget.value as CameraChannel)}
         >
           {Object.entries(cameraChannels).map(([key, option]) => (
-            <option key={key} value={key}>
+            <option key={key} value={key} disabled={!!shot.aimLock && (key === 'pan' || key === 'tilt')}>
               {ui(option.label)}
             </option>
           ))}

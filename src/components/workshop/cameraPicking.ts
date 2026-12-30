@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { clamp, round, type CameraKey } from '../../models/cameraLab';
-import type { cameraAt } from './camera';
+import { rigRotation, type cameraAt } from './camera';
 
 // Negative indices match the object inspector. The set (null) still occludes
 // anything behind it, but is never a selectable object.
@@ -92,13 +92,13 @@ export function focusAt(depth: number): Pick<CameraKey, 'focus' | 'focusM'> {
 // move the entire orbit and every other key as well.
 export function centerOn(view: View, point: number[]) {
   const direction = new T.Vector3(...point).sub(new T.Vector3(...view.at));
-  const { degToRad, radToDeg } = T.MathUtils;
-  const head = new T.Quaternion().setFromEuler(
-    new T.Euler(degToRad(view.tilt), -degToRad(view.pan), -degToRad(view.roll), 'YXZ'),
-  );
-  const base = new T.Quaternion().fromArray(view.rot).multiply(head.invert());
+  if (direction.lengthSq() <= 1e-18) return { pan:view.pan, tilt:view.tilt, ...focusAt(0) };
+  const { radToDeg } = T.MathUtils;
+  // The displayed image may be locked onto an entirely different subject.
+  // Always turn relative to the original rail, not the solved screen pose.
+  const base = rigRotation(view.orbit, view.elevation);
   const local = direction.clone().applyQuaternion(base.invert()).normalize();
-  const turn = radToDeg(Math.atan2(local.x, -local.z));
+  const turn = Math.hypot(local.x,local.z) < 1e-12 ? view.pan : radToDeg(Math.atan2(local.x, -local.z));
   const nearest = turn + 360 * Math.round((view.pan - turn) / 360);
   return {
     pan: round(Math.abs(nearest) <= 360 ? nearest : turn, 3),

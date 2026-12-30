@@ -31,7 +31,7 @@ pub fn workshop_voice(
     locale: String,
     allow_network: bool,
 ) -> Result<Value, String> {
-    if window.label() != "main"
+    if !matches!(window.label(), "main" | crate::agent_window::LABEL)
         || window
             .url()
             .map_err(|_| "Voice window unavailable")?

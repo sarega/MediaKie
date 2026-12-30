@@ -5,6 +5,7 @@ import { ui } from '../../i18n';
 import { ToggleSwitch } from '../../ui/ToggleSwitch';
 import { assistantNames, type AgentImage, type AgentReview, type AgentStatus } from '../../models/workshopAgent';
 import type {ProductionAsset} from '../../models/assets';
+import {commandNames} from '../../models/agentActions';
 import {sourceLabel} from './designLabels';
 
 function MemoryNotice({status}:{status:AgentStatus}) {
@@ -12,7 +13,7 @@ function MemoryNotice({status}:{status:AgentStatus}) {
   return warning?<p className="dw-warning">{ui('This model is {0} GB on disk. On a computer with {1} GB of memory it may slow down editing. A smaller model is recommended.',warning.sizeGB,warning.memoryGB)}</p>:null;
 }
 
-export function ConnectionInfo({status,refresh,settings}:{status:AgentStatus;refresh:()=>void;settings?:()=>void}) {
+export function ConnectionInfo({status,refresh,settings,workspace}:{workspace?:boolean;status:AgentStatus;refresh:()=>void;settings?:()=>void}) {
   const [copied,setCopied]=useState(false);
   const cli=status.agent!=='mediakie';
   const healthy=!status.issue;
@@ -20,7 +21,7 @@ export function ConnectionInfo({status,refresh,settings}:{status:AgentStatus;ref
     status.installed?ui('Found {0}',status.version||''):ui('Not installed'),
     ...(status.installed ? [status.compatible?ui('Compatible'):ui('Update needed')]:[]),
     ...(status.compatible ? [status.connected?ui('Signed in'):ui('Sign-in needed')]:[]),
-  ].join(' · ') : status.engine==='device'?ui('Local drawing rules · No LLM'):[status.model,status.destination].join(' · ');
+  ].join(' · ') : status.engine==='device'?(workspace?ui('Local commands · No LLM'):ui('Local drawing rules · No LLM')):[status.model,status.destination].join(' · ');
   return <div className="wa-info" data-testid="agent-status" data-state={healthy?'ready':'unavailable'}
     data-tool={status.agent} data-version-name={status.version} data-connected={status.connected}
     data-compatible={status.compatible} data-verified={!!status.verified}>
@@ -30,7 +31,7 @@ export function ConnectionInfo({status,refresh,settings}:{status:AgentStatus;ref
     </div>
     {status.issue && <div className="dw-warning" role="status">{ui(status.issue)}</div>}
     <MemoryNotice status={status}/>
-    {healthy && <small>{status.images?ui('Text and pictures'):ui('Text only')} · {status.billing==='account'?ui('CLI account usage'):
+    {healthy && <small>{!workspace&&status.images?ui('Text and pictures'):ui('Text only')} · {status.billing==='account'?ui('CLI account usage'):
       status.billing==='kie'?ui('Kie credits'):ui('On this computer')}</small>}
     {healthy && status.engine!=='device' && <small>{status.verified?ui('An answer was verified in this session.'):ui('A live answer has not been verified yet.')}</small>}
     {status.globalInstructions&&<small className="dw-warning">{ui('Codex also loads your global AGENTS.md instructions.')}</small>}
@@ -43,7 +44,7 @@ export function ConnectionInfo({status,refresh,settings}:{status:AgentStatus;ref
         }} aria-label={ui('Copy sign-in command')} title={ui('Copy sign-in command')}>{copied?<Check size={15}/>:<Copy size={15}/>}</button>
       </div>
     </div>}
-    {cli&&!status.installed&&<a href={status.agent==='codex'?'https://developers.openai.com/codex/cli/':'https://code.claude.com/docs/en/setup'}
+    {cli&&!workspace&&!status.installed&&<a href={status.agent==='codex'?'https://developers.openai.com/codex/cli/':'https://code.claude.com/docs/en/setup'}
       target="_blank" rel="noreferrer">{ui('Installation guide')} <ArrowUpRight size={12}/></a>}
     {!cli&&settings&&status.engine!=='device'&&<button type="button" className="dw-quiet" onClick={settings}><Settings2 size={14}/>{ui('Model settings')}</button>}
   </div>;
@@ -72,13 +73,16 @@ export function ReviewAgentSend({plan,images,assets,name,onBack,onSend,sending,s
     <h3>{local?ui('Review local request'):ui('Review before sending')}</h3>
     <div className="wa-block">
       <strong>{assistantNames[status.agent]} · {plan.mode==='draft'?ui('Sketch A/B'):ui('Chat')}</strong>
-      <span>{status.engine==='device'?ui('Built-in drawing tools'):[status.model,status.destination].join(' · ')}</span>
-      <small>{ui('Return to {0} · version {1}',name,plan.number)}</small>
+      <span>{status.engine==='device'?(plan.workspace?ui('Local commands'):ui('Built-in drawing tools')):[status.model,status.destination].join(' · ')}</span>
+      <small>{plan.workspace?ui(plan.workspace.area):ui('Return to {0} · version {1}',name,plan.number)}</small>
     </div>
     <div className="wa-block">
       <h4>{ui('Message')}</h4><p className="wa-copy">{plan.prompt}</p>
       {plan.summary&&<><h4>{ui('Shared summary')}</h4><p className="wa-copy">{plan.summary}</p></>}
-      <ReviewedSources references={plan.references}/>
+      {plan.workspace?<details>
+        <summary>{ui('Shared commands ({0})',plan.workspace.commands.length)}</summary>
+        <p>{plan.workspace.commands.map(id=>ui(commandNames[id])).join(' · ')}</p>
+      </details>:<ReviewedSources references={plan.references}/>}
       {plan.note&&<><h4>{ui('Reference note')}</h4><p className="wa-copy">{plan.note}</p></>}
       {images.length>0 ? <div className="wa-pictures">{images.map((pic,i)=>
         <figure key={i}><img src={pic.jpeg} alt={ui('Picture {0}',i+1)}/>
@@ -103,7 +107,7 @@ export function ReviewAgentSend({plan,images,assets,name,onBack,onSend,sending,s
     </>}
     {local&&<p className="wa-local">{ui('Runs locally without MediaKie credits.')}</p>}
     <MemoryNotice status={status}/>
-    {stale&&<p className="dw-warning">{ui('The design or assistant changed. Review this request again.')}</p>}
+    {stale&&<p className="dw-warning">{plan.workspace?ui('The workspace changed. Review the command again.'):ui('The design or assistant changed. Review this request again.')}</p>}
     <div className="dw-row wa-actions">
       <button type="button" onClick={onBack} disabled={sending} data-testid="agent-review-back"><ArrowLeft size={15}/>{ui('Back')}</button>
       <button type="button" className="dw-primary" disabled={!canSend} data-testid="agent-send"

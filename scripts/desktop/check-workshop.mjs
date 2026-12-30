@@ -227,6 +227,26 @@ async function exercise(pass, version, checkCli, localModel) {
       const r = monitor.getBoundingClientRect();
       check(r.width>140 && Math.abs(r.width/r.height-monitor.width/monitor.height)<.005, 'Bad camera gate');
       const pixels = monitor.toDataURL();
+      const shortcut = async (code, key, target = monitor) => {
+        target.dispatchEvent(new KeyboardEvent('keydown', { code, key, bubbles:true, cancelable:true }));
+        await pause(120);
+      };
+      const inspector = get('.camera-lab aside');
+      const startWidth = inspector.offsetWidth;
+      const timelineHeight = get('.lab-time').offsetHeight;
+      await shortcut('ArrowLeft', 'ArrowLeft', get('[data-lab-resize=inspector]'));
+      check(inspector.offsetWidth > startWidth && get('.camera-lab .scrub').value === '0', 'Resize inspector without scrubbing');
+      await shortcut('ArrowUp', 'ArrowUp', get('[data-lab-resize=keys]'));
+      check(get('.lab-time').offsetHeight > timelineHeight, 'Resize keyframe panel');
+      for (const id of ['inspector','animatic','keys']) await click('[data-lab-toggle='+id+']');
+      check(!inspector.offsetWidth && !get('.lab-time').offsetHeight && !get('.board').offsetHeight &&
+        monitor.getBoundingClientRect().width > r.width, 'Folding did not release space');
+      await click('[data-lab-reset]');
+      check(inspector.offsetWidth === startWidth && get('.lab-time').offsetHeight === timelineHeight, 'Reset panel layout');
+      await shortcut('Digit2', '/');
+      check(get('[data-active-tool=zoom]'), 'Thai keyboard failed to select Zoom');
+      await shortcut('Digit1', '1');
+      check(get('[data-active-tool=head]') && monitor.toDataURL() === pixels, 'Tool switched pixels');
       await click('[data-vp=focus]');
       await set('Focus subject', '-2');
       await click('.vp-pop .ic');
@@ -242,12 +262,31 @@ async function exercise(pass, version, checkCli, localModel) {
       check(get('.camera-lab aside [aria-label="Frame count"]').value==='96','Viewport retime');
       await click('.camera-lab [aria-label=Undo]');
       await click('[data-vp=expand]');
+      await shortcut('Digit5', '5');
+      check(get('[data-active-tool=dolly]'), 'Expanded camera shortcut');
       await click('[data-vp=clean]');
+      await shortcut('Digit3', '3');
+      check(get('[data-active-tool=dolly]'), 'Clean preview must ignore tool changes');
       check(marker.hidden && monitor.getBoundingClientRect().width>r.width,'Hide viewport controls');
       await click('[data-vp=restore]');
       await click('[data-vp=expand]');
       check(!marker.hidden && get('.camera-lab aside').clientWidth>0,'Restore camera layout');
-      tools.push('Story / reference gallery / viewport focus / retime / clean frame');
+      tools.push('Story / reference gallery / panel resize / camera shortcuts / viewport focus / retime / clean frame');
+      await click('.camera-lab aside .tabs button:nth-child(3)');
+      const actor = get('[data-plan-index="-2"]');
+      await shortcut('Enter', 'Enter', actor);
+      await shortcut('KeyL', 'l');
+      check(get('[data-vp=aim]').dataset.lockIndex === '-2' && get('[data-testid=plan-lock-line]'), 'Plan target lock');
+      await click('aside [data-aim-anchor=right]');
+      await click('aside [data-camera-height=ground]');
+      check(get('aside [data-aim-anchor=right]').getAttribute('aria-pressed') === 'true' &&
+        +get('aside [aria-label="Camera height"]').value === .1, 'Ground and right third');
+      await shortcut('KeyL', 'l');
+      check(!get('[data-testid=plan-lock-line]'), 'Unlock target');
+      for (let n=0; n<5; n++) await click('.camera-lab [aria-label=Undo]');
+      await click('.camera-lab aside .tabs button:first-child');
+      check(monitor.toDataURL()===pixels, 'Aim undo chain did not restore camera');
+      tools.push('Plan / lock / right third / ground / release / undo');
       await set('Shot name', 'Opening');
       await set('Frame count', 10);
       await click('[data-testid=camera-key-add]');
@@ -281,6 +320,8 @@ async function exercise(pass, version, checkCli, localModel) {
       await click('.camera-lab .next-shot');
       await set('Frame count', 16);
       await set('Shot name', 'Out');
+      await set('Camera target', '-2');
+      await click('.camera-lab aside [data-aim-anchor=left]');
     } else {
       check(get('[aria-label="ชื่อช็อต"]').value === 'Opening', 'Localized shot did not load');
       await click('[data-point="4"]');
@@ -313,6 +354,8 @@ async function exercise(pass, version, checkCli, localModel) {
     check(s.shots.map((k) => k.start.mm).join(',') === '35,50,85', 'Key continuity');
     check(s.shots.map((k) => k.name).join(',') === 'Opening,Close-up,Out', 'Lost shot names');
     check(s.shots[0].keys[0].frame === 4 && s.shots[0].keys[0].key.pan === 15, 'Lost persisted camera key');
+    check(s.shots[2].aimLock?.subject === 'actor' && s.shots[2].aimLock.anchor === 'left'
+      && !s.shots[0].aimLock && !s.shots[1].aimLock, 'Lost per-shot lock after render or restart');
     check(q.clips.length === 3 && q.shooting.durationFrames === 38, 'Clip count or guide duration');
     check(
       q.shooting.tracks.length === 6 && q.shooting.tracks.every((t) => t.regions.length === 3),

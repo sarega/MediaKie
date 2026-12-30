@@ -76,7 +76,7 @@ export function swapItem(p:Primitive,kit:KitKind,modelUrl?:string):Primitive {
   return {...p,id:p.id??createLocalId(),kit,shape:shape(kit),modelUrl:kit==='glb'?modelUrl:undefined,
     shoulders:actor?p.shoulders??1:undefined,legs:actor?p.legs??1:undefined};
 }
-export function targetIndex(s:CameraScene,k:CameraShot) {
+export function targetIndex(s:CameraScene,k:Pick<CameraShot,'targetId'|'targetIndex'>) {
   return k.targetId ? s.extras.findIndex(o=>o.id===k.targetId) : k.targetIndex??0;
 }
 export function validateCasting(v:Casting,portable=false) {

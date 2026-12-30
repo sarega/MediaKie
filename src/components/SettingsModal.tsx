@@ -1,14 +1,14 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {ChevronRight,HardDrive,Keyboard,Layers,Settings2,SlidersHorizontal,X} from 'lucide-react';
 import {appVersion} from '../models/appVersion';
-import {shortcutChanges,type ShortcutMap} from '../models/editorShortcuts';
+import {profileChanges,type Profiles,type ShortcutArea} from '../models/workspaceShortcuts';
 import {ToggleSwitch} from '../ui/ToggleSwitch';
 import type {AppTheme} from '../types';
 import {jsonRequest} from '../generation/client';
 import {ModelManager} from './ModelManager';
 import {StorageSettingsPanel} from './StorageSettingsPanel';
-import {EditorShortcutsPanel} from './EditorShortcutsPanel';
-import {saveEditorShortcuts,useEditorShortcuts} from './useEditorShortcuts';
+import {ShortcutSettings} from './EditorShortcutsPanel';
+import {saveShortcutProfiles,useShortcutProfiles} from './useEditorShortcuts';
 import {ui,languages,previewLanguage,saveLanguage,useLanguage,type Language} from '../i18n';
 
 const sections=[
@@ -21,6 +21,7 @@ type Tab=typeof sections[number]['id'];
 interface Props {
   isOpen:boolean;
   initialTab?:Tab;
+  shortcutArea?:ShortcutArea;
   autoplayVideos:boolean;
   theme:AppTheme;
   onClose:()=>void;
@@ -67,7 +68,7 @@ function VersionStatus(){
   </section>;
 }
 
-function SettingsDialog({initialTab='general',autoplayVideos,theme,onClose,onSaveSettings}:Props){
+function SettingsDialog({initialTab='general',shortcutArea,autoplayVideos,theme,onClose,onSaveSettings}:Props){
   const language=useLanguage();
   const originalLanguage=useRef(language);
   const languageDirty=language!==originalLanguage.current;
@@ -89,10 +90,10 @@ function SettingsDialog({initialTab='general',autoplayVideos,theme,onClose,onSav
   const [autoplay,setAutoplay]=useState(autoplayVideos);
   const [appearance,setAppearance]=useState(theme);
   const [generalDirty,setGeneralDirty]=useState(false);
-  const savedKeys=useEditorShortcuts();
-  const [draft,setDraft]=useState<ShortcutMap|null>(null);
+  const savedKeys=useShortcutProfiles();
+  const [draft,setDraft]=useState<Profiles|null>(null);
   const keys=draft??savedKeys;
-  const keysDirty=!!draft&&JSON.stringify(shortcutChanges(keys))!==JSON.stringify(shortcutChanges(savedKeys));
+  const keysDirty=!!draft&&JSON.stringify(profileChanges(keys))!==JSON.stringify(profileChanges(savedKeys));
   const [llmConfig,setLlmConfig]=useState({
     engine:'kie-deepseek',kieDeepseekModel:'deepseek-v4-1-flash',kieGeminiModel:'gemini-3-8-flash',
     localBaseUrl:'http://127.0.0.1:11434/v1',localModel:'gemma3',
@@ -145,7 +146,7 @@ function SettingsDialog({initialTab='general',autoplayVideos,theme,onClose,onSav
         window.dispatchEvent(new Event('studio-providers-changed'));
         onSaveSettings(autoplay,appearance);
       }
-      if(keysDirty)saveEditorShortcuts(keys);
+      if(keysDirty)saveShortcutProfiles(keys,savedKeys);
       if(languageDirty){
         await saveLanguage(language);
         originalLanguage.current=language;
@@ -312,7 +313,7 @@ function SettingsDialog({initialTab='general',autoplayVideos,theme,onClose,onSav
           {visited.has('storage')&&<div hidden={tab!=='storage'} id="settings-storage" className="settings-pane studio-scroll"><StorageSettingsPanel/></div>}
           {visited.has('models')&&<div hidden={tab!=='models'} id="settings-models" className="settings-pane studio-scroll"><ModelManager/></div>}
           {visited.has('shortcuts')&&<div hidden={tab!=='shortcuts'} id="settings-shortcuts" className="settings-pane studio-scroll">
-            <EditorShortcutsPanel value={keys} onChange={setDraft}/>
+            <ShortcutSettings initial={shortcutArea} value={keys} onChange={setDraft}/>
           </div>}
         </div>
       </div>

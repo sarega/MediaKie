@@ -655,6 +655,9 @@ export function useShootingTracks({
   const actions = {
     split,
     remove,
+    referenceActions:selection.agentActions,
+    selectionKey:enabled?JSON.stringify([plan.directorState?.spanSec,[...selection.headers],[...selection.ids]]):'',
+    selectionCount:enabled?(selection.headers.size||selection.ids.size):0,
     bundle: selection.bundle,
     ungroup: selection.ungroup,
     clear: selection.clear,

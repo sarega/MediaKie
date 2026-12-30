@@ -1,3 +1,4 @@
+import {useAgentTools,appendText} from './agent/agentBridge';
 import {ui} from '../i18n';
 import {VoiceControls,VoiceModelSelect} from './VoiceControls';
 import {defaultVoice,voiceInput,supportsTuning,dialogueId} from '../models/voiceStudio';
@@ -62,6 +63,14 @@ export function AudioWorkspace({onChooseModel,phoneLayout=false,remix,projectId,
   const shortfall = creditShortfall('kie',estimated,creditBalance);
   const generating=latestLog?.status==='generating';
   const create=()=>{if(modelEnabled&&text.trim()&&(!isSpeech||speechValid))onGenerate(text,undefined,undefined,isSpeech?{customMode,model:speechVersion,...(customMode?{tone:tone.trim(),...(variety!==''?{variety:Number(variety)}:{}),...(gender?{vocalGender:gender}:{}),backgroundMusic:background}:{}),__policy:'manual',__provider:'kie'}:{...speechParams,__policy:'manual',__provider:'kie'});};
+  useAgentTools({
+    label:model.name,summary:[model.name,text].filter(Boolean).join('\n'),revision:[model.id,text,customMode],
+    actions:{appendSpeech:value=>{
+      const next=appendText(text,value);
+      if(isSpeech&&next.length>(customMode?5000:3000))throw Error('Speech too long');
+      setMobilePanel('create');setText(next);
+    }},
+  });
   return <div className="flex min-h-0 flex-1 flex-col">
     {phoneLayout?<MobilePanelTabs panel={mobilePanel} onChange={setMobilePanel} onModels={onOpenModelPane} onNew={onStartNew} status={latestLog?.status}/>:<header className="flex items-center justify-between border-b border-neutral-800 px-4 py-3 sm:px-6">
       <div className="flex items-center gap-3"><button onClick={onOpenModelPane} aria-label={ui('Open model pane')}><PanelLeftOpen className="h-4 w-4"/></button><div><h1 className="font-semibold">{model.name}</h1><p className="text-xs text-neutral-500">{ui('Powered by')} {model.provider} {ui('· text to speech')}</p></div></div>

@@ -9,6 +9,7 @@
 @import "./components/workshop/draftWorkshop.css";
 @import "./components/workshop/storyBoard.css";
 @import "./components/workshop/workshopAgent.css";
+@import "./components/agent/agentWindow.css";
 @import "./components/workshop/guideProduction.css";
 @import "./components/workshop/referenceDrawer.css";
 

@@ -1,23 +1,32 @@
 import {useEffect,useState} from 'react';
-import {defaultShortcuts,readShortcuts,shortcutChanges,shortcutStorageKey,type ShortcutMap} from '../models/editorShortcuts';
+import {shortcutStorageKey, type ShortcutMap} from '../models/editorShortcuts';
+import {defaultProfiles, loadProfiles, profiles, profileChanges, type Profiles, type ShortcutArea} from '../models/workspaceShortcuts';
 
+const areas = Object.keys(profiles) as ShortcutArea[];
 function load(){
-  try{return readShortcuts(localStorage.getItem(shortcutStorageKey));}
-  catch{return defaultShortcuts;}
+  try{return loadProfiles(key=>localStorage.getItem(key));}
+  catch{return defaultProfiles;}
 }
-
-export function saveEditorShortcuts(map:ShortcutMap){
-  const changes=shortcutChanges(map);
-  if(Object.keys(changes).length)localStorage.setItem(shortcutStorageKey,JSON.stringify(changes));
-  else localStorage.removeItem(shortcutStorageKey);
+export function saveShortcutProfiles(next:Profiles,previous:Profiles){
+  const before=profileChanges(previous),after=profileChanges(next);
+  for(const id of areas){
+    if(JSON.stringify(before[id])===JSON.stringify(after[id]))continue;
+    const key=profiles[id].storageKey;
+    if(Object.keys(after[id]).length)localStorage.setItem(key,JSON.stringify(after[id]));
+    else localStorage.removeItem(key);
+  }
   window.dispatchEvent(new Event(shortcutStorageKey));
 }
+export function saveEditorShortcuts(map:ShortcutMap){
+  const current=load();
+  saveShortcutProfiles({...current,editor:map},current);
+}
 
-export function useEditorShortcuts(){
+export function useShortcutProfiles(){
   const [map,setMap]=useState(load);
   useEffect(()=>{
     const refresh=()=>setMap(load());
-    const changed=(e:StorageEvent)=>{if(e.key===null||e.key===shortcutStorageKey)refresh();};
+    const changed=(e:StorageEvent)=>{if(e.key===null||areas.some(id=>profiles[id].storageKey===e.key))refresh();};
     window.addEventListener(shortcutStorageKey,refresh);
     window.addEventListener('storage',changed);
     return ()=>{
@@ -27,3 +36,5 @@ export function useEditorShortcuts(){
   },[]);
   return map;
 }
+export function useEditorShortcuts(){return useShortcutProfiles().editor;}
+export function useCameraShortcuts(){return useShortcutProfiles().camera;}

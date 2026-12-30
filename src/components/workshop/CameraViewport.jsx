@@ -5,12 +5,15 @@ import {
   MoveHorizontal, Orbit, Plus, RotateCw, Undo2, X, ZoomIn,
 } from 'lucide-react';
 import { ui } from '../../i18n';
-import { clamp, modes, round, shotSeconds, shotTitle, startAt } from '../../models/cameraLab';
+import { shortcutHint, shortcutText } from '../../models/shortcutCatalog';
+import { cameraCommand } from '../../models/workspaceShortcuts';
+import { clamp, modes, round, setCameraMode, shotSeconds, shotTitle, startAt } from '../../models/cameraLab';
 import { cameraChannels } from '../../models/cameraMotion';
 import { fpsExact, secondsToFrame } from '../../models/timebase';
 import { focusPoint } from './camera';
-import { ACTOR, MAIN_PROP, POSTER, centerOn, focusAt } from './cameraPicking';
-import { dragCamera, toolLocked, zoomLens } from './viewportMotion';
+import { CameraFraming, anchorLabel } from './CameraFraming';
+import { ACTOR, MAIN_PROP, POSTER, focusAt } from './cameraPicking';
+import { dragCamera, shortcutTool, toolLocked, viewportTools, zoomLens } from './viewportMotion';
 import { Icon, ObjectPicker, Range, ShotLength, fmt, num, objectLabel } from './controls';
 import { presetType } from './SetLibrary';
 
@@ -24,6 +27,10 @@ const tools = {
   focus: [Focus, 'Focus', 'Drag up to focus farther away or down to focus closer.'],
 };
 function readout(v, tool) {
+  if (v.lockPoint && ['slide','orbit','head','dolly'].includes(tool)) {
+    const distance = Math.hypot(...v.at.map((n,i) => n - v.lockPoint[i]));
+    return ui('Camera height') + ' ' + fmt(v.at[1]) + ' m   ' + ui('Distance to aim') + ' ' + fmt(distance) + ' m';
+  }
   switch (tool) {
     case 'head': return ui('Pan') + ' ' + fmt(v.pan,1) + '°   ' + ui('Tilt') + ' ' + fmt(v.tilt,1) + '°';
     case 'slide': return ui('Truck') + ' ' + fmt(v.key.truck) + ' m   ' + ui('Pedestal') + ' ' + fmt(v.key.pedestal) + ' m';
@@ -35,8 +42,10 @@ function readout(v, tool) {
   }
 }
 
+const pinnedHint='Drag around the locked subject. Unlock to adjust Pan and Tilt.';
 function CameraTools({ panel, tool, setTool, close, s, k, v, local, editCamera, editShot, changeMode,
-  selected, focusSelected, centerSelected, selection, choose, view }) {
+  selected, focusSelected, centerSelected, selection, choose, view, framing }) {
+  const {keys}=framing;
   const locked = toolLocked(k, local, 'zoom');
   const preset = (name) => {
     const {label, min, max, step, unit} = cameraChannels[name];
@@ -51,19 +60,28 @@ function CameraTools({ panel, tool, setTool, close, s, k, v, local, editCamera, 
     <div className={'vp-pop vp-' + panel} data-testid={'vp-' + panel} role="group">
       <div className="bar">
         <b>{panel === 'lens' ? ui('Lens') : panel === 'duration' ? ui('Shot duration')
-          : panel === 'focus' ? ui('Focus') : ui('Drag the picture')}</b>
+          : panel === 'focus' ? ui('Focus') : panel === 'aim' ? ui('Camera framing') : ui('Drag the picture')}</b>
         <span className="grow"/>
         <small>{panel === 'duration' ? s.fps + ' fps' : 'F' + local}</small>
         <Icon Icon={X} label={ui('Close')} onClick={close}/>
       </div>
+      {panel === 'aim' && <>
+        <CameraFraming {...framing} />
+        <small>{k.aimLock ? ui(pinnedHint) :
+          ui('Aim affects this key. Lock follows the subject for the whole shot.')}</small>
+      </>}
       {panel === 'tool' && <>
         <div className="vp-choices">
-          {Object.entries(tools).map(([id,[Symbol, name, hint]]) => {
-            const fixed = toolLocked(k, local, /** @type {keyof typeof tools} */ (id));
+          {viewportTools.map(id => {
+            const [Symbol, name, hint] = id === 'head' && k.aimLock
+              ? [Orbit, 'Orbit target', pinnedHint]
+              : tools[id];
+            const fixed = toolLocked(k, local, id);
+            const digit = shortcutText(keys[id]);
             return <button type="button" key={id} data-tool={id} disabled={fixed} aria-pressed={tool===id}
-              title={fixed ? ui('Linked to the first key by the camera rig') : ui(hint)}
+              {...shortcutHint(keys[id], fixed ? ui('Linked to the first key by the camera rig') : ui(hint))}
               onClick={() => { setTool(id); close(); }}>
-              <Symbol size={16}/>{ui(name)}{fixed && <LockKeyhole size={12}/>}
+              {fixed ? <LockKeyhole size={16}/> : <Symbol size={16}/>}{ui(name)}{digit&&<kbd aria-hidden="true">{digit}</kbd>}
             </button>;
           })}
         </div>
@@ -116,18 +134,24 @@ function gatePoint(e, canvas) {
 
 export function CameraViewport({
   el, gl, marker, s, k, v, size, i, local, frame, view, ready, selection, choose, pick, addPreset, say,
-  stop, playing, save, editCamera, editShot, changeMode, expanded, expand, clean, hide, canUndo, revert, addShot,
+  stop, playing, save, editCamera, editShot, changeMode, framing, expanded, expand, clean, hide, canUndo, revert, addShot,
 }) {
   const [panel, open] = useState('');
-  const [active, setTool] = useState('head');
+  const [active, setTool] = useState(/** @type {import('./viewportMotion').ViewportTool} */ ('head'));
   const [moving, setMoving] = useState(false);
   const [feedback, show] = useState('');
   const [focusSpot, mark] = useState(null);
   const drag = useRef(), scroll = useRef(), touch = useRef(), timer = useRef(), strip = useRef();
   const opener = useRef();
   const dragLocked = toolLocked(k, local, active);
-  const [Glyph, title, hint] = tools[active];
+  const [Glyph, baseTitle, baseHint] = tools[active];
+  const pinnedDrag = k.aimLock && active === 'head';
+  const title = pinnedDrag ? 'Orbit target' : baseTitle;
+  const hint = pinnedDrag ? pinnedHint : baseHint;
+  const pinName = k.aimLock && objectLabel(s, framing.lockedIndex);
+  const activeDigit = shortcutText(framing.keys[active].slice(0,1));
   const selected = view !== 'clean' && selection != null && objectLabel(s, selection);
+  const {keys}=framing;
   const locked = toolLocked(k, local, 'zoom');
   const min = (k.keys?.length ?? 0) + 2, max = Math.round(60 * fpsExact(s.fps));
   function duration(delta) {
@@ -174,16 +198,43 @@ export function CameraViewport({
       if (panel && !strip.current?.contains(e.target)) open('');
     }
     function shortcut(e) {
-      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.repeat || document.querySelector('dialog[open]')) return;
-      if (e.target.closest?.('input:not([type=range]), textarea, select, [contenteditable=true]') && !(panel && e.key === 'Escape')) return;
+      if (e.defaultPrevented || e.repeat || drag.current ||
+          e.isComposing || e.keyCode === 229 || e.key === 'Process' || e.key === 'Dead') return;
+      const command = cameraCommand(e,keys);
+      const tool = shortcutTool(e,keys);
+      const aiming = ['aim','lock','left','center','right','ground','eye','high','overhead'].includes(command);
+      if (!aiming && !tool && e.key !== 'Escape' && command !== 'clean' && command !== 'expand') return;
+      const target = e.target === document ? document.activeElement : e.target;
+      const editing = target?.isContentEditable || target?.closest?.(
+        'input:not([type=range]), textarea, select, [role=textbox], [role=searchbox], [role=spinbutton], [role=combobox]');
+      if (editing && !(panel && e.key === 'Escape')) return;
+      if (strip.current?.closest('fieldset:disabled') ||
+          Array.from(document.querySelectorAll('dialog[open], [aria-modal=true]')).some(node => node.getClientRects().length)) return;
       if (e.key === 'Escape') {
         if (panel) close();
         else if (clean) hide(false);
         else if (expanded) expand(false);
         else { choose(null); clearFeedback(); }
-      } else if (e.code === 'KeyH') hide(!clean);
-      else if (e.code === 'KeyF') expand(!expanded);
-      else return;
+      } else if (command === 'clean') hide(!clean);
+      else if (command === 'expand') {
+        if (clean) hide(false);
+        expand(clean || !expanded);
+      } else if (aiming && !clean && (!panel || panel === 'aim')) {
+        if (command === 'aim') framing.aimAt();
+        else if (['left','center','right'].includes(command)) framing.lockAt(framing.index,command);
+        else if (command !== 'lock') framing.height(command);
+        else if (k.aimLock) framing.release();
+        else framing.lockAt(framing.index, 'center');
+        if (panel) close();
+      } else if (tool && !clean && (!panel || panel === 'tool')) {
+        if (toolLocked(k, local, tool)) {
+          say(ui(tools[tool][1])+' · '+ui('Linked to the first key by the camera rig'));
+        } else {
+          setTool(tool);
+          if (panel) close();
+          flash('tool');
+        }
+      } else return;
       e.preventDefault();
     }
     document.addEventListener('pointerdown', outside, true);
@@ -229,7 +280,7 @@ export function CameraViewport({
     flash('focus');
   }
   function centerSelected() {
-    editCamera(centerOn(v, subjectPoint()));
+    framing.aimAt(selection, 'center');
     flash('focus', {x:0, y:0});
   }
   function startDrag(e) {
@@ -256,7 +307,12 @@ export function CameraViewport({
       setMoving(true);
     }
     if (dragLocked) return;
-    editCamera(dragCamera(g.active, g.v, dx / g.width, dy / g.height));
+    // Just selecting a subject or pressing 1 must never change the rig.
+    // Convert only on an actual drag at a key where the rail blocks orbit.
+    const freeHead = g.active === 'head' && k.aimLock && toolLocked(k, local, 'orbit');
+    if (freeHead) say(ui('Switched to Free to orbit the locked subject.'));
+    const shot = freeHead ? setCameraMode(k, 'manual') : k;
+    editCamera(dragCamera(g.active, g.v, dx / g.width, dy / g.height, shot.mode === 'manual'), shot);
   }
   function endDrag(e) {
     const g = drag.current;
@@ -321,8 +377,15 @@ export function CameraViewport({
           <option value="add" disabled={!addShot}>＋ {ui('Add next shot')}</option>
         </select>
       </label>
-      <button {...trigger('tool',ui('Drag the picture')+' · '+ui(title))} className="vp-motion">
-        {dragLocked ? <LockKeyhole size={16}/> : <Glyph size={16}/>}<span>{ui(title)}</span><ChevronDown size={12}/>
+      <button {...trigger('tool',shortcutHint(keys[active],ui('Drag the picture')+' · '+ui(title)).title)} className="vp-motion"
+        data-active-tool={active}>
+        {dragLocked ? <LockKeyhole size={16}/> : <Glyph size={16}/>}<span>{ui(title)}</span>
+        {activeDigit&&<kbd aria-hidden="true">{activeDigit}</kbd>}<ChevronDown size={12}/>
+      </button>
+      <button {...trigger('aim',shortcutHint([...keys.aim,...keys.lock],pinName ? ui('Locked on {0}', pinName) + ' · ' + anchorLabel(k.aimLock.anchor) : ui('Camera framing')).title)}
+        className="vp-aim-button" data-pinned={!!k.aimLock} data-lock-index={framing.lockedIndex}>
+        {k.aimLock ? <LockKeyhole size={15}/> : <Crosshair size={16}/>}
+        <span>{pinName || ui('Aim')}</span>
       </button>
       {expanded && <Icon Icon={Undo2} data-vp="undo" label={ui('Undo')} disabled={!canUndo} onClick={revert}/>}
       <span className="grow"/>
@@ -341,11 +404,11 @@ export function CameraViewport({
           onClick={() => duration(1)}/>
       </div>
       <Icon Icon={Image} data-vp="save" label={ui('Save this frame')} onClick={() => { open(''); save(); }}/>
-      <Icon Icon={EyeOff} data-vp="clean" label={ui('Hide controls')+' (H)'} aria-keyshortcuts="H"
+      <Icon Icon={EyeOff} data-vp="clean" label={ui('Hide controls')} {...shortcutHint(keys.clean,ui('Hide controls'))}
         onClick={() => hide(true)}/>
-      <Icon Icon={expanded ? Minimize2 : Maximize2} data-vp="expand" aria-keyshortcuts="F"
-        label={(expanded ? ui('Restore layout') : ui('Expand viewport'))+' (F)'} onClick={() => expand(!expanded)}/>
-      {panel && <CameraTools {...{panel, tool:active, setTool, close, s, k, v, local, editCamera, editShot,
+      <Icon Icon={expanded ? Minimize2 : Maximize2} data-vp="expand" {...shortcutHint(keys.expand,expanded ? ui('Restore layout') : ui('Expand viewport'))}
+        label={expanded ? ui('Restore layout') : ui('Expand viewport')} onClick={() => expand(!expanded)}/>
+      {panel && <CameraTools {...{panel, tool:active, setTool, close, s, k, v, local, framing, editCamera, editShot,
         changeMode, selected, focusSelected, centerSelected, selection, choose, view}}/>}
     </div>
     <div className="viewport" onClick={e => {
@@ -370,10 +433,11 @@ export function CameraViewport({
         {!clean && !playing && focusSpot && <i className="vp-focus-spot"
           style={{left:(1+focusSpot.x)*50+'%',top:(1-focusSpot.y)*50+'%'}}/>}
       </div>
-      {!clean && !playing && (display ? <output className="vp-readout">{readout(v,display)}</output>
+      {!clean && !playing && (display ? <output className="vp-readout">
+        {display === 'tool' ? ui(title) : readout(v,display)}</output>
         : v.warnings.length > 0 && <span className="warn">{v.warnings.map(w => ui(w)).join(' · ')}</span>)}
-      {clean && <button type="button" className="vp-restore" data-vp="restore" aria-keyshortcuts="H Escape"
-        aria-label={ui('Show controls')} onClick={() => hide(false)}><Eye size={16}/>{ui('Show controls')} · H</button>}
+      {clean && <button type="button" className="vp-restore" data-vp="restore" {...shortcutHint([...keys.clean,'Escape'],ui('Show controls'))}
+        aria-label={ui('Show controls')} onClick={() => hide(false)}><Eye size={16}/>{shortcutHint(keys.clean,ui('Show controls')).title}</button>}
     </div>
   </>;
 }

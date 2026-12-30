@@ -1,3 +1,4 @@
+import {useAgentTools,appendText} from '../agent/agentBridge';
 import React, {useEffect, useRef, useState} from 'react';
 import { Aperture, ChevronLeft, ChevronRight, Film, PanelLeft, PanelRight, Plus, Redo2, Trash2, Undo2, X } from 'lucide-react';
 import { ui } from '../../i18n';
@@ -154,6 +155,24 @@ export default function StoryWorkspace({projectId,studio:s,assets,sceneId,onScen
     <button type="button" data-testid="story-example" disabled={s.scenes.length>=100||s.shots.length>997||(s.workshop?.scenes.length??0)>=MAX_WORKSHOP_SCENES}
       onClick={()=>safe(addExample)}><Film size={15}/>{ui('Add cinema rehearsal')}</button>
   </div>;
+  useAgentTools({
+    area:'Story Board',priority:3,label:[scene?.title,shot?.title].filter(Boolean).join(' · '),
+    revision:[s,scene?.id,index,frame,drag],blocked:drag!=null,
+    summary:[scene?.title,scene?.notes,shot?.title,shot?.action,shot?.dialogue].filter(Boolean).join('\n'),
+    actions:{
+      ...(index>0&&{prevShot:()=>jump(rows[index-1].first)}),
+      ...(index>=0&&index+1<rows.length&&{nextShot:()=>jump(rows[index+1].first)}),
+      ...(shot&&{shotNotes:value=>{
+        const next=appendText(shot.action,value);
+        if(next.length>10000)throw Error('Action too long');
+        updateShot({action:next});setRight(true);side('shot');
+      }}),
+      ...(frame>0&&{previousFrame:()=>jump(frame-1)}),
+      ...(frame+1<total&&{nextFrame:()=>jump(frame+1)}),
+      ...(stack.current.undo.length>0&&{undo:()=>step(true)}),
+      showReview:()=>setRight(true),expandNotes:()=>setLeft(true),
+    },
+  });
   return <div className="draft-workshop story-workspace" data-testid="story-workspace">
     <div className="dw-head">{views}
       <button type="button" aria-label={ui('Story and beats')} aria-pressed={left} onClick={()=>setLeft(!left)}><PanelLeft size={16}/></button>

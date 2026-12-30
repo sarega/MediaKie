@@ -240,3 +240,26 @@
   .settings-frame { grid-template-rows: 46px minmax(0,1fr) 50px; }
   .shortcut-filter { position: static; }
 }
+
+.shortcut-areas {
+  display:flex; flex-wrap:wrap; gap:5px; border-bottom:1px solid var(--color-neutral-800);
+  padding-bottom:10px; margin-bottom:9px;
+}
+.shortcut-areas button {
+  display:inline-flex; align-items:center; justify-content:center; gap:6px;
+  padding:5px 11px; min-height:34px; font-size:13px; font-weight:550;
+  border:1px solid transparent; border-radius:8px; color:var(--color-neutral-400);
+}
+.shortcut-areas button:hover {color:var(--color-neutral-100); background:var(--color-neutral-800);}
+.shortcut-areas button[aria-pressed=true] {
+  color:var(--accent); background:color-mix(in srgb,var(--accent) 13%,transparent);
+  border-color:color-mix(in srgb,var(--accent) 36%,transparent);
+}
+.shortcut-areas button:focus-visible {outline:2px solid var(--accent);}
+.shortcut-areas small {font-size:11px;}
+.shortcut-panel .shortcut-row {scroll-margin-top:215px;}
+@media(max-width:560px){
+  .shortcut-areas button {font-size:12px; gap:3px; padding-inline:5px; flex:1 1 auto;}
+  .shortcut-areas svg {display:none;}
+  .shortcut-panel .shortcut-row {scroll-margin-top:6px;}
+}

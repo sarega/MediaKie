@@ -1,3 +1,4 @@
+import {useAgentTools} from '../agent/agentBridge';
 import React,{useMemo,useState} from 'react';
 import {Aperture,ArrowRight,Check,Clapperboard,Download,Film,Layers,PanelLeft,RotateCcw,Undo2,Redo2} from 'lucide-react';
 import {ui} from '../../i18n';
@@ -253,6 +254,20 @@ export default function WorkshopProduction(props:Props){
   const apply=(sequence:ProductionSequence)=>{
     hold({id:timeline.id,from:q,to:sequence,applied:true});onChange({...current,sequence});
   };
+  const restore=()=>{if(canUndo){onChange({...current,sequence:undo.applied?undo.from:undo.to});hold({...undo,applied:!undo.applied});warn('');}};
+  const position=choices.indexOf(state);
+  const move=(delta:number)=>{choose(choices[position+delta].clip.id);warn('');};
+  useAgentTools({
+    area:'Production',priority:3,label:state?label(state):'',blocked:!!rendering,
+    summary:state?[timeline.name,label(state),frameToTimecode(state.from,q.fps,q.dropFrame),state.frames+' f'].join(' · '):'',
+    revision:[studio,timeline?.id,state?.clip.id,collapsed],
+    actions:{
+      ...(position>0&&{prevShot:()=>move(-1)}),
+      ...(position>=0&&position+1<choices.length&&{nextShot:()=>move(1)}),
+      ...(state&&{showReview:()=>collapse(false)}),
+      ...(canUndo&&undo.applied&&{undo:restore}),
+    },
+  });
   return <div className="draft-workshop guide-production" data-testid="workshop-production">
     <div className="dw-head">{views}
       <button type="button" aria-label={ui('Shot list')} aria-pressed={!collapsed} onClick={()=>collapse(!collapsed)}><PanelLeft size={15}/></button>
@@ -261,7 +276,7 @@ export default function WorkshopProduction(props:Props){
         {lists.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}
       </select>}
       <button type="button" data-testid="guide-undo" disabled={!canUndo||rendering} aria-label={ui(undo?.applied===false?'Redo':'Undo')}
-        onClick={()=>{if(canUndo){onChange({...current,sequence:undo.applied?undo.from:undo.to});hold({...undo,applied:!undo.applied});warn('');}}}>
+        onClick={restore}>
         {undo?.applied===false?<Redo2 size={16}/>:<Undo2 size={16}/>}</button>
       <small className="gp-status">{status}</small>
     </div>

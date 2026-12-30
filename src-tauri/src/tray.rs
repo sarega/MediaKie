@@ -117,6 +117,9 @@ fn open(a: &AppHandle) -> ResultT {
     if let Some(w) = a.get_webview_window("main") {
         w.unminimize()?;
         w.show()?;
+        if let Some(agent) = a.get_webview_window(crate::agent_window::LABEL) {
+            agent.show()?;
+        }
         w.set_focus()?;
     } else {
         let p = a.state::<Panel>();
@@ -149,6 +152,13 @@ fn safe(a: &AppHandle) -> bool {
     confirm(&format!("{detail}\nStopping the server disconnects clients and cancels renders. Save changes first. Continue?"))
 }
 fn hide(a: &AppHandle, close: bool) -> ResultT {
+    if let Some(agent) = a.get_webview_window(crate::agent_window::LABEL) {
+        if close {
+            agent.destroy()?;
+        } else {
+            agent.hide()?;
+        }
+    }
     if let Some(w) = a.get_webview_window("main") {
         let state = a.state::<monitor::Surface>();
         let token = state.owner.lock().unwrap().clone();
@@ -376,9 +386,10 @@ pub fn event(a: &AppHandle, e: &RunEvent) {
     match e {
         RunEvent::Reopen { .. } => report(open(a)),
         RunEvent::WindowEvent {
+            label,
             event: tauri::WindowEvent::CloseRequested { api, .. },
             ..
-        } => {
+        } if label == "main" => {
             api.prevent_close();
             if p.keep.is_checked().unwrap_or(false) {
                 report(hide(a, false))

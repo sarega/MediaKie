@@ -1,3 +1,4 @@
+import {useAgentTools,appendText,adjacent} from './agent/agentBridge';
 import {ui} from '../i18n';
 import {createLocalId} from '../lib/localId';
 import {useWorkspaceText} from '../models/workspaceDraft';
@@ -279,6 +280,21 @@ export function LayerEditor({projectId,logs,onGenerate,isSubmitting,preserveDraf
     .flatMap(log => (log.mediaUrls?.length ? log.mediaUrls : log.mediaUrl ? [log.mediaUrl] : [])
       .map((url,index) => ({url,id:log.id+'-'+index,name:log.prompt || log.modelName})));
 
+  const undoLayer=()=>{
+    if(doc&&undo.length)void save({...state,doc:undo.at(-1)!,undo:undo.slice(0,-1),redo:[...redo,doc]});
+  };
+  useAgentTools({
+    label:layer?.name,summary:layer?.name,revision:[state,selected,prompt,zoom],blocked:busy,
+    actions:doc?{
+      zoomFit:()=>{setZoom(1);viewport.current?.scrollTo(0,0);},
+      zoomIn:()=>setZoom(z=>Math.min(8,z+.25)),zoomOut:()=>setZoom(z=>Math.max(.25,z-.25)),
+      ...(allowLocalEdits&&{
+        ...adjacent(doc.layers,selected,setSelected),
+        ...(layer&&{appendPrompt:value=>setPrompt(appendText(prompt,value))}),
+        ...(undo.length>0&&{undo:undoLayer}),
+      }),
+    }:{},
+  });
   return <div className="flex-1 space-y-4 overflow-auto p-5">
     <h1 className="text-xl font-semibold">{ui('Layer Editor')}</h1>
     <div className="flex flex-wrap items-center gap-2">
@@ -292,9 +308,7 @@ export function LayerEditor({projectId,logs,onGenerate,isSubmitting,preserveDraf
       <label className="text-sm">{ui('AI resolution')} <select className={field} value={resolution} onChange={e => setResolution(e.target.value)}>
         {Object.keys(banana3Rates).map(value => <option key={value}>{value}</option>)}</select></label>
       <button className={button} disabled={!allowed(decompositionModelId)||!doc||busy||!!pending||isSubmitting} title={!allowed(decompositionModelId)?ui('Enable in Settings → Model Manager'):undefined} onClick={() => void run('split')}>{ui('AI Decompose')}</button>
-      <button className={button} disabled={!allowLocalEdits||!undo.length} onClick={() => {
-        if (doc) void save({...state,doc:undo.at(-1)!,undo:undo.slice(0,-1),redo:[...redo,doc]});
-      }}>{ui('Undo')}</button>
+      <button className={button} disabled={!allowLocalEdits||!undo.length} onClick={undoLayer}>{ui('Undo')}</button>
       <button className={button} disabled={!allowLocalEdits||!redo.length} onClick={() => {
         if (doc) void save({...state,doc:redo.at(-1)!,redo:redo.slice(0,-1),undo:[...undo.slice(-39),doc]});
       }}>{ui('Redo')}</button>

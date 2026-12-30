@@ -1,0 +1,74 @@
+.agent-trigger {
+  display:inline-grid;place-items:center;flex:none;height:30px;width:32px;border-radius:7px;
+  border:1px solid #436660;color:#85e0ca;background:#122521;
+}
+.agent-trigger span {display:none;}
+@media (min-width:1200px) {
+  .agent-trigger {display:inline-flex;align-items:center;gap:5px;width:auto;padding:0 8px;}
+  .agent-trigger span {display:inline-flex;align-items:center;gap:3px;font-size:12px;font-weight:550;}
+  .production-bar:not([data-mode=studio]) .agent-trigger {width:32px;padding:0;justify-content:center;}
+  .production-bar:not([data-mode=studio]) .agent-trigger span {display:none;}
+}
+.agent-trigger:hover,.agent-trigger:focus-visible {background:#22473d;color:#beffed;border-color:#78d8c4;}
+.agent-window-error {position:fixed;left:50%;top:16px;translate:-50% 0;z-index:10000;padding:10px 16px;
+  display:flex;align-items:center;gap:12px;background:#351f13;border:1px solid #b07d51;color:#ffd5ad;border-radius:10px;}
+.agent-window-error button {padding:8px;}
+.draft-workshop.aw {
+  height:100dvh;width:100%;min-width:0;overflow:hidden;background:var(--dw-panel);
+  font-size:13px;overflow-wrap:anywhere;
+}
+.aw .aw-head,.aw .aw-pin,.aw .aw-scope,.aw .aw-picker,.aw .aw-quick,.aw .aw-ok {
+  display:flex;align-items:center;gap:8px;min-width:0;
+}
+.aw .aw-head,.aw .aw-scope {padding:7px 13px;border-bottom:1px solid var(--dw-line);}
+.aw .aw-head {background:var(--dw-dark);flex-shrink:0;}
+.aw .aw-head h3,.aw .aw-scope strong {color:var(--dw-mint);font-size:15px;}
+.aw .aw-head h3 {margin-right:auto;}
+.aw .aw-pin {gap:4px;font-size:12px;color:var(--dw-muted);}
+.aw .aw-pin button[role=switch] {padding-inline:3px;min-height:36px;border:0;background:transparent;}
+.aw .aw-scope {padding-block:11px;flex-shrink:0;}
+.aw .aw-scope > div {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:baseline;gap:2px 8px;flex:1;min-width:0;}
+.aw .aw-scope small {grid-column:1 / -1;}
+.aw .aw-scope :is(small,span) {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.aw small,.aw summary,.aw .aw-wait {font-size:12px;color:var(--dw-muted);line-height:1.5;}
+.aw .aw-wait {padding:8px 14px;color:#f7c785;}
+.aw .aw-main,.aw .aw-list,.aw .aw-composer,.aw .aw-reply,.aw .aw-chat:not([hidden]) {display:flex;flex-direction:column;gap:12px;}
+.aw .aw-main {flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 13px 18px;}
+.aw .aw-main > * {flex:none;min-width:0;scroll-margin-top:65px;}
+.aw .aw-main :is(button,select,input,textarea,summary) {scroll-margin-block:66px 12px;}
+.aw .aw-picker {position:sticky;top:0;z-index:3;padding:12px 0 10px;background:var(--dw-panel);margin-bottom:-7px;}
+.aw .aw-picker select {flex:1;min-width:0;width:0;min-height:36px;}
+/* The detached desktop window is narrow even on large screens. Keep both
+   selector labels legible without overriding touch-device zoom protection. */
+@media (pointer:fine) {
+  .aw .aw-picker select {font-size:14px !important;}
+  @container (max-width:365px) {
+    .aw .aw-picker select {font-size:13px !important;}
+  }
+}
+.aw .aw-ok {color:var(--dw-mint);font-size:12px;}
+.aw .aw-quick {flex-wrap:wrap;gap:5px;}
+.aw .aw-quick button {font-size:12px;border-radius:16px;padding:5px 10px;min-height:32px;}
+.aw .aw-quick button:last-child {color:var(--dw-mint);border-color:#38594e;background:transparent;}
+.aw .aw-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:6px;}
+.aw .aw-grid button {justify-content:space-between;text-align:left;height:auto;white-space:normal;min-height:38px;}
+.aw .aw-list input {flex:1;min-width:0;}
+.aw .aw-preview {padding:15px;gap:14px;}
+.aw .aw-preview input {width:100%;}
+.aw .aw-composer textarea {min-height:88px;}
+.aw .aw-composer .wa-copy {max-height:16em;overflow:auto;}
+.aw .aw-composer .wa-job summary {overflow-wrap:anywhere;color:#b5dfd8;}
+.aw .aw-composer .wa-job small {overflow-wrap:anywhere;min-width:0;}
+.aw .aw-reply {background:var(--dw-accent);padding:9px;margin-top:8px;border-radius:8px;}
+.aw .dw-row.wa-actions {flex-wrap:wrap;justify-content:space-between;}
+.aw .wa-actions button {min-height:38px;}
+@container (max-width:365px) {
+  .aw .aw-pin > span {display:none;}
+  .aw .aw-picker {flex-wrap:wrap;gap:5px;}
+  .aw .aw-picker select {padding-inline:6px;}
+}
+@media (max-height:500px) {
+  .aw .aw-scope {padding-block:5px;}
+  .aw .aw-head {padding-block:2px;}
+  .aw .aw-scope small {display:none;}
+}

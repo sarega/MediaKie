@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { checkCameraAimUI } from './check-camera-aim-ui.mjs';
 
 export async function checkViewportUI(host, { cmd, run, size, snap, wait, issues }, dir) {
   const endpoint = host + '/api/projects/default';
@@ -192,11 +193,19 @@ export async function checkViewportUI(host, { cmd, run, size, snap, wait, issues
     assert.equal((await read()).studio.defaultReferenceAssetIds.length,1);
     console.log('Story and References passed · fill, scroll, full images, portrait video, preview, search, 11 sheets, EN/TH and reopen.');
   }
-  if (!process.env.VIEWPORT_CAMERA_ONLY) await story();
+  const aimOnly = process.env.VIEWPORT_AIM_ONLY === '1';
+  if (!aimOnly && !process.env.VIEWPORT_CAMERA_ONLY) await story();
 
   async function camera() {
     const canvas='[data-testid=camera-lab-monitor]', marker='.camera-lab .vp-box', root='.camera-lab';
     const vp=id=>'[data-vp='+id+']';
+    const tools=['head','zoom','slide','orbit','dolly','roll','focus'];
+    const active=()=>run(get(vp('tool'))+'.dataset.activeTool');
+    const chooseTool=async(id,pad=false)=>{
+      const key=String(tools.indexOf(id)+1);
+      await press((pad?'Numpad':'Digit')+key,key);
+      assert.equal(await active(),id,'Camera tool '+key);
+    };
     const control=key=>'.camera-lab aside [aria-label="'+key+'"]';
     const value=key=>run(get(control(key))+'.value');
     const openCamera=async()=>{
@@ -247,8 +256,122 @@ export async function checkViewportUI(host, { cmd, run, size, snap, wait, issues
       await snap('viewport-'+w);
       await fit('.vp-strip,.camera-lab .player');
     };
-    await size(1440,940);
+    const checkPanels=async()=>{
+      const panels={inspector:'aside',animatic:'.board',keys:'.lab-time'};
+      const toggle=id=>'[data-lab-toggle='+id+']', divider=id=>'[data-lab-resize='+id+']';
+      const extent=async id=>(await box(root+' '+panels[id]))[id==='inspector'?'w':'h'];
+      const near=async(id,expected)=>{
+        const actual=await extent(id);
+        assert.ok(Math.abs(actual-expected)<2,id+' size '+actual+'px, expected '+expected+'px');
+      };
+      const fold=async(id,visible)=>{
+        await click(toggle(id));
+        assert.equal(await run(get(toggle(id))+'.getAttribute("aria-expanded")'),String(visible));
+        assert.equal(await extent(id)>0,visible,id+' visibility');
+      };
+      const resize=async(id,delta)=>{
+        const r=await box(divider(id));
+        assert.ok(r.w>0 && r.h>0 && await run(get(divider(id))+'.matches("[role=separator]")'),id+' divider');
+        const from={x:r.x+r.w/2,y:r.y+r.h/2};
+        const to=id==='inspector'?{x:from.x-delta,y:from.y}:{x:from.x,y:from.y-delta};
+        await mouse('mousePressed',from,{button:'left',buttons:1,clickCount:1});
+        await mouse('mouseMoved',to,{button:'left',buttons:1});
+        await mouse('mouseReleased',to,{button:'left',buttons:0,clickCount:1});
+        await wait(120);
+      };
+      const start={}, resized={};
+      const viewport=root+' .viewport', before=await box(viewport);
+      for(const id of Object.keys(panels)) start[id]=await extent(id);
+      for(const id of Object.keys(panels)){
+        await resize(id,id==='inspector'?76:36);
+        resized[id]=await extent(id);
+        assert.ok(resized[id]>start[id]+20,id+' size did not follow the divider');
+      }
+      const smaller=await box(viewport);
+      assert.ok(smaller.w<before.w-30 && smaller.h<before.h-30,'Camera must share space with resized panels');
+      await run(get(divider('inspector'))+'.focus()');
+      await press('ArrowLeft','ArrowLeft');
+      assert.ok(await extent('inspector')>resized.inspector,'Keyboard should move the focused divider');
+      await press('ArrowRight','ArrowRight');
+      await near('inspector',resized.inspector);
+      assert.equal(await run(get('.camera-lab .scrub')+'.value'),'0','Resizing must not scrub the shot');
+      await run('document.activeElement.blur()');
+      await snap('vp-panel-sizes');
+      await fold('inspector',false);
+      await fold('animatic',false);
+      await fold('keys',false);
+      const larger=await box(viewport);
+      assert.ok(larger.w>before.w && larger.h>before.h,'Folding must release space to the camera');
+      await snap('vp-panels-folded');
+      await fold('keys',true);
+      await fold('animatic',true);
+      await back();
+      await openCamera();
+      await near('inspector',0);
+      await fold('inspector',true);
+      for(const id of Object.keys(panels)) await near(id,resized[id]);
+      await press('KeyF','f');
+      await near('inspector',0);
+      await near('animatic',0);
+      await fold('keys',false);
+      await fold('keys',true);
+      await press('KeyH','h');
+      await near('keys',0);
+      await press('Escape','Escape');
+      await press('KeyF','f');
+      for(const id of Object.keys(panels)) await near(id,resized[id]);
+      await size(768,650);
+      const handle=get(divider('inspector'));
+      const side=root+' aside', stacked=(await box(side)).h;
+      assert.equal(await run(handle+'.getAttribute("aria-orientation")'),'horizontal');
+      await run(handle+'.focus({preventScroll:true})');
+      await press('ArrowDown','ArrowDown');
+      assert.ok((await box(side)).h>stacked,'ArrowDown must enlarge the stacked inspector');
+      await press('ArrowUp','ArrowUp');
+      assert.equal((await box(side)).h,stacked);
+      await run('document.activeElement.blur()');
+      await size(1440,900);
+      await near('inspector',resized.inspector);
+      const b=await box(divider('inspector'));
+      const center={x:b.x+b.w/2,y:b.y+b.h/2};
+      for(const clickCount of [1,2]){
+        await mouse('mousePressed',center,{button:'left',buttons:1,clickCount});
+        await mouse('mouseReleased',center,{button:'left',buttons:0,clickCount});
+      }
+      await wait(130);
+      await near('inspector',start.inspector);
+      await near('animatic',resized.animatic);
+      await click('[data-lab-reset]');
+      for(const id of Object.keys(panels)) await near(id,start[id]);
+      const graph='[data-testid=camera-graph-toggle]';
+      await click(graph);
+      const plot='.camera-lab .graph-plot';
+      const initialGraph=(await box(plot)).h;
+      await resize('keys',54);
+      assert.ok((await box(plot)).h>initialGraph+45,'The curves must fill the resized panel');
+      await snap('vp-graph-resized');
+      await click(graph);
+      await near('keys',start.keys);
+      await click(graph);
+      assert.ok((await box(plot)).h>initialGraph+45,'Remember ruler and curve heights independently');
+      await size(900,600);
+      await fit('.camera-lab .editor,.camera-lab .transport,.camera-lab .vp-strip,.camera-lab aside,.camera-lab .lab-time');
+      assert.ok((await box(viewport)).h>120 && (await box(plot)).h>34,'Protect the monitor and graph in short windows');
+      await snap('vp-graph-short');
+      await size(1440,900);
+      await click(graph);
+      await click('[data-lab-reset]');
+      assert.ok(!(await read()).studio?.workshop,'Changing panels must not create a scene');
+      console.log('Panel drag, keyboard, folding, layout restore, stacked mode and reset passed');
+    };
+    await size(1440,900);
     await openCamera();
+    const checkAim=()=>checkCameraAimUI({
+      read,get,all,run,click,press,set,until,wait,box,size,snap,back,openCamera,mouse,drag,canvas,marker,control,value,
+    });
+    if (aimOnly) return checkAim();
+    await checkPanels();
+    await size(1440,940);
     await snap('vp-base');
     const original=await picture();
     await until(get(canvas)+'.clientWidth>100');
@@ -269,8 +392,19 @@ export async function checkViewportUI(host, { cmd, run, size, snap, wait, issues
     assert.ok(!(await read()).studio?.workshop,'Selecting an object must not edit the project');
     await click(vp('tool'));
     await until('document.activeElement.matches("[data-tool=head]")');
+    assert.deepEqual(await run(all('.vp-choices [data-tool]')+'.map(b=>[b.dataset.tool,b.getAttribute("aria-keyshortcuts"),b.querySelector("kbd")?.innerText])'),
+      tools.map((id,i)=>[id,String(i+1),String(i+1)]),'Show each tool’s key in its menu');
+    assert.ok(await run(all('.vp-choices kbd')+'.every(k=>k.offsetWidth && k.offsetHeight)'));
+    await fit('.vp-choices button');
     await press('Escape','Escape');
     assert.equal(await run('document.activeElement.dataset.vp'),'tool');
+    await click(vp('tool'));
+    await chooseTool('slide');
+    assert.ok(!await run('!!'+get('.vp-pop')),'A digit choice must dismiss the tool menu');
+    await chooseTool('head',true);
+    for (const modifier of [1,2,4,8]) await press('Digit2','2',modifier);
+    assert.equal(await active(),'head','Modified digits must not select a camera tool');
+    assert.ok(!(await read()).studio?.workshop,'Changing the drag tool must not create a scene');
 
     const undo=()=>click('.camera-lab .lab-head [aria-label=Undo]');
     const points=()=>run(all('.camera-lab [data-point]')+'.map(b=>+b.dataset.point)');
@@ -297,9 +431,18 @@ export async function checkViewportUI(host, { cmd, run, size, snap, wait, issues
     assert.ok((await box(canvas)).w>1150);
     assert.equal((await box('.vp-strip')).w,0);
     assert.ok(await picture()===original);
+    await press('Digit2','2');
+    assert.equal(await active(),'head','H must isolate the clean view from tool shortcuts');
     await press('Escape','Escape');
     await same(false);
     assert.equal(await run(get(root)+'.dataset.expanded'),'true');
+    await chooseTool('zoom');
+    const lens=await value('Lens');
+    await drag(.44,.60,0,-.13);
+    assert.ok(+await value('Lens')>+lens,'Expanded view must still accept camera drags');
+    await click(vp('undo'));
+    assert.equal(await value('Lens'),lens);
+    await chooseTool('head');
     await press('KeyF','f');
     await selection('-2',.367,.44);
     await click(vp('clean'));
@@ -309,7 +452,11 @@ export async function checkViewportUI(host, { cmd, run, size, snap, wait, issues
     await press('Escape','Escape');
     await selection(null);
     console.log('Selection, clear, H, F, Escape and saved JPEG pixels passed');
-    await click(vp('expand'));
+    await press('KeyH','h');
+    await same(true);
+    await press('KeyF','f');
+    await same(false);
+    assert.equal(await run(get(root)+'.dataset.expanded'),'true','F from H must restore interactive controls');
     await set('.vp-shot select','add');
     assert.equal(await run(get('.vp-shot select')+'.value'),'1');
     await click(vp('undo'));
@@ -333,7 +480,9 @@ export async function checkViewportUI(host, { cmd, run, size, snap, wait, issues
     await size(1320,850);
     await run(get(control('Shot name'))+'.focus()');
     await press('KeyH','h');
+    await press('Digit3','3');
     await same(false);
+    assert.equal(await active(),'head','Typing in a shot name must not select a camera tool');
     await run('document.activeElement.blur()');
     console.log('Touch double tap, one undo and keyboard focus guard passed');
     const pan=await value('Pan'),tilt=await value('Tilt');
@@ -380,14 +529,14 @@ export async function checkViewportUI(host, { cmd, run, size, snap, wait, issues
     await undo();
     for(const [id,channel] of [['roll','Roll'],['dolly','Distance to aim'],['orbit','Orbit'],['zoom','Lens'],['focus','Focus']]) {
       const prev=await value(channel);
-      await click(vp('tool')); await click('[data-tool='+id+']');
+      await chooseTool(id);
       await drag(.45,.55,.11,-.14);
       assert.notEqual(await value(channel),prev,id+' tool');
       await undo();
       assert.equal(await value(channel),prev);
     }
-    await click(vp('tool')); await click('[data-tool=head]');
-    console.log('Lens depth, centering, seven drag tools, wheel, camera keys and undo passed');
+    await chooseTool('head');
+    console.log('Lens depth, centering, seven drag tools, wheel, expanded view, 1–7, keypad, camera keys and undo passed');
     await pick(.367,.44,'-2',2);
     assert.deepEqual(await points(),[0,24,71]);
     await click(vp('increase'));
@@ -397,6 +546,8 @@ export async function checkViewportUI(host, { cmd, run, size, snap, wait, issues
     assert.deepEqual(await points(),[0,24,71]);
     await click(vp('duration'));
     await snap('vp-duration');
+    await press('Digit5','5');
+    assert.equal(await active(),'head','Number entry in a popover switched tools');
     await set('.vp-duration [aria-label=Frames]',144);
     assert.equal(await value('Frame count'),'144');
     await press('Escape','Escape');
@@ -417,8 +568,11 @@ export async function checkViewportUI(host, { cmd, run, size, snap, wait, issues
     await snap('vp-thai');
     await click(vp('tool'));
     await snap('vp-thai-moves');
-    await fit('.vp-strip,.vp-pop');
+    await fit('.vp-strip,.vp-pop,.vp-choices button');
     await press('Escape','Escape');
+    await press('Digit2','/');
+    assert.equal(await active(),'zoom','Thai layout must use the same physical keys');
+    await chooseTool('head');
     assert.deepEqual(await points(),[0,48,143]);
     console.log('Viewport timing, preset lens, TH and reopen passed');
 
@@ -469,6 +623,11 @@ export async function checkViewportUI(host, { cmd, run, size, snap, wait, issues
     await set('.camera-lab .scrub',84);
     assert.equal(await value('Camera rig'),'dolly');
     assert.deepEqual(await points(),[0,71]);
+    const lastTool=await active();
+    await press('Digit2','2');
+    assert.equal(await active(),lastTool,'A locked lens must not activate zoom');
+    assert.equal(await value('Camera rig'),'dolly');
+    assert.deepEqual(await points(),[0,71]);
     await wheel();await wait(220);
     await until(get('.vp-lens'));
     assert.ok(await run(get('.vp-lens [aria-label="50 mm"]')+'.disabled'));
@@ -508,6 +667,7 @@ export async function checkViewportUI(host, { cmd, run, size, snap, wait, issues
     await click('.camera-lab .transport button:nth-child(2)');
     await selection('-3');
     console.log('Shot switcher, locked rig, Look actor and poster, IDs, Clean set and playback passed');
+    await checkAim();
   }
   await camera();
 }

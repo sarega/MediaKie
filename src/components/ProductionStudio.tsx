@@ -1,3 +1,5 @@
+import {AgentButton,adjacent,appendText,useAgentTools,type Actions} from './agent/agentBridge';
+import type {AgentArea,Destination} from '../models/agentActions';
 import {ui} from '../i18n';
 import {notifyLibraryChanged,useLibraryRevision} from '../lib/libraryEvents';
 import {placeGapResult,type GapTarget} from '../models/gapPlacement';
@@ -65,7 +67,7 @@ type AppBarBridge = {
   onOpenActivity: () => void;
   onOpenSettings: () => void;
 };
-type Props = {sketchInput?:string[];clearSketchInput?:()=>void;workshopPage?:boolean;onWorkspace?:(page:'Studio'|'Video Editor'|'Workshop')=>void;onOpenShortcuts?:()=>void;active?:boolean;editOnly?:boolean; projectId:string; logs:GenerationLog[]; onGenerate:(prompt:string, image?:string, video?:string, params?:Record<string,any>) => Promise<void>; onHistoryChanged?: (logs: GenerationLog[], changedIds: string[]) => void; appBar?: AppBarBridge};
+type Props = {agentTarget?:Destination;consumeAgentTarget?:()=>void;sketchInput?:string[];clearSketchInput?:()=>void;workshopPage?:boolean;onWorkspace?:(page:'Studio'|'Video Editor'|'Workshop')=>void;onOpenShortcuts?:(area?:'editor'|'camera'|'agent')=>void;active?:boolean;editOnly?:boolean; projectId:string; logs:GenerationLog[]; onGenerate:(prompt:string, image?:string, video?:string, params?:Record<string,any>) => Promise<void>; onHistoryChanged?: (logs: GenerationLog[], changedIds: string[]) => void; appBar?: AppBarBridge};
 
 const STYLE_PRESETS = [
   'Cinematic realistic',
@@ -98,7 +100,7 @@ function TimelineWorkshop({busy,back,content}:{busy:boolean;back:()=>void;conten
   </dialog>;
 }
 
-export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=false,onWorkspace,projectId,logs,onGenerate,onHistoryChanged,editOnly=false,active=true,appBar,onOpenShortcuts}:Props) {
+export function ProductionStudio({agentTarget,consumeAgentTarget,sketchInput,clearSketchInput,workshopPage=false,onWorkspace,projectId,logs,onGenerate,onHistoryChanged,editOnly=false,active=true,appBar,onOpenShortcuts}:Props) {
   const {disabledIds}=useModelManager();
   const [data,setData] = useState<ProductionLibrary>();
   const [studio,setStudio] = useState<StudioData>(emptyStudio);
@@ -496,6 +498,21 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
   const assets = data?.assets || [];
   const activeSequence=sequenceIdentity(studio);
   const [startShooting,setStartShooting]=useState(false);
+  React.useLayoutEffect(()=>{
+    if(!agentTarget||!active)return;
+    switch(agentTarget){
+      case 'goDraft':setWorkshopView('draft');break;
+      case 'goBoard':setWorkshopView('story');break;
+      case 'goCamera':setWorkshopView('camera');break;
+      case 'goProduction':setWorkshopView('production');break;
+      case 'goStory':setTab('Overview');break;
+      case 'goReferences':setTab('References');break;
+      case 'goScenes':setTab('Board');break;
+      case 'goEditing':case 'goShooting':setStartShooting(agentTarget==='goShooting');setTab('Edit');break;
+    }
+    setSequenceMenuOpen(false);
+    consumeAgentTarget?.();
+  },[active,agentTarget]);
   const changeWorkshop=(workshop:StudioData['workshop'])=>change(prev=>({...prev,workshop}));
   const prepareWorkshop=async(workshop:StudioData['workshop'])=>{
     if(!latestStudio.current.workshop)changeWorkshop(workshop);
@@ -846,6 +863,32 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
     return id ? assets.find(a=>a.id===id) : undefined;
   };
   const shotThumb = shot && boardThumb(shot);
+  const agentArea:AgentArea=activeTab==='Workshop'?({
+    draft:'Draft & Sketch',camera:'Camera Lab',story:'Story Board',production:'Production',
+  } as const)[workshopMode]:activeTab==='Overview'?'Story':activeTab==='References'?'References':
+    activeTab==='Board'?'Scenes':'Video Editor';
+  const shotScene=shot?.sceneId??(studio.scenes.length===1?studio.scenes[0].id:undefined);
+  const studioActions:Actions=activeTab==='Overview'?{
+    appendStory:value=>change({...studio,brief:appendText(studio.brief,value)}),
+    appendDirection:value=>change({...studio,look:appendText(studio.look,value)}),
+  }:activeTab==='References'?{
+    ...(sheet&&{referenceNotes:value=>updateSheet({notes:appendText(sheet.notes,value)})}),
+    ...adjacent(sheets,sheet?.id,setCurrentSheet),
+  }:activeTab==='Board'?{
+    ...(studio.scenes.length<100&&{newScene:addScene}),
+    ...(shotScene&&models.length>0&&studio.shots.length<1000&&{addShot:()=>addShot(shotScene)}),
+    ...(shot&&{shotNotes:value=>{setInspectorTab('direction');updateShot({action:appendText(shot.action,value)});}}),
+    ...adjacent(orderedShots,shot?.id,setSelected),
+  }:{};
+  useAgentTools(active?{
+    area:agentArea,actions:data?studioActions:{},blocked:busy||!!agentTarget,
+    revision:[activeTab,studio,selected,sheet?.id],priority:1,
+    label:activeTab==='References'?sheet?.name:activeTab==='Board'?shot?.title:'',
+    summary:activeTab==='Overview'?[studio.brief,studio.look].filter(Boolean).join('\n'):
+      activeTab==='References'&&sheet?[sheet.name,sheet.notes].join('\n'):
+      activeTab==='Board'&&shot?[shot.title,shot.action,shot.camera,shot.lighting].filter(Boolean).join('\n'):
+      ui('{0} scenes · {1} shots',studio.scenes.length,studio.shots.length),
+  }:undefined);
 
   return <section className="flex min-h-0 flex-1 flex-col">
     {/* Keep the editor controls together when a narrow workspace needs a second row. */}
@@ -1025,6 +1068,7 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
               <span className={`h-1.5 w-1.5 rounded-full ${appBar.hasGeneratingLogs ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400/70'}`} />
               <span className="font-mono tabular-nums">{appBar.activeJobCount>99?'99+':appBar.activeJobCount}</span>
             </button>
+            <AgentButton/>
             <button
               type="button"
               onClick={appBar.onOpenSettings}
@@ -1130,10 +1174,10 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
     {sharedOpen&&<SharedLibraryPicker projectId={projectId} onAttached={onSharedAttached} onHistoryChanged={onHistoryChanged} onClose={()=>setSharedOpen(false)}/>}
     {error&&<p role="alert" className="mx-3 mt-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">{ui(error)}</p>}
 
-    {!data?<p className="p-6 text-sm text-neutral-400">{ui('Loading studio…')}</p>:<fieldset disabled={busy} className="flex min-h-0 min-w-0 flex-1 flex-col">
+    {!data?<p data-agent-block className="p-6 text-sm text-neutral-400">{ui('Loading studio…')}</p>:<fieldset disabled={busy} className="flex min-h-0 min-w-0 flex-1 flex-col">
     {activeTab==='Workshop' && active && <>
-      <React.Suspense fallback={<p className="p-6 text-sm text-neutral-400">{ui('Loading Workshop…')}</p>}>
-        {cameraView ? <CameraLab initialShot={cameraSelection?.id===studio.workshop?.activeId?cameraSelection?.shot:undefined}
+      <React.Suspense fallback={<p data-agent-block className="p-6 text-sm text-neutral-400">{ui('Loading Workshop…')}</p>}>
+        {cameraView ? <CameraLab onOpenShortcuts={onOpenShortcuts?()=>onOpenShortcuts('camera'):undefined} initialShot={cameraSelection?.id===studio.workshop?.activeId?cameraSelection?.shot:undefined}
           onSelected={()=>setCameraSelection(undefined)} views={workshopViews} studio={studio} assets={assets} projectId={projectId} sequence={studio.sequence} workshop={studio.workshop} onChange={changeWorkshop}
           full={(studio.savedSequences?.length??0)>=99} rendering={exportJob?.status==='rendering'} onSave={prepareWorkshop} onSent={openAnimatic}/>
         : workshopMode==='production' ? <WorkshopProduction key={projectId} views={workshopViews} projectId={projectId} revision={data.revision}
@@ -1404,7 +1448,7 @@ export function ProductionStudio({sketchInput,clearSketchInput,workshopPage=fals
     </>}
     </div>}
 
-    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><TakeContext.Provider value={{store:takeStore,update:updateTakes,refresh:refreshTakes}}><SequenceEditor onProduction={showProduction} onWorkshop={showDraft} onOpenShortcuts={onOpenShortcuts} generateForGap={generateForGap} startShooting={startShooting} editorActive={active&&!editorDraft} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy&&!editorDraft} externalSelection={externalSelection} exporting={exportJob?.status==='rendering'} projectId={projectId} sequenceId={activeSequence.id} revision={data.revision} assets={assets} sequence={studio.sequence} studio={studio} onChangeStudio={changeStory} storyTarget={storyTarget?.project===projectId&&storyTarget.id===activeSequenceId?storyTarget:undefined} consumeStoryTarget={()=>setStoryTarget(null)} logs={logs} onGenerate={onGenerate}
+    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><TakeContext.Provider value={{store:takeStore,update:updateTakes,refresh:refreshTakes}}><SequenceEditor onProduction={showProduction} onWorkshop={showDraft} onOpenShortcuts={onOpenShortcuts} generateForGap={generateForGap} startShooting={agentTarget==='goShooting'||(agentTarget!=='goEditing'&&startShooting)} editorActive={active&&!editorDraft} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy&&!editorDraft} externalSelection={externalSelection} exporting={exportJob?.status==='rendering'} projectId={projectId} sequenceId={activeSequence.id} revision={data.revision} assets={assets} sequence={studio.sequence} studio={studio} onChangeStudio={changeStory} storyTarget={storyTarget?.project===projectId&&storyTarget.id===activeSequenceId?storyTarget:undefined} consumeStoryTarget={()=>setStoryTarget(null)} logs={logs} onGenerate={onGenerate}
       onChange={sequence=>change(prev=>sequenceIdentity(prev).id===activeSequence.id?{...prev,sequence}:prev)}
       onAssetsChanged={onSharedAttached}
       onFlushSave={flushSaveBeforeLibraryEdit}

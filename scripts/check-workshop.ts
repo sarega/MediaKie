@@ -3,6 +3,7 @@ import { PerspectiveCamera, Vector3 } from 'three';
 import { emptyStudio, type ProductionAsset } from '../src/models/assets';
 import {
   cameraPoints,
+  cameraNote,
   putCameraKey,
   moveCameraKey,
   deleteCameraKey,
@@ -129,6 +130,54 @@ assert.deepEqual(cameraAt(removed, removed.shots[1], 0.45).target, targetBefore)
 assert.equal(removePrimitive(removed, 2).shots[1].subject, 'prop');
 tracked.shots[1].targetIndex = 999;
 assert.throws(() => validateCameraScene(tracked));
+
+// The moving rig and the framed subject can be different objects. Removing
+// either must not silently retarget the other at the next object in the array.
+const framed = makeCameraScene(format, 'story');
+Object.assign(framed.extras[3], { id: 'hero', name: 'Lead' });
+framed.shots[0].aimLock = { subject: 'moving', targetId: 'hero', anchor: 'right' };
+framed.shots[1].targetIndex = 1;
+framed.shots[1].aimLock = { subject: 'moving', targetId: 'hero', targetIndex: 3, anchor: 'left' };
+framed.shots[2].aimLock = { subject: 'moving', targetIndex: 1, anchor: 'center' };
+validateCameraScene(framed);
+const shifted = removePrimitive(framed, 0);
+validateCameraScene(shifted);
+assert.equal(shifted.shots[1].targetIndex, 0);
+assert.equal(shifted.shots[1].aimLock.targetIndex, 2);
+assert.equal(shifted.shots[2].aimLock.targetIndex, 0);
+assert.equal(framed.shots[1].aimLock.targetIndex, 3);
+assert.match(cameraNote(shifted, shifted.shots[0]), /aim locked on Lead · screen right/);
+const withoutRig = removePrimitive(shifted, 0);
+validateCameraScene(withoutRig);
+assert.equal(withoutRig.shots[1].subject, 'prop');
+assert.equal(withoutRig.shots[1].aimLock.targetIndex, 1);
+assert.equal(withoutRig.shots[2].aimLock, undefined);
+const withoutSubject = removePrimitive(shifted, 2);
+validateCameraScene(withoutSubject);
+assert.equal(withoutSubject.shots[1].targetIndex, 0);
+assert.equal(withoutSubject.shots[1].aimLock, undefined);
+assert.equal(withoutSubject.shots[0].aimLock, undefined);
+assert.deepEqual(withoutSubject.shots[2].aimLock, shifted.shots[2].aimLock);
+for (const action of ['duplicate', 'add'] as const) {
+  const newShot = arrangeShots(framed, 1, action).scene.shots[2];
+  assert.deepEqual(newShot.aimLock, framed.shots[1].aimLock);
+  assert.notEqual(newShot.aimLock, framed.shots[1].aimLock);
+}
+assert.equal(arrangeShots(framed, 1, 0).scene.shots[0].aimLock.anchor, 'left');
+assert.equal(retimeCameraShot(framed.shots[1], 150).aimLock.targetId, 'hero');
+for (const bad of [
+  null, {}, { subject: 'unknown', anchor: 'center' }, { subject: 'prop', anchor: 'middle' },
+  { subject: 'actor', anchor: 'left', targetIndex: 0 }, { subject: 'moving', anchor: 'right' },
+  { subject: 'moving', anchor: 'left', targetId: 'missing' },
+  { subject: 'moving', anchor: 'left', targetId: 'hero', targetIndex: 2 },
+  { subject: 'moving', anchor: 'center', targetIndex: -1 },
+]) {
+  assert.throws(() => validateCameraScene({ ...framed, shots: [{ ...framed.shots[0], aimLock: bad as any }] }));
+}
+assert.throws(() => validateCameraScene({
+  ...blank, shots: [{ ...blank.shots[0], aimLock: { subject: 'sign', anchor: 'center' } }],
+}));
+
 function mediaFor(s: CameraScene, prefix = ''): ShotMedia[] {
   return s.shots.map((k) => {
     const asset = (label: string, video = false): ProductionAsset => {
@@ -148,6 +197,12 @@ function mediaFor(s: CameraScene, prefix = ''): ShotMedia[] {
     return { shotId: k.id, clip: asset('v', true), start: asset('start'), end: asset('end') };
   });
 }
+const framedCut = appendAnimatic(initial, [], framed, 'guide', mediaFor(framed), 'framed').studio.sequence;
+const framedRender = framedCut.animatic.renders[0];
+assert.deepEqual(framedRender.scene.shots[1].aimLock, framed.shots[1].aimLock);
+assert.notEqual(framedRender.scene.shots[1].aimLock, framed.shots[1].aimLock);
+assert.match(framedRender.guides[1].camera, /aim locked on Lead · screen left/);
+console.log('Aim lock passed · rig independence, stable IDs, legacy indices, removal, cuts and guide snapshots.');
 for (const fps of SUPPORTED_FPS) {
   // Both subjects must stay in frame throughout the sample, including the
   // reversal at the third key. Project their focus points with the actual lens.

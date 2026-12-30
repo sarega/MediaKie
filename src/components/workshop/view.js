@@ -115,7 +115,7 @@ export function player(el) {
     setup(s, pass);
     setCamera(camera, v);
     depth.uniforms.z0.value = v.d;
-    const absolute = startAt(s, s.shots.indexOf(k)) + Math.round(t * (frames(k) - 1));
+    const absolute = startAt(s, s.shots.indexOf(k)) + t * (frames(k) - 1);
     const u = absolute / (startAt(s) - 1);
     props.update(u);
     const picture=pass==='guide'?props.picture(k):undefined;
