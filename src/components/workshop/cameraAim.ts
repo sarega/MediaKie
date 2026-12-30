@@ -52,6 +52,7 @@ export function cameraPosition(v: View, position: number[]): Partial<CameraKey> 
     orbit: round(Math.abs(nearest) <= 360 ? nearest : angle, 5),
     elevation: round(elevation, 5), d: round(d, 5), truck: round(truck, 5),
     pedestal: round(clamp(y - d * Math.sin(elevation * Math.PI / 180), -20, 20), 5),
+    ...(v.key.railDepth!==undefined&&{railDepth:0}),
   };
 }
 
@@ -84,6 +85,7 @@ export function releaseAim(s: CameraScene, shot: CameraShot, frame: number) {
   const t = frame / (shot.frameCount - 1);
   const v = cameraAt(s,shot,t);
   const { aimLock, ...free } = shot;
+  if(shot.subject==='moving')free.fixedPivot=v.target;
   return putCameraKey(free,frame,{
     ...v.key, ...unlockPose(s,shot,t), ...(v.key.focus === 'target' ? focusAt(v.focus) : {}),
   });

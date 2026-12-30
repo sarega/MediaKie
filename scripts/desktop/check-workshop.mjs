@@ -286,7 +286,68 @@ async function exercise(pass, version, checkCli, localModel) {
       check(!marker.hidden && get('.camera-lab aside').clientWidth>0,'Restore camera layout');
       tools.push('Story / reference gallery / panel resize / camera shortcuts / viewport focus / retime / clean frame');
       await click('.camera-lab aside .tabs button:nth-child(3)');
+      const world = get('[data-testid=world-monitor]');
+      const toggleRect=()=>get('[data-world=toggle]').getBoundingClientRect();
+      const cameraButton=toggleRect();
+      await click('[data-world=zoom]');
+      check(monitor.getBoundingClientRect().width>r.width*1.1,'Review magnification');
+      await shortcut('Home','Home');
+      check(Math.abs(monitor.getBoundingClientRect().width-r.width)<1&&monitor.toDataURL()===pixels,'Review reset');
+      await click('[data-world=toggle]');
+      await wait(()=>!world.hidden && world.width>310 && world.toDataURL().length>7000,'World render');
+      const overview=world.toDataURL();
+      const inset=monitor.getBoundingClientRect();
+      check(Math.hypot(toggleRect().x-cameraButton.x,toggleRect().y-cameraButton.y)<1,'Stable camera toggle');
+      check(inset.width<r.width*.55 && Math.abs(inset.width/inset.height-monitor.width/monitor.height)<.01,'Live camera inset');
+      await shortcut('Numpad7','7',world);
+      check(world.dataset.side==='top'&&world.dataset.ortho==='true'&&overview!==world.toDataURL(),'Top axis');
+      await click('.world-compass [data-side="top"]');
+      check(world.dataset.side==='bottom','Reverse top axis');
+      await shortcut('Numpad3','3',world);
+      check(world.dataset.side==='right','Right axis');
+      world.dispatchEvent(new KeyboardEvent('keydown',{code:'Numpad1',key:'1',metaKey:true,bubbles:true,cancelable:true}));
+      await wait(()=>world.dataset.side==='back','Command + Numpad 1');
+      await shortcut('Numpad1','1',world);
+      check(world.dataset.side==='front','Front axis');
+      await shortcut('Numpad5','5',world);
+      check(world.dataset.ortho==='false','Perspective');
+      check(monitor.toDataURL()===pixels,'Viewing the set must not touch camera pixels');
+      // Exercise the original stage-axis controls after verifying the Blender basis.
+      if(get('[data-world=up]').textContent.includes('Z'))await click('[data-world=up]');
+      await shortcut('Numpad0','0',world);
+      check(world.hidden&&monitor.getBoundingClientRect().width>inset.width*2,'Exit world view');
+      tools.push('World / live camera / six view directions / no camera edits');
       const actor = get('[data-plan-index="-2"]');
+      check(['top','front','side'].every(p=>get('[data-plane='+p+']')?.clientHeight>60),'Three plan views');
+      const coords=()=>Array.from(document.querySelectorAll('[data-plan-value]'),e=>e.valueAsNumber);
+      const moveActor=async (plane,dx,dy)=>{
+        const rect=get('[data-plane='+plane+'] [data-plan-index="-2"] rect');
+        const b=rect.getBoundingClientRect();
+        for (const [type,t] of [['pointerdown',0],['pointermove',.45],['pointermove',1],['pointerup',1]]) {
+          rect.dispatchEvent(new PointerEvent(type,{bubbles:true,button:0,buttons:type==='pointerup'?0:1,
+            pointerId:2,pointerType:'mouse',isPrimary:true,clientX:b.x+b.width/2+t*dx,clientY:b.y+b.height/2+t*dy}));
+          await pause(55);
+        }
+      };
+      const original=coords();
+      await click('[data-axis-lock=Z]');
+      await moveActor('top',-18,12);
+      const firstPose=coords();
+      check(firstPose[0]<original[0] && firstPose[1]===original[1] && firstPose[2]===original[2], 'Locked XZ movement');
+      check(monitor.toDataURL()!==pixels,'Moving actor must redraw the Stage');
+      await click('[data-axis-lock=Z]');
+      await set('Scrub scene',71);
+      await moveActor('side',-15,-9);
+      const lastPose=coords();
+      check(firstPose[0]===lastPose[0] && firstPose[1]<lastPose[1] && firstPose[2]>lastPose[2], 'Side view YZ');
+      check(!!get('[data-plan-frame="0"]') && !!get('[data-plan-frame="71"]'), 'No actor endpoint keys');
+      await set('Scrub scene',35);
+      const middle=coords();
+      check(middle[1]>firstPose[1] && middle[1]<lastPose[1] && middle[2]<firstPose[2] && middle[2]>lastPose[2],
+        'Actor interpolation');
+      for(let n=0;n<2;n++)await click('.camera-lab [aria-label=Undo]');
+      check(!get('[data-plan-frame]') && monitor.toDataURL()===pixels, 'Position undo must restore the Stage');
+      tools.push('three plans / XYZ / position keys / live Stage');
       await shortcut('Enter', 'Enter', actor);
       await shortcut('KeyL', 'l');
       check(get('[data-vp=aim]').dataset.lockIndex === '-2' && get('[data-testid=plan-lock-line]'), 'Plan target lock');

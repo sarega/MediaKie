@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version `3.0.4` · [Director preview and hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
+Current version `3.0.5` · [Camera Lab test scene and hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
 
 ## What is included
 
@@ -140,6 +140,13 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 3.0.5 — 2026-12-30
+
+- **Camera Lab** now has two views. Press **0** to switch between the shot and a 3D view of the set with the camera, aim point and live monitor. Drag the axis gizmo to orbit or click an axis to snap. Moving around the set keeps the shot intact.
+- **Frame the shot** with **3** on the number row and drag to move the camera parallel to the image. To use the current perspective view as the shot, press **Ctrl + Alt + Numpad 0** or **⌘ + Option + Numpad 0** on Mac. This writes a camera key at the playhead and releases target lock.
+- **Plan** lets you move the camera, aim point, actors and props in top, front and side views. Drag at different frames to animate positions. Select a key to adjust the path or drag it on the timeline to change its timing.
+- Try [Orbit.previs.json](docs/virtual-production/v3/Orbit.previs.json) with the [camera controls](docs/virtual-production/v3/PHASE-04.md). Files using the new motion data need Studio 3.0.5 or later. Keep a separate copy for older builds.
 
 ### 3.0.4 — 2026-12-30
 

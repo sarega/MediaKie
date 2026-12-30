@@ -7,7 +7,7 @@ import { cameraSegment } from '../../models/cameraMotion';
 import {
   round,
   cameraPoints,
-  focusPoint,
+  focusPoint, pivotPoint,
   solveKey,
   clamp,
   frames,
@@ -49,7 +49,7 @@ export function cameraAt(s: CameraScene, k: CameraShot, t: number) {
     ) +
     t * (frames(k) - 1);
   const u = filmFrame / (startAt(s) - 1);
-  const target = focusPoint(s, k.subject, u, targetIndex(s,k));
+  const target = pivotPoint(s,k,u);
   const lock = k.aimLock;
   const lockPoint = lock && focusPoint(s, lock.subject, u, targetIndex(s, lock));
   const orbit = get('orbit'),
@@ -64,9 +64,10 @@ export function cameraAt(s: CameraScene, k: CameraShot, t: number) {
   // base rail, pedestal runs straight up. Orbit still aims at the subject.
   const truck = get('truck'),
     pedestal = get('pedestal');
-  origin.x += truck * Math.cos(rad(orbit));
+  const railDepth = get('railDepth');
+  origin.x += truck * Math.cos(rad(orbit)) + railDepth * Math.sin(rad(orbit));
   origin.y += pedestal;
-  origin.z -= truck * Math.sin(rad(orbit));
+  origin.z += railDepth * Math.cos(rad(orbit)) - truck * Math.sin(rad(orbit));
   const pan = get('pan'),
     tilt = get('tilt'),
     roll = get('roll');
@@ -86,7 +87,9 @@ export function cameraAt(s: CameraScene, k: CameraShot, t: number) {
   const opticalAxis = new T.Vector3(0, 0, -1).applyQuaternion(rot);
   const depthOf = (pt: number[]) => new T.Vector3(...pt).sub(origin).dot(opticalAxis);
   const focusDepth = (key: CameraKey) =>
-    key.focus === 'manual' ? key.focusM : depthOf(key.focus === 'target' ? lockPoint ?? target : focusPoint(s, key.focus));
+    key.focus === 'manual' ? key.focusM : depthOf(key.focus === 'target'
+      ? lockPoint ?? (k.fixedPivot ? target : focusPoint(s,k.subject,u,targetIndex(s,k)))
+      : focusPoint(s, key.focus, u));
   const focus = Math.max(0.2, interpolate(focusDepth));
   const focusMode =
     local === 0 || (curve === 'hold' && local < 1) || a.focus === b.focus
@@ -106,6 +109,8 @@ export function cameraAt(s: CameraScene, k: CameraShot, t: number) {
     roll,
     truck,
     pedestal,
+    ...(railDepth!==0&&{railDepth}),
+    ...((a.aimDistance!=null||b.aimDistance!=null)&&{aimDistance:interpolate(p=>p.aimDistance??clamp(p.d,.05,100))}),
     fstop,
     focus: focusMode,
     focusM: focusMode === 'manual' ? clamp(focus, 0.2, 30) : get('focusM'),
@@ -153,7 +158,13 @@ export function unlockPose(s: CameraScene, k: CameraShot, t: number) {
   const v = cameraAt(s, k, t);
   if (!v.lockPoint || new T.Vector3(...v.lockPoint).distanceToSquared(new T.Vector3(...v.at)) <= 1e-18)
     return {pan: v.pan, tilt: v.tilt, roll: v.roll};
-  const local = rigRotation(v.orbit, v.elevation).invert().multiply(new T.Quaternion().fromArray(v.rot));
+  return cameraHead(v, v.rot);
+}
+
+// Express any world-space viewing direction on the current rail. Keeping the
+// same decomposition for an unlock and for Align to View avoids a roll jump.
+export function cameraHead(v: ReturnType<typeof cameraAt>, rotation: number[]) {
+  const local = rigRotation(v.orbit, v.elevation).invert().multiply(new T.Quaternion().fromArray(rotation));
   const {pan, tilt} = bearing(new T.Vector3(0, 0, -1).applyQuaternion(local), v.pan);
   const twist = headRotation(pan, tilt, 0).invert().multiply(local);
   const right = new T.Vector3(1, 0, 0).applyQuaternion(twist);
@@ -193,7 +204,7 @@ export const sizes = {
 export function readSceneFile(data: any): CameraScene {
   if (
     data?.format !== 'MediaKie.CameraLab' ||
-    ![1, 2, 3].includes(data.version) ||
+    ![1, 2, 3, 4].includes(data.version) ||
     !Array.isArray(data.scene?.shots) ||
     data.scene.shots.length > MAX_CAMERA_SHOTS ||
     !Array.isArray(data.scene?.extras) ||
@@ -212,7 +223,7 @@ export function readSceneFile(data: any): CameraScene {
         .map((k) => [k, value[k]]),
     );
   const camera = (v: any) =>
-    pick(v, 'mm d orbit elevation pan tilt roll truck pedestal focus focusM fstop curve');
+    pick(v, 'mm d orbit elevation pan tilt roll truck pedestal railDepth aimDistance focus focusM fstop curve');
   const points = (k: any) => {
     if (k.keys === undefined) return {};
     if (!Array.isArray(k.keys) || k.keys.length > 60 * 60 || k.keys.length > k.frameCount - 2)
@@ -222,12 +233,12 @@ export function readSceneFile(data: any): CameraScene {
   const scene = {
     ...cameraFormat(source),
     id: createLocalId(),
-    ...pick(source, 'title place idea set night actor ax az px gate glbDims planLabels guideLabels'),
+    ...pick(source, 'title place idea set night actor ax az px gate glbDims planLabels guideLabels actorMotion propMotion posterMotion'),
     ...(source.frameSize ? { frameSize: pick(source.frameSize, 'width height') } : {}),
     prop: pick(source.prop, 'type x z yaw height'),
-    extras: source.extras.map((v) => pick(v, 'shape x y z w h d group yaw color dx dy dz id name tags kit shoulders legs')),
+    extras: source.extras.map((v) => pick(v, 'shape x y z w h d group yaw color dx dy dz id name tags kit shoulders legs motion')),
     shots: source.shots.map((k) => ({
-      ...pick(k, 'id name action mode subject targetIndex targetId smooth frameCount'),
+      ...pick(k, 'id name action mode subject targetIndex targetId smooth frameCount fixedPivot'),
       ...(k.aimLock === undefined ? {} : { aimLock: pick(k.aimLock ?? {}, 'subject targetIndex targetId anchor') }),
       start: camera(k.start),
       end: camera(k.end),
@@ -260,7 +271,9 @@ export function bake(s: CameraScene) {
   const compact = (a: number[]) => a.map((n) => round(n, 7));
   return {
     format: 'MediaKie.CameraLab',
-    version: 3,
+    // Older apps must not silently discard choreography or a detached rail.
+    version: s.actorMotion||s.propMotion||s.posterMotion||s.extras.some(o=>o.motion)||
+      s.shots.some(k=>k.fixedPivot||cameraPoints(k).some(p=>p.key.railDepth!=null||p.key.aimDistance!=null)) ? 4 : 3,
     units: {
       world: 'm',
       lens: 'mm',

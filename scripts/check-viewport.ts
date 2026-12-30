@@ -9,7 +9,7 @@ import { dragCamera, shortcutTool, toolLocked, viewportTools, zoomLens } from '.
 for (const [i, tool] of ['head','zoom','slide','orbit','dolly','roll','focus'].entries()) {
   const key=String(i+1);
   assert.equal(shortcutTool({code:'Digit'+key, key:'ๅ/-ภถุึ'[i]}),tool,'Thai layout uses the same physical keys');
-  assert.equal(shortcutTool({code:'Numpad'+key, key}),tool);
+  assert.equal(shortcutTool({code:'Numpad'+key, key}),undefined,'Keypad is reserved for viewport navigation');
   assert.equal(shortcutTool({code:'', key}),tool);
 }
 for (const [code,key] of [['Digit0','0'],['Digit8','8'],['Numpad9','9'],['Numpad1','End'],['KeyF','f'],['KeyK','k']]) {

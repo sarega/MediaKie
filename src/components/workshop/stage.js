@@ -1,3 +1,4 @@
+import { positionAt } from '../../models/stageMotion';
 import { cameraAt, setCamera } from './camera';
 import { ACTOR, MAIN_PROP, POSTER } from './cameraPicking';
 import { propLibrary } from './props.js';
@@ -52,7 +53,9 @@ function glowMap() {
   return new T.CanvasTexture(c);
 }
 function buildSet(scene) {
-  const p = group(scene),
+  const set = group(scene),
+    surroundings = group(set),
+    facade = group(set),
     shadow = mat(0x111e2a),
     glowTexture = glowMap();
   const glow = (x, y, z, size, opacity = 0.35) => {
@@ -68,6 +71,9 @@ function buildSet(scene) {
     o.position.set(x, y, z);
     o.scale.setScalar(size);
   };
+  // Keep the physical set separate from the sky, street and floor. The
+  // outside view can then see behind the walls and underneath the stage.
+  let p = surroundings;
   const floor = 0x51606b;
   box(p, 0x2a3949, 0, -0.19, 1, 60, 0.1, 38);
   for (let i = -10; i <= 10; i++)
@@ -87,6 +93,7 @@ function buildSet(scene) {
     box(p, 0x808786, i * 1.25, -0.06, 3.97, 1.243, 0.12, 0.22);
     box(p, cream, i * 3, -0.136, 5.95, 1.8, 0.015, 0.09);
   }
+  p = facade;
   box(p, 0x334b51, -0.15, 2.5, -1.9, 8.65, 5, 4);
   box(p, jade, -0.15, 1.55, 0.13, 8.52, 3.05, 0.095);
   for (const x of [-4.2, -2.8, -0.47, 2.33, 3.91]) {
@@ -163,6 +170,7 @@ function buildSet(scene) {
     box(p, 0xc54131, x, 4.856, 0.417, 0.139, 0.86 - Math.abs(n - 2) * 0.198, 0.159);
     box(p, amber, x, 4.94, 0.505, 0.024, 0.553 - Math.abs(n - 2) * 0.148, 0.016);
   }
+  p = surroundings;
   // Background street, shutters and hanging overhead wires.
   for (let i = 0; i < 14; i++) {
     const x = (i < 7 ? -1 : 1) * (5.98 + (i % 7) * 3.15),
@@ -228,6 +236,7 @@ function buildSet(scene) {
       );
     }
   }
+  p = facade;
   for (const x of [-3.51, 3.98]) {
     pipe(p, 0x854632, [x, 0, 1.013], [x, 0.42, 1.013], 0.168, 0.245, 18);
     for (let i = 0; i < 16; i++) {
@@ -248,7 +257,8 @@ function buildSet(scene) {
       o.rotation.z = -0.35 - (i % 5) * 0.172;
     }
   }
-  combine(p);
+  combine(facade);
+  combine(surroundings);
   const sign = group(scene),
     frame = group(sign);
   box(frame, 0x142f35, 0, 1.566, 0.316, 2.061, 1.49, 0.25, 0.027);
@@ -268,7 +278,7 @@ function buildSet(scene) {
   sky.side = T.BackSide;
   sky.fog = false;
   put(scene, new T.SphereGeometry(38, 24, 16), sky, 0, -22, 0);
-  return { set: p, sign, ref, art, theatre };
+  return { set, facade, sign, ref, art, theatre };
 }
 export function studio(el, renderer, extras, draw) {
   const scene = new T.Scene(),
@@ -290,7 +300,7 @@ export function studio(el, renderer, extras, draw) {
   rim.position.set(-2.3, 2, 1);
   scene.add(rim);
   let lastPlace = 'แสงดาวรามา';
-  const { set, sign, ref, art, theatre } = buildSet(scene),
+  const { set, facade, sign, ref, art, theatre } = buildSet(scene),
     actor = makeActor(scene);
   const props = propLibrary(scene);
   scene.add(extras);
@@ -318,7 +328,7 @@ export function studio(el, renderer, extras, draw) {
   }
   const propShadow = put(scene, new T.PlaneGeometry(1, 1), base);
   propShadow.rotation.x = -Math.PI / 2;
-  function render(s, shot, t = 0) {
+  function render(s, shot, t = 0, u = 0) {
     const place = s.place?.trim() || 'แสงดาวรามา';
     if (place !== lastPlace) {
       theatre.image = labelCanvas(place, '#ffde93', '#972d2b', 1200, 198);
@@ -327,15 +337,17 @@ export function studio(el, renderer, extras, draw) {
     }
     const view = cameraAt(s, shot, t);
     setCamera(cam, view);
-    const dims = props.show(s, shot, t);
-    propShadow.position.set(s.prop.x, 0.006, s.prop.z);
+    const [x,y,z]=positionAt(s,MAIN_PROP,u),[ax,ay,az]=positionAt(s,ACTOR,u);
+    const [sx,sy,sz]=positionAt(s,POSTER,u);
+    const dims = props.show(s, [x,y,z]);
+    propShadow.position.set(x, 0.006, z);
     propShadow.rotation.z = (s.prop.yaw * Math.PI) / 180;
     propShadow.scale.set(dims[0] * 1.78, dims[2] * 2.15, 1);
-    propKey.position.set(s.prop.x + 1.3, 2.12, s.prop.z + 0.75);
-    sign.position.x = s.px;
-    lamp.position.x = s.px;
-    actor.root.position.set(s.ax, 0.001, s.az);
-    shade.position.set(s.ax, 0.009, s.az + 0.13);
+    propKey.position.set(x + 1.3, y+2.12, z + 0.75);
+    sign.position.set(sx,sy-1.565,sz-.533);
+    lamp.position.x = sx;
+    actor.root.position.set(ax, ay+.001, az);
+    shade.position.set(ax, 0.009, az + 0.13);
     const dir = Math.atan2(s.prop.x - s.ax, s.prop.z - s.az);
     actor.root.rotation.y = dir + 0.09;
     actor.upper.rotation.x = 0.015;
@@ -367,5 +379,5 @@ export function studio(el, renderer, extras, draw) {
     { root: sign, index: POSTER },
     { root: props.root, index: MAIN_PROP },
   ];
-  return { render, changeArt, loadProp: props.loadProp, dispose, subjects, camera: cam };
+  return { render, changeArt, loadProp: props.loadProp, dispose, subjects, facade, camera: cam };
 }

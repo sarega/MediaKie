@@ -735,7 +735,8 @@ async function checks(host, { cmd, run, size, snap, wait, issues }, projectId, d
     await run(`(() => {
     const svg = document.querySelector('.camera-lab .floor');
     const path = svg.querySelector('polyline').getBBox(), cam=svg.querySelector('[data-testid=plan-camera]').getBBox();
-    return cam.width>0 && path.x>=0 && path.y>=0 && path.x+path.width<=354 && path.y+path.height<=366;
+    const {width,height}=svg.viewBox.baseVal;
+    return cam.width>0 && path.x>=0 && path.y>=0 && path.x+path.width<=width && path.y+path.height<=height;
   })()`),
   );
   await click(label('Undo'));

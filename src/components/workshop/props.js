@@ -236,7 +236,7 @@ export function propLibrary(scene) {
     bench,
     ...Object.fromEntries(['box', 'cylinder', 'cone', 'ball'].map((k) => [k, () => simple(k)])),
   };
-  function show(s, k, t) {
+  function show(s, position) {
     const p = s.prop;
     if (!cache.has(p.type)) {
       if (!Object.hasOwn(makers, p.type)) throw Error('No GLB file yet.');
@@ -248,10 +248,9 @@ export function propLibrary(scene) {
       root.add(item.pivot);
       active = item;
     }
-    root.position.set(p.x, 0, p.z);
+    root.position.fromArray(position);
     root.rotation.y = (p.yaw * Math.PI) / 180;
     item.pivot.scale.setScalar(p.height / item.sz.y);
-    // The prop is static across cuts so only the camera changes the projection.
     root.updateMatrixWorld(true);
     return item.sz.clone().multiplyScalar(item.pivot.scale.y).toArray();
   }

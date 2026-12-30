@@ -231,7 +231,7 @@
 .camera-lab .vp-restore:is(:hover,:focus-visible) {opacity: 1;}
 
 /* Shared framing controls stay reachable in Plan and while the inspector is folded. */
-.camera-lab .vp-strip .vp-aim-button { color: #d1dce8; }
+.camera-lab .vp-strip .vp-aim-button { color: var(--ink); }
 .camera-lab .vp-strip .vp-aim-button[data-pinned=true] {
   color: var(--gold);
   background: var(--studio-warning-bg);

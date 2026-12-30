@@ -8,6 +8,7 @@ import { cameraCurves, cameraPoints, clamp, type CameraCurve, type CameraShot } 
 import { MotionGraph } from './MotionGraph';
 import type { CameraChannel } from '../../models/cameraMotion';
 interface Props {
+  plan?: boolean;
   addKeys: readonly string[];
   graph: boolean;
   setGraph: (show: boolean) => void;
@@ -22,7 +23,7 @@ interface Props {
   setCurve: (at: number, curve: CameraCurve) => void;
 }
 
-export function CameraTimeline({ addKeys, graph, setGraph, shot, frame, index, seek, add, remove, move, setCurve, setValue }: Props) {
+export function CameraTimeline({ plan, addKeys, graph, setGraph, shot, frame, index, seek, add, remove, move, setCurve, setValue }: Props) {
   const rail = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; from?: number; at: number; offset: number }>(null);
   const [ghost, showGhost] = useState<{ from: number; to: number }>(null);
@@ -64,7 +65,7 @@ export function CameraTimeline({ addKeys, graph, setGraph, shot, frame, index, s
     <section id="lab-keys" className="lab-time" data-testid="camera-timeline" aria-label={ui('Shot keyframes')}>
       <div className="time-tools">
         <b>
-          {ui('Keyframes')} <small>· {String(index + 1).padStart(2, '0')}</small>
+          {plan ? ui('Camera') : ui('Keyframes')} <small>· {String(index + 1).padStart(2, '0')}</small>
         </b>
         <label className={'time-readout' + (onKey ? ' keyed' : '')}>
           F

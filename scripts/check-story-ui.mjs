@@ -198,7 +198,9 @@ export async function checkStoryUI(host,api,projectId,dir){
   assert.deepEqual(copy.presets[0].tags,['daughter','โรงหนัง']);
   await click(labTab(3));
   await drop('woman','.camera-lab .floor',.62,.50);
-  await until(all('.floor [data-plan-index]:not([data-plan-index^="-"])')+'.length===2');
+  for (const plane of ['top','front','side']) {
+    await until(all('[data-plane='+plane+'] [data-plan-index]:not([data-plan-index^="-"])')+'.length===2');
+  }
   await snap('kit-plan');
   await click(labTab(2));await set(test('object-name'),'พ่อ');await set(test('swap-model'),'man');
   await set(label('Object color'),'#48ade9');

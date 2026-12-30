@@ -1,0 +1,310 @@
+/* The orthographic views are one inspector, with a separate scale per view. */
+.camera-lab .plan-desk {
+  --plan-bg: var(--studio-input);
+  --plan-halo: var(--studio-ink);
+  --plan-camera: #82bfff;
+  --plan-object: var(--gold);
+  --plan-axis: color-mix(in srgb, var(--sub) 47%, transparent);
+  --plan-grid: color-mix(in srgb, var(--sub) 18%, transparent);
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+:root[data-theme='light'] .camera-lab .plan-desk {
+  --plan-camera: #285fc2;
+}
+.camera-lab .plan-desk button {
+  min-height: 30px;
+  padding: 0 5px;
+  border-radius: 7px;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.camera-lab .object-plan-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px;
+}
+.camera-lab .object-plan-picker select {
+  text-overflow: ellipsis;
+}
+.camera-lab .object-plan-picker button {
+  color: var(--mint);
+  white-space: nowrap;
+}
+.camera-lab .plan-select {
+  display: grid;
+  grid-template-columns: 32px 32px minmax(0, 1fr) 32px 32px;
+  gap: 4px;
+}
+.camera-lab .plan-select select {
+  min-height: 30px;
+  padding: 2px 6px;
+  text-overflow: ellipsis;
+}
+.camera-lab .plan-axes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.camera-lab .plan-axes > div {
+  display: flex;
+  background: var(--inset);
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.camera-lab .plan-axes button {
+  min-height: 28px;
+  padding: 2px 5px;
+  border-radius: 6px 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  border-color: transparent;
+  background: transparent;
+}
+.camera-lab .plan-axes [data-fixed='true'] {
+  border-color: var(--studio-selected-line);
+}
+.camera-lab .plan-axes button[aria-pressed='true'] {
+  background: var(--studio-selected);
+  border-right-color: var(--studio-selected-line);
+}
+.camera-lab .plan-axes input[type='number'] {
+  width: 100%;
+  min-height: 28px;
+  padding: 1px 4px 1px 1px;
+  text-align: right;
+  border: none;
+  background: transparent;
+  font-size: 12px;
+  appearance: textfield;
+}
+.camera-lab .plan-axes input:disabled {
+  color: var(--sub);
+}
+.camera-lab .plan-axes input::-webkit-inner-spin-button,
+.camera-lab .plan-axes input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.camera-lab .plan-views {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 5px;
+  height: clamp(280px, calc(100dvh - 410px), 464px);
+  position: relative;
+}
+.camera-lab .plan-view {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: 26px minmax(0, 1fr);
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--plan-bg);
+}
+.camera-lab .plan-view[data-view='top'] {
+  grid-column: 1 / -1;
+}
+.camera-lab .plan-view[hidden] {
+  display: none;
+}
+.camera-lab .plan-desk:not([data-solo='']) .plan-view:not([hidden]) {
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+}
+.camera-lab .plan-view[data-active='true'] {
+  border-color: var(--studio-selected-line);
+}
+.camera-lab .plan-caption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-bottom: 1px solid var(--edge);
+  padding-left: 8px;
+  font-size: 12px;
+  background: var(--panel);
+}
+.camera-lab .plan-caption strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 550;
+}
+.camera-lab .plan-caption small {
+  font-size: 11px;
+  color: var(--sub);
+}
+.camera-lab .plan-lens {
+  display: flex;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  white-space: nowrap;
+  min-width: 0;
+  margin: 0 0 0 auto;
+  gap: 6px;
+}
+.camera-lab .plan-lens span {
+  width: 60px;
+  text-align: right;
+}
+.camera-lab .plan-lens input[type='range'] {
+  width: clamp(50px, 8vw, 144px);
+  min-width: 32px;
+  margin: 0;
+  height: 24px;
+}
+.camera-lab .plan-caption button {
+  margin-left: auto;
+  min-height: 25px;
+  width: 30px;
+  border: none;
+  background: transparent;
+}
+.camera-lab .plan-view .floor {
+  height: 100%;
+  min-height: 0;
+  border-radius: 0;
+  background: var(--plan-bg);
+  border: none;
+  cursor: move;
+}
+.camera-lab .plan-view .floor:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: -2px;
+}
+.camera-lab .plan-view .floor text {
+  stroke: var(--plan-bg);
+  fill: var(--ink);
+  font-size: 11.5px;
+  font-weight: 550;
+}
+.camera-lab .plan-view .handle:is(:hover, :focus-visible) > :is(rect, circle[stroke]) {
+  outline: none;
+  stroke: var(--plan-halo);
+  stroke-width: 2.5;
+}
+.camera-lab .plan-view .handle:focus-visible {
+  outline: 2px solid var(--mint);
+}
+.camera-lab .plan-zoom {
+  position: absolute;
+  top: 32px;
+  right: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.camera-lab .plan-zoom button {
+  min-height: 27px;
+  width: 28px;
+}
+.camera-lab .plan-keys {
+  padding: 4px 6px 0;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+}
+.camera-lab .plan-key-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.camera-lab .plan-key-tools button {
+  width: 30px;
+  min-height: 28px;
+}
+.camera-lab .plan-target-name {
+  flex: 1;
+  min-width: 0;
+  padding-left: 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.camera-lab .plan-key-tools code {
+  color: var(--mint);
+  margin-right: 4px;
+  font-size: 12px;
+}
+.camera-lab .plan-key-track {
+  position: relative;
+  height: 28px;
+  margin: 0 11px;
+  touch-action: none;
+  cursor: ew-resize;
+}
+.camera-lab .plan-key-track::before {
+  content: '';
+  position: absolute;
+  inset: 13px 0 auto;
+  height: 2px;
+  background: var(--studio-outline);
+}
+.camera-lab .plan-cut,
+.camera-lab .plan-cursor {
+  position: absolute;
+  top: 6px;
+  height: 16px;
+  width: 1px;
+  background: var(--sub);
+  pointer-events: none;
+}
+.camera-lab .plan-cursor {
+  top: 2px;
+  height: 24px;
+  width: 2px;
+  background: var(--mint);
+}
+.camera-lab .plan-key-track button[data-plan-frame] {
+  position: absolute;
+  top: 0;
+  width: 24px;
+  min-height: 28px;
+  transform: translateX(-50%);
+  background: transparent;
+  border: 0;
+  cursor: grab;
+  padding: 0;
+}
+.camera-lab .plan-key-track button::before {
+  content: '';
+  height: 10px;
+  width: 10px;
+  transform: rotate(45deg);
+  border: 1px solid var(--panel);
+  border-radius: 2px;
+  background: var(--plan-camera);
+}
+.camera-lab .plan-keys[data-track='object'] button[data-plan-frame]::before {
+  background: var(--plan-object);
+}
+.camera-lab .plan-keys button[data-plan-frame][aria-pressed='true']::before {
+  background: var(--mint);
+}
+.camera-lab .plan-key-track button:is(:hover, :focus-visible)::before {
+  border-color: var(--ink);
+}
+.camera-lab .plan-ghost {
+  position: absolute;
+  top: -8px;
+  padding: 1px 5px;
+  background: var(--mint);
+  color: var(--studio-on-accent);
+  border-radius: 4px;
+  font-size: 12px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.camera-lab .vp-strip .vp-hand[aria-pressed='true'] {
+  color: var(--mint);
+  background: var(--studio-selected);
+  border-color: var(--studio-selected-line);
+}

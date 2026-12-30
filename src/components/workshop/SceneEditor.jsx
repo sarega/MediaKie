@@ -7,9 +7,10 @@ import { BlockoutReview } from './BlockoutReview';
 import { blockoutContext, prepareBlockout } from './blockoutCamera';
 import { useCameraPanels } from './CameraPanels';
 import { CameraViewport } from './CameraViewport';
+import { axisPreference } from './worldView';
 import { MAIN_PROP, POSTER, centerOn } from './cameraPicking';
 import { CameraFraming } from './CameraFraming';
-import { aimIndex, aimPoint, cameraPosition, heightShot, lockFor, releaseAim } from './cameraAim';
+import { aimIndex, aimPoint, heightShot, lockFor, releaseAim } from './cameraAim';
 import { modelURLs, readModel } from './setRenderer';
 import { ui } from '../../i18n';
 import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
@@ -75,7 +76,9 @@ import { timelineTimecode } from '../../models/sequence';
 import { ToggleSwitch } from '../../ui/ToggleSwitch';
 import { fpsExact, frameToSeconds } from '../../models/timebase';
 import { player } from './view';
-import { Icon, CameraControls, Props, Plan, num, objectLabel } from './controls';
+import { Icon, CameraControls, Props, num, objectLabel } from './controls';
+import { Plan } from './Plan';
+import { alignPositionKeys, centreAt, positionFrames, putPosition, removePosition } from '../../models/stageMotion';
 import { addShape } from './blocks';
 import { publishCamera, saveFile } from './publish';
 import gnmLicense from './LICENSE-GNM.txt?raw';
@@ -173,6 +176,18 @@ export function SceneEditor({
   const agentHost=React.useContext(AgentContext);
   const [draft,setDraft]=useState();
   const [groupList, groupSel] = useState([]);
+  const [planMode, setPlanMode] = useState('camera');
+  const [locks,lock] = useState([false,false,false]);
+  const [world,setWorld] = useState(false);
+  const [up, setUp] = useState(() => {
+    try { return localStorage.getItem(axisPreference) === 'Y' ? 'Y' : 'Z'; }
+    catch { return 'Z'; }
+  });
+  function changeUp(axis) {
+    setUp(axis);
+    try { localStorage.setItem(axisPreference,axis); }
+    catch { /* Keep the current display basis for this window. */ }
+  }
   const models = React.useMemo(() => projectModels(assets, projectId), [assets, projectId]);
   const [importing, setImporting] = useState(false),
     [modelLoaded, setModelLoaded] = useState(false);
@@ -182,6 +197,9 @@ export function SceneEditor({
   const local = frame - first;
   const v = cameraAt(s, k, t),
     size = guideDimensions(s);
+  const lockedIndex = k.aimLock && aimIndex(s, k.aimLock);
+  // The pinned subject remains visible when a plan tool grabs the camera.
+  const markerIndex = selection ?? (tab === 'map' ? lockedIndex : null);
   const live = useRef();
   live.current = { s, k, t, pass };
   const time = (n) => timelineTimecode(frameToSeconds(n, s.fps), s.fps, s.dropFrame);
@@ -207,6 +225,8 @@ export function SceneEditor({
     go(f);
   }
   function pick(idx, where = 'start') {
+    const shot = s.shots[idx];
+    if (idx !== i && shot?.aimLock) choose(aimIndex(s, shot.aimLock));
     at(where === 'start' ? startAt(s, idx) : startAt(s, idx + 1) - 1);
   }
   function play(one = false) {
@@ -302,13 +322,13 @@ export function SceneEditor({
   useLayoutEffect(() => {
     const node = marker.current;
     if (!node) return;
-    const box = !playing && !clean && !job && selection != null && gl.current?.bounds(selection);
+    const box = !playing && !clean && !job && markerIndex != null && gl.current?.bounds(markerIndex);
     node.hidden = !box;
     if (!box) return;
     for (const [key, value] of Object.entries(box)) node.style[key] = value * 100 + '%';
     node.style.setProperty('--left', box.left * 100 + 'cqw');
     node.style.setProperty('--top', box.top * 100 + 'cqh');
-  }, [s, view, frame, setState, selection, playing, clean, !!job]);
+  }, [s, view, frame, setState, markerIndex, playing, clean, !!job]);
   useLayoutEffect(() => {
     if (side.current) side.current.scrollTop = 0;
   }, [tab]);
@@ -379,8 +399,10 @@ export function SceneEditor({
   }
   function replaceShot(shot, target = local, group, index = selection) {
     if (shot === k) return;
-    const next = { ...s, shots: s.shots.map((o, j) => (j === i ? shot : o)) };
-    commit(next, first + clamp(target, 0, shot.frameCount - 1), index, group);
+    const source = shot.frameCount === k.frameCount ? s : retiming.current?.s ?? s;
+    const next = { ...source, shots: source.shots.map((o, j) => (j === i ? shot : o)) };
+    commit(shot.frameCount === k.frameCount ? next : alignPositionKeys(next),
+      first + clamp(target, 0, shot.frameCount - 1), index, group);
   }
   function editShot(part) {
     if (part.frameCount !== undefined) {
@@ -399,11 +421,10 @@ export function SceneEditor({
     if (source === k && Object.entries(part).every(([field, value]) => v.key[field] === value)) return;
     replaceShot(putCameraKey(source, local, { ...v.key, ...part }), local, group);
   }
-  const lockedIndex = k.aimLock && aimIndex(s, k.aimLock);
   // On a cut, framing controls belong to the incoming shot's saved target.
   // Selecting another object within that shot still leaves the lock intact.
   useLayoutEffect(() => {
-    if (lockedIndex != null) choose(lockedIndex);
+    if (lockedIndex != null && tab !== 'map') choose(lockedIndex);
   }, [k.id]);
   const aimSelection = selection ?? lockedIndex ?? aimIndex(s, k);
   function lockAt(index, anchor) {
@@ -439,9 +460,6 @@ export function SceneEditor({
     if (p) replaceShot(putCameraKey(k, point, { ...p.key, curve }));
   }
   const setMain = (part) => patch({ prop: { ...s.prop, ...part } });
-  function dragCam(point) {
-    editCamera(cameraPosition(v, [point[0], v.at[1], point[1]]), setCameraMode(k, 'manual'));
-  }
   function editExtra(index, patches) {
     if (!s.extras[index]) return;
     const old = s.extras[index],
@@ -562,12 +580,27 @@ export function SceneEditor({
         play();
         return;
       }
+      if (!clean && (tab === 'map' || world) && selection != null && !e.target.closest?.('.lab-time') && (command === 'key' || command === 'remove')) {
+        e.preventDefault();
+        if (command === 'remove') {
+          const next = removePosition(s, selection, frame);
+          if (next !== s) commit(next);
+        } else if (!positionFrames(s, selection).includes(frame)) {
+          commit(putPosition(s, selection, frame, centreAt(s, selection, frame / (total - 1)), true));
+        }
+        return;
+      }
+      if (!clean && (tab === 'map' || world) && selection == null && command === 'remove' && !e.target.closest?.('.lab-time')) {
+        e.preventDefault();
+        replaceShot(deleteCameraKey(k, local));
+        return;
+      }
       if (!clean && command === 'key') {
         e.preventDefault();
         if (!e.repeat) addKey();
         return;
       }
-      if (e.target.closest?.('.time-rail, .motion-graph, [role="separator"]')) return;
+      if (e.target.closest?.('.time-rail, .motion-graph, .plan-key-track, .floor .handle, .world-move, [role="separator"]')) return;
       if (command === 'previousFrame' || command === 'nextFrame') {
         e.preventDefault();
         at(clamp(frame + (command === 'nextFrame' ? 1 : -1), 0, total - 1));
@@ -796,7 +829,7 @@ export function SceneEditor({
     aimAt,
     framingControls: <CameraFraming {...framing}/>,
     follow: () => k.aimLock ? lockAt(selection, k.aimLock.anchor)
-      : editShot({ subject: 'moving', targetIndex: selection, targetId: s.extras[selection]?.id }),
+      : editShot({ subject: 'moving', fixedPivot: undefined, targetIndex: selection, targetId: s.extras[selection]?.id }),
     k,
     i,
     frame,
@@ -816,7 +849,8 @@ export function SceneEditor({
     pick,
     setMain,
     editExtra,
-    dragCam,
+    commit, seek: at, stop, addKey, planMode, setPlanMode, locks, lock, up, showCameraKeys: !panels.keys.visible,
+    openPlan: () => { stop(); setTab('map'); },
     glbLoaded: modelLoaded,
     loadGlb: () => modelInput.current?.click(),
     add,
@@ -844,7 +878,7 @@ export function SceneEditor({
       data-clean={clean}
       onPointerDownCapture={(e) => {
         if (!e.isPrimary) return;
-        if (e.target.type === 'range' && e.target.closest('.lab-duration')) retiming.current = { k, local };
+        if (e.target.type === 'range' && e.target.closest('.lab-duration')) retiming.current = { s, k, local };
         gesture.current = e.target.type === 'range' || e.target.closest?.('.handle,canvas') ? {} : null;
       }}
     >
@@ -939,8 +973,9 @@ export function SceneEditor({
         <div className="editor">
           <section className="player">
             <CameraViewport
-              {...{ el, gl, marker, s, k, v, size, i, local, frame, view, selection, choose, pick, addPreset, say,
-                stop, playing, editCamera, editShot, framing, expanded, expand, clean, hide, canUndo, revert }}
+              {...{ el, gl, marker, markerIndex, s, k, v, size, i, local, frame, view, selection, choose, pick, addPreset, say,
+                stop, playing, editCamera, editShot, framing, expanded, expand, clean, hide, canUndo, revert,
+                planMode, setPlanMode, locks, up, changeUp, world, setWorld, commit, replaceShot }}
               addShot={atLimit ? undefined : () => arrange('add')}
               ready={setState.signature === signature && !setState.error}
               save={() => send('still')}
@@ -974,7 +1009,8 @@ export function SceneEditor({
             </div>
             {panels.divider('keys')}
             <CameraTimeline
-              addKeys={keys.key}
+              plan={tab === 'map' || world}
+              addKeys={(tab === 'map' || world) && selection != null ? [] : keys.key}
               graph={panels.graph}
               setGraph={panels.setGraph}
               shot={k}
@@ -1318,7 +1354,7 @@ export function SceneEditor({
           </p>
           <p>
             {ui(
-              'Choose an object in the picture, then open Objects to change its size or position. Use Plan to move it on the floor.',
+              'In Plan, drag a camera, aim point or object at two frames to create motion. Lock X, Y or Z, or hold Shift to move along one axis. Click a view, then scroll to zoom. The hand slides the camera parallel to the picture.',
             )}
           </p>
           <p>

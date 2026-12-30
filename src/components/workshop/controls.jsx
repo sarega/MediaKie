@@ -1,5 +1,5 @@
 import { ui } from '../../i18n';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Aperture,
   Box,
@@ -13,13 +13,12 @@ import {
   Upload,
   Compass,
   Layers3,
-  MapPin,
+  Spline,
   Eye,
   Package,
 } from 'lucide-react';
 import { cameraChannels, channelLocked, moveNames } from '../../models/cameraMotion';
-import { cameraAt, focusPoint, sizes } from './camera';
-import { aimIndex } from './cameraAim';
+import { sizes } from './camera';
 import { ACTOR, MAIN_PROP, POSTER } from './cameraPicking';
 import {
   clamp,
@@ -29,11 +28,10 @@ import {
   modes,
   gates,
   frames,
-  startAt,
   shotSeconds,
 } from '../../models/cameraLab';
 import { fpsExact, secondsToFrame } from '../../models/timebase';
-import { ObjectDetails, SetLibrary, SetLabels, presetType } from './SetLibrary';
+import { ObjectDetails, SetLibrary, presetType } from './SetLibrary';
 import { targetIndex, objectName } from '../../models/setPresets';
 import { shapeNames, palette } from './blocks.js';
 const propNames = {
@@ -181,6 +179,7 @@ export function CameraControls({
   const next = points.find((p) => p.frame > local);
   const between = !points.some((p) => p.frame === local);
   const targets = {
+    ...(k.fixedPivot && {fixed: ui('Fixed pivot')}),
     prop: ui('Prop'),
     actor: s.actor || ui('Actor'),
     ...(s.set === 'cinema' ? { sign: ui('Poster') } : {}),
@@ -293,11 +292,12 @@ export function CameraControls({
       />
       <Select
         label={k.aimLock ? ui('Orbit pivot') : ui('Aim at')}
-        value={k.subject === 'moving' ? 'moving:' + targetIndex(s,k) : k.subject}
+        value={k.fixedPivot ? 'fixed' : k.subject === 'moving' ? 'moving:' + targetIndex(s,k) : k.subject}
         items={targets}
         onChange={(value) => {
+          if (value === 'fixed') return;
           const [subject, index] = value.split(':');
-          editShot({ subject, targetIndex: subject === 'moving' ? Number(index) : undefined,
+          editShot({ subject, fixedPivot:undefined, targetIndex: subject === 'moving' ? Number(index) : undefined,
             targetId:subject==='moving'?s.extras[Number(index)]?.id:undefined });
         }}
       />
@@ -379,7 +379,7 @@ export function CameraControls({
   );
 }
 export function Props({
-  s, studio,presets,setPresets,models,addPreset,loadObject,follow,say,
+  up, s, studio,presets,setPresets,models,addPreset,loadObject,follow,say,openPlan,
   patch,
   selection,
   choose,
@@ -392,18 +392,19 @@ export function Props({
   glbLoaded,
   split,
 }) {
+  const zUp = up === 'Z';
   const a = s.extras[selection],
     p = s.prop;
   const count = (group) => s.extras.filter((e) => e.group === group).length;
-  const value = (field, label, min, max, step = 0.01, unit = 'm') => (
+  const value = (field, label, min, max, step = 0.01, unit = 'm',flip=false) => (
     <Range
       label={ui(label)}
-      min={min}
-      max={max}
+      min={flip?-max:min}
+      max={flip?-min:max}
       step={step}
       unit={unit}
-      value={a[field]}
-      onChange={(v) => editExtra(selection, { [field]: v })}
+      value={flip?-a[field]:a[field]}
+      onChange={(v) => editExtra(selection, { [field]: flip?-v:v })}
     />
   );
   const ids = [Box, Cylinder, Circle, Cone, Square];
@@ -431,7 +432,14 @@ export function Props({
           {s.extras.length + (s.set === 'cinema' ? 3 : 2)} {ui('objects · Click to select')}
         </small>
       </div>
-      <ObjectPicker {...{s,selection,choose}}/>
+      <div className="object-plan-picker">
+        <ObjectPicker {...{s,selection,choose}}/>
+        {selection != null && (
+          <button type="button" data-testid="object-motion" data-tip={ui('Edit position in Plan')} onClick={openPlan}>
+            <Spline size={15}/>{ui('Position keys')}
+          </button>
+        )}
+      </div>
       {a ? (
         <>
           <React.Fragment key={a.id??selection}>
@@ -483,15 +491,15 @@ export function Props({
           <b>{ui('Position at scene start')}</b>
           {value('x', 'Axis X', -10, 10)}
           {value('y', 'Above ground', Math.max(0, -a.dy), 6)}
-          {value('z', 'Axis Z', -5, 14)}
+          {value('z', zUp?'Axis Y':'Axis Z', -5, 14,.01,'m',zUp)}
           <div className="rule" />
           <b>{ui('Travel over the scene')}</b>
           <p className="hint">
             {ui('Motion continues across cuts. Set all three distances to zero for a stationary object.')}
           </p>
           {value('dx', 'Travel X', -10, 10)}
-          {value('dy', 'Lift Y', -a.y, 6)}
-          {value('dz', 'Travel Z', -10, 10)}
+          {value('dy', zUp?'Lift Z':'Lift Y', -a.y, 6)}
+          {value('dz', zUp?'Travel Y':'Travel Z', -10, 10,.01,'m',zUp)}
         </>
       ) : selection === POSTER && s.set === 'cinema' ? (
         <Range label={ui('Position X')} value={s.px} min={-5} max={5} unit="m" onChange={(px) => patch({ px })}/>
@@ -518,12 +526,12 @@ export function Props({
             onChange={(ax) => patch({ ax })}
           />
           <Range
-            label={ui('Position Z')}
-            value={s.az}
-            min={1}
-            max={3.92}
+            label={zUp?ui('Position Y'):ui('Position Z')}
+            value={zUp?-s.az:s.az}
+            min={zUp?-3.92:1}
+            max={zUp?-1:3.92}
             unit="m"
-            onChange={(az) => patch({ az })}
+            onChange={(az) => patch({ az:zUp?-az:az })}
           />
           <p className="hint">
             {ui('Blockout uses a mannequin. Look uses a figure built with parts of GNM Body.')}
@@ -558,12 +566,12 @@ export function Props({
             onChange={(x) => setMain({ x })}
           />
           <Range
-            label={ui('Position Z')}
-            value={p.z}
-            min={1.15}
-            max={3.9}
+            label={zUp?ui('Position Y'):ui('Position Z')}
+            value={zUp?-p.z:p.z}
+            min={zUp?-3.9:1.15}
+            max={zUp?-1.15:3.9}
             unit="m"
-            onChange={(z) => setMain({ z })}
+            onChange={(z) => setMain({ z:zUp?-z:z })}
           />
           <Range
             label={ui('Rotation')}
@@ -609,303 +617,6 @@ export function Props({
           })
         }
       />
-    </>
-  );
-}
-export function Plan({
-  s,studio,presets,setPresets,models,addPreset,
-  k,
-  frame,
-  i,
-  selection,
-  choose,
-  setMain,
-  editExtra,
-  patch,
-  focusStep,
-  dragCam,
-  aimAt,
-  framingControls,
-  local,
-}) {
-  const drag = useRef(null),
-    released = useRef(null),
-    svg = useRef();
-  const p = s.prop,
-    u = frame / (startAt(s) - 1);
-  const cam = cameraAt(s, k, clamp((frame - startAt(s, i)) / (frames(k) - 1), 0, 1));
-  const lockedIndex = k.aimLock && aimIndex(s, k.aimLock);
-  const aimHint = k.aimLock ? ui('Double-click an object or press Enter to change the lock for this shot.')
-    : ui('Double-click an object or press Enter to aim at this frame.');
-  const [frozen, freeze] = useState(null);
-  const { fit, path, stops } = useMemo(() => {
-    // Include motion behind the subject and across a cut. A fixed transform
-    // during a drag prevents a growing path from sliding under the pointer.
-    const times = cameraPoints(k).map((p) => p.frame / (k.frameCount - 1));
-    const path = [...new Set([...times, ...Array.from({ length: 91 }, (_, j) => j / 90)])]
-      .sort((a, b) => a - b)
-      .map((t) => cameraAt(s, k, t).at);
-    const stops = times.map((t) => cameraAt(s, k, t).at);
-    const xs = [-5, 5, s.ax, p.x, ...path.map((v) => v[0])],
-      zs = [0, 10, s.az, p.z, ...path.map((v) => v[2])];
-    if (s.set === 'cinema') {
-      const [x, , z] = focusPoint(s, 'sign');
-      xs.push(x - 1, x + 1);
-      zs.push(z);
-    }
-    for (const b of s.extras) {
-      const pad = Math.hypot(b.w, b.shape === 0 || b.shape === 4 ? b.d : 0) / 2;
-      xs.push(b.x - pad, b.x + pad, b.x + b.dx - pad, b.x + b.dx + pad);
-      zs.push(b.z - pad, b.z + pad, b.z + b.dz - pad, b.z + b.dz + pad);
-    }
-    const left = Math.min(...xs),
-      right = Math.max(...xs),
-      top = Math.min(...zs),
-      bottom = Math.max(...zs);
-    const scale = Math.min(28, 286 / (right - left), 300 / (bottom - top));
-    return {
-      fit: { sc: scale, ox: 177 - ((left + right) * scale) / 2, oz: 181 - ((top + bottom) * scale) / 2 },
-      path,
-      stops,
-    };
-  }, [s, k]);
-  const { sc, ox, oz } = frozen ?? fit;
-  const grid = (x, z) => [ox + x * sc, oz + z * sc];
-  const pos = (a) => grid(a[0], a[2]),
-    ang = Math.atan2(cam.forward[0], cam.forward[2]),
-    [xx, zz] = pos(cam.at);
-  const lockedPoint = cam.lockPoint && pos(cam.lockPoint);
-  const end = (a) => [xx + Math.sin(a) * sc * cam.d * 1.16, zz + Math.cos(a) * sc * cam.d * 1.16];
-  const corner = (cam.hfov * Math.PI) / 360;
-  function coord(e) {
-    const local = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.current.getScreenCTM().inverse());
-    return [(local.x - ox) / sc, (local.y - oz) / sc];
-  }
-  function begin(e, index) {
-    if (e.button !== 0 || drag.current) return;
-    // Capture on the object itself. Capturing on the outer SVG reroutes both
-    // clicks there and the object never receives its native double-click.
-    if (e.isTrusted) e.currentTarget.setPointerCapture(e.pointerId);
-    freeze(fit);
-    const origin = index === null ? [cam.at[0], cam.at[2]] : index === ACTOR ? [s.ax, s.az] :
-      index === POSTER ? [s.px, 0] : index === MAIN_PROP ? [p.x, p.z] : [s.extras[index].x, s.extras[index].z];
-    drag.current = { id: e.pointerId, index, origin, point: coord(e), x: e.clientX, y: e.clientY, moved: false };
-    if (index !== null) choose(index);
-  }
-  function move(e) {
-    const g = drag.current;
-    if (!g || e.pointerId !== g.id) return;
-    if (!g.moved && Math.hypot(e.clientX - g.x, e.clientY - g.y) < 4) return;
-    g.moved = true;
-    const [x, z] = coord(e).map((n, j) => g.origin[j] + n - g.point[j]);
-    if (g.index === null) dragCam([x, z]);
-    else if (g.index === POSTER) patch({ px: round(clamp(x, -5, 5)) });
-    else if (g.index === ACTOR) patch({ ax: round(clamp(x, -2.7, 2.7)), az: round(clamp(z, 1, 3.92)) });
-    else if (g.index === MAIN_PROP) setMain({ x: round(clamp(x, -2.4, 2.4)), z: round(clamp(z, 1.15, 3.9)) });
-    else editExtra(g.index, { x: round(clamp(x, -10, 10)), z: round(clamp(z, -5, 14)) });
-  }
-  function finish(e) {
-    const g = drag.current;
-    if (!g || e.pointerId !== g.id) return;
-    drag.current = null;
-    freeze(null);
-    const prev = released.current;
-    const moved = e.type !== 'pointerup' || g.moved || Math.hypot(e.clientX - g.x, e.clientY - g.y) >= 4;
-    const touch = e.pointerType === 'touch';
-    const doubleTap = touch && !moved && g.index !== null && prev?.touch && !prev.moved &&
-      prev.index === g.index && e.timeStamp - prev.time < 350 && Math.hypot(g.x - prev.x, g.y - prev.y) < 18;
-    released.current = {
-      index: g.index, x: g.x, y: g.y, time: e.timeStamp, moved, touch: touch && !doubleTap,
-      // Either press of a native double-click may have been a drag. Touch
-      // browsers may also synthesize a mouse double-click after the second tap.
-      skipDouble: moved || prev?.moved || doubleTap,
-    };
-    if (doubleTap) aimAt(g.index);
-  }
-  function handle(index) {
-    return {
-      className: 'handle', role: 'button', tabIndex: 0, 'data-plan-index': index,
-      'aria-label': index < 0 ? objectLabel(s, index) : objectName(s.extras[index], index),
-      'aria-pressed': selection === index, 'aria-keyshortcuts': 'Enter Space',
-      'aria-description': aimHint, 'data-plan-locked': lockedIndex === index,
-      onPointerDown: e => begin(e, index),
-      onClick: () => choose(index),
-      onDoubleClick: e => {
-        const last = released.current;
-        if (e.button !== 0 || drag.current ||
-          (last?.index === index && last.skipDouble && e.timeStamp - last.time < 500)) return;
-        aimAt(index);
-      },
-      onKeyDown: e => {
-        if (e.key !== 'Enter' && e.key !== ' ') return;
-        e.preventDefault();
-        if (e.repeat) return;
-        if (e.key === 'Enter') aimAt(index);
-        else choose(index);
-      },
-    };
-  }
-  return (
-    <>
-      {framingControls}
-      <div className="bar">
-        <MapPin size={16} />
-        <b>{ui('Floor plan · Top view')}</b>
-        <span className="grow" />
-        <span className="rev">{ui('1 square = 1 m')}</span>
-      </div>
-      <p className="hint">{aimHint}</p>
-      <svg
-        ref={svg}
-        className="floor"
-        onDragOver={e=>{if(e.dataTransfer.types.includes(presetType)){e.preventDefault();e.dataTransfer.dropEffect='copy';}}}
-        onDrop={e=>{
-          const id=e.dataTransfer.getData(presetType);if(!id)return;
-          e.preventDefault();const [x,z]=coord(e);addPreset(id,{x:round(x),z:round(z)});
-        }}
-        viewBox="0 0 354 366"
-        onPointerMove={move}
-        onPointerUp={finish}
-        onPointerCancel={finish}
-        onLostPointerCapture={finish}
-        aria-label={ui('Drag objects on the plan')}
-      >
-        <defs>
-          <pattern id="lab-map-grid" width={sc} height={sc} x={ox} y={oz} patternUnits="userSpaceOnUse">
-            <path d={'M ' + sc + ' 0 L 0 0 0 ' + sc} fill="none" stroke="#263c48" strokeWidth="1.1" />
-          </pattern>
-        </defs>
-        <rect width="354" height="366" fill="url(#lab-map-grid)" />
-        {s.set === 'cinema' && (
-          <g>
-            <rect x={ox - 4.5 * sc} width={9 * sc} y={oz - 17} height="22" fill="#2f464b" rx="3" />
-            <text x={ox} y={oz - 2}>
-              {ui('Cinema')}
-            </text>
-          </g>
-        )}
-        <polygon
-          points={[[xx, zz], end(ang + corner), end(ang - corner)].map((p) => p.join(',')).join(' ')}
-          fill="#71deb31a"
-          stroke="#62b494"
-          strokeWidth="1.1"
-        />
-        <path d={'M' + xx + ' ' + zz + ' L' + end(ang).join(' ')} stroke="#98f7bc" strokeDasharray="5 4" />
-        <polyline
-          points={path
-            .map(pos)
-            .map((p) => p.join(','))
-            .join(' ')}
-          fill="none"
-          stroke="#83c4ec"
-          strokeWidth="3"
-        />
-        {stops.map((point, j) => {
-          const [x, z] = pos(point);
-          return <circle key={j} cx={x} cy={z} r="4" fill="#83c4ec" />;
-        })}
-        {s.extras.map((b, j) => {
-          const at = grid(b.x + u * b.dx, b.z + u * b.dz),
-            rect = b.shape === 0 || b.shape === 4;
-          return (
-            <g key={b.id??j} {...handle(j)}>
-              {(b.dx !== 0 || b.dz !== 0) && (!b.group || j === 0) && (
-                <line
-                  pointerEvents="none"
-                  x1={grid(b.x, b.z)[0]}
-                  y1={grid(b.x, b.z)[1]}
-                  x2={grid(b.x + b.dx, b.z + b.dz)[0]}
-                  y2={grid(b.x + b.dx, b.z + b.dz)[1]}
-                  stroke="#ffb078"
-                  strokeDasharray="4 4"
-                />
-              )}
-              <rect
-                transform={'translate(' + at.join(' ') + ') rotate(' + -b.yaw + ')'}
-                x={-Math.max((b.w * sc) / 2, 3)}
-                y={-Math.max(((rect ? b.d : b.w) * sc) / 2, 3)}
-                width={Math.max(6, b.w * sc)}
-                height={Math.max(6, (rect ? b.d : b.w) * sc)}
-                rx={rect ? 1 : 15}
-                fill={'#' + b.color.toString(16).padStart(6, '0')}
-                stroke={selection === j ? '#fff' : lockedIndex === j ? '#ffcf68' : '#25363a'}
-                strokeWidth={lockedIndex === j ? 2 : 1}
-              />
-              {s.planLabels!==false&&b.name&&<text x={clamp(at[0],40,314)} y={clamp(at[1]-b.d*sc*.5-6,14,352)}
-                stroke="#101820" strokeWidth="3" paintOrder="stroke" textAnchor="middle" fill="#e5f6ff" fontSize="12">{b.name.slice(0,22)}</text>}
-            </g>
-          );
-        })}
-        {[
-          [p.x, p.z, MAIN_PROP, ui('Prop'), '#e07d56'],
-          [s.ax, s.az, ACTOR, s.actor.slice(0, 12), '#ffc36c'],
-          ...(s.set === 'cinema' ? [[s.px, focusPoint(s,'sign')[2], POSTER, ui('Poster'), '#7fa7ee']] : []),
-        ].map(([x, z, j, name, c]) => (
-          <g
-            key={j}
-            transform={'translate(' + grid(x, z).join(' ') + ')'}
-            {...handle(j)}
-          >
-            <rect
-              x={j === POSTER ? -14 : -11}
-              y={j === POSTER ? -7 : -10}
-              width={j === POSTER ? 28 : 22}
-              height={j === POSTER ? 14 : 20}
-              fill={c}
-              rx={j === ACTOR ? 12 : 2}
-              stroke={selection === j ? 'white' : lockedIndex === j ? '#ffcf68' : '#283235'}
-              strokeWidth={lockedIndex === j ? 2 : 1}
-            />
-            <text y={j === POSTER ? 4 : -14}>{name}</text>
-          </g>
-        ))}
-        {lockedPoint && <g pointerEvents="none" aria-hidden="true">
-          <line data-testid="plan-lock-line" x1={xx} y1={zz} x2={lockedPoint[0]} y2={lockedPoint[1]}
-            stroke="#ffcf68" strokeWidth="2" strokeDasharray="6 3"/>
-          <circle cx={lockedPoint[0]} cy={lockedPoint[1]} r="15" fill="none" stroke="#ffcf68" strokeWidth="2"/>
-        </g>}
-        <g
-          className="handle"
-          data-testid="plan-camera"
-          onPointerDown={(e) => begin(e, null)}
-          transform={'translate(' + xx + ',' + zz + ')'}
-        >
-          <circle r="11" fill="#8ae6b6" />
-          <g transform="translate(-8 -8)" color="#142633">
-            <Camera size={16} />
-          </g>
-          <text y={23}>
-            {num(i)} · {round(cam.focal, 1)} mm
-          </text>
-        </g>
-      </svg>
-      <SetLibrary compact models={models} add={addPreset} full={s.extras.length>=48} presets={presets} setPresets={setPresets}/>
-      <SetLabels s={s} studio={studio} patch={patch}/>
-      <p className="hint">
-        {ui('Drag the green camera to edit a free key at F')}
-        {local} ·{' '}
-        {ui(
-          'Blue shows the camera path and orange shows object motion. Drag an object to move it for the whole scene.',
-        )}
-      </p>
-      <div className="buttons">
-        <button onClick={() => focusStep(0)}>{ui('Shot start')}</button>
-        <button onClick={() => focusStep(0.5)}>{ui('Middle')}</button>
-        <button onClick={() => focusStep(1)}>{ui('Shot end')}</button>
-      </div>
-      <div className="stats">
-        {[
-          ['Camera position X Y Z', cam.at.map((v) => fmt(v)).join(' / ') + ' m'],
-          ['Horizontal FOV', fmt(cam.hfov, 1) + '°'],
-          ['Vertical FOV', fmt(cam.vfov, 1) + '°'],
-          ['Focus', fmt(cam.focus) + ' m'],
-        ].map(([name, v]) => (
-          <div key={name}>
-            <small>{ui(name)}</small>
-            <b>{v}</b>
-          </div>
-        ))}
-      </div>
     </>
   );
 }

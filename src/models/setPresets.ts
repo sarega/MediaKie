@@ -54,11 +54,13 @@ const shape=(k:KitKind)=>Math.max(0,['box','cylinder','sphere','cone','panel'].i
 export const objectName=(p:Primitive,n:number)=>p?.name?.trim()||String(n+1).padStart(2,'0');
 export const modelPath=(s:string)=>typeof s==='string'&&/^\/(?:projects\/[\w-]+\/)?library\/reference-[0-9a-f]{64}\.glb$/.test(s);
 const limit=(v:number,a:number,z:number)=>Math.max(a,Math.min(z,v));
-export function placeItem(p:SetPreset,name:string,n:number,point?:{x:number;z:number}):Primitive {
+export function placeItem(p:SetPreset,name:string,n:number,point?:{x:number;y?:number;z:number}):Primitive {
   const [w,h,d]=p.size;
   return {
     id:createLocalId(),kit:p.kind,name:name.slice(0,80),tags:[...p.tags],shape:shape(p.kind),color:p.color,
-    x:limit(point?.x??(1.1-(n%5)*.78),-10,10),y:0,z:limit(point?.z??(2.1+Math.floor(n/5)%3),-5,14),
+    x:limit(point?.x??(1.1-(n%5)*.78),-10,10),
+    y:point?.y == null ? 0 : limit(point.y-h/2,0,6),
+    z:limit(point?.z??(2.1+Math.floor(n/5)%3),-5,14),
     w,h,d,yaw:0,dx:0,dy:0,dz:0,...(p.modelUrl?{modelUrl:p.modelUrl}:{}),
     ...(human(p.kind)?{shoulders:p.shoulders??1,legs:p.legs??1}:{}),
   };

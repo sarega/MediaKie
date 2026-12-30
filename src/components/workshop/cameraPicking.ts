@@ -4,11 +4,11 @@ import { rigRotation, type cameraAt } from './camera';
 
 // Negative indices match the object inspector. The set (null) still occludes
 // anything behind it, but is never a selectable object.
-export const MAIN_PROP = -1, ACTOR = -2, POSTER = -3;
+export { MAIN_PROP, ACTOR, POSTER } from '../../models/stageMotion';
 type Subject = { root: T.Object3D; index: number | null };
 type View = ReturnType<typeof cameraAt>;
 
-export function pickSubject(camera: T.PerspectiveCamera, subjects: Subject[], x: number, y: number) {
+export function pickSubject(camera: T.PerspectiveCamera | T.OrthographicCamera, subjects: Subject[], x: number, y: number) {
   if (!Number.isFinite(x + y) || Math.abs(x) > 1 || Math.abs(y) > 1) return;
   const ray = new T.Raycaster();
   ray.setFromCamera(new T.Vector2(x, y), camera);
@@ -31,7 +31,7 @@ export function pickSubject(camera: T.PerspectiveCamera, subjects: Subject[], x:
 // Project the individual parts in the current rendered pose, not a world-axis
 // bounding box around a whole figure. Clip edges at the near plane before
 // perspective division so a close foreground prop never flips across the image.
-export function subjectBounds(camera: T.PerspectiveCamera, subjects: Subject[], selected: number) {
+export function subjectBounds(camera: T.PerspectiveCamera | T.OrthographicCamera, subjects: Subject[], selected: number) {
   if (selected == null) return;
   const corners = Array.from({ length: 8 }, () => new T.Vector3());
   const projected = new T.Vector3(), cut = new T.Vector3(), worldToView = new T.Matrix4();
@@ -101,8 +101,9 @@ export function centerOn(view: View, point: number[]) {
   const turn = Math.hypot(local.x,local.z) < 1e-12 ? view.pan : radToDeg(Math.atan2(local.x, -local.z));
   const nearest = turn + 360 * Math.round((view.pan - turn) / 360);
   return {
-    pan: round(Math.abs(nearest) <= 360 ? nearest : turn, 3),
-    tilt: round(radToDeg(Math.asin(clamp(local.y, -1, 1))), 3),
+    pan: Math.abs(nearest) <= 360 ? nearest : turn,
+    tilt: radToDeg(Math.asin(clamp(local.y, -1, 1))),
+    aimDistance: clamp(direction.length(), .05, 100),
     ...focusAt(direction.length()),
   };
 }

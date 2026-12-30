@@ -5,6 +5,7 @@ import { clamp, round, type CameraKey, type CameraShot } from '../../models/came
 import type { cameraAt } from './camera';
 import { cameraPosition } from './cameraAim';
 import { focusAt } from './cameraPicking';
+import { planeSlide } from './planMotion';
 
 // The menu and keyboard share one stable order, independent of translation.
 export const viewportTools = cameraGroups[0].commands.map(([id])=>id);
@@ -61,8 +62,7 @@ export function dragCamera(mode: ViewportTool, view: View, x: number, y: number,
   }
   switch (mode) {
     case 'head': return { pan: adjusted('pan', x * view.hfov), tilt: adjusted('tilt', -y * view.vfov) };
-    case 'slide': return { truck: adjusted('truck', x * view.frameWidth),
-      pedestal: adjusted('pedestal', -y * view.frameWidth / view.aspect) };
+    case 'slide': return planeSlide(view,x,y);
     case 'orbit': return { orbit: adjusted('orbit', x * 180), elevation: adjusted('elevation', -y * 90) };
     case 'roll': return { roll: adjusted('roll', x * 180) };
     case 'zoom': return { mm: zoomLens(view.focal, -y * 2) };

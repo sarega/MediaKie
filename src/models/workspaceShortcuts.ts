@@ -1,5 +1,5 @@
 import { editorCatalog, type ShortcutMap } from './editorShortcuts';
-import { makeCatalog, type BindingMap, type KeyEvent } from './shortcutCatalog';
+import { displayShortcut, makeCatalog, type BindingMap, type KeyEvent } from './shortcutCatalog';
 
 export const cameraGroups = [
   {label:'Camera tools', commands:[
@@ -55,8 +55,9 @@ export const areaNames={editor:'Video Editor',camera:'Camera Lab',agent:'Agent'}
 export const defaultProfiles:Profiles={editor:editorCatalog.defaults,camera:cameraCatalog.defaults,agent:agentCatalog.defaults};
 
 export function cameraCommand(event:KeyEvent,keys=cameraCatalog.defaults){
-  // Numpad navigation with Num Lock off should stay with the focused control.
-  if(/^Numpad\d$/.test(event.code)&&!/^\d$/.test(event.key))return;
+  // The physical keypad belongs to view navigation. Tool shortcuts stay
+  // on the main row. With Num Lock off, respect the focused input.
+  if(/^Numpad(?:[0-9]|Decimal|Add|Subtract)$/.test(event.code))return;
   return cameraCatalog.match(event,keys);
 }
 
@@ -89,6 +90,10 @@ export function profileChanges(all:Profiles){
 
 export const shortcutTitles={editor:'Video Editor shortcuts',camera:'Camera Lab shortcuts',agent:'Agent shortcuts'};
 export const fixedCameraKeys=[
+  ['World / Camera','0 / Num 0'],['Front / Right / Top','Num 1 / 3 / 7'],
+  ['Opposite view','Num 9'],['Perspective / Orthographic','Num 5'],
+  ['Orbit / Pan','MMB / Shift + MMB'],['Frame selection in World','Num .'],
+  ['Frame all','Home'],['Align camera to view',displayShortcut('Mod+Alt+Num 0')],
   ['Aim from Plan','Enter'],['Select in Plan','Space'],['Close menu or restore preview','Esc'],
   ['Step 10 frames on the keyframe ruler','Shift + ← / →'],['Retime a focused keyframe','Alt + ← / →'],
   ['Go to first or last frame on the ruler','Home / End'],['Remove an interior keyframe','Delete / Backspace'],

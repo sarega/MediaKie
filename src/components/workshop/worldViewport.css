@@ -1,0 +1,387 @@
+/* The gate is still the camera output. In World it is a live return monitor. */
+.camera-lab .viewport {
+  --nav-bg: #171c22e8;
+  --nav-ink: #f2f6fc;
+  --nav-stroke: #b3c2d42e;
+  --nav-hover: #38424e;
+  --world-amber: #ffce79;
+  isolation: isolate;
+  outline: none;
+}
+.camera-lab .viewport[data-world-view='true'] {
+  background: radial-gradient(100% 130% at 53% 42%, #343e48, #191e25 88%);
+}
+:root[data-theme='light'] .camera-lab .viewport[data-world-view='true'] {
+  --nav-bg: #fafbfcee;
+  --nav-ink: #172331;
+  --nav-stroke: #41536330;
+  --nav-hover: #d2dce6;
+  --world-amber: #a85304;
+  background: radial-gradient(110% 130% at 55% 44%, #f6f9fb, #bac6d0 100%);
+}
+.camera-lab .viewport [data-axis='X'] {
+  --axis: #ff5476;
+}
+.camera-lab .viewport [data-axis='Y'] {
+  --axis: #98db42;
+}
+.camera-lab .viewport [data-axis='Z'] {
+  --axis: #55a3ff;
+}
+.camera-lab .viewport .world-canvas[hidden] {
+  display: none;
+}
+.camera-lab .viewport .world-canvas {
+  position: absolute;
+  inset: 0;
+  object-fit: fill;
+  cursor: default;
+  outline-offset: -3px;
+}
+.camera-lab .viewport .world-canvas[data-tool='pan'] {
+  cursor: grab;
+}
+.camera-lab .viewport .world-canvas:not([data-grab='']) {
+  cursor: grabbing;
+}
+.camera-lab .viewport[data-world-view='true'] .vp-gate {
+  inset: auto;
+  height: auto;
+  aspect-ratio: var(--ratio);
+  border-radius: 6px;
+  outline: 1.5px solid var(--world-amber);
+  box-shadow: 0 3px 14px #0006;
+  z-index: 3;
+}
+.camera-lab .viewport[data-world-view='true'] .vp-gate :is(.vp-box, .vp-focus-spot) {
+  display: none;
+}
+.camera-lab .vp-gate .world-inset {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  display: flex;
+  justify-content: flex-start;
+  align-items: flex-start;
+  border: 0;
+  padding: 4px;
+  background: transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.camera-lab .vp-gate .world-inset:is(:hover, :focus-visible) {
+  background: none;
+  box-shadow: inset 0 0 0 2px var(--world-amber);
+}
+.camera-lab .viewport:has(.world-crop) .vp-gate {
+  visibility: hidden;
+}
+.camera-lab .world-inset span {
+  border-radius: 4px;
+  background: #161719da;
+  color: #ffce79;
+  font:
+    600 10px/15px ui-monospace,
+    monospace;
+  padding: 0 4px;
+}
+.camera-lab .world-crop {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  outline: 1px solid #ffce79;
+  box-shadow: 0 0 0 100vmax #05091799;
+  pointer-events: none;
+}
+.camera-lab .world-name {
+  position: absolute;
+  left: 11px;
+  top: 10px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--nav-ink);
+  pointer-events: none;
+  background: var(--nav-bg);
+  border: 1px solid var(--nav-stroke);
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  padding: 4px 8px;
+  gap: 7px;
+}
+.camera-lab button.review-scale {
+  pointer-events: auto;
+  cursor: pointer;
+  min-height: 28px;
+  font-variant-numeric: tabular-nums;
+}
+.camera-lab .world-name span + span {
+  opacity: 0.75;
+  font-weight: 400;
+}
+.camera-lab .world-name span + span::before {
+  content: '·';
+  margin-right: 7px;
+}
+.camera-lab .vp-strip button.world-up {
+  padding-inline: 4px;
+  gap: 1px;
+  font-variant-numeric: tabular-nums;
+}
+.camera-lab .vp-strip [data-world='align'] {
+  color: var(--gold);
+}
+.camera-lab .world-nav {
+  --compass: clamp(80px, 24cqh, 108px);
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  touch-action: none;
+  pointer-events: none;
+}
+.camera-lab .world-compass {
+  width: var(--compass);
+  height: var(--compass);
+  position: relative;
+  border-radius: 50%;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  background: radial-gradient(circle, #121b2438 55%, transparent 70%);
+  pointer-events: auto;
+}
+.camera-lab .world-compass:is(:hover, :focus-within),
+.camera-lab .world-nav[data-grab='orbit'] .world-compass {
+  background: #65758647;
+  box-shadow: inset 0 0 0 1px #bdcde22b;
+}
+.camera-lab .world-compass > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.camera-lab .world-compass button,
+.camera-lab .world-move button,
+.camera-lab .world-point {
+  display: grid;
+  place-content: center;
+  min-width: 0;
+  min-height: 0;
+  width: 25px;
+  height: 25px;
+  border: 0;
+  padding: 0;
+  transform: translate(-50%, -50%);
+  position: absolute;
+  border-radius: 50%;
+  cursor: grab;
+  color: #141d24;
+  background: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.camera-lab .world-compass button > span {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  background: var(--axis);
+  font:
+    700 12px/1 system-ui,
+    sans-serif;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 1px #0f1829a6,
+    0 2px 5px #0a101d33;
+  pointer-events: none;
+}
+.camera-lab .world-compass button[data-sign='-1']:not([data-front='true']) span {
+  width: 13px;
+  height: 13px;
+  color: transparent;
+  border: 1.8px solid var(--axis);
+  background: color-mix(in srgb, var(--axis) 27%, #0c121a);
+  font-size: 0;
+}
+.camera-lab .world-compass button[data-sign='-1']:not([data-front='true']):is(:hover, :focus-visible) span {
+  color: #fff;
+  font-size: 11px;
+  width: 21px;
+  height: 21px;
+}
+.camera-lab .world-compass button[data-front='true'] span {
+  width: 21px;
+  height: 21px;
+}
+.camera-lab .world-compass button[aria-pressed='true'] span {
+  box-shadow:
+    0 0 0 1px #172636,
+    0 0 0 2px #fff;
+}
+.camera-lab .world-compass button:enabled:is(:hover, :focus-visible) {
+  z-index: 1;
+  background: none;
+}
+.camera-lab .world-compass button:enabled:is(:hover, :focus-visible) > span {
+  box-shadow:
+    0 0 0 2px #fff,
+    0 0 6px #000b;
+}
+.camera-lab .world-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  pointer-events: auto;
+}
+.camera-lab .world-buttons button {
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  border: 1px solid var(--nav-stroke);
+  background: var(--nav-bg);
+  color: var(--nav-ink);
+  padding: 0;
+  border-radius: 50%;
+  touch-action: none;
+}
+.camera-lab .world-buttons button:hover {
+  background: var(--nav-hover);
+}
+.camera-lab .world-buttons button[aria-pressed='true'] {
+  border-color: var(--mint);
+  color: var(--mint);
+}
+.camera-lab .world-buttons button:is([data-world='pan'], [data-world='zoom']) {
+  cursor: grab;
+}
+.camera-lab .world-point {
+  z-index: 1;
+  border: 1px solid #12202da0;
+  background: #ffcb71;
+}
+.camera-lab .world-point[data-world-point='aim'] {
+  background: #8ff7dc;
+}
+.camera-lab .world-point:hover {
+  outline: 2px solid white;
+}
+.camera-lab .world-move {
+  position: absolute;
+  width: 0;
+  height: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+.camera-lab .world-move > svg {
+  position: absolute;
+  top: -72px;
+  left: -72px;
+  width: 144px;
+  height: 144px;
+  overflow: visible;
+}
+.camera-lab .world-move button {
+  pointer-events: auto;
+  width: 28px;
+  height: 28px;
+  cursor: move;
+  color: var(--axis);
+}
+.camera-lab .world-move button:enabled:hover {
+  background: none;
+}
+.camera-lab .world-move button span {
+  pointer-events: none;
+  position: absolute;
+  top: -9px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 3px;
+  color: var(--axis);
+  background: #0f1a24da;
+  font:
+    700 11px/1.15 system-ui,
+    sans-serif;
+  border-radius: 3px;
+  opacity: 0;
+}
+.camera-lab .world-move button:is(:hover, :focus-visible) span {
+  opacity: 1;
+}
+.camera-lab .world-move .world-hub {
+  top: 0;
+  left: 0;
+  width: 23px;
+  height: 23px;
+}
+.camera-lab .world-move .world-hub::before {
+  content: '';
+  width: 13px;
+  height: 13px;
+  background: #12181c96;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1.25px #142638b8;
+}
+.camera-lab .world-move .world-hub:hover::before {
+  background: #fff9;
+}
+@container gate (max-height: 345px) {
+  .camera-lab .world-buttons {
+    display: grid;
+    gap: 3px;
+    direction: rtl;
+    grid-template-rows: repeat(3, 30px);
+    grid-auto-flow: column;
+  }
+}
+@container gate (max-height: 208px) {
+  .camera-lab .world-nav {
+    flex-direction: row-reverse;
+    align-items: flex-start;
+    gap: 6px;
+    top: 4px;
+    right: 4px;
+  }
+  .camera-lab .world-buttons {
+    grid-template-columns: repeat(3, 28px);
+    grid-template-rows: auto;
+    grid-auto-flow: row;
+  }
+  .camera-lab .world-buttons button {
+    width: 28px;
+    height: 28px;
+    min-height: 28px;
+  }
+  .camera-lab .world-inset span {
+    display: none;
+  }
+}
+@container gate (max-width: 495px) {
+  .camera-lab .world-nav {
+    --compass: 78px;
+  }
+  .camera-lab .world-name span + span {
+    display: none;
+  }
+  .camera-lab .world-compass button > span {
+    width: 18px;
+    height: 18px;
+    font-size: 11px;
+  }
+}
+@container gate (max-width: 345px) {
+  .camera-lab .world-name:not(.review-scale) {
+    display: none;
+  }
+}

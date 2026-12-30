@@ -3,6 +3,8 @@ import { execFileSync } from 'node:child_process';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { checkCameraAimUI } from './check-camera-aim-ui.mjs';
+import { checkPlanUI } from './check-plan-ui.mjs';
+import { checkWorldUI } from './check-world-ui.mjs';
 
 export async function checkViewportUI(host, { cmd, run, size, snap, wait, issues }, dir) {
   const endpoint = host + '/api/projects/default';
@@ -194,16 +196,18 @@ export async function checkViewportUI(host, { cmd, run, size, snap, wait, issues
     console.log('Story and References passed · fill, scroll, full images, portrait video, preview, search, 11 sheets, EN/TH and reopen.');
   }
   const aimOnly = process.env.VIEWPORT_AIM_ONLY === '1';
-  if (!aimOnly && !process.env.VIEWPORT_CAMERA_ONLY) await story();
+  const planOnly = process.argv.includes('--plan');
+  const worldOnly=process.argv.includes('--world');
+  if (!aimOnly && !planOnly && !worldOnly && !process.env.VIEWPORT_CAMERA_ONLY) await story();
 
   async function camera() {
     const canvas='[data-testid=camera-lab-monitor]', marker='.camera-lab .vp-box', root='.camera-lab';
     const vp=id=>'[data-vp='+id+']';
     const tools=['head','zoom','slide','orbit','dolly','roll','focus'];
     const active=()=>run(get(vp('tool'))+'.dataset.activeTool');
-    const chooseTool=async(id,pad=false)=>{
+    const chooseTool=async(id)=>{
       const key=String(tools.indexOf(id)+1);
-      await press((pad?'Numpad':'Digit')+key,key);
+      await press('Digit'+key,key);
       assert.equal(await active(),id,'Camera tool '+key);
     };
     const control=key=>'.camera-lab aside [aria-label="'+key+'"]';
@@ -369,6 +373,13 @@ export async function checkViewportUI(host, { cmd, run, size, snap, wait, issues
     const checkAim=()=>checkCameraAimUI({
       read,get,all,run,click,press,set,until,wait,box,size,snap,back,openCamera,mouse,drag,canvas,marker,control,value,
     });
+    if (worldOnly) return checkWorldUI({
+      read,get,all,run,click,press,set,until,wait,box,size,snap,back,openCamera,mouse,drag,canvas,marker,picture,lang,fit,cmd,
+    });
+    if (planOnly) return checkPlanUI({
+      read,get,all,run,click,press,set,until,wait,box,size,snap,back,openCamera,mouse,drag,canvas,marker,
+      picture,lang,fit,
+    });
     if (aimOnly) return checkAim();
     await checkPanels();
     await size(1440,940);
@@ -401,7 +412,11 @@ export async function checkViewportUI(host, { cmd, run, size, snap, wait, issues
     await click(vp('tool'));
     await chooseTool('slide');
     assert.ok(!await run('!!'+get('.vp-pop')),'A digit choice must dismiss the tool menu');
-    await chooseTool('head',true);
+    await press('Numpad1','1');
+    await until(get('.world-canvas')+'.dataset.side==="front"');
+    await press('Numpad0','0');
+    assert.equal(await active(),'slide','View navigation should not change the camera tool');
+    await chooseTool('head');
     for (const modifier of [1,2,4,8]) await press('Digit2','2',modifier);
     assert.equal(await active(),'head','Modified digits must not select a camera tool');
     assert.ok(!(await read()).studio?.workshop,'Changing the drag tool must not create a scene');

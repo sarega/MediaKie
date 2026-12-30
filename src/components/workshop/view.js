@@ -3,6 +3,7 @@ import { setRenderer } from './setRenderer.js';
 import { blocks } from './blocks.js';
 import { cameraAt, setCamera } from './camera';
 import { pickSubject, subjectBounds, ACTOR, MAIN_PROP, POSTER } from './cameraPicking';
+import { positionAt } from '../../models/stageMotion';
 import { startAt, frames } from '../../models/cameraLab';
 import { studio } from './stage.js';
 import { optics } from './optics.js';
@@ -118,12 +119,17 @@ export function player(el) {
     const absolute = startAt(s, s.shots.indexOf(k)) + t * (frames(k) - 1);
     const u = absolute / (startAt(s) - 1);
     props.update(u);
+    const delta=(index,base)=>positionAt(s,index,u).map((v,j)=>v-base[j]);
+    const actor=delta(ACTOR,[s.ax,0,s.az]), prop=delta(MAIN_PROP,[s.prop.x,0,s.prop.z]);
+    const poster=delta(POSTER,[s.px,1.565,.533]);
+    const extra=s.extras.map((p,j)=>delta(j,[p.x,p.y,p.z]));
     const picture=pass==='guide'?props.picture(k):undefined;
     nodes.forEach((b, i) => {
       const { main, shadow } = meshes[i];
       if(b.poster&&pass==='guide')main.material=picture?.material??material(b.color,'guide',b.role);
       if(b.decoration&&pass==='guide')main.visible=!picture;
-      main.position.set(...b.p.map((x, j) => x + u * b.travel[j]));
+      const offset=b.sign?poster:b.role===4?actor:b.role===2?prop:extra[b.extra];
+      if(offset) main.position.set(b.p[0]+offset[0],b.p[1]+offset[1],b.p[2]+offset[2]);
       if (shadow.parent) {
         main.updateMatrix();
         shadow.matrix.multiplyMatrices(plane, main.matrix);
@@ -132,7 +138,7 @@ export function player(el) {
     });
     if (pass === 'look') {
       const stage=getRich();props.art(k,stage);
-      return stage.render(s, k, t);
+      return stage.render(s, k, t, u);
     }
     if (pass === 'guide' || pass === 'clean') draw(scene, camera, v);
     else renderer.render(scene, camera);
@@ -173,6 +179,23 @@ export function player(el) {
     });
     return list.concat(props.subjects());
   }
+  // Expose renderable parts of the current pose to a second, independent
+  // viewport. Neither its lights nor its helpers enter the export graph.
+  function worldItems() {
+    if (!src) return [];
+    const look = lastMode === 'look';
+    const list = look ? [{ root: rich.facade, index: null }, ...rich.subjects.filter(o => o.index != null)] : [];
+    nodes.forEach((b, i) => {
+      if (look && b.extra == null) return;
+      if (b.role === 0 || (b.role === 1 && Math.abs(b.p[0]) > 5)) return;
+      const root = meshes[i].main;
+      if (!root.visible) return;
+      const index = b.sign ? POSTER : b.role === 4 ? ACTOR : b.role === 2 ? MAIN_PROP : b.extra ?? null;
+      const solid = ['wire', 'depth', 'ids'].includes(lastMode) ? material(b.color, 'guide', b.role) : undefined;
+      list.push({ root, index, solid });
+    });
+    return list.concat(props.subjects());
+  }
   function dispose() {
     props.dispose();
     rich?.dispose();
@@ -186,6 +209,7 @@ export function player(el) {
   return {
     render,
     frame,
+    worldItems,
     dispose,
     lost: () => renderer.getContext().isContextLost(),
     resize: ({ width, height }) => {

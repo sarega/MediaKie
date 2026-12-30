@@ -3,6 +3,7 @@ import { clone as cloneRig } from 'three/addons/utils/SkeletonUtils.js';
 import { makeActor } from './forms.js';
 import { buildShape, clearLoaded, parseProp } from './props.js';
 import { labelCanvas, paper, poster } from './art.js';
+import { extraAt } from '../../models/stageMotion';
 import { modelPath } from '../../models/setPresets';
 
 export const modelURLs = s=>[...new Set(s.extras.map(p=>p.modelUrl).filter(Boolean))];
@@ -132,7 +133,7 @@ export function setRenderer() {
   function update(u) {
     for(const {p,root,label} of active) {
       if(!root&&!label)continue;
-      const x=p.x+u*p.dx,y=p.y+u*p.dy,z=p.z+u*p.dz;
+      const [x,y,z]=extraAt(p,u);
       root?.position.set(x,y,z);
       label?.position.set(x,y+p.h+.16,z);
     }
