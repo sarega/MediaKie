@@ -110,8 +110,8 @@ export function ReferenceDrawer(props:Props){
     finally{if(mounted.current)lock(false);}
   }
   return <>
-    {!readOnly&&<button type="button" data-testid="add-reference" disabled={refs.length>=MAX_REFERENCES} onClick={()=>start()}>
-      <Paperclip size={16}/>{ui('Clip, sound, text or link')}</button>}
+    {!readOnly&&<button type="button" data-testid="add-reference" data-tip="" aria-label={ui('Clip, sound, text or link')} disabled={refs.length>=MAX_REFERENCES} onClick={()=>start()}>
+      <Paperclip size={18}/><span>{ui('Attach')}</span></button>}
     {!!refs.length&&<div className="wr-list" data-testid="reference-list">
       <small>{ui('Reference notes & ranges')} · {refs.length}</small>
       {refs.map(r=><div key={r.id}>

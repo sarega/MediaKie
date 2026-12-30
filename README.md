@@ -51,7 +51,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version `3.0.2` · [Director preview and hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
+Current version `3.0.3` · [Director preview and hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
 
 ## What is included
 
@@ -139,6 +139,13 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 3.0.3 — 2026-12-30
+
+- **Draft & Sketch** opens one step at a time. Switch between Idea, Sketch and Review or open **All tools** to work with the panels together.
+- Collapse the sidebar to icons, hover or use Tab for tooltips, and switch between light and dark with the sun or moon. Settings previews the theme before you save it.
+- **Image → 3D** sends an approved design to the front view. Add up to five other views if needed. Generation starts only when you choose Generate. In **Camera Lab → Objects**, place a compatible local ZIP containing a self-contained GLB up to 16 MB.
+- Run `npm run build` followed by `npm run check:appearance` to exercise the interface in a temporary project without starting a paid generation.
 
 ### 3.0.2 — 2026-12-30
 

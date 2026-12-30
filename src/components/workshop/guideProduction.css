@@ -14,17 +14,17 @@
 .gp-side p,.gp-detail p{color:var(--dw-muted);white-space:pre-wrap;line-height:1.55}
 .gp-side label{display:grid;gap:5px;font-weight:580}
 .gp-side label>*{min-width:0;width:100%;font-weight:400}
-.gp-side textarea[readonly]{color:#b9d9d5}
+.gp-side textarea[readonly]{color:var(--studio-label)}
 .gp-tabs{display:flex;gap:4px;position:sticky;inset-block-start:0;z-index:2;background:var(--dw-panel);padding:12px 0;border-bottom:1px solid var(--dw-line)}
 .gp-tabs button{flex:1;font-size:12px;padding-inline:5px}
 .guide-production .gp-left>button{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:4px;padding:8px;flex:none}
 .gp-left img{aspect-ratio:1.98;width:100%;object-fit:cover;border-radius:5px;background:#070809}
 .gp-left b,.gp-pin span{overflow-wrap:anywhere;text-align:left}
 .gp-ok,.gp-detail .gp-ok{color:var(--dw-mint)}
-.gp-pending{color:#e5bf85}
+.gp-pending{color:var(--studio-warning)}
 .gp-left span{font-size:12px}
 .gp-detail{border:1px solid var(--dw-line);border-radius:10px;padding:11px;background:#13181c;gap:7px;overflow-wrap:anywhere}
-.gp-detail summary{cursor:pointer;color:#cbdbde}
+.gp-detail summary{cursor:pointer;color:var(--studio-label)}
 .gp-detail button{flex:none}
 .gp-detail img,.gp-pin img{border-radius:4px}
 .gp-center{flex:1 1 0;min-width:0;padding:15px clamp(12px,2.1vw,36px) 26px}
@@ -33,7 +33,7 @@
 .gp-title{justify-content:space-between}
 .gp-title h3{font-size:16px}
 .gp-title b{font-size:12px;font-weight:550}
-.gp-player{border-radius:12px;background:#080c0e;overflow:hidden;border:1px solid #2b3439}
+.gp-player{border-radius:12px;background:var(--studio-input);overflow:hidden;border:1px solid var(--studio-border)}
 .gp-screen{display:flex;aspect-ratio:16/9;max-height:52vh;background:black;min-height:154px;margin:auto;width:100%}
 .gp-screen.gp-pair{aspect-ratio:2.38;gap:1px;background:#425557}
 .gp-screen>div{position:relative;background:black;flex:1;min-width:0;min-height:0}
@@ -47,7 +47,7 @@
 .gp-pin,.guide-production button.gp-pin{display:flex;justify-content:flex-start;flex-wrap:nowrap;gap:9px;align-items:center}
 .gp-pin img{width:52px;height:38px;object-fit:contain;background:#0c1011}
 .gp-pin span{line-height:1.4}
-.guide-production .gp-warn{color:#ffdb9a;background:#392d1e;padding:10px 11px;border-radius:8px;overflow-wrap:anywhere}
+.guide-production .gp-warn{color:var(--studio-warning);background:var(--studio-warning-bg);padding:10px 11px;border-radius:8px;overflow-wrap:anywhere}
 .guide-production button[role=switch]{border:0;background:none}
 @container (max-width:1080px){
   .gp-center{padding:12px}

@@ -169,7 +169,7 @@ export function ActivityLog({onCancelLog, logs, activeLogId, autoplayVideos, onS
                               onUseAsSource({ type: log.type, url, label: log.modelName });
                             }
                           }}
-                          className="h-7 w-7 rounded-md bg-neutral-950/90 border border-white/10 text-white grid place-items-center hover:bg-neutral-800"
+                          className="h-7 w-7 rounded-md bg-neutral-950/90 border border-white/10 text-neutral-100 grid place-items-center hover:bg-neutral-800"
                           title={ui('Use as source')}
                           aria-label={ui('Use as source')}
                         >
@@ -180,7 +180,7 @@ export function ActivityLog({onCancelLog, logs, activeLogId, autoplayVideos, onS
                         <button
                           type="button"
                           onClick={() => onGrabVideoFrame(url)}
-                          className="h-7 w-7 rounded-md bg-neutral-950/90 border border-white/10 text-white grid place-items-center hover:bg-neutral-800"
+                          className="h-7 w-7 rounded-md bg-neutral-950/90 border border-white/10 text-neutral-100 grid place-items-center hover:bg-neutral-800"
                           title={ui('Grab frame as source image')}
                           aria-label={ui('Grab frame as source image')}
                         >
@@ -194,7 +194,7 @@ export function ActivityLog({onCancelLog, logs, activeLogId, autoplayVideos, onS
                             event.stopPropagation();
                             onRevealFile(url);
                           }}
-                          className="h-7 w-7 rounded-md border border-white/10 bg-neutral-950/90 text-white grid place-items-center hover:bg-neutral-800"
+                          className="h-7 w-7 rounded-md border border-white/10 bg-neutral-950/90 text-neutral-100 grid place-items-center hover:bg-neutral-800"
                           title={ui('Reveal file in Finder')}
                           aria-label={ui('Reveal file in Finder')}
                         >
@@ -206,7 +206,7 @@ export function ActivityLog({onCancelLog, logs, activeLogId, autoplayVideos, onS
                         target="_blank"
                         rel="noreferrer"
                         onClick={(event) => event.stopPropagation()}
-                        className="h-7 w-7 rounded-md bg-neutral-950/90 border border-white/10 text-white grid place-items-center hover:bg-neutral-800"
+                        className="h-7 w-7 rounded-md bg-neutral-950/90 border border-white/10 text-neutral-100 grid place-items-center hover:bg-neutral-800"
                         title={ui('Open media')}
                         aria-label={ui('Open media')}
                       >

@@ -107,6 +107,16 @@ async function exercise(pass, version, checkCli, localModel) {
     await click('[data-workshop-view="draft"]');
     await wait(() => get('[data-testid="sketch-canvas"][data-ready=true]'), 'Draft canvas');
     if (pass === 1) {
+      const visible = selector => !!get(selector)?.getClientRects().length;
+      check(visible('[data-testid=sketch-note]') && !visible('.dw-right'), 'Idea view');
+      await click('[data-step=sketch]');
+      check(visible('[data-testid=sketch-canvas]') && !visible('.dw-left'), 'Sketch view');
+      await click('[data-step=review]');
+      check(visible('[data-testid=local-study]'), 'Review view');
+    }
+    await click('[data-testid=all-tools]');
+    check(get('[data-testid=draft-workshop]').dataset.focus === 'all', 'All draft tools');
+    if (pass === 1) {
       check(!(await read()).studio?.development, 'Opening Workshop changed the empty project');
       await click('[data-testid=sketch-example]');
       await wait(() => get('[data-testid=local-treatment]')?.value === 'moon', 'Local poster');
@@ -216,7 +226,10 @@ async function exercise(pass, version, checkCli, localModel) {
     await wait(() => get('dialog.reference-full[open] img')?.naturalWidth || get('dialog.reference-full[open] video')?.videoWidth, 'Native reference preview');
     await click('dialog.reference-full button');
     await click('[data-tab=References]');
-    await wait(() => get('.sheets-layout'), 'Reference page');
+    // An empty project starts with just the sheet picker. Check the usable
+    // controls shared by the empty state and the populated two-column view.
+    await wait(() => get('[data-testid=studio-sheets] .sheet-list select')?.getClientRects().length &&
+      get('[data-testid=studio-sheets] .sheet-list button:not(:disabled)')?.getClientRects().length, 'Reference page');
     await click('[data-tab=Workshop]');
     await click('[data-workshop-view="camera"]');
     await wait(() => get('.camera-lab .thumbnail img'), 'Camera Lab thumbnails');

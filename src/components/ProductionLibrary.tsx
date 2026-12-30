@@ -24,6 +24,8 @@ import {
   Sparkles,
   RefreshCw,
   Send,
+  Eye,
+  EyeOff,
   Frame,
   FolderSync,
 } from 'lucide-react';
@@ -60,6 +62,7 @@ const KIND_FILTERS = [
   { id: 'archive', label: '3D' },
 ] as const;
 
+const cardAction = 'inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg text-neutral-300 hover:bg-neutral-800 disabled:opacity-35';
 const GRID_CLASSES: Record<GridDensity, string> = {
   large: 'grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3',
   medium: 'grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4',
@@ -476,6 +479,7 @@ export function ProductionLibrary({
               <button
                 type="button"
                 disabled={busy || !data}
+                data-tip={ui('Drop files from Finder anywhere here · Max 250 MB per file')}
                 onClick={() => fileInput.current?.click()}
                 className="inline-flex items-center gap-2 rounded-lg bg-violet-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-violet-500 disabled:opacity-40"
               >
@@ -555,9 +559,6 @@ export function ProductionLibrary({
                   </button>
                 ))}
               </div>
-              <p className="text-[11px] text-neutral-500">
-                {ui('Drop files from Finder anywhere here · Max 250 MB per file')}
-              </p>
             </div>
           </div>
 
@@ -644,12 +645,6 @@ export function ProductionLibrary({
                         label={ui('Select {0}', asset.name)}
                         className="absolute left-2.5 top-2.5 z-10 shadow-md"
                       />
-                      <RevealInFinder
-                        compact
-                        url={asset.url}
-                        projectId={projectId}
-                        className="absolute bottom-2 left-2 z-10 flex h-7 w-7 items-center justify-center rounded-md border border-neutral-700/80 bg-black/75 text-neutral-200 shadow-md backdrop-blur-sm hover:border-violet-400 hover:text-violet-200"
-                      />
                       <button
                         type="button"
                         onClick={() => open(asset)}
@@ -666,7 +661,7 @@ export function ProductionLibrary({
                         {inUse && (
                           <span
                             data-testid="library-in-use-badge"
-                            className="pointer-events-none absolute bottom-2 right-2 rounded bg-emerald-950/90 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300 ring-1 ring-emerald-500/40"
+                            className="pointer-events-none absolute bottom-2 right-2 rounded bg-emerald-950/90 px-1.5 py-0.5 text-[12px] font-medium text-white ring-1 ring-emerald-500/40"
                           >
                             {inBundle ? ui('In Shooting bundle') : ui('In timeline')}
                           </span>
@@ -713,69 +708,49 @@ export function ProductionLibrary({
                         </div>
                       )}
 
-                      <div className="mt-auto flex flex-wrap items-center gap-1.5 border-t border-neutral-800/80 pt-2.5">
+                      <div className="mt-auto flex flex-wrap items-center gap-1 border-t border-neutral-800/80 pt-2">
                         {(asset.kind === 'image' || asset.kind === 'video') && (
-                          <button
-                            type="button"
-                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-violet-500/15 px-2.5 py-1.5 text-xs font-medium text-violet-200 hover:bg-violet-500/25"
-                            onClick={() => onUse(asset, 'send')}
-                          >
-                            {asset.kind === 'video' ? <Frame size={13} /> : <Send size={13} />}
-                            {asset.kind === 'video' ? ui('Use video frame…') : ui('Send image to model…')}
+                          <button type="button" className={cardAction + ' bg-violet-500/15 text-violet-200 hover:bg-violet-500/25'}
+                            data-tip="" aria-label={asset.kind === 'video' ? ui('Use video frame…') : ui('Send image to model…')}
+                            onClick={() => onUse(asset, 'send')}>
+                            {asset.kind === 'video' ? <Frame size={16} /> : <Send size={16} />}
                           </button>
                         )}
                         {asset.kind === 'archive' && (
-                          <button
-                            type="button"
-                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-violet-500/15 px-2.5 py-1.5 text-xs font-medium text-violet-200 hover:bg-violet-500/25"
-                            onClick={() => open(asset)}
-                          >
-                            <Maximize2 size={13} />
-                            {ui('Inspect 3D')}
+                          <button type="button" className={cardAction + ' bg-violet-500/15 text-violet-200'}
+                            data-tip="" aria-label={ui('Inspect 3D')} onClick={() => open(asset)}>
+                            <Maximize2 size={16} />
                           </button>
                         )}
-                        {onRemix &&
-                          log &&
-                          (asset.kind === 'image' || asset.kind === 'video') && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onRemix(log, asset.url, asset.kind === 'image' ? 'image' : 'first')
-                              }
-                              className="inline-flex items-center gap-1 rounded-lg bg-violet-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-violet-500"
-                            >
-                              <Sparkles size={12} />
-                              {asset.kind === 'image' ? ui('Remix Image') : ui('Remix Video')}
-                            </button>
-                          )}
+                        {onRemix && log && (asset.kind === 'image' || asset.kind === 'video') && (
+                          <button type="button" className={cardAction + ' text-violet-200'} data-tip=""
+                            aria-label={asset.kind === 'image' ? ui('Remix Image') : ui('Remix Video')}
+                            onClick={() => onRemix(log, asset.url, asset.kind === 'image' ? 'image' : 'first')}>
+                            <Sparkles size={16} />
+                          </button>
+                        )}
                         {onRegenerate && log && (
-                          <button
-                            type="button"
-                            title={ui('Regenerate')}
-                            aria-label={ui('Regenerate')}
-                            onClick={() => onRegenerate(log)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-neutral-700/80 bg-neutral-900 px-2.5 py-1.5 text-xs text-neutral-200 hover:bg-neutral-800"
-                          >
-                            <RefreshCw size={12} />
-                            {ui('Regenerate')}
+                          <button type="button" className={cardAction} data-tip="" aria-label={ui('Regenerate')}
+                            onClick={() => onRegenerate(log)}>
+                            <RefreshCw size={16} />
                           </button>
                         )}
-                        <button type="button" className="rounded-lg border border-neutral-700 px-2 py-1.5 text-xs" onClick={()=>{setSelected(ids=>ids.filter(id=>id!==asset.id));visibility.toggle(asset.id);}}>{visibility.showing?ui('Unhide'):ui('Hide')}</button>
-                        <RevealInFinder
-                          url={asset.url}
-                          projectId={projectId}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700/80 bg-neutral-900 px-2.5 py-1.5 text-xs text-neutral-200 hover:bg-neutral-800"
-                        />
+                        <button type="button" className={cardAction} data-tip={visibility.showing ? ui('Unhide') : ui('Hide')}
+                          onClick={() => {setSelected(ids => ids.filter(id => id !== asset.id)); visibility.toggle(asset.id);}}>
+                          {visibility.showing ? <Eye size={16} /> : <EyeOff size={16} />}
+                          <span className="sr-only">{visibility.showing ? ui('Unhide') : ui('Hide')}</span>
+                        </button>
+                        <RevealInFinder compact url={asset.url} projectId={projectId} className={cardAction} />
                         <button
                           type="button"
                           data-testid="library-remove-asset"
                           disabled={busy || inUse}
-                          title={inBundle ? ui('Saved in a Shooting bundle') : inUse ? ui('Used in timeline or Studio — remove from timeline first') : ui('Remove from project')}
+                          data-tip={inBundle ? ui('Saved in a Shooting bundle') : inUse ? ui('Used in timeline or Studio — remove from timeline first') : ui('Remove from project')}
                           aria-label={ui('Remove {0} from project', asset.name)}
                           onClick={() => void remove([asset.id])}
-                          className="rounded-lg border border-neutral-700/80 bg-neutral-900 px-2.5 py-1.5 text-xs text-red-300 hover:border-red-500/40 hover:bg-red-500/15 disabled:opacity-35"
+                          className={cardAction + ' ml-auto text-red-300 hover:bg-red-500/15'}
                         >
-                          <Trash2 size={12} />
+                          <Trash2 size={16} />
                         </button>
                       </div>
                     </div>

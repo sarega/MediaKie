@@ -1,5 +1,5 @@
 import {ui,uiDate} from '../i18n';
-import {Maximize2,Search} from 'lucide-react';
+import {Maximize2,Search,X} from 'lucide-react';
 import {AssetPreviewModal} from './AssetPreviewModal';
 import {assetFilename, matchesAsset, sortAssets, inProject} from '../models/librarySort';
 import {notifyLibraryChanged, useLibraryRevision} from '../lib/libraryEvents';
@@ -249,22 +249,42 @@ function MediaPicker({projectId, title, kind = 'image', initialVideo, onChoose, 
   </dialog>;
 }
 
-export function ImageDestinationDialog({url, models, selectedModel, onChoose, onClose}: {
+export function ImageDestinationDialog({url, models, selectedModel, initialRole = 'first', onChoose, onClose}: {
+  initialRole?: ImageInputRole;
   url: string; models: AIModel[]; selectedModel: AIModel;
   onChoose: (model: AIModel, role: ImageInputRole) => void; onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [role, setRole] = useState<ImageInputRole>('first');
+  const [role, setRole] = useState<ImageInputRole>(initialRole);
   const [modelKey, setModelKey] = useState(`${selectedModel.category}:${selectedModel.id}`);
   useEffect(() => {dialog.current?.showModal();}, []);
   const candidates = models.filter(m => !resolveModel(m)?.unavailableReason && imageDestination(m, role));
   const model = candidates.find(m => `${m.category}:${m.id}` === modelKey) || candidates[0];
-  return <dialog ref={dialog} className={dialogStyle} aria-label={ui('Send image to model')} onCancel={e => {e.preventDefault(); onClose();}}>
-    <div className="mb-3 flex items-center justify-between gap-3"><h2 className="font-semibold">{ui('Send image to model')}</h2><button autoFocus className={button} onClick={onClose}>{ui('Cancel')}</button></div>
-    <img src={url} alt={ui('Selected source frame')} className="mb-4 min-h-0 max-h-[35dvh] w-full object-contain"/>
-    <div className="flex flex-wrap gap-2" role="group" aria-label={ui('Image destination')}>{(Object.keys(IMAGE_INPUT_LABELS) as ImageInputRole[]).map(value => <button key={value} className={`${button} ${role === value ? 'border-violet-400 text-violet-200' : ''}`} aria-pressed={role === value} onClick={() => {if (model) setModelKey(`${model.category}:${model.id}`); setRole(value);}}>{ui(IMAGE_INPUT_LABELS[value])}</button>)}</div>
-    <label className="mt-4 text-sm">{ui('Destination model')}<select aria-label={ui('Destination model')} className="mt-2 w-full rounded-lg border border-neutral-700 bg-neutral-900 p-2" value={model ? `${model.category}:${model.id}` : ''} onChange={e => setModelKey(e.target.value)}>{candidates.map(m => <option key={`${m.category}:${m.id}`} value={`${m.category}:${m.id}`}>{m.name} · {m.provider}</option>)}</select></label>
-    <p className="my-3 text-xs text-neutral-400">{ui('Only models accepting')} {IMAGE_INPUT_LABELS[role].toLowerCase()} {ui('are shown. This fills the input; generation starts only when you press Generate.')}</p>
-    <button className={`${button} border-violet-500 text-violet-200`} disabled={!model} onClick={() => model && onChoose(model, role)}>{ui('Send to')} {model?.name || ui('model')} · {ui(IMAGE_INPUT_LABELS[role])}</button>
+  return <dialog ref={dialog} className={dialogStyle + ' studio-destination'} aria-label={ui('Send image to model')}
+    onCancel={e => {e.preventDefault(); onClose();}}>
+    <div className="mb-3 flex items-center justify-between gap-3">
+      <h2 className="font-semibold">{ui('Send image to model')}</h2>
+      <button type="button" autoFocus data-tip="" aria-label={ui('Cancel')} className="rounded-lg p-2 hover:bg-neutral-800" onClick={onClose}><X size={17}/></button>
+    </div>
+    <img src={url} alt={ui('Selected source frame')} className="mb-4 max-h-[35dvh] min-h-20 w-full rounded-lg object-contain"/>
+    <div className="flex flex-wrap gap-2" role="group" aria-label={ui('Image destination')}>
+      {(Object.keys(IMAGE_INPUT_LABELS) as ImageInputRole[]).map(value => <button type="button" key={value}
+        className="flex-1 rounded-lg border border-neutral-700 px-2 py-2 text-sm whitespace-nowrap"
+        data-destination={value} aria-pressed={role === value}
+        onClick={() => {if (model) setModelKey(`${model.category}:${model.id}`); setRole(value);}}>
+        {ui(IMAGE_INPUT_LABELS[value])}
+      </button>)}
+    </div>
+    <label className="mt-4 text-xs text-neutral-400">{ui('Destination model')}
+      <select aria-label={ui('Destination model')} className="mt-1 w-full rounded-lg border border-neutral-700 bg-neutral-900 p-2 text-sm text-neutral-100"
+        disabled={!model} value={model ? `${model.category}:${model.id}` : ''} onChange={e => setModelKey(e.target.value)}>
+        {!model && <option value="">{ui('No compatible model enabled')}</option>}
+        {candidates.map(m => <option key={`${m.category}:${m.id}`} value={`${m.category}:${m.id}`}>{m.name} · {m.provider}</option>)}
+      </select>
+    </label>
+    <button type="button" data-testid="use-source-image" className="mt-4 rounded-lg bg-violet-600 px-3 py-2.5 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-40"
+      data-tip={ui('Generation starts only when you press Generate.')} disabled={!model} onClick={() => model && onChoose(model, role)}>
+      {ui('Use image')}
+    </button>
   </dialog>;
 }

@@ -12,8 +12,11 @@
 @import "./components/agent/agentWindow.css";
 @import "./components/workshop/guideProduction.css";
 @import "./components/workshop/referenceDrawer.css";
+@import "./ui/studio.css";
 
 @theme {
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.45;
   --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
@@ -28,8 +31,8 @@
   --color-neutral-200: #1e293b;
   --color-neutral-300: #334155;
   --color-neutral-400: #475569;
-  --color-neutral-500: #64748b;
-  --color-neutral-600: #64748b;
+  --color-neutral-500: #546377;
+  --color-neutral-600: #57667a;
   --color-neutral-700: #cbd5e1;
   --color-neutral-800: #e2e8f0;
   --color-neutral-900: #ffffff;
@@ -63,23 +66,16 @@ body {
   background: rgb(163 163 163 / 0.55);
 }
 
-/* The dark theme uses pale accent text. Keep status and key labels
-   readable against light surfaces without changing artwork or preview. */
-:root[data-theme="light"] :is(.settings-dialog, .production-bar, .credit-balance, .mobile-credit) {
-  --color-violet-100: #5b21b6;
-  --color-violet-200: #5b21b6;
-  --color-violet-300: #6d28d9;
-  --color-teal-200: #115e59;
-  --color-amber-200: #78350f;
-  --color-amber-300: #92400e;
-  --color-emerald-200: #065f46;
-  --color-emerald-400: #047857;
-  --color-green-400: #166534;
-  --color-red-200: #991b1b;
-  --color-red-300: #b91c1c;
-  --color-rose-100: #9f1239;
-}
-:root[data-theme="light"] .production-bar .hover\:text-white:hover { color: var(--color-neutral-100); }
+/* Remap foreground utilities only. Status dots, swatches, artwork and
+   solid action buttons must not inherit a foreground palette as a fill. */
+:root[data-theme="light"] :is(.text-violet-100,.text-violet-200,.text-violet-300,.text-violet-400,.text-indigo-100,.text-indigo-200,.text-indigo-300,.text-indigo-400) {color:var(--studio-purple)}
+:root[data-theme="light"] :is(.text-teal-100,.text-teal-200,.text-teal-300,.text-teal-400,.text-emerald-100,.text-emerald-200,.text-emerald-300,.text-emerald-400,.text-green-300,.text-green-400) {color:var(--studio-accent)}
+:root[data-theme="light"] :is(.text-amber-100,.text-amber-200,.text-amber-300,.text-amber-400,.text-yellow-400) {color:var(--studio-warning)}
+:root[data-theme="light"] :is(.text-red-100,.text-red-200,.text-red-300,.text-red-400,.text-rose-100,.text-rose-200,.text-rose-300) {color:var(--studio-danger)}
+:root[data-theme="light"] :is(.text-sky-200,.text-sky-300,.text-cyan-100,.text-cyan-200,.text-blue-100,.text-blue-400) {color:#135a83}
+:root[data-theme="light"] :is(.bg-teal-300,.bg-amber-400,.bg-amber-300,.bg-violet-300).text-neutral-950 {color:#111827}
+:root[data-theme="light"] :is(.production-bar,.studio-topbar,.model-browser,[data-testid="collection-page"],[data-testid="media-workspace"]) .hover\:text-white:hover:not([class*="hover:bg-violet-"]) {color:var(--studio-ink)}
+:root:not([data-theme="light"]) .text-neutral-500, :root:not([data-theme="light"]) .placeholder\:text-neutral-500::placeholder {color:#979da6}
 
 /* Phone shell: viewport-safe fixed navigation, with only the active editor
    panel scrolling. Desktop uses the existing resizable split panes. */

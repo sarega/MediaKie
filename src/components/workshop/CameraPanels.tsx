@@ -53,13 +53,13 @@ export function useCameraPanels(expanded: boolean, clean: boolean) {
         const visible = layout[id].visible;
         return (
           <button key={id} type="button" data-lab-toggle={id} aria-expanded={visible}
-            aria-controls={'lab-' + id} aria-label={visible ? close : open} title={visible ? close : open}
+            aria-controls={'lab-' + id} aria-label={visible ? close : open} data-tip=""
             onClick={() => setPrefs(p => ({ ...p, hidden: { ...p.hidden, [id]: visible } }))}>
             <Glyph aria-hidden size={15}/><span>{name}</span>
           </button>
         );
       })}
-      {!expanded && <button type="button" data-lab-reset aria-label={ui('Reset layout')} title={ui('Reset layout')}
+      {!expanded && <button type="button" data-lab-reset aria-label={ui('Reset layout')} data-tip=""
         onClick={reset}><RotateCcw aria-hidden size={15}/></button>}
     </div>
   );

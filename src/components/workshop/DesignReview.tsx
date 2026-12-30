@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowUpRight, Check, CheckCircle2, Copy, Link2Off, Plus, Sparkles } from 'lucide-react';
+import { ArrowUpRight, Box, Check, CheckCircle2, Copy, Link2Off, Plus, Sparkles } from 'lucide-react';
 import { ui, uiDate } from '../../i18n';
 import { assistantNames } from '../../models/workshopAgent';
 import { createLocalId } from '../../lib/localId';
@@ -17,10 +17,11 @@ export interface ShotTools {
   assets: ProductionAsset[];
   buildShot: (scene: string)=>ProductionShot | undefined;
   openShot: (id: string)=>void;
+  onImageTo3D?: (url: string)=>void;
   onChange: (patch: BoardPatch)=>void;
 }
 type VersionProps = {item: DesignItem; version: DesignVersion};
-export function ApprovedShots({ item, version: v, assets, studio, onChange, buildShot, openShot, onFork, onError }:
+export function ApprovedShots({ item, version: v, assets, studio, onChange, buildShot, openShot, onFork, onError, onImageTo3D }:
   ShotTools & VersionProps & {onFork: ()=>void; onError:(message:string)=>void}) {
   const [targets,setTargets] = useState<string[]>([]);
   const [sceneId,setSceneId] = useState('');
@@ -56,15 +57,22 @@ export function ApprovedShots({ item, version: v, assets, studio, onChange, buil
     {asset && localImage(asset) && <img className="dw-approved-image" src={asset.url}
       alt={ui('Approved image for {0}',item.name)} data-testid="approved-sketch"/>}
     <p className="dw-title">{roleLabel(approval.role)} · {versionLabel(v)}</p>
-    <p className="dw-help">{ui('This image is locked. A new draft keeps the existing shot guides intact.')}</p>
-    <button type="button" className="dw-wide" data-testid="fork-approval" disabled={item.versions.length>=MAX_VERSIONS}
-      onClick={onFork}><Copy size={15}/>{ui('Start a new draft')}</button>
+    <div className="dw-row dw-approval-actions">
+      <button type="button" className="dw-wide" data-tip={ui('This image is locked. A new draft keeps the existing shot guides intact.')}
+        data-testid="fork-approval" disabled={item.versions.length>=MAX_VERSIONS}
+        onClick={onFork}><Copy size={15}/>{ui('Start a new draft')}</button>
+      {!retired && onImageTo3D && asset && localImage(asset) &&
+        <button type="button" data-testid="approved-to-3d" data-tip={ui('Use this image as the front view in 3D')}
+          aria-label={ui('Image → 3D')} onClick={()=>onImageTo3D(asset.url)}>
+          <Box size={16}/>{ui('3D')}
+        </button>}
+    </div>
     <hr/>
     <div className="dw-heading">
       <h3>{ui('Board shots')}</h3>
       <span data-testid="pinned-count">{ui('{0} linked',pinned.length)}</span>
     </div>
-    <p className="dw-help">{ui('Link as a local guide. Sending to a model stays off until enabled in the shot.')}</p>
+    <small className="dw-help">{ui('Local guide')}</small>
     <div className="dw-row dw-add-shot">
       {studio.scenes.length>1 && <select value={scene.id} aria-label={ui('Scene for new shot')} onChange={e=>setSceneId(e.target.value)}>
         {studio.scenes.map(s=><option key={s.id} value={s.id}>{s.title}</option>)}
@@ -95,7 +103,7 @@ export function ApprovedShots({ item, version: v, assets, studio, onChange, buil
     })}
     {!!replacing.length && <p className="dw-warning">{ui('Replace the same role in {0} selected shots. The new version starts with sending off.',replacing.length)}</p>}
     {pinned.length<studio.shots.length && <>
-      <button type="button" className="dw-primary dw-wide" data-testid="pin-design" disabled={!chosen.length||retired||chosen.some(s=>s.lockDesigns)}
+      <button type="button" className="dw-primary dw-wide" data-testid="pin-design" data-tip={ui('Link as a local guide. Sending to a model stays off until enabled in the shot.')} disabled={!chosen.length||retired||chosen.some(s=>s.lockDesigns)}
         onClick={()=>{
           try {
             onChange({shots:assignDesign(studio,approval.id,chosen.map(s=>s.id))});
@@ -120,37 +128,31 @@ export function LocalStudy({item, version: v, onDirection, onStudy, onApprove}: 
   const needsPictures = kind==='layout' && selected.filter(s=>s.role==='picture').length<2;
   const full = item.versions.length+2>MAX_VERSIONS;
   return <>
-    <div className="dw-heading"><h3>{ui('Quick studies')}</h3><span className="dw-status">{ui('On this computer')}</span></div>
-    <div className="dw-brief">
-      <strong>{item.name} · {versionLabel(v)}</strong>
-      <span>{ui('{0} selected sources · {1} strokes',selected.length,v.strokes.length)}</span>
-      {!!v.note.trim() && <p>{v.note}</p>}
-    </div>
+    <div className="dw-heading"><h3>{ui('Quick studies')}</h3><span>{ui('Local only')}</span></div>
+    {!!v.note.trim() && <details><summary>{ui('Reference note')}</summary><p>{v.note}</p></details>}
     <label className="dw-control">{ui('Direction')}
       <textarea data-testid="sketch-direction" rows={3} maxLength={2000} value={v.direction}
         placeholder={ui('Try warm and cool light…')} onChange={e=>{setChoice(undefined);onDirection(e.target.value);}}/>
     </label>
-    <label className="dw-control">{ui('Compare two treatments')}
+    <label className="dw-control">{ui('Treatment')}
       <select data-testid="local-treatment" value={kind} onChange={e=>setChoice(e.target.value as StudyKind)}>
         {studyKinds.map(k=><option key={k} value={k}>{studyLabel(k)}</option>)}
       </select>
     </label>
-    <p className="dw-help">{ui('Keywords suggest a preset. Both drafts are made here, without uploads or credits.')}</p>
-    <button type="button" data-testid="local-study" className="dw-primary dw-wide" disabled={!valid || needsPictures || full}
-      onClick={()=>onStudy(kind)}><Sparkles size={16}/>{ui('Create drafts A & B')}</button>
+
+    <button type="button" data-testid="local-study" data-tip={ui('Keywords suggest a preset. Both drafts are made here, without uploads or credits.')} className="dw-primary dw-wide" disabled={!valid || needsPictures || full}
+      onClick={()=>onStudy(kind)}><Sparkles size={16}/>{ui('Create A/B')}</button>
     {full ? <p className="dw-warning">{ui('This design has reached its version limit.')}</p>
       : needsPictures ? <p className="dw-warning">{ui('Select at least two pictures for a layout study.')}</p>
       : !valid && <p className="dw-help">{ui('Choose a picture or sketch some lines first.')}</p>}
     <hr/>
-    <h3>{ui('Approve this version')}</h3>
     <label className="dw-control">{ui('Approved for')}
       <select data-testid="approval-role" value={role} onChange={e=>setRole(e.target.value as DesignRole)}>
         {designRoles.map(r=><option key={r} value={r}>{roleLabel(r)}</option>)}
       </select>
     </label>
-    <p className="dw-help">{v.crop ? ui('Only the marked area · {0} × {1} px',v.crop.width,v.crop.height)
-      : ui('Full canvas · Use Approval area to save just one detail.')}</p>
-    <button type="button" data-testid="approve-design" className="dw-wide dw-approve" disabled={!valid || !item.name.trim()}
+    {v.crop && <p className="dw-help">{ui('Only the marked area · {0} × {1} px',v.crop.width,v.crop.height)}</p>}
+    <button type="button" data-testid="approve-design" data-tip={v.crop?undefined:ui('Full canvas · Use Approval area to save just one detail.')} className="dw-wide dw-approve" disabled={!valid || !item.name.trim()}
       onClick={()=>onApprove(role)}><CheckCircle2 size={16}/>{v.crop ? ui('Approve marked area') : ui('Approve full canvas')}</button>
     {v.proposal && <details>
       <summary>{ui('Original request')}</summary>

@@ -16,7 +16,7 @@ function SelectImages({ assets, limit, onClose }: {
   const matches = assets.filter(a=>[a.name,...a.tags].join(' ').toLowerCase().includes(search.trim().toLowerCase()));
   return <dialog className="dw-dialog" ref={dialog} onCancel={()=>onClose()} aria-label={ui('Project images')}>
     <div className="dw-heading"><h3>{ui('Project images')}</h3>
-      <button type="button" aria-label={ui('Close')} onClick={()=>onClose()}><X size={16}/></button>
+      <button type="button" data-tip="" aria-label={ui('Close')} onClick={()=>onClose()}><X size={16}/></button>
     </div>
     <input type="search" aria-label={ui('Search images')} placeholder={ui('Search images')} value={search} onChange={e=>setSearch(e.target.value)}/>
     {!matches.length && <p className="dw-help">{ui('No other local images. Import files or choose a different search.')}</p>}
@@ -69,16 +69,15 @@ export function DesignSources({ version: v, assets, onEdit, onAttach, onImport, 
       <input ref={picker} hidden data-testid="sketch-files" type="file" multiple accept="image/png,image/jpeg,image/webp"
         onChange={e=>{onImport(Array.from(e.target.files));e.target.value='';}}/>
       <div className="dw-row dw-actions">
-        <button type="button" disabled={!room} onClick={()=>picker.current?.click()}><ImagePlus size={15}/>{ui('Import')}</button>
-        <button type="button" disabled={!room} data-testid="sketch-library" onClick={()=>setChoosing(true)}><Images size={15}/>{ui('Library')}</button>
+        <button type="button" disabled={!room} data-tip="" aria-label={ui('Import images')} onClick={()=>picker.current?.click()}><ImagePlus size={18}/><span>{ui('Import')}</span></button>
+        <button type="button" disabled={!room} data-testid="sketch-library" data-tip="" aria-label={ui('Project images')} onClick={()=>setChoosing(true)}><Images size={18}/><span>{ui('Library')}</span></button>
       </div>
       {choosing && <SelectImages limit={room}
         assets={assets.filter(a=>localImage(a) && !v.sources.some(s=>s.assetId===a.id))}
         onClose={ids=>{setChoosing(false); if(ids) onAttach(ids);}}/>}
     </>}
     {!v.sources.length && !readonly && <div className="dw-instruction">
-      <p>{ui('Drop or paste up to 12 images. Use a picture as a color sample or keep it beside the canvas.')}</p>
-      {onExample && <button type="button" data-testid="sketch-example" onClick={onExample}>{ui('Try the poster example')}</button>}
+      {onExample && <button type="button" data-testid="sketch-example" data-tip={ui('Try the poster example')} onClick={onExample}>{ui('Try example')}</button>}
     </div>}
     {!readonly && !!v.sources.length && <div className="dw-row dw-actions">
       <button type="button" className="dw-quiet" disabled={count===v.sources.length} onClick={()=>onEdit({sources:v.sources.map(s=>({...s,enabled:true}))})}>{ui('Select all')}</button>
@@ -98,15 +97,11 @@ export function DesignSources({ version: v, assets, onEdit, onAttach, onImport, 
             aria-label={ui('Use of {0}',name)}>
             {referenceUses.map(r=><option key={r} value={r}>{sourceLabel(r)}</option>)}
           </select>
-          <button type="button" disabled={!i} onClick={()=>swap(i,i-1)} aria-label={ui('Move {0} up',name)}><ArrowUp size={14}/></button>
-          <button type="button" disabled={i===v.sources.length-1} onClick={()=>swap(i,i+1)} aria-label={ui('Move {0} down',name)}><ArrowDown size={14}/></button>
+          <button type="button" data-tip="" disabled={!i} onClick={()=>swap(i,i-1)} aria-label={ui('Move {0} up',name)}><ArrowUp size={14}/></button>
+          <button type="button" disabled={i===v.sources.length-1} data-tip="" onClick={()=>swap(i,i+1)} aria-label={ui('Move {0} down',name)}><ArrowDown size={14}/></button>
           <button type="button" onClick={()=>onEdit({sources:v.sources.filter(a=>a!==s)})} aria-label={ui('Remove source {0}',name)}><X size={15}/></button>
         </div>}
       </div>;
     })}</div>
-    <label className="dw-control">{ui('Reference note')}
-      <textarea data-testid="sketch-note" value={v.note} readOnly={readonly} rows={3} maxLength={4000}
-        placeholder={ui('A detail to preserve, a line from the story…')} onChange={e=>onEdit({note:e.target.value},'note')}/>
-    </label>
   </>;
 }

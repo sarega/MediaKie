@@ -151,7 +151,7 @@ export function TimelineAgentPanel({ sequence, assets, playhead, onClose, onAppl
             rows={2}
             data-testid="agent-instruction-input"
             aria-label={ui('Timeline Co-Pilot instruction')}
-            className="w-full rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-xs text-white placeholder:text-neutral-500 focus:border-violet-400 focus:outline-none"
+            className="w-full rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-xs text-neutral-100 placeholder:text-neutral-500 focus:border-violet-400 focus:outline-none"
             placeholder={ui('Try “Zoom Blur 0.4s at every cut”, “Apply Kodak 2383 to all clips” or “Add title ‘Act 1’ at the playhead”…')}
             value={instruction}
             onChange={(e) => setInstruction(e.target.value)}

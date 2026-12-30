@@ -271,8 +271,8 @@ export function ReferenceLanes({ tracks, fps, zoom, snap, targets, seek, label, 
           (preview?.dest === t ? 'bg-teal-500/20 ring-1 ring-inset ring-teal-400' : s.headers.has(t.id) ? 'bg-teal-950/40' : '')}>
         {t.regions.map(r => s.folded.has(r.refBundle?.id) ? null : tile(t, r))}
       </div>)}
-      <div {...drop()} data-testid="reference-drop" className="h-10 border-y border-dashed border-teal-800 bg-teal-950/30 py-2 text-xs text-teal-300">
-        <span className="sticky left-3">{ui('Drop an image, video or audio guide to create a track')}</span>
+      <div {...drop()} data-testid="reference-drop" data-tip={ui('Drop an image, video or audio guide to create a track')} className="h-10 border-y border-dashed border-[var(--studio-selected-line)] bg-[var(--studio-selected)] py-2 text-xs text-[color:var(--studio-accent)]">
+        <span className="sticky left-3">{ui('Drop reference here')}</span>
       </div>
     </div>
     {box && <div className="pointer-events-none absolute z-30 border border-teal-300 bg-teal-400/15"

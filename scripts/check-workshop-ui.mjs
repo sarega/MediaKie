@@ -824,6 +824,7 @@ async function checks(host, { cmd, run, size, snap, wait, issues }, projectId, d
   console.log('Workshop browser UI checks complete');
 }
 
+const appearanceOnly = process.argv.includes('--appearance');
 const viewportOnly = process.argv.includes('--viewport');
 const agentWindowOnly=process.argv.includes('--agent-window');
 if (!agentWindowOnly&&!process.env.WORKSHOP_AGENTS_ONLY) {
@@ -859,7 +860,10 @@ try {
       no(Error('Server stopped'));
     });
   });
-  if (viewportOnly) {
+  if (appearanceOnly) {
+    const {checkAppearance} = await import('./check-appearance.mjs');
+    await browser(host, api=>checkAppearance(api, host, dir));
+  } else if (viewportOnly) {
     const { checkViewportUI } = await import('./check-viewport-ui.mjs');
     await browser(host, api => checkViewportUI(host, api, dir));
   } else {
@@ -906,4 +910,4 @@ try {
   await rm(dir, { recursive: true, force: true });
 }
 }
-if (!viewportOnly&&!process.env.WORKSHOP_INPUTS_ONLY&&!process.env.WORKSHOP_STORY_ONLY&&!process.env.WORKSHOP_SAMPLE_DIR&&!process.env.WORKSHOP_DESIGN_ONLY)await checkAgentUI(browser,agentWindowOnly);
+if (!appearanceOnly&&!viewportOnly&&!process.env.WORKSHOP_INPUTS_ONLY&&!process.env.WORKSHOP_STORY_ONLY&&!process.env.WORKSHOP_SAMPLE_DIR&&!process.env.WORKSHOP_DESIGN_ONLY)await checkAgentUI(browser,agentWindowOnly);

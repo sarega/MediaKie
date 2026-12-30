@@ -145,3 +145,17 @@
 @container production-pages (max-width: 370px) {
   .story-gallery .project-ref-grid, .sheet-gallery .project-ref-grid { grid-template-columns: minmax(0,1fr); }
 }
+
+.sheet-start,.scenes-start {
+  display:grid;
+  place-content:center;
+  justify-items:center;
+  gap:14px;
+  height:100%;
+  min-height:200px;
+  color:var(--studio-muted);
+}
+.sheet-start .sheet-list {background:transparent;border:0;width:min(340px,90cqw)}
+.sheet-start .sheet-groups:empty,.sheet-start h3 + span {display:none}
+.sheet-start h3,.scenes-start h3 {font-size:18px;font-weight:610;color:var(--studio-ink);margin-inline:auto}
+.scenes-start > div {justify-content:center}

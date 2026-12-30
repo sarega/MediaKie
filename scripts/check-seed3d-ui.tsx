@@ -68,7 +68,7 @@ const check=(value:unknown,message:string)=>{if(!value)throw Error(message);};
  await wait(()=>panel()?.querySelector('a[href*="download=1"]')||panel()?.querySelector('[data-testid="seed3d-result"] [role="status"]')?.textContent?.includes('WebGL'),'Viewer did not resolve');
  check(panel()?.querySelector('a[href*="filename=seed3d-model.zip"]'),'ZIP download missing');
  check(panel()?.querySelector('a[href*="download=1"]'),'Interactive GLB preview or GLB download failed: '+panel()?.querySelector('[data-testid="seed3d-result"]')?.textContent);
- Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(b=>b.textContent?.trim()==='Activity')!.click();
+ host.querySelector<HTMLButtonElement>('button[aria-label="Open activity drawer"]')!.click();
  await wait(()=>Array.from(host.querySelectorAll('[aria-label]')).some(e=>e.getAttribute('aria-label')==='Select Seed3D 3.0 Image to 3D history item'),'Seed3D missing from Activity');
  check(host.textContent?.includes('fixture-provider-id'),'Provider task ID missing');
  host.querySelector<HTMLButtonElement>('button[aria-label="Close activity drawer"]')!.click();

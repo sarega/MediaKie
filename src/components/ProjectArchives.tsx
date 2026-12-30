@@ -71,7 +71,7 @@ export function ProjectArchives({target,clearTarget,onChanged,term="",sort="rece
         <span>{ui('Local Archives · Cold Storage (')}{visible.length} / {items.length})</span>
       </button>
     </div>
-    <p className="mt-1 text-xs text-neutral-400">{ui('Stored locally in')} <code className="text-neutral-300">data/archives</code> {ui('for retiring completed projects and freeing workspace. To transfer an active project to another computer, use')} <strong>{ui('Export Package')}</strong> {ui('and')} <strong>{ui('Import Project')}</strong> {ui('above.')}</p>
+    {expanded&&<p className="mt-1 text-xs text-neutral-400">{ui('Stored locally in')} <code>data/archives</code></p>}
     {status&&<p role="status" className="mt-2 text-sm text-violet-200">{ui(status)}</p>}
     {error&&<p role="alert" className="mt-2 text-sm text-red-300">{ui(error)}</p>}
     {expanded&&<div className={"mt-3 max-h-56 overflow-auto "+(grid?"grid gap-3 lg:grid-cols-2":"")}>

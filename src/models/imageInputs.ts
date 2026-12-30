@@ -1,13 +1,17 @@
 import type {AIModel, ModelParamConfig} from '../types';
 import {firstImageParameter, primaryWorkflow, type Workflow} from './workflows';
 
-export type ImageInputRole = 'first' | 'last' | 'reference';
-export const IMAGE_INPUT_LABELS: Record<ImageInputRole, string> = {first: 'First frame', last: 'End frame', reference: 'Reference image'};
+export type ImageInputRole = 'first' | 'last' | 'reference' | '3d';
+export const IMAGE_INPUT_LABELS: Record<ImageInputRole, string> = {first: 'First frame', last: 'End frame', reference: 'Reference image', '3d':'Image → 3D'};
 export function imageInputRole(key: string): ImageInputRole {
   return /last_frame|end_frame|tail_image/.test(key) ? 'last' : /first_frame|start_frame/.test(key) ? 'first' : 'reference';
 }
 export function imageDestination(model: AIModel, role: ImageInputRole): {param?: ModelParamConfig; workflow: Workflow} | null {
   const images = (model.params || []).filter(p => p.type === 'file' && p.accept?.includes('image') && !/mask/.test(p.key));
+  if (role === '3d') {
+    const param = images.find(p => p.key === 'front_image_url');
+    return param && primaryWorkflow(model) === 'image-to-3d' ? {param, workflow: 'image-to-3d'} : null;
+  }
   if (role === 'last') {
     const param = images.find(p => imageInputRole(p.key) === 'last');
     return param ? {param, workflow: 'frames'} : null;

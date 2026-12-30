@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
 import {
   Armchair, Baby, BedDouble, Box, Car, Circle, Cone, Cylinder, DoorOpen, House, LayoutPanelLeft,
-  PersonStanding, RectangleHorizontal, Route, Save, Square, Table2, Trash2, UserRound, UsersRound,
+  PersonStanding, RectangleHorizontal, Route, Save, Table2, Trash2, UserRound, UsersRound,
 } from 'lucide-react';
 import { ui } from '../../i18n';
 import { ToggleSwitch } from '../../ui/ToggleSwitch';
 import { createLocalId } from '../../lib/localId';
 import type { CameraScene, Primitive } from '../../models/cameraLab';
-import type { ProductionStudio } from '../../models/assets';
+import type { ProductionAsset, ProductionStudio } from '../../models/assets';
 import { designApprovals, withdrawn } from '../../models/workshopDesign';
 import { human, kit, saveItem, swapItem, type KitKind, type SetPreset } from '../../models/setPresets';
 import { roleLabel, versionLabel } from './designLabels';
@@ -16,21 +16,31 @@ const icons={
   man:UserRound, woman:UserRound, child:Baby, figure:PersonStanding, gnm:UsersRound,
   chair:Armchair, table:Table2, sofa:Armchair, desk:Table2, bed:BedDouble,
   door:DoorOpen, window:LayoutPanelLeft, house:House, car:Car, road:Route,
-  box:Box, cylinder:Cylinder, sphere:Circle, cone:Cone, panel:RectangleHorizontal, glb:Square,
+  box:Box, cylinder:Cylinder, sphere:Circle, cone:Cone, panel:RectangleHorizontal, glb:Box,
 };
 export const presetType='application/x-mediakie-preset';
 export const presetName=(p:SetPreset)=>p.group==='saved'?p.name:ui(p.name);
+export function projectModels(assets:ProductionAsset[], projectId:string) {
+  const library=projectId==='default'?'/library/':'/projects/'+projectId+'/library/';
+  return assets.filter(a=>a.kind==='archive' && a.url.endsWith('.zip') &&
+    (a.url.startsWith(library) || a.url.startsWith('/shared-library/'))).map(a=>({
+      id:'archive:'+a.id, name:a.name.replace(/\.zip$/i,'').replace(/[\r\n\0]/g,' ').trim()||ui('3D model'),
+      group:'models' as const, kind:'glb' as const, tags:['3D','GLB'], color:0x388cbe, url:a.url,
+    }));
+}
 const groups=()=>({
   all:ui('All'), people:ui('People'), interior:ui('Furniture'), set:ui('Set'), transport:ui('Transport'),
-  shapes:ui('Shapes'), saved:ui('Saved presets'),
+  shapes:ui('Shapes'), saved:ui('Saved presets'), models:ui('3D models'),
 });
-export function SetLibrary({add,full,presets,setPresets,compact=false}:{
+export function SetLibrary({add,full,presets,setPresets,models=[],compact=false}:{
+  models?:ReturnType<typeof projectModels>;
   add:(id:string)=>void; full:boolean; presets:SetPreset[]; setPresets:(list:SetPreset[])=>void; compact?:boolean;
 }) {
   const [filter,set]=useState(''), [group,choose]=useState('all');
   const [page,turn]=useState(0);
-  const found=[...presets,...kit].filter(p=>(group==='all'||group===p.group)&&
-    [p.name,presetName(p),p.kind,groups()[p.group],...p.tags].join(' ').toLowerCase().includes(filter.trim().toLowerCase()));
+  const displayName=(p:SetPreset | typeof models[number])=>p.group==='models'?p.name:presetName(p);
+  const found=[...models,...presets,...kit].filter(p=>(group==='all'||group===p.group)&&
+    [p.name,displayName(p),p.kind,groups()[p.group],...p.tags].join(' ').toLowerCase().includes(filter.trim().toLowerCase()));
   const count=compact?6:9;
   const pages=Math.ceil(found.length/count);
   const current=Math.max(0,Math.min(page,pages-1));
@@ -44,7 +54,7 @@ export function SetLibrary({add,full,presets,setPresets,compact=false}:{
     <div className="kit-filter">
       <input type="search" value={filter} placeholder={ui('Find by name or tag')} aria-label={ui('Search presets')} onChange={e=>{set(e.target.value);turn(0);}}/>
       <select aria-label={ui('Preset category')} value={group} onChange={e=>{choose(e.target.value);turn(0);}}>
-        {Object.entries(groups()).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+        {Object.entries(groups()).filter(([key])=>key!=='models'||models.length||group===key).map(([key,label])=><option key={key} value={key}>{label}</option>)}
       </select>
     </div>
     <div className="kit-list">
@@ -52,17 +62,16 @@ export function SetLibrary({add,full,presets,setPresets,compact=false}:{
         const Icon=icons[p.kind]??Box;
         return <div key={p.id}>
           <button type="button" data-preset={p.id} disabled={full} draggable={!full}
-            title={[presetName(p),ui('{0} × {1} × {2} m',p.size[0],p.size[1],p.size[2]),...p.tags].join(' · ')}
+            data-tip={p.group==='models'?ui('Place 3D model · {0}',p.name):[presetName(p),ui('{0} × {1} × {2} m',p.size[0],p.size[1],p.size[2]),...p.tags].join(' · ')}
             onClick={()=>add(p.id)} onDragStart={e=>{e.dataTransfer.effectAllowed='copy';e.dataTransfer.setData(presetType,p.id);}}>
-            <Icon size={19} style={{color:'#'+p.color.toString(16).padStart(6,'0')}}/><span>{presetName(p)}</span>
+            <Icon size={19} style={{color:'#'+p.color.toString(16).padStart(6,'0')}}/><span>{displayName(p)}</span>
           </button>
           {group==='saved'&&<button type="button" className="kit-remove" aria-label={ui('Remove preset {0}',p.name)}
             onClick={()=>{if(window.confirm(ui('Remove {0} from presets? Placed objects stay in the scene.',p.name)))setPresets(presets.filter(o=>p.id!==o.id));}}><Trash2 size={14}/></button>}
         </div>;
       })}
     </div>
-    <p className="hint">{full?ui('Each scene supports up to 48 objects.'):!found.length?ui('No matching presets.'):
-      compact?ui('Drop on the plan or click to place.'):ui('Drag onto the camera floor or click to place. Use Plan for precise positioning.')}</p>
+    {(full || !found.length) && <p className="hint">{full?ui('Each scene supports up to 48 objects.'):ui('No matching presets.')}</p>}
   </div>;
 }
 type DetailProps={

@@ -6,8 +6,8 @@ import type {WorkspacePage} from '../../models/workspaceNavigation';
 
 const primary=[['Home',House],['Image',Image],['Video',Video],['Library',FolderOpen]] as const;
 const more=[['Audio',Mic],['Music',Music2],['3D',Box],['Image Editor',Palette],['Video Editor',Clapperboard],['Layers',Layers],['Workshop',Aperture],['Studio',Clapperboard],['Projects',FolderOpen]] as const;
-type Props={page:WorkspacePage;projectName:string;version:string;credits:string;activeJobs:number;onNavigate:(page:WorkspacePage)=>void;onSettings:()=>void;onActivity:()=>void;onRefreshCredits:()=>void};
-export function MobileNavigation({page,projectName,version,credits,activeJobs,onNavigate,onSettings,onActivity,onRefreshCredits}:Props){
+type Props={themeButton:React.ReactNode;page:WorkspacePage;projectName:string;version:string;credits:string;activeJobs:number;onNavigate:(page:WorkspacePage)=>void;onSettings:()=>void;onActivity:()=>void;onRefreshCredits:()=>void};
+export function MobileNavigation({themeButton,page,projectName,version,credits,activeJobs,onNavigate,onSettings,onActivity,onRefreshCredits}:Props){
  const [open,setOpen]=useState(false);
  const dialog=useRef<HTMLDialogElement>(null);
  const moreButton=useRef<HTMLButtonElement>(null);
@@ -31,7 +31,7 @@ export function MobileNavigation({page,projectName,version,credits,activeJobs,on
      <button ref={moreButton} type="button" aria-expanded={open} aria-haspopup="dialog" aria-label={ui('More workspaces')} onClick={()=>setOpen(true)} className={'mobile-nav-button '+(extraActive?'mobile-nav-active':'')}><Menu aria-hidden="true" className="h-5 w-5"/><span>{ui('More')}</span></button>
    </nav>
    {open&&<dialog ref={dialog} aria-label={ui('All workspaces')} className="mobile-menu-sheet" onCancel={e=>{e.preventDefault();close();}} onClick={e=>{if(e.target===dialog.current&&e.clientY<dialog.current!.getBoundingClientRect().top)close();}}>
-     <div className="flex items-center justify-between gap-3 border-b border-neutral-800 pb-3"><div><h2 className="text-lg font-semibold">{ui('Workspaces')}</h2><p className="text-xs text-neutral-400">{ui('Choose a workspace')}</p></div><button type="button" autoFocus aria-label={ui('Close workspace menu')} className="mobile-icon-button grid place-items-center rounded-lg border border-neutral-700" onClick={close}><X className="h-5 w-5"/></button></div>
+     <div className="flex items-center justify-between gap-3 border-b border-neutral-800 pb-3"><h2 className="mr-auto text-base font-semibold">{ui('Workspaces')}</h2>{themeButton}<button type="button" autoFocus aria-label={ui('Close workspace menu')} className="mobile-icon-button grid place-items-center rounded-lg border border-neutral-700" onClick={close}><X className="h-5 w-5"/></button></div>
      <div className="mt-3 grid grid-cols-2 gap-2">{[...primary,...more].map(([label,Icon])=><button key={label} type="button" aria-current={page===label?'page':undefined} className={'flex items-center gap-2 rounded-xl border px-3 py-3 text-left text-sm '+(page===label?'border-violet-400/60 bg-violet-500/15 text-violet-200':'border-neutral-700 bg-neutral-950/30 text-neutral-200')} onClick={()=>go(label)}><Icon aria-hidden="true" className="h-5 w-5 shrink-0"/><span>{ui(label)}</span></button>)}</div>
      <div className="mt-3 grid grid-cols-2 gap-2"><button type="button" className="flex items-center gap-2 rounded-xl border border-neutral-700 px-3 py-3 text-left text-sm" onClick={()=>{setOpen(false);onSettings();}}><Settings className="h-5 w-5"/>{ui('Settings')}</button><button type="button" className="flex items-center gap-2 rounded-xl border border-neutral-700 px-3 py-3 text-left text-sm" onClick={()=>{setOpen(false);onActivity();}}><Activity className="h-5 w-5"/>{ui('Activity')}</button></div>
      <button type="button" aria-label={ui('Application version')} onClick={()=>{setOpen(false);onSettings();}} className="mt-3 text-xs text-neutral-400">Kai Media Studio v{version}</button>

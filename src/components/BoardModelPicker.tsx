@@ -4,7 +4,7 @@ import {ToggleSwitch} from '../ui/ToggleSwitch';
 import {boardFields,boardGroup,boardGroups,boardSlots,type BoardSettings} from '../models/shootingImages';
 import type {RegistryModel} from '../models/registry';
 
-const field='block min-h-8 w-full min-w-0 rounded-md border border-neutral-700 bg-neutral-950 px-2 text-xs text-white';
+const field='block min-h-8 w-full min-w-0 rounded-md border border-neutral-700 bg-neutral-950 px-2 text-xs text-neutral-100';
 export function BoardModelPicker({models,model,choose,settings,update,count}:{
   models:RegistryModel[];model?:RegistryModel;choose:(id:string)=>void;settings:BoardSettings;update:(s:BoardSettings)=>void;count:number;
 }){
@@ -13,7 +13,7 @@ export function BoardModelPicker({models,model,choose,settings,update,count}:{
   const slots=model?boardSlots(model):[];
   const fields=model?boardFields(model):[];
   const change=(key:string,value:string|number|boolean)=>update({...settings,[key]:value});
-  return <div className="space-y-2 rounded-lg border border-violet-700/50 bg-violet-950/20 p-2">
+  return <div className="space-y-2 rounded-lg border border-violet-700/50 bg-violet-500/10 p-2">
     <div className="flex items-center justify-between"><strong>{ui('Image model')}</strong><span>{matches.length} {ui('available')}</span></div>
     <input type="search" className={field} aria-label={ui('Find image model')} placeholder={ui('Search models or providers…')} value={query} onChange={e=>search(e.target.value)}/>
     <select className={field} aria-label={ui('Shooting model')} value={model?.logicalId??''} onChange={e=>{choose(e.target.value);search('')}}>
@@ -28,7 +28,7 @@ export function BoardModelPicker({models,model,choose,settings,update,count}:{
     </select>
     {model&&<>
       <p className="text-violet-200">{model.provider} · {ui(boardGroup(model))} · {slots.length>1?slots.map(v=>ui(v)).join(' → '):slots.length?count+' ' + ui('image refs selected'):ui('No image refs sent')}</p>
-      {model.description&&<p className="text-[11px] text-neutral-400">{ui(model.description)}</p>}
+      {model.description&&<p className="text-[12px] text-neutral-400">{ui(model.description)}</p>}
       {fields.length>0&&<details open={model.id.endsWith('/segment-edit')||undefined}>
         <summary className="cursor-pointer py-1">{ui('Model settings')}</summary>
         <div className="mt-1 grid min-w-0 gap-2">

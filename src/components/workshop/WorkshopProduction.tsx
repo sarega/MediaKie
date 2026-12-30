@@ -304,8 +304,7 @@ export default function WorkshopProduction(props:Props){
       <React.Fragment key={timeline.id+state.clip.id+state.guide.id}><ShotReview {...props} state={state} current={current} apply={apply} warn={warn}/></React.Fragment>
     </div>:<div className="gp-empty">
       <Clapperboard size={32}/><h3>{ui('Review the first animatic')}</h3>
-      <p>{ui('Send a scene from Camera Lab, or update a shot in an older timeline to link its guide.')}</p>
-      <button type="button" className="dw-primary" onClick={()=>props.camera()}>{ui('Open Camera Lab')}</button>
+      <button type="button" className="dw-primary" data-tip={ui('Send a scene from Camera Lab, or update a shot in an older timeline to link its guide.')} onClick={()=>props.camera()}>{ui('Open Camera Lab')}</button>
     </div>}
   </div>;
 }

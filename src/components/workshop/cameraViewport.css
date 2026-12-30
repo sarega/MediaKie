@@ -40,7 +40,7 @@
   border-radius: 5px;
   font-size: 12px;
   font-weight: 600;
-  color: #0d3028;
+  color: var(--studio-on-accent);
   background: var(--mint);
   white-space: nowrap;
   overflow: hidden;
@@ -65,7 +65,7 @@
   font-variant-numeric: tabular-nums;
   white-space: pre;
   padding: 4px 10px;
-  background: #0e1519ed;
+  background: var(--studio-panel);
   color: var(--gold);
   border-radius: 7px;
   font-size: 12px;
@@ -112,8 +112,8 @@
 .camera-lab .vp-strip [aria-expanded=true],
 .camera-lab .vp-pop [aria-pressed=true] {
   color: var(--mint);
-  background: #203731;
-  border-color: #385b51;
+  background: var(--studio-selected);
+  border-color: var(--studio-selected-line);
 }
 .camera-lab .vp-strip .vp-motion span {overflow: hidden; text-overflow: ellipsis;}
 .camera-lab .vp-strip .vp-length {
@@ -138,16 +138,16 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding: 7px 12px 13px;
-  border: 1px solid #41525b;
+  border: 1px solid var(--studio-border);
   border-radius: 11px;
-  background: #191e25;
-  box-shadow: 0 8px 24px #0008;
+  background: var(--studio-panel);
+  box-shadow: var(--studio-shadow);
   white-space: normal;
 }
 .camera-lab .vp-pop.vp-tool {left: 5px; width: min(366px, 100% - 10px);}
-.camera-lab .vp-strip .vp-pop button:not(.ic) {background: #242b34; border-color: #3c444f;}
-.camera-lab .vp-strip .vp-pop button[aria-pressed=true] {background: #203e36; border-color: #508472;}
-.camera-lab .vp-strip button:enabled:hover {background: #33404b; border-color: #576171;}
+.camera-lab .vp-strip .vp-pop button:not(.ic) {background: var(--studio-control); border-color: var(--studio-border);}
+.camera-lab .vp-strip .vp-pop button[aria-pressed=true] {background: var(--studio-selected); border-color: var(--studio-selected-line);}
+.camera-lab .vp-strip button:enabled:hover {background: var(--studio-hover); border-color: var(--studio-outline);}
 .camera-lab .vp-choices, .camera-lab .vp-focus-actions {
   display: grid;
   gap: 5px;
@@ -226,7 +226,7 @@
   top: 8px;
   right: 8px;
   opacity: 0;
-  background: #11141aed;
+  background: var(--studio-panel);
 }
 .camera-lab .vp-restore:is(:hover,:focus-visible) {opacity: 1;}
 
@@ -234,7 +234,7 @@
 .camera-lab .vp-strip .vp-aim-button { color: #d1dce8; }
 .camera-lab .vp-strip .vp-aim-button[data-pinned=true] {
   color: var(--gold);
-  background: #392f22;
+  background: var(--studio-warning-bg);
   border-color: #745a39;
 }
 .camera-lab .vp-aim-button span {
@@ -275,7 +275,7 @@
 .camera-lab .lab-framing .control label { grid-template-columns: auto minmax(26px,1fr); column-gap: 8px; }
 .camera-lab .lab-anchors button[aria-pressed=true],
 .camera-lab .vp-strip .lab-anchors button[aria-pressed=true] {
-  background: #392f22;
+  background: var(--studio-warning-bg);
   color: var(--gold);
   border-color: #745a39;
 }

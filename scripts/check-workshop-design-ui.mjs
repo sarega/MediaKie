@@ -65,8 +65,19 @@ export async function checkDesignUI(host,{cmd,run,wait,snap,size,issues,requests
   };
   await chooseProject();
   await size(1280,800);
-  await geometry();
+  const visible = selector=>run(get(selector)+'.getClientRects().length>0');
+  assert.ok(await visible(test('sketch-note')));
+  assert.equal(await visible('.dw-right'),false);
+  await snap('drawing-idea');
+  await click('[data-step=sketch]');
+  assert.ok(await visible(test('sketch-canvas')));
+  assert.equal(await visible('.dw-left'),false);
   await snap('drawing-empty');
+  await click('[data-step=review]');
+  assert.ok(await visible(test('local-study')));
+
+  await click(test('all-tools'));
+  await geometry();
   assert.equal((await read()).studio?.development,undefined,'Visiting a blank drawing must not save it.');
   await click(test('sketch-example'));
   await until(all('[data-source]')+'.length===2');
@@ -77,6 +88,10 @@ export async function checkDesignUI(host,{cmd,run,wait,snap,size,issues,requests
   await save();
   await geometry();
   await snap('drawing-sample');
+  await click('[data-step=review]');
+  await snap('drawing-review');
+  assert.ok(await visible(test('approve-design')));
+  await click(test('all-tools'));
   const sample = await read();
   assert.equal(sample.assets.length,2);
   assert.equal(sample.studio.development.items[0].versions[0].sources[1].role,'palette');
@@ -210,6 +225,7 @@ export async function checkDesignUI(host,{cmd,run,wait,snap,size,issues,requests
   await cmd('Page.reload',{ignoreCache:true});
   await wait(1150);
   await chooseProject();
+  await click(test('all-tools'));
   await until(get('[data-version="4"][aria-pressed=true]'));
   const keyboard = async (key,code,modifiers=0)=>{
     await cmd('Input.dispatchKeyEvent',{type:'rawKeyDown',key,code,modifiers});

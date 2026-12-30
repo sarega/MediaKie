@@ -72,7 +72,7 @@ MODEL_REGISTRY.push({ id: 'soul-cinema-unverified', logicalId: 'soul-cinema:text
 export const findModel = (logicalId: string) => MODEL_REGISTRY.find(m => m.logicalId === logicalId);
 export const resolveModel = (model: AIModel) => MODEL_REGISTRY.find(m => m.id === model.id && m.category === model.category)!;
 export const defaultsFor = (model: AIModel) => Object.fromEntries((model.params || []).map(p => [p.key, p.defaultValue]));
-export const compactParams = (model: AIModel) => (model.params || []).filter(p => /^(aspect_ratio|resolution|quality|duration|sound|audio|generate_audio|enable_audio|num_images|num_outputs|batch_size)$/.test(p.key) || model.id.startsWith('happywan/') && ['output_format','dynamic_range'].includes(p.key) || isSeed3d(model.id) && ['geometry_quality','texture','texture_resolution','file_format','preserve_uv','face_count','geometry_detail'].includes(p.key));
+export const compactParams = (model: AIModel) => (model.params || []).filter(p => /^(aspect_ratio|resolution|quality|duration|sound|audio|generate_audio|enable_audio|num_images|num_outputs|batch_size)$/.test(p.key) || model.id.startsWith('happywan/') && ['output_format','dynamic_range'].includes(p.key) || isSeed3d(model.id) && ['geometry_quality','texture','texture_resolution','file_format','preserve_uv'].includes(p.key));
 export function parametersFor(model: AIModel, provider?: ProviderId): ModelParamConfig[] {
     const registered = resolveModel(model);
     if (!registered)

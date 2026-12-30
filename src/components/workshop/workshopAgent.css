@@ -1,6 +1,6 @@
 /* Keep the Agent independent of the drawing viewport and its scroll position. */
-.draft-workshop .dw-agent-button {color: var(--dw-mint); border-color: #41645c;}
-.dw-agent-button > span {background: var(--dw-mint); color: #102a26; padding-inline: 5px; border-radius: 10px;}
+.draft-workshop .dw-agent-button {color: var(--dw-mint); border-color: var(--studio-selected-line);}
+.dw-agent-button > span {background: var(--dw-mint); color: var(--studio-on-accent); padding-inline: 5px; border-radius: 10px;}
 .wa-panel {
   background: var(--dw-panel);
   border-left: 1px solid var(--dw-line);
@@ -20,9 +20,9 @@
   width: min(386px,100% - 20px);
   height: min(780px,100% - 20px);
   z-index: 25;
-  border: 1px solid #516461;
+  border: 1px solid var(--studio-outline);
   border-radius: 14px;
-  box-shadow: 0 15px 70px #0009,0 2px 6px #0005;
+  box-shadow: var(--studio-shadow);
 }
 .wa-title {display: flex; align-items: center; padding: 9px 12px; gap: 8px; border-bottom: 1px solid var(--dw-line);}
 .wa-title > svg,.wa-title h3 {color: var(--dw-mint);}
@@ -51,7 +51,7 @@
 .wa-panel :is(small,figcaption),.wa-title span,.wa-info {font-size: 12px; color: var(--dw-muted); line-height: 1.5;}
 .wa-panel small {display: block;}
 .wa-info {padding-block: 7px 10px;}
-.wa-info strong {color: #d9e8e6; font-weight: 500;}
+.wa-info strong {color: var(--studio-label); font-weight: 500;}
 .wa-info > :not(:first-child) {margin-top: 3px;}
 .wa-info a {display: inline-flex; align-items: center; gap: 4px; color: var(--dw-mint); text-decoration: underline; min-height: 34px;}
 .wa-light {display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 100%; background: #e0b05b;}
@@ -59,7 +59,7 @@
 .wa-info .dw-heading {flex-wrap: nowrap;}
 .wa-info .dw-heading button,.wa-login button {flex-shrink: 0;}
 .wa-login {display: grid; gap: 6px; padding-top: 6px;}
-.wa-login code {flex: 1; color: #e8f1f1; user-select: all;}
+.wa-login code {flex: 1; color: var(--studio-ink); user-select: all;}
 .wa-loading {padding-block: 10px;}
 .wa-panel .wa-composer {border: 0; margin: 0; padding: 0;}
 .wa-quick,.wa-allow,.wa-error {display: flex; justify-content: space-between; align-items: center; gap: 7px;}
@@ -67,7 +67,7 @@
 .wa-allow {padding-block: 3px;}
 .wa-allow > span {flex: 1 1 140px;}
 .wa-allow button[role=switch] {padding: 4px; min-height: 39px; border: 1px solid transparent; background: transparent; font-size: 12px;}
-.wa-error {background: #3c2021; color: #ffcbc2; padding: 8px; border-radius: 8px;}
+.wa-error {background: var(--studio-danger-bg); color: var(--studio-danger); padding: 8px; border-radius: 8px;}
 .wa-context label {display: grid; gap: 5px;}
 .wa-picker button {justify-content: start; text-align: start;}
 .wa-picker button img {width: 46px; height: 35px; flex-shrink: 0; object-fit: contain;}
@@ -104,6 +104,6 @@
 .wa-voice :is(h3,.dw-row) {display:flex; align-items:center; gap: 8px; flex-wrap: wrap;}
 .wa-voice label {display: grid; gap: 6px;}
 .wa-voice .wa-allow select {width:auto; min-width: 148px;}
-.wa-voice [data-state=listening] {color: #ffad99;}
-.wa-voice .dw-warning {color: #ffcc9a;}
+.wa-voice [data-state=listening] {color: var(--studio-danger);}
+.wa-voice .dw-warning {color: var(--studio-warning);}
 .wa-voice > * {flex-shrink: 0;}

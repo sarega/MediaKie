@@ -42,7 +42,7 @@ function Cue({c,b,shots,seek,update,remove}:{
     <div className="dw-row">
       <button type="button" onClick={()=>seek(audioSampleToFrame(c.from,b.fps))}>{ui('Go to beat')}</button>
       <span className="dw-spacer"/>
-      <button type="button" aria-label={ui('Remove beat')} onClick={remove}><Trash2 size={15}/></button>
+      <button type="button" data-tip="" aria-label={ui('Remove beat')} onClick={remove}><Trash2 size={15}/></button>
     </div>
     <textarea value={c.title} aria-label={ui('Beat or dialogue')} maxLength={2000} rows={2}
       onChange={e=>update({title:e.target.value},c.id)}/>
@@ -146,13 +146,11 @@ export default function StoryWorkspace({projectId,studio:s,assets,sceneId,onScen
     openCamera();
   }
   const example=<div className="sb-example">
-    <h4>{ui('Last show at the cinema')}</h4>
-    <p className="dw-help">{ui('Rehearse three shots and two cuts with the same dialogue cue. A new scene and cameras will be added.')}</p>
     {approvals.length>0&&<label>{ui('Poster for A and C')}<select data-testid="example-poster" value={chosenPoster} onChange={e=>selectPoster(e.target.value)}>
       <option value="">{ui('No linked design')}</option>
       {approvals.map(r=><option key={r.approval.id} value={r.approval.id}>{r.item.name} · {versionLabel(r.version)}</option>)}
     </select></label>}
-    <button type="button" data-testid="story-example" disabled={s.scenes.length>=100||s.shots.length>997||(s.workshop?.scenes.length??0)>=MAX_WORKSHOP_SCENES}
+    <button type="button" data-testid="story-example" data-tip={ui('Rehearse three shots and two cuts with the same dialogue cue. A new scene and cameras will be added.')} disabled={s.scenes.length>=100||s.shots.length>997||(s.workshop?.scenes.length??0)>=MAX_WORKSHOP_SCENES}
       onClick={()=>safe(addExample)}><Film size={15}/>{ui('Add cinema rehearsal')}</button>
   </div>;
   useAgentTools({
@@ -175,7 +173,7 @@ export default function StoryWorkspace({projectId,studio:s,assets,sceneId,onScen
   });
   return <div className="draft-workshop story-workspace" data-testid="story-workspace">
     <div className="dw-head">{views}
-      <button type="button" aria-label={ui('Story and beats')} aria-pressed={left} onClick={()=>setLeft(!left)}><PanelLeft size={16}/></button>
+      <button type="button" data-tip="" aria-label={ui('Story and beats')} aria-pressed={left} onClick={()=>setLeft(!left)}><PanelLeft size={16}/></button>
       {!!scene&&<select aria-label={ui('Scene')} value={scene.id} onChange={e=>{onScene(e.target.value);seek(0);}}>
         {s.scenes.map(c=><option key={c.id} value={c.id}>{c.title}</option>)}
       </select>}
@@ -183,11 +181,11 @@ export default function StoryWorkspace({projectId,studio:s,assets,sceneId,onScen
         const id=createLocalId();apply({scenes:[...s.scenes,{id,title:ui('Scene {0}',s.scenes.length+1),notes:''}]});onScene(id);seek(0);
       }}><Plus size={14}/>{ui('Scene')}</button>
       <span className="dw-spacer">{status}</span>
-      <button type="button" data-testid="story-undo" title={ui('Undo')} aria-label={ui('Undo')} disabled={!stack.current.undo.length} onClick={()=>step(true)}><Undo2 size={16}/></button>
-      <button type="button" title={ui('Redo')} aria-label={ui('Redo')} disabled={!stack.current.redo.length} onClick={()=>step(false)}><Redo2 size={16}/></button>
-      <button type="button" aria-label={ui('Shot inspector')} aria-pressed={right} onClick={()=>setRight(!right)}><PanelRight size={16}/></button>
+      <button type="button" data-testid="story-undo" data-tip="" aria-label={ui('Undo')} disabled={!stack.current.undo.length} onClick={()=>step(true)}><Undo2 size={16}/></button>
+      <button type="button" data-tip="" aria-label={ui('Redo')} disabled={!stack.current.redo.length} onClick={()=>step(false)}><Redo2 size={16}/></button>
+      <button type="button" data-tip="" aria-label={ui('Shot inspector')} aria-pressed={right} onClick={()=>setRight(!right)}><PanelRight size={16}/></button>
     </div>
-    {error&&<div role="alert" className="dw-error">{error}<button type="button" aria-label={ui('Dismiss')} onClick={()=>warn('')}><X size={16}/></button></div>}
+    {error&&<div role="alert" className="dw-error">{error}<button type="button" data-tip="" aria-label={ui('Dismiss')} onClick={()=>warn('')}><X size={16}/></button></div>}
     <div className="sb-body">
       {left&&scene&&<aside className="sb-side sb-left" key={scene?.id}>
         {scene&&<>
@@ -252,8 +250,8 @@ export default function StoryWorkspace({projectId,studio:s,assets,sceneId,onScen
           })}
         </div>
         <div className="dw-row sb-actions">
-          <button type="button" aria-label={ui('Move shot left')} disabled={index===0} onClick={()=>move(index,index-1)}><ChevronLeft size={16}/></button>
-          <button type="button" aria-label={ui('Move shot right')} disabled={index===cut.length-1} onClick={()=>move(index,index+1)}><ChevronRight size={16}/></button>
+          <button type="button" data-tip="" aria-label={ui('Move shot left')} disabled={index===0} onClick={()=>move(index,index-1)}><ChevronLeft size={16}/></button>
+          <button type="button" data-tip="" aria-label={ui('Move shot right')} disabled={index===cut.length-1} onClick={()=>move(index,index+1)}><ChevronRight size={16}/></button>
           <button type="button" data-testid="add-story-shot" disabled={s.shots.length>=1000} onClick={addShot}><Plus size={14}/>{ui('Add shot')}</button>
           <span className="dw-spacer"/>
           <button type="button" title={ui('Remove from this cut only')} onClick={()=>edit(changeCut(b,cut.filter(p=>p!==cut[index])))}>{ui('Omit from {0}',b.active)}</button>
@@ -262,9 +260,8 @@ export default function StoryWorkspace({projectId,studio:s,assets,sceneId,onScen
           {intervals(b.cuts[other]).map(p=><p key={p.shotId}>{shots.find(v=>v.id===p.shotId).title} · {p.first}–{p.end-1}</p>)}
           <button type="button" onClick={()=>{if(window.confirm(ui('Replace cut {0} with a copy of {1}?',other,b.active))) edit({...b,cuts:{...b.cuts,[other]:cut.map(p=>({...p}))}});}}>{ui('Copy {0} to {1}',b.active,other)}</button>
         </details></>:<div className="sb-start">
-          <Film size={36}/><h2>{ui('Build a scene over one soundtrack')}</h2>
-          <p>{ui('Arrange your shots, try another cut and keep the dialogue in time.')}</p>
-          <button type="button" className="dw-primary" disabled={s.shots.length>=1000} onClick={addShot}><Plus size={16}/>{ui('Add shot')}</button>
+          <Film size={30}/><h2>{ui('Story Board')}</h2>
+          <button type="button" className="dw-primary" data-tip={ui('Arrange your shots, try another cut and keep the dialogue in time.')} disabled={s.shots.length>=1000} onClick={addShot}><Plus size={16}/>{ui('Add shot')}</button>
           {scene&&!!b.cuts[other].length&&<button type="button" onClick={()=>edit({...b,active:other})}>{ui('Cut {0}',other)}</button>}
           {example}
         </div>}

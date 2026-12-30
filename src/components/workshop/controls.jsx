@@ -48,9 +48,9 @@ const propNames = {
 };
 export const num = (v) => String(v + 1).padStart(2, '0');
 export const fmt = (x, n = 2) => x.toFixed(n);
-export function Icon({ Icon: Symbol, label, ...props }) {
+export function Icon({ Icon: Symbol, label, title, ...props }) {
   return (
-    <button className="ic" aria-label={label} title={label} {...props}>
+    <button className="ic" type="button" aria-label={label} data-tip={title || label} {...props}>
       <Symbol size={17} />
     </button>
   );
@@ -379,7 +379,7 @@ export function CameraControls({
   );
 }
 export function Props({
-  s, studio,presets,setPresets,addPreset,loadObject,follow,say,
+  s, studio,presets,setPresets,models,addPreset,loadObject,follow,say,
   patch,
   selection,
   choose,
@@ -409,7 +409,7 @@ export function Props({
   const ids = [Box, Cylinder, Circle, Cone, Square];
   return (
     <>
-      <SetLibrary add={addPreset} full={s.extras.length>=48} presets={presets} setPresets={setPresets}/>
+      <SetLibrary models={models} add={addPreset} full={s.extras.length>=48} presets={presets} setPresets={setPresets}/>
       <div className="bar">
         <Package size={17} />
         <h2>{ui('Add primitives')}</h2>
@@ -613,7 +613,7 @@ export function Props({
   );
 }
 export function Plan({
-  s,studio,presets,setPresets,addPreset,
+  s,studio,presets,setPresets,models,addPreset,
   k,
   frame,
   i,
@@ -879,7 +879,7 @@ export function Plan({
           </text>
         </g>
       </svg>
-      <SetLibrary compact add={addPreset} full={s.extras.length>=48} presets={presets} setPresets={setPresets}/>
+      <SetLibrary compact models={models} add={addPreset} full={s.extras.length>=48} presets={presets} setPresets={setPresets}/>
       <SetLabels s={s} studio={studio} patch={patch}/>
       <p className="hint">
         {ui('Drag the green camera to edit a free key at F')}

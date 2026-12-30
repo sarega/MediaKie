@@ -1,5 +1,5 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {ChevronRight,HardDrive,Keyboard,Layers,Settings2,SlidersHorizontal,X} from 'lucide-react';
+import {ChevronRight,HardDrive,Keyboard,Layers,Moon,Settings2,SlidersHorizontal,Sun,X} from 'lucide-react';
 import {appVersion} from '../models/appVersion';
 import {profileChanges,type Profiles,type ShortcutArea} from '../models/workspaceShortcuts';
 import {ToggleSwitch} from '../ui/ToggleSwitch';
@@ -88,7 +88,26 @@ function SettingsDialog({initialTab='general',shortcutArea,autoplayVideos,theme,
   const [saving,setSaving]=useState(false);
   const [checks,setChecks]=useState<Record<string,string>>({});
   const [autoplay,setAutoplay]=useState(autoplayVideos);
-  const [appearance,setAppearance]=useState(theme);
+  const [themeDraft,setThemeDraft]=useState<AppTheme|null>(null);
+  const appearance=themeDraft??theme;
+  // A settings preview is local to this window. Save is the only action
+  // that persists the change and sends it to other open windows.
+  useLayoutEffect(()=>{
+    if(!themeDraft)return;
+    document.documentElement.dataset.theme=themeDraft;
+    return ()=>{document.documentElement.dataset.theme=theme;};
+  },[themeDraft,theme]);
+  const [groups,setGroups]=useState<Record<string,boolean>>({});
+  function groupProps(id:string){
+    return {
+      className:'settings-fold',
+      open:!!groups[id],
+      onToggle:(e:React.SyntheticEvent<HTMLDetailsElement>)=>{
+        const open=e.currentTarget.open;
+        setGroups(previous=>previous[id]===open?previous:{...previous,[id]:open});
+      },
+    };
+  }
   const [generalDirty,setGeneralDirty]=useState(false);
   const savedKeys=useShortcutProfiles();
   const [draft,setDraft]=useState<Profiles|null>(null);
@@ -192,31 +211,34 @@ function SettingsDialog({initialTab='general',shortcutArea,autoplayVideos,theme,
         <div className="settings-panels">
           {visited.has('general')&&<div ref={generalPane} className="settings-pane studio-scroll" id="settings-general" hidden={tab!=='general'}
             aria-label={ui('General settings')} role="region" onChange={event=>{if(!(event.target as HTMLElement).closest('[data-language]'))setGeneralDirty(true);}}>
-            {tab==='general'&&<section className="settings-section" data-language>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label htmlFor="interface-language" className="font-semibold">{ui('Interface language')}</label>
+            {tab==='general'&&<section className="settings-section settings-quick">
+              <div data-language>
+                <label htmlFor="interface-language">{ui('Interface language')}</label>
                 <select id="interface-language" aria-label={ui('Interface language')} className={field} value={language}
+                  data-tip={ui('Names, scripts and prompts stay as written.')}
                   disabled={saving} onChange={e=>previewLanguage(e.target.value as Language)}>
                   {languages.map(({id,name})=><option key={id} lang={id} value={id}>{name}</option>)}
                 </select>
               </div>
-              <p>{ui('Names, scripts and prompts stay as written.')}</p>
+              {config&&<>
+                <div role="group" aria-label={ui('Theme')}>
+                  <span>{ui('Theme')}</span>
+                  <div className="settings-theme">
+                    {([['light','Light',Sun],['dark','Dark',Moon]] as const).map(([value,label,Icon])=>
+                      <button key={value} type="button" aria-pressed={appearance===value} disabled={saving}
+                        onClick={()=>{if(value!==appearance){setThemeDraft(value);setGeneralDirty(true);}}}>
+                        <Icon size={16} aria-hidden/>{ui(label)}
+                      </button>)}
+                  </div>
+                </div>
+                <div>
+                  <span>{ui('Autoplay video results')}</span>
+                  <ToggleSwitch label={ui('Autoplay video results')} checked={autoplay} onChange={v=>{setAutoplay(v);setGeneralDirty(true);}}/>
+                </div>
+              </>}
             </section>}
             {tab==='general'&&(loadError?<p role="alert" className="settings-warning">{ui(loadError)}</p>:!config?
               <p className="text-sm text-neutral-400">{ui('Loading provider settings…')}</p>:<>
-              <section className="settings-section">
-                <h3>{ui('Appearance & playback')}</h3>
-                <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1">
-                  <label className="flex items-center gap-3">{ui('Theme')}
-                    <select className={field} value={appearance} onChange={e=>setAppearance(e.target.value as AppTheme)}>
-                      <option value="dark">{ui('Dark')}</option><option value="light">{ui('Light')}</option>
-                    </select>
-                  </label>
-                  <div className="flex items-center gap-3">{ui('Autoplay video results')}
-                    <ToggleSwitch label={ui('Autoplay video results')} checked={autoplay} onChange={v=>{setAutoplay(v);setGeneralDirty(true);}}/>
-                  </div>
-                </div>
-              </section>
               <section className="settings-section">
                 <h3>{ui('Providers')}</h3>
                 <p>{ui('Keys stay on this computer’s server. Leave the fields blank to keep saved credentials.')}</p>
@@ -227,7 +249,7 @@ function SettingsDialog({initialTab='general',shortcutArea,autoplayVideos,theme,
                     return <div key={id} className="provider-card">
                       <div className="flex flex-wrap items-center justify-between gap-1.5">
                         <h4 className="font-semibold text-neutral-100">{name}</h4>
-                        <span className="inline-flex items-center gap-1.5 text-[11px] text-neutral-400">
+                        <span className="inline-flex items-center gap-1.5 text-xs text-neutral-400">
                           <span className={'version-dot '+(configured?'bg-emerald-400':'bg-neutral-500')}/>
                           {configured?ui('Configured'):ui('Not configured')}
                         </span>
@@ -250,8 +272,10 @@ function SettingsDialog({initialTab='general',shortcutArea,autoplayVideos,theme,
                     </div>;
                   })}
                 </div>
-                {config.soundKeys && <>
-                  <h4 className="mt-3 font-semibold">{ui('Sound Studio')}</h4>
+              </section>
+              {config.soundKeys&&<details {...groupProps('sound')}>
+                <summary><ChevronRight size={16}/>{ui('Sound Studio')}<span>{ui('OpenAI · ElevenLabs')}</span></summary>
+                <div className="settings-section">
                   <p>{ui('The Codex draft uses your desktop account. The optional API keys below are stored by this computer’s server and billed separately. Kie uses the key above for stills and Seed.')}</p>
                   <div className="provider-grid">
                     {(['openai','elevenlabs'] as const).map(id=><div key={id} className="provider-card">
@@ -270,44 +294,49 @@ function SettingsDialog({initialTab='general',shortcutArea,autoplayVideos,theme,
                         <span className="text-xs text-neutral-400">{ui('Configured by server environment')}</span>}
                     </div>)}
                   </div>
-                </>}
-              </section>
-              <section className="settings-section">
-                <h3>{ui('Generation defaults')}</h3>
-                <div className="defaults-grid generation-grid">
-                  <label>{ui('Provider selection')}<select className={field} value={config.policy} onChange={e=>setConfig({...config,policy:e.target.value})}>
-                    <option value="auto">{ui('Auto')}</option><option value="manual">{ui('Manual')}</option><option value="lowest-cost">{ui('Lowest cost')}</option>
-                    <option value="preferred">{ui('Preferred')}</option><option value="fastest">{ui('Fastest / preferred')}</option>
-                  </select></label>
-                  <label>{ui('Preferred provider')}<select className={field} value={config.priority[0]} onChange={e=>setConfig({...config,priority:e.target.value==='kie'?['kie','higgsfield']:['higgsfield','kie']})}>
-                    <option value="kie">Kie.ai</option><option value="higgsfield">Higgsfield</option>
-                  </select></label>
-                  <label>{ui('Max concurrent jobs')}<input aria-label={ui('Maximum concurrent jobs')} className={field} type="number" min="1" max="20" value={config.maxConcurrent} onChange={e=>setConfig({...config,maxConcurrent:Number(e.target.value)})}/></label>
-                  <label>{ui('Est. spend cap (USD)')}<input aria-label={ui('Local estimated spend cap (USD)')} className={field} type="number" min="0.01" step="0.01" placeholder={ui('No cap')} value={config.spendCap??''} onChange={e=>setConfig({...config,spendCap:e.target.value===''?null:Number(e.target.value)})}/></label>
                 </div>
-                <p>{ui('Fastest uses priority until latency data is available. The local cap reserves estimated costs and blocks unknown prices. Provider billing limits still apply.')}</p>
-              </section>
-              <section className="settings-section">
-                <h3>{ui('Prompt Enhancer')} <span className="ml-1 text-xs font-normal text-neutral-400">{ui('Shooting Mode')}</span></h3>
-                <p>{ui('Refine prompts with your Kie API key or a local model running in Ollama or LM Studio.')}</p>
-                <div className="enhancer-options" data-local={llmConfig.engine==='local'}>
-                  <div role="group" aria-label={ui('Prompt enhancer engine')}>
-                    <div className="mb-1.5 text-xs">{ui('Engine')}</div>
-                    <div className="flex flex-wrap gap-2">
-                      {([['kie-deepseek','Kie · DeepSeek'],['kie-gemini','Kie · Gemini Flash'],['local','Local (Ollama / Gemma)']] as const).map(([id,label])=>
-                        <button key={id} type="button" aria-pressed={llmConfig.engine===id}
-                          onClick={()=>{setGeneralDirty(true);setLlmConfig({...llmConfig,engine:id});}}
-                          className="settings-choice">{ui(label)}</button>)}
-                    </div>
+              </details>}
+              <details {...groupProps('defaults')}>
+                <summary><ChevronRight size={16}/>{ui('Generation defaults')}<span>{config.spendCap==null?ui('No cap'):'$'+config.spendCap}</span></summary>
+                <div className="settings-section">
+                  <div className="defaults-grid generation-grid">
+                    <label>{ui('Provider selection')}<select className={field} value={config.policy} onChange={e=>setConfig({...config,policy:e.target.value})}>
+                      <option value="auto">{ui('Auto')}</option><option value="manual">{ui('Manual')}</option><option value="lowest-cost">{ui('Lowest cost')}</option>
+                      <option value="preferred">{ui('Preferred')}</option><option value="fastest">{ui('Fastest / preferred')}</option>
+                    </select></label>
+                    <label>{ui('Preferred provider')}<select className={field} value={config.priority[0]} onChange={e=>setConfig({...config,priority:e.target.value==='kie'?['kie','higgsfield']:['higgsfield','kie']})}>
+                      <option value="kie">Kie.ai</option><option value="higgsfield">Higgsfield</option>
+                    </select></label>
+                    <label>{ui('Max concurrent jobs')}<input aria-label={ui('Maximum concurrent jobs')} className={field} type="number" min="1" max="20" value={config.maxConcurrent} onChange={e=>setConfig({...config,maxConcurrent:Number(e.target.value)})}/></label>
+                    <label>{ui('Est. spend cap (USD)')}<input aria-label={ui('Local estimated spend cap (USD)')} className={field} type="number" min="0.01" step="0.01" placeholder={ui('No cap')} value={config.spendCap??''} onChange={e=>setConfig({...config,spendCap:e.target.value===''?null:Number(e.target.value)})}/></label>
                   </div>
-                  {llmConfig.engine==='kie-deepseek'&&<label>{ui('DeepSeek model ID')}<input className={field} value={llmConfig.kieDeepseekModel} onChange={e=>setLlmConfig({...llmConfig,kieDeepseekModel:e.target.value})}/></label>}
-                  {llmConfig.engine==='kie-gemini'&&<label>{ui('Gemini model ID')}<input className={field} value={llmConfig.kieGeminiModel} onChange={e=>setLlmConfig({...llmConfig,kieGeminiModel:e.target.value})}/></label>}
-                  {llmConfig.engine==='local'&&<div className="defaults-grid">
-                    <label>{ui('Local OpenAI-compatible URL')}<input className={field} value={llmConfig.localBaseUrl} onChange={e=>setLlmConfig({...llmConfig,localBaseUrl:e.target.value})} placeholder="http://127.0.0.1:11434/v1"/></label>
-                    <label>{ui('Local model (e.g. gemma3, qwen2.5)')}<input className={field} value={llmConfig.localModel} onChange={e=>setLlmConfig({...llmConfig,localModel:e.target.value})}/></label>
-                  </div>}
+                  <p>{ui('Fastest uses priority until latency data is available. The local cap reserves estimated costs and blocks unknown prices. Provider billing limits still apply.')}</p>
                 </div>
-              </section>
+              </details>
+              <details {...groupProps('prompts')}>
+                <summary data-tip={ui('Refine prompts with your Kie API key or a local model running in Ollama or LM Studio.')}>
+                  <ChevronRight size={16}/>{ui('Prompt Enhancer')}<span>{ui('Shooting Mode')}</span>
+                </summary>
+                <div className="settings-section">
+                  <div className="enhancer-options" data-local={llmConfig.engine==='local'}>
+                    <div role="group" aria-label={ui('Prompt enhancer engine')}>
+                      <div className="mb-1.5 text-xs">{ui('Engine')}</div>
+                      <div className="flex flex-wrap gap-2">
+                        {([['kie-deepseek','Kie · DeepSeek'],['kie-gemini','Kie · Gemini Flash'],['local','Local (Ollama / Gemma)']] as const).map(([id,label])=>
+                          <button key={id} type="button" aria-pressed={llmConfig.engine===id}
+                            onClick={()=>{setGeneralDirty(true);setLlmConfig({...llmConfig,engine:id});}}
+                            className="settings-choice">{ui(label)}</button>)}
+                      </div>
+                    </div>
+                    {llmConfig.engine==='kie-deepseek'&&<label>{ui('DeepSeek model ID')}<input className={field} value={llmConfig.kieDeepseekModel} onChange={e=>setLlmConfig({...llmConfig,kieDeepseekModel:e.target.value})}/></label>}
+                    {llmConfig.engine==='kie-gemini'&&<label>{ui('Gemini model ID')}<input className={field} value={llmConfig.kieGeminiModel} onChange={e=>setLlmConfig({...llmConfig,kieGeminiModel:e.target.value})}/></label>}
+                    {llmConfig.engine==='local'&&<div className="defaults-grid">
+                      <label>{ui('Local OpenAI-compatible URL')}<input className={field} value={llmConfig.localBaseUrl} onChange={e=>setLlmConfig({...llmConfig,localBaseUrl:e.target.value})} placeholder="http://127.0.0.1:11434/v1"/></label>
+                      <label>{ui('Local model (e.g. gemma3, qwen2.5)')}<input className={field} value={llmConfig.localModel} onChange={e=>setLlmConfig({...llmConfig,localModel:e.target.value})}/></label>
+                    </div>}
+                  </div>
+                </div>
+              </details>
             </>)}
           </div>}
           {visited.has('storage')&&<div hidden={tab!=='storage'} id="settings-storage" className="settings-pane studio-scroll"><StorageSettingsPanel/></div>}

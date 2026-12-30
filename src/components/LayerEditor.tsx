@@ -4,6 +4,7 @@ import {createLocalId} from '../lib/localId';
 import {useWorkspaceText} from '../models/workspaceDraft';
 import {ToggleSwitch} from '../ui/ToggleSwitch';
 import React, {useEffect,useRef,useState} from 'react';
+import {Images, ImagePlus, Redo2, Undo2} from 'lucide-react';
 import {MediaSourcePicker} from './MediaSourcePicker';
 import {jsonRequest} from '../generation/client';
 import {banana3Rates,decompositionModelId} from '../models/december';
@@ -56,6 +57,7 @@ const writes = new Map<string,Promise<unknown>>();
 const button = 'rounded border border-neutral-600 px-3 py-2 text-sm disabled:opacity-40';
 const field = 'rounded bg-neutral-800 p-2 text-sm';
 const checker = {background:'repeating-conic-gradient(#666 0% 25%, #999 0% 50%) 50% / 20px 20px'};
+const layerLabel = (key:string)=>key==='scale'?ui('Scale'):key==='opacity'?ui('Opacity'):key.toUpperCase();
 const editable = ['x','y','scale','opacity'] as const;
 
 type Props = {
@@ -295,28 +297,37 @@ export function LayerEditor({projectId,logs,onGenerate,isSubmitting,preserveDraf
       }),
     }:{},
   });
-  return <div className="flex-1 space-y-4 overflow-auto p-5">
-    <h1 className="text-xl font-semibold">{ui('Layer Editor')}</h1>
-    <div className="flex flex-wrap items-center gap-2">
-      <label className={button}>{ui('Import image')}<input className="ml-2 max-w-48 text-xs" type="file" accept="image/png,image/jpeg,image/webp"
-        disabled={!ready||busy||!!pending} onChange={e => {const file = e.currentTarget.files?.[0]; if (file) void open(readFile(file)); e.currentTarget.value = '';}}/></label>
-      <button className={button} disabled={!ready||busy||!!pending} onClick={() => setLibrary(true)}>{ui('Project library')}</button>
-      <select className={field} aria-label={ui('Generated image history')} disabled={!ready||busy||!!pending||!imageHistory.length} value=""
-        onChange={e => {const image = imageHistory.find(item => item.id === e.target.value); if (image) void open(image.url);}}>
-        <option value="">{ui('Generated image history')}</option>{imageHistory.map(image => <option value={image.id} key={image.id}>{image.name}</option>)}
-      </select>
-      <label className="text-sm">{ui('AI resolution')} <select className={field} value={resolution} onChange={e => setResolution(e.target.value)}>
-        {Object.keys(banana3Rates).map(value => <option key={value}>{value}</option>)}</select></label>
-      <button className={button} disabled={!allowed(decompositionModelId)||!doc||busy||!!pending||isSubmitting} title={!allowed(decompositionModelId)?ui('Enable in Settings → Model Manager'):undefined} onClick={() => void run('split')}>{ui('AI Decompose')}</button>
-      <button className={button} disabled={!allowLocalEdits||!undo.length} onClick={undoLayer}>{ui('Undo')}</button>
-      <button className={button} disabled={!allowLocalEdits||!redo.length} onClick={() => {
-        if (doc) void save({...state,doc:redo.at(-1)!,redo:redo.slice(0,-1),undo:[...undo.slice(-39),doc]});
-      }}>{ui('Redo')}</button>
-      <button className={button} disabled={!doc} onClick={() => void exportPng()}>{ui('Export PNG')}</button>
+  return <div className="min-h-0 flex-1 space-y-4 overflow-auto p-5">
+    <div className={!doc?'studio-import':''}>
+      <div>
+        {!doc && <h1>{ui('Layer Editor')}</h1>}
+        <div className="studio-import-actions">
+          <label data-tip={ui('Import image')}><ImagePlus size={17}/>{ui('File')}<input className="sr-only" type="file" aria-label={ui('Import image')} accept="image/png,image/jpeg,image/webp"
+            disabled={!ready||busy||!!pending} onChange={e => {const file = e.currentTarget.files?.[0]; if (file) void open(readFile(file)); e.currentTarget.value = '';}}/></label>
+          <button type="button" disabled={!ready||busy||!!pending} onClick={() => setLibrary(true)}><Images size={17}/>{ui('Project library')}</button>
+          {!!imageHistory.length && <select className={field} aria-label={ui('Generated image history')} disabled={!ready||busy||!!pending} value=""
+            onChange={e => {const image = imageHistory.find(item => item.id === e.target.value); if (image) void open(image.url);}}>
+            <option value="">{ui('Generated image history')}</option>{imageHistory.map(image => <option value={image.id} key={image.id}>{image.name}</option>)}
+          </select>}
+          {doc && <>
+          <label className="text-sm">{ui('AI resolution')} <select className={field} value={resolution} onChange={e => setResolution(e.target.value)}>
+            {Object.keys(banana3Rates).map(value => <option key={value}>{value}</option>)}</select></label>
+          <button className={button} disabled={!allowed(decompositionModelId)||!doc||busy||!!pending||isSubmitting} title={!allowed(decompositionModelId)?ui('Enable in Settings → Model Manager'):undefined} onClick={() => void run('split')}>{ui('AI Decompose')}</button>
+          <button data-tip={ui('Undo')} disabled={!allowLocalEdits||!undo.length} onClick={undoLayer}><Undo2 size={16}/><span className="sr-only">{ui('Undo')}</span></button>
+          <button data-tip={ui('Redo')} disabled={!allowLocalEdits||!redo.length} onClick={() => {
+            if (doc) void save({...state,doc:redo.at(-1)!,redo:redo.slice(0,-1),undo:[...undo.slice(-39),doc]});
+          }}><Redo2 size={16}/><span className="sr-only">{ui('Redo')}</span></button>
+          <button className={button} disabled={!doc} onClick={() => void exportPng()}>{ui('Export PNG')}</button>
+          </>}
+        </div>
+        {doc && <p className="mt-2 text-xs text-neutral-400" tabIndex={0}
+          data-tip={ui('Decomposition costs')+' '+unit+' '+ui('credits per returned image, including the background. The total depends on the number of layers. A lower AI resolution can reduce detail.')}>
+          {ui('{0} credits per layer, including the background',unit)}
+        </p>}
+        {error && <p role="alert" className="text-red-300">{ui(error)}</p>}
+        {saveError && <p role="alert" className="text-red-300">{ui('Project save failed.')} {ui(saveError)} <button className={button} onClick={() => void save(latest.current)}>{ui('Retry save')}</button></p>}
+      </div>
     </div>
-    <p className="text-sm text-neutral-400">{ui('Decomposition costs')} {unit} {ui('credits per returned image, including the background. The total depends on the number of layers. A lower AI resolution can reduce detail.')}</p>
-    {error && <p role="alert" className="text-red-300">{ui(error)}</p>}
-    {saveError && <p role="alert" className="text-red-300">{ui('Project save failed.')} {ui(saveError)} <button className={button} onClick={() => void save(latest.current)}>{ui('Retry save')}</button></p>}
     {pending && <p className="text-sm">{ui('Tracking AI')} {pending.kind === 'split'?ui('decomposition'):ui('edit')}.
       {(!result || result.status !== 'generating') && <button className={button} disabled={busy} onClick={() => void save({...state,pending:null})}>{ui('Stop tracking')}</button>}
     </p>}
@@ -328,8 +339,8 @@ export function LayerEditor({projectId,logs,onGenerate,isSubmitting,preserveDraf
           <label className="text-sm">{ui('Zoom')} <input type="range" min=".25" max="8" step=".25" value={zoom} onChange={e => setZoom(Number(e.target.value))}/> {Math.round(zoom*100)}%</label>
           <button className={button} aria-pressed={compare} onClick={() => setCompare(!compare)}>{compare?ui('Show composition'):ui('Show original')}</button>
         </div>
-        <p className="text-xs text-neutral-400">{ui('Drag the selected layer to move it. Hold Shift while dragging to pan.')}</p>
         <div ref={viewport} className="max-h-[65vh] overflow-auto rounded bg-neutral-900"
+          aria-description={ui('Drag the selected layer to move it. Hold Shift while dragging to pan.')}
           onPointerDown={e => {
             if (e.button !== 0) return;
             const pan = e.shiftKey || compare || !layer || !allowLocalEdits || preview;
@@ -363,7 +374,7 @@ export function LayerEditor({projectId,logs,onGenerate,isSubmitting,preserveDraf
         </div>)}
         {layer && <fieldset className="space-y-2" disabled={!allowLocalEdits}>
           <input aria-label={ui('Layer name')} className={`${field} w-full`} value={layer.name} onChange={e => patch({name:e.target.value})}/>
-          {editable.map(key => <label key={key} className="flex justify-between text-sm">{key}<input type="number" className={`${field} w-24`}
+          {editable.map(key => <label key={key} className="flex items-center justify-between text-sm">{layerLabel(key)}<input type="number" className={`${field} w-24`}
             value={layer[key]} step={key==='scale'||key==='opacity'?.05:1}
             min={key==='scale'?.01:key==='opacity'?0:undefined} max={key==='opacity'?1:undefined}
             onChange={e => {const value = e.target.valueAsNumber;if (Number.isFinite(value) && e.target.validity.valid) patch({[key]:value});}}/></label>)}

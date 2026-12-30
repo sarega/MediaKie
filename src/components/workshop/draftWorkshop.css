@@ -1,25 +1,24 @@
 /* Keep the drafting workspace self-contained. Each pane can reach its last
    action at laptop height even when Thai labels wrap or both rails are open. */
 .draft-workshop {
-  --dw-line: #333b40;
-  --dw-muted: #aebac0;
-  --dw-mint: #88dfcb;
-  --dw-dark: #101619;
-  --dw-panel: #171c20;
-  --dw-accent: #183f3a;
+  --dw-line: var(--studio-border);
+  --dw-muted: var(--studio-muted);
+  --dw-mint: var(--studio-accent);
+  --dw-dark: var(--studio-input);
+  --dw-panel: var(--studio-panel);
+  --dw-accent: var(--studio-selected);
   flex: 1 1 0;
   min-height: 0;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  color: #edf0f2;
-  background: #101417;
-  color-scheme: dark;
+  color: var(--studio-ink);
+  background: var(--studio-bg);
   font-size: 13px;
   line-height: 1.5;
   container-type: inline-size;
 }
-.draft-workshop * {box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #3b474d transparent;}
+.draft-workshop * {box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--studio-outline) transparent;}
 .draft-workshop :is(h3,h4) {font-size: 14px; font-weight: 620; display: flex; align-items: center; gap: 6px;}
 .draft-workshop :is(h3,h4,p) {margin: 0; overflow-wrap: anywhere;}
 .draft-workshop button,
@@ -28,13 +27,13 @@
   max-width: 100%;
   min-width: 0;
   padding: 6px 9px;
-  color: #e0e9eb;
+  color: var(--studio-label);
   border: 1px solid var(--dw-line);
   border-radius: 8px;
   font: inherit;
-  background-color: #1b2227;
+  background-color: var(--studio-control);
 }
-.draft-workshop :is(input:not([type=range],[type=file]),select,textarea) {background: #101518; color: #ebeff2;}
+.draft-workshop :is(input:not([type=range],[type=file]),select,textarea) {background: var(--studio-input); color: var(--studio-ink);}
 .draft-workshop select {cursor: pointer; text-overflow: ellipsis;}
 .draft-workshop textarea {resize: vertical; width: 100%; min-height: 64px; line-height: 1.55;}
 .draft-workshop input[type="range"] {accent-color: var(--dw-mint); min-width: 0; height: 30px; cursor: pointer;}
@@ -50,16 +49,16 @@
   overflow-wrap: anywhere;
 }
 .draft-workshop button svg {flex-shrink: 0;}
-.draft-workshop button:not(:disabled):hover {background-color: #2b353a; border-color: #5d6c71;}
+.draft-workshop button:not(:disabled):hover {background-color: var(--studio-hover); border-color: var(--studio-outline);}
 .draft-workshop button:is([aria-pressed=true],[aria-expanded=true],.dw-approve) {
-  background: var(--dw-accent); color: #a5f2de; border-color: #5baf9e;
+  background: var(--dw-accent); color: var(--studio-accent); border-color: var(--studio-selected-line);
 }
-.draft-workshop button.dw-primary {background-color: var(--dw-mint); color: #102a26; border-color: transparent; font-weight: 680;}
-.draft-workshop button.dw-primary:not(:disabled):hover {background-color: #a6f4df; border-color: transparent;}
+.draft-workshop button.dw-primary {background-color: var(--dw-mint); color: var(--studio-on-accent); border-color: transparent; font-weight: 680;}
+.draft-workshop button.dw-primary:not(:disabled):hover {background-color: var(--studio-accent-hover); border-color: transparent;}
 .draft-workshop button.dw-quiet {border-color: transparent; background: transparent; color: var(--dw-muted); padding-inline: 5px;}
 .draft-workshop button:disabled {opacity: .43; cursor: default;}
 .draft-workshop button:focus-visible, .draft-workshop :is(input,select,textarea,summary):focus-visible {
-  outline: 2px solid #b4f9ed; outline-offset: 1px;
+  outline: 2px solid var(--studio-accent); outline-offset: 1px;
 }
 .draft-workshop summary {cursor: pointer; color: var(--dw-muted); padding-block: 6px;}
 .draft-workshop hr {border: 0; height: 1px; background: var(--dw-line); margin: 5px 0;}
@@ -67,9 +66,9 @@
   display: flex; align-items: center; gap: 6px; min-width: 0;
 }
 .dw-head,.dw-error,.dw-pending {
-  padding: 8px 12px; flex: none; flex-wrap: wrap; border-bottom: 1px solid var(--dw-line); background: #171c20;
+  padding: 8px 12px; flex: none; flex-wrap: wrap; border-bottom: 1px solid var(--dw-line); background: var(--studio-panel);
 }
-.dw-error {justify-content: space-between; color: #ffb8ad; background: #391f20; overflow-wrap: anywhere;}
+.dw-error {justify-content: space-between; color: var(--studio-danger); background: var(--studio-danger-bg); overflow-wrap: anywhere;}
 .dw-pending {color: var(--dw-mint);}
 .dw-head select {width: clamp(120px,24%,320px);}
 .dw-spacer {flex: 1; text-align: right; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; color: var(--dw-muted); font-size: 12px;}
@@ -80,8 +79,8 @@
   .dw-head .dw-spacer span,.dw-head .workshop-views svg {display: none;}
 }
 .dw-status,.dw-heading > span {display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--dw-muted);}
-.dw-status {background: #273037; white-space: nowrap; border-radius: 100px; padding: 4px 10px;}
-.dw-status.is-draft {color: #f7cc8f; background: #463220;}
+.dw-status {background: var(--studio-control); white-space: nowrap; border-radius: 100px; padding: 4px 10px;}
+.dw-status.is-draft {color: var(--studio-warning); background: var(--studio-warning-bg);}
 .dw-status.is-approved,.dw-heading .dw-success {color: var(--dw-mint);}
 .dw-status.is-approved {background: var(--dw-accent);}
 .dw-body {min-height: 0; min-width: 0; display: flex; flex: 1 1 0; position: relative;}
@@ -102,27 +101,29 @@
 .dw-center {
   flex: 1 1 0;
   padding: 12px clamp(10px,1.5%,26px);
-  background: #13191c;
+  background: var(--studio-bg);
   container-type: inline-size;
   container-name: board;
 }
 :is(.dw-center,.dw-right,.dw-left) > * {flex-shrink: 0;}
 .dw-heading {justify-content: space-between;}
+.dw-approval-actions .dw-wide {flex:1; min-width:0;}
+.dw-approval-actions button:not(.dw-wide),.dw-identity .dw-continue {white-space:nowrap;flex:none;min-height:40px;}
 .dw-wide {width: 100%; min-height: 40px !important;}
 .dw-actions {flex-wrap: wrap;}
 .dw-actions button {flex: 1 0 auto;}
-.draft-workshop .dw-control {display: flex; flex-direction: column; gap: 6px; font-weight: 540; color: #d6e2e5;}
+.draft-workshop .dw-control {display: flex; flex-direction: column; gap: 6px; font-weight: 540; color: var(--studio-label);}
 .dw-help,.dw-instruction,.dw-brief,.dw-shot-list,.dw-crop,.dw-moon,.dw-layout {
   font-size: 12px; color: var(--dw-muted); line-height: 1.55;
 }
-.dw-brief,.dw-instruction {padding: 12px; background: #101619; border-radius: 9px; display: grid; gap: 7px; overflow-wrap: anywhere;}
-.dw-brief strong {font-size: 13px; color: #ecf2f4;}
+.dw-brief,.dw-instruction {padding: 12px; background: var(--studio-input); border-radius: 9px; display: grid; gap: 7px; overflow-wrap: anywhere;}
+.dw-brief strong {font-size: 13px; color: var(--studio-ink);}
 .dw-brief p {white-space: pre-wrap; max-height: 80px; overflow: auto;}
-.dw-instruction {border: 1px dashed #455157;}
+.dw-instruction {border: 1px dashed var(--studio-outline);}
 .dw-instruction button {margin-top: 5px; color: var(--dw-mint);}
 .dw-sources {display: grid; gap: 10px;}
-.dw-source {min-width: 0; padding: 6px; border-radius: 10px; border: 1px solid var(--dw-line); background: #11171b;}
-.dw-source[data-enabled=true] {border-color: #5caa9c; background: #193632;}
+.dw-source {min-width: 0; padding: 6px; border-radius: 10px; border: 1px solid var(--dw-line); background: var(--studio-input);}
+.dw-source[data-enabled=true] {border-color: var(--studio-selected-line); background: var(--studio-selected);}
 .dw-source .dw-source-image {
   display: flex; flex-direction: column; width: 100%; position: relative;
   background: transparent !important; padding: 0 0 6px; border: 0 !important; align-items: start; opacity: 1 !important;
@@ -136,8 +137,8 @@
 .dw-source .dw-row button {grid-column: 2; align-self: stretch;}
 .dw-source .dw-row :is(button,select) {padding-inline: 4px; font-size: 12px;}
 .dw-add-shot select {flex: 1;}
-.dw-check {position: absolute; top: 5px; right: 5px; display: grid; place-items: center; border-radius: 50%; background: var(--dw-mint); width: 24px; height: 24px; color: #10312c; font-weight: 650;}
-.dw-dialog {width: min(720px,88vw); max-height: 82vh; padding: 20px; margin: auto; background: var(--dw-panel); color: #e0edef; border-radius: 16px; border: 1px solid #46575d;}
+.dw-check {position: absolute; top: 5px; right: 5px; display: grid; place-items: center; border-radius: 50%; background: var(--dw-mint); width: 24px; height: 24px; color: var(--studio-on-accent); font-weight: 650;}
+.dw-dialog {width: min(720px,88vw); max-height: 82vh; padding: 20px; margin: auto; background: var(--dw-panel); color: var(--studio-ink); border-radius: 16px; border: 1px solid var(--studio-border);}
 .dw-dialog[open] {display: flex; flex-direction: column; gap: 15px;}
 .dw-dialog::backdrop {background: #050a0ec9;}
 .dw-dialog > .dw-row {justify-content: space-between;}
@@ -158,8 +159,8 @@
   overflow: auto;
   flex: 1 1 320px;
   display: flex;
-  background-color: #0d1114;
-  background-image: radial-gradient(#2a3438 1px,transparent 1px);
+  background-color: var(--studio-bg);
+  background-image: radial-gradient(var(--studio-dots) 1px,transparent 1px);
   background-size: 14px 14px;
   min-height: 208px;
   border-radius: 10px;
@@ -171,10 +172,12 @@
   position: relative;
   min-width: 0;
   aspect-ratio: 3/2;
+  background: #f7f4ed;
+  border-radius: 6px;
 }
 .dw-paper canvas {
   width: 100%; height: auto; display: block;
-  touch-action: none; cursor: crosshair; border-radius: 6px; background: #f7f4ed;
+  touch-action: none; cursor: crosshair; border-radius: inherit;
 }
 .dw-paper canvas[data-tool="moon"] {cursor: move;}
 .dw-paper canvas[data-locked=true] {cursor: default; touch-action: auto;}
@@ -192,15 +195,15 @@
 .dw-strip {position: relative; display: flex; overflow-x: auto; gap: 7px; padding: 3px;}
 .dw-strip button {flex: none; text-align: left; padding: 5px 8px; gap: 9px;}
 .dw-strip canvas {width: 56px; border-radius: 4px; background: #16242a;}
-.dw-strip small {display: block; font-size: 11px; color: var(--dw-muted);}
+.dw-strip small {display: block; font-size: 12px; color: var(--dw-muted);}
 .dw-title {font-size: 14px; font-weight: 620;}
-.dw-warning {color: #ffd09a; font-size: 12px;}
+.dw-warning {color: var(--studio-warning); font-size: 12px;}
 .dw-approved-image {width: 100%; object-fit: contain; max-height: 180px; background: #0b1013; border-radius: 8px;}
 .dw-shot-list {display: grid; gap: 6px;}
-.dw-shot-list h4 {color: #d4dfe0; font-size: 13px;}
+.dw-shot-list h4 {color: var(--studio-label); font-size: 13px;}
 .dw-shot-list button[data-shot-target] {flex: 1; justify-content: start;}
 .dw-shot-list button[data-linked=true] {opacity: .95;}
-.dw-shot-list small {white-space: nowrap; font-size: 11px;}
+.dw-shot-list small {white-space: nowrap; font-size: 12px;}
 @container board (max-width: 595px) {
   .dw-tools button span {display: none;}
   .dw-tools button {padding-inline: 6px;}
@@ -213,6 +216,8 @@
   .dw-center {order: -1; flex: 1 0 100%; min-height: 550px;}
   .dw-left,.dw-right {flex: 1 0 min(100%,254px); overflow: visible;}
   .dw-viewport {height: clamp(200px,54vw,420px);}
+  .draft-workshop:is([data-focus=review],[data-focus=assistant]) .dw-center {min-height:0;overflow:visible}
+  .draft-workshop:is([data-focus=review],[data-focus=assistant]) .dw-viewport {flex:0 0 clamp(208px,58vw,420px)}
 }
 @container (max-width: 540px) {
   .dw-head {gap: 5px; padding: 7px;}
@@ -227,6 +232,7 @@
   .dw-head .dw-status {order: 1;}
   .dw-center {padding: 8px;}
   .dw-tools {flex-wrap: wrap;}
+  .dw-identity select {max-width:27%}
   .dw-zoom {margin: 0;}
   .dw-layout {flex-wrap: wrap;}
   .dw-layout span {display: none;}
@@ -249,7 +255,104 @@
  .dw-head .dw-spacer span{display:none}
  .dw-head .workshop-views button{padding-inline:7px}
 }
-@container (min-width:541px) and (max-width:1150px){
+@container (min-width:601px) and (max-width:1150px){
  .dw-head .workshop-views button:not([aria-pressed=true]) span{display:none}
  .dw-head .workshop-views button:not([aria-pressed=true]) svg{display:block}
+}
+
+/* Keep the editors mounted so switching steps retains unfinished input. */
+.dw-steps {display:flex; gap:4px; margin-inline:auto; flex-wrap:wrap}
+.dw-steps button {border-color:transparent; background:transparent; color:var(--dw-muted); border-radius:20px}
+.dw-steps button span {font-size:12px; opacity:.8}
+.dw-steps button[aria-current] {background:var(--dw-accent); color:var(--dw-mint)}
+.draft-workshop[data-focus]:not([data-focus=all]) :is([data-panel],.dw-status.is-draft,.dw-tools button span),
+.draft-workshop[data-focus]:not([data-focus=all])[data-single=true] .dw-versions,
+.draft-workshop[data-focus=idea] :is(.dw-right,.dw-tools,.dw-layout,.dw-identity,.dw-versions),
+.draft-workshop[data-focus=sketch] :is(.dw-left,.dw-right),
+.draft-workshop[data-focus=review] :is(.dw-left,.dw-tools,.dw-layout),
+.draft-workshop[data-focus=assistant] :is(.dw-left,.dw-layout) {display:none}
+.draft-workshop[data-focus=idea] .dw-left {flex-basis:clamp(300px,34%,440px); padding:24px}
+.draft-workshop[data-focus=idea][data-empty=true] .dw-center {display:none}
+.draft-workshop[data-focus=idea][data-empty=true] .dw-left {
+  flex:0 1 560px; margin:auto; max-height:100%; border:0; background:transparent
+}
+.dw-idea textarea {resize:vertical}
+.draft-workshop[data-focus=idea] .dw-idea {font-size:18px; color:inherit; gap:14px}
+.draft-workshop[data-focus=idea] .dw-idea textarea {font-size:15px; padding:16px}
+.draft-workshop[data-focus=idea] .dw-section {gap:14px}
+.draft-workshop[data-focus=idea] .dw-section > .dw-primary {min-height:40px}
+@container (max-width: 760px) {
+  .dw-steps {order:5; justify-content:center; width:100%}
+  .draft-workshop[data-focus=idea] .dw-left {order:-2;flex:1 0 100%;padding:14px}
+  .draft-workshop[data-focus=idea][data-empty=true] .dw-left {max-height:none}
+}
+.dw-inputs {display:flex; gap:8px; flex-wrap:wrap; min-width:0}
+.dw-inputs > * {flex:1 1 auto; min-width:0}
+.dw-inputs > .wr-list {flex-basis:100%}
+.draft-workshop[data-focus]:not([data-focus=all]) .dw-head select {width:clamp(106px,12%,190px)}
+.draft-workshop[data-focus]:not([data-focus=all]) [data-testid=add-design] span {display:none}
+.draft-workshop[data-focus=idea][data-empty=true] .dw-left > .dw-section > .dw-heading {display:none}
+.draft-workshop[data-focus=idea][data-empty=true] .dw-instruction {background:none; border:0; padding:0}
+.draft-workshop[data-focus=idea][data-empty=true] .dw-instruction button {border:0; background:none; margin:auto; color:var(--dw-muted)}
+.draft-workshop[data-focus=idea][data-empty=true] .dw-inputs button {background:transparent}
+@container (max-width: 980px) {
+  .dw-steps {order:5; justify-content:center; width:100%}
+}
+
+/* Use the same unboxed tool row across Workshop views. */
+.draft-workshop .dw-head button:not([aria-pressed=true],[aria-expanded=true],[aria-current],.dw-primary):not(:hover),
+.draft-workshop .dw-tools button:not([aria-pressed=true]):not(:hover) {
+  border-color:transparent;background:transparent;color:var(--dw-muted);
+}
+.draft-workshop .dw-head .workshop-views button {font-size:13px;line-height:1.4}
+.draft-workshop .dw-head button[aria-current=step] {color:var(--dw-mint);background:var(--dw-accent);border-color:transparent}
+.draft-workshop .dw-head .dw-steps button {border-radius:18px;padding-inline:12px}
+.dw-steps {border-left:1px solid var(--dw-line);padding-left:10px}
+.dw-steps button span {font-variant-numeric:tabular-nums;font-weight:650}
+.draft-workshop[data-focus=idea][data-start=true] .dw-section {
+  display:grid;grid-template-columns:repeat(4,auto) minmax(0,1fr);
+  align-items:center;gap:8px;padding:2px;
+}
+.draft-workshop[data-focus=idea][data-start=true] .dw-idea {
+  grid-column:1/-1;gap:18px;margin-bottom:4px;line-height:1.45;
+  font-size:19px;font-weight:600;text-align:center;
+}
+.draft-workshop[data-focus=idea][data-start=true] .dw-idea textarea {
+  font-size:15px;line-height:1.55;font-weight:420;padding:16px 18px;
+  border-radius:14px;min-height:124px;box-shadow:0 3px 12px #00000006;
+}
+.draft-workshop[data-focus=idea][data-start=true] .dw-next {
+  grid-column:5;grid-row:2;justify-self:end;padding-inline:18px;
+}
+.draft-workshop[data-focus=idea][data-start=true] :is(.dw-actions,.dw-inputs) {display:contents}
+.draft-workshop[data-focus=idea][data-start=true] :is(.dw-actions,.dw-inputs) > button {width:40px;height:40px;padding:0;border-radius:10px}
+.draft-workshop[data-focus=idea][data-start=true] :is(.dw-actions,.dw-inputs) > button:hover {background:var(--studio-hover)}
+.draft-workshop[data-focus=idea][data-start=true] :is(.dw-actions,.dw-inputs) > button span {display:none}
+.draft-workshop[data-focus=idea][data-start=true] :is(.dw-instruction,.wr-list) {grid-column:1/-1;order:1}
+.dw-sources:empty {display:none}
+.draft-workshop .dw-idea textarea::placeholder {color:var(--studio-muted);opacity:.9}
+@container (max-width:1150px) {
+  .dw-steps {border:0;padding:0}
+  .draft-workshop .dw-head .dw-steps button {padding-inline:8px}
+}
+@container (max-width:420px) {
+  .draft-workshop[data-focus=idea][data-start=true] .dw-section {grid-template-columns:repeat(4,1fr)}
+  .draft-workshop[data-focus=idea][data-start=true] .dw-next {grid-row:3;grid-column:1/-1;justify-self:stretch}
+  .draft-workshop[data-focus=idea][data-start=true] :is(.dw-actions,.dw-inputs) > button {width:100%;height:44px}
+}
+@container (max-width:600px) {
+  .draft-workshop .dw-head .workshop-views {
+    flex:1 0 100%;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:0;
+  }
+  .draft-workshop .dw-head .workshop-views button {min-width:0;padding:4px 2px;white-space:normal;line-height:1.35}
+  .draft-workshop .dw-head .workshop-views button svg {display:none}
+  .draft-workshop[data-focus] .dw-head select {min-width:96px;flex:1}
+  .draft-workshop[data-focus] .dw-head [data-testid=add-design] span {display:none}
+  .draft-workshop .dw-head {gap:4px}
+  .draft-workshop .dw-head .dw-spacer {display:none}
+  .draft-workshop .dw-head .dw-agent-button {font-size:0;gap:0;padding:6px}
+  .draft-workshop .dw-head .dw-agent-button span {font-size:12px}
+}
+@container (max-width:360px) {
+  .draft-workshop .dw-head .workshop-views button {font-size:12px}
 }

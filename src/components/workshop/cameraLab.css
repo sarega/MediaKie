@@ -8,7 +8,7 @@
   font-size: 12px;
   white-space: nowrap;
 }
-.workshop-views button[aria-pressed=false] {background: transparent; color: #b8c4ce;}
+.workshop-views button[aria-pressed=false] {background: transparent; color: var(--studio-muted);}
 @container camera (min-width: 851px) and (max-width: 1020px) {
   .workshop-views svg {display: none;}
 }
@@ -17,13 +17,13 @@
   .workshop-views button[aria-pressed=false] span {display: none;}
 }
 .camera-lab {
-  --ink: #eff2f5;
-  --sub: #aab5c2;
-  --edge: #323942;
-  --panel: #1a1d23;
-  --inset: #11141a;
-  --mint: #8de9c7;
-  --gold: #ffcf87;
+  --ink: var(--studio-ink);
+  --sub: var(--studio-muted);
+  --edge: var(--studio-border);
+  --panel: var(--studio-panel);
+  --inset: var(--studio-input);
+  --mint: var(--studio-accent);
+  --gold: var(--studio-warning);
   container: camera / inline-size;
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr);
@@ -32,9 +32,8 @@
   min-height: 0;
   overflow: auto;
   position: relative;
-  background: #101216;
+  background: var(--studio-bg);
   color: var(--ink);
-  color-scheme: dark;
   font-size: 13px;
   line-height: 1.45;
 }
@@ -48,22 +47,22 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  background: #252932;
-  border: 1px solid #383e49;
+  background: var(--studio-control);
+  border: 1px solid var(--studio-border);
   border-radius: 8px;
   min-height: 33px;
   padding: 6px 10px;
   cursor: pointer;
 }
 .camera-lab button:enabled:hover {
-  background: #343e49;
-  border-color: #576171;
+  background: var(--studio-hover);
+  border-color: var(--studio-outline);
 }
 .camera-lab button[aria-pressed='true'],
 .camera-lab .add-shot {
   color: var(--mint);
-  background: #1c3932;
-  border-color: #417765;
+  background: var(--studio-selected);
+  border-color: var(--studio-selected-line);
 }
 .camera-lab button:disabled {
   opacity: 0.42;
@@ -74,13 +73,13 @@
   outline-offset: 2px;
 }
 .camera-lab button.primary {
-  color: #102922;
+  color: var(--studio-on-accent);
   background: var(--mint);
   border-color: transparent;
   font-weight: 650;
 }
 .camera-lab button.primary:hover:enabled {
-  background: #b9f4de;
+  background: var(--studio-accent-hover);
 }
 .camera-lab .ic {
   flex: none;
@@ -128,7 +127,7 @@
 }
 .camera-lab :is(.lab-head, nav) {
   padding: 8px 16px;
-  background: #171a20;
+  background: var(--studio-panel);
   border-bottom: 1px solid var(--edge);
   flex-wrap: wrap;
 }
@@ -159,7 +158,7 @@
   flex: 1;
 }
 .camera-lab :is(select, input:not([type='range'])) {
-  border: 1px solid #3c444f;
+  border: 1px solid var(--studio-border);
   border-radius: 7px;
   background: var(--inset);
   padding: 6px 8px;
@@ -178,12 +177,12 @@
 .camera-lab :is(nav, .strip, .transport) button {
   border-color: transparent;
   background: transparent;
-  color: #bfcbda;
+  color: var(--studio-label);
 }
 .camera-lab nav button[aria-pressed='true'] {
   color: var(--mint);
-  background: #203731;
-  border-color: #324a43;
+  background: var(--studio-selected);
+  border-color: var(--studio-selected-line);
 }
 .camera-lab nav small {
   font-variant-numeric: tabular-nums;
@@ -238,6 +237,7 @@
   min-height: 0;
   overflow: hidden;
   background: #07090c;
+  color: #eff2f5;
 }
 .camera-lab .viewport canvas {
   display: block;
@@ -268,7 +268,7 @@
 }
 .camera-lab .transport code {
   font-size: 12px;
-  color: #c5cbd5;
+  color: var(--studio-label);
   padding: 0 4px;
   white-space: nowrap;
 }
@@ -294,7 +294,7 @@
 .camera-lab .scrub::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 4px;
-  background: linear-gradient(to right, var(--mint) var(--end), #3b4552 var(--end));
+  background: linear-gradient(to right, var(--mint) var(--end), var(--studio-border) var(--end));
 }
 .camera-lab .scrub::-webkit-slider-thumb {
   appearance: none;
@@ -322,7 +322,7 @@
 .camera-lab .key-state {
   position: sticky;
   top: 58px;
-  background: #232832;
+  background: var(--studio-control);
   border-radius: 6px;
   padding: 5px 8px;
   min-height: 30px;
@@ -334,7 +334,7 @@
 }
 .camera-lab .lab-time {
   padding: 6px 12px 4px;
-  background: #161a21;
+  background: var(--studio-bg);
   border-top: 1px solid var(--edge);
   min-width: 0;
   container: keytime / inline-size;
@@ -359,7 +359,7 @@
 }
 .camera-lab .time-tools .key-insert {
   color: var(--gold);
-  background: #362c20;
+  background: var(--studio-warning-bg);
   border-color: #72583c;
 }
 .camera-lab .time-tools .time-readout {
@@ -389,8 +389,8 @@
 }
 .camera-lab .time-tools button[aria-expanded='true'] {
   color: var(--mint);
-  border-color: #518876;
-  background: #18362f;
+  border-color: var(--studio-selected-line);
+  background: var(--studio-selected);
 }
 .camera-lab .graph-tools {
   display: flex;
@@ -421,7 +421,7 @@
   margin: 0 15px 3px;
   min-height: 0;
   border-radius: 4px;
-  background: #0e1319;
+  background: var(--studio-bg);
   box-shadow: 0 0 0 1px var(--edge);
   touch-action: none;
   cursor: crosshair;
@@ -507,7 +507,7 @@
 .camera-lab .time-rail small {
   position: absolute;
   top: 26px;
-  color: #a4aebd;
+  color: var(--studio-muted);
   font:
     10px ui-monospace,
     monospace;
@@ -632,7 +632,7 @@
   overflow-x: auto;
   padding: 2px;
   scrollbar-width: thin;
-  scrollbar-color: #414c5c transparent;
+  scrollbar-color: var(--studio-outline) transparent;
 }
 .camera-lab .card {
   display: flex;
@@ -644,7 +644,7 @@
   border-radius: 9px;
   overflow: hidden;
   padding: 0;
-  background: #232730;
+  background: var(--studio-control);
   text-align: left;
   cursor: grab;
 }
@@ -655,8 +655,8 @@
   flex: 0 0 clamp(132px, 19%, 190px);
   flex-direction: column;
   gap: 4px;
-  border: 1px dashed #516760;
-  background: #182321;
+  border: 1px dashed var(--studio-selected-line);
+  background: var(--studio-selected);
   color: var(--mint);
 }
 .camera-lab .lab-examples {
@@ -678,7 +678,7 @@
 }
 .camera-lab .card[aria-pressed='true'] {
   border-color: var(--mint);
-  background: #20352f;
+  background: var(--studio-selected);
   box-shadow: 0 0 0 1px var(--mint);
 }
 .camera-lab .thumbnail {
@@ -708,7 +708,7 @@
 }
 .camera-lab .card[aria-pressed='true'] em {
   background: var(--mint);
-  color: #132522;
+  color: var(--studio-on-accent);
 }
 .camera-lab .card span {
   padding: 6px 9px 1px;
@@ -736,7 +736,7 @@
   scroll-padding: 70px 0 16px;
   padding: 0 15px 16px;
   scrollbar-width: thin;
-  scrollbar-color: #414c5c transparent;
+  scrollbar-color: var(--studio-outline) transparent;
 }
 .camera-lab aside > * {
   flex: none;
@@ -761,13 +761,13 @@
   padding: 3px 6px;
   border: 1px solid #614733;
   color: var(--gold);
-  background: #302619;
+  background: var(--studio-warning-bg);
   font-weight: 550;
 }
 .camera-lab .rev {
   color: var(--mint);
-  border-color: #385b52;
-  background: #152b26;
+  border-color: var(--studio-selected-line);
+  background: var(--studio-selected);
 }
 .camera-lab .rule {
   height: 1px;
@@ -885,7 +885,7 @@
   touch-action: none;
   border-radius: 10px;
   background: #0e171c;
-  border: 1px solid #394650;
+  border: 1px solid var(--studio-border);
   width: 100%;
 }
 .camera-lab .floor text {
@@ -916,10 +916,10 @@
   margin: auto;
   padding: 20px;
   color: var(--ink);
-  background: #1c2027;
-  border: 1px solid #3c4553;
+  background: var(--studio-panel);
+  border: 1px solid var(--studio-border);
   border-radius: 16px;
-  box-shadow: 0 24px 72px #0008;
+  box-shadow: var(--studio-shadow);
 }
 .camera-lab .lab-modal::backdrop {
   background: #06090daa;
@@ -930,7 +930,7 @@
   margin: 13px 0;
   line-height: 1.65;
   font-size: 14px;
-  color: #c3ced9;
+  color: var(--studio-label);
 }
 .camera-lab .lab-modal pre {
   font-size: 11px;
@@ -970,8 +970,8 @@
   left: 50%;
   transform: translateX(-50%);
   color: white;
-  background: #243830;
-  border: 1px solid #4c826a;
+  background: var(--studio-selected);
+  border: 1px solid var(--studio-selected-line);
   box-shadow: 0 8px 22px #0008;
   padding: 10px 18px;
   border-radius: 9px;
@@ -1122,7 +1122,7 @@
 .camera-lab .kit-filter > * {min-width:0; flex:1;}
 .camera-lab .kit-filter select {max-width:43%;}
 .camera-lab .kit-library input,.camera-lab .kit-detail input:not([type=range]) {
-  border-radius:7px; border:1px solid var(--edge); background:#192029; color:var(--ink);
+  border-radius:7px; border:1px solid var(--edge); background:var(--studio-control); color:var(--ink);
   width:100%; min-width:0; min-height:34px; padding:5px 7px;
 }
 .camera-lab .kit-detail .kit-filter input[type=color] {flex:0 0 43px; padding:3px; cursor:pointer;}
@@ -1133,10 +1133,10 @@
 .camera-lab .kit-list > div {display:flex; align-items:center; gap:1px; min-width:0;}
 .camera-lab .kit-list button[data-preset] {
   min-width:0; flex:1; font-size:12px; padding:6px 2px; min-height:54px;
-  gap:3px; flex-direction:column; cursor:grab; color:#dbe3ec;
+  gap:3px; flex-direction:column; cursor:grab; color:var(--studio-label);
 }
 .camera-lab .kit-list button[data-preset] span {display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%;}
-.camera-lab .kit-list .kit-remove {padding:3px; min-width:29px; color:#ffb4a6;}
+.camera-lab .kit-list .kit-remove {padding:3px; min-width:29px; color:var(--studio-danger);}
 .camera-lab .kit-detail button {white-space:normal; overflow-wrap:anywhere; padding-inline:6px;}
 .camera-lab .kit-detail button[role=switch] {padding:2px; background:transparent; border:0; min-height:39px;}
 .camera-lab .floor .handle:focus-visible rect {stroke:#fff; stroke-width:3;}
@@ -1146,7 +1146,7 @@
 }
 
 .camera-lab .lab-guide {display:grid; gap:7px; min-width:0;}
-.camera-lab .lab-guide .guide-warn {background:#3d2e20; padding:10px; border-radius:8px; color:#ffda91;}
+.camera-lab .lab-guide .guide-warn {background:var(--studio-warning-bg); padding:10px; border-radius:8px; color:var(--studio-warning);}
 .camera-lab .lab-guide p {margin:6px 0; font-size:13px;}
 .camera-lab .guide-pair {display:grid; grid-template-columns:1fr 1fr; gap:9px;}
 .camera-lab .guide-pair :is(img,video) {background:black; border-radius:6px; width:100%; aspect-ratio:16/9; object-fit:contain;}
@@ -1154,7 +1154,7 @@
 .camera-lab .guide-update select {width:100%; text-overflow:ellipsis;}
 .camera-lab .guide-update summary {cursor:pointer; color:var(--mint);}
 .camera-lab .guide-update .guide-warn button {display:flex; width:100%; margin-top:8px;}
-.camera-lab .guide-update .guide-warn input {margin-left:8px; background:#0f1419; width:80px;}
+.camera-lab .guide-update .guide-warn input {margin-left:8px; background:var(--studio-input); width:80px;}
 .camera-lab .lab-guide button[role=switch] {flex:none; margin:0; border:0; background:none; padding:4px;}
 .camera-lab .lab-guide .export {white-space:normal;}
 
@@ -1175,9 +1175,9 @@
 }
 .camera-lab nav .lab-panels button[aria-expanded=true] {
   color: var(--mint);
-  background: #1c302e;
+  background: var(--studio-selected);
 }
-.camera-lab nav .lab-panels button:hover { background: #33404b; }
+.camera-lab nav .lab-panels button:hover { background: var(--studio-hover); }
 @container camera (max-width: 950px) {
   .camera-lab .lab-panels span { display: none; }
 }
@@ -1261,3 +1261,10 @@
   .camera-lab .board .bar h2 { display: none; }
   .camera-lab .board .bar { gap: 3px; }
 }
+.camera-lab .lab-head button.ic:not(:hover),
+.camera-lab .lab-head .workshop-views button[aria-pressed=false]:not(:hover) {
+  background:transparent;border-color:transparent;color:var(--sub);
+}
+.camera-lab .lab-head .workshop-views {font-size:13px}
+.camera-lab .lab-head .workshop-views button {min-width:34px}
+.camera-lab .lab-panels span {display:none}

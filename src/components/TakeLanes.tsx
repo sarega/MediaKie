@@ -48,7 +48,7 @@ export function SwipeLane({
   return (
     <button
       type="button"
-      className="relative h-9 w-full touch-none select-none overflow-hidden rounded border border-neutral-700 bg-neutral-950 text-left text-[11px] text-white hover:border-teal-300 disabled:opacity-60"
+      className="relative h-9 w-full touch-none select-none overflow-hidden rounded border border-neutral-700 bg-neutral-950 text-left text-[11px] text-neutral-100 hover:border-teal-300 disabled:opacity-60"
       data-take-lane=""
       data-testid={(trim ? 'take-lane-' : 'take-track-') + (index + 1)}
       aria-label={ui('Use Take') + ' ' + (index + 1)}

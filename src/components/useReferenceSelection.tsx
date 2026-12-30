@@ -178,12 +178,12 @@ export function useReferenceSelection(props: Props) {
   const selectionCount = headers.size ? headers.size + ' ' + (headers.size === 1 ? ui('track') : ui('tracks')) : ui('{0} selected',ids.size);
   const tools = <div role="group" aria-label={ui('Reference selection')} data-testid="reference-actions"
     className="studio-scroll flex h-9 min-w-0 items-center gap-1.5 overflow-x-auto whitespace-nowrap text-neutral-200 sm:flex-1 [&>*]:shrink-0">
-    {error && <button type="button" className="max-w-xs truncate rounded bg-amber-950 px-2 py-1.5 text-xs text-amber-200" title={error}
+    {error && <button type="button" className="max-w-xs truncate rounded bg-amber-500/15 px-2 py-1.5 text-xs text-amber-200" title={error}
       onClick={() => report('')}><span role="alert">{ui(error)}</span> ×</button>}
     {focused && <button type="button" className={button + ' border-violet-500 text-violet-200'} onClick={clearShot}
       title={ui('Include all reference bundles in the director again')}>{ui('Shooting ·')} {focused.name} ×</button>}
-    <span className="text-[11px] font-medium text-teal-200" aria-live="polite">{selectionCount}</span>
-    <button type="button" data-testid="bundle-references" className={button + ' border-teal-600 bg-teal-950 text-teal-100'}
+    <span data-tip={ui('Shift / ⌘ / Ctrl + click or drag a box')} className="text-[12px] font-medium text-teal-200" aria-live="polite">{selectionCount}</span>
+    <button type="button" data-testid="bundle-references" className={button + ' border-teal-600 bg-teal-500/15 text-teal-100'}
       {...shortcutHint(shortcuts.link, ui('Bundle selected references'))} disabled={!canGroup || locked} onClick={bundle}>
       <Layers size={14}/>{canAdd ? ui('Add to') + ' ' + single.name : related.length > 1 ? ui('Regroup') : ui('Bundle')}</button>
     {canSlice && <button type="button" className={button + ' text-teal-200'} data-testid="bundle-portion"
@@ -203,7 +203,6 @@ export function useReferenceSelection(props: Props) {
       {folded.has(exact.id) ? ui('Expand bundle') : ui('Collapse bundle')}</button>}
     {exact && <button type="button" className={button} disabled={exact.locked} onClick={() => void rename(exact)}>{ui('Rename bundle')}</button>}
     <button type="button" className={button} disabled={!tracks.length} onClick={selectSpan} title={props.marked ? ui('Select all references between In and Out') : ui('Select all references in the purple Shoot range')}>{ui('Select')} {rangeName}</button>
-    {members.size < 2 && <span className="text-[11px] text-neutral-400">{ui('Shift / ⌘ / Ctrl + click or drag a box')}</span>}
   </div>;
   const agentActions = {
     ...(canGroup&&!locked&&{bundle}),

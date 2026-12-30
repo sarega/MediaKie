@@ -34,7 +34,7 @@ export function RevealInFinder({
 }) {
   const localPath = normalizeLocalLibraryUrl(url);
   if (!localPath) return null;
-  const label = /Win/.test(navigator.platform) ? 'Show in Explorer' : 'Reveal in Finder';
+  const label = /Win/.test(navigator.platform) ? ui('Show in Explorer') : ui('Reveal in Finder');
   const reveal = async (event: React.MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
     try {
@@ -56,12 +56,12 @@ export function RevealInFinder({
     <button
       type="button"
       className={className}
-      title={label}
+      data-tip={compact ? '' : undefined}
       aria-label={label}
       onClick={(event) => void reveal(event)}
     >
-      <FolderOpen size={compact ? 12 : 13} className="shrink-0" />
-      {!compact && <span>{label}</span>}
+      <FolderOpen size={compact ? 16 : 14} className="shrink-0" aria-hidden="true" />
+      <span className={compact ? 'sr-only' : undefined}>{label}</span>
     </button>
   );
 }

@@ -67,7 +67,12 @@ try{
 
 // Transfers must target the requested input, including array-valued references.
 const {imageDestination, appendImageValues, lastFrameTime} = await import('../src/models/imageInputs');
+const seed = get('bytedance/seed3d-3-0-image-to-3d');
+assert.equal(imageDestination(seed, '3d')?.param?.key, 'front_image_url');
+assert.equal(imageDestination(seed, '3d')?.workflow, 'image-to-3d');
+assert.equal(imageDestination(get('bytedance/seed3d-3-0-mesh-to-texture'), '3d'), null, 'Do not send a picture to a workflow requiring a mesh');
 const h3 = get('minimax-h3/image-to-video');
+assert.equal(imageDestination(h3, '3d'), null);
 assert.equal(imageDestination(h3, 'first')?.param?.key, 'first_frame_url');
 assert.equal(imageDestination(h3, 'last')?.param?.key, 'last_frame_url');
 assert.equal(imageDestination(h3, 'last')?.workflow, 'frames');

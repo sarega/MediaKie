@@ -134,6 +134,7 @@ import {
   Minimize2,
   Minus,
   Move,
+  AudioLines,
   Music,
   Palette,
   PanelLeft,
@@ -3249,7 +3250,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
   const inspector=selected&&<aside key={selected.id} aria-label={ui('Clip inspector')} className="studio-scroll select-none h-full min-h-0 min-w-0 space-y-2.5 overflow-y-auto rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3">
     <div className="flex items-center justify-between gap-2 border-b border-neutral-800 pb-2">
       <h3 className="truncate text-sm font-semibold text-neutral-100">{activeSelectedSet.size>1?ui('{0} clips selected', activeSelectedSet.size):(preview?.name||ui('Clip details'))}</h3>
-      <button type="button" className="rounded p-1 text-neutral-400 hover:bg-neutral-800 hover:text-white" aria-label={ui('Close clip inspector')} onClick={()=>setInspectorOpen(false)}>×</button>
+      <button type="button" className="rounded p-1 text-neutral-400 hover:bg-neutral-800 hover:text-white" data-tip="" aria-label={ui('Close clip inspector')} onClick={()=>setInspectorOpen(false)}>×</button>
     </div>
     {!shooting&&!libraryPreview&&<div className="flex items-center justify-between text-xs text-neutral-300">
       <span>{ui('Clip enabled')} {shortcuts.toggleClip.length>0&&<kbd className="rounded bg-neutral-800 px-1.5">{shortcutText(shortcuts.toggleClip)}</kbd>}</span>
@@ -3465,7 +3466,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
             </div>
           </>;
         })()}
-        <p className="text-[11px] text-neutral-400">{ui('◇ Add a key, move the playhead and change the value. Right-click ◆ for curves.')}</p>
+        <details className="text-xs text-neutral-400"><summary>{ui('Keyframes')}</summary>{ui('◇ Add a key, move the playhead and change the value. Right-click ◆ for curves.')}</details>
         <button className={button} type="button" disabled={stackLocked} onClick={()=>openKeys({id:selected.id,lane:focusedLane??'scale',time:keyTime(selected)})}>{ui('Keyframe curves…')}</button>
         <GeometryControls clip={selected} time={keyTime(selected)} diamond={diamond} locked={stackLocked} overlay={!!selectedOverlay}
           change={(lane,value)=>{
@@ -3826,7 +3827,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
   const titleInspector=selectedTitle&&<aside aria-label={ui('Clip inspector')} data-testid="title-inspector" className="studio-scroll h-full min-h-0 min-w-0 space-y-2.5 overflow-y-auto rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3">
     <div className="flex items-center justify-between gap-2 border-b border-neutral-800 pb-2">
       <h3 className="flex items-center gap-1.5 truncate text-sm font-semibold text-amber-200"><Type size={14}/>{ui('Title & Lyrics')}</h3>
-      <button type="button" className="rounded p-1 text-neutral-400 hover:bg-neutral-800 hover:text-white" aria-label={ui('Close clip inspector')} onClick={()=>setInspectorOpen(false)}>×</button>
+      <button type="button" className="rounded p-1 text-neutral-400 hover:bg-neutral-800 hover:text-white" data-tip="" aria-label={ui('Close clip inspector')} onClick={()=>setInspectorOpen(false)}>×</button>
     </div>
     <div className="space-y-2.5 rounded-lg border border-neutral-800/80 bg-neutral-950/50 p-2.5">
       <label className="block text-[11px] text-neutral-400">
@@ -4296,7 +4297,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
               return <li key={asset.id} draggable onDragStart={e=>e.dataTransfer.setData('application/x-mediakie-asset',asset.id)} className={`group relative flex min-w-0 flex-col overflow-hidden rounded-lg border bg-neutral-950/90 transition-colors ${isPreviewing?'border-violet-400 ring-1 ring-violet-400/50':'border-neutral-800 hover:border-neutral-600'}`}>
                 <button type="button" aria-label={ui('Preview {0}', asset.name)} className="relative block w-full text-left" onClick={()=>{player.current?.pause();matchTime.current=undefined;setLibraryPreview(asset);setPreviewError('');}}>
                   <MediaThumbnail alt="" url={asset.url} type={asset.kind} duration={asset.metadata.duration} className="aspect-video w-full [&_img]:object-contain [&_video]:object-contain"/>
-                  {inTimeline&&<span data-testid="bin-in-timeline-badge" className="pointer-events-none absolute left-1 top-1 rounded bg-emerald-950/90 px-1 py-0.5 text-[9px] font-medium text-emerald-300 ring-1 ring-emerald-500/40">{ui('In timeline')}</span>}
+                  {inTimeline&&<span data-testid="bin-in-timeline-badge" className="pointer-events-none absolute left-1 top-1 rounded bg-emerald-950/90 px-1 py-0.5 text-[12px] font-medium text-white ring-1 ring-emerald-500/40">{ui('In timeline')}</span>}
                 </button>
                 <p className="line-clamp-2 break-words px-1.5 pt-1.5 text-[11px] text-neutral-200" title={[asset.name,asset.modelName].filter(Boolean).join(' · ')}>{asset.name}</p>
                 {binView==='large'&&<p className="truncate px-1.5 pt-1 text-[11px] capitalize tabular-nums text-neutral-400">{ui(asset.kind)} · {uiDate(asset.createdAt)}</p>}
@@ -4312,7 +4313,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
                 <MediaThumbnail alt="" url={asset.url} type={asset.kind} duration={asset.metadata.duration} className="h-11 w-16 shrink-0 rounded object-cover"/>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-xs font-medium text-neutral-100" title={asset.name}>{asset.name}</p>
-                  <p className="flex items-center gap-1 truncate text-[10px] text-neutral-400" title={filename(asset)}><span>{asset.kind}{asset.metadata.duration?' ' + ui('· {0}s', asset.metadata.duration.toFixed(1)):''}</span>{inTimeline&&<span data-testid="bin-in-timeline-badge" className="rounded bg-emerald-500/15 px-1 text-[9px] text-emerald-300">{ui('In timeline')}</span>}</p>
+                  <p className="flex items-center gap-1 truncate text-[10px] text-neutral-400" title={filename(asset)}><span>{asset.kind}{asset.metadata.duration?' ' + ui('· {0}s', asset.metadata.duration.toFixed(1)):''}</span>{inTimeline&&<span data-testid="bin-in-timeline-badge" className="rounded bg-[var(--studio-selected)] px-1 text-[12px] text-[color:var(--studio-accent)]">{ui('In timeline')}</span>}</p>
                 </div>
               </button>
               <div className="flex shrink-0 items-center gap-1">
@@ -4388,7 +4389,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
           :guideMonitor&&!libraryPreview?<div data-testid="director-monitor-canvas" className="flex h-full min-h-0 w-full flex-col bg-neutral-950">
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-neutral-800 bg-neutral-900/90 px-2.5 py-1 text-[11px]">
             <div role="group" aria-label={ui('Director monitor layout')} className="inline-flex items-center gap-0.5 rounded-md border border-neutral-800 bg-neutral-950 p-0.5">
-              {([['program-refs','Program + Refs'],['split','Split Compare'],['refs','Refs Board']] as const).map(([m,lbl])=><button key={m} type="button" aria-pressed={shootingCanvasMode===m} onClick={()=>setShootingCanvasMode(m)} className={`rounded px-2 py-0.5 text-[10px] font-medium ${shootingCanvasMode===m?'bg-teal-600/30 text-teal-100 ring-1 ring-teal-400/50':'text-neutral-400 hover:text-white'}`}>{ui(lbl)}</button>)}
+              {([['program-refs','Program + Refs'],['split','Split Compare'],['refs','Refs Board']] as const).map(([m,lbl])=><button key={m} type="button" aria-pressed={shootingCanvasMode===m} onClick={()=>setShootingCanvasMode(m)} className={`rounded px-2 py-1 text-[12px] font-medium ${shootingCanvasMode===m?'bg-[var(--studio-selected)] text-[color:var(--studio-accent)] ring-1 ring-[var(--studio-selected-line)]':'text-neutral-400 hover:text-neutral-100'}`}>{ui(lbl)}</button>)}
             </div>
             <div className="flex items-center gap-1.5">
               {shootingCaptureSource&&<>
@@ -4405,9 +4406,9 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
                   timelineAsset.kind==='image'
                     ?<img src={timelineAsset.url} alt={timelineAsset.name} className="h-full w-full object-contain"/>
                     :<video ref={directorVideoRef} key={'dir-'+timelineAsset.url} src={timelineAsset.url} muted={!directorProgramAudible} playsInline preload="auto" onLoadedMetadata={e=>{e.currentTarget.muted=!directorProgramAudible;e.currentTarget.volume=Math.min(1,Math.max(0,timelineFrame.clip.volume??1));e.currentTarget.currentTime=timelineFrame.sourceTime;if(guidePlaying){e.currentTarget.playbackRate=clipSpeed(timelineFrame.clip);void e.currentTarget.play().catch(()=>{});}}} className="h-full w-full object-contain"/>
-                ):<div className="p-4 text-center text-xs text-neutral-500">{ui('No V1 shot at')} {timelineTimecode(playhead,sequence.fps)} {ui('· Ready to shoot')}</div>}
+                ):<div className="p-4 text-center text-xs text-slate-300">{ui('No V1 shot at')} {timelineTimecode(playhead,sequence.fps)} {ui('· Ready to shoot')}</div>}
                 <div className="absolute left-2 top-2 flex items-center gap-1.5">
-                  <span title={timelineAsset?.name||ui('Gap')} className="pointer-events-none max-w-[200px] truncate rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-violet-200">{ui('Program ·')} {timelineAsset?.name||ui('Gap')}</span>
+                  <span title={timelineAsset?.name||ui('Gap')} className="pointer-events-none max-w-[200px] truncate rounded bg-black/60 px-1.5 py-0.5 text-xs font-medium text-white">{ui('Program ·')} {timelineAsset?.name||ui('Gap')}</span>
                   {timelineAsset?.kind==='video'&&<button type="button" onClick={()=>setDirectorProgramMuted(m=>!m)} aria-label={directorProgramMuted?ui('Unmute Program audio'):ui('Mute Program audio')} title={directorProgramMuted?ui('Unmute Program audio'):ui('Mute Program audio')} className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium transition ${directorProgramMuted?'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/50':'bg-black/60 text-neutral-200 hover:bg-neutral-800'}`}>{directorProgramMuted?<><VolumeX size={11}/>{ui('Muted')}</>:<><Volume2 size={11}/>{ui('Audio')}</>}</button>}
                 </div>
               </div>
@@ -4619,7 +4620,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
                 </div>
               </div>}
               {!canvasEditMode&&panTargetClip&&!panTargetClip.locked&&<button type="button" data-canvas-ui="1" aria-label={ui('Edit on canvas')} onClick={()=>{select(panTargetClip.id);setCanvasEditMode(true);}} className="absolute right-2 top-2 z-20 inline-flex items-center gap-1 rounded-md border border-neutral-700/80 bg-black/75 px-2 py-1 text-[11px] font-medium text-neutral-200 backdrop-blur-sm hover:border-violet-400 hover:text-white"><Move size={11}/>{ui('Transform')}</button>}
-              <div className="pointer-events-none absolute bottom-2 left-2 z-20 rounded-md bg-black/75 px-2.5 py-1 text-[11px] text-neutral-300 backdrop-blur-sm">{preparing?ui('Background preview · {0}%', previewJob?.progress||0):ui('Timeline · {0} / {1} s · {2}{3}', playhead.toFixed(2), duration.toFixed(2), overlayAsset?.name||baseAsset?.name, bypassColorPreview?' · Original (Before)':'')}</div>
+              <div className="pointer-events-none absolute bottom-2 left-2 z-20 rounded-md bg-black/75 px-2.5 py-1 text-[12px] text-slate-200 backdrop-blur-sm">{preparing?ui('Background preview · {0}%', previewJob?.progress||0):ui('Timeline · {0} / {1} s · {2}{3}', playhead.toFixed(2), duration.toFixed(2), overlayAsset?.name||baseAsset?.name, bypassColorPreview?' · Original (Before)':'')}</div>
               {playbackPreviewMode==='animatic'&&(()=>{
                 const gf=resolveHybridPlaybackFrame({sequence,plan,assets,timeSec:playhead,mode:'animatic'});
                 if(gf.source!=='shooting-guide'||!gf.assetUrl)return null;
@@ -4635,7 +4636,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
             const hybridGuide=playbackPreviewMode!=='editing'?resolveHybridPlaybackFrame({sequence,plan,assets,timeSec:playhead,mode:playbackPreviewMode}):null;
             const hybridAudio=playbackPreviewMode!=='editing'?resolveHybridGuideAudioBus({plan,assets,timeSec:playhead,mode:playbackPreviewMode,guideAudioMuted}):[];
             if(activeGap){
-              return <div className="relative flex h-full min-h-0 w-full flex-col items-center justify-center gap-2.5 overflow-hidden bg-black p-6 text-center text-neutral-300" data-testid="timeline-gap-canvas">
+              return <div className="relative flex h-full min-h-0 w-full flex-col items-center justify-center gap-2.5 overflow-hidden bg-black p-6 text-center text-slate-200" data-testid="timeline-gap-canvas">
                 {hybridGuide?.source==='shooting-guide'&&hybridGuide.assetUrl&&<>
                   {hybridGuide.assetKind==='video'?<TimedGuideVideo src={hybridGuide.assetUrl} time={hybridGuide.sourceTimeSec} playing={isPlayingTimeline} fps={sequence.fps} className="pointer-events-none absolute inset-0 h-full w-full object-contain opacity-85"/>:<img src={hybridGuide.assetUrl} alt={hybridGuide.label||ui('Hybrid guide')} className="pointer-events-none absolute inset-0 h-full w-full object-contain opacity-85"/>}
                   <span data-testid="hybrid-guide-badge" className="absolute left-2 top-2 z-20 rounded-md border border-teal-400/50 bg-teal-950/85 px-2 py-0.5 text-[11px] font-medium text-teal-200">{playbackPreviewMode==='animatic'?ui('Animatic'):ui('Hybrid')} {ui('Guide ·')} {hybridGuide.label} {ui('(excluded from export)')}{hybridAudio.length?` · 🔊 ${hybridAudio[0].label}`:''}</span>
@@ -4652,14 +4653,13 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
               </div>;
             }
             if(sequence.audio.length>0){
-              return <div className="relative flex h-full min-h-0 w-full flex-col items-center justify-center gap-2 bg-black p-6 text-center text-neutral-400" data-testid="timeline-audio-canvas">
+              return <div className="relative flex h-full min-h-0 w-full flex-col items-center justify-center gap-2 bg-black p-6 text-center text-slate-300" data-testid="timeline-audio-canvas">
                 <Volume2 className="h-8 w-8 text-blue-400/70"/>
-                <p className="text-xs font-medium text-neutral-300">{ui('Audio timeline ·')} {playhead.toFixed(2)} / {duration.toFixed(2)} {ui('s')}</p>
-                <p className="text-[11px] text-neutral-500">{ui('Add video or image clips on V1 at this time, or preview the audio mix directly.')}</p>
-                <div className="pointer-events-none absolute bottom-2 left-2 rounded-md bg-black/75 px-2.5 py-1 text-[11px] text-neutral-300 backdrop-blur-sm">{preparing?ui('Background preview · {0}%', previewJob?.progress||0):sequence.audio.length===1?ui('Audio-only segment · {0} audio clip',1):ui('Audio-only segment · {0} audio clips',sequence.audio.length)}</div>
+                <p className="text-xs font-medium text-slate-200">{ui('Audio timeline ·')} {playhead.toFixed(2)} / {duration.toFixed(2)} {ui('s')}</p>
+                <div className="pointer-events-none absolute bottom-2 left-2 rounded-md bg-black/75 px-2.5 py-1 text-[12px] text-slate-200 backdrop-blur-sm">{preparing?ui('Background preview · {0}%', previewJob?.progress||0):sequence.audio.length===1?ui('Audio-only segment · {0} audio clip',1):ui('Audio-only segment · {0} audio clips',sequence.audio.length)}</div>
               </div>;
             }
-            return <div className="flex flex-col items-center gap-2 p-6 text-center text-neutral-500"><Film className="h-8 w-8 text-neutral-600"/><p className="text-xs">{ui('Add clips from the Library to start editing.')}</p></div>;
+            return <div className="flex flex-col items-center gap-2 p-6 text-center text-slate-300"><Film className="h-7 w-7 text-slate-400"/><p className="text-xs">{ui('Add clips from Library')}</p></div>;
           })()
         :preview && selected ? (
           preview.kind==='image' ? <img className="h-full min-h-0 w-full object-contain" src={preview.url} alt={preview.name}/>
@@ -4824,9 +4824,9 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
           <div data-testid="empty-inspector" className="flex h-full min-h-0 flex-col rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3">
             <div className="flex items-center justify-between text-sm font-semibold text-neutral-200">
               {ui('Details')}
-              <button type="button" className="h-7 w-7 rounded text-neutral-400 hover:bg-neutral-800 hover:text-white" aria-label={ui('Close clip inspector')} onClick={()=>setInspectorOpen(false)}>×</button>
+              <button type="button" className="h-7 w-7 rounded text-neutral-400 hover:bg-neutral-800 hover:text-white" data-tip="" aria-label={ui('Close clip inspector')} onClick={()=>setInspectorOpen(false)}>×</button>
             </div>
-            <p className="m-auto max-w-48 text-center text-xs leading-5 text-neutral-400">{ui('Select a clip on the timeline to edit its properties.')}</p>
+            <p className="m-auto max-w-48 text-center text-xs leading-5 text-neutral-400">{ui('Select a clip')}</p>
           </div>))}
       </div>
     </div>}
@@ -4855,16 +4855,16 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
             {index+1} · {assets.find(a=>a.id===clip.assetId)?.name??clip.id}
           </option>)}
         </select>}
-        <button type="button" data-testid="open-timeline-sound" className={timelineTool+' aria-pressed:bg-teal-800'} aria-pressed={sessionPanel==='sound'}
-          onClick={()=>sessionPanel==='sound'?setSessionPanel(undefined):showSession('sound')}>{ui('Sound Studio')}</button>
+        <button type="button" data-testid="open-timeline-sound" data-tip={ui('Sound Studio')} className={timelineTool+' aria-pressed:bg-teal-800'} aria-pressed={sessionPanel==='sound'}
+          onClick={()=>sessionPanel==='sound'?setSessionPanel(undefined):showSession('sound')}><AudioLines size={16}/><span className="sr-only">{ui('Sound Studio')}</span></button>
         {!shooting&&<>
-          <button type="button" data-testid="open-script" title={ui('Script')} aria-label={ui('Script')} className={timelineTool+' aria-pressed:bg-teal-800'} aria-pressed={sessionPanel==='script'}
+          <button type="button" data-testid="open-script" data-tip="" aria-label={ui('Script')} className={timelineTool+' aria-pressed:bg-teal-800'} aria-pressed={sessionPanel==='script'}
             onClick={()=>sessionPanel==='script'?setSessionPanel(undefined):showSession('script')}><ScrollText size={15}/><span className="hidden 2xl:inline">{ui('Script')}</span></button>
-          <button type="button" data-testid="open-radio" title={ui('Radio Play')} aria-label={ui('Radio Play')} className={timelineTool+' aria-pressed:bg-teal-800'} aria-pressed={sessionPanel==='radio'}
+          <button type="button" data-testid="open-radio" data-tip="" aria-label={ui('Radio Play')} className={timelineTool+' aria-pressed:bg-teal-800'} aria-pressed={sessionPanel==='radio'}
             onClick={()=>sessionPanel==='radio'?setSessionPanel(undefined):showSession('radio')}><Radio size={15}/><span className="hidden 2xl:inline">{ui('Radio Play')}</span></button>
-          <button type="button" data-testid="open-story" title={ui('Story')} aria-label={ui('Story')} className={timelineTool+' aria-pressed:bg-teal-800'} aria-pressed={sessionPanel==='story'}
+          <button type="button" data-testid="open-story" data-tip="" aria-label={ui('Story')} className={timelineTool+' aria-pressed:bg-teal-800'} aria-pressed={sessionPanel==='story'}
             onClick={()=>sessionPanel==='story'?setSessionPanel(undefined):showSession('story')}><Network size={15}/><span className="hidden 2xl:inline">{ui('Story')}</span></button>
-          <button type="button" data-testid="open-delivery" title={ui('Delivery')} aria-label={ui('Delivery')} className={timelineTool+' aria-pressed:bg-teal-800'} aria-pressed={sessionPanel==='delivery'}
+          <button type="button" data-testid="open-delivery" data-tip="" aria-label={ui('Delivery')} className={timelineTool+' aria-pressed:bg-teal-800'} aria-pressed={sessionPanel==='delivery'}
             onClick={()=>sessionPanel==='delivery'?setSessionPanel(undefined):showSession('delivery')}><PackageCheck size={15}/><span className="hidden 2xl:inline">{ui('Delivery')}</span></button>
         </>}
         {plan.tracks.length>0&&<div role="group" aria-label={ui('Preview playback mode')} data-testid="hybrid-mode-switcher" className="inline-flex items-center gap-0.5 rounded-lg border border-neutral-800 bg-neutral-950 p-0.5 text-[11px]">
@@ -4883,7 +4883,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
         <div className="h-4 w-px bg-neutral-800" aria-hidden="true"/>
         <button type="button" className={timelineTool} disabled={shooting?!refs.canSplit:!sequence.clips.length&&!selectedAudio&&!selectedOverlay} aria-label={ui('Split at playhead')} {...shortcutHint(shortcuts.split,ui('Split at playhead'))} onClick={shooting?refs.split:split}><Scissors size={15}/></button>
         <button type="button" data-testid="snap-toggle" aria-label={ui('Toggle timeline snap')} aria-pressed={snapEnabled} title={snapEnabled?ui('Snap ON — playhead & clips snap to markers and edges (click to turn OFF for free spacing)'):ui('Snap OFF — drag freely without snapping')} onClick={()=>setSnapEnabled(v=>!v)} className={`${button} ${snapEnabled?'border-cyan-400/70 bg-cyan-500/20 text-cyan-100':'border-neutral-700 text-neutral-400'}`}>
-          <Magnet size={14}/><span className="hidden text-[10px] sm:inline">{snapEnabled?'ON':'OFF'}</span>
+          <Magnet size={14}/><span className="text-[12px]">{snapEnabled?'ON':'OFF'}</span>
         </button>
         {shooting?<><button className={button} onClick={refs.addTrack}>{ui('+ Reference track')}</button>
           <span className="text-xs text-teal-300">{plan.tracks.length} {ui('tracks ·')} {refs.count} {ui('active')}</span></>:<>
@@ -4913,7 +4913,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
             </div>
             <label className="flex items-center justify-between gap-2 text-[11px] text-neutral-300">
               <span>{ui('Duration (seconds)')}</span>
-              <input type="number" min={1} max={60} step={1} value={gapInsertSec} onChange={e=>setGapInsertSec(Math.max(1,Math.min(60,Math.round(Number(e.target.value)||5))))} className="w-16 rounded border border-neutral-700 bg-neutral-900 px-2 py-1 text-right font-mono text-white"/>
+              <input type="number" min={1} max={60} step={1} value={gapInsertSec} onChange={e=>setGapInsertSec(Math.max(1,Math.min(60,Math.round(Number(e.target.value)||5))))} className="w-16 rounded border border-neutral-700 bg-neutral-900 px-2 py-1 text-right font-mono text-neutral-100"/>
             </label>
             <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-300">
               <span>{ui('Split clips at playhead')}</span>
@@ -4933,7 +4933,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
           </TimelineToolbarPopover>}
         </div>
         <button type="button" className={timelineTool} aria-label={ui('Add title')} title={ui('Add title / lyric at playhead')} onClick={()=>addTitleAt(playhead)}><Type size={15}/></button>
-        <button type="button" data-testid="add-adjustment-btn" className={timelineTool} aria-label={ui('Add adjustment layer')} title={ui('Add Adjustment Layer (color/LUT grade across all clips underneath)')} onClick={()=>addAdjustmentAt(playhead)}><Palette size={15} className="text-teal-300"/></button>
+        <button type="button" data-testid="add-adjustment-btn" className={timelineTool} aria-label={ui('Add adjustment layer')} data-tip={ui('Add Adjustment Layer (color/LUT grade across all clips underneath)')} onClick={()=>addAdjustmentAt(playhead)}><Palette size={15} className="text-teal-300"/></button>
         <button type="button" className={`${button} ${inspectorOpen&&rightPanelMode==='ai-gen'?'border-violet-400 bg-violet-500/20 text-violet-100':''}`} aria-label={ui('AI Generate at Playhead')} title={ui('Generate AI clip at playhead')} onClick={()=>{setInspectorOpen(true);setRightPanelMode(m=>m==='ai-gen'?'inspector':'ai-gen');}}><Sparkles size={15} className="text-violet-300"/><span className="hidden xl:inline">{ui('AI Gen')}</span></button>
         <button type="button" data-testid="open-timeline-agent-btn" className={`${button} ${agentOpen?'border-teal-400 bg-teal-500/20 text-teal-100':''}`} aria-label={ui('AI Timeline Co-Pilot')} {...shortcutHint(shortcuts.timelineAgent,ui('AI Timeline Co-Pilot — plan transitions, LUTs, gaps & audits with 1-Undo preview'))} onClick={()=>setAgentOpen(true)}><Bot size={15} className="text-teal-300"/><span className="hidden xl:inline">{ui('Co-Pilot')}</span></button>
         </>}
@@ -5213,7 +5213,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
               return <div key={'line-'+marker.id} aria-hidden="true" className={`pointer-events-none absolute top-0 bottom-0 z-[12] w-px ${lineColor}`} style={{left:marker.time*zoom}}/>;
             })}
             <div className="relative h-12 border-b border-neutral-800 bg-neutral-950/35" data-testid="title-track">
-              {!(sequence.titles||[]).length&&<button type="button" className="flex h-full items-center px-3 text-[11px] text-neutral-600 hover:text-amber-300" onClick={()=>addTitleAt(playhead)}>{ui('+ Add title or MV lyric at playhead')}</button>}
+              {!(sequence.titles||[]).length&&<button type="button" data-tip="" aria-label={ui('+ Add title or MV lyric at playhead')} className="flex h-full items-center gap-1 px-3 text-[12px] text-neutral-500 hover:text-[color:var(--studio-warning)]" onClick={()=>addTitleAt(playhead)}><Plus size={14} aria-hidden="true" />{ui('Title / Lyric')}</button>}
               {(sequence.titles||[]).map(t=>{
                 const multiDelta=multiDrag?.ids.has(t.id)?multiDrag.delta:0;
                 const displayOffset=Math.max(0,(titleDrag?.id===t.id?titleDrag.offset:t.offset)+multiDelta);
@@ -5306,7 +5306,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
                 const isV1DropTarget=v1Drag?.targetOverlayTrack===trackIdx;
                 const isOverlayDropTarget=overlayDrag!=null&&overlayDrag.toV1Index==null&&overlayDrag.track===trackIdx&&overlayDragStart.current?.origTrack!==trackIdx;
                 return <div key={trackKey} className={`relative h-16 border-b border-neutral-800 transition ${isV1DropTarget?'bg-teal-500/20 ring-1 ring-inset ring-teal-400':isOverlayDropTarget?'bg-indigo-500/20 ring-1 ring-inset ring-indigo-400':'bg-neutral-950/40'}`} style={{height:laneHeight}} data-video-track-key={trackKey} data-overlay-track-index={trackIdx} data-copy-lane={`v${trackIdx}`} data-testid={trackIdx===0?'overlay-track':`video-track-${trackKey}`} onDragOver={e=>e.preventDefault()} onDrop={e=>drop(e,undefined,0,true,trackIdx)}>
-                  {!clipsOnTrack.length&&!aiGenJobs.some(j=>!j.adjacent&&j.status==='generating'&&j.targetTrack===trackKey)&&<span className="pointer-events-none absolute left-3 top-5 text-[11px] text-neutral-600">{isBelow?ui('Drop background video or image onto {0} (Below V1)', trackKey):ui('Drop B-Roll video or image onto {0}', trackKey)}</span>}
+                  {!clipsOnTrack.length&&!aiGenJobs.some(j=>!j.adjacent&&j.status==='generating'&&j.targetTrack===trackKey)&&<span className="pointer-events-none absolute left-3 top-5 text-[12px] text-neutral-500">{isBelow?ui('Drop background video or image onto {0} (Below V1)', trackKey):ui('Drop B-Roll video or image onto {0}', trackKey)}</span>}
                   {aiGenJobs.filter(j=>!j.adjacent&&j.status==='generating'&&j.targetTrack===trackKey).map(j=><div key={'ph-'+trackKey+'-'+j.requestId} data-testid="timeline-gen-placeholder" style={{left:j.anchorTime*zoom,width:Math.max(72,j.durationHint*zoom)}} className="pointer-events-none absolute inset-y-2 z-20 flex items-center gap-1 overflow-hidden rounded-md border border-dashed border-violet-400 bg-violet-950/75 px-2 text-[11px] text-violet-200 animate-pulse"><Sparkles size={11} className="shrink-0"/><span className="truncate">{ui('Generating…')} {timelineTimecode(j.anchorTime,sequence.fps)}</span></div>)}
                   {clipsOnTrack.map(ov=>{
                     const asset=assets.find(a=>a.id===ov.assetId);
@@ -5671,7 +5671,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
         return <div data-testid="marker-editor" className="absolute right-3 top-11 z-30 flex flex-wrap items-center gap-2 rounded-lg border border-neutral-700 bg-neutral-900/95 px-2.5 py-2 text-xs shadow-2xl backdrop-blur-sm">
           <Flag size={12} className="text-amber-400"/>
           <span className="font-mono text-[11px] text-neutral-400">{timelineTimecode(activeMarker.time,sequence.fps)}</span>
-          <input aria-label={ui('Marker label')} className="h-7 w-36 rounded border border-neutral-700 bg-neutral-950 px-2 text-xs text-white focus:border-violet-400 focus:outline-none" value={activeMarker.label} onChange={e=>updateMarker(activeMarker.id,{label:e.target.value})}/>
+          <input aria-label={ui('Marker label')} className="h-7 w-36 rounded border border-neutral-700 bg-neutral-950 px-2 text-xs text-neutral-100 focus:border-violet-400 focus:outline-none" value={activeMarker.label} onChange={e=>updateMarker(activeMarker.id,{label:e.target.value})}/>
           <div className="flex items-center gap-1" role="group" aria-label={ui('Marker color')}>
             {MARKER_COLORS.map(color=>{
               const swatch=color==='rose'?'bg-rose-400':color==='emerald'?'bg-emerald-400':color==='sky'?'bg-sky-400':color==='violet'?'bg-violet-400':'bg-amber-400';

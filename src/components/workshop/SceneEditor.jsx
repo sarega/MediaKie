@@ -1,7 +1,7 @@
 import { createLocalId } from '../../lib/localId';
 import { kit, placeItem, sceneArt, swapItem, targetIndex } from '../../models/setPresets';
 import { GuideDialog } from './GuideDialog';
-import { presetName } from './SetLibrary';
+import { presetName, projectModels } from './SetLibrary';
 import { useAgentTools } from '../agent/agentBridge';
 import { useCameraPanels } from './CameraPanels';
 import { CameraViewport } from './CameraViewport';
@@ -168,6 +168,7 @@ export function SceneEditor({
     [error, failure] = useState(''),
     [canUndo, enableUndo] = useState(false);
   const [groupList, groupSel] = useState([]);
+  const models = React.useMemo(() => projectModels(assets, projectId), [assets, projectId]);
   const [importing, setImporting] = useState(false),
     [modelLoaded, setModelLoaded] = useState(false);
   const total = startAt(s),
@@ -467,10 +468,14 @@ export function SceneEditor({
   }
   function addPreset(id,point) {
     if(s.extras.length>=48)return say(ui('Each scene supports up to 48 objects.'));
+    const archive=models.find(m=>m.id===id);
+    if(archive)return void addProjectModel(archive,point);
     const preset=[...presets,...kit].find(p=>p.id===id);
-    if(!preset)return;
-    const name=presetName(preset);
+    if(preset)placePreset(preset,presetName(preset),point);
+  }
+  function placePreset(preset,name,point) {
     let n=1, label=name;
+    label=label.slice(0,80);
     while(s.extras.some(p=>p.name===label))label=name.slice(0,74)+' '+(++n);
     const p=placeItem(preset,label,s.extras.length,point);
     commit({...s,extras:[...s.extras,p]},frame,s.extras.length);
@@ -593,6 +598,32 @@ export function SceneEditor({
       {method:'POST',headers:{'Content-Type':'model/gltf-binary'},body:bytes});
     if(!response.ok)throw Error('Could not save the GLB in this project.');
     return {dims,url:(await response.json()).url};
+  }
+  // Reuse the verified local ZIP reader and Camera Lab's GLB validation.
+  // The placed copy is independent of the source archive and is undoable.
+  async function addProjectModel(archive,point) {
+    if(importing||abort.current||!gl.current)return;
+    stop();
+    setImporting(true);
+    try {
+      const response=await fetch('/api/seed3d/preview?url='+encodeURIComponent(archive.url));
+      if(!response.ok)throw Error('This archive needs a GLB model for Camera Lab.');
+      const limit=16*1024*1024;
+      if(Number(response.headers.get('content-length'))>limit)throw Error('The GLB file must be 16 MB or smaller.');
+      const bytes=new Uint8Array(await response.arrayBuffer());
+      if(bytes.length>limit)throw Error('The GLB file must be 16 MB or smaller.');
+      if(!gl.current||live.current.s!==s)return;
+      const {dims,url}=await storeModel(bytes);
+      if(!gl.current||live.current.s!==s)return;
+      // Model authoring units vary. Start at a useful blocking scale without stretching the mesh.
+      const scale=1.6/Math.max(...dims);
+      const size=dims.map(value=>Math.max(.01,value*scale));
+      placePreset({...archive,size,modelUrl:url},archive.name,point);
+    } catch(e) {
+      if(gl.current)say(ui('Cannot open ·')+' '+ui(e.message).slice(0,130));
+    } finally {
+      setImporting(false);
+    }
   }
   /** @param {boolean | 'object'} [glb] */
   async function openFile(e, glb = false) {
@@ -750,7 +781,7 @@ export function SceneEditor({
     },
   });
   const handler = {
-    s,studio,presets,setPresets,addPreset,say,loadObject:()=>objectInput.current.click(),
+    s,studio,presets,setPresets,models,addPreset,say,loadObject:()=>objectInput.current.click(),
     aimAt,
     framingControls: <CameraFraming {...framing}/>,
     follow: () => k.aimLock ? lockAt(selection, k.aimLock.anchor)
@@ -826,9 +857,9 @@ export function SceneEditor({
           ))}
         </select>
         <Icon Icon={Settings2} label={ui('Scene settings')} onClick={() => dialog('scene')} />
-        <button type="button" onClick={() => dialog('new')} disabled={scenes.length >= MAX_WORKSHOP_SCENES}>
-          <Plus size={16} />
-          {ui('New scene')}
+        <button type="button" data-tip="" aria-label={ui('New scene')} onClick={() => dialog('new')} disabled={scenes.length >= MAX_WORKSHOP_SCENES}>
+          <Plus size={17} />
+          <span className="sr-only">{ui('New scene')}</span>
         </button>
         <span className="grow" />
         <span className="live">
@@ -873,7 +904,7 @@ export function SceneEditor({
         {Object.entries(passes).map(([p, name]) => (
           <button
             key={p}
-            title={ui(passHint[p])}
+            data-tip={ui(passHint[p])}
             aria-pressed={view === p}
             disabled={p === 'look' && !lookReady}
             onClick={() => changePass(p)}
@@ -1031,10 +1062,9 @@ export function SceneEditor({
                 </button>
               ))}
               {!atLimit && i === s.shots.length - 1 && (
-                <button type="button" className="next-shot" onClick={() => arrange('add')}>
+                <button type="button" className="next-shot" data-tip={ui('From last key')} onClick={() => arrange('add')}>
                   <Plus size={21} />
                   <b>{ui('Add next shot')}</b>
-                  <small>{ui('From last key')}</small>
                 </button>
               )}
               {starter && (
@@ -1120,7 +1150,6 @@ export function SceneEditor({
       </main>
       {popup === 'new' && (
         <Dialog title={ui('New scene')} close={() => show('')}>
-          <p>{ui('The scene uses the current timeline format. Start with a grid or try a sample.')}</p>
           {[
             ['empty', Grid2x2, 'Start with a grid', 'One shot · A scale figure and a box'],
             ['motion', Camera, 'Camera moves', 'Four keyframes · Pan, tilt, truck and dolly'],

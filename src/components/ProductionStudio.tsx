@@ -39,7 +39,7 @@ import {MediaThumbnail} from './MediaThumbnail';
 import {StudioReferenceGrid} from './StudioReferenceGrid';
 import {RevealInFinder} from './RevealInFinder';
 import {CreditBalanceButton} from '../ui/CreditBalanceButton';
-import {Aperture, ArrowDown, ArrowUp, ChevronDown, Clapperboard, Copy, Film, FolderOpen, Layers, PanelLeftOpen, Pencil, Plus, Save, Settings as SettingsIcon, Sparkles, Trash2, X} from 'lucide-react';
+import {Aperture, ArrowDown, ArrowUp, ChevronDown, Clapperboard, Copy, Film, FolderOpen, Layers, PanelLeftOpen, Pencil, Plus, RotateCw, Save, Settings as SettingsIcon, Sparkles, Trash2, X} from 'lucide-react';
 
 import { activeDesign, attachSources, designApprovals, designVersion, newDesign, putDesign, shotDesigns, MAX_DESIGNS, type DesignRole } from '../models/workshopDesign';
 import { ShotDesigns } from './workshop/ShotDesigns';
@@ -58,6 +58,7 @@ type AppBarBridge = {
   onSelectProject: (id: string | null) => void;
   onNewProject: () => void;
   onToggleSidebar: () => void;
+  themeButton?: React.ReactNode;
   credits: number | string | null;
   isLoadingCredits: boolean;
   creditError: string | null;
@@ -67,7 +68,7 @@ type AppBarBridge = {
   onOpenActivity: () => void;
   onOpenSettings: () => void;
 };
-type Props = {agentTarget?:Destination;consumeAgentTarget?:()=>void;sketchInput?:string[];clearSketchInput?:()=>void;workshopPage?:boolean;onWorkspace?:(page:'Studio'|'Video Editor'|'Workshop')=>void;onOpenShortcuts?:(area?:'editor'|'camera'|'agent')=>void;active?:boolean;editOnly?:boolean; projectId:string; logs:GenerationLog[]; onGenerate:(prompt:string, image?:string, video?:string, params?:Record<string,any>) => Promise<void>; onHistoryChanged?: (logs: GenerationLog[], changedIds: string[]) => void; appBar?: AppBarBridge};
+type Props = {onImageTo3D?:(url:string)=>void;agentTarget?:Destination;consumeAgentTarget?:()=>void;sketchInput?:string[];clearSketchInput?:()=>void;workshopPage?:boolean;onWorkspace?:(page:'Studio'|'Video Editor'|'Workshop')=>void;onOpenShortcuts?:(area?:'editor'|'camera'|'agent')=>void;active?:boolean;editOnly?:boolean; projectId:string; logs:GenerationLog[]; onGenerate:(prompt:string, image?:string, video?:string, params?:Record<string,any>) => Promise<void>; onHistoryChanged?: (logs: GenerationLog[], changedIds: string[]) => void; appBar?: AppBarBridge};
 
 const STYLE_PRESETS = [
   'Cinematic realistic',
@@ -100,7 +101,7 @@ function TimelineWorkshop({busy,back,content}:{busy:boolean;back:()=>void;conten
   </dialog>;
 }
 
-export function ProductionStudio({agentTarget,consumeAgentTarget,sketchInput,clearSketchInput,workshopPage=false,onWorkspace,projectId,logs,onGenerate,onHistoryChanged,editOnly=false,active=true,appBar,onOpenShortcuts}:Props) {
+export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,sketchInput,clearSketchInput,workshopPage=false,onWorkspace,projectId,logs,onGenerate,onHistoryChanged,editOnly=false,active=true,appBar,onOpenShortcuts}:Props) {
   const {disabledIds}=useModelManager();
   const [data,setData] = useState<ProductionLibrary>();
   const [studio,setStudio] = useState<StudioData>(emptyStudio);
@@ -126,7 +127,7 @@ export function ProductionStudio({agentTarget,consumeAgentTarget,sketchInput,cle
     {(['draft','story','camera','production'] as const).map(view=>{
       const name=view==='draft' ? ui('Draft & Sketch') : view==='story' ? ui('Story Board') : view==='camera' ? ui('Camera Lab') : ui('Production');
       return <button type="button" key={view} aria-pressed={workshopMode===view}
-        aria-label={name} title={name} data-workshop-view={view} onClick={()=>setWorkshopView(view)}>
+        aria-label={name} data-tip="" data-workshop-view={view} onClick={()=>setWorkshopView(view)}>
         {view==='draft' ? <Pencil size={15}/> : view==='story'? <Film size={15}/> : view==='camera' ? <Aperture size={16}/> : <Clapperboard size={16}/>}<span>{name}</span>
       </button>;
     })}
@@ -900,11 +901,10 @@ export function ProductionStudio({agentTarget,consumeAgentTarget,sketchInput,cle
               type="button"
               onClick={appBar.onToggleSidebar}
               aria-label={ui('Toggle navigation sidebar')}
-              title={ui('Toggle sidebar (⌘\\)')}
+              data-tip={ui('Toggle sidebar (⌘\\)')}
               className="inline-flex h-7 items-center gap-1 rounded-md border border-neutral-800 bg-neutral-950/70 px-2 text-xs text-neutral-300 hover:bg-neutral-800 hover:text-white"
             >
               <PanelLeftOpen className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">{ui('Menu')}</span>
             </button>
             <div className="flex items-center gap-1 rounded-lg border border-neutral-800/90 bg-neutral-950/70 px-2 py-1">
               <FolderOpen className="h-3.5 w-3.5 shrink-0 text-violet-300" />
@@ -924,7 +924,7 @@ export function ProductionStudio({agentTarget,consumeAgentTarget,sketchInput,cle
               <button
                 type="button"
                 onClick={appBar.onNewProject}
-                title={ui('New project')}
+                data-tip={ui('New project')}
                 aria-label={ui('Create new project')}
                 className="grid h-5 w-5 place-items-center rounded text-neutral-400 hover:bg-neutral-800 hover:text-violet-200"
               >
@@ -940,7 +940,7 @@ export function ProductionStudio({agentTarget,consumeAgentTarget,sketchInput,cle
 
       {!editOnly && (
         <nav className="flex shrink-0 items-center gap-0.5 rounded-lg border border-neutral-800 bg-neutral-950/70 p-0.5" data-ui-role="project-workspace" aria-label={ui('Project workspace')}>
-          {([['Workshop','Workshop'],['Overview','Story'],['References','References'],['Board','Scenes'],['Edit','Edit']] as const).map(([key,label])=><button key={key} type="button" className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${activeTab===key?'bg-violet-600 text-white shadow-sm':'text-neutral-400 hover:text-neutral-100'}`} onClick={()=>openTab(key)} data-tab={key}>{key==='Edit'?ui('Editing'):ui(label)}{key==='Board'&&studio.scenes.length>0?` (${studio.scenes.length})`:''}</button>)}
+          {([['Workshop','Workshop'],['Overview','Story'],['References','References'],['Board','Scenes'],['Edit','Edit']] as const).map(([key,label])=><button key={key} type="button" className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${activeTab===key?'bg-violet-600 text-white shadow-sm':'text-neutral-400 hover:text-neutral-100'}`} onClick={()=>openTab(key)} aria-pressed={activeTab===key} data-tab={key}>{key==='Edit'?ui('Editing'):ui(label)}{key==='Board'&&studio.scenes.length>0?` (${studio.scenes.length})`:''}</button>)}
         </nav>
       )}
 
@@ -1012,7 +1012,7 @@ export function ProductionStudio({agentTarget,consumeAgentTarget,sketchInput,cle
 
         <button
           type="button"
-          title={ui('Browse Shared Library')}
+          aria-label={ui('Browse Shared Library')} data-tip="" data-bar-action="library"
           className={`inline-flex h-7 items-center gap-1 rounded-lg border border-neutral-700/80 bg-neutral-950/70 text-xs font-medium text-neutral-200 hover:bg-neutral-800 disabled:opacity-40 ${appBar && activeTab==='Edit' ? 'w-7 justify-center px-0' : 'px-2'}`}
           disabled={!data||busy}
           onClick={()=>setSharedOpen(true)}
@@ -1023,7 +1023,7 @@ export function ProductionStudio({agentTarget,consumeAgentTarget,sketchInput,cle
 
         <span className="production-status hidden w-32 shrink-0 truncate text-[11px] text-neutral-400 2xl:inline" title={ui(status)} role="status">{ui(status)}</span>
 
-        <button type="button" aria-label={ui('Save project')} title={status?ui('Save project ·') + ' '+ui(status):ui('Save project')} className={dirty?`${button} h-7 border-violet-500 bg-violet-600 text-white hover:bg-violet-500`:`${button} h-7`} disabled={busy||!data} onClick={()=>void act(save)}>
+        <button type="button" aria-label={ui('Save project')} data-bar-action="save" data-tip={status?ui('Save project ·') + ' '+ui(status):ui('Save project')} className={dirty?`${button} h-7 border-violet-500 bg-violet-600 text-white hover:bg-violet-500`:`${button} h-7`} disabled={busy||!data} onClick={()=>void act(save)}>
           <Save size={12}/>
           <span className={activeTab==='Edit'?'save-label hidden lg:inline':'save-label'}>{ui('Save project')}</span>
         </button>
@@ -1051,7 +1051,7 @@ export function ProductionStudio({agentTarget,consumeAgentTarget,sketchInput,cle
             </details>
           )
         ) : (
-          <button type="button" className={`${button} h-7`} disabled={busy} onClick={()=>{if(!dirty||window.confirm(ui('Discard unsaved studio edits and reload?'))){desktopStorage().removeItem(draftKey);void load();}}}>{ui('Reload')}</button>
+          <button type="button" aria-label={ui('Reload')} data-tip="" data-bar-action="reload" className={`${button} h-7`} disabled={busy} onClick={()=>{if(!dirty||window.confirm(ui('Discard unsaved studio edits and reload?'))){desktopStorage().removeItem(draftKey);void load();}}}><RotateCw size={16}/></button>
         )}
 
         {appBar && (
@@ -1062,18 +1062,19 @@ export function ProductionStudio({agentTarget,consumeAgentTarget,sketchInput,cle
               type="button"
               onClick={appBar.onOpenActivity}
               data-ui-role="open-activity-drawer" aria-label={ui('Open activity drawer')}
-              title={ui('Activity Log ·') + ' '+appBar.activeJobCount+' ' + ui('running')}
+              data-tip={ui('Activity Log ·') + ' '+appBar.activeJobCount+' ' + ui('running')}
               className="inline-flex h-7 w-12 shrink-0 items-center justify-center gap-1 rounded-md border border-neutral-800 bg-neutral-950/70 px-2 text-xs text-neutral-300 hover:bg-neutral-800"
             >
               <span className={`h-1.5 w-1.5 rounded-full ${appBar.hasGeneratingLogs ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400/70'}`} />
               <span className="font-mono tabular-nums">{appBar.activeJobCount>99?'99+':appBar.activeJobCount}</span>
             </button>
             <AgentButton/>
+            {appBar.themeButton}
             <button
               type="button"
               onClick={appBar.onOpenSettings}
               aria-label={ui('Open settings')}
-              title={ui('Settings')}
+              data-tip={ui('Settings')}
               className="grid h-7 w-7 place-items-center rounded-md border border-neutral-800 bg-neutral-950/70 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
             >
               <SettingsIcon className="h-3.5 w-3.5" />
@@ -1202,7 +1203,7 @@ export function ProductionStudio({agentTarget,consumeAgentTarget,sketchInput,cle
             buildShot={id=>buildShot(id,true)} openDesign={()=>setWorkshopView('draft')}
             openCamera={()=>setWorkshopView('camera')}
             openShot={id=>{setSelected(id);setInspectorTab('references');openTab('Board');}}/>
-        : <DraftWorkshop starterDesign={starterDesign} unsentMessages={unsentMessages.current} views={workshopViews} status={ui(status)} studio={studio} assets={assets} storeFiles={storeDesignFiles} busy={busy}
+        : <DraftWorkshop onImageTo3D={onImageTo3D} starterDesign={starterDesign} unsentMessages={unsentMessages.current} views={workshopViews} status={ui(status)} studio={studio} assets={assets} storeFiles={storeDesignFiles} busy={busy}
             projectId={projectId} revision={data.revision} prepareAgent={prepareAgent} openSettings={appBar?.onOpenSettings}
             buildShot={id=>buildShot(id,true)}
             onChange={patch=>change(prev=>({...prev,...patch}))}
@@ -1248,18 +1249,19 @@ export function ProductionStudio({agentTarget,consumeAgentTarget,sketchInput,cle
       </div>
     </div>}
 
-    {activeTab==='References'&&<div className="sheets-layout" data-testid="studio-sheets">
+    {activeTab==='References'&&<div className={sheet?'sheets-layout':'sheet-start'} data-testid="studio-sheets">
       <aside className="sheet-list rounded-xl border border-neutral-800 bg-neutral-900/50 p-3">
         <div className="flex items-center justify-between"><h3 className="text-sm font-semibold text-neutral-200">{ui('Reference sheets')}</h3><span className="text-xs text-neutral-500">{sheets.length}</span></div>
         <div className="flex gap-1.5">
           <select aria-label={ui('Reference sheet type')} className={`${field} py-1.5 text-xs`} value={sheetKind} onChange={e=>setSheetKind(e.target.value as SheetKind)}>{SHEET_KINDS.map(kind=><option key={kind} value={kind}>{ui(kind)}</option>)}</select>
-          <button type="button" className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-40" onClick={addSheet} disabled={sheets.length>=200}>{ui('+ Add')}</button>
+          <button type="button" className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-40" data-tip={ui('Create a character, location, object or style sheet to organize consistent references.')} onClick={addSheet} disabled={sheets.length>=200}>{ui('+ Add')}</button>
         </div>
         <div ref={sheetGroups} className="studio-scroll sheet-groups space-y-3">
           {SHEET_KINDS.map(kind=>{
             const group=sheets.filter(v=>v.kind===kind);
+            if(!group.length)return null;
             return <div key={kind}>
-              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">{ui(kind)}</p>
+              <p className="mb-1 text-[12px] font-semibold text-neutral-500">{ui(kind)}</p>
               {group.map(v=>{
                 const thumbs=assets.filter(a=>v.assetIds.includes(a.id)).slice(0,3);
                 return <button key={v.id} type="button" aria-pressed={sheet?.id===v.id} className={`mb-1 flex w-full items-center gap-2 rounded-lg border p-2 text-left text-xs transition-colors ${v.id===sheet?.id?'border-violet-500/60 bg-violet-500/15 text-violet-100':'border-transparent hover:bg-neutral-800/70 text-neutral-300'}`} onClick={()=>setCurrentSheet(v.id)}>
@@ -1270,7 +1272,6 @@ export function ProductionStudio({agentTarget,consumeAgentTarget,sketchInput,cle
                   <span className="rounded bg-neutral-800 px-1.5 py-0.5 font-mono text-[10px] text-neutral-400">{v.assetIds.length}</span>
                 </button>;
               })}
-              {!group.length&&<p className="px-2 text-[11px] text-neutral-600">{ui('None yet')}</p>}
             </div>;
           })}
         </div>
@@ -1299,19 +1300,18 @@ export function ProductionStudio({agentTarget,consumeAgentTarget,sketchInput,cle
           <StudioReferenceGrid sheet selected={sheet.assetIds} change={assetIds=>updateSheet({assetIds})} searching={!!sheetSearch.trim()}
             assets={assets.filter(a=>a.kind==='image'&&[a.name,a.role,...a.tags].join(' ').toLowerCase().includes(sheetSearch.toLowerCase()))}/>
         </div>
-        <p className="text-xs text-neutral-400">{ui('Choose this sheet as a project default or on individual shots.')}</p>
-      </div>:<div className="sheet-empty flex min-w-0 flex-col items-center justify-center rounded-xl border border-dashed border-neutral-800 p-6 text-center"><p className="max-w-lg text-sm text-neutral-400">{ui('Create a character, location, object or style sheet to organize consistent references.')}</p></div>}
+      </div>:null}
     </div>}
 
     {activeTab==='Board'&&<>
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className={studio.scenes.length?'flex flex-wrap items-center justify-between gap-2':'scenes-start'}>
+        {!studio.scenes.length&&<><Clapperboard size={28}/><h3>{ui('Scenes')}</h3></>}
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className={`${button} border-teal-500/40 bg-teal-500/15 text-teal-100 hover:bg-teal-500/25`} onClick={addScene}><Plus size={13}/>{ui('New Scene')}</button>
-          <button type="button" className={`${button} border-amber-500/40 bg-amber-500/15 text-amber-100 hover:bg-amber-500/25`} disabled={allSequences.filter(e=>e.id!==MASTER_SEQUENCE_ID).length<1} onClick={openAssembleModal}><Layers size={13}/>{ui('Assemble Master Cut')}</button>
-          <button type="button" className={checked.length?`${button} border-violet-500 bg-violet-600 text-white hover:bg-violet-500`:button} onClick={()=>void act(()=>generate(checked))}><Sparkles size={13}/>{ui('Generate selected (')}{checked.length})</button>
-          <button type="button" className={button} onClick={()=>void act(()=>generate(studio.shots.filter(s=>!s.approvedAssetId&&!logs.some(l=>l.productionShotId===s.id&&['generating','success'].includes(l.status))).map(s=>s.id)))}>{ui('Generate missing takes')}</button>
+          <button type="button" className={`${button} border-amber-500/40 bg-amber-500/15 text-amber-100 hover:bg-amber-500/25`} data-tip={ui('Each scene opens its own Edit / Shooting timeline. Use')+' '+ui('Assemble Master Cut')+' '+ui('to combine scenes into one story.')} disabled={allSequences.filter(e=>e.id!==MASTER_SEQUENCE_ID).length<1} onClick={openAssembleModal}><Layers size={13}/>{ui('Assemble Master Cut')}</button>
+          {!!studio.shots.length&&<><button type="button" className={checked.length?`${button} border-violet-500 bg-violet-600 text-white hover:bg-violet-500`:button} onClick={()=>void act(()=>generate(checked))}><Sparkles size={13}/>{ui('Generate selected (')}{checked.length})</button>
+          <button type="button" className={button} onClick={()=>void act(()=>generate(studio.shots.filter(s=>!s.approvedAssetId&&!logs.some(l=>l.productionShotId===s.id&&['generating','success'].includes(l.status))).map(s=>s.id)))}>{ui('Generate missing takes')}</button></>}
         </div>
-        <p className="text-xs text-neutral-400">{ui('Each scene opens its own Edit / Shooting timeline. Use')} <strong>{ui('Assemble Master Cut')}</strong> {ui('to combine scenes into one story.')}</p>
       </div>
       <div className={`grid items-start gap-4 ${shot?'xl:grid-cols-[minmax(0,1fr)_360px]':''}`}>
         <div className="space-y-4">
@@ -1368,7 +1368,6 @@ export function ProductionStudio({agentTarget,consumeAgentTarget,sketchInput,cle
               </div>
             </section>;
           })}
-          {!studio.scenes.length&&<p className="rounded-xl border border-dashed border-neutral-800 p-8 text-center text-sm text-neutral-400">{ui('Create a scene, then add shots. Library originals remain separate from Board edits.')}</p>}
         </div>
 
         {/* Tabbed Shot Inspector with Sticky Generate Footer */}
@@ -1456,7 +1455,7 @@ export function ProductionStudio({agentTarget,consumeAgentTarget,sketchInput,cle
       onAppendApproved={orderedShots.some(s=>s.approvedAssetId) ? addApproved : undefined}/></TakeContext.Provider></div>}
     {activeTab==='Edit'&&active&&editorDraft&&<TimelineWorkshop busy={busy} back={()=>showDraft(undefined)} content={
       <React.Suspense fallback={<p className="p-4">{ui('Loading Workshop…')}</p>}>
-        <DraftWorkshop starterDesign={starterDesign} unsentMessages={unsentMessages.current} incoming={editorDraft}
+        <DraftWorkshop onImageTo3D={onImageTo3D} starterDesign={starterDesign} unsentMessages={unsentMessages.current} incoming={editorDraft}
           views={<button type="button" className="dw-approve" data-testid="workshop-back-editor" onClick={()=>showDraft(undefined)}>{ui('Back to timeline')}</button>}
           status={ui(status)} studio={studio} assets={assets} storeFiles={storeDesignFiles} busy={busy} projectId={projectId}
           revision={data.revision} prepareAgent={prepareAgent} buildShot={id=>buildShot(id,true)}

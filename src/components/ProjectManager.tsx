@@ -153,13 +153,10 @@ export function ProjectManager(p:Props){
   });
   return <section className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h2 className="text-lg font-semibold">{ui('Projects')}</h2>
-        <p className="text-xs text-neutral-400">{ui('Export a portable')} <code className="text-neutral-300">.kaiproject.zip</code> {ui('to move work between computers, or import one below.')}</p>
-      </div>
+      <h1 className="collection-heading">{ui('Projects')}</h1>
       <div className="flex flex-wrap items-center gap-2">
         <input hidden ref={importInputRef} type="file" accept=".zip,.kaiproject.zip,application/zip" onChange={e=>{const zip=e.target.files?.[0];e.target.value='';if(zip)void handleSelectImportFile(zip);}}/>
-        <button type="button" className={button+' border-violet-500/50 bg-violet-500/10 text-violet-200 hover:bg-violet-500/20'} disabled={!!busy} onClick={()=>importInputRef.current?.click()}>
+        <button type="button" className={button+' border-violet-500/50 bg-violet-500/10 text-violet-200 hover:bg-violet-500/20'} disabled={!!busy} data-tip={ui('Import Project')+' · .kaiproject.zip'} onClick={()=>importInputRef.current?.click()}>
           <Upload size={14}/>{busy==='inspect'||busy==='import'?ui('Importing…'):ui('Import Project…')}
         </button>
         <button type="button" className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-500" onClick={p.create}>{ui('+ New project')}</button>
@@ -219,11 +216,10 @@ export function ProjectManager(p:Props){
       <select aria-label={ui('Sort projects and archives')} className={button+' bg-neutral-900'} value={sort} onChange={e=>setSort(e.target.value)}>
         <option value="recent">{ui('Recently updated')}</option><option value="created">{ui('Newest created')}</option><option value="oldest">{ui('Oldest updated')}</option><option value="name">{ui('Name A–Z')}</option><option value="reverse">{ui('Name Z–A')}</option>
       </select>
-      {['List','Grid'].map((v,i)=><button key={v} aria-pressed={grid===!!i} onClick={()=>{setGrid(!!i);localStorage.setItem('kai-project-view',v.toLowerCase());}} className={button+(grid===!!i?' bg-violet-500/20 text-violet-200 border-violet-400':'')}>{i?<LayoutGrid size={15}/>:<List size={15}/>}{ui(v)}</button>)}
+      {['List','Grid'].map((v,i)=><button key={v} data-tip="" aria-label={ui(v)} aria-pressed={grid===!!i} onClick={()=>{setGrid(!!i);localStorage.setItem('kai-project-view',v.toLowerCase());}} className={button+(grid===!!i?' bg-violet-500/20 text-violet-200 border-violet-400':'')}>{i?<LayoutGrid size={15}/>:<List size={15}/>}<span className="sr-only">{ui(v)}</span></button>)}
     </div>
 
-    <div><h3 className="font-medium">{ui('Workspace ·')} {visible.length} / {p.projects.length}</h3>
-      <p className="text-xs text-neutral-400 mt-1">{ui('Export Package automatically bundles linked media into a single portable file. Consolidate copies linked media directly into this project.')}</p></div>
+    <h3 className="text-sm font-medium">{ui('Workspace ·')} {visible.length} / {p.projects.length}</h3>
     {notice&&<p role="status" className="text-sm text-violet-200">{ui(notice)}</p>}
     {error&&<p role="alert" className="text-sm text-red-300">{ui(error)}</p>}
     {!visible.length&&<p className="py-6 text-center text-neutral-400">{ui('No matching projects')}</p>}
@@ -240,15 +236,15 @@ export function ProjectManager(p:Props){
               <span className={info.external?'text-amber-300':'text-emerald-400'}>{info.external?info.external+(info.external===1?' ' + ui('linked file'):' ' + ui('linked files')):ui('Self-contained (no external links)')}</span></>:ui('Details unavailable')}</div>
             <div className="flex flex-wrap items-center gap-2">
               <button className={button+' text-violet-200'} onClick={()=>p.open(item.id)}>{ui('Open')}</button>
-              <button type="button" className={button} data-testid="project-manage-assets" data-project-id={item.id}
+              <button type="button" className={button} data-tip={ui('Manage assets')} data-testid="project-manage-assets" data-project-id={item.id}
                 disabled={!!busy} onClick={()=>setManageId(item.id)}>
-                <FolderSync size={14}/>{ui('Manage assets')}
+                <FolderSync size={16}/><span className="sr-only">{ui('Manage assets')}</span>
               </button>
-              <button className={button} disabled={!!busy} title={ui('Export a self-contained .kaiproject.zip to move to another computer')} onClick={()=>void exportPackage(item)}>
-                <Download size={13}/>{busy==='export:'+item.id?ui('Packaging…'):ui('Export Package')}
+              <button className={button} disabled={!!busy} data-tip={ui('Export a self-contained .kaiproject.zip to move to another computer')} onClick={()=>void exportPackage(item)}>
+                <Download size={16}/>{busy==='export:'+item.id?ui('Packaging…'):<span className="sr-only">{ui('Export Package')}</span>}
               </button>
-              <button className={button} disabled={!!busy} onClick={()=>void consolidate(item)}>{busy===item.id?ui('Checking…'):ui('Consolidate')}</button>
-              <button aria-label={ui('More actions for') + ' '+item.name} aria-expanded={more===item.id} className={button} onClick={()=>setMore(more===item.id?'':item.id)}><MoreHorizontal size={16}/></button>
+              <button className={button} disabled={!!busy} data-tip={ui('Export Package automatically bundles linked media into a single portable file. Consolidate copies linked media directly into this project.')} onClick={()=>void consolidate(item)}>{busy===item.id?ui('Checking…'):ui('Consolidate')}</button>
+              <button data-tip="" aria-label={ui('More actions for') + ' '+item.name} aria-expanded={more===item.id} className={button} onClick={()=>setMore(more===item.id?'':item.id)}><MoreHorizontal size={16}/></button>
             </div>
           </div>
           {more===item.id&&<div className="mt-3 flex flex-wrap justify-end gap-2 border-t border-neutral-800 pt-3">

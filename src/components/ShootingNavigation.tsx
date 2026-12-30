@@ -8,7 +8,7 @@ export function ShootingNavigation({page,go,gaps}:{page:ShootingPage;go:(p:Shoot
   const tab=(id:ShootingPage,label:string,active=page===id)=>(
     <button key={id} type="button" role="tab" aria-selected={active}
       data-testid={'shooting-tab-'+(label==='Draft'?'draft':label==='Final Video'?'timeline':id)} onClick={()=>go(id)}
-      className={'min-h-9 min-w-0 rounded-md px-1 py-1 text-[11px] font-semibold transition '+(active?
+      className={'min-h-9 min-w-0 rounded-md px-1 py-1 text-[12px] font-semibold transition '+(active?
         (final?'bg-violet-600 text-white':'bg-teal-300 text-neutral-950'):'text-neutral-300 hover:bg-neutral-800')}>{ui(label)}</button>
   );
   return <div className="sticky top-0 z-20 space-y-1.5 border-b border-neutral-700 bg-neutral-900 pb-2">
@@ -21,7 +21,7 @@ export function ShootingNavigation({page,go,gaps}:{page:ShootingPage;go:(p:Shoot
     {final&&<div className="grid grid-cols-3 gap-1" role="tablist" aria-label={ui('Timeline video')}>
       {tab('final','Video Take')}{tab('start-end','Start + End')}{tab('fit-gap',ui('Fit Gap / Continue')+(gaps?' · '+gaps:''))}
     </div>}
-    {(draft||final)&&<div className={'text-[11px] '+(draft?'text-teal-200':'text-violet-200')}>
+    {(draft||final)&&<div className={'text-[12px] '+(draft?'text-teal-200':'text-violet-200')}>
       {draft?ui('Draft → Reference tracks only'):ui('Final Video → Editing timeline')}
     </div>}
   </div>

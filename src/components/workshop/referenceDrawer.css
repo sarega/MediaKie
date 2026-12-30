@@ -12,7 +12,7 @@
 .wr-columns > section:first-child {padding: 12px; border-radius: 10px; background: var(--dw-dark); border: 1px solid var(--dw-line);}
 .wr-columns :is(select,input,textarea) {width: 100%; min-width: 0; max-width: 100%;}
 .wr-columns input[type=file] {white-space: normal; font-size: 12px;}
-.wr-columns input::file-selector-button {cursor: pointer; padding: 7px; border: 1px solid #415255; background-color: #243133; border-radius: 7px;}
+.wr-columns input::file-selector-button {cursor: pointer; padding: 7px; border: 1px solid var(--studio-border); background-color: var(--studio-control); border-radius: 7px;}
 .wr-dialog .wr-tabs,.wr-choice > div {display:flex; align-items:stretch; flex-wrap:wrap; gap:6px;}
 .wr-tabs button {flex-grow: 1; padding: 7px;}
 .wr-columns .wr-tabs button {font-size:12px; padding-inline: 6px;}
@@ -25,7 +25,7 @@
 .wr-preview img {width: calc(50% - 3px); max-height: 174px; border-radius: 5px;}
 .wr-preview img:only-child {width:100%;}
 .wr-dialog .wr-confirm {position: sticky; bottom: -20px; padding: 12px 0; margin-bottom: -10px; background: var(--dw-panel); border-top: 1px solid var(--dw-line);}
-.wr-dialog .dw-warning {color: #edbc86;}
+.wr-dialog .dw-warning {color: var(--studio-warning);}
 .wr-dialog .dw-error {white-space: pre-wrap; overflow-wrap: anywhere;}
 .wr-choice {border-top: 1px solid var(--dw-line); padding-top: 8px;}
 .wr-choice button {font-size: 12px; padding-inline:8px;}

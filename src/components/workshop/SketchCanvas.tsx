@@ -187,7 +187,7 @@ export function SketchCanvas({version: v, load, onEdit, disabled, onError, other
   return <>
     {!v.approval && !other && <div className="dw-tools">
       {controls.map(([id,Icon,label])=><button type="button" key={id} data-tool={id} aria-pressed={current===id}
-        onClick={()=>setTool(id)} title={label} aria-label={label}><Icon size={16}/><span>{label}</span></button>)}
+        onClick={()=>setTool(id)} data-tip="" aria-label={label}><Icon size={16}/><span>{label}</span></button>)}
       {current==='draw' && <>
         <input type="color" value={color} onChange={e=>setColor(e.target.value)} aria-label={ui('Ink color')}/>
         <label className="dw-range" title={ui('Brush size')}>
@@ -196,9 +196,9 @@ export function SketchCanvas({version: v, load, onEdit, disabled, onError, other
         </label>
       </>}
       <div className="dw-zoom">
-        <button type="button" disabled={zoom<=1} aria-label={ui('Zoom out')} onClick={()=>setZoom(zoom-.5)}><ZoomOut size={15}/></button>
-        <button type="button" aria-label={ui('Fit canvas')} onClick={()=>setZoom(1)}><Maximize size={15}/></button>
-        <button type="button" disabled={zoom>=3} aria-label={ui('Zoom in')} onClick={()=>setZoom(zoom+.5)}><ZoomIn size={15}/></button>
+        <button type="button" data-tip="" disabled={zoom<=1} aria-label={ui('Zoom out')} onClick={()=>setZoom(zoom-.5)}><ZoomOut size={15}/></button>
+        <button type="button" data-tip="" aria-label={ui('Fit canvas')} onClick={()=>setZoom(1)}><Maximize size={15}/></button>
+        <button type="button" data-tip="" disabled={zoom>=3} aria-label={ui('Zoom in')} onClick={()=>setZoom(zoom+.5)}><ZoomIn size={15}/></button>
       </div>
     </div>}
     {other && <div className="dw-row dw-compare">
@@ -215,7 +215,7 @@ export function SketchCanvas({version: v, load, onEdit, disabled, onError, other
         {failed || reference.failed ? <p className="dw-overlay" role="alert">{ui('An image could not be opened. Select another local image.')}</p>
           : !image ? <p className="dw-overlay">{ui('Loading…')}</p>
           : !hasArtwork(v) && !other && !started && !v.crop && <p className="dw-overlay"><Pencil size={22}/>
-            <strong>{ui('Sketch here or drop images')}</strong>{ui('Your lines stay on a separate layer.')}</p>}
+            <strong>{ui('Sketch here or drop images')}</strong></p>}
       </div>
     </div>
     {!other && !v.approval && <>

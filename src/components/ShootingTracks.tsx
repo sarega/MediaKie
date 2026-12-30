@@ -32,7 +32,7 @@ import type { GenerationLog } from '../types';
 
 const button =
   'min-h-8 rounded-md border border-neutral-700 bg-neutral-800 px-2 text-xs text-neutral-100 hover:bg-neutral-700 disabled:opacity-40';
-const input = 'min-h-8 min-w-0 w-full rounded-md border border-neutral-700 bg-neutral-950 px-2 text-xs text-white';
+const input = 'min-h-8 min-w-0 w-full rounded-md border border-neutral-700 bg-neutral-950 px-2 text-xs text-neutral-100';
 const accent =
   'min-h-8 rounded-md bg-teal-300 px-2 text-xs font-semibold text-neutral-950 hover:bg-teal-200 disabled:opacity-40';
 type Props = {
@@ -674,7 +674,7 @@ export function useShootingTracks({
         onClick={() => selection.foldGroup()} aria-expanded={!selection.allFolded}
         aria-label={selection.allFolded ? ui('Expand all bundles') : ui('Collapse all bundles')}
         title={selection.allFolded ? ui('Show reference tracks inside bundles') : ui('Show bundles as single blocks')}
-        className="flex w-full items-center justify-between border-b border-neutral-700 bg-neutral-900 px-1.5 text-[11px] font-semibold text-teal-200 hover:bg-teal-950">
+        className="flex w-full items-center justify-between border-b border-neutral-700 bg-neutral-900 px-1.5 text-[12px] font-semibold text-teal-200 hover:bg-teal-950">
         {ui('Bundles ·')} {groups.length}{selection.allFolded ? <ChevronsUpDown size={15}/> : <ChevronsDownUp size={15}/>}
       </button>}
       {selection.visibleTracks.map((t) => {
@@ -729,7 +729,7 @@ export function useShootingTracks({
             }
           >
             <span
-              className={`flex h-full w-4 shrink-0 select-none items-center justify-center text-[10px] text-neutral-500 ${t.locked ? 'opacity-30' : 'cursor-grab hover:text-teal-300'}`}
+              className={`flex h-full w-4 shrink-0 select-none items-center justify-center text-[12px] text-neutral-500 ${t.locked ? 'opacity-30' : 'cursor-grab hover:text-teal-300'}`}
               title={t.locked ? ui('Locked track') : ui('Drag up or down to reorder track')}
               aria-hidden="true"
             >
@@ -760,7 +760,7 @@ export function useShootingTracks({
                   if (nextLabel && nextLabel !== t.label) patch(t, { label: nextLabel });
                   setEditingTrackId(null);
                 }}
-                className="mx-1 h-7 min-w-0 flex-1 rounded border border-teal-400 bg-neutral-950 px-1.5 text-xs text-white focus:outline-none"
+                className="mx-1 h-7 min-w-0 flex-1 rounded border border-teal-400 bg-neutral-950 px-1.5 text-xs text-neutral-100 focus:outline-none"
               />
             ) : (
               <button
@@ -782,7 +782,7 @@ export function useShootingTracks({
             {editingTrackId !== t.id && (
               <div className="pointer-events-none absolute bottom-0 right-0 flex h-7 w-full items-center justify-end gap-0.5 [&_button]:pointer-events-auto">
                 {height(t) > 32 && <>
-                  <span className="pointer-events-none min-w-0 flex-1 truncate pl-1 text-[10px] text-neutral-400">{t.mute || t.solo ? (t.mute ? ui('Mute') : ui('Solo')) : t.role.slice(0,4)}</span>
+                  <span className="pointer-events-none min-w-0 flex-1 truncate pl-1 text-[12px] text-neutral-400">{t.mute || t.solo ? (t.mute ? ui('Mute') : ui('Solo')) : t.role.slice(0,4)}</span>
                   <button type="button" disabled={t.locked} aria-label={ui('Rename') + ' ' + t.label}
                     title={ui('Rename track (use @') + t.label + ' ' + ui('in prompt)')}
                     className="h-7 w-6 shrink-0 hover:text-teal-300 disabled:opacity-50"
@@ -804,7 +804,7 @@ export function useShootingTracks({
           </div>
         );
       })}
-      <button className="h-10 w-full bg-teal-950 text-xs text-teal-200" onClick={() => add()}>
+      <button className="h-10 w-full bg-[var(--studio-selected)] text-xs font-medium text-[color:var(--studio-accent)] hover:underline" onClick={() => add()}>
         {ui('+ Reference')}
       </button>
     </>
@@ -918,7 +918,7 @@ export function useShootingTracks({
               <span
                 key={b.region.id}
                 title={title(b)}
-                className="inline-flex max-w-[220px] items-center gap-1 truncate rounded border border-neutral-800 bg-neutral-900/90 px-1.5 py-0.5 text-[10px] font-medium text-neutral-200"
+                className="inline-flex max-w-[220px] items-center gap-1 truncate rounded border border-neutral-800 bg-neutral-900/90 px-1.5 py-0.5 text-[12px] font-medium text-neutral-200"
                 style={{ borderLeftWidth: 3, borderLeftColor: b.track.color }}
               >
                 {title(b)}
@@ -931,7 +931,7 @@ export function useShootingTracks({
               data-testid="toggle-ref-labels-btn"
               onClick={() => setShowLabels((v) => !v)}
               aria-pressed={showLabels}
-              className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium transition ${
+              className={`shrink-0 rounded border px-1.5 py-0.5 text-[12px] font-medium transition ${
                 showLabels
                   ? 'border-neutral-700 bg-neutral-900 text-neutral-300 hover:text-white'
                   : 'border-teal-500/50 bg-teal-500/15 text-teal-200'
@@ -995,7 +995,7 @@ export function useShootingTracks({
                 </div>
                 {showLabels && (
                   <div
-                    className="flex shrink-0 items-center gap-1.5 border-t border-neutral-800/80 bg-neutral-950/95 px-1.5 py-0.5 text-[10px] text-neutral-300"
+                    className="flex shrink-0 items-center gap-1.5 border-t border-neutral-800/80 bg-neutral-950/95 px-1.5 py-0.5 text-[12px] text-neutral-300"
                     title={`${b.track.label} · ${a?.name ?? ''}`}
                   >
                     <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: b.track.color }} />
@@ -1085,7 +1085,7 @@ export function useShootingTracks({
         </p>
       )}
       {clipboardNotice && (
-        <p role="status" className="text-[11px] text-teal-300">
+        <p role="status" className="text-[12px] text-teal-300">
           {ui(clipboardNotice)}
         </p>
       )}
