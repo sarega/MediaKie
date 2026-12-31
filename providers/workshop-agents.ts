@@ -248,7 +248,7 @@ export function installWorkshopAgents(app:Express,d:Deps,connect:Connect=(agent,
       if(controller.signal.aborted)throw Error(stopped);
       job.usage=usage;
       if(model) job.model=model;
-      if(review.motion)job.reply=parseMotion(text,review.motion);
+      if(review.motion)job.reply=parseMotion(text,review.motion,review.prompt);
       else if(review.blockout){
         const blockout=parseBlockout(text,review.blockout);
         job.reply={blockout,answer:blockout.kind==='blockout'?blockout.plan.title:blockout.kind==='object'?

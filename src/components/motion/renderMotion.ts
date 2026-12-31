@@ -20,16 +20,26 @@ async function request(url:string,signal:AbortSignal,body:object={}){
   return data;
 }
 
-export async function renderMotion({projectId,sequenceId,source,saved,context,cues,renderer,width,height,signal,progress}:Options):Promise<MotionResult>{
+export function renderMotion(options:Options){
+  const {context,cues,renderer}=options;
+  return renderFrames({...options,frames:context.request.frames,
+    body:{target:motionTarget(context),cues},draw:frame=>renderer.draw(frame,cues,true)});
+}
+
+type FrameOptions=Omit<Options,'renderer'|'cues'|'context'>&{
+  frames:number;body:{actionId:string}|{target:ReturnType<typeof motionTarget>;cues:MotionCue[]};
+  draw:(frame:number)=>Promise<Blob>;
+};
+export async function renderFrames({projectId,sequenceId,source,saved,frames,body,draw,width,height,signal,progress}:FrameOptions):Promise<MotionResult>{
   const stale='The edit changed. Reopen Motion and try again.';
   if(!saved?.studio||sequenceIdentity(saved.studio).id!==sequenceId||
     JSON.stringify(saved.studio.sequence)!==JSON.stringify(source))throw Error(stale);
   const root='/api/projects/'+encodeURIComponent(projectId)+'/motion';
-  const job=await request(root,signal,{revision:saved.revision,sequenceId,target:motionTarget(context),cues});
+  const job=await request(root,signal,{revision:saved.revision,sequenceId,...body});
   const url=root+'/'+encodeURIComponent(job.token);
   let applied=false;
   try{
-    const {frames,fps}=context.request;
+    const {fps}=source;
     if(job.width!==width||job.height!==height||job.frames!==frames||job.fps!==fps)throw Error(stale);
     let start=0;
     while(start<frames){
@@ -38,7 +48,7 @@ export async function renderMotion({projectId,sequenceId,source,saved,context,cu
       while(count<12&&start+count<frames&&size<7*1024*1024){
         signal.throwIfAborted();
         const frame=start+count;
-        const png=await renderer.draw(frame,cues,true);
+        const png=await draw(frame);
         const length=new ArrayBuffer(4);
         new DataView(length).setUint32(0,png.size);
         parts.push(length,png);

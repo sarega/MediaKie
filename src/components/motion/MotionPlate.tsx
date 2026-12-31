@@ -8,7 +8,7 @@ import {clipColorCssFilter} from '../../models/colorPresets';
 import {motionDimensions} from '../../models/motion';
 import MotionLayer from './MotionLayer';
 
-function PlateVideo({src,time,playing,fps,speed}:{key?:string;src:string;time:number;playing:boolean;fps:number;speed:number}){
+function PlateVideo({src,time,playing,fps,speed,sound}:{sound?:boolean;key?:string;src:string;time:number;playing:boolean;fps:number;speed:number}){
   const ref=useRef<HTMLVideoElement>(null);
   const [fallback,useFallback]=useState(false);
   useLayoutEffect(()=>{
@@ -28,7 +28,7 @@ function PlateVideo({src,time,playing,fps,speed}:{key?:string;src:string;time:nu
     return ()=>video.removeEventListener('loadedmetadata',sync);
   },[time,playing,fps,speed]);
   if(fallback)return <img alt="" draggable={false} src={'/api/media/frame?url='+encodeURIComponent(src)+'&time='+time.toFixed(6)+'&tile=frame'}/>;
-  return <video ref={ref} muted playsInline preload="auto" src={src} onError={()=>useFallback(true)}/>;
+  return <video ref={ref} muted={!sound} playsInline preload="auto" src={src} onError={()=>useFallback(true)}/>;
 }
 
 type Layer={clip:SequenceClip;offset:number;duration:number;sourceTime:number};
@@ -39,7 +39,8 @@ export function plateStyle({clip,offset,duration}:Layer,time:number):React.CSSPr
     opacity:clipOpacityAt(clip,relative,duration)*valueAt(clip,'opacity',relative)};
 }
 
-export function MotionPlate({picture,assets,time,playing,omit,track,children}:{
+export function MotionPlate({picture,assets,time,playing,omit,track,children,sound}:{
+  sound?:boolean;
   picture:ProductionSequence;assets:ProductionAsset[];time:number;playing:boolean;omit?:string;track:number;children:React.ReactNode;
 }){
   const {fps}=picture;
@@ -52,10 +53,10 @@ export function MotionPlate({picture,assets,time,playing,omit,track,children}:{
     if(!asset)return null;
     const src=clip.motionSource;
     return <div className="mt-plate" key={clip.id} style={plateStyle(layer,time)}>
-      {src?<MotionLayer {...motionDimensions(picture)} request={{...src,ratio:picture.ratio}} cues={src.cues}
+      {src?<MotionLayer assets={assets} {...motionDimensions(picture)} request={{...src,ratio:picture.ratio}} cues={src.cues}
         frame={Math.min(src.frames-1,Math.round(sourceTime*src.fps))}/>:
         asset.kind==='image'?<img draggable={false} alt={asset.name} src={asset.url}/>:
-          <PlateVideo key={asset.url} src={asset.url} time={sourceTime} playing={playing} speed={clipSpeed(clip)} fps={fps}/>}
+          <PlateVideo key={asset.url} src={asset.url} time={sourceTime} playing={playing} sound={sound&&layer===base} speed={clipSpeed(clip)} fps={fps}/>}
     </div>;
   };
   return <>

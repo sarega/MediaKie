@@ -1,3 +1,4 @@
+import {motionAssetIds,explainerAssetIds} from './motionData';
 import {guideMedia, type GuideBook} from './guideData';
 import {storyMedia, type StoryBoard} from './storyBoard';
 import {designAssetIds, type Development, type WorkshopUse} from './workshopDesign';
@@ -175,7 +176,7 @@ export interface SequenceAudio extends SequenceClip {
   /** Resolved stem only. Keeps sub-frame audio boundaries and original mix bus. */
   audioPart?:{clipId:string; department:Department; ownerTrack?:string; embedded?:boolean};
   offset: number; muted: boolean; track?: number; eqPreset?: AudioEqPreset;}
-export type ProductionSequence = {animatic?:GuideBook;session?:SceneSession; binAssetIds?:string[]; shooting?: ShootingPlan; clips: SequenceClip[]; audio: SequenceAudio[]; overlays?: SequenceOverlay[]; titles?: SequenceTitle[]; adjustments?: SequenceAdjustmentLayer[]; audioMix?: SequenceAudioMix; ratio: ProjectRatio; frameSize?: FrameSize; resolution: SequenceResolution; fps: SequenceFps; dropFrame?: boolean; markers?: TimelineMarker[]; audioTrackCount?: number; overlayTrackCount?: number; underlayTrackCount?: number; trackStates?: Record<string, TrackState>;};
+export type ProductionSequence = {explainer?:import('./explainer').ExplainerPlan;animatic?:GuideBook;session?:SceneSession; binAssetIds?:string[]; shooting?: ShootingPlan; clips: SequenceClip[]; audio: SequenceAudio[]; overlays?: SequenceOverlay[]; titles?: SequenceTitle[]; adjustments?: SequenceAdjustmentLayer[]; audioMix?: SequenceAudioMix; ratio: ProjectRatio; frameSize?: FrameSize; resolution: SequenceResolution; fps: SequenceFps; dropFrame?: boolean; markers?: TimelineMarker[]; audioTrackCount?: number; overlayTrackCount?: number; underlayTrackCount?: number; trackStates?: Record<string, TrackState>;};
 export interface NamedSequence {id: string; name: string; sequence: ProductionSequence;}
 export interface ProductionStudio {
   storyboard?: StoryBoard;
@@ -195,7 +196,7 @@ export interface ProductionStudio {
 }
 export const emptyStudio = (): ProductionStudio => ({brief:'', look:'', defaultReferenceAssetIds:[], scenes:[], shots:[], sequence:{clips:[],audio:[],ratio:'16:9',resolution:'720p',fps:24}});
 export function studioAssetIds(studio?: ProductionStudio): string[] {
-  return studio ? [...storyMedia(studio.storyboard), ...designAssetIds(studio.development), ...studio.defaultReferenceAssetIds, ...(studio.referenceSheets||[]).flatMap(s=>s.assetIds), ...(studio.story?.placements||[]).map(p=>p.renderInPlace?.assetId).filter(Boolean) as string[], ...studio.shots.flatMap(s => [...s.referenceAssetIds, ...Object.keys(s.takeNotes||{}), s.storyboardAssetId, s.approvedAssetId].filter(Boolean) as string[]), ...[studio.sequence, ...(studio.savedSequences || []).map(s=>s.sequence)].flatMap(q=>[...guideMedia(q),...sessionAssetIds(q), ...referenceIds(q.shooting), ...[...q.clips, ...q.audio, ...(q.overlays||[])].flatMap(c=>[c.assetId,...(c.takeStack?.comps??[]).flatMap(comp=>comp.segments.map(s=>s.assetId)), c.upscale?.originalAssetId, c.upscale?.upscaledAssetId].filter(Boolean) as string[])])] : [];
+  return studio ? [...storyMedia(studio.storyboard), ...designAssetIds(studio.development), ...studio.defaultReferenceAssetIds, ...(studio.referenceSheets||[]).flatMap(s=>s.assetIds), ...(studio.story?.placements||[]).map(p=>p.renderInPlace?.assetId).filter(Boolean) as string[], ...studio.shots.flatMap(s => [...s.referenceAssetIds, ...Object.keys(s.takeNotes||{}), s.storyboardAssetId, s.approvedAssetId].filter(Boolean) as string[]), ...[studio.sequence, ...(studio.savedSequences || []).map(s=>s.sequence)].flatMap(q=>[...explainerAssetIds(q.explainer),...guideMedia(q),...sessionAssetIds(q), ...referenceIds(q.shooting), ...[...q.clips, ...q.audio, ...(q.overlays||[])].flatMap(c=>[c.assetId,...motionAssetIds(c.motionSource),...(c.takeStack?.comps??[]).flatMap(comp=>comp.segments.map(s=>s.assetId)), c.upscale?.originalAssetId, c.upscale?.upscaledAssetId].filter(Boolean) as string[])])] : [];
 }
 export function localMediaUrls(value: unknown): string[] {
   if (typeof value === 'string') return value.startsWith('/library/') || value.startsWith('/projects/') ? [value] : [];

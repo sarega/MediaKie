@@ -1,4 +1,6 @@
 import {isProjectRatio,projectFormatError} from './projectFormat';
+import {validExplainer} from './explainer';
+import {motionRevisions,validMotionMedia} from './motionData';
 import {validMotionSource} from './motion';
 import {validateWorkshop} from './cameraLab';
 import {validateGuides} from './guideData';
@@ -189,6 +191,7 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
   const media=new Map(assets.map(a=>[a.id,a]));
   for (const q of [s.sequence,...(s.savedSequences||[]).map(v=>v.sequence)]) {
   if (!q || projectFormatError(q) || !(SUPPORTED_FPS as readonly number[]).includes(q.fps) || (q.dropFrame!==undefined&&typeof q.dropFrame!=='boolean') || !Array.isArray(q.clips) || !Array.isArray(q.audio) || q.clips.length > maxPrimaryClips || q.audio.length > 600) fail();
+  if(q.explainer!==undefined&&!validExplainer(q.explainer,media))fail();
   validateGuides(q,media);
   if(q.binAssetIds!==undefined&&(!Array.isArray(q.binAssetIds)||q.binAssetIds.some(id=>!text(id,200))||new Set(q.binAssetIds).size!==q.binAssetIds.length))fail();
   if(q.shooting!==undefined&&!validPlan(q.shooting,q.fps,assets))fail();
@@ -197,7 +200,7 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
     if (new Set(clips.map(c => c.id)).size !== clips.length) fail();
     for (const c of clips) {
       if(!c||!validSound(c))fail();
-      if(c.motionSource!==undefined&&(audio||!validMotionSource(c.motionSource)))fail();
+      if(c.motionSource!==undefined&&(audio||!validMotionSource(c.motionSource)||!validMotionMedia(motionRevisions(c.motionSource),media)))fail();
       if(c?.takePart!==undefined&&(!c.takePart||audio||c.takeStack||!validTakeId(c.takePart.clipId)||!validFrame(c.takePart.frames)||!c.takePart.frames||
         !validFrame(c.takePart.fullFrames)||c.takePart.fullFrames<c.takePart.frames||c.takePart.fullFrames>14400*q.fps/clipSpeedRange.min||
         Math.abs((c.end-c.start)*q.fps/(c.speed??1)-c.takePart.frames)>1.01))fail();

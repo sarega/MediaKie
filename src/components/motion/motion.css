@@ -99,3 +99,97 @@
   .mt-dialog footer span {order:-1;flex-basis:100%}
   .mt-dialog .mt-transport output {min-width:72px;font-size:12px}
 }
+
+.mt-dialog .mt-templates {grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.mt-dialog .mt-templates button {height:36px}
+.mt-dialog .mt-data .mt-row {gap:5px}
+.mt-dialog .mt-data :is(input,select) {min-width:0;flex:1;width:0}
+.mt-dialog .mt-data>input {width:100%;flex:auto}
+.mt-dialog .mt-data .mt-cell {flex:0 1 32%;font-variant-numeric:tabular-nums}
+.mt-dialog .mt-data button {padding:6px;min-width:32px}
+.mt-photo {width:34px;height:34px;border-radius:6px;object-fit:cover}
+.mt-swatches button {border:2px solid var(--studio-border)}
+.mt-swatches button[aria-pressed=true] {outline:2px solid var(--studio-accent)}
+@media(min-width:801px) {
+  .mt-dialog {width:min(1200px,96vw)}
+  .mt-body {grid-template-columns:minmax(0,1fr) minmax(316px,30%)}
+  .mt-inspector {max-height:min(72dvh,720px);overflow:auto;overscroll-behavior:contain}
+  .mt-controls {gap:12px;padding:14px}
+}
+
+
+.mt-dialog .mt-tabs {gap:3px;background:var(--studio-bg);padding:3px;border-radius:10px}
+.mt-dialog .mt-tabs button {flex:1;gap:5px;min-height:32px;padding:4px;font-size:13px;border-color:transparent}
+.mt-dialog .mt-tabs button[aria-pressed=false] {background:transparent;color:var(--studio-label)}
+.mt-dialog .mt-sync {gap:12px}
+.mt-dialog .mt-sync select {width:100%;text-overflow:ellipsis}
+.mt-dialog .mt-sync button {padding-inline:7px}
+.mt-dialog .mt-sync input[hidden] {display:none}
+.mt-dialog .mt-sync button[role=switch] {padding:0 3px;background:none;border:0}
+.mt-dialog .mt-sync button[role=switch]>span+span {color:var(--studio-ink)}
+.mt-dialog .mt-sync .mt-row {flex-wrap:wrap}
+.mt-dialog .mt-sync small {white-space:normal}
+.mt-caution {font-size:13px;color:var(--studio-warning)}
+.mt-excerpt {white-space:pre-wrap;overflow-wrap:anywhere;max-height:108px;overflow:auto;padding:10px;border-radius:8px;background:var(--studio-bg)}
+.mt-dialog .mt-timing {padding:0}
+.mt-dialog .mt-timing:disabled {opacity:.85}
+@media(max-width:800px) {
+  .mt-tabs,.mt-sync,.mt-data {grid-column:1/-1}
+}
+
+
+.mt-follow {gap:10px}
+.mt-follow select {width:100%;text-overflow:ellipsis}
+.mt-axis {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.mt-keypad button:nth-child(2) {flex:1}
+.mt-follow output {text-align:center}
+@media(max-width:800px) {.mt-follow {grid-column:1/-1}}
+
+
+.mt-dialog.ex-dialog {width:min(1360px,96vw)}
+.mt-dialog.ex-dialog:has(.ex-start) {width:min(580px,96vw)}
+.ex-start {display:grid;gap:16px;padding:20px}
+.ex-start textarea {
+  resize:vertical;width:100%;height:clamp(125px,26dvh,320px);padding:14px;
+  background:var(--studio-input);color:var(--studio-ink);line-height:1.6;
+  border:1px solid var(--studio-border);border-radius:9px;
+}
+.ex-start textarea:focus-visible {outline:2px solid var(--studio-accent);outline-offset:2px}
+.ex-sources {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.ex-sources:empty {display:none}
+.mt-dialog .ex-sources button {justify-content:start;padding:12px}
+.ex-sources svg {color:var(--studio-accent)}
+.ex-sources small {margin-left:auto}
+.ex-body {display:grid;grid-template-columns:218px minmax(0,1fr) minmax(310px,25%)}
+.mt-dialog .ex-list {padding:10px;display:flex;flex-direction:column;gap:6px;overflow:auto;max-height:min(72dvh,720px)}
+.ex-row {display:flex;align-items:center;padding:3px;gap:4px;min-width:0;border-radius:9px;border:1px solid transparent}
+.ex-row[data-current=true] {border-color:var(--studio-selected-line);background:var(--studio-selected)}
+.ex-row[data-included=false] b {color:var(--studio-muted);text-decoration:line-through}
+.ex-row>button[aria-pressed] {min-width:32px;min-height:32px;padding:5px}
+.ex-row>button[data-ex-row] {display:grid;gap:3px;flex:1;justify-content:stretch;background:none;border:none;text-align:left;padding:6px}
+.ex-row :is(b,small) {text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.ex-fields>.mt-tabs {margin:12px 12px 0}
+.ex-fields>.ex-shot {padding:14px;gap:14px}
+.ex-fields .ex-shot :is(input,select):not([type=color]) {width:100%;text-overflow:ellipsis}
+.ex-fields .ex-shot output {align-self:end;line-height:36px}
+.ex-fields .ex-clear {margin:0 14px 14px}
+.ex-fields>button[data-testid=ex-add-motion] {margin:14px}
+.ex-dialog footer [role=status] {white-space:nowrap;text-overflow:ellipsis;overflow:hidden;min-width:0}
+.ex-dialog .mt-frame>span[role=alert] {position:absolute;top:8px;left:8px;background:#090909cf;padding:4px}
+@media (max-width:1000px) {
+  .ex-body {grid-template-columns:minmax(0,1fr) minmax(310px,32%)}
+  .mt-dialog .ex-list {grid-column:1/-1;flex-direction:row}
+  .ex-list .ex-row {width:184px;flex:none}
+}
+@media (max-width:800px) {
+  .ex-body {grid-template-columns:minmax(0,1fr)}
+  .ex-dialog header>span {display:none}
+  .ex-fields>.ex-shot {grid-template-columns:1fr 1fr}
+}
+@media (max-width:540px) {
+  .ex-fields>.ex-shot,.ex-sources {grid-template-columns:minmax(0,1fr)}
+  .ex-start {padding:12px}
+}
+.mt-dialog .mt-file {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ex-dialog .ex-audio {align-items:end}
+.ex-audio label {flex:1}

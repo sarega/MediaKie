@@ -190,6 +190,7 @@ type Props = {
   consumeStoryTarget?:()=>void;
   onChange: (sequence:Sequence) => void;
   onAssetsChanged?: (library: ProductionLibrary) => void;
+  onExplainer?:()=>void;
   onMotionSaved?: (library: ProductionLibrary,original:Sequence) => void;
   onAppendApproved?: () => void;
   exporting?:boolean;
@@ -210,7 +211,7 @@ const button = 'inline-flex items-center justify-center gap-1 rounded-lg border 
 const timelineTool = button+' h-8 min-w-8 shrink-0 px-1.5!';
 const iconBtn = 'inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-300 hover:bg-neutral-800 hover:text-white disabled:opacity-35';
 
-export function SequenceEditor({onProduction,onWorkshop,startShooting=false,editorActive=true,sheets=[],projectId,sequenceId,revision,assets,sequence,studio,onChangeStudio,storyTarget,consumeStoryTarget,onChange,onAssetsChanged,onMotionSaved,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive=true,onOpenShortcuts,externalSelection=null,headerSlot,logs=[],onGenerate,generateForGap}:Props) {
+export function SequenceEditor({onProduction,onWorkshop,startShooting=false,editorActive=true,sheets=[],projectId,sequenceId,revision,assets,sequence,studio,onChangeStudio,storyTarget,consumeStoryTarget,onChange,onAssetsChanged,onMotionSaved,onExplainer,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive=true,onOpenShortcuts,externalSelection=null,headerSlot,logs=[],onGenerate,generateForGap}:Props) {
   const shortcuts=useEditorShortcuts();
   const [libraryOpen,setLibraryOpen]=useState(()=>{try{return localStorage.getItem('mediakie-editor-library-collapsed')!=='1';}catch{return true;}});
   const [compactBinOpen, setCompactBinOpen] = useState(false);
@@ -4355,7 +4356,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
 
   return <div ref={editorRoot} tabIndex={0} data-editor={shooting?'shooting':'editing'} data-focus={monitorFocus} aria-label={ui('Video editing workspace')} data-stacked={panelLayout.stacked} className="ed-workbench flex min-h-0 flex-1 min-w-0 flex-col gap-2 outline-none">
     {motionDraft&&<React.Suspense fallback={<span role="status">{ui('Loading Motion…')}</span>}>
-      <MotionDialog {...motionDraft} projectId={projectId} sequenceId={sequenceId} assets={assets} picture={playback}
+      <MotionDialog {...motionDraft} studio={studio} projectId={projectId} sequenceId={sequenceId} assets={assets} picture={playback}
         stale={!motionAvailable||JSON.stringify(motionDraft.source)!==signature}
         flush={onFlushSave} close={()=>setMotionDraft(undefined)}
         done={({library,clipId})=>{
@@ -4791,7 +4792,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
                   const oCol=bypassColorPreview?undefined:clipColorCssFilter(oRes.color);
                   return <div key={'over-'+of.clip.id} className="pointer-events-none absolute inset-0" data-testid="timeline-overlay-scrub" style={{opacity:oOp}}>
                     {of.clip.motionSource?<React.Suspense fallback={null}>
-                      <MotionLayer {...motionDimensions(sequence)} request={{...of.clip.motionSource,ratio:sequence.ratio}}
+                      <MotionLayer assets={assets} {...motionDimensions(sequence)} request={{...of.clip.motionSource,ratio:sequence.ratio}}
                         cues={of.clip.motionSource.cues} style={{...frameStyle(oRes,oRel),...(oCol?{filter:oCol}:{})}}
                         frame={Math.min(of.clip.motionSource.frames-1,Math.round(of.sourceTime*of.clip.motionSource.fps))}/>
                     </React.Suspense>:oa.kind==='image'?<img src={oa.url} alt={oa.name} draggable={false} style={{...frameStyle(oRes,oRel),...(oCol?{filter:oCol}:{})}} className="h-full w-full select-none object-contain"/>:<ScrubVideo time={of.sourceTime} scrubbing={scrubbing} key={'ov-'+oa.url} src={oa.url} preload="metadata" style={{...frameStyle(oRes,oRel),...(oCol?{filter:oCol}:{})}} className="h-full w-full object-contain"/>}
@@ -5084,6 +5085,15 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
             onClick={()=>sessionPanel==='story'?setSessionPanel(undefined):showSession('story')}><Network size={15}/><span className="hidden 2xl:inline">{ui('Story')}</span></button>
           <button type="button" data-testid="open-delivery" data-tip="" aria-label={ui('Delivery')} className={timelineTool+' aria-pressed:bg-teal-800'} aria-pressed={sessionPanel==='delivery'}
             onClick={()=>sessionPanel==='delivery'?setSessionPanel(undefined):showSession('delivery')}><PackageCheck size={15}/><span className="hidden 2xl:inline">{ui('Delivery')}</span></button>
+          <button type="button" className={timelineTool} aria-label={ui('Add title')} title={ui('Add title / lyric at playhead')} onClick={()=>addTitleAt(playhead)}><Type size={15}/></button>
+          {onMotionSaved&&<button type="button" data-testid="open-motion" className={timelineTool}
+            title={'Motion · '+(motion?ui('Motion graphics'):ui('Select a shot or an unlocked Motion clip.'))} aria-label={ui('Motion graphics')}
+            disabled={!motion} onClick={()=>openMotion()}><WandSparkles size={15}/><span className="hidden xl:inline">{'Motion'}</span></button>}
+          {onExplainer&&<button type="button" data-testid="open-explainer" className={timelineTool}
+            title={'HyperFrames · '+ui('Explainer')} aria-label={ui('Explainer')} disabled={!motionAvailable||!!motionDraft}
+            onClick={()=>{stopSessionPlayback();stopShuttle();setContextMenu(null);setCanvasEditMode(false);onExplainer();}}>
+            <Film size={15}/><span className="hidden xl:inline">{ui('Explainer')}</span>
+          </button>}
         </>}
         <div className="flex items-center gap-0.5">
           <button type="button" className={iconBtn} disabled={!activeHistory.past.length} aria-label={ui('Undo')} {...shortcutHint(shortcuts.undo,ui('Undo'))} onClick={()=>undo()}><Undo2 size={14}/></button>
@@ -5184,10 +5194,6 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
             </div>
           </TimelineToolbarPopover>}
         </div>
-        <button type="button" className={timelineTool} aria-label={ui('Add title')} title={ui('Add title / lyric at playhead')} onClick={()=>addTitleAt(playhead)}><Type size={15}/></button>
-        {onMotionSaved&&!shooting&&<button type="button" data-testid="open-motion" className={timelineTool}
-          title={motion?ui('Motion graphics'):ui('Select a shot or an unlocked Motion clip.')} aria-label={ui('Motion graphics')}
-          disabled={!motion} onClick={()=>openMotion()}><WandSparkles size={15}/>{'Motion'}</button>}
         <button type="button" data-testid="add-adjustment-btn" className={timelineTool} aria-label={ui('Add adjustment layer')} data-tip={ui('Add Adjustment Layer (color/LUT grade across all clips underneath)')} onClick={()=>addAdjustmentAt(playhead)}><Palette size={15} className="text-teal-300"/></button>
         <button type="button" className={`${button} ${inspectorOpen&&rightPanelMode==='ai-gen'?'border-violet-400 bg-violet-500/20 text-violet-100':''}`} aria-label={ui('AI Generate at Playhead')} title={ui('Generate AI clip at playhead')} onClick={()=>{setInspectorOpen(true);setRightPanelMode(m=>m==='ai-gen'?'inspector':'ai-gen');}}><Sparkles size={15} className="text-violet-300"/><span className="hidden xl:inline">{ui('AI Gen')}</span></button>
         <button type="button" data-testid="open-timeline-agent-btn" className={`${button} ${agentOpen?'border-teal-400 bg-teal-500/20 text-teal-100':''}`} aria-label={ui('AI Timeline Co-Pilot')} {...shortcutHint(shortcuts.timelineAgent,ui('AI Timeline Co-Pilot — plan transitions, LUTs, gaps & audits with 1-Undo preview'))} onClick={()=>setAgentOpen(true)}><Bot size={15} className="text-teal-300"/><span className="hidden xl:inline">{ui('Co-Pilot')}</span></button>

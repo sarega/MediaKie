@@ -29,7 +29,7 @@ assert.ok(!validMotionRequest({...request,url:'bad'}));
 const target=motionTarget(current);
 const cue=defaultCue('callout',72,'เลนส์');
 for(const kind of motionKinds){
-  const item={...cue,kind};
+  const item=defaultCue(kind,72,cue.text);
   assert.ok(validCues([item],72));
   assert.deepEqual(parseMotion(JSON.stringify({answer:'ok',cues:[item]}),request).motion,[item]);
 }
@@ -91,7 +91,8 @@ const others={...q,overlays:[occupied],trackStates:{V3:{locked:true},V4:{muted:t
 assert.equal(resolveMotion(others,target,[cue]).track,2,'Muted audio permits picture');
 const invisible={...others,trackStates:{...others.trackStates,V4:{hidden:true}}};
 assert.equal(resolveMotion(invisible,target,[cue]).track,3,'A hidden layer cannot display Motion');
-assert.throws(()=>resolveMotion({...invisible,trackStates:{...invisible.trackStates,V5:{locked:true}}},target,[cue]));
+assert.equal(resolveMotion({...invisible,trackStates:{...invisible.trackStates,V5:{locked:true}}},target,[cue]).track,4);
+assert.throws(()=>resolveMotion({...q,trackStates:Object.fromEntries(Array.from({length:31},(_,i)=>['V'+(i+2),{locked:true}]))},target,[cue]));
 assert.equal(resolveMotion({...q,overlays:[{...occupied,end:2}]},target,[cue]).track,0,'adjacent is free');
 assert.throws(()=>resolveMotion(q,{...target,offsetFrame:97},[cue]));
 assert.throws(()=>resolveMotion(q,{...target,clipId:'missing'},[cue]));
@@ -120,4 +121,4 @@ assert.equal(directPlaybackPlan(sequence,assets,false).fallback,'Motion');
 const replacement=replaceClip(sequence,'layer',assets[0],assets,{mode:'From Start',keep:[]});
 assert.equal(replacement.sequence.overlays[0].motionSource,undefined);
 assert.equal(sequence.overlays[0].motionSource.revision,9);
-console.log('Motion model OK · rates, bounds, five templates, locked tracks, trims, history, local commands and CLI schemas');
+console.log('Motion model OK · rates, bounds, eight templates, locked tracks, trims, history, local commands and CLI schemas');

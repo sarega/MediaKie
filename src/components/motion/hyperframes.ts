@@ -1,3 +1,6 @@
+import type {ProductionAsset} from '../../models/assets';
+import {frameCues} from '../../models/motionTrack';
+import {motionPhoto,chartLayout} from './chartLayout';
 import {HyperframesPlayer} from '@hyperframes/player';
 import type {FrameAdapter} from '@hyperframes/core';
 import {fpsExact,frameToSeconds} from '../../models/timebase';
@@ -23,7 +26,7 @@ export type MotionPlayer=FrameAdapter&{
   draw:(frame:number,cues:MotionCue[],capture?:boolean)=>Promise<Blob|undefined>;
 };
 
-export function mountMotion(host:HTMLElement,width:number,height:number,request:MotionRequest):MotionPlayer{
+export function mountMotion(host:HTMLElement,width:number,height:number,request:MotionRequest,assets:ProductionAsset[]=[]):MotionPlayer{
   const player=new HyperframesPlayer();
   const frame=player.iframeElement;
   player.setAttribute('sandbox-origin','');
@@ -61,16 +64,28 @@ export function mountMotion(host:HTMLElement,width:number,height:number,request:
   player.addEventListener('error',()=>fail(error()));
   player.setAttribute('srcdoc',composition(width,height,request));
   host.appendChild(player);
-  async function draw(frame:number,items:MotionCue[],capture=false){
+  const thumbs=new Map<string,Promise<ImageData>>();
+  const sent=new Set<string>();
+  async function draw(frame:number,cues:MotionCue[],capture=false){
     await ready;
     if(closed||!Number.isInteger(frame)||frame<0||frame>=request.frames)throw error();
+    const items=frameCues(cues,frame).map(c=>c.data?{...c,layout:chartLayout(c,width,height)}:c);
+    const images:[string,ImageData][]=[];
+    for(const c of cues){
+      const key=c.image?.assetId;
+      if(!key||sent.has(key))continue;
+      if(!thumbs.has(key))thumbs.set(key,motionPhoto(assets.find(a=>a.id===key)));
+      images.push([key,await thumbs.get(key)]);
+    }
+    if(closed)throw error();
     return new Promise<Blob|undefined>((resolve,reject)=>{
       const id=++sequence;
       const clear=()=>{clearTimeout(timeout);pending.delete(id);};
       const cancel=()=>{clear();reject(error());};
       const timeout=setTimeout(cancel,15000);
       pending.set(id,{finish:png=>{clear();resolve(png);},cancel});
-      port.postMessage({id,frame,items,capture});
+      port.postMessage({id,frame,items,capture,images});
+      for(const [key] of images)sent.add(key);
     });
   }
   return {id:'motion',getDurationFrames:()=>request.frames,ready,draw,

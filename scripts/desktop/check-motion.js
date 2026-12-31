@@ -14,6 +14,12 @@ void (async()=>{
   async function click(s){
     (await until(s)).click();await wait(120);
   }
+  async function set(s,value){
+    const el=await until(s);
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value').set.call(el,String(value));
+    el.dispatchEvent(new Event(el.tagName==='SELECT'?'change':'input',{bubbles:true}));
+    await wait(125);
+  }
   const read=async()=>await (await fetch('/api/projects/default/production')).json();
   try{
     post('STEP Open Motion');
@@ -37,6 +43,43 @@ void (async()=>{
     await until('[data-testid="motion-play"]');
     if(get('[data-testid="motion-text"]').value!=='ห้องฉาย')throw Error('Reopen');
     await click('[data-testid="motion-cancel"]');
-    post('PASS Motion in isolated WKWebView · Thai, HyperFrames, 29.97, ProRes, reopen');
+    post('STEP Review chart, prompt cue and 3D attachment');
+    await click('[data-testid="open-explainer"]');
+    await set('[data-testid="ex-script"]','กราฟ “จำนวนเฟรม” “เฟรม”\nเริ่ม,24\nจบ,96\n\nม้วนฟิล์ม');
+    await click('[data-seed="write"]');
+    await set('[data-testid="ex-frames"]',12);
+    await click('[data-ex-row="1"]');
+    await set('[data-testid="ex-picture"]','c:0');
+    await set('[data-testid="ex-frames"]',12);
+    await until('[data-testid="explainer-stage"][data-ready=true]',30000);
+    await click('[data-testid="ex-motion"]');
+    await click('[data-motion-kind="callout"]');
+    await click('[data-testid="motion-time-tab"]');
+    await set('[data-testid="motion-script"]','prompt:thai:0');
+    await click('[data-testid="motion-bind"]');
+    await click('[data-testid="motion-track-tab"]');
+    await set('[data-testid="motion-follow"]','3d');
+    await set('[data-testid="motion-object"]','prop');
+    await set('[data-testid="motion-anchor"]','Left reel');
+    post('STEP Publish separate V1 and V2 clips');
+    await click('[data-testid="ex-create"]');
+    for(let n=0;get('[data-testid="explainer"]')&&n<660;n++){
+      const alert=get('.ex-dialog [role=alert]');
+      if(alert)throw Error(alert.innerText);
+      await wait(110);
+    }
+    const final=await read(),q=final.studio.sequence;
+    if(q.explainer?.completed.length!==4||q.clips.length!==2||q.overlays?.length!==2||
+       q.overlays[0].motionSource.cues[0].data?.rows[1].value!==96||
+       q.overlays[1].motionSource.cues[0].text!=='ม้วนฟิล์มซ้าย'||
+       q.overlays[1].motionSource.cues[0].follow?.samples.length!==12||
+       q.overlays[1].motionSource.cues[0].sync?.line?.revision!=='v1'||
+       !final.studio.savedSequences?.some(s=>s.sequence.overlays?.[0]?.assetId===clip.assetId))
+      throw Error('Invalid Explainer in WebKit');
+    await click('[data-testid="open-explainer"]');
+    await until('[data-testid="ex-create"]');
+    await click('[data-testid="ex-create"]');
+    if(get('[data-testid="explainer"]'))throw Error('A completed plan should reopen without work');
+    post('PASS Motion in isolated WKWebView · Thai, HyperFrames, 29.97, ProRes, chart, prompt cue, Camera Lab, named timeline and reopen');
   }catch(e){post('FAIL '+e.message);}
 })();

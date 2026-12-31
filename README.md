@@ -4,7 +4,7 @@ Editing · [จัดแทร็ก ปรับเสียงบนคลิ�
 
 Camera Lab → Shooting · [ใช้ Animatic ภาพ และเสียงเป็น Reference หรือเลือก Start + End](docs/SHOOTING_BUNDLE_SPEC.md#shooting--final-video)
 
-Motion Graphics · [แผน 5 เฟสและโครงสร้าง](docs/MOTION_PLAN.md) · [สถานะล่าสุดและวิธีส่งต่องาน](docs/MOTION_HANDOFF.md)
+HyperFrames · Motion + Explainer · [แผน 5 เฟสและโครงสร้าง](docs/MOTION_PLAN.md) · [สถานะล่าสุดและวิธีส่งต่องาน](docs/MOTION_HANDOFF.md)
 
 [Migration handoff 2.13.4](docs/MIGRATION_HANDOFF_2_13_4.md) · [Editor P0–P7 handoff](docs/EDITOR_P0_P7_HANDOFF.md) · [Phase A.5 — Native desktop and video engine](docs/NATIVE_DESKTOP_A5.md) follows the [Shooting Mode prototype](docs/SHOOTING_PLAN.md). Begin with baseline measurements. Phase B is on hold.
 
@@ -57,7 +57,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version `3.0.8` · [Timeline](docs/TIMELINE_EDITING.md) · [Shooting inputs](docs/SHOOTING_BUNDLE_SPEC.md#shooting--final-video) · [Hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
+Current version `3.0.9` · [HyperFrames](docs/MOTION_HANDOFF.md) · [Timeline](docs/TIMELINE_EDITING.md) · [Shooting inputs](docs/SHOOTING_BUNDLE_SPEC.md#shooting--final-video) · [Hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
 
 ## What is included
 
@@ -65,7 +65,7 @@ Current version `3.0.8` · [Timeline](docs/TIMELINE_EDITING.md) · [Shooting inp
 - [Workshop → Draft & Sketch](docs/virtual-production/v3/PHASE-01.md) for reference boards, editable sketches, approved crops and per-shot links
 - [Agent window](docs/virtual-production/v3/AGENT-WINDOW.md) to use local commands, dictation, MediaKie Agent, Codex CLI or Claude Code CLI across workspaces
 - [Camera Lab → Objects](docs/virtual-production/OBJECT_CONTROL.md) to move, rotate, scale and pose actors and props across shots
-- [Editing → Motion](docs/MOTION_HANDOFF.md) to add editable graphics to a shot
+- [Editing → Motion](docs/MOTION_HANDOFF.md) for editable graphics, plus **Explainer** for a complete narrated sequence
 - [Camera Lab → Draft scene](docs/virtual-production/v3/BLOCKOUT.md) to turn a brief into editable 3D shots and compare a new camera move at the current frame
 - [Workshop → Draft & Sketch → Sketch A/B](docs/virtual-production/v3/PHASE-02.md) to review attachments and compare proposed drafts
 - [Story Board](docs/virtual-production/v3/PHASE-03.md) for alternate cuts, continuity and dialogue cues
@@ -149,6 +149,14 @@ npm run check:improvements
 
 ## Update log
 
+### 3.0.9 — 2026-12-31
+
+- **Editing → Motion** adds steps, diagrams, bar charts, reference images, narration timing and pointers that follow a Camera Lab object or 2D keys.
+- **Editing → Explainer** builds a separate sequence from selected shots. Review the cut, pause a render and resume from the project. A new version reuses unchanged renders.
+- **HyperFrames on Mac** · Fixed a packaged WebView issue that prevented the isolated graphic preview from opening. Motion and Explainer sit next to T in the Editing toolbar, including at the smallest supported Mac window size.
+- **Projects** · Existing Motion clips remain editable. Use 3.0.9 or later for saved Explainer plans, synced cues, tracking and chart data.
+- [Workflow and acceptance checks](docs/MOTION_HANDOFF.md) include an editable Thai example. On a Mac with Chrome, FFmpeg and the Kanya voice, run `npm run build` followed by `npm run sample:explainer`. The movie and Project ZIP stay in `build/HyperFrames/`.
+
 ### 3.0.8 — 2026-12-31
 
 - **Shooting** · Final takes return to the original scene and frame. When the requested range is occupied, the new clip goes above the existing picture. Pick **New video track** to always add a top track or **Takes only** to place it later. Click **In Timeline** to locate a clip or use the checkmark beside Takes to jump to the latest result. [Shooting workflow](docs/SHOOTING_BUNDLE_SPEC.md#shooting--final-video)
@@ -169,7 +177,7 @@ npm run check:improvements
 - Snap an object to the floor, set a jump or fall, match the height of two people, or have a character face the camera once or follow its heading. The preset library folds away after placement.
 - Try **New scene → Air pursuit**, **Car chase** or **On the run**. Select an object and use **Agent** to preview changes across several frames before applying them. [Object Control and test results](docs/virtual-production/OBJECT_CONTROL.md) include Thai prompts and project limits.
 - Camera Lab still uses Three.js. Short multi-shot MP4 downloads now use one encode. Shooting and Editing keep separate clips. Camera files with the new object data require **3.0.6 or later**. The importer reads `.previs.json` versions 1–5. Keep a separate project copy for older versions.
-- **Editing → Motion** includes the first phase of [editable shot graphics](docs/MOTION_HANDOFF.md). Preview a template or an Agent draft, apply it as a transparent overlay and reopen it to edit the cues. Later phases remain paused.
+- **Editing → Motion** includes the first phase of [editable shot graphics](docs/MOTION_HANDOFF.md). Preview a template or an Agent draft, apply it as a transparent overlay and reopen it to edit the cues.
 
 ### 3.0.5 — 2026-12-30
 

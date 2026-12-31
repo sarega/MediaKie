@@ -395,6 +395,14 @@ fn preview_fullscreen(
     Ok(())
 }
 
+// WKWebView consults this callback for child frames too. HyperFrames plays
+// the bundled composition in a sandboxed srcdoc with its own opaque origin.
+// Allow only that literal internal document alongside the studio origin.
+fn studio_navigation(launch: &tauri::Url) -> impl Fn(&tauri::Url) -> bool + Send + Sync + 'static {
+    let origin = launch.origin();
+    move |target| target.origin() == origin || target.as_str() == "about:srcdoc"
+}
+
 fn studio(
     app: &tauri::AppHandle,
     port: u16,
@@ -402,7 +410,7 @@ fn studio(
     smoke: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let url = tauri::Url::parse(&format!("http://127.0.0.1:{port}/launch/{key}"))?;
-    let origin = url.origin();
+    let navigation = studio_navigation(&url);
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url));
     let window = if smoke {
         window.background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
@@ -436,7 +444,7 @@ fn studio(
                 }
             }
         })
-        .on_navigation(move |u| u.origin() == origin)
+        .on_navigation(navigation)
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .build()?;
     if smoke && std::env::args_os().any(|v| v == "--smoke-window") {
@@ -750,6 +758,26 @@ mod tests {
         io::{Read, Write},
         net::TcpListener,
     };
+    #[test]
+    fn studio_allows_its_own_pages_and_the_inline_motion_document() {
+        let allowed =
+            studio_navigation(&tauri::Url::parse("http://127.0.0.1:48361/launch/test").unwrap());
+        for page in ["http://127.0.0.1:48361/#workspace=Studio", "about:srcdoc"] {
+            assert!(allowed(&tauri::Url::parse(page).unwrap()), "{page}");
+        }
+        for page in [
+            "about:blank",
+            "about:srcdoc?external",
+            "about:srcdoc#other",
+            "https://example.org/",
+            "http://127.0.0.1:48362/",
+            "file:///tmp/example.html",
+            "data:text/plain,example",
+        ] {
+            assert!(!allowed(&tauri::Url::parse(page).unwrap()), "{page}");
+        }
+    }
+
     #[test]
     fn isolated_runtime() {
         let dir = std::env::temp_dir().join(format!("mediakie-host-{}", std::process::id()));

@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { setRenderer } from './setRenderer.js';
+import {blockGeometries,blockOwner,blockOrigin} from './blockGeometry';
 import { blocks } from './blocks.js';
 import { cameraAt, setCamera } from './camera';
 import { pickSubject, subjectBounds, ACTOR, MAIN_PROP, POSTER } from './cameraPicking';
@@ -11,20 +12,6 @@ import { optics } from './optics.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 
 const ids = { 0: 0x000000, 1: 0x1a2633, 2: 0xdb472b, 4: 0xffcb6c, 8: 0x29d9d4 };
-// One tapered prism per wing. Unit dimensions let the ordinary proxy
-// transform, shadows, wireframe and ID paths use the very same mesh.
-function sweptWing(side) {
-  const geometry=new T.BoxGeometry();
-  const p=geometry.attributes.position;
-  for(let i=0;i<p.count;i++){
-    const tip=.5+p.getX(i)*side;
-    p.setY(i,p.getY(i)*(1-.38*tip)+.76*tip);
-    p.setZ(i,p.getZ(i)*(1-.73*tip)-.57*tip);
-  }
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
 export function player(el) {
   const renderer = new T.WebGLRenderer({
     canvas: el,
@@ -45,13 +32,7 @@ export function player(el) {
   scene.add(proxy);
   const ray = new T.Raycaster();
   const props=setRenderer();
-  const geom = [
-    new T.BoxGeometry(),
-    new T.CylinderGeometry(0.5, 0.5, 1, 16),
-    new T.SphereGeometry(0.5, 16, 8),
-    new T.ConeGeometry(0.5, 1, 16),
-    sweptWing(-1), sweptWing(1),
-  ];
+  const geom=blockGeometries();
   const base = new T.HemisphereLight(0xffffff, 0xb4c5d4, 1.36),
     key = new T.DirectionalLight(0xffefd8, 1.95);
   key.position.set(-5, 10, 6.6);
@@ -119,7 +100,7 @@ export function player(el) {
       o.scale.fromArray(b.size);
       o.position.fromArray(b.p);
       o.visible = !(pass === 'clean' && b.role > 1) && !props.detailed(b.extra);
-      const index=b.sign?POSTER:b.role===4?ACTOR:b.role===2?MAIN_PROP:b.extra;
+      const index=blockOwner(b);
       if(index!=null && !visibleObject(s,index))o.visible=false;
       const container=pass==='look' && (b.extra!==undefined || (index===ACTOR && posed))?lookItems:proxy;
       if (index!==undefined) {
@@ -129,9 +110,7 @@ export function player(el) {
           groups.set(index,root);
           container.add(root);
         }
-        const p=s.extras[index];
-        const start=index===POSTER?[s.px,1.565,.533]:index===ACTOR?[s.ax,0,s.az]:
-          index===MAIN_PROP?[s.prop.x,0,s.prop.z]:[p.x,p.y,p.z];
+        const start=blockOrigin(s,index);
         o.position.set(b.p[0]-start[0],b.p[1]-start[1],b.p[2]-start[2]);
         groups.get(index).add(o);
       } else container.add(o);
@@ -222,7 +201,7 @@ export function player(el) {
     nodes.forEach((b, i) => {
       const root = meshes[i].main;
       if (!root.visible || (look && b.extra == null && !(b.role===4 && !rich.actor.visible))) return;
-      const index = b.sign ? POSTER : b.role === 4 ? ACTOR : b.role === 2 ? MAIN_PROP : b.extra ?? null;
+      const index = blockOwner(b) ?? null;
       list.push({ root, index });
     });
     return list.concat(props.subjects());
@@ -238,7 +217,7 @@ export function player(el) {
       if (b.role === 0 || (b.role === 1 && Math.abs(b.p[0]) > 5)) return;
       const root = meshes[i].main;
       if (!root.visible) return;
-      const index = b.sign ? POSTER : b.role === 4 ? ACTOR : b.role === 2 ? MAIN_PROP : b.extra ?? null;
+      const index = blockOwner(b) ?? null;
       const solid = ['wire', 'depth', 'ids'].includes(lastMode) ? material(b.color, 'guide', b.role) : undefined;
       list.push({ root, index, solid });
     });

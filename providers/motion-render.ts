@@ -1,3 +1,5 @@
+import {completeExplainer,resolveExplainer,type ExplainerAction} from '../src/models/explainer';
+import {validMotionMedia} from '../src/models/motionData';
 import {randomUUID} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -22,13 +24,13 @@ type Dependencies={
   libraryUrl:(id:string,name:string)=>string;
 };
 type Job=MotionPlacement&{
-  token:string;project:string;revision:number;dir:string;width:number;height:number;fps:SequenceFps;
+  task?:ExplainerAction;token:string;project:string;revision:number;dir:string;width:number;height:number;fps:SequenceFps;
   frames:number;received:number;bytes:number;controller:AbortController;timer?:NodeJS.Timeout;
   busy:boolean;stage:'frames'|'encoded'|'saving';
 };
 const fail=(message:string,status=400)=>Object.assign(Error(message),{status});
 const run=promisify(execFile);
-const movie=(j:Job)=>path.join(j.dir,'motion.mov');
+const movie=(j:Job)=>path.join(j.dir,j.task?.plate?'plate.mp4':'motion.mov');
 const images=(j:Job)=>path.join(j.dir,'frames.pngs');
 const cap=250*1024*1024;
 const magic=Buffer.from([137,80,78,71,13,10,26,10]);
@@ -71,14 +73,16 @@ async function encode(j:Job){
     await run(await findMediaBinary('ffmpeg'),[
       '-nostdin','-loglevel','error','-xerror','-protocol_whitelist','file,pipe',
       '-f','image2pipe','-framerate',rate,'-c:v','png','-i',images(j),'-an',
-      '-c:v','prores_ks','-profile:v','4444','-pix_fmt','yuva444p10le','-alpha_bits','16',
+      ...(j.task?.plate?['-c:v','libx264','-preset','fast','-crf','16','-pix_fmt','yuv420p','-movflags','+faststart']:
+        ['-c:v','prores_ks','-profile:v','4444','-pix_fmt','yuva444p10le','-alpha_bits','16']),
       '-threads','4','-fs',String(cap),movie(j),
     ],options);
     const {stdout}=await run(await findMediaBinary('ffprobe'),[
       '-v','error','-protocol_whitelist','file,pipe','-count_frames','-show_streams','-of','json',movie(j),
     ],options);
     const {streams}=JSON.parse(stdout),v=streams?.[0];
-    if(streams?.length!==1||v.codec_name!=='prores'||!v.pix_fmt?.startsWith('yuva444')||
+    if(streams?.length!==1||(j.task?.plate?v.codec_name!=='h264'||v.pix_fmt!=='yuv420p':
+      v.codec_name!=='prores'||!v.pix_fmt?.startsWith('yuva444'))||
       v.width!==j.width||v.height!==j.height||Number(v.nb_read_frames)!==j.frames||
       Number(v.start_time)!==0||v.avg_frame_rate!==(rate.includes('/')?rate:rate+'/1')||(await fs.stat(movie(j))).size>cap)
       throw Error('Invalid encoded overlay.');
@@ -117,11 +121,22 @@ export function installMotion(app:Express,d:Dependencies){
   // Check again under the shared catalog lock at publish time. Rendering and
   // cancellation do not hold that lock or publish a partial asset.
   app.post(prefix,d.route(async(req,res,id)=>{
-    const {revision,sequenceId,target,cues}=req.body??{};
+    const {revision,sequenceId,target,actionId}=req.body??{};
     const data=await d.lock(id,()=>d.reconcile(id));
-    const q=check(data,revision,sequenceId).sequence;
-    let placement:ReturnType<typeof resolveMotion>;
-    try{placement=resolveMotion(q,target,cues);}catch(e){throw fail(e.message,422);}
+    const studio=check(data,revision,sequenceId),q=studio.sequence;
+    let task:ExplainerAction,frames:number,cues=req.body?.cues;
+    try{
+      if(actionId!==undefined){
+        if(typeof actionId!=='string'||Object.keys(req.body).some(k=>!['revision','sequenceId','actionId'].includes(k)))
+          throw Error('Invalid Motion request.');
+        // Resolve the next approved row from disk. No client-supplied destination,
+        // path, cue override or skipped receipt is accepted in queue mode.
+        task=resolveExplainer(studio,actionId).task;
+        frames=task.row.frames;
+        cues=task.row.cues;
+      }else frames=resolveMotion(q,target,cues).source.frames;
+    }catch(e){throw fail(e.message,422);}
+    if(!validMotionMedia(cues,new Map(data.assets.map(a=>[a.id,a]))))throw fail('Check Motion reference media.',422);
     if(jobs.size>=3)throw fail('Motion render queue is full.',429);
     const dir=await fs.mkdtemp(path.join(d.scratch?.()||os.tmpdir(),'kai-motion-'));
     if(jobs.size>=3){
@@ -129,7 +144,7 @@ export function installMotion(app:Express,d:Dependencies){
       throw fail('Motion render queue is full.',429);
     }
     const j:Job={token:randomUUID(),project:id,dir,revision,sequenceId,target,cues,...motionDimensions(q),
-      fps:q.fps,frames:placement.source.frames,received:0,bytes:0,stage:'frames',busy:false,controller:new AbortController()};
+      fps:q.fps,frames,task,received:0,bytes:0,stage:'frames',busy:false,controller:new AbortController()};
     jobs.set(j.token,j);expire(j);
     if(res.destroyed)return remove(j);
     res.json({token:j.token,width:j.width,height:j.height,frames:j.frames,fps:j.fps});
@@ -176,20 +191,24 @@ export function installMotion(app:Express,d:Dependencies){
       const studio=check(data,j.revision,j.sequenceId);
       if(j.controller.signal.aborted||res.destroyed)throw fail('Motion cancelled.',409);
       j.stage='saving';
-      const name=randomUUID()+'.mov';
+      const plate=j.task?.plate;
+      const name=randomUUID()+(plate?'.mp4':'.mov');
       const file=path.join(d.libraryDir(id),name);
+      const caption=plate?j.task.row.title:j.cues[0].text.trim()||'Arrow';
       const asset:ProductionAsset={
-        id:'a_'+randomUUID(),name:'Motion · '+(j.cues[0].text.trim()||'Arrow').slice(0,80),kind:'video',
-        role:'video',source:'imported',tags:['Motion',j.cues[0].kind],url:d.libraryUrl(id,name),createdAt:new Date().toISOString(),
-        metadata:{mimeType:'video/quicktime',codec:'prores',bytes:(await fs.stat(movie(j))).size,width:j.width,height:j.height,
-          duration:frameToSeconds(j.frames,j.fps),fps:j.fps},
+        id:'a_'+randomUUID(),name:(plate?'Explainer · ':'Motion · ')+caption.slice(0,80),kind:'video',
+        role:'video',source:'imported',tags:plate?['Explainer',j.task.row.picture.kind]:['Motion',j.cues[0].kind],
+        url:d.libraryUrl(id,name),createdAt:new Date().toISOString(),
+        metadata:{mimeType:plate?'video/mp4':'video/quicktime',codec:plate?'h264':'prores',
+          bytes:(await fs.stat(movie(j))).size,width:j.width,height:j.height,duration:frameToSeconds(j.frames,j.fps),fps:j.fps},
       };
-      const {sequence,clip}=applyMotion(studio.sequence,j.target,j.cues,asset.id,randomUUID());
-      const next={...data,revision:data.revision+1,assets:[asset,...data.assets],studio:{...studio,sequence}};
+      const placed=j.task?undefined:applyMotion(studio.sequence,j.target,j.cues,asset.id,randomUUID());
+      const updated=j.task?completeExplainer(studio,j.task.id,asset.id):{...studio,sequence:placed.sequence};
+      const next={...data,revision:data.revision+1,assets:[asset,...data.assets],studio:updated};
       validateStudio(next.studio,next.assets);
       await fs.copyFile(movie(j),file,fs.constants.COPYFILE_EXCL);
       try{await d.write(id,next);}catch(e){await fs.unlink(file).catch(()=>{});throw e;}
-      return {library:next,clipId:clip.id};
+      return {library:next,clipId:j.task?.id??placed.clip.id};
     });
     jobs.delete(j.token);
     res.json(result);

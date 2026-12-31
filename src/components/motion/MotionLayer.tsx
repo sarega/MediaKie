@@ -1,24 +1,26 @@
 import React,{useLayoutEffect,useRef,useState} from 'react';
+import type {ProductionAsset} from '../../models/assets';
 import {ui} from '../../i18n';
 import type {MotionCue,MotionRequest} from '../../models/motion';
 import {mountMotion,type MotionPlayer} from './hyperframes';
 
 // One isolated runtime per visible layer. Do not reset it on a scrub, label
 // edit or selection change. During export the frame capture loop owns its clock.
-export default function MotionLayer({width,height,request,frame,cues,capturing=false,onReady,style}:{
-  width:number;height:number;request:MotionRequest;frame:number;cues:MotionCue[];capturing?:boolean;
+export default function MotionLayer({width,height,request,frame,cues,assets=[],capturing=false,onReady,style}:{
+  assets?:ProductionAsset[];width:number;height:number;request:MotionRequest;frame:number;cues:MotionCue[];capturing?:boolean;
   onReady?:(r:MotionPlayer|undefined)=>void;style?:React.CSSProperties;
 }){
   const host=useRef<HTMLDivElement>(null);
+  const media=JSON.stringify(cues.flatMap(c=>c.image?[assets.find(a=>a.id===c.image.assetId)?.url]:[]));
   const [player,setPlayer]=useState<MotionPlayer>();
   const [failed,fail]=useState(false);
   useLayoutEffect(()=>{
     let live=true;
-    const instance=mountMotion(host.current,width,height,request);
+    const instance=mountMotion(host.current,width,height,request,assets);
     fail(false);
     instance.ready.then(()=>{if(live)setPlayer(instance);},()=>{if(live)fail(true);});
     return ()=>{live=false;instance.destroy();setPlayer(undefined);onReady?.(undefined);};
-  },[width,height,request.fps,request.frames]);
+  },[width,height,request.fps,request.frames,media]);
   useLayoutEffect(()=>{
     if(!player||capturing)return;
     let current=true;

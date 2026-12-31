@@ -1,36 +1,45 @@
+import {validTrackData,type FollowTrack} from './motionTrack';
+import {validSync,type MotionSync} from './motionSync';
+import {dataKinds,dataIssue,exampleData,fields,integer,isData,line,validImage,type MotionData,type MotionImage} from './motionData';
+import {maxOverlayTracks,maxOverlayClips} from './videoTracks';
 import type {ProductionSequence,SequenceOverlay} from './assets';
 import {isProjectRatio,projectDimensions,type ProjectRatio} from './projectFormat';
 import {clipDuration,overlayTrackIndex,sequenceLayout,videoTrackKey} from './sequence';
 import {SUPPORTED_FPS,type SequenceFps,frameToSeconds} from './timebase';
 
-export const motionKinds=['text','title','lower-third','arrow','callout'] as const;
+export const classicKinds=['text','title','lower-third','arrow','callout'] as const;
+export const motionKinds=[...classicKinds,...dataKinds] as const;
 export type MotionKind=typeof motionKinds[number];
 export const MAX_CUES=6;
 export const MAX_MOTION_SECONDS=12;
 export const motionNames:Record<MotionKind,string>={
   text:'Animated text', title:'Title', 'lower-third':'Lower third', arrow:'Arrow', callout:'Callout',
+  steps:'Steps',bars:'Bar chart',diagram:'Flow diagram',
 };
 // Integer frame intervals [start, start + duration), positions in percent from top left.
 // Labels are data for Canvas.fillText. The project and model never supply markup.
 export type MotionCue={
+  data?:MotionData;image?:MotionImage;sync?:MotionSync;follow?:FollowTrack;
   kind:MotionKind;text:string;detail:string;color:string;size:number;
   x:number;y:number;toX:number;toY:number;start:number;duration:number;
 };
 export type MotionRequest={ratio:ProjectRatio;fps:SequenceFps;frames:number;cues:MotionCue[];selectedCue?:number};
 type Revision={revision:number;cues:MotionCue[]};
-export type MotionSource=Revision&{version:1;fps:SequenceFps;frames:number;history:Revision[]};
+export type MotionSource=Revision&{version:1|2;fps:SequenceFps;frames:number;history:Revision[]};
 export type MotionTarget={clipId:string;edit:boolean;offsetFrame:number};
 export type MotionContext=MotionTarget&{request:MotionRequest};
 export type MotionPlacement={target:MotionTarget;cues:MotionCue[];sequenceId:string};
 
-const fields=(o:any,names:string[])=>o&&typeof o==='object'&&!Array.isArray(o)&&
-  Object.keys(o).length===names.length&&names.every(k=>Object.hasOwn(o,k));
-const integer=(v:any,lo:number,hi:number)=>Number.isSafeInteger(v)&&v>=lo&&v<=hi;
-const line=(v:any,max:number)=>typeof v==='string'&&v.length<=max&&!/[\x00-\x1f\x7f]/.test(v);
 const validSpan=(v:any)=>SUPPORTED_FPS.includes(v?.fps)&&integer(v.frames,1,Math.round(v.fps*MAX_MOTION_SECONDS));
-export function validCues(cues:unknown,frames:number):cues is MotionCue[]{
+export function validCues(cues:unknown,frames:number,mode:'project'|'classic'|'agent'='project'):cues is MotionCue[]{
   return Array.isArray(cues)&&cues.length>=1&&cues.length<=MAX_CUES&&cues.every(c=>
-    fields(c,['kind','text','detail','color','size','x','y','toX','toY','start','duration'])&&
+    fields(c,['kind','text','detail','color','size','x','y','toX','toY','start','duration',
+      ...(mode!=='classic'&&isData(c?.kind)?['data']:[]),
+      ...(mode==='project'&&c?.follow!==undefined?['follow']:[]),
+      ...(mode==='project'&&c?.sync!==undefined?['sync']:[]),
+      ...(mode==='project'&&c?.image!==undefined?['image']:[])])&&
+    (c.follow===undefined||hasPointer(c.kind)&&validTrackData(c.follow,frames))&&
+    (c.sync===undefined||validSync(c.sync))&&!dataIssue(c.kind,c.data)&&(c.image===undefined||isData(c.kind)&&validImage(c.image))&&
     motionKinds.includes(c.kind)&&line(c.text,100)&&line(c.detail,120)&&(c.kind==='arrow'||!!c.text.trim())&&
     typeof c.color==='string'&&/^#[\da-f]{6}$/i.test(c.color)&&integer(c.size,40,200)&&
     [c.x,c.y,c.toX,c.toY].every(v=>integer(v,0,100))&&
@@ -40,18 +49,19 @@ export function validCues(cues:unknown,frames:number):cues is MotionCue[]{
 export const hasPointer=(kind:MotionKind)=>kind==='arrow'||kind==='callout';
 export function validMotionRequest(v:any):v is MotionRequest{
   return fields(v,['ratio','fps','frames','cues',...(v?.selectedCue===undefined?[]:['selectedCue'])])&&
-    isProjectRatio(v.ratio)&&validSpan(v)&&Array.isArray(v.cues)&&(!v.cues.length||validCues(v.cues,v.frames))&&
+    isProjectRatio(v.ratio)&&validSpan(v)&&Array.isArray(v.cues)&&(!v.cues.length||validCues(v.cues,v.frames,'agent'))&&
     (v.selectedCue===undefined||integer(v.selectedCue,0,v.cues.length-1));
 }
 export function validMotionSource(v:any):v is MotionSource{
-  return fields(v,['version','fps','frames','revision','cues','history'])&&v.version===1&&validSpan(v)&&
-    integer(v.revision,1,Number.MAX_SAFE_INTEGER)&&validCues(v.cues,v.frames)&&
+  const mode=v?.version===1?'classic':'project';
+  return fields(v,['version','fps','frames','revision','cues','history'])&&(v.version===1||v.version===2)&&validSpan(v)&&
+    integer(v.revision,1,Number.MAX_SAFE_INTEGER)&&validCues(v.cues,v.frames,mode)&&
     Array.isArray(v.history)&&v.history.length<=5&&v.history.every((h:any,i:number)=>
-      fields(h,['revision','cues'])&&h.revision===v.revision-v.history.length+i&&h.revision>0&&validCues(h.cues,v.frames));
+      fields(h,['revision','cues'])&&h.revision===v.revision-v.history.length+i&&h.revision>0&&validCues(h.cues,v.frames,mode));
 }
 export function defaultCue(kind:MotionKind,frames:number,text:string,detail=''):MotionCue{
   const [x,y]=kind==='lower-third'?[8,80]:hasPointer(kind)?[24,29]:[50,50];
-  return {kind,text,detail,x,y,toX:60,toY:54,size:100,color:'#f7bd57',start:0,duration:frames};
+  return {kind,text,detail,...(isData(kind)&&{data:exampleData(kind)}),x,y,toX:60,toY:54,size:100,color:'#f7bd57',start:0,duration:frames};
 }
 export function motionDimensions(q:ProductionSequence){
   const {width,height}=projectDimensions(q);
@@ -91,19 +101,23 @@ export function resolveMotion(q:ProductionSequence,target:MotionTarget,cues:Moti
   const at=motionContext(q,target.clipId,target.offsetFrame/q.fps);
   if(!at||at.clipId!==target.clipId||at.edit!==target.edit||at.offsetFrame!==target.offsetFrame)throw Error(stale);
   const {fps,frames}=at.request;
-  if(!validCues(cues,frames))throw Error('Check Motion text, timing and positions.');
+  if(!validCues(cues as unknown,frames)){
+    const issue=Array.isArray(cues)&&cues.slice(0,MAX_CUES).map(c=>dataIssue(c?.kind,c?.data)).find(Boolean);
+    throw Error(issue||'Check Motion text, timing and positions.');
+  }
   const old=at.edit?q.overlays.find(o=>o.id===at.clipId):undefined;
   const prior=old?.motionSource;
-  const source:MotionSource={version:1,revision:(prior?.revision??0)+1,fps,frames,cues,
+  const version=prior?.version===2||!validCues(cues,frames,'classic')?2:1;
+  const source:MotionSource={version,revision:(prior?.revision??0)+1,fps,frames,cues,
     history:prior?[...prior.history,{revision:prior.revision,cues:prior.cues}].slice(-5):[]};
   if(old)return {source,track:overlayTrackIndex(old),old};
   const start=at.offsetFrame,end=start+frames;
-  const track=[0,1,2,3].find(index=>{
+  const track=Array.from({length:maxOverlayTracks},(_,i)=>i).find(index=>{
     const state=q.trackStates?.[videoTrackKey(index)];
     return !state?.locked&&!state?.hidden&&!(q.overlays??[]).some(o=>overlayTrackIndex(o)===index&&
       Math.round(o.offset*fps)<end&&Math.round((o.offset+clipDuration(o,fps))*fps)>start);
   });
-  if(track===undefined||(q.overlays?.length??0)>=500)throw Error('Free an unlocked overlay track for Motion.');
+  if(track===undefined||(q.overlays?.length??0)>=maxOverlayClips)throw Error('Free an unlocked overlay track for Motion.');
   return {source,track,old};
 }
 

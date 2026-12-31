@@ -1,5 +1,6 @@
 import {blockoutPrompt,blockoutSchema,reframeSchema,objectSchema} from './blockout-prompt';
-import {motionKinds,MAX_CUES} from '../src/models/motion';
+import {dataKinds} from '../src/models/motionData';
+import {classicKinds,MAX_CUES} from '../src/models/motion';
 import {commandSpec} from '../src/models/agentActions';
 import type { AgentReview, SketchOption } from '../src/models/workshopAgent';
 import type { DesignStroke } from '../src/models/workshopDesign';
@@ -14,8 +15,9 @@ export function workshopPrompt(review: AgentReview, language: 'en' | 'th') {
       'You cannot see the footage. Never claim to see it, track objects or apply changes. No tools, code, HTML, URLs or paths.',
       'Return only JSON with answer (1-600 characters) and cues (1-'+MAX_CUES+' items). Return the complete cue list, preserving unchanged cues.',
       'selectedCue is a zero-based index. Edit just that cue unless asked to change another one. Append new cues to the end.',
-      'Every cue requires kind (text, title, lower-third, arrow or callout), text (1-100 characters, may be empty on arrow), detail (0-120 characters, secondary line on lower-third/title), color (#rrggbb), size (40-200 percent, default 100), x, y, toX, toY, start, duration.',
-      'All numbers are integers. (x,y) anchors the text or arrow tail in percent (0-100), top left origin. For lower-third use x=8,y=80. For title use 50,50.',
+      'Every cue requires kind (text, title, lower-third, arrow, callout, bars, steps or diagram), text (1-100 characters, may be empty on arrow), detail (0-120 characters, secondary line on lower-third/title), color (#rrggbb), size (40-200 percent, default 100), x, y, toX, toY, start, duration.',
+      'For bars, steps and diagram ONLY add data: {rows:[{label,value}],unit,source}. Keep the supplied labels (1–48 characters), data, units and attribution verbatim. Use 2–6 rows. Never invent numbers. For bars use finite numbers including zero and negatives, a common unit and source. Keep bar values paired with their own label and use Director as the source of a new table when no attribution is provided. For steps/diagram use null values, empty unit, and connect the labels in order. Use x=50,y=50.',
+      'Except data values, all numbers are integers. (x,y) anchors the text or arrow tail in percent (0-100), top left origin. For lower-third use x=8,y=80. For title use 50,50.',
       'For arrow and callout point to (toX,toY) at least 3 percent away. Use 60,54 when unused. Preserve exact text the director supplies.',
       'Use zero-based frames at fps. start >= 0, duration >= 1, start+duration <= frames. Shorten the duration if a delay would overrun. Use the whole interval unless directed.',
     ].join('\n'),
@@ -73,10 +75,14 @@ const option=object({
 });
 export const sketchSchema=object({answer:label,drafts:{type:'array',items:option}});
 
-const motionSchema=object({answer:label,cues:{type:'array',items:object({
-  kind:{type:'string',enum:motionKinds},text:label,detail:label,color:label,size:integer,
-  x:integer,y:integer,toX:integer,toY:integer,start:integer,duration:integer,
-})}});
+const design={text:label,detail:label,color:label,size:integer,
+  x:integer,y:integer,toX:integer,toY:integer,start:integer,duration:integer};
+const motionSchema=object({answer:label,cues:{type:'array',items:{anyOf:[
+  object({kind:{type:'string',enum:classicKinds},...design}),
+  object({kind:{type:'string',enum:dataKinds},...design,data:object({
+    rows:{type:'array',items:object({label,value:{anyOf:[{type:'number'},{type:'null'}]}})},unit:label,source:label,
+  })}),
+]}}});
 export const agentSchema=(mode:AgentReview['mode'])=>({draft:sketchSchema,blockout:blockoutSchema,reframe:reframeSchema,object:objectSchema,motion:motionSchema,chat:undefined})[mode];
 
 // Draw with the same ordinary strokes as the director's pen. The horizontal

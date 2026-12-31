@@ -1,25 +1,32 @@
 import React,{useContext,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {Bot,Check,ChevronLeft,ChevronRight,Pause,Play,Sparkles,X} from 'lucide-react';
 import {ui} from '../../i18n';
-import type {ProductionAsset,ProductionLibrary,ProductionSequence} from '../../models/assets';
+import type {ProductionAsset,ProductionLibrary,ProductionSequence,ProductionStudio} from '../../models/assets';
 import {defaultCue,hasPointer,motionDimensions,motionTarget,resolveMotion,validCues,type MotionContext,type MotionCue} from '../../models/motion';
+import {TrackingEditor} from './TrackingEditor';
+import {projectObject} from './projection';
+import {type ScreenSample} from '../../models/motionTrack';
+import {timingSources,syncIssues} from '../../models/motionSync';
+import {TimingEditor,type TranscriptCache} from './TimingEditor';
+import {motionImages} from '../../models/motionData';
+import {chartIssue} from './chartLayout';
 import {fpsExact} from '../../models/timebase';
-import {clipDuration,clipSpeed,videoTrackKey} from '../../models/sequence';
+import {clipDuration,clipSpeed,videoTrackKey,sequenceFrameAt} from '../../models/sequence';
 import {AgentContext,useAgentTools} from '../agent/agentBridge';
 import type {MotionPlayer} from './hyperframes';
 import {renderMotion,type MotionResult,type Progress} from './renderMotion';
-import {CueEditor,MotionHandle} from './CueEditor';
+import {CueEditor,CueHandles} from './CueEditor';
 import MotionLayer from './MotionLayer';
 import {MotionPlate,plateStyle} from './MotionPlate';
 
 export type MotionDraft={context:MotionContext;initial?:MotionCue[];source:ProductionSequence};
 type Props=MotionDraft&{
-  projectId:string;sequenceId:string;assets:ProductionAsset[];picture:ProductionSequence;
+  studio?:ProductionStudio;projectId:string;sequenceId:string;assets:ProductionAsset[];picture:ProductionSequence;
   stale:boolean;flush:()=>Promise<ProductionLibrary>;close:()=>void;done:(result:MotionResult)=>void;
 };
 const middle=(c:MotionCue)=>c.start+Math.floor((c.duration-1)/2);
 
-export default function MotionDialog({projectId,sequenceId,assets,picture,source,context,initial,stale,flush,close,done}:Props){
+export default function MotionDialog({studio,projectId,sequenceId,assets,picture,source,context,initial,stale,flush,close,done}:Props){
   const {request}=context;
   const {fps,frames}=request;
   const {width,height}=motionDimensions(source);
@@ -33,10 +40,33 @@ export default function MotionDialog({projectId,sequenceId,assets,picture,source
   const rate=old?clipSpeed(old):1;
   const within=(n:number)=>Math.max(first,Math.min(last,n));
   const [placeholder]=useState(()=>defaultCue('title',frames,ui('Title')));
-  const [cues,update]=useState<MotionCue[]>(()=>initial??(context.edit?request.cues:[placeholder]));
+  const [draft,update]=useState<MotionCue[]>(()=>initial??(context.edit?request.cues:[placeholder]));
+  // Edits and playback use the last approved samples. Only an open draft
+  // re-projects from the current stage, and only Apply changes the MOV.
+  const projections=React.useMemo(()=>new Map<string,ScreenSample[]>(),[studio?.workshop,context,source]);
+  const {cues,trackingError}=React.useMemo(()=>{
+    let trackingError='';
+    const cues=draft.map(c=>{
+      const t=c.follow;
+      if(t?.mode!=='3d')return c;
+      try{
+        const key=JSON.stringify(t.link);
+        if(!projections.has(key)){
+          const scene=studio?.workshop?.scenes.find(s=>s.id===t.link.sceneId);
+          if(projections.size>=12)projections.delete(projections.keys().next().value);
+          projections.set(key,projectObject(scene,t.link,source,context));
+        }
+        return {...c,follow:{...t,samples:projections.get(key)}};
+      }catch(e){trackingError=e.message;return c;}
+    });
+    return {cues,trackingError};
+  },[draft,projections]);
   const [index,select]=useState(0);
+  const [generation,resetEditors]=useState(0);
   const [frame,seek]=useState(()=>within(middle(cues[0])));
   const [playing,play]=useState(false);
+  const [cache]=useState<TranscriptCache>(()=>new Map());
+  const [audition,setAudition]=useState<number>();
   const auditionFromStart=useRef(true);
   const [error,warn]=useState('');
   const [renderer,ready]=useState<MotionPlayer>();
@@ -52,6 +82,14 @@ export default function MotionDialog({projectId,sequenceId,assets,picture,source
   const changed=!src||current?.revision!==src.revision;
   let track=0,issue='';
   try{track=resolveMotion(source,target,cues).track;}catch(e){issue=e.message;}
+  const shotId=source.clips.find(c=>c.id===context.clipId)?.shotId??
+    sequenceFrameAt(source.clips,context.offsetFrame/fps,fps)?.clip.shotId;
+  const photos=React.useMemo(()=>motionImages(studio,assets,shotId),[studio,assets,shotId]);
+  const options=React.useMemo(()=>timingSources(studio??{shots:[]} as ProductionStudio,source,picture,assets,context),
+    [studio,source,picture,assets,context]);
+  const issues=cues.map(c=>syncIssues(c,options));
+  if(trackingError)issue=trackingError;
+  if(!issue)issue=chartIssue(cues,width,height);
   const saving=progress?.stage==='saving';
   const frozen=!!progress||stale;
   const visible=frame>=cue.start&&frame<cue.start+cue.duration;
@@ -70,17 +108,23 @@ export default function MotionDialog({projectId,sequenceId,assets,picture,source
   useEffect(()=>{
     if(!playing)return;
     const start=performance.now(),from=frame;
+    const stop=Math.min(last,audition??last);
     let pending:number;
     function tick(now:number){
       const at=from+Math.floor((now-start)*fpsExact(fps)*rate/1000);
-      if(at>last){seek(last);play(false);return;}
+      if(at>stop){seek(stop);play(false);setAudition(undefined);return;}
       seek(within(at));
       pending=requestAnimationFrame(tick);
     }
     pending=requestAnimationFrame(tick);
     return ()=>cancelAnimationFrame(pending);
-  },[playing]);
+  },[playing,audition]);
+  function listen(start:number,end:number){
+    if(playing){play(false);setAudition(undefined);return;}
+    auditionFromStart.current=false;seek(within(start));setAudition(within(end-1));play(true);
+  }
   function toggle(){
+    setAudition(undefined);
     if(playing){play(false);return;}
     if(auditionFromStart.current||frame>=last)seek(first);
     auditionFromStart.current=false;
@@ -88,14 +132,15 @@ export default function MotionDialog({projectId,sequenceId,assets,picture,source
   }
   function park(at:number){
     auditionFromStart.current=false;
-    play(false);seek(within(at));
+    play(false);setAudition(undefined);seek(within(at));
   }
   function replace(items:MotionCue[],i:number){
-    warn('');update(items);select(i);park(middle(items[i]));
+    warn('');update(items);resetEditors(n=>n+1);select(i);park(middle(items[i]));
     auditionFromStart.current=true;
   }
   function patch(p:Partial<MotionCue>,jump=false){
     const item={...cue,...p};
+    for(const key of Object.keys(p))if(item[key]===undefined)delete item[key];
     warn('');play(false);
     update(cues.map((c,i)=>i===index?item:c));
     if(jump||!visible){seek(within(middle(item)));auditionFromStart.current=true;}
@@ -152,14 +197,11 @@ export default function MotionDialog({projectId,sequenceId,assets,picture,source
         <div className="mt-matte">
           <div className="mt-frame" data-testid="motion-stage" style={{aspectRatio:width+'/'+height,width:'min(100cqw, '+(100*width/height)+'cqh)'}}>
             <MotionPlate picture={picture} assets={assets} time={time} playing={playing} omit={old?.id} track={track}>
-              <MotionLayer width={width} height={height} request={request} frame={frame} cues={cues}
+              <MotionLayer assets={assets} width={width} height={height} request={request} frame={frame} cues={cues}
                 style={transform} onReady={ready} capturing={!!progress}/>
             </MotionPlate>
-            {!playing&&!frozen&&visible&&<div className="mt-handles"
-              style={{transform:transform.transform,transformOrigin:transform.transformOrigin}}>
-              <MotionHandle c={cue} patch={patch}/>
-              {hasPointer(cue.kind)&&<MotionHandle c={cue} tip patch={patch}/>}
-            </div>}
+            {!playing&&!frozen&&<CueHandles cue={cue} width={width} height={height} frame={frame} patch={patch}
+              style={{transform:transform.transform,transformOrigin:transform.transformOrigin}}/>}
           </div>
         </div>
         <fieldset className="mt-transport mt-row" disabled={frozen||!renderer}>
@@ -174,7 +216,11 @@ export default function MotionDialog({projectId,sequenceId,assets,picture,source
         </fieldset>
       </div>
       <fieldset disabled={frozen} className="mt-inspector">
-        <CueEditor key={index} cues={cues} index={index} frames={frames} choose={i=>replace(cues,i)} patch={patch} replace={replace}/>
+        <CueEditor photos={photos} cues={cues} index={index} frames={frames} choose={i=>replace(cues,i)} patch={patch} replace={replace}
+          tracking={hasPointer(cue.kind)?<TrackingEditor cue={cue} studio={studio} frame={frame} shotId={shotId}
+            patch={patch} park={park}/>:null}
+          issues={issues} timing={<TimingEditor key={index+'-'+generation} cue={cue} options={options} cache={cache} frame={frame}
+            fps={fps} frames={frames} speed={rate} playing={playing} frozen={frozen} patch={patch} listen={listen}/>}/>
       </fieldset>
     </div>
     <footer className="mt-row">

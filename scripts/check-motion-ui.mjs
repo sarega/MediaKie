@@ -63,7 +63,13 @@ export async function checkMotionWebKit(host,dir){
   const exec=promisify(execFile);
   await exec('xcrun',['clang','-fobjc-arc','-framework','Cocoa','-framework','WebKit',
     'scripts/desktop/check-library-keys.m','-o',probe]);
-  const result=exec(probe,['scripts/desktop/check-motion.js'],{timeout:80000});
+  const project=host+'/api/projects/default';
+  const {studio,revision}=await json(project+'/production');
+  const orbit=JSON.parse(await readFile('docs/virtual-production/v3/Orbit.previs.json','utf8')).scene;
+  const workshop={version:1,activeId:orbit.id,scenes:[orbit]};
+  const promptAssets=[{id:'thai',active:'v1',role:'Source',revisions:[{id:'v1',text:'ม้วนฟิล์มซ้าย'}]}];
+  await json(project+'/studio',{revision,studio:{...studio,workshop,promptAssets}},'PUT');
+  const result=exec(probe,['scripts/desktop/check-motion.js'],{timeout:145000});
   result.child.stdin.end(host+'/#workspace=Video%20Editor');
   const {stdout}=await result.catch(e=>{throw Error([e.stdout||e.message,e.stderr?.slice(-600)].join('\n'));});
   assert.match(stdout,/^PASS/);

@@ -859,12 +859,13 @@ try {
     const {checkObjectsWebKit}=await import('./check-objects-ui.mjs');
     await checkObjectsWebKit(host,dir);
   } else if(motionSample){
-    const {makeMotionSample}=await import('./make-motion-sample.mjs');
-    await makeMotionSample(host,dir,browser);
+    if(process.argv.includes('--explainer'))await (await import('./make-explainer-sample.mjs')).makeExplainerSample(host,dir,browser);
+    else await (await import('./make-motion-sample.mjs')).makeMotionSample(host,dir,browser);
   } else if(motionOnly){
     const {checkMotionUI,prepareMotion,checkMotionWebKit}=await import('./check-motion-ui.mjs');
     const fixture=await prepareMotion(host,dir);
-    if(motionWebKit)await checkMotionWebKit(host,dir);
+    if(process.argv.includes('--explainer'))await (await import('./check-explainer-ui.mjs')).checkExplainerUI(host,fixture,browser);
+    else if(motionWebKit)await checkMotionWebKit(host,dir);
     else await browser(host+'/#workspace=Video%20Editor',api=>checkMotionUI(api,fixture));
   } else if (appearanceOnly) {
     const {checkAppearance} = await import('./check-appearance.mjs');

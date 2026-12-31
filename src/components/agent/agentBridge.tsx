@@ -7,6 +7,7 @@ import {useShortcutProfiles} from '../useEditorShortcuts';
 import {isDestination,validAction,type AgentArea,type AgentAction,type CommandId,type WorkspaceBrief} from '../../models/agentActions';
 
 import type {BlockoutContext,BlockoutProposal} from '../../models/blockout';
+import {mergeMotionProposal,motionForAgent} from '../../models/motionAgent';
 import {validCues,type MotionRequest,type MotionCue} from '../../models/motion';
 
 type Value=string|number;
@@ -123,7 +124,7 @@ export function createWorkspaceHost(){
     const commands=Object.keys(actions).filter(key=>typeof actions[key]==='function') as CommandId[];
     if(area!=='Camera Lab')director=undefined;
     if(area!=='Editing')motion=undefined;
-    const model={projectId,projectName,language,area,...(director&&{camera:director.context}),...(motion&&{motion:motion.request}),
+    const model={projectId,projectName,language,area,...(director&&{camera:director.context}),...(motion&&{motion:motionForAgent(motion.request)}),
       ...(motionOnly&&{motionOnly:true}),label:label||'',summary:summary?.slice(0,2000)||'',commands,blocked};
     const pageKey=JSON.stringify([root.area,projectId,area,blocked]);
     if(pageKey!==page){page=pageKey;pageRevision++;}
@@ -161,7 +162,7 @@ export function createWorkspaceHost(){
         publish(true);return;
       }
       revision++;
-      try{motion.preview(cues);send({type:'result',token,ok:true});}
+      try{motion.preview(mergeMotionProposal(motion.request,cues));send({type:'result',token,ok:true});}
       catch{send({type:'result',token,ok:false,error:ui('Select the original shot again.')});}
       changed();return;
     }

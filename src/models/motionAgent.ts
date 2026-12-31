@@ -1,24 +1,78 @@
-import {defaultCue,validCues,type MotionKind,type MotionRequest,type MotionCue} from './motion';
+import {isData,parseMotionRows} from './motionData';
+import {defaultCue,hasPointer,validCues,type MotionKind,type MotionRequest,type MotionCue} from './motion';
 
 export const invalidMotion='The assistant returned invalid Motion cues. Nothing was changed.';
 
-export function parseMotion(text:string,request:MotionRequest){
+// The CLI can choose layout, order and timing. For a numerical chart every
+// new (label,value) must come from the director. Never accept guessed data
+// simply because the reply happens to conform to the JSON schema.
+function suppliedChart(c:MotionCue,original:MotionCue,instruction:string){
+  const current=c.data;
+  const previous=original?.kind==='bars'?original.data:undefined;
+  const normalized=(s:string)=>s.normalize('NFC').replace(/[๐-๙]/g,ch=>String(ch.charCodeAt(0)-0x0e50)).toLowerCase();
+  const brief=normalized(instruction);
+  const supplied=(s:string)=>brief.includes(normalized(s));
+  if(current.unit!==previous?.unit&&!supplied(current.unit))return false;
+  if(current.source!==previous?.source&&!['Director','ผู้กำกับ'].includes(current.source)&&!supplied(current.source))return false;
+  const old=previous?.rows??[];
+  return current.rows.every(r=>{
+    if(old.some(o=>o.label===r.label&&o.value===r.value))return true;
+    // Numbers elsewhere (a duration, a percentage, a different row) cannot
+    // authorize a value here. Match a label and its number together.
+    const label=normalized(r.label);
+    for(let i=brief.indexOf(label);i>=0;i=brief.indexOf(label,i+1)){
+      if(i>0&&/[a-z0-9]/.test(brief[i-1])&&/^[a-z0-9]/.test(label))continue;
+      const tail=brief.slice(i+label.length);
+      const pair=tail.match(/^["”']?[ \t]*(?:[:,=|：]|is\b|เป็น|เท่ากับ)?[ \t]*([+-]?(?:\d+(?:\.\d+)?|\.\d+))(?![\d.]|,\d)/u);
+      if(pair&&Number(pair[1])===r.value)return true;
+    }
+    return false;
+  });
+}
+
+export function parseMotion(text:string,request:MotionRequest,instruction?:string){
   let data:any;
   try{data=JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/gi,''));}catch{throw Error(invalidMotion);}
   if(!data||Object.keys(data).some(k=>!['answer','cues'].includes(k))||
     typeof data.answer!=='string'||!data.answer.trim()||data.answer.length>600||
-    !validCues(data.cues,request.frames))throw Error(invalidMotion);
+    !validCues(data.cues,request.frames,'agent'))throw Error(invalidMotion);
+  if(instruction!==undefined&&data.cues.some((c:MotionCue,i:number)=>c.kind==='bars'&&
+    !suppliedChart(c,request.cues[i],instruction)))throw Error(invalidMotion);
   return {answer:data.answer.trim() as string,motion:data.cues as MotionCue[],drafts:[]};
+}
+
+// Only design fields cross the boundary. Photo IDs, local media, voice
+// bindings and baked tracking keys never become part of a model request.
+export function motionForAgent(request:MotionRequest):MotionRequest{
+  return {...request,cues:request.cues.map(({kind,text,detail,color,size,x,y,toX,toY,start,duration,data})=>
+    ({kind,text,detail,color,size,x,y,toX,toY,start,duration,...(data&&{data})}))};
+}
+export function mergeMotionProposal(request:MotionRequest,cues:MotionCue[]){
+  if(!validCues(cues,request.frames,'agent'))throw Error(invalidMotion);
+  if(request.cues.slice(cues.length).some(c=>c.sync?.locked))throw Error(invalidMotion);
+  const result=cues.map((cue,i)=>{
+    const prior=request.cues[i];
+    if(!prior)return cue;
+    return {...cue,...(prior.follow&&hasPointer(cue.kind)&&{follow:prior.follow}),...(prior.sync&&{sync:prior.sync}),
+      ...(prior.sync?.locked&&{start:prior.start,duration:prior.duration}),
+      ...(prior.image&&isData(cue.kind)&&{image:prior.image})};
+  });
+  if(!validCues(result,request.frames))throw Error(invalidMotion);
+  return result;
 }
 
 // A small, offline command vocabulary. It must never imply a model viewed the frame.
 export function localMotion(message:string,request:MotionRequest):MotionCue[]|undefined{
   // Keep the words, numbers and colours inside a caption out of the command.
   const quoted:string[]=[];
-  const raw=message.trim().replace(/["“]([^"”“]+)["”]/g,(_,text)=>{quoted.push(text);return ' ';})
+  const [instruction,...table]=message.trim().split(/\r?\n/);
+  const raw=instruction.replace(/["“]([^"”“]+)["”]/g,(_,text)=>{quoted.push(text);return ' ';})
     .replace(/[๐-๙]/g,ch=>String(ch.charCodeAt(0)-0x0e50));
   if(quoted.length>2||/["“”]/.test(raw))return;
-  const kind:MotionKind=/lower[\s-]*third|แถบชื่อ|ป้ายชื่อด้านล่าง/i.test(raw)?'lower-third':
+  const kind:MotionKind=/\b(?:bars?|bar chart)\b|กราฟ|แผนภูมิ/i.test(raw)?'bars':
+    /\bsteps?\b|ขั้นตอน/i.test(raw)?'steps':
+    /\b(?:diagram|flowchart|flow)\b|แผนภาพ/i.test(raw)?'diagram':
+    /lower[\s-]*third|แถบชื่อ|ป้ายชื่อด้านล่าง/i.test(raw)?'lower-third':
     /call\s*out|ป้าย|กำกับ|ชี้ไป/i.test(raw)?'callout':
     /arrow|ลูกศร/i.test(raw)?'arrow':/title|ชื่อเรื่อง|หัวข้อ|ไตเติล/i.test(raw)?'title':
     /text|ข้อความ|ตัวหนังสือ/i.test(raw)?'text':undefined;
@@ -50,10 +104,19 @@ export function localMotion(message:string,request:MotionRequest):MotionCue[]|un
   const before=list[index];
   const base=kind&&kind!==before.kind?{...defaultCue(kind,request.frames,kind==='arrow'?'':before.text,before.detail),
     color:before.color,size:before.size,start:before.start,duration:before.duration}:before;
+  if(table.length){
+    if(!isData(base.kind))return;
+    try{
+      const data=parseMotionRows(table.join('\n'),base.kind,{
+        rows:[],unit:base.kind==='bars'?quoted[1]||'':'',source:/[ก-๙]/.test(message)?'ผู้กำกับ':'Director',
+      });
+      list[index]={...base,data};
+    }catch{return;}
+  }else if(isData(base.kind)&&(!current.length||append||current[active]?.kind!==base.kind))return;
   const size=!resize?base.size:Math.round(base.size*(1+(/smaller|ลด|เล็ก/i.test(raw)?-1:1)*Number(resize[1])/100));
   const start=delay?Math.max(0,(/เริ่ม|start/i.test(raw)?0:base.start)+Number(delay[1])*(/earlier|เร็วขึ้น/i.test(raw)?-1:1)):base.start;
   const count=duration?Math.round(Number(duration[1])*request.fps):base.duration;
-  list[index]={...base,color:color||base.color,text:quoted[0]??base.text,detail:quoted[1]??base.detail,
+  list[index]={...(table.length?list[index]:base),color:color||base.color,text:quoted[0]??base.text,detail:table.length?base.detail:quoted[1]??base.detail,
     start,size,duration:Math.min(request.frames-start,count)};
   if(validCues(list,request.frames))return list;
 }

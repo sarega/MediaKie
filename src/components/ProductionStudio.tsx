@@ -48,6 +48,7 @@ import { ShotDesigns } from './workshop/ShotDesigns';
 
 import {exportGuideReport} from '../models/guideProduction';
 import {removeFromStory} from '../models/storyBoard';
+const ExplainerDialog = React.lazy(()=>import('./motion/ExplainerDialog'));
 const WorkshopProduction = React.lazy(()=>import('./workshop/WorkshopProduction'));
 const StoryWorkspace = React.lazy(()=>import('./workshop/StoryWorkspace'));
 const DraftWorkshop = React.lazy(()=>import('./workshop/DraftWorkshop'));
@@ -112,6 +113,7 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
   // One project owns these buffers. Persist drafts across tabs in memory only.
   const [starterDesign]=useState(()=>newDesign(ui('Design {0}',1)));
   const unsentMessages=useRef(new Map<string,string>());
+  const [explainerOpen,showExplainer]=useState(false);
   const [editorDraft,showDraft]=useState<import('../models/workshopSources').SampleRequest>();
   const [workshopView,setWorkshopView] = useState<'draft'|'story'|'camera'|'production'>();
   const [guideClip,setGuideClip]=useState<string>();
@@ -328,7 +330,8 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
     const checkBase=(snapshot:ProductionLibrary)=>{
       const base=sceneBase.current;
       const protectedEdit=(s?:StudioData|null)=>s&&(s.storyboard||s.development||s.workshop||s.story||s.sequence?.session||
-        s.sequence?.overlays?.some(o=>o.motionSource)||s.savedSequences?.some(item=>item.sequence.overlays?.some(o=>o.motionSource)));
+        s.sequence?.explainer||s.sequence?.overlays?.some(o=>o.motionSource)||
+        s.savedSequences?.some(item=>item.sequence.explainer||item.sequence.overlays?.some(o=>o.motionSource)));
       if(base&&snapshot.revision>base.revision&&[studio,base.studio,snapshot.studio].some(protectedEdit)
         &&JSON.stringify(base.studio)!==JSON.stringify(snapshot.studio??null)
         &&JSON.stringify(studio)!==JSON.stringify(snapshot.studio??null))
@@ -719,6 +722,21 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
       setStatus(ui('Saved {0}',sequenceIdentity(next.studio).name));
     }
     setError('');
+    notifyLibraryChanged(projectId,{localProjectUpdated:true});
+  };
+  // An Explainer switches to a new named sequence and commits one render at a time.
+  // Keep the dialog mounted across the keyed editor switch. Never replace intervening edits.
+  const explainerSaved=(next:ProductionLibrary,previous:ProductionLibrary)=>{
+    const saved=next.studio&&shootingBoards(next.studio);
+    const current=JSON.stringify(latestStudio.current);
+    if(!alive.current||!saved||dirtyRef.current||(sceneBase.current?.revision??0)>next.revision||
+      (current!==JSON.stringify(shootingBoards(previous.studio??emptyStudio()))&&current!==JSON.stringify(saved))){
+      throw Error('The saved scene changed in another editor. Draft retained. Review the other edits before reloading.');
+    }
+    ++loadCounter.current;
+    sceneBase.current={revision:next.revision,studio:next.studio};
+    latestStudio.current=saved;
+    setData(next);setStudio(saved);setStatus(ui('Saved {0}',sequenceIdentity(saved).name));setError('');
     notifyLibraryChanged(projectId,{localProjectUpdated:true});
   };
   const prepareAgent=async(item:ReturnType<typeof newDesign>)=>{
@@ -1493,10 +1511,20 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
     </>}
     </div>}
 
-    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><TakeContext.Provider value={{store:takeStore,update:updateTakes,refresh:refreshTakes}}><SequenceEditor onProduction={showProduction} onWorkshop={showDraft} onOpenShortcuts={onOpenShortcuts} generateForGap={generateForGap} startShooting={agentTarget==='goShooting'||(agentTarget!=='goEditing'&&startShooting)} editorActive={active&&!editorDraft} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy&&!editorDraft} externalSelection={externalSelection} exporting={exportJob?.status==='rendering'} projectId={projectId} sequenceId={activeSequence.id} revision={data.revision} assets={assets} sequence={studio.sequence} studio={studio} onChangeStudio={changeStory} storyTarget={storyTarget?.project===projectId&&storyTarget.id===activeSequenceId?storyTarget:undefined} consumeStoryTarget={()=>setStoryTarget(null)} logs={logs} onGenerate={onGenerate}
+    {explainerOpen&&activeTab==='Edit'&&<React.Suspense fallback={null}>
+      <ExplainerDialog studio={studio} assets={assets} projectId={projectId} close={()=>showExplainer(false)}
+        flush={async()=>{
+          if(dirtyRef.current)await save();
+          // Exports and imports can advance the catalog while the storyboard stays unchanged.
+          // The dialog compares the fresh studio with the one reviewed before any write.
+          return await request('/production');
+        }} save={(next,revision)=>request('/studio',{studio:next,revision})}
+        publish={explainerSaved}/>
+    </React.Suspense>}
+    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><TakeContext.Provider value={{store:takeStore,update:updateTakes,refresh:refreshTakes}}><SequenceEditor onProduction={showProduction} onWorkshop={showDraft} onOpenShortcuts={onOpenShortcuts} generateForGap={generateForGap} startShooting={agentTarget==='goShooting'||(agentTarget!=='goEditing'&&startShooting)} editorActive={active&&!editorDraft&&!explainerOpen} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy&&!editorDraft&&!explainerOpen} externalSelection={externalSelection} exporting={exportJob?.status==='rendering'} projectId={projectId} sequenceId={activeSequence.id} revision={data.revision} assets={assets} sequence={studio.sequence} studio={studio} onChangeStudio={changeStory} storyTarget={storyTarget?.project===projectId&&storyTarget.id===activeSequenceId?storyTarget:undefined} consumeStoryTarget={()=>setStoryTarget(null)} logs={logs} onGenerate={onGenerate}
       onChange={sequence=>change(prev=>sequenceIdentity(prev).id===activeSequence.id?{...prev,sequence}:prev)}
       onAssetsChanged={onSharedAttached}
-      onMotionSaved={motionSaved}
+      onMotionSaved={motionSaved} onExplainer={()=>showExplainer(true)}
       onFlushSave={flushSaveBeforeLibraryEdit}
       onHistoryChanged={onHistoryChanged}
       onAppendApproved={orderedShots.some(s=>s.approvedAssetId) ? addApproved : undefined}/></TakeContext.Provider></div>}
