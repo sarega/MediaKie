@@ -5,6 +5,8 @@ import {HyperframesPlayer} from '@hyperframes/player';
 import type {FrameAdapter} from '@hyperframes/core';
 import {fpsExact,frameToSeconds} from '../../models/timebase';
 import type {MotionCue,MotionRequest} from '../../models/motion';
+import {sceneRunner} from './animationRunner';
+import type {AnimationPicture} from '../../models/animationScene';
 import script from './motion-frame.js?raw';
 
 // Sealed srcdoc uses the player's bundled @hyperframes/core/runtime-script.
@@ -26,7 +28,8 @@ export type MotionPlayer=FrameAdapter&{
   draw:(frame:number,cues:MotionCue[],capture?:boolean)=>Promise<Blob|undefined>;
 };
 
-export function mountMotion(host:HTMLElement,width:number,height:number,request:MotionRequest,assets:ProductionAsset[]=[]):MotionPlayer{
+export function mountMotion(host:HTMLElement,width:number,height:number,request:MotionRequest,assets:ProductionAsset[]=[],animation?:AnimationPicture):MotionPlayer{
+  const runtime=animation&&sceneRunner({width,height,frames:request.frames,fps:fpsExact(request.fps),picture:animation});
   const player=new HyperframesPlayer();
   const frame=player.iframeElement;
   player.setAttribute('sandbox-origin','');
@@ -69,6 +72,7 @@ export function mountMotion(host:HTMLElement,width:number,height:number,request:
   async function draw(frame:number,cues:MotionCue[],capture=false){
     await ready;
     if(closed||!Number.isInteger(frame)||frame<0||frame>=request.frames)throw error();
+    const commands=await runtime?.paint(frame);
     const items=frameCues(cues,frame).map(c=>c.data?{...c,layout:chartLayout(c,width,height)}:c);
     const images:[string,ImageData][]=[];
     for(const c of cues){
@@ -84,14 +88,14 @@ export function mountMotion(host:HTMLElement,width:number,height:number,request:
       const cancel=()=>{clear();reject(error());};
       const timeout=setTimeout(cancel,15000);
       pending.set(id,{finish:png=>{clear();resolve(png);},cancel});
-      port.postMessage({id,frame,items,capture,images});
+      port.postMessage({id,frame,items,capture,images,commands});
       for(const [key] of images)sent.add(key);
     });
   }
   return {id:'motion',getDurationFrames:()=>request.frames,ready,draw,
     seekFrame:async frame=>{await draw(frame,request.cues);},
     destroy:()=>{
-      closed=true;
+      closed=true;runtime?.close();
       clearTimeout(timer);fail(error());
       for(const task of pending.values())task.cancel();
       port?.close();frame.removeEventListener('load',connect);player.remove();

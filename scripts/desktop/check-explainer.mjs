@@ -68,6 +68,19 @@ async function exercise(pass,knownProject){
       input.dispatchEvent(new Event('input',{bubbles:true}));
       await click('[data-seed="write"]');
       await until(()=>get('[data-ex-row="1"]'),'Second shot');
+      const setField=(el,value)=>{
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value').set.call(el,value);
+        el.dispatchEvent(new Event(el.tagName==='SELECT'?'change':'input',{bubbles:true}));
+      };
+      setField(get(test('ex-picture')),'animation');
+      await click(test('edit-scene-source'));
+      const js=await until(()=>get(test('scene-js')),'Isolated JS editor');
+      setField(js,'art.circle(w*(.2+.6*p),h*.5,h*.15,"#63f4d3");');
+      await click(test('apply-source'));
+      await until(()=>!get(test('scene-js')),'WebKit animation worker');
+      await click(test('ex-play'));await wait(500);
+      check(!get('.ex-dialog [role="alert"]'),'Animation failed in WKWebView');
+      await click(test('ex-play'));
       await click(test('ex-cancel'));
       const empty=await request('/api/projects/default/production');
       check(!empty.studio?.sequence?.explainer,'Cancelling a draft created a sequence');
@@ -131,7 +144,7 @@ async function exercise(pass,knownProject){
       const file=await fetch(done.url);
       check(file.ok&&(await file.arrayBuffer()).byteLength>100000,'Empty MP4');
     }
-    report('DONE EXPLAINER '+pass+' '+id+' '+(pass===1?'blank cut, ZIP, reel, revision, one new render':'restart, saved graph, bundled MP4 export'));
+    report('DONE EXPLAINER '+pass+' '+id+' '+(pass===1?'blank cut, animation worker, ZIP, reel, revision, one new render':'restart, saved graph, bundled MP4 export'));
   }catch(e){report('FAIL EXPLAINER '+pass+' '+String(e).slice(0,420));}
 }
 

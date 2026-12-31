@@ -1,10 +1,12 @@
 # รับช่วง MediaKie · Virtual Movie Production
 
-อัปเดต 31 ธันวาคม 2026 · 3.0.9 · [ผลการตรวจ](v3/PROGRESS.md) · [ลอง Timeline และ Camera Lab](v3/TEST-MORNING.md)
+อัปเดต 31 ธันวาคม 2026 · 3.0.10 · [ผลการตรวจ](v3/PROGRESS.md) · [ลอง Timeline และ Camera Lab](v3/TEST-MORNING.md)
 
 [เป้าหมาย](PRD.md) · [ลำดับงาน](ROADMAP.md) · [ข้อมูลและคำสั่ง](ARCHITECTURE.md) · [วิธีทดลอง](PILOT.md) · [หลักฐานและข้อจำกัด](LOG.md) · [โมเดลเสียงและสิทธิ์](SOUND_MODELS.md)
 
 ## ลำดับงาน · 31 ธันวาคม 2026
+
+- ในรุ่น 3.0.10 เปิด [Explainer → Direct article](../EXPLAINER_DIRECTOR.md) ลองนำเข้า `Day-Night-Codex.kaiproject.zip` บน Mac เพื่อตรวจโค้ดและเสียง 4 ช็อตโดยไม่ต้องเรียก Agent ใหม่ ตั้งเสียงเริ่มต้นที่ **Settings → General & Providers → Explainer narration**
 
 - เปิด [Editing → Explainer](../MOTION_HANDOFF.md) ข้าง Motion ลองสร้างร่างจากบทสองบรรทัด หรือเปิดโปรเจกต์ตัวอย่างเพื่อเปลี่ยนตัวเลขในกราฟแล้วสร้างเวอร์ชันใหม่
 - ใน [Editing → Timeline](../TIMELINE_EDITING.md) ลองลบ V2 ย้อนกลับ แล้วแยกเสียงและลากคีย์บนคลื่นเสียง ใช้ **↕ → พอดีแนวตั้ง** เมื่อต้องดูหลายแทร็ก

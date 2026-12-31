@@ -1,4 +1,12 @@
-# เปิดลอง Kai Media Studio 3.0.9
+# เปิดลอง Kai Media Studio 3.0.10
+
+## Explainer · กลางวันและกลางคืน
+
+1. นำเข้า `build/Release-3.0.10/Day-Night-Codex.kaiproject.zip` บน Mac เป็นโปรเจกต์ใหม่ แล้วเล่นใน Editing ตรวจว่าภาพและเสียงต่อกันครบ 4 ช็อต
+2. เปิด **Explainer** เลือกช็อตที่ 2 → **HTML + JS** ลองแก้สีและตรวจภาพตัวอย่าง ดูว่าเนื้อหาช็อตอื่นกับไฟล์เสียงเดิมยังอยู่ครบเมื่อสร้างไทม์ไลน์รุ่นใหม่
+3. ถ้าต้องการเริ่มจากบทความ เปิด **Explainer → Direct article** เลือก Agent และ Auto ตรวจข้อความก่อนส่ง กำหนดเสียงที่ **Settings → General & Providers → Explainer narration** ดู [วิธีใช้และขอบเขตการวาดภาพ](../../EXPLAINER_DIRECTOR.md)
+
+ตัวอย่างเปิดดูได้โดยไม่ส่งคำขอใหม่ เก็บไฟล์ไว้เฉพาะบน Mac ที่บิลด์
 
 ## HyperFrames · ทดลองใน Editing
 

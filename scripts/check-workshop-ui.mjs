@@ -827,7 +827,8 @@ const dir = await mkdtemp(join(tmpdir(), 'camera-lab-ui-'));
 const port = 41000 + Math.floor(Math.random() * 1000),
   host = 'http://127.0.0.1:' + port;
 await cp('dist', join(dir, 'dist'), { recursive: true });
-const server = spawn(process.execPath, [resolve('dist/server.cjs')], {
+const directorTest=process.argv.includes('--director');
+const server = spawn(process.execPath, [...(directorTest?['--import',resolve('scripts/fixtures/voice-transport.mjs')]:[]),resolve('dist/server.cjs')], {
   cwd: dir,
   env: {
     PATH: process.env.PATH,
@@ -864,7 +865,8 @@ try {
   } else if(motionOnly){
     const {checkMotionUI,prepareMotion,checkMotionWebKit}=await import('./check-motion-ui.mjs');
     const fixture=await prepareMotion(host,dir);
-    if(process.argv.includes('--explainer'))await (await import('./check-explainer-ui.mjs')).checkExplainerUI(host,fixture,browser);
+    if(process.argv.includes('--director'))await (await import('./check-director-ui.mjs')).checkDirectorUI(host,fixture,browser);
+    else if(process.argv.includes('--explainer'))await (await import('./check-explainer-ui.mjs')).checkExplainerUI(host,fixture,browser);
     else if(motionWebKit)await checkMotionWebKit(host,dir);
     else await browser(host+'/#workspace=Video%20Editor',api=>checkMotionUI(api,fixture));
   } else if (appearanceOnly) {

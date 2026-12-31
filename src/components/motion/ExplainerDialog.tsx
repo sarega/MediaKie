@@ -1,15 +1,27 @@
 import React,{useContext,useLayoutEffect,useMemo,useRef,useState} from 'react';
-import {ArrowLeft,Bot,Check,Circle,Clapperboard,FileText,Film,Layers,Pause,Play,Plus,Sparkles,Type,X} from 'lucide-react';
+import {Mic,ArrowLeft,Bot,Check,Circle,Clapperboard,FileText,Film,Layers,Pause,Play,Plus,Sparkles,Type,X} from 'lucide-react';
 import {ui} from '../../i18n';
 import {emptyStudio,type ProductionAsset,type ProductionLibrary,type ProductionStudio} from '../../models/assets';
 import {motionScript} from '../../models/motionSync';
 import {continueVoice,createExplainer,editableRows,explainerPictures,explainerWork,sameExplainerFormat,maxSections,newSection,pendingActions,pictureProblem,seedSections,staleExplainer,
   type ExplainerRow,type SeedMode} from '../../models/explainer';
 import {dataIssue} from '../../models/motionData';
-import {motionDimensions,validCues,type MotionCue} from '../../models/motion';
+import {MAX_MOTION_SECONDS,motionDimensions,validCues,type MotionCue} from '../../models/motion';
 import {sequenceIdentity,suggestDuplicateName} from '../../models/namedSequences';
 import {shootingBoards} from '../../models/shootingReferences';
-import {frameToSeconds} from '../../models/timebase';
+import {defaultNarrator,narratorName,type Narrator} from '../../models/narration';
+import {notifyLibraryChanged} from '../../lib/libraryEvents';
+import {directedRow,unvoiced} from '../../models/explainerSpeech';
+import type {GenerationLog} from '../../types';
+import {maxArticleLength,type DirectorInput,type DirectedFilm} from '../../models/explainerDirector';
+import {ExplainerNarration} from './ExplainerNarration';
+import {ExplainerSheet} from './ExplainerSheet';
+import {AnimationSource} from './AnimationSource';
+import {ExplainerAgent,type FilmEngine} from './ExplainerAgent';
+import {useNarrationSettings} from './NarratorPicker';
+import type {GenerateSpeech} from './generateSpeech';
+import {checkScene} from './animationRunner';
+import {fpsExact,frameToSeconds} from '../../models/timebase';
 import {AgentContext,useAgentTools} from '../agent/agentBridge';
 import {chartIssue} from './chartLayout';
 import {projectedSection,runExplainerJob} from './renderExplainer';
@@ -18,6 +30,7 @@ import {ExplainerInspector} from './ExplainerInspector';
 import {ExplainerStage,type Playback} from './ExplainerStage';
 
 type Props={
+  logs?:GenerationLog[];generate?:GenerateSpeech;
   studio:ProductionStudio;assets:ProductionAsset[];projectId:string;close:()=>void;
   flush:()=>Promise<ProductionLibrary>;save:(studio:ProductionStudio,revision:number)=>Promise<ProductionLibrary>;
   publish:(library:ProductionLibrary,previous:ProductionLibrary)=>void;
@@ -26,14 +39,27 @@ type Run={saving:boolean;task?:string;current?:number;total?:number;progress?:Pr
 const equals=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 const nameOf=(mode:SeedMode)=>({brief:'Brief',story:'Storyboard',script:'Script',timeline:'Editing',prompts:'Prompts',write:'Write'})[mode];
 
-export default function ExplainerDialog({studio,assets,projectId,flush,save,publish,close}:Props){
+export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,projectId,flush,save,publish,close}:Props){
   const q=studio.sequence,{fps,ratio,explainer:plan}=q;
   const {width,height}=motionDimensions(q);
+  const [recordings,record]=useState<ProductionAsset[]>([]);
+  const assets=useMemo(()=>[...recordings.filter(a=>!catalog.some(b=>b.id===a.id)),...catalog],[catalog,recordings]);
+  const [sheet,open]=useState<'narration'|'source'>();
+  const [soundPrompt,confirmSound]=useState(false);
+  const [director,direct]=useState<DirectorInput>();
+  const [warnings,flag]=useState(()=>new Map<ExplainerRow['picture'],string>());
+  const [engine,chooseEngine]=useState<FilmEngine>('codex');
+  const settings=useNarrationSettings();
+  const awaitingVoices=!settings.data&&!settings.issue;
+  const voices=settings.data?.models??[];
+  const [choice,chooseNarrator]=useState<Narrator>(plan?.narrator);
+  const narrator=choice??settings.data?.profile??defaultNarrator;
   const media=useMemo(()=>new Map(assets.map(a=>[a.id,a])),[assets]);
   const initial=useMemo(()=>editableRows(q),[q]);
   const [rows,setRows]=useState<ExplainerRow[]>(initial);
   const [choosing,choose]=useState(!plan);
   const [sourceText,write]=useState('');
+  const oversized=sourceText.trim().length>maxArticleLength;
   const [name,rename]=useState(plan?.name??ui('Explainer'));
   const [index,select]=useState(0);
   const [cueIndex,selectCue]=useState(0);
@@ -49,8 +75,12 @@ export default function ExplainerDialog({studio,assets,projectId,flush,save,publ
   const alive=useRef(true);
   const review=rows[index];
   const included=rows.filter(r=>r.included);
+  const missingVoice=useMemo(()=>{
+    if(narrator.mode==='off')return 0;
+    try{return unvoiced(rows,narrator).length;}catch{return 0;}
+  },[rows,narrator]);
   const length=included.reduce((n,r)=>n+r.frames,0);
-  const existing=useMemo(()=>sameExplainerFormat(q)&&name===plan.name&&equals(initial,rows),[q,initial,rows,name]);
+  const existing=useMemo(()=>sameExplainerFormat(q)&&name===plan.name&&equals(initial,rows)&&equals(choice,plan.narrator),[q,initial,rows,name,choice]);
   const pending=useMemo(()=>existing?pendingActions(plan):[],[plan,existing]);
   const estimate=useMemo(()=>{
     const items=explainerWork(q,rows);
@@ -71,7 +101,7 @@ export default function ExplainerDialog({studio,assets,projectId,flush,save,publ
     r.cues.map(c=>dataIssue(c.kind,c.data)).find(Boolean)||chartIssue(r.cues,width,height)||
     (!r.title.trim()?'Review the selected shots and data.':'')),[rows,studio,media,fps,width,height]);
   const note=row?.included&&(preview?.problem||problems[index]);
-  const frozen=!!run;
+  const frozen=!!run||!!director||!!sheet||soundPrompt;
   const usable=useMemo(()=>{
     const available=new Set(explainerPictures(studio,assets).map(a=>a.id));
     return q.clips.filter(c=>!c.disabled&&available.has(c.assetId)).length;
@@ -140,12 +170,44 @@ export default function ExplainerDialog({studio,assets,projectId,flush,save,publ
     const next=newSection(ui('Shot')+' '+(rows.length+1),fps);
     const items=[...rows,next];focus(items,items.length-1);page(false);choose(false);
   }
+  function ask(kind:DirectorInput['kind'],profile=narrator,text?:string){
+    begin();warn('');
+    const article=text??(kind==='article'?sourceText.trim():review.narration?.trim()||review.title);
+    if(!article||article.length>maxArticleLength){warn('Use up to 24,000 characters.');return;}
+    const previous=kind==='shot'&&review.picture.kind==='animation'?review.picture:undefined;
+    const n=profile.mode==='agent'&&!voices.length?{...profile,mode:'off' as const,modelId:'',voice:''}:profile;
+    open(undefined);direct({kind,article,width,height,fps,narrator:n,...(previous&&{previous})});
+  }
+  function useFilm(film:DirectedFilm,notes:string[]){
+    const {kind}=director;
+    chooseNarrator(film.narrator);direct(undefined);
+    if(kind==='voice'){open('narration');return;}
+    const issues=kind==='article'?new Map():new Map(warnings);
+    const items=film.shots.map((shot,i)=>{
+      const next=directedRow(shot,fps,kind==='shot'?review:undefined);
+      if(notes[i])issues.set(next.picture,notes[i]);
+      return next;
+    });
+    flag(issues);
+    if(kind==='article'){
+      focus(items,0);
+      rename(film.title);choose(false);
+    }else{
+      focus(rows.map((r,i)=>i===index?items[0]:r),index);
+    }
+    page(false);
+  }
+  async function currentLibrary(){
+    const saved=await flush();
+    if(!saved||!equals(shootingBoards(saved.studio??emptyStudio()),studio))throw Error(staleExplainer);
+    return saved;
+  }
   function accept(cues:MotionCue[]){
     if(!row||active.current)throw Error(staleExplainer);
     const i=cues.length>row.cues.length?row.cues.length:Math.min(cueIndex,cues.length-1);
     update({...row,cues});selectCue(i);page(true);seek(cues[i].start+Math.floor((cues[i].duration-1)/2));
   }
-  const canSuggest=row&&!choosing&&!frozen&&(!row.cues.length||validCues(row.cues,row.frames));
+  const canSuggest=row&&row.frames<=Math.round(MAX_MOTION_SECONDS*fpsExact(fps))&&!choosing&&!frozen&&(!row.cues.length||validCues(row.cues,row.frames));
   useAgentTools({
     priority:5,area:'Editing',actions:{},label:ui('Explainer'),blocked:!canSuggest,
     revision:[rows,index,cueIndex,choosing,frozen],
@@ -155,6 +217,10 @@ export default function ExplainerDialog({studio,assets,projectId,flush,save,publ
   async function start(){
     if(active.current||!included.length)return;
     if(finished){close();return;}
+    if(missingVoice&&!soundPrompt&&choice){
+      setPlayback(undefined);confirmSound(true);return;
+    }
+    confirmSound(false);
     setPlayback(undefined);
     const controller=new AbortController();
     active.current=controller;
@@ -175,11 +241,17 @@ export default function ExplainerDialog({studio,assets,projectId,flush,save,publ
         });
         const taken=[sequenceIdentity(studio).name,...studio.savedSequences?.map(s=>s.name)??[]];
         const title=taken.includes(name.trim())?suggestDuplicateName(name.trim(),taken):name.trim();
-        next=createExplainer(studio,assets,prepared,title);
+        next=createExplainer(studio,assets,prepared,title,undefined,choice);
       }
-      let saved=await flush();
+      for(const task of pendingActions(next?.sequence.explainer??plan)){
+        if(!task.plate||task.row.picture.kind!=='animation')continue;
+        status({saving:false,task:task.row.title});
+        try{await checkScene({width,height,frames:task.row.frames,fps:fpsExact(fps),picture:task.row.picture},signal);}
+        catch(e){if(!signal.aborted)focus(rows,rows.findIndex(r=>r.id===task.row.id));throw e;}
+      }
+      signal.throwIfAborted();status({saving:true});
+      let saved=await currentLibrary();
       signal.throwIfAborted();
-      if(!saved||!equals(shootingBoards(saved.studio??emptyStudio()),studio))throw Error(staleExplainer);
       if(next){
         const result=await save(next,saved.revision);
         if(!alive.current)return;
@@ -225,13 +297,16 @@ export default function ExplainerDialog({studio,assets,projectId,flush,save,publ
         {sources.filter(([,,n])=>n>0).map(([mode,Icon,n])=><button key={mode} type="button" data-seed={mode}
           onClick={()=>seed(mode)}><Icon/>{ui(nameOf(mode))}<small>{n}</small></button>)}
       </div>
-      <textarea data-testid="ex-script" aria-label={ui('Script')} placeholder={ui('One shot per line')}
-        value={sourceText} maxLength={24000} onChange={e=>write(e.target.value)}/>
+      <textarea data-testid="ex-script" aria-label={ui('Script')} placeholder={ui('Paste an article or write one shot per line')}
+        value={sourceText} aria-invalid={oversized} onChange={e=>{write(e.target.value);warn('');}}/>
+      {oversized&&<span role="alert">{ui('Use up to 24,000 characters.')} · {sourceText.trim().length.toLocaleString()}</span>}
       <div className="mt-row">
         {rows.length>0&&<button type="button" onClick={()=>choose(false)}>{ui('Back to plan')}</button>}
         <div className="mt-space"/>
-        <button type="button" className="mt-apply" data-seed="write" disabled={!sourceText.trim()}
-          onClick={()=>seed('write')}><Sparkles/>{ui('Plan shots')}</button>
+        <button type="button" data-seed="write" disabled={oversized||!sourceText.trim()}
+          onClick={()=>seed('write')}>{ui('Plan shots')}</button>
+        <button type="button" className="mt-apply" data-testid="direct-article" disabled={oversized||awaitingVoices||!sourceText.trim()}
+          onClick={()=>ask('article')}><Sparkles/>{ui('Direct article')}</button>
       </div>
       {error&&<span role="alert">{ui(error)}</span>}
     </div>:row&&<>
@@ -244,9 +319,9 @@ export default function ExplainerDialog({studio,assets,projectId,flush,save,publ
             </button>
             <button type="button" data-ex-row={i} aria-current={index===i}
               title={problems[i]?ui(problems[i]):r.title} onClick={()=>focus(rows,i)}>
-              <b>{problems[i]&&<span className="mt-caution">{'⚠ '}</span>}{i+1} · {r.title}</b>
+              <b>{(problems[i]||warnings.get(r.picture))&&<span className="mt-caution">{'⚠ '}</span>}{i+1} · {r.title}</b>
               <small>{frameToSeconds(r.frames,fps).toFixed(2)}s · {r.picture.kind==='camera'?ui('Camera Lab'):
-                r.picture.kind==='matte'?ui('Solid color'):media.get(r.picture.assetId)?.name}</small>
+                r.picture.kind==='matte'?ui('Solid color'):r.picture.kind==='animation'?ui('Animation'):media.get(r.picture.assetId)?.name}</small>
             </button>
           </div>)}
           <button type="button" className="ex-add" data-testid="ex-add" onClick={add} disabled={rows.length>=maxSections}>
@@ -262,6 +337,7 @@ export default function ExplainerDialog({studio,assets,projectId,flush,save,publ
           across={row.included&&row.voice&&rows.slice(index+1).some(r=>r.included)?()=>{
             try{focus(continueVoice(rows,index,media.get(row.voice.assetId),fps),index);}catch(e){warn(e.message);}
           }:undefined}
+          notice={warnings.get(row.picture)} editSource={()=>{begin();open('source');}} redirect={()=>ask('shot')}
           update={update} warn={warn} frozen={frozen} up={index>0?()=>move(index-1):undefined}
           down={index<rows.length-1?()=>move(index+1):undefined}
           remove={()=>focus(rows.filter((_,i)=>i!==index),Math.max(0,index-1))}/>
@@ -269,7 +345,11 @@ export default function ExplainerDialog({studio,assets,projectId,flush,save,publ
       <footer className="mt-row">
         {host&&<button type="button" title={ui('Agent')} aria-label={ui('Agent')} data-testid="ex-agent"
           disabled={!canSuggest} onClick={()=>void host.open('toggle',true)}><Bot/></button>}
-        {run?<span role="status" data-testid="ex-progress">{run.total?run.current+' / '+run.total+' · '+run.task:ui('Saving…')}
+        <button type="button" data-testid="film-voice" className="ex-voice-button" disabled={frozen||awaitingVoices}
+          title={narratorName(narrator,voices)||ui('Narration')} onClick={()=>{begin();warn('');open('narration');}}>
+          <Mic/>{ui('Narration')}{missingVoice>0?' · '+missingVoice:narrator.mode==='manual'&&<small>{narratorName(narrator,voices)}</small>}
+        </button>
+        {run?<span role="status" data-testid="ex-progress">{run.total?run.current+' / '+run.total+' · '+run.task:run.task?ui('Checking shot {0}',run.task):ui('Saving…')}
           {run.progress?.stage==='drawing'?' · '+(run.progress.frame+1)+' f':run.progress?.stage==='encoding'?' · '+ui('Encoding…'):''}</span>:
           error||note?<span role="alert">{ui(error||note)}</span>:
             <span data-testid="ex-estimate" title={ui('{0} ready · {1} frames to render',estimate.ready,estimate.frames)}>
@@ -286,5 +366,32 @@ export default function ExplainerDialog({studio,assets,projectId,flush,save,publ
         </button>
       </footer>
     </>}
+    {soundPrompt&&<ExplainerSheet title={ui('Narration')} testId="speech-prompt" close={()=>confirmSound(false)}>
+      <p>{ui('{0} lines need a new recording.',missingVoice)}</p>
+      <div className="mt-row">
+        <button type="button" onClick={()=>void start()} data-testid="keep-current-sound">{ui('Keep current audio')}</button>
+        <div className="mt-space"/>
+        <button type="button" className="mt-apply" onClick={()=>{confirmSound(false);open('narration');}}><Mic/>{ui('Narration')}</button>
+      </div>
+    </ExplainerSheet>}
+    {sheet==='source'&&row.picture.kind==='animation'&&<AnimationSource q={q} frames={row.frames} picture={row.picture}
+      close={()=>open(undefined)} apply={(picture,warning)=>{
+        const next=new Map(warnings);
+        next.delete(row.picture);
+        if(warning)next.set(picture,warning);
+        flag(next);
+        update({...review,picture});open(undefined);
+      }}/>}
+    {sheet==='narration'&&<ExplainerNarration projectId={projectId} profile={narrator} models={voices} rows={rows}
+      index={index} fps={fps} logs={logs} generate={generate} flush={currentLibrary}
+      close={()=>open(undefined)} ask={(n,script)=>ask('voice',n,script)}
+      apply={n=>{chooseNarrator(n);open(undefined);}}
+      done={(next,asset,n)=>{
+        notifyLibraryChanged(projectId);
+        record(items=>[asset,...items.filter(a=>a.id!==asset.id)]);
+        chooseNarrator(n);setRows(items=>items.map(r=>r.id===next.id?next:r));
+      }}/>}
+    {director&&<ExplainerAgent repair={director.kind==='shot'?warnings.get(row.picture):undefined} projectId={projectId} engine={engine} chooseEngine={chooseEngine} input={director}
+      models={voices} close={()=>{if(director.kind==='voice')open('narration');direct(undefined);}} apply={useFilm}/>}
   </dialog>;
 }

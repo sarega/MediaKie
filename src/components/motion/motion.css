@@ -193,3 +193,42 @@
 .mt-dialog .mt-file {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ex-dialog .ex-audio {align-items:end}
 .ex-audio label {flex:1}
+
+/* Article direction, scene source and voice selection each have one focused sheet. */
+.mt-dialog.ex-sheet {width:min(620px,94vw);font-size:14px}
+.ex-sheet .ex-sheet-body {display:grid;gap:16px;padding:18px;min-width:0}
+.ex-sheet > header {position:sticky;top:0;background:var(--studio-panel);z-index:2}
+.ex-sheet .mt-row,.ex-shot-actions,.ex-start>.mt-row,.ex-dialog>footer {flex-wrap:wrap}
+.ex-sheet :is(.ex-sheet-body,.wa-block,.wa-review,.mt-stack) {grid-template-columns:minmax(0,1fr);min-width:0}
+.ex-sheet :is(.wa-block,.wa-review,.mt-stack) {display:grid;gap:12px}
+.ex-sheet :is(.wa-info,.wa-block,.ex-lines) {border:1px solid var(--studio-border);border-radius:10px;padding:12px;overflow-wrap:anywhere}
+.ex-sheet :is(.wa-actions,.wa-allow,.dw-heading) {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.ex-sheet :is(.wa-copy,pre) {white-space:pre-wrap;overflow-wrap:anywhere;max-height:22dvh;overflow:auto}
+.ex-sheet .wa-actions .dw-primary {background:var(--studio-accent);color:var(--studio-on-accent)}
+.ex-sheet summary {cursor:pointer}
+.ex-sheet ol {max-height:38dvh;overflow:auto;padding:0;margin:0;list-style:none}
+.ex-sheet li {border-top:1px solid var(--studio-border);padding:10px 0;overflow-wrap:anywhere}
+.ex-sheet p {margin:0;overflow-wrap:anywhere}
+.ex-sheet .ex-speaker {color:var(--studio-accent)}
+.ex-dialog textarea,.ex-sheet textarea {background:var(--studio-input);color:var(--studio-ink);border-radius:8px;
+  border:1px solid var(--studio-border);width:100%;min-width:0;font:inherit;padding:10px;resize:vertical}
+.ex-sheet textarea.ex-code {font:13px/1.55 ui-monospace,monospace;tab-size:2}
+.ex-dialog textarea:focus-visible {outline:2px solid var(--studio-accent);outline-offset:2px}
+.ex-voice-button small {max-width:135px;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:950px){.ex-voice-button small {display:none}}
+.ex-agent-options {display:grid;grid-template-columns:minmax(0,1fr) minmax(86px,24%);gap:12px}
+.ex-agent-options label:only-child {grid-column:1/-1}
+.ex-dialog>footer {position:sticky;bottom:0;z-index:5;background:var(--studio-panel)}
+@media(min-width:801px) and (max-height:760px) {
+  .ex-dialog .ex-body .mt-matte {height:max(200px,calc(95dvh - 200px))}
+  .ex-dialog .ex-body .mt-inspector {max-height:max(250px,calc(95dvh - 143px))}
+}
+@media(min-width:801px) and (max-width:1000px) {
+  .ex-dialog .ex-body .mt-matte {height:max(200px,calc(95dvh - 274px))}
+  .ex-dialog .ex-body .mt-inspector {max-height:max(250px,calc(95dvh - 217px))}
+  .ex-dialog .ex-list {max-height:80px}
+  .ex-voice-button small {display:none}
+}
+.ex-code-help { font-size:13px; color:var(--text-secondary,inherit) }
+.ex-code-help summary { cursor:pointer; padding:6px 0 }
+.ex-code-help pre { margin:6px 0; font:12px/1.65 ui-monospace,monospace; white-space:pre-wrap; overflow-wrap:anywhere }

@@ -1,4 +1,6 @@
 import type {ProductionAsset,ProductionSequence,ProductionStudio,SequenceClip} from './assets';
+import {validNarrator,type Narrator} from './narration';
+import {validAnimation,type AnimationPicture} from './animationScene';
 import type {CameraScene} from './cameraLab';
 import {createLocalId} from '../lib/localId';
 import {fields,identifier,integer,line,validMotionMedia} from './motionData';
@@ -15,15 +17,18 @@ import {motionScript,scriptLines,timingSources} from './motionSync';
 import {workshopVideos} from './shootingReferences';
 
 export type Picture=
+  |AnimationPicture
   |{kind:'media';assetId:string;inFrame:number;speed?:number;muted?:boolean}
   |{kind:'matte';color:string}
   |{kind:'camera';sceneId:string;shotId:string;stamp:string;inFrame?:number};
 type Origin={sceneId:string;shotId:string;revision:string;panelOffset?:number};
 export type ExplainerRow={
   id:string;included:boolean;title:string;frames:number;picture:Picture;cues:MotionCue[];
-  origin?:Origin;voice?:{assetId:string;sample:number};
+  narration?:string;
+  origin?:Origin;voice?:{assetId:string;sample:number;stamp?:string};
 };
 export type ExplainerPlan={
+  narrator?:Narrator;
   version:1;name:string;fps:SequenceFps;width:number;height:number;sourceId:string;sourceRevision:number;
   sourceHash:string;rows:ExplainerRow[];completed:string[];
 };
@@ -37,6 +42,10 @@ const withOptional=(v:any,key:string)=>v?.[key]===undefined?[]:[key];
 const title=(s:string,n=100)=>line(s,n)&&!!s.trim();
 const clean=(s:string)=>s.replace(/\s+/g,' ').trim().slice(0,100);
 const clampFrames=(n:number,fps:SequenceFps)=>Math.min(Math.max(2,n),secondsToFrame(MAX_MOTION_SECONDS,fps));
+// Template overlays use the existing twelve-second cue clock. Standalone
+// procedural plates can stretch further when the delivered line runs long.
+export const sectionMax=(row:ExplainerRow,fps:SequenceFps)=>secondsToFrame(
+  row?.picture?.kind==='animation'&&row?.cues?.length===0?45:MAX_MOTION_SECONDS,fps);
 const digest=(s:string)=>typeof s==='string'&&/^[a-f0-9]{16}_[a-f0-9]{1,12}$/.test(s);
 const isPicture=(a:ProductionAsset)=>a?.kind==='image'||a?.kind==='video';
 // Workshop guide renders are inputs to Shooting. Only freshly approved
@@ -75,6 +84,7 @@ export function stageFor(studio:ProductionStudio,picture:Picture){
   return {scene,shot};
 }
 export function validPicture(p:any,media:Map<string,ProductionAsset>){
+  if(p?.kind==='animation')return validAnimation(p);
   if(p?.kind==='media')return fields(p,['kind','assetId','inFrame',...withOptional(p,'speed'),...withOptional(p,'muted')])&&
     identifier(p.assetId)&&isPicture(media.get(p.assetId))&&Number.isFinite(p.inFrame)&&p.inFrame>=0&&p.inFrame<=864000&&
     (p.speed===undefined||validClipParameter(p.speed,clipSpeedRange))&&(p.muted===undefined||typeof p.muted==='boolean');
@@ -84,7 +94,8 @@ export function validPicture(p:any,media:Map<string,ProductionAsset>){
     identifier(p.sceneId)&&identifier(p.shotId)&&digest(p.stamp);
 }
 export function validExplainer(v:any,media:Map<string,ProductionAsset>):v is ExplainerPlan{
-  if(!fields(v,['version','name','fps','width','height','sourceId','sourceRevision','sourceHash','rows','completed'])||
+  if(!fields(v,['version','name','fps','width','height','sourceId','sourceRevision','sourceHash','rows','completed',...withOptional(v,'narrator')])||
+     (v.narrator!==undefined&&!validNarrator(v.narrator))||
      v.version!==1||!title(v.name,200)||!SUPPORTED_FPS.includes(v.fps)||!identifier(v.sourceId)||
      !integer(v.width,1,32768)||!integer(v.height,1,32768)||!integer(v.sourceRevision,1,Number.MAX_SAFE_INTEGER)||
      !digest(v.sourceHash)||!Array.isArray(v.rows)||!v.rows.length||v.rows.length>maxSections||
@@ -92,13 +103,15 @@ export function validExplainer(v:any,media:Map<string,ProductionAsset>):v is Exp
   const jobs=new Set<string>();
   const ids=new Set<string>();
   for(const r of v.rows){
-    if(!fields(r,['id','included','title','frames','picture','cues',...withOptional(r,'origin'),...withOptional(r,'voice')])||
+    if(!fields(r,['id','included','title','frames','picture','cues',...withOptional(r,'origin'),...withOptional(r,'voice'),...withOptional(r,'narration')])||
+      (r.narration!==undefined&&!line(r.narration,500))||
       typeof r.id!=='string'||!/^[\w-]{1,80}$/.test(r.id)||ids.has(r.id)||typeof r.included!=='boolean'||
-      !title(r.title)||!integer(r.frames,2,secondsToFrame(MAX_MOTION_SECONDS,v.fps))||
+      !title(r.title)||!integer(r.frames,2,sectionMax(r,v.fps))||
       !validPicture(r.picture,media)||!Array.isArray(r.cues)||
       r.cues.length&&(!validCues(r.cues,r.frames)||!validMotionMedia(r.cues,media)))return false;
     ids.add(r.id);
-    if(r.voice!==undefined&&(!fields(r.voice,['assetId','sample'])||!identifier(r.voice.assetId)||
+    if(r.voice!==undefined&&(!fields(r.voice,['assetId','sample',...withOptional(r.voice,'stamp')])||
+      r.voice.stamp!==undefined&&!digest(r.voice.stamp)||!identifier(r.voice.assetId)||
       media.get(r.voice.assetId)?.kind!=='audio'||!integer(r.voice.sample,0,4147200000)))return false;
     if(r.origin!==undefined&&(!fields(r.origin,['sceneId','shotId','revision',...withOptional(r.origin,'panelOffset')])||
       r.origin.panelOffset!==undefined&&!integer(r.origin.panelOffset,0,864000)||
@@ -118,7 +131,7 @@ export function newSection(text:string,fps:SequenceFps,frames=secondsToFrame(4,f
 }
 
 export function resizeSection(row:ExplainerRow,frames:number,fps:SequenceFps){
-  const n=clampFrames(Math.round(frames),fps);
+  const n=Math.min(sectionMax(row,fps),Math.max(2,Math.round(frames)));
   return {...row,frames:n,cues:row.cues.map(c=>{
     const start=Math.min(n-1,Math.round(n*c.start/row.frames));
     const end=Math.min(n,Math.round(n*(c.start+c.duration)/row.frames));
@@ -362,7 +375,7 @@ export function explainerWork(q:ProductionSequence,rows:ExplainerRow[]){
 }
 
 export function createExplainer(studio:ProductionStudio,assets:ProductionAsset[],rows:ExplainerRow[],name:string,
-  id=createLocalId()):ProductionStudio{
+  id=createLocalId(),narrator?:Narrator):ProductionStudio{
   const from=sequenceIdentity(studio);
   const old=studio.sequence;
   const media=new Map(assets.map(a=>[a.id,a]));
@@ -374,7 +387,7 @@ export function createExplainer(studio:ProductionStudio,assets:ProductionAsset[]
   const existing=studio.story?.nodes?.[from.id];
   const plan:ExplainerPlan={version:1,name:name.trim(),sourceId:from.id,
     sourceRevision:existing?existing.revision+Number(existing.contentHash!==sourceHash):1,
-    sourceHash,fps,...format,rows,completed:[]};
+    sourceHash,fps,...format,rows,completed:[],...(narrator&&{narrator})};
   if(!validExplainer(plan,media))throw Error('Review the selected shots and data.');
   const q=next.sequence;
   q.explainer=plan;

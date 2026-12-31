@@ -57,7 +57,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version `3.0.9` · [HyperFrames](docs/MOTION_HANDOFF.md) · [Timeline](docs/TIMELINE_EDITING.md) · [Shooting inputs](docs/SHOOTING_BUNDLE_SPEC.md#shooting--final-video) · [Hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
+Current version `3.0.10` · [Explainer Director](docs/EXPLAINER_DIRECTOR.md) · [HyperFrames](docs/MOTION_HANDOFF.md) · [Timeline](docs/TIMELINE_EDITING.md) · [Shooting inputs](docs/SHOOTING_BUNDLE_SPEC.md#shooting--final-video) · [Hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
 
 ## What is included
 
@@ -148,6 +148,13 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 3.0.10 — 2026-12-31
+
+- **[Explainer Director](docs/EXPLAINER_DIRECTOR.md)** · In Editing → Explainer → Direct article, give a configured agent an article and a brief. Choose Auto or 1–24 shots and review the outgoing request. Codex CLI, Claude Code CLI, Kie DeepSeek and Kie Gemini are supported.
+- **Shot editing** · Preview each shot, edit its narration or HTML and JavaScript, or direct a single revision. Drawing code runs in an isolated QuickJS worker with a limited drawing API. Existing Motion templates remain available.
+- **Narration** · Choose a Mac voice, an enabled TTS model and speaker, an agent recommendation, or silence. Set defaults under Settings → General & Providers → Explainer narration and override them for a project. Review paid speech before sending.
+- **Projects** · Create a new timeline version and reuse unchanged shots and speech. Use 3.0.10 or later to reopen plans containing animation code. The Thai day and night example is available locally as an editable project and MP4.
 
 ### 3.0.9 — 2026-12-31
 

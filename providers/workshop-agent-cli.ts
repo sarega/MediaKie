@@ -8,7 +8,7 @@ import { agentSchema } from './workshop-agent-prompt';
 type Tool = 'codex'|'claude';
 type Result = { code: number; stdout: string; stderr: string };
 export type AgentToolInput = {
-  mode: AgentMode; instructions: string; text: string; images: string[]; signal: AbortSignal; language?:'th'|'en';
+  shotCount?:number;mode: AgentMode; instructions: string; text: string; images: string[]; signal: AbortSignal; language?:'th'|'en';
 };
 export type AgentOutput = { text: string; usage?: AgentJob['usage']; model?: string };
 export type Connection = {
@@ -109,7 +109,7 @@ async function temporary<T>(work:(dir:string)=>Promise<T>) {
   finally {await fs.rm(dir,{recursive:true,force:true,maxRetries:3}).catch(()=>{});}
 }
 
-export function cliArgs(tool:Tool, mode:AgentMode, instructions:string, count:number) {
+export function cliArgs(tool:Tool, mode:AgentMode, instructions:string, count:number,shotCount?:number) {
   if(tool==='codex') {
     const args=['-a','never','exec','--ephemeral','--sandbox','read-only','--skip-git-repo-check',
       '--ignore-user-config','--no-read-memories','--no-subagents','--web-search','disabled',
@@ -125,7 +125,7 @@ export function cliArgs(tool:Tool, mode:AgentMode, instructions:string, count:nu
   const args=['-p','--safe-mode','--restricted','--strict-mcp-config','--tools','','--permission-mode','dontAsk',
     '--disable-slash-commands','--no-session-persistence','--no-chrome','--input-format','stream-json',
     '--output-format','stream-json','--verbose','--system-prompt',instructions];
-  if (agentSchema(mode)) args.push('--json-schema',JSON.stringify(agentSchema(mode)));
+  if (agentSchema(mode)) args.push('--json-schema',JSON.stringify(agentSchema(mode,shotCount)));
   return args;
 }
 
@@ -149,7 +149,7 @@ export async function runCli(tool:Tool, file:string, request:AgentToolInput):Pro
     const {mode,text,instructions,images,signal}=request;
     let input:string;
     if (tool==='codex') {
-      if(agentSchema(mode))await fs.writeFile(path.join(dir,'sketch.json'),JSON.stringify(agentSchema(mode)),{flag:'wx',mode:0o600});
+      if(agentSchema(mode))await fs.writeFile(path.join(dir,'sketch.json'),JSON.stringify(agentSchema(mode,request.shotCount)),{flag:'wx',mode:0o600});
       for(const [index,image] of images.entries())
         await fs.writeFile(path.join(dir,'frame-'+index+'.jpg'),Buffer.from(image.split(',')[1],'base64'),{flag:'wx',mode:0o600});
       input=instructions+'\n\n'+text+'\n';
@@ -160,7 +160,7 @@ export async function runCli(tool:Tool, file:string, request:AgentToolInput):Pro
       content.push({type:'text',text});
       input=JSON.stringify({type:'user',message:{role:'user',content}})+'\n';
     }
-    const response=await spawnWorkshopTool(file,cliArgs(tool,mode,instructions,images.length),input,dir,environment(tool),signal,150000);
+    const response=await spawnWorkshopTool(file,cliArgs(tool,mode,instructions,images.length,request.shotCount),input,dir,environment(tool),signal,mode==='explainer'?360000:150000);
     const events=response.stdout.split('\n').flatMap(line=>{try{return [JSON.parse(line)];}catch{return [];}});
     if(response.code!==0)throw Error(cliFailure(response.stderr+'\n'+response.stdout));
     if(tool==='claude'){
@@ -173,7 +173,7 @@ export async function runCli(tool:Tool, file:string, request:AgentToolInput):Pro
     }
     const filename=path.join(dir,'answer.txt');
     const stat=await fs.lstat(filename).catch(()=>null);
-    if (!stat?.isFile() || stat.nlink!==1 || stat.size>100000 || !stat.size)throw Error(denied);
+    if (!stat?.isFile() || stat.nlink!==1 || stat.size>(mode==='explainer'?400000:100000) || !stat.size)throw Error(denied);
     const last=events.find(e=>e?.type==='turn.completed');
     return {text:await fs.readFile(filename,'utf8'),usage:usage(last?.usage)};
   });

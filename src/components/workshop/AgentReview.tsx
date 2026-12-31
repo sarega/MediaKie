@@ -72,14 +72,20 @@ export function ReviewAgentSend({plan,images,assets,name,onBack,onSend,sending,s
   return <section className="wa-review" data-testid="agent-review">
     <h3>{local?ui('Review local request'):ui('Review before sending')}</h3>
     <div className="wa-block">
-      <strong>{assistantNames[status.agent]} · {plan.mode==='object'?ui('Object'):plan.mode==='motion'?ui('Motion'):plan.mode==='blockout'?ui('Draft scene'):plan.mode==='reframe'?ui('Reframe'):plan.mode==='draft'?ui('Sketch A/B'):ui('Chat')}</strong>
+      <strong>{assistantNames[status.agent]} · {plan.director?ui('Explainer'):plan.mode==='object'?ui('Object'):plan.mode==='motion'?ui('Motion'):plan.mode==='blockout'?ui('Draft scene'):plan.mode==='reframe'?ui('Reframe'):plan.mode==='draft'?ui('Sketch A/B'):ui('Chat')}</strong>
       <span>{status.engine==='device'?(plan.workspace?ui('Local commands'):ui('Built-in drawing tools')):[status.model,status.destination].join(' · ')}</span>
-      <small>{plan.workspace?ui(plan.workspace.area):ui('Return to {0} · version {1}',name,plan.number)}</small>
+      <small>{plan.director?.count?ui('Shots')+' · '+plan.director.count:plan.workspace?ui(plan.workspace.area):ui('Return to {0} · version {1}',name,plan.number)}</small>
     </div>
     <div className="wa-block">
       <h4>{ui('Message')}</h4><p className="wa-copy">{plan.prompt}</p>
       {plan.summary&&<><h4>{ui('Shared summary')}</h4><p className="wa-copy">{plan.summary}</p></>}
-      {plan.motion?<details>
+      {plan.director?<details>
+        <summary>{ui('Shared text')} · {plan.director.article.length} · {plan.director.models.length} {ui('Speech models')}</summary>
+        <p className="wa-copy">{plan.director.article}</p>
+        {plan.director.previous&&<pre className="wa-copy">{plan.director.previous.html+'\n'+plan.director.previous.js}</pre>}
+        <p>{[plan.director.narrator.language,plan.director.narrator.style].filter(Boolean).join(' · ')}</p>
+        {plan.director.models.map(m=><p key={m.id}>{m.name} · {m.voices.length} {ui('Voices')}</p>)}
+      </details>:plan.motion?<details>
         <summary>{ui('Motion')} · {plan.motion.ratio} · {plan.motion.frames}f · {plan.motion.fps} fps</summary>
         {plan.motion.selectedCue!==undefined&&<p>{ui('Motion cue')} {plan.motion.selectedCue+1}</p>}
         <pre className="wa-copy">{JSON.stringify(plan.motion.cues,null,2)}</pre>
@@ -96,7 +102,7 @@ export function ReviewAgentSend({plan,images,assets,name,onBack,onSend,sending,s
         <figure key={i}><img src={pic.jpeg} alt={ui('Picture {0}',i+1)}/>
           <figcaption>{pic.source==='canvas'?ui('Canvas preview'):
             (assets.find(a=>a.id===pic.assetId)?.name||ui('Picture {0}',i+1))+' · '+sourceLabel(plan.sent[i].role)}</figcaption>
-        </figure>)}</div>:<small>{ui('No images attached.')}</small>}
+        </figure>)}</div>:!plan.director&&<small>{ui('No images attached.')}</small>}
       <small>{ui('Previous messages and project files stay private.')}</small>
     </div>
     <small>{ui('One request. No paid media generation or changes to shots.')}</small>

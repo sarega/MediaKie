@@ -1,3 +1,5 @@
+import {NarratorPicker,narrationSettings,useNarrationSettings} from './motion/NarratorPicker';
+import type {Narrator} from '../models/narration';
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {ChevronRight,HardDrive,Keyboard,Layers,Moon,Settings2,SlidersHorizontal,Sun,X} from 'lucide-react';
 import {appVersion} from '../models/appVersion';
@@ -129,6 +131,8 @@ function SettingsDialog({initialTab='general',shortcutArea,autoplayVideos,theme,
     if(tab==='general'&&generalPane.current)generalPane.current.scrollTop=generalScroll.current;
   },[tab]);
   const needsConfig=visited.has('general');
+  const narration=useNarrationSettings(needsConfig&&groups.narration===true);
+  const [narrator,chooseNarrator]=useState<Narrator>();
   useEffect(()=>{
     if(!needsConfig)return;
     let alive=true;
@@ -158,6 +162,7 @@ function SettingsDialog({initialTab='general',shortcutArea,autoplayVideos,theme,
         const data=await response.json();
         if(!response.ok)throw Error(data.error||'Could not save settings.');
         await fetch('/api/prompt-enhancer/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(llmConfig)}).catch(()=>{});
+        if(narrator)await narrationSettings(narrator);
         localStorage.removeItem('kie_client_api_key');
         localStorage.setItem('kie_autoplay_videos',String(autoplay));
         localStorage.setItem('kie_theme',appearance);
@@ -296,6 +301,14 @@ function SettingsDialog({initialTab='general',shortcutArea,autoplayVideos,theme,
                   </div>
                 </div>
               </details>}
+              <details {...groupProps('narration')}>
+                <summary><ChevronRight size={16}/>{ui('Explainer narration')}<span>{ui('Default voice')}</span></summary>
+                <div className="settings-section">
+                  {narration.data?<NarratorPicker profile={narrator??narration.data.profile} models={narration.data.models} disabled={saving}
+                    change={n=>{chooseNarrator(n);setGeneralDirty(true);}}/>:
+                    <p>{ui(narration.issue||'Loading…')}</p>}
+                </div>
+              </details>
               <details {...groupProps('defaults')}>
                 <summary><ChevronRight size={16}/>{ui('Generation defaults')}<span>{config.spendCap==null?ui('No cap'):'$'+config.spendCap}</span></summary>
                 <div className="settings-section">

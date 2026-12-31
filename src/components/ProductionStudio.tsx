@@ -1512,7 +1512,7 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
     </div>}
 
     {explainerOpen&&activeTab==='Edit'&&<React.Suspense fallback={null}>
-      <ExplainerDialog studio={studio} assets={assets} projectId={projectId} close={()=>showExplainer(false)}
+      <ExplainerDialog logs={logs} generate={onGenerate} studio={studio} assets={assets} projectId={projectId} close={()=>showExplainer(false)}
         flush={async()=>{
           if(dirtyRef.current)await save();
           // Exports and imports can advance the catalog while the storyboard stays unchanged.

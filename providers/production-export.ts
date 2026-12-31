@@ -3,6 +3,7 @@ import {projectDimensions,previewDimensions} from '../src/models/projectFormat';
 import {transparentPicture} from '../src/models/sequence';
 import {frameFilter} from './frame-geometry';
 import {geometryRecipe,needsGeometry} from '../src/models/geometry';
+import {line} from '../src/models/motionData';
 import {macVoices,renderSound} from './session-sound';
 import {isLocalProviderRequest} from './service';
 import {assertSelection,partType,renderCue,renderLibrarySample,v1Selection,type SamplePart} from './workshop-media';
@@ -35,7 +36,7 @@ import {hardwareEncode} from './desktop-encode';
 import {randomUUID,createHash} from 'node:crypto';
 import {execFile,spawn,type ChildProcess} from 'node:child_process';
 import {promisify} from 'node:util';
-import {studioAssetIds, type ProductionLibrary, type ProductionStudio} from '../src/models/assets';
+import {studioAssetIds, type ProductionAsset, type ProductionLibrary, type ProductionStudio} from '../src/models/assets';
 import {validateStudio} from '../src/models/production';
 import {createThumbnailer} from './thumbnails';
 import {createPreviewClipCache} from './preview-cache';
@@ -1110,6 +1111,38 @@ export function installProductionExport(app:Express,d:Dependencies) {
   }));
 
   const elevenKey = () => d.providers?.elevenKey() ?? process.env.MEDIAKIE_ELEVENLABS_API_KEY;
+  // A Mac voice requested in Explainer is final A1 narration. Sound Studio
+  // scratch guides keep their own tags and export policy.
+  app.post('/api/projects/:projectId/sequence/narration',route(async(req,res,id)=>{
+    const {voice,text,requestId,preview}=req.body??{};
+    if(!isLocalProviderRequest(req)||res.locals.browserAccess||req.get('X-MediaKie-Workshop')!=='1'||
+      !line(text,500)||!text.trim()||!line(voice,96)||!voice.trim()||typeof preview!=='boolean'||
+      typeof requestId!=='string'||!/^[-a-zA-Z0-9_]{8,80}$/.test(requestId))
+      throw Error('Check the narration and selected voice.');
+    const tmp=await fs.mkdtemp(path.join(d.scratch??os.tmpdir(),'studio-narration-'));
+    try{
+      const wav=await renderSound({mode:'guide',voice,text},tmp,await binary('ffmpeg'));
+      if(preview){res.set('Cache-Control','no-store').type('audio/wav').send(await fs.readFile(wav));return;}
+      const duration=Number((await run(await binary('ffprobe'),['-v','error','-show_entries','format=duration','-of','csv=p=0',wav])).stdout.trim());
+      if(!(duration>0&&duration<=300))throw Error('Check the narration and selected voice.');
+      const bytes=(await fs.stat(wav)).size;
+      const assetId='narration_'+requestId;
+      const asset=await d.lock(id,async()=>{
+        const data=await d.reconcile(id);
+        const prior=data.assets.find(a=>a.id===assetId);
+        if(prior)return prior;
+        const filename='narration-'+randomUUID()+'.wav',dest=path.join(d.libraryDir(id),filename);
+        await fs.copyFile(wav,dest,fs.constants.COPYFILE_EXCL);
+        const item:ProductionAsset={id:assetId,name:voice+' · '+text.slice(0,55),modelName:'macOS · '+voice,
+          kind:'audio',role:'voice',tags:['Narration'],createdAt:new Date().toISOString(),url:d.libraryUrl(id,filename),
+          source:'generated',metadata:{duration,bytes,mimeType:'audio/wav',codec:'pcm_s16le'}};
+        try{await d.write(id,{...data,revision:data.revision+1,assets:[item,...data.assets]});}
+        catch(e){await fs.unlink(dest).catch(()=>{});throw e;}
+        return item;
+      });
+      res.json(asset);
+    }finally{await fs.rm(tmp,{recursive:true,force:true});}
+  }));
   const directAllowed = (req: any) => isLocalProviderRequest(req) && !!elevenKey();
   app.get('/api/projects/:projectId/sequence/sound-options',route(async(req,res)=>{
     const local = isLocalProviderRequest(req);

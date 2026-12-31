@@ -8,7 +8,7 @@ import { maxOutput, type AgentToolInput, type Connection } from './workshop-agen
 import { localAction } from '../src/models/agentActions';
 import { runDeviceTools, agentSchema, workshopPrompt } from './workshop-agent-prompt';
 
-const outputLimit = (mode:AgentReview['mode'])=>mode==='chat'||mode==='reframe'?1200:4096;
+const outputLimit = (mode:AgentReview['mode'])=>mode==='explainer'?16384:mode==='chat'||mode==='reframe'?1200:4096;
 export const noPrice='Pricing is unavailable for this account or model. Sending is paused.';
 // Published credits / 1M tokens. Deliberately ignore caching and use the
 // undiscounted Gemini rate for reservations. See docs/virtual-production/v3/PHASE-02.md.
@@ -141,18 +141,22 @@ export async function mediaConnection(engine:AgentEngine,dataDir:string,fetchImp
     if(gemini)url='https://api.kie.ai/gemini/v1/models/'+model+':streamGenerateContent';
   }
   const stamp=createHash('sha256').update(JSON.stringify([engine,model,url,key,modelDigest])).digest('hex');
-  const run=async({mode,instructions,text,images,signal}:AgentToolInput)=>{
+  const run=async({mode,instructions,text,images,signal,shotCount}:AgentToolInput)=>{
     if(status.issue)throw Error(status.issue);
     const limit=outputLimit(mode);
+    // Avoid reserving a large KV cache for a small on-device model. Leave
+    // enough room for the voice inventory and a complete short film.
+    const localContext=status.memoryWarning?12288:49152;
+    const localOutput=status.memoryWarning?4608:limit;
     const body=gemini ? {
       contents:[{role:'user',parts:[
         {text:instructions},...images.map(img=>({inline_data:{mime_type:'image/jpeg',data:img.split(',')[1]}})),{text},
       ]}],generationConfig:{maxOutputTokens:limit,...(mode!=='chat'?{responseMimeType:'application/json'}:{})},
     } : ollama ? {
       model,stream:false,...(thinking?{think:false}:{}),
-      ...(agentSchema(mode)?{format:agentSchema(mode)}:{}),
+      ...(agentSchema(mode)?{format:agentSchema(mode,shotCount)}:{}),
       ...(status.memoryWarning?{keep_alive:0}:{}),
-      options:{num_ctx:mode==='blockout'||mode==='motion'?8192:4096,num_predict:mode==='blockout'||mode==='motion'?4096:mode==='draft'?1800:640,temperature:0.25},
+      options:{num_ctx:mode==='explainer'?localContext:mode==='blockout'||mode==='motion'?8192:4096,num_predict:mode==='explainer'?localOutput:mode==='blockout'||mode==='motion'?4096:mode==='draft'?1800:640,temperature:0.25},
       messages:[
         {role:'system',content:instructions},
         {role:'user',content:text,...(images.length?{images:images.map(img=>img.split(',')[1])}:{})},

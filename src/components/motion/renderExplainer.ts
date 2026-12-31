@@ -13,7 +13,7 @@ import {projectObject} from './projection';
 export function projectedSection(studio:ProductionStudio,row:ExplainerRow){
   const {fps}=studio.sequence;
   const {picture}=row;
-  const start=picture.kind==='matte'?0:frameToSeconds(picture.inFrame??0,fps);
+  const start=picture.kind==='matte'||picture.kind==='animation'?0:frameToSeconds(picture.inFrame??0,fps);
   const speed=picture.kind==='media'?picture.speed??1:1;
   const clip={id:row.id,assetId:row.id,start,speed,end:start+frameToSeconds(row.frames,fps)*speed,volume:1};
   const source={...studio.sequence,explainer:undefined,clips:[clip],overlays:[]};
@@ -72,7 +72,8 @@ export async function runExplainerJob(projectId:string,saved:ProductionLibrary,a
   const {width,height}=motionDimensions(source);
   const options={projectId,saved,source,sequenceId:sequenceIdentity(studio).id,frames:row.frames,width,height,
     body:{actionId},signal,progress};
-  if(task.plate){
+  const animation=task.plate&&picture.kind==='animation'?picture:undefined;
+  if(task.plate&&!animation){
     const canvas=document.createElement('canvas');
     canvas.width=width;canvas.height=height;
     const ctx=canvas.getContext('2d');
@@ -92,7 +93,8 @@ export async function runExplainerJob(projectId:string,saved:ProductionLibrary,a
       }});
     }finally{stage?.dispose();}
   }
-  const issue=chartIssue(row.cues,width,height);
+  const cues=animation?[]:row.cues;
+  const issue=chartIssue(cues,width,height);
   if(issue)throw Error(issue);
   const host=document.createElement('div');
   host.style.cssText='width:160px;height:90px;position:fixed;left:-200px;pointer-events:none';
@@ -100,9 +102,10 @@ export async function runExplainerJob(projectId:string,saved:ProductionLibrary,a
   document.body.appendChild(host);
   let engine:ReturnType<typeof mountMotion>;
   try{
-    engine=mountMotion(host,width,height,context.request,assets);
+    const request=animation?{fps:source.fps,ratio:source.ratio,frames:row.frames,cues}:context.request;
+    engine=mountMotion(host,width,height,request,assets,animation);
     await engine.ready;
     signal.throwIfAborted();
-    return await renderFrames({...options,draw:frame=>engine.draw(frame,row.cues,true)});
+    return await renderFrames({...options,draw:frame=>engine.draw(frame,cues,true)});
   }finally{engine?.destroy();host.remove();}
 }

@@ -507,7 +507,7 @@ async function startServer() {
     },
   });
   installWorkshopTablet(app,{projectId:safeProjectId,projectDir:getProjectDir,read:productionLibrary.read});
-  installWorkshopAgents(app,{desktop,dataDir,projectId:safeProjectId,projectDir:getProjectDir,read:productionLibrary.read,lock:withHistoryWrite});
+  installWorkshopAgents(app,{desktop,dataDir,narrationModels:providerService.narrationModels,projectId:safeProjectId,projectDir:getProjectDir,read:productionLibrary.read,lock:withHistoryWrite});
   const libraryErrors = (handler: (req: any, res: any) => Promise<any>) => (req: any, res: any) => {
     handler(req, res).catch((error: any) => res.status(error.status || 500).json({error: error.message || 'Unable to update project library'}));
   };

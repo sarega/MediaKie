@@ -1,4 +1,5 @@
 import {blockoutPrompt,blockoutSchema,reframeSchema,objectSchema} from './blockout-prompt';
+import {filmPrompt,filmSchema} from './explainer-agent';
 import {dataKinds} from '../src/models/motionData';
 import {classicKinds,MAX_CUES} from '../src/models/motion';
 import {commandSpec} from '../src/models/agentActions';
@@ -8,6 +9,7 @@ import type { DesignStroke } from '../src/models/workshopDesign';
 // This is the entire provider-facing context. Never serialize a project,
 // request record, filename, previous chat, or local asset identifier into it.
 export function workshopPrompt(review: AgentReview, language: 'en' | 'th') {
+  if(review.director)return filmPrompt(review.director,review.prompt,language,!!review.status?.memoryWarning);
   if(review.motion)return {
     rules:[
       'Design editable motion graphics for a film shot. Answer briefly in '+(language==='th'?'Thai.':'English.'),
@@ -83,7 +85,7 @@ const motionSchema=object({answer:label,cues:{type:'array',items:{anyOf:[
     rows:{type:'array',items:object({label,value:{anyOf:[{type:'number'},{type:'null'}]}})},unit:label,source:label,
   })}),
 ]}}});
-export const agentSchema=(mode:AgentReview['mode'])=>({draft:sketchSchema,blockout:blockoutSchema,reframe:reframeSchema,object:objectSchema,motion:motionSchema,chat:undefined})[mode];
+export const agentSchema=(mode:AgentReview['mode'],shotCount?:number)=>({draft:sketchSchema,blockout:blockoutSchema,reframe:reframeSchema,object:objectSchema,motion:motionSchema,explainer:filmSchema(shotCount),chat:undefined})[mode];
 
 // Draw with the same ordinary strokes as the director's pen. The horizontal
 // axis points into the frame for each blocking, so the view reverses with it.

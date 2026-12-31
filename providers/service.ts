@@ -1,4 +1,6 @@
 import {kieCatalogModels,type KieCatalogCheck} from '../src/models/kieCatalog';
+import {availableNarrator,defaultNarrator,speechModels,validNarrator} from '../src/models/narration';
+import {macVoices} from './session-sound';
 import {isHappyWan,normalizeHappyWanInput} from '../src/models/happywan';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -140,6 +142,25 @@ export async function installProviders(app: Express, dataDir: string, assertPubl
         res.json({disabledIds:[...disabledModelIds]});
     }));
     app.get('/api/models', (_req, res) => res.json({ models: MODEL_REGISTRY,disabledIds:[...disabledModelIds] }));
+    const narrationModels=async()=>speechModels(
+        kieKey()?MODEL_REGISTRY.filter(m=>!m.unavailableReason&&!disabledModelIds.has(m.logicalId)&&m.mappings.some(p=>p.provider==='kie')):[],
+        await macVoices().catch(()=>[]));
+    const localNarration=(req:Request)=>{
+        if(!isLocalProviderRequest(req)||req.res?.locals?.browserAccess||req.get('X-MediaKie-Workshop')!=='1')
+            throw new ProviderError('Use narration settings in the local app.',403);
+    };
+    app.get('/api/narration',safe(async(req:Request,res:any)=>{
+        localNarration(req);
+        const saved=await read('narration.json',defaultNarrator);
+        res.set('Cache-Control','no-store').json({profile:validNarrator(saved)?saved:defaultNarrator,models:await narrationModels()});
+    }));
+    app.put('/api/narration',safe(async(req:Request,res:any)=>{
+        localNarration(req);
+        const models=await narrationModels();
+        if(!availableNarrator(req.body,models))throw Error('Check the narration and selected voice.');
+        await write('narration.json',req.body);
+        res.json({profile:req.body,models});
+    }));
     let catalogAccount = '';
     let catalogCache: KieCatalogCheck | undefined;
     let catalogRequest: Promise<KieCatalogCheck> | undefined;
@@ -346,6 +367,7 @@ export async function installProviders(app: Express, dataDir: string, assertPubl
     }));
     return {
         kieKey,
+        narrationModels,
         openaiKey,
         elevenKey,
         hasSpendCap: () => config.spendCap !== null,

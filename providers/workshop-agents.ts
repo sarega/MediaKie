@@ -5,6 +5,8 @@ import type { Express, Request, Response } from 'express';
 import { agentEngines, assistants, MAX_AGENT_IMAGES, MAX_MESSAGE, parseAgentReply,
   type AgentBrief, type AgentJob, type AgentReview, type Assistant, type AgentEngine } from '../src/models/workshopAgent';
 import {parseBlockout,validBlockoutRequest,invalidBlockout} from '../src/models/blockout';
+import {directorReview,validDirector,parseFilm,invalidFilm,invalidScene,invalidVoice} from '../src/models/explainerDirector';
+import type {SpeechModel} from '../src/models/narration';
 import {validMotionRequest} from '../src/models/motion';
 import {parseMotion,invalidMotion} from '../src/models/motionAgent';
 import {parseWorkspaceReply,threadId,validScope,workspaceAreas,type AgentArea} from '../src/models/agentActions';
@@ -18,6 +20,7 @@ import { workshopPrompt } from './workshop-agent-prompt';
 type Connect = (tool:Assistant,engine?: AgentEngine,localModel?:string)=>Promise<Connection>;
 type Deps = {
   desktop:boolean;
+  narrationModels?:()=>Promise<SpeechModel[]>;
   dataDir:string;
   projectId:(s:unknown)=>string;
   projectDir:(id:string)=>string;
@@ -70,10 +73,10 @@ function resizedJpeg(body:Buffer) {
 function validateBrief(b:AgentBrief) {
   selection(b);
   const text=(s:unknown,n:number)=>typeof s==='string' && s.length<=n && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(s);
-  requireValue(fields(b,['agent','engine','localModel','target','mode','language','prompt','summary','note','images','references','workspace','blockout','motion'])&&
+  requireValue(fields(b,['agent','engine','localModel','target','mode','language','prompt','summary','note','images','references','workspace','blockout','motion','director'])&&
     (b.references===undefined||validGrants(b.references))&&
     fields(b.target,['itemId','versionId','revision'])&&text(b.target.itemId,100)&&text(b.target.versionId,100)&&
-    Number.isSafeInteger(b.target.revision)&&['chat','draft','blockout','reframe','object','motion'].includes(b.mode)&&['en','th'].includes(b.language)&&
+    Number.isSafeInteger(b.target.revision)&&['chat','draft','blockout','reframe','object','motion','explainer'].includes(b.mode)&&['en','th'].includes(b.language)&&
     text(b.prompt,MAX_MESSAGE)&&b.prompt.trim()&&text(b.summary,MAX_MESSAGE)&&typeof b.note==='boolean'&&
     Array.isArray(b.images)&&b.images.length<=MAX_AGENT_IMAGES);
   const directing=b.mode==='blockout'||b.mode==='reframe'||b.mode==='object';
@@ -85,8 +88,12 @@ function validateBrief(b:AgentBrief) {
     requireValue(b.workspace?.area==='Editing'&&b.workspace.commands?.length===0&&
       b.engine!=='device'&&!b.summary&&validMotionRequest(b.motion));
   }else requireValue(b.motion===undefined);
+  if(b.mode==='explainer'){
+    requireValue(b.workspace?.area==='Editing'&&b.workspace.commands?.length===0&&
+      b.engine!=='device'&&!b.summary&&validDirector(b.director));
+  }else requireValue(b.director===undefined);
   if(b.workspace!==undefined){
-    requireValue(validScope(b.workspace)&&(b.mode==='chat'||directing||b.mode==='motion')&&!b.images.length&&!b.references?.length&&!b.note&&
+    requireValue(validScope(b.workspace)&&(b.mode==='chat'||directing||b.mode==='motion'||b.mode==='explainer')&&!b.images.length&&!b.references?.length&&!b.note&&
       b.target.itemId===threadId(b.workspace.area)&&b.target.versionId==='workspace-v1'&&b.target.revision===0);
   }
   const selected=new Set<string>();
@@ -198,6 +205,12 @@ export function installWorkshopAgents(app:Express,d:Deps,connect:Connect=(agent,
     }
     return job;
   };
+  const inventory=async(b:AgentBrief)=>{
+    if(!b.director)return;
+    const voices=await d.narrationModels?.()??[];
+    try{return directorReview(b.director,voices);}
+    catch{requireValue(false,invalidVoice,409);}
+  };
   const connection=async(b:Pick<AgentBrief,'agent'|'engine'|'localModel'>)=>{
     selection(b);
     const c=await connect(b.agent,b.engine,b.localModel);
@@ -219,7 +232,9 @@ export function installWorkshopAgents(app:Express,d:Deps,connect:Connect=(agent,
     const work=b.workspace;
     const resolved=work?undefined:target(await d.read(s.projectId),b);
     const v=resolved?.v;
+    const director=await inventory(b);
     const review:AgentReview={
+      ...(director&&{director}),
       id:randomUUID(),projectId:s.projectId,itemId:b.target.itemId,versionId:b.target.versionId,number:v?.number??0,
       ...(work&&{workspace:work}),...(b.blockout&&{blockout:b.blockout}),...(b.motion&&{motion:b.motion}),
       revision:b.target.revision,mode:b.mode,status,prompt:b.prompt.trim(),summary:b.summary.trim(),
@@ -240,15 +255,17 @@ export function installWorkshopAgents(app:Express,d:Deps,connect:Connect=(agent,
   }));
   const execute=async(s:Scope,job:AgentJob,plan:Pending,cli:Connection,controller:AbortController)=>{
     const {brief,review}=plan;
-    const timer=setTimeout(()=>controller.abort(),160000);
+    const timer=setTimeout(()=>controller.abort(),review.director?370000:160000);
     try {
       const {rules,input}=workshopPrompt(review,brief.language);
       const {text,usage,model}=await cli.run({mode:review.mode,language:brief.language,instructions:rules,
+        ...(review.director&&{shotCount:review.director.kind==='voice'?0:review.director.kind==='shot'?1:review.director.count}),
         text:input,images:brief.images.map(pic=>pic.jpeg),signal:controller.signal});
       if(controller.signal.aborted)throw Error(stopped);
       job.usage=usage;
       if(model) job.model=model;
-      if(review.motion)job.reply=parseMotion(text,review.motion,review.prompt);
+      if(review.director)job.reply=parseFilm(text,review.director);
+      else if(review.motion)job.reply=parseMotion(text,review.motion,review.prompt);
       else if(review.blockout){
         const blockout=parseBlockout(text,review.blockout);
         job.reply={blockout,answer:blockout.kind==='blockout'?blockout.plan.title:blockout.kind==='object'?
@@ -278,6 +295,7 @@ export function installWorkshopAgents(app:Express,d:Deps,connect:Connect=(agent,
     const {review,brief}=plan;
     requireValue(review.status.billing!=='account'||allowAccount===true,'Confirm one request on your CLI account.',409);
     requireValue(!review.status.globalInstructions||includeGlobal===true,'Review your CLI instructions before sending.',409);
+    if(review.director)requireValue(JSON.stringify((await inventory(brief)).models)===JSON.stringify(review.director.models),stale,409);
     const cli=await connection(brief);
     return d.lock(s.projectId,async()=>{
       const prior=await read(s,id);
@@ -343,7 +361,11 @@ export function installWorkshopAgents(app:Express,d:Deps,connect:Connect=(agent,
     const jobs:Omit<AgentJob,'source'>[]=[];
     for(let i=0;i<wanted.length;i+=8){
       const rows=await Promise.all(wanted.slice(i,i+8).map(id=>read(s,id)));
-      for(const row of rows)if(row)jobs.push(summary(row));
+      for(const row of rows)if(row){
+        const item=summary(row);
+        if(item.reply?.film)item.reply={answer:item.reply.answer,drafts:[]};
+        jobs.push(item);
+      }
     }
     return jobs;
   }));
@@ -372,7 +394,7 @@ export function installWorkshopAgents(app:Express,d:Deps,connect:Connect=(agent,
 // Never surface a process log, thrown OS path or provider response as UI text.
 function publicFailure(e:any):string {
   const safe=[
-    invalidBlockout,invalidMotion,
+    invalidBlockout,invalidMotion,invalidFilm,invalidScene,invalidVoice,
     'The assistant returned an invalid proposal. Your drawing is unchanged.',
     'The assistant returned an invalid action. Nothing was changed.',
     'The model could not complete the request. Check the connection, model and credits.',

@@ -202,12 +202,30 @@
     ctx.restore();
   }
 
-  let cues=[],lastTime,painted;
+  // Everything in this list has passed the worker's exact Canvas allowlist.
+  // The composition receives data only. No project scripts run in this document.
+  function rasterize(ops){
+    const gradients=[];
+    ctx.save();ctx.beginPath();
+    try{
+      for(const [name,...a] of ops){
+        if(name==='set'){
+          const [key,value]=a;
+          ctx[key]=typeof value==='number'&&(key==='fillStyle'||key==='strokeStyle')?gradients[value]:value;
+        }else if(name==='createLinearGradient'||name==='createRadialGradient'){
+          gradients[a[0]]=ctx[name](...a.slice(1));
+        }else if(name==='stop')gradients[a[0]].addColorStop(a[1],a[2]);
+        else ctx[name](...a);
+      }
+    }finally{ctx.restore();ctx.beginPath();}
+  }
+  let cues=[],commands,lastTime,painted;
   function draw(time) {
     lastTime=time;
     painted=true;
     const frame=Math.round(time*rate);
     ctx.clearRect(0,0,w,h);
+    if(commands)rasterize(commands);
     for(const c of cues)paint(c,frame-c.start);
     return frame;
   }
@@ -219,7 +237,7 @@
     if(bound||event.source!==parent||event.data!=='kai-motion' || !event.ports[0])return;
     bound=true;
     const port=event.ports[0];
-    port.onmessage=({data:{id,frame,items,capture,images}})=>{
+    port.onmessage=({data:{id,frame,items,capture,images,commands:list}})=>{
       try{
         const target=capture?(raster??=canvas.cloneNode(false)):canvas;
         ctx=target.getContext('2d');
@@ -229,7 +247,7 @@
           thumb.getContext('2d').putImageData(pixels,0,0);
           photos.set(key,thumb);
         }
-        cues=items;
+        cues=items;commands=list;
         painted=false;
         const seek=window.__hf?.seek??window.__player.renderSeek;
         seek(frame/rate,{exact:true});

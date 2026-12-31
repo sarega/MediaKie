@@ -53,7 +53,7 @@ export function ExplainerStage({row,projectId,studio,assets,frame,seek,disabled,
   const [stageReady,prepared]=useState(false);
   const [motionReady,loaded]=useState(false);
   const [issue,warn]=useState('');
-  const waiting=picture.kind==='camera'&&!stageReady||cues.length>0&&!motionReady;
+  const waiting=picture.kind==='camera'&&!stageReady||(cues.length>0||picture.kind==='animation')&&!motionReady;
   const playing=!!playback&&!disabled&&!waiting;
   const active=useRef(advance);
   active.current=advance;
@@ -70,7 +70,7 @@ export function ExplainerStage({row,projectId,studio,assets,frame,seek,disabled,
     raf=requestAnimationFrame(tick);
     return ()=>cancelAnimationFrame(raf);
   },[playing,playback,fps]);
-  const motion=cues.length>0?<MotionLayer width={width} height={height} assets={assets}
+  const motion=cues.length>0||picture.kind==='animation'?<MotionLayer animation={picture.kind==='animation'?picture:undefined} width={width} height={height} assets={assets}
     onReady={p=>loaded(!!p)} request={{fps,frames,ratio,cues}} frame={frame} cues={cues}/>:null;
   const start=picture.kind==='media'?frameToSeconds(picture.inFrame,fps):0;
   const speed=picture.kind==='media'?picture.speed??1:1;
