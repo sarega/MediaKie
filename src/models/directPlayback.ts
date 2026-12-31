@@ -3,7 +3,7 @@ import {audioTrackKey} from './sessionPlayback';
 import { activeAdjustmentsAt, mergeClipColors } from './colorPresets';
 import {
   audioDuration,clipDuration,
-  isTrackAudible,
+  isTrackAudible,projectTrackVisibility,transparentPicture,
   overlayTrackIndex,
   sequenceLayout,
   videoTrackKey,
@@ -24,6 +24,7 @@ export interface PlaybackLayer {
   outType?: string;
 }
 export function directPlaybackPlan(q: ProductionSequence, assets: ProductionAsset[], retainSilent=false) {
+  q=projectTrackVisibility(q);
   const map = new Map(assets.map((a) => [a.id, a]));
   const layers: PlaybackLayer[] = [];
   let fallback = '';
@@ -64,7 +65,7 @@ export function directPlaybackPlan(q: ProductionSequence, assets: ProductionAsse
       id: key + '-' + clip.id,
       source,
       clip: mergedColor === clip.color ? clip : { ...clip, color: mergedColor },
-      opacity,
+      opacity: transparentPicture(clip)?0:opacity,
       at,
       end: at + duration,
       z,

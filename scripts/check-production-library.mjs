@@ -241,6 +241,40 @@ try {
     await access('/opt/homebrew/bin/ffmpeg');
     const video = path.join(directory,'fixture.mp4');
     await run('/opt/homebrew/bin/ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','color=c=purple:s=160x90:d=0.5','-pix_fmt','yuv420p','-y',video]);
+    // A success record can be visible before the last MP4 bytes are on disk.
+    // Re-reading the production catalog should fill in duration in place.
+    const lateProject=(await request('/api/projects',{name:'Late take metadata'})).body.project;
+    const lateApi='/api/projects/'+lateProject.id;
+    const requestId='shoot-wait-for-file',snapshotId='snap-'+requestId,now=new Date().toISOString();
+    const pending={brief:'',look:'',defaultReferenceAssetIds:[],scenes:[],shots:[],
+      sequence:{clips:[],audio:[],ratio:'16:9',resolution:'720p',fps:24,binAssetIds:[]},
+      shootingTakes:{migrated:true,snapshots:[{snapshotId,requestId,sequenceId:'main',projectId:lateProject.id,
+        directionText:'Late take',compiledPrompt:'Fixture',target:'V1',fps:24,anchorFrame:12,requestRange:[12,24],
+        modelId:'fixture',provider:'fixture',endpoint:'fixture',compilerVersion:'shooting-v1',manifest:[],
+        createdAt:now,estimatedCredits:null,autoPlace:true}],jobs:[{snapshotId,requestId,status:'pending',
+        outputAssetIds:[],insertedClipIds:[],binAdded:false,updatedAt:now}]}};
+    const initial=await catalog(lateApi);
+    assert.equal((await request(lateApi+'/studio',{revision:initial.revision,studio:pending},'PUT')).status,200);
+    const resultFile=path.join(directory,'data','projects',lateProject.id,'library','delayed.mp4');
+    await writeFile(resultFile,(await readFile(video)).subarray(0,20));
+    await writeLog(lateApi,makeLog(requestId,['/projects/'+lateProject.id+'/library/delayed.mp4'],{type:'video'}));
+    const early=await catalog(lateApi);
+    assert.equal(early.assets.length,1);
+    assert(!early.assets[0].metadata.duration);
+    const sharedTake=async()=>(await masters()).find(a=>a.originProjectId===lateProject.id);
+    assert(!await sharedTake(),'Incomplete bytes must not be linked as the immutable shared copy');
+    await cp(video,resultFile);
+    const afterWrite=await request(lateApi+'/production');
+    assert.equal(afterWrite.status,200,afterWrite.body.error);
+    const complete=afterWrite.body;
+    assert.equal(complete.assets.length,1);
+    assert.equal(complete.assets[0].id,early.assets[0].id);
+    assert(complete.assets[0].metadata.duration>=.5);
+    const master=await sharedTake();
+    assert.equal(master?.originAssetId,complete.assets[0].id);
+    assert.equal(master?.metadata?.bytes,(await readFile(video)).length);
+    assert.equal((await catalog(lateApi)).revision,complete.revision,'A completed probe must not keep writing new revisions');
+    console.log('Delayed MP4 delivery recovered the same asset and stable revision.');
     const revision = (await request(otherApi + '/production')).body.revision;
     const videoResponse = await fetch(base + otherApi + '/assets/import',{method:'POST',headers:{'Content-Type':'video/mp4','X-Library-Revision':String(revision),'X-File-Name':'clip.mp4'},body:await readFile(video)});
     assert.equal(videoResponse.status,200);

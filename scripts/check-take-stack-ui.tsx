@@ -152,7 +152,7 @@ async function generate(n: number) {
   query('shooting-generate-btn')!.click();
   query('shooting-generate-btn')!.click();
   await until(() => submissions === n, 'Expected one paid callback ' + n);
-  await until(() => n===4?button('Use as next Ref'):n===5?button('Use as video guide'):host.innerText.includes('In Timeline'), 'Take not linked');
+  await until(() => n===4?button('Use as next Ref'):n===5?button('Use as video guide'):n===3?query('shooting-place-above'):button('In Timeline · '+(n===1?'V1':'V3')), 'Take not linked');
   await delay(130);
 }
 async function run() {
@@ -164,7 +164,11 @@ async function run() {
   await click('Editing');
   await until(() => query('timeline-clip'), 'No stack');
   if (host.querySelectorAll('[data-testid="timeline-clip"]').length !== 1)
-    throw Error('Generated a second timeline clip');
+    throw Error('Generated a second base clip');
+  await click('Save project');
+  const layer=data.studio!.sequence.overlays;
+  if (layer?.length!==1 || layer[0].assetId!=='take-2' || layer[0].track!==1 || layer[0].offset!==0)
+    throw Error('Retake did not skip locked V2 and land on V3 at the original frame');
   query('timeline-clip')!.click();
   await until(() => query('expand-takes')?.textContent?.includes('(2)'), 'Stack missing second take');
   query('expand-takes')!.click();
@@ -241,13 +245,20 @@ async function run() {
     data.studio!.sequence.shooting?.tracks.length
   )
     throw Error('Version changed source setup');
+  const destination = query('video-take-target') as HTMLSelectElement;
+  destination.value='off';
+  destination.dispatchEvent(new Event('change',{bubbles:true}));
+  await until(()=>query('take-destination')?.textContent==='In stack','Takes only not selected');
   await generate(3);
   await click('Editing');
   await until(() => query('expand-takes')?.textContent?.includes('(3)'), 'Retake in wrong stack');
   await click('Save project');
   if (data.studio!.sequence.clips[0].end !== 4 || data.studio!.sequence.clips[0].takeStack?.active !== '2')
     throw Error('Retake replaced active comp or trim');
-  const savedClips = JSON.stringify(data.studio!.sequence.clips);
+  if (JSON.stringify(data.studio!.sequence.overlays)!==JSON.stringify(layer))
+    throw Error('Takes only changed the overlay tracks');
+  const pictures=()=>JSON.stringify([data.studio!.sequence.clips,data.studio!.sequence.overlays]);
+  const savedClips=pictures();
   query('expand-takes')!.click();
   await click('Open segment 2 in Shooting');
   await until(() => query('open-bundle')?.textContent?.startsWith('T2 ·'), 'Wrong take opened from segment');
@@ -271,7 +282,7 @@ async function run() {
     'First frame missing',
   );
   await click('Save project');
-  if (data.studio!.sequence.overlays?.length || JSON.stringify(data.studio!.sequence.clips) !== savedClips)
+  if (pictures() !== savedClips)
     throw Error('Board changed the timeline');
   data.assets = data.assets.filter((a) => a.id !== 'a');
   key++;

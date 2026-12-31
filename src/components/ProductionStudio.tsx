@@ -7,6 +7,7 @@ import {placeGapResult,type GapTarget} from '../models/gapPlacement';
 import {storyPlayback} from '../models/storyHierarchy';
 import {TakeContext,type TakeProject} from './TakeProject';
 import {loadShootingTakeStore,reconcileTakeJobs} from '../models/shootingTakes';
+import {deliverTakes,missingTakeMedia} from '../models/takeDelivery';
 import {compSequence,migrateTakes} from '../models/takeStack';
 import {workspaceDialog} from '../ui/workspaceDialog';
 import {createLocalId} from '../lib/localId';
@@ -353,8 +354,6 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
     }
     return next as ProductionLibrary;
   };
-  // Once the user switches sequence, finishing jobs remain available but
-  // must never silently insert when that sequence is opened later.
   const activeSequenceId = sequenceIdentity(studio).id;
   useEffect(()=>{showDraft(undefined);},[activeSequenceId,activeTab,active,projectId]);
   const storyPositions=useRef(new Map<string,number>());
@@ -435,26 +434,48 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
     }
   };
   useEffect(() => {
-    if (!data || !takeStore.snapshots.length) return;
-    const reconcile = () =>
-      void updateTakes((current) => {
-        const jobs = reconcileTakeJobs(current.jobs, logs, data.assets, 15000).map((j, i) => {
-          if (j.held || j.status === 'inserted' || j.status === 'failed') return j;
-          const snap =
-            current.snapshots[i]?.snapshotId === j.snapshotId
-              ? current.snapshots[i]
-              : current.snapshots.find((s) => s.snapshotId === j.snapshotId);
-          return snap && snap.sequenceId !== activeSequenceId ? { ...j, held: true } : j;
-        });
-        return jobs.some((j, i) => j !== current.jobs[i]) ? { ...current, jobs } : current;
-      });
-    if (!studio.shootingTakes?.migrated) void updateTakes((current) => ({ ...current }));
+    if (!data || busy || !takeStore.snapshots.length) return;
+    const reconcile = () => {
+      if(!alive.current || running.current)return;
+      const before=latestStudio.current;
+      const current=migrateTakes(before.shootingTakes,legacy,projectId);
+      const jobs=reconcileTakeJobs(current.jobs,logs,data.assets,15000);
+      const store=jobs.some((j,i)=>j!==current.jobs[i])?{...current,jobs}:current;
+      try {
+        const next=deliverTakes(before,store,data.assets,projectId);
+        if(next!==before)change(()=>next);
+      } catch(e:any) {
+        setError(e.message);
+      }
+    };
     reconcile();
-    if (takeStore.jobs.some((j) => j.status === 'submitting')) {
+    if (takeStore.jobs.some(j => j.status === 'submitting')) {
       const timer = setInterval(reconcile, 1000);
       return () => clearInterval(timer);
     }
-  }, [takeStore, logs, data, studio.shootingTakes, activeSequenceId]);
+  }, [takeStore, logs, data, busy, legacy, projectId]);
+  const waitingForMedia=React.useMemo(()=>data?missingTakeMedia(takeStore,data.assets).join(','):'',[takeStore,data]);
+  useEffect(()=>{
+    if(!waitingForMedia||busy)return;
+    let cancelled=false, attempts=0;
+    let timer:ReturnType<typeof setTimeout>;
+    // Retry the local Library only. Never re-submit a generation. Do not
+    // reload the working studio, move the playhead or discard pending edits.
+    const retry=async()=>{
+      if(cancelled||!alive.current)return;
+      try {
+        if(!running.current){
+          const next:ProductionLibrary=await request('/production');
+          if(cancelled||!alive.current)return;
+          if(!running.current && next.revision>=(sceneBase.current?.revision??0))
+            setData(current=>current&&current.revision>next.revision?current:next);
+        }
+      } catch { /* Check status stays available after the automatic retries. */ }
+      if(!cancelled && ++attempts<12)timer=setTimeout(retry,Math.min(10000,500*2**attempts));
+    };
+    timer=setTimeout(retry,500);
+    return ()=>{cancelled=true;clearTimeout(timer);};
+  },[projectId,waitingForMedia,busy,active]);
   const act = async (task:()=>Promise<unknown>) => {
     if(running.current)return;running.current=true;++loadCounter.current;setBusy(true);setError('');
     try{await task();}catch(e:any){if(alive.current){setError(e.message);if(dirtyRef.current)setStatus('Not saved · draft retained');}}finally{running.current=false;if(alive.current)setBusy(false);}

@@ -94,7 +94,7 @@ int main(void){
         static int16_t inverted[48000*2];
         for(int i=0;i<96000;i++)inverted[i]=-8192;
         float meters[MKStrips];
-        mkReadStrips(true,meters);
+        mkReadStrips(true,meters,MKStrips);
         current->count=2;
         for(unsigned power=0;power<2;power++){
             for(unsigned phase=0;phase<2;phase++){
@@ -108,7 +108,7 @@ int main(void){
                 renderMix(current,24000,1,left,right);
                 float target=phase?0:(power?sqrtf(2)*.25f:.25f);
                 assert(fabs(left[0]-target)<.00001f&&fabs(right[0]-target)<.00001f);
-                mkReadStrips(true,meters);assert(fabs(meters[11]-target)<.00001f);
+                mkReadStrips(true,meters,MKStrips);assert(fabs(meters[11]-target)<.00001f);
             }
         }
         current->count=1;
@@ -116,7 +116,11 @@ int main(void){
         memset(left,0,sizeof(left));memset(right,0,sizeof(right));
         renderMix(current,131999,12002,left,right);
         assert(left[0]==0&&left[1]==.25f&&left[12001]==.25f);
-        mkReadStrips(false,meters);assert(meters[0]==.25f);
+        mkReadStrips(true,meters,MKStrips);assert(meters[0]==.25f);
+        current->stems[0].meter=MKStrips-1;
+        renderMix(current,132000,512,left,right);
+        mkReadStrips(false,meters,MKStrips);
+        assert(meters[MKStrips-1]==.25f&&meters[0]==0&&meters[(MKStrips-1)%32]==0);
         printf("J at sample 132000, 12000 before picture. Linear, equal power, phase and strip peak passed.\n");
         free(current);current=NULL;
         mkStopMix();

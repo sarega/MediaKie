@@ -6,6 +6,22 @@ use std::{
     sync::Mutex,
 };
 
+// Keep the original meter indices stable. New video lanes follow A16.
+const VIDEO_TRACKS: usize = 32;
+const METER_STRIPS: usize = VIDEO_TRACKS + 2 + 16;
+fn meter_index(name: &str) -> Option<usize> {
+    let (prefix, number) = name.as_bytes().split_first()?;
+    if !matches!(number.first(), Some(b'1'..=b'9')) { return None; }
+    let index = std::str::from_utf8(number).ok()?.parse::<usize>().ok()?;
+    match (*prefix, index) {
+        (b'V', 1..=9) => Some(index - 1),
+        (b'B', 1..=2) => Some(8 + index),
+        (b'A', 1..=16) => Some(10 + index),
+        (b'V', 10..=VIDEO_TRACKS) => Some(17 + index),
+        _ => None,
+    }
+}
+
 fn valid_lane(keys: &Value, min: f64, max: f64) -> bool {
     let Some(arr) = keys.as_array() else {return false};
     let mut last = -1.;
@@ -129,7 +145,7 @@ fn validate_style(style: &Value) -> Result<(), String> {
     for (key, min, max) in [
         ("gain", 0., 2.),
         ("rate", 0.1, 8.),
-        ("z", -4., 8.),
+        ("z", -4., (VIDEO_TRACKS - 1) as f64),
         ("opacity", 0., 1.),
         ("scale", 0.25, 3.),
         ("x", -100., 100.),
@@ -251,7 +267,7 @@ fn media(root: &Path, scratch_root: &Path, url: &str) -> Result<PathBuf, String>
 }
 extern "C" {
     fn mkMixPeak(channel: i32) -> f32;
-    fn mkReadStrips(enabled:bool, levels:*mut f32);
+    fn mkReadStrips(enabled:bool, levels:*mut f32, capacity:usize);
     fn mk_is_muted() -> i32;
     fn mk_profile(values: *mut f64);
     fn mk_dropped_frames() -> i64;
@@ -320,8 +336,7 @@ pub fn monitor(
                         "incoming":stem["incoming"],"outgoing":stem["outgoing"],"bus":stem["bus"]});
                     if let Some(track)=stem.get("track") {
                         let name=track.as_str().ok_or("Invalid mixer track")?;
-                        let index=["V1","V2","V3","V4","V5","V6","V7","V8","V9","B1","B2","A1","A2","A3","A4","A5","A6","A7","A8","A9","A10","A11","A12","A13","A14","A15","A16"]
-                            .iter().position(|key| *key==name).ok_or("Unknown mixer track")?;
+                        let index=meter_index(name).ok_or("Unknown mixer track")?;
                         entry["meter"]=json!(index);
                     }
                     if let Some(ramps)=stem.get("mixRamps") {
@@ -558,9 +573,9 @@ pub fn monitor(
     }
     if op=="status" {
         let active=message["meters"].as_bool()==Some(true);
-        let mut levels=[0f32;27];
-        unsafe {mkReadStrips(active,levels.as_mut_ptr())};
-        if active {response["strips"]=json!(levels);}
+        let mut levels=[0f32;METER_STRIPS];
+        unsafe {mkReadStrips(active,levels.as_mut_ptr(),levels.len())};
+        if active {response["strips"]=json!(&levels[..]);}
     }
     if (state.smoke || message["meters"].as_bool()==Some(true)) && op == "status" {
         response["peaks"] = json!(unsafe { [mkMixPeak(0), mkMixPeak(1)] });
@@ -581,6 +596,34 @@ pub fn monitor(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn distinct_track_meters() {
+        let tracks = (1..=9).map(|i| format!("V{i}"))
+            .chain((1..=2).map(|i| format!("B{i}")))
+            .chain((1..=16).map(|i| format!("A{i}")))
+            .chain((10..=32).map(|i| format!("V{i}")));
+        assert_eq!(tracks.clone().count(), super::METER_STRIPS);
+        for (index, track) in tracks.enumerate() {
+            assert_eq!(super::meter_index(&track), Some(index));
+        }
+        for invalid in ["", "V", "V0", "V01", "V33", "A17", "B3", "x1"] {
+            assert_eq!(super::meter_index(invalid), None);
+        }
+    }
+
+    #[test]
+    fn validates_high_video_layers() {
+        let mut style=serde_json::json!({
+            "fps":24,"ratio":"16:9","audio":false,"flipX":false,"flipY":false,
+            "transition":"none","outType":"none","gain":1,"rate":1,"z":31,"opacity":0,
+            "scale":1,"x":0,"y":0,"fadeIn":0,"fadeOut":0,"incoming":0,"outgoing":0,
+            "exposure":0,"contrast":0,"saturation":0,"blur":0
+        });
+        super::validate_style(&style).unwrap();
+        style["z"]=serde_json::json!(32);
+        assert!(super::validate_style(&style).is_err());
+    }
+
     #[test]
     fn validates_project_ratios() {
         for valid in ["16:9", "4:3", "239:100", "16:3", "1024:429"] { assert!(super::valid_project_ratio(valid)); }

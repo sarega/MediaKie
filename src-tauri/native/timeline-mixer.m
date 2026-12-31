@@ -31,14 +31,15 @@ static inline float curveAt(const Curve *c,int64_t t,float fallback){
     }
     return c->value[lo]+(c->value[hi]-c->value[lo])*mkEase(c->easing[lo],(t-c->time[lo])/(c->time[hi]-c->time[lo]));
 }
-// One row per V1..V9, B1..B2, A1..A16. Allocate scratch buffers on open,
+// One row per V1..V9, B1..B2, A1..A16, V10..V32. Allocate scratch buffers on open,
 // never in the audio callback. Track peaks are after pan, before bus ducking.
-enum { MKStrips=27 };
+enum { MKStrips=32+2+16 };
+_Static_assert(MKStrips<=64,"Meter mask is 64 bits");
 static _Atomic float stripPeak[MKStrips];
 static _Atomic bool measureStrips;
-void mkReadStrips(bool enabled,float *levels){
+void mkReadStrips(bool enabled,float *levels,size_t capacity){
     measureStrips=enabled;
-    if(levels)for(int i=0;i<MKStrips;i++)levels[i]=atomic_exchange(&stripPeak[i],0);
+    if(levels)for(size_t i=0;i<MKStrips && i<capacity;i++)levels[i]=atomic_exchange(&stripPeak[i],0);
 }
 typedef struct { int64_t at,count; bool outgoing,power; } AudioRamp;
 static inline float rampAt(AudioRamp r,int64_t t){
@@ -109,7 +110,7 @@ static void renderMix(Mix *m,int64_t pos,uint32_t n,float *left,float *right){
         unsigned size=MIN(512,n-base);
         int64_t first=pos+base;
         bool metering=measureStrips;
-        unsigned used=0;
+        uint64_t used=0;
         for(size_t k=0;k<m->count;k++){
             Stem *s=&m->stems[k];
             int64_t begin=MAX(0,s->start-first),end=MIN((int64_t)size,s->start+s->count-first);
@@ -117,9 +118,9 @@ static void renderMix(Mix *m,int64_t pos,uint32_t n,float *left,float *right){
             float *l=s->bus==1?music[0]:s->bus==2?voice[0]:left+base;
             float *r=s->bus==1?music[1]:s->bus==2?voice[1]:right+base;
             bool meter=metering&&s->meter<MKStrips;
-            if(meter&&!(used&(1u<<s->meter))){
+            if(meter&&!(used&(1ull<<s->meter))){
                 memset(m->strip[s->meter],0,sizeof(m->strip[0]));
-                used|=1u<<s->meter;
+                used|=1ull<<s->meter;
             }
             float gl=s->left,gr=s->right;
             bool audition=s->audition;
@@ -137,7 +138,7 @@ static void renderMix(Mix *m,int64_t pos,uint32_t n,float *left,float *right){
                 if(meter){m->strip[s->meter][0][i]+=a;m->strip[s->meter][1][i]+=b;}
             }
         }
-        if(used)for(unsigned k=0;k<MKStrips;k++)if(used&(1u<<k)){
+        if(used)for(unsigned k=0;k<MKStrips;k++)if(used&(1ull<<k)){
             float peak=0;
             for(unsigned i=0;i<size;i++)peak=fmaxf(peak,fmaxf(fabsf(m->strip[k][0][i]),fabsf(m->strip[k][1][i])));
             if(peak>stripPeak[k])stripPeak[k]=peak;

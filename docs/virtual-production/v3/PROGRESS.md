@@ -1,4 +1,6 @@
-# MediaKie 3.0.7 · ผลการพัฒนาและการตรวจรับ
+# MediaKie 3.0.8 · ผลการพัฒนาและการตรวจรับ
+
+รุ่น 3.0.8 นำ [Final Video](../../SHOOTING_BUNDLE_SPEC.md#shooting--final-video) กลับเข้า Scene Bin และวางเทกลง Timeline ตามเฟรมที่สั่ง หากตำแหน่งนั้นมีภาพอยู่ให้ใช้แทร็กด้านบน รองรับ V1–V32 และแยกการเปิดปิดภาพกับเสียง ดู [วิธีทดลอง](TEST-MORNING.md) และ [บันทึกการตรวจ](../LOG.md)
 
 รุ่น 3.0.7 เพิ่ม [เมนูหัวแทร็ก เส้นระดับเสียงและซูมแนวตั้ง](../../TIMELINE_EDITING.md) แยกไกด์ Animatic ไว้ใน [Shooting](../../SHOOTING_BUNDLE_SPEC.md#shooting--final-video) และตรวจช่วงว่างก่อนวางเทกแรกกลับไปใน Editing ดู [วิธีทดลอง](TEST-MORNING.md) และ [หลักฐานการตรวจรุ่น](../LOG.md)
 

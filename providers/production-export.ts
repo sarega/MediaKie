@@ -1,5 +1,6 @@
 import {shootingBoards} from '../src/models/shootingReferences';
 import {projectDimensions,previewDimensions} from '../src/models/projectFormat';
+import {transparentPicture} from '../src/models/sequence';
 import {frameFilter} from './frame-geometry';
 import {geometryRecipe,needsGeometry} from '../src/models/geometry';
 import {macVoices,renderSound} from './session-sound';
@@ -550,7 +551,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
         }
         if(key)job.proxyMisses=(job.proxyMisses||0)+1;
         const audio=await hasAudioStream(c.assetId,file,asset.kind);
-        const vFades=(fi>0?`,fade=t=in:st=0:d=${fi}`:'')+(fo>0?`,fade=t=out:st=${Math.max(0,duration-fo)}:d=${fo}`:'');
+        const vFades=transparentPicture(c)?',drawbox=color=black:t=fill':(fi>0?`,fade=t=in:st=0:d=${fi}`:'')+(fo>0?`,fade=t=out:st=${Math.max(0,duration-fo)}:d=${fo}`:'');
         const aFades=audio&&effectiveVolume>0?(fi>0?`afade=t=in:st=0:d=${fi},`:'')+(fo>0?`afade=t=out:st=${Math.max(0,duration-fo)}:d=${fo},`:''):'';
         const hasKf=Boolean(c.keyframes?.length)||needsGeometry(c);
         const vTransform=hasKf?'':transformFilter(c,scale,even(width),even(height));
@@ -577,11 +578,11 @@ export function installProductionExport(app:Express,d:Dependencies) {
         while(end<layout.length&&layout[end].transitionInDuration>0)end++;
         const group=layout.slice(first,end);
         if(group.every(item=>!item.transitionInDuration||item.clip.transitionIn?.type==='crossfade')&&
-          group.some(({clip,offset,duration})=>!clip.disabled&&
+          group.some(({clip,offset,duration})=>!clip.disabled&&!transparentPicture(clip)&&
             (needsGeometry(clip)||clip.keyframes?.length||clip.x||clip.y||(clip.scale??1)<1||clip.fadeIn||clip.fadeOut)&&
             beds.some(o=>o.offset<offset+duration&&o.offset+clipDuration(o,q.fps)>offset))){
           group.forEach(({clip,offset,transitionInDuration},j)=>{
-            if(!clip.disabled)alphaBase.push({...clip,offset,track:0,muted:true,
+            if(!clip.disabled&&!transparentPicture(clip))alphaBase.push({...clip,offset,track:0,muted:true,
               transitionIn:transitionInDuration?{type:'crossfade',duration:transitionInDuration}:undefined,
               scale:clip.keyframes?.length?clip.scale:(clip.scale??1)*(scales[first+j]??1)});
           });
@@ -700,7 +701,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
       const videoOnly=path.join(temporary,`video-only.${ext}`);
       job.pictureReused=!!stages&&(hasOverlaysPass||hasTitlesPass)&&await proxyCache.restore(stages.composite,videoOnly);
       if(!job.pictureReused)await runFfmpeg(['-y','-v','error','-nostdin','-i',joined,'-map','0:v:0','-c:v','copy',videoOnly]);
-      // Multi-track Video Overlays (V2..V5 above V1) & Underlays (B1..B2 below V1)
+      // Multi-track Video Overlays (V2..V32 above V1) & Underlays (B1..B2 below V1)
       const overlays=(composite.overlays||[]).filter(ov=>ov.offset<total+1e-6).sort((a,b)=>overlayTrackIndex(a)-overlayTrackIndex(b));
       const overlayAudioTracks:{file:string;offset:number;volume:number;fadeIn:number;fadeOut:number;span:number}[]=[];
       const vEncode=hasTitlesPass?intermediateEncode.slice(0,intermediateEncode.indexOf('-c:a')):finalVideoEncode;
@@ -805,14 +806,14 @@ export function installProductionExport(app:Express,d:Dependencies) {
           baseLabel=nextBase;
         };
         if(underlays.length){
-          // Start with a black canvas of total duration, layer B2 -> B1 -> V1 (active clip spans only) -> V2..V5
+          // Start with a black canvas of total duration, layer B2 -> B1 -> V1 (active clip spans only) -> V2..V32
           compArgs.push('-f','lavfi','-i',`color=c=black:s=${even(width)}x${even(height)}:r=${fpsFfmpegString(q.fps)}:d=${Math.max(1/q.fps,total)}`);
           compArgs.push('-i',videoOnly);
           for(const f of ovFiles)compArgs.push('-i',f);
           compFilters.push(`[0:v]settb=AVTB,fps=${fpsFfmpegString(q.fps)},format=${pixFmt}[base0]`);
           for(const {ov,oi} of underlays)appendOverlayStep(oi+2,ov,`und${oi}`,Boolean(ovHasAlpha[oi]));
           if(layout.length){
-            const v1Enable=layout.filter(item=>!item.clip.disabled&&!alphaIds.has(item.clip.id)).map(item=>`between(n,${Math.round(item.offset*q.fps)},${Math.round((item.offset+item.duration)*q.fps)-1})`).join('+')||'0';
+            const v1Enable=layout.filter(item=>!item.clip.disabled&&!transparentPicture(item.clip)&&!alphaIds.has(item.clip.id)).map(item=>`between(n,${Math.round(item.offset*q.fps)},${Math.round((item.offset+item.duration)*q.fps)-1})`).join('+')||'0';
             compFilters.push(`[1:v]settb=AVTB,fps=${fpsFfmpegString(q.fps)}[v1src]`);
             const nextBase=`base${++stage}`;
             compFilters.push(`[${baseLabel}][v1src]overlay=x=0:y=0:eof_action=pass:enable='${v1Enable}'[${nextBase}]`);

@@ -1,3 +1,4 @@
+import {maxOverlayTracks} from './videoTracks';
 import {automationSlice,valueAt} from './automation';
 import {createLocalId} from '../lib/localId';
 import type {ClipTransitionType, ProductionAsset, ProductionSequence, SequenceAudio, SequenceClip, SequenceOverlay, SequenceTitle, TrackState, TransformKeyframe} from './assets';
@@ -69,6 +70,19 @@ export function timelineTotalDuration(sequence:Pick<ProductionSequence,'clips'|'
 export function isTrackLocked(trackKey:string,trackStates?:Record<string,TrackState>){
   return Boolean(trackStates?.[trackKey]?.locked);
 }
+export function isTrackVisible(key:string,states?:Record<string,TrackState>){
+  return !states?.[key]?.hidden;
+}
+// Visibility is projected only into playback. Keep the full source, audio,
+// timing, and clip enable state. A track eye overrides opacity automation.
+export const transparentPicture=(clip:SequenceClip)=>clip.opacity===0&&!clip.visualKeys?.opacity?.length;
+export function projectTrackVisibility(q:ProductionSequence):ProductionSequence{
+  if(!Object.values(q.trackStates??{}).some(s=>s.hidden))return q;
+  const project=<T extends SequenceClip>(c:T,key:string):T=>isTrackVisible(key,q.trackStates)||transparentPicture(c)
+    ? c : {...c,opacity:0,visualKeys:undefined};
+  return {...q,clips:q.clips.map(c=>project(c,'V1')),
+    overlays:q.overlays?.map(c=>project(c,videoTrackKey(overlayTrackIndex(c))))};
+}
 export function isTrackAudible(trackKey:string,trackStates?:Record<string,TrackState>){
   if(!trackStates)return true;
   const anySolo=Object.values(trackStates).some(state=>Boolean(state?.solo));
@@ -80,11 +94,11 @@ export const audioTrackIndex=(clip:SequenceAudio)=>Math.max(0,Math.min(15,clip.t
 export function audioTrackCountFor(sequence:Pick<ProductionSequence,'audio'|'audioTrackCount'>){
   return Math.max(0,Math.min(16,Math.max(sequence.audioTrackCount??1,...sequence.audio.map(a=>audioTrackIndex(a)+1))));
 }
-export const overlayTrackIndex=(clip:SequenceOverlay)=>Math.max(-2,Math.min(3,Math.trunc(clip.track??0)));
+export const overlayTrackIndex=(clip:SequenceOverlay)=>Math.max(-2,Math.min(maxOverlayTracks-1,Math.trunc(clip.track??0)));
 export const videoTrackKey=(track:number)=>track>=0?`V${track+2}`:`B${-track}`;
 export function overlayTrackCountFor(sequence:Pick<ProductionSequence,'overlays'|'overlayTrackCount'>){
   const maxAbove=(sequence.overlays||[]).reduce((m,ov)=>{const t=overlayTrackIndex(ov);return t>=0?Math.max(m,t+1):m;},0);
-  return Math.max(0,Math.min(4,Math.max(sequence.overlayTrackCount??1,maxAbove)));
+  return Math.max(0,Math.min(maxOverlayTracks,Math.max(sequence.overlayTrackCount??1,maxAbove)));
 }
 export function underlayTrackCountFor(sequence:Pick<ProductionSequence,'overlays'|'underlayTrackCount'>){
   const maxBelow=(sequence.overlays||[]).reduce((m,ov)=>{const t=overlayTrackIndex(ov);return t<0?Math.max(m,-t):m;},0);
@@ -632,7 +646,7 @@ export function insertClipAtPlayhead(sequence:ProductionSequence,asset:Productio
   if(target!=='V1'){
     const matchV=/^V(\d+)$/.exec(target);
     const matchB=/^B(\d+)$/.exec(target);
-    const track=matchV?Math.max(0,Math.min(3,Number(matchV[1])-2)):matchB?-Math.max(1,Math.min(2,Number(matchB[1]))):0;
+    const track=matchV?Math.max(0,Math.min(maxOverlayTracks-1,Number(matchV[1])-2)):matchB?-Math.max(1,Math.min(2,Number(matchB[1]))):0;
     const offset=Math.max(0,Math.round(Math.max(0,anchorTime)*fps)/fps);
     const overlay:SequenceOverlay={id:insertedId,assetId:asset.id,start:0,end:dur,volume:1,offset,opacity:1,track};
     return {

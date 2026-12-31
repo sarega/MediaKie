@@ -216,6 +216,32 @@ try{
     assert.ok(tone(dissolve.pcm,300,.2)>.03&&tone(dissolve.pcm,1560,.2)<.005);
   }
   console.log('Animated affine, crop, anchor, flip and opacity • 9 rendered frames vs gap PNG and split export, V3 alpha passed.');
+  // Use a distinct gray level and tone on every layer. Test the decoded
+  // pixels and the embedded audio of both preview and final MP4, including
+  // the same inputs with just the track state changed (cache invalidation).
+  const primary={id:'main',assetId:'A',volume:1,start:0,end:1,matchPrevious:false};
+  const top={...primary,id:'top',assetId:'B6',offset:0,track:30,
+    visualKeys:{opacity:[{time:0,value:1},{time:.8,value:1}]}};
+  const bed={...primary,id:'back',assetId:'B2',offset:0,track:-1};
+  const layers:ProductionSequence={...emptyStudio().sequence,clips:[primary],overlays:[bed,top],fps:24};
+  for(const preview of [true,false]){
+    for(const [trackStates,gray,sound] of [
+      [{V32:{muted:true},B1:{muted:true}},203,300],
+      [{V32:{hidden:true},V1:{muted:true},B1:{muted:true}},35,1560],
+      [{V32:{hidden:true,muted:true},V1:{hidden:true},B1:{muted:true}},107,300],
+      [{V32:{hidden:true,muted:true},V1:{hidden:true,muted:true},B1:{hidden:true}},0,840],
+    ] as const){
+      const {pixels,pcm}=await render({...layers,trackStates},preview);
+      assert.equal(pixels.length,24*14400);
+      const actual=pixel(pixels,9,25,30);
+      assert.ok(Math.abs(actual-gray)<6,JSON.stringify({preview,trackStates,actual,gray}));
+      for(const hz of [300,840,1560]){
+        const amplitude=tone(pcm,hz,.2);
+        assert.ok(hz===sound?amplitude>.03:amplitude<.005,JSON.stringify({preview,trackStates,hz,amplitude,sound}));
+      }
+    }
+    console.log(preview?'Preview':'Export','• independent video eyes and speakers on B1, V1 and V32, opacity keys, duration and decoded sound passed.');
+  }
   // Explicit opt-in for handing the exact validated project to an editor.
   // Keep generated outputs outside the archive and never replace an existing ZIP.
   if(process.env.MK_EDITING_SAMPLE){

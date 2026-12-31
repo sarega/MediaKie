@@ -9,6 +9,7 @@ import {animaticCut, note} from './animatic-shooting-fixture';
 
 declare const SEQUENCE_PREVIEW_URL:string;
 const {studio,assets,plan,media}=animaticCut();
+studio.sequence.binAssetIds=['actor','blockout'];
 plan.directorState!.promptOverride='Keep my custom edit. '+note;
 const data:ProductionLibrary={schemaVersion:1,revision:1,studio,assets};
 const host=document.createElement('div');
@@ -75,7 +76,13 @@ function render(){
       }catch(e){error=String(e);throw e;}
       calls++;
       const url=SEQUENCE_PREVIEW_URL+'#take'+calls;
-      data.assets.push({...media('take'+calls,4.04),generationLogId:id,url,source:'generated'});
+      const asset={...media('take'+calls,4.04),createdAt:new Date().toISOString(),generationLogId:id,url,source:'generated' as const};
+      if(calls===1){
+        // Same log and no notification after success: first read is stale,
+        // second sees media before ffprobe. The editor must retry on its own.
+        setTimeout(()=>data.assets.push({...asset,metadata:{}}),220);
+        setTimeout(()=>{data.assets.find(a=>a.id===asset.id)!.metadata=asset.metadata;},840);
+      }else data.assets.push(asset);
       logs=[{id,status:'success',mediaUrl:url,type:'video'} as GenerationLog,...logs];
       render();
     }}/></div>);
@@ -96,14 +103,20 @@ async function run(){
   generate().click();generate().click();
   await until(()=>calls===1&&program()?.dataset.track==='V1'&&film()?.endsWith('#take1'),'First take missing in Program');
   check(host.innerText.includes('In Timeline · V1'),'Missing timeline label');
+  check(button('Preview take1') && button('Scene')?.getAttribute('aria-pressed')==='true','Completed media missing from Scene Bin');
+  check(calls===1,'Automatic Library refresh submitted again');
   await until(()=>!generate().disabled,'Second take unavailable');
   await click(button('Retake'));
   await until(()=>generate() && !generate().disabled,
     'Retake lost the frozen guide or prompt');
   check(test('shooting-inputs')?.title.includes('1 image · 1 video'),'Retake lost reference slots');
+  await click(button('Shot settings'));
+  await click(button('Auto-insert takes'));
+  await click(button('Shot settings'));
   await click(generate());
   await until(()=>calls===2&&test('shooting-use-take')&&host.innerText.includes('In stack'),'Missing alternate');
   check(film()?.endsWith('#take1'),'Retake replaced the active comp');
+  check(button('Preview take2')&&test('shooting-place-above'),'Manual take missing from Scene Bin or recovery unavailable');
   check(test('shooting-use-latest')?.textContent==='Use T2','Missing direct alternate action');
   await until(()=>!!generate()?.querySelector('.ed-cost'),'Missing estimate');
   const action = generate();
@@ -122,7 +135,7 @@ async function run(){
   check(q.shooting?.tracks.some(t=>t.regions.some(r=>r.kind==='media'&&r.assetIds.includes('blockout'))),'Lost guide');
   key++;render();await delay(100);
   await until(()=>film()?.endsWith('#take2'),'Active take lost on reload');
-  check(selector('.ed-output-spec')?.textContent?.includes('V1'),'Reload lost the destination stack');
+  check(test('take-destination')?.textContent?.includes('V2'),'Next take would be obscured at the original frame');
   await click(test('shooting-use-take'));
   await until(()=>film()?.endsWith('#take1'),'Failed to switch back');
   check(calls===2,'Take selection triggered a generation');
@@ -162,6 +175,53 @@ async function run(){
   await click(selector('dialog[open] [aria-label=Close]'));
   await click(generate());
   await until(()=>calls===3&&film()?.endsWith('#take3'),'Mixed inputs did not place the generated video');
+  await until(()=>!generate().disabled,'Cannot queue automatic retake');
+  await click(button('Retake'));
+  await until(()=>!generate()?.disabled,'Retake settings did not load');
+  await click(generate());
+  await until(()=>calls===4&&program()?.dataset.track==='V2'&&film()?.endsWith('#take4'),'Retake did not return to V2');
+  check(button('Preview take4')&&host.innerText.includes('In Timeline · V2'),'Retake missing in scene or wrong destination');
+  check(test('show-take-in-editing')?.textContent?.includes('V2'),'Missing take history destination');
+  check(test('shooting-reveal-latest')?.textContent==='V2','Quick reveal did not point to the latest track');
+  await click(test('shooting-reveal-latest'));
+  await until(()=>test('timeline-clip') && test('timeline-overlay-clip')?.getAttribute('aria-pressed')==='true','Reveal did not select V2');
+  await click(button('Undo'));
+  await until(()=>!test('timeline-overlay-clip') && button('Preview take4'),'Undo removed the asset from Scene or instantly re-inserted it');
+  await click(button('Redo'));
+  await until(()=>test('timeline-overlay-clip'),'Redo did not restore the retake');
+  await click(button('Save project'));
+  await until(()=>data.studio!.sequence.overlays?.[0]?.assetId==='take4','Retake not saved');
+  const saved=data.studio!;
+  check(saved.sequence.clips[0].assetId==='take3' && saved.sequence.overlays?.length===1 && saved.sequence.overlays[0].offset===0,'Original changed or duplicate');
+  check(saved.shootingTakes!.jobs[0].insertedClipIds[0]===saved.sequence.overlays![0].id,'Status referred to the wrong take');
+  check(saved.sequence.binAssetIds?.includes('take4'),'No durable Scene Bin entry');
+  key++;render();
+  await until(()=>program()?.dataset.track==='V2'&&film()?.endsWith('#take4'),'Reload lost V2');
+  check(calls===4,'Duplicate request after reload');
+  // Older versions sometimes marked T2 as inserted using T1's clip ID.
+  // Keep old edits intact until the user explicitly recovers the missing take.
+  const legacy=data.studio!;
+  legacy.sequence.overlays=[];
+  legacy.sequence.overlayTrackCount=2;
+  legacy.sequence.binAssetIds=legacy.sequence.binAssetIds?.filter(id=>id!=='take4');
+  legacy.shootingTakes!.snapshots[0].autoPlace=false;
+  legacy.shootingTakes!.jobs[0].insertedClipIds=[legacy.sequence.clips[0].id];
+  delete legacy.shootingTakes!.jobs[0].binAdded;
+  key++;render();
+  await until(()=>test('shooting-place-above') && film()?.endsWith('#take3'),'False-positive receipt hid the recovery action');
+  await click(test('shooting-place-above'));
+  await until(()=>program()?.dataset.track==='V4' && film()?.endsWith('#take4'),'Recovery missed the original shot or reused a blank track');
+  await click(button('Save project'));
+  await until(()=>data.studio!.sequence.overlays?.[0]?.assetId==='take4','Failed to save recovered take');
+  const restored=data.studio!;
+  check(restored.sequence.overlays?.length===1 && restored.sequence.overlays[0].offset===0 &&
+    restored.sequence.binAssetIds?.includes('take4') && restored.shootingTakes!.jobs[0].insertedClipIds[0]===restored.sequence.overlays[0].id,
+    'Old take receipt or Scene Bin not repaired');
+  const destination = test('video-take-target') as HTMLSelectElement;
+  destination.value='new';
+  destination.dispatchEvent(new Event('change',{bubbles:true}));
+  await until(()=>test('take-destination')?.textContent==='+ V5','New track prediction did not follow V4');
+  check(calls===4,'Recovering an old take should not submit another generation');
   document.body.textContent='ANIMATIC_TAKE_PASS';
 }
 run().catch(e=>{document.body.textContent='ANIMATIC_TAKE_FAIL '+(e?.stack||e);});

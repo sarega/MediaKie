@@ -3,15 +3,17 @@ import { emptyStudio } from '../src/models/assets';
 import { validateTakeInsertion, type TakeSnapshot, type TakeJobRecord } from '../src/models/shootingTakes';
 const q = emptyStudio().sequence;
 q.clips = [{ id: 'old', assetId: 'old', volume: 1, start: 0, end: 10 }];
-const snap = {
+const snap:TakeSnapshot = {
+  projectId:'p',modelId:'test',provider:'test',endpoint:'test',directionText:'note',compilerVersion:'shooting-v1',
+  compiledPrompt:'note',manifest:[],estimatedCredits:null,createdAt:new Date().toISOString(),
   snapshotId: 'a',
   requestId: 'a',
   sequenceId: 'main',
   target: 'V1',
   fps: 24,
   anchorFrame: 72,
-  requestRange: [72, 192],
-} as TakeSnapshot;
+  requestRange: [72, 192] as [number,number],
+};
 const job = {
   status: 'ready',
   snapshotId: 'a',
@@ -19,7 +21,7 @@ const job = {
   outputAssetIds: ['red'],
   insertedClipIds: [],
 } as TakeJobRecord;
-assert.equal(validateTakeInsertion(snap, job, 'main', q).ok, false, 'no split or ripple into occupied V1');
+assert.equal(validateTakeInsertion(snap, job, 'main', q).target, 'V2', 'no split or ripple into occupied V1');
 assert.equal(
   validateTakeInsertion({ ...snap, target: 'Storyboard' }, job, 'main', { ...q, trackStates: { V2: { locked: true } } })
     .ok,
@@ -123,35 +125,38 @@ function batch(ids: string[], frames: number[], base = empty): ShootingTakeStore
   };
 }
 
-assert.equal(placeTakes(q, batch(['red'], [72], q), catalog, 'main').sequence, q);
+const bounced=placeTakes(q,batch(['red'],[72],q),catalog,'main').sequence;
+assert.deepEqual(bounced.clips,q.clips);
+assert.equal(bounced.overlays[0].offset,3);
+assert.equal(bounced.overlays[0].track,0);
 const locked = { ...empty, trackStates: { V1: { locked: true }, V2: { locked: true } } };
 const lockedStore = batch(['red'], [0]);
-assert.equal(placeTakes(locked, lockedStore, catalog, 'main').sequence, locked);
+assert.equal(placeTakes(locked, lockedStore, catalog, 'main').sequence.overlays[0].track,1);
 lockedStore.snapshots[0].target = 'V2';
-assert.equal(placeTakes(locked, lockedStore, catalog, 'main', 'red').sequence, locked);
+assert.equal(placeTakes(locked, lockedStore, catalog, 'main', 'red').sequence.overlays[0].track,1);
 lockedStore.snapshots[0].target = 'Storyboard';
 assert.equal(placeTakes(empty, lockedStore, catalog, 'main', 'red').sequence, empty);
 const overlayStore = batch(['red', 'blue'], [0, 72]);
 overlayStore.snapshots.forEach((s) => (s.target = 'V2'));
 const placedOverlays = placeTakes(empty, overlayStore, catalog, 'main');
-assert.equal(placedOverlays.sequence.overlays?.length, 1);
+assert.equal(placedOverlays.sequence.overlays?.length, 2);
 assert.equal(placedOverlays.sequence.overlays![0].offset, 3);
-assert.equal(placedOverlays.store.jobs[0].held, true);
+assert.equal(placedOverlays.store.jobs[0].status,'inserted');
 const third = batch(['green'], [72], placedOverlays.sequence);
 third.snapshots[0].target = 'V3';
 const incomplete = placeTakes(empty,third,[media('green','video',0.001)],'main','green');
 assert.equal(incomplete.sequence,empty,'A result shorter than half a frame must stay in review');
 assert.equal(incomplete.store.jobs[0].held,true);
-assert.equal(placeTakes(placedOverlays.sequence, third, catalog, 'main').sequence, placedOverlays.sequence, 'same shot stays in existing stack');
+assert.equal(placeTakes(placedOverlays.sequence, third, catalog, 'main').sequence.overlays.at(-1).track,2,'same shot gets a distinct clip above the prior takes');
 third.snapshots[0].shotId = 'another-shot-at-72';
 const v3 = placeTakes(placedOverlays.sequence, third, catalog, 'main');
-assert.deepEqual(v3.sequence.overlays.map(o=>[o.track,o.offset]),[[0,3],[1,3]]);
-assert.equal(v3.sequence.overlayTrackCount,2);
-assert.ok(!validateTakeInsertion(third.snapshots[0], third.jobs[0], 'main', v3.sequence).ok);
-assert.ok(!validateTakeInsertion(third.snapshots[0], third.jobs[0], 'main', {...empty,trackStates:{V3:{locked:true}}}).ok);
+assert.deepEqual(v3.sequence.overlays.map(o=>[o.track,o.offset]),[[0,3],[1,0],[2,3]]);
+assert.equal(v3.sequence.overlayTrackCount,3);
+assert.equal(validateTakeInsertion(third.snapshots[0],third.jobs[0],'main',v3.sequence).target,'V5');
+assert.equal(validateTakeInsertion(third.snapshots[0],third.jobs[0],'main',{...empty,trackStates:{V3:{locked:true}}}).target,'V4');
 validateStudio({...emptyStudio(),shootingTakes:v3.store},catalog);
 const moved = { ...q, clips: [{ ...q.clips[0], offset: 15 }] };
-assert.equal(placeTakes(moved, batch(['red'], [0], q), catalog, 'main').sequence, moved);
+assert.deepEqual(sequenceLayout(placeTakes(moved,batch(['red'],[0],q),catalog,'main').sequence.clips,24).map(x=>x.offset),[0,15]);
 assert.equal(placeTakes(empty, batch(['red'], [0]), catalog, 'other').sequence, empty);
 const gap = placeTakes(moved, batch(['red'], [120], moved), catalog, 'main').sequence;
 assert.deepEqual(
@@ -172,7 +177,8 @@ assert.equal(reconcileTakeJobs(queued.jobs, [])[0].status, 'unknown');
 const logs = queued.jobs
   .slice(0, 2)
   .map((j) => ({ id: j.requestId, status: 'success', mediaUrl: '/library/' + j.snapshotId }) as GenerationLog);
-const resolved = { ...queued, jobs: reconcileTakeJobs(queued.jobs, logs, catalog, 15000) };
+const linkedOutputs=catalog.map(a=>({...a,source:'generated' as const,generationLogId:'r-'+a.id}));
+const resolved = { ...queued, jobs: reconcileTakeJobs(queued.jobs, logs, linkedOutputs.slice(0,2), 15000) };
 const finished = placeTakes(empty, resolved, catalog, 'main');
 const afterFailure = failSubmission(finished.store, 'r-blue', 'delayed rejection');
 assert.deepEqual(
@@ -199,7 +205,10 @@ assert.deepEqual(takeNumbers(delayed), takeNumbers(four));
 const result = placeTakes(empty, four, catalog, 'main');
 const original = result.sequence.clips[0];
 assert.equal(result.sequence.clips.length, 1);
-assert.ok(result.store.jobs.every((j) => j.insertedClipIds[0] === original.id));
+assert.equal(result.sequence.overlays.length,3);
+assert.deepEqual(result.sequence.overlays.map(c=>[c.assetId,c.offset,c.track]),[['green',5,0],['blue',5,1],['cyan',5,2]]);
+assert.equal(new Set(result.store.jobs.map(j=>j.insertedClipIds[0])).size,4);
+assert.ok(result.store.jobs.every(j=>[original,...result.sequence.overlays].some(c=>c.id===j.insertedClipIds[0]&&c.assetId===j.outputAssetIds[0])));
 assert.equal(original.offset, 5);
 assert.equal(original.assetId, 'red');
 assert.equal(timelineTotalDuration(result.sequence), 10);

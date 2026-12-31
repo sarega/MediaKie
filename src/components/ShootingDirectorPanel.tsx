@@ -15,7 +15,7 @@ import {ShootingVoice} from './ShootingVoice';
 import { ShotContext, TakeContext } from './TakeProject';
 import { bundlePlan, missingInputs, relinkInput, sameRequest, snapshotParameters } from '../models/shootingBundles';
 import { rightsIssue, submissionIssue } from '../models/guideProduction';
-import { referenceStackAt, placementKey, takeNumbers, takePlacement, usesTake } from '../models/takeStack';
+import { referenceStackAt, videoDestination, takeNumbers, takePlacement, usesTake } from '../models/takeStack';
 import { isShootingTarget,referenceIds,shootingTargets,validPlan } from '../models/shooting';
 // B4: Shooting Director Panel — Text/Settings/State authoring, Live Compiled Plan,
 // Media Manifest with per-take exclusion, Cost Estimate, Generate, Retake, and Use Take.
@@ -23,7 +23,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, CheckCircle2, Loader2, RotateCcw, Sparkles } from 'lucide-react';
 import { ToggleSwitch } from '../ui/ToggleSwitch';
 import { createLocalId } from '../lib/localId';
-import { overlayTrackIndex, videoTrackKey, timelineTimecode, type TimelineGap } from '../models/sequence';
+import { overlayTrackCountFor, overlayTrackIndex, videoTrackKey, timelineTimecode, type TimelineGap } from '../models/sequence';
 import type { ProductionAsset, ProductionSequence } from '../models/assets';
 import type { GenerationLog } from '../types';
 import type { ReferenceRegion, ReferenceTrack, ShootingDirectorState, ShootingPlan } from '../models/shooting';
@@ -259,6 +259,7 @@ export function ShootingDirectorPanel({
   const [promptOverride, setPromptOverride] = useState<string | null>(() => savedDir?.promptOverride ?? null);
   const [enhanceEngine, setEnhanceEngine] = useState<'kie-deepseek' | 'kie-gemini' | 'local'>(() => savedDir?.enhanceEngine ?? 'kie-deepseek');
   const [enhanceStyle, setEnhanceStyle] = useState<'tight' | 'cinematic' | 'vivid'>(() => savedDir?.enhanceStyle ?? 'tight');
+  const [newVideoTrack,setNewVideoTrack]=useState(!!savedDir?.newVideoTrack);
   const [autoInsertTakes, setAutoInsertTakes] = useState(true);
   const [justQueued, setJustQueued] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
@@ -293,6 +294,7 @@ export function ShootingDirectorPanel({
     setFineSpan(d?.fineSpan ?? false);
     setDirectionText(d?.directionText ?? '');
     setTarget(d?.target ?? 'V1');
+    setNewVideoTrack(!!d?.newVideoTrack);
     setFirstFrame(d?.firstFrameAssetId);
     setLastFrame(d?.lastFrameAssetId);
     setLiveShot(undefined);
@@ -332,6 +334,7 @@ export function ShootingDirectorPanel({
       spanSec,
       fineSpan,
       target: target === 'Storyboard' ? 'V1' : target,
+      ...(newVideoTrack?{newVideoTrack:true}:{}),
       directionText,
       promptOverride,
       cinemaOverride: cleanCinema,
@@ -340,7 +343,7 @@ export function ShootingDirectorPanel({
       enhanceStyle,
       sceneRules,
     };
-  }, [modality,draftVideo,frameMode,boardSettings, firstFrameAssetId,lastFrameAssetId,modelId, resolution, spanSec, fineSpan, target, directionText, promptOverride, cinemaOverride, excludedIds, enhanceEngine, enhanceStyle, sceneRules]);
+  }, [modality,draftVideo,frameMode,boardSettings, firstFrameAssetId,lastFrameAssetId,modelId, resolution, spanSec, fineSpan, target, newVideoTrack, directionText, promptOverride, cinemaOverride, excludedIds, enhanceEngine, enhanceStyle, sceneRules]);
   const latestDirectorRef = useRef(currentDirectorState);
   latestDirectorRef.current = currentDirectorState;
   const onUpdateDirectorRef = useRef(onUpdateDirectorState);
@@ -647,9 +650,10 @@ export function ShootingDirectorPanel({
   const linkedLayer = activeShotId && sequence.overlays?.find(c => c.takeStack?.shotId === activeShotId);
   const currentTrack = linkedLayer ? videoTrackKey(overlayTrackIndex(linkedLayer)) :
     activeShotId && sequence.clips.some(c => c.takeStack?.shotId === activeShotId) ? 'V1' : undefined;
-  const firstTake = finalVideo && !currentTrack && (!shot.source || independent);
-  const outputTarget = finalVideo && isShootingTarget(currentTrack) ? currentTrack :
-    firstTake && autoInsertTakes ? placement.target : target;
+  const outputTarget = finalVideo && autoInsertTakes
+    ? videoDestination(sequence,placement.target,placement.offset,placement.duration,newVideoTrack) : undefined;
+  const targetCount = finalVideo ? Math.max(5,overlayTrackCountFor(sequence)+1,
+    isShootingTarget(target)?Number(target.slice(1)):1) : 5;
   const missing = useMemo(() => missingInputs(inputPlan, assets), [inputPlan, assets]);
   const submission = useMemo(() => {
     if (compiled.status === 'blocked') return;
@@ -691,8 +695,9 @@ export function ShootingDirectorPanel({
   ));
   const deliveryProblem=deliveryId?(!delivery||!shot.studio?'This handoff is outdated. Prepare the current shot again.':
     modality!=='video'||draftVideo?'Choose Final Video for this handoff.':submissionIssue(shot.studio,delivery,compiled,target,disabledIds)):'';
+  const noDestination = finalVideo && autoInsertTakes && !outputTarget;
   const blocked =
-    missingAnimatic || !!guideRestriction || !!deliveryProblem||(modality==='image'&&!boardModel)||compiled.capability.modality!==modality||
+    noDestination || missingAnimatic || !!guideRestriction || !!deliveryProblem||(modality==='image'&&!boardModel)||compiled.capability.modality!==modality||
     restricted || frameConflict || !onGenerate || !project || !params || compiled.status === 'blocked' || !!missing.length;
   const submitPlan = async () => {
     if (blocked || isDuplicateActive || justQueued || submitting.current || !params || !project || !onGenerate) return;
@@ -707,15 +712,15 @@ export function ShootingDirectorPanel({
       plan: { ...compiled, compiledPrompt: effectivePrompt },
       projectId,
       directionText,
-      target: modality === 'image'||draftVideo ? 'Storyboard' : outputTarget,
+      target: modality === 'image'||draftVideo ? 'Storyboard' : target,
       requestId,
       parentTakeId,
     });
     snapshot.shotId = shotId;
     snapshot.versionId = shot.version?.id;
     if(deliveryId)snapshot.guideDeliveryId=deliveryId;
-    snapshot.autoPlace = firstTake && autoInsertTakes;
-    snapshot.placement = placementKey(sequence);
+    snapshot.autoPlace = finalVideo && autoInsertTakes;
+    if(snapshot.autoPlace && newVideoTrack)snapshot.newTrack=true;
     const frozenPlan = bundlePlan(inputPlan, snapshot.requestRange, currentDirectorState);
     const pinned = new Set(referenceIds(frozenPlan));
     snapshot.bundle = {
@@ -835,8 +840,8 @@ export function ShootingDirectorPanel({
   const span = Number(spanSec.toFixed(2));
   const takeName = modality === 'image' ? ui('Image Draft') : draftVideo ? ui('Video Draft') : activeShotId ? ui('New Take') : ui('Take');
   const promptSaved = !!directionText.trim() && prompts.includes(directionText.trim());
-  const useTake = (snap:TakeSnapshot) => {
-    const placed = shot.place(snap);
+  const useTake = (snap:TakeSnapshot,newTrack=false) => {
+    const placed = shot.place(snap,newTrack);
     setNotice(placed ? ui('Take placed.') : ui('Take kept. Check free space, media duration and track locks.'));
     if (!placed) requestAnimationFrame(() => scrollArea.current?.querySelector('[data-placement-notice]')?.scrollIntoView({block:'nearest'}));
   };
@@ -844,16 +849,36 @@ export function ShootingDirectorPanel({
   // switching, earlier takes remain available in the regular history.
   const latest = currentTrack && activeShotId && finalVideo && seqSnapshots.find(s =>
     s.shotId === activeShotId && s.sequenceId === sequenceId && !s.guideDeliveryId &&
-    jobsById.get(s.snapshotId)?.status === 'inserted');
+    ['inserted','ready'].includes(jobsById.get(s.snapshotId)?.status ?? '') && jobsById.get(s.snapshotId)?.outputAssetIds.length);
   const matching = latest ? onTimeline.filter(c => c.takeStack?.shotId === activeShotId) : [];
-  const quickTake = latest && currentTrack && matching.length === 1 && !matching[0].locked && !matching[0].disabled &&
+  const quickTake = showComposer && latest && currentTrack && matching.length === 1 && !matching[0].locked && !matching[0].disabled &&
     !sequence.trackStates?.[currentTrack]?.locked && !usesTake(matching[0], latest.snapshotId) ? latest : undefined;
-  const historyButton = showComposer && seqSnapshots.length > 0 && <>
+  // Derive links from the current edit. A stored receipt may refer to an
+  // earlier comp, a deleted instance, or a track that has since moved.
+  const takeRows = seqSnapshots.map(snap => {
+    const job = jobsById.get(snap.snapshotId);
+    const linked = onTimeline.filter(c => c.takeStack?.shotId === (snap.shotId ?? snap.snapshotId));
+    const used = linked.find(c => usesTake(c, snap.snapshotId)) ??
+      onTimeline.find(c=>!c.takeStack && c.assetId===job?.outputAssetIds[0]);
+    const overlay = used && sequence.overlays?.find(c => c.id === used.id);
+    const usedTrack = used && (overlay ? videoTrackKey(overlayTrackIndex(overlay)) : 'V1');
+    return {snap,job,linked,used,usedTrack};
+  });
+  const recent = !quickTake && shot.reveal && (panelTab==='final'||panelTab==='start-end')
+    ? takeRows.find(({snap,used})=>used && snap.sequenceId===sequenceId && !snap.guideDeliveryId &&
+        (!activeShotId || snap.shotId===activeShotId || (panelTab==='start-end' && snap.framePair))) : undefined;
+  const revealTitle = recent ? [ui('Show in Editing'),takeLabel(recent.snap),recent.usedTrack,
+    timelineTimecode(recent.snap.anchorFrame/recent.snap.fps,recent.snap.fps)].join(' · ') : '';
+  const historyButton = (showComposer || panelTab==='start-end') && seqSnapshots.length > 0 && <>
+    {recent?.used && <button type="button" className="ed-use-latest" data-testid="shooting-reveal-latest"
+      title={revealTitle} aria-label={revealTitle} onClick={()=>shot.reveal?.(recent.used!.id)}>
+      <CheckCircle2 size={14} aria-hidden="true"/>{recent.usedTrack}
+    </button>}
     {quickTake && <button type="button" className="ed-use-latest" data-testid="shooting-use-latest"
       title={ui('Use Take') + ' · ' + currentTrack} onClick={()=>useTake(quickTake)}>
       {ui('Use {0}', takeLabel(quickTake))}
     </button>}
-    <button type="button" className="ed-history-link" aria-label={ui('Takes')} data-running={runningCount>0}
+    {showComposer && <button type="button" className="ed-history-link" aria-label={ui('Takes')} data-running={runningCount>0}
       title={runningCount ? ui('{0} running',runningCount) : ui('Takes')}
       onClick={()=>{
         const list=takesList.current;
@@ -863,7 +888,7 @@ export function ShootingDirectorPanel({
       }}>
       {runningCount ? <Loader2 className="animate-spin" size={15}/> : <History size={15}/>}
       {runningCount || seqSnapshots.length}
-    </button>
+    </button>}
   </>;
   return (
     <section
@@ -1094,7 +1119,7 @@ export function ShootingDirectorPanel({
         <div className="ed-shot-fields" hidden={!settingsOpen && !!(modality!=='image'||boardModel)}>
           {modality==='image' && <BoardModelPicker models={images} model={boardModel} choose={selectImage}
             settings={boardSettings} update={setBoardSettings} count={compiled.manifest.filter(m=>m.kind==='image'&&m.status==='included').length}/>}
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-2 gap-1.5">
           <label className="text-[12px] text-neutral-400">
             <span className="flex items-center justify-between gap-1">
               <span>{ui('Duration (s)')}</span>
@@ -1140,17 +1165,6 @@ export function ShootingDirectorPanel({
               ))}
             </select>
           </label>
-          {modality === 'video' && !draftVideo && (
-            <label className="text-[12px] text-neutral-400">
-              {ui('Target')}
-              <select aria-label={ui('Video take target')} className={inp} value={target} onChange={(e) => setTarget(e.target.value as TakeSnapshot['target'])}>
-                {shootingTargets.map(key => <option key={key} value={key}>
-                  {key === 'V1' && target === key && outputTarget !== key ? ui('Auto') + ' · ' + outputTarget :
-                    key + (sequence.trackStates?.[key]?.locked ? ' ' + ui('· Locked') : '')}
-                </option>)}
-              </select>
-            </label>
-          )}
         </div>
 
         {onFitTracksToSpan && plan.tracks.length > 0 && (
@@ -1168,7 +1182,7 @@ export function ShootingDirectorPanel({
             </button>
           </div>
         )}
-        {firstTake && (
+        {finalVideo && (
           <div className="flex items-center justify-between gap-2 text-[12px] text-neutral-400">
             <span>{ui('Auto-insert takes')}</span>
             <ToggleSwitch label={ui('Auto-insert takes')} checked={autoInsertTakes} onChange={setAutoInsertTakes} />
@@ -1616,14 +1630,11 @@ export function ShootingDirectorPanel({
             )}
           </div>
           <ul className="space-y-1">
-            {seqSnapshots.map((snap) => {
-              const job = jobsById.get(snap.snapshotId);
-              const linked = onTimeline.filter(c => c.takeStack?.shotId === (snap.shotId ?? snap.snapshotId));
-              const used = linked.find(c => usesTake(c, snap.snapshotId));
-              const overlay = used && sequence.overlays?.find(c => c.id === used.id);
-              const usedTrack = used && (overlay ? videoTrackKey(overlayTrackIndex(overlay)) : 'V1');
-              const status =
-                job?.status === 'inserted' && !linked.length && snap.shotId ? 'ready' : (job?.status ?? 'unknown');
+            {takeRows.map(({snap,job,linked,used,usedTrack}) => {
+              const status = used ? 'inserted' : job?.status==='inserted' ? 'ready' : job?.status??'unknown';
+              const inStack = !used && status==='ready' && !!linked.length && !!job?.outputAssetIds.length;
+              const output = assets.find(a=>a.id===job?.outputAssetIds[0]);
+              const waiting = status==='ready' && (!output || (output.kind==='video' && !output.metadata.duration));
               const candidates=snap.target==='Storyboard'&&!snap.bundle?.director.draftVideo
                 ? assets.filter(a=>a.kind==='image'&&a.generationLogId===snap.requestId) : [];
               const readyAssetId = candidates.find(a=>a.id===selectedOutputs[snap.snapshotId])?.id??job?.outputAssetIds[0];
@@ -1646,21 +1657,22 @@ export function ShootingDirectorPanel({
                         <Loader2 className="h-3 w-3 animate-spin" />
                         {status === 'submitting' ? ui('Sending…') : ui('Generating · {0}s', elapsedSec)}
                       </span>
-                    ) : status === 'inserted' ? (
-                      <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[12px] text-emerald-300">
-                        <CheckCircle2 className="h-3 w-3" /> {usedTrack ? ui('In Timeline') + ' · ' + usedTrack : ui('In stack')}
-                      </span>
+                    ) : usedTrack ? (
+                      <button type="button" className="inline-flex shrink-0 items-center gap-1 text-[12px] text-emerald-300 hover:underline"
+                        title={ui('Show in Editing')} data-testid="show-take-in-editing" onClick={()=>shot.reveal?.(used!.id)}>
+                        <CheckCircle2 className="h-3 w-3" /> {ui('In Timeline') + ' · ' + usedTrack}
+                      </button>
                     ) : (
                       <span
                         className={`shrink-0 font-mono text-[12px] uppercase ${status === 'failed' ? 'text-rose-300' : 'text-teal-300'}`}
                       >
-                        {ui(status)}
+                        {waiting ? ui('Importing…') : job?.held && snap.autoPlace ? ui('Not placed') : inStack ? ui('In stack') : ui(status)}
                       </span>
                     )}
                   </div>
                   <div className="flex flex-wrap items-center gap-1">
                     <span className="text-neutral-400">
-                      {timelineTimecode(snap.anchorFrame / snap.fps, snap.fps)} · {snap.bundle?.director.resolution}
+                      {timelineTimecode(snap.anchorFrame / snap.fps, snap.fps)}{snap.bundle?.director.resolution && ' · '+snap.bundle.director.resolution}
                       {source?.snapshotId === snap.snapshotId ? ' ' + ui('· Open') : ''}
                     </span>
                     {snap.bundle ? (
@@ -1674,7 +1686,7 @@ export function ShootingDirectorPanel({
                       </>
                     ) : (
                       <details>
-                        <summary>{ui('Legacy · incomplete setup')}</summary>
+                        <summary>{snap.framePair ? ui('Start + End') : ui('Legacy · incomplete setup')}</summary>
                         <p>{snap.compiledPrompt}</p>
                         {snap.manifest.map((m) => (
                           <p key={m.assetId + m.tag}>
@@ -1683,7 +1695,7 @@ export function ShootingDirectorPanel({
                         ))}
                       </details>
                     )}
-                    {(status === 'unknown' || (status === 'ready' && !readyAssetId)) && (
+                    {(status === 'unknown' || waiting) && (
                       <button className={btn} onClick={() => void project?.refresh()}>
                         {ui('Check status')}
                       </button>
@@ -1696,7 +1708,7 @@ export function ShootingDirectorPanel({
                         <img alt="" className="h-14 w-20 object-contain" loading="lazy" src={a.url}/>
                       </button>)}
                     </div>}
-                    {(status === 'ready' || (status === 'inserted' && !used && linked.length > 0)) &&
+                    {status === 'ready' && !waiting &&
                       readyAssetId &&
                       (snap.target === 'Storyboard' ? (
                         <>
@@ -1716,13 +1728,17 @@ export function ShootingDirectorPanel({
                           {ui('Review in Production')}
                         </button>
                       ) : (
-                        <button
-                          className={btn} data-testid="shooting-use-take"
-                          disabled={snap.sequenceId !== sequenceId}
-                          onClick={() => useTake(snap)}
-                        >
-                          {ui('Use Take')}
-                        </button>
+                        <>
+                          {linked.length<=1 && <button className={btn} data-testid="shooting-use-take"
+                            disabled={snap.sequenceId !== sequenceId} onClick={() => useTake(snap)}>
+                            {ui('Use Take')}
+                          </button>}
+                          <button className={btn} data-testid="shooting-place-above"
+                            title={ui('Place on a new track at the original frame')}
+                            disabled={snap.sequenceId !== sequenceId} onClick={() => useTake(snap,true)}>
+                            + {ui('New video track')}
+                          </button>
+                        </>
                       ))}
                     {readyAssetId && (
                       <details className="w-full">
@@ -1797,20 +1813,46 @@ export function ShootingDirectorPanel({
           <span className="ed-output-spec" title={displayEstimate(compiled.costEstimate.breakdown)}>
             {modality === 'video' && <>{span!==compiled.durationSec && <span className="ed-length-change"
               title={ui('Selected range → model output')}>{span}{ui('s')} → </span>}{compiled.durationSec}{ui('s')} · </>}
-            {ui(resolution)}{finalVideo && ' · ' + (currentTrack ? currentTrack + ' · ' + ui('In stack') :
-              firstTake && autoInsertTakes && placement.available ? outputTarget : ui('Library'))}
+            {ui(resolution)}
           </span>
+          {modality==='video' && !draftVideo && (
+            <label className="ed-take-target" title={finalVideo
+              ? autoInsertTakes ? outputTarget ? ui('Place at the original frame, above occupied tracks') : ui('Video track limit reached')
+              : ui('Keep in Takes and Scene Bin') : ui('Video take target')}>
+              <span aria-hidden="true" data-testid="take-destination">
+                {finalVideo ? autoInsertTakes ? outputTarget ? (newVideoTrack?'+ ':'→ ')+outputTarget : ui('Track limit')
+                  : currentTrack?ui('In stack'):ui('Takes') : target}
+              </span>
+              <ChevronDown size={13} aria-hidden="true"/>
+              <select aria-label={ui('Video take target')} data-testid="video-take-target"
+                value={finalVideo && !autoInsertTakes?'off':finalVideo && newVideoTrack?'new':target}
+                onChange={e=>{
+                  const value=e.target.value;
+                  if(finalVideo)setAutoInsertTakes(value!=='off');
+                  if(value==='off')return;
+                  setNewVideoTrack(value==='new');
+                  if(isShootingTarget(value))setTarget(value);
+                }}>
+                {finalVideo && <option value="new">{ui('New video track')}</option>}
+                {shootingTargets.slice(0,targetCount).map(key => <option key={key} value={key}>
+                  {key + (sequence.trackStates?.[key]?.locked ? ' ' + ui('· Locked') :
+                    sequence.trackStates?.[key]?.hidden ? ' · '+ui('Hidden') : '')}
+                </option>)}
+                {finalVideo && <option value="off">{ui('Takes only')}</option>}
+              </select>
+            </label>
+          )}
         <button
           type="button"
           data-testid="shooting-generate-btn"
           aria-label={ui('Generate {0} · {1}{2}{3}', takeName, modality==='video'?compiled.durationSec+ui('s')+' · ':'',ui(resolution),compiled.costEstimate.credits!==null?' (~'+compiled.costEstimate.credits+' '+ui('cr')+')':'')}
           disabled={blocked || isDuplicateActive || justQueued}
           onClick={() => void submitPlan()}
-          title={modality==='image'||draftVideo?ui('Draft → Reference tracks only'):deliveryId?ui('Compare the result in Production before using the picture.'):
-            currentTrack?ui('New take in this stack · current comp stays active'):ui('Final Video → Editing timeline')}
+          title={noDestination?ui('Video track limit reached. Choose Takes only or free a track.'):modality==='image'||draftVideo?ui('Draft → Reference tracks only'):deliveryId?ui('Compare the result in Production before using the picture.'):
+            autoInsertTakes?ui('Place at the original frame, above occupied tracks'):ui('Keep in Takes and Scene Bin')}
           className="ed-generate"
         >
-          {isDuplicateActive ? (
+          {noDestination ? ui('Video track limit reached') : isDuplicateActive ? (
             <>
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
               <span>{ui('Check existing request before repeating')}</span>

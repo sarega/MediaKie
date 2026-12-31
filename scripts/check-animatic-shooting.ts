@@ -213,12 +213,13 @@ assert.equal(referenceStackAt(placed.sequence,placed.store,'other',['blockout'],
 assert.equal(referenceStackAt(placed.sequence,placed.store,'cut',['changed'],0,92,'V1'),undefined);
 assert.equal(takePlacement(base,'V1',[25,61]).target,'V1');
 assert.equal(takePlacement({...base,trackStates:{V1:{locked:true}}},'V1',[0,92]).available,false);
-assert.equal(takePlacement({...base,trackStates:{V1:{muted:true}}},'V1',[0,92]).available,false);
-const reserved={...base,clips:[{...picture,id:'user',takeStack:undefined}]};
+assert.equal(takePlacement({...base,trackStates:{V1:{muted:true}}},'V1',[0,92]).available,true);
+assert.equal(takePlacement({...base,trackStates:{V1:{hidden:true}}},'V1',[0,92]).available,false);
+const reserved={...base,clips:[{...picture,id:'user',assetId:'before',takeStack:undefined}]};
 assert.equal(takePlacement(reserved,'V1',[0,92]).available,false);
 assert.equal(takePlacement({...base,animatic:undefined},'V1',[0,92]).available,true);
-const shifted={...base,clips:[{...picture,id:'user',offset:5,takeStack:undefined}]};
-assert.equal(placeTakes(shifted,store,assets,'cut').sequence,shifted);
+const shifted={...base,clips:[{...picture,id:'user',assetId:'other',offset:5,takeStack:undefined}]};
+assert.deepEqual(placeTakes(shifted,store,assets,'cut').sequence.clips.map(c=>c.offset),[0,5]);
 const late={...store,jobs:[{...store.jobs[0],held:true}]};
 assert.equal(placeTakes(base,late,assets,'cut').sequence,base);
 assert.equal(placeTakes(base,late,assets,'cut',snapshot.snapshotId).sequence.clips[0].end,92/24);
@@ -230,9 +231,9 @@ const inserted=placeTakes(base,mid,assets,'cut').sequence.overlays![0];
 assert.equal(inserted.offset,25/24);
 assert.equal(inserted.end,36/24);
 const hidden={...base,clips:reserved.clips.map(c=>({...c,disabled:true}))};
-assert.equal(placeTakes(hidden,mid,assets,'cut').sequence,hidden);
+assert.equal(placeTakes(hidden,mid,assets,'cut').sequence.overlays[0].track,0);
 const muted={...base,trackStates:{V2:{muted:true}}};
-assert.equal(placeTakes(muted,mid,assets,'cut').sequence,muted,'Do not place a guide take on a muted target');
+assert.equal(placeTakes(muted,mid,assets,'cut').sequence.overlays[0].track,0,'Audio mute should not change the video target');
 const alternate=media('result-2',4.04);
 const second={...snapshot,requestId:'r2',snapshotId:'snap-r2',autoPlace:false};
 const nextStore={
@@ -242,7 +243,7 @@ const nextStore={
 assets.push(alternate);
 const retake=placeTakes(placed.sequence,nextStore,assets,'cut');
 assert.equal(retake.sequence,placed.sequence);
-assert.equal(retake.store.jobs[0].status,'inserted');
+assert.equal(retake.store.jobs[0].status,'ready');
 assert.ok(!usesTake(retake.sequence.clips[0],second.snapshotId));
 const switchTo=(q:typeof base,id:string)=>activateShootingTake(q,retake.store,assets,'cut',id);
 const chosen=switchTo(retake.sequence,second.snapshotId);

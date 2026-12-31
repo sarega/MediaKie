@@ -1,5 +1,5 @@
 import React,{useLayoutEffect,useRef,useState} from 'react';
-import {ArrowDown,ArrowUp,CheckCheck,Eraser,Lock,LockOpen,MoreHorizontal,Pencil,RotateCcw,Trash2} from 'lucide-react';
+import {Eye,EyeOff,Volume2,VolumeX,ArrowDown,ArrowUp,CheckCheck,Eraser,Lock,LockOpen,MoreHorizontal,Pencil,RotateCcw,Trash2} from 'lucide-react';
 import {ui} from '../i18n';
 import {timelineTracks,type TrackAction} from '../models/timelineTracks';
 import {TimelineToolbarPopover} from './TimelineToolbar';
@@ -7,7 +7,7 @@ import {TimelineToolbarPopover} from './TimelineToolbar';
 type Props={
   key?:string;
   id:string; height:number; layout:ReturnType<typeof timelineTracks>;
-  select:(id:string)=>void; toggle:(id:string,key:'muted'|'solo'|'locked')=>void;
+  select:(id:string)=>void; toggle:(id:string,key:'hidden'|'muted'|'solo'|'locked')=>void;
   edit:(id:string,action:TrackAction|'resetName')=>void;
 };
 
@@ -35,7 +35,7 @@ export function TimelineTrackHeader({id,height,layout,select,toggle,edit}:Props)
     return <button type="button" data-track-action={action} title={reason?ui(reason):title}
       disabled={!!reason} onClick={()=>finish(()=>edit(id,action))}>{icon}{title}</button>;
   };
-  const control=(field:'muted'|'solo'|'locked',title:string,icon:React.ReactNode)=>
+  const control=(field:'hidden'|'muted'|'solo'|'locked',title:string,icon:React.ReactNode)=>
     <button type="button" aria-label={title} title={title} aria-pressed={!!state[field]} data-track-toggle={field}
       onClick={()=>toggle(id,field)}>{icon}</button>;
   return <div className="ed-lane-heading" data-row-height="editing" data-overview={height===28} data-compact={height<54} data-audio={audio} data-testid={'track-header-'+id}
@@ -48,8 +48,11 @@ export function TimelineTrackHeader({id,height,layout,select,toggle,edit}:Props)
         onClick={()=>setOpen(v=>!v)}><MoreHorizontal size={16}/></button>
     </div>
     <div className="ed-lane-tools">
-      {control('muted',audio?ui('Mute track {0}',id):ui('Mute {0} track',id),'M')}
-      {control('solo',audio?ui('Solo track {0}',id):ui('Solo {0} track',id),'S')}
+      {!audio&&control('hidden',state.hidden?ui('Show {0} video',id):ui('Hide {0} video',id),
+        state.hidden?<EyeOff size={15}/>:<Eye size={15}/>)}
+      {control('muted',state.muted?ui('Unmute {0} audio',id):ui('Mute {0} audio',id),
+        state.muted?<VolumeX size={15}/>:<Volume2 size={15}/>)}
+      {control('solo',ui('Solo {0} audio',id),'S')}
       {control('locked',audio?(state.locked?ui('Unlock track {0}',id):ui('Lock track {0}',id)):(state.locked?ui('Unlock {0} track',id):ui('Lock {0} track',id)),state.locked?<Lock size={13}/>:<LockOpen size={13}/>)}
     </div>
     {open&&<TimelineToolbarPopover anchor={button} label={menuTitle} testId="timeline-track-menu" onClose={()=>setOpen(false)}>

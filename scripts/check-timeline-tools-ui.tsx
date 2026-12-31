@@ -106,6 +106,19 @@ async function boot(id:string){
   await delay(80);
 }
 async function tracks(){
+  const toggle=(id:string,field:string)=>head(id)!.querySelector<HTMLButtonElement>('[data-track-toggle="'+field+'"]');
+  check(!toggle('A1','hidden')&&toggle('V1','hidden')?.querySelector('svg')&&toggle('V3','muted')?.querySelector('svg'),'Eye or speaker missing');
+  await click(toggle('V3','muted'),'Mute V3 audio');
+  check(toggle('V3','hidden')?.ariaPressed==='false'&&test('timeline-overlay-clip')?.dataset.trackHidden==='false','Mute affected picture');
+  await click(toggle('V3','hidden'),'Hide V3');
+  check(toggle('V3','muted')?.ariaPressed==='true'&&test('timeline-overlay-clip')?.dataset.trackHidden==='true','Eye and speaker are coupled');
+  await step();
+  check(toggle('V3','muted')?.ariaPressed==='true'&&test('timeline-overlay-clip')?.dataset.trackHidden==='false','Undo eye');
+  await step();
+  await click(toggle('V1','hidden'),'Hide V1');
+  check(test('timeline-clip')?.dataset.trackHidden==='true'&&toggle('V1','muted')?.ariaPressed==='false','V1 hide changed audio');
+  await click(toggle('V1','hidden'),'Show V1');
+  check(test('timeline-clip')?.dataset.trackHidden==='false','V1 did not restore');
   const initialZoom=get('[aria-label="Timeline zoom"]') as HTMLInputElement;
   const zoomValue=initialZoom.value;
   align();

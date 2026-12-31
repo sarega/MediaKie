@@ -1,3 +1,4 @@
+import {isPictureTrack,isShootingTarget} from './videoTracks';
 import { validPlan, referenceIds, type ShootingPlan } from './shooting';
 import type { ProductionAsset, ProductionSequence, ProductionStudio, SequenceClip } from './assets';
 import { cameraNote, validateCameraScene, type CameraPass, type CameraScene, type CameraShot, passes } from './cameraLab';
@@ -154,7 +155,7 @@ export function validateGuides(q:ProductionSequence,media:Map<string,ProductionA
   }
   for(const p of book.slots)check(id(p.clipId)&&id(p.refId)&&guides.has(p.guideId)&&frame(p.from)&&frame(p.frames,1)&&
     frame(p.sourceIn)&&p.sourceIn===guides.get(p.guideId).head&&p.frames===guides.get(p.guideId).length&&
-    p.clipId===guides.get(p.guideId).clipId&&typeof p.picture==='boolean'&&(p.track==='Reference'?!p.picture:/^(V[1-9]|B[12])$/.test(p.track)));
+    p.clipId===guides.get(p.guideId).clipId&&typeof p.picture==='boolean'&&(p.track==='Reference'?!p.picture:isPictureTrack(p.track)));
   check(unique(book.approvals.map(p=>p.id))&&unique(book.deliveries.map(p=>p.id))&&unique(book.decisions.map(p=>p.id)));
   for(const p of book.approvals)check(id(p.id)&&id(p.clipId)&&guides.has(p.guideId)&&frame(p.from)&&frame(p.frames,1)&&
     frame(p.version,1)&&text(p.pictureKey,200000)&&guides.get(p.guideId).clipId===p.clipId&&
@@ -165,7 +166,7 @@ export function validateGuides(q:ProductionSequence,media:Map<string,ProductionA
     const allowed=g&&new Set([...(p.mode==='ends'?[g.start,g.end]:p.mode==='video'?[g.video]:[]),...g.pins.map(i=>i.assetId)]);
     check(id(p.id)&&id(p.refId)&&approval&&id(p.sequenceId)&&id(p.modelId)&&
       Number.isFinite(p.maxCredits)&&p.maxCredits>=0&&p.maxCredits<=1000000&&
-      validPlan(p.plan,p.plan?.fps,[...media.values()])&&p.plan.fps===book.renders.find(r=>r.guides.includes(g))?.scene.fps&&/^V[1-5]$/.test(p.target)&&date(p.at)&&['ends','video','refs'].includes(p.mode)&&
+      validPlan(p.plan,p.plan?.fps,[...media.values()])&&p.plan.fps===book.renders.find(r=>r.guides.includes(g))?.scene.fps&&isShootingTarget(p.target)&&date(p.at)&&['ends','video','refs'].includes(p.mode)&&
       array(p.send,150)&&unique(p.send)&&p.send.every(id=>media.has(id)&&allowed.has(id)));
   }
   for(const p of book.decisions)check(id(p.id)&&id(p.overlayId)&&media.get(p.assetId)?.kind==='video'&&date(p.at)&&

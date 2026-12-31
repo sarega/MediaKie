@@ -1,3 +1,5 @@
+import {createFramePairTake,failSubmission} from '../models/shootingTakes';
+import {isShootingTarget,maxOverlayTracks} from '../models/videoTracks';
 import {addsGuidePicture, shootingReferencePlan, workshopVideos} from '../models/shootingReferences';
 import {MonitorModes, type MonitorLayout} from './EditorMonitor';
 import {shotDisplayName} from '../models/editorLabels';
@@ -118,7 +120,7 @@ import {readMediaMetadata} from '../models/mediaMetadata';
 import {RevealInFinder} from './RevealInFinder';
 import type {GenerationLog} from '../types';
 import {TimelineGeneratePanel} from './TimelineGeneratePanel';
-import {activeTitlesAt,applyClipSpeedWithRipple,audioTrackCountFor,audioTrackIndex,clipDuration,clipMotionTransformAt,clipOpacityAt,clipSpeed,clipSourceTime,clipFlipTransform,clipTransformAt,computeMultiMoveMinDelta,expandLinkedSelection,exportTitlesToSrt,findSnapTime,insertClipAtPlayhead,insertGapAtPlayhead,isTrackAudible,linkClips,liftForGap,moveOverlayClipToV1,moveSelectedClips,moveV1ClipOffset,moveV1ClipToOverlay,overlayFrameAt,overlayFramesAt,overlayTrackCountFor,overlayTrackIndex,reorderV1Clip,rippleCloseGap,rippleTrimClipAtPlayhead,selectClipsFromTime,sequenceDuration,parkedGapPreviewTime,sequenceGaps,sequenceLayout,sequenceFrameAt,sequenceTransitionAt,timelineTotalDuration,trimClip,splitSequence,timelineTimecode,timelineRuler,preservesLockedClips,sequenceSceneMarkers,underlayTrackCountFor,unlinkClips,upsertTransformKeyframe,videoTrackKey,type TimelineGap} from '../models/sequence';
+import {activeTitlesAt,applyClipSpeedWithRipple,audioTrackCountFor,audioTrackIndex,clipDuration,clipMotionTransformAt,clipOpacityAt,clipSpeed,clipSourceTime,clipFlipTransform,clipTransformAt,computeMultiMoveMinDelta,expandLinkedSelection,exportTitlesToSrt,findSnapTime,insertClipAtPlayhead,insertGapAtPlayhead,isTrackAudible,transparentPicture,linkClips,liftForGap,moveOverlayClipToV1,moveSelectedClips,moveV1ClipOffset,moveV1ClipToOverlay,overlayFramesAt,overlayTrackCountFor,overlayTrackIndex,reorderV1Clip,rippleCloseGap,rippleTrimClipAtPlayhead,selectClipsFromTime,sequenceDuration,parkedGapPreviewTime,sequenceGaps,sequenceLayout,sequenceFrameAt,sequenceTransitionAt,timelineTotalDuration,trimClip,splitSequence,timelineTimecode,timelineRuler,preservesLockedClips,sequenceSceneMarkers,underlayTrackCountFor,unlinkClips,upsertTransformKeyframe,videoTrackKey,type TimelineGap} from '../models/sequence';
 import {applyFitToGap} from '../models/shootingPhaseC';
 import {placeFramePair, type TimelineGenJob,type TimelineGenTarget} from '../models/timelineGenerate';
 import {
@@ -1494,15 +1496,15 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
   const monitorTime=playing?playhead:parkedTime(playhead);
   const parkedGap=monitorTime!==playhead?v1Gaps.find(g=>Math.abs(g.start-playhead)<1e-6):undefined;
   const frameAtCursor=sequenceFrameAt(playback.clips,monitorTime,sequence.fps);
-  const timelineFrame=frameAtCursor?.clip.disabled?null:frameAtCursor;
+  const timelineFrame=frameAtCursor&&(frameAtCursor.clip.disabled||transparentPicture(frameAtCursor.clip))?null:frameAtCursor;
   const timelineAsset=assets.find(a=>a.id===timelineFrame?.clip.assetId);
-  const overlayFrames=overlayFramesAt(playback.overlays,monitorTime,sequence.fps);
+  const overlayFrames=overlayFramesAt(playback.overlays,monitorTime,sequence.fps).filter(f=>!transparentPicture(f.clip));
   // The Shooting monitor follows a generated take above a guide, including
   // edits of its active comp. Ordinary graphics remain part of Editing.
   const programLayers=guideMonitor && outputDuration>0 && Math.abs(monitorTime-outputDuration)<1e-6
     ? overlayFramesAt(playback.overlays,Math.max(0,outputDuration-1/sequence.fps),sequence.fps) : overlayFrames;
   const programTake=guideMonitor && programLayers.filter(f=>f.track>=0 && f.clip.takePart &&
-    (f.clip.opacity??1)>0 && isTrackAudible(videoTrackKey(f.track),sequence.trackStates)).at(-1);
+    !transparentPicture(f.clip)).at(-1);
   const programTrack=programTake?videoTrackKey(programTake.track):'V1';
   const programFrame=programTake||timelineFrame;
   const programAsset=programTake?assets.find(a=>a.id===programTake.clip.assetId):timelineAsset;
@@ -1516,7 +1518,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
     let candidate: (typeof layout)[number] | undefined;
     for(const item of layout){
       const a=assets.find(x=>x.id===item.clip.assetId);
-      if(a?.kind!=='video')continue;
+      if(a?.kind!=='video'||item.clip.disabled||transparentPicture(item.clip))continue;
       if(item.offset<=playhead+0.05)candidate=item;
     }
     if(!candidate)return null;
@@ -1562,10 +1564,11 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
     }
   }, [guideMonitor, guidePlaying, directorProgramAudible, programFrame?.sourceTime, programFrame?.clip.id, programFrame?.clip.speed, programFrame?.clip.volume, programAsset?.url]);
   const transitionAtCursor=sequenceTransitionAt(playback.clips,monitorTime,sequence.fps);
-  const timelineTransition=transitionAtCursor?.incoming.disabled||transitionAtCursor?.outgoing.disabled?null:transitionAtCursor;
+  const timelineTransition=transitionAtCursor && (transitionAtCursor.incoming.disabled||transitionAtCursor.outgoing.disabled||
+    (transparentPicture(transitionAtCursor.incoming)&&transparentPicture(transitionAtCursor.outgoing)))?null:transitionAtCursor;
   const underlayFrames=overlayFrames.filter(f=>f.track<0);
   const topOverlayFrames=overlayFrames.filter(f=>f.track>=0);
-  const overlayFrame=overlayFrameAt(playback.overlays,monitorTime,sequence.fps);
+  const overlayFrame=overlayFrames.at(-1)??null;
   const overlayAsset=assets.find(a=>a.id===overlayFrame?.clip.assetId);
   const activeTitles=activeTitlesAt(sequence.titles,monitorTime);
   const cadence=React.useMemo(()=>inspectCadence(playback,assets),[playback,assets]);
@@ -1717,8 +1720,26 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
     if(previewMode!=='timeline'||libraryPreview){autoplay.current=false;setWaitingToPlay(false);}
   },[previewMode,libraryPreview]);
   useEffect(()=>{
-    if(JSON.stringify(previousSequence.current)!==signature&&recordedSequence.current!==signature){
-      history.current.past=[...history.current.past.slice(-49),structuredClone(previousSequence.current)];history.current.future=[];setHistoryVersion(v=>v+1);
+    let previous=previousSequence.current;
+    if(recordedSequence.current!==signature && previous.binAssetIds && sequence.binAssetIds && takes){
+      // Receiving media is independent of a timeline edit. Undo may remove
+      // the new instance, but its file must still be available in Scene.
+      const old=new Set(previous.binAssetIds);
+      const incoming=sequence.binAssetIds.filter(id=>!old.has(id));
+      if(incoming.length){
+        const received=new Set(takes.store.jobs.filter(j=>j.binAdded).flatMap(j=>j.outputAssetIds));
+        const additions=incoming.filter(id=>received.has(id));
+        if(additions.length){
+          const withMedia=(q:Sequence)=>q.binAssetIds
+            ? {...q,binAssetIds:[...new Set([...additions,...q.binAssetIds])]} : q;
+          previous=withMedia(previous);
+          history.current.past=history.current.past.map(withMedia);
+          history.current.future=history.current.future.map(withMedia);
+        }
+      }
+    }
+    if(recordedSequence.current!==signature && JSON.stringify(previous)!==signature){
+      history.current.past=[...history.current.past.slice(-49),structuredClone(previous)];history.current.future=[];setHistoryVersion(v=>v+1);
     }
     previousSequence.current=structuredClone(sequence);recordedSequence.current='';
   },[signature]);
@@ -1767,13 +1788,19 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
   };
   latestCommitRef.current=commit;
 
-  const placeReady = (manual?: string) => {
+  const placeReady = (manual:string,newTrack=false) => {
     if (!takes) return false;
     const before = latestSequenceRef.current;
     const id = sequenceId || projectId;
-    const result = placeTakes(before, takes.store, assets, id, manual);
-    if (manual && result.sequence === before) {
-      try { result.sequence = activateShootingTake(before, takes.store, assets, id, manual); }
+    const result = placeTakes(before, takes.store, assets, id, manual,newTrack,projectId);
+    if (!newTrack && result.sequence === before) {
+      try {
+        result.sequence = activateShootingTake(before, takes.store, assets, id, manual);
+        if(result.sequence!==before){
+          const clipIds=[...result.sequence.clips,...(result.sequence.overlays??[])].filter(c=>usesTake(c,manual)).map(c=>c.id);
+          result.store={...takes.store,jobs:takes.store.jobs.map(j=>j.snapshotId===manual?{...j,status:'inserted',held:undefined,insertedClipIds:clipIds}:j)};
+        }
+      }
       catch (error) { setEditNotice(error.message); return false; }
     }
     if (result.sequence !== before && !commit(result.sequence, true)) return false;
@@ -1795,9 +1822,6 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
       setEditNotice('Take retained. Check media duration, target lock and free space at the original time.');
     return result.sequence !== before;
   };
-  useEffect(() => {
-    placeReady();
-  }, [takes?.store, assets, sequence, sequenceId]);
   const stopSessionPlayback=()=>{
     player.current?.pause();sourcePlayer.current?.pause();setPlaying(false);setGuidePlaying(false);
   };
@@ -1974,13 +1998,26 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
       return;
     }
     const pendingJobs=aiGenJobs.filter(j=>j.status==='generating');
-    if(!pendingJobs.length||!logs.length)return;
+    if(!pendingJobs.length)return;
     let workingSeq=sequence;
     let insertedAny=false;
     let lastInsertedId='';
     let lastNotice='';
     const updates=new Map<string,Partial<TimelineGenJob>>();
     for(const job of pendingJobs){
+      if(job.framePair && takes && isShootingTarget(job.targetTrack)){
+        // The project owns delivery across navigation/reload. This card
+        // observes its receipt and must never perform a second insertion.
+        const receipt=takes.store.jobs.find(j=>j.requestId===job.requestId);
+        if(!receipt || !['ready','inserted','failed'].includes(receipt.status))continue;
+        if(receipt.status==='ready' && (!receipt.outputAssetIds.length || (job.autoInsert && !receipt.held)))continue;
+        const insertedId=receipt.insertedClipIds[0];
+        const layer=sequence.overlays?.find(o=>o.id===insertedId);
+        updates.set(job.requestId,{status:insertedId?'inserted':receipt.status==='failed'?'failed':'ready',
+          targetTrack:layer?videoTrackKey(overlayTrackIndex(layer)):job.targetTrack,
+          insertedId,assetId:receipt.outputAssetIds[0],error:receipt.errorMessage});
+        continue;
+      }
       const log=logs.find(l=>l.id===job.requestId);
       if(!log||log.status==='generating')continue;
       if(log.status==='failed'){updates.set(job.requestId,{status:'failed',error:log.error||'Generation failed'});continue;}
@@ -1997,11 +2034,11 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
         continue;
       }
       if(job.autoInsert){
-        let nextSeq:typeof sequence,insertedId:string;
+        let nextSeq:typeof sequence,insertedId:string,placedTrack=job.targetTrack;
         if(job.mode==='start-end'){
           try{
             const res=placeFramePair(workingSeq,job,asset,sequenceId??'main');
-            nextSeq=res.sequence;insertedId=res.insertedId;
+            nextSeq=res.sequence;insertedId=res.insertedId;placedTrack=res.target;
           }catch(e){updates.set(job.requestId,{status:'ready',assetId:asset.id,error:e.message});continue;}
         }else if(job.mode==='fill-gap'&&job.targetTrack==='V1'&&job.gapStart!==undefined){
           const fit=job.gapEnd!==undefined?applyFitToGap({sequence:workingSeq,asset,gapStartSec:job.gapStart,gapEndSec:job.gapEnd,mode:'fit'}):null;
@@ -2012,8 +2049,8 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
           nextSeq=res.sequence;insertedId=res.insertedId;
         }
         workingSeq=nextSeq;insertedAny=true;lastInsertedId=insertedId;
-        lastNotice=job.mode==='fill-gap'?`Filled gap on ${job.targetTrack} at ${timelineTimecode(job.anchorTime,sequence.fps)}`:`Inserted generated clip on ${job.targetTrack} at ${timelineTimecode(job.anchorTime,sequence.fps)}`;
-        updates.set(job.requestId,{status:'inserted',assetId:asset.id,insertedId,error:undefined});
+        lastNotice=job.mode==='fill-gap'?`Filled gap on ${job.targetTrack} at ${timelineTimecode(job.anchorTime,sequence.fps)}`:`Inserted generated clip on ${placedTrack} at ${timelineTimecode(job.anchorTime,sequence.fps)}`;
+        updates.set(job.requestId,{status:'inserted',targetTrack:placedTrack,assetId:asset.id,insertedId,error:undefined});
       }else{
         updates.set(job.requestId,{status:'ready',assetId:asset.id,error:undefined});
       }
@@ -2030,7 +2067,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
       }
     }
     setAiGenJobs(old=>old.map(j=>updates.has(j.requestId)?{...j,...updates.get(j.requestId)!}:j));
-  },[aiGenJobs,logs,assets,sequence,sequenceId,studio?.pendingGapFills,generateForGap]);
+  },[aiGenJobs,logs,assets,sequence,sequenceId,studio?.pendingGapFills,generateForGap,takes?.store]);
   const undo=(redo=false)=>{
     if (editingVersion) {
       const prior=(redo?draftHistory.future:draftHistory.past).pop();
@@ -2155,7 +2192,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
     if(job.mode==='start-end'){
       if(job.status!=='ready')return;
       try{
-        const res=placeFramePair(sequence,job,asset,sequenceId??'main',tgt);
+        const res=placeFramePair(sequence,{...job,autoInsert:false},asset,sequenceId??'main',tgt);
         nextSeq=res.sequence;insertedId=res.insertedId;
       }catch(e){
         setEditNotice(e.message);
@@ -2170,6 +2207,16 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
       const res=insertClipAtPlayhead(sequence,asset,job.anchorTime,tgt);nextSeq=res.sequence;insertedId=res.insertedId;
     }
     if(commit(nextSeq)){
+      if(job.framePair && takes){
+        // A manual choice after Undo may differ from the automatic target.
+        // Keep the project receipt pointed at the instance just committed.
+        void takes.update(store=>{
+          const current=store.jobs.find(j=>j.requestId===requestId);
+          if(!current || !['ready','inserted'].includes(current.status))return store;
+          return {...store,jobs:store.jobs.map(j=>j===current
+            ? {...j,status:'inserted',insertedClipIds:[insertedId],held:undefined,errorMessage:undefined} : j)};
+        });
+      }
       select(insertedId);setSelectedGapId(null);
       setEditNotice(`Inserted generated clip on ${tgt} at ${timelineTimecode(job.anchorTime,sequence.fps)}`);
       setAiGenJobs(old=>old.map(j=>j.requestId===requestId?{...j,status:'inserted',insertedId,targetTrack:tgt,error:undefined}:j));
@@ -2181,11 +2228,18 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
     if(job.framePair)job={...job,framePair:{...job.framePair,sequenceId:sequenceId??'main'}};
     setAiGenJobs(old=>[job,...old]);
     try{
+      if(job.framePair && takes && isShootingTarget(job.targetTrack)){
+        const submitted=createFramePairTake(job,projectId);
+        await takes.update(old=>({...old,snapshots:[submitted.snapshot,...old.snapshots],jobs:[submitted.job,...old.jobs]}),true);
+      }
       if(generateForGap&&job.autoInsert&&job.mode==='fill-gap'&&job.targetTrack==='V1'){
         await generateForGap(gapTarget(sequence,sequenceId??'main',job.requestId,job.gapStart,job.gapEnd),genPrompt,params);
       }else await onGenerate(genPrompt,undefined,undefined,params);
     }
-    catch(e:any){setAiGenJobs(old=>old.map(j=>j.requestId===job.requestId?{...j,status:'failed',error:e?.message||'Generation failed'}:j));}
+    catch(e:any){
+      if(job.framePair&&takes)void takes.update(s=>failSubmission(s,job.requestId,e.message||'Generation failed'));
+      setAiGenJobs(old=>old.map(j=>j.requestId===job.requestId?{...j,status:'failed',error:e?.message||'Generation failed'}:j));
+    }
   };
   const updateSequenceSceneRules=(nextRules:NonNullable<NonNullable<ShootingPlan['directorState']>['sceneRules']>)=>{
     savePlan({...plan,directorState:{...(plan.directorState||{}),sceneRules:nextRules}});
@@ -2226,6 +2280,13 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
       onInsertGapJob:handleInsertAiGenJob,
       onDismissGapJob:id=>setAiGenJobs(old=>old.filter(j=>j.requestId!==id)),
     }});
+  const revealTake=(id:string)=>{
+    switchMode(false);
+    setSelectedIds([id]);
+    seek(editSpan(sequence,id).lo/sequence.fps,true);
+    requestAnimationFrame(()=>timelineCanvas.current?.querySelector('[data-clip-id="'+CSS.escape(id)+'"]')
+      ?.scrollIntoView({block:'nearest',inline:'nearest'}));
+  };
   const firstShooting=useRef(true);
   const switchMode=(next:boolean)=>{
     setSessionPanel(undefined);
@@ -2794,7 +2855,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
     setLibraryPreview(null);setPreviewMode('timeline');setCanvasEditMode(false);
     setSessionPanel(undefined);setRightPanelMode('inspector');setExpanded(false);setMixOpen(!showMixer);
   };
-  const toggleTrackState = (trackKey: string, key: 'muted' | 'solo' | 'locked') => {
+  const toggleTrackState = (trackKey: string, key: 'hidden' | 'muted' | 'solo' | 'locked') => {
     const current = sequence.trackStates?.[trackKey] || {};
     const nextState = { ...current, [key]: !current[key] };
     commit({ ...sequence, trackStates: { ...(sequence.trackStates || {}), [trackKey]: nextState } },true);
@@ -4976,7 +5037,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
         locked={stackLocked} close={()=>setExpanded(false)} change={changeStack}/>:shooting?<ShotContext.Provider
           key={opened?.draft.id??'live'} value={{studio,onProduction,source:sourceTake,session:opened?.session?{...opened.session,bundle:liveShotBundle(sequence,opened.session)}:undefined,version:opened?.persistent?opened.draft:undefined,
             keepPrompt:text=>{try{if(opened.session.takeId)return commit(keepImportedPrompt(sequence,opened.session,text),true);runSession({op:'prompt.save',clipId:opened.session.clipId,text});return true}catch(e){setEditNotice(e.message);return false}},
-            open:openBundle,savePlan,place:s=>placeReady(s.snapshotId),close:()=>opened?.session?.guideDeliveryId?onProduction?.(opened.session.clipId):opened?.session?showSession('bundle'):setOpened(undefined)}}>{refs.inspector}</ShotContext.Provider>:inspectorOpen&&(rightPanelMode==='ai-gen'?<TimelineGeneratePanel key={panelKey} panelPrompt={panelPrompt} consumePrompt={()=>setPanelPrompt(undefined)} savePrompt={saveFramePrompt}
+            open:openBundle,savePlan,reveal:revealTake,place:(s,newTrack)=>placeReady(s.snapshotId,newTrack),close:()=>opened?.session?.guideDeliveryId?onProduction?.(opened.session.clipId):opened?.session?showSession('bundle'):setOpened(undefined)}}>{refs.inspector}</ShotContext.Provider>:inspectorOpen&&(rightPanelMode==='ai-gen'?<TimelineGeneratePanel key={panelKey} panelPrompt={panelPrompt} consumePrompt={()=>setPanelPrompt(undefined)} savePrompt={saveFramePrompt}
             selectedClipId={selected?.id} studio={studio} sequenceId={sequenceId??'main'} liveScales={liveScales} onContinuity={()=>showSession('continuity')} projectId={projectId} assets={assets} sequence={sequence} playhead={playhead} selectedGap={selectedGap} onClearGap={()=>setSelectedGapId(null)} jobs={aiGenJobs} canGenerate={Boolean(onGenerate)} onSeek={t=>{player.current?.pause();seek(t,true);}} onDismissJob={id=>setAiGenJobs(old=>old.filter(j=>j.requestId!==id))} onInsertJob={handleInsertAiGenJob} onSubmitJob={handleSubmitAiGenJob} sceneRules={plan.directorState?.sceneRules} onChangeSceneRules={updateSequenceSceneRules} onSwitchToInspector={()=>setRightPanelMode('inspector')} onClose={()=>setRightPanelMode('inspector')}/>:(adjustmentInspector||titleInspector||inspector||
           <div data-testid="empty-inspector" className="flex h-full min-h-0 flex-col rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3">
             <div className="flex items-center justify-between text-sm font-semibold text-neutral-200">
@@ -5078,8 +5139,8 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
               <span className="w-8 text-right font-mono text-[10px] text-violet-200">{Math.round(valueAt(selected,'volume',keyTime(selected))*100)}%</span>
             </label>}
           </div>}
-        <button type="button" className={timelineTool} disabled={overlayTracks>=4} aria-label={ui('Add video track')}
-          title={overlayTracks>=4?ui('V1–V5 in use'):ui('Add V')+(overlayTracks+2)+' ' + ui('above the current video tracks')}
+        <button type="button" className={timelineTool} disabled={overlayTracks>=maxOverlayTracks} aria-label={ui('Add video track')}
+          title={overlayTracks>=maxOverlayTracks?ui('Video track limit reached'):ui('Add V')+(overlayTracks+2)+' ' + ui('above the current video tracks')}
           onClick={()=>{if(commit({...sequence,overlayTrackCount:overlayTracks+1},true)){
             setEditNotice('Added V'+(overlayTracks+2));
             requestAnimationFrame(()=>timelineCanvas.current?.querySelector('[data-video-track-key="V'+(overlayTracks+2)+'"]')?.scrollIntoView({block:'nearest',inline:'nearest'}));
@@ -5224,7 +5285,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
             <button type="button" aria-label={ui('Add adjustment layer')} onClick={()=>addAdjustmentAt(playhead)} className="rounded bg-neutral-800 px-1.5 py-0.5 text-[10px] text-teal-200 hover:bg-neutral-700">+</button>
           </div>}
           <div className="flex h-7 items-center gap-1 border-b border-neutral-800 bg-neutral-900/95 px-1.5">
-            {overlayTracks<4&&<button type="button" data-testid="add-video-track-above" aria-label={ui('Add video track above')} title={ui('Add new video track above V1')} onClick={()=>commit({...sequence,overlayTrackCount:Math.min(4,overlayTracks+1)},true)} className="inline-flex flex-1 items-center justify-center gap-0.5 rounded border border-indigo-500/40 bg-indigo-500/10 px-1 py-0.5 text-[9px] font-medium text-indigo-200 hover:bg-indigo-500/20"><Plus size={9}/>{ui('Above')}</button>}
+            {overlayTracks<maxOverlayTracks&&<button type="button" data-testid="add-video-track-above" aria-label={ui('Add video track above')} title={ui('Add new video track above V1')} onClick={()=>commit({...sequence,overlayTrackCount:Math.min(4,overlayTracks+1)},true)} className="inline-flex flex-1 items-center justify-center gap-0.5 rounded border border-indigo-500/40 bg-indigo-500/10 px-1 py-0.5 text-[9px] font-medium text-indigo-200 hover:bg-indigo-500/20"><Plus size={9}/>{ui('Above')}</button>}
             {underlayTracks<2&&<button type="button" data-testid="add-video-track-below" aria-label={ui('Add video track below')} title={ui('Add new video track below V1')} onClick={()=>commit({...sequence,underlayTrackCount:Math.min(2,underlayTracks+1)},true)} className="inline-flex flex-1 items-center justify-center gap-0.5 rounded border border-emerald-500/40 bg-emerald-500/10 px-1 py-0.5 text-[9px] font-medium text-emerald-200 hover:bg-emerald-500/20"><Plus size={9}/>{ui('Below')}</button>}
           </div>
           {Array.from({length:overlayTracks},(_,i)=>laneHeader(videoTrackKey(overlayTracks-i-1)))}
@@ -5413,7 +5474,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
                     const widthPx=Math.max(1,span*zoom-2);
                     const isSelectedOv=draggingOv||selected?.id===ov.id||activeSelectedSet.has(ov.id);
                     return <React.Fragment key={ov.id}>
-                      <button data-testid="timeline-overlay-clip" data-clip-id={ov.id}
+                      <button data-testid="timeline-overlay-clip" data-clip-id={ov.id} data-track-hidden={!!sequence.trackStates?.[trackKey]?.hidden}
                         data-motion-version={ov.motionSource?.revision}
                         title={ov.motionSource?ui('Double-click to edit Motion'):undefined}
                         onDoubleClick={ov.motionSource?e=>{e.stopPropagation();openMotion(undefined,ov.id);}:undefined}
@@ -5551,7 +5612,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
                           onClick={e=>{e.stopPropagation();openReview({id:clip.id,side:'In'});}}
                           style={{left:displayOffset*zoom+transitionInDuration*zoom/2+24}}
                           className="absolute bottom-1 z-[18] inline-flex h-6 items-center gap-1 rounded-md border border-teal-500/60 bg-neutral-950/90 px-2 text-[10px] font-semibold text-teal-100 hover:bg-teal-900"><PanelLeft size={12}/>A/B</button>}
-                      <button data-testid="timeline-clip" data-clip-id={clip.id} aria-pressed={activeSelectedSet.has(clip.id)}
+                      <button data-testid="timeline-clip" data-clip-id={clip.id} data-track-hidden={!!sequence.trackStates?.V1?.hidden} aria-pressed={activeSelectedSet.has(clip.id)}
                         onDragOver={event=>event.preventDefault()}
                         onDrop={event=>drop(event,clip.id)}
                         onContextMenu={e=>{e.preventDefault();if(!activeSelectedSet.has(clip.id))select(clip.id);setContextMenu({x:Math.max(8,Math.min(e.clientX,window.innerWidth-250)),y:Math.max(8,Math.min(e.clientY,window.innerHeight-420))});}}

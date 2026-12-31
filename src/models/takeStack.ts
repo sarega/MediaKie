@@ -1,11 +1,12 @@
 import {fpsExact} from './timebase';
 import {audioSlice,automationSlice} from './automation';
 import type { ProductionAsset, ProductionSequence, SequenceClip } from './assets';
-import type {ShootingTarget} from './shooting';
-import { isTrackAudible, overlayTrackIndex, videoTrackKey, clipDuration, clipSpeed, clipTransformAt, sequenceLayout, upsertTransformKeyframe } from './sequence';
+import {isPictureTrack, isShootingTarget, maxPrimaryClips, maxOverlayClips, maxVideoTracks, type ShootingTarget} from './videoTracks';
+import { projectTrackVisibility, isTrackVisible, overlayTrackCountFor, overlayTrackIndex, videoTrackKey, clipDuration, clipSpeed, clipTransformAt, sequenceLayout, upsertTransformKeyframe } from './sequence';
 import {projectSession} from './sessionPlayback';
 import {cameraWindow,editedSound,soundTiming,type SoundSlot} from './audioEdit';
 import { createLocalId } from '../lib/localId';
+import {projectDimensions} from './projectFormat';
 import type { ShootingTakeStore, TakeSnapshot } from './shootingTakes';
 
 export interface Segment {
@@ -208,7 +209,7 @@ export function cameraParts(c:SequenceClip,offset:number,window?:SoundSlot){
 }
 export function compSequence(input: ProductionSequence, monitor:'final'|'radio'='final'): ProductionSequence {
   const windows=editedSound(input);
-  let q = projectSession(input,monitor,windows);
+  let q = projectTrackVisibility(projectSession(input,monitor,windows));
   // Explicit audio choices resolve independently of the active picture Comp.
   if(windows.size||q.clips.some(c=>c.cameraAudio)||q.overlays?.some(c=>c.cameraAudio)){
     const audio=q.audio.slice();
@@ -259,9 +260,45 @@ export function occupied(q: ProductionSequence, target: string, start: number, e
 export function takePlacement(q: ProductionSequence, target: ShootingTarget, range: [number,number], fps: number = q.fps) {
   const [first, last] = range.map(f => Math.round(f / fps * q.fps));
   const offset = first / q.fps, end = last / q.fps;
-  const available = !q.trackStates?.[target]?.locked && isTrackAudible(target, q.trackStates) &&
+  const available = !q.trackStates?.[target]?.locked && isTrackVisible(target, q.trackStates) &&
     !occupied(q, target, offset, end);
   return {offset, target, available, duration:(last-first)/q.fps};
+}
+
+// Resolve against the edit at completion, not a snapshot of the entire timeline.
+// The requested span and the actual clip must both fit. A higher visible layer
+// covering this time would hide a lower take even if its target were empty.
+export function videoDestination(
+  q:ProductionSequence, target:ShootingTarget, offset:number, span:number, newTrack=false,
+):ShootingTarget | undefined {
+  if (!isShootingTarget(target) || !(span>0) || !Number.isFinite(offset) || offset<0) return;
+  const end=offset+span;
+  let lowest=newTrack ? overlayTrackCountFor(q)+2 : Number(target.slice(1));
+  for(const c of q.overlays??[]){
+    const track=overlayTrackIndex(c);
+    if(track<0 || c.offset>=end-1e-6 || c.offset+clipDuration(c,q.fps)<=offset+1e-6)continue;
+    if(!c.disabled && isTrackVisible(videoTrackKey(track),q.trackStates)) lowest=Math.max(lowest,track+3);
+  }
+  for(let n=lowest;n<=maxVideoTracks;n++){
+    if(n===1 && q.clips.length>=maxPrimaryClips)continue;
+    if(n>1 && (q.overlays?.length??0)>=maxOverlayClips)break;
+    const key:ShootingTarget=`V${n}`;
+    if(!q.trackStates?.[key]?.locked && isTrackVisible(key,q.trackStates) && !occupied(q,key,offset,end))return key;
+  }
+}
+
+// A V1 insertion can still be refused if it would change a transition.
+// Retry on an upper layer, without splitting or moving the surrounding edit.
+export function insertFinalVideo(q:ProductionSequence, target:ShootingTarget, clip:SequenceClip, requested=0, newTrack=false) {
+  const offset=clip.offset??0;
+  const span=Math.max(clipDuration(clip,q.fps),requested);
+  let destination=videoDestination(q,target,offset,span,newTrack);
+  let sequence=destination ? placeFreeVideo(q,destination,clip,span) : q;
+  if(sequence===q && destination==='V1'){
+    destination=videoDestination(q,'V2',offset,span);
+    if(destination)sequence=placeFreeVideo(q,destination,clip,span);
+  }
+  return {sequence, destination:sequence===q?undefined:destination};
 }
 
 // A reopened shot can already have a generated take, including a clip
@@ -297,11 +334,11 @@ export function usesTake(clip: SequenceClip, takeId: string) {
 export function placeFreeVideo(q: ProductionSequence, target: string, clip: SequenceClip, requested = 0): ProductionSequence {
   const offset = clip.offset ?? 0;
   const duration = clipDuration(clip, q.fps);
-  if (!/^(V[1-5]|B[12])$/.test(target) || q.trackStates?.[target]?.locked ||
+  if (!isPictureTrack(target) || q.trackStates?.[target]?.locked || !isTrackVisible(target,q.trackStates) ||
     !Number.isFinite(offset) || offset < 0 || !(clip.end > clip.start) || !(duration > 0) ||
     occupied(q, target, offset, offset + Math.max(duration, requested))) return q;
   if (target !== 'V1') {
-    const track = target[0] === 'V' ? Number(target[1]) - 2 : -Number(target[1]);
+    const track = target[0] === 'V' ? Number(target.slice(1)) - 2 : -Number(target.slice(1));
     return {
       ...q,
       overlays: [...(q.overlays ?? []), { ...clip, offset, track, opacity: 1 }],
@@ -381,7 +418,7 @@ export function linkTakeClips(
     if (!added(clip)) return clip;
     const source = bindings.get(clip.assetId);
     const asset = assets.find((a) => a.id === clip.assetId);
-    if (!source?.bundle || asset?.kind !== 'video' || !asset.metadata.duration) return clip;
+    if ((!source?.bundle && !source?.framePair) || asset?.kind !== 'video' || !asset.metadata.duration) return clip;
     return { ...clip, takeStack: firstStack(source, asset, next.fps) };
   };
   return { ...next, clips: next.clips.map(link), overlays: next.overlays?.map(link) };
@@ -392,51 +429,57 @@ export function placeTakes(
   assets: ProductionAsset[],
   seqId: string,
   manual?: string,
+  newTrack = false,
+  projectId?:string,
 ) {
   let next = q;
-  if (!manual && !store.jobs.some((j) => j.status === 'ready' && j.outputAssetIds.length))
+  if (!manual && !store.jobs.some(j => j.status === 'ready' && j.outputAssetIds.length && !j.held))
     return { sequence: q, store };
   const jobs = store.jobs.slice();
-  const jobIndices = new Map(jobs.map((j, i) => [j.snapshotId, i]));
-  const key = placementKey(q);
+  const indices = new Map(jobs.map((j, i) => [j.snapshotId, i]));
   for (const snapshot of [...store.snapshots].reverse()) {
-    const i = jobIndices.get(snapshot.snapshotId) ?? -1,
-      job = jobs[i];
-    if (!job || snapshot.sequenceId !== seqId || snapshot.target === 'Storyboard' || snapshot.guideDeliveryId) continue;
-    if (job.status !== 'ready' && !(manual === snapshot.snapshotId && job.status === 'inserted')) continue;
-    const id = snapshot.shotId ?? snapshot.snapshotId;
-    const existing = [...next.clips, ...(next.overlays ?? [])].filter((c) => c.takeStack?.shotId === id);
-    const asset = assets.find((a) => a.id === job.outputAssetIds[0]);
+    const i = indices.get(snapshot.snapshotId) ?? -1, job = jobs[i];
+    if (!job || (projectId && snapshot.projectId!==projectId) || snapshot.sequenceId !== seqId || snapshot.target === 'Storyboard' || snapshot.guideDeliveryId) continue;
+    if (manual ? manual !== snapshot.snapshotId || !['ready','inserted'].includes(job.status)
+               : job.status !== 'ready' || job.held || !snapshot.autoPlace) continue;
+    const asset = assets.find(a => a.id === job.outputAssetIds[0]);
     const seconds = Number(asset?.metadata.duration);
-    if (!asset || asset.kind !== 'video' || !(seconds > 0)) continue;
-    if (manual && manual !== snapshot.snapshotId) continue;
+    if (!asset || asset.kind !== 'video' || !Number.isFinite(seconds) || !(seconds>0)) continue;
+    const frame=snapshot.framePair;
+    if(frame && (frame.sequenceId!==seqId||frame.fps!==q.fps||frame.ratio!==q.ratio||
+        (frame.frameSize!==undefined && frame.frameSize!==JSON.stringify(projectDimensions(q))))){
+      jobs[i]={...job,held:true,errorMessage:'Sequence format changed. Review the frame pair before placing this result.'};
+      continue;
+    }
+    const clips = [...next.clips, ...(next.overlays ?? [])];
+    // A shot can have many takes. Only the requested take in a live comp
+    // (or the same manually imported output) proves this job was placed.
+    const existing = clips.filter(c => c.takeStack ? usesTake(c,snapshot.snapshotId) : c.assetId === asset.id);
     if (existing.length) {
-      jobs[i] = { ...job, held: undefined, status: 'inserted', insertedClipIds: existing.map((c) => c.id) };
+      jobs[i] = { ...job, held: undefined, status: 'inserted', insertedClipIds: existing.map(c => c.id) };
       continue;
     }
-    if (!Number.isFinite(seconds) || Math.round(seconds * q.fps) < 1 ||
-        (!manual && (!snapshot.autoPlace || snapshot.placement !== key || job.held))) {
-      if (!job.held) jobs[i] = { ...job, held: true };
+    // Use Take explicitly switches an existing comp. The separate + Track
+    // action and every automatic delivery always preserve the other takes.
+    if (manual && !newTrack && clips.some(c => c.takeStack?.shotId === (snapshot.shotId ?? snapshot.snapshotId))) continue;
+    const {offset, duration} = takePlacement(next, snapshot.target, snapshot.requestRange, snapshot.fps);
+    if (Math.round(seconds * q.fps) < 1 || !(duration>0)) {
+      jobs[i] = { ...job, held:true };
       continue;
     }
-    const {offset, target, duration, available} = takePlacement(next, snapshot.target, snapshot.requestRange, snapshot.fps);
     const clip: SequenceClip = {
-      id: createLocalId(),
-      assetId: asset.id,
-      start: 0,
+      id: createLocalId(), assetId: asset.id, start: 0,
       // Wan can return a few extra frames. Trim the timeline instance only.
       end: snapshot.manifest.some(m => m.kind === 'video' && m.status === 'included')
         ? Math.min(seconds, duration) : seconds,
-      offset,
-      volume: 1,
-      takeStack: firstStack(snapshot, asset, q.fps),
+      offset, volume: 1, takeStack: firstStack(snapshot, asset, q.fps),
     };
-    const placed = available ? placeFreeVideo(next, target, clip, duration) : next;
-    if (placed === next) {
+    const placed = insertFinalVideo(next, snapshot.target, clip, duration, manual ? newTrack : snapshot.newTrack);
+    if (!placed.destination) {
       if (!job.held) jobs[i] = { ...job, held: true };
       continue;
     }
-    next = placed;
+    next = placed.sequence;
     jobs[i] = { ...job, held: undefined, status: 'inserted', insertedClipIds: [clip.id] };
   }
   return { sequence: next, store: jobs.some((j, i) => j !== store.jobs[i]) ? { ...store, jobs } : store };

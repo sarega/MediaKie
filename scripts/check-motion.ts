@@ -88,8 +88,10 @@ for(const fps of SUPPORTED_FPS){
 assert.deepEqual(q,state);
 const occupied:SequenceOverlay={...base,id:'old',offset:0,track:0};
 const others={...q,overlays:[occupied],trackStates:{V3:{locked:true},V4:{muted:true}}};
-assert.equal(resolveMotion(others,target,[cue]).track,3);
-assert.throws(()=>resolveMotion({...others,trackStates:{...others.trackStates,V5:{locked:true}}},target,[cue]));
+assert.equal(resolveMotion(others,target,[cue]).track,2,'Muted audio permits picture');
+const invisible={...others,trackStates:{...others.trackStates,V4:{hidden:true}}};
+assert.equal(resolveMotion(invisible,target,[cue]).track,3,'A hidden layer cannot display Motion');
+assert.throws(()=>resolveMotion({...invisible,trackStates:{...invisible.trackStates,V5:{locked:true}}},target,[cue]));
 assert.equal(resolveMotion({...q,overlays:[{...occupied,end:2}]},target,[cue]).track,0,'adjacent is free');
 assert.throws(()=>resolveMotion(q,{...target,offsetFrame:97},[cue]));
 assert.throws(()=>resolveMotion(q,{...target,clipId:'missing'},[cue]));

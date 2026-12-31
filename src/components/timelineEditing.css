@@ -19,6 +19,8 @@
   color:var(--studio-ink);background:var(--studio-selected);border-color:var(--studio-selected-line)
 }
 .ed-lane-heading button[aria-pressed=true] {color:white;background:#7151c2;border-color:transparent}
+.ed-lane-heading [data-track-toggle=hidden][aria-pressed=true] {background:#614f8f}
+[data-track-hidden=true] {filter:saturate(.28);opacity:.64}
 .ed-lane-heading [data-track-toggle=muted][aria-pressed=true] {background:#b23d56}
 .ed-lane-heading [data-track-toggle=solo][aria-pressed=true] {background:#926107}
 .ed-lane-heading[data-compact=true] {gap:0}

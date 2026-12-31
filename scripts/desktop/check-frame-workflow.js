@@ -63,12 +63,23 @@
     window.fetch = async (url, init) => {
       const p = String(url);
       if (/^https?:/.test(p) && new URL(p).origin !== location.origin) throw Error('Unexpected external request');
-      if (p === '/api/upload-temp') {
-        const text = JSON.parse(init.body).dataUrl;
+      const binaryFrame = /^\/api\/uploads\/(wan3|happywan|pixverse7)\/image$/.test(p);
+      if (binaryFrame || p === '/api/upload-temp') {
+        // Wan sends the PNG bytes directly. Keep the same byte comparison
+        // with the captured frame as for the base64 upload path.
+        const text = binaryFrame ? await new Promise((resolve,reject) => {
+          const file=init?.body;
+          if (!(file instanceof Blob) || !file.size || !file.type.startsWith('image/')) throw Error('Image file required');
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(file);
+        }) : JSON.parse(init.body).dataUrl;
         if (!text.startsWith('data:image/')) throw Error('Image required');
         urls.push(text);
         return Response.json({ url: 'https://mock.invalid/' + urls.length + '.png' });
       }
+      if (p.startsWith('/api/uploads/')) throw Error('Unexpected upload in frame test');
       if (p === '/api/generation/estimate') return Response.json({ provider: 'kie' });
       if (p === '/api/generation/jobs' && init?.method === 'POST') {
         const job = JSON.parse(init.body);

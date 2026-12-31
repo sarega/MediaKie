@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {ProductionSequence} from '../src/models/assets';
 import {clipDuration,overlayTrackIndex,sequenceLayout,timelineTotalDuration} from '../src/models/sequence';
+import {transparentPicture} from '../src/models/sequence';
 import {previewRecipe,sequencePreviewProtocol} from '../src/models/sequencePreview';
 import {fpsFfmpegString,fpsRational} from '../src/models/timebase';
 import type {createPreviewClipCache} from './preview-cache';
@@ -170,7 +171,7 @@ export async function renderPreviewRanges(o:Options){
       filters.push(`color=black:s=${width}x${height}:r=${fpsStr}:d=${frames/fps}[black]`);
       base='black';
       overlays.forEach((v,j)=>{if(overlayTrackIndex(v)<0)layer(o.overlayFiles[j],v.offset,clipDuration(v,fps),v.fadeIn,v.fadeOut,v.visualKeys?.opacity?.length?1:v.opacity);});
-      const visible=layout.filter(l=>!l.clip.disabled&&l.offset*fps<stop&&(l.offset+l.duration)*fps>start)
+      const visible=layout.filter(l=>!l.clip.disabled&&!transparentPicture(l.clip)&&l.offset*fps<stop&&(l.offset+l.duration)*fps>start)
         .map(l=>`between(n,${Math.round(l.offset*fps)-start},${Math.round((l.offset+l.duration)*fps)-start-1})`);
       filters.push(`[${base}][v1]overlay=eof_action=pass:enable='${visible.join('+')||'0'}'[main]`);
       base='main';

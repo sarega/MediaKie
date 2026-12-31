@@ -1,3 +1,4 @@
+import {isShootingTarget, type ShootingTarget} from './videoTracks';
 import type { ProductionAsset } from './assets';
 import { validSceneRules, type SceneRules } from './sceneRules';
 
@@ -55,11 +56,7 @@ export interface ReferenceTrack {
   locked: boolean;
   regions: ReferenceRegion[];
 }
-export const shootingTargets = ['V1', 'V2', 'V3', 'V4', 'V5'] as const;
-export type ShootingTarget = (typeof shootingTargets)[number];
-export function isShootingTarget(target: unknown): target is ShootingTarget {
-  return shootingTargets.some(key => key === target);
-}
+export {isShootingTarget, shootingTargets, type ShootingTarget} from './videoTracks';
 export interface ShootingDirectorState {
   firstFrameAssetId?:string;
   lastFrameAssetId?:string;
@@ -71,6 +68,7 @@ export interface ShootingDirectorState {
   spanSec?: number;
   fineSpan?: boolean;
   target?: ShootingTarget;
+  newVideoTrack?:boolean;
   directionText?: string;
   promptOverride?: string | null;
   cinemaOverride?: Settings;
@@ -111,6 +109,7 @@ const validDirectorState = (d: ShootingDirectorState): boolean => {
   if (d.resolution !== undefined && (typeof d.resolution !== 'string' || d.resolution.length > 40)) return false;
   if (d.spanSec !== undefined && (typeof d.spanSec !== 'number' || !Number.isFinite(d.spanSec) || d.spanSec <= 0 || d.spanSec > 300)) return false;
   if (d.fineSpan !== undefined && typeof d.fineSpan !== 'boolean') return false;
+  if (d.newVideoTrack!==undefined && typeof d.newVideoTrack!=='boolean')return false;
   if (d.target !== undefined && !isShootingTarget(d.target)) return false;
   if (d.directionText !== undefined && (typeof d.directionText !== 'string' || d.directionText.length > 20000)) return false;
   if (d.promptOverride !== undefined && d.promptOverride !== null && (typeof d.promptOverride !== 'string' || d.promptOverride.length > 20000)) return false;

@@ -10,7 +10,6 @@ export type TrackRow = {
   fixed:boolean;
   assigned:boolean;
   pending:boolean;
-  outsideEditor?:boolean;
 };
 const audioKey=(a:SequenceAudio)=>'A'+(audioTrackIndex(a)+1);
 const overlayKey=(o:SequenceOverlay)=>videoTrackKey(overlayTrackIndex(o));
@@ -40,17 +39,7 @@ export function timelineTracks(q:ProductionSequence,pending:ReadonlySet<string>=
     }
   }
   for(const c of q.clips)add('V1',c);
-  for(const c of q.overlays??[]){
-    const id=overlayKey(c);
-    add(id,c);
-    // Older projects can carry layers outside the visible V2–V5 range.
-    // Never merge or discard such a layer through its clamped display row.
-    if((c.track??0)>3){
-      const last=rows.get(id)!;
-      last.outsideEditor=true;
-      last.fixed=true;
-    }
-  }
+  for(const c of q.overlays??[])add(overlayKey(c),c);
   for(const a of q.audio)add(audioKey(a),a);
 
   const adjacent=(key:string,direction:'up'|'down')=>{
@@ -66,7 +55,7 @@ export function timelineTracks(q:ProductionSequence,pending:ReadonlySet<string>=
     const r=rows.get(key)!;
     if(key==='V1'||r.fixed||r.pending)break;
     const s=r.state;
-    if(!r.clips.length&&!r.assigned&&!s.label&&!s.department&&!s.muted&&!s.solo&&
+    if(!r.clips.length&&!r.assigned&&!s.label&&!s.department&&!s.hidden&&!s.muted&&!s.solo&&
       (s.fader??1)===1&&!s.pan)empty.push(key);
   }
   function reason(key:string,action:TrackAction){
@@ -83,7 +72,6 @@ export function timelineTracks(q:ProductionSequence,pending:ReadonlySet<string>=
       const r=id&&rows.get(id);
       if(!r)return 'Track boundary.';
       if(r.pending)return 'A take is pending on this track.';
-      if(r.outsideEditor)return 'This project has layers above V5.';
       if(r.fixed)return 'Unlock the affected tracks and clips first.';
     }
     if(action==='clear'&&!row.clips.length)return 'Track is empty.';

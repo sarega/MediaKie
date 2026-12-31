@@ -100,7 +100,7 @@ export function resolveMotion(q:ProductionSequence,target:MotionTarget,cues:Moti
   const start=at.offsetFrame,end=start+frames;
   const track=[0,1,2,3].find(index=>{
     const state=q.trackStates?.[videoTrackKey(index)];
-    return !state?.locked&&!state?.muted&&!(q.overlays??[]).some(o=>overlayTrackIndex(o)===index&&
+    return !state?.locked&&!state?.hidden&&!(q.overlays??[]).some(o=>overlayTrackIndex(o)===index&&
       Math.round(o.offset*fps)<end&&Math.round((o.offset+clipDuration(o,fps))*fps)>start);
   });
   if(track===undefined||(q.overlays?.length??0)>=500)throw Error('Free an unlocked overlay track for Motion.');

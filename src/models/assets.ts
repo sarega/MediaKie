@@ -70,7 +70,7 @@ export interface AudioJoin {from:string;frames:number;curve:CrossCurve}
 export interface AudioEdges {head:number;tail:number;headPeer?:string;tailPeer?:string}
 export interface MixRamp {at:number;count:number;out:boolean;curve:CrossCurve}
 export type AudioRoute='Dialogue'|'SFX'|'Ambience'|'Music';
-export interface TrackState {fader?:number;pan?:number;department?:AudioRoute;muted?: boolean; solo?: boolean; locked?: boolean; label?: string;}
+export interface TrackState {hidden?:boolean;fader?:number;pan?:number;department?:AudioRoute;muted?: boolean; solo?: boolean; locked?: boolean; label?: string;}
 export const CLIP_TRANSITIONS = ['none', 'crossfade', 'fadeblack', 'fadewhite', 'wipeleft', 'slideleft', 'slideright', 'zoomblur'] as const;
 export type ClipTransitionType = typeof CLIP_TRANSITIONS[number];
 export interface ClipTransition {type: Exclude<ClipTransitionType, 'none'>; duration: number;}

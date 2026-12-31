@@ -1,3 +1,4 @@
+import {shootingTargets} from './videoTracks';
 import type {AudioEdges,AudioRoute,CrossCurve,MixRamp,ProductionAsset,ProductionSequence as Sequence,SequenceAudio,SequenceClip,TrackState} from './assets';
 import {audioSlice} from './automation';
 import {clipSpeed,isTrackLocked,sequenceLayout,overlayTrackIndex,videoTrackKey,audioTrackIndex} from './sequence';
@@ -191,7 +192,8 @@ export function cutWarning(a:SoundSlot,b:SoundSlot,curve:CrossCurve){
 }
 
 // Order matches the fixed-size, allocation-free strip buffers in timeline-mixer.m.
-export const meterTracks=['V1','V2','V3','V4','V5','V6','V7','V8','V9','B1','B2',...Array.from({length:16},(_,i)=>'A'+(i+1))];
+// Preserve existing meter slots for V1–9, B1–2 and A1–16.
+export const meterTracks=[...shootingTargets.slice(0,9),'B1','B2',...Array.from({length:16},(_,i)=>'A'+(i+1)),...shootingTargets.slice(9)];
 export type StripReading={peak:number|null;lufs:number|null};
 export type MixReading={from:number;to:number;ducked:boolean;strips:Record<string,StripReading>};
 export type LiveMeters={strips:number[];master:number[];stamp:number};

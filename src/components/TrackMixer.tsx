@@ -1,3 +1,4 @@
+import {Volume2,VolumeX} from 'lucide-react';
 import {ui} from '../i18n';
 import React,{useEffect,useRef,useState} from 'react';
 import type {ProductionSequence as Sequence,TrackState} from '../models/assets';
@@ -166,7 +167,7 @@ export function TrackMixer({project,revision,sequence:q,playback,range,realtime,
               <option value="">{ui('Auto ·')} {ui(implicit)}</option>
               {routes.map(role=><option key={role} value={role}>{ui(role)} · {role==='Dialogue'?'DX':role==='Music'?'MX':'FX'}</option>)}
             </select>:<span className="min-w-0 flex-1 truncate text-neutral-400" title={ui('Camera audio stays on DX. Bundle cues retain their roles.')}>{ui('Camera · DX')}</span>}
-            <button type="button" aria-pressed={!!state.muted} aria-label={ui('Mute') + ' '+key} className={btn+' aria-pressed:bg-red-800'} onClick={()=>toggle('muted')}>M</button>
+            <button type="button" aria-pressed={!!state.muted} aria-label={ui('Mute') + ' '+key} title={state.muted?ui('Unmute {0} audio',key):ui('Mute {0} audio',key)} className={btn+' aria-pressed:bg-red-800'} onClick={()=>toggle('muted')}>{state.muted?<VolumeX size={14}/>:<Volume2 size={14}/>}</button>
             <button type="button" aria-pressed={!!state.solo} aria-label={ui('Solo') + ' '+key} className={btn+' aria-pressed:bg-amber-700'} onClick={()=>toggle('solo')}>S</button>
           </div>
           {(['fader','pan'] as const).map(k=><StripControl key={k} track={key} label={k==='pan'?'Pan':'Fader'}

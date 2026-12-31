@@ -16,6 +16,7 @@ export const ShotContext = React.createContext<{
   version?: import('../models/shootingBundles').BundleVersion;
   open: (takeId: string, mode?: 'new' | 'restore' | 'independent', versionId?: string) => void;
   savePlan: (plan: import('../models/shooting').ShootingPlan) => void;
-  place: (snapshot: TakeSnapshot) => boolean;
+  reveal?: (clipId:string)=>void;
+  place: (snapshot: TakeSnapshot,newTrack?:boolean) => boolean;
   close: () => void;
 }>({ open: () => {}, savePlan: () => {}, place: () => false, close: () => {} });

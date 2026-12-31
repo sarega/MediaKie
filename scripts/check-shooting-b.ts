@@ -215,7 +215,7 @@ assert.equal(reconciled.actualCredits, 25);
 // Validate insertion checks sequence identity & track lock
 const dummySeq: ProductionSequence = { fps: 30, ratio: '16:9', resolution: '1080p', clips: [], audio: [], trackStates: { V1: { locked: true } } };
 assert.equal(validateTakeInsertion(snapshot, reconciled, 'other-seq', dummySeq).ok, false);
-assert.equal(validateTakeInsertion(snapshot, reconciled, 'seq-restaurant', dummySeq).ok, false);
+assert.equal(validateTakeInsertion(snapshot, reconciled, 'seq-restaurant', dummySeq).target, 'V2');
 assert.equal(validateTakeInsertion(snapshot, reconciled, 'seq-restaurant', { ...dummySeq, trackStates: {} }).ok, true);
 
 // Duplicate poll after insertion must NOT downgrade status or allow double-insert

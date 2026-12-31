@@ -339,7 +339,7 @@ async function run() {
   );
   get('shooting-generate-btn').click();
   await until(() => calls === 1, 'Mock take missing');
-  await until(() => host.innerText.includes('In stack'), 'Generated take did not join existing shot');
+  await until(() => host.innerText.includes('In Timeline · V2'), 'Generated take not placed on a new video layer');
   await click('Back to Bundle');
   await click('Save project');
   await until(() => data.studio.sequence.clips[0].bundle?.draft.media.some((m) => m.range), 'Draft not persisted');

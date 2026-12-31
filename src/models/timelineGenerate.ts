@@ -1,7 +1,8 @@
 import {generationRatioChoice,generationRatioParam} from './generationRatio';
 import {projectDimensions} from './projectFormat';
 import {gapFrameKeys} from './gapFrameBinding';
-import {compSequence, placeFreeVideo} from './takeStack';
+import {compSequence, insertFinalVideo, placeFreeVideo} from './takeStack';
+import {isShootingTarget} from './videoTracks';
 import {shotSequence} from './soundPlan';
 import { createLocalId } from '../lib/localId';
 import type { AIModel } from '../types';
@@ -31,6 +32,7 @@ export interface TimelineVideoRef {
 }
 
 export interface TimelineGenJob {
+  newTrack?:boolean;
   framePair?: { sequenceId: string; fps: number; ratio: string; frameSize?: string };
   adjacent?: import('./adjacentShot').AdjacentTarget;
   insertedId?: string;
@@ -636,17 +638,20 @@ export function placeFramePair(
   if (job.mode !== 'start-end' || !context || context.sequenceId !== sequenceId ||
     context.fps !== q.fps || context.ratio !== q.ratio || (context.frameSize!==undefined&&context.frameSize!==JSON.stringify(projectDimensions(q))))
     throw Error('Sequence, frame rate or aspect ratio changed. Review this result in the original sequence.');
-  if (q.trackStates?.[target]?.locked) throw Error(target + ' is locked. Choose a free track.');
+  if ((!job.autoInsert || !isShootingTarget(target)) && q.trackStates?.[target]?.locked) throw Error(target + ' is locked. Choose a free track.');
   const duration = asset.metadata.duration;
   if (asset.kind !== 'video' || !Number.isFinite(duration) || Math.round(duration * q.fps) < 1)
     throw Error('Video duration unavailable. Review the result in Library.');
   const insertedId = createLocalId();
-  const sequence = placeFreeVideo(q, target, {
+  const clip = {
     id: insertedId, assetId: asset.id, start: 0, end: duration, volume: 1,
     offset: Math.round(job.anchorTime * q.fps) / q.fps,
-  }, job.durationHint);
-  if (sequence === q) throw Error(target + ' needs a free range at the pinned time. Choose another track.');
-  return { sequence, insertedId };
+  };
+  const placed = job.autoInsert && isShootingTarget(target)
+    ? insertFinalVideo(q,target,clip,job.durationHint,job.newTrack)
+    : {sequence:placeFreeVideo(q,target,clip,job.durationHint),destination:target};
+  if (placed.sequence === q) throw Error(target + ' needs a free range at the pinned time. Choose another track.');
+  return { sequence:placed.sequence, insertedId, target:placed.destination };
 }
 
 export function createTimelineGenJob(

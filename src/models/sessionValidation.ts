@@ -1,3 +1,4 @@
+import {isPictureTrack} from './videoTracks';
 import {validAudioKeys} from './automation';
 import { validPlan } from './shooting';
 import { SUPPORTED_FPS } from './timebase';
@@ -167,7 +168,7 @@ export function validSession(
         id(p.clipId) &&
         (p.embedded===undefined||p.embedded===true&&!!p.ownerTrack&&media.get(a.assetId)?.kind==='video') &&
         departments.includes(p.department) &&
-        (p.ownerTrack === undefined || /^V[1-9]$|^B[12]$/.test(p.ownerTrack))
+        (p.ownerTrack === undefined || isPictureTrack(p.ownerTrack))
       );
     }
     if (a.cue === undefined) return true;

@@ -2,11 +2,12 @@ import {geometryRecipe} from './geometry';
 import type {ProductionStudio,SequenceClip} from './assets';
 import {audioTrackKey} from './sessionPlayback';
 import {hasClipColor,normalizeClipColor} from './colorPresets';
-import {audioTrackIndex,isTrackAudible,overlayTrackIndex,sequenceDuration,timelineTotalDuration,videoTrackKey} from './sequence';
+import {audioTrackIndex,projectTrackVisibility,isTrackAudible,overlayTrackIndex,sequenceDuration,timelineTotalDuration,videoTrackKey} from './sequence';
 type Sequence=ProductionStudio['sequence'];
 // Only fields that affect the low-resolution preview. Project saves, selection,
 // clip identity, markers and locking do not invalidate rendered pixels or sound.
 export function previewRecipe(sequence:Sequence){
+ sequence=projectTrackVisibility(sequence);
  const stage=(c:SequenceClip,key:string)=>{
    const strip=sequence.trackStates?.[key];
    return c.submix||c.clipGainDb||c.mixRamps?.length||strip?.pan||strip?.department||strip?.fader!==undefined&&strip.fader!==1?

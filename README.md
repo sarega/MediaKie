@@ -57,7 +57,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version `3.0.7` · [Timeline](docs/TIMELINE_EDITING.md) · [Shooting inputs](docs/SHOOTING_BUNDLE_SPEC.md#shooting--final-video) · [Hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
+Current version `3.0.8` · [Timeline](docs/TIMELINE_EDITING.md) · [Shooting inputs](docs/SHOOTING_BUNDLE_SPEC.md#shooting--final-video) · [Hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
 
 ## What is included
 
@@ -148,6 +148,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 3.0.8 — 2026-12-31
+
+- **Shooting** · Final takes return to the original scene and frame. When the requested range is occupied, the new clip goes above the existing picture. Pick **New video track** to always add a top track or **Takes only** to place it later. Click **In Timeline** to locate a clip or use the checkmark beside Takes to jump to the latest result. [Shooting workflow](docs/SHOOTING_BUNDLE_SPEC.md#shooting--final-video)
+- **Scene Bin** · Completed videos appear in the originating scene. If an MP4 is still being written, the app retries the local import and waits for its duration before adding it to the shared library. Undoing the edit keeps the file available.
+- **Editing** · Use the eye for track visibility and the speaker for audio. Both controls apply to preview and export. Video tracks now extend through V32. [Timeline guide](docs/TIMELINE_EDITING.md)
 
 ### 3.0.7 — 2026-12-31
 

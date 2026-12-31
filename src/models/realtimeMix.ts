@@ -1,10 +1,11 @@
 import {gainAt,combineStrips} from './audioEdit';
 import type {ProductionSequence,ProductionAsset,SequenceClip,SequenceAudio} from './assets';
 import {audioBus,audioTrackKey} from './sessionPlayback';
-import {audioDuration,clipDuration,clipSpeed,isTrackAudible,overlayTrackIndex,sequenceLayout,videoTrackKey} from './sequence';
+import {audioDuration,clipDuration,clipSpeed,projectTrackVisibility,isTrackAudible,overlayTrackIndex,sequenceLayout,videoTrackKey} from './sequence';
 
 // A fixed picture recipe keeps preview jobs stable while the mixer changes.
 export function pictureSequence(q:ProductionSequence):ProductionSequence{
+  q=projectTrackVisibility(q);
   const neutral=<T extends SequenceClip>(c:T)=>({...c,volume:1,muted:!!c.disabled,audioPan:0,clipGainDb:undefined,submix:undefined,pitchSemitones:undefined,mixRamps:undefined,audioEdges:undefined,audioJoin:undefined,volumeKeys:undefined,panKeys:undefined});
   // Standalone audio (including its tail) belongs to the native transport.
   // No asset, channel, position or trim from A1..A8 enters the picture job.

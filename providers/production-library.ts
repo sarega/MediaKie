@@ -117,8 +117,18 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       await fs.rename(temporary, fileFor(id));
     } finally {await fs.unlink(temporary).catch(() => {});}
   };
-  const write = async (id: string, data: ProductionLibrary) => {
-    await shared.sync(id,data.assets);
+  const pendingTakeMedia=(data:ProductionLibrary)=>new Set(data.studio?.shootingTakes?.jobs
+    .filter(j=>j.status!=='inserted'&&j.status!=='failed')
+    .flatMap(j=>[j.requestId,...j.outputAssetIds]));
+  // A partial MP4 can be replaced atomically when its download completes.
+  // Keep its Project identity, but do not link the partial file as an
+  // immutable Shared master. Existing masters still receive full checks.
+  const syncMedia=(id:string,data:ProductionLibrary,pending=pendingTakeMedia(data))=>
+    shared.sync(id,pending.size ? data.assets.filter(a=>
+      a.kind!=='video' || a.source!=='generated' || a.metadata.duration>0 ||
+      !(pending.has(a.id)||pending.has(a.generationLogId))) : data.assets);
+  const write = async (id: string, data: ProductionLibrary, pending?:Set<string>) => {
+    await syncMedia(id,data,pending);
     await writeCatalog(id,data);
   };
   const localFile = (url: string, id: string) => {
@@ -158,9 +168,11 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       byLog.set(asset.generationLogId,outputs);
     }
     let changed = false;
+    const waitingForVideo=pendingTakeMedia(current);
     const detached=new Set(current.detachedOutputs?.map(item=>JSON.stringify([item.logId,item.url])));
     for (const log of await d.readHistory(id)) {
       if (log.status !== 'success' || !['image','video','audio','archive'].includes(log.type) || typeof log.id !== 'string') continue;
+      if(log.type==='video' && waitingForVideo.has(log.settingsSnapshot?.requestId))waitingForVideo.add(log.id);
       const outputs=urlsFromLog(log);
       const createdAt=generationDate(log);
       for (const [index, url] of outputs.entries()) {
@@ -175,9 +187,16 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
         if (existing?.url === url) {
           const nextName=!existing.customName && existing.name===legacy ? name : existing.name;
           if(existing.source==='generated'){
-            const metadataChanged=nextName!==existing.name || existing.modelName!==log.modelName || prompt!==existing.generationPrompt;
+            // A first probe can race the local download. Re-probe only an
+            // unfinished take with no usable duration, keeping its asset ID.
+            const file=existing.kind==='video' && !existing.metadata.duration &&
+              (waitingForVideo.has(log.id)||waitingForVideo.has(assetId))
+              ? localFile(url,id) : null;
+            const probed=file?await metadata(file).catch(()=>undefined):undefined;
+            const details=probed?.duration?{...existing.metadata,...probed}:existing.metadata;
+            const metadataChanged=details!==existing.metadata || nextName!==existing.name || existing.modelName!==log.modelName || prompt!==existing.generationPrompt;
             if(metadataChanged||createdAt&&existing.createdAt!==createdAt){
-              byId.set(assetId,{...existing,createdAt:createdAt||existing.createdAt,name:nextName,modelName:log.modelName,generationPrompt:prompt});
+              byId.set(assetId,{...existing,metadata:details,createdAt:createdAt||existing.createdAt,name:nextName,modelName:log.modelName,generationPrompt:prompt});
             }
             // Browsing Shared must not invalidate a saved edit in another
             // project just to correct the display time of an older output.
@@ -193,10 +212,10 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     }
     const next = {...current, revision: current.revision + Number(changed), assets: [...byId.values()]};
     if (!changed) {
-      try {await fs.access(fileFor(id)); await shared.sync(id,next.assets);} catch (e:any) {if(e.code!=='ENOENT')throw e;await write(id,next);}
+      try {await fs.access(fileFor(id)); await syncMedia(id,next,waitingForVideo);} catch (e:any) {if(e.code!=='ENOENT')throw e;await write(id,next,waitingForVideo);}
       return next;
     }
-    await write(id, next);
+    await write(id, next,waitingForVideo);
     return next;
   };
   const assertRevision = (data: ProductionLibrary, revision: unknown) => {

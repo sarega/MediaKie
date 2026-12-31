@@ -293,7 +293,13 @@ async function run(){
   assert(studio.sequence.overlays?.length===1&&test('timeline-gen-job-card').textContent.includes('Inserted'),'Redo lost result');
   await tap(test('timeline-gen-submit'));
   await complete('another');
-  assert(studio.sequence.overlays.length===1&&test('timeline-gen-job-card').textContent.includes('Ready'),'Occupied track overwritten');
+  assert(studio.sequence.overlays.length===2&&studio.sequence.overlays[1].track===2&&test('timeline-gen-job-card').textContent.includes('Inserted'),'Second result not placed on V4');
+  await click('Undo');
+  assert(studio.sequence.overlays.length===1&&test('timeline-gen-job-card').textContent.includes('Ready'),'Undo did not return manual placement');
+  await tap(test('pair-place-above'));
+  assert(studio.sequence.overlays.length===2&&studio.sequence.overlays[1].track===2&&studio.sequence.overlays[1].offset===0,
+    'Manual New video track did not place the result back at its anchor');
+  await click('Undo');
   await click('+V2',test('timeline-gen-job-card'));
   assert(studio.sequence.overlays.length===2&&studio.sequence.overlays[1].track===0,'Manual layer re-target failed');
   const shotBars=()=>document.querySelectorAll<HTMLElement>('[data-testid="reference-bundle"]');

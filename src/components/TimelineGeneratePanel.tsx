@@ -2,7 +2,8 @@ import {ui} from '../i18n';
 import {generationRatioParam,generationRatioChoice} from '../models/generationRatio';
 import {projectDimensions,projectRatioLabel} from '../models/projectFormat';
 import { StartEndFrames, type FramePair } from './StartEndFrames';
-import { occupied } from '../models/takeStack';
+import { videoDestination } from '../models/takeStack';
+import {isShootingTarget} from '../models/videoTracks';
 import { adjacentAnchor, adjacentPlan, assertAdjacentTarget, type AdjacentTarget, type ShotSide } from '../models/adjacentShot';
 import { frameContext } from '../models/framePrompt';
 import { maxFrameContext, type PanelPrompt } from '../models/framePromptTypes';
@@ -145,6 +146,7 @@ export function TimelineGeneratePanel({
     else setLocalSceneRules(next);
   };
   const [targetTrack, setTargetTrack] = useState<TimelineGenTarget>(initialTrack ?? 'V1');
+  const [newTrack,setNewTrack]=useState(false);
   const [autoInsert, setAutoInsert] = useState(true);
   const [anchorLocked, setAnchorLocked] = useState(pairMode);
   const [lockedTime, setLockedTime] = useState(playhead);
@@ -598,7 +600,7 @@ export function TimelineGeneratePanel({
         anchorTime: mode === 'fill-gap' ? gapResolved.gapStart : anchorTime,
         targetTrack: side ? 'V1' : targetTrack,
         ...(side ? {adjacent:target} : {}),
-        ...(pairMode ? { framePair: { sequenceId, fps: sequence.fps, ratio: sequence.ratio, frameSize:JSON.stringify(projectDimensions(sequence)) } } : {}),
+        ...(pairMode ? { newTrack,framePair: { sequenceId, fps: sequence.fps, ratio: sequence.ratio, frameSize:JSON.stringify(projectDimensions(sequence)) } } : {}),
         mode: isRealGap ? 'fill-gap' : effectiveGenMode,
         modelId: model.logicalId,
         modelName: model.name,
@@ -662,7 +664,9 @@ export function TimelineGeneratePanel({
     };
   }, [model, previewParams, effectivePrompt]);
 
-  const submitDisabled = (pairMode && (!pair.start || !pair.end))
+  const pairTarget=pairMode && autoInsert && isShootingTarget(targetTrack)
+    ? videoDestination(sequence,targetTrack,anchorTime,Number(duration)||5,newTrack) : targetTrack;
+  const submitDisabled = (pairMode && (!pair.start || !pair.end || !pairTarget))
     || (mode === 'before' && (!target || !capturedStart || !endImage.url))
     || (mode === 'after' && (!target || !startImage.url))
     || (mode==='fill-gap'&&((!capturedStart&&!startImage.url)||(!capturedEnd&&!skipEndFrame&&!!(gapResolved.gap||effectiveEndResolved)&&!endImage.url)))
@@ -672,9 +676,7 @@ export function TimelineGeneratePanel({
     || (mode === 'ref-videos' && !selectedVideos.length)
     || (mode === 'mixed' && !refImages.length && !selectedVideos.length);
 
-  const overlayTracks = pairMode ? 4 : Math.max(overlayTrackCountFor(sequence), targetTrack.startsWith('V') ? Number(targetTrack.slice(1)) - 1 : 0);
-  const placementWarning = pairMode && autoInsert && (sequence.trackStates?.[targetTrack]?.locked ? ui('{0} is locked.',targetTrack)
-    : occupied(sequence, targetTrack, anchorTime, anchorTime + (Number(duration) || 5)) ? ui('{0} is occupied.',targetTrack) : '');
+  const overlayTracks = Math.max(pairMode?4:0,overlayTrackCountFor(sequence), targetTrack.startsWith('V') ? Number(targetTrack.slice(1)) - 1 : 0);
   const underlayTracks = underlayTrackCountFor(sequence);
   const trackChoices: [string, string][] = [
     ['V1', ui('V1 Main')],
@@ -682,6 +684,22 @@ export function TimelineGeneratePanel({
     ...Array.from({ length: underlayTracks }, (_, i) => [`B${i + 1}`, ui('B{0} Below',i+1)] as [string, string]),
   ];
 
+  const pairActions=(j:TimelineGenJob)=>{
+    const upper=videoDestination(sequence,'V1',j.anchorTime,j.durationHint,true);
+    const targets=trackChoices.filter(([id])=>isShootingTarget(id));
+    const unavailable=(id:string)=>!!(sequence.trackStates?.[id]?.locked||sequence.trackStates?.[id]?.hidden);
+    return <>
+      <button type="button" data-testid="pair-place-above" className={btn+' text-violet-200'}
+        disabled={!upper} title={upper?ui('Place on a new track at the original frame')+' · '+upper:ui('Video track limit reached')}
+        onClick={()=>{if(upper)onInsertJob(j.requestId,upper);}}>+ {ui('New video track')}</button>
+      {targets.length>5 ? <select aria-label={ui('Video take target')} value="" className={field}
+        onChange={e=>{if(e.target.value)onInsertJob(j.requestId,e.target.value);}}>
+        <option value="" disabled>{ui('Video take target')}</option>
+        {targets.map(([id])=><option key={id} disabled={unavailable(id)} value={id}>{id}</option>)}
+      </select> : targets.map(([id])=><button key={id} type="button" className={btn+' text-violet-200'}
+        disabled={unavailable(id)} onClick={()=>onInsertJob(j.requestId,id)}>+{id}</button>)}
+    </>;
+  };
   const jobAsset = (j?: TimelineGenJob) => j?.assetId && assets.find(a => a.id === j.assetId);
   const previewAsset = jobAsset(previewJob);
   const chooseStart = (asset: ProductionAsset) => {
@@ -819,21 +837,32 @@ export function TimelineGeneratePanel({
           </div>
         </div>
 
-        <div className={pairMode ? 'grid grid-cols-5 gap-1' : 'flex flex-wrap gap-1'}>
+        {overlayTracks>4 ? (
+          <select className={field+' w-full'} aria-label={ui('Video take target')}
+            value={pairMode && newTrack ? 'new' : targetTrack}
+            onChange={e=>{setTargetTrack(e.target.value);setNewTrack(false);}}>
+            {pairMode && newTrack && <option value="new" disabled>{ui('New video track')}</option>}
+            {trackChoices.map(([t,label])=><option key={t} value={t}>{label}</option>)}
+          </select>
+        ) : <div className={pairMode ? 'grid grid-cols-5 gap-1' : 'flex flex-wrap gap-1'}>
           {trackChoices.map(([t, label]) => (
             <button
               key={t}
               type="button"
               data-testid={'ai-gen-target-' + t}
-              aria-pressed={targetTrack === t}
-              onClick={() => setTargetTrack(t)}
-              className={`min-h-8 flex-1 ${pairMode ? 'min-w-0' : 'min-w-[48px]'} rounded-md border px-1.5 py-1 text-[11px] font-medium transition ${targetTrack === t ? 'border-violet-400 bg-violet-500/20 text-violet-100' : 'border-neutral-800 bg-neutral-900 text-neutral-400 hover:text-neutral-200'}`}
+              aria-pressed={(!pairMode||!newTrack)&&targetTrack === t}
+              onClick={() => {setTargetTrack(t);setNewTrack(false);}}
+              className={`min-h-8 flex-1 ${pairMode ? 'min-w-0' : 'min-w-[48px]'} rounded-md border px-1.5 py-1 text-[11px] font-medium transition ${(!pairMode||!newTrack)&&targetTrack === t ? 'border-violet-400 bg-violet-500/20 text-violet-100' : 'border-neutral-800 bg-neutral-900 text-neutral-400 hover:text-neutral-200'}`}
             >
               {pairMode ? t : label}
             </button>
           ))}
-        </div>
-        {placementWarning && <p role="status" className="text-[11px] text-amber-200">{placementWarning} {ui('The result will wait in Timeline Generations for manual placement.')}</p>}
+        </div>}
+        {pairMode && <button type="button" data-testid="ai-gen-new-video-track" aria-pressed={newTrack}
+          onClick={()=>{setNewTrack(true);setAutoInsert(true);if(!isShootingTarget(targetTrack))setTargetTrack('V1');}}
+          className="min-h-8 rounded-md border border-neutral-700 px-2 text-xs aria-pressed:border-violet-400 aria-pressed:bg-violet-500/20">
+          + {ui('New video track')}
+        </button>}
 
         <div className="flex items-center justify-between pt-0.5 text-[11px] text-neutral-300">
           <span>{ui('Auto-insert when ready')}</span>
@@ -1464,7 +1493,7 @@ export function TimelineGeneratePanel({
           : capturing
             ? ui('Capturing frame…')
             : side ? (side === 'before' ? ui('Generate Before video') : ui('Generate After video'))
-            : pairMode ? ui('Generate Start + End ·') + ' ' + targetTrack + ' ' + ui('at') + ' ' + timelineTimecode(anchorTime, sequence.fps)
+            : pairMode ? ui('Generate Start + End ·') + ' ' + (autoInsert ? (pairTarget??ui('Track limit')) : ui('Library')) + ' ' + ui('at') + ' ' + timelineTimecode(anchorTime, sequence.fps)
             : mode === 'fill-gap'
               ? hasEndFrame
                 ? ui('Fill Gap (Start → End) at {0}', timelineTimecode(gapResolved.gapStart, sequence.fps))
@@ -1510,9 +1539,7 @@ export function TimelineGeneratePanel({
               </div>
               {j.framePair && j.assetId && <div className="flex flex-wrap items-center gap-1">
                 <button type="button" className={btn} onClick={() => setPreviewJob(j)}>{ui('Preview')}</button>
-                {j.status === 'ready' && ['V1', 'V2', 'V3', 'V4', 'V5'].map(track => <button key={track}
-                  type="button" className={btn + ' text-violet-200'} disabled={!!sequence.trackStates?.[track]?.locked}
-                  onClick={() => onInsertJob(j.requestId, track)}>+{track}</button>)}
+                {j.status === 'ready' && pairActions(j)}
               </div>}
               {j !== latestStill && resultActions(j)}
               {j.prompt && (

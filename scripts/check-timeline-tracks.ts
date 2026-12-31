@@ -86,7 +86,7 @@ assert.throws(()=>edit(lock,'V2','remove'),/Unlock/);
 assert.throws(()=>edit(lock,'V4','clear'),/Unlock/);
 assert.throws(()=>edit(lock,'V3','up'),/Unlock/);
 assert.throws(()=>edit({...s,overlays:[{...layer('locked',1),locked:true}]},'V2','remove'),/Unlock/);
-assert.throws(()=>edit({...s,overlays:[layer('legacy',6)]},'V5','remove'),/above V5/);
+assert.equal(edit({...s,overlays:[layer('legacy',6)]},'V5','remove').overlays[0].track,5);
 const inferred={...quiet,overlays:[layer('above',1),layer('below',-1)],audio:[audio('tail',2)]};
 assert.equal(overlayTrackCountFor(edit(inferred,'V3','clear')),2);
 assert.equal(underlayTrackCountFor(edit(inferred,'B1','clear')),1);

@@ -4,7 +4,7 @@ import type { ProductionAsset, ProductionSequence, ProductionStudio, SequenceCli
 import { shotTitle } from './cameraLab';
 import { activeGuide, referenceLocation, type Guide, type GuideApproval, type GuideDelivery, type Intent, type PictureDecision } from './guideData';
 import { guideRegions, tracksFor } from './guideUpdates';
-import { isTrackAudible } from './sequence';
+import { isTrackVisible } from './sequence';
 import { sequenceIdentity } from './namedSequences';
 import { pictureLocation, resolvedDirection } from './productionSession';
 import type { SessionShot } from './sessionShooting';
@@ -66,7 +66,7 @@ export function rightsIssue(studio:ProductionStudio,guide:Guide) {
 export function destinationIssue(q:ProductionSequence,target:string,from:number,frames:number) {
   if(!guideTargets.some(k=>k===target))return 'Choose a video track above the guide.';
   if(q.trackStates?.[target]?.locked)return 'The target video track is locked.';
-  if(!isTrackAudible(target,q.trackStates))return 'The target video track is muted.';
+  if(!isTrackVisible(target,q.trackStates))return 'The target video track is hidden.';
   if(occupied(q,target,from/q.fps,(from+frames)/q.fps))return 'The target range is occupied. Try another track.';
   return '';
 }
@@ -261,7 +261,7 @@ export function guideReport(q:ProductionSequence) {
     checked.add(state.clip.id);
     const ref=state.accepted;
     const top=ref&&pictureLocation(q,ref.overlayId);
-    const active=top&&JSON.stringify(top.clip)===ref.overlayKey&&isTrackAudible(top.track,q.trackStates);
+    const active=top&&JSON.stringify(top.clip)===ref.overlayKey&&isTrackVisible(top.track,q.trackStates);
     const changed=!state.approval||ref&&state.delivery?.id!==ref.deliveryId;
     const reason=!active?'Guide or unverified picture':ref.test?'Test take':changed?'Changed since approval':'';
     if(reason)warning.push({clipId:slot.clipId,from:state.from,reason});
