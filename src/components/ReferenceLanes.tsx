@@ -1,4 +1,5 @@
 import {ui} from '../i18n';
+import {shotDisplayName} from '../models/editorLabels';
 import React, { useEffect, useRef, useState } from 'react';
 import { Layers, Lock, ChevronDown, ChevronRight } from 'lucide-react';
 import { editRegion, type ReferenceRegion as Region, type ReferenceTrack as Track } from '../models/shooting';
@@ -203,20 +204,20 @@ export function ReferenceLanes({ tracks, fps, zoom, snap, targets, seek, label, 
     return <button type="button" key={r.id} data-testid="reference-region" data-region-id={r.id} data-bundle-id={group?.id}
       aria-label={t.label + ' · ' + label(r)} aria-pressed={selected}
       title={(group ? group.name + ' · ' : '') + label(r) + ' ' + ui('· Shift / ⌘ / Ctrl + click to toggle')}
-      className={'absolute inset-y-1 touch-none select-none overflow-hidden rounded-md border text-left text-xs text-white ' +
-        (selected ? 'z-10 ring-1 ring-white ' : '') + (t.locked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing')}
-      style={{ left: toPx(r.inFrame), width: Math.max(3, toPx(r.outFrame - r.inFrame)), backgroundColor: tint + (selected ? '55' : '25'), borderColor: tint }}
+      className={'ed-ref-region absolute inset-y-1 touch-none select-none overflow-hidden rounded-md border text-left text-xs ' +
+        (selected ? 'z-10 ' : '') + (t.locked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing')}
+      style={{ left: toPx(r.inFrame), width: Math.max(3, toPx(r.outFrame - r.inFrame)), '--track-tint': tint } as React.CSSProperties}
       onClick={e => {
         if (e.detail !== 0) return;
         if (additive(e)) s.toggleIds([r.id]);
         else { s.choose(t.id, r.id); seek(r.inFrame / fps); }
       }}
       onPointerDown={e => begin(e, t, original)} {...pointer}>
-      <span className="sticky left-0 inline-flex max-w-full items-center gap-1.5 truncate px-3">
+      <span className="sticky left-0 flex h-full max-w-full items-center gap-1.5 truncate px-3">
         {group && <Layers aria-hidden="true" size={13} className="shrink-0" style={{ color: tint }}/>}
         {asset?.kind === 'image' && <img draggable={false} src={asset.url} className="h-8 w-10 object-cover" alt=""/>}
         {asset?.kind === 'video' ? '▶ ' : asset?.kind === 'audio' ? '♫ ' : r.kind === 'text' ? '✎ ' : ''}
-        {label(r)}
+        <span className="truncate">{asset ? shotDisplayName(label(r)) : label(r)}</span>
       </span>
       {!t.locked && ['left', 'right'].map(edge => <span key={edge} data-edge={edge}
         style={{ [edge]: 0, width: 'min(12px, 22%)' }}
@@ -233,10 +234,9 @@ export function ReferenceLanes({ tracks, fps, zoom, snap, targets, seek, label, 
         const tint = color(g);
         const folded = s.folded.has(g.id);
         const width = Math.max(3, toPx(g.outFrame - g.inFrame));
-        return <div key={g.id} className="absolute flex h-8 select-none items-stretch overflow-hidden rounded-md border"
+        return <div key={g.id} data-active={active} data-drop={hot} data-folded={folded} className="ed-ref-bundle absolute flex h-8 select-none items-stretch overflow-hidden rounded-md border"
           style={{ top: g.row * bundleRowHeight + 2, left: toPx(g.inFrame + previewDelta(g.members[0])), width,
-            backgroundColor: hot ? '#ffffff' : tint + (active ? '' : folded ? '52' : '32'),
-            borderColor: tint, color: active || hot ? '#101818' : tint }}>
+            '--track-tint': tint } as React.CSSProperties}>
           {width >= 76 && <button type="button" className="flex w-7 shrink-0 items-center justify-center border-r border-current/20 hover:bg-black/15"
             aria-label={(folded ? ui('Expand') + ' ' : ui('Collapse') + ' ') + g.name} aria-expanded={!folded}
             title={folded ? ui('Show member tracks') : ui('Fold into one block')}

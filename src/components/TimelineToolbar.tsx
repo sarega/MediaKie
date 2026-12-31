@@ -42,7 +42,9 @@ export function TimelineToolbarScroll({children}:{children:ReactNode}){
 }
 
 /** A popup from a scrollable toolbar must escape its clipping viewport. */
-export function TimelineToolbarPopover({anchor,onClose,children}:{anchor:RefObject<HTMLButtonElement|null>;onClose:()=>void;children:ReactNode}){
+export function TimelineToolbarPopover({anchor,onClose,children,label=ui('Insert ripple gap at playhead'),testId='insert-gap-popover'}:{
+  anchor:RefObject<HTMLButtonElement|null>;onClose:()=>void;children:ReactNode;label?:string;testId?:string;
+}){
   const popup=useRef<HTMLDivElement>(null);
   const close=useRef(onClose);
   close.current=onClose;
@@ -76,7 +78,7 @@ export function TimelineToolbarPopover({anchor,onClose,children}:{anchor:RefObje
     place();
     return ()=>{observer.disconnect();window.removeEventListener('resize',place);window.removeEventListener('scroll',place,true);document.removeEventListener('pointerdown',outside,true);document.removeEventListener('keydown',escape,true);};
   },[anchor]);
-  return createPortal(<div ref={popup} data-testid="insert-gap-popover" data-monitor-popup="" role="dialog" aria-label={ui('Insert ripple gap at playhead')}
+  return createPortal(<div ref={popup} data-testid={testId} data-monitor-popup="" role="dialog" aria-label={label}
     style={{visibility:'hidden'}}
     className="fixed z-[90] w-64 max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto space-y-2.5 rounded-xl border border-neutral-700 bg-neutral-950 p-3 text-xs shadow-2xl">{children}</div>,document.body);
 }

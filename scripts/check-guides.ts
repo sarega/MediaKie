@@ -4,7 +4,9 @@ import {emptyStudio,studioAssetIds,type ProductionAsset,type ProductionStudio} f
 import {retimeCameraShot,shotSeconds,type CameraScene} from '../src/models/cameraLab';
 import {appendAnimatic,type ShotMedia} from '../src/models/workshopAnimatic';
 import {guideLocations,inspectUpdate,recallGuide,updateGuide} from '../src/models/guideUpdates';
-import {activeGuide} from '../src/models/guideData';
+import {applySession,planSession} from '../src/models/sessionCommands';
+import {shootingBoards} from '../src/models/shootingReferences';
+import {activeGuide,referenceLocation} from '../src/models/guideData';
 import {splitSequence} from '../src/models/sequence';
 import {validateStudio} from '../src/models/production';
 import {activeComp,swipe} from '../src/models/takeStack';
@@ -22,12 +24,68 @@ function mediaFor(s: CameraScene, prefix = ''): ShotMedia[] {
     return {shotId:k.id,clip:asset('v',true),start:asset('start'),end:asset('end')};
   });
 }
+// Recreate the previous saved format through actual storyboard commands.
+// Legacy split and comp protections must keep working while the editor migrates.
+function legacyCut(studio:ProductionStudio,assets:ProductionAsset[]) {
+  let q=structuredClone(studio.sequence);
+  for(const [i,beat] of q.session.beats.entries()){
+    const guide=q.animatic.renders[0].guides[i];
+    q=applySession(q,planSession(q,assets,{op:'script.storyboard',slot:beat.script.slot,
+      assetId:guide.video,range:{from:beat.from,to:beat.to},direction:true}));
+    const c=q.clips[i];
+    Object.assign(q.animatic.renders[0].guides[i],{clipId:c.id,bundleId:c.takeStack.shotId});
+    Object.assign(q.animatic.slots[i],{clipId:c.id,picture:true,track:'V1'});
+  }
+  const video=q.shooting.tracks[0];
+  for (const r of video.regions) if(r.kind==='media') r.usage='preview';
+  for(const [i,label] of ['Start','End','Camera','Blockout','Action'].entries()){
+    const regions=video.regions.map((r,j)=>{
+      const g=q.animatic.renders[0].guides[j];
+      const common={id:'lab-'+(i+1)+'-'+g.cameraId,refBundle:r.refBundle,inFrame:r.inFrame,outFrame:r.outFrame};
+      return i<2?{...common,kind:'media' as const,assetIds:[i===0?g.start:g.end],usage:'preview' as const,sourceIn:0}:
+        {...common,kind:'text' as const,text:label};
+    });
+    q.shooting.tracks.push({...video,id:'lab-track-'+(i+1),label,regions});
+  }
+  return {...studio,sequence:q};
+}
 for (const fps of [24,29.97] as const) {
   const scene:CameraScene={...structuredClone(rehearsal.scene) as CameraScene,fps};
   const k=scene.shots[2];
   const initial=emptyStudio();
-  const {studio:s,assets}=appendAnimatic(initial,[],scene,'guide',mediaFor(scene),'cut');
+  const {studio:board,assets}=appendAnimatic(initial,[],scene,'guide',mediaFor(scene),'cut');
+  checkGuideProduction(board,assets);
+  const fresh=guideLocations(board,scene,k)[0].target;
+  assert.equal(fresh.track,'Reference');
+  assert.equal(fresh.picture,false);
+  const rerender=updateGuide(board,assets,scene,'wire',mediaFor(scene,'fresh')[2],fresh);
+  validateStudio(rerender.studio,rerender.assets);
+  assert.deepEqual(rerender.studio.sequence.clips,[]);
+  assert.equal(rerender.studio.sequence.shooting.tracks.length,1);
+  assert.equal(referenceLocation(rerender.studio.sequence,fresh.clipId).clip.assetId,'freshv-mali-C');
+  const restored=recallGuide(rerender.studio,guideLocations(rerender.studio,scene,k)[0].target,fresh.previous);
+  assert.deepEqual(restored.sequence.shooting,board.sequence.shooting);
+  validateStudio(restored,rerender.assets);
+  const locked=structuredClone(board);
+  locked.sequence.shooting.tracks[0].locked=true;
+  assert.throws(()=>inspectUpdate(locked,scene,k,fresh),/locked/);
+  const s=legacyCut(board,assets);
   checkGuideProduction(s,assets);
+  const migrated=shootingBoards(s);
+  assert.equal(migrated.sequence.clips.length,0);
+  assert.equal(migrated.sequence.shooting.tracks.filter(t=>t.regions.some(r=>r.kind==='media')).length,1);
+  assert.deepEqual(migrated.sequence.shooting.tracks[0],board.sequence.shooting.tracks[0]);
+  assert.equal(shootingBoards(migrated),migrated);
+  validateStudio(migrated,assets);
+  // An intentional still on a former endpoint lane is a user reference.
+  const chosen=structuredClone(s);
+  const chosenStill=chosen.sequence.shooting.tracks[1].regions[0];
+  assert.ok(chosenStill.kind==='media');
+  chosenStill.usage='reference';
+  const custom=shootingBoards(chosen);
+  assert.deepEqual(custom.sequence.shooting.tracks[1].regions,[chosenStill]);
+  validateStudio(custom,assets);
+  checkGuideProduction(migrated,assets);
   const q=s.sequence;
   const c=q.clips[2];
   const slots=(v:ProductionStudio)=>guideLocations(v,scene,k);
@@ -98,12 +156,12 @@ for (const fps of [24,29.97] as const) {
   const pq=part.studio.sequence;
   assert.deepEqual(pq.clips.slice(0,3),split.sequence.clips.slice(0,3));
   assert.deepEqual(pq.shooting.tracks.slice(0,6),q.shooting.tracks);
-  assert.equal(pq.shooting.tracks.length,12);
+  assert.equal(pq.shooting.tracks.length,7);
   assert.equal(pq.shooting.tracks[6].regions[0].inFrame,204);
   assert.equal(activeGuide(pq,selected.clipId).guide.length,36);
   validateStudio(part.studio,part.assets);
   const second=updateGuide(part.studio,part.assets,scene,'wire',mediaFor(scene,'part2')[2],{...slots(part.studio)[1].target,trim:true});
-  assert.equal(second.studio.sequence.shooting.tracks.length,12);
+  assert.equal(second.studio.sequence.shooting.tracks.length,7);
   validateStudio(second.studio,second.assets);
   const duplicate=appendAnimatic(s,assets,scene,'look',mediaFor(scene,'alt'),'alt');
   assert.equal(slots(duplicate.studio).length,2);

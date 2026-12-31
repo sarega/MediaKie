@@ -1,3 +1,5 @@
+import {shortTrackName} from './editorLabels';
+
 export interface SceneRules {
   noMusic?: boolean;
   oneShot?: boolean;
@@ -111,6 +113,31 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+// One matcher for both the preflight warning and provider prompt. Give
+// full names precedence over shorthand, never guess between two guides.
+export function mapTrackMentions(
+  text: string,
+  labels: string[],
+  replace: (mention: string, key: string | undefined) => string,
+) {
+  if (!text?.includes('@')) return text;
+  const names = [...new Set(labels.map(label => label.trim().toLowerCase()).filter(Boolean))];
+  const aliases = new Map<string, string | undefined>();
+  const add = (key: string, name: string) => {
+    if (!aliases.has(key) || aliases.get(key) === name) aliases.set(key, name);
+    else aliases.set(key, undefined);
+  };
+  const keys = (label:string) => [label,label.replace(/\s+/g,'_')];
+  for (const name of names) for (const k of keys(name)) add(k, name);
+  const exact = new Set(aliases.keys());
+  for (const name of names) for (const k of keys(shortTrackName(name))) if (!exact.has(k)) add(k, name);
+  if (!aliases.size) return text;
+  const variants = [...aliases.keys()].sort((a,b) => b.length-a.length).map(escapeRegExp);
+  const pattern = new RegExp('(^|[^\\p{L}\\p{N}\\p{M}_.])(@(' + variants.join('|') + '))(?![\\p{L}\\p{N}\\p{M}_])','giu');
+  return text.replace(pattern, (_match, before: string, mention: string, label: string) =>
+    before + replace(mention, aliases.get(label.toLowerCase())));
+}
+
 /**
  * Resolves `@TrackName` mentions in prompt text to the active provider media tag(s)
  * currently on that Reference Track at the playhead, e.g.:
@@ -143,27 +170,8 @@ export function resolveTrackMentions(
   }
   if (byTrack.size === 0) return text;
 
-  // Single-pass alternation sorted longest-first so "@Pam Close" matches before "@Pam"
-  // and resolved tags (e.g. "@Image1 (Pam)") are never re-replaced by another track named "Image1".
-  const variantMap = new Map<string, string>();
-  const allVariants: string[] = [];
-  for (const target of byTrack.values()) {
-    const label = target.trackLabel;
-    const replacement = `${target.tags.join(', ')} (${label})`;
-    const variants = [label];
-    if (label.includes(' ')) variants.push(label.replace(/\s+/g, '_'));
-    for (const v of variants) {
-      const k = v.toLowerCase();
-      if (!variantMap.has(k)) {
-        variantMap.set(k, replacement);
-        allVariants.push(v);
-      }
-    }
-  }
-  allVariants.sort((a, b) => b.length - a.length);
-  const pattern = new RegExp(
-    `@(${allVariants.map(escapeRegExp).join('|')})(?=$|[\\s,.;:!?()\\[\\]"'’])`,
-    'gi',
-  );
-  return text.replace(pattern, (match, group: string) => variantMap.get(group.toLowerCase()) ?? match);
+  return mapTrackMentions(text, manifest.flatMap(m => m.trackLabels), (mention, key) => {
+    const target = key && byTrack.get(key);
+    return target ? target.tags.join(', ') + ' (' + target.trackLabel + ')' : mention;
+  });
 }

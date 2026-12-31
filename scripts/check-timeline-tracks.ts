@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict';
+import {emptyStudio,type ProductionSequence,type SequenceAudio} from '../src/models/assets';
+import {editingFixture} from './editing-fixture';
+import {emptyPlan} from '../src/models/shooting';
+import {editTimelineTrack as edit,timelineTracks,freeAudioTrack} from '../src/models/timelineTracks';
+import {audioTrackCountFor,overlayTrackCountFor,underlayTrackCountFor} from '../src/models/sequence';
+import {validateStudio} from '../src/models/production';
+import {audioBus} from '../src/models/sessionPlayback';
+import {editorShortcut,readShortcuts} from '../src/models/editorShortcuts';
+import {pictureSequence} from '../src/models/realtimeMix';
+import {reconcileSound} from '../src/models/audioEdit';
+
+const {q:source,assets}=editingFixture();
+const quiet:ProductionSequence={...emptyStudio().sequence,clips:[source.clips[0]],audio:[]};
+const audio=(id:string,track:number,offset=0):SequenceAudio=>({id,track,offset,assetId:'dx',start:0,end:2,muted:false,volume:1});
+const layer=(id:string,track:number)=>({...source.clips[0],id,track,offset:0});
+const check=(q:ProductionSequence)=>{
+  const clone=JSON.parse(JSON.stringify({...emptyStudio(),sequence:q}));
+  validateStudio(clone,assets);
+  return clone.sequence;
+};
+assert.equal(audioTrackCountFor(quiet),1);
+assert.equal(overlayTrackCountFor(quiet),1);
+const one=check(edit(edit(quiet,'V2','remove'),'A1','remove'));
+assert.equal(overlayTrackCountFor(one),0);
+assert.equal(audioTrackCountFor(one),0);
+assert.deepEqual([...timelineTracks(one).rows.keys()],['V1']);
+assert.throws(()=>edit(one,'V1','remove'),/primary/);
+assert.deepEqual(check(edit(one,'V1','clear')).clips,[]);
+assert.equal(overlayTrackCountFor({...one,overlays:[layer('v',2)]}),3);
+assert.equal(audioTrackCountFor({...one,audio:[audio('a',6)]}),7);
+const s:ProductionSequence={
+  ...quiet,overlayTrackCount:4,underlayTrackCount:2,audioTrackCount:4,
+  overlays:[layer('v2',0),layer('v3',1),layer('v4',2),layer('b2',-2)],
+  audio:[audio('a1',0),audio('a3',2)],
+  trackStates:{V1:{label:'Main'},V2:{label:'Credits'},V3:{muted:true},V4:{fader:0.4,pan:12,label:'Ink'},
+    A1:{label:'Bed'},A3:{label:'Boom',pan:-33,solo:true,fader:.65},B2:{label:'Paper'}},
+  shooting:{...emptyPlan(quiet.fps),directorState:{target:'V4'}},
+};
+const prior=structuredClone(s);
+check(s);
+const cut=check(edit(s,'V3','remove'));
+assert.equal(overlayTrackCountFor(cut),3);
+assert.equal(cut.overlays.find(c=>c.id==='v4')!.track,1);
+assert.ok(!cut.overlays.find(c=>c.id==='v3'));
+assert.equal(cut.shooting.directorState.target,'V3');
+assert.deepEqual(cut.trackStates.V3,s.trackStates.V4);
+assert.equal(cut.trackStates.V4,undefined);
+assert.deepEqual(cut.audio,s.audio);
+const swapped=check(edit(s,'V2','up'));
+assert.equal(swapped.overlays.find(c=>c.id==='v2')!.track,1);
+assert.equal(swapped.trackStates.V3.label,'Credits');
+assert.deepEqual(edit(swapped,'V3','down'),s);
+assert.throws(()=>edit(s,'V2','down'),/boundary/);
+assert.throws(()=>edit(s,'B1','up'),/boundary/);
+const cleared=check(edit(s,'V4','clear'));
+assert.equal(overlayTrackCountFor(cleared),4);
+assert.equal(cleared.trackStates.V4.label,'Ink');
+assert.equal(cleared.shooting.directorState.target,'V4');
+assert.equal(edit(s,'V4','remove').shooting.directorState.target,'V1');
+assert.equal(edit(s,'V2','rename',undefined,'  ป้าย  ').trackStates.V2.label,'ป้าย');
+assert.equal(edit(s,'V2','rename',undefined,'').trackStates.V2.label,undefined);
+const clean=check(edit(s,'V1','empty'));
+assert.equal(underlayTrackCountFor(clean),1);
+assert.equal(overlayTrackCountFor(clean),3);
+assert.equal(audioTrackCountFor(clean),2);
+assert.equal(clean.trackStates.B1.label,'Paper');
+assert.equal(clean.overlays.find(c=>c.id==='b2').track,-1);
+assert.equal(clean.audio[1].track,1);
+assert.deepEqual(clean.trackStates.A2,s.trackStates.A3);
+assert.equal(clean.trackStates.A3,undefined);
+assert.equal(clean.trackStates.B2,undefined);
+assert.deepEqual(s,prior);
+const noBed=check(edit(clean,'A1','remove'));
+assert.equal(noBed.audio[0].track,0);
+assert.equal(audioBus(noBed.audio[0],noBed),audioBus(s.audio[1],s));
+assert.deepEqual(noBed.trackStates.A1,s.trackStates.A3);
+const exchanged=check(edit(clean,'A2','up'));
+assert.equal(audioBus(exchanged.audio[0],exchanged),1);
+assert.equal(audioBus(exchanged.audio[1],exchanged),2);
+assert.deepEqual(exchanged.trackStates.A1,clean.trackStates.A2);
+assert.equal(exchanged.audio[0].track,1);
+assert.equal(exchanged.audio[1].track,0);
+const lock={...s,trackStates:{...s.trackStates,V4:{locked:true}}};
+assert.throws(()=>edit(lock,'V2','remove'),/Unlock/);
+assert.throws(()=>edit(lock,'V4','clear'),/Unlock/);
+assert.throws(()=>edit(lock,'V3','up'),/Unlock/);
+assert.throws(()=>edit({...s,overlays:[{...layer('locked',1),locked:true}]},'V2','remove'),/Unlock/);
+assert.throws(()=>edit({...s,overlays:[layer('legacy',6)]},'V5','remove'),/above V5/);
+const inferred={...quiet,overlays:[layer('above',1),layer('below',-1)],audio:[audio('tail',2)]};
+assert.equal(overlayTrackCountFor(edit(inferred,'V3','clear')),2);
+assert.equal(underlayTrackCountFor(edit(inferred,'B1','clear')),1);
+assert.equal(audioTrackCountFor(edit(inferred,'A3','up')),3);
+assert.throws(()=>edit(s,'V3','remove',new Set(['V4'])),/pending/);
+assert.equal(edit(s,'V1','empty',new Set(['A3'])).audio[1].track,2);
+assert.deepEqual(timelineTracks({...s,trackStates:{...s.trackStates,V5:{label:'text'},A4:{fader:.7}}}).empty.sort(),['A2','B1']);
+const voices=check({...s,session:{schema:1,id:'session',context:{},beats:[],
+  voices:[{id:'vo',name:'Mali',track:1,notes:'',language:'th',permission:'local'}]}});
+assert.throws(()=>edit(voices,'A2','remove'),/voice/);
+assert.equal(check(edit(voices,'A1','remove')).session.voices[0].track,0);
+assert.ok(!timelineTracks(voices).empty.includes('A2'));
+assert.equal(freeAudioTrack(voices,0,2),3);
+assert.equal(freeAudioTrack(s,2,1),0);
+assert.equal(freeAudioTrack({...s,trackStates:{A2:{locked:true}}},0,2),3);
+assert.equal(freeAudioTrack({...s,audio:Array.from({length:16},(_,n)=>audio('busy'+n,n))},0,1),-1);
+assert.equal(freeAudioTrack({...quiet,audio:[{...audio('a',0),audioEdges:{head:0,tail:4}}]},2,1),1);
+assert.deepEqual(pictureSequence({...s,audio:[{...s.audio[0],volume:.3}]}),pictureSequence(s));
+check(reconcileSound(s,cut,assets));
+assert.equal(editorShortcut({key:'ArrowUp',metaKey:true} as KeyboardEvent),'tallerTracks');
+assert.equal(editorShortcut({key:'ArrowDown',ctrlKey:true} as KeyboardEvent),'shorterTracks');
+assert.deepEqual(readShortcuts(JSON.stringify({split:['Mod+ArrowUp']})).tallerTracks,[]);
+console.log('Timeline tracks passed · V1, upper/lower, sound, mixer routing, session voices, locks, pending jobs, shortcuts, persistence and insert positions.');

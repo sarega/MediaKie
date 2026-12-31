@@ -2,7 +2,6 @@ import type { ProductionAsset, ProductionStudio, ProductionSequence } from './as
 import {
   cameraFormat,
   cameraNote,
-  passes,
   shotSeconds,
   shotTitle,
   types,
@@ -10,7 +9,6 @@ import {
   type CameraScene,
   type CameraPass,
 } from './cameraLab';
-import { MAIN_PROP, sizeOf, visibleObject } from './objectTransform';
 import { targetIndex } from './setPresets';
 import { newSequence, sequenceIdentity, suggestDuplicateName } from './namedSequences';
 import { frameToAudioSample } from './timebase';
@@ -27,7 +25,7 @@ export type ShotMedia = {
   start: ProductionAsset;
   end: ProductionAsset;
 };
-export type WorkshopTarget = 'shooting' | 'editing';
+export type WorkshopTarget = 'shooting';
 export type CameraOutput = WorkshopTarget | 'movie' | 'shot';
 
 function scriptFor(s: CameraScene, version: string) {
@@ -73,8 +71,8 @@ export function animaticName(studio: ProductionStudio, s: CameraScene) {
   return taken.includes(preferred) ? suggestDuplicateName(preferred, taken) : preferred;
 }
 
-// Both workspaces open the same kind of cut. V1 is real, editable picture in a
-// new animatic. Reference media is preview-only and never submitted to a model.
+// Camera Lab creates a timed Shooting board. The render book retains the
+// endpoint stills for explicit frame handoffs. Editing starts with no picture.
 export function appendAnimatic(
   studio: ProductionStudio,
   assets: ProductionAsset[],
@@ -99,54 +97,23 @@ export function appendAnimatic(
   const next = newSequence(studio, sequenceId, animaticName(studio, scene));
   if (next === studio)
     throw Error('Cannot create this animatic. The project may already have 100 timelines.');
-  const tracks: ReferenceTrack[] = [
-    ['Storyboard', 'Animatic · ' + passes[pass], '#2dd4bf'],
-    ['Storyboard', 'Start', '#6ee7b7'],
-    ['Storyboard', 'End', '#fca5a5'],
-    ['Camera', 'Camera', '#7dd3fc'],
-    ['Object', 'Blockout', '#fcd34d'],
-    ['Story', 'Action', '#fda4af'],
-  ].map(([role, label, color], i) => ({
-    id: 'lab-track-' + i,
-    role: role as ReferenceTrack['role'],
-    label,
-    color,
-    locked: false,
-    mute: false,
-    solo: false,
-    regions: [],
-  }));
+  const video: ReferenceTrack = {
+    id:'lab-track-0',role:'Storyboard',label:'Animatic',color:'#2dd4bf',
+    locked:false,mute:false,solo:false,regions:[],
+  };
+  const tracks = [video];
   const pack = scriptFor(scene, sequenceId);
   let cursor = 0;
   const entries = scene.shots.map((k, i) => {
     const inFrame = cursor,
       outFrame = (cursor += k.frameCount);
     const refBundle = { id: 'lab-' + k.id, name: shotTitle(k, i) };
-    const { clip, start, end } = media[i];
-    const base = (idx: number) => ({ id: 'lab-' + idx + '-' + k.id, inFrame, outFrame, refBundle });
-    [clip, start, end].forEach((asset, j) =>
-      tracks[j].regions.push({
-        ...base(j),
-        kind: 'media',
-        assetIds: [asset.id],
-        usage: 'preview',
-        sourceIn: 0,
-        // ReferenceRegion uses seconds on the editor's decimal FPS grid. Keep
-        // actual file duration, camera samples and session ticks rational.
-        ...(j === 0 ? { sourceDuration: k.frameCount / scene.fps } : {}),
-      }),
-    );
-    const script = pack.scenes[0].shots[i];
-    [
-      script.cameraIntent,
-      (visibleObject(scene,MAIN_PROP) ? types[scene.prop.type] + ' · ' +
-        Number(sizeOf(scene,MAIN_PROP)[1].toFixed(3)) + ' m · ' : '') +
-        scene.extras.filter(p=>!p.control?.hidden).length + ' shapes',
-      script.action,
-    ].forEach((text, j) => tracks[j + 3].regions.push({ ...base(j + 3), kind: 'text', text }));
+    video.regions.push({
+      id:'lab-0-'+k.id,inFrame,outFrame,refBundle,kind:'media',
+      assetIds:[media[i].clip.id],usage:'reference',sourceIn:0,sourceDuration:k.frameCount/scene.fps,
+    });
     return {
       shotId: k.id,
-      assetId: clip.id,
       range: { from: frameToAudioSample(inFrame, scene.fps), to: frameToAudioSample(outFrame, scene.fps) },
     };
   });
@@ -157,26 +124,31 @@ export function appendAnimatic(
     { op: 'script.import', input: { pack } },
     entries,
   );
-  sequence.binAssetIds = rendered.map((a) => a.id);
-  sequence.shooting = { version: 1, fps: scene.fps, durationFrames: cursor, tracks };
-  const guides=scene.shots.map((k,i)=>{
-    const clip=sequence.clips[i];
-    return describeGuide(studio,scene,k,media[i],clip.id,clip.takeStack?.shotId??clip.id,tracks[0].regions[i].inFrame);
-  });
+  sequence.binAssetIds = media.map(m=>m.clip.id);
+  const spanSec = Math.min(45,scene.shots[0].frameCount / scene.fps);
+  sequence.shooting = { version:1, fps:scene.fps, durationFrames:cursor, tracks,
+    directorState:{modality:'video',modelId:'wan/3-0-video',target:'V1',spanSec,fineSpan:!Number.isInteger(spanSec)} };
+  const guides=scene.shots.map((k,i)=>describeGuide(studio,scene,k,media[i],createLocalId(),createLocalId(),video.regions[i].inFrame));
   sequence.animatic={...newBook(),renders:[renderSnapshot(scene,pass,guides)],slots:guides.map(g=>({
     clipId:g.clipId,guideId:g.id,refId:'lab-'+g.cameraId,from:g.originalFrame,frames:g.frames,
-    sourceIn:0,track:'V1',picture:true,
+    sourceIn:0,track:'Reference',picture:false,
   }))};
   const master=includeSound&&boardMaster(studio,scene,assets);
   if(master) {
     const {asset,start,end}=master;
-    // One continuous, sample-accurate cue. Picture edits never slice it.
-    const audio=asCue({id:createLocalId(),track:1,assetId:asset.id,offset:0,
-      start:start/48000,end:end/48000,volume:1,muted:false},asset,'Dialogue');
-    if(master.board.master.guide)audio.cue.guide=true;
-    sequence.audio=[audio];
-    sequence.audioTrackCount=2;
-    sequence.trackStates={A2:{label:'Master · Dialogue',department:'Dialogue'}};
+    if(master.board.master.guide) {
+      tracks.push({
+        id:'lab-master',label:'Master',role:'Dialogue',color:'#c4b5fd',locked:false,mute:false,solo:false,
+        regions:[{id:createLocalId(),kind:'media',assetIds:[asset.id],usage:'reference',
+          sourceIn:start/48000,sourceDuration:asset.metadata.duration,inFrame:0,outFrame:cursor}],
+      });
+    } else {
+      // An explicitly selected final master remains a single sample-accurate cue.
+      sequence.audio=[asCue({id:createLocalId(),track:1,assetId:asset.id,offset:0,
+        start:start/48000,end:end/48000,volume:1,muted:false},asset,'Dialogue')];
+      sequence.audioTrackCount=2;
+      sequence.trackStates={A2:{label:'Master · Dialogue',department:'Dialogue'}};
+    }
     sequence.binAssetIds.push(asset.id);
   }
   next.sequence = sequence;

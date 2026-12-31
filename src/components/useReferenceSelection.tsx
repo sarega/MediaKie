@@ -1,6 +1,7 @@
 import {ui} from '../i18n';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Layers, Trash2, Ungroup, CopyPlus } from 'lucide-react';
+import { Layers, Trash2, Ungroup, CopyPlus, ChevronsUpDown, ChevronsDownUp, Pencil, X, ScanLine, ChevronDown } from 'lucide-react';
+import { TimelineToolbarPopover } from './TimelineToolbar';
 import { workspaceDialog } from '../ui/workspaceDialog';
 import { shortcutHint, type ShortcutMap } from '../models/editorShortcuts';
 import type { ReferenceBundle, ReferenceTrack as Track, ShootingPlan } from '../models/shooting';
@@ -176,33 +177,45 @@ export function useReferenceSelection(props: Props) {
   const selectSpan = () => selectIds(new Set(tracks.flatMap(t => t.regions
     .filter(r => r.inFrame < to && r.outFrame > from).map(r => r.id))));
   const selectionCount = headers.size ? headers.size + ' ' + (headers.size === 1 ? ui('track') : ui('tracks')) : ui('{0} selected',ids.size);
+  const hasSelection = !!(headers.size || ids.size);
+  const spanButton = <button type="button" className={button} disabled={!tracks.length} onClick={selectSpan}
+    title={props.marked ? ui('Select all references between In and Out') : ui('Select all references in the purple Shoot range')}>
+    <ScanLine size={16}/><span className={hasSelection || props.marked ? '' : 'sr-only'}>{ui('Select')} {rangeName}</span>
+  </button>;
   const tools = <div role="group" aria-label={ui('Reference selection')} data-testid="reference-actions"
-    className="studio-scroll flex h-9 min-w-0 items-center gap-1.5 overflow-x-auto whitespace-nowrap text-neutral-200 sm:flex-1 [&>*]:shrink-0">
+    className="ed-reference-actions flex h-9 items-center gap-0.5 whitespace-nowrap" data-selection={hasSelection}>
     {error && <button type="button" className="max-w-xs truncate rounded bg-amber-500/15 px-2 py-1.5 text-xs text-amber-200" title={error}
       onClick={() => report('')}><span role="alert">{ui(error)}</span> ×</button>}
     {focused && <button type="button" className={button + ' border-violet-500 text-violet-200'} onClick={clearShot}
       title={ui('Include all reference bundles in the director again')}>{ui('Shooting ·')} {focused.name} ×</button>}
-    <span data-tip={ui('Shift / ⌘ / Ctrl + click or drag a box')} className="text-[12px] font-medium text-teal-200" aria-live="polite">{selectionCount}</span>
+    {hasSelection ? <ReferenceActions count={selectionCount}>
+      {exact && <button type="button" disabled={exact.locked} onClick={() => void rename(exact)}>
+        <Pencil size={15}/>{ui('Rename bundle')}</button>}
+      {exact && <button type="button" onClick={() => foldGroup(exact)} aria-expanded={!folded.has(exact.id)}>
+        {folded.has(exact.id) ? <ChevronsUpDown size={16}/> : <ChevronsDownUp size={16}/>}
+        {folded.has(exact.id) ? ui('Expand bundle') : ui('Collapse bundle')}</button>}
+      {!props.marked && spanButton}
+      <button type="button" data-testid="delete-references" disabled={locked}
+        {...shortcutHint(shortcuts.remove, ui('Delete selected tracks or references'))} onClick={remove}>
+        <Trash2 size={16}/>{headers.size ? (headers.size > 1 ? ui('Delete tracks') : ui('Delete track')) : ui('Delete')}
+      </button>
+    </ReferenceActions> : null}
+    {(!hasSelection || props.marked) && spanButton}
     <button type="button" data-testid="bundle-references" className={button + ' border-teal-600 bg-teal-500/15 text-teal-100'}
       {...shortcutHint(shortcuts.link, ui('Bundle selected references'))} disabled={!canGroup || locked} onClick={bundle}>
-      <Layers size={14}/>{canAdd ? ui('Add to') + ' ' + single.name : related.length > 1 ? ui('Regroup') : ui('Bundle')}</button>
+      <Layers size={16}/><span className="sr-only">{canAdd ? ui('Add to') + ' ' + single.name : related.length > 1 ? ui('Regroup') : ui('Bundle')}</span></button>
     {canSlice && <button type="button" className={button + ' text-teal-200'} data-testid="bundle-portion"
       title={ui('Split selected references at the range edges and bundle only the inside portions')} disabled={locked}
       onClick={() => change(() => bundlePortion(plan, members, from, to))}>{ui('Bundle')} {rangeName} {ui('only')}</button>}
     <button type="button" className={button} data-testid="ungroup-references" disabled={!related.length || locked}
       {...shortcutHint(shortcuts.unlink, ui('Detach selected references without deleting them'))} onClick={ungroup}>
-      <Ungroup size={14}/>{single && !single.members.every(id => members.has(id)) ? ui('Detach') : ui('Ungroup')}</button>
+      <Ungroup size={16}/><span className="sr-only">{single && !single.members.every(id => members.has(id)) ? ui('Detach') : ui('Ungroup')}</span></button>
     {exact && useShot && <button type="button" className={button + ' text-violet-200'} onClick={() => useShot(exact)}
       title={ui('Set the shoot range and use only this bundle with shared guides')}>{ui('Use for shot')}</button>}
     <button type="button" className={button} disabled={!members.size || locked} onClick={duplicate}
-      aria-label={ui('Duplicate selected references')} {...shortcutHint(shortcuts.duplicateRegion, ui('Duplicate after this range'))}><CopyPlus size={14}/>{ui('Duplicate')}</button>
-    <button type="button" data-testid="delete-references" className={button + ' text-rose-200'} disabled={locked || (!headers.size && !ids.size)}
-      {...shortcutHint(shortcuts.remove, ui('Delete selected tracks or references'))} onClick={remove}><Trash2 size={13}/>{headers.size ? (headers.size > 1 ? ui('Delete tracks') : ui('Delete track')) : ui('Delete')}</button>
-    <button type="button" className={button} onClick={clear} disabled={!ids.size && !headers.size}>{ui('Deselect')}</button>
-    {exact && <button type="button" className={button} onClick={() => foldGroup(exact)} aria-expanded={!folded.has(exact.id)}>
-      {folded.has(exact.id) ? ui('Expand bundle') : ui('Collapse bundle')}</button>}
-    {exact && <button type="button" className={button} disabled={exact.locked} onClick={() => void rename(exact)}>{ui('Rename bundle')}</button>}
-    <button type="button" className={button} disabled={!tracks.length} onClick={selectSpan} title={props.marked ? ui('Select all references between In and Out') : ui('Select all references in the purple Shoot range')}>{ui('Select')} {rangeName}</button>
+      aria-label={ui('Duplicate selected references')} {...shortcutHint(shortcuts.duplicateRegion, ui('Duplicate after this range'))}><CopyPlus size={16}/><span className="sr-only">{ui('Duplicate')}</span></button>
+    <button type="button" className={button} onClick={clear} title={ui('Deselect')} disabled={!ids.size && !headers.size}>
+      <X size={16}/><span className="sr-only">{ui('Deselect')}</span></button>
   </div>;
   const agentActions = {
     ...(canGroup&&!locked&&{bundle}),
@@ -212,4 +225,32 @@ export function useReferenceSelection(props: Props) {
   };
   return { agentActions, groups, folded, foldGroup, allFolded, visibleTracks, ids, members, headers, current, region, selected, exact, tools, header, focusTrack, choose, selectIds, toggleIds, clear, remove,
     deleteTracks, bundle, ungroup, attachTo, move, duplicate, paste, rename };
+}
+
+function ReferenceActions({count,children}:{count:string;children:React.ReactNode}) {
+  const anchor=useRef<HTMLButtonElement>(null);
+  const list=useRef<HTMLDivElement>(null);
+  const [expanded,setExpanded]=useState(false);
+  useLayoutEffect(()=>{
+    if (expanded) list.current?.querySelector<HTMLButtonElement>('button:enabled')?.focus({preventScroll:true});
+  },[expanded]);
+  return <>
+    <button type="button" ref={anchor} className="ed-selection-menu" data-testid="reference-selection-menu"
+      title={ui('Selection actions')} aria-expanded={expanded} aria-haspopup="dialog" onClick={()=>setExpanded(v=>!v)}>
+      <span aria-live="polite">{count}</span><ChevronDown size={14}/>
+    </button>
+    {expanded && <TimelineToolbarPopover anchor={anchor} onClose={()=>setExpanded(false)}
+      label={ui('Selection actions')} testId="reference-selection-popup">
+      <div ref={list} className="ed-selection-list"
+        onBlur={e=>{if(e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node) && e.relatedTarget!==anchor.current)setExpanded(false);}}
+        onClick={e=>{
+          if((e.target as HTMLElement).closest('button:enabled')){
+            setExpanded(false);
+            if(!document.querySelector('dialog[open]'))anchor.current?.focus({preventScroll:true});
+          }
+        }}>
+        {children}
+      </div>
+    </TimelineToolbarPopover>}
+  </>;
 }

@@ -149,7 +149,12 @@ async function run(){
   await tap(named('Select reference track Light'),{shiftKey:true});
   await click('Bundle',test('reference-actions'));
   assert(groups().length===1&&groups()[0].members.join(',')==='a,b','Bundle from track headers failed');
-  await click('Rename bundle');
+  await tap(test('reference-selection-menu'));
+  await until(()=>test('reference-selection-popup')?.style.visibility==='visible','Selection actions not visible');
+  const menu=test('reference-selection-popup');
+  const bounds=menu.getBoundingClientRect();
+  assert(bounds.left>=0&&bounds.top>=0&&bounds.bottom<=innerHeight,'Selection popup clipped');
+  await click('Rename bundle',menu);
   await set('Reference bundle name','เรือออกจากท่า');
   await click('Rename',get('dialog[open]'));
   await until(()=>groups()[0]?.name==='เรือออกจากท่า','Rename bundle failed');
@@ -247,7 +252,7 @@ async function run(){
   assert(test('reference-actions').textContent.includes('2 tracks'),'Track multi-select missing');
   await key('Delete','Delete');
   await click('Delete tracks',get('dialog[open]'));
-  assert(tracks().length===1,'Selected track removal');
+  await until(()=>tracks().length===1,'Selected track removal');
   await click('Undo');
   const before=JSON.stringify(groups());
   version++;studio.sequence=JSON.parse(JSON.stringify(studio.sequence));draw();await tick(100);

@@ -51,7 +51,8 @@ function noWrap(){
 (async()=>{
   localStorage.setItem('mediakie-background-preview','0');
   root.render(<ProductionStudio active editOnly projectId="toolbar-regression" logs={[]} onGenerate={async()=>{throw Error('Unexpected generation');}}/>);
-  await until(()=>byTest('timeline-primary-toolbar')&&byTest('hybrid-mode-switcher'),'Timeline with reference controls did not open');
+  await until(()=>byTest('timeline-primary-toolbar')&&el('[aria-label="Editor mode"]'),'Timeline toolbar did not open');
+  check(!byTest('hybrid-mode-switcher'),'Shooting guides appeared in Editing');
   for(const size of [1120,920,760]){
     width(size);
     await tick();await tick();

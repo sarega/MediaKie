@@ -43,7 +43,7 @@ async function exercise(pass, version, checkCli, localModel) {
     if (!value) throw Error(label);
   };
   const cards = () => Array.from(document.querySelectorAll('.camera-lab .card'));
-  const target = pass === 1 ? 'shooting' : 'editing';
+  const target = 'shooting';
   const tools=[];
   try {
     check(window.__MEDIAKIE_DESKTOP__ && window.__MK_AV__, 'Expected macOS desktop');
@@ -437,7 +437,7 @@ async function exercise(pass, version, checkCli, localModel) {
       check(get('[aria-label="Keyframe easing"]').value === 'smooth', 'Lost curve on language change');
       const old = await read();
       check(
-        old.studio.sequence.clips.length === 3 && old.assets.length === 9 + 3,
+        old.studio.sequence.clips.length === 0 && old.studio.sequence.shooting.tracks[0].regions.length===3 && old.assets.length === 9 + 3,
         'Prior animatic did not survive restart',
       );
     }
@@ -446,7 +446,7 @@ async function exercise(pass, version, checkCli, localModel) {
     await click('[data-send=' + target + ']');
     await wait(() => !get('.camera-lab'), 'render ' + (get('.toast')?.innerText || ''), 40000);
     await wait(() => get('[aria-label="Playhead time"]'), 'timeline');
-    check((pass === 1) === !!get('[data-testid=director-monitor-canvas]'), 'Wrong editor ' + location.hash);
+    check(!!get('[data-testid=director-monitor-canvas]'), 'Wrong editor ' + location.hash);
     const result = await read();
     const q = result.studio.sequence;
     const s = result.studio.workshop.scenes[0];
@@ -455,9 +455,9 @@ async function exercise(pass, version, checkCli, localModel) {
     check(s.shots[0].keys[0].frame === 4 && s.shots[0].keys[0].key.pan === 15, 'Lost persisted camera key');
     check(s.shots[2].aimLock?.subject === 'actor' && s.shots[2].aimLock.anchor === 'left'
       && !s.shots[0].aimLock && !s.shots[1].aimLock, 'Lost per-shot lock after render or restart');
-    check(q.clips.length === 3 && q.shooting.durationFrames === 38, 'Clip count or guide duration');
+    check(q.clips.length === 0 && !q.overlays?.length && q.shooting.durationFrames === 38, 'Clip count or guide duration');
     check(
-      q.shooting.tracks.length === 6 && q.shooting.tracks.every((t) => t.regions.length === 3),
+      q.shooting.tracks.length === 1 && q.shooting.tracks[0].regions.length===3 && q.shooting.tracks[0].regions.every(r=>r.kind==='media'&&r.usage==='reference'),
       'Missing references',
     );
     check(
@@ -467,6 +467,33 @@ async function exercise(pass, version, checkCli, localModel) {
     check(JSON.stringify(result.studio.development) === JSON.stringify(design.development), 'Camera changed drafts');
     check(JSON.stringify(result.studio.shots) === JSON.stringify(design.shots), 'Camera changed Board links');
     report('WORKSHOP ' + target + ' clips ' + q.clips.length);
+    if (pass === 1) {
+      const program = get('[data-testid=director-program-pane]');
+      const guide = get('[data-testid=director-refs-pane]');
+      const player = await wait(()=>guide.querySelector('video'),'Missing guide video');
+      const original = guide.clientWidth;
+      check(original > 0 && !program.querySelector('video'), 'Guide leaked into Program');
+      await click('button[data-layout=program]');
+      check(program.clientWidth > 0 && !guide.clientWidth, 'Program view');
+      await click('button[data-layout=refs]');
+      check(!program.clientWidth && guide.clientWidth, 'Reference board');
+      await click('button[data-layout=split]');
+      check(Math.abs(guide.clientWidth - program.clientWidth) < 2, 'Compare layout');
+      await click('button[data-layout=program-refs]');
+      check(guide.querySelector('video') === player, 'Changing monitors reset the guide');
+      await click('[data-testid=monitor-focus]');
+      check(guide.clientWidth > original && !get('[data-testid=editor-inspector-panel]').clientWidth, 'Focus preview');
+      await click('[data-testid=monitor-focus]');
+      await wait(() => Math.abs(guide.clientWidth - original) < 2, 'Restore panel layout');
+      await click('[data-testid=shooting-tab-timeline]');
+      await click('[data-testid=shooting-inputs]');
+      const review = await wait(() => get('dialog.ed-input-dialog[open]'), 'Model inputs');
+      check(review.querySelectorAll('[data-status=included]').length===1 &&
+        !review.querySelector('[data-status=preview-only]'), 'Expected only the animatic video');
+      await click('dialog.ed-input-dialog[open] header button');
+      check(!review.open, 'Input review did not close');
+      tools.push('Shooting views / focus / input review');
+    }
     await click('[aria-label="Play timeline"]');
     const current = () => get('[aria-label="Playhead time"]').textContent.trim().split(' ')[0];
     const frame = () =>
@@ -480,7 +507,7 @@ async function exercise(pass, version, checkCli, localModel) {
       () => {
         high = Math.max(high, frame());
         if (performance.now() - lastLog > 2000) {
-          const video = get('[data-testid=director-program-pane] video');
+          const video = get('[data-testid=director-refs-pane] video');
           report(
             [
               'TRANSPORT',
@@ -510,17 +537,24 @@ async function exercise(pass, version, checkCli, localModel) {
       // must restore Thai from the app preference in this isolated smoke home.
       localStorage.removeItem('kie_interface_language');
     } else {
-      await click('[aria-label="Editor options"]');
-      await click('[data-testid=editor-open-workshop]');
-      await wait(()=>get('[data-testid=reference-dialog]')?.open,'Timeline reference');
-      check(get('[data-testid=reference-media]').value==='v1','Use timeline V1');
-      await click('[data-reference-mode=frame]');
-      await click('[data-testid=prepare-reference]');
-      await wait(()=>get('[data-testid=reference-preview] img')?.naturalWidth>0,'Read local V1 frame',35000);
-      await click('[data-testid=reference-dialog] [aria-label=Close]');
-      await click('[data-testid=workshop-back-editor]');
-      await wait(()=>!get('[data-testid=timeline-workshop]'),'Return to editor');
-      check(lastPosition===current(),'Timeline return lost the playhead');
+      // Park on the exact out point, even on Macs that pause part-way through.
+      const lastGuide = q.shooting.tracks[0].regions.at(-1);
+      const atLastPicture = () => frame() === q.shooting.durationFrames &&
+        get('[data-testid=director-refs-pane] [data-reference-region="' + lastGuide.id + '"] video')?.readyState >= 2;
+      await set('Timeline playhead', q.shooting.durationFrames / q.shooting.fps);
+      await wait(atLastPicture, 'Final guide at the timeline end');
+      await click('.ed-mode button:first-child');
+      await wait(()=>!get('[data-testid=director-monitor-canvas]'),'Open Editing');
+      check(!get('[data-testid=reference-region]')&&!get('[data-testid=animatic-guide-overlay]'),'Editing contains guides');
+      await click('.ed-mode button:last-child');
+      await wait(atLastPicture, 'Restore final guide after mode change');
+      report('WORKSHOP restored final guide ' + current());
+      await click('[aria-label="Save project"]');
+      await wait(()=>get('[aria-label="Save project"]')&&!get('[aria-label="Save project"]').disabled,'Save monitor preferences');
+      const beforeWorkshop=(await read()).studio.sequence;
+      check(!beforeWorkshop.clips.length && !beforeWorkshop.overlays?.length,'Guide entered Editing after mode change');
+      check(JSON.stringify(beforeWorkshop.shooting.tracks)===JSON.stringify(q.shooting.tracks) &&
+        JSON.stringify(beforeWorkshop.animatic)===JSON.stringify(q.animatic),'Guide timing changed with the monitor');
       location.hash='workspace=Workshop';
       await click('[data-workshop-view=production]');
       await wait(()=>get('[data-testid=compare-guide]')?.readyState>=2,'Guide playback');
@@ -544,8 +578,8 @@ async function exercise(pass, version, checkCli, localModel) {
       const last=(await read()).studio;
       check(last.storyboard.scenes.some(b=>b.active==='B'&&b.cuts.A.length===3),'Saved story');
       check(last.workshop.scenes[0].extras.some(p=>p.name==='Mali'&&p.tags.includes('cinema')),'Independent blocking object');
-      check(JSON.stringify(last.sequence)===JSON.stringify(q),'Workshop changed the earlier timeline');
-      tools.push('timeline reference / production / presets / board / speech probe');
+      check(JSON.stringify(last.sequence)===JSON.stringify(beforeWorkshop),'Workshop changed the earlier timeline');
+      tools.push('mode isolation / production / presets / board / speech probe');
     }
     report(
       'DONE NATIVE_WORKSHOP ' +
@@ -553,8 +587,8 @@ async function exercise(pass, version, checkCli, localModel) {
         ' ' +
         version +
         ' ' +
-        q.clips.length +
-        ' shots / ' +
+        q.shooting.tracks[0].regions.length +
+        ' guides / ' +
         q.shooting.durationFrames +
         ' frames / ' +
         result.assets.length +
@@ -601,7 +635,9 @@ try {
       ['--smoke-test', '--smoke-home', temp, '--smoke-port', String(port)],
       {
         cwd: temp,
-        timeout: 105000,
+        // Background WebKit can coalesce 120 ms gesture delays into one-second
+        // intervals. Keep per-step deadlines and leave room for both layouts.
+        timeout: 240000,
         env: {
           ...process.env,
           PATH: '/usr/bin:/bin',
@@ -620,6 +656,7 @@ try {
     );
   }
 } catch (e) {
+  if (e.killed) console.error('Native Workshop exceeded the time budget', e.signal);
   console.error(e.stdout?.slice(-1100) || e.message);
   if (e.stderr) console.error(e.stderr.slice(-400));
   process.exitCode = 1;

@@ -1,3 +1,4 @@
+import {shootingBoards} from '../src/models/shootingReferences';
 import {projectDimensions,previewDimensions} from '../src/models/projectFormat';
 import {frameFilter} from './frame-geometry';
 import {geometryRecipe,needsGeometry} from '../src/models/geometry';
@@ -182,7 +183,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
   const snapshot = async (id:string,revision:unknown,temporary:string,sequence?:unknown,prepare?:(studio:ProductionStudio,fingerprints:Record<string,string>)=>boolean|Promise<boolean>,guideAudio=false) => d.lock(id,async()=>{
     const data=await d.reconcile(id);
     if(revision!==data.revision)throw Object.assign(new Error('Project changed. Reload before exporting.'),{status:409});
-    const original=sequence===undefined?data.studio:{...(data.studio||{brief:'',look:'',defaultReferenceAssetIds:[],scenes:[],shots:[]}),sequence} as ProductionStudio;
+    const original=sequence===undefined?(data.studio&&shootingBoards(data.studio)):{...(data.studio||{brief:'',look:'',defaultReferenceAssetIds:[],scenes:[],shots:[]}),sequence} as ProductionStudio;
     if(!original)throw new Error('Save a sequence first');
     validateStudio(original,data.assets);
     const studio={...original,sequence:sequence===undefined?storyPlayback(original,undefined,guideAudio?'radio':'final'):compSequence(original.sequence)};

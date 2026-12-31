@@ -96,7 +96,7 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     durationRange: { min: 2, max: 30 },
     supportedResolutions: ['480p', '720p', '1080p'],
     defaultResolution: '720p',
-    maxPromptChars: 3000,
+    maxPromptChars: 20000,
     creditsPerOutputSec: 3,
     creditsPerInputVideoSec: 0.5,
     nativeFields: ['aspect_ratio', 'duration', 'resolution'],
@@ -368,7 +368,7 @@ export function buildVerifiedShootingPayload(params: {
   if (videos.length > capability.maxVideos) mismatches.push(`Video count ${videos.length} exceeds limit ${capability.maxVideos}`);
   if (audios.length > capability.maxAudio) mismatches.push(`Audio count ${audios.length} exceeds limit ${capability.maxAudio}`);
   if (prompt.length > capability.maxPromptChars) mismatches.push(`Prompt length ${prompt.length} exceeds ${capability.maxPromptChars}`);
-  if (capability.firstLastMutuallyExclusiveWithRefs && (first || last) && (images.length || videos.length || audios.length)) {
+  if ((first || last) && (images.length || videos.length || audios.length)) {
     mismatches.push('First/last frames cannot be combined with reference arrays on this route');
   }
 
@@ -505,6 +505,21 @@ export function buildShootingSubmitParams(params: {
     Object.assign(out,boardInputs(regModel,(payload.image_input as string[])??[],payload.boardSettings as BoardSettings));
   }
 
+  // The model registry can differ from the compiler schema. Fail before
+  // queueing if a model mapping would discard a selected input.
+  const hasReferences = hasRefImages || hasRefVideos || hasRefAudios;
+  if (capability.modality==='video') {
+    if ((payload.first_frame_url || payload.last_frame_url) && hasReferences)
+      throw Error('Use either Reference or Start + End.');
+    if (payload.last_frame_url && !payload.first_frame_url) throw Error('Select a first frame.');
+    for (const key of ['first_frame_url','last_frame_url','reference_image_urls','reference_video_urls','reference_audio_urls']) {
+      const expected = payload[key];
+      if (Array.isArray(expected) ? expected.length>0 : !!expected) {
+        if (out[key] !== expected) throw Error(`${capability.name} cannot send ${key}.`);
+      } else delete out[key];
+    }
+  }
+
   // HappyWan requires explicit reference_task_type when using references
   if (paramByKey.has('reference_task_type') && (hasRefImages || hasRefVideos || hasRefAudios)) {
     out.reference_task_type = 'reference';
@@ -517,7 +532,11 @@ export function buildShootingSubmitParams(params: {
     __studioModel: regModel.logicalId,
     __policy: 'manual',
     __provider: regModel.mappings[0].provider,
-    ...(capability.modality==='image'?{__workflow:regModel.category}:{}),
+    ...(capability.modality==='image' ? {__workflow:regModel.category} :
+      hasReferences || capability.logicalId==='wan/3-0-video' ? {
+        __workflow: hasReferences ? 'reference' :
+          out.last_frame_url ? 'frames' : out.first_frame_url ? 'image-to-video' : 'text-to-video',
+      } : {}),
   };
 }
 

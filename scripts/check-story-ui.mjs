@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {writeFile,readFile,access} from 'node:fs/promises';
 import {join} from 'node:path';
 
@@ -57,6 +58,13 @@ export async function checkStoryUI(host,api,projectId,dir){
   const media=await fetch(endpoint+'/assets/import',{method:'POST',headers:{'X-File-Name':process.env.STORY_MASTER?'Mali-dialogue.wav':'Clock.wav','Content-Type':'audio/wav',
     'X-Library-Revision':String((await read()).revision)},body:process.env.STORY_MASTER?await readFile(process.env.STORY_MASTER):clockWav()});
   assert.ok(media.ok,await media.text().then(s=>s.slice(0,170)));
+  // Review an independent picture. A Camera Lab guide cannot become a take.
+  const movie=execFileSync(process.env.FFMPEG_PATH||'ffmpeg',['-v','error','-f','lavfi','-i',
+    'testsrc2=size=320x240:rate=24:duration=4','-c:v','libx264','-pix_fmt','yuv420p','-f','mp4','-movflags','frag_keyframe+empty_moov','-']);
+  const film=await fetch(endpoint+'/assets/import',{method:'POST',headers:{'X-File-Name':'Independent.mp4','Content-Type':'video/mp4',
+    'X-Library-Revision':String((await read()).revision)},body:movie});
+  assert.equal(film.status,200);
+  const take=(await film.json()).assets[0].id;
   await cmd('Page.reload',{ignoreCache:true});await wait(1150);
   await choose();
   await size(1280,800);
@@ -297,8 +305,11 @@ export async function checkStoryUI(host,api,projectId,dir){
   await click(test('update-guide'));
   const after=await waitEditor(),q=after.studio.sequence;
   assert.equal(after.studio.activeSequence.id,initial.studio.activeSequence.id);
-  assert.deepEqual(q.clips.slice(0,2),beforeQ.clips.slice(0,2));
-  assert.notEqual(q.clips[2].assetId,beforeQ.clips[2].assetId);
+  assert.deepEqual(q.clips,[]);
+  assert.equal(q.shooting.tracks.length,1);
+  const videos=state=>state.shooting.tracks[0].regions.map(r=>r.assetIds[0]);
+  assert.deepEqual(videos(q).slice(0,2),videos(beforeQ).slice(0,2));
+  assert.notEqual(videos(q)[2],videos(beforeQ)[2]);
   assert.deepEqual(q.audio,beforeQ.audio);
   assert.equal(q.animatic.renders.length,2);
   assert.equal(q.animatic.renders[1].guides.length,1);
@@ -322,7 +333,7 @@ export async function checkStoryUI(host,api,projectId,dir){
   const ready=await save();
   const rq=ready.studio.sequence,d=rq.animatic.deliveries[0];
   assert.equal(rq.animatic.approvals[0].vary,'Cooler light from the lobby');
-  assert.equal(d.maxCredits,0);assert.equal(d.target,'V2');assert.equal(d.mode,'ends');
+  assert.equal(d.maxCredits,0);assert.equal(d.target,'V1');assert.equal(d.mode,'ends');
   const currentGuide=rq.animatic.renders[1].guides[0];
   assert.deepEqual(d.send,[currentGuide.start,currentGuide.end]);
   assert.deepEqual(rq.clips,q.clips);
@@ -336,7 +347,8 @@ export async function checkStoryUI(host,api,projectId,dir){
   const mixed=await save();
   assert.equal(mixed.studio.shootingTakes?.jobs?.length??0,0);
   assert.deepEqual(mixed.studio.sequence.shooting,rq.shooting);
-  const take=rq.animatic.renders[0].guides[0].video;
+  for(const r of rq.animatic.renders)for(const g of r.guides)
+    assert.equal(await run(all(test('review-take')+' option')+'.some(o=>o.value==='+JSON.stringify(g.video)+')'),false);
   await set(test('review-take'),take);
   await until(get(test('compare-take'))+'?.readyState>=2');
   await click(test('comparison-sound'));
@@ -354,41 +366,17 @@ export async function checkStoryUI(host,api,projectId,dir){
   await click(test('accept-picture'));
   const result=await save();
   const accepted=result.studio.sequence;
-  assert.equal(accepted.overlays.length,1);
-  assert.equal(accepted.overlays[0].offset,7);assert.equal(accepted.overlays[0].end,3);
-  assert.equal(accepted.overlays[0].muted,true);assert.deepEqual(accepted.clips,q.clips);
+  assert.equal(accepted.clips.length,1);
+  assert.equal(accepted.clips[0].offset,7);assert.equal(accepted.clips[0].end,3);
+  assert.equal(accepted.clips[0].muted,true);assert.deepEqual(accepted.overlays,q.overlays);
   assert.deepEqual(accepted.audio,q.audio);assert.ok(audio.equals(await pcm(result)));
   await click(test('guide-undo'));
-  assert.equal((await save()).studio.sequence.overlays?.length??0,0);
+  assert.equal((await save()).studio.sequence.clips.length,0);
   await click(test('guide-undo'));
-  assert.equal((await save()).studio.sequence.overlays.length,1);
+  assert.equal((await save()).studio.sequence.clips.length,1);
   await cmd('Page.reload',{ignoreCache:true});await wait(1200);await choose();
   await click('[data-workshop-view=production]');
   await click('[data-review-camera="mali-C"]');
-  await click(test('restore-picture'));
-  const restoredQ=(await save()).studio.sequence;
-  assert.deepEqual(restoredQ.overlays,[]);assert.deepEqual(restoredQ.clips,q.clips);
-  assert.equal(restoredQ.animatic.decisions[0].active,false);
-  await click(test('review-camera'));
-  await until(get('[data-set-ready=true]'));
-  await until(get('[data-shot-id="mali-C"][aria-pressed=true]'));
-  await snap('production-return');
-  await click('[data-workshop-view=production]');
-  await click('[data-review-camera="mali-C"]');
-  const sourceData=await read();
-  const archive=await fetch(endpoint+'/export');
-  assert.equal(archive.status,200);
-  const zip=Buffer.from(await archive.arrayBuffer());
-  const transferred=await fetch(host+'/api/project-archives/import?mode=new',{method:'POST',headers:{'Content-Type':'application/zip'},body:zip});
-  assert.equal(transferred.status,200,await transferred.clone().text());
-  const id=(await transferred.json()).project.id;
-  const check=(await (await fetch(host+'/api/projects/'+id+'/production')).json());
-  assert.deepEqual(check.studio.sequence.animatic,sourceData.studio.sequence.animatic);
-  assert.ok(check.studio.workshop.scenes[1].extras[0].modelUrl.startsWith('/projects/'+id+'/library/'));
-  assert.ok(check.assets.every(a=>a.url.startsWith('/projects/'+id+'/library/')));
-  if(process.env.STORY_SAMPLE){
-    await writeFile(join(process.env.STORY_SAMPLE,'Mali-Workshop.kaiproject.zip'),zip);
-  }
   await click(test('review-edit'));
   await until(get(label('Playhead time')));
   await click('[data-ui-role=export-video]');
@@ -415,7 +403,37 @@ export async function checkStoryUI(host,api,projectId,dir){
     await writeFile(join(process.env.STORY_SAMPLE,'Mali-Animatic-Guide.mp4'),guideMovie);
   }
   console.log('Guide export passed · warning, explicit review purpose in Library and manifest, project archive round trip with GLB, history and bundle.');
-  console.log('Production passed · C only, start + end, no paid request, synchronized comparison at 0 / 36 / 71, 48 kHz audio, V2 only, undo, redo and restore after reload.');
+  await run('location.hash="workspace=Workshop"');
+  await choose();
+  await click('[data-workshop-view=production]');
+  await click('[data-review-camera="mali-C"]');
+  await click(test('restore-picture'));
+  const restoredQ=(await save()).studio.sequence;
+  assert.deepEqual(restoredQ.overlays,q.overlays);assert.deepEqual(restoredQ.clips,q.clips);
+  assert.equal(restoredQ.animatic.decisions[0].active,false);
+  await click(test('review-camera'));
+  await until(get('[data-set-ready=true]'));
+  await until(get('[data-shot-id="mali-C"][aria-pressed=true]'));
+  await snap('production-return');
+  await click('[data-workshop-view=production]');
+  await click('[data-review-camera="mali-C"]');
+  const sourceData=await read();
+  const archive=await fetch(endpoint+'/export');
+  assert.equal(archive.status,200);
+  const zip=Buffer.from(await archive.arrayBuffer());
+  const transferred=await fetch(host+'/api/project-archives/import?mode=new',{method:'POST',headers:{'Content-Type':'application/zip'},body:zip});
+  assert.equal(transferred.status,200,await transferred.clone().text());
+  const id=(await transferred.json()).project.id;
+  const check=(await (await fetch(host+'/api/projects/'+id+'/production')).json());
+  assert.deepEqual(check.studio.sequence.animatic,sourceData.studio.sequence.animatic);
+  assert.ok(check.studio.workshop.scenes[1].extras[0].modelUrl.startsWith('/projects/'+id+'/library/'));
+  assert.ok(check.assets.every(a=>a.url.startsWith('/projects/'+id+'/library/')));
+  if(process.env.STORY_SAMPLE){
+    await writeFile(join(process.env.STORY_SAMPLE,'Mali-Workshop.kaiproject.zip'),zip);
+  }
+  await click(test('review-edit'));
+  await until(get(label('Playhead time')));
+  console.log('Production passed · C only, start + end, no paid request, synchronized comparison at 0 / 36 / 71, 48 kHz audio, V1 only, undo, redo and restore after reload.');
   if(process.env.STORY_SAMPLE){
     await writeFile(join(process.env.STORY_SAMPLE,'verification','story.json'),JSON.stringify(sourceData,null,2));
   }
@@ -444,47 +462,30 @@ export async function checkStoryUI(host,api,projectId,dir){
   assert.deepEqual(copied.studio.workshop.scenes[0],sourceData.studio.workshop.scenes[0]);
   assert.deepEqual(copied.studio.workshop.scenes.at(-1).shots.map(s=>s.frameCount),[96,60,84]);
   await labButton('Send to Animatic');
-  await click('[data-send=editing]');
+  await click('[data-send=shooting]');
   const moved=await waitEditor(),cut=moved.studio.sequence;
   assert.deepEqual(cut.animatic.slots.map(p=>p.frames),[96,60,84]);
   assert.deepEqual(cut.animatic.slots.map(p=>p.from),[0,96,156]);
   assert.equal((beforeQ.animatic.slots[2].from-cut.animatic.slots[2].from)*48000/cut.fps,24000);
-  assert.equal(cut.audio.length,1);assert.equal(cut.audio[0].assetId,sound.id);
+  assert.equal(cut.clips.length,0);
   const retained=moved.studio.savedSequences.find(v=>v.id===initial.studio.activeSequence.id);
   assert.deepEqual(retained.sequence.animatic,restoredQ.animatic);
-  const secondPcm=await pcm(moved);
-  assert.ok(audio.subarray(288000*4,384000*4).equals(secondPcm.subarray(288000*4,384000*4)));
-  assert.ok(audio.equals(secondPcm),'a visual roll must not shift, split, filter or retrigger dialogue');
-  assert.equal(cut.audio[0].cue.guide,temporary);
   assert.equal(retained.sequence.audio[0].cue.guide,false);
   if(temporary){
-    const mix=test('guide-mix')+' [role=switch]';
-    for(let pass=0;pass<2;pass++){
-      await click('[data-ui-role=export-video]');
-      await until(exportBtn+'&&!'+exportBtn+'.disabled');await run(exportBtn+'.click()');
-      await until(get(mix));
-      assert.equal(await run(get(mix)+'.getAttribute("aria-checked")'),'false');
-      await click(mix);
-      assert.equal(await run(get(mix)+'.getAttribute("aria-checked")'),'true');
-      if(!pass){
-        await snap('guide-audio');
-        await click(test('guide-export-check')+' button:first-child');
-      }else{
-        await click('[data-export-guide=true]');
-        for(let i=0;i<240;i++){
-          const next=(await read()).assets.find(a=>a.id!==final.id&&a.tags.includes('animatic-guide'));
-          if(next){
-            const proof=await(await fetch(host+next.sequenceManifestUrl)).json();
-            assert.equal(proof.includeGuideAudio,true);
-            break;
-          }
-          if(i===239)throw Error('No guide mix exported');
-          await wait(500);
-        }
-        assert.equal((await read()).studio.sequence.audio[0].cue.guide,true);
-      }
-    }
-    console.log('Guide mix UI passed · board choice, no effect on first cut, cancel resets the mix, exported guide only.');
-  }else await transferSample('Mali-Cut-156');
-  console.log('Roll passed · actual second animatic, B/C 168 → 156, retimed camera copy, original timeline retained, identical 480,000 stereo sample frames including [288000,384000).');
+    assert.deepEqual(cut.audio,[]);
+    const master=cut.shooting.tracks.find(t=>t.id==='lab-master').regions[0];
+    assert.deepEqual(master.assetIds,[sound.id]);
+    assert.equal(master.inFrame,0);
+    assert.equal(master.outFrame,240);
+    assert.equal(master.usage,'reference');
+    assert.equal(master.sourceIn,retained.sequence.audio[0].start);
+    assert.equal(await run('!!'+get(test('guide-mix'))),false);
+    console.log('Rehearsal master stays on a Shooting track only. The earlier edit retains its separate final master.');
+  }else{
+    assert.equal(cut.audio.length,1);assert.equal(cut.audio[0].assetId,sound.id);
+    const secondPcm=await pcm(moved);
+    assert.ok(audio.equals(secondPcm),'a visual roll must not shift, split, filter or retrigger dialogue');
+    await transferSample('Mali-Cut-156');
+  }
+  console.log('Roll passed · actual second animatic, B/C 168 → 156, retimed camera copy, original timeline retained, master start and 240-frame span preserved.');
 }

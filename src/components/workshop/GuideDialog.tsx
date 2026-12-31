@@ -1,5 +1,5 @@
 import React,{useState} from 'react';
-import { ChevronRight, Clapperboard, Scissors, RefreshCw } from 'lucide-react';
+import { ChevronRight, Clapperboard, RefreshCw } from 'lucide-react';
 import {ui} from '../../i18n';
 import { ToggleSwitch } from '../../ui/ToggleSwitch';
 import {boardMaster,designSnapshot} from '../../models/guideData';
@@ -67,7 +67,7 @@ export function GuideDialog({s,k,studio,assets,view,full,rendering,send,thumb}:{
         <details><summary>{ui('Compare camera settings')}</summary>
           {guide&&<pre>{guide.camera}</pre>}<pre>{cameraNote(s,k)}</pre></details>
         <p>{ui('Only {0} at {1}–{2}. Other shots, sound and takes stay in place.',target.target.track,from,from+frames-1)}</p>
-        {target.isGuide?<div className="bar">{ui('Update the picture guide')}<span className="grow"/>
+        {target.target.track==='Reference'?null:target.isGuide?<div className="bar">{ui('Update the picture guide')}<span className="grow"/>
           <ToggleSwitch label={ui('Update the picture guide')} checked={replace} onChange={setReplace}/></div>:
           <p className="guide-warn">{ui('This clip already uses a take. Update references only.')}</p>}
         {change!==0&&<>
@@ -91,20 +91,15 @@ export function GuideDialog({s,k,studio,assets,view,full,rendering,send,thumb}:{
         </button>
       </>}
     </div>:<>
-      <p>{ui('Creates a timeline in this project. Edit and export the clips on V1. Your previous timeline stays available.')}</p>
       {(master||issue)&&<div className="bar"><span>{ui('Master audio')} · {master?.asset.name}</span><span className="grow"/>
         <ToggleSwitch label={ui('Master audio')} checked={sound} onChange={setSound}/></div>}
       {master?.board.master.guide&&sound&&<p className="guide-warn">{ui('New animatics use this audio for rehearsal. The final mix excludes it.')}</p>}
       {issue&&sound&&<p role="alert" className="guide-warn">{issue}</p>}
-      {(['shooting','editing'] as const).map(target=>
-        <button type="button" key={target} className="export" data-send={target} disabled={full||blocked||!!issue&&sound}
-          onClick={()=>send(target,undefined,sound)}>
-          {target==='shooting'?<Clapperboard size={22}/>:<Scissors size={22}/>}
-          <span><b>{target==='shooting'?ui('Shooting'):ui('Editing')}</b>
-            <small>{target==='shooting'?ui('Open the monitor with bundled references, start and end frames and camera notes.'):ui('Open one clip per shot in the Video Editor.')}</small>
-          </span>
-          <ChevronRight size={17}/>
-        </button>)}
+      <button type="button" className="export primary" data-send="shooting" disabled={full||blocked||!!issue&&sound}
+        onClick={()=>send('shooting',undefined,sound)}>
+        <Clapperboard size={22}/><span><b>{ui('Shooting')}</b><small>{ui('Video reference')}</small></span>
+        <ChevronRight size={17}/>
+      </button>
       {full&&<p role="alert">{ui('This project already has 100 timelines. Use Export files to save an MP4.')}</p>}
     </>}
     {rendering&&<p role="alert">{ui('Wait for the current timeline to finish rendering.')}</p>}

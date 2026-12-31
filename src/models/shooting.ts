@@ -37,6 +37,7 @@ export type ReferenceRegion = {
       sourceIn: number;
       sourceDuration?: number;
       usage: 'preview' | 'reference';
+      previewOnly?: boolean;
     }
   | { kind: 'text'; text: string }
   | { kind: 'state'; field: string; value: string | null }
@@ -179,6 +180,7 @@ export function validPlan(p: ShootingPlan, fps: number, assets: ProductionAsset[
           !r.assetIds.length ||
           new Set(r.assetIds).size !== r.assetIds.length ||
           !['preview', 'reference'].includes(r.usage) ||
+          (r.previewOnly!==undefined && typeof r.previewOnly!=='boolean') ||
           !Number.isFinite(r.sourceIn) ||
           r.sourceIn < 0 ||
           (r.sheetId !== undefined && !validId(r.sheetId))
@@ -245,6 +247,21 @@ export function convertPlan(p: ShootingPlan, fps: number): ShootingPlan {
 }
 
 export type Binding = { track: ReferenceTrack; region: ReferenceRegion; sourceIn: number; sourceOut: number };
+// Segment edges belong to the whole timeline. A single media region can span
+// several segments (e.g. a still starts on the last frame of a long video).
+// Resolve its requested source window once, retaining distinct cuts and tracks.
+export function mediaBindings(segments: {bindings: Binding[]}[]): Binding[] {
+  const windows = new Map<ReferenceRegion, Binding>();
+  for (const segment of segments) for (const binding of segment.bindings) {
+    const {region, sourceOut} = binding;
+    if (region.kind !== 'media') continue;
+    const window = windows.get(region);
+    if (window) window.sourceOut = sourceOut;
+    else windows.set(region, {...binding});
+  }
+  return [...windows.values()];
+}
+
 type ContextOptions = { project?: Settings; override?: Settings };
 export function indexPlan(plan: ShootingPlan) {
   const solo = plan.tracks.some((t) => t.solo);

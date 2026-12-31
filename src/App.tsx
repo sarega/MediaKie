@@ -14,6 +14,7 @@ import {appVersion} from './models/appVersion';
 import {isPixverse7,pixverse7Kind,pixverse7FileType,pixverse7Media} from './models/pixverse7';
 import {validatePixverse7Media} from './models/mediaMetadata';
 import {soundModels} from './models/shootingModels';
+import {isWan30,wan30Media} from './models/wan30';
 import {happyWanFileType,happyWanKind,isHappyWan} from './models/happywan';
 import {decompositionModelId,veoTierIsRetired} from './models/december';
 import {draftPricing,pricingMediaMetadata,readMediaMetadata,validateHappyWanMedia} from './models/mediaMetadata';
@@ -1014,6 +1015,7 @@ export default function App() {
       if(cancelledLogKeysRef.current.has(logKey(projectId,logEntry.id)))return;
       const headers = getKieHeaders();
       const routing = {policy:params?.__policy || 'auto',provider:params?.__provider};
+      const wan3 = isWan30(generationModel.id);
       const happyWan = isHappyWan(generationModel.id);
       const pv7=isPixverse7(generationModel.id);
       if(pv7&&generationModel.id.endsWith('/reference-to-video'))await validatePixverse7Media(params);
@@ -1056,8 +1058,8 @@ export default function App() {
         }
         const soundFile = params?.__layerRequestId && [soundModels.soundtrack.model,soundModels.stems.model,soundModels.lips.model].some(id=>id===generationModel.id)
           && (paramKey==='video_url'||paramKey==='audio_url'||paramKey==='reference_audio_urls');
-        const kind = soundFile?(paramKey==='video_url'?'video':'audio'):pv7&&paramKey?pixverse7Kind(paramKey):happyWan && paramKey ? happyWanKind(paramKey) : undefined;
-        if (kind && /^(blob:|data:|\/library\/|\/projects\/)/.test(dataUrl)) {
+        const kind = soundFile?(paramKey==='video_url'?'video':'audio'):pv7&&paramKey?pixverse7Kind(paramKey):(happyWan||wan3) && paramKey ? happyWanKind(paramKey) : undefined;
+        if (kind && /^(blob:|data:|\/library\/|\/shared-library\/|\/projects\/)/.test(dataUrl)) {
           const source = await fetch(dataUrl);
           if (!source.ok) throw new Error('Unable to read reference media.');
           const file = await source.blob();
@@ -1066,13 +1068,17 @@ export default function App() {
             throw Error('A Seed voice reference must be 15 MB or smaller.');
           const type = pv7?pixverse7FileType(kind,file.type,new URL(dataUrl,window.location.href).pathname):happyWanFileType(kind,file.type,new URL(dataUrl,window.location.href).pathname);
           if (!type) throw new Error(`Unsupported reference ${kind} format.`);
+          if (wan3 && (!Object.values(wan30Media[kind].mimes).includes(type) || !file.size ||
+              file.size > wan30Media[kind].maxMB*1_000_000))
+            throw Error(`Wan 3.0 requires a supported ${kind} file up to ${wan30Media[kind].maxMB} MB.`);
           if(pv7&&file.size>(kind==='image'&&generationModel.id.endsWith('/reference-to-video')?10:pixverse7Media[kind].maxMB)*1024*1024)throw new Error('PixVerse V7 reference file exceeds the size limit.');
-          const response = await fetch('/api/uploads/'+(soundFile?'sound':pv7?'pixverse7':'happywan')+'/'+kind,{method:'POST',headers:{'Content-Type':type},body:file});
+          const response = await fetch('/api/uploads/'+(soundFile?'sound':pv7?'pixverse7':wan3?'wan3':'happywan')+'/'+kind,{method:'POST',headers:{'Content-Type':type},body:file});
           if (response.status !== 404) {
             const result = await response.json();
             if (!response.ok || !result.url) throw new Error(result.error || 'Reference upload failed.');
             return result.url as string;
           }
+          if (wan3) throw Error('Restart Kai Media Studio to enable direct Wan 3.0 uploads.');
           if (soundFile) throw Error('Restart Kai Media Studio to enable direct Kie sound uploads.');
           // An older local server can still upload a captured frame through its Base64 route.
           if (file.size > 30*1024*1024) throw new Error('Restart Kai Media Studio to enable large reference uploads.');
@@ -1135,7 +1141,7 @@ export default function App() {
         const shouldResolveMediaUrl = fileParamKeys.has(key);
         const resolve = (item:unknown) => typeof item === 'string' ? getPublicUrl(item,key) : item;
         let batch:unknown[] | undefined;
-        if ((happyWan||pv7) && shouldResolveMediaUrl && Array.isArray(value)) {
+        if ((happyWan||pv7||wan3) && shouldResolveMediaUrl && Array.isArray(value)) {
           batch = [];
           for (let start=0; start<value.length; start+=3) batch.push(...await Promise.all(value.slice(start,start+3).map(resolve)));
         }

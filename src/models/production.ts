@@ -275,8 +275,8 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
     }
   }
   if(!validSession(q,media,validStack))fail();
-  if(q.audioTrackCount!==undefined&&(!Number.isInteger(q.audioTrackCount)||q.audioTrackCount<1||q.audioTrackCount>16))fail();
-  if(q.overlayTrackCount!==undefined&&(!Number.isInteger(q.overlayTrackCount)||q.overlayTrackCount<1||q.overlayTrackCount>8))fail();
+  if(q.audioTrackCount!==undefined&&(!Number.isInteger(q.audioTrackCount)||q.audioTrackCount<0||q.audioTrackCount>16))fail();
+  if(q.overlayTrackCount!==undefined&&(!Number.isInteger(q.overlayTrackCount)||q.overlayTrackCount<0||q.overlayTrackCount>8))fail();
   if(q.underlayTrackCount!==undefined&&(!Number.isInteger(q.underlayTrackCount)||q.underlayTrackCount<0||q.underlayTrackCount>2))fail();
   if(q.markers!==undefined&&(!Array.isArray(q.markers)||q.markers.length>500||q.markers.some(m=>!m||!text(m.id,100)||!m.id||!Number.isFinite(m.time)||m.time<0||m.time>14400||!text(m.label,200)||(m.color!==undefined&&!MARKER_COLORS.includes(m.color)))||new Set(q.markers.map(m=>m.id)).size!==q.markers.length))fail();
   if(q.adjustments!==undefined){

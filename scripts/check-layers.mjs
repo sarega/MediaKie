@@ -24,7 +24,8 @@ try {
   const longMedia=join(directory,'editing.mp4');
   await promisify(execFile)(ffmpeg,['-v','error','-f','lavfi','-i','color=teal:s=32x32:r=24:d=10','-an','-c:v','libx264','-pix_fmt','yuv420p',longMedia]);
   const editingURL='data:video/mp4;base64,'+(await readFile(longMedia)).toString('base64');
-  const fixtures = [['scripts/check-reference-ui.tsx','REFERENCE_UI'],['scripts/check-sound-ui.tsx','SOUND_UI'],['scripts/check-frame-ui.tsx','FRAME_UI'],['scripts/check-library-ui.tsx','LIBRARY_UI'],['scripts/check-editing-ui.tsx','EDITING_UI'],['scripts/check-asset-workspace.tsx','ASSET_WORKSPACE'],['scripts/check-shooting-ui.tsx','SHOOTING'],['scripts/check-take-stack-ui.tsx','TAKE_STACK'],['scripts/check-session-ui.tsx','SESSION_UI'],['scripts/check-layer-raster.ts','LAYER_RASTER'],['scripts/check-layer-ui.tsx','LAYER_UI'],['scripts/check-quick-model-picker.tsx','QUICK_PICKER'],['scripts/check-composer-parameters.tsx','COMPOSER_PARAMS'],['scripts/check-sequence-editor.tsx','SEQUENCE_EDITOR'],['scripts/check-timeline-toolbar-ui.tsx','TIMELINE_TOOLBAR'],['scripts/check-image-editor.tsx','IMAGE_EDITOR'],['scripts/check-workspace-navigation.tsx','WORKSPACE_NAV'],['scripts/check-settings-ui.tsx','SETTINGS_UI'],['scripts/check-shared-library-ui.tsx','SHARED_UI'],['scripts/check-result-remix-ui.tsx','RESULT_REMIX'],['scripts/check-seed3d-ui.tsx','SEED3D_UI']];
+  const fixtures = [['scripts/check-reference-ui.tsx','REFERENCE_UI'],['scripts/check-sound-ui.tsx','SOUND_UI'],['scripts/check-frame-ui.tsx','FRAME_UI'],['scripts/check-library-ui.tsx','LIBRARY_UI'],['scripts/check-editing-ui.tsx','EDITING_UI'],['scripts/check-asset-workspace.tsx','ASSET_WORKSPACE'],['scripts/check-shooting-ui.tsx','SHOOTING'],['scripts/check-editor-focus-ui.tsx','EDITOR_FOCUS'],['scripts/check-animatic-shooting-ui.tsx','ANIMATIC_TAKE'],['scripts/check-take-stack-ui.tsx','TAKE_STACK'],['scripts/check-session-ui.tsx','SESSION_UI'],['scripts/check-layer-raster.ts','LAYER_RASTER'],['scripts/check-layer-ui.tsx','LAYER_UI'],['scripts/check-quick-model-picker.tsx','QUICK_PICKER'],['scripts/check-composer-parameters.tsx','COMPOSER_PARAMS'],['scripts/check-sequence-editor.tsx','SEQUENCE_EDITOR'],['scripts/check-timeline-toolbar-ui.tsx','TIMELINE_TOOLBAR'],['scripts/check-image-editor.tsx','IMAGE_EDITOR'],['scripts/check-workspace-navigation.tsx','WORKSPACE_NAV'],['scripts/check-settings-ui.tsx','SETTINGS_UI'],['scripts/check-shared-library-ui.tsx','SHARED_UI'],['scripts/check-result-remix-ui.tsx','RESULT_REMIX'],['scripts/check-seed3d-ui.tsx','SEED3D_UI']];
+  fixtures.push(['scripts/check-timeline-tools-ui.tsx','TIMELINE_TOOLS']);
   fixtures.push(['scripts/check-motion-raster.ts','MOTION_RASTER']);
   const selected=process.env.BROWSER_FIXTURE?fixtures.filter(([,marker])=>marker===process.env.BROWSER_FIXTURE):fixtures;
   assert.ok(selected.length,'Unknown browser fixture');
@@ -36,7 +37,7 @@ try {
     const bundle = await build({entryPoints:[entry],bundle:true,write:false,jsx:'automatic',...browserFixtureImports,
       define:{'process.env.NODE_ENV':'"production"','import.meta.env':'{}','SEQUENCE_PREVIEW_URL':JSON.stringify(marker==='EDITING_UI'?editingURL:previewURL)}});
     const html = join(directory,marker+'.html');
-    const styled=['REFERENCE_UI','SOUND_UI','FRAME_UI','LIBRARY_UI','SHOOTING','TAKE_STACK','SESSION_UI','EDITING_UI','SEQUENCE_EDITOR','TIMELINE_TOOLBAR','SETTINGS_UI'].includes(marker);
+    const styled=['TIMELINE_TOOLS','EDITOR_FOCUS','ANIMATIC_TAKE','REFERENCE_UI','SOUND_UI','FRAME_UI','LIBRARY_UI','SHOOTING','TAKE_STACK','SESSION_UI','EDITING_UI','SEQUENCE_EDITOR','TIMELINE_TOOLBAR','SETTINGS_UI'].includes(marker);
     const css=styled ? (styles ??= await browserFixtureCss()) : '';
     await writeFile(html,'<!doctype html><meta charset="utf-8"><style>'+css+'</style><body>TEST_PENDING<script>'+bundle.outputFiles[0].text+'</script>');
     pages.push({url:pathToFileURL(html).href,marker});
@@ -67,7 +68,7 @@ try {
       // Session covers several independent workflows. Preserve its 25 s
       // stalled-step watchdog while reporting progress and bounding total time.
       const start=Date.now(),session=page.marker==='SESSION_UI';
-      const budget=page.marker==='EDITING_UI'?60000:['MOTION_RASTER','REFERENCE_UI','SOUND_UI','FRAME_UI','LIBRARY_UI','SHOOTING','TAKE_STACK','SESSION_UI','SEQUENCE_EDITOR','TIMELINE_TOOLBAR','SETTINGS_UI'].includes(page.marker)?25000:12000;
+      const budget=['EDITING_UI','TIMELINE_TOOLS'].includes(page.marker)?60000:['ANIMATIC_TAKE','MOTION_RASTER','REFERENCE_UI','SOUND_UI','FRAME_UI','LIBRARY_UI','SHOOTING','TAKE_STACK','SESSION_UI','SEQUENCE_EDITOR','TIMELINE_TOOLBAR','SETTINGS_UI'].includes(page.marker)?25000:12000;
       let deadline=start+budget,phase='';
       let nextId=0;
       const evaluate = () => new Promise((resolve,reject) => {

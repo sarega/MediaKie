@@ -1,5 +1,5 @@
 import { validPlan, referenceIds, type ShootingPlan } from './shooting';
-import type { ProductionAsset, ProductionSequence, ProductionStudio } from './assets';
+import type { ProductionAsset, ProductionSequence, ProductionStudio, SequenceClip } from './assets';
 import { cameraNote, validateCameraScene, type CameraPass, type CameraScene, type CameraShot, passes } from './cameraLab';
 import type { DesignRole } from './workshopDesign';
 import { designRoles, shotDesigns } from './workshopDesign';
@@ -23,7 +23,7 @@ export type GuideApproval = Intent & {
   id:string; guideId:string; at:string; clipId:string; from:number; frames:number; version:number; pictureKey:string;
 };
 export type GuideDelivery = {
-  id:string; clipId:string; approvalId:string; target:'V2'|'V3'|'V4'|'V5'; refId:string;
+  id:string; clipId:string; approvalId:string; target:'V1'|'V2'|'V3'|'V4'|'V5'; refId:string;
   mode:'ends'|'video'|'refs'; send:string[]; at:string; sequenceId:string; plan:ShootingPlan; maxCredits:number; modelId:string;
 };
 export type PictureDecision = {
@@ -51,6 +51,29 @@ export function activeGuide(q:ProductionSequence,clipId:string) {
   const record=findGuide(q,slot.guideId);
   return record?{...record,slot}:undefined;
 }
+// Workshop review needs shot context even when Editing is empty. Derive it
+// from the Shooting region only. This view never enters the picture sequence.
+export function referenceLocation(q:ProductionSequence, clipId:string) {
+  const data=activeGuide(q,clipId);
+  if(data?.slot.track!=='Reference')return;
+  const {slot,guide}=data;
+  const hits=q.shooting?.tracks.flatMap(track=>track.regions.flatMap(r=>
+    r.kind==='media'&&r.assetIds.includes(guide.video)&&
+      (r.refBundle?.id===slot.refId||r.id==='lab-0-'+guide.cameraId)?[{track,r}]:[]))??[];
+  const entry=hits.find(h=>h.r.inFrame===slot.from&&h.r.outFrame===slot.from+slot.frames) ??
+    (hits.length===1?hits[0]:undefined);
+  if(!entry)return;
+  const {track,r}=entry;
+  const duration=(r.outFrame-r.inFrame)/q.fps;
+  const beat=q.session?.beats.find(b=>b.script?.shotId===guide.cameraId);
+  const clip:SequenceClip={
+    id:clipId,assetId:guide.video,offset:r.inFrame/q.fps,start:r.sourceIn,end:r.sourceIn+duration,
+    volume:0,locked:track.locked,bundle:{schema:1,id:guide.bundleId,shotId:guide.bundleId,versions:[],
+      draft:{beatId:beat?.id,media:[],audio:[],prompts:[],context:{camera:guide.camera},muteOriginal:true}},
+  };
+  return {clip,offset:clip.offset,duration,track:'Reference',region:r,referenceTrack:track};
+}
+
 export function storyForCamera(s:ProductionStudio,sceneId:string,cameraId:string) {
   for(const board of s.storyboard?.scenes??[]) {
     const link=board.cameras.find(l=>l.sceneId===sceneId&&l.cameraId===cameraId);
@@ -131,7 +154,7 @@ export function validateGuides(q:ProductionSequence,media:Map<string,ProductionA
   }
   for(const p of book.slots)check(id(p.clipId)&&id(p.refId)&&guides.has(p.guideId)&&frame(p.from)&&frame(p.frames,1)&&
     frame(p.sourceIn)&&p.sourceIn===guides.get(p.guideId).head&&p.frames===guides.get(p.guideId).length&&
-    p.clipId===guides.get(p.guideId).clipId&&typeof p.picture==='boolean'&&/^(V[1-9]|B[12])$/.test(p.track));
+    p.clipId===guides.get(p.guideId).clipId&&typeof p.picture==='boolean'&&(p.track==='Reference'?!p.picture:/^(V[1-9]|B[12])$/.test(p.track)));
   check(unique(book.approvals.map(p=>p.id))&&unique(book.deliveries.map(p=>p.id))&&unique(book.decisions.map(p=>p.id)));
   for(const p of book.approvals)check(id(p.id)&&id(p.clipId)&&guides.has(p.guideId)&&frame(p.from)&&frame(p.frames,1)&&
     frame(p.version,1)&&text(p.pictureKey,200000)&&guides.get(p.guideId).clipId===p.clipId&&
@@ -142,7 +165,7 @@ export function validateGuides(q:ProductionSequence,media:Map<string,ProductionA
     const allowed=g&&new Set([...(p.mode==='ends'?[g.start,g.end]:p.mode==='video'?[g.video]:[]),...g.pins.map(i=>i.assetId)]);
     check(id(p.id)&&id(p.refId)&&approval&&id(p.sequenceId)&&id(p.modelId)&&
       Number.isFinite(p.maxCredits)&&p.maxCredits>=0&&p.maxCredits<=1000000&&
-      validPlan(p.plan,p.plan?.fps,[...media.values()])&&p.plan.fps===book.renders.find(r=>r.guides.includes(g))?.scene.fps&&/^V[2-5]$/.test(p.target)&&date(p.at)&&['ends','video','refs'].includes(p.mode)&&
+      validPlan(p.plan,p.plan?.fps,[...media.values()])&&p.plan.fps===book.renders.find(r=>r.guides.includes(g))?.scene.fps&&/^V[1-5]$/.test(p.target)&&date(p.at)&&['ends','video','refs'].includes(p.mode)&&
       array(p.send,150)&&unique(p.send)&&p.send.every(id=>media.has(id)&&allowed.has(id)));
   }
   for(const p of book.decisions)check(id(p.id)&&id(p.overlayId)&&media.get(p.assetId)?.kind==='video'&&date(p.at)&&

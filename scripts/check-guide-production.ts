@@ -10,7 +10,7 @@ import {splitSequence} from '../src/models/sequence';
 
 export function checkGuideProduction(base:ProductionStudio,assets:ProductionAsset[]){
   const original=structuredClone(base);
-  const seq=base.sequence,clipId=seq.clips[2].id;
+  const seq=base.sequence,clipId=seq.animatic.slots[2].clipId;
   const approved=approveGuide(seq,clipId,{keep:'Keep face and wardrobe',vary:'Try a warm light',check:'Check the dolly at 0, 36 and 71.'});
   const s={...base,sequence:approved};
   const options:GuideOptions={target:'V2',mode:'ends',pins:[],modelId:'happywan/video-prime',maxCredits:100};
@@ -61,12 +61,27 @@ export function checkGuideProduction(base:ProductionStudio,assets:ProductionAsse
   assert.throws(()=>acceptPicture({...s,sequence:frozen},d.id,example),/locked/);
   assert.throws(()=>acceptPicture({...s,sequence:accepted},d.id,example));
   assert.throws(()=>acceptPicture(next,d.id,example,50));
-  const split={...q,clips:splitSequence(q.clips,204/q.fps,q.fps)};
-  assert.throws(()=>acceptPicture({...s,sequence:split},d.id,example));
+  if(seq.clips.length){
+    const split={...q,clips:splitSequence(q.clips,204/q.fps,q.fps)};
+    assert.throws(()=>acceptPicture({...s,sequence:split},d.id,example));
+    assert.equal(guideReport(q).warning.length,3);
+    assert.equal(guideReport(accepted).warning.length,2);
+    assert.equal(guideReport(acceptPicture(next,d.id,example)).warning.length,3);
+  } else {
+    assert.equal(guideReport(q).warning.length,0);
+    assert.equal(guideReport(accepted).warning.length,0);
+    assert.equal(guideReport(acceptPicture(next,d.id,example)).warning.length,1);
+    assert.throws(()=>acceptPicture(next,d.id,assets.find(a=>a.id===guide.video)),/finished take/);
+    const primary = prepareDelivery(s,assets,clipId,{...options,mode:'video',target:'V1'});
+    const used=acceptPicture({...s,sequence:primary.sequence},primary.delivery.id,example,0,false);
+    assert.equal(used.clips[0].offset,168/q.fps);
+    assert.equal(used.clips[0].assetId,example.id);
+    validateStudio({...s,sequence:used},all);
+    const back=restorePicture(used,used.animatic.decisions[0].id);
+    assert.deepEqual(back.clips,[]);
+    assert.deepEqual(back.shooting,seq.shooting);
+  }
   assert.throws(()=>acceptPicture({...s,sequence:video.sequence},d.id,example));
-  assert.equal(guideReport(q).warning.length,3);
-  assert.equal(guideReport(accepted).warning.length,2);
-  assert.equal(guideReport(acceptPicture(next,d.id,example)).warning.length,3);
   const a=JSON.parse(JSON.stringify(accepted));
   validateStudio({...s,sequence:a},all);
   const decision=a.animatic.decisions[0];

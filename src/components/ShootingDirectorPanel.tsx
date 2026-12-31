@@ -1,4 +1,11 @@
 import {ui} from '../i18n';
+import {prepareTakeMedia} from '../models/shootingMedia';
+import {restrictedAudio} from '../models/soundPlan';
+import {ShotInputs} from './ShotInputs';
+import {videoReferencePlan} from '../models/shootingReferences';
+import {shotInputs} from '../models/shotInputs';
+import type {MediaManifestEntry} from '../models/shootingCompiler';
+import {Bookmark, BookmarkCheck, ChevronDown, Eraser, SlidersHorizontal, History} from 'lucide-react';
 import {rememberVideoResolution, videoResolution} from '../models/videoGenPreferences';
 import {BoardModelPicker} from './BoardModelPicker';
 import {PromptShelf,ShootingNavigation,type ShootingPage} from './ShootingNavigation';
@@ -7,16 +14,16 @@ import {useModelManager} from '../models/modelManager';
 import {ShootingVoice} from './ShootingVoice';
 import { ShotContext, TakeContext } from './TakeProject';
 import { bundlePlan, missingInputs, relinkInput, sameRequest, snapshotParameters } from '../models/shootingBundles';
-import { submissionIssue } from '../models/guideProduction';
-import { placementKey, takeNumbers } from '../models/takeStack';
-import { referenceIds,shootingTargets,validPlan } from '../models/shooting';
+import { rightsIssue, submissionIssue } from '../models/guideProduction';
+import { referenceStackAt, placementKey, takeNumbers, takePlacement, usesTake } from '../models/takeStack';
+import { isShootingTarget,referenceIds,shootingTargets,validPlan } from '../models/shooting';
 // B4: Shooting Director Panel — Text/Settings/State authoring, Live Compiled Plan,
 // Media Manifest with per-take exclusion, Cost Estimate, Generate, Retake, and Use Take.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, CheckCircle2, Loader2, RotateCcw, Sparkles } from 'lucide-react';
 import { ToggleSwitch } from '../ui/ToggleSwitch';
 import { createLocalId } from '../lib/localId';
-import { timelineTimecode, type TimelineGap } from '../models/sequence';
+import { overlayTrackIndex, videoTrackKey, timelineTimecode, type TimelineGap } from '../models/sequence';
 import type { ProductionAsset, ProductionSequence } from '../models/assets';
 import type { GenerationLog } from '../types';
 import type { ReferenceRegion, ReferenceTrack, ShootingDirectorState, ShootingPlan } from '../models/shooting';
@@ -25,7 +32,7 @@ import { compileShootingPlan } from '../models/shootingCompiler';
 import { summarizeCinemaSettings, type CinemaSettings } from '../models/cinemaPresets';
 import { CinemaPresetPicker } from './CinemaPresetPicker';
 import { SceneRulesCard, type TrackChip } from './SceneRulesCard';
-import { applySceneRulesToPrompt, type SceneRules } from '../models/sceneRules';
+import { applySceneRulesToPrompt, resolveTrackMentions, type SceneRules } from '../models/sceneRules';
 import { TimelineGeneratePanel } from './TimelineGeneratePanel';
 import type { TimelineGenJob, TimelineGenMode, TimelineGenTarget } from '../models/timelineGenerate';
 import {
@@ -56,6 +63,7 @@ type Props = {
   liveScales?: import('../models/gapFrames').LiveScales;
   capturedReference?:string;
   trackEditor?:React.ReactNode;
+  onEditInput?:(entry: MediaManifestEntry, start:number, end:number)=>void;
   prompts?:string[];
   savePrompt?:(text:string)=>void;
   projectId: string;
@@ -86,7 +94,7 @@ type Props = {
 };
 
 export function ShootingDirectorPanel({
-  liveScales,capturedReference,trackEditor,prompts=[],savePrompt,
+  liveScales,capturedReference,trackEditor,onEditInput,prompts=[],savePrompt,
   projectId,
   sequenceId,
   sequence,
@@ -131,7 +139,7 @@ export function ShootingDirectorPanel({
   const [notice, setNotice] = useState('');
   const [permittedRepeat, setPermittedRepeat] = useState(false);
   const submitting = useRef(false);
-  const [liveShot, setLiveShot] = useState<{ id: string; frame: number; target: string; referenceBundleId?: string }>();
+  const [liveShot, setLiveShot] = useState<{ id?: string; frame: number; target: string; referenceBundleId?: string }>();
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -139,7 +147,8 @@ export function ShootingDirectorPanel({
       mounted.current = false;
     };
   }, []);
-  const [panelTab,setPanelTab]=useState<ShootingPage>(()=>savedDir?.modality==='image'?'image':savedDir?.draftVideo?'motion':savedDir?.modality==='video'||shot.source||shot.session?'final':'image');
+  const [frameComposer,setFrameComposer] = useState(!!(savedDir?.firstFrameAssetId || savedDir?.lastFrameAssetId || delivery?.mode==='ends'));
+  const [panelTab,setPanelTab]=useState<ShootingPage>(()=>savedDir?.modality==='image'?'image':savedDir?.draftVideo?'motion':frameComposer?'start-end':savedDir?.modality==='video'||shot.source||shot.session?'final':'image');
   const [timelineMode, setTimelineMode] = useState<TimelineGenMode>('fill-gap');
   function selectTimelineMode(mode: TimelineGenMode) {
     setTimelineMode(mode);
@@ -153,7 +162,11 @@ export function ShootingDirectorPanel({
   const lastImage=useRef(savedDir?.modality==='image'?savedDir.modelId:undefined);
   const lastVideo=useRef(savedDir?.modality==='video'?savedDir.modelId:undefined);
   const returnPage=useRef<ShootingPage>(panelTab);
-  const root=useRef<HTMLElement>(null);
+  const root = useRef<HTMLElement>(null);
+  const scrollArea = useRef<HTMLDivElement>(null);
+  const takesList = useRef<HTMLDivElement>(null);
+  const promptTools = useRef<HTMLDetailsElement>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [sceneRules, setSceneRules] = useState<SceneRules>(() => savedDir?.sceneRules ?? {});
   useEffect(() => {
     if (selectedGap) selectTimelineMode('fill-gap');
@@ -177,7 +190,13 @@ export function ShootingDirectorPanel({
     setNotice('');
     if(page==='start-end'||page==='fit-gap')selectTimelineMode(page==='start-end'?'start-end':'fill-gap');
     if(page==='prompts')returnPage.current=panelTab==='tracks'||panelTab==='prompts'?(modality==='image'?'image':draftVideo?'motion':'final'):panelTab;
-    if(page==='image'||page==='motion'||page==='final'){
+    if(page==='image'||page==='motion'||page==='final'||page==='start-end'){
+      if(page!=='start-end'){
+        setFrameComposer(false);
+        setFirstFrame(undefined);
+        setLastFrame(undefined);
+      }
+      if((page==='final'||page==='start-end')&&(modality==='image'||draftVideo||frameComposer))setExcludedIds([]);
       const next=page==='image'?'image':'video';
       if(modality!==next){
         if(next==='image'){
@@ -194,7 +213,8 @@ export function ShootingDirectorPanel({
       setDraftVideo(page==='motion');
     }
     setPanelTab(page);
-    root.current?.closest('[data-testid="shooting-inspector"]')?.scrollTo(0,0);
+    setSettingsOpen(false);
+    scrollArea.current?.scrollTo(0,0);
   }
   const [selectedOutputs,selectOutput]=useState<Record<string,string>>({});
   const lastCapture=useRef(capturedReference);
@@ -262,7 +282,9 @@ export function ShootingDirectorPanel({
     const nextCaps = listShootingCapabilities(nextMod);
     const nextModel = d?.modelId && nextCaps.some((c) => c.logicalId === d.modelId) ? d.modelId : nextCaps[0]?.logicalId || 'happywan/video-prime';
     const nextCap = nextCaps.find((c) => c.logicalId === nextModel) || nextCaps[0];
-    setPanelTab(nextMod==='image'?'image':d?.draftVideo?'motion':'final');
+    const restoreFrames = !!(d?.firstFrameAssetId || d?.lastFrameAssetId || delivery?.mode==='ends');
+    setFrameComposer(restoreFrames);
+    setPanelTab(nextMod==='image'?'image':d?.draftVideo?'motion':restoreFrames?'start-end':'final');
     setDraftVideo(!!d?.draftVideo);setBoardSettings(d?.boardSettings??{});
     setModality(nextMod);
     setModelId(nextModel);
@@ -293,6 +315,7 @@ export function ShootingDirectorPanel({
   }, [plan.directorState?.spanSec]);
 
   // Persist every Shooting Director setting into project's sequence.shooting.directorState
+  const frameMode = modality==='video' && !draftVideo && (panelTab==='start-end' || (frameComposer && (panelTab==='tracks'||panelTab==='prompts')));
   const currentDirectorState: ShootingDirectorState = useMemo(() => {
     const cleanCinema: Record<string, string | number | boolean> = {};
     for (const [k, v] of Object.entries(cinemaOverride || {})) {
@@ -301,7 +324,7 @@ export function ShootingDirectorPanel({
       }
     }
     return {
-      modality,firstFrameAssetId,lastFrameAssetId,
+      modality,firstFrameAssetId:frameMode?firstFrameAssetId:undefined,lastFrameAssetId:frameMode?lastFrameAssetId:undefined,
       draftVideo:modality==='video'&&draftVideo,
       boardSettings:modality==='image'?boardSettings:undefined,
       modelId,
@@ -317,7 +340,7 @@ export function ShootingDirectorPanel({
       enhanceStyle,
       sceneRules,
     };
-  }, [modality,draftVideo,boardSettings, firstFrameAssetId,lastFrameAssetId,modelId, resolution, spanSec, fineSpan, target, directionText, promptOverride, cinemaOverride, excludedIds, enhanceEngine, enhanceStyle, sceneRules]);
+  }, [modality,draftVideo,frameMode,boardSettings, firstFrameAssetId,lastFrameAssetId,modelId, resolution, spanSec, fineSpan, target, directionText, promptOverride, cinemaOverride, excludedIds, enhanceEngine, enhanceStyle, sceneRules]);
   const latestDirectorRef = useRef(currentDirectorState);
   latestDirectorRef.current = currentDirectorState;
   const onUpdateDirectorRef = useRef(onUpdateDirectorState);
@@ -445,24 +468,38 @@ export function ShootingDirectorPanel({
     }, 150);
   };
 
+  const finalVideo = modality === 'video' && !draftVideo && !deliveryId;
+  const session = shot.session?.bundle ?? shot.source?.bundle?.session;
+  const inputPlan = useMemo(() => {
+    if (modality !== 'video') return shotPlan;
+    if (frameMode) return {...shotPlan, tracks:shotPlan.tracks.map(t=>({
+      ...t, regions:t.regions.filter(r=>r.kind!=='media'),
+    })).filter(t=>t.regions.length)};
+    if (deliveryId) return shotPlan;
+    // A legacy take may call an Animatic a Guide because it was never
+    // sent. Only an explicit preview, or a restricted local recording,
+    // overrides today's Reference track.
+    const local = new Set<string>(session?.draft.media.filter(link=>link.range?.localOnly).map(link=>link.assetId));
+    return videoReferencePlan(shotPlan,local);
+  }, [shotPlan, modality, frameMode, deliveryId, session]);
   const compiled = useMemo(
     () =>
       compileShootingPlan({
-        plan: shotPlan,
+        plan: inputPlan,
         assets,
         sequenceId,
         ratio,
-        ...(modality==='video'?{firstFrameAssetId,lastFrameAssetId}:{}),
+        ...(frameMode?{firstFrameAssetId,lastFrameAssetId}:{}),
         resolution,
         requestRange: [startFrame, endFrame],
         modelId,
         boardSettings:modality==='image'?boardSettings:undefined,
         directionText,
-        excludedAssetIds: excludedIds,
+        excludedAssetIds: frameMode ? [] : excludedIds,
         overrideSettings: Object.keys(cinemaOverride).length ? cinemaOverride : undefined,
         sceneRules,
       }),
-    [shotPlan, assets, sequenceId, ratio, modality,boardSettings,firstFrameAssetId,lastFrameAssetId,resolution, startFrame, endFrame, modelId, directionText, excludedIds, cinemaOverride, sceneRules],
+    [inputPlan, assets, sequenceId, ratio, modality,frameMode,boardSettings,firstFrameAssetId,lastFrameAssetId,resolution, startFrame, endFrame, modelId, directionText, excludedIds, cinemaOverride, sceneRules],
   );
   const activeSettings = compiled.segments[0]?.settings ?? {};
   const cinemaBadges = useMemo(() => summarizeCinemaSettings(activeSettings), [activeSettings]);
@@ -533,10 +570,18 @@ export function ShootingDirectorPanel({
   const effectivePrompt = useMemo(
     () =>
       promptOverride !== null
-        ? applySceneRulesToPrompt(promptOverride, sceneRules, { includePrefix: false })
+        ? resolveTrackMentions(applySceneRulesToPrompt(promptOverride, sceneRules, { includePrefix: false }), compiled.manifest)
         : compiled.compiledPrompt,
-    [promptOverride, compiled.compiledPrompt, sceneRules],
+    [promptOverride, compiled, sceneRules],
   );
+
+  const inputs = useMemo(() => shotInputs(compiled.manifest, directionText + ' ' + effectivePrompt,
+    shotPlan.tracks.filter(t => t.regions.some(r => r.kind === 'media')).map(t => t.label)),
+    [compiled, directionText, effectivePrompt, shotPlan]);
+  const referenceVideos = inputs.included.filter(m=>m.kind==='video').map(m=>m.assetId);
+  const guideRestriction = shot.studio && sequence.animatic?.renders.flatMap(r=>r.guides)
+    .filter(g=>referenceVideos.includes(g.video)).map(g=>rightsIssue(shot.studio,g)).find(Boolean);
+  const missingAnimatic = finalVideo && !frameMode && inputs.skipped.some(m => /^@animatic(?:$|[ _]·)/i.test(m));
 
   const enhanceCompiledPrompt = async (engineOverride?: 'kie-deepseek' | 'kie-gemini' | 'local') => {
     const engine = engineOverride || enhanceEngine;
@@ -590,25 +635,36 @@ export function ShootingDirectorPanel({
     }
   };
 
+  const placement = useMemo(() => takePlacement(sequence, target === 'Storyboard' ? 'V1' : target,
+    [startFrame, endFrame], plan.fps), [sequence, target, startFrame, endFrame, plan.fps]);
+  const live = liveShot?.frame === startFrame && liveShot.target === target && liveShot.referenceBundleId === referenceBundleId;
   const activeShotId =
     shot.session?.bundle.shotId ??
     shot.version?.shotId ??
     shot.source?.shotId ??
-    (liveShot?.frame === startFrame && liveShot.target === target && liveShot.referenceBundleId === referenceBundleId ? liveShot.id : undefined);
-  const missing = useMemo(() => missingInputs(shotPlan, assets), [shotPlan, assets]);
-  const params = useMemo(() => {
+    (live ? liveShot.id : finalVideo && target !== 'Storyboard'
+      ? referenceStackAt(sequence, store, sequenceId, referenceVideos, startFrame, endFrame, target) : undefined);
+  const linkedLayer = activeShotId && sequence.overlays?.find(c => c.takeStack?.shotId === activeShotId);
+  const currentTrack = linkedLayer ? videoTrackKey(overlayTrackIndex(linkedLayer)) :
+    activeShotId && sequence.clips.some(c => c.takeStack?.shotId === activeShotId) ? 'V1' : undefined;
+  const firstTake = finalVideo && !currentTrack && (!shot.source || independent);
+  const outputTarget = finalVideo && isShootingTarget(currentTrack) ? currentTrack :
+    firstTake && autoInsertTakes ? placement.target : target;
+  const missing = useMemo(() => missingInputs(inputPlan, assets), [inputPlan, assets]);
+  const submission = useMemo(() => {
     if (compiled.status === 'blocked') return;
     try {
-      return buildShootingSubmitParams({
+      return {value:buildShootingSubmitParams({
         capability: compiled.capability,
         payload: compiled.payload,
         requestId: 'preview',
         noMusic: sceneRules.noMusic,
-      });
-    } catch {
-      return;
+      })};
+    } catch (error) {
+      return {error:error instanceof Error ? error.message : 'Check these reference details and selected media.'};
     }
   }, [compiled, sceneRules.noMusic]);
+  const params = submission?.value;
   const safeParams = useMemo(() => (params ? snapshotParameters(params, compiled) : {}), [params, compiled]);
   const jobsById = useMemo(
     () => new Map<string, import('../models/shootingTakes').TakeJobRecord>(store.jobs.map((j) => [j.snapshotId, j])),
@@ -626,13 +682,17 @@ export function ShootingDirectorPanel({
     });
   const isDuplicateActive = duplicate && !permittedRepeat;
   const frameConflict =
-    modality === 'video' && !!(firstFrameAssetId || lastFrameAssetId) && !activeCap.supportsFirstLast;
-  const session = shot.session?.bundle ?? shot.source?.bundle?.session;
-  const restricted = session?.draft.media.some(link=>link.range?.localOnly&&compiled.manifest.some(m=>m.assetId===link.assetId&&m.status==='included'));
+    frameMode && (!firstFrameAssetId || !activeCap?.supportsFirstLast);
+  // A voice may also have been dragged directly from the Library, without
+  // a session link. Check its current permission again on the live sequence.
+  const restricted = compiled.manifest.some(m=>m.status==='included' && (
+    (m.kind==='audio' && restrictedAudio(sequence,m.assetId)) ||
+    session?.draft.media.some(link=>link.assetId===m.assetId && link.range?.localOnly)
+  ));
   const deliveryProblem=deliveryId?(!delivery||!shot.studio?'This handoff is outdated. Prepare the current shot again.':
     modality!=='video'||draftVideo?'Choose Final Video for this handoff.':submissionIssue(shot.studio,delivery,compiled,target,disabledIds)):'';
   const blocked =
-    !!deliveryProblem||(modality==='image'&&!boardModel)||compiled.capability.modality!==modality||
+    missingAnimatic || !!guideRestriction || !!deliveryProblem||(modality==='image'&&!boardModel)||compiled.capability.modality!==modality||
     restricted || frameConflict || !onGenerate || !project || !params || compiled.status === 'blocked' || !!missing.length;
   const submitPlan = async () => {
     if (blocked || isDuplicateActive || justQueued || submitting.current || !params || !project || !onGenerate) return;
@@ -647,16 +707,16 @@ export function ShootingDirectorPanel({
       plan: { ...compiled, compiledPrompt: effectivePrompt },
       projectId,
       directionText,
-      target: modality === 'image'||draftVideo ? 'Storyboard' : target,
+      target: modality === 'image'||draftVideo ? 'Storyboard' : outputTarget,
       requestId,
       parentTakeId,
     });
     snapshot.shotId = shotId;
     snapshot.versionId = shot.version?.id;
     if(deliveryId)snapshot.guideDeliveryId=deliveryId;
-    snapshot.autoPlace = !deliveryId && modality === 'video' && !draftVideo && autoInsertTakes && (!shot.source || independent);
+    snapshot.autoPlace = firstTake && autoInsertTakes;
     snapshot.placement = placementKey(sequence);
-    const frozenPlan = bundlePlan(shotPlan, snapshot.requestRange, currentDirectorState);
+    const frozenPlan = bundlePlan(inputPlan, snapshot.requestRange, currentDirectorState);
     const pinned = new Set(referenceIds(frozenPlan));
     snapshot.bundle = {
       ...(session?{session:structuredClone({...session,shotId,versions:[]})}:{}),
@@ -683,7 +743,16 @@ export function ShootingDirectorPanel({
         }),
         true,
       );
-      await onGenerate(effectivePrompt, undefined, undefined, { ...params, __layerRequestId: requestId });
+      const prepared = await prepareTakeMedia(snapshot, assets, params, async slotId => {
+        const response = await fetch('/api/projects/' + encodeURIComponent(projectId) + '/take-media-reference', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({snapshotId:snapshot.snapshotId,slotId}),
+        });
+        const result = await response.json().catch(()=>({}));
+        if (!response.ok) throw Error(result.error || ui('Could not prepare the selected reference.'));
+        return result.url;
+      });
+      await onGenerate(effectivePrompt, undefined, undefined, { ...prepared, __layerRequestId: requestId });
     } catch (e: any) {
       const errorMessage = String(e?.message || 'Submit failed').replace(/https?:\/\/\S+/g, '[URL]');
       await project.update((current) => failSubmission(current, requestId, errorMessage));
@@ -698,7 +767,7 @@ export function ShootingDirectorPanel({
   const onTimeline = [...sequence.clips, ...(sequence.overlays ?? [])];
   const seqSnapshots = store.snapshots.filter(
     (s) => (s.sequenceId === sequenceId || (s.shotId === shot.source?.shotId && !!s.shotId))&&
-      (panelTab==='final'?s.target!=='Storyboard':s.target==='Storyboard'&&!!s.bundle?.director.draftVideo===(panelTab==='motion')),
+      (panelTab==='final'||panelTab==='start-end'?s.target!=='Storyboard':s.target==='Storyboard'&&!!s.bundle?.director.draftVideo===(panelTab==='motion')),
   );
   const versions = (store.versions ?? []).filter((v) => v.sequenceId === sequenceId);
   const source = shot.source;
@@ -709,19 +778,12 @@ export function ShootingDirectorPanel({
     const caps=listShootingCapabilities('video').filter(c=>c.supportsFirstLast);
     const cap=caps.find(c=>c.logicalId===(modality==='video'?modelId:lastVideo.current))??caps[0];
     if(!cap){setNotice(ui('No video model supports a first frame.'));return;}
-    go('final');
+    go('start-end');
+    setFrameComposer(true);
     selectVideo(cap.logicalId);
     setFirstFrame(id);
     setLastFrame(undefined);
     onSeek?.(start);
-    if(cap.firstLastMutuallyExclusiveWithRefs){
-      const active=shotPlan.tracks.flatMap(t=>t.regions.flatMap(r=>r.kind==='media'&&r.usage==='reference'&&r.outFrame>start*plan.fps&&r.inFrame<(start+spanSec)*plan.fps?r.assetIds:[]));
-      setExcludedIds(old=>[...new Set([...old,...active])]);
-      setNotice(ui('First Frame selected. Other references are excluded for this model.'));
-    }else{
-      setExcludedIds(old=>old.filter(a=>a!==id));
-      setNotice(ui('First Frame selected. Review duration and direction before generating video.'));
-    }
   }
   const addBoard = (snap: TakeSnapshot, id: string, usage: 'preview' | 'reference',only=false) => {
     const asset=assets.find(a=>a.id===id);
@@ -746,7 +808,7 @@ export function ShootingDirectorPanel({
           locked: false,
           color: '#2dd4bf',
           regions: [
-            { id: createLocalId(), kind: 'media', usage, inFrame: start, outFrame: end, sourceIn: 0, assetIds: [id],...(video?{sourceDuration:duration}:{}) },
+            { id: createLocalId(), kind: 'media', usage, ...(usage==='preview'?{previewOnly:true}:{}), inFrame: start, outFrame: end, sourceIn: 0, assetIds: [id],...(video?{sourceDuration:duration}:{}) },
           ],
         },
       ],
@@ -766,43 +828,82 @@ export function ShootingDirectorPanel({
 
   };
 
+
+  const showComposer = (frameComposer && panelTab==='start-end') || panelTab === 'image' || panelTab === 'motion' || panelTab === 'final' ||
+    ((panelTab==='start-end'||panelTab==='fit-gap') && !(onSubmitGapJob && onInsertGapJob && onDismissGapJob && onSeek));
+  const runningCount = seqSnapshots.filter(s=>['pending','submitting'].includes(jobsById.get(s.snapshotId)?.status || '')).length;
+  const span = Number(spanSec.toFixed(2));
+  const takeName = modality === 'image' ? ui('Image Draft') : draftVideo ? ui('Video Draft') : activeShotId ? ui('New Take') : ui('Take');
+  const promptSaved = !!directionText.trim() && prompts.includes(directionText.trim());
+  const useTake = (snap:TakeSnapshot) => {
+    const placed = shot.place(snap);
+    setNotice(placed ? ui('Take placed.') : ui('Take kept. Check free space, media duration and track locks.'));
+    if (!placed) requestAnimationFrame(() => scrollArea.current?.querySelector('[data-placement-notice]')?.scrollIntoView({block:'nearest'}));
+  };
+  // Offer only the newest completed alternate for this exact shot. After
+  // switching, earlier takes remain available in the regular history.
+  const latest = currentTrack && activeShotId && finalVideo && seqSnapshots.find(s =>
+    s.shotId === activeShotId && s.sequenceId === sequenceId && !s.guideDeliveryId &&
+    jobsById.get(s.snapshotId)?.status === 'inserted');
+  const matching = latest ? onTimeline.filter(c => c.takeStack?.shotId === activeShotId) : [];
+  const quickTake = latest && currentTrack && matching.length === 1 && !matching[0].locked && !matching[0].disabled &&
+    !sequence.trackStates?.[currentTrack]?.locked && !usesTake(matching[0], latest.snapshotId) ? latest : undefined;
+  const historyButton = showComposer && seqSnapshots.length > 0 && <>
+    {quickTake && <button type="button" className="ed-use-latest" data-testid="shooting-use-latest"
+      title={ui('Use Take') + ' · ' + currentTrack} onClick={()=>useTake(quickTake)}>
+      {ui('Use {0}', takeLabel(quickTake))}
+    </button>}
+    <button type="button" className="ed-history-link" aria-label={ui('Takes')} data-running={runningCount>0}
+      title={runningCount ? ui('{0} running',runningCount) : ui('Takes')}
+      onClick={()=>{
+        const list=takesList.current;
+        if(!list)return;
+        list.focus({preventScroll:true});
+        list.scrollIntoView({block:'start'});
+      }}>
+      {runningCount ? <Loader2 className="animate-spin" size={15}/> : <History size={15}/>}
+      {runningCount || seqSnapshots.length}
+    </button>
+  </>;
   return (
     <section
       ref={root} data-testid="shooting-director-panel"
-      className="space-y-2.5 border-t border-neutral-800 pt-2.5 text-xs"
+      className="ed-director-panel text-xs"
     >
-      <ShootingNavigation page={panelTab} go={go} gaps={v1GapsCount}/>
+      <ShootingNavigation page={panelTab} go={go} gaps={v1GapsCount} historyButton={historyButton}/>
+      <div ref={scrollArea} className="ed-director-body studio-scroll">
       <div hidden={panelTab!=='tracks'} className="space-y-3">{trackEditor}</div>
       {panelTab==='prompts'&&<PromptShelf prompts={prompts} current={directionText} save={savePrompt} use={text=>{
         setDirectionText(text);setPromptOverride(null);syncPromptToTrack(text);go(returnPage.current==='voice'?'image':returnPage.current);
       }}/>}
       {panelTab!=='prompts'&&panelTab!=='tracks'&&<>
-      {deliveryId&&<div data-testid="guide-shooting" className="space-y-2 rounded-lg border border-teal-700 bg-teal-500/10 p-2">
+      {deliveryId&&<div data-testid="guide-shooting" className="ed-context space-y-2">
         <strong className="text-teal-200">{ui('Approved guide')} · {startFrame}–{endFrame-1} · {target}</strong>
         <p>{ui('Results wait for picture review in Production. Your master audio stays in place.')}</p>
         {deliveryProblem&&<p className="text-amber-200" role="status">{ui(deliveryProblem)}</p>}
         <button className={btn} data-testid="back-production" onClick={()=>shot.onProduction?.(delivery?.clipId)}>{ui('Back to Production')}</button>
       </div>}
-      {session&&!deliveryId&&<div data-testid="session-shooting"  className="space-y-2 rounded-lg border border-teal-700 bg-teal-500/10 p-2">
-        <strong className="text-teal-200">{ui('Shot Bundle ·')} {session.draft.prompts.length} {ui('prompts ·')} {session.draft.audio.length} {ui('audio lanes')}</strong>
+      {restricted&&<p role="alert" className="text-amber-300">{ui('Local voice guide. Return it to Preview before submitting.')}</p>}
+      {session&&!deliveryId&&<div data-testid="session-shooting"  className="ed-context space-y-2">
+        <details>
+          <summary>{ui('Shot Bundle')} · {session.draft.prompts.length} {ui('prompts')}</summary>
         <p className="text-neutral-300">{shot.session?ui('Reference edits save with this Bundle. Generation freezes a separate take.'):ui('Saved with this take.')}</p>
         {session.draft.audio.map(a=><p key={a.id} className="truncate">{a.cue.department} · {a.cue.takes.length} {ui('takes ·')} {a.cue.guide?ui('Guide'):ui('Mix')}</p>)}
-        {restricted&&<p role="alert" className="text-amber-300">{ui('Local voice guide. Return it to Preview before submitting.')}</p>}
         {shot.session&&<div className="flex flex-wrap gap-1">
           <button className={btn} disabled={!directionText.trim()} onClick={()=>{if(shot.keepPrompt?.(directionText))setNotice(ui('Saved a new prompt in the Bundle.'))}}>{ui('Keep direction as prompt')}</button>
           <button className={btn} onClick={shot.close}>{ui('Back to Bundle')}</button>
         </div>}
+        </details>
       </div>}
       {source && (
         <div
           ref={bundleHeader}
           data-testid="open-bundle"
-          className="space-y-2 rounded-lg border border-teal-700 bg-teal-500/10 p-2"
+          className="ed-context"
         >
-          <strong className="text-teal-200">
-            {takeLabel(source)} ·{' '}
-            {shot.version ? ui('Bundle v') + (versions.findIndex((v) => v.id === shot.version?.id) + 1) : ui('Working copy')}
-          </strong>
+          <details>
+            <summary><strong>{takeLabel(source)}</strong> · {shot.version ? ui('Bundle v') + (versions.findIndex(v => v.id===shot.version?.id)+1) : ui('Working copy')}</summary>
+            <div className="space-y-2">
           <p>
             {ui('Original')} {source.anchorFrame}–{source.requestRange[1]}{ui('f ·')} {source.fps} fps · {ratio} ·{' '}
             {source.bundle?.director.resolution}
@@ -843,9 +944,12 @@ export function ShootingDirectorPanel({
               )}
             </pre>
           </details>
+            </div>
+          </details>
         </div>
       )}
-      {versions.length > 0 && (
+      {versions.length>0 && <details className="ed-versions">
+        <summary>{ui('Bundle versions')} · {versions.length}</summary>
         <select
           className={inp}
           aria-label={ui('Bundle versions')}
@@ -864,7 +968,7 @@ export function ShootingDirectorPanel({
             </option>
           ))}
         </select>
-      )}
+      </details>}
       {missing.map((id) => (
         <label key={id} className="block text-amber-200">
           {ui('Missing reference ·')} {id}
@@ -902,11 +1006,11 @@ export function ShootingDirectorPanel({
         </label>
       ))}
       {notice && (
-        <p role="status" className="text-amber-200">
+        <p role="status" data-placement-notice className="text-amber-200">
           {ui(notice)}
         </p>
       )}
-      {panelTab!=='voice'&&<details><summary className="cursor-pointer py-1 text-neutral-300">{ui('Scene rules & sound')}</summary>
+      {!showComposer && panelTab!=='voice'&&<details><summary className="cursor-pointer py-1 text-neutral-300">{ui('Scene rules & sound')}</summary>
         <SceneRulesCard rules={sceneRules} onChange={setSceneRules} trackChips={activeTrackChips}/>
       </details>}
 
@@ -915,7 +1019,7 @@ export function ShootingDirectorPanel({
         video={(id,start,seconds)=>{
           startFromStill(id,start/plan.fps);
           setSpanSec(Math.min(45,seconds));setFineSpan(!Number.isInteger(seconds));
-        }}/> : (panelTab === 'fit-gap' || panelTab === 'start-end') && onSubmitGapJob && onInsertGapJob && onDismissGapJob && onSeek ? (
+        }}/> : !showComposer && (panelTab === 'fit-gap' || panelTab === 'start-end') && onSubmitGapJob && onInsertGapJob && onDismissGapJob && onSeek ? (
         <TimelineGeneratePanel
           liveScales={liveScales}
           embeddedInShooting
@@ -949,35 +1053,47 @@ export function ShootingDirectorPanel({
       ) : (
       <>
       {/* B2/B4: Live Compiled Generation Plan */}
-      <div className="space-y-2 rounded-lg border border-violet-500/30 bg-violet-500/10 p-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[12px] font-semibold uppercase tracking-wider text-violet-200">
-            {modality==='image'?ui('Draft image'):draftVideo?ui('Draft video'):parentTakeId?ui('Final retake'):ui('Final video')}
-          </span>
-          <span
-            data-testid="shooting-plan-status"
-            className={`rounded px-1.5 py-0.5 text-[12px] font-bold uppercase ${
-              compiled.status === 'ready'
-                ? 'bg-emerald-500/25 text-emerald-200'
-                : compiled.status === 'review'
-                  ? 'bg-amber-500/25 text-amber-200'
-                  : 'bg-rose-500/25 text-rose-200'
-            }`}
-          >
-            {ui(compiled.status)}
-          </span>
+      <div className="ed-composer">
+        {frameMode && <div className="grid grid-cols-2 gap-2">
+            {[true, false].map((first) => (
+              <label key={String(first)} className="block">
+                {first ? ui('First frame') : ui('Last frame')}
+                <select
+                  className={inp}
+                  value={(first ? firstFrameAssetId : lastFrameAssetId) ?? ''}
+                  onChange={(e) => (first ? setFirstFrame : setLastFrame)(e.target.value || undefined)}
+                >
+                  <option value="">{ui('None')}</option>
+                  {assets
+                    .filter((a) => a.kind === 'image')
+                    .map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            ))}
+        </div>}
+        <div className="ed-model-line">
+          {modality==='image'
+            ? <button type="button" className="ed-model-name" title={ui('Image model')}
+                onClick={()=>setSettingsOpen(v=>!v)} aria-expanded={settingsOpen}>
+                <span>{boardModel?.name || ui('Image model')}</span><ChevronDown size={13}/>
+              </button>
+            : <select aria-label={ui('Shooting model')} title={activeCap?.name} className={inp} value={modelId} onChange={e=>selectVideo(e.target.value)}>
+                {capabilities.map(c => <option key={c.logicalId} value={c.logicalId}
+                  title={c.maxImages+ui('i/')+c.maxVideos+ui('v/')+c.maxAudio+ui('a)')}>{c.name}</option>)}
+              </select>}
+          <button type="button" className="ed-shot-settings" aria-label={ui('Shot settings')}
+            onClick={()=>setSettingsOpen(v=>!v)} aria-expanded={settingsOpen} title={ui('Shot settings')}>
+            <SlidersHorizontal size={14}/>
+            <span>{modality==='video' && span+ui('s')+' · '}{ui(resolution)}</span>
+          </button>
         </div>
-
-        {modality==='image'?<BoardModelPicker models={images} model={boardModel} choose={selectImage}
-          settings={boardSettings} update={setBoardSettings} count={compiled.manifest.filter(m=>m.kind==='image'&&m.status==='included').length}/>:
-        <select aria-label={ui('Shooting model')} className={inp} value={modelId} onChange={(e) => selectVideo(e.target.value)}>
-          {capabilities.map((c) => (
-            <option key={c.logicalId} value={c.logicalId}>
-              {c.name} ({c.maxImages}{ui('i/')}{c.maxVideos}{ui('v/')}{c.maxAudio}{ui('a)')}
-            </option>
-          ))}
-        </select>}
-
+        <div className="ed-shot-fields" hidden={!settingsOpen && !!(modality!=='image'||boardModel)}>
+          {modality==='image' && <BoardModelPicker models={images} model={boardModel} choose={selectImage}
+            settings={boardSettings} update={setBoardSettings} count={compiled.manifest.filter(m=>m.kind==='image'&&m.status==='included').length}/>}
         <div className="grid grid-cols-3 gap-1.5">
           <label className="text-[12px] text-neutral-400">
             <span className="flex items-center justify-between gap-1">
@@ -1028,7 +1144,10 @@ export function ShootingDirectorPanel({
             <label className="text-[12px] text-neutral-400">
               {ui('Target')}
               <select aria-label={ui('Video take target')} className={inp} value={target} onChange={(e) => setTarget(e.target.value as TakeSnapshot['target'])}>
-                {shootingTargets.map(key => <option key={key} value={key}>{key}{sequence.trackStates?.[key]?.locked ? ' ' + ui('· Locked') : ''}</option>)}
+                {shootingTargets.map(key => <option key={key} value={key}>
+                  {key === 'V1' && target === key && outputTarget !== key ? ui('Auto') + ' · ' + outputTarget :
+                    key + (sequence.trackStates?.[key]?.locked ? ' ' + ui('· Locked') : '')}
+                </option>)}
               </select>
             </label>
           )}
@@ -1049,15 +1168,31 @@ export function ShootingDirectorPanel({
             </button>
           </div>
         )}
-
-        <div className="space-y-1">
-          <div className="flex items-center justify-between gap-1 text-[12px] text-neutral-400">
-            <span className={activePromptRegion ? 'font-medium text-violet-300' : 'text-teal-300'}>
-              {activePromptRegion
-                ? ui('Prompt Track · {0}–{1}', timelineTimecode(activePromptRegion.inFrame / plan.fps, plan.fps), timelineTimecode(activePromptRegion.outFrame / plan.fps, plan.fps))
-                : ui('New Prompt · {0}–{1}', timelineTimecode(startFrame / plan.fps, plan.fps), timelineTimecode(endFrame / plan.fps, plan.fps))}
+        {firstTake && (
+          <div className="flex items-center justify-between gap-2 text-[12px] text-neutral-400">
+            <span>{ui('Auto-insert takes')}</span>
+            <ToggleSwitch label={ui('Auto-insert takes')} checked={autoInsertTakes} onChange={setAutoInsertTakes} />
+          </div>
+        )}
+        </div>
+        <div className="ed-prompt">
+          <div className="ed-prompt-label">
+            <span title={activePromptRegion
+              ? ui('Prompt Track · {0}–{1}', timelineTimecode(activePromptRegion.inFrame / plan.fps, plan.fps), timelineTimecode(activePromptRegion.outFrame / plan.fps, plan.fps))
+              : ui('New Prompt · {0}–{1}', timelineTimecode(startFrame / plan.fps, plan.fps), timelineTimecode(endFrame / plan.fps, plan.fps))}>
+              {ui('Prompt')}
             </span>
+            {promptOverride !== null && <button type="button" className="ed-custom"
+              title={ui('Prompt: Enhanced / Custom')}
+              onClick={()=>{
+                setShowPrompt(true);
+                if (promptTools.current) promptTools.current.open=true;
+                requestAnimationFrame(()=>root.current?.querySelector<HTMLTextAreaElement>('[data-testid="shooting-compiled-prompt"]')?.focus());
+              }}>{ui('Custom')}</button>}
             <div className="flex items-center gap-1">
+              <button type="button" title={promptSaved?ui('Prompt saved'):ui('Save prompt')}
+                aria-label={promptSaved?ui('Prompt saved'):ui('Save prompt')} disabled={!savePrompt||!directionText.trim()||promptSaved}
+                onClick={()=>savePrompt?.(directionText.trim())}>{promptSaved?<BookmarkCheck size={15}/>:<Bookmark size={15}/>}</button>
               {directionText.trim() && (
                 <button
                   type="button"
@@ -1071,18 +1206,17 @@ export function ShootingDirectorPanel({
                     setEnhanceNotice(null);
                     onUpsertPromptRegion?.('', startFrame, endFrame);
                   }}
-                  className="rounded border border-neutral-700 px-1.5 py-0.5 text-[12px] text-neutral-300 hover:text-white"
-                >
-                  {ui('Clear')}
+                  title={ui('Clear')} aria-label={ui('Clear')}>
+                  <Eraser size={15}/>
                 </button>
               )}
             </div>
           </div>
           <textarea
-            rows={2}
+            rows={3}
             aria-label={ui('Director note for take')}
             className={inp}
-            placeholder={ui('Type shot prompt here — auto-saved to the Prompt Track for this time span…')}
+            placeholder={ui('Describe this shot…')}
             value={directionText}
             onChange={(e) => {
               const val = e.target.value;
@@ -1095,7 +1229,6 @@ export function ShootingDirectorPanel({
           />
           {activeTrackChips.length > 0 && (
             <div className="flex flex-wrap items-center gap-1 pt-0.5" data-testid="shooting-track-mention-chips">
-              <span className="text-[9px] uppercase tracking-wider text-neutral-500">{ui('Cite track:')}</span>
               {activeTrackChips.map((tc) => (
                 <button
                   key={tc.label}
@@ -1105,7 +1238,6 @@ export function ShootingDirectorPanel({
                   className="inline-flex items-center gap-1 rounded border border-teal-500/40 bg-teal-500/15 px-1.5 py-0.5 font-mono text-[12px] text-teal-200 hover:bg-teal-500/30"
                 >
                   <span>@{tc.label}</span>
-                  <span className="text-[9px] text-teal-300/70">→ {tc.tag}</span>
                 </button>
               ))}
             </div>
@@ -1126,12 +1258,138 @@ export function ShootingDirectorPanel({
             </div>
           )}
         </div>
-
-        <div className="flex flex-wrap gap-1">
-          <button type="button" className={btn} disabled={!savePrompt||!directionText.trim()||prompts.includes(directionText.trim())} onClick={()=>savePrompt?.(directionText.trim())}>{directionText.trim()&&prompts.includes(directionText.trim())?ui('Prompt saved'):ui('Save prompt')}</button>
-          <button type="button" className={btn} onClick={()=>go('prompts')}>{ui('Load prompt')}</button>
-          {!!excludedIds.length&&<button type="button" className={btn} onClick={()=>setExcludedIds([])}>{ui('Include all refs')}</button>}
+        {!!excludedIds.length && <button type="button" className={btn} onClick={()=>setExcludedIds([])}>{ui('Include all refs')}</button>}
+        {!frameConflict && submission?.error && <p role="alert" className="text-amber-200">{ui(submission.error)}</p>}
+        {frameConflict && (
+          <p role="alert" className="text-amber-200">
+            {ui(!firstFrameAssetId ? 'Select a first frame.' : 'Choose a model that supports first / last frame, or remove those frames.')}
+          </p>
+        )}
+        {/* Issues & Mid-Range Change Warnings */}
+        {compiled.issues.length > 0 && (
+          <ul className="space-y-1 text-[12px]">
+            {compiled.issues.map((issue, idx) => (
+              <li
+                key={idx}
+                className={`rounded border px-2 py-1 ${issue.severity === 'blocker' ? 'border-rose-500/40 bg-rose-500/10 text-rose-200' : 'border-amber-500/40 bg-amber-500/10 text-amber-200'}`}
+              >
+                {ui(issue.message)}
+              </li>
+            ))}
+          </ul>
+        )}
+        <details ref={promptTools} className="ed-tools" open={promptOverride!==null || !!enhanceNotice}>
+          <summary>{promptOverride!==null?ui('Prompt: Enhanced / Custom'):ui('Enhance & edit prompt')}</summary>
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-1">
+            <select
+              aria-label={ui('Prompt enhancer engine')}
+              className="min-h-7 min-w-0 flex-1 rounded-md border border-neutral-700 bg-neutral-900 px-1.5 py-0.5 text-[12px] text-neutral-200"
+              value={enhanceEngine}
+              onChange={(e) => setEnhanceEngine(e.target.value as 'kie-deepseek' | 'kie-gemini' | 'local')}
+            >
+              <option value="kie-deepseek">Kie · DeepSeek</option>
+              <option value="kie-gemini">Kie · Gemini Flash</option>
+              <option value="local">{ui('Local (Ollama / Gemma)')}</option>
+            </select>
+            <select
+              aria-label={ui('Prompt enhancer style')}
+              className="min-h-7 rounded-md border border-neutral-700 bg-neutral-900 px-1.5 py-0.5 text-[12px] text-neutral-200"
+              value={enhanceStyle}
+              onChange={(e) => setEnhanceStyle(e.target.value as 'tight' | 'cinematic' | 'vivid')}
+              title={ui('Tight = 1–2 short sentences · Cinematic = 2–4 sentences · Vivid = rich detail')}
+            >
+              <option value="tight">{ui('Tight')}</option>
+              <option value="cinematic">{ui('Cinematic')}</option>
+              <option value="vivid">{ui('Vivid')}</option>
+            </select>
+            <button
+              type="button"
+              data-testid="shooting-enhance-btn"
+              disabled={enhancing}
+              onClick={() => void enhanceCompiledPrompt()}
+              className="inline-flex min-h-7 items-center gap-1 rounded-md border border-violet-400/50 bg-violet-500/20 px-2 py-0.5 text-[12px] font-medium text-violet-100 hover:bg-violet-500/35 disabled:opacity-40"
+            >
+              <Sparkles className="h-3 w-3" />
+              {enhancing ? ui('Enhancing…') : ui('Enhance')}
+            </button>
+          </div>
+          <div className="flex items-center justify-between gap-2 px-0.5 text-[12px]">
+            <span className={promptOverride !== null ? 'font-medium text-violet-300' : 'font-medium text-teal-300'}>
+              {promptOverride !== null ? ui('Prompt: Enhanced / Custom') : ui('Prompt: Direct + Technical (No LLM)')}
+            </span>
+            {promptOverride !== null && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPromptOverride(null);
+                  setEnhanceNotice(null);
+                }}
+                className="rounded border border-neutral-700 px-1.5 py-0.5 text-[12px] text-neutral-300 hover:text-white"
+              >
+                {ui('Use Direct + Technical')}
+              </button>
+            )}
+          </div>
+          {enhanceNotice && (
+            <div
+              role="status"
+              className={`rounded border px-2 py-1 text-[12px] ${
+                enhanceNotice.kind === 'ok'
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+                  : enhanceNotice.kind === 'blocked'
+                    ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                    : 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+              }`}
+            >
+              <div>{enhanceNotice.text}</div>
+              {enhanceNotice.kind === 'blocked' && enhanceEngine !== 'local' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEnhanceEngine('local');
+                    void enhanceCompiledPrompt('local');
+                  }}
+                  className="mt-1 rounded border border-amber-400/50 bg-amber-500/20 px-1.5 py-0.5 text-[12px] font-semibold text-amber-100 hover:bg-amber-500/30"
+                >
+                  {ui('Retry with Local (Gemma / Ollama)')}
+                </button>
+              )}
+            </div>
+          )}
+          <div className="flex items-center gap-1">
+            <button type="button" className={`${btn} flex-1`} onClick={() => setShowPrompt((v) => !v)}>
+              {showPrompt ? ui('Hide prompt') : promptOverride !== null ? ui('Edit custom prompt') : ui('Preview / Edit prompt')}
+            </button>
+            {promptOverride !== null && (
+              <button
+                type="button"
+                title={ui('Reset prompt override to compiled timeline prompt')}
+                onClick={() => {
+                  setPromptOverride(null);
+                  setEnhanceNotice(null);
+                }}
+                className="inline-flex min-h-7 items-center gap-1 rounded-md border border-neutral-700 bg-neutral-900 px-2 text-[12px] text-neutral-300 hover:text-white"
+              >
+                <RotateCcw className="h-3 w-3" /> {ui('Reset')}
+              </button>
+            )}
+          </div>
+          {showPrompt && (
+            <textarea
+              rows={4}
+              data-testid="shooting-compiled-prompt"
+              aria-label={ui('Compiled prompt for this take')}
+              className="w-full rounded border border-neutral-800 bg-neutral-950 p-2 font-mono text-[12px] text-neutral-200 focus:border-teal-400 focus:outline-none"
+              value={promptOverride ?? effectivePrompt}
+              onChange={(e) => {
+                overrideContextRef.current = compiledContextKey;
+                setPromptOverride(e.target.value);
+              }}
+            />
+          )}
         </div>
+        </details>
         <details><summary className="cursor-pointer py-1 text-neutral-300">{ui('Camera, lens & track notes')}</summary>
       {/* Visual Cinema Camera & Lens Presets Bar */}
       <div className="space-y-1.5 rounded-lg border border-teal-500/35 bg-teal-500/10 p-2">
@@ -1283,178 +1541,10 @@ export function ShootingDirectorPanel({
       </div>
 
         </details>
-        {/* Media Manifest */}
-        <div className="space-y-1">
-          <div className="flex items-center justify-between text-[12px] text-neutral-400">
-            <span>{ui('Media manifest (')}{compiled.manifest.filter((m) => m.status === 'included').length} {ui('sent)')}</span>
-            <span className="font-mono text-neutral-300">{displayEstimate(compiled.costEstimate.breakdown)}</span>
-          </div>
-          {compiled.manifest.length > 0 && (
-            <ul className="max-h-28 space-y-1 overflow-y-auto rounded border border-neutral-800 bg-neutral-950/70 p-1.5 text-[12px]">
-              {compiled.manifest.map((m) => {
-                const slotBadge = m.slotId === 'first_frame' ? '1ST FRAME'
-                  : m.slotId === 'last_frame' ? 'LAST FRAME'
-                    : m.kind === 'video' ? 'REF VID'
-                      : m.kind === 'audio' ? 'REF AUD'
-                        : 'REF IMG';
-                const badgeCls = m.slotId === 'first_frame' || m.slotId === 'last_frame'
-                  ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
-                  : 'border-teal-500/40 bg-teal-500/15 text-teal-200';
-                return (
-                <li key={`${m.roleSlot}-${m.assetId}-${m.sourceIn}-${m.sourceOut}-${ui(m.status)}`} className="flex items-center justify-between gap-1">
-                  <span className="flex min-w-0 items-center gap-1 truncate">
-                    <span className={`shrink-0 rounded border px-1 py-0.5 font-mono text-[9px] font-semibold ${badgeCls}`}>{slotBadge}</span>
-                    {m.tag && <span className="shrink-0 font-mono text-teal-300">{m.tag}</span>}
-                    {m.trackLabels.length > 0 && m.roleSlot === 'reference' && (
-                      <span className="shrink-0 rounded bg-neutral-800 px-1 py-0.5 font-mono text-[9px] text-amber-200">
-                        @{m.trackLabels[0]}
-                      </span>
-                    )}
-                    <span className="truncate text-neutral-400" title={m.reason}>{m.assetName}</span>
-                    {m.status!=='included'&&<span className="shrink-0 text-amber-200">{ui(m.status)}</span>}
-                  </span>
-                  {m.roleSlot==='reference' && m.status !== 'preview-only' && (
-                    <button
-                      type="button"
-                      onClick={() => toggleExclude(m.assetId)}
-                      className="shrink-0 rounded border border-neutral-700 px-1 text-[12px] text-neutral-300 hover:text-white"
-                    >
-                      {excludedIds.includes(m.assetId) ? ui('Include') : ui('Exclude')}
-                    </button>
-                  )}
-                </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
-
-        {/* Issues & Mid-Range Change Warnings */}
-        {compiled.issues.length > 0 && (
-          <ul className="space-y-1 text-[12px]">
-            {compiled.issues.map((issue, idx) => (
-              <li
-                key={idx}
-                className={`rounded border px-2 py-1 ${issue.severity === 'blocker' ? 'border-rose-500/40 bg-rose-500/10 text-rose-200' : 'border-amber-500/40 bg-amber-500/10 text-amber-200'}`}
-              >
-                {ui(issue.message)}
-              </li>
-            ))}
-          </ul>
-        )}
-
-        {/* Prompt Preview, Manual Override & Opt-In Multi-Engine LLM Enhancer */}
-        <div className="space-y-1.5 rounded border border-neutral-800 bg-neutral-950/60 p-1.5">
-          <div className="flex flex-wrap items-center gap-1">
-            <select
-              aria-label={ui('Prompt enhancer engine')}
-              className="min-h-7 min-w-0 flex-1 rounded-md border border-neutral-700 bg-neutral-900 px-1.5 py-0.5 text-[12px] text-neutral-200"
-              value={enhanceEngine}
-              onChange={(e) => setEnhanceEngine(e.target.value as 'kie-deepseek' | 'kie-gemini' | 'local')}
-            >
-              <option value="kie-deepseek">Kie · DeepSeek</option>
-              <option value="kie-gemini">Kie · Gemini Flash</option>
-              <option value="local">{ui('Local (Ollama / Gemma)')}</option>
-            </select>
-            <select
-              aria-label={ui('Prompt enhancer style')}
-              className="min-h-7 rounded-md border border-neutral-700 bg-neutral-900 px-1.5 py-0.5 text-[12px] text-neutral-200"
-              value={enhanceStyle}
-              onChange={(e) => setEnhanceStyle(e.target.value as 'tight' | 'cinematic' | 'vivid')}
-              title={ui('Tight = 1–2 short sentences · Cinematic = 2–4 sentences · Vivid = rich detail')}
-            >
-              <option value="tight">{ui('Tight')}</option>
-              <option value="cinematic">{ui('Cinematic')}</option>
-              <option value="vivid">{ui('Vivid')}</option>
-            </select>
-            <button
-              type="button"
-              data-testid="shooting-enhance-btn"
-              disabled={enhancing}
-              onClick={() => void enhanceCompiledPrompt()}
-              className="inline-flex min-h-7 items-center gap-1 rounded-md border border-violet-400/50 bg-violet-500/20 px-2 py-0.5 text-[12px] font-medium text-violet-100 hover:bg-violet-500/35 disabled:opacity-40"
-            >
-              <Sparkles className="h-3 w-3" />
-              {enhancing ? ui('Enhancing…') : ui('Enhance')}
-            </button>
-          </div>
-          <div className="flex items-center justify-between gap-2 px-0.5 text-[12px]">
-            <span className={promptOverride !== null ? 'font-medium text-violet-300' : 'font-medium text-teal-300'}>
-              {promptOverride !== null ? ui('Prompt: Enhanced / Custom') : ui('Prompt: Direct + Technical (No LLM)')}
-            </span>
-            {promptOverride !== null && (
-              <button
-                type="button"
-                onClick={() => {
-                  setPromptOverride(null);
-                  setEnhanceNotice(null);
-                }}
-                className="rounded border border-neutral-700 px-1.5 py-0.5 text-[12px] text-neutral-300 hover:text-white"
-              >
-                {ui('Use Direct + Technical')}
-              </button>
-            )}
-          </div>
-          {enhanceNotice && (
-            <div
-              role="status"
-              className={`rounded border px-2 py-1 text-[12px] ${
-                enhanceNotice.kind === 'ok'
-                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
-                  : enhanceNotice.kind === 'blocked'
-                    ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
-                    : 'border-rose-500/40 bg-rose-500/10 text-rose-200'
-              }`}
-            >
-              <div>{enhanceNotice.text}</div>
-              {enhanceNotice.kind === 'blocked' && enhanceEngine !== 'local' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEnhanceEngine('local');
-                    void enhanceCompiledPrompt('local');
-                  }}
-                  className="mt-1 rounded border border-amber-400/50 bg-amber-500/20 px-1.5 py-0.5 text-[12px] font-semibold text-amber-100 hover:bg-amber-500/30"
-                >
-                  {ui('Retry with Local (Gemma / Ollama)')}
-                </button>
-              )}
-            </div>
-          )}
-          <div className="flex items-center gap-1">
-            <button type="button" className={`${btn} flex-1`} onClick={() => setShowPrompt((v) => !v)}>
-              {showPrompt ? ui('Hide prompt') : promptOverride !== null ? ui('Edit custom prompt') : ui('Preview / Edit prompt')}
-            </button>
-            {promptOverride !== null && (
-              <button
-                type="button"
-                title={ui('Reset prompt override to compiled timeline prompt')}
-                onClick={() => {
-                  setPromptOverride(null);
-                  setEnhanceNotice(null);
-                }}
-                className="inline-flex min-h-7 items-center gap-1 rounded-md border border-neutral-700 bg-neutral-900 px-2 text-[12px] text-neutral-300 hover:text-white"
-              >
-                <RotateCcw className="h-3 w-3" /> {ui('Reset')}
-              </button>
-            )}
-          </div>
-          {showPrompt && (
-            <textarea
-              rows={4}
-              data-testid="shooting-compiled-prompt"
-              aria-label={ui('Compiled prompt for this take')}
-              className="w-full rounded border border-neutral-800 bg-neutral-950 p-2 font-mono text-[12px] text-neutral-200 focus:border-teal-400 focus:outline-none"
-              value={effectivePrompt}
-              onChange={(e) => {
-                overrideContextRef.current = compiledContextKey;
-                setPromptOverride(e.target.value);
-              }}
-            />
-          )}
-        </div>
-
-        <div className="space-y-1 rounded border border-neutral-800 bg-neutral-950/70 p-1.5">
+      <details><summary className="cursor-pointer py-1 text-neutral-300">{ui('Scene rules & sound')}</summary>
+        <SceneRulesCard rules={sceneRules} onChange={setSceneRules} trackChips={activeTrackChips}/>
+      </details>
+        <div className="ed-inspect">
           <button
             type="button"
             data-testid="shooting-inspect-payload"
@@ -1504,104 +1594,36 @@ export function ShootingDirectorPanel({
             </pre>
           )}
         </div>
-
-        {frameConflict && (
-          <p role="alert" className="text-amber-200">
-            {ui('Choose a model that supports first / last frame, or remove those frames.')}
-          </p>
-        )}
-        {modality === 'video' && (
-          <details open={!!firstFrameAssetId || !!lastFrameAssetId}>
-            <summary className="cursor-pointer text-neutral-300">{ui('First / last frame')}</summary>
-            {[true, false].map((first) => (
-              <label key={String(first)} className="block">
-                {first ? ui('First frame') : ui('Last frame')}
-                <select
-                  className={inp}
-                  value={(first ? firstFrameAssetId : lastFrameAssetId) ?? ''}
-                  onChange={(e) => (first ? setFirstFrame : setLastFrame)(e.target.value || undefined)}
-                >
-                  <option value="">{ui('None')}</option>
-                  {assets
-                    .filter((a) => a.kind === 'image')
-                    .map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
-                </select>
-              </label>
-            ))}
-          </details>
-        )}
-        {modality === 'image'||draftVideo ? (
-          <p>{ui('Review the draft below, then add it to a guide or reference track.')}</p>
-        ) : deliveryId ? (
-          <p>{ui('Compare the result in Production before using the picture.')}</p>
-        ) : source && !independent ? (
-          <p className="text-teal-200">{ui('New take in this stack · current comp stays active')}</p>
-        ) : (
-          <div className="flex items-center justify-between gap-2 text-[12px] text-neutral-400">
-            <span>{ui('Auto-insert first take in free space')}</span>
-            <ToggleSwitch label={ui('Auto-insert takes')} checked={autoInsertTakes} onChange={setAutoInsertTakes} />
-          </div>
-        )}
         {!source && activeShotId && (
           <div className="flex items-center justify-between gap-2 text-teal-200">
             <span>{ui('Same shot · new take')}</span>
-            <button className={btn} onClick={() => setLiveShot(undefined)}>
+            <button className={btn} onClick={() => setLiveShot({ frame:startFrame, target, referenceBundleId })}>
               {ui('New shot')}
             </button>
           </div>
         )}
-        {isDuplicateActive && (
-          <button className={btn} onClick={() => setPermittedRepeat(true)}>
-            {ui('Allow another identical take')}
-          </button>
-        )}
-        <button
-          type="button"
-          data-testid="shooting-generate-btn"
-          disabled={blocked || isDuplicateActive || justQueued}
-          onClick={() => void submitPlan()}
-          className="inline-flex min-h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-500 disabled:opacity-50"
-        >
-          {isDuplicateActive ? (
-            <>
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              <span>{ui('Check existing request before repeating')}</span>
-            </>
-          ) : justQueued ? (
-            <>
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-300" />
-              <span>{ui('Queued! Ready for next take…')}</span>
-            </>
-          ) : compiled.status === 'blocked' ? (
-            ui('Blocked — resolve issues above')
-          ) : (
-            ui('Generate {0} · {1}{2}{3}', ui(modality === 'image' ? 'Image Draft' : draftVideo?'Video Draft':activeShotId ? 'New Take' : 'Take'), modality === 'video' ? compiled.durationSec + ui('s') + ' · ' : '', ui(resolution), compiled.costEstimate.credits !== null ? ' (~' + compiled.costEstimate.credits + ' '+ui('cr')+')' : '')
-          )}
-        </button>
       </div>
-
       {/* B3: Takes History, Retake & Use Take */}
       {seqSnapshots.length > 0 && (
-        <div className="space-y-1.5 rounded-lg border border-neutral-800 bg-neutral-950/60 p-2">
+        <div ref={takesList} tabIndex={-1} className="ed-takes">
           <div className="flex items-center justify-between text-[12px] font-semibold uppercase tracking-wider text-neutral-400">
-            <span>{panelTab==='final'?ui('Takes'):ui('Drafts')} ({seqSnapshots.length})</span>
-            {hasActiveJobs && (
+            <span>{panelTab==='final'||panelTab==='start-end'?ui('Takes'):ui('Drafts')} ({seqSnapshots.length})</span>
+            {runningCount > 0 && (
               <span className="inline-flex items-center gap-1 text-[12px] font-medium text-violet-300">
                 <Loader2 className="h-3 w-3 animate-spin" />
-                {store.jobs.filter((j) => j.status === 'submitting' || j.status === 'pending').length} {ui('running')}
+                {runningCount} {ui('running')}
               </span>
             )}
           </div>
-          <ul className="max-h-80 space-y-1.5 overflow-y-auto">
+          <ul className="space-y-1">
             {seqSnapshots.map((snap) => {
               const job = jobsById.get(snap.snapshotId);
-              const linked = onTimeline.some((c) => c.takeStack?.shotId === (snap.shotId ?? snap.snapshotId));
+              const linked = onTimeline.filter(c => c.takeStack?.shotId === (snap.shotId ?? snap.snapshotId));
+              const used = linked.find(c => usesTake(c, snap.snapshotId));
+              const overlay = used && sequence.overlays?.find(c => c.id === used.id);
+              const usedTrack = used && (overlay ? videoTrackKey(overlayTrackIndex(overlay)) : 'V1');
               const status =
-                job?.status === 'inserted' && !linked && snap.shotId ? 'ready' : (job?.status ?? 'unknown');
+                job?.status === 'inserted' && !linked.length && snap.shotId ? 'ready' : (job?.status ?? 'unknown');
               const candidates=snap.target==='Storyboard'&&!snap.bundle?.director.draftVideo
                 ? assets.filter(a=>a.kind==='image'&&a.generationLogId===snap.requestId) : [];
               const readyAssetId = candidates.find(a=>a.id===selectedOutputs[snap.snapshotId])?.id??job?.outputAssetIds[0];
@@ -1611,7 +1633,7 @@ export function ShootingDirectorPanel({
                 : 0;
               return (
                 <li
-                  key={snap.snapshotId}
+                  key={snap.snapshotId} data-running={isRunning}
                   className={`space-y-1 rounded border p-1.5 text-[12px] ${isRunning ? 'border-violet-500/40 bg-violet-500/10' : status === 'inserted' ? 'border-emerald-500/30 bg-neutral-900/80' : 'border-neutral-800 bg-neutral-900/80'}`}
                 >
                   <div className="flex items-center justify-between gap-1">
@@ -1626,7 +1648,7 @@ export function ShootingDirectorPanel({
                       </span>
                     ) : status === 'inserted' ? (
                       <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[12px] text-emerald-300">
-                        <CheckCircle2 className="h-3 w-3" /> {linked ? ui('In stack') : ui('In Timeline')}
+                        <CheckCircle2 className="h-3 w-3" /> {usedTrack ? ui('In Timeline') + ' · ' + usedTrack : ui('In stack')}
                       </span>
                     ) : (
                       <span
@@ -1674,7 +1696,7 @@ export function ShootingDirectorPanel({
                         <img alt="" className="h-14 w-20 object-contain" loading="lazy" src={a.url}/>
                       </button>)}
                     </div>}
-                    {status === 'ready' &&
+                    {(status === 'ready' || (status === 'inserted' && !used && linked.length > 0)) &&
                       readyAssetId &&
                       (snap.target === 'Storyboard' ? (
                         <>
@@ -1695,14 +1717,9 @@ export function ShootingDirectorPanel({
                         </button>
                       ) : (
                         <button
-                          className={btn}
-                          onClick={() =>
-                            setNotice(
-                              shot.place(snap)
-                                ? ui('Take placed.')
-                                : ui('Take kept. Check free space, media duration and track locks.'),
-                            )
-                          }
+                          className={btn} data-testid="shooting-use-take"
+                          disabled={snap.sequenceId !== sequenceId}
+                          onClick={() => useTake(snap)}
                         >
                           {ui('Use Take')}
                         </button>
@@ -1755,6 +1772,62 @@ export function ShootingDirectorPanel({
       </>
       )}
       </>}
+      </div>
+      {showComposer && <footer className="ed-send">
+        {guideRestriction && <p role="alert" className="ed-input-warning">{ui(guideRestriction)}</p>}
+        <ShotInputs summary={inputs}
+          toggle={toggleExclude} excluded={excludedIds} blocked={!!blocked}
+          estimate={displayEstimate(compiled.costEstimate.breakdown)}
+          edit={onEditInput && (entry=>{
+            go('tracks');
+            onEditInput(entry, startFrame, endFrame);
+            requestAnimationFrame(()=>{
+              const mode = root.current?.querySelector<HTMLElement>('[data-testid="track-input-mode"]');
+              mode?.scrollIntoView({block:'center'});
+              mode?.focus({preventScroll:true});
+            });
+          })}/>
+        <span className="sr-only" data-testid="shooting-plan-status">{ui(compiled.status)}</span>
+        {isDuplicateActive && (
+          <button className={btn} onClick={() => setPermittedRepeat(true)}>
+            {ui('Allow another identical take')}
+          </button>
+        )}
+        <div className="ed-generate-row">
+          <span className="ed-output-spec" title={displayEstimate(compiled.costEstimate.breakdown)}>
+            {modality === 'video' && <>{span!==compiled.durationSec && <span className="ed-length-change"
+              title={ui('Selected range → model output')}>{span}{ui('s')} → </span>}{compiled.durationSec}{ui('s')} · </>}
+            {ui(resolution)}{finalVideo && ' · ' + (currentTrack ? currentTrack + ' · ' + ui('In stack') :
+              firstTake && autoInsertTakes && placement.available ? outputTarget : ui('Library'))}
+          </span>
+        <button
+          type="button"
+          data-testid="shooting-generate-btn"
+          aria-label={ui('Generate {0} · {1}{2}{3}', takeName, modality==='video'?compiled.durationSec+ui('s')+' · ':'',ui(resolution),compiled.costEstimate.credits!==null?' (~'+compiled.costEstimate.credits+' '+ui('cr')+')':'')}
+          disabled={blocked || isDuplicateActive || justQueued}
+          onClick={() => void submitPlan()}
+          title={modality==='image'||draftVideo?ui('Draft → Reference tracks only'):deliveryId?ui('Compare the result in Production before using the picture.'):
+            currentTrack?ui('New take in this stack · current comp stays active'):ui('Final Video → Editing timeline')}
+          className="ed-generate"
+        >
+          {isDuplicateActive ? (
+            <>
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <span>{ui('Check existing request before repeating')}</span>
+            </>
+          ) : justQueued ? (
+            <>
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-300" />
+              <span>{ui('Queued! Ready for next take…')}</span>
+            </>
+          ) : compiled.status === 'blocked' ? (
+            ui('Blocked — resolve issues above')
+          ) : (
+            <>{ui('Generate')}<span className="ed-cost">{compiled.costEstimate.credits !== null ? ' ~'+compiled.costEstimate.credits+' '+ui('cr') : ui('Cost unknown')}</span></>
+          )}
+        </button>
+        </div>
+      </footer>}
     </section>
   );
 }

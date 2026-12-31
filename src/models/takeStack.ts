@@ -1,7 +1,8 @@
 import {fpsExact} from './timebase';
 import {audioSlice,automationSlice} from './automation';
 import type { ProductionAsset, ProductionSequence, SequenceClip } from './assets';
-import { overlayTrackIndex, videoTrackKey, clipDuration, clipSpeed, clipTransformAt, sequenceLayout, upsertTransformKeyframe } from './sequence';
+import type {ShootingTarget} from './shooting';
+import { isTrackAudible, overlayTrackIndex, videoTrackKey, clipDuration, clipSpeed, clipTransformAt, sequenceLayout, upsertTransformKeyframe } from './sequence';
 import {projectSession} from './sessionPlayback';
 import {cameraWindow,editedSound,soundTiming,type SoundSlot} from './audioEdit';
 import { createLocalId } from '../lib/localId';
@@ -253,6 +254,44 @@ export function occupied(q: ProductionSequence, target: string, start: number, e
       : (q.overlays ?? []).filter((o) => videoTrackKey(overlayTrackIndex(o)) === target).map((o) => ({ offset: o.offset, duration: clipDuration(o, q.fps) }));
   return spans.some((x) => x.offset < end - 1e-6 && x.offset + x.duration > start + 1e-6);
 }
+// Only actual edits occupy picture tracks. The requested track is stable
+// even if an unrelated layer is free or a guide overlaps the request.
+export function takePlacement(q: ProductionSequence, target: ShootingTarget, range: [number,number], fps: number = q.fps) {
+  const [first, last] = range.map(f => Math.round(f / fps * q.fps));
+  const offset = first / q.fps, end = last / q.fps;
+  const available = !q.trackStates?.[target]?.locked && isTrackAudible(target, q.trackStates) &&
+    !occupied(q, target, offset, end);
+  return {offset, target, available, duration:(last-first)/q.fps};
+}
+
+// A reopened shot can already have a generated take, including a clip
+// restored manually from the Library. Never attach to an unrelated edit.
+export function referenceStackAt(
+  q: ProductionSequence, store: ShootingTakeStore, sequenceId: string, videoIds: string[],
+  start: number, end: number, target: ShootingTarget,
+) {
+  if (!videoIds.length) return;
+  const candidates = [
+    ...sequenceLayout(q.clips, q.fps).map(({clip, offset}) => ({clip, offset, track:'V1'})),
+    ...(q.overlays??[]).map(clip => ({clip, offset:clip.offset, track:videoTrackKey(overlayTrackIndex(clip))})),
+  ].filter(({clip,offset,track}) => clip.takeStack && !clip.disabled && Math.round(offset*q.fps) === start &&
+    (track === target || target === 'V1' && !occupied(q,target,start/q.fps,end/q.fps)));
+  if (candidates.length !== 1) return;
+  const id = candidates[0].clip.takeStack!.shotId;
+  if (store.snapshots.some(s => s.sequenceId === sequenceId && s.shotId === id &&
+      s.target !== 'Storyboard' && !s.guideDeliveryId && s.fps === q.fps &&
+      s.anchorFrame === start && s.requestRange[1] === end &&
+      s.manifest.some(m => m.kind === 'video' && videoIds.includes(m.assetId)))) return id;
+}
+
+export function usesTake(clip: SequenceClip, takeId: string) {
+  const stack = clip.takeStack;
+  if (!stack) return false;
+  const fps = fpsExact(stack.fps);
+  return activeComp(stack).segments.some(s => s.takeId === takeId &&
+    s.endFrame > clip.start * fps + 1e-6 && s.startFrame < clip.end * fps - 1e-6);
+}
+
 // Keep the submitted anchor, actual media duration and existing edits on every layer.
 // A failed placement leaves the job ready for review. Never split a clip or conform to a gap here.
 export function placeFreeVideo(q: ProductionSequence, target: string, clip: SequenceClip, requested = 0): ProductionSequence {
@@ -295,6 +334,11 @@ export function placementKey(q: ProductionSequence) {
       c.offset,
       (c as any).track,
       c.transitionIn,
+      // A comp switch can change the entire picture without changing the
+      // base asset ID. Hold late work if the picture was replaced or hidden.
+      ...(c.disabled ? ['disabled'] : []),
+      ...(c.takeStack && (c.takeStack.comps.length > 1 || activeComp(c.takeStack).segments.some(s => s.assetId !== c.assetId))
+        ? [activeComp(c.takeStack)] : []),
     ]),
   ]);
 }
@@ -367,7 +411,7 @@ export function placeTakes(
     if (!asset || asset.kind !== 'video' || !(seconds > 0)) continue;
     if (manual && manual !== snapshot.snapshotId) continue;
     if (existing.length) {
-      jobs[i] = { ...job, status: 'inserted', insertedClipIds: existing.map((c) => c.id) };
+      jobs[i] = { ...job, held: undefined, status: 'inserted', insertedClipIds: existing.map((c) => c.id) };
       continue;
     }
     if (!Number.isFinite(seconds) || Math.round(seconds * q.fps) < 1 ||
@@ -375,24 +419,25 @@ export function placeTakes(
       if (!job.held) jobs[i] = { ...job, held: true };
       continue;
     }
-    const offset = Math.round((snapshot.anchorFrame / snapshot.fps) * q.fps) / q.fps;
-    const target = snapshot.target;
+    const {offset, target, duration, available} = takePlacement(next, snapshot.target, snapshot.requestRange, snapshot.fps);
     const clip: SequenceClip = {
       id: createLocalId(),
       assetId: asset.id,
       start: 0,
-      end: seconds,
+      // Wan can return a few extra frames. Trim the timeline instance only.
+      end: snapshot.manifest.some(m => m.kind === 'video' && m.status === 'included')
+        ? Math.min(seconds, duration) : seconds,
       offset,
       volume: 1,
       takeStack: firstStack(snapshot, asset, q.fps),
     };
-    const placed = placeFreeVideo(next, target, clip, (snapshot.requestRange[1] - snapshot.anchorFrame) / snapshot.fps);
+    const placed = available ? placeFreeVideo(next, target, clip, duration) : next;
     if (placed === next) {
       if (!job.held) jobs[i] = { ...job, held: true };
       continue;
     }
     next = placed;
-    jobs[i] = { ...job, status: 'inserted', insertedClipIds: [clip.id] };
+    jobs[i] = { ...job, held: undefined, status: 'inserted', insertedClipIds: [clip.id] };
   }
   return { sequence: next, store: jobs.some((j, i) => j !== store.jobs[i]) ? { ...store, jobs } : store };
 }

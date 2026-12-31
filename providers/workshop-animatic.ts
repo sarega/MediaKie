@@ -1,3 +1,4 @@
+import {shootingBoards} from '../src/models/shootingReferences';
 // Camera Lab draws into its WebGL canvas. Ship short, ordered batches to the
 // local MediaKie server so WKWebView and LAN clients do not need WebCodecs.
 // Do not publish files or holds on a project while the director is rendering.
@@ -232,7 +233,7 @@ export function installWorkshopAnimatics(app: Express, d: Dependencies) {
     d.route(async (req, res, id) => {
       const { revision, sceneId, target, pass, shotId, placement, includeSound } = req.body ?? {};
       if (
-        !['shooting', 'editing', 'movie', 'shot'].includes(target) ||
+        !['shooting', 'movie', 'shot'].includes(target) ||
         typeof pass !== 'string' ||
         !Object.hasOwn(passes, pass)
       )
@@ -242,15 +243,15 @@ export function installWorkshopAnimatics(app: Express, d: Dependencies) {
       const scene = data.studio?.workshop?.scenes.find((s) => s.id === sceneId);
       if (!scene) throw fail('Save this camera scene before sending it.');
       validateCameraScene(scene);
-      if(placement!==undefined&&(!placement||!['shooting','editing'].includes(target))||
+      if(placement!==undefined&&(!placement||target!=='shooting')||
         includeSound!==undefined&&typeof includeSound!=='boolean')throw fail('Invalid guide options.');
-      if (!placement&&(target === 'shooting' || target === 'editing') && (data.studio.savedSequences?.length ?? 0) >= 99)
+      if (!placement&&target === 'shooting' && (data.studio.savedSequences?.length ?? 0) >= 99)
         throw fail('This project already contains 100 timelines. Export a movie instead.');
       const indices = scene.shots.flatMap((s, i) => (!placement&&target !== 'shot' || s.id === shotId ? [i] : []));
       if (indices.length === 0) throw fail('The selected shot no longer exists.');
       try {
-        if(placement)inspectUpdate(data.studio,scene,scene.shots[indices[0]],placement);
-        else if(includeSound!==false&&['shooting','editing'].includes(target))boardMaster(data.studio,scene,data.assets);
+        if(placement)inspectUpdate(shootingBoards(data.studio),scene,scene.shots[indices[0]],placement);
+        else if(includeSound!==false&&target==='shooting')boardMaster(data.studio,scene,data.assets);
       }catch(e){throw fail(e.message,422);}
       if (jobs.size >= 8)
         throw fail('Camera Lab render queue is full. Finish or cancel another render first.', 429);
@@ -410,9 +411,9 @@ export function installWorkshopAnimatics(app: Express, d: Dependencies) {
           let update: ReturnType<typeof appendAnimatic>;
           try {
             if(job.placement){
-              update=updateGuide(data.studio,data.assets,scene,job.pass,media[0],job.placement);
+              update=updateGuide(shootingBoards(data.studio),data.assets,scene,job.pass,media[0],job.placement);
               validateStudio(update.studio,update.assets);
-            }else update = appendAnimatic(data.studio, data.assets, scene, job.pass, media, randomUUID(),job.includeSound);
+            }else update = appendAnimatic(shootingBoards(data.studio), data.assets, scene, job.pass, media, randomUUID(),job.includeSound);
           } catch (e: any) {
             throw fail(e.message, 422);
           }

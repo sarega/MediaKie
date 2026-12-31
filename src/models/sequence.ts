@@ -78,13 +78,13 @@ export function isTrackAudible(trackKey:string,trackStates?:Record<string,TrackS
 }
 export const audioTrackIndex=(clip:SequenceAudio)=>Math.max(0,Math.min(15,clip.track??0));
 export function audioTrackCountFor(sequence:Pick<ProductionSequence,'audio'|'audioTrackCount'>){
-  return Math.max(1,Math.min(16,Math.max(sequence.audioTrackCount??1,...sequence.audio.map(a=>audioTrackIndex(a)+1))));
+  return Math.max(0,Math.min(16,Math.max(sequence.audioTrackCount??1,...sequence.audio.map(a=>audioTrackIndex(a)+1))));
 }
 export const overlayTrackIndex=(clip:SequenceOverlay)=>Math.max(-2,Math.min(3,Math.trunc(clip.track??0)));
 export const videoTrackKey=(track:number)=>track>=0?`V${track+2}`:`B${-track}`;
 export function overlayTrackCountFor(sequence:Pick<ProductionSequence,'overlays'|'overlayTrackCount'>){
-  const maxAbove=(sequence.overlays||[]).reduce((m,ov)=>{const t=overlayTrackIndex(ov);return t>=0?Math.max(m,t+1):m;},1);
-  return Math.max(1,Math.min(4,Math.max(sequence.overlayTrackCount??1,maxAbove)));
+  const maxAbove=(sequence.overlays||[]).reduce((m,ov)=>{const t=overlayTrackIndex(ov);return t>=0?Math.max(m,t+1):m;},0);
+  return Math.max(0,Math.min(4,Math.max(sequence.overlayTrackCount??1,maxAbove)));
 }
 export function underlayTrackCountFor(sequence:Pick<ProductionSequence,'overlays'|'underlayTrackCount'>){
   const maxBelow=(sequence.overlays||[]).reduce((m,ov)=>{const t=overlayTrackIndex(ov);return t<0?Math.max(m,-t):m;},0);

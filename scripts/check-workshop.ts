@@ -33,7 +33,7 @@ import {
   type CameraChannel,
 } from '../src/models/cameraMotion';
 import { cameraAt, setCamera, bake, readSceneFile, focusPoint } from '../src/components/workshop/camera';
-import { SUPPORTED_FPS, frameToAudioSample, secondsToFrame } from '../src/models/timebase';
+import { SUPPORTED_FPS, frameToAudioSample } from '../src/models/timebase';
 import { appendAnimatic, type ShotMedia } from '../src/models/workshopAnimatic';
 import { sequenceLayout } from '../src/models/sequence';
 import { referenceBundles } from '../src/models/referenceBundles';
@@ -237,12 +237,16 @@ for (const fps of SUPPORTED_FPS) {
   assert.equal(q.session.script.slots.length, 19);
   assert.equal(q.shooting.durationFrames, startAt(scene));
   assert.equal(referenceBundles(q.shooting.tracks).length, 19);
-  const layout = sequenceLayout(q.clips, fps);
-  assert.equal(layout.length, 19);
-  for (const [i, c] of layout.entries()) {
+  assert.equal(sequenceLayout(q.clips, fps).length, 0);
+  assert.equal(q.overlays?.length??0,0);
+  assert.deepEqual(q.shooting.tracks.map(t=>t.label),['Animatic']);
+  assert.equal(q.shooting.tracks[0].regions.length,19);
+  for (const [i, c] of q.shooting.tracks[0].regions.entries()) {
     const at = startAt(scene, i);
-    assert.equal(secondsToFrame(c.offset, fps), at);
-    assert.equal(secondsToFrame(c.duration, fps), scene.shots[i].frameCount);
+    assert.equal(c.inFrame, at);
+    assert.equal(c.outFrame-c.inFrame, scene.shots[i].frameCount);
+    assert.equal(c.kind,'media');
+    assert.equal(c.usage,'reference');
     assert.equal(q.session.beats[i].from, frameToAudioSample(at, fps));
     assert.equal(q.session.beats[i].to, frameToAudioSample(at + scene.shots[i].frameCount, fps));
     const refs = q.shooting.tracks.map((t) => t.regions[i]);
@@ -252,7 +256,7 @@ for (const fps of SUPPORTED_FPS) {
       assets,
       plan: q.shooting,
       mode: 'animatic',
-      timeSec: c.offset,
+      timeSec: at/fps,
     });
     assert.equal(preview.assetId, media[i].clip.id);
   }
@@ -420,9 +424,8 @@ assert.ok(head('left').at[0] < at(0).at[0] && head('right').at[0] > at(0).at[0])
 assert.ok(head('up').at[1] > at(0).at[1] && head('down').at[1] < at(0).at[1]);
 close(head('dollyZoom').frameWidth, at(0).frameWidth);
 const send = appendAnimatic(initial, [], anim, 'guide', mediaFor(anim), 'animated');
-const cameraRegion = send.studio.sequence.shooting.tracks[3].regions[0];
-assert.equal(cameraRegion.kind, 'text');
-assert.match(cameraRegion.text, /F10 85mm/);
+assert.match(send.studio.sequence.animatic.renders[0].guides[0].camera, /F10 85mm/);
+assert.equal(send.studio.sequence.shooting.tracks.length,1);
 console.log(
   'Camera animation passed · 21 move presets, six curves, boundaries, retime, per-frame bake & script handoff.',
 );

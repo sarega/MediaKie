@@ -1,3 +1,4 @@
+import {shootingBoards} from '../models/shootingReferences';
 import {AgentButton,adjacent,appendText,useAgentTools,type Actions} from './agent/agentBridge';
 import type {AgentArea,Destination} from '../models/agentActions';
 import {ui} from '../i18n';
@@ -209,7 +210,7 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
       let draft:any;try{draft=JSON.parse(desktopStorage().getItem(draftKey)||'null');}catch{}
       sceneBase.current=draft?.studio&&'savedStudio' in draft?{revision:draft.revision,studio:draft.savedStudio}:{revision:next.revision,studio:next.studio??null};
       setData(next);
-      setStudio(draft?.studio||next.studio||emptyStudio());setDirty(!!draft?.studio);dirtyRef.current=!!draft?.studio;
+      setStudio(shootingBoards(draft?.studio||next.studio||emptyStudio()));setDirty(!!draft?.studio);dirtyRef.current=!!draft?.studio;
       setError('');setStatus(draft?.studio?'Unsaved draft restored':next.studio?'Saved project loaded':'');
     }}
     catch(e:any){if(alive.current && token === loadCounter.current)setError(e.message);}
@@ -224,7 +225,7 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
       if(!alive.current || token!==loadCounter.current || next.revision<Math.max(data.revision,sceneBase.current?.revision??0))return;
       if(!dirtyRef.current && next.revision!==data.revision){
         sceneBase.current={revision:next.revision,studio:next.studio??null};
-        setData(next);setStudio(next.studio||emptyStudio());
+        setData(next);setStudio(shootingBoards(next.studio||emptyStudio()));
       }else{
         // An asset refresh must preserve the working scene and any unsaved changes.
         setData(next);
@@ -522,7 +523,7 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
     if(latestStudio.current.workshop!==workshop)throw Error('Review the current Workshop scene before sending.');
     return await flushSaveBeforeLibraryEdit();
   };
-  const openAnimatic=(next:ProductionLibrary,target:'shooting'|'editing',placement?:import('../models/guideUpdates').GuideTarget)=>{
+  const openAnimatic=(next:ProductionLibrary,_target:'shooting',placement?:import('../models/guideUpdates').GuideTarget)=>{
     if(!alive.current||!next.studio)return;
     if((sceneBase.current?.revision??0)>next.revision)return;
     ++loadCounter.current;
@@ -558,8 +559,8 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
     latestStudio.current=next.studio;
     dirtyRef.current=false;setDirty(false);
     try{desktopStorage().removeItem(draftKey);}catch{}
-    setData(next);setStudio(next.studio);setError('');
-    setStartShooting(target==='shooting');
+    setData(next);setStudio(shootingBoards(next.studio));setError('');
+    setStartShooting(true);
     if(placement){
       setGuideClip(placement.clipId);
       setStoryTarget({project:projectId,id:placement.sequenceId,clipId:placement.clipId,time:placement.from/next.studio.sequence.fps,pictureOnly:true});
@@ -567,7 +568,7 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
     setTab('Edit');setSequenceMenuOpen(false);
     setStatus(ui('Saved {0}',sequenceIdentity(next.studio).name));
     notifyLibraryChanged(projectId,{localProjectUpdated:true});
-    onWorkspace?.(target==='shooting'?'Studio':'Video Editor');
+    onWorkspace?.('Studio');
   };
   const openTab=(key:string)=>{
     if(key==='Workshop'&&onWorkspace){onWorkspace('Workshop');return}
@@ -668,7 +669,7 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
     // Deletion also prunes obsolete bin entries in saved sequences.
     if('removedCount' in next && next.removedCount && next.studio && !dirtyRef.current){
       sceneBase.current={revision:next.revision,studio:next.studio};
-      setStudio(next.studio);
+      setStudio(shootingBoards(next.studio));
     }
     setError('');
     setStatus('Project library updated');
@@ -693,7 +694,7 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
     if(dirtyRef.current)change(prev=>({...prev,sequence:next.studio.sequence}));
     else{
       latestStudio.current=next.studio;
-      setStudio(next.studio);
+      setStudio(shootingBoards(next.studio));
       setStatus(ui('Saved {0}',sequenceIdentity(next.studio).name));
     }
     setError('');
@@ -964,7 +965,7 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
 
       {!editOnly && (
         <nav className="flex shrink-0 items-center gap-0.5 rounded-lg border border-neutral-800 bg-neutral-950/70 p-0.5" data-ui-role="project-workspace" aria-label={ui('Project workspace')}>
-          {([['Workshop','Workshop'],['Overview','Story'],['References','References'],['Board','Scenes'],['Edit','Edit']] as const).map(([key,label])=><button key={key} type="button" className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${activeTab===key?'bg-violet-600 text-white shadow-sm':'text-neutral-400 hover:text-neutral-100'}`} onClick={()=>openTab(key)} aria-pressed={activeTab===key} data-tab={key}>{key==='Edit'?ui('Editing'):ui(label)}{key==='Board'&&studio.scenes.length>0?` (${studio.scenes.length})`:''}</button>)}
+          {([['Workshop','Workshop'],['Overview','Story'],['References','References'],['Board','Scenes'],['Edit','Edit']] as const).map(([key,label])=><button key={key} type="button" className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${activeTab===key?'bg-violet-600 text-white shadow-sm':'text-neutral-400 hover:text-neutral-100'}`} onClick={()=>openTab(key)} aria-pressed={activeTab===key} data-tab={key}>{key==='Edit'?ui('Timeline'):ui(label)}{key==='Board'&&studio.scenes.length>0?` (${studio.scenes.length})`:''}</button>)}
         </nav>
       )}
 
@@ -979,7 +980,7 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
               className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-violet-500/40 bg-neutral-950/90 px-2 text-xs font-medium text-neutral-100 hover:bg-neutral-800"
             >
               <Film size={12} className="shrink-0 text-violet-300"/>
-              <span className={`rounded px-1 py-0.5 text-[9px] font-bold uppercase tracking-wider ${activeSeqEntry?.kind==='master'?'bg-amber-500/20 text-amber-200':activeSeqEntry?.kind==='scene'?'bg-teal-500/20 text-teal-200':'bg-violet-500/20 text-violet-200'}`}>
+              <span data-sequence-kind={activeSeqEntry?.kind||'edit'} className={`rounded px-1 py-0.5 text-[9px] font-bold uppercase tracking-wider ${activeSeqEntry?.kind==='master'?'bg-amber-500/20 text-amber-200':activeSeqEntry?.kind==='scene'?'bg-teal-500/20 text-teal-200':'bg-violet-500/20 text-violet-200'}`}>
                 {activeSeqEntry?.kind==='master'?ui('Master'):activeSeqEntry?.kind==='scene'?ui('Scene'):ui('Edit')}
               </span>
               <span className="sequence-name max-w-[120px] truncate" title={activeSequence.name}>{activeSequence.name}</span>

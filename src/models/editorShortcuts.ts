@@ -48,12 +48,14 @@ export const shortcutGroups = [
     ['fitTimeline','Fit timeline','Shift+Z'],
     ['zoomIn','Zoom timeline in','Mod+ArrowRight'],
     ['zoomOut','Zoom timeline out','Mod+ArrowLeft'],
+    ['tallerTracks','Increase track height','Mod+ArrowUp'],
+    ['shorterTracks','Decrease track height','Mod+ArrowDown'],
   ]},
 ] as const;
 
 export type EditorCommand=typeof shortcutGroups[number]['commands'][number][0];
 export type ShortcutMap=BindingMap<EditorCommand>;
 export const shortcutStorageKey='mediakie-editor-shortcuts-v1';
-export const editorCatalog=makeCatalog<EditorCommand>(shortcutStorageKey, shortcutGroups, {added:['timelineAgent']});
+export const editorCatalog=makeCatalog<EditorCommand>(shortcutStorageKey, shortcutGroups, {added:['timelineAgent','tallerTracks','shorterTracks']});
 export const { defaults:defaultShortcuts, label:commandLabel, owner:shortcutOwner, match:editorShortcut,
   update:updateShortcut, changes:shortcutChanges, read:readShortcuts } = editorCatalog;

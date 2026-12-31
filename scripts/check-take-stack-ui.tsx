@@ -152,7 +152,7 @@ async function generate(n: number) {
   query('shooting-generate-btn')!.click();
   query('shooting-generate-btn')!.click();
   await until(() => submissions === n, 'Expected one paid callback ' + n);
-  await until(() => n===4?button('Use as next Ref'):n===5?button('Use as video guide'):host.innerText.includes('In stack'), 'Take not linked');
+  await until(() => n===4?button('Use as next Ref'):n===5?button('Use as video guide'):host.innerText.includes('In Timeline'), 'Take not linked');
   await delay(130);
 }
 async function run() {

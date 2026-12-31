@@ -21,7 +21,7 @@ export function AudioFades({clip,left,width,selected,apply}:{clip:SequenceAudio;
   const value=(edge:Edge)=>draft?.edge===edge?draft.value:Math.min(span,clip[edge]??0);
   const incoming=value('fadeIn')*width/span,outgoing=value('fadeOut')*width/span;
   const reset=()=>{drag.current=null;setDraft(null);};
-  return <div className="pointer-events-none absolute inset-y-2" style={{left,width}}>
+  return <div className="ed-audio-fades pointer-events-none absolute inset-y-2" style={{left,width}}>
     {(incoming>0||outgoing>0)&&<svg aria-hidden className="absolute inset-0 h-full w-full" viewBox={`0 0 ${width} 48`} preserveAspectRatio="none">
       {[incoming>0&&`M0 47 L${incoming} 1 H0`,outgoing>0&&`M${width} 47 L${width-outgoing} 1 H${width}`].map((path,i)=>path&&
         <path key={i} d={path} fill="#061322aa" stroke="#99f6e4" strokeWidth="1.5"/>)}

@@ -275,9 +275,10 @@ async function checks(host, { cmd, run, size, snap, wait, issues }, projectId, d
     await snap('sample-look');
     await cp(await download('movie', 'Animatic-look.mp4', 200000), join(sample, 'Trolley-Look.mp4'));
     await text('Blockout');
+    await cp(await download('movie', 'Animatic-guide.mp4', 200000), join(sample, 'Trolley.mp4'));
     await text('Send to Animatic');
     await click('[data-send=shooting]');
-    await until('document.querySelector("[data-testid=director-program-pane] video")?.readyState>=2', 180000);
+    await until('document.querySelector("[data-testid=director-refs-pane] video")?.readyState>=2', 180000);
     // Entering the director can also persist the monitor preferences. Wait
     // for that edit before requesting the timeline export at its revision.
     await wait(2200);
@@ -300,7 +301,8 @@ async function checks(host, { cmd, run, size, snap, wait, issues }, projectId, d
     assert.notEqual(project.id, projectId);
     const copy = await (await fetch(host + '/api/projects/' + project.id + '/production')).json();
     assert.deepEqual(copy.studio.workshop, data.studio.workshop);
-    assert.equal(copy.studio.sequence.clips.length, 3);
+    assert.equal(copy.studio.sequence.clips.length, 0);
+    assert.equal(copy.studio.sequence.shooting.tracks[0].regions.length,3);
     assert.equal(copy.assets.length, 9);
     for (const a of copy.assets) {
       assert.ok(a.url.startsWith('/projects/' + project.id + '/library/'));
@@ -308,23 +310,6 @@ async function checks(host, { cmd, run, size, snap, wait, issues }, projectId, d
       assert.ok(response.ok);
     }
     await writeFile(join(sample, 'Trolley.kaiproject.zip'), bytes);
-    const response = await fetch(prefix + '/sequence/export', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ revision: (await read()).revision }),
-    });
-    const render = await response.json();
-    assert.equal(response.status, 202, JSON.stringify(render));
-    let output;
-    for (let i = 0; i < 500; i++) {
-      output = await (await fetch(prefix + '/sequence/export/' + render.id)).json();
-      if (output.status !== 'rendering') break;
-      await wait(175);
-    }
-    assert.equal(output.status, 'completed', output.error);
-    const movie = await fetch(host + output.url);
-    assert.ok(movie.ok);
-    await writeFile(join(sample, 'Trolley.mp4'), Buffer.from(await movie.arrayBuffer()));
     console.log('Sample project and 216-frame export generated.');
     return;
   }
@@ -382,47 +367,42 @@ async function checks(host, { cmd, run, size, snap, wait, issues }, projectId, d
   await until('!document.querySelector("dialog progress")');
   await wait(600);
   assert.equal((await read()).assets.length, 0);
-  for (const target of ['shooting', 'editing']) {
+  {
+    const target='shooting';
     await text('Send to Animatic');
-    await click('[data-send="' + target + '"]');
+    assert.equal(await run('!!document.querySelector("[data-send=editing]")'),false);
+    await click('[data-send=shooting]');
     await until('!document.querySelector(".camera-lab")', 50000);
-    const shooting = target === 'shooting';
-    await until('location.hash==="' + (shooting ? '#workspace=Studio' : '#workspace=Video%20Editor') + '"');
-    await until('document.querySelector("[aria-label=\'Playhead time\']")');
-    if (shooting)
-      await until('document.querySelector("[data-testid=director-program-pane] video")?.readyState>=2');
-    else assert.equal(await run('!!document.querySelector("[data-testid=director-program-pane]")'), false);
-    const result = await read(),
-      q = result.studio.sequence;
-    assert.deepEqual(
-      q.clips.map((c) => Math.round(c.end * q.fps)),
-      [7, 13, 11, 9],
-    );
+    await until('location.hash==="#workspace=Studio"');
+    await until(`document.querySelector('[aria-label="Playhead time"]')`);
+    await until('document.querySelector("[data-testid=director-refs-pane] video")?.readyState>=2');
+    assert.equal(await run('!!document.querySelector("[data-testid=director-program-pane] video")'),false);
+    const result = await read(), q = result.studio.sequence;
+    assert.deepEqual(q.clips,[]);
+    assert.equal(q.overlays?.length??0,0);
+    assert.deepEqual(q.shooting.tracks.map(t=>t.label),['Animatic']);
+    assert.deepEqual(q.shooting.tracks[0].regions.map(r=>r.outFrame-r.inFrame),[7,13,11,9]);
+    assert.ok(q.shooting.tracks[0].regions.every(r=>r.usage==='reference'));
     assert.deepEqual(
       q.shooting.tracks[0].regions.map((r) => r.inFrame),
       [0, 7, 20, 31],
     );
-    assert.equal(result.studio.savedSequences.length, shooting ? 1 : 2);
+    assert.equal(result.studio.savedSequences.length, 1);
     assert.deepEqual(result.studio.workshop, saved.studio.workshop);
-    assert.equal(result.assets.length, shooting ? 12 : 24);
+    assert.equal(result.assets.length, 12);
     await wait(700);
     await snap('f-' + target);
     console.log('Sent to', target, result.studio.activeSequence.name, q.clips.length, result.assets.length);
     const playhead = el(label('Playhead time')) + '.textContent.trim().split(" ")[0]';
     const position =
       '(' + playhead + '.split(/[:;]/).slice(-3).reduce((n,x,i)=>n*(i===2?24:60)+Number(x),0))';
-    if (!shooting) {
-      await click('[data-testid=hybrid-mode-switcher] button:nth-child(3)');
-      const video = el('[data-testid=animatic-guide-overlay] video');
-      await until(video + '?.readyState>=2');
-      await click(label('Next frame'));
-      await click(label('Next frame'));
-      await until('Math.abs(' + video + '.currentTime-2/24)<.02');
-      await click('[data-testid=hybrid-mode-switcher] button:nth-child(1)');
-    }
+    const video = el('[data-testid=director-refs-pane] video');
+    await click(label('Next frame'));
+    await click(label('Next frame'));
+    await until('Math.abs('+video+'.currentTime-2/24)<.025');
     await click(label('Play timeline'));
     await until(position + '>=8', 18000);
-    if (shooting) {
+    {
       // Recreate an occluded WebKit window. No animation callbacks are
       // delivered while hidden, but playing video must reach the next cut.
       await run(`(() => {
@@ -442,6 +422,11 @@ async function checks(host, { cmd, run, size, snap, wait, issues }, projectId, d
     await until(position + '>=30', 18000);
     if (await run('!!' + el(label('Pause timeline')))) await click(label('Pause timeline'));
     console.log(target, 'played across cuts at', await run(playhead));
+    await click('.ed-mode button:first-child');
+    await until('!document.querySelector("[data-testid=director-refs-pane]")');
+    assert.equal(await run('!!document.querySelector("[data-testid=animatic-guide-overlay], [data-testid=reference-region], [data-testid=hybrid-mode-switcher]")'),false);
+    await click('.ed-mode button:last-child');
+    await until('document.querySelector("[data-testid=director-refs-pane] video")?.readyState>=2');
     await run('location.hash="workspace=Workshop"');
     await loaded();
   }

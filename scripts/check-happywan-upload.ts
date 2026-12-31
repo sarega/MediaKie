@@ -36,11 +36,13 @@ const large = 100*1024*1024;
 const app = express();
 app.use(express.json({limit:'50mb'}));
 app.post('/upload/:kind',happyWanUpload(() => 'fake-key'));
+app.post('/wan3/:kind',happyWanUpload(()=>'fake-key','wan3'));
 const server = app.listen(0,'127.0.0.1');
 await once(server,'listening');
 const port = (server.address() as AddressInfo).port;
 const savedFetch = globalThis.fetch;
 let received = 0;
+let uploadType='video/mp4';
 globalThis.fetch = async (url,init) => {
   assert.equal(String(url),'https://kieai.redpandaai.co/api/file-stream-upload');
   const headers = new Headers(init?.headers);
@@ -48,7 +50,9 @@ globalThis.fetch = async (url,init) => {
   assert.equal(headers.get('authorization'),'Bearer fake-key');
   const reader = (init?.body as ReadableStream<Uint8Array>).getReader();
   const first = await reader.read();
-  assert.match(Buffer.from(first.value!).toString(),/name="file"; filename=".+\.mp4"\r\nContent-Type: video\/mp4/);
+  const form=Buffer.from(first.value!).toString();
+  assert.match(form,/name="file"; filename=".+"/);
+  assert.ok(form.includes('Content-Type: '+uploadType+'\r\n'));
   received = first.value!.length;
   for (;;) {
     const chunk = await reader.read();
@@ -58,9 +62,10 @@ globalThis.fetch = async (url,init) => {
   assert.equal(received,Number(headers.get('content-length')));
   return Response.json({code:200,data:{downloadUrl:'https://example.com/upload.mp4'}});
 };
-function send(type:string,length:number,write:boolean) {
+function send(type:string,length:number,write:boolean,path='/upload/video') {
+  uploadType=type;
   return new Promise<{code:number;body:any}>((resolve,reject) => {
-    const req = request({agent:false,host:'127.0.0.1',port,path:'/upload/video',method:'POST',
+    const req = request({agent:false,host:'127.0.0.1',port,path,method:'POST',
       headers:{'Content-Type':type,'Content-Length':length}},res => {
       let body='';
       res.setEncoding('utf8');
@@ -83,6 +88,16 @@ try {
   assert.ok(received > large);
   assert.equal((await send('video/mp4',large+1,false)).code,413);
   assert.equal((await send('video/webm',1,true)).code,415);
+  for(const [kind,mime,limit] of [['video','video/mp4',100],['image','image/png',20],['audio','audio/wav',15]] as const){
+    const route='/wan3/'+kind;
+    const bytes=limit*1_000_000;
+    assert.equal((await send(mime,bytes,true,route)).code,200);
+    assert.ok(received>bytes);
+    assert.equal((await send(mime,bytes+1,false,route)).code,413);
+  }
+  assert.equal((await send('image/gif',1,true,'/wan3/image')).code,415);
+  assert.equal((await send('video/mp4',1,true,'/wan3/audio')).code,415);
+  console.log('Wan 3.0 binary upload verified for 100 MB video, 20 MB image and 15 MB audio.');
 } finally {
   globalThis.fetch = savedFetch;
   await new Promise<void>(resolve => server.close(() => resolve()));

@@ -1,4 +1,4 @@
-import {occupied} from './takeStack';
+import {takePlacement} from './takeStack';
 import type {ShootingPlan,ShootingDirectorState,ShootingTarget} from './shooting';
 // B3: Immutable TakeSnapshot, Job Lifecycle, Reload Recovery & Retake Diffs.
 // Separates frozen input snapshots from mutable job polling state so polling
@@ -207,12 +207,11 @@ export function validateTakeInsertion(
     return { ok: false, reason: 'Take belongs to a different sequence; switch sequence first.' };
   }
   if(snapshot.target==='Storyboard')return {ok:false,reason:'Board candidate only'};
-  if(occupied(sequence,snapshot.target,snapshot.anchorFrame/snapshot.fps,snapshot.requestRange[1]/snapshot.fps))return {ok:false,reason:'Target occupied'};
-  const trackKey = snapshot.target;
+  const {target:trackKey,available} = takePlacement(sequence,snapshot.target,snapshot.requestRange,snapshot.fps);
   if (sequence.trackStates?.[trackKey]?.locked) {
     return { ok: false, reason: `Target track ${trackKey} is locked.` };
   }
-  return { ok: true };
+  return available ? { ok: true } : {ok:false,reason:'Target occupied'};
 }
 
 // Retake: recompile from parent snapshot preserving range, model, media pins,

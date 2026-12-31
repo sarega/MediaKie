@@ -1,3 +1,5 @@
+import {getShootingCapability} from '../src/models/shootingModels';
+import {wan30Media} from '../src/models/wan30';
 import type {RemovedOutput} from './history-removals';
 import {generationDate} from '../src/models/librarySort';
 import {generationPrompt} from '../src/models/assetPrompt';
@@ -13,7 +15,7 @@ import {promisify} from 'node:util';
 import {ASSET_ROLES, localMediaUrls, bundleAssetIds, studioAssetIds, type ProductionAsset, type ProductionLibrary, type SharedAsset} from '../src/models/assets';
 import {createSharedLibrary,sharedId} from './shared-library';
 import {linkMedia, projectAssets, readLayers, UsageCheckIncomplete, withoutMembers} from './project-assets';
-import {extractAudioFromVideo} from './media-audio';
+import {extractAudioFromVideo, findMediaBinary} from './media-audio';
 import {assertGuideHistory} from '../src/models/guideData';
 import {installWorkshopAnimatics} from './workshop-animatic';
 import {installMotion} from './motion-render';
@@ -563,6 +565,56 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     await fs.writeFile(path.join(d.libraryDir(id),filename),buffer,{flag:'wx'}).catch(error=>{if(error.code!=='EEXIST')throw error;});
     return d.libraryUrl(id,filename);
   };
+  // Read the exact approved source window, never a client-provided path.
+  // Only the content-addressed archive copy survives. It is not a new bin item.
+  app.post('/api/projects/:projectId/take-media-reference', route(async (req, res, id) => {
+    const data = await read(id);
+    const take = data.studio?.shootingTakes?.snapshots.find(s => s.snapshotId === req.body?.snapshotId);
+    const cap = take && getShootingCapability(take.modelId);
+    const slot = take?.manifest.find(m => m.slotId === req.body?.slotId && m.status === 'included' &&
+      (m.kind === 'video' || m.kind === 'audio') && m.roleSlot === 'reference');
+    const source = data.assets.find(a => a.id === slot?.assetId && a.kind === slot?.kind);
+    if (!take || take.projectId !== id || !source || !slot || cap?.modality!=='video' ||
+        !(slot.kind==='audio'?cap.maxAudio:cap.maxVideos)) throw new LibraryError('Selected reference not found.',404);
+    const {sourceIn,sourceOut,clipDurationSec} = slot;
+    const min=cap.minClipSec??0, max=cap.maxClipSec??45;
+    if (![sourceIn,sourceOut,clipDurationSec].every(Number.isFinite) || sourceIn < 0 ||
+        !(clipDurationSec>0) || clipDurationSec < min || clipDurationSec > max ||
+        Math.abs(sourceOut-sourceIn-clipDurationSec) > 0.0011 ||
+        (source.metadata.duration && sourceOut > source.metadata.duration + 0.001))
+      throw new LibraryError('Invalid reference range.');
+    const file = localFile(source.url,id);
+    if (!file || !(await fs.lstat(file).catch(()=>null))?.isFile()) throw new LibraryError('Source media is unavailable.',404);
+    const audio = slot.kind==='audio';
+    const mime = audio?'audio/wav':'video/mp4';
+    const maxBytes=take.modelId==='wan/3-0-video'?wan30Media[audio?'audio':'video'].maxMB*1_000_000:MAX_IMPORT_BYTES;
+    const root = await fs.mkdtemp(path.join(os.tmpdir(),'kai-take-ref-'));
+    const output = path.join(root,audio?'clip.wav':'clip.mp4');
+    try {
+      // Older snapshots stored millisecond boundaries. Prevent a rounded-up
+      // seek from dropping the first frame. New cuts use exact timeline time.
+      const seek = audio ? sourceIn : Math.max(0,sourceIn-(sourceIn===+sourceIn.toFixed(3)?0.0005:0.000001));
+      await run(await findMediaBinary('ffmpeg'), [
+        '-nostdin','-v','error','-protocol_whitelist','file,pipe','-ss',String(seek),
+        '-i',file,'-t',String(sourceOut-sourceIn),'-map_metadata','-1','-map_chapters','-1',
+        ...(audio?['-map','0:a:0','-ac','2','-ar','48000','-c:a','pcm_s16le']:
+          ['-map','0:v:0','-map','0:a:0?','-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2',
+           '-c:v','libx264','-preset','veryfast','-crf','16','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart']),
+        output,
+      ], {timeout:120000,maxBuffer:1024*1024});
+      const result = await metadata(output,mime);
+      const tolerance = audio?0.001:1/(result.fps||1)+0.001;
+      if (!result.duration || (!audio&&!result.fps) || result.duration > max+0.001 || result.duration < min-0.001 ||
+          Math.abs(result.duration-clipDurationSec)>tolerance || result.bytes>maxBytes)
+        throw new LibraryError('Reference exceeds the duration or file size limit.',422);
+      res.json({url:await archiveReference(id,await fs.readFile(output),mime)});
+    } catch (error) {
+      if (error instanceof LibraryError) throw error;
+      throw new LibraryError('Could not prepare the selected '+slot.kind+' range.',422);
+    } finally {
+      await fs.rm(root,{recursive:true,force:true});
+    }
+  }));
   app.post('/api/projects/:projectId/generation-reference', express.raw({type:['image/*','video/*','audio/*','model/gltf-binary'],limit:MAX_IMPORT_BYTES}), route(async(req,res,id)=>{
     res.json({url:await archiveReference(id,req.body,req.headers['content-type']?.split(';')[0].trim().toLowerCase()||'')});
   }));

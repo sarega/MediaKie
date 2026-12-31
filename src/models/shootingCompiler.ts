@@ -3,7 +3,7 @@ import {boardSlots,type BoardSettings} from './shootingImages';
 // B2: Deterministic Shooting Plan Compiler (ResolvedContext -> GenerationPlan).
 // Pure function: zero LLM calls, zero silent media drops, explicit manifest & warnings.
 import type { ProductionAsset, SequenceResolution } from './assets';
-import { indexPlan, type ReferenceRole, type ShootingPlan } from './shooting';
+import { indexPlan, mediaBindings, type ReferenceRole, type ShootingPlan } from './shooting';
 import {
   buildShootingSubmitParams,
   buildVerifiedShootingPayload,
@@ -237,8 +237,12 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
       });
       return;
     }
-    if (asset.kind === 'archive') return;
-    const key = asset.kind==='image'?`${roleSlot}|${asset.id}|${usage}`:`${roleSlot}|${asset.id}|${sourceIn.toFixed(3)}|${sourceOut.toFixed(3)}`;
+    if (asset.kind === 'archive') {
+      issues.push({code:'INVALID_REFERENCE',severity:'blocker',message:`Unsupported media on ${trackLabel}.`});
+      return;
+    }
+    const key = [roleSlot, asset.id, usage, ...(asset.kind === 'image' ? [] :
+      [sourceIn.toFixed(3), sourceOut.toFixed(3)])].join('|');
     const existing = manifestMap.get(key);
     if (existing) {
       if (!existing.roles.includes(role)) existing.roles.push(role);
@@ -283,8 +287,10 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
       roleSlot,
       roles: [role],
       trackLabels: [trackLabel],
-      sourceIn: +sourceIn.toFixed(3),
-      sourceOut: +sourceOut.toFixed(3),
+      // Keep edit boundaries at timeline precision for FFmpeg. Rounding to
+      // milliseconds can move a cut by a video frame or many audio samples.
+      sourceIn,
+      sourceOut,
       clipDurationSec,
       status,
       reason,
@@ -300,12 +306,10 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
     addEntry(byId.get(lastFrameAssetId), lastFrameAssetId, 'last', 'Storyboard', 'Last Frame', 0, 0, 'reference');
   }
 
-  for (const seg of rawSegments) {
-    for (const b of seg.bindings) {
-      if (b.region.kind !== 'media') continue;
-      for (const id of b.region.assetIds) {
-        addEntry(byId.get(id), id, 'reference', b.track.role, b.track.label, b.sourceIn, b.sourceOut, b.region.usage);
-      }
+  for (const b of mediaBindings(rawSegments)) {
+    if (b.region.kind !== 'media') continue;
+    for (const id of b.region.assetIds) {
+      addEntry(byId.get(id), id, 'reference', b.track.role, b.track.label, b.sourceIn, b.sourceOut, b.region.usage);
     }
   }
 
@@ -341,11 +345,22 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
   const incVideos = includedRefs.filter((m) => m.kind === 'video');
   const incAudios = includedRefs.filter((m) => m.kind === 'audio');
 
-  if (capability.firstLastMutuallyExclusiveWithRefs && includedFirstLast.length > 0 && includedRefs.length > 0) {
+  if (capability.modality==='video') {
+    for (const m of allManifest.filter(m=>m.status==='omitted'))
+      issues.push({code:'UNSUPPORTED_REFERENCE',severity:'blocker',message:`${m.trackLabels.join(', ')} · ${m.reason}`,
+        suggestion:'Switch models or exclude this reference.'});
+    if (includedFirstLast.length && !capability.supportsFirstLast)
+      issues.push({code:'UNSUPPORTED_FRAMES',severity:'blocker',message:`${capability.name} does not support Start + End.`});
+    if (lastFrameAssetId && !firstFrameAssetId)
+      issues.push({code:'MISSING_FIRST_FRAME',severity:'blocker',message:'Select a first frame.'});
+    if (includedFirstLast.some(m=>m.kind!=='image'))
+      issues.push({code:'INVALID_FRAME',severity:'blocker',message:'Start and end frames must be images.'});
+  }
+  if (includedFirstLast.length > 0 && includedRefs.length > 0) {
     issues.push({
       code: 'FIRST_LAST_CONFLICT',
       severity: 'blocker',
-      message: `${capability.name} cannot combine First/Last frames with reference media.`,
+      message: 'Start + End cannot be combined with Reference.',
       suggestion: 'Choose either First/Last frames or reference media.',
     });
   }
@@ -359,7 +374,7 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
       code: 'MISSING_FIRST_FRAME',
       severity: 'blocker',
       message: `${capability.name} requires a First Frame image.`,
-      suggestion: 'Use the "Fit Gap / Continue" tab to generate with Start/End Frames, or switch to a multimodal reference model.',
+      suggestion: 'Use Start + End or choose a reference model.',
     });
   }
   if (capability.logicalId === 'pixverse/v7-fusion' && incImages.length + incVideos.length === 0) {
@@ -406,7 +421,11 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
   let totalVideoSec = 0;
   let totalAudioSec = 0;
   for (const m of [...incVideos, ...incAudios]) {
-    if (capability.minClipSec !== undefined && m.clipDurationSec > 0 && m.clipDurationSec < capability.minClipSec) {
+    const duration = byId.get(m.assetId)?.metadata?.duration;
+    if (!(m.sourceOut>m.sourceIn && m.sourceIn>=0 && m.clipDurationSec>0) ||
+        (duration && m.sourceOut>duration+0.001))
+      issues.push({code:'REFERENCE_RANGE',severity:'blocker',message:`Check the source range for ${m.assetName}.`});
+    if (capability.minClipSec !== undefined && m.clipDurationSec < capability.minClipSec) {
       issues.push({
         code: 'CLIP_TOO_SHORT',
         severity: 'blocker',
@@ -449,6 +468,17 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
       message: `Input (${totalVideoSec.toFixed(1)}s) + output (${requestedDuration}s) exceeds ${capability.maxTotalInOutVideoSec}s limit.`,
     });
   }
+  if (capability.logicalId==='wan/3-0-video') {
+    for (const m of [...incImages,...incVideos,...includedFirstLast]) {
+      const {width, height, bytes}=byId.get(m.assetId)?.metadata??{};
+      const max = m.kind==='video'?4096:8000;
+      if (width && height && (Math.min(width,height)<240 || Math.max(width,height)>max ||
+          Math.max(width/height,height/width)>8))
+        issues.push({code:'WAN_SIZE',severity:'blocker',message:`${m.assetName} · Wan 3.0 requires 240–${max} px per side, up to 8:1.`});
+      if (m.kind==='image' && bytes>20_000_000)
+        issues.push({code:'IMAGE_BYTES_EXCEEDED',severity:'blocker',message:`${m.assetName} exceeds 20 MB.`});
+    }
+  }
   if (capability.maxImageBytes) {
     for (const m of incImages) {
       const bytes = byId.get(m.assetId)?.metadata?.bytes;
@@ -486,10 +516,15 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
     promptParts.push(resolveTrackMentions(trimmedDirection, allManifest));
   }
 
-  for (const seg of segments) {
+  // A reference edge alone must not repeat the whole camera note or direction.
+  // Preserve deliberately repeated text on distinct regions and timed changes.
+  const textRegions = rawSegments.map(s => s.bindings.filter(b => b.region.kind === 'text').map(b => b.region));
+  const textSegments = segments.filter((_, i) => !i || textRegions[i].length !== textRegions[i-1].length ||
+    textRegions[i].some((r, j) => r !== textRegions[i-1][j]));
+  for (const seg of textSegments) {
     const segTexts = seg.texts.filter((t) => t.role !== 'Dialogue' && t.role !== 'Sound');
     if (segTexts.length) {
-      const prefix = segments.length > 1 ? `[+${seg.offsetSec.toFixed(1)}s] ` : '';
+      const prefix = textSegments.length > 1 ? `[+${seg.offsetSec.toFixed(1)}s] ` : '';
       promptParts.push(
         resolveTrackMentions(
           `${prefix}${segTexts.map((t) => (t.label === 'Prompt' ? t.text : `${t.label}: ${t.text}`)).join(' ')}`,
@@ -502,7 +537,7 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
   if (formattedCinema.cameraLine) promptParts.push(formattedCinema.cameraLine);
   if (formattedCinema.customTechLine) promptParts.push(formattedCinema.customTechLine);
 
-  const soundTexts = segments.flatMap((s) =>
+  const soundTexts = textSegments.flatMap((s) =>
     s.texts.filter((t) => t.role === 'Dialogue' || t.role === 'Sound').map((t) => `${t.label}: ${t.text}`),
   );
   if (soundTexts.length) promptParts.push(`Audio/Dialogue: ${soundTexts.join(' | ')}`);

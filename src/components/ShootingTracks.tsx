@@ -1,4 +1,7 @@
 import {ui} from '../i18n';
+import {GuideNotes} from './EditorMonitor';
+import {previewBinding} from '../models/shotInputs';
+import {shortTrackName} from '../models/editorLabels';
 import { Trash2, ChevronsDownUp, ChevronsUpDown } from 'lucide-react';
 import { useReferenceSelection, additive } from './useReferenceSelection';
 import { ReferenceLanes, bundleBandHeight } from './ReferenceLanes';
@@ -15,7 +18,7 @@ import { findSnapTime, timelineTimecode, type TimelineGap } from '../models/sequ
 import type { TimelineGenJob, TimelineGenTarget } from '../models/timelineGenerate';
 import {
   editRegion,
-  indexPlan,
+  indexPlan, mediaBindings,
   referenceRoles,
   trackColors,
   validPlan,
@@ -36,8 +39,11 @@ const input = 'min-h-8 min-w-0 w-full rounded-md border border-neutral-700 bg-ne
 const accent =
   'min-h-8 rounded-md bg-teal-300 px-2 text-xs font-semibold text-neutral-950 hover:bg-teal-200 disabled:opacity-40';
 type Props = {
-  clock?: { duration: number; ratio: string; tick: (time:number)=>void; end: ()=>void };
+  timelineDuration: number;
+  clock?: { ratio: string; tick: (time:number)=>void; end: ()=>void };
   enabled: boolean;
+  trackHeight: number;
+  programOnly?: boolean;
   plan: ShootingPlan;
   assets: ProductionAsset[];
   sheets: ReferenceSheet[];
@@ -194,10 +200,13 @@ function Guide({
 
 export function useShootingTracks({
   enabled,
+  trackHeight,
+  programOnly = false,
   context,
   marked,
   shortcutsActive,
   fixedShot,
+  timelineDuration,
   clock,
   plan,
   assets,
@@ -219,6 +228,9 @@ export function useShootingTracks({
   const [spanDragSec, setSpanDragSec] = useState<number | null>(null);
   const spanDragRef = useRef<{ startX: number; origSec: number; currentSec: number } | null>(null);
   const [silent, setSilent] = useState(false);
+  // Hidden players still supply the clock. Silence the hidden bus without
+  // changing the user's monitor mute setting or any mix on the timeline.
+  const muteGuides = silent || programOnly;
   const [error, report] = useState('');
   const [showLabels, setShowLabels] = useState(true);
   const [inspectRef, setInspectRef] = useState<{ url: string; name: string; trackLabel: string; color: string } | null>(null);
@@ -489,7 +501,7 @@ export function useShootingTracks({
         sheetId: sheet?.id,
         sourceIn: 0,
         sourceDuration: duration,
-        usage: a.kind === 'audio' ? 'preview' : 'reference',
+        usage: 'reference',
         inFrame: start,
         outFrame: group ? Math.min(group.outFrame, duration ? start + Math.floor(duration * fps + 1e-6) : group.outFrame)
           : start + (duration ? Math.floor(duration * fps + 1e-6) : 5 * fps),
@@ -651,7 +663,7 @@ export function useShootingTracks({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [enabled, shortcutsActive, region, current, copiedRegion, copiedSet, frame, tracks, plan.durationFrames, fps, shortcuts, selection.ids, selection.headers]);
-  const height = (t: Track) => (folded.includes(t.id) ? 32 : 56);
+  const height = (t: Track) => (folded.includes(t.id) ? 32 : trackHeight);
   const actions = {
     split,
     remove,
@@ -662,6 +674,8 @@ export function useShootingTracks({
     ungroup: selection.ungroup,
     clear: selection.clear,
     tools: selection.tools,
+    monitorTools: null as React.ReactNode,
+    hasPictureGuides: false,
     count: active.bindings.length,
     addTrack: () => add(),
     fromBin: (id: string) => void place(id, frame),
@@ -719,9 +733,10 @@ export function useShootingTracks({
               setDraggingTrackId(null);
               setTrackDropTarget(null);
             }}
+            data-row-height={folded.includes(t.id)?'folded':'shooting'}
             style={{ height: height(t), borderLeft: '3px solid ' + t.color }}
             className={
-              'relative flex items-center border-b border-neutral-800 transition ' +
+              'ed-ref-label relative flex items-center border-b border-neutral-800 transition ' +
               (selection.headers.has(t.id) ? 'bg-teal-900/80 ring-1 ring-inset ring-teal-400 ' : t === current ? 'bg-teal-900/40 ' : '') +
               (draggingTrackId === t.id ? 'opacity-45 ' : '') +
               (isDropAbove ? 'border-t-2 border-t-teal-400 ' : '') +
@@ -766,7 +781,7 @@ export function useShootingTracks({
               <button
                 type="button" data-testid="reference-track-label" aria-label={ui('Select reference track') + ' ' + t.label}
                 aria-pressed={selection.headers.has(t.id)}
-                className={'min-w-0 flex-1 self-start truncate px-1 text-left text-xs text-white ' + (height(t) > 32 ? 'h-[27px]' : 'mr-6 h-full')}
+                className="ed-track-name min-w-0 flex-1 truncate px-1 text-left text-xs"
                 title={ui('{0} · {1} · Double-click to rename · Mention @{2} in prompt', t.label, t.role, t.label)}
                 onClick={(e) => selection.header(t.id, e)}
                 onDoubleClick={(e) => {
@@ -776,13 +791,14 @@ export function useShootingTracks({
                   setEditingTrackDraft(t.label);
                 }}
               >
-                {t.label}
+                {shortTrackName(t.label)}
+                {(t.mute || t.solo || t.locked) && <span className="ed-track-state">{t.locked ? ui('Locked') : t.mute ? ui('Mute') : ui('Solo')}</span>}
               </button>
             )}
             {editingTrackId !== t.id && (
-              <div className="pointer-events-none absolute bottom-0 right-0 flex h-7 w-full items-center justify-end gap-0.5 [&_button]:pointer-events-auto">
+              <div className="ed-track-actions absolute right-0 flex items-center justify-end">
                 {height(t) > 32 && <>
-                  <span className="pointer-events-none min-w-0 flex-1 truncate pl-1 text-[12px] text-neutral-400">{t.mute || t.solo ? (t.mute ? ui('Mute') : ui('Solo')) : t.role.slice(0,4)}</span>
+
                   <button type="button" disabled={t.locked} aria-label={ui('Rename') + ' ' + t.label}
                     title={ui('Rename track (use @') + t.label + ' ' + ui('in prompt)')}
                     className="h-7 w-6 shrink-0 hover:text-teal-300 disabled:opacity-50"
@@ -794,10 +810,11 @@ export function useShootingTracks({
                     className="flex h-7 w-6 shrink-0 items-center justify-center hover:text-rose-300 disabled:opacity-40"
                     onClick={() => void selection.deleteTracks([t])}><Trash2 size={14}/></button>
                 </>}
-                <button type="button" aria-label={ui('Collapse') + ' ' + t.label} aria-expanded={height(t) > 32}
+                <button type="button" aria-label={(height(t) > 32 ? ui('Collapse') : ui('Expand')) + ' ' + t.label} aria-expanded={height(t) > 32}
                   className="h-7 w-6 shrink-0 hover:text-teal-300"
+                  title={(height(t) > 32 ? ui('Collapse') : ui('Expand')) + ' ' + t.label}
                   onClick={() => fold(height(t) > 32 ? [...folded, t.id] : folded.filter((id) => id !== t.id))}>
-                  {height(t) > 32 ? '−' : '+'}
+                  {height(t) > 32 ? <ChevronsDownUp size={14}/> : <ChevronsUpDown size={14}/>}
                 </button>
               </div>
             )}
@@ -885,13 +902,20 @@ export function useShootingTracks({
     b.region.kind === 'media' && b.region.sourceDuration !== undefined && b.region.inFrame > frame
   ).slice(0, 4) : [];
   const tiledGuides = nativeGuides && recipe && recipe.tileCount > 1 ? recipe : undefined;
-  const activeVideoTiles = tiledGuides ? active.bindings.filter(b => tiledGuides.videoSlots.has(b.region.id)) : [];
+  // At the exclusive end only the monitor holds the final picture. Keep
+  // selection, input eligibility, cuts and generation on the actual frame.
+  const holdPicture = !running && frame === plan.durationFrames && frame === Math.round(timelineDuration * fps);
+  const displayed = holdPicture
+    ? index.resolveAt(frame - 1).bindings.filter(({ region }) => region.kind === 'media' &&
+        region.assetIds.some(id => byId.get(id)?.kind === 'video' || byId.get(id)?.kind === 'image'))
+    : active.bindings;
+  const activeVideoTiles = tiledGuides ? displayed.filter(b => tiledGuides.videoSlots.has(b.region.id)) : [];
   // A live video surface must fit the visible monitor even when many image
   // and sound references wrap onto additional rows. Keep motion cards first.
   const monitorBindings = recipe ? [
-    ...active.bindings.filter(b => recipe.videoSlots.has(b.region.id)),
-    ...active.bindings.filter(b => !recipe.videoSlots.has(b.region.id)),
-  ] : active.bindings;
+    ...displayed.filter(b => recipe.videoSlots.has(b.region.id)),
+    ...displayed.filter(b => !recipe.videoSlots.has(b.region.id)),
+  ] : displayed;
   const visibleBindings = [...monitorBindings, ...upcoming].filter((b) => !tiledGuides?.videoSlots.has(b.region.id));
   const nonMediaBindings = visibleBindings.filter((b) => b.region.kind !== 'media' && b.region.inFrame <= frame);
   const mediaEntries = visibleBindings.flatMap((b) => {
@@ -900,49 +924,23 @@ export function useShootingTracks({
     return r.assetIds.map((id) => ({ b, r, id, asset: byId.get(id) }));
   });
   const boardPlaying=mediaEntries.some(e=>e.b.track.label==='Animatic'&&e.asset?.kind==='image'&&e.r.inFrame<=frame);
-  const audioOnly=(e:typeof mediaEntries[number])=>boardPlaying&&e.asset?.kind==='audio'&&e.b.track.label==='Voice guide';
+  const audioOnly=(e:typeof mediaEntries[number])=>boardPlaying&&e.asset?.kind==='audio'&&(e.b.track.label==='Voice guide'||e.b.track.label==='Audio Ref');
   const activeMediaCount = mediaEntries.filter((e) => e.r.inFrame <= frame&&!audioOnly(e)).length;
   const mediaGridCols = activeMediaCount <= 1 ? 1 : activeMediaCount === 2 ? 2 : activeMediaCount === 3 ? 3 : activeMediaCount <= 6 ? 3 : 4;
+  const hasPictureGuides = !!activeMediaCount || activeVideoTiles.length > 0;
+  const monitorTools = <GuideNotes notes={nonMediaBindings.map(title)} media={hasPictureGuides && !programOnly}
+    labels={showLabels} toggleLabels={() => setShowLabels(v => !v)}/>;
   const monitor = (
     <div
       className="studio-scroll relative flex h-full w-full flex-col gap-1.5 overflow-auto bg-neutral-950 p-1.5"
       data-testid="shooting-monitor"
     >
-      {nativeGuides && clock && recipe && <MacMonitor {...clock} ratio={recipe.displayRatio} guide muted={silent} recipe={recipe.json} time={time}
-        duration={recipe.end} end={()=>{if(recipe.end >= clock.duration-1e-6)clock.end();}} fps={fps}
+      {nativeGuides && clock && recipe && <MacMonitor {...clock} ratio={recipe.displayRatio} guide muted={muteGuides} recipe={recipe.json} time={time}
+        duration={recipe.end} end={()=>{if(recipe.end >= timelineDuration-1e-6)clock.end();}} fps={fps}
         playing={running} fail={()=>setFailed(recipe.json)} />}
-      {(nonMediaBindings.length > 0 || activeMediaCount > 0) && (
-        <div className="flex shrink-0 items-center justify-between gap-2 px-0.5">
-          <div className="flex min-w-0 flex-wrap items-center gap-1">
-            {nonMediaBindings.map((b) => (
-              <span
-                key={b.region.id}
-                title={title(b)}
-                className="inline-flex max-w-[220px] items-center gap-1 truncate rounded border border-neutral-800 bg-neutral-900/90 px-1.5 py-0.5 text-[12px] font-medium text-neutral-200"
-                style={{ borderLeftWidth: 3, borderLeftColor: b.track.color }}
-              >
-                {title(b)}
-              </span>
-            ))}
-          </div>
-          {activeMediaCount > 0 && (
-            <button
-              type="button"
-              data-testid="toggle-ref-labels-btn"
-              onClick={() => setShowLabels((v) => !v)}
-              aria-pressed={showLabels}
-              className={`shrink-0 rounded border px-1.5 py-0.5 text-[12px] font-medium transition ${
-                showLabels
-                  ? 'border-neutral-700 bg-neutral-900 text-neutral-300 hover:text-white'
-                  : 'border-teal-500/50 bg-teal-500/15 text-teal-200'
-              }`}
-              title={showLabels ? ui('Hide reference captions for unobstructed preview') : ui('Show reference captions')}
-            >
-              {showLabels ? ui('Hide labels') : ui('Show labels')}
-            </button>
-          )}
-        </div>
-      )}
+      {!hasPictureGuides && nonMediaBindings.length > 0 && <div className="ed-text-guides">
+        {nonMediaBindings.map(b => <p key={b.region.id} title={title(b)}>{title(b)}</p>)}
+      </div>}
       {tiledGuides && activeVideoTiles.length > 0 && (
         <div className="flex min-h-0 w-full flex-col overflow-hidden rounded-lg bg-neutral-900" style={{height:'56%'}}>
           <div data-native-guide data-guide-tiles={tiledGuides.tileCount} className="min-h-0 flex-1" />
@@ -955,7 +953,7 @@ export function useShootingTracks({
           </div>
         </div>
       )}
-      {!active.bindings.length && (
+      {!displayed.length && (
         <div className="m-auto text-center text-sm text-neutral-400">
           {ui('No references at')} {timelineTimecode(time, fps)}
           <p className="mt-1 text-xs">{ui('Drag media from the Library onto + Reference.')}</p>
@@ -963,7 +961,7 @@ export function useShootingTracks({
       )}
       {mediaEntries.length > 0 && (
         <div
-          className="grid min-h-0 flex-1 gap-1.5"
+          className="ed-guide-grid grid min-h-0 flex-1 gap-1.5"
           style={{
             gridTemplateColumns: `repeat(${mediaGridCols}, minmax(0, 1fr))`,
             gridAutoRows: activeMediaCount <= 3 ? 'minmax(0, 1fr)' : 'minmax(84px, 1fr)',
@@ -990,16 +988,16 @@ export function useShootingTracks({
                     </button>
                   ) : (
                     nativeGuides ? (a?.kind === 'video' && <div data-native-guide style={{width:'100%',height:'100%',alignSelf:'flex-start'}} />) :
-                    a && <Guide asset={a} at={r.inFrame > frame ? r.sourceIn : b.sourceIn} running={running && r.inFrame <= frame} muted={silent} />
+                    a && <Guide asset={a} at={r.inFrame > frame ? r.sourceIn : b.sourceIn} running={running && r.inFrame <= frame} muted={muteGuides} />
                   )}
                 </div>
                 {showLabels && (
                   <div
-                    className="flex shrink-0 items-center gap-1.5 border-t border-neutral-800/80 bg-neutral-950/95 px-1.5 py-0.5 text-[12px] text-neutral-300"
+                    className="ed-guide-caption flex shrink-0 items-center gap-1.5 border-t border-neutral-800/80 bg-neutral-950/95 px-1.5 py-0.5 text-[12px] text-neutral-300"
                     title={`${b.track.label} · ${a?.name ?? ''}`}
                   >
                     <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: b.track.color }} />
-                    <span className="truncate font-medium text-neutral-200">{b.track.label}</span>
+                    <span className="truncate font-medium text-neutral-200">{shortTrackName(b.track.label)}</span>
                     {a?.name && <span className="truncate text-neutral-400">· {a.name}</span>}
                   </div>
                 )}
@@ -1208,12 +1206,12 @@ export function useShootingTracks({
                 </div>
                 {region.kind === 'media' && (
                   <>
-                    <div className="flex items-center justify-between">
-                      {ui('Preview only')}
+                    <div data-testid="track-input-mode" className="ed-track-input-mode flex items-center justify-between" tabIndex={-1}>
+                      <span>{shortTrackName(current.label)} · {ui('Preview only')}</span>
                       <ToggleSwitch
                         label={ui('Preview only')}
                         checked={region.usage === 'preview'}
-                        onChange={(v) => replace(current, { ...region, usage: v ? 'preview' : 'reference' })}
+                        onChange={(v) => replace(current, { ...region, usage: v ? 'preview' : 'reference', previewOnly:v||undefined })}
                       />
                     </div>
                     {region.sheetId &&
@@ -1327,7 +1325,7 @@ export function useShootingTracks({
   const inspector = (
     <aside
       data-testid="shooting-inspector"
-      className="studio-scroll h-full space-y-3 overflow-y-auto rounded-xl border border-teal-900 bg-neutral-900 p-3 text-xs text-neutral-200"
+      className="ed-director studio-scroll h-full min-h-0 overflow-y-auto text-xs"
     >
       {director ? (
         <ShootingDirectorPanel liveScales={director.liveScales} capturedReference={director.capturedReference} trackEditor={trackEditor} prompts={director.prompts} savePrompt={director.savePrompt}
@@ -1344,6 +1342,12 @@ export function useShootingTracks({
           logs={director.logs}
           onGenerate={director.onGenerate}
           onUpdateDirectorState={updateDirectorState}
+          onEditInput={(entry, start, end) => {
+            // Select the actual guide without changing its usage or seeking the timeline.
+            const bindings = mediaBindings(index.resolveRange(start, end));
+            const match = previewBinding(entry, bindings, frame);
+            if (match) choose(match.track.id, match.region.id);
+          }}
           onFitTracksToSpan={fitActiveTracksToSpan}
           onUpsertPromptRegion={upsertPromptRegion}
           selectedGap={director.selectedGap}
@@ -1383,5 +1387,5 @@ export function useShootingTracks({
       ):trackEditor}
     </aside>
   );
-  return { ...actions, nativeGuides, labels, lanes, monitor, inspector };
+  return { ...actions, nativeGuides, labels, lanes, monitor, monitorTools, hasPictureGuides, inspector };
 }

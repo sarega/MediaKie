@@ -11,7 +11,6 @@ import { makeCameraScene, arrangeShots, guideDimensions, startAt } from '../src/
 import { guideLocations } from '../src/models/guideUpdates.ts';
 import { referenceBundles } from '../src/models/referenceBundles.ts';
 import { validateStudio } from '../src/models/production.ts';
-import { sequenceLayout } from '../src/models/sequence.ts';
 import { frameToAudioSample } from '../src/models/timebase.ts';
 import { resolveHybridPlaybackFrame } from '../src/models/shootingPhaseC.ts';
 const dir = await mkdtemp(join(tmpdir(), 'mk-lab-http-'));
@@ -113,32 +112,33 @@ async function check() {
   assert.deepEqual(done.studio.savedSequences[0].sequence, studio.sequence);
   assert.deepEqual(done.studio.workshop, studio.workshop);
   const q = done.studio.sequence;
-  assert.equal(q.clips.length, 4);
+  assert.equal(q.clips.length, 0);
+  assert.equal(q.overlays?.length??0,0);
+  assert.deepEqual(q.shooting.tracks.map(t=>t.label),['Animatic']);
   assert.equal(q.fps, 29.97);
   assert.equal(q.ratio, '9:16');
   assert.equal(q.session.beats.length, 4);
   assert.equal(referenceBundles(q.shooting.tracks).length, 4);
   assert.equal(q.shooting.durationFrames, startAt(s));
   validateStudio(done.studio, done.assets);
-  await checkWorkshopMedia(host,project,dir,done);
-  if(process.env.WORKSHOP_MEDIA_ONLY)return;
-  for (const [i, c] of sequenceLayout(q.clips, q.fps).entries()) {
+  for (const [i, c] of q.shooting.tracks[0].regions.entries()) {
     const frame = startAt(s, i);
-    assert.equal(Math.round(c.offset * q.fps), frame);
+    assert.equal(c.inFrame,frame);
+    assert.equal(c.usage,'reference');
     assert.equal(q.session.beats[i].from, frameToAudioSample(frame, s.fps));
     const vf = resolveHybridPlaybackFrame({
       sequence: q,
       assets: done.assets,
       plan: q.shooting,
-      timeSec: c.offset,
+      timeSec: frame/q.fps,
       mode: 'animatic',
     });
-    assert.equal(vf.assetId, c.clip.assetId);
+    assert.equal(vf.assetId, c.assetIds[0]);
     const still = async (j) =>
       Buffer.from(
         await (
           await fetch(
-            host + done.assets.find((a) => a.id === q.shooting.tracks[j].regions[i].assetIds[0]).url,
+            host + done.assets.find((a) => a.id === q.animatic.renders[0].guides[i][j===1?'start':'end']).url,
           )
         ).arrayBuffer(),
       );
@@ -147,7 +147,8 @@ async function check() {
   }
   await post(job + '/finish', {}, 404);
   options.revision = done.revision;
-  const race = await start({ target: 'editing' });
+  await post(route,{...options,target:'editing'},400);
+  const race = await start();
   const concurrent = await post(
     project + '/studio',
     { revision: done.revision, studio: { ...done.studio, brief: 'Newer edit' } },
@@ -211,7 +212,7 @@ async function check() {
   const late=await start({...trim,placement:{...trim.placement,previous:g.id}});
   await fill(late,[shot]);
   const locked=structuredClone(updated.studio);
-  locked.sequence.shooting.tracks[3].locked=true;
+  locked.sequence.shooting.tracks[0].locked=true;
   const protectedCut=await post(project+'/studio',{revision:updated.revision,studio:locked},200,'PUT');
   await post(late+'/finish',{},409);
   await post(route,{...options,...trim,revision:protectedCut.revision,placement:{...trim.placement,previous:g.id}},422);
@@ -228,8 +229,24 @@ async function check() {
   const copy = await (await fetch(host + transferred + '/production')).json();
   assert.deepEqual(copy.studio, protectedCut.studio);
   assert.equal(copy.assets.length, 15);
-  // Validate the edit is a real exportable cut, including after a project transfer.
-  const exported = await post(transferred + '/sequence/export', { revision: copy.revision }, 202);
+  // A transferred Shooting board contains no picture. Exercise actual edits
+  // and export with independent test footage, never automatic guide clips.
+  assert.deepEqual(copy.studio.sequence.clips,[]);
+  const clips=[];
+  for(const [i,shot] of s.shots.entries()){
+    const file=join(dir,'picture-'+i+'.mp4');
+    execFileSync(process.env.FFMPEG_PATH||'ffmpeg',['-v','error','-f','lavfi','-i',
+      "color=c=blue:s=180x320:r=30000/1001,drawbox=0:0:iw:ih:red:t=fill:enable='eq(n,0)'",
+      '-frames:v',String(shot.frameCount),'-c:v','libx264','-pix_fmt','yuv420p',file]);
+    const assetId=await uploadSource(host+transferred,file,'video/mp4');
+    clips.push({id:'edit-'+i,assetId,start:0,end:shot.frameCount/q.fps,offset:startAt(s,i)/q.fps,volume:1});
+  }
+  const media=await(await fetch(host+transferred+'/production')).json();
+  media.studio.sequence.clips=clips;
+  const edited=await post(transferred+'/studio',{revision:media.revision,studio:media.studio},200,'PUT');
+  await checkWorkshopMedia(host,transferred,dir,edited);
+  if(process.env.WORKSHOP_MEDIA_ONLY)return;
+  const exported = await post(transferred + '/sequence/export', { revision: edited.revision }, 202);
   let jobStatus;
   for (let i = 0; i < 300; i++) {
     jobStatus = await (await fetch(host + transferred + '/sequence/export/' + exported.id)).json();
@@ -271,7 +288,7 @@ async function check() {
   assert.equal(colors.length, 3 * startAt(s));
   assert.deepEqual(
     Array.from({ length: startAt(s) }, (_, i) => i).filter((i) => colors[3 * i] > colors[3 * i + 2]),
-    [0, 3, 7, 11, 12],
+    s.shots.map((_,i)=>startAt(s,i)),
   );
   assert.deepEqual(
     (await readdir(dir)).filter((x) => x.startsWith('camera-lab-')),
@@ -318,7 +335,7 @@ async function check() {
     console.log('Guide cue · '+purpose+' · include '+include+' · decoded peak '+peak);
   }
   console.log(
-    'Workshop server passed · cancellation, conflict, 4 clips, 15 assets, 2 timelines, 29.97 fps, portrait, first/last reference frames, downloads, portable archive and frame-checked timeline export.',
+    'Workshop server passed · cancellation, conflict, 4 video guides, 4 independent edits, 2 timelines, 29.97 fps, portrait, private render endpoints, downloads, portable archive and frame-checked timeline export.',
   );
 }
 try {

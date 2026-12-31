@@ -67,7 +67,7 @@ export function ShootingVoice({projectId,sequenceId,plan,frame,assets,logs,save,
   const cue=history.find(l=>l.id===sound?.generationLogId);
   const binding=cue?.settingsSnapshot?.__voiceCue;
   const origin=binding?.stillId?board.find(b=>b.r.id===binding.stillId)?.r.inFrame/fps:binding?.time??(cue&&cue.id===job?.id?job.start/fps:undefined);
-  function place(asset:ProductionAsset,start:number,usage:'preview'|'reference'='preview'){
+  function place(asset:ProductionAsset,start:number,usage:'preview'|'reference'='reference'){
     try{
       const next=addBoardMedia(plan,assets,asset,start,seconds,usage);
       save(next);report('');seek(start/fps);
@@ -110,8 +110,7 @@ export function ShootingVoice({projectId,sequenceId,plan,frame,assets,logs,save,
       <option value="">{ui('Latest result')}</option>{sounds.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
     {sound&&<><audio controls className="w-full" preload="metadata" src={sound.url}/>
       <div className="flex flex-wrap gap-1">{Number.isFinite(origin)&&<button type="button" className={button} onClick={()=>place(sound,Math.round(origin*fps))}>{ui('Place at')} {time(Math.round(origin*fps))}</button>}
-      <button type="button" className={button} onClick={()=>place(sound,frame)}>{ui('Place at playhead')}</button><button type="button" className={button} onClick={()=>place(sound,frame,'reference')}>{ui('Use as audio Ref')}</button></div></>}
+      <button type="button" className={button} onClick={()=>place(sound,frame)}>{ui('Place at playhead')}</button><button type="button" className={button} onClick={()=>place(sound,frame,'preview')}>{ui('Preview only')}</button></div></>}
     {error&&<p role="alert" className="text-amber-300">{ui(error)}</p>}
-    <p className="text-neutral-400">{ui('Press Play to review stills with dialogue. Board and voice guides are preview-only. Audio Ref can be sent to compatible video models. Drag their edges on the timeline to adjust timing.')}</p>
   </div>
 }

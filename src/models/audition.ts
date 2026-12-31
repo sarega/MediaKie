@@ -116,6 +116,25 @@ export function chooseTakes(q:ProductionSequence,id:string,pick:Choice,rows:Take
   check(!crossesTakeCut(next),'Shorten the transition before using this portion.');
   return next;
 }
+// Shooting's Use Take is an explicit choice of picture at the existing
+// trim, not permission to replace every split or a separately edited soundtrack.
+export function activateShootingTake(
+  q: ProductionSequence, store: ShootingTakeStore, assets: ProductionAsset[], sequenceId: string, takeId: string,
+) {
+  const snap = store.snapshots.find(s => s.snapshotId === takeId);
+  if (!snap || snap.sequenceId !== sequenceId || snap.target === 'Storyboard' || snap.guideDeliveryId) return q;
+  const job = store.jobs.find(j => j.snapshotId === takeId);
+  if (!job?.outputAssetIds.length || !['inserted','ready'].includes(job.status)) return q;
+  const clips = [...q.clips,...(q.overlays ?? [])].filter(c => c.takeStack?.shotId === (snap.shotId ?? takeId));
+  if (!clips.length) return q;
+  check(clips.length === 1, 'Select the clip in Editing to switch a split take.');
+  const clip = clips[0];
+  const rows = stackRows(clip.takeStack!, store, assets);
+  const row = rows.find(r => r.id === takeId);
+  check(row && !coverage(clip,row).partial, 'Use Editing to select a shorter take.');
+  return chooseTakes(q, clip.id, {picture: `take:${takeId}`, sound: clip.cameraAudio ? 'Keep' : 'Follow'}, rows);
+}
+
 export function sourceLabel(clip:SequenceClip,rows:TakeRow[],sound=false){
   const source=sound?cameraWindow(clip):clip;
   const stack=source.takeStack;

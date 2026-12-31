@@ -204,13 +204,13 @@ async function run() {
   const place=Array.from(query('shooting-voice').querySelectorAll('button')).find(b=>b.textContent.startsWith('Place at 00'));
   if(!place)throw Error('Missing original anchor');
   place.click();
-  await until(()=>data.studio.sequence.shooting.tracks.some(t=>t.label==='Voice guide'),'Voice not saved');
+  await until(()=>data.studio.sequence.shooting.tracks.some(t=>t.label==='Audio Ref'),'Voice not saved');
   const tracks=data.studio.sequence.shooting.tracks;
   const boards=tracks.find(t=>t.label==='Animatic').regions;
-  const spoken=tracks.find(t=>t.label==='Voice guide').regions[0];
-  if(spoken.inFrame!==boards[1].inFrame||spoken.kind!=='media'||spoken.usage!=='preview'||boards[0].outFrame!==boards[1].inFrame)throw Error('Wrong guide timing');
-  await click('Use as audio Ref');
-  await until(()=>data.studio.sequence.shooting.tracks.some(t=>t.label==='Audio Ref'&&t.regions.some(r=>r.kind==='media'&&r.usage==='reference')),'Missing audio reference');
+  const spoken=tracks.find(t=>t.label==='Audio Ref').regions[0];
+  if(spoken.inFrame!==boards[1].inFrame||spoken.kind!=='media'||spoken.usage!=='reference'||spoken.previewOnly||boards[0].outFrame!==boards[1].inFrame)throw Error('Wrong guide timing');
+  await click('Preview only');
+  await until(()=>data.studio.sequence.shooting.tracks.some(t=>t.label==='Voice guide'&&t.regions.some(r=>r.kind==='media'&&r.usage==='preview'&&r.previewOnly)),'Preview voice would be uploaded');
   await click('Use still as video start frame →');
   await until(()=>data.studio.sequence.shooting.directorState?.firstFrameAssetId==='a','Still not bound');
   await click('Prompts');

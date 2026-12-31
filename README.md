@@ -1,5 +1,9 @@
 # Kai Media Studio
 
+Editing · [จัดแทร็ก ปรับเสียงบนคลิป และซูมไทม์ไลน์](docs/TIMELINE_EDITING.md)
+
+Camera Lab → Shooting · [ใช้ Animatic ภาพ และเสียงเป็น Reference หรือเลือก Start + End](docs/SHOOTING_BUNDLE_SPEC.md#shooting--final-video)
+
 Motion Graphics · [แผน 5 เฟสและโครงสร้าง](docs/MOTION_PLAN.md) · [สถานะล่าสุดและวิธีส่งต่องาน](docs/MOTION_HANDOFF.md)
 
 [Migration handoff 2.13.4](docs/MIGRATION_HANDOFF_2_13_4.md) · [Editor P0–P7 handoff](docs/EDITOR_P0_P7_HANDOFF.md) · [Phase A.5 — Native desktop and video engine](docs/NATIVE_DESKTOP_A5.md) follows the [Shooting Mode prototype](docs/SHOOTING_PLAN.md). Begin with baseline measurements. Phase B is on hold.
@@ -53,7 +57,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version `3.0.6` · [Object Control](docs/virtual-production/OBJECT_CONTROL.md) · [Camera Lab hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
+Current version `3.0.7` · [Timeline](docs/TIMELINE_EDITING.md) · [Shooting inputs](docs/SHOOTING_BUNDLE_SPEC.md#shooting--final-video) · [Hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
 
 ## What is included
 
@@ -144,6 +148,14 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 3.0.7 — 2026-12-31
+
+- **Editing** · Right-click a track header or use **…** to rename, move, clear or delete a track, or remove unused tracks. V1 stays available. Removing a populated track asks for confirmation and preserves the source files. Undo and redo work across track changes.
+- **Audio** · Use **Extract Audio** or select an audio clip. Drag the yellow line to adjust volume, Option-click to add or remove a key, and drag a key to set its time and level. Fade handles remain independent.
+- **Timeline zoom** · Use **⌘↑ / ⌘↓** for track height, **⌘← / ⌘→** for time and **↕ → Fit tracks** to see more rows. Editing and Shooting remember their heights separately. See the [Timeline guide](docs/TIMELINE_EDITING.md).
+- **Shooting** · Camera Lab places the Animatic on a video reference track in Shooting. **Reference** combines enabled images, video and audio for the shot. **Start + End** uses explicitly selected frames. Review the inputs and model limits in **To AI** before generating. Pausing at the end holds the last guide picture, even after switching to Editing and back.
+- **Final Video** · With Auto-insert enabled, the first take goes to the requested time and track when still available. Retakes and results that would overwrite other edits stay in **Takes**. [Shooting workflow and Wan 3.0 limits](docs/SHOOTING_BUNDLE_SPEC.md#shooting--final-video).
 
 ### 3.0.6 — 2026-12-30
 

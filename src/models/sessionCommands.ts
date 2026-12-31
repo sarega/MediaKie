@@ -1007,7 +1007,7 @@ function changeSession(
 export function createStoryboardSession(
   input: ProductionSequence, assets: ProductionAsset[],
   script: Extract<SessionCommand,{op:'script.import'}>,
-  entries: {shotId:string;range:Span;assetId:string}[],
+  entries: {shotId:string;range:Span;assetId?:string}[],
 ) {
   check(!input.clips.length && !input.session, 'Use a new timeline for this storyboard.');
   let q = changeSession(input, script, assets);
@@ -1016,7 +1016,7 @@ export function createStoryboardSession(
     const slot = slots.get(shotId);
     check(!!slot, 'Missing storyboard shot.');
     q = changeSession(q, {op:'script.beat',slot,range}, assets);
-    q = changeSession(q, {op:'script.storyboard',slot,range,assetId,direction:true}, assets);
+    if(assetId)q = changeSession(q, {op:'script.storyboard',slot,range,assetId,direction:true}, assets);
   }
   validateStudio({...emptyStudio(),sequence:q},assets);
   return q;

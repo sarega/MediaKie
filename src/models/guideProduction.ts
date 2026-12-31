@@ -1,7 +1,8 @@
+import {workshopVideos} from './shootingReferences';
 import { createLocalId } from '../lib/localId';
 import type { ProductionAsset, ProductionSequence, ProductionStudio, SequenceClip } from './assets';
 import { shotTitle } from './cameraLab';
-import { activeGuide, type Guide, type GuideApproval, type GuideDelivery, type Intent, type PictureDecision } from './guideData';
+import { activeGuide, referenceLocation, type Guide, type GuideApproval, type GuideDelivery, type Intent, type PictureDecision } from './guideData';
 import { guideRegions, tracksFor } from './guideUpdates';
 import { isTrackAudible } from './sequence';
 import { sequenceIdentity } from './namedSequences';
@@ -15,7 +16,7 @@ import { fpsExact } from './timebase';
 import { designApprovals, withdrawn } from './workshopDesign';
 
 export type GuideOptions=Pick<GuideDelivery,'target'|'mode'|'maxCredits'|'modelId'> & {pins:string[]};
-export const guideTargets=['V2','V3','V4','V5'] as const;
+export const guideTargets=['V1','V2','V3','V4','V5'] as const;
 const error=(msg:string):never=>{throw Error(msg);};
 const iso=()=>new Date().toISOString();
 const last=<T,>(arr:T[]|undefined,fn:(x:T)=>boolean)=>arr?.filter(fn).at(-1);
@@ -26,12 +27,12 @@ const keyFor=(q:ProductionSequence,c:SequenceClip)=>JSON.stringify([
 
 export function guideState(q:ProductionSequence,clipId:string) {
   const data=activeGuide(q,clipId);
-  const loc=pictureLocation(q,clipId);
+  const loc=referenceLocation(q,clipId)??pictureLocation(q,clipId);
   if(!loc||!data?.camera||!loc.clip.bundle) return;
   const {guide,render,slot}=data;
   const from=Math.round(loc.offset*q.fps),frames=Math.round(loc.duration*q.fps);
   const clip=loc.clip;
-  const issue=slot.from!==from||slot.frames!==frames||slot.track!==loc.track||render.scene.fps!==q.fps||
+  const issue=slot.from!==from||slot.frames!==frames||slot.track!==loc.track||slot.track==='Reference'&&slot.sourceIn!==Math.round(clip.start*q.fps)||render.scene.fps!==q.fps||
     (clip.speed??1)!==1||clip.disabled?'Picture timing changed. Update the selected guide first.':
     clip.locked||q.trackStates?.[loc.track]?.locked?'The destination clip or video track is locked.':'';
   const pictureKey=keyFor(q,clip);
@@ -87,9 +88,7 @@ function makeDelivery(s:ProductionStudio,clipId:string,options:GuideOptions):Gui
     error('Review the selected references.');
   if(mode==='ends'&&!cap.supportsFirstLast)error('This model does not support start and end frames.');
   if(mode==='video'&&!cap.maxVideos)error('This model cannot use a video guide.');
-  if(mode==='video'&&(guide.head!==0||guide.length!==guide.frames))
-    error('This video contains extra frames. Use Start + End or render a matching shot.');
-  if(mode==='ends'&&pins.length&&cap.firstLastMutuallyExclusiveWithRefs)
+  if(mode==='ends'&&pins.length)
     error('Use start and end frames alone for this model.');
   const scope=new Set([...(mode==='ends'?[guide.start,guide.end]:mode==='video'?[guide.video]:[]),
     ...guide.pins.filter(p=>pins.includes(p.approvalId)).map(p=>p.assetId)]);
@@ -98,13 +97,13 @@ function makeDelivery(s:ProductionStudio,clipId:string,options:GuideOptions):Gui
   const scene=render.scene;
   const title=shotTitle(camera,scene.shots.indexOf(camera)).slice(0,100);
   const members=guideRegions(guide,scene,camera,slot,title,()=>createLocalId());
-  const tracks=tracksFor(members);
-  if(mode==='video'&&members[0].kind==='media')members[0].usage='reference';
+  const tracks=mode==='video'?tracksFor(members):[];
   const base=()=>({id:createLocalId(),inFrame:from,outFrame:from+frames,refBundle:{id:slot.refId,name:title}});
   for(const p of guide.pins){
+    if(!pins.includes(p.approvalId))continue;
     const t:ReferenceTrack={id:createLocalId(),label:(p.name+' · '+p.role+' v'+p.number).slice(0,200),
       role:roleFor(p.role),color:'#c4b5fd',mute:false,solo:false,locked:false,
-      regions:[{...base(),kind:'media',assetIds:[p.assetId],sourceIn:0,usage:pins.includes(p.approvalId)?'reference':'preview'}]};
+      regions:[{...base(),kind:'media',assetIds:[p.assetId],sourceIn:0,usage:'reference'}]};
     tracks.push(t);
   }
   // Keep intent notes in the scoped shot. A separate, optional provider
@@ -200,6 +199,7 @@ export function pictureIssue(s:ProductionStudio,id:string,asset:ProductionAsset|
   if(!state||state.delivery?.id!==id||sequenceIdentity(s).id!==d.sequenceId)
     return 'This handoff is outdated. Prepare the current shot again.';
   if(state.accepted)return 'Return to the guide before choosing another picture.';
+  if(workshopVideos(q,s).has(asset?.id))return 'Choose a finished take instead of a guide.';
   const issue=destinationIssue(q,d.target,state.from,state.frames);
   if(issue)return issue;
   if(!asset||asset.kind!=='video')return 'Choose a Library video to compare.';
@@ -226,7 +226,7 @@ export function acceptPicture(s:ProductionStudio,id:string,asset:ProductionAsset
   const isGuide=q.animatic.renders.some(r=>r.guides.some(g=>g.video===asset.id));
   const decision:PictureDecision={id:createLocalId(),at:iso(),deliveryId:id,clipId:d.clipId,
     overlayId:clip.id,assetId:asset.id,sourceIn,active:true,test:test||isGuide,
-    overlayKey:JSON.stringify(next.overlays.find(c=>c.id===clip.id))};
+    overlayKey:JSON.stringify(pictureLocation(next,clip.id).clip)};
   return {...next,binAssetIds:[...new Set([...(q.binAssetIds??[]),asset.id])],
     animatic:{...q.animatic,decisions:[...q.animatic.decisions,decision]}};
 }
@@ -237,7 +237,8 @@ export function restorePicture(q:ProductionSequence,id:string) {
   if(old&&(old.clip.locked||q.trackStates?.[old.track]?.locked))error('The target video track is locked.');
   if(old&&JSON.stringify(old.clip)!==record.overlayKey)
     error('The accepted picture has been edited. Review it in Editing before restoring.');
-  return {...q,overlays:(q.overlays??[]).filter(c=>c.id!==record.overlayId),
+  return {...q,clips:q.clips.filter(c=>c.id!==record.overlayId),
+    ...(q.overlays?{overlays:q.overlays.filter(c=>c.id!==record.overlayId)}:{}),
     animatic:{...q.animatic,decisions:q.animatic.decisions.map(d=>d.id===id?{...d,active:false}:d)}};
 }
 export function guideReport(q:ProductionSequence) {
@@ -256,6 +257,7 @@ export function guideReport(q:ProductionSequence) {
   for(const slot of book.slots){
     const state=guideState(q,slot.clipId);
     if(!state)continue;
+    if(slot.track==='Reference'&&!state.accepted)continue;
     checked.add(state.clip.id);
     const ref=state.accepted;
     const top=ref&&pictureLocation(q,ref.overlayId);

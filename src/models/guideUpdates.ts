@@ -5,7 +5,7 @@ import { sequenceIdentity, switchSequence } from './namedSequences';
 import { pictureClips, pictureLocation } from './productionSession';
 import { activeComp, swipe } from './takeStack';
 import { secondsToFrame } from './timebase';
-import { activeGuide, describeGuide, findGuide, newBook, renderSnapshot, type Guide, type GuideSlot, type RenderMedia } from './guideData';
+import { activeGuide, referenceLocation, describeGuide, findGuide, newBook, renderSnapshot, type Guide, type GuideSlot, type RenderMedia } from './guideData';
 import type { ReferenceRegion, ReferenceTrack } from './shooting';
 
 export type GuideTarget = {
@@ -18,6 +18,20 @@ export function guideLocations(s:ProductionStudio,scene:CameraScene,k:CameraShot
     const source=q.session?.script?.source;
     if(!q.animatic&&!(source?.projectId==='mediakie:camera-lab'&&source.documentId==='camera-'+scene.id))return [];
     const known=q.animatic?.renders.filter(r=>r.scene.id===scene.id).flatMap(r=>r.guides.filter(g=>g.cameraId===k.id))??[];
+    const references=(q.animatic?.slots??[]).flatMap(slot=>{
+      if(slot.track!=='Reference')return [];
+      const guide=known.find(g=>g.id===slot.guideId);
+      if(!guide)return [];
+      const loc=referenceLocation(q,slot.clipId);
+      if(!loc)return [];
+      const c=loc.clip,from=loc.region.inFrame,frames=loc.region.outFrame-from;
+      const target:GuideTarget={sequenceId:id,clipId:c.id,from,frames,track:'Reference',
+        sourceIn:Math.round(c.start*q.fps),previous:guide.id,picture:false,trim:false};
+      const reason=q.fps!==scene.fps?'The timeline frame rate differs. Create a new timeline.':
+        c.locked?'A guide reference track is locked.':'';
+      return [{name,q,c,target,reason,refId:slot.refId,isolated:false,needsChoice:false,isGuide:false,guide}];
+    });
+    if(references.length)return references;
     const clips=pictureClips(q).filter(c=>{
       const record=activeGuide(q,c.id);
       if(record)return record.render.scene.id===scene.id&&record.guide.cameraId===k.id;
@@ -44,8 +58,10 @@ export function guideLocations(s:ProductionStudio,scene:CameraScene,k:CameraShot
       const isGuide=!!c.takeStack&&!!prev&&(available.length?available.every(p=>p.assetId===prev||known.some(g=>g.video===p.assetId)):c.assetId===prev);
       const sourceIn=slot&&slot.frames===frames?slot.sourceIn:secondsToFrame(c.start,q.fps);
       const altered=!!slot&&(slot.frames!==frames||slot.from!==from||slot.track!==loc.track);
-      const isolated=altered||!slot&&clips.length>1||refs.length!==6||refs.some(t=>t.regions.some(r=>r.refBundle?.id===refId&&
-        (r.inFrame!==from||r.outFrame!==from+frames||r.kind==='media'&&r.usage!=='preview')));
+      const original=refs.length===6;
+      const standalone=refs.length===1&&refs[0].regions.some(r=>r.id==='v0-'+refId);
+      const isolated=altered||!slot&&clips.length>1||(!original&&!standalone)||refs.some(t=>t.regions.some(r=>r.refBundle?.id===refId&&
+        (r.inFrame!==from||r.outFrame!==from+frames||r.kind==='media'&&r.usage!==(original?'preview':'reference'))));
       const reason=q.fps!==scene.fps?'The timeline frame rate differs. Create a new timeline.':
         c.locked||q.trackStates?.[loc.track]?.locked?'The destination clip or video track is locked.':
         refs.some(t=>t.locked)?'A guide reference track is locked.':
@@ -79,23 +95,25 @@ export function guideText(scene:CameraScene,k:CameraShot,guide:Guide) {
 export function guideRegions(guide:Guide,scene:CameraScene,k:CameraShot,slot:GuideSlot,
   title:string,id:(n:number)=>string):ReferenceRegion[] {
   const base=(n:number)=>({id:id(n),inFrame:slot.from,outFrame:slot.from+slot.frames,refBundle:{id:slot.refId,name:title}});
-  return [
-    ...[guide.video,guide.start,guide.end].map((assetId,i):ReferenceRegion=>({
-      ...base(i),kind:'media',assetIds:[assetId],usage:'preview',sourceIn:i===0?slot.sourceIn/scene.fps:0,
-      ...(i===0?{sourceDuration:k.frameCount/scene.fps}:{}),
-    })),
-    ...guideText(scene,k,guide).map((text,i):ReferenceRegion=>({...base(i+3),kind:'text',text})),
-  ];
+  return [{...base(0),kind:'media',assetIds:[guide.video],usage:'reference',sourceIn:slot.sourceIn/scene.fps,
+    sourceDuration:k.frameCount/scene.fps}];
 }
-export const guideRoles=['Storyboard','Storyboard','Storyboard','Camera','Object','Story'] as const;
-export const guideColors=['#2dd4bf','#6ee7b7','#fca5a5','#7dd3fc','#fcd34d','#fda4af'];
-export const guideTitles=['Animatic','Start','End','Camera','Blockout','Action'];
+export const guideRoles=['Storyboard'] as const;
+export const guideColors=['#2dd4bf'];
+export const guideTitles=['Animatic'];
 export function tracksFor(regions:ReferenceRegion[]):ReferenceTrack[]{
   return regions.map((r,i)=>({id:createLocalId(),role:guideRoles[i],label:guideTitles[i],color:guideColors[i],
     locked:false,mute:false,solo:false,regions:[r]}));
 }
 function replaceReferences(q:ProductionSequence,guide:Guide,scene:CameraScene,k:CameraShot,slot:GuideSlot,isolated:boolean) {
   const plan=q.shooting;
+  const ref=referenceLocation(q,slot.clipId);
+  if(ref){
+    const tracks=plan.tracks.map(track=>track!==ref.referenceTrack?track:{...track,
+      regions:track.regions.map(r=>r!==ref.region?r:{...ref.region,assetIds:[guide.video],sourceIn:slot.sourceIn/scene.fps,
+        sourceDuration:k.frameCount/scene.fps})});
+    return {...plan,tracks};
+  }
   const old=plan?.tracks.flatMap(t=>t.regions).filter(r=>r.refBundle?.id===slot.refId)??[];
   const records=guideRegions(guide,scene,k,slot,old[0]?.refBundle.name??(k.name.trim()||'Guide'),()=>createLocalId());
   const standard=records.map((_,i)=>slot.refId==='lab-'+k.id?'lab-'+i+'-'+k.id:'v'+i+'-'+slot.refId);
@@ -147,7 +165,7 @@ function applyGuide(studio:ProductionStudio,scene:CameraScene,k:CameraShot,targe
   const animatic={...book,slots:[...book.slots.filter(p=>p.clipId!==slot.clipId),slot],
     renders:add?[...book.renders,renderSnapshot(scene,pass,[guide])]:book.renders};
   const sequence={...q,animatic,shooting,
-    binAssetIds:[...new Set([...(q.binAssetIds??[]),guide.video,guide.start,guide.end])],
+    binAssetIds:[...new Set([...(q.binAssetIds??[]),guide.video])],
     clips:q.clips.map(c=>c===dest.c?replacement:c),
     ...(q.overlays?{overlays:q.overlays.map(c=>c===dest.c?{...c,...replacement}:c)}:{}),
   };
@@ -159,7 +177,7 @@ export function updateGuide(s:ProductionStudio,assets:ProductionAsset[],scene:Ca
   if(!k||media.clip.kind!=='video'||media.start.kind!=='image'||media.end.kind!=='image')
     throw Error('Incomplete Camera Lab render.');
   const {c}=inspectUpdate(s,scene,k,target);
-  const guide=describeGuide(s,scene,k,media,c.id,c.takeStack?.shotId??c.id,startAt(scene,scene.shots.indexOf(k)));
+  const guide=describeGuide(s,scene,k,media,c.id,c.takeStack?.shotId??c.bundle?.shotId??c.id,startAt(scene,scene.shots.indexOf(k)));
   guide.head=target.sourceIn;
   guide.length=target.frames;
   return {studio:applyGuide(s,scene,k,target,guide,pass,true),assets:[media.clip,media.start,media.end,...assets]};

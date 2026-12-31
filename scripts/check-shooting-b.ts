@@ -4,6 +4,8 @@ import type { ProductionAsset, ProductionSequence } from '../src/models/assets';
 import type { GenerationLog } from '../src/types';
 import { emptyPlan, type ShootingPlan } from '../src/models/shooting';
 import { getShootingCapability, listShootingCapabilities } from '../src/models/shootingModels';
+import { shotDisplayName } from '../src/models/editorLabels';
+import { previewBinding, shotInputs } from '../src/models/shotInputs';
 import { compileShootingPlan } from '../src/models/shootingCompiler';
 import {
   compileRetakeFromSnapshot,
@@ -231,4 +233,37 @@ assert.equal(retake.diff.directionChanged, true);
 assert.equal(retake.diff.manifestUnchanged, true);
 assert.ok(retake.diff.promptAfter.includes('Anna hesitates before smiling at Mary.'));
 
+
+// The director must report the submitted slots, even if the same source is
+// present several times for preview or the note uses only a short track name.
+{
+  const preview = {...musicEntry!, trackLabels:['Animatic · Blockout'], sourceIn:0, sourceOut:3.792};
+  const otherTrim = {...preview, sourceIn:3.792, sourceOut:3.833};
+  const sent = prdCompiled.manifest.find(m=>m.status==='included' && m.kind==='image')!;
+  const still = {...sent, trackLabels:['Photograph']};
+  const slots = [preview, still, otherTrim];
+  const before = JSON.stringify(slots);
+  const result = shotInputs(slots, 'Use @Animatic and @Photograph. @animatic, @Untitled', []);
+  assert.deepEqual(result.counts, {image:1, video:0, audio:0});
+  assert.deepEqual(result.skipped, ['@Animatic']);
+  assert.deepEqual(result.unused, [preview,otherTrim]);
+  assert.deepEqual(result.included,[still]);
+  assert.equal(JSON.stringify(slots), before);
+  assert.deepEqual(shotInputs(slots,'mail@Animatic.org / @Animatics / @animatic_test',[]).skipped,[]);
+  assert.deepEqual(shotInputs(slots,'@Animatic_·_Blockout',[]).skipped,['@Animatic_·_Blockout']);
+  assert.deepEqual(shotInputs(slots,'@กล้อง @กล้องสอง @Group_A', ['กล้อง','Group A']).skipped,['@กล้อง','@Group_A']);
+  assert.deepEqual(shotInputs([...slots,{...still,trackLabels:preview.trackLabels}], '@Animatic', []).skipped,[]);
+  assert.deepEqual(shotInputs([{...still,status:'excluded'}], '@Photograph', []).skipped,['@Photograph']);
+  assert.deepEqual(shotInputs([{...still,status:'omitted'}], '@Photograph', []).skipped,['@Photograph']);
+  const track = {...prdPlan.tracks.find(t=>t.regions.some(r=>r.id==='r-music'))!,label:preview.trackLabels[0]};
+  const first={track,region:track.regions[0],sourceIn:0,sourceOut:91/24};
+  const last={track,region:{...first.region,id:'tail',inFrame:91},sourceIn:91/24,sourceOut:92/24};
+  assert.equal(previewBinding(otherTrim,[first,last],0),last);
+  assert.equal(previewBinding(preview,[first,last],91),first);
+  assert.equal(previewBinding(still,[first],0),undefined);
+  assert.equal(shotDisplayName('Scene 01 · 01 · Shot 01 · Start'),'Shot 01 · Start');
+  assert.equal(shotDisplayName('ฉาก 12 · ช็อต 3 · จบ'),'ช็อต 3 · จบ');
+  assert.equal(shotDisplayName('Scene 01 · Artist edit'),'Scene 01 · Artist edit');
+  assert.equal(shotDisplayName('Original Timeline'),'Original Timeline');
+}
 console.log('Shooting Phase B (B1 capability matrix, B2 compiler & PRD scene, B3 TakeSnapshot/recovery/retake) passed.');

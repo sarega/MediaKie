@@ -23,7 +23,7 @@ export function MediaThumbnail({url,type,alt,className='w-full aspect-video',sta
   <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-500/15 border border-violet-400/20"><Box className="h-5 w-5 text-violet-300"/></div>
   <span className="text-xs font-medium text-neutral-300">{status==='generating'?ui('Generating 3D model…'):url?ui('3D model'):status==='failed'?ui('Generation failed'):ui('No model yet')}</span>
  </div>;
- if(type==='audio')return <div className={`relative flex flex-col items-center justify-center gap-1.5 overflow-hidden bg-gradient-to-br from-violet-500/15 via-neutral-900 to-neutral-950 text-violet-200 ${className}`}>
+ if(type==='audio')return <div data-thumbnail-kind="audio" className={`relative flex flex-col items-center justify-center gap-1.5 overflow-hidden bg-gradient-to-br from-violet-500/15 via-neutral-900 to-neutral-950 text-violet-200 ${className}`}>
   <span className="absolute right-2 top-2 rounded bg-sky-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-sky-200 border border-sky-400/25">{ui('AUDIO')}</span>
   <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-500/15 border border-violet-400/20"><Volume2 className="h-5 w-5 text-violet-300"/></div>
   <span className="text-xs font-medium text-neutral-300">{status==='generating'?ui('Generating audio…'):url?ui('Audio clip'):status==='failed'?ui('Generation failed'):ui('No audio yet')}</span>

@@ -14,6 +14,9 @@
 @import "./components/workshop/guideProduction.css";
 @import "./components/workshop/referenceDrawer.css";
 @import "./ui/studio.css";
+@import "./components/editorWorkbench.css";
+@import "./components/timelineEditing.css";
+@import "./components/shootingDirector.css";
 
 @theme {
   --text-xs: 0.8125rem;

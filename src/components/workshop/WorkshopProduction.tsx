@@ -1,3 +1,4 @@
+import {workshopVideos} from '../../models/shootingReferences';
 import {useAgentTools} from '../agent/agentBridge';
 import React,{useMemo,useState} from 'react';
 import {Aperture,ArrowRight,Check,Clapperboard,Download,Film,Layers,PanelLeft,RotateCcw,Undo2,Redo2} from 'lucide-react';
@@ -49,7 +50,7 @@ function ShotReview(props:ItemProps) {
   const models=useMemo(()=>listShootingCapabilities('video').filter(m=>!disabledIds.includes(m.registryModelId)),[disabledIds]);
   const [opts,setOptions]=useState<GuideOptions>(()=>({
     target:delivery?.target??guideTargets.find(t=>!destinationIssue(q,t,state.from,state.frames))??'V2',
-    mode:delivery?.mode??'ends',pins:[],maxCredits:0,
+    mode:delivery?.mode??'video',pins:[],maxCredits:0,
     modelId:models.find(m=>m.logicalId===delivery?.modelId)?.logicalId??models.find(m=>m.supportsFirstLast)?.logicalId??models[0]?.logicalId??'',
   }));
   const [takeId,pick]=useState(accepted?.assetId??''),[head,start]=useState(accepted?.sourceIn??0);
@@ -72,7 +73,8 @@ function ShotReview(props:ItemProps) {
   const set=(patch:Partial<GuideOptions>)=>{setOptions({...opts,...patch});warn('');};
   const handle=(fn:()=>void)=>{warn('');try{fn();}catch(e){warn(e.message);}};
   const toEditor=(id?:string)=>openEdit(current,clipId,slot.from/q.fps,id);
-  const candidates=assets.filter(a=>a.kind==='video'&&a.id!==guide.video);
+  const guides=workshopVideos(q,current);
+  const candidates=assets.filter(a=>a.kind==='video'&&!guides.has(a.id));
   const results=current.shootingTakes?.snapshots.filter(s=>delivery&&s.guideDeliveryId===delivery.id)
     .flatMap(s=>current.shootingTakes.jobs.find(j=>j.snapshotId===s.snapshotId)?.outputAssetIds??[])??[];
   const pins=guide.pins;

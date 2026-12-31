@@ -23,7 +23,7 @@ export function voiceInput(m:AIModel,text:string,voice:string,cast:string[],opti
   return {voice,stability,...(supportsTuning(m)?{similarity_boost:options.similarity??0.75,style:options.expression??0,speed:options.speed??1}:{})};
 }
 
-export function addBoardMedia(plan:ShootingPlan,assets:ProductionAsset[],asset:ProductionAsset,start:number,seconds:number,usage:'preview'|'reference'='preview'){
+export function addBoardMedia(plan:ShootingPlan,assets:ProductionAsset[],asset:ProductionAsset,start:number,seconds:number,usage:'preview'|'reference'='reference'){
   const audio=asset.kind==='audio';
   const duration=audio?asset.metadata.duration:seconds;
   if((!audio&&asset.kind!=='image')||!Number.isFinite(duration)||duration<=0)throw Error('Check the source duration.');
@@ -31,7 +31,7 @@ export function addBoardMedia(plan:ShootingPlan,assets:ProductionAsset[],asset:P
   if(end<=start)throw Error('Media is shorter than one frame.');
   const role=audio?'Dialogue':'Storyboard';
   const label=audio?(usage==='reference'?'Audio Ref':'Voice guide'):'Animatic';
-  const region:ReferenceRegion={id:createLocalId(),kind:'media',usage,assetIds:[asset.id],inFrame:start,outFrame:end,sourceIn:0,...(audio?{sourceDuration:duration}:{})};
+  const region:ReferenceRegion={id:createLocalId(),kind:'media',usage,...(usage==='preview'?{previewOnly:true}:{}),assetIds:[asset.id],inFrame:start,outFrame:end,sourceIn:0,...(audio?{sourceDuration:duration}:{})};
   const lane=plan.tracks.find(t=>t.role===role&&t.label===label&&!t.locked&&!t.mute&&!t.regions.some(r=>r.inFrame<end&&r.outFrame>start));
   if(!lane&&plan.tracks.some(t=>t.role===role&&t.label===label&&!t.mute))throw Error('This lane is locked or occupied. Move the playhead or move the previous guide first.');
   const track:ReferenceTrack=lane?{...lane,regions:[...lane.regions,region].sort((a,b)=>a.inFrame-b.inFrame)}:

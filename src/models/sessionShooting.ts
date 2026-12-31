@@ -134,6 +134,7 @@ export function sessionShooting(
           kind: 'media',
           assetIds: [asset.id],
           usage,
+          ...(usage==='preview'?{previewOnly:true}:{}),
           sourceIn: 0,
           sourceDuration,
           inFrame: anchorFrame,
