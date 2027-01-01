@@ -16,6 +16,7 @@ struct Panel {
     cache_dir: Option<PathBuf>,
     login: PathBuf,
     key: Mutex<Option<String>>,
+    restore_agent: std::sync::atomic::AtomicBool,
     keep: CheckMenuItem<tauri::Wry>,
     auto: CheckMenuItem<tauri::Wry>,
     status: MenuItem<tauri::Wry>,
@@ -120,15 +121,21 @@ pub(super) fn show_for_menu(a: &AppHandle) -> ResultT {
 }
 fn open(a: &AppHandle) -> ResultT {
     start(a)?;
+    let p = a.state::<Panel>();
     if let Some(w) = a.get_webview_window("main") {
         w.unminimize()?;
         w.show()?;
-        if let Some(agent) = a.get_webview_window(crate::agent_window::LABEL) {
-            agent.show()?;
+        // A menu click can raise Studio. Restore only an Agent hidden together
+        // with Studio, never one the user has explicitly put away.
+        if p.restore_agent
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            if let Some(agent) = a.get_webview_window(crate::agent_window::LABEL) {
+                agent.show()?;
+            }
         }
         w.set_focus()?;
     } else {
-        let p = a.state::<Panel>();
         let key = p
             .key
             .lock()
@@ -161,8 +168,14 @@ fn hide(a: &AppHandle, close: bool) -> ResultT {
     if let Some(agent) = a.get_webview_window(crate::agent_window::LABEL) {
         if close {
             agent.destroy()?;
-        } else {
+            a.state::<Panel>()
+                .restore_agent
+                .store(false, std::sync::atomic::Ordering::Relaxed);
+        } else if agent.is_visible()? {
             agent.hide()?;
+            a.state::<Panel>()
+                .restore_agent
+                .store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
     if let Some(w) = a.get_webview_window("main") {
@@ -246,7 +259,12 @@ fn action(a: &AppHandle, id: &str) -> ResultT {
                 .as_str()
                 .filter(|s| !s.is_empty())
                 .map(|s| s.to_string())
-                .or_else(|| v["host"].as_str().filter(|s| !s.is_empty()).map(|h| format!("http://{h}/")));
+                .or_else(|| {
+                    v["host"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .map(|h| format!("http://{h}/"))
+                });
             if let Some(url) = pair_url {
                 let mut copy = Command::new("/usr/bin/pbcopy")
                     .stdin(Stdio::piped())
@@ -303,6 +321,7 @@ pub fn setup(
         config_dir,
         cache_dir,
         key: Mutex::new(Some(key)),
+        restore_agent: std::sync::atomic::AtomicBool::new(false),
         login: a
             .path()
             .home_dir()?

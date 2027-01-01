@@ -16,8 +16,12 @@ export function useAgentPeer(id:string) {
   const [snapshot,update]=useState<AgentSnapshot>();
   const [offline,disconnect]=useState(false);
   const [focus,request]=useState<{command:AgentCommand;direct?:boolean|'object'}>();
-  useAgentShortcut(command=>request({command}));
   const channel=useRef<BroadcastChannel>();
+  useAgentShortcut(command=>{
+    if(command!=='toggle')request({command});
+    else if(nativeShell())channel.current?.postMessage({type:'toggle'} satisfies AgentMessage);
+    else window.opener?.focus();
+  });
   const pending=useRef<{token:string;resolve:(error?:string)=>void}>();
   const count=useRef(0);
   useEffect(()=>{

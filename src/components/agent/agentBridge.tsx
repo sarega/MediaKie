@@ -50,7 +50,7 @@ export function actionRevision(state:AgentSnapshot,id:CommandId){
 export type AgentRequest={token:string;revision:number;projectId:string}&(
   {type:'apply';action:AgentAction}|{type:'preview';proposal:BlockoutProposal}|{type:'motion';cues:MotionCue[]}
 );
-export type AgentMessage={type:'ready'|'bye'|'closed'|'ping'}|AgentRequest|
+export type AgentMessage={type:'ready'|'bye'|'closed'|'ping'|'toggle'}|AgentRequest|
   {type:'state';state:AgentSnapshot;choose?:AgentCommand;direct?:boolean|'object'}|{type:'result';token:string;ok:boolean;error?:string};
 export const channelName=(id:string)=>'kai-agent-window-'+id;
 export const agentWindowId=()=>/^#agent\/([a-f0-9]{32})$/.exec(location.hash)?.[1];
@@ -153,6 +153,10 @@ export function createWorkspaceHost(){
       link(true);window.clearTimeout(timeout);report('');publish(true);return;
     }
     if(data.type==='closed'){link(false);return;}
+    if(data.type==='toggle'){
+      if(linked&&!modal())void toggle();
+      return;
+    }
     if(data.type==='motion'){
       const {state,motion}=read();
       const {token,cues}=data;
@@ -202,7 +206,8 @@ export function createWorkspaceHost(){
     }
     changed();
   }
-  async function open(command:AgentCommand='toggle',direct:boolean|'object'=false){
+  const toggle=()=>open('toggle',false,true);
+  async function open(command:AgentCommand='toggle',direct:boolean|'object'=false,toggleWindow=false){
     if(opening)return;
     opening=true;
     try {
@@ -211,12 +216,16 @@ export function createWorkspaceHost(){
         channel=new BroadcastChannel(channelName(id));
         channel.onmessage=receive;
       }
+      window.clearTimeout(timeout);
       pending=command;directing=direct;report('');
       const invoke=nativeShell();
       if(invoke){
-        const created=await invoke('open_agent_window',{channel:id});
-        if(!created&&pending){link(true);publish(true);}
+        const result=await invoke('open_agent_window',{channel:id,toggle:toggleWindow});
+        if(result==='hidden'){pending=undefined;return;}
+        if((result==='shown'||result===false)&&pending){link(true);publish(true);}
       }else if(peer&&!peer.closed){
+        // Browser popups cannot be hidden like a desktop window. Keep the
+        // session open so switching focus never discards a draft.
         peer.focus();link(true);publish(true);
       }else{
         const url=new URL('/',location.href);
@@ -234,7 +243,7 @@ export function createWorkspaceHost(){
     window.clearTimeout(timer);timer=0;window.clearTimeout(timeout);
   }
   return {
-    open, destroy, changed,
+    open, toggle, destroy, changed,
     // Native commands share the workspace's modal and in-progress edit guards.
     blocked:()=>!!root?.blocked||Array.from(providers.values()).some(p=>p.blocked)||modal(),
     setRoot(next:RootTools,notify:(msg:string)=>void){root=next;report=notify;changed();},
@@ -280,7 +289,7 @@ export function useAgentHost(options:Omit<RootTools,'language'>){
   const language=useLanguage();
   const [host]=useState(createWorkspaceHost);
   const [error,report]=useState('');
-  const keys=useAgentShortcut(action=>void host.open(action));
+  const keys=useAgentShortcut(action=>void (action==='toggle'?host.toggle():host.open(action)));
   useLayoutEffect(()=>host.setRoot({...options,language},report));
   useEffect(()=>{
     window.addEventListener('pagehide',host.destroy);
@@ -294,7 +303,8 @@ export function AgentButton({className}:{className?:string}){
   const host=useContext(AgentContext);
   const {agent:keys}=useShortcutProfiles();
   if(!host)return null;
+  const label=ui(nativeShell()?'Show / hide Agent window':'Open Agent window');
   return <button type="button" data-testid="open-agent-window" className={'agent-trigger '+(className||'')}
-    aria-label={ui('Open Agent window')} {...shortcutHint(keys.toggle,ui('Open Agent window'))}
-    onClick={()=>void host.open()}><Bot size={16}/><span>{ui('Agent')}<ArrowUpRight size={12}/></span></button>;
+    aria-label={label} {...shortcutHint(keys.toggle,label)}
+    onClick={()=>void host.toggle()}><Bot size={16}/><span>{ui('Agent')}<ArrowUpRight size={12}/></span></button>;
 }

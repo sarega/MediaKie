@@ -10,6 +10,7 @@ export const TakeContext = React.createContext<TakeProject | null>(null);
 export const ShotContext = React.createContext<{
   studio?:import('../models/assets').ProductionStudio;
   onProduction?:(clipId?:string)=>void;
+  onGeneratorReturn?:(link?:{show:()=>void})=>void;
   source?: TakeSnapshot;
   session?: import('../models/sessionShooting').SessionShot;
   keepPrompt?: (text:string)=>boolean;

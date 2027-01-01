@@ -1,6 +1,8 @@
 # Agent window and shortcuts
 
-Open the robot button or **View → Agent window**. The assistant follows the active workspace. On desktop, you can move the window to a second display.
+Select the robot button or **Actions → Agent window**. The assistant follows the active workspace. On desktop, you can move the window to a second display.
+
+Press **⌘⇧K** on Mac or **Ctrl+Shift+K** on Windows to show or hide Agent from the Studio or Agent window. Hiding keeps your unsent draft. The shortcuts for a specific assistant bring it to the front.
 
 ![Agent next to the active workspace](../images/agent-thai.png)
 

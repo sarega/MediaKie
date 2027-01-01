@@ -92,11 +92,19 @@ export default function ManualReader({request,busy,setBusy,onImported,onProjects
     setQuery('');
     setZoom(undefined);
   },[busy,current]);
+  const [searchRequest,focusSearch]=useState(0);
   function search() {
     if(busy)return;
     setListOpen(true);
-    requestAnimationFrame(()=>{input.current?.focus();input.current?.select();});
+    focusSearch(n=>n+1);
   }
+  // A native menu can activate the reader before WebKit resumes painting.
+  // Focus as soon as the search field is visible in the committed layout.
+  useLayoutEffect(()=>{
+    if(!searchRequest)return;
+    input.current?.focus();
+    input.current?.select();
+  },[searchRequest]);
   useEffect(()=>{
     if(busy)return;
     setZoom(undefined);

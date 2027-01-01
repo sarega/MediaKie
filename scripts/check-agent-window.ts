@@ -54,7 +54,7 @@ assert.equal(agentCatalog.match({...event,ctrlKey:true,shiftKey:true,key:'K',cod
 assert.equal(agentCatalog.match({...event,metaKey:true,shiftKey:true,key:'K',code:'KeyK',isComposing:true}),undefined);
 assert.throws(()=>agentCatalog.update(defaultProfiles.agent,'codex',['S']));
 assert.equal(shortcutConflict(defaultProfiles,'camera','K'),undefined);
-assert.equal(shortcutConflict(defaultProfiles,'camera','Mod+Shift+K'),'Open Agent window');
+assert.equal(shortcutConflict(defaultProfiles,'camera','Mod+Shift+K'),'Show / hide Agent window');
 assert.equal(shortcutConflict(defaultProfiles,'agent','Mod+G'),'Link selected clips');
 const loaded=loadProfiles(key=>key===editorCatalog.storageKey?'{"marker":["Mod+Shift+K","Shift+P"]}':null);
 assert.deepEqual(loaded.agent.toggle,[]);

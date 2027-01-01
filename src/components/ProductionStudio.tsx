@@ -30,6 +30,7 @@ import {
 } from '../models/namedSequences';
 import {ToggleSwitch,SelectionToggle} from '../ui/ToggleSwitch';
 import {decompositionModelId} from '../models/december';
+import {shortcutHint} from '../models/shortcutCatalog';
 import React, {useEffect, useRef, useState} from 'react';
 import {emptyStudio, SHEET_KINDS, type ReferenceSheet, type SheetKind, type ProductionLibrary, type ProductionAsset, type ProductionShot, type ProductionStudio as StudioData} from '../models/assets';
 import {useModelManager,enabledModels,modelIsEnabled} from '../models/modelManager';
@@ -1025,7 +1026,7 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
               type="button"
               onClick={appBar.onToggleSidebar}
               aria-label={ui('Toggle navigation sidebar')}
-              data-tip={ui('Toggle sidebar (⌘\\)')}
+              {...shortcutHint(['Mod+Backslash'],ui('Main Menu'))}
               className="inline-flex h-7 items-center gap-1 rounded-md border border-neutral-800 bg-neutral-950/70 px-2 text-xs text-neutral-300 hover:bg-neutral-800 hover:text-white"
             >
               <PanelLeftOpen className="h-3.5 w-3.5" />

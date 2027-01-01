@@ -8,11 +8,8 @@
     ["goLibrary", "Library"]
   ],
   "View": [
-    ["sidebar", "Toggle sidebar"],
     ["appearance", "Switch to light theme"],
-    ["", ""],
-    ["showActivity", "Activity"],
-    ["agent", "Agent window"]
+    ["showActivity", "Activity"]
   ],
   "Create": [
     ["goImage", "Image"],
@@ -37,6 +34,18 @@
     ["goEditing", "Editing"],
     ["goImageEditor", "Image Editor"],
     ["goLayers", "Layers"]
+  ],
+  "Actions": [
+    ["sidebar", "Main Menu"],
+    ["agent", "Agent window"],
+    ["", ""],
+    ["aiGen", "AI Gen"],
+    ["switchMode", "Switch Shooting / Editing"],
+    ["timelineAgent", "AI Timeline Co-Pilot"],
+    ["", ""],
+    ["toggleLibrary", "Project Library"],
+    ["fitTimeline", "Fit timeline"],
+    ["fullscreen", "Full screen preview"]
   ],
   "Help": [
     ["manual", "Kai Media Studio Guide"],

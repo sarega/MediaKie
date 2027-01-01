@@ -166,6 +166,16 @@ export function ShootingDirectorPanel({
   const lastImage=useRef(savedDir?.modality==='image'?savedDir.modelId:undefined);
   const lastVideo=useRef(savedDir?.modality==='video'?savedDir.modelId:undefined);
   const returnPage=useRef<ShootingPage>(panelTab);
+  const lastGenerator=useRef<ShootingPage>(panelTab);
+  React.useLayoutEffect(()=>{
+    if(panelTab!=='tracks'&&panelTab!=='prompts'){
+      lastGenerator.current=panelTab;
+      return;
+    }
+    // Return to the same generator without resetting the current frame pair.
+    shot.onGeneratorReturn?.({show:()=>setPanelTab(lastGenerator.current)});
+    return ()=>shot.onGeneratorReturn?.(undefined);
+  },[shot.onGeneratorReturn,panelTab]);
   const root = useRef<HTMLElement>(null);
   const scrollArea = useRef<HTMLDivElement>(null);
   const takesList = useRef<HTMLDivElement>(null);

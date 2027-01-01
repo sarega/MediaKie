@@ -112,6 +112,7 @@ import {motionContext,motionDimensions,type MotionCue} from '../models/motion';
 import type {MotionDraft} from './motion/MotionDialog';
 import {WandSparkles} from 'lucide-react';
 import {useEditorShortcuts} from './useEditorShortcuts';
+import {NavigationOverlayContext,useEditorMenu,type EditorActions} from '../ui/editorActions';
 import {TimelineFilmstrip} from './TimelineFilmstrip';
 import {previewRecipe,previewContractError,previewDurationMatches,previewRestartMessage,sequencePreviewProtocol} from '../models/sequencePreview';
 import {ToggleSwitch} from '../ui/ToggleSwitch';
@@ -220,6 +221,7 @@ const iconBtn = 'inline-flex h-7 w-7 items-center justify-center rounded-md text
 
 export function SequenceEditor({onProduction,onWorkshop,startShooting=false,requestedMode,editorActive=true,sheets=[],projectId,sequenceId,revision,assets,sequence,studio,onChangeStudio,storyTarget,consumeStoryTarget,onChange,onAssetsChanged,onMotionSaved,onExplainer,onCameraTake,hybridHost,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive:allowShortcuts=true,onOpenShortcuts,externalSelection=null,headerSlot,logs=[],onGenerate,generateForGap}:Props) {
   const shortcuts=useEditorShortcuts();
+  const navigationOpen=React.useContext(NavigationOverlayContext);
   const [cameraOpen,setCameraOpen]=useState(false);
   const [hybridOpen,setHybridOpen]=useState<boolean|HybridProps['fromTake']>(false);
   const shortcutsActive=allowShortcuts&&!cameraOpen&&!hybridOpen;
@@ -230,6 +232,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,requ
   const [monitorFocus, setMonitorFocus] = useState(false);
   const [focusHeight, setFocusHeight] = useState(0.73);
   const [directorOpen, setDirectorOpen] = useState(true);
+  const [returnToGenerator,setReturnToGenerator]=useState<{show:()=>void}>();
   const [binFilters, setBinFilters] = useState(false);
   const [outputOpen,setOutputOpen]=useState(false);
   const [moreOpen,setMoreOpen]=useState(false);
@@ -2269,7 +2272,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,requ
       },end:()=>setGuidePlaying(false)}:undefined,seek:t=>seek(t,true),
     context:JSON.stringify([projectId,sequenceId,opened?.draft.id]),fixedShot:!!opened,
     marked:inPoint!==null&&outPoint!==null&&outPoint>inPoint?{start:Math.round(inPoint*plan.fps),end:Math.round(outPoint*plan.fps)}:undefined,
-    shortcutsActive:shortcutsActive&&!libraryPreview,
+    shortcutsActive:shortcutsActive&&!navigationOpen&&!libraryPreview,
     save:savePlan,snap:snapEnabled,targets:snapTargetsFor,
     attach:id=>{const item=sharedAssets.find(a=>a.id===id);return item?attachSharedAsset(item):Promise.resolve(null);},
     director:{
@@ -4107,6 +4110,44 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,requ
     stopSessionPlayback();stopShuttle();setContextMenu(null);setCanvasEditMode(false);
     setMotionDraft({source:sequence,context,initial});
   };
+  const changeMode=(next:boolean)=>{
+    if(next&&!shooting&&sessionVisual?.bundle)directBundle(sessionVisual.id);
+    else if(next&&!shooting&&chosenTake)openBundle(chosenTake.takeId);
+    else switchMode(next);
+  };
+  const toggleLibrary=()=>{
+    setMonitorFocus(false);
+    const next = !showBin;
+    if (compactShooting) { setCompactBinOpen(next); return; }
+    setLibraryOpen(next);
+    try { localStorage.setItem('mediakie-editor-library-collapsed', next ? '0' : '1'); } catch {}
+  };
+  const aiGenVisible=showSidePanel&&!sessionPanel&&!editingStack&&!libraryPreview&&!trial&&!review&&
+    (shooting?showDirector&&!returnToGenerator:inspectorOpen&&rightPanelMode==='ai-gen');
+  const toggleAiGen=()=>{
+    setMonitorFocus(false);
+    setSessionPanel(undefined);
+    setExpanded(false);
+    if(shooting){
+      setDirectorOpen(!aiGenVisible);
+      returnToGenerator?.show();
+    }else{
+      setInspectorOpen(!aiGenVisible);
+      setRightPanelMode('ai-gen');
+    }
+  };
+  const editorActions:EditorActions={
+    fullscreen:{label:previewFullscreen?'Exit full screen preview':'Full screen preview',run:togglePreviewFullscreen},
+    ...(!previewFullscreen&&{
+      aiGen:{label:aiGenVisible?'Hide AI Gen':'Show AI Gen',run:toggleAiGen},
+      switchMode:{label:shooting?'Switch to Editing':'Switch to Shooting',run:()=>changeMode(!shooting)},
+      toggleLibrary:{label:showBin?'Hide Project Library':'Show Project Library',run:toggleLibrary},
+      fitTimeline:{run:fitTimeline},
+      ...(!shooting&&{timelineAgent:{run:()=>setAgentOpen(true)}}),
+    }),
+  };
+  const actionsAvailable=editorActive&&shortcutsActive&&!navigationOpen&&!trial&&!review&&!exporting&&!libraryPreview&&!motionDraft&&!agentOpen;
+  useEditorMenu(actionsAvailable?editorActions:undefined);
   useAgentTools(editorActive?{
     priority:3,area:shooting?'Shooting':'Editing',
     ...(motion&&!motionDraft&&{motion:{request:motion.request,preview:openMotion}}),
@@ -4132,7 +4173,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,requ
   useLayoutEffect(()=>{
     shortcutHandler.current=(event)=>{
       const target=event.target instanceof Element?event.target:document.activeElement;
-      if(document.querySelector('[data-testid="timeline-track-menu"]'))return;
+      if(!editorActive||navigationOpen||document.querySelector('[data-testid="timeline-track-menu"]'))return;
       if(target?.closest('[data-audio-volume]')&&
         (['Delete','Backspace','Escape','Enter','Home','End'].includes(event.key)||
           event.key.startsWith('Arrow')&&!event.metaKey&&!event.ctrlKey))return;
@@ -4159,6 +4200,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,requ
       if(event.key==='Escape'){if(shooting)refs.clear();clearSelection();return;}
       const command=editorShortcut(event,shortcuts);
       if(!command||command==='duplicateRegion'||(shooting&&command==='timelineAgent'))return;
+      if(!actionsAvailable&&['aiGen','switchMode','toggleLibrary'].includes(command))return;
       if(libraryPreview&&command==='remove'){event.preventDefault();event.stopPropagation();return;}
       const nudging=command.startsWith('nudge');
       if(shooting&&(command==='link'||command==='unlink')){
@@ -4186,8 +4228,9 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,requ
       switch(command){
         case 'link':linkSelected();break;
         case 'unlink':unlinkSelected();break;
-        case 'timelineAgent':setAgentOpen(true);break;
-        case 'fitTimeline':fitTimeline();break;
+        case 'aiGen':case 'switchMode':case 'toggleLibrary':
+        case 'timelineAgent':case 'fitTimeline':case 'fullscreen':
+          editorActions[command]?.run();break;
         case 'matchFrame':if(isVisualClip)matchFrame();break;
         case 'nextCut':case 'previousCut':
           seek(adjacentCut(sequence,playhead,command==='nextCut'?1:-1),true);break;
@@ -4198,7 +4241,6 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,requ
           }else seek(playhead+n/sequence.fps,true);
           break;
         }
-        case 'fullscreen':togglePreviewFullscreen();break;
         case 'tallerTracks':case 'shorterTracks':trackHeight.step(command==='tallerTracks'?1:-1);break;
         case 'zoomIn':case 'zoomOut':changeZoom(zoom*(command==='zoomIn'?1.25:0.8));break;
         case 'play':agentPlay();break;
@@ -4289,16 +4331,10 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,requ
         className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border transition-colors ${showBin ? 'border-violet-500/40 bg-violet-500/15 text-violet-200' : 'border-neutral-700/80 bg-neutral-900/80 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100'}`}
         data-editor-panel="library"
         aria-label={showBin ? ui('Hide Project Library') : ui('Show Project Library')}
-        title={showBin ? ui('Hide Project Library') : ui('Show Project Library')}
+        {...shortcutHint(shortcuts.toggleLibrary,showBin ? ui('Hide Project Library') : ui('Show Project Library'))}
         aria-expanded={showBin}
         aria-controls={`sequence-library-${projectId}`}
-        onClick={() => {
-          setMonitorFocus(false);
-          const next = !showBin;
-          if (compactShooting) { setCompactBinOpen(next); return; }
-          setLibraryOpen(next);
-          try { localStorage.setItem('mediakie-editor-library-collapsed', next ? '0' : '1'); } catch {}
-        }}
+        onClick={toggleLibrary}
       >
         <PanelLeft size={14} />
       </button>
@@ -4307,14 +4343,10 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,requ
         type="button"
         data-testid="toggle-ai-gen-panel" hidden={shooting}
         aria-label={ui('Toggle AI Generate panel')}
-        aria-pressed={inspectorOpen && rightPanelMode === 'ai-gen'}
-        title={ui('Generate AI video at playhead')}
-        onClick={() => {
-          setMonitorFocus(false);
-          if (inspectorOpen && rightPanelMode === 'ai-gen') setRightPanelMode('inspector');
-          else { setInspectorOpen(true); setRightPanelMode('ai-gen'); }
-        }}
-        className={`relative inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-xs font-medium transition-colors ${inspectorOpen && rightPanelMode === 'ai-gen' ? 'border-violet-400 bg-violet-600 text-white' : 'border-neutral-700/80 bg-neutral-900/80 text-violet-200 hover:bg-neutral-800'}`}
+        aria-pressed={aiGenVisible}
+        {...shortcutHint(shortcuts.aiGen,ui('Toggle AI Generate panel'))}
+        onClick={toggleAiGen}
+        className={`relative inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-xs font-medium transition-colors ${aiGenVisible ? 'border-violet-400 bg-violet-600 text-white' : 'border-neutral-700/80 bg-neutral-900/80 text-violet-200 hover:bg-neutral-800'}`}
       >
         <Sparkles size={13} />
         <span className="ai-gen-label hidden xl:inline">{ui('AI Gen')}</span>
@@ -4330,7 +4362,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,requ
         className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border transition-colors ${showSidePanel && (showDirector || rightPanelMode === 'inspector') ? 'border-violet-500/40 bg-violet-500/15 text-violet-200' : 'border-neutral-700/80 bg-neutral-900/80 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100'}`}
         data-editor-panel="inspector"
         aria-label={ui('Details')}
-        title={showDirector?ui('Shooting controls'):ui('Clip details inspector')}
+        {...(showDirector?shortcutHint(shortcuts.aiGen,ui('Shooting controls')):{title:ui('Clip details inspector')})}
         aria-expanded={showDirector?showSidePanel:!monitorFocus && inspectorOpen && rightPanelMode === 'inspector'}
         onClick={() => {
           if (showDirector) { setDirectorOpen(!showSidePanel); setMonitorFocus(false); return; }
@@ -4995,7 +5027,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,requ
     </section>
 
     {!previewFullscreen&&showSidePanel&&!panelLayout.stacked&&<EditorPanelDivider label={ui('Resize Clip Inspector')} orientation="vertical" direction={-1} value={panelLayout.inspectorWidth} min={editorInspectorMin} max={panelLayout.maxInspector} onChange={value=>{setPanelPrefs(current=>readEditorLayout({...current,inspectorWidth:value,libraryWidth:panelLayout.libraryWidth||current.libraryWidth}));}} onReset={()=>resetPanel('inspectorWidth')}/>}
-    {!previewFullscreen&&showInspector&&<div hidden={!showSidePanel} data-testid="editor-inspector-panel" className="min-h-0 min-w-0 shrink-0" style={panelLayout.stacked?{height:Math.min(300,panelLayout.upperHeight)}:{width:panelLayout.inspectorWidth}}>
+    {!previewFullscreen&&(showInspector||rightPanelMode==='ai-gen')&&<div hidden={!showSidePanel} data-testid="editor-inspector-panel" className="min-h-0 min-w-0 shrink-0" style={panelLayout.stacked?{height:Math.min(300,panelLayout.upperHeight)}:{width:panelLayout.inspectorWidth}}>
       {libraryPreview&&<aside aria-label={ui('Source details')} className="studio-scroll h-full min-h-0 space-y-2.5 overflow-y-auto rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3">
         <h3 className="truncate text-sm font-semibold text-neutral-100">{libraryPreview.name}</h3>
         <p className="text-xs tabular-nums text-neutral-400">{uiDate(libraryPreview.createdAt)}</p>
@@ -5082,10 +5114,10 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,requ
           picture={id=>{setSelectedIds([id]);setExpanded(true);setSessionPanel(undefined)}}/>
         :editingStack&&selected&&takes?<TakeLanes key={selected.id} clip={selected} rows={stackRowsForClip} open={openBundle}
         locked={stackLocked} close={()=>setExpanded(false)} change={changeStack}/>:shooting?<ShotContext.Provider
-          key={opened?.draft.id??'live'} value={{studio,onProduction,source:sourceTake,session:opened?.session?{...opened.session,bundle:liveShotBundle(sequence,opened.session)}:undefined,version:opened?.persistent?opened.draft:undefined,
+          key={opened?.draft.id??'live'} value={{studio,onProduction,onGeneratorReturn:setReturnToGenerator,source:sourceTake,session:opened?.session?{...opened.session,bundle:liveShotBundle(sequence,opened.session)}:undefined,version:opened?.persistent?opened.draft:undefined,
             keepPrompt:text=>{try{if(opened.session.takeId)return commit(keepImportedPrompt(sequence,opened.session,text),true);runSession({op:'prompt.save',clipId:opened.session.clipId,text});return true}catch(e){setEditNotice(e.message);return false}},
-            open:openBundle,savePlan,reveal:revealTake,place:(s,newTrack)=>placeReady(s.snapshotId,newTrack),close:()=>opened?.session?.guideDeliveryId?onProduction?.(opened.session.clipId):opened?.session?showSession('bundle'):setOpened(undefined)}}>{refs.inspector}</ShotContext.Provider>:inspectorOpen&&(rightPanelMode==='ai-gen'?<TimelineGeneratePanel key={panelKey} panelPrompt={panelPrompt} consumePrompt={()=>setPanelPrompt(undefined)} savePrompt={saveFramePrompt}
-            selectedClipId={selected?.id} studio={studio} sequenceId={sequenceId??'main'} liveScales={liveScales} onContinuity={()=>showSession('continuity')} projectId={projectId} assets={assets} sequence={sequence} playhead={playhead} selectedGap={selectedGap} onClearGap={()=>setSelectedGapId(null)} jobs={aiGenJobs} canGenerate={Boolean(onGenerate)} onSeek={t=>{player.current?.pause();seek(t,true);}} onDismissJob={id=>setAiGenJobs(old=>old.filter(j=>j.requestId!==id))} onInsertJob={handleInsertAiGenJob} onSubmitJob={handleSubmitAiGenJob} sceneRules={plan.directorState?.sceneRules} onChangeSceneRules={updateSequenceSceneRules} onSwitchToInspector={()=>setRightPanelMode('inspector')} onClose={()=>setRightPanelMode('inspector')}/>:(adjustmentInspector||titleInspector||inspector||
+            open:openBundle,savePlan,reveal:revealTake,place:(s,newTrack)=>placeReady(s.snapshotId,newTrack),close:()=>opened?.session?.guideDeliveryId?onProduction?.(opened.session.clipId):opened?.session?showSession('bundle'):setOpened(undefined)}}>{refs.inspector}</ShotContext.Provider>:(inspectorOpen||rightPanelMode==='ai-gen')&&(rightPanelMode==='ai-gen'?<TimelineGeneratePanel key={panelKey} panelPrompt={panelPrompt} consumePrompt={()=>setPanelPrompt(undefined)} savePrompt={saveFramePrompt}
+            selectedClipId={selected?.id} studio={studio} sequenceId={sequenceId??'main'} liveScales={liveScales} onContinuity={()=>showSession('continuity')} projectId={projectId} assets={assets} sequence={sequence} playhead={playhead} selectedGap={selectedGap} onClearGap={()=>setSelectedGapId(null)} jobs={aiGenJobs} canGenerate={Boolean(onGenerate)} onSeek={t=>{player.current?.pause();seek(t,true);}} onDismissJob={id=>setAiGenJobs(old=>old.filter(j=>j.requestId!==id))} onInsertJob={handleInsertAiGenJob} onSubmitJob={handleSubmitAiGenJob} sceneRules={plan.directorState?.sceneRules} onChangeSceneRules={updateSequenceSceneRules} onSwitchToInspector={()=>setRightPanelMode('inspector')} onClose={toggleAiGen}/>:(adjustmentInspector||titleInspector||inspector||
           <div data-testid="empty-inspector" className="flex h-full min-h-0 flex-col rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3">
             <div className="flex items-center justify-between text-sm font-semibold text-neutral-200">
               {ui('Details')}
@@ -5104,7 +5136,8 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,requ
       <header ref={timelineHeader} className="flex min-w-0 flex-col gap-1 border-b border-neutral-800 bg-neutral-900 px-2.5 py-1.5 text-xs">
         <div data-testid="timeline-primary-toolbar" className="flex h-10 min-w-0 flex-nowrap items-center gap-1">
         <div className="ed-mode flex shrink-0 rounded-lg bg-neutral-950 p-0.5" aria-label={ui('Editor mode')}>
-          {['Editing','Shooting'].map((mode,i)=><button key={mode} type="button" aria-pressed={shooting===!!i} onClick={()=>i&&!shooting&&sessionVisual?.bundle?directBundle(sessionVisual.id):i&&!shooting&&chosenTake?openBundle(chosenTake.takeId):switchMode(!!i)}
+          {['Editing','Shooting'].map((mode,i)=><button key={mode} type="button" aria-pressed={shooting===!!i} onClick={()=>changeMode(!!i)}
+            {...(shooting!==!!i&&shortcutHint(shortcuts.switchMode,ui(shooting?'Switch to Editing':'Switch to Shooting')))}
             className="min-h-8 rounded-md px-3 font-semibold text-neutral-400 aria-pressed:bg-teal-800 aria-pressed:text-white">{ui(mode)}</button>)}
         </div>
         <TimelineToolbarScroll>
@@ -5255,7 +5288,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,requ
           </TimelineToolbarPopover>}
         </div>
         <button type="button" data-testid="add-adjustment-btn" className={timelineTool} aria-label={ui('Add adjustment layer')} data-tip={ui('Add Adjustment Layer (color/LUT grade across all clips underneath)')} onClick={()=>addAdjustmentAt(playhead)}><Palette size={15} className="text-teal-300"/></button>
-        <button type="button" className={`${button} ${inspectorOpen&&rightPanelMode==='ai-gen'?'border-violet-400 bg-violet-500/20 text-violet-100':''}`} aria-label={ui('AI Generate at Playhead')} title={ui('Generate AI clip at playhead')} onClick={()=>{setInspectorOpen(true);setRightPanelMode(m=>m==='ai-gen'?'inspector':'ai-gen');}}><Sparkles size={15} className="text-violet-300"/><span className="hidden xl:inline">{ui('AI Gen')}</span></button>
+        <button type="button" className={`${button} ${aiGenVisible?'border-violet-400 bg-violet-500/20 text-violet-100':''}`} aria-label={ui('AI Generate at Playhead')} {...shortcutHint(shortcuts.aiGen,ui('Generate AI clip at playhead'))} aria-pressed={aiGenVisible} onClick={toggleAiGen}><Sparkles size={15} className="text-violet-300"/><span className="hidden xl:inline">{ui('AI Gen')}</span></button>
         <button type="button" data-testid="open-timeline-agent-btn" className={`${button} ${agentOpen?'border-teal-400 bg-teal-500/20 text-teal-100':''}`} aria-label={ui('AI Timeline Co-Pilot')} {...shortcutHint(shortcuts.timelineAgent,ui('AI Timeline Co-Pilot — plan transitions, LUTs, gaps & audits with 1-Undo preview'))} onClick={()=>setAgentOpen(true)}><Bot size={15} className="text-teal-300"/><span className="hidden xl:inline">{ui('Co-Pilot')}</span></button>
         </>}
         <div role="group" aria-label={ui('Markers')} className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-neutral-700 bg-neutral-950 p-0.5">

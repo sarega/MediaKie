@@ -6,6 +6,7 @@ import {ProductionStudio} from '../src/components/ProductionStudio';
 import {emptyStudio, type ProductionLibrary} from '../src/models/assets';
 import {emptyPlan} from '../src/models/shooting';
 import {editorLayoutKey} from '../src/models/editorLayout';
+import {EditorMenuContext,type EditorActions} from '../src/ui/editorActions';
 
 declare const SEQUENCE_PREVIEW_URL:string;
 const host=document.createElement('div');
@@ -62,13 +63,22 @@ async function click(selector:string) {
 }
 const byTest=(id:string)=>click('[data-testid="'+id+'"]');
 const escaped=()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+const shifted=async (letter:string,target:HTMLElement=document.body,repeat=false)=>{
+  const event=new KeyboardEvent('keydown',{key:letter,code:'Key'+letter,shiftKey:true,bubbles:true,cancelable:true,repeat});
+  target.dispatchEvent(event);
+  await tick();
+  return event.defaultPrevented;
+};
 async function run() {
   let requests=0;
   localStorage.setItem('mediakie-background-preview','0');
   localStorage.setItem(editorLayoutKey,JSON.stringify({libraryWidth:270,inspectorWidth:355,upperFraction:0.57}));
   localStorage.removeItem('mediakie-editor-library-collapsed');
-  createRoot(host).render(<ProductionStudio active editOnly agentTarget="goShooting" projectId="focus" logs={[]}
-    onGenerate={async()=>{requests++;}}/>);
+  const menu:{current?:EditorActions}={};
+  createRoot(host).render(<EditorMenuContext.Provider value={actions=>{menu.current=actions;}}>
+    <ProductionStudio active editOnly agentTarget="goShooting" projectId="focus" logs={[]}
+      onGenerate={async()=>{requests++;}}/>
+  </EditorMenuContext.Provider>);
   await until(()=>visible(test('shooting-inputs')) && visible(test('director-program-pane')),'Missing Shooting workspace');
   await tick();
   const prompt=()=>get('[aria-label="Director note for take"]') as HTMLTextAreaElement;
@@ -85,6 +95,20 @@ async function run() {
   check(rect('timeline-primary-toolbar').height<=40 && test('timeline-primary-toolbar')!.parentElement!.offsetHeight<=54,'Two-row toolbar');
   check(visible(test('shooting-generate-btn')) && !visible(test('shooting-compiled-prompt')),'Unexpected initial disclosure');
   check(prompt()?.value===note && test('shooting-inputs')?.textContent?.includes('Not sent · @Animatic'),'Missing warning for an unsent guide');
+  check(!menu.current?.timelineAgent&&menu.current?.switchMode?.label==='Switch to Editing','Shooting menu');
+  const director=prompt();
+  check(!await shifted('G',director)&&visible(director),'Intercepted Shift+G while typing');
+  check(await shifted('G')&&!visible(director),'Hide Shooting generator');
+  check(await shifted('G',document.body,true)&&!visible(director),'Repeated shortcut toggled the panel');
+  check(await shifted('G')&&prompt()===director&&director.value===note&&visible(director),'Lost Shooting generator draft');
+  for(const tab of ['prompts','tracks']){
+    await byTest('shooting-tab-'+tab);
+    check(!visible(prompt()),'Generator covered by '+tab);
+    check(await shifted('G')&&visible(prompt())&&prompt().value===note&&
+      test('shooting-tab-timeline')?.getAttribute('aria-selected')==='true','Return to Final Video from '+tab);
+  }
+  check(await shifted('B')&&!visible(library),'Hide library');
+  check(await shifted('B')&&visible(test('editor-library-panel')),'Show library');
   const movie=test(program)!.querySelector('video');
   const guide=test(refs)!.querySelector('video');
   check(guide && !guide.muted,'Guide starts muted');
@@ -108,6 +132,7 @@ async function run() {
   check(saved===localStorage.getItem(editorLayoutKey) && prompt().value===note,'Focus changed geometry or lost the prompt');
   await byTest('shooting-inputs');
   const dialog=()=>get('dialog[open]');
+  check(!await shifted('E')&&!!get('[data-editor=shooting]')&&!!dialog(),'Switched modes through a dialog');
   check(!!dialog()?.querySelector('[data-status=included]') && !!dialog()?.querySelector('[data-status=preview-only]'),'Incorrect manifest');
   check(!!dialog()?.querySelector('[data-status=included] [role=switch][aria-checked=true]'),'Missing enabled input indicator');
   await click('dialog[open] [data-status=included] button');
@@ -153,6 +178,25 @@ async function run() {
   await until(()=>Math.abs((lastGuide()?.currentTime??-1)-119/24)<0.005,'Final guide missing after return to Shooting');
   check((get('[data-ui-role=timeline-playhead]') as HTMLInputElement).valueAsNumber===5 &&
     data.studio!.sequence.shooting!.tracks[1].regions[0].outFrame===120 && requests===0,'Parked frame changed shot timing');
+  check(await shifted('E')&&!!get('[data-editor=editing]'),'Switch to Editing');
+  menu.current?.timelineAgent?.run();
+  await until(()=>visible(test('timeline-agent-modal')),'Open Co-Pilot from the editor menu');
+  check(!menu.current&&!await shifted('G'),'Editor actions remained active over Co-Pilot');
+  await click('[aria-label="Close AI Co-Pilot"]');
+  menu.current?.fullscreen?.run();
+  await until(()=>test('editor-preview-panel')?.dataset.fullscreen==='true','Enter preview from the editor menu');
+  check(menu.current?.fullscreen?.label==='Exit full screen preview'&&!menu.current?.switchMode&&!menu.current?.aiGen,'Full screen menu');
+  menu.current?.fullscreen?.run();
+  await until(()=>test('editor-preview-panel')?.dataset.fullscreen==='false','Return to editor from the menu');
+  check(await shifted('G')&&visible(test('timeline-ai-gen-panel')),'Open Editing AI Gen');
+  const editPrompt=get('[aria-label="Timeline generation prompt"]') as HTMLTextAreaElement;
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(editPrompt,'Unsent draft');
+  editPrompt.dispatchEvent(new Event('input',{bubbles:true}));
+  check(!await shifted('E',editPrompt)&&!!get('[data-editor=editing]'),'Changed modes while writing');
+  check(await shifted('G')&&!visible(editPrompt),'Hide Editing AI Gen');
+  await byTest('toggle-ai-gen-panel');
+  check(visible(editPrompt)&&editPrompt.value==='Unsent draft','Lost Editing prompt on reopen');
+  check(await shifted('E')&&!!get('[data-editor=shooting]')&&requests===0,'Switch to Shooting without submitting');
   document.body.textContent='EDITOR_FOCUS_PASS';
 }
 run().catch(e=>{document.body.textContent='EDITOR_FOCUS_FAIL '+(e?.stack||e);});

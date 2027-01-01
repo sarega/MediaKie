@@ -50,7 +50,14 @@ async function check({native,examples,contents,files,pass}){
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,value);
     el.dispatchEvent(new Event('input',{bubbles:true}));
   };
-  const command=async id=>{report('STEP MENU '+id);await pause(190);};
+  let serial=0;
+  // Repeated clicks on the same item still need distinct WebView titles.
+  const command=async id=>{report('STEP MENU '+id+' '+(++serial));await pause(190);};
+  const press=(key,code,modifiers={})=>{
+    const event=new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key,code,...modifiers});
+    document.body.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
   const article=()=>q('.manual-reading article');
   const opened=()=>q('dialog.manual-dialog[open]');
   const open=async()=>{
@@ -79,6 +86,13 @@ async function check({native,examples,contents,files,pass}){
       if (u.pathname==='/api/project-archives/import') test(u.search==='?mode=new','replace mode');
       return original(url,init);
     };
+    if(location.hash.startsWith('#agent/')){
+      await until(()=>q('[data-testid=workspace-message]'),'Agent composer');
+      const port=new BroadcastChannel('manual-check-agent');
+      port.postMessage('connected');
+      port.close();
+      return;
+    }
     await until(nativeReady,'native menu handshake');
     test(!q('.studio-topbar [aria-label="Open settings"]'),'duplicated settings');
     const originalId=await until(()=>localStorage.getItem('kie_current_project_id'),'loaded project');
@@ -96,11 +110,66 @@ async function check({native,examples,contents,files,pass}){
       if(native){
         await command('goEditing');
         const editor=await until(()=>q('[data-editor=editing]'),'enter editor');
+        const overlay=()=>q('.studio-nav[data-overlay=true]');
+        const gen=()=>q('[data-testid=timeline-ai-gen-panel]')?.getClientRects().length;
+        const bin=()=>q('[data-editor-panel=library]')?.getAttribute('aria-expanded')==='true';
+        await command('sidebar');
+        await until(overlay,'floating Main Menu');
+        test(!press('E','KeyE',{shiftKey:true})&&q('[data-editor=editing]'),'shortcut behind Main Menu');
+        press('Escape','Escape');
+        await until(()=>!overlay(),'dismiss Main Menu');
+        test(press('ฃ','Backslash',{metaKey:true}),'Thai Main Menu shortcut');
+        await until(overlay,'reopen Main Menu');
+        await command('sidebar');
+        await until(()=>!overlay(),'hide Main Menu');
+        await command('showAi');
+        await until(gen,'open AI Gen in Editing');
+        await command('hideAi');
+        await until(()=>!gen(),'hide AI Gen in Editing');
+        const wasOpen=bin();
+        await command(wasOpen?'hideLibrary':'showLibrary');
+        await until(()=>wasOpen!==bin(),'toggle project library');
+        test(press('B','KeyB',{shiftKey:true}),'library shortcut');
+        await until(()=>wasOpen===bin(),'restore project library');
+        const storageKey='mediakie-editor-shortcuts-v1';
+        localStorage.setItem(storageKey,JSON.stringify({aiGen:['Shift+U']}));
+        window.dispatchEvent(new Event(storageKey));
+        await until(()=>q('[data-testid=toggle-ai-gen-panel]')?.getAttribute('aria-keyshortcuts')==='Shift+U','custom AI Gen hint');
+        test(!press('G','KeyG',{shiftKey:true}),'old shortcut still active');
+        await command('customAi');
+        await until(gen,'open AI Gen with remapped menu hint');
+        test(press('U','KeyU',{shiftKey:true}),'custom AI Gen shortcut');
+        await until(()=>!gen(),'custom AI Gen shortcut did not hide panel');
+        localStorage.removeItem(storageKey);
+        window.dispatchEvent(new Event(storageKey));
+        await command('fitTimeline');
+        await command('toShooting');
+        await until(()=>q('[data-editor=shooting]'),'Actions to Shooting');
+        const director=()=>q('[data-testid=editor-inspector-panel]')?.getClientRects().length;
+        await command('hideAi');
+        await until(()=>!director(),'hide AI Gen in Shooting');
+        await command('showAi');
+        await until(director,'open AI Gen in Shooting');
+        await command('toEditing');
+        await until(()=>q('[data-editor=editing]'),'Actions to Editing');
         await command('goShooting');
         await until(()=>q('[data-editor=shooting]'),'switch active editor to Shooting');
         await command('goEditing');
         await until(()=>q('[data-editor=editing]'),'return to Editing');
+        await command('goLibrary');
+        await until(()=>q('[data-collection=Library]'),'leave the mounted editor');
+        test(!press('E','KeyE',{shiftKey:true})&&!press('G','KeyG',{shiftKey:true}),'inactive timeline received shortcuts');
+        await command('returnEditor');
+        await until(()=>q('[data-editor=editing]')?.getClientRects().length,'reopen the existing timeline');
         test(editor===q('[data-editor=editing]'),'menu remounted the editor');
+        const port=new BroadcastChannel('manual-check-agent');
+        let connected=false;
+        port.onmessage=({data})=>{connected=data==='connected';};
+        await command('agent');
+        await until(()=>connected,'open Agent with Actions');
+        port.close();
+        await command('agent');
+        await pause(500);
         test(localStorage.getItem('kie_current_project_id')===originalId,'workspace changed project');
       }
       return report('DONE MANUAL reopened '+before.length+' projects and guide');
@@ -226,30 +295,63 @@ async function launch(pass){
   const os=async what=>(await exec('osascript',['-e','tell application "System Events" to tell (first application process whose unix id is '+child.pid+') to '+what],{timeout:6000})).stdout.trim();
   const translate=name=>lang==='th'?thai[name]:name;
   const actions={manual:['Help','Kai Media Studio Guide'],searchManual:['Help','Search guides…'],projectGuides:['Help','Project Guides'],
-    settings:['Kai Media Studio','Settings…'],goLibrary:['File','Library'],goVideo:['Create','Video'],
+    returnEditor:['Workspace','Editing'],settings:['Kai Media Studio','Settings…'],goLibrary:['File','Library'],goVideo:['Create','Video'],
     newProject:['File','New project…'],goShooting:['Workspace','Shooting'],
+    agent:['Actions','Agent window'],sidebar:['Actions','Main Menu'],customAi:['Actions','Show AI Gen'],showAi:['Actions','Show AI Gen'],hideAi:['Actions','Hide AI Gen'],
+    showLibrary:['Actions','Show Project Library'],hideLibrary:['Actions','Hide Project Library'],
+    fitTimeline:['Actions','Fit timeline'],toShooting:['Actions','Switch to Shooting'],toEditing:['Actions','Switch to Editing'],
     shortcuts:['Help','Keyboard shortcuts…'],appearance:['View','Switch to light theme'],goEditing:['Workspace','Editing']};
-  let ok=false,stderr='',error;
+  let ok=false,checkedHome=false,agentHidden=false,stderr='',error;
   const timer=setTimeout(()=>child.kill(),140000);
   child.stderr.on('data',s=>stderr=(stderr+s.toString()).slice(-420));
   const exit=new Promise(r=>child.once('exit',r));
   try{
     for await(const line of createInterface({input:child.stdout})){
       if(/^DONE MANUAL /.test(line))ok=true;
+      if(line==='AGENT_VISIBLE false')agentHidden=true;
       if(/^(FAIL|STEP|WINDOW|DONE)/.test(line))console.log(line);
       if(native&&line.startsWith('STEP MENU ')){
-        const id=line.slice('STEP MENU '.length);
+        const id=line.slice('STEP MENU '.length).split(' ')[0];
         const [group,item]=actions[id].map(translate);
         if(id==='manual'){
           const labels=await os('get name of menu bar items of menu bar 1');
           console.log(labels);
-          for (const key of ['File','Create','Workspace','View','Window','Help','Edit'])assert(labels.includes(translate(key)),key);
+          for (const key of ['File','Create','Workspace','View','Actions','Window','Help','Edit'])assert(labels.includes(translate(key)),key);
           if(pass===1){
             const edit=await os('get name of menu items of menu 1 of menu bar item "Edit" of menu bar 1');
             assert(edit.includes('Copy')&&edit.includes('Paste')&&edit.includes('Undo'),edit);
+            if(!checkedHome){
+              const menu='menu 1 of menu bar item "Actions" of menu bar 1';
+              const inactive=(await os('get name of menu items of '+menu)).split(', ').find(n=>n.endsWith('⇧G'));
+              assert(inactive,'missing AI Gen');
+              assert.equal(await os('get enabled of menu item "'+inactive+'" of '+menu),'false','inactive editor');
+              checkedHome=true;
+            }
           }
         }
-        const target='menu item "'+item+'" of menu 1 of menu bar item "'+group+'" of menu bar 1';
+        if(id==='returnEditor'){
+          const menu='menu 1 of menu bar item "'+translate('Actions')+'" of menu bar 1';
+          const inactive=(await os('get name of menu items of '+menu)).split(', ').find(n=>n.endsWith('⇧G'));
+          assert(inactive&&inactive.startsWith(translate('AI Gen')),'stale editor label');
+          assert.equal(await os('get enabled of menu item "'+inactive+'" of '+menu),'false','hidden editor');
+        }
+        const sub='menu 1 of menu bar item "'+group+'" of menu bar 1';
+        let label=item;
+        if(group===translate('Actions')){
+          const names=(await os('get name of menu items of '+sub)).split(', ');
+          const withKey=(name,key)=>names.find(n=>n.startsWith(translate(name))&&n.endsWith(key));
+          const key={agent:'⇧⌘K',sidebar:'⌘\\',hideAi:'⇧G',showAi:'⇧G',customAi:'⇧U',toShooting:'⇧E',toEditing:'⇧E',
+            hideLibrary:'⇧B',showLibrary:'⇧B',fitTimeline:'⇧Z'}[id];
+          label=withKey(actions[id][1],key);
+          assert(label,id+' '+names.join(' | '));
+          assert(withKey('Agent window','⇧⌘K')&&withKey('Full screen preview','F'),'missing shortcut hints');
+          const pilot=withKey('AI Timeline Co-Pilot','⇧P');
+          if(id==='toShooting'||id==='toEditing'){
+            const active=await os('get enabled of menu item "'+pilot+'" of '+sub);
+            assert.equal(active,id==='toShooting'?'true':'false','Editing-only Co-Pilot');
+          }
+        }
+        const target='menu item '+JSON.stringify(label)+' of '+sub;
         assert.equal(await os('get enabled of '+target),'true',id);
         await os('click '+target);
       }
@@ -259,6 +361,7 @@ async function launch(pass){
   clearTimeout(timer);
   if(error)throw error;
   assert.ok(ok&&code===0,'Mac manual test exited '+code+' '+stderr);
+  if(native&&pass===2)assert(agentHidden,'hide Agent with Actions');
 }
 try{
   await exec('codesign',['--verify','--strict','--deep',source]);

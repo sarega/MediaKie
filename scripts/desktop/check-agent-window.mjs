@@ -46,7 +46,7 @@ async function exercise(checkCli){
     await click('[data-testid=agent-apply]');
     await until(()=>!get('[data-testid=agent-preview]'),'apply '+id);
   };
-  const key=()=>window.dispatchEvent(new KeyboardEvent('keydown',{
+  const key=(target=window)=>target.dispatchEvent(new KeyboardEvent('keydown',{
     key:'K',code:'KeyK',metaKey:true,shiftKey:true,cancelable:true,bubbles:true,
   }));
   try{
@@ -81,6 +81,17 @@ async function exercise(checkCli){
       });
       check(voice,'voice probe');
       check(document.documentElement.scrollWidth<=innerWidth,'window overflow');
+      const input='[data-testid=workspace-message]';
+      await set(input,'ข้อความที่ยังไม่ส่ง');
+      // A fully covered WebKit view can report document.hidden even when
+      // the native window is shown. Assert native visibility in stdout below.
+      check(!key(get(input)),'Agent shortcut while typing');
+      report('toggle from Agent');
+      await new Promise(resolve=>{
+        test.onmessage=({data})=>{if(data==='verify draft'){test.onmessage=null;resolve();}};
+      });
+      check(get(input)?.value==='ข้อความที่ยังไม่ส่ง','lost draft on toggle');
+      await set(input,'');
       report('pin and voice probe');
       // The Workshop tab opens before its lazy-loaded scene and commands.
       await until(()=>area()==='Camera Lab'&&get('[data-quick=aim]')&&!get('[data-quick=aim]').disabled,'Camera Lab tools');
@@ -153,9 +164,15 @@ async function exercise(checkCli){
     };
     await until(()=>get('[data-testid=open-agent-window]')&&get('[data-testid=app-shell]'),'main');
     await click('[data-testid=open-agent-window]');
-    await until(()=>phase==='pin and voice probe','second WebKit window',22000);
-    check(!key(),'global shortcut was not handled');
-    await pause(350);
+    await until(()=>phase==='toggle from Agent','hide from Agent',22000);
+    await pause(400);
+    check(!key(),'reopen with global shortcut');
+    await pause(400);
+    check(!key(),'hide with global shortcut');
+    await pause(400);
+    await click('[data-testid=open-agent-window]');
+    test.postMessage('verify draft');
+    await until(()=>phase==='pin and voice probe','reopened WebKit window');
     check(localStorage.getItem('smoke-agent-count')==='1','duplicate agent');
     location.hash='workspace=Workshop';
     await click('[data-workshop-view=camera]');
@@ -186,7 +203,7 @@ async function exercise(checkCli){
     await click('[data-testid=open-agent-window]');
     await until(()=>phase==='linked 2 Editing','reopen');
     check(localStorage.getItem('smoke-agent-count')==='2','window reuse or close');
-    report('DONE AGENT_WINDOW separate, pin, reuse, voice probe, stale rejection, lens, 3D draft, 4 shots, F84 reframe, story, shooting, editing, close and reopen');
+    report('DONE AGENT_WINDOW separate, pin, toggle both windows, keep draft, reuse, voice probe, stale rejection, lens, 3D draft, 4 shots, F84 reframe, story, shooting, editing, close and reopen');
   }catch(e){report('FAIL '+(child?'Agent ':'Studio ')+String(e.message||e));}
 }
 const exec=promisify(execFile);
@@ -207,6 +224,7 @@ try {
     env:{...process.env,PATH:'/usr/bin:/bin',KIE_API_KEY:'',HF_CREDENTIALS:'',HF_API_KEY_ID:'',HF_API_KEY_SECRET:''},
   });
   console.log(stdout.trim());assert.match(stdout,/DONE AGENT_WINDOW/);
+  assert.deepEqual([...stdout.matchAll(/AGENT_VISIBLE (true|false)/g)].map(m=>m[1]),['false','true','false','true']);
   assert.equal((stdout.match(/AGENT_AUXILIARY 1/g)||[]).length,2,'independent macOS windows allowed in fullscreen');
 }catch(e){
   console.error(e.stdout?.slice(-1400)||e.message);

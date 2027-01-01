@@ -2,6 +2,8 @@ import {isPerformanceSource,performanceDraftError,performanceImageKey,performanc
   performanceImageMB,performanceVideoMB,performanceImageTypes} from './models/performanceVideo';
 import {ThemeButton} from './ui/ThemeButton';
 import {useStudioMenu,type HelpRequest,type HelpTopic} from './ui/useStudioMenu';
+import {EditorMenuContext,NavigationOverlayContext} from './ui/editorActions';
+import {bindingFromEvent,shortcutHint} from './models/shortcutCatalog';
 import {ManualDialog} from './components/manual/ManualDialog';
 import {ui,useLanguage} from './i18n';
 import {MusicScoreResult} from './components/MusicScoreResult';
@@ -1524,9 +1526,11 @@ export default function App() {
   useEffect(() => {
     if (phoneLayout) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key === '\\') {
+      if (event.defaultPrevented || event.isComposing || event.keyCode===229) return;
+      if (bindingFromEvent(event)==='Mod+Backslash') {
+        if (agent.host.blocked()) return;
         event.preventDefault();
-        toggleSidebar();
+        if(!event.repeat)toggleSidebar();
       } else if (event.key === 'Escape' && sidebarOverlayOpen) {
         setSidebarOverlayOpen(false);
       }
@@ -1563,12 +1567,12 @@ export default function App() {
   });
 
   const newProject=()=>setProjectDialog({mode:'create',name:`Project ${projects.length+1}`});
-  const nativeMenu=useStudioMenu({
+  const {nativeMenu,publishEditor}=useStudioMenu({
     ...actions,
     newProject,
     sidebar:toggleSidebar,
     appearance:()=>setTheme(theme==='dark'?'light':'dark'),
-    agent:()=>void agent.host.open(),
+    agent:()=>void agent.host.toggle(),
     shortcuts:()=>{
       setShortcutArea(agent.host.area()==='Camera Lab'?'camera':page==='Video Editor'?'editor':'agent');
       openSettings('shortcuts');
@@ -1618,6 +1622,8 @@ export default function App() {
   const activeJobCount = logs.filter((l) => l.status === 'generating').length;
 
   return (
+    <EditorMenuContext.Provider value={publishEditor}>
+    <NavigationOverlayContext.Provider value={showDesktopSidebar&&isFocusWorkspace}>
     <AgentContext.Provider value={agent.host}>
     {agent.error}
     <div data-testid="app-shell" data-native-menu={nativeMenu} data-mobile-layout={phoneLayout?'true':'false'} className={'flex bg-neutral-950 text-neutral-100 font-sans overflow-hidden '+(phoneLayout?'mobile-app flex-col':'h-screen')}>
@@ -1639,7 +1645,7 @@ export default function App() {
             {!isRailSidebar && <span>Kai Media Studio</span>}
             <button type="button" onClick={toggleSidebar} data-testid="toggle-sidebar"
               aria-label={isFocusWorkspace ? ui('Close navigation sidebar') : isRailSidebar ? ui('Expand sidebar') : ui('Collapse sidebar')}
-              data-tip={ui('Toggle sidebar (⌘\\)')}>
+              {...shortcutHint(['Mod+Backslash'],ui('Main Menu'))}>
               {isRailSidebar ? <PanelLeftOpen size={17}/> : <PanelLeftClose size={17}/>}
             </button>
           </div>
@@ -1702,7 +1708,7 @@ export default function App() {
                   type="button"
                   onClick={toggleSidebar}
                   aria-label={ui('Toggle navigation sidebar')}
-                  title={ui('Toggle sidebar (⌘\\)')}
+                  {...shortcutHint(['Mod+Backslash'],ui('Main Menu'))}
                   className="inline-flex h-7 items-center gap-1.5 rounded-md border border-neutral-800 bg-neutral-900 px-2 text-xs text-neutral-300 hover:bg-neutral-800 hover:text-white"
                 >
                   <PanelLeftOpen className="h-3.5 w-3.5" />
@@ -2068,5 +2074,7 @@ export default function App() {
       }}/>}
     </div>
     </AgentContext.Provider>
+    </NavigationOverlayContext.Provider>
+    </EditorMenuContext.Provider>
   );
 }

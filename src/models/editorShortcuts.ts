@@ -4,6 +4,11 @@ export {bindingFromEvent, displayShortcut, isReserved, shortcutHint, shortcutTex
 // One catalog drives the keyboard handler, the Settings editor and the on-screen hints.
 // Mod is Command on macOS and Control on other keyboards. Accept both at runtime.
 export const shortcutGroups = [
+  {label:'Actions', commands:[
+    ['aiGen','Show / hide AI Gen','Shift+G'],
+    ['switchMode','Switch Shooting / Editing','Shift+E'],
+    ['toggleLibrary','Show / hide Project Library','Shift+B'],
+  ]},
   {label:'Playback', commands:[
     ['play','Play / Pause','Space'],
     ['shuttleBack','Shuttle reverse','J'],
@@ -56,6 +61,8 @@ export const shortcutGroups = [
 export type EditorCommand=typeof shortcutGroups[number]['commands'][number][0];
 export type ShortcutMap=BindingMap<EditorCommand>;
 export const shortcutStorageKey='mediakie-editor-shortcuts-v1';
-export const editorCatalog=makeCatalog<EditorCommand>(shortcutStorageKey, shortcutGroups, {added:['timelineAgent','tallerTracks','shorterTracks']});
+export const editorCatalog=makeCatalog<EditorCommand>(shortcutStorageKey, shortcutGroups, {
+  added:['timelineAgent','tallerTracks','shorterTracks','aiGen','switchMode','toggleLibrary'],
+});
 export const { defaults:defaultShortcuts, label:commandLabel, owner:shortcutOwner, match:editorShortcut,
   update:updateShortcut, changes:shortcutChanges, read:readShortcuts } = editorCatalog;

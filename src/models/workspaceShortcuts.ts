@@ -34,7 +34,7 @@ export const cameraGroups = [
 ] as const;
 export const agentGroups = [
   {label:'Agent', commands:[
-    ['toggle','Open Agent window','Mod+Shift+K'],
+    ['toggle','Show / hide Agent window','Mod+Shift+K'],
     ['mediakie','Open MediaKie Agent'],
     ['codex','Open Codex CLI'],
     ['claude','Open Claude Code CLI'],

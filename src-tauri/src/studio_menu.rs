@@ -94,7 +94,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     insert("Application", &file, 0)?;
     insert("File", &file, 0)?;
     insert("View", &view, 0)?;
-    for name in ["Create", "Workspace"] {
+    for name in ["Create", "Workspace", "Actions"] {
         let group = Submenu::new(app, name, true)?;
         insert(name, &group, 0)?;
         bar.insert(&group, before_window()?)?;
@@ -191,7 +191,15 @@ mod tests {
     fn menu_items_have_unique_actions() {
         let layout: Layout = serde_json::from_str(LAYOUT).unwrap();
         let mut ids = std::collections::HashSet::new();
-        for name in ["Application", "File", "View", "Create", "Workspace", "Help"] {
+        for name in [
+            "Application",
+            "File",
+            "View",
+            "Create",
+            "Workspace",
+            "Actions",
+            "Help",
+        ] {
             for (id, title) in &layout[name] {
                 if id.is_empty() {
                     assert!(title.is_empty());
@@ -206,6 +214,11 @@ mod tests {
             "searchManual",
             "shortcuts",
             "settings",
+            "agent",
+            "sidebar",
+            "aiGen",
+            "switchMode",
+            "toggleLibrary",
         ] {
             assert!(ids.contains(&id.to_owned()));
         }

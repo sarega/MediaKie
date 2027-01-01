@@ -19,6 +19,17 @@ export function displayShortcut(binding:string){
 export function shortcutText(keys:readonly string[]){
   return keys.map(displayShortcut).join(' / ');
 }
+// Display shortcuts here while the focused workspace handles the keys.
+// Registering Shift+letter globally would intercept ordinary typing.
+export function menuShortcutText(keys:readonly string[]){
+  return keys.map(key=>{
+    if(!apple)return displayShortcut(key).replaceAll(' + ','+');
+    const parts=key.split('+');
+    const base=parts.pop()!;
+    return (parts.includes('Alt')?'⌥':'')+(parts.includes('Shift')?'⇧':'')+
+      (parts.includes('Mod')?'⌘':'')+(arrows[base]??symbols[base]??base);
+  }).join(' / ');
+}
 export function shortcutHint(keys:readonly string[],label:string){
   const text=shortcutText(keys);
   const aria=keys.flatMap(binding=>{

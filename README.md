@@ -57,7 +57,7 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version `3.0.12` · [Studio guide](manual/en/start.md) · [คู่มือภาษาไทย](manual/th/start.md) · [Media Pool](docs/MEDIA_POOL_QUICKSTART.md) · [Hybrid Production](docs/virtual-production/v3/HYBRID_PRODUCTION_PRD.md) · [Explainer Director](docs/EXPLAINER_DIRECTOR.md) · [HyperFrames](docs/MOTION_HANDOFF.md) · [Timeline](docs/TIMELINE_EDITING.md) · [Shooting inputs](docs/SHOOTING_BUNDLE_SPEC.md#shooting--final-video) · [Hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
+Current version `3.0.13` · [Studio guide](manual/en/start.md) · [คู่มือภาษาไทย](manual/th/start.md) · [Media Pool](docs/MEDIA_POOL_QUICKSTART.md) · [Hybrid Production](docs/virtual-production/v3/HYBRID_PRODUCTION_PRD.md) · [Explainer Director](docs/EXPLAINER_DIRECTOR.md) · [HyperFrames](docs/MOTION_HANDOFF.md) · [Timeline](docs/TIMELINE_EDITING.md) · [Shooting inputs](docs/SHOOTING_BUNDLE_SPEC.md#shooting--final-video) · [Hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
 
 ## What is included
 
@@ -150,6 +150,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 3.0.13 — 2027-01-01
+
+- Open the floating Main Menu or toggle the desktop Agent window from Actions. Hiding Agent keeps its unsent draft.
+- Use Shift+G for AI Gen, Shift+E to switch Shooting and Editing, or Shift+B for Project Library. Actions shows the current bindings and enables editor tools in their workspace.
+- Updated the [English guide](manual/en/timeline.md) and [คู่มือภาษาไทย](manual/th/timeline.md) with shortcuts for the editor and Agent.
 
 ### 3.0.12 — 2027-01-01
 

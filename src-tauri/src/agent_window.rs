@@ -54,6 +54,13 @@ fn place_on_display(
     if x < left || x >= right || y < top || y >= bottom {
         return None;
     }
+    Some(fit_on_display(saved, area, scale))
+}
+
+fn fit_on_display(saved: Placement, area: &tauri::PhysicalRect<i32, u32>, scale: f64) -> Placement {
+    let (x, y) = (saved.position.x, saved.position.y);
+    let (left, top) = (area.position.x, area.position.y);
+    let (right, bottom) = (left + area.size.width as i32, top + area.size.height as i32);
     let available = area.size.to_logical::<f64>(scale);
     let size = tauri::LogicalSize::new(
         saved.size.width.min(available.width).max(344.),
@@ -64,11 +71,11 @@ fn place_on_display(
         y.min(bottom - ((size.height + 42.) * scale).round() as i32)
             .max(top),
     );
-    Some(Placement {
+    Placement {
         position,
         size,
         ..saved
-    })
+    }
 }
 
 fn link_valid(channel: &str) -> bool {
@@ -79,7 +86,11 @@ fn link_valid(channel: &str) -> bool {
 }
 
 #[tauri::command]
-pub async fn open_agent_window(window: WebviewWindow, channel: String) -> Result<bool, String> {
+pub async fn open_agent_window(
+    window: WebviewWindow,
+    channel: String,
+    toggle: Option<bool>,
+) -> Result<&'static str, String> {
     let mut url = window.url().map_err(|e| e.to_string())?;
     if window.label() != "main"
         || url.scheme() != "http"
@@ -90,12 +101,29 @@ pub async fn open_agent_window(window: WebviewWindow, channel: String) -> Result
     }
     let app = window.app_handle();
     let fragment = format!("agent/{channel}");
+    let smoke = std::env::args_os().any(|arg| arg == "--smoke-test");
     if let Some(agent) = app.get_webview_window(LABEL) {
         if agent.url().map_err(|e| e.to_string())?.fragment() == Some(fragment.as_str()) {
+            // Explicit open requests (a particular assistant or a draft)
+            // always bring the existing conversation forward.
+            if toggle.unwrap_or(false)
+                && agent.is_visible().map_err(|e| e.to_string())?
+                && !agent.is_minimized().map_err(|e| e.to_string())?
+            {
+                agent.hide().map_err(|e| e.to_string())?;
+                if smoke {
+                    println!("AGENT_VISIBLE {}", agent.is_visible().unwrap_or(true));
+                }
+                window.set_focus().map_err(|e| e.to_string())?;
+                return Ok("hidden");
+            }
             agent.unminimize().map_err(|e| e.to_string())?;
             agent.show().map_err(|e| e.to_string())?;
+            if smoke {
+                println!("AGENT_VISIBLE {}", agent.is_visible().unwrap_or(false));
+            }
             agent.set_focus().map_err(|e| e.to_string())?;
-            return Ok(false);
+            return Ok("shown");
         }
         // A main window reload invalidates the old in-memory link.
         agent.destroy().map_err(|e| e.to_string())?;
@@ -104,15 +132,27 @@ pub async fn open_agent_window(window: WebviewWindow, channel: String) -> Result
     url.set_path("/");
     url.set_query(None);
     url.set_fragment(Some(&fragment));
-    let smoke = std::env::args_os().any(|arg| arg == "--smoke-test");
     let saved = LAST.lock().ok().and_then(|last| *last);
     let pinned = saved.map(|p| p.pinned).unwrap_or(true);
     let placement = saved.and_then(|p| {
-        window
-            .available_monitors()
-            .ok()?
-            .into_iter()
+        let attached = window.available_monitors().unwrap_or_default();
+        attached
+            .iter()
             .find_map(|m| place_on_display(p, m.work_area(), m.scale_factor()))
+            .or_else(|| {
+                // Work areas change when a display is removed or the menu bar
+                // moves. Keep the user's size and bring the title bar back.
+                let display = window
+                    .current_monitor()
+                    .ok()
+                    .flatten()
+                    .or_else(|| app.primary_monitor().ok().flatten())?;
+                Some(fit_on_display(
+                    p,
+                    display.work_area(),
+                    display.scale_factor(),
+                ))
+            })
     });
     let mut builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
         .title("Kai Media Studio · Agent")
@@ -157,7 +197,7 @@ pub async fn open_agent_window(window: WebviewWindow, channel: String) -> Result
             .position(pos.x + (size.width - 446.).max(0.), pos.y + 44.)
             .inner_size(422., (size.height - 82.).clamp(390., 780.));
     }
-    if let Some(p) = placement {
+    if let Some(p) = placement.or(saved) {
         builder = builder.inner_size(p.size.width, p.size.height);
     }
     let agent = builder.visible(false).build().map_err(|e| e.to_string())?;
@@ -181,7 +221,7 @@ pub async fn open_agent_window(window: WebviewWindow, channel: String) -> Result
     }
     agent.show().map_err(|e| e.to_string())?;
     agent.set_focus().map_err(|e| e.to_string())?;
-    Ok(true)
+    Ok("created")
 }
 
 #[tauri::command]
@@ -200,7 +240,7 @@ pub fn agent_window_control(window: WebviewWindow, op: String) -> Result<(), Str
 
 #[cfg(test)]
 mod tests {
-    use super::{link_valid, place_on_display, Placement};
+    use super::{fit_on_display, link_valid, place_on_display, Placement};
     #[test]
     fn keep_the_title_bar_on_an_attached_monitor() {
         let p = Placement {
@@ -221,6 +261,22 @@ mod tests {
             ..screen
         };
         assert!(place_on_display(p, &missing, 2.).is_none());
+    }
+    #[test]
+    fn preserve_size_when_the_old_display_is_unavailable() {
+        let saved = Placement {
+            position: tauri::PhysicalPosition::new(-1900, -40),
+            size: tauri::LogicalSize::new(392., 576.),
+            pinned: false,
+        };
+        let screen = tauri::PhysicalRect {
+            position: tauri::PhysicalPosition::new(0, 50),
+            size: tauri::PhysicalSize::new(2560, 1600),
+        };
+        let restored = fit_on_display(saved, &screen, 2.);
+        assert_eq!(restored.position, screen.position);
+        assert_eq!(restored.size, saved.size);
+        assert!(!restored.pinned);
     }
     #[test]
     fn session_link_has_no_path_or_project_fields() {

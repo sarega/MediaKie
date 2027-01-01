@@ -27,10 +27,15 @@ Use the top of the screen on macOS or the top of the Studio window on Windows. I
 | Task | Desktop menu |
 | --- | --- |
 | Create, import or export a project | File |
-| Switch theme, open the Agent or check activity | View |
+| Switch theme or check activity | View |
+| Show the Main Menu, Agent, AI Gen or Project Library | Actions |
 | Start an image, video, audio, music or 3D task | Create |
 | Jump to Camera Lab, Shooting or Editing | Workspace |
 | Find a guide, sample project or shortcut | Help |
 | Open Settings | Kai Media Studio on Mac (⌘,) or File on Windows (Ctrl+,) |
+
+Press **⌘\\** on Mac or **Ctrl+\\** on Windows to show or hide the floating Main Menu in the editor. Press Escape to dismiss it. On Home, the same shortcut switches between expanded and compact navigation. Choose **Workspace** to go directly to a specific mode.
+
+The **Actions** menu shows the current shortcuts. See [Agent](agent.md) and [Timeline](timeline.md) for examples.
 
 Select **ไทย** to read the same chapter in Thai or **EN** to return to English. The rest of the app keeps its language. Press **Aa** for larger text and select a screenshot to enlarge it. Escape closes the image or the guide. The guide remembers where you stopped. Earlier screenshots can show some controls in their old positions.

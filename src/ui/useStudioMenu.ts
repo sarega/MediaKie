@@ -3,6 +3,9 @@ import {nativeShell} from '../components/agent/agentBridge';
 import {ui} from '../i18n';
 import type {AppTheme} from '../types';
 import layout from './studioMenu.json';
+import {useShortcutProfiles} from '../components/useEditorShortcuts';
+import {menuShortcutText} from '../models/shortcutCatalog';
+import type {EditorActions} from './editorActions';
 
 export type HelpTopic = 'manual' | 'projectGuides' | 'searchManual';
 export type HelpRequest = {topic: HelpTopic};
@@ -14,8 +17,14 @@ const guides = new Set(['manual', 'projectGuides', 'searchManual']);
 export function useStudioMenu(actions: MenuActions, theme: AppTheme, blocked: boolean, isBlocked: () => boolean) {
   const invoke = nativeShell();
   const [ready, setReady] = useState(false);
-  const latest = useRef(actions);
-  useLayoutEffect(() => {latest.current = actions;});
+  const [editor, publishEditor] = useState<EditorActions>();
+  const keys = useShortcutProfiles();
+  const handlers = {...actions};
+  if (editor) {
+    for (const id of Object.keys(editor) as (keyof EditorActions)[]) handlers[id] = editor[id]?.run;
+  }
+  const latest = useRef(handlers);
+  useLayoutEffect(() => {latest.current = handlers;});
 
   const entries: Record<string, [string, boolean]> = {};
   if (invoke) {
@@ -24,8 +33,12 @@ export function useStudioMenu(actions: MenuActions, theme: AppTheme, blocked: bo
     }
     for (const [id, label] of Object.values(layout).flat()) {
       if (!id) continue;
-      const text = id === 'appearance' && theme === 'light' ? ui('Switch to dark theme') : ui(label);
-      entries[id] = [text, !!actions[id] && (!blocked || guides.has(id))];
+      const text = id === 'appearance' && theme === 'light' ? ui('Switch to dark theme') :
+        ui(editor?.[id as keyof EditorActions]?.label ?? label);
+      const binding = id === 'sidebar' ? ['Mod+Backslash'] : id === 'agent' ? keys.agent.toggle :
+        keys.editor[id as keyof typeof keys.editor];
+      const hint = binding && menuShortcutText(binding);
+      entries[id] = [hint ? text+'  '+hint : text, !!handlers[id] && (!blocked || guides.has(id))];
     }
   }
   const signature = JSON.stringify(entries);
@@ -54,5 +67,5 @@ export function useStudioMenu(actions: MenuActions, theme: AppTheme, blocked: bo
       window.removeEventListener('mediakie:menu', receive);
     };
   }, [signature, invoke, isBlocked]);
-  return ready;
+  return {nativeMenu:ready,publishEditor:invoke?publishEditor:null};
 }

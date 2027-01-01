@@ -27,6 +27,17 @@ assert.equal(match('ArrowLeft'),'previousFrame');
 assert.equal(match('ArrowRight'),'nextFrame');
 for(const [key,opts] of [['z',{altKey:true,metaKey:true}],[' ',{isComposing:true}],[' ',{ctrlKey:true}],['S',{shiftKey:true}],['ArrowLeft',{metaKey:true,shiftKey:true}],['constructor',{}],['r',{metaKey:true}]] as const)
  assert.equal(match(key,opts),undefined);
+for(const [key,thai,action] of [['G','ฌ','aiGen'],['E','ฎ','switchMode'],['B','ฺ','toggleLibrary']] as const){
+  assert.equal(match(key,{shiftKey:true}),action);
+  assert.equal(match(thai,{shiftKey:true,code:'Key'+key}),action);
+  assert.equal(match(key,{shiftKey:true,isComposing:true}),undefined);
+}
+assert.equal(match('G',{shiftKey:true,metaKey:true}),'unlink');
+const beforeActions=readShortcuts('{"marker":["Shift+G","Shift+B"]}');
+assert.deepEqual(beforeActions.marker,['Shift+G','Shift+B']);
+assert.deepEqual(beforeActions.aiGen,[]);
+assert.deepEqual(beforeActions.toggleLibrary,[]);
+assert.deepEqual(beforeActions.switchMode,['Shift+E']);
 assert.equal(match('f'),'fullscreen');
 assert.equal(match('ด',{code:'KeyF'}),'fullscreen');
 for(const modifier of [{metaKey:true},{ctrlKey:true}]){
