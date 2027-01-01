@@ -49,14 +49,53 @@ const plan: ShootingPlan = {
   ],
 };
 
+// Source used to exercise the video-only and paired image/video routes.
+const vidAsset: ProductionAsset = {
+  id: 'vid-1',
+  kind: 'video',
+  role: 'video',
+  name: 'Action Ref.mp4',
+  url: 'https://example.com/action.mp4',
+  createdAt: '2026-12-24T00:00:00Z',
+  source: 'imported',
+  tags: ['ref'],
+  metadata: { width: 1280, height: 720, duration: 5, fps: 24 },
+};
+const motionInput: Parameters<typeof compileShootingPlan>[0] = {
+  plan: {
+    ...emptyPlan(24),
+    tracks: [
+      {
+        id: 'trk-vid',
+        label: 'Action',
+        role: 'Motion',
+        color: '#38bdf8',
+        mute: false,
+        solo: false,
+        locked: false,
+        regions: [{ id: 'reg-v1', kind: 'media', assetIds: ['vid-1'], sourceIn: 0, sourceDuration: 5, inFrame: 0, outFrame: 120, usage: 'reference' }],
+      },
+    ],
+  },
+  assets: [vidAsset],
+  sequenceId: 'seq-1',
+  ratio: '16:9',
+  resolution: '720p',
+  requestRange: [0, 120],
+  modelId: 'happywan/video-prime',
+  directionText: 'Continue action sequence',
+};
+const mixed = {...motionInput, assets:[imgAsset,vidAsset],
+  plan:{...motionInput.plan,tracks:[...plan.tracks,...motionInput.plan.tracks]}};
+
 // Verify EVERY model in SHOOTING_CAPABILITIES resolves to a real MODEL_REGISTRY entry and produces valid submit params.
 for (const cap of SHOOTING_CAPABILITIES) {
   // Skip reference attachment for First/Last-only models (maxImages === 0)
-  const testPlan = cap.maxImages === 0 ? emptyPlan(24) : plan;
+  const testPlan = cap.minVideos ? mixed.plan : cap.maxImages === 0 ? emptyPlan(24) : plan;
   const targetRes = cap.supportedResolutions?.[0] || '720p';
   const compiled = compileShootingPlan({
     plan: testPlan,
-    assets: [imgAsset],
+    assets: [imgAsset,vidAsset],
     sequenceId: 'seq-1',
     ratio: '16:9',
     resolution: targetRes,
@@ -81,7 +120,7 @@ for (const cap of SHOOTING_CAPABILITIES) {
   assert.equal(submitParams.__policy, 'manual');
   assert.equal(submitParams.__provider, 'kie');
   assert.equal(submitParams.endpoint, undefined, 'Raw endpoint must not leak into provider params');
-  assert.equal(submitParams.model, undefined, 'Raw logical model must not leak into provider params');
+  assert.equal(submitParams.model, cap.logicalId==='veo-3.1'?'veo3_lite':undefined, 'Raw logical model must not leak into provider params');
   assert.equal(submitParams.requestId, undefined, 'Bare requestId must not leak into Kie input payload (use __layerRequestId)');
 
   if (cap.logicalId === 'wan/3-0-video') {
@@ -142,42 +181,44 @@ for (const cap of SHOOTING_CAPABILITIES) {
   }
 }
 
-// Verify HappyWan Video Prime estimates credits accurately when a reference video is active
-const vidAsset: ProductionAsset = {
-  id: 'vid-1',
-  kind: 'video',
-  role: 'video',
-  name: 'Action Ref.mp4',
-  url: '/projects/p1/library/action.mp4',
-  createdAt: '2026-12-24T00:00:00Z',
-  source: 'imported',
-  tags: ['ref'],
-  metadata: { width: 1280, height: 720, duration: 5, fps: 24 },
-};
-const happyWanCompiled = compileShootingPlan({
-  plan: {
-    ...emptyPlan(24),
-    tracks: [
-      {
-        id: 'trk-vid',
-        label: 'Action',
-        role: 'Motion',
-        color: '#38bdf8',
-        mute: false,
-        solo: false,
-        locked: false,
-        regions: [{ id: 'reg-v1', kind: 'media', assetIds: ['vid-1'], sourceIn: 0, inFrame: 0, outFrame: 120, usage: 'reference' }],
-      },
-    ],
-  },
-  assets: [vidAsset],
-  sequenceId: 'seq-1',
-  ratio: '16:9',
-  resolution: '720p',
-  requestRange: [0, 120],
-  modelId: 'happywan/video-prime',
-  directionText: 'Continue action sequence',
-});
+// A model switch must not silently discard either track in a mixed shot.
+const incompatibleShot = compileShootingPlan({...mixed,modelId:'kling/4-5-preview',resolution:'1080p',firstFrameAssetId:imgAsset.id});
+assert.equal(incompatibleShot.status,'blocked');
+assert.deepEqual(incompatibleShot.manifest.filter(m=>m.status==='omitted').map(m=>m.trackLabels[0]).sort(),['Action','Hero']);
+assert.equal(incompatibleShot.issues.filter(i=>i.code==='UNSUPPORTED_REFERENCE').length,2);
+assert.equal(compileShootingPlan(mixed).manifest.filter(m=>m.status==='included').length,2);
+const skipped = compileShootingPlan({...mixed,modelId:'kling/4-5-preview',resolution:'1080p',
+  firstFrameAssetId:imgAsset.id,excludedAssetIds:[vidAsset.id],plan:{...mixed.plan,
+    tracks:mixed.plan.tracks.map(t=>({...t,mute:t.label==='Hero'}))}});
+assert.equal(skipped.issues.some(i=>i.code==='UNSUPPORTED_REFERENCE'),false);
+const happyWanCompiled = compileShootingPlan(motionInput);
+for (const cap of SHOOTING_CAPABILITIES.filter(c => c.modality === 'video')) {
+  const shot = compileShootingPlan({...(cap.minImages?mixed:motionInput), modelId: cap.logicalId, resolution: cap.defaultResolution || '720p'});
+  if (!cap.maxVideos) {
+    assert.equal(shot.status, 'blocked');
+    assert.equal(shot.manifest[0].status, 'omitted');
+    continue;
+  }
+  assert.notEqual(shot.status, 'blocked', JSON.stringify(shot.issues));
+  const model = resolveShootingRegistryModel(cap, shot.payload);
+  const params = buildShootingSubmitParams({capability:cap, payload:shot.payload, requestId:'motion-test'});
+  const settings = Object.fromEntries(Object.entries(params).filter(([k]) => !k.startsWith('__')));
+  const wire = prepareKieInput(model, {...settings, __sourceVideoMetadata:[vidAsset.metadata], prompt:shot.compiledPrompt});
+  if (cap.logicalId === 'happywan/video-prime') assert.equal(wire.reference_task_type, 'reference');
+  if (cap.logicalId === 'pixverse/v7-fusion') {
+    assert.deepEqual(wire.video_references, [{video_url:vidAsset.url,ref_name:'Video1'}]);
+  } else if (cap.logicalId.endsWith('/motion-control')) {
+    assert.deepEqual(wire.input_urls,[imgAsset.url]);
+    assert.deepEqual(wire.video_urls,[vidAsset.url]);
+  } else if (cap.mediaOnly) {
+    assert.equal(wire.video_url,vidAsset.url);
+    assert.equal(wire.image_url,imgAsset.url);
+    assert.equal(wire.prompt,undefined);
+  } else if (cap.logicalId==='happyhorse/video-edit') {
+    assert.equal(wire.video_url,vidAsset.url);
+    assert.equal(wire.audio_setting,'origin');
+  } else assert.deepEqual(wire.reference_video_urls, [vidAsset.url], cap.name);
+}
 assert.equal(happyWanCompiled.costEstimate.unknown, false, 'HappyWan Video Prime with ref video must compute known credits');
 assert.ok((happyWanCompiled.costEstimate.credits ?? 0) > 0);
 

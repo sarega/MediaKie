@@ -48,6 +48,7 @@ export function installDesktopSession(app: Express, port: number) {
   return (server: Server) => {
     process.stdin.once('end', async () => {
       access.stop();
+      app.locals.stopCamera?.();
       const deadline = setTimeout(() => process.exit(1), 3500);
       const drained = new Promise<void>((resolve) => server.close(() => resolve()));
       try {

@@ -11,10 +11,22 @@ type Props={
   logs:GenerationLog[];
   takes?:ShootingTakeStore;
   saved:Set<string>;
+  highlight?:string;
   extract?:(text:string)=>void;
 };
 
-export function AssetPromptDetails({asset,logs,takes,saved,extract}:Props){
+function markedPrompt(text:string,query:string){
+  const words=[...new Set(query.trim().split(/\s+/u).filter(Boolean))].slice(0,24);
+  if(!words.length)return null;
+  const pattern=words.map(w=>w.replace(/[.*+?^$(){}|[\]\\]/g,'\\$&')).join('|');
+  const chunks=text.split(new RegExp('('+pattern+')','igu'));
+  if(chunks.length<2)return null;
+  return <div className="studio-scroll max-h-48 select-text overflow-auto whitespace-pre-wrap break-words rounded-lg bg-neutral-950 p-2 leading-relaxed">
+    {chunks.map((v,i)=>i%2?<mark key={i} className="bg-amber-200 text-black">{v}</mark>:v)}
+  </div>;
+}
+
+export function AssetPromptDetails({asset,logs,takes,saved,extract,highlight}:Props){
   const [notice,setNotice]=useState('');
   const rows=assetPrompts(asset,logs,takes);
   if(!rows.length)return asset.source==='generated'
@@ -22,8 +34,8 @@ export function AssetPromptDetails({asset,logs,takes,saved,extract}:Props){
   return <section aria-label={ui('Generation prompts')} className="space-y-2 border-t border-neutral-800 pt-2 text-xs">
     {rows.map(({label,text})=><div key={label} className="space-y-1.5">
       <h4 className="font-semibold text-violet-200">{ui(label)}</h4>
-      <textarea readOnly aria-label={ui(label)} value={text} rows={5}
-        className="studio-scroll block w-full resize-y select-text rounded-lg border border-neutral-700 bg-neutral-950 p-2 leading-relaxed text-neutral-200"/>
+      {(highlight&&markedPrompt(text,highlight))||<textarea readOnly aria-label={ui(label)} value={text} rows={5}
+        className="studio-scroll block w-full resize-y select-text rounded-lg border border-neutral-700 bg-neutral-950 p-2 leading-relaxed text-neutral-200"/>}
       <div className="flex flex-wrap gap-1">
         <button type="button" className="min-h-8 rounded-md bg-neutral-800 px-2 hover:bg-neutral-700"
           onClick={async()=>{try{await navigator.clipboard.writeText(text);setNotice(ui('Copied.'))}

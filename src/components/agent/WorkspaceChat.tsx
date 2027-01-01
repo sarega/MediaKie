@@ -30,7 +30,7 @@ const objectTitle=(kind:string)=>ui(kit.find(p=>p.kind===kind)?.name??({
 const placeholder=(area:AgentSnapshot['area'])=>{
   if(area==='Camera Lab')return ui('Try “50 mm” or “lock on the left”');
   if(area==='Editing'||area==='Shooting')return ui('Try “next frame” or “fit timeline”');
-  if(area==='Library')return ui('Try “search forest”');
+  if(area==='Library')return ui('Try “find images prompt:moon” or “copy selected to Film B”');
   return ui('Try “open Camera Lab”');
 };
 

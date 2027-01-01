@@ -1,3 +1,5 @@
+import {videoField,videoRoutes,type VideoTask} from './shootingVideoRoutes';
+import {isPerformanceSource,isKlingMotion} from './performanceVideo';
 import {generationRatioChoice} from './generationRatio';
 import {boardCapability,boardInputs,boardModels,type BoardSettings} from './shootingImages';
 // B1: Shooting Mode Provider Capability Matrix & Golden Payload Verifier.
@@ -20,6 +22,13 @@ export interface ShootingModelCapability {
   maxImages: number;
   maxVideos: number;
   maxAudio: number;
+  videoTask?: VideoTask;
+  minImages?: number;
+  minVideos?: number;
+  durationPolicy?: 'requested'|'source'|'auto';
+  mediaOnly?: boolean;
+  maxVideoBytes?: number;
+  maxAudioBytes?: number;
   maxImageBytes?: number;
   minClipSec?: number;
   maxClipSec?: number;
@@ -36,13 +45,11 @@ export interface ShootingModelCapability {
   supportedResolutions?: readonly string[];
   defaultResolution?: string;
   maxPromptChars: number;
-  creditsPerOutputSec?: number;
-  creditsPerInputVideoSec?: number;
   fixedCredits?: number;
   nativeFields: readonly string[];
 }
 
-export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
+export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = videoRoutes([
   {
     logicalId: 'happywan/video-prime',
     registryModelId: 'happywan/video-prime',
@@ -50,8 +57,9 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     name: 'HappyWan Video Prime',
     endpoint: 'market/happywan/video-prime',
     modality: 'video',
-    schemaRevision: '2026-12-20',
+    schemaRevision: '2027-01-01',
     schemaStatus: 'verified',
+    maxVideoBytes: 100e6, maxImageBytes:30e6, maxAudioBytes:15e6,
     maxImages: 50,
     maxVideos: 10,
     maxAudio: 10,
@@ -67,9 +75,7 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     durationRange: { min: 2, max: 45 },
     supportedResolutions: ['480P', '720P', '1080P', '4K'],
     defaultResolution: '720P',
-    maxPromptChars: 4000,
-    creditsPerOutputSec: 4,
-    creditsPerInputVideoSec: 1,
+    maxPromptChars: 20000,
     nativeFields: ['aspect_ratio', 'duration', 'resolution'],
   },
   {
@@ -79,8 +85,9 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     name: 'Wan 3.0 Video',
     endpoint: 'market/wan/3-0-video',
     modality: 'video',
-    schemaRevision: '2026-12-20',
+    schemaRevision: '2027-01-01',
     schemaStatus: 'verified',
+    maxVideoBytes: 100e6, maxAudioBytes:15e6,
     maxImages: 10,
     maxVideos: 5,
     maxAudio: 5,
@@ -97,8 +104,6 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     supportedResolutions: ['480p', '720p', '1080p'],
     defaultResolution: '720p',
     maxPromptChars: 20000,
-    creditsPerOutputSec: 3,
-    creditsPerInputVideoSec: 0.5,
     nativeFields: ['aspect_ratio', 'duration', 'resolution'],
   },
   {
@@ -132,7 +137,7 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     endpoint: 'market/bytedance/seedance-2-6-flash',
     modality: 'video',
     schemaRevision: '2026-12-24',
-    schemaStatus: 'verified',
+    schemaStatus: 'mock-verified',
     maxImages: 9,
     maxVideos: 3,
     maxAudio: 3,
@@ -148,8 +153,6 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     supportedResolutions: ['720p', '1080p'],
     defaultResolution: '720p',
     maxPromptChars: 3000,
-    creditsPerOutputSec: 27.5,
-    creditsPerInputVideoSec: 16.5,
     nativeFields: ['aspect_ratio', 'duration', 'resolution'],
   },
   {
@@ -160,7 +163,7 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     endpoint: 'market/bytedance/seedance-2-6',
     modality: 'video',
     schemaRevision: '2026-12-24',
-    schemaStatus: 'verified',
+    schemaStatus: 'mock-verified',
     maxImages: 9,
     maxVideos: 3,
     maxAudio: 3,
@@ -176,8 +179,6 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     supportedResolutions: ['720p', '1080p', '4k'],
     defaultResolution: '720p',
     maxPromptChars: 3000,
-    creditsPerOutputSec: 66.5,
-    creditsPerInputVideoSec: 40.5,
     nativeFields: ['aspect_ratio', 'duration', 'resolution'],
   },
   {
@@ -188,7 +189,7 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     endpoint: 'market/bytedance/seedance-2-fast',
     modality: 'video',
     schemaRevision: '2026-12-24',
-    schemaStatus: 'verified',
+    schemaStatus: 'mock-verified',
     maxImages: 9,
     maxVideos: 3,
     maxAudio: 3,
@@ -204,8 +205,6 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     supportedResolutions: ['480p', '720p'],
     defaultResolution: '480p',
     maxPromptChars: 3000,
-    creditsPerOutputSec: 11.7,
-    creditsPerInputVideoSec: 6.8,
     nativeFields: ['aspect_ratio', 'duration', 'resolution'],
   },
   {
@@ -232,7 +231,6 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     supportedResolutions: ['480p', '720p', '1080p'],
     defaultResolution: '480p',
     maxPromptChars: 3000,
-    creditsPerOutputSec: 3.5,
     nativeFields: ['aspect_ratio', 'duration', 'resolution'],
   },
   {
@@ -255,16 +253,16 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     firstLastMutuallyExclusiveWithRefs: false,
     tagPrefix: '@',
     tagNames: { image: 'Image', video: 'Video', audio: 'Audio' },
-    supportedDurations: [5, 8],
+    durationRange: {min:3,max:60},
+    maxVideoBytes:50e6, maxAudioBytes:15e6, maxImageBytes:10e6,
     supportedResolutions: ['480p', '720p', '1080p', '2k'],
     defaultResolution: '720p',
-    maxPromptChars: 2500,
-    creditsPerOutputSec: 3,
-    creditsPerInputVideoSec: 1,
+    maxPromptChars: 20000,
     nativeFields: ['aspect_ratio', 'duration', 'quality'],
   },
   {
     logicalId: 'kling/4-5-preview',
+    videoTask:'frames',
     registryModelId: 'kling-4.5-preview/image-to-video',
     provider: 'Kie',
     name: 'Kling 4.5 Preview (First/Last Frame)',
@@ -283,10 +281,9 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = [
     supportedResolutions: ['480p', '1080p'],
     defaultResolution: '480p',
     maxPromptChars: 2500,
-    creditsPerOutputSec: 2.5,
     nativeFields: ['aspect_ratio', 'duration'],
   },
-] as const;
+]);
 
 export function getShootingCapability(logicalId: string): ShootingModelCapability | undefined {
   const legacy=SHOOTING_CAPABILITIES.find(c=>c.logicalId===logicalId);
@@ -340,6 +337,12 @@ export function buildVerifiedShootingPayload(params: {
   if (capability.modality === 'video' && durationSec !== undefined) {
     body.duration = durationSec;
   }
+  if (capability.durationPolicy==='auto')body.duration=-1;
+  if (capability.durationPolicy==='source')delete body.duration;
+  if (capability.registryModelId.startsWith('happywan/') && capability.minVideos) {
+    body.reference_task_type=capability.videoTask;
+    body.aspect_ratio='adaptive';
+  }
   if (capability.modality === 'image') {
     body.workflow = images.length > 0 ? 'image-to-image' : 'text-to-image';
     if (images.length > 0) body.image_input = images.map((s) => s.url);
@@ -364,6 +367,8 @@ export function buildVerifiedShootingPayload(params: {
   for (const s of slots) {
     if (!emittedUrls.includes(s.url)) mismatches.push(`Missing slot ${s.slotId} (${s.kind}/${s.roleSlot}) in payload`);
   }
+  if (images.length < (capability.minImages??0)) mismatches.push('Missing subject image');
+  if (videos.length < (capability.minVideos??0)) mismatches.push('Missing source video');
   if (images.length > capability.maxImages) mismatches.push(`Image count ${images.length} exceeds limit ${capability.maxImages}`);
   if (videos.length > capability.maxVideos) mismatches.push(`Video count ${videos.length} exceeds limit ${capability.maxVideos}`);
   if (audios.length > capability.maxAudio) mismatches.push(`Audio count ${audios.length} exceeds limit ${capability.maxAudio}`);
@@ -383,6 +388,10 @@ export function resolveShootingRegistryModel(
     const exact=MODEL_REGISTRY.find(m=>m.logicalId===capability.logicalId);
     if(!exact)throw Error('Image model unavailable.');
     return exact;
+  }
+  if(capability.registryModelId==='veo-3.1'){
+    const category=payload?.first_frame_url||(payload?.reference_image_urls as string[])?.length?'image-to-video':'text-to-video';
+    return MODEL_REGISTRY.find(m=>m.id==='veo-3.1'&&m.category===category)!;
   }
   const wantsImageToImage = Boolean(
     payload &&
@@ -475,54 +484,50 @@ export function buildShootingSubmitParams(params: {
     }
   }
 
-  // Reference & Frame media inputs (only attach keys declared on the target model)
-  const hasRefImages = Array.isArray(payload.reference_image_urls) && payload.reference_image_urls.length > 0;
-  const hasRefVideos = Array.isArray(payload.reference_video_urls) && payload.reference_video_urls.length > 0;
-  const hasRefAudios = Array.isArray(payload.reference_audio_urls) && payload.reference_audio_urls.length > 0;
-
-  if (typeof payload.first_frame_url === 'string' && payload.first_frame_url && (paramByKey.has('first_frame_url') || regModel.imageInputKey === 'first_frame_url')) {
-    out.first_frame_url = payload.first_frame_url;
-  }
-  if (typeof payload.last_frame_url === 'string' && payload.last_frame_url && paramByKey.has('last_frame_url')) {
-    out.last_frame_url = payload.last_frame_url;
-  }
-  if (hasRefImages) {
-    if (paramByKey.has('reference_image_urls') || regModel.imageInputKey === 'reference_image_urls') {
-      out.reference_image_urls = payload.reference_image_urls;
-    } else if (paramByKey.has('image_urls') || regModel.imageInputKey === 'image_urls') {
-      out.image_urls = payload.reference_image_urls;
-    } else if (paramByKey.has('image_input') || regModel.imageInputKey === 'image_input') {
-      out.image_input = payload.reference_image_urls;
-    }
-  }
-  if (hasRefVideos && (paramByKey.has('reference_video_urls') || regModel.videoInputKey === 'reference_video_urls')) {
-    out.reference_video_urls = payload.reference_video_urls;
-  }
-  if (hasRefAudios && paramByKey.has('reference_audio_urls')) {
-    out.reference_audio_urls = payload.reference_audio_urls;
-  }
+  const hasReferences = ['image','video','audio'].some(kind=>
+    (payload['reference_'+kind+'_urls'] as string[])?.length);
+  let workflow:string|undefined;
   if(capability.modality==='image'){
     Object.assign(out,boardInputs(regModel,(payload.image_input as string[])??[],payload.boardSettings as BoardSettings));
-  }
-
-  // The model registry can differ from the compiler schema. Fail before
-  // queueing if a model mapping would discard a selected input.
-  const hasReferences = hasRefImages || hasRefVideos || hasRefAudios;
-  if (capability.modality==='video') {
+    workflow=regModel.category;
+  }else{
     if ((payload.first_frame_url || payload.last_frame_url) && hasReferences)
       throw Error('Use either Reference or Start + End.');
     if (payload.last_frame_url && !payload.first_frame_url) throw Error('Select a first frame.');
-    for (const key of ['first_frame_url','last_frame_url','reference_image_urls','reference_video_urls','reference_audio_urls']) {
-      const expected = payload[key];
-      if (Array.isArray(expected) ? expected.length>0 : !!expected) {
-        if (out[key] !== expected) throw Error(`${capability.name} cannot send ${key}.`);
-      } else delete out[key];
+    if ((payload.first_frame_url||payload.last_frame_url)&&!capability.supportsFirstLast)
+      throw Error('This model does not support start and end frames.');
+    for (const kind of ['first','last','image','video','audio'] as const) {
+      const frame=kind==='first'||kind==='last';
+      const raw=payload[frame?kind+'_frame_url':'reference_'+kind+'_urls'];
+      const values=frame?(raw?[raw]:[]):(raw??[]);
+      const max=kind==='image'?capability.maxImages:kind==='video'?capability.maxVideos:kind==='audio'?capability.maxAudio:1;
+      const min=kind==='image'?capability.minImages:kind==='video'?capability.minVideos:0;
+      const {key,single}=videoField(capability,kind);
+      if (!Array.isArray(values)||values.length>max||values.length<(min??0)||values.some(v=>typeof v!=='string'||!v))
+        throw Error(capability.name+' · Check '+key);
+      if (!values.length){delete out[key];continue;}
+      if (!paramByKey.has(key)&&regModel.imageInputKey!==key&&regModel.videoInputKey!==key)
+        throw Error(capability.name+' cannot send '+key+'.');
+      out[key]=single?values[0]:values;
     }
-  }
-
-  // HappyWan requires explicit reference_task_type when using references
-  if (paramByKey.has('reference_task_type') && (hasRefImages || hasRefVideos || hasRefAudios)) {
-    out.reference_task_type = 'reference';
+    workflow=hasReferences?'reference':payload.last_frame_url?'frames':payload.first_frame_url?'image-to-video':'text-to-video';
+    if (paramByKey.has('reference_task_type') && hasReferences) {
+      out.reference_task_type=capability.videoTask??'reference';
+      if (capability.videoTask==='edit'||capability.videoTask==='extend'){
+        out.aspect_ratio='adaptive';
+        workflow=capability.videoTask==='edit'?'video-to-video':'extend';
+        if(capability.videoTask==='edit')out.duration=-1;
+      }
+    }
+    if(regModel.id==='veo-3.1'){
+      out.generationType=hasReferences?'REFERENCE_2_VIDEO':payload.first_frame_url?'FIRST_AND_LAST_FRAMES_2_VIDEO':'TEXT_2_VIDEO';
+      if(hasReferences)out.duration='8';
+    }
+    if(isPerformanceSource(regModel.id)){
+      workflow='video-to-video';
+      if(isKlingMotion(regModel.id))out.mode=matchOption('mode',payload.resolution)??out.mode;
+      if(regModel.id==='happyhorse/video-edit')out.audio_setting='origin';
+    }
   }
 
   const finalOut = applyNoMusicNegativePrompt(out, regModel, noMusic);
@@ -532,11 +537,8 @@ export function buildShootingSubmitParams(params: {
     __studioModel: regModel.logicalId,
     __policy: 'manual',
     __provider: regModel.mappings[0].provider,
-    ...(capability.modality==='image' ? {__workflow:regModel.category} :
-      hasReferences || capability.logicalId==='wan/3-0-video' ? {
-        __workflow: hasReferences ? 'reference' :
-          out.last_frame_url ? 'frames' : out.first_frame_url ? 'image-to-video' : 'text-to-video',
-      } : {}),
+    __workflow:workflow,
+    ...((payload.reference_video_urls as string[])?.length ? {__sourceType:'video'} : {}),
   };
 }
 

@@ -9,6 +9,19 @@ import { join, resolve } from 'node:path';
 
 const exec = promisify(execFile);
 const mac = process.platform === 'darwin';
+const hybridPreview = mac && process.argv.includes('--hybrid-preview');
+const previewBuild = hybridPreview || (mac && process.argv.includes('--media-pool'));
+const identity = previewBuild
+  ? JSON.parse(await readFile(new URL(hybridPreview?'./hybrid-preview.json':'./media-pool-preview.json', import.meta.url), 'utf8'))
+  : { productName: 'Kai Media Studio', identifier: 'studio.mediakie.desktop' };
+if (previewBuild) {
+  assert.notEqual(identity.productName, 'Kai Media Studio');
+  assert.notEqual(identity.identifier, 'studio.mediakie.desktop');
+  // Keep Studio, LAN Sharing and Camera Link available while the preview is open.
+  const preview = new URL(identity.build.frontendDist);
+  assert.equal(preview.href, hybridPreview?'http://127.0.0.1:48447/':'http://127.0.0.1:48437/');
+  assert.ok(![48361, 48362, 48367].includes(Number(preview.port)), 'Preview port conflicts with a Studio service');
+}
 if (!mac && process.platform !== 'win32') throw Error('Verify on macOS or Windows');
 const base = await mkdtemp(join(mac ? '/private/tmp' : tmpdir(), 'Kai Media Studio package '));
 const bundle = join(base, 'Kai Media Studio.app');
@@ -17,19 +30,19 @@ const env = { ...process.env, PATH: mac ? '/usr/bin:/bin' : join(process.env.Sys
 const run = (...args) => exec(binary, ['--smoke-test', ...args], { cwd: base, env, timeout: 90000, windowsHide: true });
 try {
   if (mac) {
-    await cp(resolve('src-tauri/target/release/bundle/macos/Kai Media Studio.app'), bundle, {
+    await cp(resolve('src-tauri/target/release/bundle/macos', identity.productName + '.app'), bundle, {
       recursive: true,
       verbatimSymlinks: true,
     });
     await exec('codesign', ['--verify', '--deep', '--strict', bundle]);
     const plist = join(bundle, 'Contents/Info.plist');
     const field = async (name) => (await exec('plutil', ['-extract', name, 'raw', plist])).stdout.trim();
-    assert.equal(await field('CFBundleDisplayName'), 'Kai Media Studio');
-    assert.equal(await field('CFBundleIdentifier'), 'studio.mediakie.desktop');
+    assert.equal(await field('CFBundleDisplayName'), identity.productName);
+    assert.equal(await field('CFBundleIdentifier'), identity.identifier);
     const { version } = JSON.parse(await readFile('package.json', 'utf8'));
     assert.equal(await field('CFBundleShortVersionString'), version, 'App version differs from package.json');
     assert.equal(await field('CFBundleVersion'), version, 'Mac build number differs from package.json');
-    for(const key of ['NSMicrophoneUsageDescription','NSSpeechRecognitionUsageDescription','NSLocalNetworkUsageDescription'])
+    for(const key of ['NSCameraUsageDescription','NSMicrophoneUsageDescription','NSSpeechRecognitionUsageDescription','NSLocalNetworkUsageDescription'])
       assert.ok((await field(key)).length>15,'Missing '+key);
     const icon = await field('CFBundleIconFile');
     const packaged = await readFile(join(bundle, 'Contents/Resources', icon));
@@ -37,7 +50,11 @@ try {
     const profile = await mkdtemp(join(tmpdir(),'mk-ui-window-'));
     try {
       const args = ['--smoke-home', profile, '--smoke-window'];
-      await run(...args, '--smoke-resize');
+      const first = await run(...args, '--smoke-resize', ...(previewBuild ? ['--smoke-app-origin'] : []));
+      if (previewBuild) {
+        assert.equal(first.stdout.match(/STUDIO PORT (\d+)/)?.[1], new URL(identity.build.frontendDist).port);
+        console.log('Verified the packaged preview origin while using an isolated workspace.');
+      }
       const saved = JSON.parse(await readFile(join(profile,'window-size.json'),'utf8'));
       assert.deepEqual(saved, {width:1076,height:681,maximized:false});
       const reopened = await run(...args);

@@ -1,3 +1,5 @@
+import {mapFiles} from './pool-io';
+import {portableAssetFields} from '../src/models/mediaBins';
 import {sortAssets} from '../src/models/librarySort';
 import {constants,createReadStream} from 'node:fs';
 import fs from 'node:fs/promises';
@@ -6,7 +8,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import type {ProductionAsset,SharedAsset} from '../src/models/assets';
 
 const conflict=(message:string)=>Object.assign(new Error(message),{status:409});
-async function digest(file:string){
+export async function digest(file:string){
   const hash=createHash('sha256');
   for await(const chunk of createReadStream(file))hash.update(chunk);
   return hash.digest('hex');
@@ -72,14 +74,20 @@ export function createSharedLibrary(dir:string,resolve:(url:string,projectId:str
     return false;
   };
   const synchronized=new Map<string,string>();
+  const indexed=new Map<string,Map<string,string>>();
   const sync=async(projectId:string,assets:ProductionAsset[])=>{
     const fingerprint=createHash('sha256').update(JSON.stringify(assets)).digest('hex');
     if(synchronized.get(projectId)===fingerprint)return;
     await ensure();
     let complete=true;
-    for(const asset of assets) {
-      if(asset.globalAssetId)continue; // already a link to the master
+    const previousIndex=indexed.get(projectId);
+    const nextIndex=new Map<string,string>();
+    await mapFiles(assets,async asset=>{
+      if(asset.globalAssetId)return;
       const id=sharedId(projectId,asset);
+      const signature=createHash('sha256').update(JSON.stringify(portableAssetFields(asset))).digest('hex');
+      nextIndex.set(id,signature);
+      if(previousIndex?.get(id)===signature)return;
       await lock(id,async()=>{
       if(await fs.stat(fileFor(id)+'.removed').catch(()=>null))return;
       const previous=await read(id);
@@ -94,12 +102,13 @@ export function createSharedLibrary(dir:string,resolve:(url:string,projectId:str
           url='/shared-library/'+filename;available=true;
         }
       }
-      if(!available)complete=false;
-      const {sequenceManifestUrl,...fields}=asset;
+      if(!available){complete=false;nextIndex.delete(id);}
+      const {sequenceManifestUrl,...fields}=portableAssetFields(asset);
       const next:SharedAsset={...fields,id,globalAssetId:id,originAssetId:asset.id,originProjectId:projectId,originProjectName:projectId,url,available,...(previous?.catalogOverride?{catalogOverride:true,name:previous.name,role:previous.role,tags:previous.tags}:{})};
       if(JSON.stringify(previous)!==JSON.stringify(next))await write(next);
       });
-    }
+    },6);
+    indexed.set(projectId,nextIndex);
     if(complete)synchronized.set(projectId,fingerprint);else synchronized.delete(projectId);
   };
   // Earlier releases allowed "Shared Library only" deletion while a project
@@ -113,7 +122,7 @@ export function createSharedLibrary(dir:string,resolve:(url:string,projectId:str
       const previous=await read(id);
       const filename=id+ext;
       const target=path.join(mediaDir,filename);
-      const {sequenceManifestUrl,...fields}=asset;
+      const {sequenceManifestUrl,...fields}=portableAssetFields(asset);
       const restored:SharedAsset={
         ...fields,originProjectId:projectId,originProjectName:projectId,originAssetId:asset.id,
         ...previous,id,globalAssetId:id,url:'/shared-library/'+filename,available:true,
@@ -133,13 +142,13 @@ export function createSharedLibrary(dir:string,resolve:(url:string,projectId:str
   const list=async()=>{
     await ensure();
     const names=(await fs.readdir(indexDir)).filter(name=>/^shared_[a-f0-9]{64}\.json$/.test(name));
-    const assets=await Promise.all(names.map(name=>read(name.slice(0,-5))));
+    const assets=await mapFiles(names,name=>read(name.slice(0,-5)));
     const entries=assets.filter((asset):asset is SharedAsset=>!!asset);
-    return sortAssets(await Promise.all(entries.map(async asset=>{
+    return sortAssets(await mapFiles(entries,async asset=>{
       const file=localPath(asset);
       if(file&&!(await fs.lstat(file).catch(()=>null))?.isFile())return {...asset,available:false};
       return asset;
-    })));
+    }));
   };
   const update=async(id:string,patch:Pick<SharedAsset,'name'|'role'|'tags'>)=>lock(id,async()=>{
     const asset=await read(id);if(!asset)return null;

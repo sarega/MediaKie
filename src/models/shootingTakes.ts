@@ -24,6 +24,7 @@ export type TakeJobStatus =
   | 'unknown';
 
 export interface TakeSnapshot {
+  hybrid?:import('./hybridData').HybridTicket;
   guideDeliveryId?: string;
   shotId?:string;
   placement?:string;
@@ -63,6 +64,7 @@ export interface TakeJobRecord {
   outputAssetIds: string[];
   insertedClipIds: string[];
   actualCredits?: number;
+  durationMs?: number;
   errorCode?: string;
   errorMessage?: string;
   updatedAt: string;
@@ -144,7 +146,7 @@ export function createTakeFromPlan(params: {
 export function transitionTakeJob(
   job: TakeJobRecord,
   nextStatus: TakeJobStatus,
-  patch: Partial<Pick<TakeJobRecord, 'outputAssetIds' | 'insertedClipIds' | 'actualCredits' | 'outputFps' | 'outputFrames' | 'errorCode' | 'errorMessage'>> = {},
+  patch: Partial<Pick<TakeJobRecord, 'outputAssetIds' | 'insertedClipIds' | 'actualCredits' | 'durationMs' | 'outputFps' | 'outputFrames' | 'errorCode' | 'errorMessage'>> = {},
 ): TakeJobRecord {
   // Never re-insert an already-inserted take on duplicate/delayed poll responses.
   if (job.status === 'inserted' || (job.status === 'ready' && nextStatus !== 'inserted' && nextStatus !== 'ready')) {
@@ -210,24 +212,32 @@ export function reconcileTakeJobs(
     }
     if (job.status === 'ready' && match.status!=='success')return job;
     if (match.status === 'failed') {
-      return transitionTakeJob(job, 'failed', { errorMessage: String(match.error || 'Generation failed').replace(/https?:\/\/\S+/g,'[URL]') });
+      return transitionTakeJob(job, 'failed', {
+        ...(Number.isFinite(match.finalCost?.credits)?{actualCredits:match.finalCost.credits}:{}),
+        ...(Number.isFinite(log?.durationMs)&&log.durationMs>=0?{durationMs:log.durationMs}:{}),
+        errorMessage: String(match.error || 'Generation failed').replace(/https?:\/\/\S+/g,'[URL]') });
     }
     if (match.status === 'generating') {
       return job.status === 'pending' ? job : transitionTakeJob(job, 'pending',{errorMessage:undefined});
     }
     if (match.status === 'success') {
-      const credits = typeof match.finalCost?.credits === 'number' ? match.finalCost.credits : undefined;
+      // An asset-only reconciliation (trimmed log or stale poll) cannot
+      // invalidate a previously reported bill or measured job duration.
+      const credits = Number.isFinite(match.finalCost?.credits) ? match.finalCost.credits : job.actualCredits;
+      const durationMs = Number.isFinite(log?.durationMs)&&log.durationMs>=0?log.durationMs:job.durationMs;
       // An imported reference or another take can share the same URL.
       // Wait for this request's own generated Library record.
       const matchedAsset = byLog.get(match.id) ?? result;
       const nextOutputIds = matchedAsset ? [matchedAsset.id] : job.outputAssetIds;
-      const outputFps=matchedAsset?.metadata?.fps;
-      const outputFrames=outputFps&&matchedAsset?.metadata?.duration?Math.round(outputFps*matchedAsset.metadata.duration):undefined;
-      if (job.status === 'ready' && job.outputAssetIds[0] === nextOutputIds[0] && job.outputFps===outputFps && job.outputFrames===outputFrames && job.actualCredits===credits) {
+      const same=job.outputAssetIds[0]===nextOutputIds[0];
+      const outputFps=matchedAsset?.metadata?.fps??(same?job.outputFps:undefined);
+      const outputFrames=outputFps&&matchedAsset?.metadata?.duration?Math.round(outputFps*matchedAsset.metadata.duration):same?job.outputFrames:undefined;
+      if (job.status === 'ready' && same && job.outputFps===outputFps && job.outputFrames===outputFrames &&
+          job.actualCredits===credits && job.durationMs===durationMs) {
         return job;
       }
       return transitionTakeJob(job, 'ready', {
-        errorMessage:undefined,actualCredits: credits,outputFps,outputFrames,
+        errorMessage:undefined,actualCredits: credits,durationMs,outputFps,outputFrames,
         ...(matchedAsset && job.outputAssetIds[0]!==matchedAsset.id ? {binAdded:false} : {}),
         outputAssetIds: nextOutputIds,
       });

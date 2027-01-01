@@ -4,10 +4,12 @@ import type {AgentArea,Destination} from '../models/agentActions';
 import {ui} from '../i18n';
 import {notifyLibraryChanged,useLibraryRevision} from '../lib/libraryEvents';
 import {placeGapResult,type GapTarget} from '../models/gapPlacement';
-import {storyPlayback} from '../models/storyHierarchy';
+import {getSequenceById,storyPlayback,updateSequenceById} from '../models/storyHierarchy';
+import {cameraInBin,type CameraWork} from '../models/cameraTake';
+import {emptyHybrid} from '../models/hybridData';
 import {TakeContext,type TakeProject} from './TakeProject';
 import {loadShootingTakeStore,reconcileTakeJobs} from '../models/shootingTakes';
-import {deliverTakes,missingTakeMedia} from '../models/takeDelivery';
+import {applySequenceEdit,deliverTakes,missingTakeMedia} from '../models/takeDelivery';
 import {compSequence,migrateTakes} from '../models/takeStack';
 import {workspaceDialog} from '../ui/workspaceDialog';
 import {createLocalId} from '../lib/localId';
@@ -329,7 +331,7 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
     let next: ProductionLibrary;
     const checkBase=(snapshot:ProductionLibrary)=>{
       const base=sceneBase.current;
-      const protectedEdit=(s?:StudioData|null)=>s&&(s.storyboard||s.development||s.workshop||s.story||s.sequence?.session||
+      const protectedEdit=(s?:StudioData|null)=>s&&(s.hybrid||s.storyboard||s.development||s.workshop||s.story||s.sequence?.session||
         s.sequence?.explainer||s.sequence?.overlays?.some(o=>o.motionSource)||
         s.savedSequences?.some(item=>item.sequence.explainer||item.sequence.overlays?.some(o=>o.motionSource)));
       if(base&&snapshot.revision>base.revision&&[studio,base.studio,snapshot.studio].some(protectedEdit)
@@ -701,6 +703,63 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
   const flushSaveBeforeLibraryEdit=async()=>{
     if(!dirtyRef.current)return data??undefined;
     return await save();
+  };
+  const editHybrid=async(fn:(s:StudioData)=>StudioData)=>{
+    if(!alive.current||sequenceIdentity(latestStudio.current).id!==activeSequenceId)throw Error('Project closed before submission.');
+    change(fn);
+    await save();
+    if(!alive.current)throw Error('Project closed before submission.');
+  };
+  // Serialize ingest with autosave. Only the new bin membership belongs
+  // on the live draft. A take never replaces pending edits or moves a cut.
+  const receiveCameraTake=(action:CameraWork)=>{
+    const result=saveQueue.current.then(async()=>{
+      if(!alive.current)throw Error('Project closed before submission.');
+      if(dirtyRef.current||!sceneBase.current?.studio)await persist(latestStudio.current);
+      if(action.kind==='prepare')return;
+      const before=sceneBase.current;
+      let next:ProductionLibrary;
+      if(action.kind==='refresh')next=await request('/production');
+      else{
+        const upload=action.kind==='receive';
+        const response=await fetch(base+'/camera-takes'+(upload?'':'/timing'),{method:'POST',headers:{
+          'X-MediaKie-Camera':'1',...(upload?{'X-Camera-Slate':encodeURIComponent(JSON.stringify(action.slate)),
+            'X-File-Name':encodeURIComponent(action.name||''),'Content-Type':action.blob.type.split(';')[0]||'video/mp4'}:
+            {'Content-Type':'application/json'}),
+        },body:upload?action.blob:JSON.stringify(action)});
+        const output=await response.json();
+        if(!response.ok)throw Error(output.error||'Could not save the take. Check available disk space and try again.');
+        next=output;
+      }
+      const id=action.kind==='receive'?action.slate.id:action.id;
+      const asset=next.assets.find(a=>a.cameraTake?.id===id);
+      if(!asset)throw Error('The take is not available in the Library.');
+      const slate=asset.cameraTake;
+      if(alive.current){
+        ++loadCounter.current;
+        const withTake=(s:StudioData)=>{
+          const scene=getSequenceById(s,slate.sequenceId);
+          if(!scene)return s;
+          const q=cameraInBin(scene.sequence,asset.id);
+          return q===scene.sequence?s:updateSequenceById(s,slate.sequenceId,q);
+        };
+        const live=latestStudio.current;
+        let updated=withTake(live);
+        if((sceneBase.current?.revision??0)<=next.revision){
+          // The recording belongs to the sequence at REC. Another editor
+          // may have saved a different active cut while we encoded the take.
+          const changed=before?.studio&&JSON.stringify(withTake(before.studio))!==JSON.stringify(next.studio);
+          if(changed&&!dirtyRef.current)updated=shootingBoards(next.studio);
+          if(!changed||!dirtyRef.current)sceneBase.current={revision:next.revision,studio:next.studio};
+        }
+        if(updated!==live){latestStudio.current=updated;setStudio(updated);}
+        setData(prev=>prev&&prev.revision>next.revision?prev:next);
+        notifyLibraryChanged(projectId,{localProjectUpdated:true});
+      }
+      return asset;
+    });
+    saveQueue.current=result.then(()=>{},()=>{});
+    return result;
   };
   // Motion publishes the overlay and the media in the same project revision.
   // Let SequenceEditor's normal external-change history add exactly one Undo.
@@ -1522,8 +1581,12 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
         publish={explainerSaved}/>
     </React.Suspense>}
     {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><TakeContext.Provider value={{store:takeStore,update:updateTakes,refresh:refreshTakes}}><SequenceEditor onProduction={showProduction} onWorkshop={showDraft} onOpenShortcuts={onOpenShortcuts} generateForGap={generateForGap} startShooting={agentTarget==='goShooting'||(agentTarget!=='goEditing'&&startShooting)} editorActive={active&&!editorDraft&&!explainerOpen} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy&&!editorDraft&&!explainerOpen} externalSelection={externalSelection} exporting={exportJob?.status==='rendering'} projectId={projectId} sequenceId={activeSequence.id} revision={data.revision} assets={assets} sequence={studio.sequence} studio={studio} onChangeStudio={changeStory} storyTarget={storyTarget?.project===projectId&&storyTarget.id===activeSequenceId?storyTarget:undefined} consumeStoryTarget={()=>setStoryTarget(null)} logs={logs} onGenerate={onGenerate}
-      onChange={sequence=>change(prev=>sequenceIdentity(prev).id===activeSequence.id?{...prev,sequence}:prev)}
+      onChange={sequence=>change(prev=>sequenceIdentity(prev).id===activeSequence.id
+        ? {...prev,sequence:applySequenceEdit(studio.sequence,prev.sequence,sequence)} : prev)}
       onAssetsChanged={onSharedAttached}
+      onCameraTake={receiveCameraTake}
+      hybridHost={{editStudio:editHybrid,importFiles:storeDesignFiles,
+        update:fn=>editHybrid(s=>({...s,hybrid:fn(s.hybrid??emptyHybrid())}))}}
       onMotionSaved={motionSaved} onExplainer={()=>showExplainer(true)}
       onFlushSave={flushSaveBeforeLibraryEdit}
       onHistoryChanged={onHistoryChanged}

@@ -1,3 +1,4 @@
+import {droppedMedia,isMediaDrop} from '../src/lib/mediaPoolImport';
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {MediaSourcePicker} from '../src/components/MediaSourcePicker';
@@ -30,13 +31,33 @@ const log={id:'log-v',modelName:'Lens',type:'video',timestamp:'2026-04-03T08:30:
 let assets=[base,video,revised],shared=[localMaster,other],attached=0,chosen='',revision=1,blocked=false;
 let sharedReads=0,trashRequests=0,targetRevision=1,usageIncomplete=false;
 const destination=new Set<string>();
+const uploads:string[]=[];
 const projects=()=>[{id:'p',name:'Pilot',revision},{id:'remote',name:'Second unit',revision:targetRevision}];
 let release:()=>void;
 const hold=new Promise<void>(resolve=>{release=resolve;});
 const library=()=>({schemaVersion:1,studio:emptyStudio(),assets,revision});
 globalThis.fetch=async (input,init)=>{
  const path=String(input);
+ if(path==='/api/projects/p/pool/discard')return Response.json({ok:true});
+ if(path==='/api/projects/p/pool/import'){
+   const body=JSON.parse(String(init?.body));
+   if(body.revision!==revision)throw Error('Wrong import revision');
+   revision++;
+   return Response.json({revision,added:body.items.length,skipped:0});
+ }
+ if(path==='/api/projects/p/pool/stage'){
+   const headers=new Headers(init?.headers);
+   const file=init?.body as File;
+   if (decodeURIComponent(headers.get('X-File-Name')||'')!==file.name) throw Error('Wrong import revision or filename');
+   uploads.push(file.name);
+   if(file.name==='bad.png')return Response.json({error:'invalid media'},{status:400});
+   if(file.name==='stale.png')return Response.json({error:'revision conflict'},{status:409});
+   return Response.json({token:file.name});
+ }
  if(path.endsWith('/production'))return Response.json(library());
+ if(path==='/api/projects/remote/assets/manager')return Response.json({
+   projects:projects(),usageIncomplete,assets:[base,video,revised].filter(a=>destination.has(a.id)).map(a=>({...a,globalAssetId:'s-'+a.id,projectIds:['p','remote'],usedBy:[]})),
+ });
  if(path==='/api/projects/p/assets/manager')return Response.json({
    projects:projects(),usageIncomplete,
    assets:assets.map(a=>({...a,globalAssetId:'s-'+a.id,projectIds:destination.has(a.id)?['p','remote']:['p'],usedBy:a.id===base.id?['Timeline or Studio']:[]})),
@@ -68,10 +89,10 @@ globalThis.fetch=async (input,init)=>{
    if(JSON.parse(String(init?.body)).assetIds[0]!==other.id)throw Error('Wrong shared attachment');
    return Response.json({assets:[...assets,{...other,id:'copy',url:'/library/copy.png'}],attached:{s:'copy'}});
  }
- if(path.endsWith('/assets/trash')){
+ if(path.endsWith('/pool/trash')){
    trashRequests++;
    const body=JSON.parse(String(init?.body));
-   if(body.scope!=='shared'||body.revision!==revision||body.sharedAssetIds?.join(',')!==orphan.id)
+   if(body.scope!=='shared'||body.revision!==revision||body.assetIds?.join(',')!==orphan.id)
      throw Error('Incorrect deletion scope, target or revision');
    if(blocked)return Response.json({error:'Used by another generation'},{status:409});
    shared=shared.filter(item=>item.id!==orphan.id);
@@ -152,6 +173,23 @@ async function exercise(){
  main();
  await wait(()=>cards().length===3&&first()?.includes(video.name),'Main Library should open on project media');
  check(find('This project')?.getAttribute('aria-pressed')==='true'&&sharedReads===previousReads,'Main Library loaded shared catalog without a request');
+ const pool=host.querySelector('section[aria-label="Production library"]')!;
+ function dropFiles(...names:string[]) {
+   const dataTransfer=new DataTransfer();
+   for(const name of names)dataTransfer.items.add(new File(['fixture'],name));
+   for(const event of ['dragenter','dragover','drop'])check(!pool.dispatchEvent(new DragEvent(event,{bubbles:true,cancelable:true,dataTransfer})),event+' not handled');
+ }
+ const itemOnly={types:[],files:[],items:[{kind:'file',getAsFile:()=>new File(['clip'],'take.mov')}]} as unknown as DataTransfer;
+ check(isMediaDrop(itemOnly)&&droppedMedia(itemOnly)[0]?.name==='take.mov','Item-only drop lost media');
+ check(!isMediaDrop(new DataTransfer()),'Non-file drag intercepted');
+ dropFiles('หนึ่ง.png','bad.png','two.mov');
+ await wait(()=>host.textContent?.includes('Imported 2 / 3')&&host.textContent?.includes('bad.png'),'Partial batch result missing');
+ check(uploads.join(',')==='หนึ่ง.png,bad.png,two.mov','Upload skipped or duplicated');
+ await click('Dismiss library message');
+ dropFiles('stale.png','never.png');
+ await wait(()=>host.textContent?.includes('revision conflict'),'Stale batch did not stop');
+ check(uploads.length===4&&!uploads.includes('never.png'),'Continued after revision conflict');
+ await click('Dismiss library message');
  const manage=host.querySelector<HTMLButtonElement>('[data-testid="library-manage-assets"]')!;
  check(manage,'Missing asset manager entry');
  await click('Select '+base.name);
@@ -165,7 +203,16 @@ async function exercise(){
    await wait(()=>control(key)&&!control(key)!.disabled,'Unavailable asset manager action '+key);
    control(key)!.click();
  };
- check(control('move')?.disabled&&control('remove')?.disabled,'Mixed in-use batch permitted destructive actions');
+ for(const action of ['move','remove']){
+   await press(action);
+   const row=(id:string)=>host.querySelector<HTMLButtonElement>('[data-pool-surface="exchange-review"] [data-pool-item="'+id+'"] [data-pool-name]');
+   await wait(()=>control('confirm')&&row('a')&&row('b'),'Missing mixed selection review');
+   check(row('a')?.disabled&&row('a')?.getAttribute('aria-pressed')==='false','Allowed changing an in-use timeline asset');
+   check(row('b')?.getAttribute('aria-pressed')==='true'&&control('confirm')?.textContent?.includes('(1)'),'Wrong move/remove count');
+   check(!destination.size&&assets.length===3,'Mixed selection acted before confirmation');
+   await press('cancel');
+   await wait(()=>control('item-a')&&!control('item-a')?.disabled,'Missing manager after cancelling mixed review');
+ }
  await press('preview-a');
  await wait(()=>host.querySelector('[aria-label="Asset details"]'),'Manager preview did not open');
  await click('Close asset details');
@@ -204,11 +251,18 @@ async function exercise(){
  await click('All projects');
  await wait(()=>cards().length===3&&first()?.includes(other.name),'Shared list unsorted');
  const cleanupButton=()=>host.querySelector<HTMLButtonElement>('[data-testid="shared-cleanup-scan-btn"]');
- check(cleanupButton()?.disabled&&!find('Delete',cards()[0])&&!host.querySelector('option[value=":unassigned"]'),
+ check(cleanupButton()?.disabled&&!find('Move to Trash',cards()[0])&&!host.querySelector('option[value=":unassigned"]'),
    'Incomplete index showed destructive controls or unassigned files');
  usageIncomplete=false;
  notifyLibraryChanged('p');
- await wait(()=>cleanupButton()&&!cleanupButton()!.disabled&&find('Delete',cards()[0]),'Shared library did not recover');
+ await wait(()=>cleanupButton()&&!cleanupButton()!.disabled&&find('Move to Trash',cards()[0]),'Shared library did not recover');
+ await click('Select '+orphan.name);
+ await click('Select '+other.name);
+ type('Search shared assets',other.name);
+ await wait(()=>cards().length===1&&find('Add to project (1)'),'Filtered-out media still selected');
+ type('Search shared assets','');
+ await wait(()=>cards().length===3&&find('Add to project (1)'),'Hidden selection returned when search cleared');
+ await click('Clear');
  const sourceFilter=host.querySelector<HTMLSelectElement>('select[aria-label="Filter source project"]')!;
  sourceFilter.value='remote';sourceFilter.dispatchEvent(new Event('change',{bubbles:true}));
  await wait(()=>cards().length===2&&cards().some(a=>a.textContent?.includes(base.name)),'Filter used origin instead of current memberships');
@@ -222,18 +276,18 @@ async function exercise(){
  await wait(()=>cards().length===3,'Shared did not reopen');
  type('Search shared assets','เรือสีขาว');
  await wait(()=>cards().length===1&&first()?.includes(base.name),'Shared prompt search missing');
- await click('Delete',cards()[0]);
+ await click('Move to Trash',cards()[0]);
  await wait(()=>host.textContent?.includes('Media is still in a project. Remove it from all projects first.'),'Project membership did not block deletion');
  check(!document.querySelector('dialog[open]')&&!trashRequests,'In-project master reached a delete confirmation or API call');
  await click('Dismiss library message');
  type('Search shared assets',orphan.name);
  await wait(()=>cards().length===1&&first()?.includes(orphan.name),'Unassigned media unavailable');
  const trash=async()=>{
-   await click('Delete',cards()[0]);
+   await click('Move to Trash',cards()[0]);
    const confirmation=()=>document.querySelector<HTMLDialogElement>('dialog[open]')!;
    await wait(confirmation,'No trash confirmation');
    check(!confirmation().querySelector('select'),'Deletion must not offer a combined project and shared scope');
-   await click('Delete',confirmation());
+   await click('Move to Trash',confirmation());
  };
  blocked=true;
  await trash();

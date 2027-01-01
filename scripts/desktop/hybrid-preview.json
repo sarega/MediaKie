@@ -1,0 +1,5 @@
+{
+  "productName": "Kai Media Studio - Phase 6",
+  "identifier": "studio.mediakie.hybrid",
+  "build": { "frontendDist": "http://127.0.0.1:48447" }
+}

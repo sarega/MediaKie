@@ -27,6 +27,19 @@ mod tray;
 mod window_prefs;
 mod workspace;
 const PORT: u16 = 48361;
+
+// A separately identified preview can run beside the editor. Reuse the
+// compiled loopback URL for both the WebView origin and the local server.
+fn studio_port(dist: Option<&tauri::utils::config::FrontendDist>) -> u16 {
+    match dist {
+        Some(tauri::utils::config::FrontendDist::Url(url))
+            if url.scheme() == "http" && url.host_str() == Some("127.0.0.1") =>
+        {
+            url.port().filter(|port| *port >= 1024).unwrap_or(PORT)
+        }
+        _ => PORT,
+    }
+}
 pub(crate) static RESTARTING: AtomicBool = AtomicBool::new(false);
 fn executable(runtime: &Path, name: &str) -> PathBuf {
     runtime.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
@@ -231,6 +244,98 @@ async fn pick_folder(
     rx.recv().map_err(|e| e.to_string())
 }
 
+// Bind a one-shot Media Pool operation to a directory chosen by the user.
+// The HTTP renderer never supplies a filesystem path to the media service.
+#[tauri::command]
+async fn choose_pool_folder(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppStorageState>,
+    ticket: String,
+    purpose: String,
+    title: String,
+) -> Result<bool, String> {
+    if window.label() != "main"
+        || !matches!(purpose.as_str(), "export" | "link" | "relink")
+        || ticket.len() != 32
+        || !ticket.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err("Invalid Media Pool request".into());
+    }
+    let dir = state.active_workspace.join(".pool-grants");
+    let Some(path) = pick_folder(app, Some(title), None).await? else {
+        return Ok(false);
+    };
+    write_pool_grant(dir, ticket, serde_json::json!({ "purpose": purpose, "path": path }))
+}
+
+fn write_pool_grant(dir: PathBuf, ticket: String, receipt: serde_json::Value) -> Result<bool, String> {
+    use std::io::Write;
+    let save = || -> io::Result<()> {
+        fs::create_dir_all(&dir)?;
+        let mut options = File::options();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options.open(dir.join(ticket))?.write_all(receipt.to_string().as_bytes())
+    };
+    save().map_err(|_| "Unable to confirm the selected folder".to_string())?;
+    Ok(true)
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+async fn pool_import_from_finder(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppStorageState>,
+    ticket: String,
+    labels: [String; 7],
+) -> Result<bool, String> {
+    use std::ffi::{c_char, CStr, CString};
+    extern "C" {
+        fn mk_pool_import(labels: *const c_char) -> *mut c_char;
+        fn mk_pool_import_free(paths: *mut c_char);
+    }
+    if window.label() != "main"
+        || ticket.len() != 32
+        || !ticket.bytes().all(|b| b.is_ascii_hexdigit())
+        || labels.iter().any(|s| s.len() > 4096)
+    {
+        return Err("Invalid Media Pool request".into());
+    }
+    let dir = state.active_workspace.join(".pool-grants");
+    let labels = CString::new(serde_json::json!(labels).to_string()).map_err(|e| e.to_string())?;
+    let (tx, rx) = mpsc::channel();
+    app.run_on_main_thread(move || {
+        // SAFETY: the native modal reads the labels synchronously on AppKit's main
+        // thread. It returns a fresh C string or NULL. Free it after parsing.
+        let paths = unsafe {
+            let raw = mk_pool_import(labels.as_ptr());
+            if raw.is_null() {
+                None
+            } else {
+                let value = serde_json::from_slice::<Vec<String>>(CStr::from_ptr(raw).to_bytes());
+                mk_pool_import_free(raw);
+                Some(value)
+            }
+        };
+        let _ = tx.send(paths);
+    })
+    .map_err(|e| e.to_string())?;
+    let Some(paths) = rx.recv().map_err(|e| e.to_string())? else {
+        return Ok(false);
+    };
+    let paths = paths.map_err(|_| "Invalid Media Pool request")?;
+    if paths.is_empty() || paths.len() > 100_000 {
+        return Err("Invalid Media Pool request".into());
+    }
+    write_pool_grant(dir, ticket, serde_json::json!({"purpose":"import", "paths":paths}))
+}
+
 #[tauri::command]
 fn inspect_workspace_folder(
     app: tauri::AppHandle,
@@ -419,7 +524,7 @@ fn studio(
     };
     let size = app.state::<window_prefs::WindowPrefs>().initial(app);
     let main = window
-        .title("Kai Media Studio")
+        .title(app.config().product_name.as_deref().unwrap_or("Kai Media Studio"))
         .inner_size(size.width, size.height)
         .maximized(size.maximized)
         .min_inner_size(960., 640.)
@@ -500,16 +605,21 @@ fn main() {
         None
     };
     let mut context = tauri::generate_context!();
-    let port = if smoke {
+    // The package check can exercise the actual compiled origin with throwaway
+    // data. Other smoke tests continue to use an isolated, ephemeral origin.
+    let check_origin = smoke && std::env::args_os().any(|arg| arg == "--smoke-app-origin");
+    let port = if smoke && !check_origin {
         std::net::TcpListener::bind(("127.0.0.1", smoke_port.unwrap_or(0)))
             .unwrap()
             .local_addr()
             .unwrap()
             .port()
     } else {
-        PORT
+        studio_port(context.config().build.frontend_dist.as_ref())
     };
-    if smoke {
+    if check_origin {
+        println!("STUDIO PORT {port}");
+    } else if smoke {
         context.config_mut().build.frontend_dist = Some(tauri::utils::config::FrontendDist::Url(
             format!("http://127.0.0.1:{port}").parse().unwrap(),
         ));
@@ -518,6 +628,7 @@ fn main() {
     #[cfg(target_os = "macos")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         monitor::monitor,
+        pool_import_from_finder,
         workshop_voice::workshop_voice,
         agent_window::open_agent_window,
         agent_window::agent_window_control,
@@ -526,6 +637,7 @@ fn main() {
         save_interface_language,
         get_storage_config,
         pick_folder,
+        choose_pool_folder,
         inspect_workspace_folder,
         open_folder,
         save_storage_config,
@@ -540,6 +652,7 @@ fn main() {
         save_interface_language,
         get_storage_config,
         pick_folder,
+        choose_pool_folder,
         inspect_workspace_folder,
         open_folder,
         save_storage_config,
@@ -758,6 +871,16 @@ mod tests {
         io::{Read, Write},
         net::TcpListener,
     };
+    #[test]
+    fn studio_keeps_a_preview_origin_on_its_own_port() {
+        use tauri::utils::config::FrontendDist;
+        let from = |url| FrontendDist::Url(tauri::Url::parse(url).unwrap());
+        assert_eq!(studio_port(None), 48361);
+        assert_eq!(studio_port(Some(&from("http://127.0.0.1:48361"))), 48361);
+        assert_eq!(studio_port(Some(&from("http://127.0.0.1:48437"))), 48437);
+        assert_eq!(studio_port(Some(&from("http://127.0.0.1:81"))), 48361);
+        assert_eq!(studio_port(Some(&from("http://example.org:48437"))), 48361);
+    }
     #[test]
     fn studio_allows_its_own_pages_and_the_inline_motion_document() {
         let allowed =

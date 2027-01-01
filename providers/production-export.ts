@@ -47,6 +47,7 @@ import {renderTitlePng} from './title-renderer';
 import type {SequenceClip, TransformKeyframe} from '../src/models/assets';
 import {previewRecipe,previewRecipeSignature,sequencePreviewProtocol,previewDurationMatches} from '../src/models/sequencePreview';
 import {matchPreviousScale,matchSize} from './sequence-match';
+import {hybridProvenance} from '../src/models/hybridStory';
 const run = promisify(execFile);
 type Dependencies = {
   soundDesktop?: SoundDesktop;
@@ -205,7 +206,11 @@ export function installProductionExport(app:Express,d:Dependencies) {
         files.set(a.id,target);
       });
     }
-    return {studio:structuredClone(studio),assets,files,fingerprints};
+    // A conformed original is a different asset from its preview. Preserve
+    // the link at export start without copying unused preview media.
+    const cameraOriginals=new Map<string,string>();
+    for(const a of data.assets)if(a.cameraTake?.master)cameraOriginals.set(a.cameraTake.master.assetId,a.cameraTake.id);
+    return {studio:structuredClone(studio),assets,files,fingerprints,cameraOriginals};
   });
   const route=(handler:(req:any,res:any,id:string)=>Promise<void>)=>async(req:any,res:any)=>{
     try{const id=d.projectId(req.params.projectId);if(!id)throw new Error('Invalid project');await handler(req,res,id);}
@@ -954,7 +959,12 @@ export function installProductionExport(app:Express,d:Dependencies) {
         }else await fs.copyFile(mixed,destination,fs.constants.COPYFILE_EXCL);
         try {
           const id=`a_${randomUUID()}`;const url=d.libraryUrl(job.projectId,filename);
-          const manifestName=`sequence-${job.id}.json`;await fs.writeFile(path.join(d.libraryDir(job.projectId),manifestName),JSON.stringify({schemaVersion:1,createdAt:new Date().toISOString(),exportProfile:job.profile||'standard',...(job.guideCopy?{purpose:'guide',includeGuideAudio:!!job.guideAudio}:{}),studio,assets},null,2),{flag:'wx'});
+          const manifestName=`sequence-${job.id}.json`;
+          await fs.writeFile(path.join(d.libraryDir(job.projectId),manifestName),JSON.stringify({
+            schemaVersion:1,createdAt:new Date().toISOString(),exportProfile:job.profile||'standard',
+            ...(job.guideCopy?{purpose:'guide',includeGuideAudio:!!job.guideAudio}:{}),studio,assets,
+            hybridProvenance:hybridProvenance(studio,assets,saved.cameraOriginals),
+          },null,2),{flag:'wx'});
           await d.write(job.projectId,{...current,revision:current.revision+1,assets:[{id,name:`${job.guideCopy?'Animatic · Guide':'Sequence'} ${new Date().toLocaleString()}`,kind:'video',role:'video',source:'imported',tags:job.guideCopy?['sequence-export','animatic-guide']:['sequence-export'],url,createdAt:new Date().toISOString(),metadata:{mimeType:prores?'video/quicktime':'video/mp4',width:even(width),height:even(height),duration:Number(info.format.duration),bytes:(await fs.stat(destination)).size},sequenceManifestUrl:d.libraryUrl(job.projectId,manifestName)} as any,...current.assets]});
           job.url=url;job.assetId=id;
         }catch(e){await fs.unlink(destination).catch(()=>{});await fs.unlink(path.join(d.libraryDir(job.projectId),`sequence-${job.id}.json`)).catch(()=>{});throw e;}
@@ -1464,7 +1474,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
         if(shuttingDown||app.locals.renderingProject(id))throw Error('Wait for the current render to finish.');
         res.once('close',()=>job.controller.abort());
         jobs.set(job.id,job);
-        const task=render(job,{studio:renderStudio,assets:usedAssets,files,fingerprints:{}},temporary);
+        const task=render(job,{studio:renderStudio,assets:usedAssets,files,fingerprints:{},cameraOriginals:new Map()},temporary);
         inFlight.add(task);
         try{await task;}finally{inFlight.delete(task);jobs.delete(job.id);}
         if(job.status!=='completed')throw Error(job.error||'Compound render failed.');

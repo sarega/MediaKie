@@ -63,6 +63,12 @@
     window.fetch = async (url, init) => {
       const p = String(url);
       if (/^https?:/.test(p) && new URL(p).origin !== location.origin) throw Error('Unexpected external request');
+      if (window.mkHybrid && /^\/api\/uploads\/(wan3|happywan|pixverse7)\/video$/.test(p)) {
+        const file=init?.body;
+        assert(file instanceof Blob && file.type==='video/mp4' && file.size>1000, 'No prepared MP4');
+        urls.push('video/mp4');
+        return Response.json({url:'https://mock.invalid/'+urls.length+'.mp4'});
+      }
       const binaryFrame = /^\/api\/uploads\/(wan3|happywan|pixverse7)\/image$/.test(p);
       if (binaryFrame || p === '/api/upload-temp') {
         // Wan sends the PNG bytes directly. Keep the same byte comparison
@@ -79,7 +85,7 @@
         urls.push(text);
         return Response.json({ url: 'https://mock.invalid/' + urls.length + '.png' });
       }
-      if (p.startsWith('/api/uploads/')) throw Error('Unexpected upload in frame test');
+      if (p.startsWith('/api/uploads/')||p.startsWith('/api/providers/')) throw Error('Unexpected upload in frame test');
       if (p === '/api/generation/estimate') return Response.json({ provider: 'kie' });
       if (p === '/api/generation/jobs' && init?.method === 'POST') {
         const job = JSON.parse(init.body);
@@ -92,7 +98,12 @@
         });
       }
       if (p.startsWith('/api/generation/jobs/mock-')) {
-        const name = window.mkReferences ? 'prior.mp4' : ['', 'opening.png', 'prior.mp4', 'later.mp4'][Number(p.split('-').pop())];
+        if(window.mkOfflineStory){
+          const id=Number(p.split('-').pop());
+          const video=[5,7].includes(id);
+          return Response.json({status:'completed',outputs:['/library/fixture-'+id+(video?'.mp4':'.png')]});
+        }
+        const name = window.mkReferences || window.mkHybrid ? 'prior.mp4' : ['', 'opening.png', 'prior.mp4', 'later.mp4'][Number(p.split('-').pop())];
         return Response.json({ status: 'completed', outputs: ['/library/' + name] });
       }
       if (p.endsWith('/library/save-url')) return Response.json({ url: JSON.parse(init.body).url });
@@ -102,6 +113,17 @@
     };
     const current = originals.assets.find((a) => a.kind === 'video');
     const still = originals.assets.find((a) => a.kind === 'image');
+    if (window.mkCamera) {
+      const detail=await window.mkCamera({step,project,originals,current,projectLibrary,wait,assert,btn,click,put});
+      assert(!wire.length&&!urls.length,'Unexpected generation or upload');
+      report('DONE NATIVE_CAMERA '+step+' '+version+' '+detail);
+      return;
+    }
+    if (window.mkHybrid) {
+      await window.mkHybrid({step,project,originals,still,current,projectLibrary,wait,assert,btn,click,put,set,wire,urls});
+      report('DONE NATIVE_HYBRID '+step+' '+version+' '+wire.length+' local jobs');
+      return;
+    }
     if (window.mkReferences) {
       await window.mkReferences({ step, project, originals, still, current, projectLibrary, wait, assert, btn, click, put, set, wire, urls });
       report('DONE NATIVE_REFERENCES ' + step + ' ' + version);

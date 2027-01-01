@@ -1,3 +1,7 @@
+import type {createRecoveryStore} from './pool-recovery';
+import {mapFiles} from './pool-io';
+import {getSequenceById} from '../src/models/storyHierarchy';
+import {binIndex,portableAssetFields} from '../src/models/mediaBins';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -21,6 +25,7 @@ type Store = {
   writeCatalog:(id:string,catalog:Catalog)=>Promise<void>;
   lock:<T>(id:string,task:()=>Promise<T>)=>Promise<T>;
   shared:ReturnType<typeof createSharedLibrary>;
+  recovery:ReturnType<typeof createRecoveryStore>;
 };
 const conflict=(message:string)=>Object.assign(new Error(message),{status:409});
 export class UsageCheckIncomplete extends Error {
@@ -64,6 +69,7 @@ export async function readLayers(folder:string){
 export function withoutMembers(data:Catalog,removed:ProductionAsset[]){
   const ids=new Set(removed.map(a=>a.id));
   const next={...data,revision:data.revision+1,assets:data.assets.filter(a=>!ids.has(a.id))};
+  if(data.collections)next.collections=data.collections.map(c=>({...c,assetIds:c.assetIds.filter(id=>!ids.has(id))}));
   // A bin is a view on project membership, not actual clip use.
   if(data.studio){
     const prune=(seq:ProductionSequence)=>seq.binAssetIds
@@ -120,9 +126,42 @@ export function projectAssets(d:Store){
     const studio=new Set(studioAssetIds(source.studio));
     const shooting=bundleAssetIds(source.studio);
     const pending=new Set(source.studio?.shootingTakes?.jobs.map(j=>j.requestId));
+    // A phone original can be a separate item outside the Scene Bin. A take
+    // can still switch angles or cue tracks when restored from Trash.
+    const cameraMedia=new Map<string,Set<string>>();
+    const retainTake=(a:ProductionAsset)=>{
+      const take=a.cameraTake;
+      if(!take)return;
+      const mark=(ref:string|undefined,reason:string)=>{
+        if(!ref||ref===a.id)return;
+        if(!cameraMedia.has(ref))cameraMedia.set(ref,new Set());
+        cameraMedia.get(ref)!.add(reason);
+      };
+      mark(take.master?.assetId,'Camera original for a take');
+      mark(take.cueAssetId,'Camera cue');
+      mark(take.edit?.cueAssetId,'Camera cue');
+    };
+    for(const a of source.assets)retainTake(a);
+    for(const entry of (await d.recovery.read()).entries)if(entry.sourceId===id)retainTake(entry.asset);
+    // Camera Desk lists the take before it is placed on the timeline. An
+    // implicit Scene Bin contains all media, including unplaced recordings.
+    const cameraBins=new Map<string,Set<string>|'all'|'absent'>();
+    const inCameraBin=(asset:ProductionAsset)=>{
+      const sceneId=asset.cameraTake?.sequenceId;
+      if(!sceneId||!source.studio)return false;
+      if(!cameraBins.has(sceneId)){
+        const sequence=getSequenceById(source.studio,sceneId)?.sequence;
+        cameraBins.set(sceneId,!sequence?'absent':sequence.binAssetIds?new Set(sequence.binAssetIds):'all');
+      }
+      const bin=cameraBins.get(sceneId)!;
+      return bin==='all'||(bin!=='absent'&&bin.has(asset.id));
+    };
     // Also protect design sources and frozen approvals from the parallel
     // Workshop development format without requiring that branch to be loaded.
     const workshop=collectStrings((source.studio as {development?:unknown})?.development);
+    // Retain prior editions, live art and as-yet unplaced references as the
+    // Hybrid schema evolves independently of the current timeline.
+    const hybrid=collectStrings((source.studio as {hybrid?:unknown})?.hybrid);
     const files=new Map<string,string>();
     const mark=(value:unknown,owner:string,reason:string)=>{
       for(const url of localMediaUrls(value)){
@@ -147,8 +186,14 @@ export function projectAssets(d:Store){
     return (asset:ProductionAsset)=>{
       const reasons:string[]=[];
       // The sequence receipt can reopen an export job in its original project.
+      if(asset.keep)reasons.push('Protected');
+      if(inCameraBin(asset))reasons.push('Camera take in Scene Bin');
+      if(asset.cameraTake?.edit?.favorite)reasons.push('Favorite camera take');
+      const cameraReasons=cameraMedia.get(asset.id);
+      if(cameraReasons)reasons.push(...cameraReasons);
       if(asset.sequenceManifestUrl)reasons.push('Sequence export receipt');
-      if(studio.has(asset.id))reasons.push('Timeline or Studio');
+      if(hybrid.has(asset.id))reasons.push('Hybrid Production reference');
+      else if(studio.has(asset.id))reasons.push('Timeline or Studio');
       if(shooting.has(asset.id)||asset.generationLogId&&pending.has(asset.generationLogId))reasons.push('Shooting');
       if(workshop.has(asset.id))reasons.push('Workshop');
       const file=d.resolveFile(asset.url,id);
@@ -181,8 +226,7 @@ export function projectAssets(d:Store){
       if(!memberships.has(key))memberships.set(key,new Set());
       memberships.get(key)!.add(owner);
     }
-    const assets:(ProductionAsset & {globalAssetId:string; projectIds:string[]; usedBy:string[]})[]=[];
-    for(const asset of source.assets){
+    const assets=await mapFiles(source.assets,async asset=>{
       const globalAssetId=sharedId(id,asset);
       const usedBy=reasons ? reasons(asset) : ['Usage check incomplete'];
       if(!await regular(d.resolveFile(asset.url,id)))usedBy.push('Media unavailable');
@@ -190,9 +234,9 @@ export function projectAssets(d:Store){
         const master=await d.shared.read(globalAssetId);
         if(!master||!await regular(d.shared.localPath(master)))usedBy.push('Restore shared link');
       }
-      assets.push({...asset,globalAssetId,projectIds:[...memberships.get(globalAssetId)!],usedBy});
-    }
-    return {projects,assets,usageIncomplete:!reasons};
+      return {...asset,globalAssetId,projectIds:[...memberships.get(globalAssetId)!],usedBy};
+    });
+    return {projects,assets,bins:source.bins??[],usageIncomplete:!reasons};
   }
 
   async function restore(id:string,body:any){
@@ -212,7 +256,7 @@ export function projectAssets(d:Store){
     const {action,assetIds,revision,targetProjectId:target,targetRevision}=body||{};
     const copy=action==='copy', remove=action==='remove';
     if(!['copy','move','remove'].includes(action)||!Array.isArray(assetIds)||!assetIds.length||
-      assetIds.length>500||assetIds.some(key=>typeof key!=='string'||!key)||!Number.isSafeInteger(revision))
+      (assetIds.length>500&&!(remove&&['trash','removed'].includes(body?.recovery)))||assetIds.some(key=>typeof key!=='string'||!key)||!Number.isSafeInteger(revision))
       throw bad('Select 1–500 project assets and a valid action');
     if(remove?target!=null||targetRevision!=null:typeof target!=='string'||!target||target===id||!Number.isSafeInteger(targetRevision))
       throw bad('Select a different destination project');
@@ -229,6 +273,18 @@ export function projectAssets(d:Store){
       if(chosen.length!==ids.size)throw conflict('Selection has changed. Refresh the library.');
       if(!copy)await assertRemovable(id,source,projects,chosen);
 
+      const sourceBins=binIndex(source.bins);
+      const targetBins=binIndex(dest?.bins);
+      const targetBin=body.targetBinId??'';
+      if(dest&&!targetBins.byId.has(targetBin)&&targetBin!=='')throw conflict('Folder not found. Refresh the library.');
+      const destinationBin=(item:ProductionAsset)=>{
+        if(body.preserveFolders===false)return targetBin;
+        const path=sourceBins.path(item.binId??'');
+        const first=body.sourceBinId?path.findIndex(b=>b.id===body.sourceBinId):0;
+        if(first<0)throw conflict('Selection has changed. Refresh the library.');
+        try{return targetBins.ensure(targetBin,path.slice(first).map(b=>b.name),randomUUID);}
+        catch(e:any){throw bad(e.message);}
+      };
       const existing=new Map(dest?.assets.map(a=>[sharedId(target,a),a]));
       const additions:ProductionAsset[]=[];
       const created:string[]=[];
@@ -256,8 +312,9 @@ export function projectAssets(d:Store){
               const output=path.join(d.libraryDir(target),filename);
               await linkMedia(media,output);
               created.push(output);
-              const {generationLogId,outputIndex,sequenceManifestUrl,...fields}=item;
+              const {generationLogId,outputIndex,sequenceManifestUrl,...fields}=portableAssetFields(item);
               const added:ProductionAsset={...fields,id:'a_'+randomUUID(),globalAssetId:globalId,
+                binId:destinationBin(item),addedAt:new Date().toISOString(),
                 url:d.libraryUrl(target,filename),source:'imported'};
               additions.push(added);
               existing.set(globalId,added);
@@ -273,10 +330,14 @@ export function projectAssets(d:Store){
         // Publish destination first. A process exit between the two atomic
         // renames can leave both memberships, never neither. Retry is safe.
         if(dest&&additions.length){
-          await d.writeCatalog(target,{...dest,revision:dest.revision+1,assets:[...additions,...dest.assets]});
+          await d.writeCatalog(target,{...dest,bins:[...targetBins.byId.values()],revision:dest.revision+1,assets:[...additions,...dest.assets]});
           destinationSaved=true;
         }
-        if(!copy)await d.writeCatalog(id,next);
+        // A move to an existing master keeps the target's metadata. Hold the
+        // old project-specific names, tags, bins and take labels for restore.
+        if((remove&&['trash','removed'].includes(body.recovery))||(action==='move'&&body.recovery==='removed')){
+          await d.recovery.retain(projects.find(p=>p.id===id)!,source,chosen,body.recovery,()=>d.writeCatalog(id,next));
+        }else if(!copy)await d.writeCatalog(id,next);
       }catch(error){
         if(destinationSaved)await d.writeCatalog(target,dest!);
         await Promise.allSettled(created.map(file=>fs.unlink(file)));
@@ -285,7 +346,7 @@ export function projectAssets(d:Store){
       // Only unlink redundant private paths after both catalogs committed.
       // The master remains available even when the last member is removed.
       const cleanup=copy?[]:await Promise.allSettled([...release].filter(f=>!keep.has(f)).map(f=>fs.unlink(f)));
-      return {...(remove?{project:next}:{}),added:additions.length,removed:copy?0:chosen.length,
+      return {revision:copy?source.revision:next.revision,targetRevision:dest?dest.revision+Number(destinationSaved):undefined,...(remove?{project:next}:{}),added:additions.length,removed:copy?0:chosen.length,
         alreadyPresent:dest?chosen.length-additions.length:0,cleanupPending:cleanup.some(r=>r.status==='rejected')};
     },copy);
   }

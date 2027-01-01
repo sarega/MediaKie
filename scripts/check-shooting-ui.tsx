@@ -145,6 +145,63 @@ async function run() {
     }),
   );
   await until(() => count() === 2 && query('shooting-monitor')?.querySelector('video'), 'Video drop failed');
+  await click('Final Video');
+  const picker = () => host.querySelector<HTMLSelectElement>('[aria-label="Shooting model"]');
+  await until(()=>picker()?.querySelector('option[value="kling/4-5-preview"]')?.textContent?.includes('⚠'),'Missing incompatible model warning');
+  picker()!.value='kling/4-5-preview';
+  picker()!.dispatchEvent(new Event('change',{bubbles:true}));
+  const mixedAlert = () => Array.from(host.querySelectorAll('[role="alert"]')).find(el=>
+    el.textContent.includes('Anna') && el.textContent.includes('Motion'));
+  await until(()=>mixedAlert() && query('shooting-generate-btn')?.matches(':disabled'),'Mixed track warning or block missing');
+  mixedAlert()!.querySelector('button')!.click();
+  await until(()=>picker()?.value!=='kling/4-5-preview' && !mixedAlert(),'Compatible switch failed');
+  const initial=picker()!.value;
+  const select=(id:string)=>{
+    picker()!.value=id;
+    picker()!.dispatchEvent(new Event('change',{bubbles:true}));
+  };
+  const compare=query('model-comparison') as HTMLDialogElement;
+  async function compareRoute(task:string,id:string) {
+    query('compare-models')!.click();
+    await until(()=>compare.open&&compare.clientWidth>500,'Comparison must open outside the narrow inspector');
+    const group=compare.querySelector<HTMLButtonElement>('[data-task="'+task+'"]')!;
+    group.click();
+    const find=()=>compare.querySelector<HTMLButtonElement>('[data-route="'+id+'"]');
+    await until(()=>find(),'Missing comparison for '+id);
+    if(find().disabled)throw Error(id+' is blocked: '+find().textContent);
+    find().click();
+    await until(()=>!compare.open&&picker()?.value===id&&query('shooting-generate-btn')?.matches(':enabled'),'Failed to apply '+id);
+    return find().textContent;
+  }
+  const horse=await compareRoute('edit','happyhorse/video-edit');
+  if(!horse.includes('5s')||!horse.includes('~280'))throw Error('Wrong edit estimate '+horse);
+  query('shooting-inspect-payload')!.click();
+  await until(()=>query('shooting-payload-json'),'No request preview');
+  const payload=()=>JSON.parse(query('shooting-payload-json')!.textContent!);
+  if(!payload().input.video_url||payload().input.reference_image?.length!==1)throw Error('Missing edit media');
+  const auto=await compareRoute('edit','happywan/video-prime/edit');
+  if(!auto.includes('Auto')||!auto.includes('Cost unknown')||payload().input.reference_task_type!=='edit'||
+    payload().input.duration!==-1||payload().input.aspect_ratio!=='adaptive')throw Error('Edit selected wrong mode '+auto);
+  await compareRoute('extend','happywan/video/extend');
+  if(payload().input.reference_task_type!=='extend'||(query('video-take-target') as HTMLSelectElement).value!=='off')
+    throw Error('Extension could cover the original');
+  await compareRoute('motion','kling-3.0/motion-control');
+  if(payload().input.video_urls?.length!==1||payload().input.input_urls?.length!==1)throw Error('Kling inputs missing');
+  await compareRoute('replace','wan/2-2-animate-replace');
+  if('prompt' in payload().input||!payload().input.image_url||!payload().input.video_url||
+    host.querySelector<HTMLElement>('.ed-prompt')?.offsetHeight||/data:|https?:|projects\//.test(JSON.stringify(payload())))
+    throw Error('Unexpected prompt, missing inputs or media leak in preview');
+  select('veo-3.1');
+  await until(()=>payload().blocked&&query('shooting-generate-btn')?.matches(':disabled')&&
+    Array.from(host.querySelectorAll('[role="alert"]')).some(e=>e.textContent.includes('Motion')&&e.textContent.includes('Video references unsupported')),
+    'Veo failed to block only the incompatible track');
+  query('shooting-generate-btn')!.click();
+  if(submitted||count()!==2)throw Error('Comparing models submitted a job or removed a track');
+  select(initial);
+  await until(()=>!!payload().input,'Cannot return to the initial choice');
+  query('shooting-inspect-payload')!.click();
+
+  await click('Tracks');
   const details = query('shooting-range') as HTMLDetailsElement;
   details.open = true;
   await until(() => details.textContent?.includes('Motion'), 'Range context missing');

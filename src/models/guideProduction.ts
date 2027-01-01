@@ -1,3 +1,4 @@
+import {routeDisabled} from './shootingComparison';
 import {workshopVideos} from './shootingReferences';
 import { createLocalId } from '../lib/localId';
 import type { ProductionAsset, ProductionSequence, ProductionStudio, SequenceClip } from './assets';
@@ -174,7 +175,7 @@ export function submissionIssue(s:ProductionStudio,d:GuideDelivery,plan:Generati
     return 'This handoff is outdated. Prepare the current shot again.';
   const restricted=rightsIssue(s,state.guide);
   if(restricted)return restricted;
-  if(target!==d.target||plan.capability.logicalId!==d.modelId||disabledIds.includes(plan.capability.registryModelId))
+  if(target!==d.target||plan.capability.logicalId!==d.modelId||routeDisabled(plan.capability,disabledIds,plan.payload))
     return 'Review the model and target in Workshop Production.';
   const issue=destinationIssue(q,target,state.from,state.frames);
   if(issue)return issue;

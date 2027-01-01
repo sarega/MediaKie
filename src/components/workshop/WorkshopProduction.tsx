@@ -1,3 +1,6 @@
+import {routeDisabled} from '../../models/shootingComparison';
+import {videoTask} from '../../models/shootingVideoRoutes';
+import {tasks,videoOption,taskName,taskHint,issueText} from '../shootingVideoLabel';
 import {workshopVideos} from '../../models/shootingReferences';
 import {useAgentTools} from '../agent/agentBridge';
 import React,{useMemo,useState} from 'react';
@@ -47,11 +50,13 @@ function ShotReview(props:ItemProps) {
   }));
   const [editNotes,edit]=useState(false);
   const modes=(['ends','video','refs'] as const);
-  const models=useMemo(()=>listShootingCapabilities('video').filter(m=>!disabledIds.includes(m.registryModelId)),[disabledIds]);
+  const models=useMemo(()=>listShootingCapabilities('video'),[]);
   const [opts,setOptions]=useState<GuideOptions>(()=>({
     target:delivery?.target??guideTargets.find(t=>!destinationIssue(q,t,state.from,state.frames))??'V2',
     mode:delivery?.mode??'video',pins:[],maxCredits:0,
-    modelId:models.find(m=>m.logicalId===delivery?.modelId)?.logicalId??models.find(m=>m.supportsFirstLast)?.logicalId??models[0]?.logicalId??'',
+    modelId:models.find(m=>m.logicalId===delivery?.modelId)?.logicalId??
+      models.find(m=>m.maxVideos&&!routeDisabled(m,disabledIds))?.logicalId??
+      models.find(m=>!routeDisabled(m,disabledIds))?.logicalId??'',
   }));
   const [takeId,pick]=useState(accepted?.assetId??''),[head,start]=useState(accepted?.sourceIn??0);
   const [test,mark]=useState(true),[old,chooseOld]=useState('');
@@ -70,6 +75,21 @@ function ShotReview(props:ItemProps) {
       return {d,preview,issue:submissionIssue(pending,d,preview,opts.target,disabledIds)};
     }catch(e){return {error:e.message};}
   },[current,clipId,assets,opts,approval,disabledIds]);
+  // Rehearse the same approved files for every route, including the
+  // resolution and clip duration used by the actual handoff.
+  const options=useMemo(()=>{
+    if(!approval||side!=='shooting')return [];
+    return models.map(cap=>{
+      const modelId=cap.logicalId;
+      let preview=check.preview;
+      if(modelId!==opts.modelId){
+        try{preview=previewDelivery(current,assets,clipId,{...opts,modelId}).preview;}
+        catch{preview=undefined;}
+      }
+      const disabled=routeDisabled(cap,disabledIds,preview?.payload);
+      return {cap,disabled,blocked:disabled||!preview||preview.status==='blocked'};
+    });
+  },[models,current,assets,clipId,approval,side,opts,disabledIds,check.preview]);
   const set=(patch:Partial<GuideOptions>)=>{setOptions({...opts,...patch});warn('');};
   const handle=(fn:()=>void)=>{warn('');try{fn();}catch(e){warn(e.message);}};
   const toEditor=(id?:string)=>openEdit(current,clipId,slot.from/q.fps,id);
@@ -162,12 +182,18 @@ function ShotReview(props:ItemProps) {
           })}
           <small>{slot.from}–{slot.from+slot.frames-1} f</small>
         </div>
-        <label>{ui('Video model')}<select value={opts.modelId} data-testid="delivery-model" onChange={e=>set({modelId:e.target.value,pins:[]})}>
-          {!models.length&&<option value="">{ui('Enable a video model in Settings.')}</option>}
-          {models.map(m=><option key={m.logicalId} value={m.logicalId}>{m.name}</option>)}
+        <label>{ui('Video model')}<select value={opts.modelId} data-testid="delivery-model" onChange={e=>set({modelId:e.target.value})}>
+          {!opts.modelId&&<option value="">{ui('Enable a video model in Settings.')}</option>}
+          {tasks.map(task=>{
+            const group=options.filter(({cap})=>videoTask(cap)===task);
+            return group.length>0&&<optgroup key={task} label={taskName(task)}>
+              {group.map(({cap,disabled,blocked})=><option key={cap.logicalId} value={cap.logicalId}
+                disabled={disabled}>{videoOption(cap,blocked)}</option>)}
+            </optgroup>;
+          })}
         </select></label>
         <div className="gp-flex">
-          {modes.map(m=><button type="button" key={m} aria-pressed={opts.mode===m} data-guide-mode={m} onClick={()=>set({mode:m,pins:[]})}>
+          {modes.map(m=><button type="button" key={m} aria-pressed={opts.mode===m} data-guide-mode={m} onClick={()=>set({mode:m})}>
             {m==='ends'?ui('Start + End'):m==='video'?ui('Guide video'):ui('References')}</button>)}
         </div>
         <p className={opts.mode==='ends'?'gp-warn':''}>
@@ -190,9 +216,10 @@ function ShotReview(props:ItemProps) {
           {!check.d.send.length&&<p>{ui('Text only')}</p>}
           <p>{ui('Local only')} · {ui('Master dialogue')}{[guide.video,guide.start,guide.end,...pins.map(p=>p.assetId)].filter(id=>!check.d.send.includes(id)).map(id=>
             <span key={id}> · {byId.get(id)?.name}</span>)}</p>
-          <p>{check.preview.durationSec} s · {check.preview.costEstimate.unknown?ui('Unknown cost'):ui('Estimate · {0} credits',check.preview.costEstimate.credits)}</p>
-          <details><summary>{ui('Review direction')}</summary><p>{check.preview.compiledPrompt}</p></details>
-          {check.preview.issues.map((i,n)=><p key={n} className="gp-warn">{ui(i.message)}</p>)}
+          <p>{taskHint(check.preview.capability)}</p>
+          <p>{check.preview.capability.durationPolicy==='auto'?ui('Auto'):check.preview.durationSec+ui('s')} · {check.preview.costEstimate.unknown?ui('Unknown cost'):ui('Estimate · {0} credits',check.preview.costEstimate.credits)}</p>
+          {check.preview.compiledPrompt&&<details><summary>{ui('Review direction')}</summary><p>{check.preview.compiledPrompt}</p></details>}
+          {check.preview.issues.map((i,n)=><p key={n} className="gp-warn">{issueText(i)}</p>)}
         </section>}
         <label>{ui('Credit limit per take · 0 for rehearsal')}<input type="number" data-testid="credit-limit" min="0" max="1000000"
           value={opts.maxCredits} onChange={e=>set({maxCredits:Number(e.target.value)})}/></label>

@@ -1,3 +1,4 @@
+import {poolImportRunning} from '../lib/mediaPoolQueue';
 import {useAgentTools} from './agent/agentBridge';
 import {ui,uiDate} from '../i18n';
 import React,{useEffect,useRef,useState} from 'react';
@@ -12,24 +13,30 @@ type InspectResult={
   name:string;originProjectId:string;exportedAt:string|null;hasChecksum:boolean;
   packageKind:'portable'|'legacy-backup';files:number;assets:number;generations:number;sessions:number;
   editing?:ReturnType<typeof archiveEditCounts>;
-  shooting?:{tracks:number;referenceBundles?:number;bundles:number;drafts:number;takes:number;versions:number;prompts:number};
+  pool?:{bins:number;collections:number;protected:number;prompts:number;cameraTakes:number};
+  shooting?:{tracks:number;referenceBundles?:number;bundles:number;drafts:number;takes:number;versions:number;prompts:number;
+    hybrid?:{shots:number;designs:number;looks:number;cues:number}};
   warnings:string[];missingMedia:string[];
-  existingMatch:{id:string;name:string;updatedAt:string;matchBy:'origin'|'name'}|null;
+  existingMatch:{id:string;name:string;updatedAt:string;matchBy:'origin'|'name';reviewVersion?:string|null}|null;
 };
-function archiveSummary({shooting,editing}:Pick<InspectResult,'shooting'|'editing'>){
+function archiveSummary({shooting,editing,pool}:Pick<InspectResult,'shooting'|'editing'|'pool'>){
   const labels=(rows:[number,string,string?][])=>rows.filter(([n])=>n>0)
     .map(([n,name,plural])=>n+' '+(n===1?name:plural??name+'s')).join(' · ');
-  const history=shooting?labels([
+  const hybrid=shooting?.hybrid;
+  const history=shooting?[labels([
     [shooting.tracks,'scene track'],[shooting.referenceBundles??0,'Reference Bundle'],
     [shooting.bundles,'Shot Bundle'],[shooting.drafts,'Shooting draft'],
     [shooting.takes,'generated take setup'],[shooting.versions,'Shooting version'],[shooting.prompts,'extracted prompt'],
-  ]):'';
+  ]),hybrid&&ui('Hybrid · {0} shot editions · {1} designs · {2} moodboards · {3} cues',
+    hybrid.shots,hybrid.designs,hybrid.looks,hybrid.cues)].filter(Boolean).join(' · '):'';
   const decisions=editing?labels([
     [editing.currentSources,'Take source in current timeline','Take sources in current timeline'],
     [editing.takeSources>editing.currentSources?editing.takeSources:0,'Take source across timelines','Take sources across timelines'],
     [editing.comps,'Comp'],[editing.takeDrafts,'Take draft'],[editing.bundlePrompts,'Bundle prompt'],[editing.bundleVersions,'Bundle version'],
   ]):'';
-  return [history,decisions].filter(Boolean);
+  const media=pool?ui('Media Pool · {0} bins · {1} collections · {2} protected · {3} with prompts · {4} camera takes',
+    pool.bins,pool.collections,pool.protected,pool.prompts,pool.cameraTakes):'';
+  return [media,history,decisions].filter(Boolean);
 }
 type Props={
   projects:Project[];current:string;create:()=>void;open:(id:string)=>void;
@@ -48,6 +55,7 @@ export function ProjectManager(p:Props){
   const [target,setTarget]=useState<Project|null>(null);
   const [busy,setBusy]=useState('');
   const [notice,setNotice]=useState('');
+  const [archiveRefresh,refreshArchives]=useState(0);
   const [more,setMore]=useState('');
   const [pendingImport,setPendingImport]=useState<{file:File;info:InspectResult;mode:'new'|'replace'}|null>(null);
   const importInputRef=useRef<HTMLInputElement>(null);
@@ -79,20 +87,18 @@ export function ProjectManager(p:Props){
     try{
       if([localStorage,sessionStorage].some(store=>store.getItem('mediakie-studio-draft:'+project.id)))
         throw Error('Save your Video Editor or Shooting draft before exporting the project package.');
-      const response=await fetch('/api/projects/'+encodeURIComponent(project.id)+'/export');
+      if(poolImportRunning(project.id))throw Error(ui('Finish importing media before continuing.'));
+      const url='/api/projects/'+encodeURIComponent(project.id)+'/export';
+      const response=await fetch(url+'?prepare=1');
       if(!response.ok){
         const payload=await response.json().catch(()=>({}));
         throw Error(payload.error||'Unable to export project package.');
       }
-      const blob=await response.blob();
-      const disposition=response.headers.get('content-disposition')||'';
-      const matched=disposition.match(/filename\*?=(?:UTF-8''|"?)([^";]+)/i);
-      const filename=matched?decodeURIComponent(matched[1].replace(/"$/,'')):`${project.name}-${new Date().toISOString().slice(0,10)}.kaiproject.zip`;
-      const url=URL.createObjectURL(blob);
+      const {ticket,filename,bytes}=await response.json();
       const a=document.createElement('a');
-      a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();
-      setTimeout(()=>URL.revokeObjectURL(url),30000);
-      setNotice(ui('Exported portable package “{0}” ({1} MB) — ready to import on another computer.', filename, (blob.size/1048576).toFixed(1)));
+      a.href=url+'/'+encodeURIComponent(ticket);
+      a.download=filename;document.body.appendChild(a);a.click();a.remove();
+      setNotice(ui('Verified “{0}” ({1} MB). Download started.',filename,(bytes/1048576).toFixed(1)));
     }catch(e:any){setNotice('');setError(e.message);}
     finally{setBusy('');}
   }
@@ -102,7 +108,12 @@ export function ProjectManager(p:Props){
       if(mode==='replace'&&targetProjectId&&[localStorage,sessionStorage].some(store=>store.getItem('mediakie-studio-draft:'+targetProjectId)))
         throw Error('Save or close the unsaved draft in the target project before updating it.');
       const params=new URLSearchParams({mode});
-      if(mode==='replace'&&targetProjectId)params.set('targetProjectId',targetProjectId);
+      if(mode==='replace'&&targetProjectId){
+        if(poolImportRunning(targetProjectId))throw Error(ui('Finish importing media before continuing.'));
+        if(!info.existingMatch?.reviewVersion)throw Error(ui('The target changed after review. Inspect the package again.'));
+        params.set('targetProjectId',targetProjectId);
+        params.set('reviewVersion',info.existingMatch.reviewVersion);
+      }
       if(allowMissing)params.set('allowMissing','1');
       const response=await fetch('/api/project-archives/import?'+params.toString(),{
         method:'POST',headers:{'Content-Type':'application/zip'},body:file,
@@ -110,9 +121,10 @@ export function ProjectManager(p:Props){
       const result=await response.json();
       if(!response.ok)throw Error(result.error||'Unable to import project package.');
       setPendingImport(null);
+      if(result.backup)refreshArchives(n=>n+1);
       await p.changed(result.project.id,false);
       const extra=result.missingMedia?.length?` (${result.missingMedia.length} external file(s) missing from legacy backup)`:'';
-      const summary=archiveSummary(info).join(' · ');
+      const summary=[...archiveSummary(info),result.backup&&ui('The previous version is in Local Archives.')].filter(Boolean).join(' · ');
       setNotice((result.replaced
         ?ui('Updated existing project “{0}” from package.{1}', result.project.name, extra)
         :ui('Imported “{0}” into Workspace.{1}', result.project.name, extra))+(summary?' '+summary:''));
@@ -191,14 +203,17 @@ export function ProjectManager(p:Props){
         </p>
         <div className="flex flex-wrap gap-2">
           <button type="button" aria-pressed={pendingImport.mode==='new'} onClick={()=>setPendingImport({...pendingImport,mode:'new'})}
-            className={`rounded-lg border px-3 py-2 text-xs font-medium ${pendingImport.mode==='new'?'border-violet-400 bg-violet-600 text-white':'border-neutral-700 bg-neutral-900 text-neutral-300 hover:bg-neutral-800'}`}>
+            className={`rounded-lg border px-3 py-2 text-xs font-medium disabled:opacity-40 ${pendingImport.mode==='new'?'border-violet-400 bg-violet-600 text-white':'border-neutral-700 bg-neutral-900 text-neutral-300 hover:bg-neutral-800'}`}>
             {ui('Import as New Project (keep existing)')}
           </button>
-          <button type="button" aria-pressed={pendingImport.mode==='replace'} onClick={()=>setPendingImport({...pendingImport,mode:'replace'})}
-            className={`rounded-lg border px-3 py-2 text-xs font-medium ${pendingImport.mode==='replace'?'border-amber-400 bg-amber-600 text-white':'border-neutral-700 bg-neutral-900 text-neutral-300 hover:bg-neutral-800'}`}>
+          <button type="button" disabled={!!pendingImport.info.missingMedia.length||!pendingImport.info.existingMatch.reviewVersion} aria-pressed={pendingImport.mode==='replace'} onClick={()=>setPendingImport({...pendingImport,mode:'replace'})}
+            className={`rounded-lg border px-3 py-2 text-xs font-medium disabled:opacity-40 ${pendingImport.mode==='replace'?'border-amber-400 bg-amber-600 text-white':'border-neutral-700 bg-neutral-900 text-neutral-300 hover:bg-neutral-800'}`}>
             {ui('Update Existing “')}{pendingImport.info.existingMatch.name}”
           </button>
         </div>
+        {(pendingImport.info.missingMedia.length>0||!pendingImport.info.existingMatch.reviewVersion)?
+          <p className="text-xs text-amber-200">{ui('Some media or project information is unavailable. Import as a new project to keep the original.')}</p>:
+          pendingImport.mode==='replace'&&<p className="text-xs text-amber-200">{ui('A verified copy of the current project will be saved in Local Archives before the update. Linked folders will be copied into that archive.')}</p>}
       </div>}
       <div className="flex flex-wrap justify-end gap-2 pt-1">
         <button type="button" className={button} disabled={!!busy} onClick={()=>setPendingImport(null)}>{ui('Cancel')}</button>
@@ -260,6 +275,6 @@ export function ProjectManager(p:Props){
 
     {manageId&&<ProjectAssetManager projectId={manageId} currentProjectId={p.current}
       onChanged={()=>setOverviewRevision(n=>n+1)} onClose={()=>setManageId(null)}/>}
-    <ProjectArchives target={target} clearTarget={()=>setTarget(null)} onChanged={p.changed} term={term} sort={sort} grid={grid}/>
+    <ProjectArchives refresh={archiveRefresh} target={target} clearTarget={()=>setTarget(null)} onChanged={p.changed} term={term} sort={sort} grid={grid}/>
   </section>;
 }

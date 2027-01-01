@@ -1,3 +1,7 @@
+import {ShootingComparison} from './ShootingComparison';
+import {rankChoices,reviewedTakes,videoChoices} from '../models/shootingComparison';
+import {videoWirePreview} from '../models/shootingWire';
+import {tasks,issueText,shootingVideoLabel, videoOption,taskName,taskHint} from './shootingVideoLabel';
 import {ui} from '../i18n';
 import {prepareTakeMedia} from '../models/shootingMedia';
 import {restrictedAudio} from '../models/soundPlan';
@@ -6,7 +10,7 @@ import {videoReferencePlan} from '../models/shootingReferences';
 import {shotInputs} from '../models/shotInputs';
 import type {MediaManifestEntry} from '../models/shootingCompiler';
 import {Bookmark, BookmarkCheck, ChevronDown, Eraser, SlidersHorizontal, History} from 'lucide-react';
-import {rememberVideoResolution, videoResolution} from '../models/videoGenPreferences';
+import {rememberVideoResolution, videoResolution,videoResolutionPreference} from '../models/videoGenPreferences';
 import {BoardModelPicker} from './BoardModelPicker';
 import {PromptShelf,ShootingNavigation,type ShootingPage} from './ShootingNavigation';
 import {boardGroup,boardModels,boardCapability,type BoardSettings} from '../models/shootingImages';
@@ -28,7 +32,7 @@ import type { ProductionAsset, ProductionSequence } from '../models/assets';
 import type { GenerationLog } from '../types';
 import type { ReferenceRegion, ReferenceTrack, ShootingDirectorState, ShootingPlan } from '../models/shooting';
 import { buildShootingSubmitParams, listShootingCapabilities, resolveShootingRegistryModel, type ShootingModality } from '../models/shootingModels';
-import { compileShootingPlan } from '../models/shootingCompiler';
+import { compileShootingPlan, type CompileShootingInput } from '../models/shootingCompiler';
 import { summarizeCinemaSettings, type CinemaSettings } from '../models/cinemaPresets';
 import { CinemaPresetPicker } from './CinemaPresetPicker';
 import { SceneRulesCard, type TrackChip } from './SceneRulesCard';
@@ -184,7 +188,7 @@ export function ShootingDirectorPanel({
   function selectVideo(id:string) {
     const cap=listShootingCapabilities('video').find(c=>c.logicalId===id);
     setModelId(id);
-    if(cap)setResolution(videoResolution(cap.supportedResolutions,cap.defaultResolution));
+    if(cap)setResolution(videoResolution(cap.supportedResolutions,cap.defaultResolution,modality==='video'?preferredResolution:undefined));
   }
   function go(page:ShootingPage){
     setNotice('');
@@ -260,7 +264,13 @@ export function ShootingDirectorPanel({
   const [enhanceEngine, setEnhanceEngine] = useState<'kie-deepseek' | 'kie-gemini' | 'local'>(() => savedDir?.enhanceEngine ?? 'kie-deepseek');
   const [enhanceStyle, setEnhanceStyle] = useState<'tight' | 'cinematic' | 'vivid'>(() => savedDir?.enhanceStyle ?? 'tight');
   const [newVideoTrack,setNewVideoTrack]=useState(!!savedDir?.newVideoTrack);
-  const [autoInsertTakes, setAutoInsertTakes] = useState(true);
+  const [insertTakes, setInsertTakes] = useState(true);
+  // Extensions do not include the source. Leave them in Takes by default
+  // so that auto-placement cannot cover the selected performance.
+  const [insertContinuation, setInsertContinuation] = useState(false);
+  const continuation = activeCap?.videoTask==='extend';
+  const autoInsertTakes = continuation ? insertContinuation : insertTakes;
+  const setAutoInsertTakes = continuation ? setInsertContinuation : setInsertTakes;
   const [justQueued, setJustQueued] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [enhancing, setEnhancing] = useState(false);
@@ -485,9 +495,8 @@ export function ShootingDirectorPanel({
     const local = new Set<string>(session?.draft.media.filter(link=>link.range?.localOnly).map(link=>link.assetId));
     return videoReferencePlan(shotPlan,local);
   }, [shotPlan, modality, frameMode, deliveryId, session]);
-  const compiled = useMemo(
-    () =>
-      compileShootingPlan({
+  const compileInput = useMemo<CompileShootingInput>(
+    () => ({
         plan: inputPlan,
         assets,
         sequenceId,
@@ -504,6 +513,20 @@ export function ShootingDirectorPanel({
       }),
     [inputPlan, assets, sequenceId, ratio, modality,frameMode,boardSettings,firstFrameAssetId,lastFrameAssetId,resolution, startFrame, endFrame, modelId, directionText, excludedIds, cinemaOverride, sceneRules],
   );
+  const preferredResolution=videoResolutionPreference()||resolution;
+  const choices=useMemo(()=>modality==='video'?videoChoices(compileInput,disabledIds,frameMode,preferredResolution):[],
+    [modality,compileInput,disabledIds,frameMode,preferredResolution]);
+  const currentChoice=choices.find(c=>c.plan.capability.logicalId===modelId);
+  const compiled = useMemo(() => currentChoice?.plan??compileShootingPlan(compileInput), [currentChoice,compileInput]);
+  const reviews=useMemo(()=>reviewedTakes(sequence,store),[sequence,store.snapshots,store.jobs]);
+  const omitted = compiled.manifest.filter(m => m.status === 'omitted');
+  const videoBlocked = modality==='video' && (currentChoice?.blocked || compiled.status==='blocked');
+  // An I2V-only route selected on a reference timeline can be rescued by a
+  // reference route. Never replace an edit, extension or transfer with one.
+  const intent=currentChoice?.task==='frames'&&!frameMode?'reference':currentChoice?.task;
+  const alternative=videoBlocked&&!deliveryId&&intent&&rankChoices(choices,intent,resolution,reviews)
+    .find(c=>!c.blocked && c.plan.capability.logicalId!==modelId)?.plan.capability;
+  const outputLabel=compiled.capability.durationPolicy==='auto'?ui('Auto'):compiled.durationSec+ui('s');
   const activeSettings = compiled.segments[0]?.settings ?? {};
   const cinemaBadges = useMemo(() => summarizeCinemaSettings(activeSettings), [activeSettings]);
   const activeTrackChips = useMemo<TrackChip[]>(() => {
@@ -537,6 +560,9 @@ export function ShootingDirectorPanel({
 
   const compiledContextKey = `${startFrame}:${endFrame}:${compiled.compiledPrompt}`;
   useEffect(() => {
+    // A promptless comparison has no prompt context of its own. Recheck
+    // the previous context when returning to a text-capable model.
+    if (compiled.capability.mediaOnly) return;
     // Auto-clear stale enhanced/custom override whenever the playhead moves or
     // references/direction/cinema settings change, so an old shot's prompt never
     // haunts a new shot.
@@ -549,7 +575,7 @@ export function ShootingDirectorPanel({
         setEnhanceNotice(null);
       }
     }
-  }, [compiledContextKey, promptOverride]);
+  }, [compiledContextKey, promptOverride, compiled.capability.mediaOnly]);
 
   useEffect(() => {
     // Once a shot has been submitted for [startFrame, endFrame] and the user moves
@@ -572,13 +598,13 @@ export function ShootingDirectorPanel({
 
   const effectivePrompt = useMemo(
     () =>
-      promptOverride !== null
+      compiled.capability.mediaOnly?'':promptOverride !== null
         ? resolveTrackMentions(applySceneRulesToPrompt(promptOverride, sceneRules, { includePrefix: false }), compiled.manifest)
         : compiled.compiledPrompt,
     [promptOverride, compiled, sceneRules],
   );
 
-  const inputs = useMemo(() => shotInputs(compiled.manifest, directionText + ' ' + effectivePrompt,
+  const inputs = useMemo(() => shotInputs(compiled.manifest, compiled.capability.mediaOnly?'':directionText + ' ' + effectivePrompt,
     shotPlan.tracks.filter(t => t.regions.some(r => r.kind === 'media')).map(t => t.label)),
     [compiled, directionText, effectivePrompt, shotPlan]);
   const referenceVideos = inputs.included.filter(m=>m.kind==='video').map(m=>m.assetId);
@@ -654,20 +680,25 @@ export function ShootingDirectorPanel({
     ? videoDestination(sequence,placement.target,placement.offset,placement.duration,newVideoTrack) : undefined;
   const targetCount = finalVideo ? Math.max(5,overlayTrackCountFor(sequence)+1,
     isShootingTarget(target)?Number(target.slice(1)):1) : 5;
-  const missing = useMemo(() => missingInputs(inputPlan, assets), [inputPlan, assets]);
+  const missing = useMemo(() => missingInputs(bundlePlan(inputPlan,[startFrame,endFrame],currentDirectorState), assets), [inputPlan, assets, startFrame, endFrame, currentDirectorState]);
   const submission = useMemo(() => {
-    if (compiled.status === 'blocked') return;
+    if (compiled.status === 'blocked'||videoBlocked) return;
     try {
-      return {value:buildShootingSubmitParams({
+      if(compiled.capability.modality==='video'&&effectivePrompt.length>compiled.capability.maxPromptChars) throw Error(ui('Shorten the video prompt.'));
+      const value=buildShootingSubmitParams({
         capability: compiled.capability,
         payload: compiled.payload,
         requestId: 'preview',
         noMusic: sceneRules.noMusic,
-      })};
+      });
+      const wire=compiled.capability.modality==='video'?
+        videoWirePreview(compiled.capability,resolveShootingRegistryModel(compiled.capability,compiled.payload),
+          compiled.manifest,value,effectivePrompt):undefined;
+      return {value,wire};
     } catch (error) {
       return {error:error instanceof Error ? error.message : 'Check these reference details and selected media.'};
     }
-  }, [compiled, sceneRules.noMusic]);
+  }, [compiled, sceneRules.noMusic,videoBlocked,effectivePrompt]);
   const params = submission?.value;
   const safeParams = useMemo(() => (params ? snapshotParameters(params, compiled) : {}), [params, compiled]);
   const jobsById = useMemo(
@@ -771,7 +802,7 @@ export function ShootingDirectorPanel({
   };
   const onTimeline = [...sequence.clips, ...(sequence.overlays ?? [])];
   const seqSnapshots = store.snapshots.filter(
-    (s) => (s.sequenceId === sequenceId || (s.shotId === shot.source?.shotId && !!s.shotId))&&
+    (s) => !s.hybrid&&(s.sequenceId === sequenceId || (s.shotId === shot.source?.shotId && !!s.shotId))&&
       (panelTab==='final'||panelTab==='start-end'?s.target!=='Storyboard':s.target==='Storyboard'&&!!s.bundle?.director.draftVideo===(panelTab==='motion')),
   );
   const versions = (store.versions ?? []).filter((v) => v.sequenceId === sequenceId);
@@ -1106,9 +1137,15 @@ export function ShootingDirectorPanel({
                 onClick={()=>setSettingsOpen(v=>!v)} aria-expanded={settingsOpen}>
                 <span>{boardModel?.name || ui('Image model')}</span><ChevronDown size={13}/>
               </button>
-            : <select aria-label={ui('Shooting model')} title={activeCap?.name} className={inp} value={modelId} onChange={e=>selectVideo(e.target.value)}>
-                {capabilities.map(c => <option key={c.logicalId} value={c.logicalId}
-                  title={c.maxImages+ui('i/')+c.maxVideos+ui('v/')+c.maxAudio+ui('a)')}>{c.name}</option>)}
+            : <select aria-label={ui('Shooting model')} title={activeCap && shootingVideoLabel(activeCap)} className={inp} value={modelId} onChange={e=>selectVideo(e.target.value)}>
+                {tasks.map(t=>{
+                  const group=choices.filter(c=>c.task===t);
+                  return group.length>0&&<optgroup key={t} label={taskName(t)}>{group.map(row=>{
+                    const c=row.plan.capability;
+                    return <option key={c.logicalId} value={c.logicalId} disabled={row.disabled}
+                      title={taskHint(c)}>{videoOption(c,row.blocked)}</option>;
+                  })}</optgroup>;
+                })}
               </select>}
           <button type="button" className="ed-shot-settings" aria-label={ui('Shot settings')}
             onClick={()=>setSettingsOpen(v=>!v)} aria-expanded={settingsOpen} title={ui('Shot settings')}>
@@ -1116,6 +1153,26 @@ export function ShootingDirectorPanel({
             <span>{modality==='video' && span+ui('s')+' · '}{ui(resolution)}</span>
           </button>
         </div>
+        {currentChoice&&<>
+          <p className="ed-model-hint">{taskHint(compiled.capability)}</p>
+          {!deliveryId&&<ShootingComparison choices={choices} current={currentChoice} reviews={reviews} select={selectVideo}/>}
+        </>}
+        {(videoBlocked || omitted.length > 0) && (
+          <div role="alert" className="mb-2 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-100">
+            <strong>{videoBlocked ? ui('Cannot send this shot with {0}', compiled.capability.name)
+              : ui('These tracks will not be sent to {0}', compiled.capability.name)}</strong>
+            {omitted.map((m,i) => <div key={i} className="break-words">
+              {[...new Set([...m.trackLabels,m.assetName])].join(' · ')} — {m.kind==='video' ? ui('Video references unsupported')
+                : m.kind==='audio' ? ui('Audio references unsupported') : ui('Image references unsupported')}
+            </div>)}
+            {currentChoice?.disabled&&<div>{ui('Model disabled. Enable it in Settings → Model Manager.')}</div>}
+            {videoBlocked&&compiled.issues.filter(i=>i.severity==='blocker'&&i.code!=='UNSUPPORTED_REFERENCE')
+              .map((issue,i)=><div key={i}>{issueText(issue)}</div>)}
+            {alternative && <button type="button" className={btn} onClick={()=>selectVideo(alternative.logicalId)}>
+              {ui('Switch to {0}',alternative.name)}
+            </button>}
+          </div>
+        )}
         <div className="ed-shot-fields" hidden={!settingsOpen && !!(modality!=='image'||boardModel)}>
           {modality==='image' && <BoardModelPicker models={images} model={boardModel} choose={selectImage}
             settings={boardSettings} update={setBoardSettings} count={compiled.manifest.filter(m=>m.kind==='image'&&m.status==='included').length}/>}
@@ -1170,7 +1227,7 @@ export function ShootingDirectorPanel({
         {onFitTracksToSpan && plan.tracks.length > 0 && (
           <div className="flex items-center justify-between gap-2 text-[12px] text-neutral-400">
             <span>
-              {ui('Output:')} <strong className="font-mono text-violet-200">{compiled.durationSec}{ui('s')}</strong> · {ui(resolution)}
+              {ui('Output:')} <strong className="font-mono text-violet-200">{outputLabel}</strong> · {ui(resolution)}
             </span>
             <button
               type="button"
@@ -1189,7 +1246,7 @@ export function ShootingDirectorPanel({
           </div>
         )}
         </div>
-        <div className="ed-prompt">
+        <div className="ed-prompt" hidden={compiled.capability.mediaOnly}>
           <div className="ed-prompt-label">
             <span title={activePromptRegion
               ? ui('Prompt Track · {0}–{1}', timelineTimecode(activePromptRegion.inFrame / plan.fps, plan.fps), timelineTimecode(activePromptRegion.outFrame / plan.fps, plan.fps))
@@ -1282,17 +1339,17 @@ export function ShootingDirectorPanel({
         {/* Issues & Mid-Range Change Warnings */}
         {compiled.issues.length > 0 && (
           <ul className="space-y-1 text-[12px]">
-            {compiled.issues.map((issue, idx) => (
+            {compiled.issues.filter(i=>!videoBlocked||i.severity!=='blocker').map((issue, idx) => (
               <li
                 key={idx}
                 className={`rounded border px-2 py-1 ${issue.severity === 'blocker' ? 'border-rose-500/40 bg-rose-500/10 text-rose-200' : 'border-amber-500/40 bg-amber-500/10 text-amber-200'}`}
               >
-                {ui(issue.message)}
+                {issueText(issue)}
               </li>
             ))}
           </ul>
         )}
-        <details ref={promptTools} className="ed-tools" open={promptOverride!==null || !!enhanceNotice}>
+        <details hidden={compiled.capability.mediaOnly} ref={promptTools} className="ed-tools" open={promptOverride!==null || !!enhanceNotice}>
           <summary>{promptOverride!==null?ui('Prompt: Enhanced / Custom'):ui('Enhance & edit prompt')}</summary>
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-1">
@@ -1565,7 +1622,7 @@ export function ShootingDirectorPanel({
             onClick={() => setShowPayloadJson((v) => !v)}
             className="flex w-full items-center justify-between text-[12px] font-medium text-neutral-300 hover:text-white"
           >
-            <span>{ui('Inspect Exact API Payload (JSON)')}</span>
+            <span>{ui('Inspect request with media placeholders')}</span>
             <span className="font-mono text-[9px] text-teal-300">{showPayloadJson ? ui('Hide') : ui('Show')}</span>
           </button>
           {showPayloadJson && (
@@ -1575,12 +1632,9 @@ export function ShootingDirectorPanel({
             >
               {JSON.stringify(
                 (() => {
-                  const rawParams = buildShootingSubmitParams({
-                    capability: compiled.capability,
-                    payload: compiled.payload,
-                    requestId: 'preview',
-                    noMusic: sceneRules.noMusic,
-                  });
+                  if(!params)return {blocked:true,issues:compiled.issues.map(issueText)};
+                  if(submission?.wire)return submission.wire;
+                  const rawParams = safeParams;
                   const cleanInput: Record<string, unknown> = { prompt: effectivePrompt };
                   for (const [k, v] of Object.entries(rawParams)) {
                     if (!k.startsWith('__') && v !== undefined && v !== '') cleanInput[k] = v;
@@ -1673,6 +1727,8 @@ export function ShootingDirectorPanel({
                   <div className="flex flex-wrap items-center gap-1">
                     <span className="text-neutral-400">
                       {timelineTimecode(snap.anchorFrame / snap.fps, snap.fps)}{snap.bundle?.director.resolution && ' · '+snap.bundle.director.resolution}
+                      {typeof snap.estimatedCredits==='number'&&' · '+ui('Estimate · {0} credits',snap.estimatedCredits)}
+                      {typeof job?.actualCredits==='number'&&' · '+ui('Billed · {0} credits',job.actualCredits)}
                       {source?.snapshotId === snap.snapshotId ? ' ' + ui('· Open') : ''}
                     </span>
                     {snap.bundle ? (
@@ -1811,8 +1867,8 @@ export function ShootingDirectorPanel({
         )}
         <div className="ed-generate-row">
           <span className="ed-output-spec" title={displayEstimate(compiled.costEstimate.breakdown)}>
-            {modality === 'video' && <>{span!==compiled.durationSec && <span className="ed-length-change"
-              title={ui('Selected range → model output')}>{span}{ui('s')} → </span>}{compiled.durationSec}{ui('s')} · </>}
+            {modality === 'video' && <>{compiled.capability.durationPolicy!=='auto'&&span!==compiled.durationSec && <span className="ed-length-change"
+              title={ui('Selected range → model output')}>{span}{ui('s')} → </span>}{outputLabel} · </>}
             {ui(resolution)}
           </span>
           {modality==='video' && !draftVideo && (
@@ -1845,7 +1901,7 @@ export function ShootingDirectorPanel({
         <button
           type="button"
           data-testid="shooting-generate-btn"
-          aria-label={ui('Generate {0} · {1}{2}{3}', takeName, modality==='video'?compiled.durationSec+ui('s')+' · ':'',ui(resolution),compiled.costEstimate.credits!==null?' (~'+compiled.costEstimate.credits+' '+ui('cr')+')':'')}
+          aria-label={ui('Generate {0} · {1}{2}{3}', takeName, modality==='video'?outputLabel+' · ':'',ui(resolution),compiled.costEstimate.credits!==null?' (~'+compiled.costEstimate.credits+' '+ui('cr')+')':'')}
           disabled={blocked || isDuplicateActive || justQueued}
           onClick={() => void submitPlan()}
           title={noDestination?ui('Video track limit reached. Choose Takes only or free a track.'):modality==='image'||draftVideo?ui('Draft → Reference tracks only'):deliveryId?ui('Compare the result in Production before using the picture.'):
@@ -1862,7 +1918,7 @@ export function ShootingDirectorPanel({
               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-300" />
               <span>{ui('Queued! Ready for next take…')}</span>
             </>
-          ) : compiled.status === 'blocked' ? (
+          ) : compiled.status === 'blocked' || videoBlocked ? (
             ui('Blocked — resolve issues above')
           ) : (
             <>{ui('Generate')}<span className="ed-cost">{compiled.costEstimate.credits !== null ? ' ~'+compiled.costEstimate.credits+' '+ui('cr') : ui('Cost unknown')}</span></>

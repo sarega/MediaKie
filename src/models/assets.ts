@@ -1,4 +1,7 @@
+import type {FolderLink} from './poolLinks';
+import type {MediaBin,MediaCollection} from './mediaBins';
 import {motionAssetIds,explainerAssetIds} from './motionData';
+import {hybridMedia,type HybridProduction} from './hybridData';
 import {guideMedia, type GuideBook} from './guideData';
 import {storyMedia, type StoryBoard} from './storyBoard';
 import {designAssetIds, type Development, type WorkshopUse} from './workshopDesign';
@@ -11,6 +14,14 @@ export const ASSET_ROLES = ['character', 'location', 'object', 'style', 'storybo
 export type AssetRole = typeof ASSET_ROLES[number];
 export type AssetKind = 'image' | 'video' | 'audio' | 'archive';
 export interface ProductionAsset {
+  cameraTake?:import('./cameraTake').CameraTake;
+  binId?:string;
+  addedAt?:string;
+  modifiedAt?:string;
+  originalFilename?:string;
+  contentDigest?:string;
+  poolOrder?:number;
+  keep?:boolean;
   id: string;
   name: string;
   kind: AssetKind;
@@ -21,7 +32,7 @@ export interface ProductionAsset {
   createdAt: string;
   globalAssetId?: string;
   generationLogId?: string;
-  generationPrompt?: {original:string; submitted?:string};
+  generationPrompt?: {original:string; submitted?:string; direction?:string};
   customName?: boolean;
   modelName?: string;
   outputIndex?: number;
@@ -35,7 +46,12 @@ export interface SharedAsset extends ProductionAsset {
   available: boolean;
   catalogOverride?: boolean;
 }
+export interface MediaLocation {
+  projectId:string;assetId?:string;name:string;filename?:string;path:string;folderDate?:string;
+  addedAt?:string;modifiedAt?:string;keep?:boolean;poolOrder?:number;
+}
 export interface SharedLibrary {
+  locations?:Record<string,MediaLocation[]>;
   assets: SharedAsset[];
   warnings: string[];
   usageIncomplete?: boolean;
@@ -43,6 +59,9 @@ export interface SharedLibrary {
   memberships?: Record<string,string[]>;
 }
 export interface ProductionLibrary {
+  linkedFolders?:FolderLink[];
+  bins?:MediaBin[];
+  collections?:MediaCollection[];
   schemaVersion: 1;
   revision: number;
   assets: ProductionAsset[];
@@ -148,6 +167,8 @@ export interface ClipUpscaleInfo {
 /** Map source seconds onto a new shot without changing the original Bundle or Comp. */
 export interface SourceClock {start:number; end:number; speed:number; anchor:number}
 export interface SequenceClip extends Partial<Record<ExtraLane,number>> {
+  /** Local editorial decision. Splits keep the origin even with a new clip id. */
+  hybridDecisionId?:string;
   motionSource?:import('./motion').MotionSource;
   visualKeys?:Partial<Record<ExtraLane,Point[]>>;
   clipGainDb?:number;
@@ -181,6 +202,7 @@ export interface NamedSequence {id: string; name: string; sequence: ProductionSe
 export interface ProductionStudio {
   storyboard?: StoryBoard;
   development?: Development;
+  hybrid?: HybridProduction;
   workshop?: import('./cameraLab').Workshop;
   pendingGapFills?: import('./gapPlacement').GapTarget[];
   promptAssets?: import('./productionSession').PromptAsset[];
@@ -196,7 +218,7 @@ export interface ProductionStudio {
 }
 export const emptyStudio = (): ProductionStudio => ({brief:'', look:'', defaultReferenceAssetIds:[], scenes:[], shots:[], sequence:{clips:[],audio:[],ratio:'16:9',resolution:'720p',fps:24}});
 export function studioAssetIds(studio?: ProductionStudio): string[] {
-  return studio ? [...storyMedia(studio.storyboard), ...designAssetIds(studio.development), ...studio.defaultReferenceAssetIds, ...(studio.referenceSheets||[]).flatMap(s=>s.assetIds), ...(studio.story?.placements||[]).map(p=>p.renderInPlace?.assetId).filter(Boolean) as string[], ...studio.shots.flatMap(s => [...s.referenceAssetIds, ...Object.keys(s.takeNotes||{}), s.storyboardAssetId, s.approvedAssetId].filter(Boolean) as string[]), ...[studio.sequence, ...(studio.savedSequences || []).map(s=>s.sequence)].flatMap(q=>[...explainerAssetIds(q.explainer),...guideMedia(q),...sessionAssetIds(q), ...referenceIds(q.shooting), ...[...q.clips, ...q.audio, ...(q.overlays||[])].flatMap(c=>[c.assetId,...motionAssetIds(c.motionSource),...(c.takeStack?.comps??[]).flatMap(comp=>comp.segments.map(s=>s.assetId)), c.upscale?.originalAssetId, c.upscale?.upscaledAssetId].filter(Boolean) as string[])])] : [];
+  return studio ? [...hybridMedia(studio.hybrid),...storyMedia(studio.storyboard), ...designAssetIds(studio.development), ...studio.defaultReferenceAssetIds, ...(studio.referenceSheets||[]).flatMap(s=>s.assetIds), ...(studio.story?.placements||[]).map(p=>p.renderInPlace?.assetId).filter(Boolean) as string[], ...studio.shots.flatMap(s => [...s.referenceAssetIds, ...Object.keys(s.takeNotes||{}), s.storyboardAssetId, s.approvedAssetId].filter(Boolean) as string[]), ...[studio.sequence, ...(studio.savedSequences || []).map(s=>s.sequence)].flatMap(q=>[...explainerAssetIds(q.explainer),...guideMedia(q),...sessionAssetIds(q), ...referenceIds(q.shooting), ...[...q.clips, ...q.audio, ...(q.overlays||[])].flatMap(c=>[c.assetId,...motionAssetIds(c.motionSource),...(c.takeStack?.comps??[]).flatMap(comp=>comp.segments.map(s=>s.assetId)), c.upscale?.originalAssetId, c.upscale?.upscaledAssetId].filter(Boolean) as string[])])] : [];
 }
 export function localMediaUrls(value: unknown): string[] {
   if (typeof value === 'string') return value.startsWith('/library/') || value.startsWith('/projects/') ? [value] : [];

@@ -1,8 +1,25 @@
-import type {ProductionAsset,ProductionStudio} from './assets';
+import type {ProductionAsset,ProductionSequence,ProductionStudio} from './assets';
 import type {ShootingTakeStore} from './shootingTakes';
 import {getSequenceById,updateSequenceById} from './storyHierarchy';
 import {placeTakes} from './takeStack';
 import {reconcileSound} from './audioEdit';
+
+// A debounced director edit may fire in the same React batch as delivery.
+// Its snapshot predates the new clip, even though the receipt already says
+// "inserted". Apply a plan-only change to the live cut. Leave full timeline
+// edits, explicit removals and Undo on their normal replacement path.
+export function applySequenceEdit(base:ProductionSequence,live:ProductionSequence,edit:ProductionSequence){
+  if(base===live || !edit.shooting || edit.shooting===base.shooting)return edit;
+  const keys=Object.keys({...base,...edit}) as (keyof ProductionSequence)[];
+  if(keys.some(k=>k!=='shooting' && k!=='binAssetIds' && edit[k]!==base[k]))return edit;
+  if(edit.binAssetIds===base.binAssetIds)return {...live,shooting:edit.shooting};
+  if(!edit.binAssetIds || !base.binAssetIds || !live.binAssetIds)return edit;
+  const selected=new Set(edit.binAssetIds);
+  if(base.binAssetIds.some(id=>!selected.has(id)))return edit;
+  const prior=new Set(base.binAssetIds);
+  const added=edit.binAssetIds.filter(id=>!prior.has(id));
+  return {...live,shooting:edit.shooting,binAssetIds:[...new Set([...live.binAssetIds,...added])]};
+}
 
 // Deliver once to the sequence that submitted the job, even when another
 // sequence or workspace is open. Store the receipt together with the edit.

@@ -327,6 +327,29 @@ export async function checkStoryUI(host,api,projectId,dir){
   await click(test('approve-guide'));
   await until(get(test('prepare-guide')));
   await click('[data-guide-mode=video]');
+  const deliveryModel=test('delivery-model');
+  const initialModel=await run(get(deliveryModel)+'.value');
+  const option=id=>get(deliveryModel+' option[value="'+id+'"]')+'?.textContent';
+  assert.ok(await run(option('veo-3.1')+'.includes("⚠")'),'Video guide must flag Veo');
+  await set(deliveryModel,'veo-3.1');
+  assert.equal(await run(get(test('prepare-guide'))+'.disabled'),true);
+  await set(deliveryModel,'kling-3.0/motion-control');
+  await until(get('.gp-side')+'.textContent.includes("Choose one subject image.")');
+  const pin='[data-delivery-pin]';
+  if(await run('!!'+get(pin))){
+    await click(pin);
+    await set(deliveryModel,'happywan/video/extend');
+    await click('[data-guide-mode=refs]');
+    assert.equal(await run(get(pin)+'.getAttribute("aria-pressed")'),'true');
+    await click('[data-guide-mode=video]');
+    assert.equal(await run(get(pin)+'.getAttribute("aria-pressed")'),'true');
+    await click(pin);
+  }
+  await set(deliveryModel,'happywan/video-prime/edit');
+  await set(test('credit-limit'),'500');
+  await until(get('.gp-side')+'.textContent.includes("Price unavailable")');
+  await set(test('credit-limit'),'0');
+  await set(deliveryModel,initialModel);
   await click('[data-guide-mode=ends]');
   await snap('production-plan');
   await click(test('prepare-guide'));

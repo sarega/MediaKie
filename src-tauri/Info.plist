@@ -2,11 +2,15 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>NSCameraUsageDescription</key>
+  <string>Show a live view and record takes when you enable a camera in Shooting.</string>
+  <key>NSCameraUseContinuityCameraDeviceType</key>
+  <true/>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Dictate a Workshop direction when you press Listen. Review the words before adding them to the assistant.</string>
+  <string>Record camera sound when you enable the microphone in Shooting, or dictate a Workshop direction when you press Listen.</string>
   <key>NSSpeechRecognitionUsageDescription</key>
   <string>Transcribe a Workshop direction. Speech stays on this Mac unless you allow network recognition for this request.</string>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>Connect a drawing tablet to the temporary Workshop board you choose to share.</string>
+  <string>Pair a phone for live video in Shooting or a drawing tablet for a Workshop board you choose to share.</string>
 </dict>
 </plist>

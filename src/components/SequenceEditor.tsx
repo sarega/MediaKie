@@ -1,4 +1,7 @@
 import {createFramePairTake,failSubmission} from '../models/shootingTakes';
+import {CameraDesk} from './camera/CameraDesk';
+import type {HybridProps} from './hybrid/shared';
+import {useCameraTake,type CameraSave} from '../models/cameraTake';
 import {isShootingTarget,maxOverlayTracks} from '../models/videoTracks';
 import {addsGuidePicture, shootingReferencePlan, workshopVideos} from '../models/shootingReferences';
 import {MonitorModes, type MonitorLayout} from './EditorMonitor';
@@ -200,19 +203,27 @@ type Props = {
   editorActive?:boolean;
   headerSlot?: HTMLElement | null;
   onFlushSave?: () => Promise<ProductionLibrary | undefined>;
+  onCameraTake?: CameraSave;
+  hybridHost?:Pick<HybridProps,'update'|'importFiles'|'editStudio'>;
   onHistoryChanged?: (logs: GenerationLog[], changedIds: string[]) => void;
   logs?: GenerationLog[];
   generateForGap?:(target:import('../models/gapPlacement').GapTarget,prompt:string,params:Record<string,any>)=>Promise<void>;
   onGenerate?: (prompt:string, image?:string, video?:string, params?:Record<string,any>) => Promise<void>;
 };
 
+const HybridStudio=React.lazy(()=>import('./hybrid/HybridStudio').then(m=>({default:m.HybridStudio})));
 const field = 'rounded-lg border border-neutral-700/80 bg-neutral-950 px-2 py-1.5 text-xs text-neutral-100 focus:border-violet-500 focus:outline-none';
 const button = 'inline-flex items-center justify-center gap-1 rounded-lg border border-neutral-700/80 bg-neutral-900/90 px-2 py-1.5 text-xs text-neutral-200 hover:bg-neutral-800 disabled:opacity-40';
 const timelineTool = button+' h-8 min-w-8 shrink-0 px-1.5!';
 const iconBtn = 'inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-300 hover:bg-neutral-800 hover:text-white disabled:opacity-35';
 
-export function SequenceEditor({onProduction,onWorkshop,startShooting=false,editorActive=true,sheets=[],projectId,sequenceId,revision,assets,sequence,studio,onChangeStudio,storyTarget,consumeStoryTarget,onChange,onAssetsChanged,onMotionSaved,onExplainer,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive=true,onOpenShortcuts,externalSelection=null,headerSlot,logs=[],onGenerate,generateForGap}:Props) {
+export function SequenceEditor({onProduction,onWorkshop,startShooting=false,editorActive=true,sheets=[],projectId,sequenceId,revision,assets,sequence,studio,onChangeStudio,storyTarget,consumeStoryTarget,onChange,onAssetsChanged,onMotionSaved,onExplainer,onCameraTake,hybridHost,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive:allowShortcuts=true,onOpenShortcuts,externalSelection=null,headerSlot,logs=[],onGenerate,generateForGap}:Props) {
   const shortcuts=useEditorShortcuts();
+  const [cameraOpen,setCameraOpen]=useState(false);
+  const [hybridOpen,setHybridOpen]=useState<boolean|HybridProps['fromTake']>(false);
+  const shortcutsActive=allowShortcuts&&!cameraOpen&&!hybridOpen;
+  useEffect(()=>{if(!editorActive)setHybridOpen(false);},[editorActive]);
+  useEffect(()=>{if(!editorActive)setCameraOpen(false);},[editorActive]);
   const [libraryOpen,setLibraryOpen]=useState(()=>{try{return localStorage.getItem('mediakie-editor-library-collapsed')!=='1';}catch{return true;}});
   const [compactBinOpen, setCompactBinOpen] = useState(false);
   const [monitorFocus, setMonitorFocus] = useState(false);
@@ -1729,6 +1740,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
       const incoming=sequence.binAssetIds.filter(id=>!old.has(id));
       if(incoming.length){
         const received=new Set(takes.store.jobs.filter(j=>j.binAdded).flatMap(j=>j.outputAssetIds));
+        for(const asset of assets)if(asset.cameraTake?.sequenceId===(sequenceId??'main'))received.add(asset.id);
         const additions=incoming.filter(id=>received.has(id));
         if(additions.length){
           const withMedia=(q:Sequence)=>q.binAssetIds
@@ -4355,6 +4367,34 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
   );
 
   return <div ref={editorRoot} tabIndex={0} data-editor={shooting?'shooting':'editing'} data-focus={monitorFocus} aria-label={ui('Video editing workspace')} data-stacked={panelLayout.stacked} className="ed-workbench flex min-h-0 flex-1 min-w-0 flex-col gap-2 outline-none">
+    {hybridOpen&&editorActive&&hybridHost&&studio&&<React.Suspense fallback={<span role="status">{ui('Loading…')}</span>}>
+      <HybridStudio {...hybridHost} projectId={projectId} assets={assets} studio={studio} sequenceId={sequenceId??'main'}
+        fromTake={typeof hybridOpen==='object'?hybridOpen:undefined}
+        time={playhead} generate={onGenerate} close={()=>setHybridOpen(false)}
+        openEdit={(clip,frame)=>{
+          setSelectedIds([clip]);setPlayhead(frame/sequence.fps);setHybridOpen(false);switchMode(false);
+          if(timelineScroll.current)timelineScroll.current.scrollLeft=Math.max(0,frame/sequence.fps*zoom-50);
+        }}/>
+    </React.Suspense>}
+    {cameraOpen&&editorActive&&shooting&&onCameraTake&&<CameraDesk project={projectId} sequenceId={sequenceId??'main'} time={playhead}
+      assets={assets} sequence={sequence} close={()=>setCameraOpen(false)}
+      direct={hybridHost&&studio?(item,intent)=>{setCameraOpen(false);setHybridOpen({item,intent});}:undefined}
+      save={async(action)=>{
+        const asset=await onCameraTake(action);
+        if(action.kind!=='receive')return asset;
+        setBinScope('session');setSceneBinCategory('all');setSourceFilter('all');setQuery('');setKind('all');
+        return asset;
+      }}
+      apply={async(asset,mode)=>{
+        const current=latestSequenceRef.current;
+        const edit=useCameraTake(current,sequenceId??'main',asset,mode,assets);
+        if(!latestCommitRef.current(edit.sequence,true,'camera'))throw Error('Check the source and track timing.');
+        if(onFlushSave&&!await onFlushSave())throw Error('Check the project save before leaving the editor.');
+        setOpened(undefined);setSelectedGapId(null);setExpanded(false);setLibraryPreview(null);
+        setSelectedIds(edit.id?[edit.id]:[]);switchMode(mode!=='original'&&mode!=='conform');
+        setPlayhead(edit.frame/current.fps);setCameraOpen(false);
+        if(timelineScroll.current)timelineScroll.current.scrollLeft=Math.max(0,edit.frame/current.fps*zoom-50);
+      }}/>}
     {motionDraft&&<React.Suspense fallback={<span role="status">{ui('Loading Motion…')}</span>}>
       <MotionDialog {...motionDraft} studio={studio} projectId={projectId} sequenceId={sequenceId} assets={assets} picture={playback}
         stale={!motionAvailable||JSON.stringify(motionDraft.source)!==signature}
@@ -5062,6 +5102,20 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
             className="min-h-8 rounded-md px-3 font-semibold text-neutral-400 aria-pressed:bg-teal-800 aria-pressed:text-white">{ui(mode)}</button>)}
         </div>
         <TimelineToolbarScroll>
+        {shooting&&onCameraTake&&<button type="button" data-testid="connect-camera" disabled={exporting}
+          className={timelineTool+' text-teal-200 border-teal-700'} onClick={()=>{
+            if(!desktop&&!['localhost','127.0.0.1','[::1]'].includes(window.location.hostname)){
+              setEditNotice(ui('Open Connect Camera on the Mac, then scan its QR code on the phone.'));
+              return;
+            }
+            player.current?.pause();sourcePlayer.current?.pause();autoplay.current=false;
+            setPlaying(false);setGuidePlaying(false);setLibraryPreview(null);setCameraOpen(true);
+          }}><Camera size={16}/>{ui('Connect Camera')}</button>}
+        {hybridHost&&studio&&<button type="button" data-testid="open-hybrid" disabled={exporting}
+          title={ui('Hybrid production')} className={timelineTool+' text-teal-200 border-teal-700'} onClick={()=>{
+            player.current?.pause();sourcePlayer.current?.pause();autoplay.current=false;
+            setPlaying(false);setGuidePlaying(false);setLibraryPreview(null);setHybridOpen(true);
+          }}><Images size={16}/>{ui('Hybrid production')}</button>}
         {shooting&&savedShots.length>0&&<select aria-label={ui('Shooting Bundle')} className="h-8 max-w-36 rounded-md border border-neutral-700 bg-neutral-950 px-2"
           value={opened?.session?.clipId??''} onChange={e=>{
             const id=e.target.value;

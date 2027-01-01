@@ -1,3 +1,8 @@
+import {happyWanMedia} from './happywan';
+import {pixverse7Media} from './pixverse7';
+import {wan30Media} from './wan30';
+import {videoWirePreview} from './shootingWire';
+import {isPerformanceSource,isKlingMotion,performanceImageTypes} from './performanceVideo';
 import type {ProjectRatio} from './projectFormat';
 import {boardSlots,type BoardSettings} from './shootingImages';
 // B2: Deterministic Shooting Plan Compiler (ResolvedContext -> GenerationPlan).
@@ -29,6 +34,7 @@ export interface PlanIssue {
   severity: 'blocker' | 'warning';
   message: string;
   suggestion?: string;
+  display?: [string, ...(string|number)[]];
 }
 
 export interface MediaManifestEntry {
@@ -99,10 +105,25 @@ export interface CompileShootingInput {
   sceneRules?: SceneRules;
 }
 
-export function compileShootingPlan(input: CompileShootingInput): GenerationPlan {
+// A comparison must evaluate precisely the same active regions as Generate.
+// Index a long scene and its library only once per comparison.
+function resolveInputs(input:CompileShootingInput){
+  return {
+    byId:new Map(input.assets.map(a=>[a.id,a])),
+    rawSegments:indexPlan(input.plan).resolveRange(...input.requestRange,{override:input.overrideSettings}),
+  };
+}
+export function shotCompiler(input:CompileShootingInput){
+  const context=resolveInputs(input);
+  return (modelId:string,resolution:string)=>compileResolved({...input,modelId,resolution},context);
+}
+export function compileShootingPlan(input:CompileShootingInput):GenerationPlan {
+  return compileResolved(input,resolveInputs(input));
+}
+function compileResolved(input:CompileShootingInput,{byId,rawSegments}:ReturnType<typeof resolveInputs>):GenerationPlan {
+
   const {
     plan,
-    assets,
     sequenceId,
     ratio,
     resolution,
@@ -112,7 +133,6 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
     firstFrameAssetId,
     lastFrameAssetId,
     excludedAssetIds = [],
-    overrideSettings,
     sceneRules,
   } = input;
 
@@ -123,7 +143,7 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
 
   const [startFrame, endFrame] = requestRange;
   const rawDurationSec = Math.max(0, (endFrame - startFrame) / plan.fps);
-  const requestedDuration =
+  let requestedDuration =
     capability.modality === 'video'
       ? input.durationSec ??
         (capability.durationRange
@@ -133,26 +153,10 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
             Math.max(1, Math.round(rawDurationSec)))
       : undefined;
 
-  const byId = new Map(assets.map((a) => [a.id, a]));
   const excludedSet = new Set(excludedAssetIds);
-  const indexed = indexPlan(plan);
-  const rawSegments = indexed.resolveRange(startFrame, endFrame, { override: overrideSettings });
 
   const issues: PlanIssue[] = [];
   const warningCodes = new Set<string>();
-
-  if (
-    capability.modality === 'video' &&
-    requestedDuration !== undefined &&
-    Math.abs(requestedDuration - rawDurationSec) > 0.5
-  ) {
-    warningCodes.add('duration_clamped');
-    issues.push({
-      severity: 'warning',
-      code: 'duration_clamped',
-      message: `${capability.name} will generate ${requestedDuration}s (your span is ${+rawDurationSec.toFixed(1)}s${capability.durationRange ? `; model supports ${capability.durationRange.min}–${capability.durationRange.max}s` : capability.supportedDurations ? `; model supports ${capability.supportedDurations.join('/')}s` : ''}).`,
-    });
-  }
 
   // 1. Build segment summaries & detect mid-range changes (SUBJECT / LOCATION / LENS)
   const segments: CompiledSegmentSummary[] = rawSegments.map((seg) => {
@@ -232,6 +236,7 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
     if (!asset) {
       issues.push({
         code: 'MISSING_SOURCE',
+        display:['Missing media on {0}',trackLabel],
         severity: 'blocker',
         message: `Missing asset "${assetId}" referenced on track "${trackLabel}".`,
       });
@@ -345,12 +350,73 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
   const incVideos = includedRefs.filter((m) => m.kind === 'video');
   const incAudios = includedRefs.filter((m) => m.kind === 'audio');
 
+  // A timeline selection is not always the provider's output duration.
+  // Do this after exclusions and source trims, before pricing and warnings.
+  if (capability.registryModelId==='veo-3.1' && incImages.length) requestedDuration=8;
+  if (capability.durationPolicy==='source'||capability.durationPolicy==='auto') {
+    requestedDuration=incVideos[0]?.clipDurationSec || rawDurationSec;
+  }
+  if (
+    capability.modality === 'video' &&
+    requestedDuration !== undefined &&
+    capability.durationPolicy !== 'auto' && Math.abs(requestedDuration - rawDurationSec) > 0.001
+  ) {
+    warningCodes.add('duration_clamped');
+    issues.push({
+      severity: 'warning',
+      code: 'duration_clamped',
+      display:['Selected {0}s · model output {1}s', +rawDurationSec.toFixed(3), requestedDuration],
+      message: `${capability.name} will generate ${requestedDuration}s (your span is ${+rawDurationSec.toFixed(1)}s${capability.durationRange ? `; model supports ${capability.durationRange.min}–${capability.durationRange.max}s` : capability.supportedDurations ? `; model supports ${capability.supportedDurations.join('/')}s` : ''}).`,
+    });
+  }
+
   if (capability.modality==='video') {
+    const id=capability.registryModelId;
+    if (incVideos.length<(capability.minVideos??0))
+      issues.push({code:'SOURCE_VIDEO_REQUIRED',severity:'blocker',message:'Choose one source video.'});
+    if (incImages.length<(capability.minImages??0))
+      issues.push({code:'SUBJECT_IMAGE_REQUIRED',severity:'blocker',message:'Choose one subject image.'});
+    if (capability.durationPolicy==='auto'&&incVideos.length)
+      issues.push({code:'AUTO_OUTPUT',severity:'warning',message:'The provider chooses the edit length and bills the actual output plus the source.'});
+    if (capability.supportedResolutions?.length && !capability.supportedResolutions.some(r=>r.toLowerCase()===resolution.toLowerCase()))
+      issues.push({code:'INVALID_RESOLUTION',severity:'blocker',message:'Choose a supported output resolution.'});
+    for (const m of [...includedRefs,...includedFirstLast]) {
+      const asset=byId.get(m.assetId)!;
+      const {width:w,height:h,mimeType,fps}=asset.metadata;
+      const imageType=mimeType?.split(';')[0].trim().toLowerCase().replace('image/jpg','image/jpeg');
+      const file=[...new Set([...m.trackLabels,m.assetName])].join(' · ');
+      const sizeIssue=(limit:string)=>issues.push({code:'MEDIA_SIZE',severity:'blocker',message:file+' · '+limit});
+      if(!asset.url?.trim())issues.push({code:'MISSING_SOURCE',severity:'blocker',message:file+' · Missing media.',display:['Missing media on {0}',file]});
+      if(m.kind==='image'&&imageType){
+        const types=isPerformanceSource(id)?performanceImageTypes(id):
+          id.startsWith('wan/3-0-video')?Object.values(wan30Media.image.mimes):
+          id.startsWith('pixverse-v7/')?Object.values(pixverse7Media.image.mimes):
+          id.startsWith('happywan/')?Object.values(happyWanMedia.image.mimes):undefined;
+        if(types&&!types.includes(imageType))issues.push({code:'IMAGE_FORMAT',severity:'blocker',
+          message:file+' · '+types.join(', '),display:['{0} · Supported formats: {1}',file,[...new Set(types)].map(t=>t.slice(6).toUpperCase()).join(', ')]});
+      }
+      if (m.kind==='video'&&capability.maxVideoBytes&&asset.metadata.bytes>capability.maxVideoBytes)
+        issues.push({code:'PREPARE_COPY',severity:'warning',message:'Prepare a smaller copy of '+m.assetName,
+          display:['{0} · A local copy will be prepared for the {1} MB limit. The original stays unchanged.',m.assetName,capability.maxVideoBytes/1e6]});
+      if (m.kind==='video'&&id==='happyhorse/video-edit'&&fps&&fps<=8)
+        issues.push({code:'VIDEO_FPS',severity:'blocker',message:file+' · > 8 fps'});
+      if(!w||!h||m.kind==='audio')continue;
+      const lo=Math.min(w,h),hi=Math.max(w,h);
+      if (id==='happyhorse/video-edit'){
+        if (m.kind==='image'&&(lo<300||hi/lo>2.5))sizeIssue('≥ 300 px · ≤ 2.5:1');
+        if (m.kind==='video'&&(lo<320||hi>2160||hi/lo>2.5))sizeIssue('320–2160 px · ≤ 2.5:1');
+      } else if(isKlingMotion(id)){
+        const min=id.startsWith('kling-3')?340:300;
+        if((m.kind==='image'||min===340)&&(lo<=min||hi/lo>2.5))sizeIssue('> '+min+' px · ≤ 2.5:1');
+      } else if (id.startsWith('happywan/') && m.kind==='image' && (lo<240||hi>8000||hi/lo>8))sizeIssue('240–8000 px · ≤ 8:1');
+      else if (id==='pixverse-v7/reference-to-video'&&m.kind==='video'&&hi>1920)sizeIssue('≤ 1920 px');
+    }
     for (const m of allManifest.filter(m=>m.status==='omitted'))
-      issues.push({code:'UNSUPPORTED_REFERENCE',severity:'blocker',message:`${m.trackLabels.join(', ')} · ${m.reason}`,
+      issues.push({code:'UNSUPPORTED_REFERENCE',severity:'blocker',
+        display:[m.kind==='video'?'{0} · Video references unsupported':m.kind==='audio'?'{0} · Audio references unsupported':'{0} · Image references unsupported',[...new Set([...m.trackLabels,m.assetName])].join(' · ')],message:`${m.trackLabels.join(', ')} · ${m.reason}`,
         suggestion:'Switch models or exclude this reference.'});
     if (includedFirstLast.length && !capability.supportsFirstLast)
-      issues.push({code:'UNSUPPORTED_FRAMES',severity:'blocker',message:`${capability.name} does not support Start + End.`});
+      issues.push({code:'UNSUPPORTED_FRAMES',severity:'blocker',display:['This model does not support start and end frames.'],message:`${capability.name} does not support Start + End.`});
     if (lastFrameAssetId && !firstFrameAssetId)
       issues.push({code:'MISSING_FIRST_FRAME',severity:'blocker',message:'Select a first frame.'});
     if (includedFirstLast.some(m=>m.kind!=='image'))
@@ -372,6 +438,7 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
   ) {
     issues.push({
       code: 'MISSING_FIRST_FRAME',
+      display:['Select a first frame.'],
       severity: 'blocker',
       message: `${capability.name} requires a First Frame image.`,
       suggestion: 'Use Start + End or choose a reference model.',
@@ -380,6 +447,7 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
   if (capability.logicalId === 'pixverse/v7-fusion' && incImages.length + incVideos.length === 0) {
     issues.push({
       code: 'MISSING_MEDIA_REF',
+      display:['Add at least one reference image or video.'],
       severity: 'blocker',
       message: `${capability.name} requires at least one reference image or video.`,
       suggestion: 'Add an image or video Reference Track covering this span, or switch to a text-to-video model.',
@@ -398,6 +466,7 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
   if (incImages.length > capability.maxImages) {
     issues.push({
       code: 'MAX_IMAGES_EXCEEDED',
+      display:['{0} images selected · limit {1}',incImages.length,capability.maxImages],
       severity: 'blocker',
       message: `${incImages.length} reference images exceed ${capability.name} limit (${capability.maxImages}).`,
       suggestion: `Exclude ${incImages.length - capability.maxImages} image(s) for this take or switch route.`,
@@ -406,6 +475,7 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
   if (incVideos.length > capability.maxVideos) {
     issues.push({
       code: 'MAX_VIDEOS_EXCEEDED',
+      display:['{0} video clips selected · limit {1}',incVideos.length,capability.maxVideos],
       severity: 'blocker',
       message: `${incVideos.length} reference videos exceed ${capability.name} limit (${capability.maxVideos}).`,
     });
@@ -413,6 +483,7 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
   if (incAudios.length > capability.maxAudio) {
     issues.push({
       code: 'MAX_AUDIO_EXCEEDED',
+      display:['{0} audio clips selected · limit {1}',incAudios.length,capability.maxAudio],
       severity: 'blocker',
       message: `${incAudios.length} reference audio clips exceed ${capability.name} limit (${capability.maxAudio}).`,
     });
@@ -424,10 +495,11 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
     const duration = byId.get(m.assetId)?.metadata?.duration;
     if (!(m.sourceOut>m.sourceIn && m.sourceIn>=0 && m.clipDurationSec>0) ||
         (duration && m.sourceOut>duration+0.001))
-      issues.push({code:'REFERENCE_RANGE',severity:'blocker',message:`Check the source range for ${m.assetName}.`});
+      issues.push({code:'REFERENCE_RANGE',severity:'blocker',display:['Check the source range for {0}.',m.assetName],message:`Check the source range for ${m.assetName}.`});
     if (capability.minClipSec !== undefined && m.clipDurationSec < capability.minClipSec) {
       issues.push({
         code: 'CLIP_TOO_SHORT',
+        display:['{0} · {1}s · minimum {2}s',m.assetName,m.clipDurationSec,capability.minClipSec],
         severity: 'blocker',
         message: `${m.assetName} (${m.clipDurationSec.toFixed(1)}s) is shorter than ${capability.name} minimum (${capability.minClipSec}s).`,
         suggestion: `Extend source range to at least ${capability.minClipSec}s or exclude for this take.`,
@@ -436,6 +508,7 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
     if (capability.maxClipSec !== undefined && m.clipDurationSec > capability.maxClipSec) {
       issues.push({
         code: 'CLIP_TOO_LONG',
+        display:['{0} · {1}s · maximum {2}s',m.assetName,m.clipDurationSec,capability.maxClipSec],
         severity: 'blocker',
         message: `${m.assetName} (${m.clipDurationSec.toFixed(1)}s) exceeds ${capability.name} max clip length (${capability.maxClipSec}s).`,
       });
@@ -446,6 +519,7 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
   if (capability.maxTotalVideoSec !== undefined && totalVideoSec > capability.maxTotalVideoSec + 1e-6) {
     issues.push({
       code: 'TOTAL_VIDEO_EXCEEDED',
+      display:['Video references total {0}s · limit {1}s',+totalVideoSec.toFixed(3),capability.maxTotalVideoSec],
       severity: 'blocker',
       message: `Total reference video (${totalVideoSec.toFixed(1)}s) exceeds ${capability.maxTotalVideoSec}s limit.`,
     });
@@ -453,6 +527,7 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
   if (capability.maxTotalAudioSec !== undefined && totalAudioSec > capability.maxTotalAudioSec + 1e-6) {
     issues.push({
       code: 'TOTAL_AUDIO_EXCEEDED',
+      display:['Audio references total {0}s · limit {1}s',+totalAudioSec.toFixed(3),capability.maxTotalAudioSec],
       severity: 'blocker',
       message: `Total reference audio (${totalAudioSec.toFixed(1)}s) exceeds ${capability.maxTotalAudioSec}s limit.`,
     });
@@ -464,29 +539,31 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
   ) {
     issues.push({
       code: 'TOTAL_IN_OUT_VIDEO_EXCEEDED',
+      display:['Source {0}s + output {1}s exceeds {2}s',+totalVideoSec.toFixed(3),requestedDuration,capability.maxTotalInOutVideoSec],
       severity: 'blocker',
       message: `Input (${totalVideoSec.toFixed(1)}s) + output (${requestedDuration}s) exceeds ${capability.maxTotalInOutVideoSec}s limit.`,
     });
   }
-  if (capability.logicalId==='wan/3-0-video') {
+  if (capability.registryModelId.startsWith('wan/3-0-video')) {
     for (const m of [...incImages,...incVideos,...includedFirstLast]) {
       const {width, height, bytes}=byId.get(m.assetId)?.metadata??{};
       const max = m.kind==='video'?4096:8000;
       if (width && height && (Math.min(width,height)<240 || Math.max(width,height)>max ||
           Math.max(width/height,height/width)>8))
-        issues.push({code:'WAN_SIZE',severity:'blocker',message:`${m.assetName} · Wan 3.0 requires 240–${max} px per side, up to 8:1.`});
+        issues.push({code:'WAN_SIZE',severity:'blocker',display:['{0} · 240–{1} px · ≤ 8:1',m.assetName,max],message:`${m.assetName} · Wan 3.0 requires 240–${max} px per side, up to 8:1.`});
       if (m.kind==='image' && bytes>20_000_000)
-        issues.push({code:'IMAGE_BYTES_EXCEEDED',severity:'blocker',message:`${m.assetName} exceeds 20 MB.`});
+        issues.push({code:'IMAGE_BYTES_EXCEEDED',severity:'blocker',display:['{0} exceeds {1} MB',m.assetName,20],message:`${m.assetName} exceeds 20 MB.`});
     }
   }
   if (capability.maxImageBytes) {
-    for (const m of incImages) {
+    for (const m of [...incImages,...includedFirstLast]) {
       const bytes = byId.get(m.assetId)?.metadata?.bytes;
       if (bytes && bytes > capability.maxImageBytes) {
         issues.push({
           code: 'IMAGE_BYTES_EXCEEDED',
+          display:['{0} exceeds {1} MB',m.assetName,capability.maxImageBytes/1e6],
           severity: 'blocker',
-          message: `${m.assetName} exceeds ${(capability.maxImageBytes / 1048576).toFixed(0)} MB limit.`,
+          message: `${m.assetName} exceeds ${(capability.maxImageBytes / 1e6).toFixed(0)} MB limit.`,
         });
       }
     }
@@ -543,10 +620,11 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
   if (soundTexts.length) promptParts.push(`Audio/Dialogue: ${soundTexts.join(' | ')}`);
   if (noMusicAudioLine) promptParts.push(noMusicAudioLine);
 
-  const compiledPrompt = promptParts.join('\n').trim() || 'Generate shot following active timeline references.';
+  const compiledPrompt = capability.mediaOnly ? '' : promptParts.join('\n').trim() || 'Generate shot following active timeline references.';
   if (compiledPrompt.length > capability.maxPromptChars) {
     issues.push({
       code: 'PROMPT_TOO_LONG',
+      display:['Prompt length {0} · limit {1} characters',compiledPrompt.length,capability.maxPromptChars],
       severity: 'blocker',
       message: `Compiled prompt (${compiledPrompt.length} chars) exceeds ${capability.maxPromptChars} char limit.`,
     });
@@ -578,10 +656,10 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
       requestId: 'cost-preview',
       noMusic: sceneRules?.noMusic,
     });
-    if(capability.modality==='image'){
-      try{validateParameters(regModel,submitParams);}
-      catch(e){issues.push({code:'BOARD_SETTINGS',severity:'blocker',message:e.message});}
-    }
+    try{validateParameters(regModel,submitParams);}
+    catch(e){issues.push({code:capability.modality==='image'?'BOARD_SETTINGS':'VIDEO_SETTINGS',severity:'blocker',message:e.message});}
+    if(capability.modality==='video'&&!issues.some(i=>i.severity==='blocker'))
+      videoWirePreview(capability,regModel,allManifest,submitParams,compiledPrompt);
     const hasVideoRef = incVideos.length > 0;
     const costParams = hasVideoRef
       ? { ...submitParams, __sourceVideoMetadata: incVideos.map((v) => ({ duration: v.clipDurationSec })) }
@@ -596,9 +674,9 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
     if (est.credits !== null && est.credits !== undefined) {
       credits = +est.credits.toFixed(2);
       const usdPart = est.usd != null ? ` ($${est.usd.toFixed(2)})` : '';
-      const resPart = String(submitParams.resolution || submitParams.quality || resolution || '');
+      const resPart = String(submitParams.resolution || submitParams.quality || submitParams.mode || resolution || '');
       if (capability.modality === 'video' && requestedDuration !== undefined) {
-        const durPart = hasVideoRef && totalVideoSec > 0
+        const durPart = isPerformanceSource(regModel.id)&&regModel.id!=='happyhorse/video-edit'?requestedDuration+'s':hasVideoRef && totalVideoSec > 0
           ? `${requestedDuration}s out + ${totalVideoSec.toFixed(1)}s ref video`
           : `${requestedDuration}s`;
         breakdown = `${credits} cr${usdPart} · ${durPart}${resPart ? ` · ${resPart}` : ''}`;
@@ -608,13 +686,17 @@ export function compileShootingPlan(input: CompileShootingInput): GenerationPlan
     } else {
       breakdown = est.usd!=null?'Estimated $'+est.usd.toFixed(4):est.source || 'Unknown pricing';
     }
-  } catch {
+  } catch (e) {
+    if (capability.modality==='video' && !issues.some(i=>i.severity==='blocker'))
+      issues.push({code:'VIDEO_SETTINGS',severity:'blocker',message:e.message});
     if (capability.fixedCredits !== undefined) {
       credits = capability.fixedCredits;
       breakdown = `${credits} cr (fixed)`;
     }
   }
 
+  if (!verified.ok&&!issues.some(i=>i.severity==='blocker'))
+    issues.push({code:'SLOT_MISMATCH',severity:'blocker',message:verified.mismatches.join(' · ')});
   const hasBlocker = issues.some((i) => i.severity === 'blocker') || !verified.ok;
   const status: PlanStatus = hasBlocker ? 'blocked' : issues.length > 0 || credits === null ? 'review' : 'ready';
 

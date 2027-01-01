@@ -1,0 +1,5 @@
+{
+  "productName": "Kai Media Studio - Media Pool",
+  "identifier": "studio.mediakie.mediapool",
+  "build": { "frontendDist": "http://127.0.0.1:48437" }
+}

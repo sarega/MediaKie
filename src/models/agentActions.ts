@@ -1,3 +1,4 @@
+import {parseMediaInstruction,poolAgentCommands,poolCommand} from './mediaPoolAgent';
 // The window and the provider can suggest an operation from this list. Only
 // the current UI owns executable callbacks. No selector, script, path, URL,
 // network request or arbitrary project patch is an accepted operation.
@@ -17,7 +18,7 @@ export const destinations={
 export type Destination=keyof typeof destinations;
 
 export const commandNames={
-  ...destinations,
+  ...destinations,...poolAgentCommands,
   shortcuts:'Open shortcut settings',settings:'Open settings',
   aim:'Aim at selection',lock:'Lock in the center',left:'Lock on the left third',right:'Lock on the right third',
   unlock:'Unlock camera',ground:'Ground',eye:'Eye level',high:'High angle',overhead:'Overhead',
@@ -48,6 +49,7 @@ export const numberBounds:Partial<Record<CommandId,readonly [number,number]>>={
   lens:[14,135],height:[.1,10],duration:[.1,60],
 };
 export const textLimits:Partial<Record<CommandId,number>>={
+  poolFind:700,poolSelect:700,poolCopy:700,poolMove:700,
   appendPrompt:1600,appendStory:1600,appendDirection:1200,search:120,searchProjects:120,referenceNotes:1200,shotNotes:1200,appendSpeech:1600,
 };
 export const threadId=(area:AgentArea)=>'workspace/'+area;
@@ -60,12 +62,18 @@ export function validAction(action:AgentAction,allowed:readonly CommandId[]){
   if(!action || !isCommand(action.id) || !allowed.includes(action.id) ||
      Object.keys(action).some(k=>k!=='id'&&k!=='value'))return false;
   const {id,value}=action, range=numberBounds[id], max=textLimits[id];
+  if(Object.hasOwn(poolAgentCommands,id)){
+    const request=typeof value==='string'&&parseMediaInstruction(value);
+    return !!request&&poolCommand(request)===id;
+  }
   if(range)return typeof value==='number' && Number.isFinite(value) && value>=range[0] && value<=range[1];
   if(max)return typeof value==='string' && !!value.trim() && value.length<=max && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(value);
   return value===undefined;
 }
 export function commandSpec(id:CommandId){
   const range=numberBounds[id], max=textLimits[id];
+  if(Object.hasOwn(poolAgentCommands,id))return id+' = '+commandNames[id]+
+    ' (text starting with '+id.slice(4).toLowerCase()+' followed by selected OR filters: images/videos/audio, unused, name:"…", prompt:"…", original:"…", submitted:"…", direction:"…", tag:"…", model:"…", from:"project name", bin:"logical bin". For copy/move append to "project name/bin". Review only. No disk paths.)';
   return id+' = '+(isDestination(id)?'Open ':'')+commandNames[id]+
     (range?' (number '+range.join(' to ')+')':max?' (plain text up to '+max+' chars)':'');
 }
@@ -105,6 +113,15 @@ const phrases:Partial<Record<CommandId,RegExp>>={
 export function localAction(prompt:string,allowed:readonly CommandId[]):AgentAction|undefined{
   const text=prompt.trim().replace(/^(?:please\s+|ช่วย(?:ผม)?\s*)/i,'');
   if(/^(?:don't|do not|never|ไม่ต้อง|อย่า|ห้าม)/i.test(text))return;
+  if(allowed.some(id=>Object.hasOwn(poolAgentCommands,id))&&
+    /^(?:copy\b|move\b|คัดลอก|ย้าย|ก็อปปี้|find\b|filter\b|หา|กรอง|select(?! all$)\b|เลือก(?!ทั้งหมด$)|ค้นหา(?!ในคลัง|โปรเจกต์)|search\s+(?:name|prompt|submitted|original|direction|tag|model|unused|images?|videos?|audio|ชื่อ|พรอมต์|ภาพ|วิดีโอ|ไม่ได้ใช้))/i.test(text)){
+    const request=parseMediaInstruction(text);
+    if(request){
+      const action={id:poolCommand(request),value:text};
+      return validAction(action,allowed)?action:undefined;
+    }
+    if(/^(?:copy|move|คัดลอก|ย้าย|ก็อปปี้)|แล้ว\s*(?:copy|move|ย้าย|คัดลอก)/i.test(text))return;
+  }
   for(const [id,re] of [
     ['searchProjects',/^(?:search projects|ค้นหาโปรเจกต์)[:\s]+/i],
     [allowed.includes('searchProjects')?'searchProjects':'search',/^(?:search(?: library)?|ค้นหา(?:ในคลัง)?)[:\s]+/i],

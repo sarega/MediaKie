@@ -8,11 +8,14 @@ export function useHiddenAssets(scope: string) {
     catch { return new Set(); }
   });
   const [showing, setShowing] = useState(false);
-  const toggle = (id: string) => {
+  const setHiddenFor = (ids: readonly string[], value: boolean) => {
     const next = new Set(hidden);
-    if (next.has(id)) next.delete(id); else next.add(id);
+    for (const id of ids) {
+      if (value) next.add(id); else next.delete(id);
+    }
     try { localStorage.setItem(key, JSON.stringify([...next])); } catch { /* session only */ }
     setHidden(next);
   };
-  return { showing, setShowing, toggle, matches: (id: string) => hidden.has(id) === showing };
+  const toggle = (id: string) => setHiddenFor([id], !hidden.has(id));
+  return { hidden, showing, setShowing, toggle, setHiddenFor, matches: (id: string) => hidden.has(id) === showing };
 }

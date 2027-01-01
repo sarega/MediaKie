@@ -1,7 +1,8 @@
+import {videoField} from './shootingVideoRoutes';
 import type {ProductionAsset} from './assets';
 import type {TakeSnapshot} from './shootingTakes';
-import {getShootingCapability} from './shootingModels';
-import {wan30Media} from './wan30';
+import {getShootingCapability,resolveShootingRegistryModel} from './shootingModels';
+
 
 type Slot = TakeSnapshot['manifest'][number];
 
@@ -28,6 +29,14 @@ export async function prepareTakeMedia(
   const frames=inputs.filter(m=>m.roleSlot!=='reference');
   const refs=inputs.filter(m=>m.roleSlot==='reference');
   if (frames.length && refs.length) throw Error('Use either Reference or Start + End.');
+  // Model variants can share the same provider id. Freeze the intended
+  // task as well, before any media is cut, archived or uploaded.
+  const expectedModel=resolveShootingRegistryModel(cap,{first_frame_url:frames[0]?.assetId,
+    reference_image_urls:refs.filter(m=>m.kind==='image').map(m=>m.assetId)});
+  if(params.__studioModel!==undefined && params.__studioModel!==expectedModel.logicalId)
+    throw Error('The selected video model changed. Review the shot.');
+  if(cap.registryModelId.startsWith('happywan/') && refs.length && params.reference_task_type!==(cap.videoTask??'reference'))
+    throw Error('The selected video task changed. Review the shot.');
   const byId=new Map(assets.map(a=>[a.id,a]));
   const result={...params};
   const pending: Array<{urls:string[], index:number, slot:Slot}>=[];
@@ -35,30 +44,33 @@ export async function prepareTakeMedia(
     const slot=frames.find(m=>m.roleSlot===side);
     const expected=slot && byId.get(slot.assetId);
     if (slot && (!expected?.url || expected.kind!=='image') ||
-        (params[side+'_frame_url'] || undefined) !== expected?.url)
+        (params[videoField(cap,side).key] || undefined) !== expected?.url)
       throw Error('Check the start and end frames.');
   }
   for (const kind of ['image','video','audio'] as const) {
     const slots=refs.filter(m=>m.kind===kind);
-    const key='reference_'+kind+'_urls';
-    const urls=params[key]??[];
+    const {key,single}=videoField(cap,kind);
+    const raw=params[key];
+    const urls=single?(raw?[raw]:[]):raw??[];
     if (!Array.isArray(urls) || urls.length!==slots.length) throw Error('Check the '+kind+' references before generating.');
     if (!slots.length) continue;
     const resolved=urls.slice();
-    result[key]=resolved;
+    if (!single) result[key]=resolved;
     for (const [index,slot] of slots.entries()) {
       const asset=byId.get(slot.assetId);
       if (!asset?.url || asset.kind!==kind || asset.url!==urls[index])
         throw Error('Check the '+kind+' references before generating.');
       if (kind==='image') continue;
-      const tooLarge = snapshot.modelId==='wan/3-0-video' && asset.metadata.bytes>wan30Media[kind].maxMB*1_000_000;
-      if (tooLarge || needsPreparation(slot,asset)) pending.push({urls:resolved,index,slot});
+      const tooLarge = asset.metadata.bytes>(kind==='video'?cap.maxVideoBytes:cap.maxAudioBytes);
+      if (tooLarge || kind==='video'&&snapshot.hybrid?.kind==='clip' || needsPreparation(slot,asset))
+        pending.push({urls:resolved,index,slot});
     }
   }
   for (const {urls,index,slot} of pending) {
     const url=await prepare(slot.slotId);
     if (!url) throw Error('Could not prepare the selected '+slot.kind+' range.');
-    urls[index]=url;
+    const {key,single}=videoField(cap,slot.kind);
+    if(single)result[key]=url;else urls[index]=url;
   }
   return result;
 }

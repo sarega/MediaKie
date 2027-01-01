@@ -8,7 +8,7 @@ const run=promisify(execFile);
 export const ffmpeg=async()=>process.env.FFMPEG_PATH || (await fs.access('/opt/homebrew/bin/ffmpeg').then(()=>'/opt/homebrew/bin/ffmpeg').catch(()=>'ffmpeg'));
 async function videoKey(source:string,mode:string) {
  const stat=await fs.stat(source);
- if(!stat.isFile() || !/\.(mp4|mov|webm)$/i.test(source))throw new Error('Unsupported local video');
+ if(!stat.isFile() || !(mode.startsWith('pool-image-')?/\.(png|jpg|jpeg|gif|webp|avif|bmp|heic|heif|tiff?)$/i:/\.(mp4|mov|webm|avi|mkv|m4v)$/i).test(source))throw new Error('Unsupported local video');
  return createHash('sha256').update(`${source}:${stat.size}:${stat.mtimeMs}${mode==='poster'?'':':'+mode}`).digest('hex');
 }
 
@@ -18,11 +18,12 @@ export function createThumbnailer(cacheDirectory:string,metrics?:TileMetrics) {
  let queue=Promise.resolve();
  const tiles=tileQueue(cacheDirectory,ffmpeg,metrics);
  const subscribers=new Map<string,Set<()=>boolean>>();
- return async (source:string,time?:number,tile:boolean|'frame'=false,live=()=>true,review=false) => {
+ return async (source:string,time?:number,tile:boolean|'frame'=false,live=()=>true,review=false,poolWidth?:192|480) => {
   if(time!==undefined&&(!Number.isFinite(time)||time<0||time>3600))throw new Error('Invalid frame time');
   const stamp=time===undefined?undefined:Math.round(time*1e6)/1e6;
-  const key=await videoKey(source,stamp===undefined?'poster':review?'cut-v1:'+stamp:tile==='frame'?'tile-pts-v1:'+stamp:tile?'tile-v1:'+stamp:`frame-v1:${stamp}`);
-  const extension=review?'png':'jpg';
+  const still=!!poolWidth&&/\.(png|jpeg|jpg|gif|webp|avif|bmp|heic|heif|tiff?)$/i.test(source);
+  const key=await videoKey(source,poolWidth?'pool-'+(still?'image-':'video-')+poolWidth:stamp===undefined?'poster':review?'cut-v1:'+stamp:tile==='frame'?'tile-pts-v1:'+stamp:tile?'tile-v1:'+stamp:`frame-v1:${stamp}`);
+  const extension=review||still?'png':'jpg';
   const target=path.join(cacheDirectory,`${key}.${extension}`);
   if(tile&&metrics)metrics.requested++;
   const joinPending=()=>{if(tile&&metrics)metrics.joined++;subscribers.get(key)?.add(live);return pending.get(key)!;};
@@ -36,21 +37,23 @@ export function createThumbnailer(cacheDirectory:string,metrics?:TileMetrics) {
     pending.set(key,promise);
     try{return await promise;}finally{pending.delete(key);subscribers.delete(key);}
   }
+  const listeners=new Set([live]);subscribers.set(key,listeners);
   const operation=queue.then(async()=>{
+   if(!Array.from(listeners).some(test=>test()))throw Error('Thumbnail request closed');
    await fs.mkdir(cacheDirectory,{recursive:true});
    const binary=await ffmpeg();
    // Exact timestamp seek (no representative-frame filter). Subtract a few microseconds
    // to avoid skipping a frame at rounded fractional timestamps.
    const ss=stamp===undefined?'0.1':Math.max(0,stamp-0.00001).toFixed(6);
-   const filter=stamp===undefined?'thumbnail=30,scale=480:-2':review?"scale='min(1920,iw)':-2":'scale=192:-2';
+   const filter=poolWidth?"scale='min("+poolWidth+",iw)':'min("+poolWidth+",ih)':force_original_aspect_ratio=decrease":stamp===undefined?'thumbnail=30,scale=480:-2':review?"scale='min(1920,iw)':-2":'scale=192:-2';
    const temporary=path.join(cacheDirectory,`${key}-${randomUUID()}.${extension}`);
    try{
-    await run(binary,['-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file,pipe','-threads','1','-ss',ss,'-i',source,'-frames:v','1','-filter_threads','1','-vf',filter,'-q:v','4','-y',temporary],{timeout:20000,maxBuffer:512*1024});
+    await run(binary,['-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file,pipe','-threads','1',...(still||poolWidth?[]:['-ss',ss]),'-i',source,'-frames:v','1','-filter_threads','1','-vf',filter,'-q:v','4','-y',temporary],{timeout:20000,maxBuffer:512*1024});
     await fs.rename(temporary,target);return target;
    }finally{await fs.unlink(temporary).catch(()=>{});}
   });
   queue=operation.then(()=>{},()=>{});pending.set(key,operation);
-  try{return await operation;}finally{pending.delete(key);}
+  try{return await operation;}finally{pending.delete(key);subscribers.delete(key);}
  };
 }
 

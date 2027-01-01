@@ -4,7 +4,7 @@ import {validateStudio} from '../src/models/production';
 import {switchSequence} from '../src/models/namedSequences';
 import {animaticCut} from './animatic-shooting-fixture';
 import {createFramePairTake,reconcileTakeJobs,type ShootingTakeStore} from '../src/models/shootingTakes';
-import {deliverTakes,missingTakeMedia} from '../src/models/takeDelivery';
+import {applySequenceEdit,deliverTakes,missingTakeMedia} from '../src/models/takeDelivery';
 import {compSequence,placeTakes,videoDestination} from '../src/models/takeStack';
 import {maxVideoTracks} from '../src/models/videoTracks';
 import {overlayTrackIndex,videoTrackKey,sequenceLayout} from '../src/models/sequence';
@@ -56,6 +56,24 @@ const copyReady=finish(loading,[...assets.filter(a=>a.id!==output.id),provisiona
 assert.equal(saved(copyReady).overlays!.at(-1)!.assetId,output.id,'A provisional URL cannot mask a playable result');
 validateStudio(done,assets);
 const received=saved(done);
+// A director state timer fires after delivery but before React paints it.
+// Reproduce this ordering deterministically, for both a layer and V1.
+const directorEdit={...q,shooting:{...q.shooting!,directorState:{...q.shooting!.directorState,spanSec:6}}};
+const merged=applySequenceEdit(q,received,directorEdit);
+assert.equal(merged.shooting!.directorState!.spanSec,6);
+assert.equal(merged.overlays,received.overlays);
+assert.deepEqual(merged.binAssetIds,['take','before']);
+const withRef=applySequenceEdit(q,received,{...directorEdit,binAssetIds:['before','actor']});
+assert.deepEqual(withRef.binAssetIds,['take','before','actor']);
+const baseV1={...q,clips:[],overlays:[],binAssetIds:undefined};
+const delivered=finish({...source,sequence:baseV1},assets);
+const v1=applySequenceEdit(baseV1,delivered.sequence,{...baseV1,shooting:directorEdit.shooting});
+assert.equal(v1.clips[0].assetId,output.id);
+const savedV1=JSON.parse(JSON.stringify({...delivered,sequence:v1}));
+assert.deepEqual(finish(savedV1,assets,[log]).sequence.clips.map(c=>c.assetId),[output.id]);
+const removed={...directorEdit,overlays:[]};
+assert.equal(applySequenceEdit(q,received,removed),removed);
+assert.equal(applySequenceEdit(q,q,directorEdit),directorEdit);
 const added=received.overlays!.at(-1)!;
 assert.equal(done.sequence,loading.sequence,'Wrong active edit received the take');
 assert.equal(added.assetId,'take');

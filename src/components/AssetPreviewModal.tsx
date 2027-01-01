@@ -1,3 +1,4 @@
+import {AssetPromptDetails} from './AssetPromptDetails';
 import {ui,uiDate} from '../i18n';
 import { FramePromptButton, sourceSnapshot, type FramePromptActions } from './FramePromptDialog';
 import React, { useEffect, useRef, useState } from 'react';
@@ -51,6 +52,7 @@ type Props = {
   saveLabel?: string;
   onUseVideoFrame?: (url: string, time: number) => void;
   renderActions?: (context: { videoEl: HTMLVideoElement | null }) => React.ReactNode;
+  deleteLabel?:string;
   onDelete?: () => void;
 } & (EditFields | {[K in keyof EditFields]?:never});
 
@@ -85,7 +87,7 @@ export function AssetPreviewModal({
   saveLabel = 'Save details',
   onUseVideoFrame,
   renderActions,
-  onDelete,
+  onDelete,deleteLabel,
 }: Props) {
   const [expanded, setExpanded] = useState(!onSave);
   const [zoom, setZoom] = useState(1);
@@ -501,6 +503,7 @@ export function AssetPreviewModal({
                 </details>
               )}
 
+              {asset.generationPrompt&&<AssetPromptDetails key={asset.id} asset={asset} logs={[]} saved={new Set()}/>}
               <form onSubmit={onSave} className="space-y-3">
                 <label className="block text-xs font-medium text-neutral-300">
                   {ui('Name')}
@@ -562,7 +565,7 @@ export function AssetPreviewModal({
                     onClick={onDelete}
                     className="w-full rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-300 hover:bg-red-500/20 disabled:opacity-40"
                   >
-                    {ui('Delete asset')}
+                    {deleteLabel||ui('Delete asset')}
                   </button>
                 </div>
               )}
@@ -572,7 +575,7 @@ export function AssetPreviewModal({
         {!onSave&&<footer className="flex shrink-0 flex-wrap items-center gap-3 border-t border-neutral-800 px-4 py-3">
           <div className="min-w-0 flex-1 text-xs text-neutral-300">
             <p className="truncate">{originLabel} · {uiDate(asset.createdAt)}</p>
-            {asset.generationPrompt?.original&&<p className="mt-1 line-clamp-2 break-words text-neutral-400">{asset.generationPrompt.original}</p>}
+            {asset.generationPrompt&&<details className="studio-scroll max-h-[32vh] overflow-auto"><summary className="cursor-pointer py-1 text-violet-200">{ui('Generation prompts')}</summary><AssetPromptDetails key={asset.id} asset={asset} logs={[]} saved={new Set()}/></details>}
             {error&&<p role="alert" className="text-red-300">{ui(error)}</p>}
           </div>
           {renderActions?.({videoEl})}

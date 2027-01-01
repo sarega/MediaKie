@@ -168,10 +168,10 @@ try {
     projectId:(id:string)=>id,resolveFile:(url:string)=>path.join(dir,path.basename(url)),
     libraryUrl:(_:string,name:string)=>'/library/'+name,
   } as any);
-  const trim=async(slotId:string)=>{
+  const trim=async(slotId:string,snapshotId=part.snapshot.snapshotId)=>{
     let data:any;
     await handlers.get('/api/projects/:projectId/take-media-reference')!(
-      {params:{projectId:'project'},body:{snapshotId:part.snapshot.snapshotId,slotId}},
+      {params:{projectId:'project'},body:{snapshotId,slotId}},
       {status(){return this;},json(result:unknown){data=result;}});
     if(!data?.url)throw Error(data?.error||'No clip');
     return data.url as string;
@@ -203,6 +203,35 @@ try {
   await assert.rejects(prepareTakeMedia(part.snapshot,assets,{reference_video_urls:[]},trim),/references/);
   const untrimmed=await prepareTakeMedia(snapshot,assets,submit,async()=>{throw Error('Re-encoded a full guide');});
   assert.deepEqual(untrimmed.reference_video_urls,submit.reference_video_urls);
+  // Noise forces the high-quality cut above the 10 MB Wan Animate ceiling.
+  // The retry must preserve every selected frame, plus the optional audio.
+  const big=media('noise',5);
+  const originalFile=path.join(dir,'noise.mp4');
+  execFileSync(bin,['-v','error','-f','lavfi','-i','testsrc2=s=720x480:r=24:d=5,noise=alls=65:allf=t+u',
+    '-f','lavfi','-i','anullsrc=sample_rate=48000:channel_layout=stereo','-t','5','-c:a','aac','-c:v','libx264',
+    '-crf','14','-preset','ultrafast','-pix_fmt','yuv420p',originalFile]);
+  big.metadata.bytes=(await fs.stat(originalFile)).size;
+  assert.ok(big.metadata.bytes>10e6);
+  const {plan:motion}=animaticCut();
+  const t=timed('performance','Motion',big.id);
+  t.regions[0]={...t.regions[0],sourceDuration:5};
+  const active=videoReferencePlan({...motion,tracks:[...motion.tracks.filter(t=>t.id==='actor-track'),t]},new Set());
+  const cut=compileShootingPlan({plan:active,assets:[...assets,big],sequenceId:'cut',requestRange:[0,92],ratio:'16:9',
+    resolution:'720p',modelId:'wan/2-2-animate-replace'});
+  assert.equal(cut.issues.some(i=>i.code==='PREPARE_COPY'),true);
+  const swap=createTakeFromPlan({plan:cut,projectId:'project',target:'V2',requestId:'replace',directionText:''});
+  const testCatalog={...catalog,assets:[...assets,big],studio:{...studio,shootingTakes:{snapshots:[swap.snapshot],jobs:[swap.job]}}};
+  await fs.writeFile(path.join(dir,'production.json'),JSON.stringify(testCatalog));
+  const result=await prepareTakeMedia(swap.snapshot,testCatalog.assets,buildShootingSubmitParams({...cut,requestId:'replace'}),
+    slot=>trim(slot,swap.snapshot.snapshotId));
+  const small=path.join(dir,path.basename(String(result.video_url)));
+  assert.ok((await fs.stat(small)).size<=10e6);
+  assert.equal((await fs.stat(originalFile)).size,big.metadata.bytes);
+  const probe=await findMediaBinary('ffprobe');
+  const info=JSON.parse(execFileSync(probe,['-v','error','-show_entries','stream=codec_type,nb_frames','-of','json',small],{encoding:'utf8'}));
+  assert.equal(info.streams.find(s=>s.codec_type==='video').nb_frames,'92');
+  assert.ok(info.streams.some(s=>s.codec_type==='audio'));
+  console.log('Wan Animate: cut 92 frames with audio, '+big.metadata.bytes+' bytes → '+(await fs.stat(small)).size+' bytes.');
   console.log('One selected window → 36 exact frames. No source changes, full-file fallback or extra bin items.');
 } finally {
   await fs.rm(dir,{recursive:true,force:true});

@@ -1,3 +1,4 @@
+import {isPerformanceSource,isWanAnimate,validatePerformanceSource} from '../src/models/performanceVideo';
 import {prepareDec28} from '../src/models/dec28';
 import {prepareDec17} from './kie-dec17';
 import {decemberModels, veoTierIsRetired} from '../src/models/december';
@@ -415,10 +416,17 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
     if (selectedModel.requiresVideoInput && !finalVideoStr && !hasParamVideoInput) {
         throw new Error(`${selectedModel.name} requires a source video.`);
     }
-    if (selectedModel.id === 'happyhorse/video-edit') {
-        delete inputPayload.duration;
-        delete inputPayload.aspect_ratio;
-        delete inputPayload.nsfw_checker;
+    if (isPerformanceSource(selectedModel.id)) {
+        const metadata=settings.__sourceVideoMetadata;
+        validatePerformanceSource(selectedModel.id,inputPayload,metadata?.[0]?.duration??settings.__sourceDuration);
+        if(isWanAnimate(selectedModel.id))delete inputPayload.prompt;
+        const allowed=new Set(['callBackUrl',selectedModel.videoInputKey,...selectedModel.params.map(p=>p.key)]);
+        if(!isWanAnimate(selectedModel.id))allowed.add('prompt');
+        if(selectedModel.id==='happyhorse/video-edit'){
+            // Compatibility with older composer drafts.
+            for(const key of ['duration','aspect_ratio','nsfw_checker'])delete inputPayload[key];
+        }
+        if(Object.keys(inputPayload).some(k=>!allowed.has(k)))throw Error('Unsupported performance input.');
     }
     if (selectedModel.id === 'grok-imagine/text-to-video' && inputPayload.duration !== undefined) inputPayload.duration = Number(inputPayload.duration);
     if (['wan/3-0-video','wan/3-0-video-prime'].includes(selectedModel.id)) {
@@ -652,8 +660,8 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
             if (hasFrames && hasReferences) throw new Error('Use frames or reference media in one task.');
             if(hasVideos&&Array.isArray(settings.__sourceVideoMetadata)){const list=settings.__sourceVideoMetadata;if(list.length!==inputPayload.reference_video_urls.length||list.some(v=>!Number.isFinite(v?.duration)||v.duration<2||v.duration>45)||list.reduce((n,v)=>n+v.duration,0)>45||Number(inputPayload.duration)>0&&list.reduce((n,v)=>n+v.duration,0)+Number(inputPayload.duration)>90)throw new Error('Invalid HappyWan reference video durations.');}
             if (!hasFrames && !hasReferences && !inputPayload.prompt?.trim()) throw new Error('Enter a prompt or add source media.');
-            if (['edit','extend'].includes(inputPayload.reference_task_type) && (!hasVideos || inputPayload.aspect_ratio !== 'adaptive'))
-                throw new Error('Editing and extending require reference video and adaptive ratio.');
+            if (['edit','extend'].includes(inputPayload.reference_task_type) && (inputPayload.reference_video_urls?.length!==1 || inputPayload.aspect_ratio !== 'adaptive'))
+                throw new Error('Editing and extending require one reference video and adaptive ratio.');
             if (inputPayload.reference_task_type === 'edit' && Number(inputPayload.duration) !== -1)
                 throw new Error('Video editing requires auto duration.');
             if (inputPayload.duration != null && Number(inputPayload.duration) !== -1 &&

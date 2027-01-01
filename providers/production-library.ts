@@ -1,5 +1,12 @@
+import {poolFormats} from '../src/models/poolFormats';
+import {downloadTickets} from './pool-download';
+import {createRecoveryStore,installPoolRecovery,type PurgeExceptions} from './pool-recovery';
+import {describePng,promptFromTags} from './media-prompt';
+import {installPoolLinks} from './pool-links';
+import {installPoolExport} from './pool-folders';
+import {installPoolImport} from './media-pool';
+import {binIndex,editPool,validateBins} from '../src/models/mediaBins';
 import {getShootingCapability} from '../src/models/shootingModels';
-import {wan30Media} from '../src/models/wan30';
 import type {RemovedOutput} from './history-removals';
 import {generationDate} from '../src/models/librarySort';
 import {generationPrompt} from '../src/models/assetPrompt';
@@ -12,7 +19,7 @@ import os from 'node:os';
 import {createHash, randomUUID} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {ASSET_ROLES, localMediaUrls, bundleAssetIds, studioAssetIds, type ProductionAsset, type ProductionLibrary, type SharedAsset} from '../src/models/assets';
+import {ASSET_ROLES, localMediaUrls, bundleAssetIds, studioAssetIds, type ProductionAsset, type ProductionLibrary, type MediaLocation, type SharedAsset} from '../src/models/assets';
 import {createSharedLibrary,sharedId} from './shared-library';
 import {linkMedia, projectAssets, readLayers, UsageCheckIncomplete, withoutMembers} from './project-assets';
 import {extractAudioFromVideo, findMediaBinary} from './media-audio';
@@ -39,6 +46,28 @@ const formats: Record<string, {kind: ProductionAsset['kind']; ext: string}> = {
 
 class LibraryError extends Error {
   constructor(message: string, public status = 400) {super(message);}
+}
+
+// Inspect only the bounded header captured by the streaming upload or link
+// scanner. GLB uses its declared size and its first JSON chunk.
+function validPoolMedia(head:Buffer,mime:string,bytes:number){
+  if(bytes<4)return false;
+  const four=(offset:number)=>head.toString('latin1',offset,offset+4);
+  switch(mime){
+    case 'model/gltf-binary':return bytes>=24&&four(0)==='glTF'&&head.readUInt32LE(4)===2&&
+      head.readUInt32LE(8)===bytes&&four(16)==='JSON'&&head.readUInt32LE(12)>=4&&head.readUInt32LE(12)+20<=bytes;
+    case 'image/heic':case 'image/heif':case 'image/avif':
+      return bytes>=16&&four(4)==='ftyp'&&(mime==='image/avif'?['avif','avis']:['heic','heix','heim','heis','hevc','hevx','mif1','msf1']).includes(four(8));
+    case 'image/bmp':return bytes>=26&&head.toString('latin1',0,2)==='BM';
+    case 'image/tiff':return bytes>=8&&['49492a00','4d4d002a','49492b00','4d4d002b'].includes(head.subarray(0,4).toString('hex'));
+    case 'audio/aac':return bytes>=7&&head[0]===255&&(head[1]&0xf6)===0xf0;
+    case 'audio/opus':return four(0)==='OggS';
+    case 'audio/aiff':return four(0)==='FORM'&&['AIFF','AIFC'].includes(four(8));
+    case 'video/x-msvideo':return four(0)==='RIFF'&&four(8)==='AVI ';
+    case 'video/x-m4v':return validMedia(head,'video/mp4');
+    case 'video/x-matroska':return validMedia(head,'video/webm');
+    default:return validMedia(head,mime);
+  }
 }
 
 function validMedia(buffer: Buffer, mime: string) {
@@ -104,13 +133,42 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       new Set(data.assets.map(a => a.id)).size !== data.assets.length) {
       throw new LibraryError('Unsupported or invalid production library. Original file retained.', 500);
     }
+    try{validateBins(data);}catch{throw new LibraryError('Invalid media folders. Original file retained.',500);}
     if (data.detachedOutputs !== undefined && (!Array.isArray(data.detachedOutputs) ||
       data.detachedOutputs.some(entry => typeof entry?.logId !== 'string' || typeof entry?.url !== 'string')))
       throw new LibraryError('Invalid detached output records. Original file retained.',500);
     if (data.studio) {try {validateStudio(data.studio, data.assets);} catch {throw new LibraryError('Invalid studio metadata. Original file retained.',500);}}
     return data;
   };
+  const takePrompts=(current:ProductionLibrary,byId:Map<string,ProductionAsset>)=>{
+    // Preserve the text needed by the Library after transfer. Never copy provider settings.
+    const takes=current.studio?.shootingTakes;
+    if(takes){
+      const snapshots=new Map(takes.snapshots.map(s=>[s.snapshotId,s]));
+      const seenOutputs=new Set<string>();
+      for(const job of takes.jobs){
+        const shot=snapshots.get(job.snapshotId);
+        if(!shot)continue;
+        for(const key of job.outputAssetIds){
+          const item=byId.get(key);
+          if(!item||seenOutputs.has(key))continue;
+          seenOutputs.add(key);
+          const saved=item.generationPrompt;
+          const direction=shot.directionText||saved?.direction;
+          const submitted=shot.compiledPrompt||saved?.submitted;
+          if((direction||submitted)&&(direction!==saved?.direction||submitted!==saved?.submitted)){
+            byId.set(key,{...item,generationPrompt:{original:saved?.original||'',direction,submitted}});
+          }
+        }
+      }
+    }
+  };
   const writeCatalog = async (id: string, data: ProductionLibrary) => {
+    if(data.studio?.shootingTakes?.jobs.length){
+      const byId=new Map(data.assets.map(a=>[a.id,a]));
+      takePrompts(data,byId);
+      data={...data,assets:[...byId.values()]};
+    }
     const temporary = `${fileFor(id)}.${randomUUID()}.tmp`;
     try {
       await fs.writeFile(temporary, JSON.stringify(data, null, 2), {mode: 0o600});
@@ -136,15 +194,19 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     if (!file || path.dirname(file) !== d.libraryDir(id)) return null;
     return file;
   };
-  const metadata = async (file: string, mimeType?: string): Promise<ProductionAsset['metadata']> => {
+  const metadata = async (file: string, mimeType?: string,capture?:(value:ProductionAsset['generationPrompt'])=>void): Promise<ProductionAsset['metadata']> => {
     const stat = await fs.lstat(file);
     if (!stat.isFile() || stat.isSymbolicLink()) throw new LibraryError('A regular local media file is required');
     const result: ProductionAsset['metadata'] = {bytes: stat.size, ...(mimeType ? {mimeType} : {})};
+    if(mimeType==='model/gltf-binary')return result;
     try {
       const binary = process.env.FFPROBE_PATH || (await fs.access('/opt/homebrew/bin/ffprobe').then(() => '/opt/homebrew/bin/ffprobe').catch(() => 'ffprobe'));
-      const {stdout} = await run(binary, ['-v','error','-protocol_whitelist','file,pipe','-show_entries','stream=codec_type,codec_name,width,height,avg_frame_rate:format=duration','-of','json',file], {timeout: 10000, maxBuffer: 128 * 1024});
+      const fields='prompt,original_prompt,submitted_prompt,generation_prompt,positive_prompt,shot_direction';
+      const tags=capture&&mimeType!=='image/png'?':format_tags='+fields+':stream_tags='+fields:'';
+      const {stdout} = await run(binary, ['-v','error','-protocol_whitelist','file,pipe','-show_entries','stream=codec_type,codec_name,width,height,avg_frame_rate:format=duration'+tags,'-of','json',file], {timeout: 10000, maxBuffer: 128 * 1024});
       const info = JSON.parse(stdout);
       const video = info.streams?.find((s: any) => s.codec_type === 'video');
+      if(tags&&capture)capture(promptFromTags(info.format?.tags)??promptFromTags(video?.tags));
       if (Number.isFinite(video?.width)) result.width = video.width;
       if (Number.isFinite(video?.height)) result.height = video.height;
       const [frames,seconds]=String(video?.avg_frame_rate||'').split('/').map(Number);
@@ -155,6 +217,12 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       if (Number.isFinite(Number(info.format?.duration))) result.duration = Number(info.format.duration);
     } catch {} // Metadata is optional; original media remains usable without ffprobe.
     return result;
+  };
+  const describe=async(file:string,mime:string)=>{
+    if(mime==='image/png')return describePng(file).catch(()=>{throw new LibraryError('Unsupported or invalid media.',422);});
+    let generationPrompt:ProductionAsset['generationPrompt'];
+    const properties=await metadata(file,mime,p=>{generationPrompt=p;});
+    return {metadata:properties,...(generationPrompt&&{generationPrompt})};
   };
   // Called inside the shared project lock; generated assets reference existing files, never copy them.
   const reconcile = async (id: string) => {
@@ -210,6 +278,8 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
         changed = true;
       }
     }
+    // A read can derive prompt text but must not make an unrelated Studio save stale.
+    takePrompts(current,byId);
     const next = {...current, revision: current.revision + Number(changed), assets: [...byId.values()]};
     if (!changed) {
       try {await fs.access(fileFor(id)); await syncMedia(id,next,waitingForVideo);} catch (e:any) {if(e.code!=='ENOENT')throw e;await write(id,next,waitingForVideo);}
@@ -252,7 +322,12 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       await handler(req, res, id);
     } catch (error: any) {res.status(error.status || 500).json({error: error.status ? error.message : 'Unable to update production library. Original metadata retained.'});}
   };
-  const manager=projectAssets({...d,shared,read,reconcile,writeCatalog});
+  const poolStore={...d,route,read,reconcile,write,assertRevision,metadata,describe,validMedia:validPoolMedia,formats:poolFormats};
+  installPoolImport(app,poolStore);
+  installPoolExport(app,poolStore);
+  const poolLinks=installPoolLinks(app,{...poolStore,writeCatalog});
+  const recovery=createRecoveryStore(d.sharedDir);
+  const manager=projectAssets({...d,shared,read,reconcile,writeCatalog,recovery});
   app.get('/api/projects/:projectId/assets/manager',route(async(_req,res,id)=>{
     res.set('Cache-Control','no-store').json(await manager.manager(id));
   }));
@@ -263,11 +338,25 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     res.json(await manager.transfer(id,req.body));
   }));
 
+  app.post('/api/projects/:projectId/pool/edit',route(async(req,res,id)=>{
+    res.json(await d.lock(id,async()=>{
+      const data=await reconcile(id);
+      assertRevision(data,req.body?.revision);
+      let next:ProductionLibrary;
+      try{next=editPool(data,req.body,randomUUID);}catch(e:any){throw new LibraryError(e.message);}
+      await writeCatalog(id,next);
+      return next;
+    }));
+  }));
+
   const scanUnusedShared = async (lockedProjects?:Project[]) => {
     const projects = lockedProjects ?? await d.listProjects(true);
     const references = await d.inputReferences();
     const names = new Map(projects.map(project => [project.id, project.name]));
-    const activeSharedIds = new Set<string>();
+    const activeSharedIds = await recovery.held();
+    const historyIds=new Map<string,Set<string>>();
+    const candidates:string[]=[];
+    const signature=(key:string,stat:import('node:fs').Stats)=>JSON.stringify([key,stat.dev,stat.ino,stat.size,stat.mtimeMs,stat.ctimeMs,stat.nlink]);
     const activeSharedUrls = new Set<string>();
     const sharedUrlRe = /\/shared-library\/(shared_[a-f0-9]{64})\.[a-z0-9]{1,10}/g;
     const collectSharedUrlsFromText = (text: string) => {
@@ -296,6 +385,9 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
           activeSharedUrls.add(item.url);
         }
       }
+      const history=await d.readHistory(project.id);
+      historyIds.set(project.id,new Set(history.map(log=>log.id)));
+      collectSharedUrlsFromText(JSON.stringify(history));
       // Keep an attached master while a historical bundle is waiting for a
       // local relink. Both dry-run and the pre-delete rescan use this set.
       for(const s of catalog.studio?.shootingTakes?.snapshots??[]){
@@ -311,19 +403,22 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     const indexedMediaNames = new Set<string>();
     const unused: Array<SharedAsset & { sizeBytes: number; fileExists: boolean }> = [];
     let inUseCount = 0;
-    let totalUnusedBytes = 0;
+    let totalUnusedBytes = 0,missingCount=0;
 
     for (const asset of allShared) {
       const file = shared.localPath(asset);
       if (file) indexedMediaNames.add(path.basename(file));
-      const inUse = activeSharedIds.has(asset.id) || (typeof asset.url === 'string' && activeSharedUrls.has(asset.url));
+      const inUse = !!(asset.generationLogId&&historyIds.get(asset.originProjectId)?.has(asset.generationLogId)) ||
+        activeSharedIds.has(asset.id) || (typeof asset.url === 'string' && activeSharedUrls.has(asset.url));
       if (inUse) {
         inUseCount++;
         continue;
       }
       const stat = file ? await fs.lstat(file).catch(() => null) : null;
       const fileExists = Boolean(stat?.isFile() && !stat.isSymbolicLink());
-      const sizeBytes = fileExists && stat && stat.nlink===1 ? stat.size : 0;
+      if(!fileExists||!asset.available||!stat){missingCount++;continue;}
+      candidates.push(signature(asset.id+'|'+asset.name,stat));
+      const sizeBytes = stat.nlink===1 ? stat.size : 0;
       totalUnusedBytes += sizeBytes;
       unused.push({
         ...asset,
@@ -342,12 +437,15 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       if (activeSharedUrls.has(url) || activeSharedIds.has(filename.split('.')[0])) continue;
       const stat = await fs.lstat(path.join(shared.mediaDir, filename)).catch(() => null);
       if (!stat?.isFile() || stat.isSymbolicLink()) continue;
-      orphanFilesBytes += stat.size;
-      orphanFiles.push({ filename, sizeBytes: stat.size });
+      candidates.push(signature(filename,stat));
+      const sizeBytes=stat.nlink===1?stat.size:0;
+      orphanFilesBytes += sizeBytes;
+      orphanFiles.push({ filename, sizeBytes });
     }
 
     return {
       scannedAt: new Date().toISOString(),
+      scanVersion:createHash('sha256').update(JSON.stringify(candidates.sort())).digest('hex'),missingCount,
       activeProjectCount: projects.length,
       activeProjects: projects.map(p => ({ id: p.id, name: p.name })),
       totalSharedCount: allShared.length,
@@ -367,10 +465,17 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       let usageIncomplete=incomplete;
       const warnings:string[]=[];
       const memberships:Record<string,string[]>=Object.create(null);
+      const locations:Record<string,MediaLocation[]>=Object.create(null);
       for(const project of projects) {
         try{
           const {data:catalog,incomplete}=await d.lock(project.id,()=>manager.browseCatalog(project.id));
           if(incomplete)usageIncomplete=true;
+          const tree=binIndex(catalog.bins);
+          for(const a of catalog.assets){
+            (locations[sharedId(project.id,a)]??=[]).push({projectId:project.id,assetId:a.id,name:a.name,filename:a.originalFilename,
+              path:tree.label(a.binId??''),folderDate:tree.byId.get(a.binId??'')?.createdAt,addedAt:a.addedAt,
+              modifiedAt:a.modifiedAt,keep:a.keep,poolOrder:a.poolOrder});
+          }
           for(const key of new Set(catalog.assets.map(a=>sharedId(project.id,a))))
             (memberships[key]??=[]).push(project.id);
           await readLayers(d.projectDir(project.id));
@@ -381,8 +486,9 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
         }
       }
       const names=new Map(projects.map(project=>[project.id,project.name]));
-      const assets=await shared.list();
-      res.json({assets:assets.map(asset=>({...asset,originProjectName:names.get(asset.originProjectId)||asset.originProjectName})),warnings,usageIncomplete,memberships,projects:projects.map(({id,name})=>({id,name}))});
+      const hidden=await recovery.held(undefined,true);
+      const assets=(await shared.list()).filter(a=>!hidden.has(a.id)||memberships[a.id]?.length);
+      res.json({assets:assets.map(asset=>({...asset,originProjectName:names.get(asset.originProjectId)||asset.originProjectName})),warnings,usageIncomplete,memberships,locations,projects:projects.map(({id,name})=>({id,name}))});
     }catch(error:any){res.status(500).json({error:error.message||'Unable to load shared library'});}
   });
   app.get('/api/shared-library/unused', async (_req, res) => {
@@ -396,7 +502,7 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
   app.post('/api/shared-library/cleanup', async (req, res) => {
     try {
       const rawIds: unknown = req.body?.assetIds;
-      const includeOrphanFiles = Boolean(req.body?.includeOrphanFiles);
+      const includeOrphanFiles = req.body?.includeOrphanFiles===true;
       const requestedIds = Array.isArray(rawIds)
         ? [...new Set(rawIds.filter((v): v is string => typeof v === 'string' && /^shared_[a-f0-9]{64}$/.test(v)))]
         : [];
@@ -407,6 +513,11 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
         // Re-scan active projects server-side before deleting to prevent any TOCTOU deletion of an in-use asset.
         const report = await scanUnusedShared(projects);
         const unusedIdSet = new Set(report.unused.map(a => a.id));
+        const reviewed=new Set<string>(Array.isArray(req.body?.orphanNames)?req.body.orphanNames:[]);
+        if(requestedIds.some(key=>unusedIdSet.has(key))||includeOrphanFiles){
+          if(req.body?.scanVersion!==report.scanVersion||includeOrphanFiles&&!reviewed.size)
+            throw new LibraryError('Selection has changed. Refresh the library.',409);
+        }
         const removedIds: string[] = [];
         const skippedInUseIds: string[] = [];
         let freedBytes = 0;
@@ -426,6 +537,7 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
         let removedOrphanFilesCount = 0;
         if (includeOrphanFiles) {
           for (const orphan of report.orphanFiles) {
+            if(!reviewed.has(orphan.filename))continue;
             const bytes = await shared.purgeOrphanFile(orphan.filename);
             if (bytes >= 0) {
               removedOrphanFilesCount++;
@@ -447,8 +559,10 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     }
   });
   // Permanent removal is separate from detaching a member, including the last one.
-  const assertSharedUnused = async (ids:Set<string>, references:any[], projects:Project[]) => {
+  const assertSharedUnused = async (ids:Set<string>, references:any[], projects:Project[],except:PurgeExceptions={}) => {
     if(!ids.size)return;
+    const held=await recovery.held(except.receipts);
+    for(const id of ids)if(held.has(id))throw new LibraryError('Other recoverable entries still use this media.',409);
     const usesMaster=(value:string)=>{
       for(const match of value.matchAll(/\/shared-library\/(shared_[a-f0-9]{64})\./g))if(ids.has(match[1]))return true;
       return false;
@@ -457,7 +571,7 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       throw new LibraryError('This shared file is still a generation input. Remove that reference first.',409);
     for(const project of projects){
       const catalog=await read(project.id).catch(()=>{throw new UsageCheckIncomplete();});
-      if(catalog.assets.some(item=>ids.has(sharedId(project.id,item))))
+      if(catalog.assets.some(item=>ids.has(sharedId(project.id,item))&&!(except.projectId===project.id&&except.members?.has(item.id))))
         throw new LibraryError('Media is still in a project. Remove it from all projects first.',409);
       const layers=JSON.stringify(await readLayers(d.projectDir(project.id)));
       if(catalog.studio?.shootingTakes?.snapshots.some(s=>s.bundle?.sharedAssetIds?.some(key=>ids.has(key))) ||
@@ -465,6 +579,7 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
         throw new LibraryError('This shared file is used directly in “'+project.name+'”. Remove its references first.',409);
     }
   };
+  installPoolRecovery(app,{...poolStore,shared,recovery,manager,writeCatalog,assertSharedUnused});
   app.delete('/api/shared-library/:assetId',async(req,res)=>{
     try {
       await manager.allLocked(async projects=>{
@@ -490,12 +605,16 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     if(!Array.isArray(ids)||!ids.length||ids.length>500||ids.some(v=>typeof v!=='string'))throw new LibraryError('Select 1–500 shared assets');
     res.json(await d.lock(id,async()=>{
       const data=await reconcile(id);
+      const binId=req.body?.binId??'';
+      if(binId!==''&&!binIndex(data.bins).byId.has(binId))throw new LibraryError('Folder not found. Refresh the library.',409);
+      if(req.body?.revision!==undefined)assertRevision(data,req.body.revision);
       const additions:ProductionAsset[]=[];
       const attached:Record<string,string>={};
       const created:string[]=[];
       try {
+        const byShared=new Map(data.assets.map(asset=>[sharedId(id,asset),asset]));
         for(const globalId of new Set<string>(ids)) {
-          const present=data.assets.find(asset=>sharedId(id,asset)===globalId);
+          const present=byShared.get(globalId);
           if(present){attached[globalId]=present.id;continue;}
           const master=await shared.read(globalId);
           const source=master&&shared.localPath(master);
@@ -504,8 +623,8 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
           const target=path.join(d.libraryDir(id),filename);
           if(!(await fs.lstat(source)).isFile())throw new LibraryError('Shared media is not a regular file');
           await linkMedia(source,target);created.push(target);
-          const {originProjectId,originProjectName,originAssetId,available,catalogOverride,generationLogId,outputIndex,...fields}=master;
-          const asset:ProductionAsset={...fields,id:'a_'+randomUUID(),globalAssetId:globalId,url:d.libraryUrl(id,filename),source:'imported'};
+          const {originProjectId,originProjectName,originAssetId,available,catalogOverride,generationLogId,outputIndex,cameraTake,...fields}=master;
+          const asset:ProductionAsset={...fields,binId,addedAt:new Date().toISOString(),id:'a_'+randomUUID(),globalAssetId:globalId,url:d.libraryUrl(id,filename),source:'imported'};
           attached[globalId]=asset.id;additions.push(asset);
         }
         const next=additions.length?{...data,revision:data.revision+1,assets:[...additions,...data.assets]}:data;
@@ -557,7 +676,7 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       if (!asset) throw new LibraryError('Asset not found', 404);
       const {name, role, tags} = req.body || {};
       if (typeof name !== 'string' || !name.trim() || name.length > 200 || !ASSET_ROLES.includes(role) || !Array.isArray(tags) || tags.length > 30 || tags.some(t => typeof t !== 'string' || !t.trim() || t.length > 60)) throw new LibraryError('Enter a name (1–200 characters), valid role and up to 30 tags (60 characters each)');
-      const next = {...data, revision: data.revision + 1, assets: data.assets.map(a => a.id === asset.id ? {...a, name: name.trim(), customName:a.customName||name.trim()!==a.name, role, tags: [...new Set<string>(tags.map(t => t.trim()))]} : a)};
+      const next = {...data, revision: data.revision + 1, assets: data.assets.map(a => a.id === asset.id ? {...a, name: name.trim(), modifiedAt:new Date().toISOString(), customName:a.customName||name.trim()!==a.name, role, tags: [...new Set<string>(tags.map(t => t.trim()))]} : a)};
       await write(id, next); return next;
     }));
   }));
@@ -606,22 +725,33 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     if (!file || !(await fs.lstat(file).catch(()=>null))?.isFile()) throw new LibraryError('Source media is unavailable.',404);
     const audio = slot.kind==='audio';
     const mime = audio?'audio/wav':'video/mp4';
-    const maxBytes=take.modelId==='wan/3-0-video'?wan30Media[audio?'audio':'video'].maxMB*1_000_000:MAX_IMPORT_BYTES;
+    const maxBytes=(audio?cap.maxAudioBytes:cap.maxVideoBytes)??MAX_IMPORT_BYTES;
     const root = await fs.mkdtemp(path.join(os.tmpdir(),'kai-take-ref-'));
     const output = path.join(root,audio?'clip.wav':'clip.mp4');
     try {
       // Older snapshots stored millisecond boundaries. Prevent a rounded-up
       // seek from dropping the first frame. New cuts use exact timeline time.
       const seek = audio ? sourceIn : Math.max(0,sourceIn-(sourceIn===+sourceIn.toFixed(3)?0.0005:0.000001));
-      await run(await findMediaBinary('ffmpeg'), [
-        '-nostdin','-v','error','-protocol_whitelist','file,pipe','-ss',String(seek),
-        '-i',file,'-t',String(sourceOut-sourceIn),'-map_metadata','-1','-map_chapters','-1',
-        ...(audio?['-map','0:a:0','-ac','2','-ar','48000','-c:a','pcm_s16le']:
-          ['-map','0:v:0','-map','0:a:0?','-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2',
-           '-c:v','libx264','-preset','veryfast','-crf','16','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart']),
-        output,
-      ], {timeout:120000,maxBuffer:1024*1024});
-      const result = await metadata(output,mime);
+      const ffmpeg=await findMediaBinary('ffmpeg');
+      const encode=async(rate?:number)=>{
+        await run(ffmpeg, [
+          '-nostdin','-v','error','-protocol_whitelist','file,pipe','-ss',String(seek),
+          '-i',file,'-t',String(sourceOut-sourceIn),'-map_metadata','-1','-map_chapters','-1',
+          ...(audio?['-map','0:a:0','-ac','2','-ar','48000','-c:a','pcm_s16le']:
+            ['-map','0:v:0',...(take.hybrid?.kind==='clip'?['-an']:['-map','0:a:0?']),'-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2',
+             '-c:v','libx264','-preset','veryfast','-crf','16','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart']),
+          ...(rate?['-maxrate',String(rate),'-bufsize',String(Math.floor(rate/2)),'-b:a','128k']:[]),
+          '-y',output,
+        ], {timeout:120000,maxBuffer:1024*1024});
+        return metadata(output,mime);
+      };
+      let result=await encode();
+      if(!audio&&cap.maxVideoBytes&&result.bytes>maxBytes){
+        // Re-read the original at the same edit points. Reserve space for the
+        // container, audio and a half-second VBV buffer. Never truncate to fit.
+        const rate=Math.floor(0.9*maxBytes*8/(clipDurationSec+0.5))-128000;
+        if(rate>=256000)result=await encode(rate);
+      }
       const tolerance = audio?0.001:1/(result.fps||1)+0.001;
       if (!result.duration || (!audio&&!result.fps) || result.duration > max+0.001 || result.duration < min-0.001 ||
           Math.abs(result.duration-clipDurationSec)>tolerance || result.bytes>maxBytes)
@@ -683,12 +813,14 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
           req.body.readUInt32BE(20) !== (version.crop?.height ?? DESIGN_HEIGHT))
           throw new LibraryError('Check the approval area and its role.');
       }
+      const binId=req.get('x-media-bin')??'';
+      if(binId!==''&&!binIndex(data.bins).byId.has(binId))throw new LibraryError('Folder not found. Refresh the library.',409);
       const filename = `${randomUUID()}.${format.ext}`;
       const file = path.join(d.libraryDir(id), filename);
       try {
         await fs.writeFile(file, req.body, {flag: 'wx'});
         const defaultRole = format.kind === 'video' ? 'video' : format.kind === 'audio' ? 'music' : 'other';
-        const asset: ProductionAsset = {id: `a_${randomUUID()}`, name, kind: format.kind, role: defaultRole, tags: parsedTags, url: d.libraryUrl(id, filename), source: 'imported', createdAt: new Date().toISOString(), metadata: await metadata(file, mime)};
+        const asset: ProductionAsset = {id: `a_${randomUUID()}`, name, binId, addedAt:new Date().toISOString(), originalFilename:name, contentDigest:createHash('sha256').update(req.body).digest('hex'), kind: format.kind, role: defaultRole, tags: parsedTags, url: d.libraryUrl(id, filename), source: 'imported', createdAt: new Date().toISOString(), ...await describe(file,mime)};
         const next = {...data, revision: data.revision + 1, assets: [asset, ...data.assets]};
         if (versionId) {
           try {
@@ -931,16 +1063,23 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
   // A 2.61.1 runtime ignores new fields on delete-many. Use a new path in the
   // UI so an outdated server cannot silently perform only half the request.
   app.post('/api/projects/:projectId/assets/trash',deleteAssets);
+  // Let the browser stream a prepared ZIP to disk without retaining it in a WebView Blob.
+  const downloads=downloadTickets();
+  app.get('/api/projects/:projectId/pool/download/:ticket',route(async(req,res,id)=>{
+    downloads.serve(id,String(req.params.ticket),res);
+  }));
   app.post('/api/projects/:projectId/assets/export', route(async (req, res, id) => {
     let ids = req.body?.assetIds;
     if (typeof ids === 'string') {try {ids = JSON.parse(ids);} catch {ids = null;}}
-    if (!Array.isArray(ids) || !ids.length || ids.length > 500 || ids.some(a => typeof a !== 'string')) throw new LibraryError('Select 1–500 assets');
+    if (!Array.isArray(ids) || !ids.length || ids.some(a => typeof a !== 'string')) throw new LibraryError('Select media first.');
     const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-assets-'));
     const archive = path.join(temporary, 'assets.zip');
     try {
       await d.lock(id, async () => {
         const data = await reconcile(id);
-        const assets = data.assets.filter(a => ids.includes(a.id));
+        if(req.body?.revision!==undefined)assertRevision(data,req.body.revision);
+        const requested=new Set(ids);
+        const assets = data.assets.filter(a => requested.has(a.id));
         if (assets.length !== new Set(ids).size) throw new LibraryError('Some selected assets were not found', 404);
         const files: string[] = [];
         for (const asset of assets) {
@@ -948,11 +1087,18 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
           if (!file || !(await fs.lstat(file).catch(() => null))?.isFile()) throw new LibraryError(`Save ${asset.name} locally before exporting`);
           files.push(file);
         }
-        await fs.writeFile(path.join(temporary, 'assets.json'), JSON.stringify({schemaVersion: 1, assets}, null, 2));
+        const folders=binIndex(data.bins);
+        await fs.writeFile(path.join(temporary, 'assets.json'), JSON.stringify({schemaVersion: 1, assets, bins:[...new Set(assets.flatMap(a=>folders.path(a.binId??'')))]}, null, 2));
         await writeArchive(archive,[path.join(temporary,'assets.json'),...new Set(files)]);
       });
+      if(req.body?.prepare===true){
+        const ticket=downloads.prepare(id,temporary,archive,'selected-assets.zip');
+        res.set('Cache-Control','no-store').json({ticket});
+        return;
+      }
       res.download(archive, 'selected-assets.zip', () => {void fs.rm(temporary, {recursive: true, force: true});});
     } catch (error) {await fs.rm(temporary, {recursive: true, force: true}); throw error;}
   }));
-  return {read, write, reconcile, removeHistoryAssets, protectedUrls, archiveReference, withUsageLocks:manager.allLocked};
+  return {read, write, reconcile, removeHistoryAssets, protectedUrls, archiveReference, poolLinks,
+    checkPoolReplacement:recovery.checkReplacement,withUsageLocks:manager.allLocked};
 }

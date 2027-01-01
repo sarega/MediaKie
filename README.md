@@ -57,11 +57,12 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version `3.0.10` · [Explainer Director](docs/EXPLAINER_DIRECTOR.md) · [HyperFrames](docs/MOTION_HANDOFF.md) · [Timeline](docs/TIMELINE_EDITING.md) · [Shooting inputs](docs/SHOOTING_BUNDLE_SPEC.md#shooting--final-video) · [Hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
+Current version `3.0.11` · [Media Pool](docs/MEDIA_POOL_QUICKSTART.md) · [Hybrid Production](docs/virtual-production/v3/HYBRID_PRODUCTION_PRD.md) · [Explainer Director](docs/EXPLAINER_DIRECTOR.md) · [HyperFrames](docs/MOTION_HANDOFF.md) · [Timeline](docs/TIMELINE_EDITING.md) · [Shooting inputs](docs/SHOOTING_BUNDLE_SPEC.md#shooting--final-video) · [Hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
 
 ## What is included
 
-- [Library → Manage assets](docs/PROJECT_ASSET_MANAGER.md) to preview, copy, move and remove media across projects while protecting files used by Workshop, Layers and saved edits
+- [Library → Media Pool](docs/MEDIA_POOL_QUICKSTART.md) to import folders, organize bins, find media and prompts across projects, review usage and exchange selections
+- [Video Editor → Shooting](docs/virtual-production/v3/HYBRID_PHASE_2.md) to record a performance or import a take, direct a character and a set, and cut against an optional audio guide
 - [Workshop → Draft & Sketch](docs/virtual-production/v3/PHASE-01.md) for reference boards, editable sketches, approved crops and per-shot links
 - [Agent window](docs/virtual-production/v3/AGENT-WINDOW.md) to use local commands, dictation, MediaKie Agent, Codex CLI or Claude Code CLI across workspaces
 - [Camera Lab → Objects](docs/virtual-production/OBJECT_CONTROL.md) to move, rotate, scale and pose actors and props across shots
@@ -148,6 +149,13 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 3.0.11 — 2027-01-01
+
+- **[Library and Asset Manager](docs/MEDIA_POOL_QUICKSTART.md)** · Import media from Finder, search across bins, select filtered results and copy or move media between projects. Review duplicates, missing files and usage before confirming an exchange or removal.
+- **[Camera and timing](docs/virtual-production/v3/HYBRID_PHASE_3.md)** · Choose Connect Camera in Shooting to record on the Mac, pair a phone or import a video. Rehearse to an optional guide, mark In and Out, and verify a phone original before replacing a preview.
+- **[Character Studio and Moodboard](docs/virtual-production/v3/HYBRID_PHASE_4.md)** · Start with one full-body image. Review a proposed 360° turnaround and reference sheets, keep wardrobe and sets separately, and reuse approved art direction across shots.
+- **[Hybrid production](docs/virtual-production/v3/HYBRID_PHASE_5.md)** · Keep the actor, change the character, or create a new shot. Review active references and model limits before submitting. Compare takes, [replace a picture while keeping audio cues in place](docs/virtual-production/v3/HYBRID_PHASE_6.md), and keep a local record of the sources used in the export.
 
 ### 3.0.10 — 2026-12-31
 

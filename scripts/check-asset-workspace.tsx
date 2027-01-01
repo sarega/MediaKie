@@ -13,7 +13,8 @@ window.fetch=async(url,options)=>{
   const path=String(url);
   if(path==='/api/project-archives/inspect')return Response.json({
     name:'Five Takes',hasChecksum:true,files:15,assets:11,generations:0,sessions:6,warnings:[],missingMedia:[],
-    existingMatch:imports?null:{id:'b',name:'Alpha',matchBy:'name'},
+    pool:{bins:4,collections:2,protected:5,prompts:8,cameraTakes:3},
+    existingMatch:imports?null:{id:'b',name:'Alpha',matchBy:'name',reviewVersion:'approved'},
     shooting:{tracks:3,referenceBundles:2,bundles:6,drafts:0,takes:0,versions:0,prompts:0},
     editing:{currentSources:5,takeSources:5,comps:4,bundlePrompts:4,takeDrafts:1,bundleVersions:1},
   });
@@ -22,7 +23,7 @@ window.fetch=async(url,options)=>{
     return Response.json({project:{id:'copy',name:'Five Takes'},replaced:false});
   }
   if(path==='/api/project-overview')return Response.json({items:[{id:'b',assets:1,external:1,generations:0,sessions:1}]});
-  if(path==='/api/projects/b/assets/manager')return Response.json({
+  if(path==='/api/projects/b/assets/manager'||path==='/api/projects/a/assets/manager')return Response.json({
     projects:[{id:'b',name:'Alpha',revision:2},{id:'c',name:'Other',revision:1},{id:'a',name:'Zulu',revision:1}],assets:[],
   });
   if(path==='/api/projects/b/consolidate')return Response.json({copied:1});
@@ -37,9 +38,9 @@ window.fetch=async(url,options)=>{
     deleted=true;
     return Response.json({project:project(),added:0,removed:1,alreadyPresent:0});
   }
-  if(path.endsWith('/assets/trash')){
+  if(path.endsWith('/pool/trash')){
     const body=JSON.parse(String(options?.body));
-    if(!deleted||body.scope!=='shared'||body.sharedAssetIds?.join(',')!=='hero'||body.revision!==2)
+    if(!deleted||body.scope!=='shared'||body.assetIds?.join(',')!=='hero'||body.revision!==2)
       throw Error('Shared deletion must only delete unassigned media');
     master=false;
     return Response.json({...project(),logs:[],changedLogIds:[],removedCount:0,sharedRemovedCount:1});
@@ -65,8 +66,8 @@ const modal=async(name:string)=>{await wait(()=>document.querySelector('dialog[o
    await click('Hidden assets');await click('Unhide');await click('Back to assets');
    await wait(()=>button('Hide'),'Unhide failed');
    if(tab==='All projects'){
-     await click('Delete');await modal('Cancel');if(!master)throw Error('Cancel removed master');
-     await click('Delete');await modal('Delete');await wait(()=>!master,'Delete master failed');
+     await click('Move to Trash');await modal('Cancel');if(!master)throw Error('Cancel removed master');
+     await click('Move to Trash');await modal('Move to Trash');await wait(()=>!master,'Delete master failed');
    }else{
      const remove=host.querySelector<HTMLButtonElement>('[data-testid="library-remove-asset"]')!;
      remove.click();
@@ -111,11 +112,14 @@ const modal=async(name:string)=>{await wait(()=>document.querySelector('dialog[o
    field.files=transfer.files;
    field.dispatchEvent(new Event('change',{bubbles:true}));
  };
- const summary=()=>['2 Reference Bundles','6 Shot Bundles','5 Take sources in current timeline','4 Comps','1 Take draft','4 Bundle prompts','1 Bundle version']
+ const summary=()=>['4 bins','2 collections','5 protected','8 with prompts','3 camera takes','2 Reference Bundles','6 Shot Bundles','5 Take sources in current timeline','4 Comps','1 Take draft','4 Bundle prompts','1 Bundle version']
    .every(s=>host.textContent?.includes(s));
  choose();
  await wait(()=>button('Confirm Import')&&summary(),'Missing Library Take and Bundle counts');
  if(imports||host.textContent?.includes('0 generated take'))throw Error('Import lost confirmation or misreported takes');
+ await click('Update Existing “Alpha”');
+ await wait(()=>button('Confirm Update')&&host.textContent?.includes('verified copy of the current project'),'Update risk and snapshot missing');
+ await click('Import as New Project (keep existing)');
  await click('Confirm Import');
  const ready=()=>button('Import Project…')&&host.textContent?.includes('Imported “Five Takes” into Workspace.')&&summary();
  await wait(()=>imports===1&&ready(),'Missing post-import counts');

@@ -37,7 +37,8 @@ for (const item of snapshot.cases) {
   assert.ok(found, `Missing pricing fixture model ${item.model}:${item.category}`);
   const defaults = Object.fromEntries((found.params||[]).map(p=>[p.key,p.defaultValue]));
   // Keep the October snapshot for historical comparison while checking current Omni rates for every duration/tier.
-  const expected = item.model === 'gemini-omni-video' ? omniRates[item.params.resolution] * Number(item.params.duration) : item.credits;
+  // HappyHorse Edit now explicitly bills both sides of the 10s fixture.
+  const expected = item.model === 'happyhorse/video-edit' ? 560 : item.model === 'gemini-omni-video' ? omniRates[item.params.resolution] * Number(item.params.duration) : item.credits;
   assert.equal(estimateModelCredits(found,{...defaults,...item.params},item.sourceType,item.sourceDuration),expected,item.sourceDescription);
 }
 const seedance=model('bytedance/seedance-2-5','text-to-video');

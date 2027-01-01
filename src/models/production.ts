@@ -19,6 +19,7 @@ import {type ProductionStudio, type ProductionAsset, AUDIO_EQ_PRESETS, CLIP_MOTI
 import {MODEL_REGISTRY, defaultsFor, validateParameters, estimateCost, type ProviderId, type Cost} from './registry';
 import {clipBlurRange,clipColorBipolarRange,clipColorPositiveRange,clipFadeRange,clipHueRange,clipPanRange,clipScaleRange,clipSpeedRange,clipVolumeRange,validClipParameter} from './clipControls';
 import {prepareKieInput} from '../../providers/kie-input';
+import {validHybrid,validHybridTicket} from './hybridValidation';
 
 const validTakeId = (id: unknown) => typeof id === 'string' && id.length > 0 && id.length <= 200;
 const validFrame = (n: number) => Number.isSafeInteger(n) && n >= 0;
@@ -36,6 +37,8 @@ function validTakeStore(store: NonNullable<ProductionStudio['shootingTakes']>, a
     if (
       !s ||
       !validTakeId(s.snapshotId) ||
+      (s.hybrid!==undefined&&(!validHybridTicket(s.hybrid)||s.shotId!==s.hybrid.owner||s.autoPlace!==false||
+        s.target!==(s.hybrid.kind==='clip'?'V1':'Storyboard'))) ||
       !validTakeId(s.requestId) ||
       (s.framePair!==undefined && (!s.framePair||s.framePair.fps!==s.fps||s.framePair.sequenceId!==s.sequenceId||
         !isProjectRatio(s.framePair.ratio)||s.framePair.frameSize!==undefined&&!validTakeId(s.framePair.frameSize))) ||
@@ -188,6 +191,7 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
   validateBoard(s, assets);
   validateSetLinks(s);
   if(s.shootingTakes!==undefined&&!validTakeStore(s.shootingTakes,assets))fail();
+  if(s.hybrid!==undefined&&!validHybrid(s.hybrid,assets))fail();
   const media=new Map(assets.map(a=>[a.id,a]));
   for (const q of [s.sequence,...(s.savedSequences||[]).map(v=>v.sequence)]) {
   if (!q || projectFormatError(q) || !(SUPPORTED_FPS as readonly number[]).includes(q.fps) || (q.dropFrame!==undefined&&typeof q.dropFrame!=='boolean') || !Array.isArray(q.clips) || !Array.isArray(q.audio) || q.clips.length > maxPrimaryClips || q.audio.length > 600) fail();
@@ -200,6 +204,7 @@ export function validateStudio(value: unknown, assets: ProductionAsset[]): asser
     if (new Set(clips.map(c => c.id)).size !== clips.length) fail();
     for (const c of clips) {
       if(!c||!validSound(c))fail();
+      if(c.hybridDecisionId!==undefined&&(audio||!text(c.hybridDecisionId,200)||!c.hybridDecisionId))fail();
       if(c.motionSource!==undefined&&(audio||!validMotionSource(c.motionSource)||!validMotionMedia(motionRevisions(c.motionSource),media)))fail();
       if(c?.takePart!==undefined&&(!c.takePart||audio||c.takeStack||!validTakeId(c.takePart.clipId)||!validFrame(c.takePart.frames)||!c.takePart.frames||
         !validFrame(c.takePart.fullFrames)||c.takePart.fullFrames<c.takePart.frames||c.takePart.fullFrames>14400*q.fps/clipSpeedRange.min||

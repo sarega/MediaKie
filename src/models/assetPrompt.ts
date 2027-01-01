@@ -21,7 +21,7 @@ export function assetPrompts(asset:ProductionAsset,logs:GenerationLog[],takes?:S
   function add(label:string,text:unknown){
     if(value(text)&&!rows.some(r=>r.text===text))rows.push({label,text:value(text)});
   }
-  add('Shot direction',take?.directionText);
+  add('Shot direction',take?.directionText||saved?.direction);
   add('Original prompt',saved?.original);
   add('Submitted prompt',take?.compiledPrompt||saved?.submitted);
   return rows;

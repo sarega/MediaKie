@@ -1,3 +1,4 @@
+import {performanceModels} from './models/performanceVideo';
 import {decemberModels} from './models/december';
 import {dec17Models,estimateDec17} from './models/dec17';
 import {dec24Models,estimateDec24} from './models/dec24';
@@ -137,6 +138,12 @@ export const estimateModelCredits = (
           width > 8192 || height > 8192 || pixels < 655360 || pixels > 20000000 || width/height < 1/3 || width/height > 3) return null;
       params = {...params,resolution:pixels <= 4500000 ? '2K' : '4K'};
     }
+  }
+  // HappyHorse Edit bills the full input and an output capped at 15s.
+  if (model.id === 'happyhorse/video-edit') {
+    const seconds=Number(sourceVideoDurationSeconds);
+    const rate=model.creditEstimator?.creditsPerSecondByResolution?.[String(params.resolution??'1080p')];
+    return rate && seconds>=3 && seconds<=60 ? +(rate*(seconds+Math.min(15,seconds))).toFixed(6) : null;
   }
   const estimator = model.creditEstimator;
   if (!estimator) return null;
@@ -1605,7 +1612,7 @@ export const SUPPORTED_MODELS: AIModel[] = [
   { id: 'grok-imagine/video-upscale', name: 'Grok Video Upscale', provider: 'xAI', category: 'video-to-video', allowsPromptlessGeneration:true, params:grokUpscaleParams, creditEstimator: grokVideoUpscaleCreditEstimator },
   { id: 'grok-imagine/video-extend', name: 'Grok Video Extend', provider: 'xAI', category: 'video-to-video', params:grokExtendParams, creditEstimator: grokVideoCreditEstimator },
   { id: 'topaz/video-upscale', name: 'Topaz Video Upscale', provider: 'Topaz', category: 'video-to-video', supportsVideoUpload: true, videoInputKey: 'video_url', videoInputMode: 'single', params: topazVideoUpscaleParams, creditEstimator:{creditsPerSecondByParam:{key:'upscale_factor',values:{'1':8,'2':8,'4':14}},sourceVideoDurationOnly:true} },
-  { id: 'happyhorse/video-edit', name: 'HappyHorse Video Edit', provider: 'HappyHorse', category: 'video-to-video', supportsVideoUpload: true, videoInputKey: 'video_url', videoInputMode: 'single', params:[{name:'Reference Images',key:'reference_image',type:'file',accept:'image/*',multiple:true,maxFiles:5,defaultValue:[]},{name:'Resolution',key:'resolution',type:'select',options:['720p','1080p'].map(value=>({label:value,value})),defaultValue:'1080p'},{name:'Audio',key:'audio_setting',type:'select',options:['auto','origin'].map(value=>({label:value,value})),defaultValue:'auto'}], creditEstimator:{...happyHorse10CreditEstimator,sourceVideoDurationOnly:true} },
+  { id: 'happyhorse/video-edit', name: 'HappyHorse Video Edit', provider: 'HappyHorse', category: 'video-to-video', supportsVideoUpload: true, videoInputKey: 'video_url', videoInputMode: 'single', params:[{name:'Reference Images',key:'reference_image',type:'file',accept:'image/*',multiple:true,maxFiles:5,defaultValue:[]},{name:'Resolution',key:'resolution',type:'select',options:['720p','1080p'].map(value=>({label:value,value})),defaultValue:'1080p'},{name:'Audio',key:'audio_setting',type:'select',options:['auto','origin'].map(value=>({label:value,value})),defaultValue:'auto'}], creditEstimator:{...happyHorse10CreditEstimator,sourceVideoDurationOnly:true,label:'Kie input plus output duration (up to 15s output), reviewed 2027-01-01'} },
   { id: 'kling-3.0/video', name: 'Kling 3.0 V2V', provider: 'Kuaishou', category: 'video-to-video', familyId: 'kling-3', familyName: 'Kling 3.0', modeName: 'Video to Video', supportsVideoUpload: true, params: kling30Params, creditEstimator: kling30CreditEstimator },
   { id: 'gemini-omni-video', name: 'Gemini Omni V2V', provider: 'Google', category: 'video-to-video', familyId: 'google-gemini-omni', familyName: 'Google Omni', modeName: 'Video to Video', supportsImageUpload: true, supportsVideoUpload: true, imageInputKey: 'image_urls', imageInputMode: 'array', params: geminiOmniVideoParams, creditEstimator: geminiOmniEditEstimator },
   { id: 'google/gemini-omni-flash-1-1', name: 'Gemini Omni 1.1 Flash V2V', provider: 'Google', category: 'video-to-video', familyId: 'google-gemini-omni-flash-1-1', familyName: 'Gemini Omni 1.1 Flash', modeName: 'Video to Video', supportsImageUpload: true, supportsVideoUpload: true, requiresVideoInput: true, imageInputKey: 'image_urls', imageInputMode: 'array', params: geminiOmniFlash11Params, creditEstimator: geminiOmniEditEstimator },
@@ -1613,6 +1620,7 @@ export const SUPPORTED_MODELS: AIModel[] = [
   ...dec17Models,
   ...dec24Models,
   ...dec28Models,
+  ...performanceModels,
 ];
 
 // Kie documents local inpainting and original-pixel bounding boxes.

@@ -201,10 +201,15 @@ try {
   assert.equal(cleared.status,200);
 
   // 5. Attempt to cleanup ALL 3 IDs (including 2 in-use!) + stray orphan file
+  const unreviewed=await invoke('POST /api/shared-library/cleanup',{body:{assetIds:[archivedOnlyMaster.id]}});
+  assert.equal(unreviewed.status,409);
+  const stale=await invoke('POST /api/shared-library/cleanup',{body:{scanVersion:pinnedScan.payload.scanVersion,assetIds:[archivedOnlyMaster.id]}});
+  assert.equal(stale.status,409);
+  const review=await invoke('GET /api/shared-library/unused');
   const cleanupRes = await invoke('POST /api/shared-library/cleanup', {
     body: {
       assetIds: [archivedOnlyMaster.id, activeOnlyMaster.id, sharedUsedMaster.id],
-      includeOrphanFiles: true,
+      scanVersion:review.payload.scanVersion,orphanNames:[strayName],includeOrphanFiles: true,
     },
   });
   assert.equal(cleanupRes.status, 200);

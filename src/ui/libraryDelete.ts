@@ -43,7 +43,7 @@ export async function deleteLibraryAssets(projectId:string, from:From, ids:strin
   if(from==='project'){
     const response=await fetch(base+'/assets/transfer',{
       method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({action:'remove',assetIds:ids,revision:project.revision}),
+      body:JSON.stringify({action:'remove',recovery:'removed',assetIds:ids,revision:project.revision}),
     });
     const result=await response.json().catch(()=>null);
     if(!response.ok||!result?.project)throw new Error(result?.error||ui('Unable to update project assets.'));

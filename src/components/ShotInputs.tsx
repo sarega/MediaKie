@@ -57,7 +57,7 @@ export function ShotInputs({summary, toggle, excluded, edit, estimate, blocked}:
               ? Number(entry.sourceIn.toFixed(2)) + '–' + Number(entry.sourceOut.toFixed(2))
               : Number(entry.clipDurationSec.toFixed(2))) + ui('s')}
           </p>
-          {notSent && <span>{preview ? ui('Preview only') : entry.status === 'excluded' ? ui('Excluded') : ui(entry.reason || 'omitted')}</span>}
+          {notSent && <span>{preview ? ui('Preview only') : entry.status === 'excluded' ? ui('Excluded') : entry.status==='omitted'?ui(entry.kind==='video'?'Video references unsupported':entry.kind==='image'?'Image references unsupported':'Audio references unsupported'):ui(entry.reason || 'omitted')}</span>}
         </div>
         {entry.roleSlot==='reference' && (preview ? edit && <button type="button"
           title={ui('Edit track · {0}', name)} aria-label={ui('Edit track · {0}', name)}

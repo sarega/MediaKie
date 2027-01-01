@@ -1,3 +1,7 @@
+import type {installPoolLinks} from './pool-links';
+import {downloadTickets} from './pool-download';
+import type {ProductionLibrary} from '../src/models/assets';
+import {validateBins} from '../src/models/mediaBins';
 import type { Express, Request, Response } from 'express';
 import fs from 'node:fs/promises';
 import { createReadStream, createWriteStream } from 'node:fs';
@@ -14,6 +18,11 @@ const json = async (file:string) => JSON.parse(await fs.readFile(file,'utf8'));
 const productionFiles = ['production.json','production.before-shooting.json','production.before-sessions.json'];
 const roots = ['project.json','history.json',...productionFiles,'layers.json'];
 const archiveName = /^[0-9a-f-]{36}\.zip$/;
+function poolCounts(data:ProductionLibrary){
+  return {bins:data.bins?.length??0,collections:data.collections?.length??0,
+    protected:data.assets.filter(a=>a.keep).length,cameraTakes:data.assets.filter(a=>a.cameraTake).length,
+    prompts:data.assets.filter(a=>a.generationPrompt&&Object.values(a.generationPrompt).some(Boolean)).length};
+}
 const prefix = (id:string) => id==='default'?'/library/':'/projects/'+id+'/library/';
 async function digest(file:string) {
   const hash=createHash('sha256');
@@ -60,7 +69,7 @@ function sanitizeHistoryLogs(history:any):{history:any;sanitized:number} {
   });
   return {history:sanitized?{...history,logs}:history,sanitized};
 }
-async function validate(dir:string,opts?:{allowMissing?:boolean}) {
+async function validate(dir:string,opts?:{allowMissing?:boolean;hashes?:Record<string,string>}) {
   const project=await json(path.join(dir,'project.json'));
   const history=await json(path.join(dir,'history.json'));
   const library=await json(path.join(dir,'production.json'));
@@ -69,14 +78,36 @@ async function validate(dir:string,opts?:{allowMissing?:boolean}) {
     library.schemaVersion!==1||!Number.isSafeInteger(library.revision)||!Array.isArray(library.assets))
     throw Error('Invalid project or unfinished generations');
   if(new Set(library.assets.map((a:any)=>a?.id)).size!==library.assets.length||library.revision<0)throw Error('Invalid asset catalog');
-  if(library.studio)validateStudio(library.studio,library.assets);
+  validateBins(library);
+  if(library.linkedFolders?.length)throw Error('Archive contains external references. Export a portable copy first.');
   const names=new Set(await fs.readdir(path.join(dir,'library')));
   const base=prefix(project.id);
   const missingMedia:string[]=[];
+  const assetsById=new Map((library as ProductionLibrary).assets.map(a=>[a.id,a]));
   for(const a of library.assets){
+    const optionalText=(value:unknown)=>value==null||typeof value==='string';
     if(!a||!ASSET_ROLES.includes(a.role)||!['image','video','audio','archive'].includes(a.kind)||
-      !['imported','generated'].includes(a.source)||typeof a.id!=='string'||typeof a.name!=='string'||typeof a.url!=='string'||!a.metadata||!Array.isArray(a.tags))
+      !['imported','generated'].includes(a.source)||typeof a.id!=='string'||!a.id||typeof a.name!=='string'||typeof a.url!=='string'||
+      !a.metadata||typeof a.metadata!=='object'||Array.isArray(a.metadata)||!Array.isArray(a.tags)||a.tags.some((tag:unknown)=>typeof tag!=='string')||
+      ![a.originalFilename,a.createdAt,a.addedAt,a.modifiedAt,a.sequenceManifestUrl,a.modelName,a.generationLogId,
+        a.metadata.mimeType,a.metadata.codec].every(optionalText)||
+      [a.metadata.bytes,a.metadata.width,a.metadata.height,a.metadata.duration,a.metadata.fps,a.poolOrder]
+        .some(value=>value!=null&&!Number.isFinite(value))||
+      a.contentDigest!=null&&(typeof a.contentDigest!=='string'||!/^[a-f0-9]{64}$/.test(a.contentDigest))||
+      a.generationPrompt!=null&&(typeof a.generationPrompt!=='object'||Array.isArray(a.generationPrompt)||
+        ![a.generationPrompt.original,a.generationPrompt.submitted,a.generationPrompt.direction].every(optionalText)))
       throw Error('Invalid project asset');
+    const master=a.cameraTake?.master;
+    if(master){
+      const original=assetsById.get(master.assetId);
+      if(a.kind!=='video'||original?.kind!=='video'||typeof original.url!=='string'||!original.url.startsWith(base)||
+        (a.id===original.id)!==master.only||typeof master.digest!=='string'||!/^[a-f0-9]{64}$/.test(master.digest)||
+        original.contentDigest&&original.contentDigest!==master.digest)
+        throw Error('Invalid camera original');
+      const name=original.url.slice(base.length);
+      if(!names.has(name)||opts?.hashes&&opts.hashes['library/'+name]!==master.digest)
+        throw Error('Missing or changed camera original');
+    }
     for(const url of [a.url,a.sequenceManifestUrl].filter(Boolean)){
       if(!url.startsWith(base)||!names.has(url.slice(base.length))){
         if(opts?.allowMissing)missingMedia.push(a.name||path.basename(url));
@@ -84,6 +115,7 @@ async function validate(dir:string,opts?:{allowMissing?:boolean}) {
       }
     }
   }
+  if(library.studio)validateStudio(library.studio,library.assets);
   if(names.size!==0)for(const file of names)if(file.startsWith('sequence-')&&file.endsWith('.json'))await json(path.join(dir,'library',file));
   if((await fs.readdir(dir)).includes('layers.json'))await json(path.join(dir,'layers.json'));
   return {project,history,library,missingMedia};
@@ -102,7 +134,7 @@ async function extract(zipPath:string,dir:string,expected?:string,opts?:{allowMi
       if(name==='library/')continue;
       if(!roots.includes(name)&&name!=='archive.json'&&!/^library\/[^/\\:\x00-\x1f]+$/.test(name))throw Error('Unsupported archive entry');
       const leaf=path.basename(name);
-      if(name.startsWith('library/')&&!/\.(png|jpe?g|webp|gif|avif|heic|tiff?|bmp|mp4|mov|m4v|webm|mkv|avi|mp3|wav|ogg|flac|m4a|aac|opus|aiff?|zip|glb|gltf|json|srt|vtt|cube|bin)$/i.test(leaf)){
+      if(name.startsWith('library/')&&!/\.(png|jpe?g|webp|gif|avif|heic|heif|tiff?|bmp|mp4|mov|m4v|webm|mkv|avi|mp3|wav|ogg|flac|m4a|aac|opus|aiff?|zip|glb|gltf|json|srt|vtt|cube|bin)$/i.test(leaf)){
         if(leaf==='.DS_Store')continue;
         throw Error('Unsupported media type in archive');
       }
@@ -135,12 +167,14 @@ async function extract(zipPath:string,dir:string,expected?:string,opts?:{allowMi
       await fs.writeFile(histPath,JSON.stringify(history));
     }
   }
-  const {project,history,library,missingMedia}=await validate(dir,{allowMissing:opts?.allowMissing});
+  const {project,history,library,missingMedia}=await validate(dir,{allowMissing:opts?.allowMissing,hashes:actual});
   if(expected&&project.id!==expected)throw Error('Archive project mismatch');
   return {project,history,library,hasChecksum,manifestMeta,fileCount:Object.keys(actual).length,sanitizedGenerations,missingMedia};
 }
 
 type Dependencies={
+  poolLinks?:ReturnType<typeof installPoolLinks>;
+  checkPoolReplacement?:(id:string,current:ProductionLibrary,incoming:ProductionLibrary)=>Promise<void>;
   dataDir:string;
   lock:<T>(id:string,task:()=>Promise<T>)=>Promise<T>;
   reconcile:(id:string)=>Promise<unknown>;
@@ -153,6 +187,7 @@ type Dependencies={
 export function installArchives(app:Express,d:Dependencies){
   const projects=path.join(d.dataDir,'projects'), archives=path.join(d.dataDir,'archives');
   const tickets=new Map<string,{id:string;source:string;zip:string}>();
+  const downloads=downloadTickets();
   const route=(fn:(req:Request,res:Response,tmp:string)=>Promise<void>)=>async(req:Request,res:Response)=>{
     let tmp:string|undefined;
     try{
@@ -192,6 +227,21 @@ export function installArchives(app:Express,d:Dependencies){
     }
     if(docs.get('project.json')?.id!==id)throw Error('Project not found');
     return {dir,docs,links};
+  }
+  // Include project metadata, history, timeline, layer and sequence documents.
+  // A revision number alone misses renames and asynchronous generation results.
+  async function reviewVersion(id:string){
+    const {docs}=await scan(id);
+    return createHash('sha256').update(JSON.stringify([...docs].sort(([a],[b])=>a.localeCompare(b)))).digest('hex');
+  }
+  async function checkDependents(id:string){
+    for(const other of await fs.readdir(projects)){
+      if(other===id||!/^[\w-]+$/.test(other))continue;
+      const {links,docs}=await scan(other);
+      if([...links].some(url=>url.startsWith(prefix(id))||url.startsWith('/projects/'+id+'/library/')) ||
+        [...docs.values()].some(doc=>JSON.stringify(doc).includes('/projects/'+id+'/library/')))
+        throw Error('Run Consolidate in “'+docs.get('project.json').name+'” first. Original kept.');
+    }
   }
   app.get('/api/project-overview',route(async(_req,res)=>{
     const items=[];
@@ -274,7 +324,8 @@ export function installArchives(app:Express,d:Dependencies){
   app.post('/api/project-archives/:file/reveal',route(async(req,res)=>{
     await d.reveal(fileFor(req.params.file));res.json({ok:true});
   }));
-  async function buildPortableZip(id:string,tmp:string,opts?:{sanitizeStale?:boolean}) {
+  const allowLinks=(res:Response)=>process.env.MEDIAKIE_DESKTOP==='1'&&!res.locals.browserAccess&&!res.locals.remoteAccess;
+  async function buildPortableZip(id:string,tmp:string,opts:{sanitizeStale?:boolean;allowLinks:boolean}) {
     const dir=path.join(projects,id);
     if(d.busy(id))throw Error('Finish generation and export jobs first');
     const currentMeta=await json(path.join(dir,'project.json'));
@@ -293,7 +344,13 @@ export function installArchives(app:Express,d:Dependencies){
     for(const name of Object.keys(original)){
       const src=path.join(dir,name),dest=path.join(stage,name);
       if(roots.includes(name)||/^library\/sequence-.*\.json$/.test(name)){
-        let parsed=mapStrings(await json(src),rewrite);
+        let source=await json(src);
+        if(name==='production.json'&&source.linkedFolders?.length){
+          if(!opts.allowLinks||!d.poolLinks)throw Error('Export linked folders in the desktop app.');
+          source=await d.poolLinks.portableLinks(id,source,path.join(stage,'library'));
+        }
+        if(productionFiles.includes(name))delete source.linkedFolders;
+        let parsed=mapStrings(source,rewrite);
         if(opts?.sanitizeStale&&name==='history.json')parsed=sanitizeHistoryLogs(parsed).history;
         await fs.writeFile(dest,JSON.stringify(parsed));
       }else await fs.copyFile(src,dest,fs.constants.COPYFILE_FICLONE);
@@ -313,7 +370,15 @@ export function installArchives(app:Express,d:Dependencies){
     await fs.mkdir(stage);
     const verified=await extract(tempZip,stage,id);
     const bytes=(await fs.stat(tempZip)).size;
-    return {file,tempZip,original,filesCount:Object.keys(files).length,bytes,meta:verified.project,exportedAt};
+    return {file,tempZip,original,filesCount:Object.keys(files).length,bytes,meta:verified.project,exportedAt,pool:poolCounts(verified.library)};
+  }
+  async function storeArchive(built:Awaited<ReturnType<typeof buildPortableZip>>,beforeUpdate=false){
+    const info={file:built.file,name:built.meta.name,createdAt:built.exportedAt,
+      files:built.filesCount,bytes:built.bytes,pool:built.pool,beforeUpdate};
+    const file=fileFor(built.file);
+    await fs.rename(built.tempZip,file);
+    await fs.writeFile(file+'.json',JSON.stringify(info),{flag:'wx',mode:0o600});
+    return info;
   }
   async function findExistingMatch(originProjectId?:string,projectName?:string) {
     const targetName=(projectName||'').trim().toLowerCase();
@@ -331,6 +396,9 @@ export function installArchives(app:Express,d:Dependencies){
     }
     return nameMatch;
   }
+  app.get('/api/projects/:projectId/export/:ticket',(req,res)=>{
+    downloads.serve(req.params.projectId,req.params.ticket,res);
+  });
   app.get('/api/projects/:projectId/export',async(req,res)=>{
     const id=req.params.projectId;
     if(!/^[a-zA-Z0-9_-]+$/.test(id))return res.status(400).json({error:'Invalid project id'});
@@ -338,9 +406,14 @@ export function installArchives(app:Express,d:Dependencies){
     try{
       await fs.mkdir(archives,{recursive:true});
       tmp=await fs.mkdtemp(path.join(archives,'.export-'));
-      const built=await d.lock(id,()=>buildPortableZip(id,tmp!,{sanitizeStale:true}));
+      const built=await d.lock(id,()=>buildPortableZip(id,tmp!,{sanitizeStale:true,allowLinks:allowLinks(res)}));
       const stamp=built.exportedAt.slice(0,10);
       const filename=`${safeDownloadName(built.meta.name)}-${stamp}.kaiproject.zip`;
+      if(req.query.prepare==='1'){
+        const ticket=downloads.prepare(id,tmp,built.tempZip,filename);
+        res.set('Cache-Control','no-store').json({ticket,filename,bytes:built.bytes,pool:built.pool});
+        return;
+      }
       res.download(built.tempZip,filename,async()=>{
         if(tmp)await fs.rm(tmp,{recursive:true,force:true}).catch(()=>{});
       });
@@ -353,11 +426,9 @@ export function installArchives(app:Express,d:Dependencies){
     const id=req.params.projectId;
     if(!/^[a-zA-Z0-9_-]+$/.test(id))throw Error('Invalid project');
     await d.lock(id,async()=>{
-      const built=await buildPortableZip(id,tmp);
-      const info={file:built.file,name:built.meta.name,createdAt:built.exportedAt,files:built.filesCount,bytes:built.bytes};
+      const built=await buildPortableZip(id,tmp,{allowLinks:allowLinks(res)});
       const zip=await digest(built.tempZip);
-      await fs.rename(built.tempZip,fileFor(built.file));
-      await fs.writeFile(fileFor(built.file)+'.json',JSON.stringify(info));
+      const info=await storeArchive(built);
       tickets.set(built.file,{id,source:JSON.stringify(built.original),zip});
       res.json(info);
     });
@@ -370,18 +441,17 @@ export function installArchives(app:Express,d:Dependencies){
       const source=path.join(projects,id);
       if(d.busy(id)||await digest(fileFor(file))!==ticket.zip||JSON.stringify(await inventory(source))!==ticket.source)
         throw Error('Project or archive changed. Keep the project and archive it again.');
-      for(const other of await fs.readdir(projects)){
-        if(other===id)continue;
-        if(!/^[\w-]+$/.test(other))continue;
-        const {links,docs}=await scan(other);
-        if([...links].some(url=>url.startsWith(prefix(id))||url.startsWith('/projects/'+id+'/library/')) ||
-           [...docs.values()].some(doc=>JSON.stringify(doc).includes('/projects/'+id+'/library/')))
-          throw Error('Run Consolidate in “'+docs.get('project.json').name+'” before removing this project. Original kept.');
+      const current=await json(path.join(source,'production.json'));
+      if(current.linkedFolders?.length){
+        if(!allowLinks(res)||!d.poolLinks)throw Error('Export linked folders in the desktop app.');
+        await d.poolLinks.verifyLinks(id,current);
       }
+      await checkDependents(id);
       if(d.busy(id)||JSON.stringify(await inventory(source))!==ticket.source)throw Error('Project changed. Create a new archive first.');
       await d.hide(id);
       await fs.rename(source,path.join(tmp,'retired'));
       tickets.delete(file);
+      if(current.linkedFolders?.length)await d.poolLinks?.release(id,current);
       if(id==='default')await d.resetDefault();
       res.json({removed:true});
     });
@@ -412,11 +482,13 @@ export function installArchives(app:Express,d:Dependencies){
       takes:studio?.shootingTakes?.snapshots.filter(s=>s.bundle).length??0,
       versions:studio?.shootingTakes?.versions?.length??0,
       prompts:studio?.promptAssets?.length??0,
+      ...(studio?.hybrid?{hybrid:{shots:studio.hybrid.shots.length,designs:studio.hybrid.art.length,
+        looks:studio.hybrid.looks.length,cues:studio.hybrid.cues.length}}:{}),
     };
-    if(sequences.some(q=>q.clips.length)&&!shooting.tracks&&!shooting.bundles&&!shooting.takes&&!shooting.versions&&!editing.takeSources)
+    if(sequences.some(q=>q.clips.length)&&!shooting.hybrid?.shots&&!shooting.tracks&&!shooting.bundles&&!shooting.takes&&!shooting.versions&&!editing.takeSources)
       warnings.push('This ZIP has timeline clips but no saved reference tracks, Shot Bundles or take setups. Generation history may still contain prompts.');
     res.json({
-      shooting,editing,
+      shooting,editing,pool:poolCounts(info.library),
       name:info.project.name,
       originProjectId:originId,
       exportedAt:info.manifestMeta?.exportedAt||info.project.updatedAt||null,
@@ -428,10 +500,10 @@ export function installArchives(app:Express,d:Dependencies){
       sessions:studio?1+(studio.savedSequences?.length||0):0,
       warnings,
       missingMedia:info.missingMedia,
-      existingMatch,
+      existingMatch:existingMatch?{...existingMatch,reviewVersion:await reviewVersion(existingMatch.id).catch(()=>null)}:null,
     });
   }));
-  const restore=async(file:string,tmp:string,res:Response,opts?:{mode?:'new'|'replace';targetProjectId?:string;allowMissing?:boolean;sanitizeStale?:boolean})=>{
+  const restore=async(file:string,tmp:string,res:Response,opts?:{mode?:'new'|'replace';targetProjectId?:string;allowMissing?:boolean;sanitizeStale?:boolean;reviewVersion?:string})=>{
     const mode=opts?.mode==='replace'?'replace':'new';
     const targetId=mode==='replace'?String(opts?.targetProjectId||''):'';
     if(mode==='replace'&&!/^[a-zA-Z0-9_-]+$/.test(targetId))throw Error('Invalid target project for update.');
@@ -451,8 +523,10 @@ export function installArchives(app:Express,d:Dependencies){
       }
       return s;
     };
-    const rewriteDir=async(minRevision=0)=>{
-      for(const name of Object.keys(await inventory(dir))){
+    const rewriteDir=async(minRevision?:number,current?:ProductionLibrary,original?:Record<string,string>)=>{
+      const files=await inventory(dir);
+      const prior=new Map(current?.assets.map(a=>[a.id,a]));
+      for(const name of Object.keys(files)){
         if(!roots.includes(name)&&!/^library\/sequence-.*\.json$/.test(name))continue;
         const target=path.join(dir,name);
         const data=mapStrings(await json(target),remap);
@@ -460,9 +534,19 @@ export function installArchives(app:Express,d:Dependencies){
         if(name==='history.json')for(const log of data.logs)log.projectId=id;
         if(productionFiles.includes(name)){
           // First-save backups must still refer to this copy when restored on another Mac.
-          for(const asset of data.assets??[])delete asset.globalAssetId;
+          for(const asset of data.assets??[]){
+            delete asset.globalAssetId;
+            const local=prior.get(asset.id);
+            if(name!=='production.json'||!local||!original)continue;
+            // The incoming archive cannot assign a shared-library identity.
+            // Preserve a live Exchange link only for identical verified media.
+            const before=local.url.startsWith(prefix(id))?original['library/'+local.url.slice(prefix(id).length)]:undefined;
+            const after=files['library/'+asset.url.slice(prefix(id).length)];
+            if(!after||before!==after)throw Error('An existing asset has different media. Import as a new project.');
+            if(local.globalAssetId)asset.globalAssetId=local.globalAssetId;
+          }
           for(const take of data.studio?.shootingTakes?.snapshots??[])take.projectId=id;
-          if(name==='production.json'&&minRevision>0)data.revision=Math.max(Number(data.revision)||0,minRevision)+1;
+          if(name==='production.json'&&minRevision!==undefined)data.revision=Math.max(Number(data.revision)||0,minRevision)+1;
         }
         await fs.writeFile(target,JSON.stringify(data));
       }
@@ -471,20 +555,35 @@ export function installArchives(app:Express,d:Dependencies){
     if(mode==='replace'){
       await d.lock(targetId,async()=>{
         if(d.busy(targetId))throw Error('Finish generation and export jobs in the target project first');
+        if(extracted.missingMedia.length)throw Error('Missing media. Only import as a new project is available.');
         const liveDir=path.join(projects,targetId);
         const existingMeta=await json(path.join(liveDir,'project.json')).catch(()=>null);
         if(!existingMeta||existingMeta.id!==targetId)throw Error('Target project no longer exists');
-        const existingProd=await json(path.join(liveDir,'production.json')).catch(()=>null);
-        const validated=await rewriteDir(Number(existingProd?.revision)||0);
-        const backupDir=path.join(tmp,'replaced-backup');
+        if(opts?.reviewVersion!==undefined&&opts.reviewVersion!==await reviewVersion(targetId))
+          throw Error('The target changed after review. Inspect the package again.');
+        await checkDependents(targetId);
+        const built=await buildPortableZip(targetId,tmp,{sanitizeStale:true,allowLinks:allowLinks(res)});
+        const existingProd=await json(path.join(liveDir,'production.json'));
+        await d.checkPoolReplacement?.(targetId,existingProd,extracted.library);
+        if(existingProd?.linkedFolders?.length&&!allowLinks(res))throw Error('Manage linked folders in the desktop app.');
+        const validated=await rewriteDir(Number(existingProd?.revision)||0,existingProd,built.original);
+        if(d.busy(targetId)||JSON.stringify(await inventory(liveDir))!==JSON.stringify(built.original))
+          throw Error('The target changed after review. Inspect the package again.');
+        if(existingProd.linkedFolders?.length)await d.poolLinks!.verifyLinks(targetId,existingProd);
+        const backup=await storeArchive(built,true);
+        // Keep the old directory out of route()'s unconditional cleanup until
+        // the new project is in place. A failed rollback leaves both copies.
+        const backupDir=path.join(archives,'.replaced-'+randomUUID());
         await fs.rename(liveDir,backupDir);
         try{
           await fs.rename(dir,liveDir);
         }catch(err){
-          await fs.rename(backupDir,liveDir).catch(()=>{});
+          await fs.rename(backupDir,liveDir);
           throw err;
         }
-        res.json({project:validated.project,replaced:true,missingMedia:validated.missingMedia,sanitizedGenerations:extracted.sanitizedGenerations});
+        await fs.rm(backupDir,{recursive:true,force:true}).catch(()=>{});
+        if(existingProd?.linkedFolders?.length)await d.poolLinks?.release(targetId,existingProd).catch(()=>{});
+        res.json({project:validated.project,replaced:true,backup,missingMedia:validated.missingMedia,sanitizedGenerations:extracted.sanitizedGenerations});
       });
       return;
     }
@@ -500,6 +599,7 @@ export function installArchives(app:Express,d:Dependencies){
     const mode=req.query.mode==='replace'?'replace':'new';
     const targetProjectId=typeof req.query.targetProjectId==='string'?req.query.targetProjectId:undefined;
     const allowMissing=req.query.allowMissing==='1';
-    await restore(file,tmp,res,{mode,targetProjectId,allowMissing,sanitizeStale:true});
+    const reviewVersion=typeof req.query.reviewVersion==='string'?req.query.reviewVersion:undefined;
+    await restore(file,tmp,res,{mode,targetProjectId,allowMissing,sanitizeStale:true,reviewVersion});
   }));
 }

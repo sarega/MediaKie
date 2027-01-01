@@ -1,3 +1,5 @@
+import {isPerformanceSource,performanceDraftError,performanceImageKey,performanceVideoKey,
+  performanceImageMB,performanceVideoMB,performanceImageTypes} from './models/performanceVideo';
 import {ThemeButton} from './ui/ThemeButton';
 import {ui,useLanguage} from './i18n';
 import {MusicScoreResult} from './components/MusicScoreResult';
@@ -942,6 +944,13 @@ export default function App() {
     }
     if (videoBase64 && params.__sourceDuration == null && /omni/.test(generationModel.id))
       params.__sourceDuration = (await readMediaMetadata(videoBase64,'video'))?.duration;
+    const performanceSource=isPerformanceSource(generationModel.id);
+    if(performanceSource){
+      if(videoBase64 && !params.__sourceDuration) params.__sourceDuration=(await readMediaMetadata(videoBase64,'video'))?.duration;
+      const error=performanceDraftError(generationModel.id,{...params,prompt},videoBase64,params.__sourceDuration);
+      if(error)throw Error(ui(error));
+      if(!params.__sourceDuration)throw Error(ui('Check the source video duration.'));
+    }
     const sourceType = params?.__sourceType || (videoBase64 ? 'video' : imageBase64 ? 'image' : undefined);
     const submissionSignature = buildGenerationSignature(generationModel, prompt, imageBase64, videoBase64, params);
     const now = Date.now();
@@ -1036,7 +1045,7 @@ export default function App() {
         await verifyGapBytes(blob,expected);
         verifiedDigests[index]=expected;
       };
-      // Helper to upload base64 to our server which proxies to tmpfiles for a public URL
+      // Resolve local references through the provider upload routes.
       const getPublicUrl = async (dataUrl: string, paramKey?:string) => {
         if (!dataUrl) return dataUrl;
         if(isDec28Model(generationModel.id)&&paramKey&&/^(blob:|data:|\/library\/|\/projects\/|\/shared-library\/)/.test(dataUrl)){
@@ -1058,7 +1067,11 @@ export default function App() {
         }
         const soundFile = params?.__layerRequestId && [soundModels.soundtrack.model,soundModels.stems.model,soundModels.lips.model].some(id=>id===generationModel.id)
           && (paramKey==='video_url'||paramKey==='audio_url'||paramKey==='reference_audio_urls');
-        const kind = soundFile?(paramKey==='video_url'?'video':'audio'):pv7&&paramKey?pixverse7Kind(paramKey):(happyWan||wan3) && paramKey ? happyWanKind(paramKey) : undefined;
+        const performanceKind=performanceSource&&paramKey===performanceImageKey(generationModel.id)?'image':
+          performanceSource&&paramKey===performanceVideoKey(generationModel.id)?'video':undefined;
+        const veoImage=generationModel.id==='veo-3.1' && params?.__studioModel &&
+          ['veo_start_frame_url','veo_end_frame_url','veo_reference_image_urls'].includes(paramKey);
+        const kind = veoImage?'image':performanceKind??(soundFile?(paramKey==='video_url'?'video':'audio'):pv7&&paramKey?pixverse7Kind(paramKey):(happyWan||wan3) && paramKey ? happyWanKind(paramKey) : undefined);
         if (kind && /^(blob:|data:|\/library\/|\/shared-library\/|\/projects\/)/.test(dataUrl)) {
           const source = await fetch(dataUrl);
           if (!source.ok) throw new Error('Unable to read reference media.');
@@ -1068,6 +1081,12 @@ export default function App() {
             throw Error('A Seed voice reference must be 15 MB or smaller.');
           const type = pv7?pixverse7FileType(kind,file.type,new URL(dataUrl,window.location.href).pathname):happyWanFileType(kind,file.type,new URL(dataUrl,window.location.href).pathname);
           if (!type) throw new Error(`Unsupported reference ${kind} format.`);
+          if (performanceKind){
+            const limit=performanceKind==='image'?performanceImageMB(generationModel.id):performanceVideoMB(generationModel.id);
+            if(!file.size||file.size>limit*1e6)throw Error(ui('File exceeds {0} MB.',limit));
+            if(performanceKind==='image'&&!performanceImageTypes(generationModel.id).includes(type))
+              throw Error(ui('Unsupported subject image format.'));
+          }
           if (wan3 && (!Object.values(wan30Media[kind].mimes).includes(type) || !file.size ||
               file.size > wan30Media[kind].maxMB*1_000_000))
             throw Error(`Wan 3.0 requires a supported ${kind} file up to ${wan30Media[kind].maxMB} MB.`);
@@ -1078,6 +1097,7 @@ export default function App() {
             if (!response.ok || !result.url) throw new Error(result.error || 'Reference upload failed.');
             return result.url as string;
           }
+          if (performanceKind||veoImage) throw Error(ui('Restart the app to enable direct uploads.'));
           if (wan3) throw Error('Restart Kai Media Studio to enable direct Wan 3.0 uploads.');
           if (soundFile) throw Error('Restart Kai Media Studio to enable direct Kie sound uploads.');
           // An older local server can still upload a captured frame through its Base64 route.
@@ -1085,7 +1105,7 @@ export default function App() {
         }
         let uploadDataUrl = dataUrl;
 
-        if (!uploadDataUrl.startsWith('data:') && (uploadDataUrl.startsWith('/library/') || uploadDataUrl.startsWith('/projects/') || uploadDataUrl.startsWith('blob:'))) {
+        if (!uploadDataUrl.startsWith('data:') && (uploadDataUrl.startsWith('/library/') || uploadDataUrl.startsWith('/shared-library/') || uploadDataUrl.startsWith('/projects/') || uploadDataUrl.startsWith('blob:'))) {
           try {
             const response = await fetch(uploadDataUrl);
             if (!response.ok) {
@@ -1131,7 +1151,7 @@ export default function App() {
         await historyApi.saveLog(projectId,logEntry);
         updateCurrentLog(projectId,logEntry.id,log=>({...log,normalizedStatus:'uploading'}));
       }
-      const finalVideoStr = videoBase64 ? await getPublicUrl(videoBase64,isDec28Model(generationModel.id)?generationModel.videoInputKey:undefined) : '';
+      const finalVideoStr = videoBase64 ? await getPublicUrl(videoBase64,performanceSource||isDec28Model(generationModel.id)?generationModel.videoInputKey:undefined) : '';
       const finalImageStr = imageBase64 ? await getPublicUrl(seed?(settingsSnapshot.__sourceImage||imageBase64):imageBase64,seed?'front_image_url':isDec28Model(generationModel.id)?generationModel.imageInputKey:undefined) : '';
 
       const normalizedParams: Record<string, any> = {};
@@ -1765,7 +1785,7 @@ export default function App() {
             if(removed&&id==='default'){window.location.reload();return;}
             setCurrentProjectId(removed?next.projects.find((p:Project)=>p.id!==id)?.id||'default':id);
           }}/>}
-          {page === 'Library' && <>{currentProjectId && loadedProjectId === currentProjectId && historyLoaded ? <div key={currentProjectId}><ProductionLibrary onSketch={ids=>{setSketchInput({projectId:currentProjectId,ids});navigateWorkspace('Workshop')}} onRemix={remixResult} onRegenerate={restoreGeneration} projectId={currentProjectId} logs={logs} onUse={useProductionAsset} onUseVideoFrame={handleGrabVideoFrame} onHistoryChanged={syncServerHistory}/></div> : <p className="text-neutral-500">{currentProjectId ? ui('Loading project…') : ui('Open a project to use its library.')}</p>}</>}
+          {page === 'Library' && <>{currentProjectId && loadedProjectId === currentProjectId && historyLoaded ? <div key={currentProjectId}><ProductionLibrary projectName={currentProject?.name} onSketch={ids=>{setSketchInput({projectId:currentProjectId,ids});navigateWorkspace('Workshop')}} onRemix={remixResult} onRegenerate={restoreGeneration} projectId={currentProjectId} logs={logs} onUse={useProductionAsset} onUseVideoFrame={handleGrabVideoFrame} onHistoryChanged={syncServerHistory}/></div> : <p className="text-neutral-500">{currentProjectId ? ui('Loading project…') : ui('Open a project to use its library.')}</p>}</>}
           {page === 'Home' && logs.length>0 && <><div className="home-section"><h2>{ui('Recent generations')}</h2></div><LibraryGallery projectId={currentProjectId || 'default'} onRemix={remixResult} onRegenerate={restoreGeneration} logs={logs} onInspect={log=>setInspected(log)} onAnimate={log=>animateImage(log)} onReference={log=>animateImage(log,true)} onDelete={handleDeleteLogs} onExport={handleExportLogs}/></>}
         </div>}
         {creationSections.map(area=>{

@@ -1,3 +1,4 @@
+import {performanceDraftError} from '../models/performanceVideo';
 import {useAgentTools,appendText} from './agent/agentBridge';
 import {ui,uiDate} from '../i18n';
 import {MusicScoreResult} from './MusicScoreResult';
@@ -675,7 +676,8 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const modelEnabled=modelIsEnabled(selectedModel,disabledIds);
   const pixverse7Ready=selectedModel.id==='pixverse-v7/image-to-video'?Boolean(generationParams.image_urls?.length===1||fileData?.type==='image'):selectedModel.id==='pixverse-v7/reference-to-video'?Boolean((generationParams.reference_image_urls?.length||generationParams.reference_video_urls?.length)&&prompt.trim()&&(!generationParams.reference_video_urls?.length||pricedMedia?.params===generationParams&&pricedMedia.metadata.__sourceDuration)):true;
   const reviewedReady=isSeed3d(selectedModel.id)?Boolean(generationParams.front_image_url&&(selectedModel.id!==seed3dMeshId||generationParams.mesh_url)):isKling45(selectedModel.id)&&selectedModel.category==='image-to-video'?Boolean(generationParams.first_frame_url):true;
-  const draftError=dec28DraftError(selectedModel,{...generationParams,prompt:isDec28Transcription(selectedModel.id)?'':prompt,__sourceImage:fileData?.type==='image'?fileData.b64:undefined,__sourceVideo:fileData?.type==='video'?fileData.b64:undefined,...(pricedMedia?.params===generationParams?pricedMedia.metadata:{})});
+  const draftError=performanceDraftError(selectedModel.id,{...generationParams,prompt},
+    fileData?.type==='video'?fileData.b64:undefined,fileData?.duration)||dec28DraftError(selectedModel,{...generationParams,prompt:isDec28Transcription(selectedModel.id)?'':prompt,__sourceImage:fileData?.type==='image'?fileData.b64:undefined,__sourceVideo:fileData?.type==='video'?fileData.b64:undefined,...(pricedMedia?.params===generationParams?pricedMedia.metadata:{})});
   const canSubmit = !draftError && modelEnabled && reviewedReady && pixverse7Ready && wan30InputReady && initializedModelRef.current===selectedModel.category+':'+selectedModel.id+':'+(policy==='manual'?provider:'auto')+':'+workflow && !retiredVeo && Boolean(estimate && (prompt.trim() || fileData || selectedModel.allowsPromptlessGeneration));
   const inputJson = JSON.stringify({ prompt, ...previewJsonValue(generationParams) }, null, 2);
   

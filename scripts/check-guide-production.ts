@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import type {ProductionStudio,ProductionAsset} from '../src/models/assets';
 import {acceptPicture,approveGuide,destinationIssue,editDelivery,guideReport,guideState,openDelivery,
   prepareDelivery,restorePicture,submissionIssue,type GuideOptions} from '../src/models/guideProduction';
+import {resolveShootingRegistryModel} from '../src/models/shootingModels';
 import {referenceBundles} from '../src/models/referenceBundles';
 import {validateStudio} from '../src/models/production';
 import {createTakeFromPlan} from '../src/models/shootingTakes';
@@ -35,6 +36,14 @@ export function checkGuideProduction(base:ProductionStudio,assets:ProductionAsse
   assert.ok(submissionIssue(next,d,{...p,costEstimate:{...p.costEstimate,unknown:true}},'V2'));
   assert.ok(submissionIssue(next,d,{...p,manifest:[]},'V2'));
   assert.ok(submissionIssue(next,d,p,'V2',[p.capability.registryModelId]));
+  assert.ok(submissionIssue(next,d,p,'V2',[resolveShootingRegistryModel(p.capability,p.payload).logicalId]));
+  assert.throws(()=>prepareDelivery(next,assets,clipId,{...options,mode:'video',modelId:'veo-3.1'}),/video guide/);
+  const edit=prepareDelivery(next,assets,clipId,{...options,mode:'video',modelId:'happywan/video/edit'});
+  assert.equal(edit.preview.costEstimate.credits,null);
+  assert.match(submissionIssue({...s,sequence:edit.sequence},edit.delivery,edit.preview,'V2'),/Price unavailable/);
+  const motion=prepareDelivery(next,assets,clipId,{...options,mode:'video',modelId:'wan/2-2-animate-replace'});
+  assert.ok(motion.preview.issues.some(i=>i.code==='SUBJECT_IMAGE_REQUIRED'));
+  assert.ok(submissionIssue({...s,sequence:motion.sequence},motion.delivery,motion.preview,'V2'));
   const video=prepareDelivery(next,assets,clipId,{...options,mode:'video'});
   assert.deepEqual(video.preview.manifest.filter(m=>m.status==='included').map(m=>m.assetId),[guide.video]);
   assert.ok(submissionIssue({...s,sequence:video.sequence},d,p,'V2'));

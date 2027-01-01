@@ -17,6 +17,9 @@ import {installArchives} from './providers/project-archive';
 import {importWorkspace} from './providers/desktop-import';
 import {writeArchive} from './providers/portable-zip';
 import {installDesktopSession} from './providers/desktop';
+import {installCameraLink} from './providers/camera-link';
+import {installCameraTakes} from './providers/camera-takes';
+import {createCameraInbox} from './providers/camera-originals';
 import dotenv from 'dotenv';
 import {renderGapFrame} from './providers/gap-frames';
 import {alignBridge} from './providers/sequence-match';
@@ -507,6 +510,11 @@ async function startServer() {
     },
   });
   installWorkshopTablet(app,{projectId:safeProjectId,projectDir:getProjectDir,read:productionLibrary.read});
+  const camera={projectId:safeProjectId,projectDir:getProjectDir};
+  const cameraStorage={...camera,libraryDir:getProjectLibraryDir,libraryUrl:libraryUrlFor,
+    lock:withHistoryWrite,reconcile:productionLibrary.reconcile,write:productionLibrary.write};
+  installCameraLink(app,camera,createCameraInbox(cameraStorage));
+  installCameraTakes(app,cameraStorage);
   installWorkshopAgents(app,{desktop,dataDir,narrationModels:providerService.narrationModels,projectId:safeProjectId,projectDir:getProjectDir,read:productionLibrary.read,lock:withHistoryWrite});
   const libraryErrors = (handler: (req: any, res: any) => Promise<any>) => (req: any, res: any) => {
     handler(req, res).catch((error: any) => res.status(error.status || 500).json({error: error.message || 'Unable to update project library'}));
@@ -522,7 +530,8 @@ async function startServer() {
   installProductionExport(app, {providers:providerService,soundDesktop:soundDesktop(),soundStateDir:path.join(dataDir,'sound-receipts'),scratch:scratchSession,cacheDir:storagePaths.previewCacheDir,sharedLibraryDir:path.join(storagePaths.sharedLibraryDir,'media'),projectId:safeProjectId,libraryDir:getProjectLibraryDir,libraryUrl:libraryUrlFor,resolveFile:resolveLocalLibraryFile,lock:withHistoryWrite,reconcile:productionLibrary.reconcile,write:productionLibrary.write});
 
   installArchives(app,{
-    dataDir,lock:withHistoryWrite,reconcile:productionLibrary.reconcile,
+    checkPoolReplacement:productionLibrary.checkPoolReplacement,
+    poolLinks:productionLibrary.poolLinks,dataDir,lock:withHistoryWrite,reconcile:productionLibrary.reconcile,
     busy:id=>providerService.hasActiveJobs(id)||app.locals.renderingProject(id),
     resolve:resolveLocalLibraryFile,hide:id=>providerService.hideProjectJobs(id),
     resetDefault:async()=>{
@@ -598,7 +607,8 @@ async function startServer() {
     if (!source) return res.status(400).json({error:'A local library video is required'});
     const time=req.query.time===undefined?undefined:typeof req.query.time==='string'&&req.query.time.trim()?Number(req.query.time):NaN;
     if(time!==undefined&&(!Number.isFinite(time)||time<0||time>3600))return res.status(400).json({error:'Invalid frame timestamp'});
-    try { const thumbnail=await thumbnailFor(source,time);if(time===undefined)res.setHeader('Cache-Control','private, max-age=86400');else res.setHeader('Cache-Control','private, no-cache');res.sendFile(thumbnail); }
+    const width=time===undefined&&req.query.pool==='192'?192:time===undefined&&req.query.pool==='480'?480:undefined;
+    try { const thumbnail=await thumbnailFor(source,time,false,()=>!res.destroyed,false,width);if(time===undefined)res.setHeader('Cache-Control','private, max-age=86400');else res.setHeader('Cache-Control','private, no-cache');res.sendFile(thumbnail); }
     catch {res.status(404).json({error:'Preview unavailable; open the original video'});}
   });
 

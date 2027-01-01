@@ -1,10 +1,11 @@
+import {poolImportRunning} from '../lib/mediaPoolQueue';
 import {ui,uiDate} from '../i18n';
 import React, {useEffect, useRef, useState} from 'react';
 import {Archive as ArchiveIcon, ChevronDown, ChevronRight} from 'lucide-react';
 import {workspaceDialog} from '../ui/workspaceDialog';
 
 type Project = {id:string;name:string};
-type Archive = {file:string;name:string;createdAt:string;files:number;bytes:number};
+type Archive = {file:string;name:string;createdAt:string;files:number;bytes:number;beforeUpdate?:boolean};
 const button='rounded-lg border border-neutral-700 px-3 py-2 text-sm hover:bg-neutral-800 disabled:opacity-50';
 const base='/api/project-archives';
 async function request(url:string,options?:RequestInit){
@@ -13,8 +14,8 @@ async function request(url:string,options?:RequestInit){
   if(!response.ok)throw Error(data.error||'Project archive failed');
   return data;
 }
-export function ProjectArchives({target,clearTarget,onChanged,term="",sort="recent",grid=false}:{
-  term?:string;sort?:string;grid?:boolean;
+export function ProjectArchives({target,clearTarget,onChanged,term="",sort="recent",grid=false,refresh=0}:{
+  term?:string;sort?:string;grid?:boolean;refresh?:number;
   target:Project|null;clearTarget:()=>void;onChanged:(id:string,removed:boolean)=>Promise<void>;
 }){
   const [items,setItems]=useState<Archive[]>([]);
@@ -28,7 +29,7 @@ export function ProjectArchives({target,clearTarget,onChanged,term="",sort="rece
     setItems(list);
     if(list.length>0)setExpanded(true);
   };
-  useEffect(()=>{void load().catch(e=>setError(e.message));},[]);
+  useEffect(()=>{void load().catch(e=>setError(e.message));},[refresh]);
   async function run(message:string,work:()=>Promise<string>){
     if(active.current)return;
     active.current=true;setBusy(true);setExpanded(true);setError('');setStatus(message);
@@ -44,11 +45,13 @@ export function ProjectArchives({target,clearTarget,onChanged,term="",sort="rece
       const {id,name}=target;
       const draft=()=>[localStorage,sessionStorage].some(store=>store.getItem('mediakie-studio-draft:'+id));
       if(draft())throw Error('Save your Video Editor or Shooting draft before archiving.');
+      if(poolImportRunning(id))throw Error(ui('Finish importing media before continuing.'));
       const saved:Archive=await request('/api/projects/'+encodeURIComponent(id)+'/archive',{method:'POST'});
       await load();
       if(!await workspaceDialog('Archive verified', ui('Saved “{0}” with {1} files in Local Archives (Cold Storage). Remove it from your active workspace? Shared Library masters remain.',name,saved.files)+(id==='default'?' '+ui('A fresh Default Project will replace it.'):''),'Remove original',undefined,'Keep original'))
         return 'Archive verified. Original kept.';
       if(draft())throw Error('A new draft exists. Original kept.');
+      if(poolImportRunning(id))throw Error(ui('Finish importing media before continuing.'));
       await request(base+'/'+saved.file+'/remove-original',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({projectId:id})});
       await onChanged(id,true);
       return 'Original removed. Restore from the verified ZIP below.';
@@ -77,7 +80,7 @@ export function ProjectArchives({target,clearTarget,onChanged,term="",sort="rece
     {expanded&&<div className={"mt-3 max-h-56 overflow-auto "+(grid?"grid gap-3 lg:grid-cols-2":"")}>
       {!visible.length&&<p className="py-2 text-xs text-neutral-500">{ui('No local archives stored yet. Use')} <strong>{ui('••• → Archive to cold storage…')}</strong> {ui('on any project to retire it here.')}</p>}
       {visible.map(item=><div key={item.file} className={"flex flex-wrap items-center gap-2 border-neutral-800 py-2 "+(grid?"rounded-lg border p-3":"border-t")}>
-        <span className={"mr-auto break-words text-sm "+(grid?"w-full":"")}>{item.name} · {item.files} {ui('files ·')} {uiDate(item.createdAt)} · {(item.bytes/1048576).toFixed(1)} MB</span>
+        <span className={"mr-auto break-words text-sm "+(grid?"w-full":"")}>{item.beforeUpdate&&<span className="mr-2 text-amber-200">{ui('Before update')}</span>}{item.name} · {item.files} {ui('files ·')} {uiDate(item.createdAt)} · {(item.bytes/1048576).toFixed(1)} MB</span>
         <button disabled={busy} className={button} onClick={()=>void restore(item)}>{ui('Restore')}</button>
         <a href={base+'/'+item.file+'/download'} download className={button}>{ui('Download ZIP')}</a>
         <button disabled={busy} className={button} onClick={()=>void run('Locating archive…',async()=>{await request(base+'/'+item.file+'/reveal',{method:'POST'});return '';})}>{/Win/.test(navigator.platform)?ui('Show in Explorer'):ui('Reveal in Finder')}</button>
