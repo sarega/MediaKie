@@ -90,7 +90,8 @@ async function exercise(pass, version, checkCli, localModel) {
     };
     const language = async (id) => {
       const th = document.documentElement.lang === 'th';
-      await click('.production-bar [aria-label="' + (th ? 'เปิดการตั้งค่า' : 'Open settings') + '"]');
+      await click('.production-bar .production-project > button');
+      await click('[data-workspace-page="Settings"]');
       await set(th ? 'ภาษาหน้าจอ' : 'Interface language', id);
       await click('.settings-save');
       await wait(() => document.documentElement.lang === id && !get('.settings-dialog'), 'settings ' + id);

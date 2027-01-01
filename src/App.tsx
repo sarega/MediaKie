@@ -1,6 +1,8 @@
 import {isPerformanceSource,performanceDraftError,performanceImageKey,performanceVideoKey,
   performanceImageMB,performanceVideoMB,performanceImageTypes} from './models/performanceVideo';
 import {ThemeButton} from './ui/ThemeButton';
+import {useStudioMenu,type HelpRequest,type HelpTopic} from './ui/useStudioMenu';
+import {ManualDialog} from './components/manual/ManualDialog';
 import {ui,useLanguage} from './i18n';
 import {MusicScoreResult} from './components/MusicScoreResult';
 import {archiveScoreMidi,isScoreModel,parseMusicScore} from './models/music';
@@ -63,6 +65,7 @@ import { pollKieTask } from './lib/kieTaskPolling';
 import {
   Activity,
   AudioLines,
+  BookOpen,
   Music2,
   Box,
   Aperture,
@@ -241,6 +244,8 @@ export default function App() {
   const [loadedProjectId, setLoadedProjectId] = useState<string | null>(null);
   const [logs, setLogs] = useState<GenerationLog[]>([]);
   const [shortcutArea,setShortcutArea]=useState<'editor'|'camera'|'agent'>('editor');
+  const [help,setHelp] = useState<HelpRequest|null>(null);
+  const openHelp=(topic:HelpTopic='manual')=>{setSidebarOverlayOpen(false);setHelp({topic});};
   const [settingsPage,openSettings] = useState<'general'|'shortcuts'|null>(null);
   const [showMobileQr, setShowMobileQr] = useState(false);
   useEffect(() => {
@@ -1550,11 +1555,28 @@ export default function App() {
       navigateWorkspace(workshop?'Workshop':studio?'Studio':editor?'Video Editor':target as WorkspacePage);
     };
   }
+  const menuBlocked=!!(help||settingsPage||projectDialog||frameGrabber||transferImage||agentTarget||inspected);
   const agent=useAgentHost({
     area:page,projectId:currentProjectId||'',projectName:currentProject?.name||'',actions,
-    blocked:!!(settingsPage||projectDialog||frameGrabber||transferImage||agentTarget),
+    blocked:menuBlocked,
     revision:[loadedProjectId,historyLoaded],
   });
+
+  const newProject=()=>setProjectDialog({mode:'create',name:`Project ${projects.length+1}`});
+  const nativeMenu=useStudioMenu({
+    ...actions,
+    newProject,
+    sidebar:toggleSidebar,
+    appearance:()=>setTheme(theme==='dark'?'light':'dark'),
+    agent:()=>void agent.host.open(),
+    shortcuts:()=>{
+      setShortcutArea(agent.host.area()==='Camera Lab'?'camera':page==='Video Editor'?'editor':'agent');
+      openSettings('shortcuts');
+    },
+    manual:()=>openHelp(),
+    projectGuides:()=>openHelp('projectGuides'),
+    searchManual:()=>openHelp('searchManual'),
+  },theme,menuBlocked,agent.host.blocked);
 
   const creationLinks = [
     {id:'Image', icon:ImageIcon, hint:ui('Explore a visual idea, edit or build a reference.')},
@@ -1564,7 +1586,7 @@ export default function App() {
     {id:'3D', icon:Box, hint:ui('Generate a 3D model from photos or texture a GLB mesh.')},
   ] as const;
   const themeButton = <ThemeButton theme={theme} onChange={setTheme}/>;
-  const navGroups: Array<{ label?: string; items: Array<{ id: WorkspacePage | 'Settings'; icon: React.ComponentType<{ className?: string }> }> }> = [
+  const navGroups: Array<{ label?: string; items: Array<{ id: WorkspacePage | 'Settings' | 'Help'; icon: React.ComponentType<{ className?: string }> }> }> = [
     {
       items: [{ id: 'Home', icon: Home }],
     },
@@ -1590,7 +1612,7 @@ export default function App() {
       ],
     },
     {
-      items: [{ id: 'Settings', icon: SettingsIcon }],
+      items: [{ id: 'Help', icon: BookOpen }, { id: 'Settings', icon: SettingsIcon }],
     },
   ];
   const activeJobCount = logs.filter((l) => l.status === 'generating').length;
@@ -1598,8 +1620,8 @@ export default function App() {
   return (
     <AgentContext.Provider value={agent.host}>
     {agent.error}
-    <div data-testid="app-shell" data-mobile-layout={phoneLayout?'true':'false'} className={'flex bg-neutral-950 text-neutral-100 font-sans overflow-hidden '+(phoneLayout?'mobile-app flex-col':'h-screen')}>
-      {phoneLayout&&<MobileNavigation themeButton={themeButton} page={page} projectName={currentProject?.name||ui('Creative workspace')} version={appVersion} credits={creditError?'—':String(credits??(isLoadingCredits?'…':'—'))} activeJobs={activeJobCount} onNavigate={navigateWorkspace} onSettings={()=>openSettings('general')} onActivity={()=>openPane('right')} onRefreshCredits={fetchCredits}/>}
+    <div data-testid="app-shell" data-native-menu={nativeMenu} data-mobile-layout={phoneLayout?'true':'false'} className={'flex bg-neutral-950 text-neutral-100 font-sans overflow-hidden '+(phoneLayout?'mobile-app flex-col':'h-screen')}>
+      {phoneLayout&&<MobileNavigation onHelp={()=>openHelp()} themeButton={themeButton} page={page} projectName={currentProject?.name||ui('Creative workspace')} version={appVersion} credits={creditError?'—':String(credits??(isLoadingCredits?'…':'—'))} activeJobs={activeJobCount} onNavigate={navigateWorkspace} onSettings={()=>openSettings('general')} onActivity={()=>openPane('right')} onRefreshCredits={fetchCredits}/>}
       {!phoneLayout && isFocusWorkspace && sidebarOverlayOpen && (
         <button
           type="button"
@@ -1635,6 +1657,7 @@ export default function App() {
                       aria-current={page===item ? 'page' : undefined} aria-description={hint || undefined}
                       data-tip={hint ? ui(item)+' · '+hint : isRailSidebar ? ui(item) : undefined}
                       onClick={()=>{
+                        if(item==='Help') {openHelp();return;}
                         if(item==='Settings') {
                           setSidebarOverlayOpen(false);
                           openSettings('general');
@@ -1664,7 +1687,7 @@ export default function App() {
               data-tip={ui(creditError) || (credits!=null?ui('{0} cr',credits)+' · ':'')+ui('Refresh Kie credit balance')}>
               <Wallet size={17}/>
             </button>
-            {themeButton}
+            {!nativeMenu&&themeButton}
           </div>
         </aside>
       )}
@@ -1701,15 +1724,15 @@ export default function App() {
                     </option>
                   ))}
                 </select>
-                <button
+                {!nativeMenu&&<button
                   type="button"
-                  onClick={() => setProjectDialog({ mode: 'create', name: `Project ${projects.length + 1}` })}
+                  onClick={newProject}
                   data-tip={ui('New project')}
                   aria-label={ui('Create new project')}
                   className="grid h-5 w-5 place-items-center rounded text-neutral-400 hover:bg-neutral-800 hover:text-violet-200"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                </button>
+                </button>}
               </div>
               <span className="hidden text-xs text-neutral-500 sm:inline">/</span>
               <span className="hidden truncate text-xs font-medium text-neutral-300 sm:inline">{ui(page)}</span>
@@ -1728,7 +1751,7 @@ export default function App() {
                 <span className="tabular-nums">{activeJobCount>99?'99+':activeJobCount}</span>
               </button>
               <AgentButton/>
-              <button
+              {!nativeMenu&&<button
                 type="button"
                 onClick={() => openSettings('general')}
                 aria-label={ui('Open settings')}
@@ -1736,12 +1759,12 @@ export default function App() {
                 className="grid h-7 w-7 place-items-center rounded-md border border-neutral-800 bg-neutral-900/70 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
               >
                 <SettingsIcon className="h-3.5 w-3.5" />
-              </button>
+              </button>}
             </div>
           </div>
         )}
         {visited.has('Image Editor') && currentProjectId&&loadedProjectId===currentProjectId && <WorkspacePanel key={currentProjectId+':'+imageEditorRevision} name="Image Editor" active={page==='Image Editor'}><ImageEditor preserveDraft projectId={currentProjectId} logs={logs} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,undefined,undefined,'Image Editor')} isSubmitting={isCreateTaskPending} initialSource={editImage}/></WorkspacePanel>}
-        {(visited.has('Video Editor')||visited.has('Studio')||visited.has('Workshop')) && currentProjectId&&loadedProjectId===currentProjectId&&historyLoaded && <WorkspacePanel key={'production:'+currentProjectId} name="Production" active={page==='Studio'||page==='Video Editor'||page==='Workshop'}><ProductionStudio onImageTo3D={url=>setTransferImage({url,role:'3d'})} agentTarget={agentTarget} consumeAgentTarget={()=>setAgentTarget(undefined)} sketchInput={sketchInput?.projectId===currentProjectId?sketchInput.ids:undefined} clearSketchInput={()=>setSketchInput(undefined)} workshopPage={page==='Workshop'} onWorkspace={navigateWorkspace} onOpenShortcuts={(area='editor')=>{setShortcutArea(area);openSettings('shortcuts');}} active={page==='Studio'||page==='Video Editor'||page==='Workshop'} projectId={currentProjectId} logs={logs} onHistoryChanged={syncServerHistory} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,undefined,undefined,page==='Video Editor'?'Video Editor':'Studio')} editOnly={page==='Video Editor'} appBar={!phoneLayout?{projects,currentProjectId,onSelectProject:setCurrentProjectId,onNewProject:()=>setProjectDialog({mode:'create',name:`Project ${projects.length+1}`}),onToggleSidebar:toggleSidebar,themeButton,credits,isLoadingCredits,creditError,onRefreshCredits:fetchCredits,activeJobCount,hasGeneratingLogs,onOpenActivity:()=>openPane('right'),onOpenSettings:()=>openSettings('general')}:undefined}/></WorkspacePanel>}
+        {(visited.has('Video Editor')||visited.has('Studio')||visited.has('Workshop')) && currentProjectId&&loadedProjectId===currentProjectId&&historyLoaded && <WorkspacePanel key={'production:'+currentProjectId} name="Production" active={page==='Studio'||page==='Video Editor'||page==='Workshop'}><ProductionStudio onImageTo3D={url=>setTransferImage({url,role:'3d'})} agentTarget={agentTarget} consumeAgentTarget={()=>setAgentTarget(undefined)} sketchInput={sketchInput?.projectId===currentProjectId?sketchInput.ids:undefined} clearSketchInput={()=>setSketchInput(undefined)} workshopPage={page==='Workshop'} onWorkspace={navigateWorkspace} onOpenShortcuts={(area='editor')=>{setShortcutArea(area);openSettings('shortcuts');}} active={page==='Studio'||page==='Video Editor'||page==='Workshop'} projectId={currentProjectId} logs={logs} onHistoryChanged={syncServerHistory} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,undefined,undefined,page==='Video Editor'?'Video Editor':'Studio')} editOnly={page==='Video Editor'} appBar={!phoneLayout?{projects,currentProjectId,onSelectProject:setCurrentProjectId,nativeMenu,onNewProject:newProject,onToggleSidebar:toggleSidebar,themeButton,credits,isLoadingCredits,creditError,onRefreshCredits:fetchCredits,activeJobCount,hasGeneratingLogs,onOpenActivity:()=>openPane('right'),onOpenSettings:()=>openSettings('general')}:undefined}/></WorkspacePanel>}
         {visited.has('Layers') && currentProjectId&&loadedProjectId===currentProjectId && <WorkspacePanel key={'layers:'+currentProjectId} name="Layers" active={page==='Layers'}><LayerEditor preserveDraft projectId={currentProjectId} logs={logs} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,undefined,undefined,'Layers')} isSubmitting={isCreateTaskPending}/></WorkspacePanel>}
         {['Image Editor','Video Editor','Layers','Studio','Workshop'].includes(page)&&(!currentProjectId||loadedProjectId!==currentProjectId||((page==='Studio'||page==='Video Editor'||page==='Workshop')&&!historyLoaded))&&<p className="p-5">{currentProjectId?ui('Loading project…'):ui('Open a project to use this editor.')}</p>}
         {['Home','Library','Projects'].includes(page) && <div data-testid="collection-page" data-collection={page} className="studio-scroll overflow-y-auto overflow-x-hidden min-h-0 flex-1 p-4 sm:p-6">
@@ -2015,6 +2038,9 @@ export default function App() {
       </div>}
       {showMobileQr && <MobileAccessModal onClose={() => setShowMobileQr(false)} />}
       <LanApprovalToast />
+      {help&&<ManualDialog request={help} onClose={()=>setHelp(null)}
+        onImported={async()=>{await refreshProjects();}}
+        onProjects={()=>{setHelp(null);navigateWorkspace('Projects');}}/>}
       <SettingsModal
         isOpen={!!settingsPage}
         initialTab={settingsPage??'general'}

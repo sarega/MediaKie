@@ -235,6 +235,8 @@ export function createWorkspaceHost(){
   }
   return {
     open, destroy, changed,
+    // Native commands share the workspace's modal and in-progress edit guards.
+    blocked:()=>!!root?.blocked||Array.from(providers.values()).some(p=>p.blocked)||modal(),
     setRoot(next:RootTools,notify:(msg:string)=>void){root=next;report=notify;changed();},
     set(token:symbol,tools?:AgentTools){if(tools)providers.set(token,tools);else providers.delete(token);changed();},
     area:()=>Array.from(providers.values()).sort((a,b)=>(b.priority??1)-(a.priority??1)).find(p=>p.area)?.area??root?.area,

@@ -179,6 +179,7 @@ const MotionDialog=React.lazy(()=>import('./motion/MotionDialog'));
 const MotionLayer=React.lazy(()=>import('./motion/MotionLayer'));
 type Props = {
   startShooting?:boolean;
+  requestedMode?:'shooting'|'editing';
   sheets?:ProductionStudio['referenceSheets'];
   projectId:string;
   sequenceId?:string;
@@ -217,7 +218,7 @@ const button = 'inline-flex items-center justify-center gap-1 rounded-lg border 
 const timelineTool = button+' h-8 min-w-8 shrink-0 px-1.5!';
 const iconBtn = 'inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-300 hover:bg-neutral-800 hover:text-white disabled:opacity-35';
 
-export function SequenceEditor({onProduction,onWorkshop,startShooting=false,editorActive=true,sheets=[],projectId,sequenceId,revision,assets,sequence,studio,onChangeStudio,storyTarget,consumeStoryTarget,onChange,onAssetsChanged,onMotionSaved,onExplainer,onCameraTake,hybridHost,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive:allowShortcuts=true,onOpenShortcuts,externalSelection=null,headerSlot,logs=[],onGenerate,generateForGap}:Props) {
+export function SequenceEditor({onProduction,onWorkshop,startShooting=false,requestedMode,editorActive=true,sheets=[],projectId,sequenceId,revision,assets,sequence,studio,onChangeStudio,storyTarget,consumeStoryTarget,onChange,onAssetsChanged,onMotionSaved,onExplainer,onCameraTake,hybridHost,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive:allowShortcuts=true,onOpenShortcuts,externalSelection=null,headerSlot,logs=[],onGenerate,generateForGap}:Props) {
   const shortcuts=useEditorShortcuts();
   const [cameraOpen,setCameraOpen]=useState(false);
   const [hybridOpen,setHybridOpen]=useState<boolean|HybridProps['fromTake']>(false);
@@ -2312,6 +2313,11 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,edit
     setMonitorFocus(false);setDirectorOpen(true);
     setShooting(next);
   };
+  // The editor stays mounted between workspace visits. A new navigation
+  // command must use the same transition as the Editing and Shooting buttons.
+  useEffect(()=>{
+    if(requestedMode)switchMode(requestedMode==='shooting');
+  },[requestedMode]);
   useEffect(()=>{
     if(!guidePlaying||refs.nativeGuides)return;
     const requested=performance.now(),from=playhead;

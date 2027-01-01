@@ -58,6 +58,7 @@ const CameraLab = React.lazy(()=>import('./workshop/CameraLab'));
 const field = 'w-full rounded-lg border border-neutral-700/80 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-violet-500 focus:outline-none';
 const button = 'inline-flex items-center justify-center gap-1.5 rounded-lg border border-neutral-700/80 bg-neutral-900/80 px-2.5 py-1.5 text-xs font-medium text-neutral-200 hover:bg-neutral-800 disabled:opacity-40';
 type AppBarBridge = {
+  nativeMenu?: boolean;
   projects: Project[];
   currentProjectId: string | null;
   onSelectProject: (id: string | null) => void;
@@ -1044,7 +1045,7 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
                   </option>
                 ))}
               </select>
-              <button
+              {!appBar.nativeMenu&&<button
                 type="button"
                 onClick={appBar.onNewProject}
                 data-tip={ui('New project')}
@@ -1052,7 +1053,7 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
                 className="grid h-5 w-5 place-items-center rounded text-neutral-400 hover:bg-neutral-800 hover:text-violet-200"
               >
                 <Plus className="h-3.5 w-3.5" />
-              </button>
+              </button>}
             </div>
           </>
         )}
@@ -1192,6 +1193,7 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
               <span className="font-mono tabular-nums">{appBar.activeJobCount>99?'99+':appBar.activeJobCount}</span>
             </button>
             <AgentButton/>
+            {!appBar.nativeMenu&&<>
             {appBar.themeButton}
             <button
               type="button"
@@ -1202,6 +1204,7 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
             >
               <SettingsIcon className="h-3.5 w-3.5" />
             </button>
+            </>}
           </>
         )}
       </div>
@@ -1580,7 +1583,7 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
         }} save={(next,revision)=>request('/studio',{studio:next,revision})}
         publish={explainerSaved}/>
     </React.Suspense>}
-    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><TakeContext.Provider value={{store:takeStore,update:updateTakes,refresh:refreshTakes}}><SequenceEditor onProduction={showProduction} onWorkshop={showDraft} onOpenShortcuts={onOpenShortcuts} generateForGap={generateForGap} startShooting={agentTarget==='goShooting'||(agentTarget!=='goEditing'&&startShooting)} editorActive={active&&!editorDraft&&!explainerOpen} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy&&!editorDraft&&!explainerOpen} externalSelection={externalSelection} exporting={exportJob?.status==='rendering'} projectId={projectId} sequenceId={activeSequence.id} revision={data.revision} assets={assets} sequence={studio.sequence} studio={studio} onChangeStudio={changeStory} storyTarget={storyTarget?.project===projectId&&storyTarget.id===activeSequenceId?storyTarget:undefined} consumeStoryTarget={()=>setStoryTarget(null)} logs={logs} onGenerate={onGenerate}
+    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><TakeContext.Provider value={{store:takeStore,update:updateTakes,refresh:refreshTakes}}><SequenceEditor onProduction={showProduction} onWorkshop={showDraft} onOpenShortcuts={onOpenShortcuts} generateForGap={generateForGap} startShooting={agentTarget==='goShooting'||(agentTarget!=='goEditing'&&startShooting)} requestedMode={agentTarget==='goShooting'?'shooting':agentTarget==='goEditing'?'editing':undefined} editorActive={active&&!editorDraft&&!explainerOpen} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy&&!editorDraft&&!explainerOpen} externalSelection={externalSelection} exporting={exportJob?.status==='rendering'} projectId={projectId} sequenceId={activeSequence.id} revision={data.revision} assets={assets} sequence={studio.sequence} studio={studio} onChangeStudio={changeStory} storyTarget={storyTarget?.project===projectId&&storyTarget.id===activeSequenceId?storyTarget:undefined} consumeStoryTarget={()=>setStoryTarget(null)} logs={logs} onGenerate={onGenerate}
       onChange={sequence=>change(prev=>sequenceIdentity(prev).id===activeSequence.id
         ? {...prev,sequence:applySequenceEdit(studio.sequence,prev.sequence,sequence)} : prev)}
       onAssetsChanged={onSharedAttached}

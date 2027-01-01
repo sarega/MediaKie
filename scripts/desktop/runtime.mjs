@@ -1,5 +1,6 @@
 // Pack only shipped browser assets, the production API bundle and its executable dependencies.
 import { build } from 'esbuild';
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {
   mkdir,
@@ -59,6 +60,24 @@ try {
     await cp(join('dist', f), join(stage, 'dist', f), { recursive: true });
   }
   await readFile(join(stage, 'dist/index.html'));
+  // Only ship the known, hash-checked samples on machines with the local pack.
+  // Never copy arbitrary release/workspace files or expose their paths.
+  const manual = join(stage,'dist','manual');
+  await mkdir(join(manual,'examples'), {recursive:true});
+  const included = [];
+  const examples = JSON.parse(await readFile('manual/examples.json','utf8'));
+  for (const {file,sha256} of Object.values(examples).flat()) {
+    const name = basename(file);
+    const source = join('manual','examples',name);
+    let data;
+    try { data = await readFile(source); }
+    catch (err) { if (err.code === 'ENOENT') continue; throw err; }
+    if (createHash('sha256').update(data).digest('hex') !== sha256) throw Error('Incorrect manual example: '+name);
+    await writeFile(join(manual,'examples',name),data);
+    included.push(name);
+  }
+  await writeFile(join(manual,'examples.json'),JSON.stringify(included));
+  console.log('Verified local manual samples:',included.length);
   await build({
     entryPoints: ['server.ts'],
     platform: 'node',

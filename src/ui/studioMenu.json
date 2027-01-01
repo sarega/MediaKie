@@ -1,0 +1,48 @@
+{
+  "Application": [
+    ["settings", "Settings…"]
+  ],
+  "File": [
+    ["newProject", "New project…"],
+    ["goProjects", "Projects · Import and export…"],
+    ["goLibrary", "Library"]
+  ],
+  "View": [
+    ["sidebar", "Toggle sidebar"],
+    ["appearance", "Switch to light theme"],
+    ["", ""],
+    ["showActivity", "Activity"],
+    ["agent", "Agent window"]
+  ],
+  "Create": [
+    ["goImage", "Image"],
+    ["goVideo", "Video"],
+    ["goAudio", "Audio"],
+    ["goMusic", "Music"],
+    ["go3d", "3D"]
+  ],
+  "Workspace": [
+    ["goHome", "Home"],
+    ["", ""],
+    ["goStory", "Story"],
+    ["goReferences", "References"],
+    ["goScenes", "Scenes"],
+    ["", ""],
+    ["goDraft", "Draft & Sketch"],
+    ["goBoard", "Story Board"],
+    ["goCamera", "Camera Lab"],
+    ["goProduction", "Production"],
+    ["", ""],
+    ["goShooting", "Shooting"],
+    ["goEditing", "Editing"],
+    ["goImageEditor", "Image Editor"],
+    ["goLayers", "Layers"]
+  ],
+  "Help": [
+    ["manual", "Kai Media Studio Guide"],
+    ["projectGuides", "Project Guides"],
+    ["searchManual", "Search guides…"],
+    ["", ""],
+    ["shortcuts", "Keyboard shortcuts…"]
+  ]
+}

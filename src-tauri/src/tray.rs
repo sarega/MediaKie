@@ -112,6 +112,12 @@ fn start(a: &AppHandle) -> ResultT {
     }
     Ok(())
 }
+pub(super) fn show_for_menu(a: &AppHandle) -> ResultT {
+    if a.try_state::<Panel>().is_some() {
+        open(a)?;
+    }
+    Ok(())
+}
 fn open(a: &AppHandle) -> ResultT {
     start(a)?;
     if let Some(w) = a.get_webview_window("main") {

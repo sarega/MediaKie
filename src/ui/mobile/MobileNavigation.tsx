@@ -1,13 +1,13 @@
 import {AgentButton} from '../../components/agent/agentBridge';
 import {ui} from '../../i18n';
 import React,{useEffect,useRef,useState} from 'react';
-import {Activity,Aperture,Box,Clapperboard,FolderOpen,House,Image,Layers,Menu,Mic,Music2,Palette,Settings,Video,Wallet,X} from 'lucide-react';
+import {Activity,Aperture,BookOpen,Box,Clapperboard,FolderOpen,House,Image,Layers,Menu,Mic,Music2,Palette,Settings,Video,Wallet,X} from 'lucide-react';
 import type {WorkspacePage} from '../../models/workspaceNavigation';
 
 const primary=[['Home',House],['Image',Image],['Video',Video],['Library',FolderOpen]] as const;
 const more=[['Audio',Mic],['Music',Music2],['3D',Box],['Image Editor',Palette],['Video Editor',Clapperboard],['Layers',Layers],['Workshop',Aperture],['Studio',Clapperboard],['Projects',FolderOpen]] as const;
-type Props={themeButton:React.ReactNode;page:WorkspacePage;projectName:string;version:string;credits:string;activeJobs:number;onNavigate:(page:WorkspacePage)=>void;onSettings:()=>void;onActivity:()=>void;onRefreshCredits:()=>void};
-export function MobileNavigation({themeButton,page,projectName,version,credits,activeJobs,onNavigate,onSettings,onActivity,onRefreshCredits}:Props){
+type Props={themeButton:React.ReactNode;page:WorkspacePage;projectName:string;version:string;credits:string;activeJobs:number;onNavigate:(page:WorkspacePage)=>void;onSettings:()=>void;onHelp:()=>void;onActivity:()=>void;onRefreshCredits:()=>void};
+export function MobileNavigation({themeButton,page,projectName,version,credits,activeJobs,onNavigate,onSettings,onHelp,onActivity,onRefreshCredits}:Props){
  const [open,setOpen]=useState(false);
  const dialog=useRef<HTMLDialogElement>(null);
  const moreButton=useRef<HTMLButtonElement>(null);
@@ -34,6 +34,7 @@ export function MobileNavigation({themeButton,page,projectName,version,credits,a
      <div className="flex items-center justify-between gap-3 border-b border-neutral-800 pb-3"><h2 className="mr-auto text-base font-semibold">{ui('Workspaces')}</h2>{themeButton}<button type="button" autoFocus aria-label={ui('Close workspace menu')} className="mobile-icon-button grid place-items-center rounded-lg border border-neutral-700" onClick={close}><X className="h-5 w-5"/></button></div>
      <div className="mt-3 grid grid-cols-2 gap-2">{[...primary,...more].map(([label,Icon])=><button key={label} type="button" aria-current={page===label?'page':undefined} className={'flex items-center gap-2 rounded-xl border px-3 py-3 text-left text-sm '+(page===label?'border-violet-400/60 bg-violet-500/15 text-violet-200':'border-neutral-700 bg-neutral-950/30 text-neutral-200')} onClick={()=>go(label)}><Icon aria-hidden="true" className="h-5 w-5 shrink-0"/><span>{ui(label)}</span></button>)}</div>
      <div className="mt-3 grid grid-cols-2 gap-2"><button type="button" className="flex items-center gap-2 rounded-xl border border-neutral-700 px-3 py-3 text-left text-sm" onClick={()=>{setOpen(false);onSettings();}}><Settings className="h-5 w-5"/>{ui('Settings')}</button><button type="button" className="flex items-center gap-2 rounded-xl border border-neutral-700 px-3 py-3 text-left text-sm" onClick={()=>{setOpen(false);onActivity();}}><Activity className="h-5 w-5"/>{ui('Activity')}</button></div>
+     <button type="button" className="mt-2 flex w-full items-center gap-2 rounded-xl border border-neutral-700 px-3 py-3 text-sm" onClick={()=>{setOpen(false);onHelp();}}><BookOpen className="h-5 w-5"/>{ui('Help')}</button>
      <button type="button" aria-label={ui('Application version')} onClick={()=>{setOpen(false);onSettings();}} className="mt-3 text-xs text-neutral-400">Kai Media Studio v{version}</button>
    </dialog>}
  </>;

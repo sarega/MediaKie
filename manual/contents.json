@@ -1,0 +1,8 @@
+{
+  "Getting started": ["start", "projects", "agent"],
+  "Creating media": ["create", "images", "audio"],
+  "Preproduction": ["story", "blockout", "camera", "objects"],
+  "Library and editing": ["library", "timeline", "motion", "explainer"],
+  "Hybrid production": ["models", "connect", "takes", "character", "performance", "review"],
+  "Project Guides": ["morning-river", "hybrid-studio", "hyperframes", "day-night", "dusk-to-dawn", "mali", "poster", "camera-moves", "trolley", "orbit", "chase", "air"]
+}

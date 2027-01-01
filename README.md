@@ -57,10 +57,11 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version `3.0.11` · [Media Pool](docs/MEDIA_POOL_QUICKSTART.md) · [Hybrid Production](docs/virtual-production/v3/HYBRID_PRODUCTION_PRD.md) · [Explainer Director](docs/EXPLAINER_DIRECTOR.md) · [HyperFrames](docs/MOTION_HANDOFF.md) · [Timeline](docs/TIMELINE_EDITING.md) · [Shooting inputs](docs/SHOOTING_BUNDLE_SPEC.md#shooting--final-video) · [Hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
+Current version `3.0.12` · [Studio guide](manual/en/start.md) · [คู่มือภาษาไทย](manual/th/start.md) · [Media Pool](docs/MEDIA_POOL_QUICKSTART.md) · [Hybrid Production](docs/virtual-production/v3/HYBRID_PRODUCTION_PRD.md) · [Explainer Director](docs/EXPLAINER_DIRECTOR.md) · [HyperFrames](docs/MOTION_HANDOFF.md) · [Timeline](docs/TIMELINE_EDITING.md) · [Shooting inputs](docs/SHOOTING_BUNDLE_SPEC.md#shooting--final-video) · [Hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
 
 ## What is included
 
+- [Help → Kai Media Studio Guide](manual/README.md) to search in English or Thai, enlarge screenshots and follow project exercises from the app
 - [Library → Media Pool](docs/MEDIA_POOL_QUICKSTART.md) to import folders, organize bins, find media and prompts across projects, review usage and exchange selections
 - [Video Editor → Shooting](docs/virtual-production/v3/HYBRID_PHASE_2.md) to record a performance or import a take, direct a character and a set, and cut against an optional audio guide
 - [Workshop → Draft & Sketch](docs/virtual-production/v3/PHASE-01.md) for reference boards, editable sketches, approved crops and per-shot links
@@ -149,6 +150,12 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 3.0.12 — 2027-01-01
+
+- **Desktop menus** · Use File for project commands, Create for media, Workspace for tools and View for the sidebar and theme. Settings lives under Kai Media Studio on Mac and File on Windows. The browser keeps its toolbar buttons.
+- **[Help](manual/en/start.md)** · Read the guide in English or Thai, search both languages, follow links between chapters and return to your last reading position. On a phone, choose More → Help.
+- **[Project Guides](manual/en/projects.md)** · Try HyperFrames, Camera Lab, Hybrid Studio, Library and other exercises. On a desktop build with the local examples installed, preview a video or import a sample as a separate project. Your current project stays open.
 
 ### 3.0.11 — 2027-01-01
 

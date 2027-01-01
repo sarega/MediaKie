@@ -1,0 +1,141 @@
+{
+  "morning-river": [
+    {
+      "file": "Release-3.0.11/Media-Pool/Morning-River.kaiproject.zip",
+      "bytes": 14895039,
+      "sha256": "4a3fccac38c3fd5b3122fac50462f7e462bda1e2b02c8aed00f360a479ad3fc4"
+    }
+  ],
+  "hybrid-studio": [
+    {
+      "file": "Release-3.0.11/Hybrid/Preview.mp4",
+      "bytes": 1233446,
+      "sha256": "56ae563f3097ea1e5bb24f16256ee53596e002b5aee9da204b8a9485cb18017a"
+    },
+    {
+      "file": "Release-3.0.11/Hybrid/Hybrid-Studio-15s.kaiproject.zip",
+      "bytes": 5781771,
+      "sha256": "e2897cc35ceda56f594c5fcb6741fb029706833f0d4d92145720cb227ed41920"
+    }
+  ],
+  "hyperframes": [
+    {
+      "file": "Release-3.0.9/Explainer.mp4",
+      "bytes": 2560606,
+      "sha256": "f2ff42b0353fe8481f74e6b82a3178ec89c959d03b42c5ba17b3a20cd4c97733"
+    },
+    {
+      "file": "Release-3.0.9/Explainer.kaiproject.zip",
+      "bytes": 49627126,
+      "sha256": "962af31a78640ce7def526a431018998d95545c54db12b018d36f7be081993b2"
+    }
+  ],
+  "day-night": [
+    {
+      "file": "Release-3.0.10/Day-Night-Codex.mp4",
+      "bytes": 9907856,
+      "sha256": "ae090166edce24d491b767260985767a5b5df52203fa11c283d6fe5e4519f965"
+    },
+    {
+      "file": "Release-3.0.10/Day-Night-Codex.kaiproject.zip",
+      "bytes": 17273460,
+      "sha256": "be507e7cf4f65c11ee8e4920c335d5e624304f8595883ba8341ec5f4e4359ef5"
+    }
+  ],
+  "dusk-to-dawn": [
+    {
+      "file": "Release-3.0.7/Dusk-to-Dawn.mp4",
+      "bytes": 1029133,
+      "sha256": "46742ac7c6ab091913c1cdc350c41b4d7f278ea173d0bdad5f2557e1f65fb913"
+    },
+    {
+      "file": "Release-3.0.7/Dusk-to-Dawn.kaiproject.zip",
+      "bytes": 1481845,
+      "sha256": "41c95b2206686da5ff3ff0c8293a0a0e599ee69f63cadb044fc7cf789542b561"
+    }
+  ],
+  "mali": [
+    {
+      "file": "Workshop-3.0.0/Mali-Animatic-Guide.mp4",
+      "bytes": 937521,
+      "sha256": "580f3d2694ccb2302efdda5d682b0a687f0090a55d02f1e341392f9413ca5bda"
+    },
+    {
+      "file": "Workshop-3.0.0/Mali-Start.kaiproject.zip",
+      "bytes": 3820093,
+      "sha256": "60bf89ac92d229622ef59da358fe1a630107e883ff27bcb69f4175ae47f3feaf"
+    },
+    {
+      "file": "Workshop-3.0.0/Mali-Workshop.kaiproject.zip",
+      "bytes": 4642955,
+      "sha256": "ad42cf06f02bc92d2cc94ad98af102c27e62401769219656bb099b6c1de1e729"
+    },
+    {
+      "file": "Workshop-3.0.0/Mali-Cut-156.kaiproject.zip",
+      "bytes": 7701351,
+      "sha256": "f9f3de0a4bcaf74dfa9d6e288d1a518a401ec9d604e27ef7d24e979dc4cc6318"
+    }
+  ],
+  "poster": [
+    {
+      "file": "Workshop-2.69.0/Workshop-Cinema-Poster.kaiproject.zip",
+      "bytes": 568845,
+      "sha256": "a804b7202c7727b71d52aa3d84f319da042b7e4f8cb29cf157f8a29a0083f712"
+    }
+  ],
+  "camera-moves": [
+    {
+      "file": "Workshop-2.68.1/Camera-Lab-Keyframes-TH.mp4",
+      "bytes": 2087107,
+      "sha256": "791c0a2a21e4eb4386e20dc9da839171da9d557da875f426869960d46d88f6c7"
+    },
+    {
+      "file": "Workshop-2.68.1/Camera-Moves.kaiproject.zip",
+      "bytes": 1325981,
+      "sha256": "cadbaabe922fb498f5086f2bc5c164f6bc85b48c507a37438841e2df8617aeda"
+    }
+  ],
+  "trolley": [
+    {
+      "file": "Workshop-2.67.0/Trolley.mp4",
+      "bytes": 870929,
+      "sha256": "efcf742c7c89e88ff04ca0dfcc1927e933e887d21293b7b83fde32fdd99b0ed9"
+    },
+    {
+      "file": "Workshop-2.67.0/Trolley.kaiproject.zip",
+      "bytes": 2085590,
+      "sha256": "33d5d5aa1a248ee301a452c2a64fdff509d62e3b8a4e48769c4be01b934559a0"
+    }
+  ],
+  "orbit": [
+    {
+      "file": "Release-3.0.5/Orbit-Walkthrough.mp4",
+      "bytes": 3877436,
+      "sha256": "ce5a5efb181e57bf69c31f86d47914d270d7296a18d6f5d0aa480929054ac527"
+    }
+  ],
+  "chase": [
+    {
+      "file": "Release-3.0.6/Cars.mp4",
+      "bytes": 1743514,
+      "sha256": "110d1630dc583e96474cdb5dc334134aa30193f4cbe32a340ec7a3b7cdf3802f"
+    },
+    {
+      "file": "Release-3.0.6/Runners.mp4",
+      "bytes": 2993062,
+      "sha256": "7c089704efb729475556763dacb4487816ad685bd444303b5adef51dc5deff92"
+    }
+  ],
+  "air": [
+    {
+      "file": "Release-3.0.6/Air.mp4",
+      "bytes": 1796543,
+      "sha256": "43a2196de3e8d9790295431240461f0759b35201855d660d92e4a2453f9abe90"
+    },
+    {
+      "file": "Shooting-References/Air-pursuit.kaiproject.zip",
+      "bytes": 1830761,
+      "sha256": "f83b0f464de12ddf0f54435fb918bda9a6d7f6667a64f24d5d47bcb7bd288de9"
+    }
+  ]
+}

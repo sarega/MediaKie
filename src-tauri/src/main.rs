@@ -22,6 +22,7 @@ mod monitor;
 mod workshop_voice;
 mod storage;
 mod agent_window;
+mod studio_menu;
 #[cfg(target_os = "macos")]
 mod tray;
 mod window_prefs;
@@ -517,6 +518,11 @@ fn studio(
     let url = tauri::Url::parse(&format!("http://127.0.0.1:{port}/launch/{key}"))?;
     let navigation = studio_navigation(&url);
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url));
+    #[cfg(not(target_os = "macos"))]
+    let window = match app.try_state::<studio_menu::StudioMenu>() {
+        Some(menu) => window.menu(menu.bar.clone()),
+        None => window,
+    };
     let window = if smoke {
         window.background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
     } else {
@@ -633,6 +639,7 @@ fn main() {
         agent_window::open_agent_window,
         agent_window::agent_window_control,
         preview_fullscreen,
+        studio_menu::sync_studio_menu,
         get_interface_language,
         save_interface_language,
         get_storage_config,
@@ -648,6 +655,7 @@ fn main() {
         agent_window::open_agent_window,
         agent_window::agent_window_control,
         preview_fullscreen,
+        studio_menu::sync_studio_menu,
         get_interface_language,
         save_interface_language,
         get_storage_config,
@@ -816,6 +824,10 @@ fn main() {
                 default_new_workspace,
             });
             app.manage(Mutex::new(Some(service)));
+            if let Err(error) = studio_menu::install(app.handle()) {
+                // A platform menu error must leave the in-window controls usable.
+                eprintln!("Studio menu unavailable: {error}");
+            }
             #[cfg(target_os = "macos")]
             if !smoke || std::env::args_os().any(|s| s == "--server-only") {
                 return tray::setup(
