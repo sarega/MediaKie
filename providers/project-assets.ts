@@ -1,7 +1,7 @@
 import {savedMotionAssets} from '../src/models/motionDocument';
 import {stageAssets} from '../src/models/stageSpec';
 import type {createRecoveryStore} from './pool-recovery';
-import {mapFiles} from './pool-io';
+import {mapFiles,missingLeaf} from './pool-io';
 import {getSequenceById} from '../src/models/storyHierarchy';
 import {binIndex,portableAssetFields} from '../src/models/mediaBins';
 import fs from 'node:fs/promises';
@@ -11,7 +11,7 @@ import {
   studioAssetIds, bundleAssetIds, localMediaUrls,
   type ProductionAsset, type ProductionLibrary, type ProductionSequence,
 } from '../src/models/assets';
-import {sharedId, verifySame, type createSharedLibrary} from './shared-library';
+import {digest,sharedId, verifySame, type createSharedLibrary} from './shared-library';
 
 type Project = {id:string;name:string};
 type Catalog = ProductionLibrary;
@@ -258,9 +258,11 @@ export function projectAssets(d:Store){
     });
   }
 
-  async function transfer(id:string,body:any){
+  async function transfer(id:string,body:any,missingOnly=false){
     const {action,assetIds,revision,targetProjectId:target,targetRevision}=body||{};
     const copy=action==='copy', remove=action==='remove';
+    const singleTrash=remove&&body.recovery==='trash'&&assetIds?.length===1;
+    if(missingOnly&&!singleTrash)throw bad('Invalid library operation.');
     if(!['copy','move','remove'].includes(action)||!Array.isArray(assetIds)||!assetIds.length||
       (assetIds.length>500&&!(remove&&['trash','removed'].includes(body?.recovery)))||assetIds.some(key=>typeof key!=='string'||!key)||!Number.isSafeInteger(revision))
       throw bad('Select 1–500 project assets and a valid action');
@@ -305,9 +307,24 @@ export function projectAssets(d:Store){
           const master=await d.shared.read(globalId);
           const media=master&&d.shared.localPath(master);
           const original=d.resolveFile(item.url,id);
-          if(!media||!original||!await regular(media)||!await regular(original))throw conflict('Media unavailable');
-          await verifySame(original,media);
+          if(!original)throw conflict('Media unavailable');
+          const lost=singleTrash&&path.dirname(original)===d.libraryDir(id)&&
+            /^\/(?:projects\/[\w-]+\/)?library\/[^/?#]+$/.test(item.url)&&await missingLeaf(original);
+          if(missingOnly){
+            if(!lost||master&&!await d.shared.missing(master))throw conflict('Selection has changed. Refresh the library.');
+          }else if(lost){
+            if(!master||await d.shared.missing(master))throw Object.assign(Error('Missing media'),{status:410});
+            // Trash can still restore a lost local link from its own master.
+            const stat=media&&await fs.lstat(media).catch(()=>null);
+            if(!media||!stat||!stat.isFile()||master.id!==globalId||master.kind!==item.kind||
+              [item.metadata.bytes,master.metadata.bytes].some(n=>n!=null&&n!==stat.size)||
+              item.contentDigest&&await digest(media)!==item.contentDigest)throw conflict('Media unavailable');
+          }else{
+            if(!media||!await regular(media)||!await regular(original))throw conflict('Media unavailable');
+            await verifySame(original,media);
+          }
           if(dest){
+            if(!media)throw conflict('Media unavailable');
             const present=existing.get(globalId);
             if(present){
               const current=d.resolveFile(present.url,target);
@@ -330,7 +347,7 @@ export function projectAssets(d:Store){
             // Preserve the original receipt and media for Home and Remix.
             generated.push({logId:item.generationLogId,url:item.url});
             keep.add(original);
-          }else if(path.dirname(original)===d.libraryDir(id))release.add(original);
+          }else if(!lost&&path.dirname(original)===d.libraryDir(id))release.add(original);
         }
         if(generated.length)next.detachedOutputs=[...(source.detachedOutputs||[]),...generated];
         // Publish destination first. A process exit between the two atomic
@@ -341,7 +358,7 @@ export function projectAssets(d:Store){
         }
         // A move to an existing master keeps the target's metadata. Hold the
         // old project-specific names, tags, bins and take labels for restore.
-        if((remove&&['trash','removed'].includes(body.recovery))||(action==='move'&&body.recovery==='removed')){
+        if(!missingOnly&&((remove&&['trash','removed'].includes(body.recovery))||(action==='move'&&body.recovery==='removed'))){
           await d.recovery.retain(projects.find(p=>p.id===id)!,source,chosen,body.recovery,()=>d.writeCatalog(id,next));
         }else if(!copy)await d.writeCatalog(id,next);
       }catch(error){

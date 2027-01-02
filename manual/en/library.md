@@ -2,6 +2,8 @@
 
 Import folders, find media by its original prompt and move a selection between projects. Try the [Morning River](morning-river.md) example for a practice library.
 
+Right-click a thumbnail or name in Grid, List or Manage assets. **Reveal in Finder** selects the file or opens its original folder if the file is missing. Windows uses **Show in Explorer**. **Delete** moves only the clicked item to Trash, even with several selected. If no copy can be recovered, confirm to remove just the missing record. In-use items remain protected.
+
 ## Bring files into the project
 
 1. Open **Library → This project** and check the name.

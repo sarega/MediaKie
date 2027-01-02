@@ -5,6 +5,7 @@ import {checkCameraPool} from './media-pool-camera-cases.mjs';
 import {checkEmbedded} from './media-pool-metadata-cases.mjs';
 import {checkLinks} from './media-pool-links-cases.mjs';
 import {checkRecovery} from './media-pool-recovery-cases.mjs';
+import {checkMissing} from './media-pool-missing-cases.mjs';
 // Test the current checkout without replacing dist, a running desktop build or a real catalog.
 import {build} from 'esbuild';
 import {tsImport} from 'tsx/esm/api';
@@ -51,7 +52,9 @@ let server;
 try{
   await build({entryPoints:['server.ts'],platform:'node',target:'node22',format:'cjs',bundle:true,
     define:{'process.env.NODE_ENV':'"production"'},outfile:path.join(temp,'server.cjs')});
-  server=spawn(process.execPath,['server.cjs'],{cwd:temp,env:{NODE_ENV:'production',PATH:process.env.PATH,HOME:temp,TMPDIR:temp,HOST:'127.0.0.1',PORT:String(port)}});
+  // Record the exact Finder arguments without opening a user's Finder window.
+  if(process.platform==='darwin')await writeFile(path.join(temp,'open'),'#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/finder-args"\n',{mode:0o700});
+  server=spawn(process.execPath,['server.cjs'],{cwd:temp,env:{NODE_ENV:'production',PATH:temp+path.delimiter+process.env.PATH,HOME:temp,TMPDIR:temp,HOST:'127.0.0.1',PORT:String(port)}});
   await new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>reject(Error('Pool server startup timed out')),15000);
     server.stdout.on('data',chunk=>{if(chunk.toString().includes('Server running')){clearTimeout(timer);resolve();}});
@@ -168,6 +171,7 @@ try{
   assert.equal(duplicated.contentDigest,one.contentDigest);
   await pool(a,'duplicate',{assetIds:[one.id],binId:'',revision:beforeDupe.revision},409);
   await checkRecovery({base,root,json,api,catalog,create,edit,pool,stage,png});
+  await checkMissing({base,root,json,api,catalog,create,edit,pool,stage,png,poster});
   if(process.argv.includes('--bulk')){
     const n=1200;
     const src=await create('Bulk A'),dst=await create('Bulk B');

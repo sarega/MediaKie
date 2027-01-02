@@ -26,17 +26,20 @@ export function RevealInFinder({
   projectId,
   className,
   compact,
+  onChoose,
 }: {
   url: string;
   projectId: string;
   className?: string;
   compact?: boolean;
+  onChoose?: () => void;
 }) {
   const localPath = normalizeLocalLibraryUrl(url);
   if (!localPath) return null;
   const label = /Win/.test(navigator.platform) ? ui('Show in Explorer') : ui('Reveal in Finder');
   const reveal = async (event: React.MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
+    onChoose?.();
     try {
       const apiUrl = new URL('/api/reveal-file', window.location.href).toString();
       const response = await fetch(apiUrl, {
@@ -55,6 +58,7 @@ export function RevealInFinder({
   return (
     <button
       type="button"
+      role={onChoose?'menuitem':undefined}
       className={className}
       data-tip={compact ? '' : undefined}
       aria-label={label}

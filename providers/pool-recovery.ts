@@ -8,7 +8,7 @@ import {binIndex,binNameKey,validateBins} from '../src/models/mediaBins';
 import {sharedId,verifySame,type createSharedLibrary} from './shared-library';
 import {linkMedia,withoutMembers,UsageCheckIncomplete,type projectAssets} from './project-assets';
 import {poolError,type PoolStore} from './media-pool';
-import {mapFiles} from './pool-io';
+import {mapFiles,missingLeaf} from './pool-io';
 
 type Project={id:string;name:string};
 type State={version:string;entries:RecoveryEntry[]};
@@ -140,16 +140,22 @@ export function installPoolRecovery(app:Express,d:RecoveryDeps){
   app.post('/api/projects/:projectId/pool/trash',d.route(async(req,res,id)=>{
     const {revision,scope,assetIds}=req.body??{};
     const ids=selection(assetIds);
+    const missingOnly=req.body?.confirmMissing===true;
+    if(missingOnly&&assetIds.length!==1)throw poolError('Invalid library operation.');
     if(scope==='project'){
-      const result=await manager.transfer(id,{assetIds:[...ids],revision,action:'remove',recovery:'trash'});
+      const result=await manager.transfer(id,{assetIds:[...ids],revision,action:'remove',recovery:'trash'},missingOnly);
       res.json({removed:result.removed,revision:result.revision});return;
     }
     if(scope!=='shared'||[...ids].some(k=>!validMaster(k)))throw poolError('Invalid library operation.');
     res.json(await manager.allLocked(async projects=>{
       await catalog(id,revision);
       await d.assertSharedUnused(ids,await d.inputReferences(),projects);
+      if(missingOnly)return shared.forgetMissing(assetIds[0]);
       const state=await recovery.read();
       const entries=await mapFiles([...ids],async(key):Promise<RecoveryEntry>=>{
+        const item=await shared.read(key);
+        if(item?.keep)throw conflict('Protected');
+        if(assetIds.length===1&&item&&await shared.missing(item))throw poolError('Missing media',410);
         const {master}=await masterFor(key);
         return {id:randomUUID(),masterId:key,mode:'trash',removedAt:new Date().toISOString(),
           sourceId:'',sourceName:'',asset:master,path:[],collections:[],sequences:[]};
@@ -219,7 +225,9 @@ export function installPoolRecovery(app:Express,d:RecoveryDeps){
           if(recoverLog){
             const source=d.resolveFile(old.url,target);
             if(!source)throw conflict('Media unavailable');
-            await verifySame(file,source);
+            if(path.dirname(source)===d.libraryDir(target)&&await missingLeaf(source)){
+              await linkMedia(file,source);created.push(source);
+            }else await verifySame(file,source);
             url=old.url;
             next.detachedOutputs=next.detachedOutputs?.filter(x=>x.logId!==old.generationLogId||x.url!==old.url);
           }else{

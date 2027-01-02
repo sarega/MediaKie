@@ -744,7 +744,21 @@ async function startServer() {
     }
 
     try {
-      const fileStats = await fs.stat(filePath);
+      const fileStats = await fs.lstat(filePath).catch(error=>{
+        if(error.code==='ENOENT')return null;
+        throw error;
+      });
+      if (!fileStats) {
+        // A cached thumbnail can remain after a file has moved. Open only
+        // the original managed folder, never a caller-supplied directory.
+        const folder=path.dirname(filePath);
+        if ((folder!==getProjectLibraryDir(projectId)&&folder!==path.join(dataDir,'shared-library','media'))||
+            !(await fs.lstat(folder)).isDirectory()) {
+          return res.status(404).json({error:'Saved local media file was not found.'});
+        }
+        await execFileAsync(process.platform==='win32'?'explorer.exe':'open',[folder]);
+        return res.json({ok:true,folder:true});
+      }
       if (!fileStats.isFile()) {
         return res.status(400).json({ error: 'Only saved local media files can be revealed in Finder.' });
       }

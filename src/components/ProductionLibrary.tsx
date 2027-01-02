@@ -1,7 +1,7 @@
 import {PoolLinks} from './pool/PoolLinks';
 import {PoolRecovery} from './pool/PoolRecovery';
 import {PoolRemovalReview,type RemovalPlan} from './pool/PoolRemovalReview';
-import {checkPoolDrafts,moveToTrash,purgePool} from '../lib/poolRecovery';
+import {checkPoolDrafts,moveToTrash,purgePool,trashNotice} from '../lib/poolRecovery';
 import {resolveMediaInstruction,type AgentSearch} from '../lib/mediaPoolAgent';
 import {applyMediaFilter} from '../models/mediaPoolAgent';
 import {putPoolClipboard,usePoolClipboard,type PlanSeed} from '../lib/mediaPoolExchange';
@@ -278,19 +278,20 @@ export function ProductionLibrary({
     if (ok) setDetail(null);
   };
 
-  const discard=async(ids:string[],permanent=false,reviewed=false)=>{
+  const discard=async(ids:string[],permanent=false,from:'toolbar'|'review'|'context'='toolbar')=>{
     if(!data||busy||!ids.length||operation.current)return;
-    if(ids.length>1&&!reviewed){reviewRemoval(ids,permanent?'purge':'trash');return;}
+    if(ids.length>1&&from==='toolbar'){reviewRemoval(ids,permanent?'purge':'trash');return;}
     const idSet=new Set(ids);
     const items=data.assets.filter(a=>idSet.has(a.id));
     if(items.length!==idSet.size)return;
     operation.current=true;setBusy(true);setError('');setStatus('');setDetail(null);
     try{
       const result=permanent?await purgePool(base,'project',items,data.revision):
-        await moveToTrash(base,'project',items,data.revision,reviewed);
+        await moveToTrash(base,'project',items,data.revision,from!=='toolbar');
       if(!result)return;
-      setStatus(permanent?result:ui('Moved {0} items to Trash.',items.length));
-      setSelected([]);notifyLibraryChanged(projectId);await load();
+      setStatus(permanent?result:trashNotice(result,items.length));
+      setSelected(prev=>from==='context'?prev.filter(id=>!idSet.has(id)):[]);
+      notifyLibraryChanged(projectId);await load();
     }catch(e:any){setError(ui(e.message));}
     finally{operation.current=false;setBusy(false);}
   };
@@ -550,7 +551,7 @@ export function ProductionLibrary({
           setRemoval(undefined);
           if(removal.revision!==data.revision){setError(ui('Selection has changed. Refresh the library.'));return;}
           if(removal.action==='remove')void remove(ids,true);
-          else void discard(ids,removal.action==='purge',true);
+          else void discard(ids,removal.action==='purge','review');
         }}/>}
       {manageIds && <ProjectAssetManager
         projectId={projectId}
@@ -771,6 +772,7 @@ export function ProductionLibrary({
             </div>
           ) : (
             <PoolSurface setView={setView} scope={projectId} items={matches} groups={groupNames} sortKey={sortKey} view={view} selected={selectedIds}
+              projectId={projectId} deleteAsset={asset=>void discard([asset.id],false,'context')}
               setSelected={setSelected} busy={busy} active={!detail&&!manageIds&&!review&&!exportPlan&&!recovery&&!links&&!removal} open={open}
               shortcuts={shortcut} onDrag={ids=>{dragged.current=ids;}} onReorder={view.primary==='order'&&!view.desc&&!view.group?placeBefore:undefined}
               location={a=>tree.label(a.binId??'')||rootLabel()} usage={a=>usage.entries.get(a.id)?.usage}

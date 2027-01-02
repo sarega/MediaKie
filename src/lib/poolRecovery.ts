@@ -24,8 +24,19 @@ export async function moveToTrash(base:string,scope:'project'|'shared',assets:Pr
     ui('These unassigned files will be hidden from All projects. You can restore them from Trash.');
   if(!reviewed&&!await workspaceDialog(ui('Move {0} items to Trash?',assets.length),names(assets)+' — '+message,'Move to Trash'))return;
   checkPoolDrafts();
-  return poolPost(base,'trash',{scope,assetIds:assets.map(a=>a.id),revision});
+  const body={scope,assetIds:assets.map(a=>a.id),revision};
+  try{return await poolPost(base,'trash',body);}
+  catch(error:any){
+    // No recoverable file. This is the only irreversible case in the
+    // context menu, and the server checks the location again on confirmation.
+    if(error.status!==410||assets.length!==1)throw error;
+    if(!await workspaceDialog('Missing media',ui('“{0}” has no recoverable file. Remove only this entry? This skips Trash.',assets[0].name),'Delete'))return;
+    checkPoolDrafts();
+    return {...await poolPost(base,'trash',{...body,confirmMissing:true}),missingOnly:true};
+  }
 }
+export const trashNotice=(result:{missingOnly?:boolean},count:number)=>result.missingOnly
+  ?ui('Missing entry removed. No media files were deleted.'):ui('Moved {0} items to Trash.',count);
 export async function purgePool(base:string,scope:PurgeScope,assets:ProductionAsset[],revision:number,version?:string){
   if(!assets.length)return;
   checkPoolDrafts();

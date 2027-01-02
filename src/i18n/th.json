@@ -7311,5 +7311,7 @@
   "Project not found.": "ไม่พบโปรเจกต์",
   "The proposal is no longer current. Review it again.": "ข้อเสนอไม่เป็นปัจจุบันแล้ว โปรดตรวจสอบอีกครั้ง",
   "Bloodshot is shutting down.": "Bloodshot กำลังปิดการทำงาน",
-  "{0} × {1} · {2} fps · {3} s": "{0} × {1} · {2} fps · {3} วิ"
+  "{0} × {1} · {2} fps · {3} s": "{0} × {1} · {2} fps · {3} วิ",
+  "“{0}” has no recoverable file. Remove only this entry? This skips Trash.": "ไม่พบไฟล์ที่กู้คืนได้ของ “{0}” ลบเฉพาะรายการนี้ออกจากคลังไหม? การลบนี้จะข้ามถังขยะ",
+  "Missing entry removed. No media files were deleted.": "ลบรายการที่หายออกจากคลังแล้ว โดยไม่ได้ลบไฟล์สื่อ"
 }

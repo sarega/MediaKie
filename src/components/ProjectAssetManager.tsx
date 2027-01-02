@@ -5,6 +5,7 @@ import {ArrowRight,ArrowLeft,Copy,FolderInput,RefreshCw,X} from 'lucide-react';
 import {ui,uiDate} from '../i18n';
 import {workspaceDialog} from '../ui/workspaceDialog';
 import {notifyLibraryChanged,useLibraryRevision} from '../lib/libraryEvents';
+import {moveToTrash,trashNotice} from '../lib/poolRecovery';
 import {
   assetsBase,closeTransfer,compareMembers,memberUsage,missingMedia,openTransfers,pendingMembers,putPoolClipboard,
   runTransfer,usePoolClipboard,type ExchangeAction,type ExchangePlan,type ManagerCatalog,type Member,
@@ -187,6 +188,19 @@ export function ProjectAssetManager({projectId,currentProjectId=projectId,initia
       onChanged?.();refreshReceipts();closeReview();setBusy(false);
     }
   };
+  const trashItem=async(side:Side,item:Member)=>{
+    const project=projects.find(p=>p.id===side.id);
+    if(!project||!enabled||busy)return;
+    setBusy(true);setError('');setNotice('');
+    try{
+      const result=await moveToTrash('/api/projects/'+encodeURIComponent(side.id),'project',[item],project.revision,true);
+      if(!result)return;
+      setNotice(trashNotice(result,1));
+      notifyLibraryChanged(side.id);
+      onChanged?.();
+    }catch(e){setError(message(e));}
+    finally{setBusy(false);}
+  };
   const restoreLink=async(side:Side,item:Member)=>{
     const project=projects.find(p=>p.id===side.id);
     if(!project||busy||!await workspaceDialog(ui('Restore shared link'),ui('Show “{0}” in All projects again using the existing local file?',item.name),'Restore shared link'))return;
@@ -210,6 +224,7 @@ export function ProjectAssetManager({projectId,currentProjectId=projectId,initia
     projects={projects} current={currentProjectId} loading={loading} focus={()=>focus(p===left)} compare={p===left?compareLeft:compareRight}
     change={id=>{setError('');setNotice('');setLoading(true);p.reset();if(p===left)setLeftId(id);else setRightId(id);}}
     open={item=>setPreview({side:p,item,items:p.matches})}
+    deleteAsset={item=>void trashItem(p,item)}
     drag={ids=>{drag.current=ids.length?{ids,side:p.id}:null;}}
     drop={()=>{
       if(drag.current?.side!==other.id)return;

@@ -30,6 +30,46 @@
     const start=now();action();await wait(until,label);await frame();
     return Math.round(now()-start);
   };
+  const contextActions=async()=>{
+    const menu=()=>query('[data-testid="asset-context-menu"]');
+    const openMenu=async i=>{
+      card(i).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:innerWidth-1,clientY:innerHeight-1}));
+      await wait(menu,'asset context menu');
+      const items=menu().querySelectorAll('[role=menuitem]');
+      const rect=menu().getBoundingClientRect();
+      if(rect.right>innerWidth||rect.bottom>innerHeight||items.length!==2||
+        items[0].textContent!=='Reveal in Finder'||items[1].textContent!=='Delete')throw Error('Wrong contextual actions');
+      return items;
+    };
+    const originalFetch=window.fetch;
+    let reveal;
+    // Exercise the packaged UI without opening an actual Finder window.
+    window.fetch=async(input,options)=>{
+      if(String(input).endsWith('/api/reveal-file')){
+        reveal=JSON.parse(options.body);
+        return new Response('{}');
+      }
+      return originalFetch(input,options);
+    };
+    try{
+      (await openMenu(2))[0].click();
+      await wait(()=>!menu()&&reveal,'Finder request');
+      if(reveal.projectId!=='default'||reveal.url!=='/library/clip2.wav')throw Error('Wrong Finder item');
+    }finally{window.fetch=originalFetch;}
+    (await openMenu(2))[1].click();
+    await wait(()=>matches(999)&&!card(2)&&card(0),'trash only clicked item');
+    button('Trash').click();
+    const row=()=>query('[data-pool-surface="recovery"] [data-pool-item]');
+    await wait(row,'trash entry');
+    if(!row().textContent.includes('Take 2.wav'))throw Error('Wrong entry in Trash');
+    row().dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1}));
+    await wait(()=>button('Restore original location'),'restore clicked asset');
+    button('Restore original location').click();
+    await wait(()=>!row()&&matches(1000),'restore updated the library');
+    query('dialog[open] button[aria-label="Close"]').click();
+    await wait(()=>card(2)&&!query('dialog[open]'),'close Trash');
+    return 'Reveal, single delete and original restore';
+  };
   // Use the packaged service for setup. Exercise the actual review and
   // confirmation controls for the second transfer, including offscreen rows.
   const exchange=async()=>{
@@ -73,6 +113,7 @@
     stats.mounted=count();
     if(!count()||count()>160)throw Error('Not virtualized');
     report('STEP open '+stats.open);
+    if(n===1000)stats.context=await contextActions();
     select(0);
     await wait(()=>selected(1),'pick');
     stats.scroll=await measure(()=>surface().scrollTop=surface().scrollHeight,()=>card(n-1),'scroll');

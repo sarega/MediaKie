@@ -6,6 +6,8 @@ import {usageFields,type Usage,type PoolView} from '../../models/mediaPoolView';
 import {MediaThumbnail} from '../MediaThumbnail';
 import {ListCells,ListHeader,usePoolColumns,type SortView} from './PoolList';
 import {poolButton,poolDrag} from './PoolBins';
+import {normalizeLocalLibraryUrl} from '../RevealInFinder';
+import {AssetContextMenu,type AssetMenuTarget} from './AssetContextMenu';
 
 type Box={x:number;y:number;w:number;h:number};
 type Row={y:number;start:number;end:number;header?:string};
@@ -15,6 +17,7 @@ type Props<T extends ProductionAsset>={
   busy:boolean;open:(a:T)=>void;canChoose?:(a:T)=>boolean;location?:(a:T)=>string;usage?:(a:T)=>Usage|undefined;
   onDrag?:(ids:string[])=>void;onReorder?:(before:string)=>void;toggleOnClick?:boolean;
   shortcuts?:(key:string,ids:string[])=>void;active?:boolean;onFocus?:()=>void;
+  projectId?:string;deleteAsset?:(a:T)=>void;
   prefix?:string;badge?:(a:T)=>string;render?:(a:T)=>React.ReactNode;scope:string;sortKey:string;compact?:boolean;
 };
 const gap=10;
@@ -24,8 +27,19 @@ const enabled=()=>true;
 // Coordinates are measured in the complete scrollable grid, including unmounted
 // cards. Range, marquee, arrow navigation and Select All share the same order.
 export function PoolSurface<T extends ProductionAsset>({items,view,setView,groups,selected,setSelected,busy,open,canChoose=enabled,location,usage,
-    onDrag,onReorder,shortcuts,active=true,onFocus,render,scope,sortKey,compact=false,prefix,badge,toggleOnClick=false}:Props<T>){
+    onDrag,onReorder,shortcuts,active=true,onFocus,render,scope,sortKey,compact=false,prefix,badge,toggleOnClick=false,projectId,deleteAsset}:Props<T>){
   const root=useRef<HTMLDivElement>(null);
+  const [menu,setMenu]=useState<AssetMenuTarget>();
+  const closeMenu=React.useCallback(()=>setMenu(undefined),[]);
+  const target=menu&&items.find(a=>a.id===menu.id&&a.url===menu.url);
+  useEffect(()=>{if(menu&&!target)closeMenu();},[menu,target,closeMenu]);
+  const showMenu=(a:T,anchor:HTMLElement,e:React.MouseEvent|KeyboardEvent)=>{
+    if(!projectId||(!deleteAsset&&!normalizeLocalLibraryUrl(a.url)))return;
+    e.preventDefault();e.stopPropagation();
+    const box=anchor.getBoundingClientRect();
+    const pointer='clientX' in e&&(e.clientX||e.clientY);
+    setMenu({id:a.id,url:a.url,anchor,x:pointer?e.clientX:box.left+12,y:pointer?e.clientY:box.top+12});
+  };
   const anchor=useRef('');
   const cursor=useRef('');
   const [closed,collapse]=useState(new Set<string>());
@@ -115,6 +129,12 @@ export function PoolSurface<T extends ProductionAsset>({items,view,setView,group
       if(k==='escape'&&selected.size){e.preventDefault();setSelected([]);anchor.current='';return;}
       if(!el.contains(target)||target.closest?.('button,a'))return;
       const current=items.findIndex(a=>a.id===(cursor.current||[...selected][0]));
+      if(k==='contextmenu'||(k==='f10'&&e.shiftKey)){
+        const a=items[current];
+        const row=a&&el.querySelector<HTMLElement>('[data-pool-item="'+CSS.escape(a.id)+'"]');
+        if(row)showMenu(a,row,e);
+        return;
+      }
       if(k===' '||k==='enter'){
         if(current>=0){e.preventDefault();open(items[current]);}
         return;
@@ -185,6 +205,7 @@ export function PoolSurface<T extends ProductionAsset>({items,view,setView,group
 
         const preview=()=>open(a);
         return <div key={a.id} data-pool-item={a.id} className="min-h-0 min-w-0 [&>article]:h-full [&_img]:pointer-events-none"
+          onContextMenu={e=>showMenu(a,e.currentTarget,e)}
           draggable={!busy&&allowed&&!!onDrag}
           onDragStart={e=>{
             if(!onDrag||busy||!allowed){e.preventDefault();return;}
@@ -228,6 +249,8 @@ export function PoolSurface<T extends ProductionAsset>({items,view,setView,group
     </div>;
   };
   return <div className="min-w-0 space-y-1">
+    {menu&&target&&projectId&&<AssetContextMenu target={menu} name={target.name} projectId={projectId} close={closeMenu}
+      disabled={busy} remove={deleteAsset&&(()=>deleteAsset(target))}/>}
     {list&&<ListHeader layout={layout} view={view} setView={setView} badge={!!badge} busy={busy}/>}
     <div ref={root} data-pool-surface={scope} role="group" tabIndex={0} aria-label={ui('Media selection')}
       onFocusCapture={onFocus} onPointerDownCapture={onFocus}

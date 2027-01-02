@@ -1,4 +1,4 @@
-import {mapFiles} from './pool-io';
+import {mapFiles,missingLeaf} from './pool-io';
 import {portableAssetFields} from '../src/models/mediaBins';
 import {sortAssets} from '../src/models/librarySort';
 import {constants,createReadStream} from 'node:fs';
@@ -55,6 +55,14 @@ export function createSharedLibrary(dir:string,resolve:(url:string,projectId:str
     if(!asset.available||!asset.url.startsWith('/shared-library/'))return null;
     const name=asset.url.slice('/shared-library/'.length);
     return name.startsWith(asset.id+'.')&&name===path.basename(name)?path.join(mediaDir,name):null;
+  };
+  const missing=async(asset:SharedAsset)=>{
+    const file=localPath(asset);
+    if(file)return missingLeaf(file);
+    // A local output may have vanished before the first shared link was
+    // created. An unsaved remote URL is never a missing library file.
+    if(asset.available||!/^\/(?:projects\/[\w-]+\/)?library\/[^/?#]+$/.test(asset.url))return false;
+    return missingLeaf(resolve(asset.url,asset.originProjectId));
   };
   // Return true only if this call created the media path. Recovery must never
   // unlink pre-existing media, even when writing the new index fails.
@@ -156,7 +164,7 @@ export function createSharedLibrary(dir:string,resolve:(url:string,projectId:str
   });
   // Keep all affected master locks until the project catalog and its history
   // have committed. Renames are reversible if any file or write fails.
-  const removeWithProject=async(ids:string[],files:string[],commit:()=>Promise<void>)=>{
+  const removeWithProject=async(ids:string[],files:string[],commit:()=>Promise<void>,missingOnly=false)=>{
     const ordered=[...new Set(ids)].sort();
     const staged=new Map<string,string>();
     const markers:string[]=[];
@@ -174,15 +182,19 @@ export function createSharedLibrary(dir:string,resolve:(url:string,projectId:str
       try {
         for(const id of ordered){
           const master=await read(id);
+          if(missingOnly&&(!master||master.id!==id||master.keep||!await missing(master)))
+            throw conflict('Selection has changed. Refresh the library.');
           if(!master)continue;
           const marker=fileFor(id)+'.removed';
           await fs.writeFile(marker,'removed',{flag:'wx'});
           markers.push(marker);
           const file=localPath(master);
-          if(file)await stage(file);
+          // Never touch the media path on a metadata-only confirmation,
+          // even if the user put a file back since the first click.
+          if(file&&!missingOnly)await stage(file);
           await stage(fileFor(id));
         }
-        for(const file of files)await stage(file);
+        if(!missingOnly)for(const file of files)await stage(file);
         await commit();
       }catch(error){
         for(const [file,temp] of [...staged].reverse())await fs.rename(temp,file);
@@ -195,6 +207,7 @@ export function createSharedLibrary(dir:string,resolve:(url:string,projectId:str
     return run(0);
   };
   const remove=async(id:string)=>(await removeWithProject([id],[],async()=>{})).removed>0;
+  const forgetMissing=(id:string)=>removeWithProject([id],[],async()=>{},true);
   const purge=async(id:string):Promise<{removed:boolean;freedBytes:number}>=>lock(id,async()=>{
     const asset=await read(id);
     if(!asset)return {removed:false,freedBytes:0};
@@ -221,5 +234,5 @@ export function createSharedLibrary(dir:string,resolve:(url:string,projectId:str
     await fs.unlink(full).catch((e:any)=>{if(e.code!=='ENOENT')throw e;});
     return stat.nlink===1?stat.size:0;
   };
-  return {sync,restore,list,read,localPath,link,mediaDir,update,remove,removeWithProject,purge,listMediaFiles,purgeOrphanFile};
+  return {sync,restore,list,read,localPath,link,mediaDir,update,remove,removeWithProject,missing,forgetMissing,purge,listMediaFiles,purgeOrphanFile};
 }

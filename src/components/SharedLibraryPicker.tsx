@@ -1,4 +1,4 @@
-import {checkPoolDrafts,moveToTrash,purgePool} from '../lib/poolRecovery';
+import {checkPoolDrafts,moveToTrash,purgePool,trashNotice} from '../lib/poolRecovery';
 import {isMediaDrop,readMediaDrop,pickedMedia,mediaAccept,type PoolInput} from '../lib/mediaPoolImport';
 import {importPoolFiles,usePoolImport} from '../lib/mediaPoolQueue';
 import {PoolImportReview,PoolJob} from './pool/PoolImport';
@@ -255,7 +255,7 @@ export function SharedLibraryPicker({
     }
   };
 
-  const removeMasters=async(ids:string[],permanent=false)=>{
+  const removeMasters=async(ids:string[],permanent=false,quick=false)=>{
     if(!data||data.usageIncomplete||!ids.length||busy)return;
     const keys=new Set(ids);
     const masters=data.assets.filter(a=>keys.has(a.id));
@@ -269,10 +269,10 @@ export function SharedLibraryPicker({
     setBusy(true);setError('');setStatus('');
     try{
       const revision=(await request(base+'/production')).revision;
-      const result=permanent?await purgePool(base,'shared',masters,revision):await moveToTrash(base,'shared',masters,revision);
+      const result=permanent?await purgePool(base,'shared',masters,revision):await moveToTrash(base,'shared',masters,revision,quick);
       if(!result)return;
       clearMasters(keys);
-      setStatus(permanent?result:ui('Moved {0} items to Trash.',ids.length));
+      setStatus(permanent?result:trashNotice(result,ids.length));
       notifyLibraryChanged(projectId);
     }catch(e:any){setError(ui(e.message));}finally{setBusy(false);}
   };
@@ -771,6 +771,7 @@ export function SharedLibraryPicker({
       ) : (
         <div className={inspecting?'grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(0,1fr)_262px]':'min-w-0'}>
         <PoolSurface<SharedRow> setView={setView} scope="shared" items={matches} groups={groupNames} sortKey={JSON.stringify([query,origin,kind,role,visibility.showing,view])} view={view}
+          projectId={projectId} deleteAsset={row=>void removeMasters([masterOf(row).id],false,true)}
           selected={selectedIds} setSelected={setSelected} busy={busy} open={row=>open(masterOf(row))} active={!detail&&!cleanupOpen&&!folderReview}
           canChoose={a=>a.available} location={a=>String(byId.get(a.id)?.values.path||byId.get(a.id)?.projects?.join(' · ')||'')}
           usage={a=>byId.get(a.id)?.usage} render={row=>{

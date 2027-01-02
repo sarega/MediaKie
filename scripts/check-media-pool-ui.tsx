@@ -412,6 +412,85 @@ async function finderReview(){
     clearPoolImport('p');
   }finally{globalThis.fetch=real;}
 }
+async function contextMenu(){
+  const saved=globalThis.fetch;
+  const moves:any[]=[],reveals:any[]=[];
+  const entries=[0,1,2,3].map(i=>({...media(i),binId:undefined,kind:'image' as const,url:'/projects/menu/library/file'+i+'.png'}));
+  const sharedUrl='/shared-library/shared_'+'a'.repeat(64)+'.png';
+  let inShared=true;
+  globalThis.fetch=async(input,init)=>{
+    const path=String(input);
+    if(path.endsWith('/production'))return Response.json({schemaVersion:1,revision:1,assets:entries,studio:emptyStudio()});
+    if(path.endsWith('/manager'))return Response.json({projects:[{id:'menu',name:'Menu',revision:1},{id:'q',name:'B',revision:1}],
+      assets:entries.map(a=>({...a,globalAssetId:'master-'+a.id,projectIds:['menu'],usedBy:[]}))});
+    if(path.endsWith('/api/reveal-file')){
+      reveals.push(JSON.parse(String(init?.body)));
+      return Response.json({ok:true});
+    }
+    if(path.endsWith('/api/shared-library'))return Response.json({projects:[],memberships:{},assets:inShared?
+      [{...media(9),url:sharedUrl,originProjectId:'other',originAssetId:'original',available:false}]:[]});
+    if(path.endsWith('/pool/trash')){
+      const req=JSON.parse(String(init?.body));moves.push(req);
+      if(req.assetIds[0]==='clip1'&&!req.confirmMissing)return Response.json({error:'Missing media'},{status:410});
+      if(req.scope==='shared')inShared=false;
+      else entries.splice(entries.findIndex(a=>a.id===req.assetIds[0]),1);
+      return Response.json({removed:1});
+    }
+    return saved(input,init);
+  };
+  const menu=()=>document.querySelector<HTMLElement>('[data-testid="asset-context-menu"]');
+  const options=()=>menu()?.querySelectorAll<HTMLButtonElement>('[role=menuitem]');
+  const rightClick=async(el:Element)=>{
+    const event=new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:innerWidth-1,clientY:innerHeight-1});
+    el.dispatchEvent(event);
+    await wait(()=>menu()&&options()?.length===2,'two contextual actions');
+    const box=menu()!.getBoundingClientRect();
+    check(event.defaultPrevented&&box.right<=innerWidth&&box.bottom<=innerHeight,'menu overflow or default menu');
+    check(options()![0].textContent===(/Win/.test(navigator.platform)?'Show in Explorer':'Reveal in Finder')&&options()![1].textContent==='Delete','unexpected actions');
+  };
+  const confirm=async(yes:boolean)=>{
+    const buttons=()=>document.querySelectorAll<HTMLButtonElement>('body > dialog[open] form button');
+    await wait(()=>buttons().length===2,'confirm missing entry');
+    buttons()[yes?1:0].click();
+    await wait(()=>!buttons().length,'close missing confirmation');
+    await delay();
+  };
+  try{
+    root.render(<AgentContext.Provider value={bridge as any}><ProductionLibrary projectId="menu" logs={[]} onUse={()=>{}} onHistoryChanged={()=>{}}/></AgentContext.Provider>);
+    await wait(()=>item(0)&&item(3),'context fixture');
+    pick(0);await delay();pick(3,{metaKey:true});await wait(()=>selected(2),'multi-selection');
+    await rightClick(item(1)!.querySelector('button')!);
+    check(selected(2),'context menu changed selection');
+    options()![0].click();await wait(()=>!menu(),'close after reveal');
+    check(reveals[0]?.url===entries[1].url&&reveals[0].projectId==='menu'&&!moves.length,'wrong reveal target');
+    await press('List');await delay();
+    await rightClick(item(1)!.querySelector('[data-pool-name]')!);
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    await wait(()=>!menu()&&selected(2),'Escape changed the selection');
+    await rightClick(item(2)!);
+    options()![1].click();
+    await wait(()=>!item(2)&&selected(2),'delete only the clicked asset without a bulk review');
+    check(moves.length===1&&moves[0].scope==='project'&&moves[0].assetIds.join()==='clip2','bulk deletion leaked into single-row action');
+    await press('Grid');change('Thumbnail size','124');await delay();
+    await rightClick(item(1)!);options()![1].click();await confirm(false);
+    check(!!item(1)&&!moves.at(-1).confirmMissing,'cancel deleted a missing entry');
+    await rightClick(item(1)!);options()![1].click();await confirm(true);
+    await wait(()=>!item(1)&&moves.at(-1).confirmMissing,'missing row persisted');
+    await press('Manage assets (2)');
+    await wait(()=>manager('item-clip0'),'manager context');
+    await rightClick(manager('item-clip0')!);
+    check(!!menu()!.closest('dialog[open]'),'menu is behind modal');
+    options()![0].click();await wait(()=>!menu()&&manager('close'),'manager reveal');
+    check(reveals.at(-1).projectId==='menu'&&reveals.at(-1).url===entries[0].url,'wrong manager project');
+    manager('close')!.click();await wait(()=>!manager('close'),'close manager context');
+    await press('All projects');await wait(()=>item(9),'missing shared row');
+    await rightClick(item(9)!);options()![0].click();await wait(()=>!menu(),'reveal shared');
+    check(reveals.at(-1).url===sharedUrl,'wrong master URL');
+    await rightClick(item(9)!);options()![1].click();await wait(()=>!item(9),'remove shared record');
+    check(moves.at(-1).scope==='shared'&&moves.at(-1).assetIds.join()==='clip9','wrong master selection');
+    results.push({contextMenu:'grid, list, manager, shared, cancel, missing',finder:reveals.length});
+  }finally{globalThis.fetch=saved;}
+}
 async function main(){
   await partialImport();
   await folder();await chooseBeforeImport();await run(1000);await run(10000);await removalReview();await agentReview();await finderReview();await linkedReview();
@@ -430,6 +509,7 @@ async function main(){
   await press('Select visible');await wait(()=>button('Add to project (1200)'),'multiple memberships created duplicate attach IDs');await press('Add to project (1200)');
   await wait(()=>batches.length===3,'shared attachment batches');
   check(batches.join(',')==='500,500,200','truncated attachments');
+  await contextMenu();
   root.unmount();document.body.innerText='POOL_UI_PASS '+JSON.stringify(results);
 }
 main().catch(e=>{document.body.innerText='POOL_UI_FAIL '+e+' '+e?.stack;});
