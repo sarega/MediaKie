@@ -333,7 +333,12 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       if (!id) throw new LibraryError('Invalid project id');
       await fs.access(path.join(d.projectDir(id), 'project.json')).catch(() => {throw new LibraryError('Project not found', 404);});
       await handler(req, res, id);
-    } catch (error: any) {res.status(error.status || 500).json({error: error.status ? error.message : 'Unable to update production library. Original metadata retained.'});}
+    } catch (error: any) {
+      res.status(error.status || 500).json({
+        error: error.status ? error.message : 'Unable to update production library. Original metadata retained.',
+        ...(error.status===410&&{missingAssetIds:error.missingAssetIds}),
+      });
+    }
   };
   const poolStore={...d,route,read,reconcile,write,assertRevision,metadata,describe,validMedia:validPoolMedia,formats:poolFormats};
   installPoolImport(app,poolStore);

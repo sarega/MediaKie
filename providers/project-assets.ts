@@ -1,7 +1,7 @@
 import {savedMotionAssets} from '../src/models/motionDocument';
 import {stageAssets} from '../src/models/stageSpec';
 import type {createRecoveryStore} from './pool-recovery';
-import {mapFiles,missingLeaf} from './pool-io';
+import {checkMissingSelection,mapFiles,missingLeaf} from './pool-io';
 import {getSequenceById} from '../src/models/storyHierarchy';
 import {binIndex,portableAssetFields} from '../src/models/mediaBins';
 import fs from 'node:fs/promises';
@@ -258,11 +258,11 @@ export function projectAssets(d:Store){
     });
   }
 
-  async function transfer(id:string,body:any,missingOnly=false){
+  async function transfer(id:string,body:any,confirmedMissing?:ReadonlySet<string>){
     const {action,assetIds,revision,targetProjectId:target,targetRevision}=body||{};
     const copy=action==='copy', remove=action==='remove';
-    const singleTrash=remove&&body.recovery==='trash'&&assetIds?.length===1;
-    if(missingOnly&&!singleTrash)throw bad('Invalid library operation.');
+    const trash=remove&&body.recovery==='trash';
+    if(confirmedMissing&&!trash)throw bad('Invalid library operation.');
     if(!['copy','move','remove'].includes(action)||!Array.isArray(assetIds)||!assetIds.length||
       (assetIds.length>500&&!(remove&&['trash','removed'].includes(body?.recovery)))||assetIds.some(key=>typeof key!=='string'||!key)||!Number.isSafeInteger(revision))
       throw bad('Select 1–500 project assets and a valid action');
@@ -298,6 +298,7 @@ export function projectAssets(d:Store){
       const created:string[]=[];
       const generated:NonNullable<Catalog['detachedOutputs']>=[];
       const release=new Set<string>();
+      const missing=new Set<string>();
       const keep=new Set(source.assets.filter(a=>!ids.has(a.id)).map(a=>d.resolveFile(a.url,id)));
       const next=withoutMembers(source,chosen);
       let destinationSaved=false;
@@ -308,15 +309,14 @@ export function projectAssets(d:Store){
           const media=master&&d.shared.localPath(master);
           const original=d.resolveFile(item.url,id);
           if(!original)throw conflict('Media unavailable');
-          const lost=singleTrash&&path.dirname(original)===d.libraryDir(id)&&
+          const lost=trash&&path.dirname(original)===d.libraryDir(id)&&
             /^\/(?:projects\/[\w-]+\/)?library\/[^/?#]+$/.test(item.url)&&await missingLeaf(original);
-          if(missingOnly){
-            if(!lost||master&&!await d.shared.missing(master))throw conflict('Selection has changed. Refresh the library.');
+          if(lost&&(!master||await d.shared.missing(master))){
+            missing.add(item.id);
           }else if(lost){
-            if(!master||await d.shared.missing(master))throw Object.assign(Error('Missing media'),{status:410});
             // Trash can still restore a lost local link from its own master.
             const stat=media&&await fs.lstat(media).catch(()=>null);
-            if(!media||!stat||!stat.isFile()||master.id!==globalId||master.kind!==item.kind||
+            if(!master||!media||!stat||!stat.isFile()||master.id!==globalId||master.kind!==item.kind||
               [item.metadata.bytes,master.metadata.bytes].some(n=>n!=null&&n!==stat.size)||
               item.contentDigest&&await digest(media)!==item.contentDigest)throw conflict('Media unavailable');
           }else{
@@ -349,6 +349,7 @@ export function projectAssets(d:Store){
             keep.add(original);
           }else if(!lost&&path.dirname(original)===d.libraryDir(id))release.add(original);
         }
+        if(trash)checkMissingSelection([...missing],confirmedMissing);
         if(generated.length)next.detachedOutputs=[...(source.detachedOutputs||[]),...generated];
         // Publish destination first. A process exit between the two atomic
         // renames can leave both memberships, never neither. Retry is safe.
@@ -358,8 +359,9 @@ export function projectAssets(d:Store){
         }
         // A move to an existing master keeps the target's metadata. Hold the
         // old project-specific names, tags, bins and take labels for restore.
-        if(!missingOnly&&((remove&&['trash','removed'].includes(body.recovery))||(action==='move'&&body.recovery==='removed'))){
-          await d.recovery.retain(projects.find(p=>p.id===id)!,source,chosen,body.recovery,()=>d.writeCatalog(id,next));
+        const recoverable=missing.size?chosen.filter(a=>!missing.has(a.id)):chosen;
+        if(recoverable.length&&(trash||!copy&&body.recovery==='removed')){
+          await d.recovery.retain(projects.find(p=>p.id===id)!,source,recoverable,body.recovery,()=>d.writeCatalog(id,next));
         }else if(!copy)await d.writeCatalog(id,next);
       }catch(error){
         if(destinationSaved)await d.writeCatalog(target,dest!);
@@ -370,7 +372,7 @@ export function projectAssets(d:Store){
       // The master remains available even when the last member is removed.
       const cleanup=copy?[]:await Promise.allSettled([...release].filter(f=>!keep.has(f)).map(f=>fs.unlink(f)));
       return {revision:copy?source.revision:next.revision,targetRevision:dest?dest.revision+Number(destinationSaved):undefined,...(remove?{project:next}:{}),added:additions.length,removed:copy?0:chosen.length,
-        alreadyPresent:dest?chosen.length-additions.length:0,cleanupPending:cleanup.some(r=>r.status==='rejected')};
+        alreadyPresent:dest?chosen.length-additions.length:0,cleanupPending:cleanup.some(r=>r.status==='rejected'),missingCount:missing.size};
     },copy);
   }
   return {manager,restore,transfer,allLocked,browseProjects,browseCatalog,assertRemovable};

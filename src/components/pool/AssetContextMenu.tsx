@@ -8,9 +8,8 @@ export type AssetMenuTarget={id:string;url:string;x:number;y:number;anchor:HTMLE
 const item='flex w-full min-h-9 items-center gap-2.5 rounded-md px-3 text-left text-sm outline-none hover:bg-violet-700 hover:text-white focus-visible:bg-violet-700 focus-visible:text-white disabled:opacity-50';
 
 // Render outside the scrolling grid, inside the current modal when applicable.
-// The menu refers to the clicked row only, independent of the bulk selection.
-export function AssetContextMenu({target,projectId,name,close,remove,disabled}:{
-  target:AssetMenuTarget;projectId:string;name:string;close:()=>void;remove?:()=>void;disabled:boolean;
+export function AssetContextMenu({target,projectId,name,close,remove,count,disabled}:{
+  target:AssetMenuTarget;projectId:string;name:string;close:()=>void;remove?:()=>void;count:number;disabled:boolean;
 }){
   const ref=useRef<HTMLDivElement>(null);
   useLayoutEffect(()=>{
@@ -24,8 +23,10 @@ export function AssetContextMenu({target,projectId,name,close,remove,disabled}:{
     const abort=new AbortController();
     const options={capture:true,signal:abort.signal};
     for(const type of ['pointerdown','contextmenu','focusin','scroll'])document.addEventListener(type,outside,options);
-    window.addEventListener('blur',close,options);
-    window.addEventListener('resize',close,options);
+    // Capturing blur here also sees a button losing focus on WebKit mouse
+    // down. Removing the menu before mouse up would discard the click.
+    window.addEventListener('blur',close,{signal:abort.signal});
+    window.addEventListener('resize',close,{signal:abort.signal});
     return ()=>{
       abort.abort();
       if(el.contains(document.activeElement)&&previous?.isConnected)previous.focus({preventScroll:true});
@@ -46,6 +47,6 @@ export function AssetContextMenu({target,projectId,name,close,remove,disabled}:{
     }}>
     <RevealInFinder projectId={projectId} url={target.url} className={item} onChoose={close}/>
     {remove&&<button type="button" role="menuitem" className={item+' text-red-300'} disabled={disabled}
-      onClick={()=>{close();remove();}}><Trash2 aria-hidden size={14}/>{ui('Delete')}</button>}
+      onClick={()=>{close();remove();}}><Trash2 aria-hidden size={14}/>{ui('Delete')}{count>1&&' ('+count+')'}</button>}
   </div>,target.anchor.closest('dialog[open]')??document.body);
 }

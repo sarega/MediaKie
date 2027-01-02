@@ -79,6 +79,60 @@ export async function checkMissing({base,root:workspace,json,api,catalog,create,
   assert.deepEqual(await readFile(masterFile(other)+'.offline'),png);
   for(const a of source.assets)assert.deepEqual(await readFile(file(a)),png);
 
+  // Grouped context deletion is one operation even with an offline master.
+  // Do not discard other rows when cancelled, protected or out of date.
+  const batch=await create('Mixed selection');
+  const uploads=await Promise.all(['regular','linked','gone','unselected','shared-live','shared-gone'].map(name=>stage(batch,name+'.png')));
+  await pool(batch,'import',{revision:(await catalog(batch)).revision,items:uploads.map(token=>({token})),skipDuplicates:false});
+  const [live,linked,gone,unselected,free,offline]=(await manager(batch)).assets;
+  const group={assetIds:[live.id,linked.id,gone.id]};
+  const approval={...group,confirmMissingIds:[gone.id]};
+  const goneMaster=masterFile(await shared(gone.globalAssetId));
+  const receipts=async()=> (await pool(batch,'recovery')).rows.filter(row=>row.recovery.sourceId===batch);
+  await unlink(file(linked));
+  await unlink(file(gone));
+  await rename(goneMaster,goneMaster+'.offline');
+  await edit(batch,(await catalog(batch)).revision,{action:'keep',assetIds:[live.id],value:true});
+  await trash(batch,live,409,group);
+  await edit(batch,(await catalog(batch)).revision,{action:'keep',assetIds:[live.id],value:false});
+  assert.deepEqual((await trash(batch,live,410,group)).missingAssetIds,[gone.id]);
+  await trash(batch,live,400,{...group,confirmMissingIds:[unselected.id]});
+  await trash(batch,live,409,{...group,confirmMissingIds:[linked.id]});
+  await rename(goneMaster+'.offline',goneMaster);
+  await trash(batch,live,409,approval);
+  assert.equal((await catalog(batch)).assets.length,6);
+  assert.deepEqual(await receipts(),[]);
+  assert.deepEqual(await readFile(file(live)),png);
+  await rename(goneMaster,goneMaster+'.offline');
+  const removed=await trash(batch,live,200,approval);
+  assert.equal(removed.removed,3);
+  assert.equal(removed.missingCount,1);
+  assert.equal((await catalog(batch)).assets.length,3);
+  assert.deepEqual(await readFile(file(unselected)),png);
+  assert.deepEqual(await readFile(goneMaster+'.offline'),png);
+  assert.equal((await receipts()).length,2);
+  await restore(batch,live);
+  await restore(batch,linked);
+
+  // Shared groups have the same confirmation rules, without modifying the
+  // live master or creating an unrestorable Trash entry for the other one.
+  await json(api(batch)+'/assets/transfer',{action:'remove',revision:(await catalog(batch)).revision,assetIds:[free.id,offline.id]});
+  const available=await shared(free.globalAssetId),lost=await shared(offline.globalAssetId);
+  const unassigned={scope:'shared',assetIds:[available.id,lost.id]};
+  await rename(masterFile(lost),masterFile(lost)+'.offline');
+  assert.deepEqual((await trash(batch,available,410,unassigned)).missingAssetIds,[lost.id]);
+  await trash(batch,available,409,{...unassigned,confirmMissingIds:[available.id]});
+  assert.ok(await shared(lost.id));
+  const sharedRemoved=await trash(batch,available,200,{...unassigned,confirmMissingIds:[lost.id]});
+  assert.equal(sharedRemoved.removed,2);
+  assert.equal(sharedRemoved.missingCount,1);
+  assert.equal(await shared(lost.id),undefined);
+  const sharedRows=(await pool(batch,'recovery')).rows.filter(row=>unassigned.assetIds.includes(row.recovery.masterId));
+  assert.deepEqual(sharedRows.map(row=>row.recovery.masterId),[available.id]);
+  assert.deepEqual(await readFile(masterFile(available)),png);
+  assert.deepEqual(await readFile(masterFile(lost)+'.offline'),png);
+  console.log('PASS grouped Trash, exact missing confirmations, stale or protected selections, restore and shared groups.');
+
   // A poster or a successful generation log must never recreate a removed row.
   const id=await create('Generated'),url='/projects/'+id+'/library/output.png';
   const log={id:'missing-test',timestamp:new Date().toISOString(),modelId:'fixture',modelName:'Fixture',

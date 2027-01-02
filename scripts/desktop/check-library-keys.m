@@ -1,4 +1,4 @@
-// Send keys only to a test WKWebView. Never post events to other apps or the OS.
+// Send input only to a test WKWebView. Never post events to other apps or the OS.
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
 
@@ -29,6 +29,27 @@ static NSString *checks;
     if ([type hasPrefix:@"PASS"] || [type hasPrefix:@"FAIL"]) {
         printf("%s\n", type.UTF8String);
         exit([type hasPrefix:@"PASS"] ? 0 : 1);
+    }
+    if ([type hasPrefix:@"Click "] || [type hasPrefix:@"RightClick "]) {
+        NSArray *values = [type componentsSeparatedByString:@" "];
+        if (values.count != 3) exit(7);
+        NSPoint point = NSMakePoint([values[1] doubleValue], [values[2] doubleValue]);
+        if (!NSPointInRect(point, editor.bounds)) exit(8);
+        if (!editor.flipped) point.y = NSHeight(editor.bounds) - point.y;
+        BOOL right = [type hasPrefix:@"RightClick "];
+        for (int i = 0; i < 2; i++) {
+            NSEventType mouseType = right ? (i ? NSEventTypeRightMouseUp : NSEventTypeRightMouseDown)
+                                          : (i ? NSEventTypeLeftMouseUp : NSEventTypeLeftMouseDown);
+            NSEvent *event = [NSEvent mouseEventWithType:mouseType location:[editor convertPoint:point toView:nil]
+                modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:testWindow.windowNumber
+                context:nil eventNumber:i+1 clickCount:1 pressure:i ? 0 : 1];
+            if (right) {
+                if (i) [editor rightMouseUp:event]; else [editor rightMouseDown:event];
+            } else {
+                if (i) [editor mouseUp:event]; else [editor mouseDown:event];
+            }
+        }
+        return;
     }
     BOOL forward = [type isEqualToString:@"Delete"];
     if (!forward && ![type isEqualToString:@"Backspace"]) exit(7);

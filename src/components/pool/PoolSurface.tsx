@@ -17,7 +17,7 @@ type Props<T extends ProductionAsset>={
   busy:boolean;open:(a:T)=>void;canChoose?:(a:T)=>boolean;location?:(a:T)=>string;usage?:(a:T)=>Usage|undefined;
   onDrag?:(ids:string[])=>void;onReorder?:(before:string)=>void;toggleOnClick?:boolean;
   shortcuts?:(key:string,ids:string[])=>void;active?:boolean;onFocus?:()=>void;
-  projectId?:string;deleteAsset?:(a:T)=>void;
+  projectId?:string;deleteAssets?:(assets:T[])=>void;assetKey?:(a:T)=>string;
   prefix?:string;badge?:(a:T)=>string;render?:(a:T)=>React.ReactNode;scope:string;sortKey:string;compact?:boolean;
 };
 const gap=10;
@@ -27,18 +27,22 @@ const enabled=()=>true;
 // Coordinates are measured in the complete scrollable grid, including unmounted
 // cards. Range, marquee, arrow navigation and Select All share the same order.
 export function PoolSurface<T extends ProductionAsset>({items,view,setView,groups,selected,setSelected,busy,open,canChoose=enabled,location,usage,
-    onDrag,onReorder,shortcuts,active=true,onFocus,render,scope,sortKey,compact=false,prefix,badge,toggleOnClick=false,projectId,deleteAsset}:Props<T>){
+    onDrag,onReorder,shortcuts,active=true,onFocus,render,scope,sortKey,compact=false,prefix,badge,toggleOnClick=false,projectId,deleteAssets,assetKey}:Props<T>){
   const root=useRef<HTMLDivElement>(null);
-  const [menu,setMenu]=useState<AssetMenuTarget>();
+  const [menu,setMenu]=useState<AssetMenuTarget&{picked:T[];projectId:string}>();
   const closeMenu=React.useCallback(()=>setMenu(undefined),[]);
-  const target=menu&&items.find(a=>a.id===menu.id&&a.url===menu.url);
+  const target=menu&&projectId===menu.projectId&&items.find(a=>a.id===menu.id&&a.url===menu.url);
   useEffect(()=>{if(menu&&!target)closeMenu();},[menu,target,closeMenu]);
   const showMenu=(a:T,anchor:HTMLElement,e:React.MouseEvent|KeyboardEvent)=>{
-    if(!projectId||(!deleteAsset&&!normalizeLocalLibraryUrl(a.url)))return;
+    if(!projectId||(!deleteAssets&&!normalizeLocalLibraryUrl(a.url)))return;
     e.preventDefault();e.stopPropagation();
     const box=anchor.getBoundingClientRect();
     const pointer='clientX' in e&&(e.clientX||e.clientY);
-    setMenu({id:a.id,url:a.url,anchor,x:pointer?e.clientX:box.left+12,y:pointer?e.clientY:box.top+12});
+    // Freeze the group shown in the menu. Include offscreen rows, and count
+    // a master only once when All projects shows it at several locations.
+    const rows=selected.has(a.id)&&selected.size>1?items.filter(row=>selected.has(row.id)):[a];
+    const picked=assetKey?[...new Map(rows.map(row=>[assetKey(row),row])).values()]:rows;
+    setMenu({id:a.id,url:a.url,anchor,projectId,picked,x:pointer?e.clientX:box.left+12,y:pointer?e.clientY:box.top+12});
   };
   const anchor=useRef('');
   const cursor=useRef('');
@@ -250,7 +254,7 @@ export function PoolSurface<T extends ProductionAsset>({items,view,setView,group
   };
   return <div className="min-w-0 space-y-1">
     {menu&&target&&projectId&&<AssetContextMenu target={menu} name={target.name} projectId={projectId} close={closeMenu}
-      disabled={busy} remove={deleteAsset&&(()=>deleteAsset(target))}/>}
+      disabled={busy} count={menu.picked.length} remove={deleteAssets&&(()=>deleteAssets(menu.picked))}/>}
     {list&&<ListHeader layout={layout} view={view} setView={setView} badge={!!badge} busy={busy}/>}
     <div ref={root} data-pool-surface={scope} role="group" tabIndex={0} aria-label={ui('Media selection')}
       onFocusCapture={onFocus} onPointerDownCapture={onFocus}

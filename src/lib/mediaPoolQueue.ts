@@ -33,7 +33,9 @@ export function clearPoolImport(projectId:string){
 export async function poolRequest(base:string,route:string,init?:RequestInit){
   const res=await fetch(base+'/pool/'+route,init);
   const data=await res.json().catch(()=>null);
-  if(!res.ok||!data)throw Object.assign(Error(data?.error||ui('Unable to update project assets.')),{status:res.status});
+  if(!res.ok||!data)throw Object.assign(Error(data?.error||ui('Unable to update project assets.')),{
+    status:res.status,...(res.status===410&&{missingAssetIds:data?.missingAssetIds}),
+  });
   return data;
 }
 export const poolPost=(base:string,route:string,body:unknown)=>poolRequest(base,route,{

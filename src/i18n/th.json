@@ -7313,5 +7313,7 @@
   "Bloodshot is shutting down.": "Bloodshot กำลังปิดการทำงาน",
   "{0} × {1} · {2} fps · {3} s": "{0} × {1} · {2} fps · {3} วิ",
   "“{0}” has no recoverable file. Remove only this entry? This skips Trash.": "ไม่พบไฟล์ที่กู้คืนได้ของ “{0}” ลบเฉพาะรายการนี้ออกจากคลังไหม? การลบนี้จะข้ามถังขยะ",
-  "Missing entry removed. No media files were deleted.": "ลบรายการที่หายออกจากคลังแล้ว โดยไม่ได้ลบไฟล์สื่อ"
+  "Missing entry removed. No media files were deleted.": "ลบรายการที่หายออกจากคลังแล้ว โดยไม่ได้ลบไฟล์สื่อ",
+  "No recoverable file for {0} entries ({1}). Remove those records without Trash and move the other {2} items to Trash?": "ไม่พบไฟล์ให้กู้คืน {0} รายการ ({1}) ลบเฉพาะทะเบียนของรายการเหล่านี้โดยข้ามถังขยะ และย้ายอีก {2} รายการไปถังขยะไหม?",
+  "Moved {0} items to Trash. Removed {1} missing entries.": "ย้ายไปถังขยะแล้ว {0} รายการ และลบทะเบียนสื่อที่หาย {1} รายการ"
 }

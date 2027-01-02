@@ -2,7 +2,9 @@
 
 Import folders, find media by its original prompt and move a selection between projects. Try the [Morning River](morning-river.md) example for a practice library.
 
-Right-click a thumbnail or name in Grid, List or Manage assets. **Reveal in Finder** selects the file or opens its original folder if the file is missing. Windows uses **Show in Explorer**. **Delete** moves only the clicked item to Trash, even with several selected. If no copy can be recovered, confirm to remove just the missing record. In-use items remain protected.
+Right-click a thumbnail or name in Grid, List or Manage assets. **Reveal in Finder** selects the file or opens its original folder if the file is missing. Windows uses **Show in Explorer**.
+
+To move a group to Trash, select the assets and right-click any selected item. **Delete (N)** shows how many will move. Right-clicking outside the selection targets just that item. **Reveal in Finder** always uses the item you clicked. If some files have no recoverable copy, the app asks once before removing those records. Cancel to keep the entire selection. In-use items remain protected.
 
 ## Bring files into the project
 

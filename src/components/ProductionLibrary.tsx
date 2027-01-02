@@ -772,7 +772,7 @@ export function ProductionLibrary({
             </div>
           ) : (
             <PoolSurface setView={setView} scope={projectId} items={matches} groups={groupNames} sortKey={sortKey} view={view} selected={selectedIds}
-              projectId={projectId} deleteAsset={asset=>void discard([asset.id],false,'context')}
+              projectId={projectId} deleteAssets={items=>void discard(items.map(a=>a.id),false,'context')}
               setSelected={setSelected} busy={busy} active={!detail&&!manageIds&&!review&&!exportPlan&&!recovery&&!links&&!removal} open={open}
               shortcuts={shortcut} onDrag={ids=>{dragged.current=ids;}} onReorder={view.primary==='order'&&!view.desc&&!view.group?placeBefore:undefined}
               location={a=>tree.label(a.binId??'')||rootLabel()} usage={a=>usage.entries.get(a.id)?.usage}

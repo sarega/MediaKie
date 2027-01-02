@@ -29,14 +29,24 @@ export async function moveToTrash(base:string,scope:'project'|'shared',assets:Pr
   catch(error:any){
     // No recoverable file. This is the only irreversible case in the
     // context menu, and the server checks the location again on confirmation.
-    if(error.status!==410||assets.length!==1)throw error;
-    if(!await workspaceDialog('Missing media',ui('“{0}” has no recoverable file. Remove only this entry? This skips Trash.',assets[0].name),'Delete'))return;
+    if(error.status!==410)throw error;
+    const ids=new Set<string>(Array.isArray(error.missingAssetIds)?error.missingAssetIds:assets.length===1?body.assetIds:[]);
+    const missing=assets.filter(a=>ids.has(a.id));
+    if(!missing.length||missing.length!==ids.size)throw error;
+    const message=assets.length===1?ui('“{0}” has no recoverable file. Remove only this entry? This skips Trash.',assets[0].name)
+      :ui('No recoverable file for {0} entries ({1}). Remove those records without Trash and move the other {2} items to Trash?',missing.length,names(missing),assets.length-missing.length);
+    if(!await workspaceDialog('Missing media',message,'Delete'))return;
     checkPoolDrafts();
-    return {...await poolPost(base,'trash',{...body,confirmMissing:true}),missingOnly:true};
+    const approval=assets.length===1?{confirmMissing:true}:{confirmMissingIds:[...ids]};
+    return {...await poolPost(base,'trash',{...body,...approval}),missingCount:missing.length};
   }
 }
-export const trashNotice=(result:{missingOnly?:boolean},count:number)=>result.missingOnly
-  ?ui('Missing entry removed. No media files were deleted.'):ui('Moved {0} items to Trash.',count);
+export function trashNotice(result:{missingCount?:number},count:number){
+  const missing=result.missingCount??0;
+  if(!missing)return ui('Moved {0} items to Trash.',count);
+  if(count===1)return ui('Missing entry removed. No media files were deleted.');
+  return ui('Moved {0} items to Trash. Removed {1} missing entries.',count-missing,missing);
+}
 export async function purgePool(base:string,scope:PurgeScope,assets:ProductionAsset[],revision:number,version?:string){
   if(!assets.length)return;
   checkPoolDrafts();

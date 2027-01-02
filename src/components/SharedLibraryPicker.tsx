@@ -771,7 +771,8 @@ export function SharedLibraryPicker({
       ) : (
         <div className={inspecting?'grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(0,1fr)_262px]':'min-w-0'}>
         <PoolSurface<SharedRow> setView={setView} scope="shared" items={matches} groups={groupNames} sortKey={JSON.stringify([query,origin,kind,role,visibility.showing,view])} view={view}
-          projectId={projectId} deleteAsset={row=>void removeMasters([masterOf(row).id],false,true)}
+          projectId={projectId} assetKey={row=>masterOf(row).id}
+          deleteAssets={rows=>void removeMasters(rows.map(row=>masterOf(row).id),false,true)}
           selected={selectedIds} setSelected={setSelected} busy={busy} open={row=>open(masterOf(row))} active={!detail&&!cleanupOpen&&!folderReview}
           canChoose={a=>a.available} location={a=>String(byId.get(a.id)?.values.path||byId.get(a.id)?.projects?.join(' · ')||'')}
           usage={a=>byId.get(a.id)?.usage} render={row=>{

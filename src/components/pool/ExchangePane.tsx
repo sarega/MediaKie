@@ -43,12 +43,12 @@ export function useExchangePane(id:string,catalog:ManagerCatalog|undefined,side:
 export type Side=ReturnType<typeof useExchangePane>;
 type Props={
   pane:Side;other:Side;projects:ProjectRef[];current:string;left:boolean;active:boolean;loading:boolean;enabled:boolean;
-  focus:()=>void;change:(id:string)=>void;open:(item:Member)=>void;deleteAsset:(item:Member)=>void;
+  focus:()=>void;change:(id:string)=>void;open:(item:Member)=>void;deleteAssets:(items:Member[])=>void;
   drag:(ids:string[])=>void;drop:()=>void;paste:()=>void;hasClipboard:boolean;
   shortcut:(key:string,ids:string[])=>void;compare:(a:Member)=>Comparison;
 };
 
-export function ExchangePane({pane:p,other,projects,current,left,active,loading,enabled,focus,change,open,deleteAsset,drag,drop,paste,hasClipboard,shortcut,compare}:Props){
+export function ExchangePane({pane:p,other,projects,current,left,active,loading,enabled,focus,change,open,deleteAssets,drag,drop,paste,hasClipboard,shortcut,compare}:Props){
   const prefix=left?'manager-':'destination-';
   const path=(a:Member)=>p.tree.label(a.binId??'')||rootLabel();
   const unused=p.view.usage==='free';
@@ -114,7 +114,7 @@ export function ExchangePane({pane:p,other,projects,current,left,active,loading,
       <>
         {!p.matches.length&&<p className="text-xs text-neutral-400">{ui('Drop a selection from the other side to review a copy.')}</p>}
         <PoolSurface setView={p.setView} compact scope={p.id} prefix={prefix} items={p.matches} view={p.view} groups={p.groupNames}
-          projectId={p.id} deleteAsset={deleteAsset}
+          projectId={p.id} deleteAssets={deleteAssets}
           sortKey={JSON.stringify([p.id,p.kind,p.binId,p.query,p.view])} selected={p.selection} setSelected={ids=>{focus();p.select(ids);}}
           active={active&&available} onFocus={focus} busy={!available} open={open} canChoose={a=>!missingMedia(a)}
           onDrag={drag} location={path} usage={usage} badge={caption} shortcuts={shortcut}/>

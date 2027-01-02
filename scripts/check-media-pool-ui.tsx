@@ -433,20 +433,24 @@ async function contextMenu(){
       const req=JSON.parse(String(init?.body));moves.push(req);
       if(req.assetIds[0]==='clip1'&&!req.confirmMissing)return Response.json({error:'Missing media'},{status:410});
       if(req.scope==='shared')inShared=false;
-      else entries.splice(entries.findIndex(a=>a.id===req.assetIds[0]),1);
-      return Response.json({removed:1});
+      else for(const id of req.assetIds){
+        const index=entries.findIndex(a=>a.id===id);
+        check(index>=0,'wrong asset in Trash request');
+        entries.splice(index,1);
+      }
+      return Response.json({removed:req.assetIds.length});
     }
     return saved(input,init);
   };
   const menu=()=>document.querySelector<HTMLElement>('[data-testid="asset-context-menu"]');
   const options=()=>menu()?.querySelectorAll<HTMLButtonElement>('[role=menuitem]');
-  const rightClick=async(el:Element)=>{
+  const rightClick=async(el:Element,count=1)=>{
     const event=new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:innerWidth-1,clientY:innerHeight-1});
     el.dispatchEvent(event);
     await wait(()=>menu()&&options()?.length===2,'two contextual actions');
     const box=menu()!.getBoundingClientRect();
     check(event.defaultPrevented&&box.right<=innerWidth&&box.bottom<=innerHeight,'menu overflow or default menu');
-    check(options()![0].textContent===(/Win/.test(navigator.platform)?'Show in Explorer':'Reveal in Finder')&&options()![1].textContent==='Delete','unexpected actions');
+    check(options()![0].textContent===(/Win/.test(navigator.platform)?'Show in Explorer':'Reveal in Finder')&&options()![1].textContent===(count>1?`Delete (${count})`:'Delete'),'unexpected actions '+menu()?.textContent);
   };
   const confirm=async(yes:boolean)=>{
     const buttons=()=>document.querySelectorAll<HTMLButtonElement>('body > dialog[open] form button');
@@ -478,17 +482,25 @@ async function contextMenu(){
     await wait(()=>!item(1)&&moves.at(-1).confirmMissing,'missing row persisted');
     await press('Manage assets (2)');
     await wait(()=>manager('item-clip0'),'manager context');
-    await rightClick(manager('item-clip0')!);
+    await rightClick(manager('item-clip0')!,2);
     check(!!menu()!.closest('dialog[open]'),'menu is behind modal');
     options()![0].click();await wait(()=>!menu()&&manager('close'),'manager reveal');
     check(reveals.at(-1).projectId==='menu'&&reveals.at(-1).url===entries[0].url,'wrong manager project');
     manager('close')!.click();await wait(()=>!manager('close'),'close manager context');
+    surface().focus();key('a',{metaKey:true});await wait(()=>selected(2),'select remaining assets');
+    await rightClick(item(3)!,2);options()![0].click();await wait(()=>!menu(),'reveal within selection');
+    check(selected(2)&&reveals.at(-1).url===entries[1].url,'multi-selection changed Finder target');
+    await press('List');await delay();
+    const previous=moves.length;
+    await rightClick(item(0)!,2);options()![1].click();
+    await wait(()=>!item(0)&&!item(3),'delete entire selection');
+    check(moves.length===previous+1&&moves.at(-1).assetIds.sort().join()==='clip0,clip3','expected one grouped delete');
     await press('All projects');await wait(()=>item(9),'missing shared row');
     await rightClick(item(9)!);options()![0].click();await wait(()=>!menu(),'reveal shared');
     check(reveals.at(-1).url===sharedUrl,'wrong master URL');
     await rightClick(item(9)!);options()![1].click();await wait(()=>!item(9),'remove shared record');
     check(moves.at(-1).scope==='shared'&&moves.at(-1).assetIds.join()==='clip9','wrong master selection');
-    results.push({contextMenu:'grid, list, manager, shared, cancel, missing',finder:reveals.length});
+    results.push({contextMenu:'grid, list, manager, shared, cancel, missing, single and grouped delete',finder:reveals.length});
   }finally{globalThis.fetch=saved;}
 }
 async function main(){
@@ -506,7 +518,13 @@ async function main(){
   await wait(()=>host.textContent?.includes('1200 assets'),'Global search did not restore the whole library');
   await press('Grouping and secondary sort');change('Group by','project');await delay();
   await wait(()=>host.textContent?.includes('1201 locations'),'missing membership rows');
-  await press('Select visible');await wait(()=>button('Add to project (1200)'),'multiple memberships created duplicate attach IDs');await press('Add to project (1200)');
+  await press('Select visible');await wait(()=>button('Add to project (1200)'),'multiple memberships created duplicate attach IDs');
+  host.querySelector('[data-pool-item]')!.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));
+  const deleteOption=()=>document.querySelector('[data-testid="asset-context-menu"] [role=menuitem]:last-child');
+  await wait(()=>deleteOption()?.textContent==='Delete (1200)','delete must count offscreen records and deduplicate locations');
+  deleteOption()!.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+  await wait(()=>!deleteOption(),'close bulk menu');
+  await press('Add to project (1200)');
   await wait(()=>batches.length===3,'shared attachment batches');
   check(batches.join(',')==='500,500,200','truncated attachments');
   await contextMenu();

@@ -188,14 +188,14 @@ export function ProjectAssetManager({projectId,currentProjectId=projectId,initia
       onChanged?.();refreshReceipts();closeReview();setBusy(false);
     }
   };
-  const trashItem=async(side:Side,item:Member)=>{
+  const trashItems=async(side:Side,items:Member[])=>{
     const project=projects.find(p=>p.id===side.id);
     if(!project||!enabled||busy)return;
     setBusy(true);setError('');setNotice('');
     try{
-      const result=await moveToTrash('/api/projects/'+encodeURIComponent(side.id),'project',[item],project.revision,true);
+      const result=await moveToTrash('/api/projects/'+encodeURIComponent(side.id),'project',items,project.revision,true);
       if(!result)return;
-      setNotice(trashNotice(result,1));
+      setNotice(trashNotice(result,items.length));
       notifyLibraryChanged(side.id);
       onChanged?.();
     }catch(e){setError(message(e));}
@@ -224,7 +224,7 @@ export function ProjectAssetManager({projectId,currentProjectId=projectId,initia
     projects={projects} current={currentProjectId} loading={loading} focus={()=>focus(p===left)} compare={p===left?compareLeft:compareRight}
     change={id=>{setError('');setNotice('');setLoading(true);p.reset();if(p===left)setLeftId(id);else setRightId(id);}}
     open={item=>setPreview({side:p,item,items:p.matches})}
-    deleteAsset={item=>void trashItem(p,item)}
+    deleteAssets={items=>void trashItems(p,items)}
     drag={ids=>{drag.current=ids.length?{ids,side:p.id}:null;}}
     drop={()=>{
       if(drag.current?.side!==other.id)return;

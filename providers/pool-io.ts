@@ -12,6 +12,17 @@ export async function missingLeaf(file:string|null){
   }
 }
 
+// A confirmation belongs to exactly the entries that cannot go to Trash.
+// Re-evaluate them under the writer locks before committing the whole batch.
+export function checkMissingSelection(missing:string[],confirmed?:ReadonlySet<string>){
+  if(confirmed){
+    if(confirmed.size!==missing.length||missing.some(id=>!confirmed.has(id)))
+      throw Object.assign(Error('Selection has changed. Refresh the library.'),{status:409});
+  }else if(missing.length){
+    throw Object.assign(Error('Missing media'),{status:410,missingAssetIds:missing});
+  }
+}
+
 // Keep open files bounded for large catalogs, including on older macOS limits.
 // Stop scheduling after an error and drain in-flight operations before rollback.
 export async function mapFiles<T,R>(items:readonly T[],work:(item:T,index:number)=>Promise<R>,limit=12){

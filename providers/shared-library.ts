@@ -207,7 +207,7 @@ export function createSharedLibrary(dir:string,resolve:(url:string,projectId:str
     return run(0);
   };
   const remove=async(id:string)=>(await removeWithProject([id],[],async()=>{})).removed>0;
-  const forgetMissing=(id:string)=>removeWithProject([id],[],async()=>{},true);
+  const forgetMissing=(ids:string[],commit:()=>Promise<void>)=>removeWithProject(ids,[],commit,true);
   const purge=async(id:string):Promise<{removed:boolean;freedBytes:number}>=>lock(id,async()=>{
     const asset=await read(id);
     if(!asset)return {removed:false,freedBytes:0};
