@@ -578,7 +578,7 @@ export function buildTimelineGenInput(
     if (refImgs.length) params.reference_image_urls = refImgs;
     if (refVids.length) {
       params.reference_video_urls = refVids.map(v => v.url);
-      params.__sourceVideoMetadata = refVids.map(v => ({ duration: Math.max(3, v.duration || 5) }));
+      if (model.id === 'pixverse-v7/reference-to-video') params.__sourceVideoMetadata = refVids.map(v => ({ duration: Math.max(3, v.duration || 5) }));
     }
     return params;
   }

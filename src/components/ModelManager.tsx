@@ -3,12 +3,17 @@ import {ToggleSwitch} from '../ui/ToggleSwitch';
 import React,{useEffect,useState} from 'react';
 import {MODEL_REGISTRY,type RegistryModel} from '../models/registry';
 import {modelVendor} from '../models/vendors';
+import {modelSearch} from '../models/modelSearch';
+import {museVideoId,museWorkflows} from '../models/museVideo';
+import {WORKFLOWS} from '../models/workflows';
 import {sectionForModel} from '../models/preferences';
 import {useModelManager,refreshModelManager,changeModelAvailability,type ModelChange} from '../models/modelManager';
 import {useUpdates} from '../models/updateStore';
 
 import {KieCatalogUpdates} from '../ui/drawers/KieCatalogUpdates';
 const button='rounded-lg border border-neutral-700 px-3 py-2 text-xs disabled:opacity-40';
+const modes=(m:RegistryModel)=>m.id===museVideoId
+  ?WORKFLOWS.filter(w=>museWorkflows.includes(w.id)).map(w=>ui(w.label)).join(' · '):ui(m.category);
 export function ModelManager({initialUpdates=false}={}){
  const state=useModelManager();
  const [view,setView]=useState<'installed'|'updates'> (initialUpdates?'updates':'installed');
@@ -20,9 +25,10 @@ export function ModelManager({initialUpdates=false}={}){
  const disabled=new Set(state.disabledIds);
  const available=MODEL_REGISTRY.filter(m=>!m.unavailableReason&&m.mappings.length);
  const vendors=[...new Set(MODEL_REGISTRY.map(modelVendor))].sort();
+ const matches=modelSearch(query);
  const filtered=MODEL_REGISTRY.filter(m=>(modality==='all'||sectionForModel(m)===modality)&&(vendor==='all'||modelVendor(m)===vendor)&&
  (status==='all'||(status==='unavailable'?!!m.unavailableReason:!m.unavailableReason&&(status==='disabled'?disabled.has(m.logicalId):!disabled.has(m.logicalId))))&&
- [m.name,m.familyName,m.id,m.logicalId,modelVendor(m),m.category,ui(m.category),...m.mappings.map(p=>p.modelId)].join(' ').toLowerCase().includes(query.toLowerCase().trim()));
+ matches([m.name,m.familyName,m.id,m.logicalId,modelVendor(m),m.category,modes(m),...m.mappings.map(p=>p.modelId)]));
  const groups=new Map<string,RegistryModel[]>();
  for(const m of filtered){const key=modelVendor(m)+' / '+(m.familyName||m.name);const g=groups.get(key)||[];g.push(m);groups.set(key,g);}
  async function apply(changes:ModelChange[]){
@@ -38,7 +44,7 @@ export function ModelManager({initialUpdates=false}={}){
      <button className={button+(view==='updates'?' bg-violet-500/20 text-violet-200':'')} aria-pressed={view==='updates'} onClick={()=>setView('updates')}>{ui('Catalog & updates')}</button>
    </div>
    {view==='updates'?<KieCatalogUpdates/>:<>
-   {!!count&&<button className={button+' break-words text-amber-300'} onClick={()=>setView('updates')}>● {ui('Updates to review')} · {count} {updates.slice(0,2).map(title=>' · '+title)}</button>}
+   {!!count&&<button className={button+' break-words text-amber-300'} onClick={()=>setView('updates')}>● {ui('Notifications')} · {count} {updates.slice(0,2).map(title=>' · '+title)}</button>}
 
    <div><h3 className="font-semibold text-sm">{ui('Manage available models')}</h3><p className="text-xs text-neutral-400 mt-1">{ui('Turn off unused models to hide them from creation menus and block new submissions. Existing jobs, projects, favorites and history are kept. Settings apply to this local Kai Media Studio server.')}</p></div>
    <dl className="flex flex-wrap gap-x-6 gap-y-1">{[['Enabled',available.filter(m=>!disabled.has(m.logicalId)).length],['Disabled',available.filter(m=>disabled.has(m.logicalId)).length],['Unavailable',MODEL_REGISTRY.length-available.length]].map(([label,count])=><div key={label} className="flex items-baseline gap-2"><dt className="text-xs text-neutral-400">{ui(String(label))}</dt><dd className="font-semibold tabular-nums">{state.loaded?count:'—'}</dd></div>)}</dl>
@@ -56,7 +62,7 @@ export function ModelManager({initialUpdates=false}={}){
     return <details key={group} open={query.trim()?true:undefined} className="rounded-lg border border-neutral-800">
       <summary className="cursor-pointer px-3 py-2.5"><span className="font-medium">{group}</span><span className="ml-2 text-xs text-neutral-400">{count}/{supported.length} {ui('enabled')}</span></summary>
       <div className="flex flex-wrap gap-2 px-3 pb-2"><button className={button} disabled={locked||!supported.length||count===supported.length} onClick={()=>changeGroup(models,true)}>{ui('Enable group')}</button><button className={button} disabled={locked||!count} onClick={()=>changeGroup(models,false)}>{ui('Disable group')}</button></div>
-      <div className="divide-y divide-neutral-800">{models.map(m=><div key={m.logicalId} className="flex items-start justify-between gap-3 p-3"><div className="min-w-0"><p>{m.name}</p><p className="text-xs text-neutral-400">{ui(m.category)} · {m.mappings.map(p=>p.provider).join(' / ')}</p><p className="text-[11px] break-all text-neutral-500">{m.mappings.map(p=>p.modelId).join(' · ')}</p>{m.unavailableReason&&<p className="text-xs text-amber-300">{ui(m.unavailableReason)}</p>}</div>
+      <div className="divide-y divide-neutral-800">{models.map(m=><div key={m.logicalId} className="flex items-start justify-between gap-3 p-3"><div className="min-w-0"><p>{m.name}</p><p className="text-xs text-neutral-400">{modes(m)} · {m.mappings.map(p=>p.provider).join(' / ')}</p><p className="text-[11px] break-all text-neutral-500">{m.mappings.map(p=>p.modelId).join(' · ')}</p>{m.unavailableReason&&<p className="text-xs text-amber-300">{ui(m.unavailableReason)}</p>}</div>
       {!m.unavailableReason&&m.mappings.length>0?<ToggleSwitch label={ui('Enable') + ' '+m.logicalId} checked={!disabled.has(m.logicalId)} disabled={locked} onChange={enabled=>void apply([{logicalId:m.logicalId,enabled}])}/>:<span className="text-xs text-neutral-500">{ui('Unavailable')}</span>}</div>)}</div>
     </details>;
    })}</div>

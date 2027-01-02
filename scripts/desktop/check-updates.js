@@ -30,7 +30,20 @@ void (async()=>{
       await until(()=>get(test('hyperframes-download')),'engine controls');
       if(badge()!==Number(after))throw Error('acknowledged count changed after reload');
       if(get(test('update-center')).scrollWidth>get(test('update-center')).clientWidth+2)throw Error('horizontal overflow');
-      post('PASS bundled WebKit, bell, bulk skip and restore, Agent 3 saved, engine and OpenCode acknowledgement, Thai reload');
+      await click('.settings-close');
+      location.hash='workspace=Video';
+      const form='[data-ui-role="generation-input"]';
+      const flow=await until(()=>get(form+' select[aria-label="ขั้นตอนการสร้าง"]'),'Thai workflow menu');
+      flow.value='image-to-video';
+      flow.dispatchEvent(new Event('change',{bubbles:true}));
+      await until(()=>flow.value==='image-to-video','I2V selected');
+      await click(form+' button[aria-label^="เลือกโมเดล "]');
+      const muse=await until(()=>Array.from(document.querySelectorAll('[aria-label="เลือกโมเดลด่วน"] [aria-label="Meta"] button'))
+        .find(b=>b.textContent.includes('Muse Video 2.0')),'Muse in the Meta I2V menu');
+      muse.click();
+      await until(()=>get(test('muse-input-help'))?.innerText.includes('@Image1')&&
+        get(form+' [data-input-key="reference_image_urls"] input[type="file"]')&&flow.value==='image-to-video','inline Muse I2V uploader');
+      post('PASS bundled WebKit, bell, bulk skip and restore, Agent 3 saved, engine and OpenCode acknowledgement, Thai reload and Muse I2V picker with inline image input');
       return;
     }
     const count=await until(()=>{

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {MODEL_REGISTRY, defaultsFor} from '../src/models/registry';
+import {validateReferenceClips} from '../src/models/mediaMetadata';
+import {dec28UploadRule} from '../src/models/dec28';
 import {estimateModelCredits} from '../src/types';
 import {prepareKieInput} from '../providers/kie-input';
 import {kieAdapter} from '../providers/kie';
@@ -30,7 +32,7 @@ assert.throws(()=>prepare(seed3dMeshId,{front_image_url:image,mesh_url:zip}));
 assert.equal(prepare(seed3dMeshId,{front_image_url:image,mesh_url:'https://example.com/model.glb',preserve_uv:true}).preserve_uv,true);
 const kt='kling-4.5-preview/text-to-video',ki='kling-4.5-preview/image-to-video';
 for(const id of [kt,ki]){
- assert.equal(cost(id,{duration:3,resolution:'480p'}),26.4);assert.equal(cost(id,{duration:45,resolution:'1080p'}),1593);
+ assert.equal(cost(id,{duration:3,resolution:'480p'}),35.4);assert.equal(cost(id,{duration:45,resolution:'1080p'}),1989);
  assert.equal(cost(id,{duration:'',resolution:'1080p'}),null);
  assert.throws(()=>prepare(id,{prompt:'move',...id===ki?{first_frame_url:image}:{},duration:46}));
 }
@@ -51,9 +53,47 @@ for(const id of pix){for(const [quality,rate] of [['480p',7.2],['720p',14.2],['1
 assert.equal(cost(pix[2],{duration:10,quality:'720p',reference_video_urls:[video,video]},7.3),255.6);
 const ref=prepare(pix[2],{prompt:'@Image1 with @Video1 and @Audio1 ',reference_image_urls:[image],reference_video_urls:[video],reference_audio_urls:[audio],__sourceVideoMetadata:[{duration:4}]});
 assert.deepEqual(ref.image_references,[{image_url:image,ref_name:'Image1'}]);assert.deepEqual(ref.video_references,[{video_url:video,ref_name:'Video1'}]);assert.deepEqual(ref.audio_references,[{audio_url:audio,ref_name:'Audio1'}]);
+const mt='magi-2/text-to-video',mi='magi-2/image-to-video',mr='magi-2/reference-to-video';
+const kr='kling-4.5-preview/reference-to-video',kd='kling-4.5-preview/draft-to-video';
+for(const id of [mt,mi,mr,kt,ki,kr,kd,'muse/image-2-0']){
+ const mapping=model(id).mappings[0];
+ assert.equal(mapping.verifiedAt,'2027-01-02');
+ assert.equal(mapping.source,'https://docs.kie.ai/market/'+id.replace('kling-4.5-preview/','kling/v4-5-preview-'));
+}
+assert.deepEqual(Object.keys(dec28UploadRule(mr,'reference_audio_urls','audio')!.mimes),['mp3','wav']);
+assert.equal(dec28UploadRule(mi,'first_frame_url','video'),undefined);
+const clips=(...durations:number[])=>validateReferenceClips({
+ reference_video_urls:durations.map(()=>video),__sourceVideoMetadata:durations.map(duration=>({duration}))
+},true);
+await clips(2,28);
+await assert.rejects(clips(1.99));
+await assert.rejects(clips(20,11));
+for(const id of [kt,ki]){
+ const args={prompt:'Move',...(id===ki?{first_frame_url:image}:{}),draft:true};
+ assert.throws(()=>prepare(id,args),/480p/);
+ assert.equal(prepare(id,{...args,resolution:'480p'}).draft,true);
+ assert.throws(()=>prepare(id,{...args,resolution:'480p',prompt:'ก'.repeat(20001)}));
+}
+for(const id of [mt,mi,mr]){
+ assert.equal(cost(id,{duration:30,generate_audio:false}),528);
+ assert.equal(cost(id,{duration:3}),null);
+ assert.equal(cost(id,{}),88);
+}
+assert.deepEqual(prepare(mr,{prompt:'Move',reference_audio_urls:[audio],seed:'0'}),
+ {prompt:'Move',reference_audio_urls:[audio],seed:0,duration:5,resolution:'1080p',generate_audio:true,aspect_ratio:'16:9'});
+for(const bad of [{seed:-1},{seed:2147483648},{aspect_ratio:'auto'},{resolution:'720p'},{generate_audio:'false'},{duration:4.5},{prompt:' '},{prompt:'x'.repeat(15001)}])
+ assert.throws(()=>prepare(mt,{prompt:'Move',...bad}));
+for(const bad of [{},{reference_video_urls:Array(6).fill(video)},{reference_image_urls:Array(11).fill(image)},{reference_audio_urls:['blob:test']}])
+ assert.throws(()=>prepare(mr,{prompt:'Move',...bad}));
+assert.throws(()=>prepare(mi,{prompt:'Move',last_frame_url:image}));
+assert.throws(()=>prepare(kd,{draft_task_id:' '.repeat(4)}));
+assert.throws(()=>prepare(kd,{draft_task_id:'a'.repeat(101)}));
 const fixtures:Record<string,Record<string,unknown>>={
  [speechId]:{prompt:'Narrate a scene'},[seed3dImageId]:{front_image_url:image},[seed3dMeshId]:{front_image_url:image,mesh_url:'https://example.com/model.glb'},
- [kt]:{prompt:'Move'},[ki]:{first_frame_url:image},[hw]:{prompt:'Move'},
+ [mt]:{prompt:'Move'},[mi]:{prompt:'Move',__sourceImage:image,last_frame_url:image},
+ [mr]:{prompt:'Move',reference_audio_urls:[audio],reference_video_urls:[video],reference_image_urls:[image]},
+ [kr]:{prompt:'@image_1 moves',image_urls:[image],draft:true,resolution:'480p'},[kd]:{draft_task_id:'mock-draft'},
+ [kt]:{prompt:'Move',draft:true,resolution:'480p'},[ki]:{first_frame_url:image},[hw]:{prompt:'Move'},
  [pix[0]]:{prompt:'Move'},[pix[1]]:{image_urls:[image]},[pix[2]]:{prompt:'@Image1 moves',reference_image_urls:[image]}
 };
 const saved=globalThis.fetch;let reply:any={code:200,data:{taskId:'mock-task'}};
@@ -69,6 +109,6 @@ try{
  assert.deepEqual((await poll(speechId,{response:{data:[{audio_url:audio},{stream_audio_url:audio+'?take=2'}]}})).outputs,[audio,audio+'?take=2']);
  for(const id of [seed3dImageId,seed3dMeshId])assert.deepEqual((await poll(id,{resultJson:JSON.stringify({resultUrls:[zip]})})).outputs,[zip]);
  const happy=await poll(hw,{resultJson:JSON.stringify({resultUrls:[video],lastFrameUrl:image})});assert.deepEqual(happy.outputs,[video]);assert.equal(happy.lastFrameUrl,image);
- for(const id of [kt,ki,...pix])assert.deepEqual((await poll(id,{resultJson:JSON.stringify({resultUrls:[video]})})).outputs,[video]);
+ for(const id of [kt,ki,kr,kd,mt,mi,mr,...pix])assert.deepEqual((await poll(id,{resultJson:JSON.stringify({resultUrls:[video]})})).outputs,[video]);
 }finally{globalThis.fetch=saved;}
-console.log('Nine December 17 endpoints passed mocked submit/poll, validation and verified pricing.');
+console.log('December 17 and January 2 endpoints passed mocked submit/poll, validation and verified pricing.');

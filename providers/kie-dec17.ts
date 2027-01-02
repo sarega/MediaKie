@@ -59,13 +59,18 @@ export function prepareDec17(model:AIModel,input:Record<string,any>):Record<stri
  }
  if(isKling45(id)){
   const image=id.endsWith('/image-to-video');
-  const out=keep(input,['prompt','resolution','duration',...(image?['first_frame_url','last_frame_url']:['aspect_ratio'])]);
+  const out=keep(input,['prompt','resolution','duration','draft',...(image?['first_frame_url','last_frame_url']:['aspect_ratio'])]);
   const prompt=text(input.prompt,52000,!image);
   // Kie publishes a weighted English/non-English character budget.
   const chars=[...prompt],english=chars.filter(c=>c.codePointAt(0)!<=127).length;
-  if(english/52000+(chars.length-english)/22000>1)throw new Error('Kling 4.5 prompt exceeds mixed-language character limit.');
+  if(english/52000+(chars.length-english)/20000>1)throw new Error('Kling 4.5 prompt exceeds mixed-language character limit.');
   if(prompt)out.prompt=prompt;
-  out.resolution=choice(input.resolution,['480p','1080p'],'1080p');
+  if(input.draft!=null&&typeof input.draft!=='boolean')throw Error('Invalid draft flag.');
+  out.resolution=choice(input.resolution,['480p','1080p'],input.draft?'480p':'1080p');
+  if(input.draft){
+   if(out.resolution!=='480p')throw Error('Kling draft requires 480p.');
+   out.draft=true;
+  }
   if(input.duration!==undefined&&input.duration!==null&&input.duration!=='')out.duration=integer(input.duration,3,45);
   if(image){out.first_frame_url=input.first_frame_url||input.__sourceImage;if(!url(out.first_frame_url))throw new Error('Kling 4.5 requires a public first frame URL.');if(input.last_frame_url){if(!url(input.last_frame_url))throw new Error('Invalid last frame URL.');out.last_frame_url=input.last_frame_url;}}
   else {if(input.__sourceImage||input.__sourceVideo)throw new Error('Text-to-video accepts text only.');out.aspect_ratio=choice(input.aspect_ratio,['auto','21:9','16:9','4:3','1:1','3:4','9:16'],'auto');}

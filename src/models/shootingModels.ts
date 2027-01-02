@@ -268,7 +268,7 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = videoRo
     name: 'Kling 4.5 Preview (First/Last Frame)',
     endpoint: 'market/kling/v4-5-preview-image-to-video',
     modality: 'video',
-    schemaRevision: '2026-12-17',
+    schemaRevision: '2027-01-02',
     schemaStatus: 'mock-verified',
     maxImages: 0,
     maxVideos: 0,
@@ -280,8 +280,8 @@ export const SHOOTING_CAPABILITIES: readonly ShootingModelCapability[] = videoRo
     durationRange: { min: 3, max: 45 },
     supportedResolutions: ['480p', '1080p'],
     defaultResolution: '480p',
-    maxPromptChars: 2500,
-    nativeFields: ['aspect_ratio', 'duration'],
+    maxPromptChars: 52000,
+    nativeFields: ['resolution', 'duration'],
   },
 ]);
 

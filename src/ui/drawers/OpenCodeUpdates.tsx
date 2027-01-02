@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {UpdateBadge} from '../UpdateBadge';
 import {ui,uiDate} from '../../i18n';
 import {newer} from '../../models/updateReview';
 import {saveReview,useUpdates} from '../../models/updateStore';
@@ -64,10 +65,11 @@ export function OpenCodeUpdates(){
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div><h4 className="text-sm font-semibold">{ui('OpenCode V2 · Latest on npm')}</h4>
           <p className="mt-1 text-neutral-400">{ui('App target')} · <strong>{OPENCODE_PIN}</strong></p></div>
-        <span role="status" className={versionNew||missing||split?'text-amber-300':'text-emerald-400'}>
-          {ui(versionNew?'Compatibility review needed':missing?loading?'Checking…':'Check unavailable':split?'Package versions differ or are missing':
+        <div role="status" className={missing||split?'text-amber-300':'text-neutral-300'}>
+          {versionNew?<UpdateBadge status="Cannot update yet · Compatibility check required"/>:
+            ui(missing?loading?'Checking…':'Check unavailable':split?'Package versions differ or are missing':
             versions[0]===OPENCODE_PIN?'Matches the pinned version':'App target is newer')}
-        </span>
+        </div>
       </div>
       {ids.map(id=>{
         const release=feed![id]!,v=release.version,update=!!v&&newer(v,OPENCODE_PIN);
@@ -76,7 +78,7 @@ export function OpenCodeUpdates(){
           <code className="break-all">{'@opencode/'+id}</code>
           <div className="flex flex-wrap items-center gap-2">
             {stale&&v&&<span className="text-amber-300" title={uiDate(release.checkedAt)}>{ui('Last known')}</span>}
-            {update&&<span className="text-amber-300">{ui('New release')}</span>}
+            {update&&<span className="text-sky-300">{ui('New release')}</span>}
             <strong className="tabular-nums">{v??ui('Check unavailable')}</strong>
           </div>
         </div>;

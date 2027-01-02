@@ -1,5 +1,6 @@
 import {isAceSong,isDec28Transcription} from './dec28';
 import {decompositionModelId} from './december';
+import {museVideoId,museWorkflows} from './museVideo';
 import type {AIModel} from '../types';
 export type Workflow = 'all'|'text-to-image'|'image-to-image'|'image-edit'|'text-to-video'|'image-to-video'|'text-to-speech'|'text-to-music'|'score-transcription'|'speech-to-text'|'lip-sync'|'reference'|'frames'|'video-to-video'|'extend'|'tools'|'image-to-3d'|'mesh-to-texture';
 export const WORKFLOWS: {id:Workflow;label:string;hint:string;modality:'image'|'video'|'audio'|'music'|'3d'|'all'}[] = [
@@ -47,6 +48,7 @@ export function workflowDefaults(model:AIModel, workflow:Workflow): Record<strin
 export function supportsWorkflow(model:AIModel, workflow:Workflow) {
  if(model.id===decompositionModelId)return false;
  if(workflow==='all')return true;
+ if(model.id===museVideoId)return museWorkflows.includes(workflow);
  const primary=primaryWorkflow(model);
  if(model.id.startsWith('happywan/') && ['image-to-video','video-to-video','extend'].includes(workflow))return true;
  if(workflow==='reference')return primary==='reference' || model.category.includes('video') && (model.params||[]).some(p=>p.type==='file' && /reference.*image|image.*reference/.test(p.key));
@@ -55,6 +57,7 @@ export function supportsWorkflow(model:AIModel, workflow:Workflow) {
 }
 export function firstImageParameter(model:AIModel, workflow:Workflow) {
  const imageParams=(model.params||[]).filter(p=>p.type==='file' && p.accept?.includes('image'));
+ if(model.id===museVideoId&&workflow==='image-to-video')return imageParams.find(p=>p.key==='reference_image_urls');
  if(workflow==='reference')return imageParams.find(p=>/reference/.test(p.key)) || (primaryWorkflow(model)==='reference' ? imageParams[0] : undefined);
  return (model.id==='pixverse-v7/image-to-video'?imageParams.find(p=>p.key==='image_urls'):undefined) || imageParams.find(p=>/first_frame|start_frame/.test(p.key)) || (['image-to-image','image-edit'].includes(model.category) ? imageParams.find(p=>p.multiple && p.key===model.imageInputKey) : undefined) || (!model.supportsImageUpload ? imageParams.find(p=>!/last_frame|end_frame|mask/.test(p.key)) : undefined);
 }

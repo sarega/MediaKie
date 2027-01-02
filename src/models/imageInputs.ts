@@ -1,5 +1,6 @@
 import type {AIModel, ModelParamConfig} from '../types';
 import {firstImageParameter, primaryWorkflow, type Workflow} from './workflows';
+import {museVideoId} from './museVideo';
 
 export type ImageInputRole = 'first' | 'last' | 'reference' | '3d';
 export const IMAGE_INPUT_LABELS: Record<ImageInputRole, string> = {first: 'First frame', last: 'End frame', reference: 'Reference image', '3d':'Image → 3D'};
@@ -24,6 +25,7 @@ export function imageDestination(model: AIModel, role: ImageInputRole): {param?:
     return model.category === 'image-to-image' && model.supportsImageUpload ? {workflow: 'image-to-image'} : null;
   }
   if (primaryWorkflow(model) === 'reference') return null;
+  if(model.id===museVideoId)return {param:firstImageParameter(model,'image-to-video'),workflow:'image-to-video'};
   const param = images.find(p => imageInputRole(p.key) === 'first') || (model.id==='pixverse-v7/image-to-video'?images.find(p=>p.key==='image_urls'):undefined);
   if (param) return {param, workflow: primaryWorkflow(model) === 'frames' ? 'frames' : 'image-to-video'};
   return model.category === 'image-to-video' && model.supportsImageUpload ? {workflow: 'image-to-video'} : null;

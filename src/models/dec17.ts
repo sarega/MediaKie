@@ -27,9 +27,9 @@ export const dec17Models:AIModel[]=[
   creditEstimator:{label:verified,creditsByParam:{key:'texture_resolution',values:{'4k':51.84,'8k':77.76}}},description:'Add a direct GLB file and a front image of the same object. Extract model.glb from a generated ZIP before using it.'},
  ...(['text-to-video','image-to-video'] as const).map((category):AIModel=>{const image=category==='image-to-video';return {
   id:'kling-4.5-preview/'+category,name:'Kling 4.5 Preview '+(image?'I2V':'T2V'),provider:'Kling',category,familyId:'kling-4.5-preview',familyName:'Kling 4.5 Preview',allowsPromptlessGeneration:image,
-  params:[...(image?[file('First frame (required)','first_frame_url'),file('Last frame (optional)','last_frame_url')]:[select('Aspect ratio','aspect_ratio',['auto','21:9','16:9','4:3','1:1','3:4','9:16'])]),select('Resolution','resolution',['1080p','480p']),number('Duration (blank = prompt/auto)','duration',3,45,10)],
-  creditEstimator:{label:verified+' (promotional; subject to change)',creditsPerSecondByResolution:{'480p':8.8,'1080p':35.4}},
-  description:'3–45 seconds with synchronized audio. 480p is a paid draft; 1080p is final. Draft conversion is a separate endpoint and is not submitted automatically.'};})
+  params:[...(image?[file('First frame (required)','first_frame_url'),file('Last frame (optional)','last_frame_url')]:[select('Aspect ratio','aspect_ratio',['auto','21:9','16:9','4:3','1:1','3:4','9:16'])]),select('Resolution','resolution',['1080p','480p']),number('Duration (blank = prompt/auto)','duration',3,45,10),toggle('Convertible 480p draft','draft',false)],
+  creditEstimator:{label:'Kie Kling 4.5 Preview · 2027-01-02',creditsPerSecondByResolution:{'480p':11.8,'1080p':44.2}},
+  description:'3–45 seconds with synchronized audio. Enable Draft for conversion within 14 days. Regular 480p cannot be converted. Draft conversion is a separate endpoint and is not submitted automatically.'};})
 ];
 export const dec17Sources:Record<string,string>={[speechId]:'suno-api/generate-speech',[seed3dImageId]:'market/bytedance/seed3d-3-0-image-to-3d',[seed3dMeshId]:'market/bytedance/seed3d-3-0-mesh-to-texture',
  'kling-4.5-preview/text-to-video':'market/kling/v4-5-preview-text-to-video','kling-4.5-preview/image-to-video':'market/kling/v4-5-preview-image-to-video'};
@@ -44,7 +44,8 @@ export function estimateDec17(model:AIModel,p:Record<string,any>,sourceVideoDura
    return texture===null?null:Number((base+texture).toFixed(2));
  }
  if(isKling45(model.id)){
-   const rate=({'480p':8.8,'1080p':35.4} as Record<string,number>)[p.resolution??'1080p'];
+   if(p.draft && p.resolution && p.resolution!=='480p')return null;
+   const rate=model.creditEstimator?.creditsPerSecondByResolution?.[p.resolution??(p.draft?'480p':'1080p')];
    const secs=Number(p.duration);
    if(!rate||!Number.isInteger(secs)||secs<3||secs>45)return null;
    return Number((rate*secs).toFixed(6));

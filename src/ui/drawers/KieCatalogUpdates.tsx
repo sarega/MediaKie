@@ -2,6 +2,8 @@ import {AgentModelLibrary} from './AgentModelLibrary';
 import type {KieSelection} from '../../models/kieAgentModels';
 import {useKieLibrary} from '../../components/agent/KieAgentOptions';
 import {ui,uiDate} from '../../i18n';
+import {mediaAvailability} from '../../models/updateAvailability';
+import {UpdateBadge} from '../UpdateBadge';
 import {SelectionToggle} from '../ToggleSwitch';
 import React, {useEffect,useState} from 'react';
 import {checkUpdates,saveReview,useUpdates} from '../../models/updateStore';
@@ -10,6 +12,19 @@ import {OpenCodeUpdates} from './OpenCodeUpdates';
 
 import {type KieCatalogModel} from '../../models/kieCatalog';
 import {MODEL_REGISTRY} from '../../models/registry';
+import {modelVendor} from '../../models/vendors';
+import {modelSearch} from '../../models/modelSearch';
+
+const localKie=new Map<string,typeof MODEL_REGISTRY>();
+for(const model of MODEL_REGISTRY){
+  if(model.unavailableReason)continue;
+  for(const mapping of model.mappings)if(mapping.provider==='kie'){
+    const group=localKie.get(mapping.modelId)??[];
+    group.push(model);
+    localKie.set(mapping.modelId,group);
+  }
+}
+const vendorsFor=(id:string)=>[...new Set(localKie.get(id)?.map(modelVendor))].join(' / ');
 
 export function KieCatalogUpdates() {
   const {state,pending,pendingChat,engines,openCode,openCodeError,count,loading,error,storageError}=useUpdates();
@@ -28,12 +43,12 @@ export function KieCatalogUpdates() {
     {key:'media',title:'Kie Media',count:pending.length,detail:ui('Live catalog')+' · '+(catalog?.models.length??'—')},
     {key:'chat',title:'Agent · Kie LLM',count:pendingChat.length,detail:ui('In Agent')+' · '+(activeLibrary?.ids.length??'—')+' / '+(catalog?.chatModels?.length??'—')},
     {key:'opencode',title:'OpenCode',count:Number(openCode.pending),detail:runtimeVersion?
-      ui(openCodeError||openCode.cached?'Last known':'New release')+' · '+runtimeVersion:ui('Agent runtime')+' · CLI / SDK'},
+      ui(openCodeError||openCode.cached?'Last known':'Update unavailable')+' · '+runtimeVersion:ui('Agent runtime')+' · CLI / SDK'},
     {key:'engines',title:'Engines',count:engines.length,detail:'HyperFrames · Bloodshot'},
   ];
   return <section aria-label={ui('Model & engine updates')} data-testid="update-center" className="space-y-3 text-sm">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div><h3 className="font-semibold text-base">{ui('Model & engine updates')}{!!count&&<span className="ml-2 text-amber-300">{count}</span>}</h3>
+      <div><h3 className="font-semibold text-base">{ui('Model & engine updates')}{!!count&&<span className="ml-2 inline-block text-xs font-medium text-amber-300">{ui('Notifications')} · {count}</span>}</h3>
         <p className="text-xs text-neutral-400" role="status">{lastCheck?ui(kieView?'Kie last checked · {0}':'Last checked · {0}',uiDate(lastCheck)):ui('No live check completed yet.')}</p>
       </div>
       <button type="button" className="rounded-lg bg-violet-600 px-3 py-2 text-sm text-white disabled:opacity-50" disabled={loading}
@@ -62,9 +77,12 @@ function MediaUpdates(){
   const {state,pending,older,skipped,unmapped,loading}=useUpdates();
   const {catalog,added,changed}=state;
   const checkedAt=catalog?.checkedAt??'';
-  const [choice,setFilter]=useState<string>();
-  const filter=choice??(pending.length?'pending':'unmapped');
+  const [choice,setChoice]=useState<string>();
   const [query,setQuery] = useState('');
+  const [searchFilter,setSearchFilter]=useState('results');
+  const searching=!!query.trim();
+  const filter=searching?searchFilter:choice??(pending.length?'pending':'unmapped');
+  const setFilter=(value:string)=>searching?setSearchFilter(value):setChoice(value);
   const [selected,setSelected]=useState<string[]>([]);
   const [integrationRequest,setIntegrationRequest]=useState('');
   useEffect(()=>setIntegrationRequest(''),[selected,checkedAt]);
@@ -73,17 +91,23 @@ function MediaUpdates(){
     saveReview({skipped:restore?state.skipped.filter(x=>x!==id):[...state.skipped,id]});
     setSelected(old=>old.filter(x=>x!==id));
   }
-  const integratedIds = new Set(catalog?.supportedIds ?? MODEL_REGISTRY.filter(m=>!m.unavailableReason).flatMap(m=>m.mappings.filter(p=>p.provider==='kie').map(p=>p.modelId)));
-  const listed = catalog?.models ?? [];
+  const integratedIds = new Set<string>(catalog?.supportedIds ?? localKie.keys());
+  const listed:KieCatalogModel[] = catalog?.models ?? [];
+  const liveById=new Map<string,KieCatalogModel>(listed.map(m=>[m.id,m]));
   const integrated = [...integratedIds].sort().map(id=>{
-    const live=listed.find(m=>m.id===id);
+    const live=liveById.get(id);
     if(live)return live;
-    const local=MODEL_REGISTRY.filter(m=>!m.unavailableReason&&m.mappings.some(p=>p.provider==='kie'&&p.modelId===id));
+    const local=localKie.get(id)??[];
     return {id,title:local[0]?.familyName||local[0]?.name||id,tasks:[...new Set(local.map(m=>m.category))],pricing:''};
   });
-  const unlisted = catalog?integrated.filter(m=>!listed.some(l=>l.id===m.id)):[];
+  const unlisted = catalog?integrated.filter(m=>!liveById.has(m.id)):[];
+  const matches=modelSearch(query);
+  const results=searching?(catalog?[...listed,...unlisted]:integrated).filter(m=>
+    matches([m.id,m.title,vendorsFor(m.id),...(localKie.get(m.id)??[]).map(model=>model.name),...m.tasks,...m.tasks.map(t=>ui(t)),m.pricing])):[];
+  const found=new Set(results.map(m=>m.id));
   const filters = [
-    {id:'pending',label:'Updates to review',rows:pending},
+    ...(searching?[{id:'results',label:'All matches',rows:results}]:[]),
+    {id:'pending',label:'Notifications',rows:pending},
     {id:'latest',label:'New on Kie',rows:listed.filter(m=>m.badge==='new')},
     {id:'new',label:'Newly detected',rows:pending.filter(m=>added.includes(m.id)&&state.seen?.['media:'+m.id])},
     {id:'soon',label:'Coming soon',rows:listed.filter(m=>m.badge==='soon')},
@@ -94,10 +118,10 @@ function MediaUpdates(){
     {id:'changed',label:'Changed',rows:pending.filter(m=>changed.includes(m.id))},
     {id:'unlisted',label:'Not in live catalog',rows:unlisted},
     {id:'all',label:'Live catalog',rows:listed},
-  ] as const;
+  ].map(f=>searching?{...f,rows:f.rows.filter(m=>found.has(m.id))}:f);
   const active=filters.find(f=>f.id===filter)!;
   const priority=(m:KieCatalogModel)=>m.badge==='new'?0:added.includes(m.id)?1:changed.includes(m.id)?2:3;
-  const rows:KieCatalogModel[]=active.rows.filter(m=>[m.id,m.title,...m.tasks,m.pricing].join(' ').toLowerCase().includes(query.trim().toLowerCase())).sort((a,b)=>priority(a)-priority(b)||
+  const rows:KieCatalogModel[]=[...active.rows].sort((a,b)=>priority(a)-priority(b)||
     (state.seen?.['media:'+b.id]??'').localeCompare(state.seen?.['media:'+a.id]??''));
   const report=()=>[
     'Kai Media Studio — Kie Model Updates',
@@ -126,18 +150,18 @@ function MediaUpdates(){
   };
   const reviewable=rows.filter(m=>pending.some(p=>p.id===m.id)).map(m=>m.id);
   return <section aria-label={ui('Kie model updates')} className="space-y-3 text-sm">
-    <p className="text-xs text-neutral-400">{ui('New on Kie follows the public New label. Newly detected means first seen by this app. Neither is a launch date.')}</p>
+    <p className="text-xs text-neutral-400">{ui('New on Kie is a provider label. Newly detected means the app just found the model. Select models to request integration. This does not install them.')}</p>
     <div className="flex flex-wrap gap-1.5" role="group" aria-label={ui('Model update filters')}>
       {filters.map(f=><button type="button" key={f.id} data-filter={f.id} aria-pressed={filter===f.id} onClick={()=>{setFilter(f.id);setCopyStatus('');}} className={'min-h-9 rounded-lg border px-2 py-1 text-left text-xs '+(filter===f.id?'border-violet-400 bg-violet-500/10':'border-neutral-700 hover:border-neutral-500')}>
-        {ui(f.label)} <strong className="ml-1 tabular-nums">{!catalog&&f.id!=='integrated'?'—':f.rows.length}</strong></button>)}
+        {ui(f.label)} <strong className="ml-1 tabular-nums">{!catalog&&f.id!=='integrated'&&f.id!=='results'?'—':f.rows.length}</strong></button>)}
     </div>
     <div className="flex flex-wrap gap-2">
-      <input className="min-w-40 flex-1 rounded-lg border border-neutral-700 bg-neutral-950 p-2" aria-label={ui('Search catalog updates')} placeholder={ui('Search model name, endpoint, task…')} value={query} onChange={e=>{setQuery(e.target.value);setCopyStatus('');}}/>
-      {rows.some(eligible)&&<button type="button" className="rounded-lg border border-neutral-700 px-3 py-2 text-xs" onClick={()=>setSelected(old=>[...new Set([...old,...rows.filter(eligible).map(m=>m.id)])])}>{ui('Select matching updates')}</button>}
+      <input type="search" className="min-w-40 flex-1 rounded-lg border border-neutral-700 bg-neutral-950 p-2" aria-label={ui('Search catalog updates')} placeholder={ui('Search all categories by company, model, ID or task…')} value={query} onChange={e=>{setQuery(e.target.value);setSearchFilter('results');setCopyStatus('');}}/>
+      {rows.some(eligible)&&<button type="button" className="rounded-lg border border-neutral-700 px-3 py-2 text-xs" onClick={()=>setSelected(old=>[...new Set([...old,...rows.filter(eligible).map(m=>m.id)])])}>{ui('Select matching models')}</button>}
       <button type="button" disabled={!rows.length} className="rounded-lg border border-neutral-700 px-3 py-2 disabled:opacity-50" onClick={()=>{if(!navigator.clipboard){setCopyStatus('Clipboard unavailable; select the report text instead.');return;}navigator.clipboard.writeText(report()).then(()=>setCopyStatus('Copied')).catch(()=>setCopyStatus('Could not copy; select the report text instead.'));}}>{ui('Copy report')}</button>
     </div>
     {!!picked.length&&<div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-lg bg-neutral-900 p-2 text-xs">
-      <span className="mr-auto text-neutral-400">{picked.length} {ui('endpoints selected for integration / update')}</span>
+      <span className="mr-auto text-neutral-400">{ui('Selected for an integration request · {0}',picked.length)}</span>
       <button type="button" className="rounded-lg border border-neutral-700 px-3 py-2" onClick={()=>setSelected([])}>{ui('Clear selection')}</button>
       {!!skippable.length&&<button type="button" data-testid="skip-selected" className="rounded-lg border border-neutral-700 px-3 py-2" onClick={skipSelected}>{ui('Skip selected')} · {skippable.length}</button>}
       <button type="button" className="rounded-lg bg-violet-600 px-3 py-2" onClick={prepare}>{ui('Prepare integration request')}</button>
@@ -149,24 +173,26 @@ function MediaUpdates(){
       {!!reviewable.length&&<button type="button" className="p-2 text-xs text-violet-300" onClick={()=>{
         setFilter(filter);
         saveReview({added:added.filter(id=>!reviewable.includes(id)),changed:changed.filter(id=>!reviewable.includes(id))});
-      }}>{ui('Mark visible changes reviewed')}</button>}
+      }}>{ui('Dismiss visible alerts')}</button>}
     </div>
     <div className="divide-y divide-neutral-800 rounded-lg border border-neutral-800">
       {rows.map(m=><article key={m.id} data-model={m.id} className="flex flex-wrap items-center gap-2 px-2 py-2 text-xs">
         {eligible(m)&&<SelectionToggle label={ui('Select') + ' '+m.id+' ' + ui('for integration')} checked={selected.includes(m.id)} onChange={next=>setSelected(old=>next?[...new Set([...old,m.id])]:old.filter(id=>id!==m.id))}/>}
         <div className="min-w-36 flex-1 break-words">
-          <strong>{m.title}</strong>
+          <div className="flex flex-wrap items-center gap-x-2">
+            <strong>{m.title}</strong>
+            {vendorsFor(m.id)&&<span className="text-neutral-400">{vendorsFor(m.id)}</span>}
+            {m.badge==='new'&&<span className="text-sky-300">{ui('New on Kie')}</span>}
+            {changed.includes(m.id)&&<span className="text-sky-300">{ui('Changed')}</span>}
+            {state.skipped.includes(m.id)&&<span className="text-neutral-400">{ui('Skipped')}</span>}
+          </div>
           <code className="block break-all text-neutral-400">{m.id}</code>
+          {searching&&!!m.tasks.length&&<p className="text-neutral-400">{m.tasks.map(task=>ui(task)).join(' · ')}</p>}
           {older.has(m.id)&&<p className="text-sky-300">{ui('Newer version integrated')} · {older.get(m.id)}</p>}
-          {state.seen?.['media:'+m.id]&&<p className="text-neutral-400">{ui('Detected')} · {uiDate(state.seen['media:'+m.id])}</p>}
+          {state.seen?.['media:'+m.id]&&<p className="text-neutral-400">{ui(added.includes(m.id)?'Newly detected':'Detected')} · {uiDate(state.seen['media:'+m.id])}</p>}
           {m.pricing&&<details className="text-neutral-400"><summary className="cursor-pointer">{ui('Pricing')}</summary>{m.pricing}</details>}
         </div>
-        <div className="text-right">
-          {m.badge&&<p className="text-emerald-400">{ui(m.badge==='soon'?'Coming soon':'New on Kie')}</p>}
-          <span className={pending.some(p=>p.id===m.id)?'text-amber-300':'text-neutral-400'}>
-            {ui(state.skipped.includes(m.id)?'Skipped':older.has(m.id)?'Older':added.includes(m.id)?state.seen?.['media:'+m.id]?'Newly detected':'Pending review':changed.includes(m.id)?'Changed':integratedIds.has(m.id)?'Integrated':'Not integrated')}
-          </span>
-        </div>
+        <UpdateBadge status={mediaAvailability(m,integratedIds.has(m.id),!!catalog&&!liveById.has(m.id))}/>
         {!integratedIds.has(m.id)&&<button type="button" className="rounded border border-neutral-700 px-3 py-2" onClick={()=>{setFilter(filter);skip(m.id);}}>{ui(state.skipped.includes(m.id)?'Restore':'Skip')}</button>}
       </article>)}
       {!rows.length&&<p className="p-4 text-neutral-400">{loading?ui('Checking catalog…'):!catalog&&filter!=='integrated'?ui('Check the live catalog to view this list.'):query?ui('No matching endpoints.'):ui('No endpoints in this category.')}</p>}

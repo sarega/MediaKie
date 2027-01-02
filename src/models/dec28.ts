@@ -1,5 +1,6 @@
 // Kie contract review: 2026-12-28. Stable existing IDs/preferences are untouched.
 import type {AIModel, ModelParamConfig} from '../types';
+import {museVideoId,museMedia} from './museVideo';
 type P = ModelParamConfig;
 const sel=(name:string,key:string,values:(string|number)[],def:string|number=values[0]):P=>({name,key,type:'select',options:values.map(value=>({label:String(value)||'Provider default',value})),defaultValue:def});
 const num=(name:string,key:string,min:number,max:number,def:number|''='',step=1):P=>({name,key,type:'number',min,max,step,defaultValue:def});
@@ -199,6 +200,19 @@ const imageMimes={jpg:'image/jpeg',png:'image/png',webp:'image/webp'};
 const audioMimes={mp3:'audio/mpeg',wav:'audio/wav',flac:'audio/flac',m4a:'audio/mp4',ogg:'audio/ogg',aac:'audio/aac'};
 const videoMimes={mp4:'video/mp4',mov:'video/quicktime',webm:'video/webm'};
 export function dec28UploadRule(id:string,key:string,kind:'image'|'audio'|'video'):{mimes:Record<string,string>,maxMB:number}|undefined{
+ // MAGI-2 uses application upload ceilings, with Kie's format restrictions.
+ if(id==='magi-2/reference-to-video'&&key==='reference_'+kind+'_urls'||
+    id==='magi-2/image-to-video'&&kind==='image'&&['first_frame_url','last_frame_url'].includes(key)){
+  if(kind==='video')return {mimes:{mp4:videoMimes.mp4,mov:videoMimes.mov},maxMB:200};
+  if(kind==='audio')return {mimes:{mp3:audioMimes.mp3,wav:audioMimes.wav},maxMB:64};
+  return {mimes:imageMimes,maxMB:30};
+ }
+ if(id===museVideoId){
+  if(!museMedia.some(p=>p.local===key&&p.kind===kind)&&!(key==='previous_video'&&kind==='video'))return undefined;
+  const mimes=kind==='image'?imageMimes:kind==='video'?{mp4:videoMimes.mp4,mov:videoMimes.mov}:
+   {mp3:audioMimes.mp3,wav:audioMimes.wav,flac:audioMimes.flac,m4a:audioMimes.m4a,ogg:audioMimes.ogg};
+  return {mimes,maxMB:50};
+ }
  const model=dec28Models.find(m=>m.id===id&&m.params?.some(p=>p.key===key&&p.type==='file'&&p.accept?.includes(kind)));
  if(!model)return undefined;
  if(kind==='audio'){

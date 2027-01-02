@@ -51,7 +51,7 @@ assert.equal(estimateModelCredits(eleven,{prompt:'Hello'}),0.03);
 console.log(`Credit estimates passed, including ${snapshot.cases.length} public-price fixtures (${snapshot.verifiedAt}).`);
 
  // November pricing regression: arithmetic and missing metadata (not live API verification).
-assert.equal(estimateModelCredits(model('magi-2/text-to-video','text-to-video'),{duration:10}),160);
+assert.equal(estimateModelCredits(model('magi-2/text-to-video','text-to-video'),{duration:10}),176);
 assert.equal(estimateModelCredits(model('ltx/2-5-fast-text-to-video','text-to-video'),{duration:10,resolution:'720p'}),108);
 assert.equal(estimateModelCredits(model('ltx/2-5-pro-text-to-video','text-to-video'),{duration:10,resolution:'1080p'}),204);
 assert.equal(estimateModelCredits(model('kling-4.0/keyframe-to-video','text-to-video'),{duration:10,resolution:'4k',hdr:true}),1130);

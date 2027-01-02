@@ -4,6 +4,12 @@ import { dec24Models } from '../src/models/dec24';
 import { estimateModelCredits } from '../src/types';
 import { prepareKieInput } from '../providers/kie-input';
 import { kieAdapter } from '../providers/kie';
+import {museVideoId,museWorkflows,museDraftError} from '../src/models/museVideo';
+import {supportsWorkflow,firstImageParameter} from '../src/models/workflows';
+import {remixDraft,remixWorkflow} from '../src/models/creationDraft';
+import {imageDestination} from '../src/models/imageInputs';
+import {dec28UploadRule} from '../src/models/dec28';
+import {enabledModels} from '../src/models/modelManager';
 
 const image = 'https://example.com/sample.png';
 const video = 'https://example.com/sample.mp4';
@@ -149,6 +155,41 @@ assert.equal(cost('muse/video-2-0', { duration: 10 }), 60);
 assert.equal(cost('muse/video-2-0', { duration: 30 }), 180);
 assert.equal(cost('muse/video-2-0', { duration: 3 }), null);
 assert.throws(() => prepare('muse/video-2-0', { prompt: 'test', duration: 31 }));
+const muse=getModel(museVideoId);
+assert.equal(muse.logicalId,'muse-video-2-0:text-to-video');
+for(const workflow of museWorkflows){
+  assert.equal(enabledModels([]).filter(m=>m.id===museVideoId&&supportsWorkflow(m,workflow)).length,1);
+  assert(!enabledModels([muse.logicalId]).some(m=>m.id===museVideoId&&supportsWorkflow(m,workflow)));
+}
+assert(!supportsWorkflow(muse,'frames'));
+assert.equal(firstImageParameter(muse,'image-to-video')?.key,'reference_image_urls');
+assert.equal(imageDestination(muse,'first')?.param?.maxFiles,20);
+assert.equal(imageDestination(muse,'last'),null);
+assert(museDraftError('image-to-video',{},'pan'));
+assert(!museDraftError('image-to-video',{reference_image_urls:[image]},'pan'));
+assert(museDraftError('video-to-video',{reference_image_urls:[image]},'pan'));
+assert(museDraftError('extend',{reference_video_urls:[video]},'pan'));
+assert.equal(dec28UploadRule(muse.id,'reference_image_urls','image')?.maxMB,50);
+assert(!dec28UploadRule(muse.id,'reference_video_urls','image'));
+const museInput={prompt:'Use @Image1 as the first frame.',__sourceImage:image,reference_image_urls:[image,image+'?second'],
+  reference_video_urls:[video],reference_audio_urls:[audio],ratio:'21:9',aspect_ratio:'4:3',watermark:true};
+const museWire=prepare(muse.id,museInput);
+assert.deepEqual(museWire,{prompt:museInput.prompt,reference_images:[image,image+'?second'],reference_videos:[video],
+  reference_audios:[audio],ratio:'21:9',resolution:'720p',duration:5});
+assert.deepEqual(prepare(muse.id,{prompt:'Pan'}),{prompt:'Pan',ratio:'16:9',resolution:'720p',duration:5});
+assert.deepEqual(prepare(muse.id,museWire),museWire);
+assert.equal(remixWorkflow(muse,{reference_images:[image]}),'image-to-video');
+assert.equal(remixWorkflow(muse,{previous_video:video}),'extend');
+assert.deepEqual(remixDraft(muse,'image-to-video',museInput).reference_image_urls,museWire.reference_images);
+assert.deepEqual(remixDraft(muse,'reference',museWire).reference_audio_urls,[audio]);
+assert.equal(prepare(muse.id,{prompt:'Continue',previous_video:video,ratio:'auto'}).previous_video,video);
+assert.equal(prepare(muse.id,{prompt:'Pan',reference_image_urls:Array(20).fill(image)}).reference_images.length,20);
+for(const invalid of [{reference_image_urls:Array(21).fill(image)},{reference_video_urls:Array(6).fill(video)},
+  {reference_audio_urls:Array(6).fill(audio)},{reference_image_urls:['blob:unresolved']},{reference_image_urls:[image],prompt:'  '},
+  {reference_video_urls:[video,video],__sourceVideoMetadata:[{duration:20},{duration:11}]},
+  {previous_video:[video]},{ratio:'2:1'},{duration:4.5},{resolution:'1080p'},{prompt:'x'.repeat(32001)}]){
+  assert.throws(()=>prepare(muse.id,{prompt:'Pan',...invalid}));
+}
 
 // --- 6. Nano Banana 3 Segment & OmniHuman 1.5 ---
 assert.equal(cost('nano-banana-3-segment', { resolution: '1K', objects: 'cat, dog' }), 8);
@@ -222,6 +263,7 @@ try {
     await adapter.submit(m.mappings[0], wire);
     assert.equal(capturedBody.model, id, `Submitted model mismatch for ${id}`);
     assert.deepEqual(capturedBody.input, wire, `Submitted input mismatch for ${id}`);
+    if(id===museVideoId)assert.deepEqual(capturedBody.input,{prompt:'@Image1 walks into frame',reference_images:[image],duration:6,ratio:'16:9',resolution:'720p'});
 
     reply = {
       code: 200,

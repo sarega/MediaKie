@@ -12,7 +12,7 @@ export function extractHighlights(html:string):Listing{
     onopentag(tag,attributes){
       if(tag!=='a')return;
       text='';
-      slug=/^(?:https:\/\/kie\.ai)?\/([a-z0-9-]{1,96})\/?$/.exec(attributes.href??'')?.[1]??'';
+      slug=/^(?:https:\/\/kie\.ai)?\/([a-z0-9-]{1,96})\/?(?:\?model=[a-zA-Z0-9%._/-]{1,220})?$/.exec(attributes.href??'')?.[1]??'';
     },
     ontext(s){if(slug&&text.length<180)text+=s;},
     onclosetag(tag){
@@ -43,7 +43,7 @@ export async function publicHighlights(refresh=false){
     return data;
   }catch{return undefined;}
 }
-const aliases:Record<string,string>={'qwen3-5':'qwen-image-3-5','muse/image-2-0':'muse-image-2'};
+const aliases:Record<string,string>={'qwen3-5':'qwen-image-3-5','muse/image-2-0':'muse-image-2','muse/video-2-0':'muse-video-2'};
 export function applyHighlights(models:KieCatalogModel[],badges?:Listing){
   if(!badges)return;
   for(const m of models){

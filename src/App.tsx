@@ -10,6 +10,7 @@ import {ui,useLanguage} from './i18n';
 import {MusicScoreResult} from './components/MusicScoreResult';
 import {archiveScoreMidi,isScoreModel,parseMusicScore} from './models/music';
 import {isDec28Model,isDec28Transcription,dec28UploadRule} from './models/dec28';
+import {museVideoId} from './models/museVideo';
 import {verifyGapBytes,verifyGapUpload,verifyReferenceUpload} from './models/gapFrameBinding';
 import {workspaceDialog} from './ui/workspaceDialog';
 import {ProjectManager} from './components/ProjectManager';
@@ -19,7 +20,7 @@ import {createLocalId} from './lib/localId';
 import {captureRemixFrame,resultRemixTarget,resultRemixSettings,type ResultRemixRole} from './models/resultRemix';
 import {appVersion} from './models/appVersion';
 import {isPixverse7,pixverse7Kind,pixverse7FileType,pixverse7Media} from './models/pixverse7';
-import {validatePixverse7Media} from './models/mediaMetadata';
+import {validateReferenceClips} from './models/mediaMetadata';
 import {soundModels} from './models/shootingModels';
 import {isWan30,wan30Media} from './models/wan30';
 import {happyWanFileType,happyWanKind,isHappyWan} from './models/happywan';
@@ -962,7 +963,7 @@ export default function App() {
     params = {...params,...metadata};
     if (generationModel.id === 'bytedance/seedance-2-5-draft' || generationModel.id === 'kling-4.5-preview/draft-to-video') {
       const sourceModel=generationModel.id.startsWith('kling')?'kling-4.5-preview/reference-to-video':'bytedance/seedance-2-5';
-      const draft = logs.find(log => log.providerTaskId === params?.draft_task_id && log.modelId === sourceModel);
+      const draft = logs.find(log => log.providerTaskId === params?.draft_task_id && (log.modelId === sourceModel || (sourceModel.startsWith("kling") && isKling45(log.modelId))));
       params.__draftPricing = await draftPricing(draft);
     }
     if (videoBase64 && params.__sourceDuration == null && /omni/.test(generationModel.id))
@@ -1050,7 +1051,8 @@ export default function App() {
       const wan3 = isWan30(generationModel.id);
       const happyWan = isHappyWan(generationModel.id);
       const pv7=isPixverse7(generationModel.id);
-      if(pv7&&generationModel.id.endsWith('/reference-to-video'))await validatePixverse7Media(params);
+      if(generationModel.id==="magi-2/reference-to-video")await validateReferenceClips({...params,reference_video_urls:[...(params.reference_video_urls||[]),...(videoBase64?[videoBase64]:[])]},true);
+      if(pv7&&generationModel.id.endsWith('/reference-to-video'))await validateReferenceClips(params);
       if (happyWan) {
         const wire = params || {};
         const references = wire.reference_image_urls?.length || wire.reference_video_urls?.length || wire.reference_audio_urls?.length;
@@ -1069,9 +1071,10 @@ export default function App() {
         verifiedDigests[index]=expected;
       };
       // Resolve local references through the provider upload routes.
+      const checkedUpload=generationModel.id.startsWith("magi-2/")||isDec28Model(generationModel.id)||generationModel.id===museVideoId;
       const getPublicUrl = async (dataUrl: string, paramKey?:string) => {
         if (!dataUrl) return dataUrl;
-        if(isDec28Model(generationModel.id)&&paramKey&&/^(blob:|data:|\/library\/|\/projects\/|\/shared-library\/)/.test(dataUrl)){
+        if(checkedUpload&&paramKey&&/^(blob:|data:|\/library\/|\/projects\/|\/shared-library\/)/.test(dataUrl)){
           const response=await fetch(dataUrl);if(!response.ok)throw Error('Unable to read reference media.');
           const blob=await response.blob();const kind=blob.type.split('/')[0] as 'audio'|'video'|'image';
           const rule=dec28UploadRule(generationModel.id,paramKey,kind);
@@ -1174,8 +1177,8 @@ export default function App() {
         await historyApi.saveLog(projectId,logEntry);
         updateCurrentLog(projectId,logEntry.id,log=>({...log,normalizedStatus:'uploading'}));
       }
-      const finalVideoStr = videoBase64 ? await getPublicUrl(videoBase64,performanceSource||isDec28Model(generationModel.id)?generationModel.videoInputKey:undefined) : '';
-      const finalImageStr = imageBase64 ? await getPublicUrl(seed?(settingsSnapshot.__sourceImage||imageBase64):imageBase64,seed?'front_image_url':isDec28Model(generationModel.id)?generationModel.imageInputKey:undefined) : '';
+      const finalVideoStr = videoBase64 ? await getPublicUrl(videoBase64,performanceSource||checkedUpload?generationModel.videoInputKey:undefined) : '';
+      const finalImageStr = imageBase64 ? await getPublicUrl(seed?(settingsSnapshot.__sourceImage||imageBase64):imageBase64,seed?'front_image_url':checkedUpload?generationModel.imageInputKey:undefined) : '';
 
       const normalizedParams: Record<string, any> = {};
       for (const [key, original] of Object.entries(params || {})) {
@@ -1184,7 +1187,7 @@ export default function App() {
         const shouldResolveMediaUrl = fileParamKeys.has(key);
         const resolve = (item:unknown) => typeof item === 'string' ? getPublicUrl(item,key) : item;
         let batch:unknown[] | undefined;
-        if ((happyWan||pv7||wan3) && shouldResolveMediaUrl && Array.isArray(value)) {
+        if ((happyWan||pv7||wan3||generationModel.id===museVideoId) && shouldResolveMediaUrl && Array.isArray(value)) {
           batch = [];
           for (let start=0; start<value.length; start+=3) batch.push(...await Promise.all(value.slice(start,start+3).map(resolve)));
         }
@@ -1447,7 +1450,8 @@ export default function App() {
     const candidate = accepts(selectedModel) ? selectedModel : availableModels.find(m=>sectionForModel(m)===sectionRef.current&&accepts(m)) || availableModels.find(accepts);
     if (!candidate) {alert(ui('No enabled model accepts {0} inputs.', asset.kind)); return;}
     const parameter = candidate.params?.find(p => p.type === 'file' && p.accept?.includes(asset.kind));
-    resetCreation(sectionForModel(candidate));selectModel(candidate); setPage(workspacePage(sectionForModel(candidate)));
+    const museMode=candidate.id===museVideoId?(asset.kind==='image'?'image-to-video':asset.kind==='video'?'video-to-video':'reference'):undefined;
+    resetCreation(sectionForModel(candidate));selectModel(candidate,museMode); setPage(workspacePage(sectionForModel(candidate)));
     setSourceAsset({id:createLocalId(), type:asset.kind, url:asset.url, label:asset.name,
       parameterKey: asset.kind === 'audio' || !(asset.kind === 'image' ? candidate.supportsImageUpload : candidate.supportsVideoUpload) ? parameter?.key : undefined});
     setInspected(null);
@@ -1751,8 +1755,8 @@ export default function App() {
                   return (
                     <React.Fragment key={item}>
                     {item==='Settings'&&<button type="button" data-testid="open-updates"
-                      aria-label={ui('Updates')+(catalogPending?' · '+catalogPending+' '+ui('Updates to review'):'')}
-                      data-tip={ui('Model & engine updates')+(catalogPending?' · '+catalogPending:'')}
+                      aria-label={ui('Updates')+(catalogPending?' · '+catalogPending+' '+ui('Notifications'):'')}
+                      data-tip={ui('Model & engine updates')+(catalogPending?' · '+ui('Notifications')+' '+catalogPending:'')}
                       onClick={()=>{setSidebarOverlayOpen(false);openSettings('models');}}>
                       <Bell className="studio-nav-icon" aria-hidden="true"/>
                       <span className={isRailSidebar?'sr-only':'truncate'}>{ui('Updates')}</span>

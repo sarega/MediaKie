@@ -3,6 +3,7 @@ import {prepareDec28} from '../src/models/dec28';
 import {prepareDec17} from './kie-dec17';
 import {decemberModels, veoTierIsRetired} from '../src/models/december';
 import {validateDec24Input} from '../src/models/dec24';
+import {museVideoId,prepareMuseVideo} from '../src/models/museVideo';
 import {normalizeHappyWanInput} from '../src/models/happywan';
 import type { AIModel } from '../src/types';
 const assignModelImageInput = (inputPayload: Record<string, any>, model: AIModel, imageUrl: string) => {
@@ -57,6 +58,7 @@ const normalizeVeoPayload = (input: Record<string, any>, category: AIModel['cate
     for (const key of ['imageUrls','generationType','aspectRatio','enableFallback','enableTranslation','seeds','veo_start_frame_url','veo_end_frame_url','veo_reference_image_urls']) delete input[key];
 };
 export function prepareKieInput(selectedModel: AIModel, settings: Record<string, any>) {
+    if(selectedModel.id===museVideoId)return prepareMuseVideo(settings);
     if (veoTierIsRetired(selectedModel.id, settings.model)) throw new Error('This Veo tier was retired. Select Lite explicitly before submitting.');
     const dec28=prepareDec28(selectedModel,settings);
     if(dec28)return dec28;
@@ -194,12 +196,48 @@ export function prepareKieInput(selectedModel: AIModel, settings: Record<string,
         inputPayload.fps=Number(inputPayload.fps);
     }
     if (selectedModel.id.startsWith('magi-2/')) {
-        const duration = Number(inputPayload.duration ?? 5);
-        if (!Number.isInteger(duration) || duration < 4 || duration > 30) throw new Error('MAGI-2 duration must be 4–30 seconds');
-        inputPayload.duration = duration;
-        if (selectedModel.id.endsWith('/image-to-video') && !inputPayload.first_frame_url) throw new Error('MAGI-2 requires a first frame');
-        if (selectedModel.id.endsWith('/reference-to-video') && !['reference_image_urls','reference_video_urls','reference_audio_urls'].some(k => inputPayload[k]?.length)) throw new Error('MAGI-2 requires at least one reference');
-        if (inputPayload.seed === '') delete inputPayload.seed;
+        const input = inputPayload;
+        const frames = selectedModel.id.endsWith('/image-to-video');
+        const references = selectedModel.id.endsWith('/reference-to-video');
+        const allowed = new Set(['prompt','callBackUrl',...(selectedModel.params || []).map(p=>p.key)]);
+        if (frames && settings.first_frame_url && finalImageStr && settings.first_frame_url !== finalImageStr)
+            throw Error('Choose only one MAGI-2 first frame.');
+        if (Object.keys(input).some(key=>!allowed.has(key)) || (finalImageStr && !frames && !references))
+            throw Error('Unsupported MAGI-2 input role.');
+        if (typeof input.prompt !== 'string' || !input.prompt.trim() || [...input.prompt].length > 15000)
+            throw Error('MAGI-2 requires a prompt of 1–15000 characters.');
+        const integer = (value:unknown,min:number,max:number) => {
+            if (!['string','number'].includes(typeof value) || !String(value).trim() ||
+                !Number.isInteger(Number(value)) || Number(value)<min || Number(value)>max)
+                throw Error('MAGI-2 expects an integer between '+min+' and '+max);
+            return Number(value);
+        };
+        input.duration = integer(input.duration ?? 5,4,30);
+        if (input.seed === '' || input.seed == null) delete input.seed;
+        else input.seed = integer(input.seed,0,2147483647);
+        if ((input.resolution ?? '1080p') !== '1080p' || typeof (input.generate_audio ?? true) !== 'boolean')
+            throw Error('Invalid MAGI-2 resolution or audio setting.');
+        if (!frames && !['21:9','16:9','4:3','1:1','3:4','9:16'].includes(input.aspect_ratio ?? '16:9'))
+            throw Error('Invalid MAGI-2 aspect ratio.');
+        const publicUrl = (value:unknown) => typeof value==='string' && /^https?:\/\//i.test(value) && URL.canParse(value);
+        if (frames) {
+            if (!publicUrl(input.first_frame_url)) throw Error('MAGI-2 requires a public first frame URL.');
+            if (input.last_frame_url === '') delete input.last_frame_url;
+            if (input.last_frame_url !== undefined && !publicUrl(input.last_frame_url)) throw Error('Invalid MAGI-2 last frame.');
+        }
+        if (references) {
+            let count = 0;
+            for (const kind of ['image','video','audio']) {
+                const key = 'reference_'+kind+'_urls';
+                const urls = input[key] ?? [];
+                if (!Array.isArray(urls) || urls.length > (kind==='image'?10:5) || !urls.every(publicUrl))
+                    throw Error('Invalid MAGI-2 '+kind+' references.');
+                if (!urls.length) delete input[key];
+                count += urls.length;
+            }
+            if (!count) throw Error('MAGI-2 requires at least one reference.');
+        }
+        return input;
     }
     if (['kie/image-upscale','video/upscale'].includes(selectedModel.id)) {
         delete inputPayload.prompt;

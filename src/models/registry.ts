@@ -1,4 +1,5 @@
 import {performanceDocs} from './performanceVideo';
+import {museVideoId} from './museVideo';
 import {dec28Sources,isDec28Model,isDec28Tts} from './dec28';
 import {dec17Sources,isKling45,isSeed3d} from './dec17';
 import {decemberSources,veoTierIsRetired} from './december';
@@ -56,9 +57,12 @@ const kieIds: Record<string, string> = {
 export const MODEL_REGISTRY: RegistryModel[] = KIE_MODELS.map(model => {
     const logicalId = `${[model.name, model.modeName].filter(Boolean).join('-').toLowerCase().replace(/[^a-z0-9]+/g, '-')}:${model.category}`;
     const apiId = model.id === 'grok-imagine-image-2-0' ? `grok-imagine-image-2-0/${model.category === 'text-to-image' ? 'text-to-image' : 'image-edit'}` : kieIds[model.id] || model.id;
-    const document = performanceDocs[apiId] || dec28Sources[apiId] || decemberSources[apiId];
+    const reviewedPath = model.familyId === 'magi-2' || apiId === 'muse/image-2-0'
+        ? 'market/'+apiId
+        : model.familyId === 'kling-4.5-preview' ? 'market/kling/v4-5-preview-'+apiId.split('/')[1] : undefined;
+    const document = reviewedPath || performanceDocs[apiId] || dec28Sources[apiId] || decemberSources[apiId];
     const mappings: Mapping[] = [{ provider: 'kie', modelId: apiId, apiVersion: 'market',
-        ...(document ? {source:'https://docs.kie.ai/'+document,verifiedAt:performanceDocs[apiId]?'2027-01-01':dec28Sources[apiId]?'2026-12-28':(apiId.startsWith('pixverse-v7/')||apiId==='happywan/video-prime'||dec17Sources[apiId])?'2026-12-17':'2026-12-11'} : {}) }];
+        ...(document ? {source:'https://docs.kie.ai/'+document,verifiedAt:reviewedPath||apiId===museVideoId?'2027-01-02':performanceDocs[apiId]?'2027-01-01':dec28Sources[apiId]?'2026-12-28':(apiId.startsWith('pixverse-v7/')||apiId==='happywan/video-prime'||dec17Sources[apiId])?'2026-12-17':'2026-12-11'} : {}) }];
     if (model.id === 'kling/2-5-turbo-image-to-video-pro')
         mappings.push({ provider: 'higgsfield', modelId: 'kling-video/v2.5-turbo/pro/image-to-video', source: hfSource('kling-video/v2.5-turbo/pro/image-to-video'), verifiedAt: '2026-09-21', parameters: [select('duration', 'Duration', [5, 10]), { key: 'cfg_scale', name: 'CFG', type: 'slider', min: 0, max: 1, step: 0.01, defaultValue: 0.5 }, { key: 'negative_prompt', name: 'Negative prompt', type: 'text', defaultValue: '' }] });
     const unavailableReason = ['kling/2-1-pro', 'kling/2-1-standard'].includes(model.id) && model.category === 'text-to-video'
@@ -99,7 +103,7 @@ export function estimateCost(model: RegistryModel, provider: ProviderId, params:
     if (provider === 'kie') {
         const input = {...defaultsFor(model),...params};
         if(isKling45(model.id)&&params.duration===undefined)delete input.duration;
-        if(model.id==='kling-4.5-preview/reference-to-video'&&params.draft===true&&!params.resolution)input.resolution='480p';
+        if((isKling45(model.id)||model.id==='kling-4.5-preview/reference-to-video')&&params.draft===true&&!params.resolution)input.resolution='480p';
         if(model.id==='happywan/video-prime'){if(params.duration===undefined)input.duration=-1;if(params.resolution===undefined)input.resolution='1080P';}
         if(model.id.startsWith('pixverse-v7/')){if(params.duration===undefined)input.duration=10;if(params.quality===undefined)input.quality='1080p';}
         const estimator = model.creditEstimator;

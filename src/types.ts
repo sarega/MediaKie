@@ -148,6 +148,11 @@ export const estimateModelCredits = (
   const estimator = model.creditEstimator;
   if (!estimator) return null;
 
+  if(model.id.startsWith('magi-2/')){
+    const duration=Number(params.duration??5);
+    return Number.isInteger(duration)&&duration>=4&&duration<=30&&(params.resolution??'1080p')==='1080p'
+      ? Number((estimator.creditsPerSecond!*duration).toFixed(2)):null;
+  }
   if (estimator.outputImageUnitByResolution) return null;
   if (estimator.inheritsSourceDraft) {
     const inherited = params.__draftPricing;
@@ -1402,7 +1407,7 @@ const magiBase: ModelParamConfig[] = [
  {name:'Seed',key:'seed',type:'number',min:0,max:2147483647,step:1,defaultValue:''},
 ];
 const magiRatio: ModelParamConfig = {name:'Aspect ratio',key:'aspect_ratio',type:'select',options:['21:9','16:9','4:3','1:1','3:4','9:16'].map(value=>({label:value,value})),defaultValue:'16:9'};
-const magiFamily = {provider:'Sand AI',familyId:'magi-2',familyName:'MAGI-2'};
+const magiFamily = {provider:'Sand AI',familyId:'magi-2',familyName:'MAGI-2',creditEstimator:{creditsPerSecond:17.6,label:'Kie MAGI-2 · 2027-01-02'}};
 // November 2026 catalog: documented endpoints; unknown prices intentionally omitted.
 const novSelect = (name:string,key:string,values:(string|number)[],defaultValue: string|number=values[0]): ModelParamConfig => ({name,key,type:'select',options:values.map(value=>({label:String(value),value})),defaultValue});
 const novemberModels: AIModel[] = [];
@@ -1442,9 +1447,9 @@ for(const m of novemberModels){
 export const SUPPORTED_MODELS: AIModel[] = [
  ...novemberModels,
  ...decemberModels,
- { ...magiFamily,id:'magi-2/text-to-video',name:'MAGI-2 Text to Video',modeName:'Text to Video',category:'text-to-video',params:[...magiBase,magiRatio],creditEstimator:{creditsPerSecond:16}},
- { ...magiFamily,id:'magi-2/image-to-video',name:'MAGI-2 Image to Video',modeName:'Image to Video',category:'image-to-video',supportsImageUpload:true,requiresImageInput:true,imageInputKey:'first_frame_url',imageInputMode:'single',params:[...magiBase,{name:'Last frame',key:'last_frame_url',type:'file',accept:'image/*',defaultValue:''}]},
- { ...magiFamily,id:'magi-2/reference-to-video',name:'MAGI-2 Reference',modeName:'Reference to Video',category:'image-to-video',supportsImageUpload:true,supportsVideoUpload:true,imageInputKey:'reference_image_urls',imageInputMode:'array',videoInputKey:'reference_video_urls',videoInputMode:'array',params:[...magiBase,magiRatio,...(['image','video','audio'] as const).map(kind=>({name:'Reference '+kind,key:'reference_'+kind+'_urls',type:'file' as const,accept:kind+'/*',multiple:true,maxFiles:kind==='image'?10:5,defaultValue:[]}))]},
+ { ...magiFamily,id:'magi-2/text-to-video',name:'MAGI-2 Text to Video',modeName:'Text to Video',category:'text-to-video',params:[...magiBase,magiRatio]},
+ { ...magiFamily,id:'magi-2/image-to-video',name:'MAGI-2 Image to Video',modeName:'Image to Video',category:'image-to-video',supportsImageUpload:true,requiresImageInput:true,imageInputKey:'first_frame_url',imageInputMode:'single',params:[...magiBase,{name:'First frame (required)',key:'first_frame_url',type:'file',accept:'image/*',defaultValue:''},{name:'Last frame',key:'last_frame_url',type:'file',accept:'image/*',defaultValue:''}]},
+ { ...magiFamily,id:'magi-2/reference-to-video',name:'MAGI-2 Reference',description:'Attach 1–10 images, up to 5 videos or up to 5 audio clips in any combination. Clips must be 2–30 s each, total ≤30 s per media type.',modeName:'Reference to Video',category:'image-to-video',supportsImageUpload:true,supportsVideoUpload:true,imageInputKey:'reference_image_urls',imageInputMode:'array',videoInputKey:'reference_video_urls',videoInputMode:'array',params:[...magiBase,magiRatio,...(['image','video','audio'] as const).map(kind=>({name:'Reference '+kind,key:'reference_'+kind+'_urls',type:'file' as const,accept:kind+'/*',multiple:true,maxFiles:kind==='image'?10:5,defaultValue:[]}))]},
  {id:'kie/image-upscale',name:'Kie Image Upscaler',provider:'Kie',category:'image-to-image',supportsImageUpload:true,requiresImageInput:true,allowsPromptlessGeneration:true,imageInputKey:'image_url',imageInputMode:'single',params:[{name:'Upscale factor',key:'upscale_factor',type:'select',options:['1','2','4','8'].map(value=>({label:value+'×',value})),defaultValue:'2'}],description:'Price depends on output pixels; maximum 67 MP.'},
  {id:'video/upscale',name:'Kie Video Upscaler',provider:'Kie',category:'video-to-video',supportsVideoUpload:true,requiresVideoInput:true,allowsPromptlessGeneration:true,videoInputKey:'video_url',videoInputMode:'single',params:[{name:'Resolution',key:'resolution',type:'select',options:['1080P','2K','4K'].map(value=>({label:value,value})),defaultValue:'2K'}],creditEstimator:{sourceVideoDurationOnly:true,creditsPerSecondByResolution:{'1080P':1.5,'2K':3,'4K':6}}},
 

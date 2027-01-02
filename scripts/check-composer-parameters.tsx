@@ -201,7 +201,7 @@ async function run() {
   await until(()=>findButton('Model Manager'),'Model Manager tab missing from Settings');
   findButton('Model Manager')!.click();
   await until(()=>host.querySelector('input[aria-label="Search installed models"]'),'Installed model manager missing');
-  await until(()=>Array.from(host.querySelectorAll('button')).some(b=>b.textContent?.includes('Updates to review')&&
+  await until(()=>Array.from(host.querySelectorAll('button')).some(b=>b.textContent?.includes('Notifications')&&
     b.textContent.includes('· 1')&&b.textContent.includes('New video')),'Compact catalog summary missing');
   const modelSearch=host.querySelector<HTMLInputElement>('input[aria-label="Search installed models"]')!;
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(modelSearch,model.logicalId);modelSearch.dispatchEvent(new Event('input',{bubbles:true}));

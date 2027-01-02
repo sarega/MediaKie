@@ -1,4 +1,5 @@
 import {isPerformanceSource,performanceVideoKey} from './performanceVideo';
+import {museVideoId} from './museVideo';
 import {isHappyWan,validateHappyWanDurations} from './happywan';
 import type {GenerationLog} from '../types';
 
@@ -35,7 +36,7 @@ export async function pricingMediaMetadata(id:string, params:Record<string,any>)
     id === 'bytedance/seedance-2-6-flash' ||
     id === 'bytedance/seedance-2-fast' ||
     id === 'wan/3-0-video' || id === 'wan/3-0-video-prime' ||
-    id === 'pixverse-v7/reference-to-video'
+    id === 'pixverse-v7/reference-to-video' || id === museVideoId
   ) && Array.isArray(params.reference_video_urls)
     ? params.reference_video_urls.filter((url:unknown):url is string => typeof url === 'string' && !!url) : [];
   const imageMetadata=id==='ideogram/v4-6-dev-edit'&&typeof params.image_url==='string'?await new Promise<{width:number,height:number}|undefined>(resolve=>{const img=new Image();const timeout=setTimeout(()=>resolve(undefined),8000);img.onload=()=>{clearTimeout(timeout);resolve({width:img.naturalWidth,height:img.naturalHeight});};img.onerror=()=>{clearTimeout(timeout);resolve(undefined);};img.src=params.image_url;}):undefined;
@@ -75,13 +76,14 @@ export async function validateHappyWanMedia(params:Record<string,any>, videos?:{
   validateHappyWanDurations('audio',audioDurations);
 }
 
-export async function validatePixverse7Media(params:Record<string,any>){
+export async function validateReferenceClips(params:Record<string,any>,magi=false){
+ const min=magi?2:3;
  for(const kind of ['video','audio'] as const){
   const urls=params['reference_'+kind+'_urls']||[];
   if(!urls.length)continue;
   const entries=kind==='video'&&params.__sourceVideoMetadata?.length===urls.length?params.__sourceVideoMetadata:await Promise.all(urls.map((url:string)=>readMediaMetadata(url,kind)));
-  if(kind==='video'&&entries.some((v:any)=>v?.width>1920||v?.height>1920))throw new Error('PixVerse V7 reference video sides must not exceed 1920 px.');
-  if(entries.some((v:any)=>!Number.isFinite(v?.duration)||v.duration<3||v.duration>30)||entries.reduce((n:number,v:any)=>n+v.duration,0)>30.001)
-   throw new Error('PixVerse V7 reference '+kind+' must be 3–30 seconds each, at most 30 seconds total, with readable metadata.');
+  if(!magi&&kind==='video'&&entries.some((v:any)=>v?.width>1920||v?.height>1920))throw new Error('PixVerse V7 reference video sides must not exceed 1920 px.');
+  if(entries.some((v:any)=>!Number.isFinite(v?.duration)||v.duration<min||v.duration>30)||entries.reduce((n:number,v:any)=>n+v.duration,0)>30.001)
+   throw new Error((magi?'MAGI-2':'PixVerse V7')+' reference '+kind+' must be '+min+'–30 seconds each, at most 30 seconds total, with readable metadata.');
  }
 }

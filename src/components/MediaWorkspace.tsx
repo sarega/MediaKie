@@ -1,4 +1,5 @@
 import {performanceDraftError} from '../models/performanceVideo';
+import {museDraftError,museMedia,museVideoId} from '../models/museVideo';
 import {useAgentTools,appendText} from './agent/agentBridge';
 import {ui,uiDate} from '../i18n';
 import {MusicScoreResult} from './MusicScoreResult';
@@ -144,9 +145,16 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const [paramValues, setParamValues] = useState<Record<string, any>>(()=>freshDraft(selectedModel,workflow));
   const happyWan = isHappyWan(selectedModel.id);
   const wan30 = isWan30(selectedModel.id);
+  const magi = selectedModel.id.startsWith("magi-2/");
+  const muse = selectedModel.id===museVideoId;
   const displayedParams = useMemo(()=>happyWan ? {...paramValues,output_format:restoreHappyWanFormat(paramValues.output_format)} : paramValues,[happyWan,paramValues]);
   const generationParams = useMemo(() => {
     if (wan30) return wan30WorkflowInput(paramValues,workflow);
+    if(muse&&workflow!=='extend'){
+      const next={...paramValues};
+      delete next.previous_video;
+      return next;
+    }
     if(isSeed3d(selectedModel.id)){
       const next={...paramValues};
       if(next.texture===false)delete next.texture_resolution;
@@ -157,7 +165,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     const keys = new Set(selectedModel.params.map(param => param.key));
     const modelParams = Object.fromEntries(Object.entries(displayedParams).filter(([key]) => keys.has(key)));
     return happyWanWorkflowInput(modelParams,workflow);
-  },[happyWan,wan30,selectedModel.params,paramValues,displayedParams,workflow]);
+  },[happyWan,wan30,muse,selectedModel.params,paramValues,displayedParams,workflow]);
   const [showSettings, setShowSettings] = useState(()=>isDec28Tts(selectedModel.id)||isAceSong(selectedModel.id)||selectedModel.id.startsWith('nvidia/'));
   useEffect(()=>{if(isDec28Tts(selectedModel.id)||isAceSong(selectedModel.id)||selectedModel.id.startsWith('nvidia/'))setShowSettings(true);},[selectedModel.id]);
   const [providerRevision,setProviderRevision] = useState(0);
@@ -233,10 +241,11 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     const replaceInputs=sourceAsset.replaceInputs;
     lastAppliedSource.current=sourceAsset.id;
     setMobilePanel('create');setShowControls(true);
-    const dec28SourceParam=isDec28Model(selectedModel.id)?selectedModel.params.find(p=>p.type==='file'&&p.key===(sourceAsset.type==='video'?selectedModel.videoInputKey:sourceAsset.type==='image'?selectedModel.imageInputKey:undefined)):undefined;
+    const sourceKey=sourceAsset.type==='video'?(muse&&workflow==='extend'?'previous_video':selectedModel.videoInputKey):sourceAsset.type==='image'?selectedModel.imageInputKey:(muse||selectedModel.id==='magi-2/reference-to-video')?'reference_audio_urls':undefined;
+    const mappedSource=magi||muse||isDec28Model(selectedModel.id)?selectedModel.params.find(p=>p.type==='file'&&p.key===sourceKey):undefined;
     const pv7VideoParam=selectedModel.id==='pixverse-v7/reference-to-video'&&sourceAsset.type==='video'?selectedModel.params.find(p=>p.key==='reference_video_urls'):undefined;
-    if (sourceAsset.parameterKey || dec28SourceParam || pv7VideoParam || sourceAsset.type==='image' && (wanFirstParam||unifiedImageParam)) {
-      const param = sourceAsset.parameterKey ? selectedModel.params?.find(p => p.key === sourceAsset.parameterKey && p.type === 'file') : dec28SourceParam||pv7VideoParam||wanFirstParam||unifiedImageParam;
+    if (sourceAsset.parameterKey || mappedSource || pv7VideoParam || sourceAsset.type==='image' && (wanFirstParam||unifiedImageParam)) {
+      const param = sourceAsset.parameterKey ? selectedModel.params?.find(p => p.key === sourceAsset.parameterKey && p.type === 'file') : mappedSource||pv7VideoParam||wanFirstParam||unifiedImageParam;
       setFileData(null);
       setShowInputSettings(true);
       if (param) setParamValues(current => {
@@ -431,7 +440,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
       if (param.accept?.includes('image') && files.some(file=>!file.type.startsWith('image/'))) throw new Error('Choose image files only.');
       if (!param.multiple && files.length>1) throw new Error('This input accepts one file.');
       if (param.multiple && (selectedModel.id==='pixverse-v7/image-to-video'?0:valuesAsArray(paramValues[param.key]).length)+files.length > (param.maxFiles ?? Infinity)) throw new Error(param.name+' can contain at most '+param.maxFiles+' files.');
-      if(isDec28Model(selectedModel.id)){
+      if(magi||muse||isDec28Model(selectedModel.id)){
         const blobs=await Promise.all(files.map(async f=>{
           const kind=f.type.split('/')[0] as 'image'|'audio'|'video';
           const rule=dec28UploadRule(selectedModel.id,param.key,kind);
@@ -497,6 +506,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   function addReferenceLinks(param:ModelParamConfig) {
     setReferenceError('');
     const urls = (referenceLinks[param.key] || '').split(/\s+/).filter(Boolean);
+    if(!param.multiple&&urls.length>1){setReferenceError('This input accepts one file.');return;}
     try {
       for (const item of urls) if (!['http:','https:'].includes(new URL(item).protocol)) throw new Error();
       const unique = new Set([...valuesAsArray(paramValues[param.key]),...urls]);
@@ -626,7 +636,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     if(restoredProvider){setProvider(restoredProvider);setPolicy(restoredPolicy);}
     initializedModelRef.current=selectedModel.category+':'+selectedModel.id+':'+(restoredPolicy==='manual'?(restoredProvider||provider):'auto')+':'+workflow;
     const url=settings.__sourceVideo || settings.__sourceImage;
-    if(typeof url==='string' && url){
+    if(!muse&&typeof url==='string' && url){
       const type=settings.__sourceVideo?'video':'image';
       setFileData({type,bgUrl:url,b64:url,duration:settings.__sourceDuration,width:settings.__sourceWidth,height:settings.__sourceHeight});
       if(type==='video')void readVideoDuration(url).then(duration=>setFileData(current=>current?.b64===url?{...current,duration:duration??current.duration}:current));
@@ -637,7 +647,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   },[remix,selectedModel,workflow,onRemixApplied]);
 
   const draftSource = selectedModel.id === 'bytedance/seedance-2-5-draft' ? 'bytedance/seedance-2-5' : selectedModel.id==='kling-4.5-preview/draft-to-video'?'kling-4.5-preview/reference-to-video':undefined;
-  const selectedDraft = draftSource ? projectLogs.find(log => log.providerTaskId === paramValues.draft_task_id && log.modelId === draftSource) : undefined;
+  const selectedDraft = draftSource ? projectLogs.find(log => log.providerTaskId === paramValues.draft_task_id && (log.modelId === draftSource || (draftSource?.startsWith("kling") && isKling45(log.modelId)))) : undefined;
   useEffect(() => {
     let active = true;
     void Promise.all([pricingMediaMetadata(selectedModel.id,generationParams),draftPricing(selectedDraft)]).then(([metadata,draft]) => {
@@ -650,8 +660,8 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     : selectedModel.id === 'google/gemini-omni-flash-1-2-extend' || selectedModel.id.includes('/segment-') ? 'task_id' : '';
   const eligibleTasks = taskKey ? projectLogs.filter(log => {
     if (log.status !== 'success' || !log.providerTaskId) return false;
-    if (taskKey === 'draft_task_id') return log.modelId === draftSource && log.settingsSnapshot?.draft === true &&
-      Date.now() - Date.parse(log.timestamp) < (draftSource?.startsWith('kling')?14:7)*24*60*60*1000;
+    if (taskKey === 'draft_task_id') return (log.modelId === draftSource || (draftSource?.startsWith("kling") && isKling45(log.modelId))) && log.settingsSnapshot?.draft === true &&
+      Date.now() - Date.parse(draftSource?.startsWith('kling') ? log.completedAt || log.timestamp : log.timestamp) <= (draftSource?.startsWith('kling')?14:7)*24*60*60*1000;
     if (selectedModel.id === 'google/gemini-omni-flash-1-2-extend')
       return (log.modelId === 'google/gemini-omni-flash-1-2' || log.modelId === selectedModel.id) &&
         ['360p','720p'].includes(log.settingsSnapshot?.resolution || log.settingsSnapshot?.__inheritedResolution) &&
@@ -676,9 +686,14 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const modelEnabled=modelIsEnabled(selectedModel,disabledIds);
   const pixverse7Ready=selectedModel.id==='pixverse-v7/image-to-video'?Boolean(generationParams.image_urls?.length===1||fileData?.type==='image'):selectedModel.id==='pixverse-v7/reference-to-video'?Boolean((generationParams.reference_image_urls?.length||generationParams.reference_video_urls?.length)&&prompt.trim()&&(!generationParams.reference_video_urls?.length||pricedMedia?.params===generationParams&&pricedMedia.metadata.__sourceDuration)):true;
   const reviewedReady=isSeed3d(selectedModel.id)?Boolean(generationParams.front_image_url&&(selectedModel.id!==seed3dMeshId||generationParams.mesh_url)):isKling45(selectedModel.id)&&selectedModel.category==='image-to-video'?Boolean(generationParams.first_frame_url):true;
-  const draftError=performanceDraftError(selectedModel.id,{...generationParams,prompt},
+  const draftError=(muse&&museDraftError(workflow,generationParams,prompt,pricedMedia?.params===generationParams?pricedMedia.metadata.__sourceDuration:undefined))||performanceDraftError(selectedModel.id,{...generationParams,prompt},
     fileData?.type==='video'?fileData.b64:undefined,fileData?.duration)||dec28DraftError(selectedModel,{...generationParams,prompt:isDec28Transcription(selectedModel.id)?'':prompt,__sourceImage:fileData?.type==='image'?fileData.b64:undefined,__sourceVideo:fileData?.type==='video'?fileData.b64:undefined,...(pricedMedia?.params===generationParams?pricedMedia.metadata:{})});
-  const canSubmit = !draftError && modelEnabled && reviewedReady && pixverse7Ready && wan30InputReady && initializedModelRef.current===selectedModel.category+':'+selectedModel.id+':'+(policy==='manual'?provider:'auto')+':'+workflow && !retiredVeo && Boolean(estimate && (prompt.trim() || fileData || selectedModel.allowsPromptlessGeneration));
+  const magiReady = !magi || Boolean(prompt.trim() && (selectedModel.id==='magi-2/image-to-video'
+    ? generationParams.first_frame_url : selectedModel.id!=='magi-2/reference-to-video' ||
+      ['reference_image_urls','reference_video_urls','reference_audio_urls'].some(key=>generationParams[key]?.length)));
+  const klingReady = selectedModel.id==='kling-4.5-preview/draft-to-video'
+    ? Boolean(generationParams.draft_task_id?.trim()) : !isKling45(selectedModel.id)||!generationParams.draft||generationParams.resolution==='480p';
+  const canSubmit = magiReady && klingReady && !draftError && modelEnabled && reviewedReady && pixverse7Ready && wan30InputReady && initializedModelRef.current===selectedModel.category+':'+selectedModel.id+':'+(policy==='manual'?provider:'auto')+':'+workflow && !retiredVeo && Boolean(estimate && (prompt.trim() || fileData || selectedModel.allowsPromptlessGeneration));
   const inputJson = JSON.stringify({ prompt, ...previewJsonValue(generationParams) }, null, 2);
   
   useAgentTools(visible?{
@@ -843,9 +858,11 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
   const usingHappyWanReferences = happyWan && ['reference','video-to-video','extend'].includes(workflow);
   const inlineFiles = usesMediaInput ? (selectedModel.params || []).filter(param => {
     if (param.type !== 'file') return false;
+    if(muse)return param.key!=='previous_video'||workflow==='extend';
     if(isDec28Model(selectedModel.id)||isSeed3d(selectedModel.id)||isKling45(selectedModel.id))return true;
     if (happyWan) return !!happyWanKind(param.key) && happyWanMediaForWorkflow(param.key,workflow);
     if (wan30) return wan30MediaForWorkflow(param.key,workflow);
+    if (magi)return true;
     if (pixverse7Reference)return /^reference_(image|video|audio)_urls$/.test(param.key);
     return param.accept?.includes('image') && (param.multiple || /reference|first_frame|last_frame|start_frame|end_frame|tail_image|keyframe/.test(param.key) ||
       selectedModel.id === 'kling-4.0/reference-to-video' && param.key === 'image_urls');
@@ -859,7 +876,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
         {libraryButton(param)}
         <label data-tip={seedInputs ? ui('Add from Finder') : undefined} className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-neutral-700 px-3 py-2 text-xs text-neutral-400 focus-within:ring-2 focus-within:ring-violet-400">{seedInputs ? <><Upload size={15}/>{ui('File')}</> : ui('Add from Finder')}<input aria-label={ui('Upload {0}', param.name)} className="sr-only" type="file" accept={param.accept} multiple={param.multiple} onChange={e => {const files=Array.from(e.target.files || []) as File[]; e.target.value=''; void uploadParamFiles(param,files);}}/></label>
       </div>
-      {(usingHappyWanReferences||isDec28Model(selectedModel.id)||isSeed3d(selectedModel.id)||isKling45(selectedModel.id)||pixverse7Reference) && <details className="mt-2 text-xs text-neutral-300">
+      {(muse||usingHappyWanReferences||isDec28Model(selectedModel.id)||isSeed3d(selectedModel.id)||isKling45(selectedModel.id)||pixverse7Reference||magi) && <details className="mt-2 text-xs text-neutral-300">
         <summary className="cursor-pointer">{ui('Add public URLs')}</summary>
         <textarea aria-label={ui('{0} URLs', ui(param.name))} placeholder={ui('One URL per line')} rows={2}
           className="mt-1 w-full rounded border border-neutral-700 bg-neutral-950 p-2"
@@ -873,7 +890,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
     </div>
   );
   const inlineKeys = new Set([...inlineFiles,...compactParams(selectedModel)].map(param => param.key));
-  const advancedParams = (selectedModel.params || []).filter(param => !inlineKeys.has(param.key) && (!wan30||wan30MediaForWorkflow(param.key,workflow)) &&
+  const advancedParams = (selectedModel.params || []).filter(param => !inlineKeys.has(param.key) && (!muse||param.key!=='previous_video') && (!wan30||wan30MediaForWorkflow(param.key,workflow)) &&
     (!happyWan || happyWanMediaForWorkflow(param.key,workflow) &&
       !(param.key === 'reference_task_type' && ['image-to-video','frames'].includes(workflow))));
 
@@ -954,7 +971,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                 }}
               />
             </div>
-            {selectedModel.description&&isDec28Model(selectedModel.id)&&<p className="text-xs text-neutral-400">{ui(selectedModel.description)}</p>}
+            {selectedModel.description&&(magi||selectedModel.id.startsWith("kling-4.5-preview/")||isDec28Model(selectedModel.id))&&<p className="text-xs text-neutral-400">{ui(selectedModel.description)}</p>}
             {isVideoSection && (
               <div data-testid="video-no-music-row" className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-950/15 px-2.5 py-1.5 text-xs">
                 <div className="min-w-0">
@@ -1003,6 +1020,17 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
             {h3Compilation&&<details className="mt-3 rounded-lg border border-neutral-800 bg-neutral-950/70 p-3 text-xs"><summary className="cursor-pointer text-violet-200">{ui('Compiled shot plan ·')} {h3Compilation.plan?.shots?.length||0} {ui('shots')}</summary><div className="mt-3 space-y-2 text-neutral-400">{h3Compilation.plan?.shots?.map(shot=><div key={shot.n}><span className="text-neutral-200">{shot.from}{ui('s–')}{shot.to}{ui('s')}</span> · {shot.what_happens}<span className="text-neutral-500"> · {shot.camera}</span></div>)||<p>{ui('Context-IR is ready.')}</p>}<details><summary className="cursor-pointer text-neutral-300">{ui('View compiled Context-IR')}</summary><pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-black p-3 text-[10px]">{h3Compilation.prompt}</pre></details></div></details>}
           </div>}
           {pixverse7Reference&&<p className="text-xs text-neutral-400">{ui('Refer to assets by the displayed @Image1, @Video1 or @Audio1 names followed by a space. Reference video seconds are also billed.')}</p>}
+          {muse&&<div className="space-y-1 text-xs text-neutral-300" data-testid="muse-input-help">
+            {workflow==='text-to-video'?<>
+              <p>{ui('Use a prompt alone or add references in Advanced parameters.')}</p>
+              <button type="button" className="min-h-9 rounded-lg border border-violet-400/50 px-3 text-violet-200"
+                onClick={()=>{setShowSettings(false);onWorkflowChange('reference');}}>
+                {ui('Reference media')} · {museMedia.reduce((n,p)=>n+(paramValues[p.local]?.length??0),0)}
+              </button>
+            </>:<p>{ui(workflow==='image-to-video'?'To start from the first image, specify “Use @Image1 as the first frame” in your prompt.':
+              workflow==='extend'?'Describe what follows the previous shot. The result is a separate clip.':
+              'Refer to files in order using @Image1, @Video1 and @Audio1.')}</p>}
+          </div>}
           {inlineFiles.length > 0 && <div className="flex flex-wrap gap-3">
             {inlineFiles.filter(p => !extraViews.includes(p)).map(renderInput)}
             {extraViews.length > 0 && <details key={selectedModel.id} data-testid="extra-3d-views"
@@ -1017,7 +1045,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
           </div>
           </div>
 
-            {!isDec28Model(selectedModel.id) && !wan30 && !isPixverse7(selectedModel.id) && !isSeed3d(selectedModel.id)&&!isKling45(selectedModel.id)&& showInputSettings && usesMediaInput && (selectedModel.supportsImageUpload || selectedModel.supportsVideoUpload) && (!firstImageParameter(selectedModel,workflow) || selectedModel.supportsVideoUpload && !selectedModel.supportsImageUpload) && (
+            {!muse && !isDec28Model(selectedModel.id) && !wan30 && !isPixverse7(selectedModel.id) && !isSeed3d(selectedModel.id)&&!isKling45(selectedModel.id)&& showInputSettings && usesMediaInput && (selectedModel.supportsImageUpload || selectedModel.supportsVideoUpload) && (!firstImageParameter(selectedModel,workflow) || selectedModel.supportsVideoUpload && !selectedModel.supportsImageUpload) && (
               <div
                 className="flex shrink-0 flex-wrap gap-2 rounded-xl"
                 onDragOver={(e) => {
@@ -1251,7 +1279,7 @@ export function MediaWorkspace({ projectId, projectLogs = [], onEditSegment, onU
                       </div>
                     )}
                     {param.type === 'boolean' && (
-                      <ToggleSwitch label={ui(param.name)} checked={Boolean(paramValues[param.key] ?? false)} onChange={next=>setParamValues(current=>({...current,[param.key]:next}))}/>
+                      <ToggleSwitch label={ui(param.name)} checked={Boolean(paramValues[param.key] ?? false)} onChange={next=>setParamValues(current=>({...current,[param.key]:next,...(param.key==='draft'&&next&&selectedModel.id.startsWith('kling-4.5-preview/')?{resolution:'480p'}:{})}))}/>
                     )}
                     {param.type === 'file' && (
                       <div

@@ -10,8 +10,13 @@ Choose a topic or search for a button or project in English or Thai. Press Enter
 
 ## Review updates
 
-Select the **Updates** bell to open the list directly. You can also use **Settings → Model Manager → Catalog & updates**. The count covers media, [Agent models](agent.md) and runtimes awaiting review.
+Choose the **Updates** bell, or open **Settings → Model Manager → Catalog & updates**. The number counts notifications. Some releases still need work. **Dismiss visible alerts** clears the alerts on screen and keeps your current models.
 
+- **Search all categories** in Kie Media by model, company or ID. Try `Meta Muse 2` to find models already integrated as well as new ones. Clear the query to restore your original filter. See [using Muse with an image](create.md).
+- **Ready to update** means an older runtime is installed and the approved package is available locally. Choose **Update** beside the version and confirm after reading the details. The app checks files and tests compatibility before switching versions. **Ready to install** is for a first installation.
+- **Cannot update yet** means a new release still needs compatibility checks. If a download or offline package is required, follow the steps in Engine Manager.
+- **Ready to add** filters the [Agent models](agent.md) you can select. Choose a model, then **Save selection**. Its label changes to **In Agent** after saving.
+- **Not available · Needs integration** means the app still needs support for that media model. Selecting it prepares a development request. **Coming soon** is reserved for releases Kie marks as upcoming.
 - **New on Kie** follows Kie’s public New label. **Newly detected** compares checks on this device. Neither gives a launch date.
 - **Newer version integrated** shows the newer endpoint beside the older one. **Skip** hides an item from the notification count. Use **Skipped → Restore** to bring it back.
 - **OpenCode** compares the CLI, native Mac package, SDK and plugin with the version targeted by the app. OpenCode counts once in the bell and stays separate from Agent model counts. **Check local files** inspects the private CLI without running it. **Acknowledge** clears the current notice. **Prepare compatibility review** collects the versions for a developer. OpenCode is experimental and sending remains paused.

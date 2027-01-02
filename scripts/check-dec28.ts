@@ -14,7 +14,7 @@ const wire=(id:string,settings:Record<string,any>,category?:string)=>prepareKieI
 const cost=(id:string,settings:Record<string,any>,category?:string)=>estimateCost(get(id,category),'kie',settings).credits??null;
 for(const m of dec28Models){
  const registered=resolveModel(m);assert.equal(registered.mappings[0].modelId,m.id);assert.equal(registered.mappings[0].source,'https://docs.kie.ai/'+dec28Sources[m.id]);
- assert.ok(dec28PriceSources[m.id].startsWith('https://kie.ai/'));assert.equal(registered.mappings[0].verifiedAt,'2026-12-28');
+ assert.ok(dec28PriceSources[m.id].startsWith('https://kie.ai/'));assert.equal(registered.mappings[0].verifiedAt,['muse/image-2-0','kling-4.5-preview/reference-to-video'].includes(m.id)?'2027-01-02':'2026-12-28');
  assert.ok(supportsWorkflow(m,primaryWorkflow(m)));assert.equal(modelKey(m),m.category+':'+m.id);
 }
 assert.equal(new Set(dec28Models.map(m=>resolveModel(m).logicalId)).size,28);
@@ -76,6 +76,10 @@ assert.throws(()=>wire(kling,{prompt:'@image_1',image_urls:[I],draft:true,resolu
 assert.throws(()=>wire(kling,{prompt:'No tag',image_urls:[I],draft:true,resolution:'480p'}));
 assert.equal(wire(kling,{prompt:'@image_1',image_urls:[I],draft:true,resolution:'480p'}).duration,undefined);
 assert.equal(cost('muse/image-2-0',{resolution:'2K'}),1);
+assert.equal(cost('muse/image-2-0',{resolution:'1K'}),1);
+assert.deepEqual(wire('muse/image-2-0',{prompt:'Edit @Image1',images:[I],aspect_ratio:'auto'},'image-to-image'),
+ {prompt:'Edit @Image1',images:[I],aspect_ratio:'auto',output_format:'webp'});
+assert.throws(()=>wire('muse/image-2-0',{prompt:'Still',images:[I]},'text-to-image'));
 assert.equal(wire('muse/image-2-0',{prompt:'Still',image_size:'1280x720'},'text-to-image').resolution,undefined);
 assert.throws(()=>wire('muse/image-2-0',{prompt:'@Image2',images:[I]},'image-to-image'));
 assert.equal(cost('nvidia/nemotron-3-5-transcribe',{__sourceAudioDuration:60}),.3);

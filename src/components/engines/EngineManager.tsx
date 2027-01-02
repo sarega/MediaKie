@@ -1,5 +1,7 @@
 import {saveReview} from '../../models/updateStore';
-import React,{useEffect,useState} from 'react';
+import {engineAction,engineAvailability} from '../../models/updateAvailability';
+import {UpdateBadge} from '../../ui/UpdateBadge';
+import React,{useEffect,useRef,useState} from 'react';
 import {ui} from '../../i18n';
 import {ToggleSwitch} from '../../ui/ToggleSwitch';
 import {engineRequest} from './EngineRender';
@@ -34,11 +36,29 @@ function Progress({action}:{action:Action}){
     {ui(actionNames[action])}… <span aria-hidden="true" className="tabular-nums">{seconds}s</span>
   </p>;
 }
-export function EngineManager({expanded=false}={}){
+type ManagerProps={
+  expanded?:boolean;
+  refreshToken?:object;
+  overview?:(items:Runtime[]|undefined,busy:boolean,reviewPackage:(item:Runtime)=>void)=>React.ReactNode;
+};
+export function EngineManager({expanded=false,overview,refreshToken}:ManagerProps={}){
+  const panel=useRef<HTMLDetailsElement>(null);
   const [opened,setOpened]=useState(expanded);
   const [data,show]=useState<Report>(),[busy,lock]=useState(false),[error,warn]=useState('');
   const [review,setReview]=useState<{id:string;action:Action}>();
   const [running,setRunning]=useState<{id:string;action:Action}>();
+  // Open the existing review. Only the Confirm button changes the runtime.
+  function reviewPackage(item:Runtime){
+    const action=engineAction(engineAvailability(item));
+    if(busy||!action)return;
+    setOpened(true);
+    setReview({id:item.id,action});
+    requestAnimationFrame(()=>{
+      const prompt=panel.current?.querySelector<HTMLElement>('[data-engine-review]');
+      prompt?.focus({preventScroll:true});
+      prompt?.scrollIntoView({block:'nearest'});
+    });
+  }
   async function load(item?:Runtime,action?:Action){
     if(busy)return;
     lock(true);warn('');setReview(undefined);
@@ -56,7 +76,16 @@ export function EngineManager({expanded=false}={}){
     }
     finally{lock(false);setRunning(undefined);}
   }
-  return <details open={opened} data-testid={expanded?"updates-engine-manager":"engine-manager"} className="rounded-xl border border-neutral-800 bg-neutral-950/50 p-4 text-sm"
+  // Recheck the offline inbox after Check now. Leave a confirmation in
+  // progress untouched; the server verifies its review token on submission.
+  const previousRefresh=useRef(refreshToken);
+  useEffect(()=>{
+    if(previousRefresh.current===refreshToken)return;
+    previousRefresh.current=refreshToken;
+    if(!busy&&!review&&(data||error))void load();
+  },[refreshToken]);
+  return <>{overview?.(data?.items,busy||(!data&&!error),reviewPackage)}
+  <details ref={panel} open={opened} data-testid={expanded?"updates-engine-manager":"engine-manager"} className="rounded-xl border border-neutral-800 bg-neutral-950/50 p-4 text-sm"
     onToggle={e=>{setOpened(e.currentTarget.open);if(e.currentTarget.open&&!data&&!busy)void load();}}>
     <summary className="cursor-pointer font-semibold">{ui('Engine Manager')}</summary>
     <div className="mt-3 space-y-3 text-xs text-neutral-300">
@@ -86,6 +115,7 @@ export function EngineManager({expanded=false}={}){
           const act=(action:Action,disabled=false)=><button type="button" data-testid={item.id+'-'+action} className={button} disabled={busy||disabled}
             onClick={()=>setReview({id:item.id,action})}>{ui(actionNames[action])}{action==='restore'&&' · '+item.restoreRelease?.version}</button>;
           const action=review?.id===item.id?review.action:undefined;
+          const status=engineAvailability(item),next=engineAction(status);
           const current=item.installed?item.selectedRelease:item;
           const target=action==='restore'?item.restoreRelease:action==='rollback'?item.previousRelease:
             ['update','install','download','test'].includes(action)?item:current;
@@ -107,7 +137,7 @@ export function EngineManager({expanded=false}={}){
             {running?.id===item.id?<Progress action={running.action}/>:item.test&&<p role="status" className={item.test.passed?'text-emerald-400':'text-amber-300'}>
               {ui('Compatibility test')} · {item.test.version} · {ui(item.test.passed?'Passed':'Failed')} · {new Date(item.test.checked).toLocaleString()}
             </p>}
-            {item.installed&&item.installed!==item.version&&<p className="text-amber-300">{ui('Approved update')} · {item.version}</p>}
+            {item.installed!==item.version&&!busy&&<UpdateBadge status={status} version={item.version}/>}
             {item.id==='blood'&&!!data.minimumCompileBytes&&<p data-testid="compiler-space">
               {ui('After installation, each cold build needs {0} free on the scratch volume.',size(data.minimumCompileBytes))}
             </p>}
@@ -115,14 +145,14 @@ export function EngineManager({expanded=false}={}){
               {item.online&&act('download')}
               {item.restoreRelease&&act('restore')}
               {item.available&&item.installed!==item.version&&act('test')}
-              {!item.installed?act('install',!item.available):<>
-                {act('verify')}{item.installed!==item.version&&act('update',!item.available)}
+              {!item.installed?act('install',next!=='install'):<>
+                {act('verify')}{item.installed!==item.version&&act('update',next!=='update')}
                 {item.previous&&act('rollback',!item.previousBytes)}{act('remove',item.enabled)}
                 {item.id==='blood'&&data.cacheBytes>0&&act('clear-cache')}
               </>}
             </div>}
             {!item.blocked&&!item.online&&!item.available&&item.installed!==item.version&&<p>{ui('Place the verified package folder in Offline packages, then refresh.')} <code>{item.folder}</code></p>}
-            {action&&<div className="rounded-lg bg-neutral-800 p-3 space-y-2">
+            {action&&<div data-engine-review={action} tabIndex={-1} className="rounded-lg bg-neutral-800 p-3 space-y-2">
               <strong>{ui(actionNames[action])} · {item.title} · {target?.version??item.installed} · {data.platform}</strong>
               {action==='download'&&item.online&&<p>{item.online.registry} · {size(item.online.downloadBytes)} · {ui('Download')}</p>}
               <p>{action==='download'?ui('Download only the approved files, verify hashes and run a local test. Installation is separate.'):
@@ -143,5 +173,5 @@ export function EngineManager({expanded=false}={}){
         })}
       </>}
     </div>
-  </details>;
+  </details></>;
 }

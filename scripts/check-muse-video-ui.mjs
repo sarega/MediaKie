@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import {driver} from './check-agent-window-ui.mjs';
+
+// Run only in the disposable desktop profile with the Kie transport stub.
+// No media or generation request can leave the local server.
+export async function checkMuseVideoUI(api){
+  const {click,until,set,run,snap}=driver(api);
+  const q=selector=>'document.querySelector('+JSON.stringify(selector)+')';
+  const flow='select[aria-label="Generation workflow"]';
+  const trigger='[data-ui-role="generation-input"] button[aria-label^="Choose model:"]';
+  const picker='[aria-label="Quick model picker"]',meta=picker+' [aria-label="Meta"]';
+  const field=key=>'[data-input-key="'+key+'"]';
+  const help='[data-testid="muse-input-help"]';
+  const labelButton=async(scope,name)=>{
+    const button='Array.from(document.querySelectorAll('+JSON.stringify(scope+' button')+')).find(b=>b.textContent.trim().includes('+JSON.stringify(name)+'))';
+    await until(button);
+    await run(button+'.click()');
+    await api.wait(140);
+  };
+  await api.size(1440,960);
+  await set(flow,'image-to-video');
+  await until(q(flow)+'.value==="image-to-video"');
+  await click(trigger);
+  await until(q(meta)+'?.innerText.includes("Muse Video 2.0")');
+  await labelButton(meta,'Muse Video 2.0');
+  await until(q(help)+'?.textContent.includes("@Image1") && '+q(flow)+'.value==="image-to-video"');
+  assert.equal(await run('document.querySelectorAll('+JSON.stringify(field('reference_image_urls'))+').length'),1);
+  await click(trigger);
+  await labelButton(picker,'Browse models');
+  await set('.model-browser input[aria-label="Search models"]','Meta Muse 2');
+  await until(q('.model-browser article h3')+'?.textContent==="Muse Video 2.0"');
+  assert.equal(await run('document.querySelectorAll(".model-browser article").length'),1);
+  await until(q('.model-browser article')+'.textContent.includes("I2V")');
+  await snap('Muse-browser');
+  await labelButton('.model-browser article','Muse Video 2.0');
+  await until('!'+q('.model-browser')+' && '+q(flow)+'.value==="image-to-video"');
+  const file=field('reference_image_urls')+' input[type=file]';
+  const generate=label=>'Array.from(document.querySelectorAll(\'[data-ui-role="generation-input"] button\')).find(b=>b.textContent.trim().endsWith('+JSON.stringify(label)+'))';
+  await set('[data-ui-role="generation-input"] textarea[aria-label="Prompt"]','Use @Image1 as the first frame.');
+  await until(generate('Generate')+'?.querySelector("span")');
+  assert(await run(generate('Generate')+'.disabled'),'I2V requires an image before submission.');
+  const attach=async(label,prompt)=>{
+    await until(q(file));
+    if(!await run('!!'+q(field('reference_image_urls')+' img')))
+      await run('(async()=>{const canvas=document.createElement("canvas");canvas.width=640;canvas.height=360;const ctx=canvas.getContext("2d");ctx.fillStyle="#155e75";ctx.fillRect(0,0,640,360);const data=new DataTransfer();data.items.add(new File([await new Promise(resolve=>canvas.toBlob(resolve))],"frame.png",{type:"image/png"}));const input='+q(file)+';input.files=data.files;input.dispatchEvent(new Event("change",{bubbles:true}));})()');
+    await until(q(field('reference_image_urls')+' img')+'?.naturalWidth===640');
+    await set('[data-ui-role="generation-input"] textarea[aria-label="'+label+'"]',prompt);
+    await until(q(field('reference_image_urls'))+'.innerText.includes("1/20")');
+  };
+  await attach('Prompt','Use @Image1 as the first frame. Pan slowly.');
+  await until(generate('Generate')+'?.disabled===false');
+  await snap('Muse-image');
+  await set(flow,'video-to-video');
+  await until(q(field('reference_video_urls'))+' && '+q(trigger)+'.innerText.includes("Muse Video 2.0")');
+  await set(flow,'extend');
+  await until(q(field('previous_video')));
+  await set(flow,'text-to-video');
+  await until('!'+q(field('previous_video'))+' && '+q(help)+'?.innerText.includes("Advanced parameters")');
+  await labelButton('[data-ui-role="generation-input"]','Advanced parameters');
+  await until(q('[aria-label="Advanced parameters"][role="region"]')+'?.textContent.includes("Reference images (@Image1)")');
+  await click('[aria-label="Close parameters"]');
+  await set(flow,'image-to-video');
+  await until(q(field('reference_image_urls'))+'?.innerText.includes("1/20")');
+  await run("localStorage.setItem('kie_interface_language','th')");
+  await api.cmd('Page.reload',{ignoreCache:true});
+  await api.wait(1250);
+  await until(q(help)+'?.innerText.includes("@Image1") && '+q('[aria-label="ขั้นตอนการสร้าง"]')+'?.value==="image-to-video"');
+  const thai='[data-ui-role="generation-input"] button[aria-label^="เลือกโมเดล "]';
+  await click(thai);
+  const group='[aria-label="เลือกโมเดลด่วน"] [aria-label="Meta"]';
+  await until(q(group)+'?.textContent.includes("Muse Video 2.0")');
+  await run(q(group)+'.scrollIntoView({block:"center"})');
+  await api.wait(180);
+  await snap('Muse-picker-TH');
+  await labelButton(group,'Muse Video 2.0');
+  await attach('พรอมป์','ใช้ @Image1 เป็นเฟรมแรก แล้วแพนกล้องช้า ๆ');
+  await until(generate('สร้าง')+'?.disabled===false');
+  await snap('Muse-I2V-TH');
+  await click('[data-testid="open-updates"]');
+  await click('[data-update-tab="media"]');
+  const search='[aria-label="ค้นหาการอัปเดตในรายการ"]',row='[data-model="muse/video-2-0"]';
+  await click('[data-filter="pending"]');
+  await until('!'+q(row));
+  await set(search,'Meta Muse 2');
+  await until(q(row+' [data-availability="Integrated"]')+' && '+q(row)+'?.innerText.includes("ภาพเป็นวิดีโอ")');
+  assert.equal(await run('document.querySelectorAll('+JSON.stringify(row)+').length'),1);
+  await snap('Muse-updates-TH');
+  await set(search,'');
+  await until('!'+q(row)+' && '+q('[data-filter="pending"]')+'.getAttribute("aria-pressed")==="true"');
+  assert(!api.requests.some(r=>r.method==='POST'&&/\/api\/(generation\/jobs|uploads?\/|upload-temp)/.test(r.url)));
+  await click('.settings-close');
+  await until(generate('สร้าง')+'?.disabled===false');
+  await run('window.museSubmittedAt=performance.now();'+generate('สร้าง')+'.click()');
+  await until('performance.getEntriesByType("resource").some(e=>e.name.endsWith("/api/generation/jobs") && e.startTime>window.museSubmittedAt)',15000);
+  assert.equal(api.requests.filter(r=>r.method==='POST'&&r.url.endsWith('/api/generation/jobs')).length,1);
+  assert.deepEqual(api.issues,[]);
+  console.log('PASS Muse Video 2.0 in both I2V pickers, PNG input, T2V references, V2V, extension, Thai restart and cross-category search.');
+}

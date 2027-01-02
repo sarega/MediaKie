@@ -1,6 +1,7 @@
 // 2026-12-24 Kie API catalog batch: 23 verified endpoints.
 // Preserves all existing user model preferences and never guesses unlisted prices.
 import type { AIModel, ModelParamConfig } from '../types';
+import {museVideoId,museRatios,museMedia} from './museVideo';
 
 const select = (name: string, key: string, values: string[], defaultValue = values[0]): ModelParamConfig => ({
   name,
@@ -316,7 +317,7 @@ export const dec24Models: AIModel[] = [
     allowsPromptlessGeneration: true,
     params: [text('480p Draft task ID (required)', 'draft_task_id', '')],
     creditEstimator: { label: verified, creditsPerSecond: 44.2, inheritsSourceDraft: true },
-    description: 'Converts a completed 480p Kling 4.5 draft task into 1080p final video (44.2 cr/s of source draft duration). Takes only draft_task_id.',
+    description: 'Converts a completed 480p Kling 4.5 draft task into 1080p final video (44.2 cr/s of source draft duration). Only draft-enabled tasks from the last 14 days qualify. Each conversion is billed separately.',
   },
   {
     id: 'kling/ai-avatar-pro',
@@ -347,7 +348,7 @@ export const dec24Models: AIModel[] = [
 
   // --- Muse Video 2.0 (1 endpoint) ---
   {
-    id: 'muse/video-2-0',
+    id: museVideoId,
     name: 'Muse Video 2.0',
     provider: 'Meta',
     category: 'text-to-video',
@@ -359,11 +360,10 @@ export const dec24Models: AIModel[] = [
     videoInputMode: 'array',
     params: [
       select('Resolution', 'resolution', ['720p'], '720p'),
-      select('Aspect ratio', 'ratio', ['16:9', '9:16', '1:1', '4:3', '3:4'], '16:9'),
+      select('Aspect ratio', 'ratio', museRatios, '16:9'),
       number('Duration (s)', 'duration', 4, 30, 5),
-      file('Reference images (@Image1)', 'reference_image_urls', 'image', 10),
-      file('Reference videos (@Video1)', 'reference_video_urls', 'video', 5),
-      file('Reference audio (@Audio1)', 'reference_audio_urls', 'audio', 5),
+      ...museMedia.map(({name,kind,local,max})=>file(name,local,kind,max)),
+      file('Previous shot', 'previous_video', 'video'),
     ],
     creditEstimator: { label: verified, creditsPerSecond: 6 },
     description: '720p video generation (4–30s) with native sound and @Image1/@Video1/@Audio1 references (6 credits/s).',
@@ -565,9 +565,9 @@ export function estimateDec24(
   }
 
   // Muse Video 2.0: 6 cr/s at 720p (4..30s)
-  if (model.id === 'muse/video-2-0') {
+  if (model.id === museVideoId) {
     const dur = Number(params.duration ?? 5);
-    if (!Number.isFinite(dur) || dur < 4 || dur > 30) return null;
+    if (!Number.isInteger(dur) || dur < 4 || dur > 30) return null;
     return Number((dur * 6).toFixed(2));
   }
 
@@ -618,20 +618,6 @@ export function validateDec24Input(
     }
     inputPayload.duration = String(inputPayload.duration || '5');
   }
-  if (id === 'muse/video-2-0') {
-    const dur = Number(inputPayload.duration ?? 5);
-    if (!Number.isInteger(dur) || dur < 4 || dur > 30) {
-      throw new Error('Muse Video 2.0 duration must be an integer between 4 and 30 seconds.');
-    }
-    inputPayload.duration = dur;
-    const hasRef =
-      Boolean(inputPayload.reference_image_urls?.length) ||
-      Boolean(inputPayload.reference_video_urls?.length) ||
-      Boolean(inputPayload.reference_audio_urls?.length);
-    if (!hasRef && !inputPayload.prompt?.trim()) {
-      throw new Error('Muse Video 2.0 requires a prompt or reference media.');
-    }
-  }
   if (id === 'seedream/5-flash-text-to-image') {
     if (!inputPayload.prompt?.trim()) throw new Error('Seedream 5.0 Flash T2I requires a prompt.');
   }
@@ -672,6 +658,7 @@ export function validateDec24Input(
     }
     // Endpoint inherits prompt/duration/ratio/images from draft_task_id and rejects extra fields.
     const draftId = inputPayload.draft_task_id.trim();
+    if (!draftId || draftId.length > 100) throw Error('Draft task ID must contain 1–100 characters.');
     for (const k of Object.keys(inputPayload)) delete inputPayload[k];
     inputPayload.draft_task_id = draftId;
   }
