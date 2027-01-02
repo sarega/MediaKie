@@ -8,7 +8,7 @@ import { agentSchema } from './workshop-agent-prompt';
 type Tool = 'codex'|'claude';
 type Result = { code: number; stdout: string; stderr: string };
 export type AgentToolInput = {
-  shotCount?:number;mode: AgentMode; instructions: string; text: string; images: string[]; signal: AbortSignal; language?:'th'|'en';
+  shotCount?:number;contextTokens?:number;production?:boolean;mode: AgentMode; instructions: string; text: string; images: string[]; signal: AbortSignal; language?:'th'|'en';
 };
 export type AgentOutput = { text: string; usage?: AgentJob['usage']; model?: string };
 export type Connection = {
@@ -109,7 +109,7 @@ async function temporary<T>(work:(dir:string)=>Promise<T>) {
   finally {await fs.rm(dir,{recursive:true,force:true,maxRetries:3}).catch(()=>{});}
 }
 
-export function cliArgs(tool:Tool, mode:AgentMode, instructions:string, count:number,shotCount?:number) {
+export function cliArgs(tool:Tool, mode:AgentMode, instructions:string, count:number,shotCount?:number,effort?:string) {
   if(tool==='codex') {
     const args=['-a','never','exec','--ephemeral','--sandbox','read-only','--skip-git-repo-check',
       '--ignore-user-config','--no-read-memories','--no-subagents','--web-search','disabled',
@@ -117,6 +117,7 @@ export function cliArgs(tool:Tool, mode:AgentMode, instructions:string, count:nu
       '-c','project_doc_max_bytes=0','-c','mcp_servers={}','-c','skills.include_instructions=false'];
     for (const key of ['apps','hooks','plugins','memories','shell_tool','unified_exec','image_generation',
       'browser_use','computer_use','multi_agent_v2','view_image','goals']) args.push('--disable',key);
+    if(effort&&effort!=='default')args.push('--effort',effort);
     if (agentSchema(mode)) args.push('--output-schema','sketch.json');
     for(let i=0;i<count;i++) args.push('--image','frame-'+i+'.jpg');
     args.push('-');
@@ -125,6 +126,7 @@ export function cliArgs(tool:Tool, mode:AgentMode, instructions:string, count:nu
   const args=['-p','--safe-mode','--restricted','--strict-mcp-config','--tools','','--permission-mode','dontAsk',
     '--disable-slash-commands','--no-session-persistence','--no-chrome','--input-format','stream-json',
     '--output-format','stream-json','--verbose','--system-prompt',instructions];
+  if(effort&&effort!=='default')args.push('--effort',effort);
   if (agentSchema(mode)) args.push('--json-schema',JSON.stringify(agentSchema(mode,shotCount)));
   return args;
 }
@@ -144,7 +146,8 @@ export function cliFailure(log:string) {
   return denied;
 }
 
-export async function runCli(tool:Tool, file:string, request:AgentToolInput):Promise<AgentOutput> {
+export async function runCli(tool:Tool, file:string, request:AgentToolInput,effort?:string):Promise<AgentOutput> {
+  if(effort&&!['default','low','medium','high'].includes(effort))throw Error('This reasoning level is unavailable.');
   return temporary(async dir=>{
     const {mode,text,instructions,images,signal}=request;
     let input:string;
@@ -160,7 +163,7 @@ export async function runCli(tool:Tool, file:string, request:AgentToolInput):Pro
       content.push({type:'text',text});
       input=JSON.stringify({type:'user',message:{role:'user',content}})+'\n';
     }
-    const response=await spawnWorkshopTool(file,cliArgs(tool,mode,instructions,images.length,request.shotCount),input,dir,environment(tool),signal,mode==='explainer'?360000:150000);
+    const response=await spawnWorkshopTool(file,cliArgs(tool,mode,instructions,images.length,request.shotCount,effort),input,dir,environment(tool),signal,mode==='explainer'?360000:150000);
     const events=response.stdout.split('\n').flatMap(line=>{try{return [JSON.parse(line)];}catch{return [];}});
     if(response.code!==0)throw Error(cliFailure(response.stderr+'\n'+response.stdout));
     if(tool==='claude'){
@@ -193,7 +196,7 @@ export async function globalInstructionsStamp(home:string) {
   return parts.join(',');
 }
 
-export async function cliConnection(tool: Tool, desktop:boolean):Promise<Connection> {
+export async function cliConnection(tool: Tool, desktop:boolean,options:{effort?:string}={}):Promise<Connection> {
   const status:AgentStatus={agent:tool,model:tool==='codex'?'Codex':'Claude Code',
     destination:tool==='codex'?'OpenAI':'Anthropic',billing:'account',installed:false,
     connected:false,compatible:false,images:false};
@@ -221,6 +224,12 @@ export async function cliConnection(tool: Tool, desktop:boolean):Promise<Connect
           '--strict-mcp-config','--json-schema','--permission-mode','--no-chrome'];
       if(help.code!==0 || !flags.every(flag=>help.stdout.includes(flag)))return unavailable(oldTool);
       status.compatible=true;
+      // Offer only levels common to documented CLI flags. Model-specific
+      // effective support is not certified until a user-approved run returns.
+      if(/--effort\s+<[^>]+>/.test(help.stdout)){
+        status.efforts=['default','low','medium','high'];status.effort=options.effort??'default';
+      }
+      if(options.effort!==undefined&&(!status.efforts?.includes(options.effort)))return unavailable('This reasoning level is unavailable.');
       status.images=tool==='codex'?help.stdout.includes('--image'):help.stdout.includes('stream-json');
       const auth=await check(tool==='codex'?['login','status']:['auth','status','--json']);
       if (tool==='codex'){
@@ -236,8 +245,8 @@ export async function cliConnection(tool: Tool, desktop:boolean):Promise<Connect
       if(status.billing==='unknown')return unavailable('Pricing is unavailable for this account or model. Sending is paused.');
       const extra=tool==='codex'?await globalInstructionsStamp(env.CODEX_HOME||path.join(os.homedir(),'.codex')):'';
       status.globalInstructions=!!extra;
-      const stamp=binary.stamp+'|'+status.version+'|'+extra;
-      return {status,stamp,run:(input:AgentToolInput)=>runCli(tool,binary.location,input)};
+      const stamp=binary.stamp+'|'+status.version+'|'+extra+'|'+(status.effort??'default');
+      return {status,stamp,run:(input:AgentToolInput)=>runCli(tool,binary.location,input,options.effort)};
     });
   } catch {return unavailable('Could not check this CLI. Try again.');}
 }

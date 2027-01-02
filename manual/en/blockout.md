@@ -12,6 +12,8 @@ Add the scene when ready. In shot two, select the car and adjust the angle. Chec
 
 ![Compare the revised shot](../images/blockout-revised.png)
 
+Use this car shot to [compare a push in with a wider framing](agent-prompts.md).
+
 ## Use your own idea
 
 Specify the location, people, objects, action, shot count and duration. Review what your configured assistant will receive. External work may incur charges. Check every draft shot before applying.

@@ -1,3 +1,4 @@
+import {KieAgentOptions,showLegacyKie,useKieLibrary} from '../agent/KieAgentOptions';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight, ArrowUpRight, Bot, Check, ChevronDown, CirclePlus, GripVertical, Images, LoaderCircle, MessageCircle,
@@ -44,11 +45,11 @@ type Review={plan:AgentReview; images:AgentImage[]; version:DesignVersion};
 const engineNames=()=>({
   device:ui('Built-in drawing tools'),local:ui('Local model'), 'kie-deepseek':ui('Kie · DeepSeek'),'kie-gemini':ui('Kie · Gemini Flash'),
 });
-const engineId=(a:Assistant,e:AgentEngine,local?:string)=>a==='mediakie'?(e==='local'&&local?'local:'+local:e):a;
-function savedChoice(key:string):{agent:Assistant;engine:AgentEngine;localModel?:string} {
+const engineId=(a:Assistant,e:AgentEngine,local?:string,kie?:string)=>a==='mediakie'?(e==='kie-library'?'kie:'+kie:e==='local'&&local?'local:'+local:e):a;
+function savedChoice(key:string):{agent:Assistant;engine:AgentEngine;localModel?:string;kieModel?:string} {
   try {
     const choice=JSON.parse(sessionStorage.getItem(key)??'null');
-    if(assistants.includes(choice?.agent)&&agentEngines.includes(choice?.engine)&&
+    if(assistants.includes(choice?.agent)&&agentEngines.includes(choice?.engine)&&choice.engine!=='opencode'&&(choice.engine!=='kie-library'||typeof choice.kieModel==='string')&&
       (choice.localModel===undefined||typeof choice.localModel==='string'&&choice.localModel.length<=120))return choice;
   }catch{}
   return {agent:'mediakie',engine:'device'};
@@ -60,7 +61,8 @@ export function WorkshopAgent({item,version:v,assets,load,revision,prepare,proje
   const client=useMemo(()=>agentClient(projectId),[projectId]);
   const storageKey='mediakie:workshop-assistant:'+projectId;
   const [choice,setChoice]=useState(()=>savedChoice(storageKey));
-  const {agent,engine,localModel}=choice;
+  const library=useKieLibrary();
+  const {agent,engine,localModel,kieModel}=choice;
   const [mode,setMode]=useState<AgentMode>('chat');
   const [status,setStatus]=useState<AgentStatus>();
   const [check,setCheck]=useState(0);
@@ -93,14 +95,14 @@ export function WorkshopAgent({item,version:v,assets,load,revision,prepare,proje
   const scrollToReply=useRef<string>();
   const active=useRef(v);
   active.current=v;
-  const engineKey=engineId(agent,engine,localModel);
+  const engineKey=engineId(agent,engine,localModel,kieModel);
   const bufferKey=v.id+'/'+engineKey;
   const writePrompt=(text:string)=>{
     if(text)unsent.current.set(bufferKey,text);
     else unsent.current.delete(bufferKey);
     setPrompt(text);
   };
-  const selected={agent,...(agent==='mediakie'?{engine,...(engine==='local'&&localModel?{localModel}:{})}:{})};
+  const selected={agent,...(agent==='mediakie'?{engine,...(engine==='local'&&localModel?{localModel}:engine==='kie-library'?{model:kieModel}:{})}:{})};
   const choices=v.sources.flatMap(s=>{
     const asset=assets.find(a=>a.id===s.assetId);
     return s.enabled&&asset&&localImage(asset)?[asset]:[];
@@ -184,10 +186,10 @@ export function WorkshopAgent({item,version:v,assets,load,revision,prepare,proje
     if(!visible){turn.current++;dismiss();}
     else if(panel.current?.parentElement)panel.current.parentElement.scrollTop=0;
   },[visible]);
-  function select(a:Assistant,e=engine,model=localModel) {
-    const key=engineId(a,e,model);
+  function select(a:Assistant,e=engine,model=localModel,kie=e==='kie-library'?kieModel:undefined) {
+    const key=engineId(a,e,model,kie);
     if(key===engineKey)return;
-    const next={agent:a,engine:e,localModel:model||undefined};
+    const next={agent:a,engine:e,localModel:model||undefined,kieModel:kie};
     // Only the choice is remembered. Never persist a grant, a selected image,
     // an unsent message or a context handoff to another assistant.
     try{sessionStorage.setItem(storageKey,JSON.stringify(next));}catch{}
@@ -216,7 +218,7 @@ export function WorkshopAgent({item,version:v,assets,load,revision,prepare,proje
     }catch(e){if(token===turn.current)message(e);}
     finally{pending.current=false;if(live.current)setWorking(false);}
   }
-  async function send(consent:{allowAccount:boolean;includeGlobal:boolean;budget?:number}) {
+  async function send(consent:{allowAccount:boolean;includeGlobal:boolean;budget?:number;allowUncapped?:boolean}) {
     if(pending.current||!review||v!==review.version||revision!==review.plan.revision)return;
     const token=turn.current;
     sendingPlan.current=review.plan.id;
@@ -295,8 +297,10 @@ export function WorkshopAgent({item,version:v,assets,load,revision,prepare,proje
         stale={review.version!==v||revision!==review.plan.revision||expired||Date.now()>=review.plan.expiresAt}
         onBack={()=>{dismiss();setError('');}} onSend={send}/> : <>
         {agent==='mediakie'&&<select data-testid="agent-engine" aria-label={ui('MediaKie model')}
-          value={engine} onChange={e=>select(agent,e.target.value as AgentEngine)}>
-          {agentEngines.map(id=><option value={id} key={id}>{engineNames()[id]}</option>)}
+          value={engine==='kie-library'?'kie:'+kieModel:engine} onChange={e=>e.target.value.startsWith('kie:')?
+            select(agent,'kie-library',localModel,e.target.value.slice(4)):select(agent,e.target.value as AgentEngine)}>
+          {agentEngines.filter(id=>id!=='opencode'&&showLegacyKie(id,library)).map(id=><option value={id} key={id}>{engineNames()[id]}</option>)}
+          <KieAgentOptions current={engine} library={library} chosen={kieModel}/>
         </select>}
         {agent==='mediakie'&&engine==='local'&&status&&(!!status.localModels?.length||!!localModel)&&
           <select aria-label={ui('Installed Ollama model')} data-testid="agent-local-model"

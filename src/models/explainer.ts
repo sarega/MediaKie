@@ -1,3 +1,4 @@
+import {withTiming} from './motionKeys';
 import type {ProductionAsset,ProductionSequence,ProductionStudio,SequenceClip} from './assets';
 import {validNarrator,type Narrator} from './narration';
 import {validAnimation,type AnimationPicture} from './animationScene';
@@ -15,6 +16,7 @@ import {stableHash} from './sessionAgent';
 import {localMotion} from './motionAgent';
 import {motionScript,scriptLines,timingSources} from './motionSync';
 import {workshopVideos} from './shootingReferences';
+import {validProductionDirector,type ProductionDirectorBrief} from './productionDirector';
 
 export type Picture=
   |AnimationPicture
@@ -28,7 +30,9 @@ export type ExplainerRow={
   origin?:Origin;voice?:{assetId:string;sample:number;stamp?:string};
 };
 export type ExplainerPlan={
+  motionRef?:import("./motionDocument").MotionRef;
   narrator?:Narrator;
+  director?:ProductionDirectorBrief;
   version:1;name:string;fps:SequenceFps;width:number;height:number;sourceId:string;sourceRevision:number;
   sourceHash:string;rows:ExplainerRow[];completed:string[];
 };
@@ -94,12 +98,19 @@ export function validPicture(p:any,media:Map<string,ProductionAsset>){
     identifier(p.sceneId)&&identifier(p.shotId)&&digest(p.stamp);
 }
 export function validExplainer(v:any,media:Map<string,ProductionAsset>):v is ExplainerPlan{
-  if(!fields(v,['version','name','fps','width','height','sourceId','sourceRevision','sourceHash','rows','completed',...withOptional(v,'narrator')])||
+  if(!fields(v,['version','name','fps','width','height','sourceId','sourceRevision','sourceHash','rows','completed',...withOptional(v,'narrator'),...withOptional(v,'director'),...withOptional(v,'motionRef')])||
+     v.motionRef!==undefined&&(!fields(v.motionRef,['id','revision'])||typeof v.motionRef.id!=='string'||
+       !/^motion_[a-f0-9-]{36}$/.test(v.motionRef.id)||!integer(v.motionRef.revision,1,Number.MAX_SAFE_INTEGER))||
+     (v.director!==undefined&&!validProductionDirector(v.director))||
      (v.narrator!==undefined&&!validNarrator(v.narrator))||
      v.version!==1||!title(v.name,200)||!SUPPORTED_FPS.includes(v.fps)||!identifier(v.sourceId)||
      !integer(v.width,1,32768)||!integer(v.height,1,32768)||!integer(v.sourceRevision,1,Number.MAX_SAFE_INTEGER)||
      !digest(v.sourceHash)||!Array.isArray(v.rows)||!v.rows.length||v.rows.length>maxSections||
      !Array.isArray(v.completed)||v.completed.length>v.rows.length*2||new Set(v.completed).size!==v.completed.length)return false;
+  return validExplainerRows(v,media);
+}
+export function validExplainerRows(v:{rows:ExplainerRow[];fps:SequenceFps;completed:string[]},media:Map<string,ProductionAsset>){
+  if(!Array.isArray(v.rows)||!v.rows.length||v.rows.length>maxSections)return false;
   const jobs=new Set<string>();
   const ids=new Set<string>();
   for(const r of v.rows){
@@ -138,7 +149,7 @@ export function resizeSection(row:ExplainerRow,frames:number,fps:SequenceFps){
     const duration=Math.max(1,end-start);
     if(c.sync?.locked&&(c.start!==start||c.duration!==duration))throw Error('Unlock cue timing before resizing.');
     if(c.follow&&n!==row.frames)throw Error('Detach the pointer before resizing.');
-    return {...c,start,duration};
+    return withTiming(c,{start,duration});
   })};
 }
 
@@ -375,7 +386,7 @@ export function explainerWork(q:ProductionSequence,rows:ExplainerRow[]){
 }
 
 export function createExplainer(studio:ProductionStudio,assets:ProductionAsset[],rows:ExplainerRow[],name:string,
-  id=createLocalId(),narrator?:Narrator):ProductionStudio{
+  id=createLocalId(),narrator?:Narrator,director?:ProductionDirectorBrief):ProductionStudio{
   const from=sequenceIdentity(studio);
   const old=studio.sequence;
   const media=new Map(assets.map(a=>[a.id,a]));
@@ -387,7 +398,7 @@ export function createExplainer(studio:ProductionStudio,assets:ProductionAsset[]
   const existing=studio.story?.nodes?.[from.id];
   const plan:ExplainerPlan={version:1,name:name.trim(),sourceId:from.id,
     sourceRevision:existing?existing.revision+Number(existing.contentHash!==sourceHash):1,
-    sourceHash,fps,...format,rows,completed:[],...(narrator&&{narrator})};
+    sourceHash,fps,...format,rows,completed:[],...(narrator&&{narrator}),...(director&&{director:structuredClone(director)})};
   if(!validExplainer(plan,media))throw Error('Review the selected shots and data.');
   const q=next.sequence;
   q.explainer=plan;

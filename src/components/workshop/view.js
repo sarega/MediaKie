@@ -99,8 +99,8 @@ export function player(el) {
       o.rotation.set(...b.rot, 'YXZ');
       o.scale.fromArray(b.size);
       o.position.fromArray(b.p);
-      o.visible = !(pass === 'clean' && b.role > 1) && !props.detailed(b.extra);
       const index=blockOwner(b);
+      o.visible = !(pass === 'clean' && b.role > 1) && !props.detailed(index);
       if(index!=null && !visibleObject(s,index))o.visible=false;
       const container=pass==='look' && (b.extra!==undefined || (index===ACTOR && posed))?lookItems:proxy;
       if (index!==undefined) {
@@ -165,7 +165,7 @@ export function player(el) {
     });
     if (pass === 'look') {
       const stage=getRich();props.art(k,stage);
-      return stage.render(s, k, t, u, v);
+      return stage.render(s, k, t, u, v, props.model(s.glbUrl));
     }
     if (!inspection && (pass === 'guide' || pass === 'clean')) draw(scene, camera, v);
     else renderer.render(scene, camera);
@@ -248,7 +248,7 @@ export function player(el) {
       return point&&Math.abs(point.x)<=10&&point.z>=-5&&point.z<=14?{x:point.x,z:point.z}:null;
     },
     prepareSet:async(...args)=>{await props.prepare(...args);lastData=undefined;},
-    loadProp: (bytes, options) => getRich().loadProp(bytes, options),
+    modelFor:props.model,
     saveProp: (s) => exportBlocks(s),
     select: (nx, ny) => src && lastMode !== 'clean'
       ? pickSubject(lastMode === 'look' ? rich.camera : camera, subjects(), nx, ny) : undefined,

@@ -2,6 +2,8 @@
 
 Open **Help → Kai Media Studio Guide** or **Help → Project Guides**. Use the sidebar in a browser, or **More → Help** on a phone. Start reading in [English](en/start.md) or [ไทย](th/start.md).
 
+For 3.0.14 start with [Engine Manager](en/engines.md), [Motion sources](en/motion-source.md), [Camera Lab and GLB](en/previs.md) and the [Electric Runabout](en/runabout.md) project. The same topics are available in [Thai](th/start.md). The sample's three-shot edit combines a local test pattern and title, a Bloodshot study and a colour-adjusted reference with test noise. Its two Motion revisions and three saved scene entries let readers reopen sources without generating new media.
+
 ## Adding a chapter
 
 1. Add the same short file name under `en/` and `th/`. Use one H1, a blank line, an introductory paragraph and a blank line before the next section.
@@ -10,6 +12,8 @@ Open **Help → Kai Media Studio Guide** or **Help → Project Guides**. Use the
 4. Run `npm run check:manual`, then `npm run check:mobile` for the production browser reader. Test an updated desktop build with `npm run desktop:manual`.
 
 The first Help request loads the compiled Markdown. Vite includes the texts and screenshots in both browser and desktop builds. A reader needs no separate Markdown viewer. Contributor notes, internal test logs and release checklists stay outside the reader.
+
+For a copyable example, use a fenced block tagged `prompt-blockout`, `prompt-reframe`, `prompt-object`, `prompt-bloodshot`, `prompt-image`, `prompt-video` or `prompt-brief`. Put only the text to paste inside it. Explain the required selection and expected result outside the block. Reserve `prompt-brief` for planning with a language model. Copying never sends a request. See [Agent prompts](en/agent-prompts.md) and [Island Run](en/bloodshot.md).
 
 ## Optional offline examples
 

@@ -1,5 +1,6 @@
 import { createLocalId } from '../../lib/localId';
 import { kit, placeItem, sceneArt, swapItem, targetIndex } from '../../models/setPresets';
+import {SceneDialog} from '../bloodshot/SceneDialog';
 import { GuideDialog } from './GuideDialog';
 import { presetName, projectModels } from './SetLibrary';
 import { AgentContext, useAgentTools } from '../agent/agentBridge';
@@ -13,7 +14,8 @@ import { axisPreference } from './worldView';
 import { MAIN_PROP, POSTER, centerOn } from './cameraPicking';
 import { CameraFraming } from './CameraFraming';
 import { aimIndex, aimPoint, heightShot, lockFor, releaseAim } from './cameraAim';
-import { modelURLs, readModel } from './setRenderer';
+import { fetchModelBytes, modelURLs, readModel } from './setRenderer';
+import { clearLoaded, parseProp } from './props';
 import { ui } from '../../i18n';
 import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import {
@@ -151,7 +153,6 @@ export function SceneEditor({
     tick = useRef(),
     timer = useRef(),
     abort = useRef(),
-    model = useRef(),
     undo = useRef([]),
     side = useRef(),
     marker = useRef(),
@@ -179,6 +180,7 @@ export function SceneEditor({
     [canUndo, enableUndo] = useState(false);
   const agentHost=React.useContext(AgentContext);
   const [draft,setDraft]=useState();
+  const [bloodshot,openBloodshot]=useState(false);
   const [groupList, groupSel] = useState([]);
   const [planMode, setPlanMode] = useState('camera');
   const [locks,lock] = useState([false,false,false]);
@@ -203,8 +205,7 @@ export function SceneEditor({
     catch { /* Keep the current display basis for this window. */ }
   }
   const models = React.useMemo(() => projectModels(assets, projectId), [assets, projectId]);
-  const [importing, setImporting] = useState(false),
-    [modelLoaded, setModelLoaded] = useState(false);
+  const [importing, setImporting] = useState(false);
   const total = startAt(s),
     frame = clamp(now, 0, total - 1),
     { i, k, t, first, last } = timelineAt(s, frame);
@@ -280,33 +281,10 @@ export function SceneEditor({
       gl.current = null;
     };
   }, []);
-  useEffect(() => {
-    setModelLoaded(false);
-    model.current = null;
-    if (!s.glbUrl || !gl.current) return;
-    const controller = new AbortController();
-    (async () => {
-      const expected = projectId === 'default' ? '/library/' : '/projects/' + projectId + '/library/';
-      if (!s.glbUrl.startsWith(expected)) throw Error('GLB is outside this project.');
-      const r = await fetch(s.glbUrl, { signal: controller.signal });
-      if (!r.ok) throw Error('Could not load the project GLB.');
-      const bytes = new Uint8Array(await r.arrayBuffer());
-      controller.signal.throwIfAborted();
-      await gl.current.loadProp(bytes, { signal: controller.signal });
-      controller.signal.throwIfAborted();
-      model.current = bytes;
-      setModelLoaded(true);
-    })().catch((e) => {
-      if (!controller.signal.aborted) {
-        setPass('guide');
-        say(ui(e.message));
-      }
-    });
-    return () => controller.abort();
-  }, [s.glbUrl, projectId]);
   const [setState,readySet]=useState({signature:'',error:''});
   const posterURLs=sceneArt(studio,s,assets);
-  const signature=JSON.stringify([s.id,modelURLs(s),posterURLs]);
+  const signature=JSON.stringify([projectId,s.id,s.glbUrl,modelURLs(s),posterURLs]);
+  const modelLoaded=!!s.glbUrl&&setState.signature===signature&&!setState.error;
   useEffect(()=>{
     if(!gl.current)return;
     const controller=new AbortController();
@@ -663,29 +641,39 @@ export function SceneEditor({
   }
   async function storeModel(bytes) {
     if(!gl.current)throw Error('Camera preview closed.');
-    const dims=await gl.current.loadProp(bytes,{inspectOnly:true});
+    const shape=await parseProp(bytes);
+    const dims=shape.sz.toArray();
+    clearLoaded(shape);
     if(!gl.current)throw Error('Camera preview closed.');
     const response=await fetch('/api/projects/'+encodeURIComponent(projectId)+'/generation-reference',
       {method:'POST',headers:{'Content-Type':'model/gltf-binary'},body:bytes});
     if(!response.ok)throw Error('Could not save the GLB in this project.');
     return {dims,url:(await response.json()).url};
   }
-  // Reuse the verified local ZIP reader and Camera Lab's GLB validation.
-  // The placed copy is independent of the source archive and is undoable.
-  async function addProjectModel(archive,point) {
+  // Each placement keeps an immutable, content-addressed Camera Lab copy.
+  // Replacing one instance leaves other copies and camera targets intact.
+  async function addProjectModel(archive,point,replace) {
     if(importing||abort.current||!gl.current)return;
     stop();
     setImporting(true);
     try {
-      const response=await fetch('/api/seed3d/preview?url='+encodeURIComponent(archive.url));
-      if(!response.ok)throw Error('This archive needs a GLB model for Camera Lab.');
-      const limit=16*1024*1024;
-      if(Number(response.headers.get('content-length'))>limit)throw Error('The GLB file must be 16 MB or smaller.');
-      const bytes=new Uint8Array(await response.arrayBuffer());
-      if(bytes.length>limit)throw Error('The GLB file must be 16 MB or smaller.');
+      const standalone=archive.url.endsWith('.glb');
+      const bytes=await fetchModelBytes(standalone?archive.url:'/api/seed3d/preview?url='+encodeURIComponent(archive.url),
+        standalone?archive.digest:undefined);
       if(!gl.current||live.current.s!==s)return;
       const {dims,url}=await storeModel(bytes);
       if(!gl.current||live.current.s!==s)return;
+      if(replace===MAIN_PROP){
+        const next={...s,prop:{...s.prop,type:'glb'},glbUrl:url,glbDims:dims};
+        validateCameraScene(next);
+        commit(next,frame,MAIN_PROP);setPass(s.set==='cinema'?'look':'guide');
+        return;
+      }
+      if(replace>=0){
+        const original=s.extras[replace];
+        if(original)editExtra(replace,swapItem(original,'glb',url));
+        return;
+      }
       // Model authoring units vary. Start at a useful blocking scale without stretching the mesh.
       const scale=1.6/Math.max(...dims);
       const size=dims.map(value=>Math.max(.01,value*scale));
@@ -742,10 +730,9 @@ export function SceneEditor({
       validateCameraScene(next);
       if (!gl.current) return;
       if (glb) {
-        if (next.glbUrl !== s.glbUrl) setModelLoaded(false);
         commit(next, frame, MAIN_PROP);
         setPass('look');
-        say(ui('GLB saved. Switch to Look to see the details.'));
+        say(ui('GLB saved. View the model in Blockout or Look.'));
       } else insert(next);
     } catch (e) {
       if (gl.current) say(ui('Cannot open ·') + ' ' + ui(e.message).slice(0, 130));
@@ -762,12 +749,12 @@ export function SceneEditor({
     if (!g) return;
     try {
       if (target === 'scene') {
-        if (s.glbUrl && !model.current) throw Error('Wait for the GLB to load.');
+        if (s.glbUrl && !modelLoaded) throw Error('Wait for the GLB to load.');
         /** @type {ReturnType<typeof bake> & {sceneGLB?: string, objectsGLB?: {ids: string[], data: string}[]}} */
         const doc = bake(s);
-        if (s.glbUrl) doc.sceneGLB = await dataUrl(model.current);
+        if (s.glbUrl) doc.sceneGLB = await dataUrl(await readModel(s.glbUrl,projectId));
         for(const url of modelURLs(s)){
-          const data=await dataUrl(await readModel(url,projectId));
+          const data=url===s.glbUrl?doc.sceneGLB:await dataUrl(await readModel(url,projectId));
           (doc.objectsGLB??=[]).push({ids:s.extras.filter(p=>p.modelUrl===url).map(p=>p.id),data});
         }
         if(JSON.stringify(doc).length>124*1024*1024)throw Error('File too large.');
@@ -860,6 +847,10 @@ export function SceneEditor({
   });
   const handler = {
     s,studio,presets,setPresets,models,addPreset,say,loadObject:()=>objectInput.current.click(),
+    swapModel:id=>{
+      const model=models.find(m=>m.id===id);
+      if(model&&(selection===MAIN_PROP||s.extras[selection]))void addProjectModel(model,undefined,selection);
+    },
     aimAt,
     framingControls: <CameraFraming {...framing}/>,
     follow: () => k.aimLock ? lockAt(selection, k.aimLock.anchor)
@@ -1348,6 +1339,8 @@ export function SceneEditor({
           <GuideDialog {...{s,k,studio,assets,view,full,rendering,send}} thumb={thumbs[k.id]}/>
         </Dialog>
       )}
+      {bloodshot && <SceneDialog projectId={projectId} camera={s} shotId={k.id} modelFor={gl.current?.modelFor}
+        onClose={()=>openBloodshot(false)}/>}
       {popup === 'export' && (
         <Dialog title={ui('Export files')} close={() => show('')}>
           <p>
@@ -1369,6 +1362,10 @@ export function SceneEditor({
               <Download size={15} />
             </button>
           ))}
+          <button type="button" className="export" data-testid="camera-bloodshot" disabled={bloodshot}
+            onClick={()=>{show('');openBloodshot(true);}}>
+            <Box size={19}/><span><b>{ui('Bloodshot Previs')}</b><small>{ui('Local scenes and saved sources')}</small></span>
+          </button>
           {s.glbUrl && <p>{ui('The scene file includes a copy of the imported GLB.')}</p>}
         </Dialog>
       )}

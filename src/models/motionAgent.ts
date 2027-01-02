@@ -1,3 +1,4 @@
+import {withTiming} from './motionKeys';
 import {isData,parseMotionRows} from './motionData';
 import {defaultCue,hasPointer,validCues,type MotionKind,type MotionRequest,type MotionCue} from './motion';
 
@@ -6,7 +7,7 @@ export const invalidMotion='The assistant returned invalid Motion cues. Nothing 
 // The CLI can choose layout, order and timing. For a numerical chart every
 // new (label,value) must come from the director. Never accept guessed data
 // simply because the reply happens to conform to the JSON schema.
-function suppliedChart(c:MotionCue,original:MotionCue,instruction:string){
+export function suppliedChart(c:MotionCue,original:MotionCue,instruction:string){
   const current=c.data;
   const previous=original?.kind==='bars'?original.data:undefined;
   const normalized=(s:string)=>s.normalize('NFC').replace(/[๐-๙]/g,ch=>String(ch.charCodeAt(0)-0x0e50)).toLowerCase();
@@ -49,11 +50,21 @@ export function motionForAgent(request:MotionRequest):MotionRequest{
 }
 export function mergeMotionProposal(request:MotionRequest,cues:MotionCue[]){
   if(!validCues(cues,request.frames,'agent'))throw Error(invalidMotion);
+  // A patch of a selected layer may not rewrite its siblings.
+  if(request.selectedCue!==undefined){
+    const original=motionForAgent(request).cues;
+    const proposed=motionForAgent({...request,cues}).cues;
+    if(cues.length<original.length||original.some((cue,i)=>(i!==request.selectedCue||cues.length!==original.length)&&
+      JSON.stringify(proposed[i])!==JSON.stringify(cue)))
+      throw Error(invalidMotion);
+  }
   if(request.cues.slice(cues.length).some(c=>c.sync?.locked))throw Error(invalidMotion);
   const result=cues.map((cue,i)=>{
     const prior=request.cues[i];
     if(!prior)return cue;
-    return {...cue,...(prior.follow&&hasPointer(cue.kind)&&{follow:prior.follow}),...(prior.sync&&{sync:prior.sync}),
+    if(request.selectedCue!==undefined&&i!==request.selectedCue)return prior;
+    const timing=withTiming(prior,prior.sync?.locked?{}:{start:cue.start,duration:cue.duration});
+    return {...cue,...(prior.end&&{end:prior.end}),...(timing.keys&&{keys:timing.keys}),...(prior.alpha!==undefined&&{alpha:prior.alpha}),...(prior.follow&&hasPointer(cue.kind)&&{follow:prior.follow}),...(prior.sync&&{sync:prior.sync}),
       ...(prior.sync?.locked&&{start:prior.start,duration:prior.duration}),
       ...(prior.image&&isData(cue.kind)&&{image:prior.image})};
   });

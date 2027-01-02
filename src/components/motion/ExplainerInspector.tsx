@@ -1,3 +1,4 @@
+import {withTiming} from '../../models/motionKeys';
 import React from 'react';
 import {exampleScene} from '../../models/animationScene';
 import {ArrowDown,CodeXml,Sparkles,ArrowUp,ListMusic,Plus,RefreshCw,Trash2} from 'lucide-react';
@@ -65,8 +66,8 @@ export function ExplainerInspector({notice,editSource,redirect,cache,audition,li
     if(next[i])seek(next[i].start+Math.floor((next[i].duration-1)/2));
   }
   function edit(p:Partial<MotionCue>,jump=false){
-    const item={...c,...p};
-    for(const k of Object.keys(p))if(item[k]===undefined)delete item[k];
+    let item:MotionCue;
+    try{item=withTiming(c,p);}catch(e){warn(e.message);return;}
     const next=cues.map((v,i)=>index===i?item:v);
     if(jump||frame<item.start||frame>=item.start+item.duration)replace(next,index);
     else patch({cues:next});
@@ -76,7 +77,7 @@ export function ExplainerInspector({notice,editSource,redirect,cache,audition,li
       <button type="button" data-testid="ex-shot" aria-pressed={!graphic} onClick={()=>page(false)}>{ui('Shot')}</button>
       <button type="button" data-testid="ex-motion" disabled={row.frames>secondsToFrame(MAX_MOTION_SECONDS,fps)} aria-pressed={graphic} onClick={()=>page(true)}>{ui('Motion')}</button>
     </div>
-    {graphic?<>{c?<CueEditor cues={cues} index={index} issues={cues.map(item=>syncIssues(item,sources))}
+    {graphic?<>{c?<CueEditor frame={frame} park={seek} cues={cues} index={index} issues={cues.map(item=>syncIssues(item,sources))}
       timing={<TimingEditor key={row.id+'-'+index} cue={c} options={sources} cache={cache} frame={frame} initialVoice={
         sources.voices.find(v=>v.group==='Timeline')?.ref.key} fps={fps} frames={row.frames} speed={1} playing={audition}
         frozen={frozen} patch={edit} listen={listen}/>} choose={i=>replace(cues,i)}

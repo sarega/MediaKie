@@ -1,3 +1,10 @@
+import {validateSceneSources} from './scene-sources';
+import {validateMotionSources} from './motion-sources';
+import {validateStaticGlb} from './scene-glb';
+import {glbByteLimit} from '../src/models/sceneModel';
+import {savedMotionAssets} from '../src/models/motionDocument';
+import {stageAssets} from '../src/models/stageSpec';
+import {isDeepStrictEqual} from 'node:util';
 import type {installPoolLinks} from './pool-links';
 import {downloadTickets} from './pool-download';
 import type {ProductionLibrary} from '../src/models/assets';
@@ -112,6 +119,45 @@ async function validate(dir:string,opts?:{allowMissing?:boolean;hashes?:Record<s
       if(!url.startsWith(base)||!names.has(url.slice(base.length))){
         if(opts?.allowMissing)missingMedia.push(a.name||path.basename(url));
         else throw Error('Missing local project media for '+a.name);
+      }
+    }
+  }
+  validateMotionSources(library);
+  validateSceneSources(library);
+  // The ZIP checksum alone cannot establish correspondence between an
+  // editable source, a GLB's declared geometry and the actual media.
+  if(opts?.hashes){
+    const catalog=library as ProductionLibrary;
+    // A portable project may include a derivative reused from a different
+    // project. Only match inputs to locally attached source revisions.
+    const sources=new Set(catalog.motionSources?.map(s=>s.id+'/'+s.revision));
+    const checkInput=(id:string,expected?:string)=>{
+      const asset=assetsById.get(id);
+      if(!expected||!asset?.url.startsWith(base))return;
+      const file=asset.url.slice(base.length);
+      if(names.has(file)&&opts.hashes['library/'+file]!==expected)throw Error('Changed Motion input');
+    };
+    for(const id of savedMotionAssets(catalog))checkInput(id,assetsById.get(id)?.contentDigest);
+    const inputs=new Set(catalog.sceneSources?.flatMap(s=>
+      s.spec.preset==='camera'?stageAssets(s.spec):[])??[]);
+    for(const a of catalog.assets){
+      const render=a.motionRender;
+      if(render&&sources.has(render.id+'/'+render.revision))
+        for(const input of render.inputs)checkInput(input.id,input.digest);
+      if(!a.sceneRender&&!a.motionRender&&!a.sceneModel&&!inputs.has(a.id))continue;
+      const name=a.url.slice(base.length);
+      if(!a.url.startsWith(base)||!names.has(name)){
+        if(opts.allowMissing)continue;
+        throw Error('Missing engine asset');
+      }
+      if(!a.contentDigest||opts.hashes['library/'+name]!==a.contentDigest)throw Error('Changed engine asset');
+      const file=path.join(dir,'library',name);
+      const size=(await fs.lstat(file)).size;
+      if((a.sceneRender||a.motionRender||a.sceneModel)&&a.metadata.bytes!==size)throw Error('Invalid engine output size');
+      if(a.sceneModel||inputs.has(a.id)){
+        if(size>glbByteLimit)throw Error('Model too complex. Use a lower-detail GLB.');
+        const {model}=validateStaticGlb(await fs.readFile(file));
+        if(a.sceneModel&&!isDeepStrictEqual(model,a.sceneModel))throw Error('Invalid static model manifest');
       }
     }
   }

@@ -53,7 +53,8 @@ export const kit:SetPreset[]=[
 export const human=(k:KitKind)=>['man','woman','child','figure','gnm'].includes(k);
 const shape=(k:KitKind)=>Math.max(0,['box','cylinder','sphere','cone','panel'].indexOf(k));
 export const objectName=(p:Primitive,n:number)=>p?.name?.trim()||String(n+1).padStart(2,'0');
-export const modelPath=(s:string)=>typeof s==='string'&&/^\/(?:projects\/[\w-]+\/)?library\/reference-[0-9a-f]{64}\.glb$/.test(s);
+export const modelDigest=(s:string)=>typeof s==='string'?/^\/(?:projects\/[\w-]+\/)?library\/reference-([0-9a-f]{64})\.glb$/.exec(s)?.[1]:undefined;
+export const modelPath=(s:string)=>!!modelDigest(s);
 const limit=(v:number,a:number,z:number)=>Math.max(a,Math.min(z,v));
 export function placeItem(p:SetPreset,name:string,n:number,point?:{x:number;y?:number;z:number}):Primitive {
   const [w,h,d]=p.size;

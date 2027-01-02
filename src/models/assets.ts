@@ -14,6 +14,9 @@ export const ASSET_ROLES = ['character', 'location', 'object', 'style', 'storybo
 export type AssetRole = typeof ASSET_ROLES[number];
 export type AssetKind = 'image' | 'video' | 'audio' | 'archive';
 export interface ProductionAsset {
+  sceneModel?:import('./sceneModel').SceneModel;
+  sceneRender?:import('./productionScene').SceneOutput;
+  motionRender?:import('./motionRender').MotionRender;
   cameraTake?:import('./cameraTake').CameraTake;
   binId?:string;
   addedAt?:string;
@@ -59,6 +62,8 @@ export interface SharedLibrary {
   memberships?: Record<string,string[]>;
 }
 export interface ProductionLibrary {
+  sceneSources?:import('./productionScene').SceneSource[];
+  motionSources?: import('./motionDocument').MotionRevision[];
   linkedFolders?:FolderLink[];
   bins?:MediaBin[];
   collections?:MediaCollection[];

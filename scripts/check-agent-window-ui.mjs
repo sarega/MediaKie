@@ -4,6 +4,9 @@ import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
+import {checkProductionSoundHandoffUI} from './check-production-sound-handoff-ui.mjs';
+import {checkProductionMotionHandoffUI} from './check-production-motion-handoff-ui.mjs';
+import {checkProductionBloodshotHandoffUI} from './check-production-bloodshot-handoff-ui.mjs';
 
 const t=id=>'[data-testid="'+id+'"]';
 const get=s=>'document.querySelector('+JSON.stringify(s)+')';
@@ -53,7 +56,7 @@ export async function popup(port,host,issues){
 export function driver(api){
   const {run,cmd,issues,snap}=api;
   const until=async(expression,ms=12000)=>{
-    for(const end=Date.now()+ms;Date.now()<end;){
+    for(const end=performance.now()+ms;performance.now()<end;){
       if(issues.length)throw Error(issues[0]?.slice(0,350));
       if(await run('!!('+expression+')'))return;
       await wait(85);
@@ -77,7 +80,7 @@ export function driver(api){
   const text=selector=>run(get(selector)+'.textContent');
   return {run,until,click,set,key,text,snap};
 }
-export async function checkAgentWindow(api,{calls,home,host,localPrompts}){
+export async function checkAgentWindow(api,{read,calls,home,host,localPrompts}){
   const main=driver(api);
   const launcher=t('open-agent-window');
   await main.until(get(t('draft-workshop')));
@@ -99,6 +102,85 @@ export async function checkAgentWindow(api,{calls,home,host,localPrompts}){
   try{
     await scope('Draft & Sketch');
     await agent.until(get(compose));
+    if(process.argv.includes('--production-bloodshot-only')){
+      const beforeCalls=await calls();
+      await checkProductionBloodshotHandoffUI({main,agent,command,read,requests:()=>[...api.requests,...child.requests]});
+      assert.deepEqual(await calls(),beforeCalls);
+      assert.equal(localPrompts.length,0);
+      await agent.click(t('agent-window-close'));
+      await wait(300);
+      return;
+    }
+    if(process.argv.includes('--production-motion-only')){
+      const beforeCalls=await calls();
+      await checkProductionMotionHandoffUI({main,agent,command,read,requests:()=>[...api.requests,...child.requests],host});
+      assert.deepEqual(await calls(),beforeCalls);
+      assert.equal(localPrompts.length,0);
+      await agent.click(t('agent-window-close'));
+      await wait(300);
+      return;
+    }
+    if(process.argv.includes('--production-handoff')){
+      // This focused integration exercises the actual local HTTP broker, Agent
+      // popup, reviewed device proposal, Studio bridge and editable Create
+      // form. Zero CLI/model submissions or generation jobs, no project writes.
+      const before=await read();
+      const beforeCalls=await calls();
+      for(const [kind,page,prompt] of [
+        ['image','Image','Original geometric lantern over an imaginary hillside.'],
+        ['video','Video','Original lantern flickers gently as the camera pans.'],
+        ['voice','Audio','Welcome to our imaginary hillside.'],
+        ['music','Music','Original instrumental ambience, warm acoustic textures.'],
+      ]){
+        await agent.until(get(t('production-scope')));
+        await agent.click(t('production-scope')+' [role=switch]');
+        await agent.until(get(t('production-tools-list')));
+        await command(kind+': '+prompt);
+        await agent.until(get(t('review-production-context')));
+        assert.ok(!(await agent.run('!!'+get(t('production-proposal')))));
+        await agent.click(t('agent-send'));
+        await agent.until(get(t('production-proposal')));
+        assert.ok((await agent.text(t('production-proposal'))).includes(prompt));
+        await agent.click(t('production-review-create'));
+        await scope(page);
+        const field=get('[data-workspace='+page+'] [aria-label=Prompt], [data-workspace='+page+'] [aria-label="Speech prompt"]');
+        await main.until(field+'?.value==='+JSON.stringify(prompt));
+      }
+      assert.deepEqual(await calls(),beforeCalls);
+      assert.equal(localPrompts.length,0);
+      assert.ok(![...api.requests,...child.requests].some(({url,method})=>method==='POST'&&url.includes('/api/generation/jobs')));
+      const after=await read();
+      assert.equal(after.revision,before.revision);
+      assert.deepEqual(after.assets,before.assets);
+      // A new project revision after proposal creation prevents even a local
+      // draft handoff. Simulate a concurrent brief edit through the existing
+      // revision-checked project API of this disposable test server.
+      await agent.click(t('production-scope')+' [role=switch]');
+      await agent.until(get(t('production-tools-list')));
+      await command('image: This stale prompt must not open.');
+      await agent.until(get(t('review-production-context')));
+      await agent.click(t('agent-send'));
+      await agent.until(get(t('production-proposal')));
+      const current=await read();
+      const edit={revision:current.revision,studio:{brief:'',look:'',defaultReferenceAssetIds:[],scenes:[],shots:[],sequence:{clips:[],audio:[],ratio:'16:9',resolution:'720p',fps:24},...current.studio,brief:'Concurrent fixture revision only'}};
+      const update=await main.run('fetch("/api/projects/default/studio",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify('+JSON.stringify(edit)+')}).then(async r=>({status:r.status,body:await r.json()}))');
+      assert.equal(update.status,200,JSON.stringify(update.body.error));
+      await agent.click(t('production-review-create'));
+      await agent.until('document.body.innerText.includes("The project changed. Review the production proposal again.")');
+      await scope('Music');
+      assert.deepEqual((await read()).assets,before.assets);
+      assert.ok(![...api.requests,...child.requests].some(({url,method})=>method==='POST'&&url.includes('/api/generation/jobs')));
+      const requests=()=>[...api.requests,...child.requests];
+      await checkProductionSoundHandoffUI({main,agent,command,scope,requests});
+      await checkProductionMotionHandoffUI({main,agent,command,read,requests,host});
+      assert.deepEqual(await calls(),beforeCalls);
+      assert.equal(localPrompts.length,0);
+      await agent.click(t('agent-window-close'));
+      await wait(300);
+      console.log('Production Agent browser fixture: reviewed device image/video/voice/music proposals opened editable Create forms, rejected a stale proposal and verified Sound and explicitly approved local Motion handoffs; no paid inference or generation.');
+      return;
+    }
+
     assert.equal(await agent.run('!!'+get(t('app-shell'))),false);
     await child.size(420,700);
     await agent.snap('agent-draft');

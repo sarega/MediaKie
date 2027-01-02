@@ -1,3 +1,7 @@
+import {validateSceneSources} from './scene-sources';
+import {validateMotionSources} from './motion-sources';
+import {savedMotionAssets} from '../src/models/motionDocument';
+import {stageAssets} from '../src/models/stageSpec';
 import {poolFormats} from '../src/models/poolFormats';
 import {downloadTickets} from './pool-download';
 import {createRecoveryStore,installPoolRecovery,type PurgeExceptions} from './pool-recovery';
@@ -133,6 +137,8 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
       new Set(data.assets.map(a => a.id)).size !== data.assets.length) {
       throw new LibraryError('Unsupported or invalid production library. Original file retained.', 500);
     }
+    try{validateSceneSources(data);}catch{throw new LibraryError('Invalid 3D source. Original file retained.',500);}
+    try{validateMotionSources(data);}catch{throw new LibraryError('Invalid Motion source. Original file retained.',500);}
     try{validateBins(data);}catch{throw new LibraryError('Invalid media folders. Original file retained.',500);}
     if (data.detachedOutputs !== undefined && (!Array.isArray(data.detachedOutputs) ||
       data.detachedOutputs.some(entry => typeof entry?.logId !== 'string' || typeof entry?.url !== 'string')))
@@ -164,6 +170,12 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     }
   };
   const writeCatalog = async (id: string, data: ProductionLibrary) => {
+    // Every path (including Pool moves and history removal) must leave the
+    // next catalog readable before the atomic replacement.
+    if(data.motionSources?.length||data.sceneSources?.length){
+      try{validateMotionSources(data);validateSceneSources(data);}
+      catch{throw new LibraryError('This edit would invalidate a saved Motion or 3D source.',409);}
+    }
     if(data.studio?.shootingTakes?.jobs.length){
       const byId=new Map(data.assets.map(a=>[a.id,a]));
       takePrompts(data,byId);
@@ -309,7 +321,8 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
   const assertStudioUnused = (data: ProductionLibrary, assets: ProductionAsset[]) => {
     const drafts = new Set(designAssetIds(data.studio?.development));
     if (assets.some(a => drafts.has(a.id))) throw new LibraryError('This image is used in Workshop. Remove the design references first.', 409);
-    const used = new Set([...studioAssetIds(data.studio),...bundleAssetIds(data.studio)]);
+    const used = new Set([...studioAssetIds(data.studio),...bundleAssetIds(data.studio),...savedMotionAssets(data),
+      ...data.sceneSources?.flatMap(s=>s.spec.preset==='camera'?stageAssets(s.spec):[])??[]]);
     const pendingOutputs=new Set(data.studio?.shootingTakes?.jobs.map(j=>j.requestId));
     if (assets.some(a => used.has(a.id)||a.generationLogId&&pendingOutputs.has(a.generationLogId))) throw new LibraryError('Media is used by the Board or saved sequence, including Shooting bundles. Remove its references there first.', 409);
   };

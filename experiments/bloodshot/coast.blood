@@ -1,0 +1,316 @@
+/// The island run. A matched pair of exhibition planes bank over a sunlit lagoon.
+/// One metre per unit. All cameras and flight paths originate in Camera Lab.
+namespace bloodshot.coast
+
+priv const TURN: f32 = 1.57079633
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x,y,z) }
+priv fn point(x: f32, y: f32) -> bloodshot.Point2 { bloodshot.pt2(x,y) }
+priv fn at(x: f32, y: f32, z: f32) -> bloodshot.Transform3D { bloodshot.Transform3D.at(v(x,y,z)) }
+priv fn p(r: f32, h: f32) -> bloodshot.Profile3D { bloodshot.profile3d(r,h) }
+
+@derive(Copy)
+priv struct Finish { priv tint: bloodshot.V3, priv scale: bloodshot.V3 }
+@derive(Copy)
+priv struct Pose { priv pos: bloodshot.V3, priv xyz: bloodshot.V3, priv w: f32 }
+priv fn pose(pos: bloodshot.V3, xyz: bloodshot.V3, w: f32) -> Pose { Pose { pos, xyz, w } }
+priv struct Key {
+    priv eye: Pose
+    priv leader: Pose
+    priv chaser: Pose
+    priv fov: f32
+    priv focus: f32
+    priv stop: f32
+}
+
+// MEDIAKIE_FLIGHT_DATA
+
+// Hemisphere-corrected normalized interpolation over the shutter interval.
+// The opening sample is the authored frame. Hold the last pose at the cut.
+priv fn place(a: Pose, b: Pose, u: f32) -> bloodshot.Transform3D {
+    let sign = if a.xyz.dot(b.xyz)+a.w*b.w < 0.0 { -1.0f32 } else { 1.0f32 }
+    let q = bloodshot.Transform3D.quaternion(a.xyz.lerp(b.xyz.mul(sign),u),a.w+u*(sign*b.w-a.w))
+    bloodshot.Transform3D { origin: a.pos.lerp(b.pos,u), ..q }
+}
+priv fn lens(a: Key, b: Key, u: f32) -> bloodshot.Camera3D {
+    let cam = bloodshot.Camera3D.from_basis(place(a.eye,b.eye,u),a.fov+u*(b.fov-a.fov),a.focus+u*(b.focus-a.focus))
+    cam.f_stop(SENSOR_M,a.stop+u*(b.stop-a.stop))
+}
+
+@derive(Copy)
+priv struct Airframe {
+    priv paint: bloodshot.MeshId
+    priv ivory: bloodshot.MeshId
+    priv canopy: bloodshot.MeshId
+    priv brass: bloodshot.MeshId
+    priv blades: bloodshot.MeshId
+}
+
+priv fn airframe(mut g: bloodshot.Geometry3D) -> Airframe {
+    let hull = bloodshot.Mesh3D {}
+    let trim = bloodshot.Mesh3D {}
+    let metal = bloodshot.Mesh3D {}
+    let cabin = bloodshot.Mesh3D {}
+    let blades = bloodshot.Mesh3D {}
+    let sphere = bloodshot.Mesh3D.sphere(1.0,1)
+    let fuselage = bloodshot.Mesh3D.lathe([
+        p(0.0,-2.144), p(0.058,-2.133), p(0.103,-1.969), p(0.131,-1.72)
+        p(0.208,-1.142), p(0.286,-0.58), p(0.321,-0.10), p(0.343,0.57)
+        p(0.333,1.10), p(0.317,1.46), p(0.305,1.65), p(0.271,1.76), p(0.0,1.76)
+    ],48)
+    hull.push_mesh(fuselage,at(0.0,0.0,0.0).pitch(TURN))
+    let airfoil = bloodshot.Mesh3D.extrude_polygon([
+        point(-1.825,0.335),point(-1.802,0.095),point(-1.707,-0.012),point(-0.35,-0.377)
+        point(0.0,-0.39),point(0.35,-0.377),point(1.707,-0.012),point(1.802,0.095)
+        point(1.825,0.335),point(1.73,0.538),point(1.47,0.612),point(0.0,0.713)
+        point(-1.47,0.612),point(-1.73,0.538)
+    ],[],bloodshot.ExtrudeOptions { depth: 0.108, bevel: 0.041, bevel_segments: 3u32 })
+    hull.push_mesh(airfoil,at(0.0,-0.102,0.13).pitch(TURN))
+    hull.push_mesh(airfoil,at(0.0,0.005,-1.681).pitch(TURN).scaled(0.452,0.535,0.7))
+    let rudder = bloodshot.Mesh3D.extrude_polygon([
+        point(1.01,0.07),point(1.61,0.486),point(1.92,0.486),point(2.045,0.39)
+        point(2.098,-0.066),point(1.413,-0.059)
+    ],[],bloodshot.ExtrudeOptions { depth: 0.085, bevel: 0.022, bevel_segments: 3u32 })
+    hull.push_mesh(rudder,at(0.0,0.0,0.0).yaw(TURN))
+    let ring = bloodshot.Mesh3D.cylinder(1.0,1.0,48,true)
+    trim.push_mesh(ring,at(0.0,0.0,1.42).pitch(TURN).scaled(0.332,0.235,0.332))
+    trim.push_mesh(ring,at(0.0,0.0,1.21).pitch(TURN).scaled(0.336,0.054,0.336))
+    trim.push_mesh(ring,at(0.0,0.0,-1.188).pitch(TURN).scaled(0.216,0.158,0.216))
+    metal.push_mesh(ring,at(0.0,0.0,1.66).pitch(TURN).scaled(0.312,0.125,0.312))
+    metal.push_mesh(ring,at(0.0,0.0,1.801).pitch(TURN).scaled(0.117,0.25,0.117))
+    trim.push_mesh(sphere,at(0.0,0.0,1.913).scaled(0.152,0.152,0.262))
+    cabin.push_mesh(sphere,at(0.0,0.278,-0.152).scaled(0.235,0.218,0.536))
+    // The pale rim and two bands are geometry and remain legible in the GLB.
+    metal.push_mesh(sphere,at(0.0,0.264,-0.15).scaled(0.257,0.116,0.571))
+    metal.push_mesh(sphere,at(0.0,0.283,-0.012).scaled(0.235,0.218,0.026))
+    let blade = bloodshot.Mesh3D.slab(v(0.092,1.475,0.037),0.018)
+    blades.push_mesh(blade,at(0.0,0.0,1.843))
+    for i in 0..2 {
+        let side = 2.0*i.to_f32()-1.0
+        trim.push_beveled_box(v(0.197,0.119,0.803),0.013,2,at(side*1.23,-0.102,0.381))
+        trim.push_beveled_box(v(0.061,0.117,0.86),0.012,2,at(side*1.026,-0.102,0.364))
+        metal.push_mesh(sphere,at(side*1.659,-0.05,0.385).scaled(0.067,0.025,0.146))
+        trim.push_beveled_box(v(0.01,0.31,0.137),0.004,2,at(side*0.044,0.22,-1.839))
+        trim.push_mesh(sphere,at(side*0.041,0.212,-1.604).scaled(0.01,0.09,0.089))
+    }
+    Airframe { paint: g.add(move hull), ivory: g.add(move trim), brass: g.add(move metal),
+        canopy: g.add(move cabin), blades: g.add(move blades) }
+}
+
+priv fn painted(color: bloodshot.V3) -> bloodshot.Material3D {
+    bloodshot.Material3D { albedo: color, roughness: 0.257, clearcoat: 0.49, coat_roughness: 0.154 }
+}
+priv fn aircraft(mut s: bloodshot.Scene3D, parts: Airframe, a: Pose, b: Pose, paint: Finish, t: f32, u: f32) {
+    let k = paint.scale
+    let start = place(a,b,0.0).scaled(k.x,k.y,k.z)
+    let finish = place(a,b,u).scaled(k.x,k.y,k.z)
+    s.moving_instance(parts.paint,start,finish,painted(paint.tint))
+    s.moving_instance(parts.ivory,start,finish,painted(v(0.97,0.879,0.674)))
+    s.moving_instance(parts.brass,start,finish,bloodshot.Material3D {
+        albedo: v(0.91,0.516,0.176), metallic: 0.92, roughness: 0.235
+    })
+    s.moving_instance(parts.canopy,start,finish,bloodshot.Material3D {
+        albedo: v(0.013,0.044,0.086), roughness: 0.124, metallic: 0.373, clearcoat: 1.0
+    })
+    let axis = v(0.0,0.0,1.0)
+    let rotor = at(0.0,0.0,0.0)
+    let speed = 114.4f32
+    let o = start.compose(rotor.rotated_about(axis,t*speed))
+    let c = finish.compose(rotor.rotated_about(axis,(t+u/24.0)*speed))
+    s.moving_instance(parts.blades,o,c,painted(v(0.043,0.036,0.033)))
+}
+
+@derive(Copy)
+priv struct Coast {
+    priv water: bloodshot.MeshId
+    priv white: bloodshot.MeshId
+    priv ochre: bloodshot.MeshId
+    priv trees: bloodshot.MeshId
+    priv shrub: bloodshot.MeshId
+    priv chalk: bloodshot.MeshId
+    priv scarlet: bloodshot.MeshId
+    priv dark: bloodshot.MeshId
+    priv light: bloodshot.MeshId
+}
+priv fn phase(i: u64, n: u64) -> f32 {
+    ((i*173u64 + i*n*197u64 + n*83u64 + i*i*19u64 + n*i*i*i*7u64) % 1031u64).to_f32() / 1031.0
+}
+
+// Irregular layered headlands, an evergreen canopy and a striped marina beacon.
+priv fn coast(mut g: bloodshot.Geometry3D) -> Coast {
+    let sea = bloodshot.Mesh3D {}
+    sea.push_box(v(-260.0,-1.0,-250.0),v(260.0,0.0,120.0),0.1)
+    let foam = bloodshot.Mesh3D {}
+    let rock = bloodshot.Mesh3D {}
+    let grass = bloodshot.Mesh3D {}
+    let forest = bloodshot.Mesh3D {}
+    let ivory = bloodshot.Mesh3D {}
+    let red = bloodshot.Mesh3D {}
+    let iron = bloodshot.Mesh3D {}
+    let pebble = bloodshot.Mesh3D.icosphere(1.0,1u32)
+    let island = bloodshot.Mesh3D.lathe([
+        p(0.0,-0.5),p(1.05,-0.4),p(1.0,0.1),p(0.85,0.28)
+        p(0.76,0.79),p(0.68,0.948),p(0.53,1.0),p(0.0,1.0)
+    ],9)
+    let pine = bloodshot.Mesh3D.lathe([p(0.0,0.0),p(0.96,0.0),p(0.82,0.25),p(0.0,1.0)],9)
+    let coves: [bloodshot.V3; 10] = [
+        v(-13.4,1.7,-7.0),v(13.4,2.7,-7.5),v(10.7,1.3,8.4),v(34.5,5.5,-19.4)
+        v(41.0,4.9,-3.1),v(-3.4,0.8,-26.0),v(53.1,2.9,-24.0),v(-3.6,1.8,8.5)
+        v(-25.0,3.1,-15.0),v(26.0,1.4,7.4)
+    ]
+    for i in 0..10 {
+        let c = coves[i]
+        let r = 1.17+c.y*0.68+0.688*phase(i,7)
+        let center = at(c.x,-0.17,c.z).yaw(i.to_f32()).scaled(1.09,1.0,0.92)
+        rock.push_mesh(island,center.scaled(r,c.y+0.17,r*0.89))
+        foam.push_mesh(pebble,at(c.x,-0.29,c.z).scaled(r*1.22,0.82,r*1.11))
+        grass.push_mesh(pebble,at(c.x,c.y-0.12,c.z).scaled(r*0.721,0.37,r*0.712))
+        for j in 0..14 {
+            let q = i*14+j
+            let a = j.to_f32()*2.4
+            let dx = r*std.f32.cos(a)
+            let dz = r*std.f32.sin(a)
+            let b = 0.13+r*(0.097+0.23*phase(q,9))
+            rock.push_mesh(pebble,at(c.x+dx*0.915,-0.07,c.z+dz*0.889).yaw(a).scaled(b,0.47*b,b*0.74))
+            let h = 0.5+1.35*phase(q,1)
+            let k = 0.355+0.23*phase(q,3)
+            if i != 1 || j > 5 {
+                forest.push_mesh(pine,at(c.x+dx*k,c.y-0.12,c.z+dz*k).scaled(h*0.233,h,h*0.233))
+            }
+        }
+    }
+    for i in 0..36 {
+        let x = -76.0+146.0*phase(i,9)
+        let h = 3.0+8.0*phase(i,7)
+        let z = -41.0-34.0*phase(i,2)
+        forest.push_mesh(island,at(x,-2.0,z).yaw(i.to_f32()).scaled(6.0+h,h,5.0+0.4*h))
+    }
+    let tower = at(13.4,2.72,-7.5)
+    let cylinder = bloodshot.Mesh3D.cylinder(1.0,1.0,28,true)
+    for i in 0..5 {
+        let f = i.to_f32()
+        let r = 0.79-0.063*f
+        let band = tower.compose(at(0.0,0.486+f*0.913,0.0).scaled(r,0.923,r))
+        if (i%2)==0 { ivory.push_mesh(cylinder,band) }
+        else { red.push_mesh(cylinder,band) }
+    }
+    iron.push_mesh(cylinder,tower.compose(at(0.0,4.69,0.0).scaled(0.795,0.143,0.795)))
+    ivory.push_mesh(cylinder,tower.compose(at(0.0,5.15,0.0).scaled(0.438,0.831,0.438)))
+    red.push_mesh(pine,tower.compose(at(0.0,5.58,0.0).scaled(0.763,0.56,0.763)))
+    for i in 0..8 {
+        let a = i.to_f32()*std.f32.PI*0.25
+        iron.push_mesh(cylinder,tower.compose(at(0.443*std.f32.sin(a),5.15,0.443*std.f32.cos(a)).scaled(0.035,0.84,0.035)))
+    }
+    // The small regatta gives the banking pair a fixed scale reference.
+    let sail = bloodshot.Mesh3D.extrude_polygon([
+        point(-0.38,0.0),point(0.0,0.89),point(0.0,0.025)
+    ],[],bloodshot.ExtrudeOptions { depth: 0.02 })
+    for i in 0..9 {
+        let x = -17.0 + 5.38*i.to_f32()
+        let z = -0.6-6.0*phase(i,17)
+        let boat = at(x,0.0,z).yaw(0.2+0.65*phase(i,3))
+        ivory.push_mesh(pebble,boat.scaled(0.635,0.182,0.209))
+        ivory.push_mesh(sail,boat.compose(at(0.0,0.216,0.0)))
+        let jib = boat.compose(at(0.073,0.224,0.014).yaw(3.1415926).scaled(0.82,0.841,1.0))
+        if i%3==0 { red.push_mesh(sail,jib) } else { ivory.push_mesh(sail,jib) }
+        iron.push_mesh(cylinder,boat.compose(at(0.022,0.655,0.0).scaled(0.013,1.093,0.013)))
+        for j in 0..2 {
+            let sign = j.to_f32()*2.0-1.0
+            foam.push_mesh(pebble,boat.compose(at(-0.71,0.013,0.26*sign).yaw(0.24*sign).scaled(0.83,0.019,0.079)))
+        }
+    }
+    // Shallow glossy ripples catch the sun between the islands.
+    for i in 0..520 {
+        let x = -25.0+72.0*phase(i,3)
+        let z = -23.0+39.0*phase(i,6)
+        let length = 0.1+0.548*phase(i,7)
+        foam.push_mesh(pebble,at(x,0.002,z).yaw(0.12).scaled(length,0.015,0.02+0.025*phase(i,4)))
+    }
+    Coast {
+        water: g.add(move sea), white: g.add(move foam), ochre: g.add(move rock),
+        trees: g.add(move forest), shrub: g.add(move grass), chalk: g.add(move ivory),
+        scarlet: g.add(move red), dark: g.add(move iron), light: g.add(bloodshot.Mesh3D.panel())
+    }
+}
+
+priv fn landscape(mut s: bloodshot.Scene3D, c: Coast) {
+    let id = bloodshot.Transform3D {}
+    s.instance(c.water,id,bloodshot.Material3D { albedo: v(0.006,0.155,0.202), metallic: 0.183, roughness: 0.322 })
+    s.instance(c.white,id,bloodshot.Material3D { albedo: v(0.181,0.614,0.693), roughness: 0.342 })
+    s.instance(c.ochre,id,bloodshot.Material3D { albedo: v(0.875,0.464,0.195), roughness: 0.806 })
+    s.instance(c.trees,id,bloodshot.Material3D { albedo: v(0.019,0.148,0.104), roughness: 0.701 })
+    s.instance(c.shrub,id,bloodshot.Material3D { albedo: v(0.178,0.419,0.172), roughness: 0.735 })
+    s.instance(c.chalk,id,painted(v(0.952,0.859,0.731)))
+    s.instance(c.scarlet,id,painted(v(0.76,0.043,0.016)))
+    s.instance(c.dark,id,painted(v(0.025,0.043,0.061)))
+    s.directional(c.light,v(-0.707,-0.595,0.378).unit(),1.35,v(4.36,3.18,1.792))
+}
+
+priv struct Run {
+    priv aircraft: Airframe
+    priv terrain: Coast
+    priv asset: i64
+}
+impl bloodshot.Painter for Run {
+    fn draw(r: Run, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut view: ui.View<bloodshot.PreviewMsg>) {
+        view.stack("island run",ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _cell =>
+            let i = (sample.t_ns*24u64+500000000u64)/1000000000u64
+            let a = key(i)
+            let b = key(i+1)
+            let t = bloodshot.secs(sample.t_ns)
+            let u = ui.clamp01(stage.shutter_s*24.0)
+            stage.scene3d.begin_shutter(lens(a,b,0.0),lens(a,b,u),bloodshot.Trace3D {
+                spp: 12u32, bounces: 3u32, sample_key: .Some(481u64)
+                denoise_passes: 2u32, coverage_filter: 0.63, exposure: 1.12
+                environment: v(0.236,0.32,0.51), zenith: v(0.11,0.166,0.284)
+                fog: bloodshot.Fog { density: 0.010, start_m: 15.9, color: v(0.274,0.412,0.577) }
+            })
+            if r.asset >= 2 {
+                let origin = pose(v(0.0,0.0,0.0),v(0.0,0.0,0.0),1.0)
+                let finish = if r.asset==2 { airframe_0() } else { airframe_1() }
+                aircraft(mut stage.scene3d,r.aircraft,origin,origin,finish,0.0,0.0)
+            } else {
+                aircraft(mut stage.scene3d,r.aircraft,a.leader,b.leader,airframe_0(),t,u)
+            }
+            if r.asset==0 {
+                aircraft(mut stage.scene3d,r.aircraft,a.chaser,b.chaser,airframe_1(),t,u)
+                landscape(mut stage.scene3d,r.terrain)
+            }
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                log_contrast: 1.159, bloom_intensity: 0.048, bloom_radius_px: 17.0,
+                bloom_threshold: 1.7, vignette: 0.29
+            })
+        }
+    }
+}
+
+priv fn film(asset: i64) -> bloodshot.Scene<Run> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let r = Run { aircraft: airframe(mut g), terrain: coast(mut g), asset }
+    let clock = bloodshot.Seq.new()
+    let _ = clock.beat("Departure")
+    let end = (FRAMES*1000000000u64)/24u64
+    clock.seek(end/2)
+    let _ = clock.beat("Bank")
+    clock.seek(end)
+    bloodshot.Scene<Run> {
+        title: "Island Run", duration_ns: end, rig: move r, geometry: move g
+        spec: bloodshot.CanvasSpec { fps: bloodshot.Fps(24u32), deep: true, ..bloodshot.CanvasSpec.hd1080p60() }
+        tl: clock.compile_timeline()?, audio: []
+    }
+}
+
+priv fn controls(mut params: bloodshot.FilmParams) -> Result<i64,bloodshot.Error> {
+    try {
+        .Ok(params.integer(bloodshot.IntParam { name: "asset", initial: 0, min: 0, max: 3, help: "0 scene, 1 in-flight lead, 2 neutral lead, 3 neutral chaser" })?)
+    } catch { e => .Err(e) }
+}
+
+priv fn build(asset: i64) -> Result<bloodshot.Scene<Run>,bloodshot.Error> {
+    try { .Ok(film(asset)?) } catch { e => .Err(e) }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        bloodshot.run_parametric_cli(std.os.args(),controls,build)
+    }
+}

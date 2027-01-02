@@ -1,3 +1,4 @@
+import {layerAt} from './motionKeys';
 import type {MotionCue} from './motion';
 import {fields,identifier,integer} from './motionData';
 
@@ -59,7 +60,9 @@ export function freezeTarget(c:MotionCue,frame:number):Partial<MotionCue>{
 // The iframe only needs a single resolved point. In particular it never
 // receives the stage, script, audio binding or an entire set of baked keys.
 export function frameCues(cues:MotionCue[],frame:number){
-  return cues.flatMap(({sync,follow,...cue})=>{
+  return cues.flatMap(original=>{
+    const {sync,follow,end,keys,...cue}=original;
+    if(end)Object.assign(cue,layerAt(original,frame));
     if(!follow)return [cue];
     const p=followAt({...cue,follow},frame);
     return p?[{...cue,toX:p[0],toY:p[1],attached:true}]:[];

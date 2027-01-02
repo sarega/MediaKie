@@ -57,10 +57,13 @@ The tests mock provider calls and do not generate paid media. The Layer Editor t
 
 Production workflow roadmap and phase handoff: [Production Workflow Handoff](docs/PRODUCTION_WORKFLOW_HANDOFF.md).
 
-Current version `3.0.13` · [Studio guide](manual/en/start.md) · [คู่มือภาษาไทย](manual/th/start.md) · [Media Pool](docs/MEDIA_POOL_QUICKSTART.md) · [Hybrid Production](docs/virtual-production/v3/HYBRID_PRODUCTION_PRD.md) · [Explainer Director](docs/EXPLAINER_DIRECTOR.md) · [HyperFrames](docs/MOTION_HANDOFF.md) · [Timeline](docs/TIMELINE_EDITING.md) · [Shooting inputs](docs/SHOOTING_BUNDLE_SPEC.md#shooting--final-video) · [Hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
+Current version `3.0.14` · [Production Engine Handoff](docs/development/MediaKie_HyperFrames_Bloodshot_Production_Engine_Handoff_v0.1.md) · [Development guides](docs/development/README.md) · [Studio guide](manual/en/start.md) · [คู่มือภาษาไทย](manual/th/start.md) · [Media Pool](docs/MEDIA_POOL_QUICKSTART.md) · [Hybrid Production](docs/virtual-production/v3/HYBRID_PRODUCTION_PRD.md) · [Explainer Director](docs/EXPLAINER_DIRECTOR.md) · [HyperFrames](docs/MOTION_HANDOFF.md) · [Timeline](docs/TIMELINE_EDITING.md) · [Shooting inputs](docs/SHOOTING_BUNDLE_SPEC.md#shooting--final-video) · [Hands-on checks](docs/virtual-production/v3/TEST-MORNING.md)
 
 ## What is included
 
+- [Creative brief → Motion source](manual/en/motion-source.md) to edit title layers, render one shot and replace a single overlay
+- [Camera Lab → Bloodshot Previs](manual/en/previs.md) to try a camera move, reuse a GLB and prepare a reference for Cinema
+- [Updates and engine checks](docs/development/UPDATES.md) for Kie, OpenCode and local renderers. See the [macOS runbook](docs/development/MediaKie_Production_Engines_Runbook.md) for approved offline packages and recovery.
 - [Help → Kai Media Studio Guide](manual/README.md) to search in English or Thai, enlarge screenshots and follow project exercises from the app
 - [Library → Media Pool](docs/MEDIA_POOL_QUICKSTART.md) to import folders, organize bins, find media and prompts across projects, review usage and exchange selections
 - [Video Editor → Shooting](docs/virtual-production/v3/HYBRID_PHASE_2.md) to record a performance or import a take, direct a character and a set, and cut against an optional audio guide
@@ -150,6 +153,14 @@ npm run check:improvements
 ```
 
 ## Update log
+
+### 3.0.14 — 2027-01-02
+
+- **Motion** · Turn a creative brief into editable text and graphic layers. Save independent revisions, reopen earlier work and render one shot as MP4, ProRes 4444 MOV or VP9 WebM. Place a transparent title or replace just the selected overlay.
+- **Camera Lab** · Render Bloodshot studies or compile a custom shot on a supported Mac. Save stills, movies and static GLB models to the Library. Reuse models in the set and review a video or endpoint frames in Cinema.
+- **Agent** · Review production proposals for seven media types, choose Kie language models, attach text and control project memory, input size and reasoning. OpenCode compatibility checks are available. Live OpenCode requests remain paused. Agent windows can now poll the same job while cancellation saves its final status.
+- **Updates** · Review Kie media and Agent model changes, OpenCode components and engine releases from the bell. HyperFrames SDK, Core and Player move to 0.10.87. [Engine Manager](manual/en/engines.md) tests approved packages, verifies installations and retains a rollback path for 0.10.82. Rendering engines are optional.
+- **Help** · Follow [Agent prompts](manual/en/agent-prompts.md), compare [Island Run](manual/en/bloodshot.md) renders and edit [Electric Runabout](manual/en/runabout.md). The [คู่มือภาษาไทย](manual/th/start.md) includes the same exercises. The Mac build includes 38 chapters per language, 55 figures and 28 offline example files.
 
 ### 3.0.13 — 2027-01-01
 

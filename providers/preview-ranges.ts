@@ -145,7 +145,9 @@ export async function renderPreviewRanges(o:Options){
     const args=[...common,'-filter_complex_threads','2'];
     const filters:string[]=[];
     if(o.joined){
-      args.push('-ss',String(start/fps),'-i',o.joined);
+      // As in full compositing, preserve the frame clock across colour
+      // metadata changes within the already conformed V1 intermediate.
+      args.push('-ss',String(start/fps),'-reinit_filter','0','-i',o.joined);
       filters.push(`[0:v]fps=${fpsStr},setpts=PTS-STARTPTS,format=yuv420p[v1]`);
     }else transitionInputs(o,start,stop,args,filters);
     let base='v1',index=0;

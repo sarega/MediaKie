@@ -72,6 +72,8 @@ export async function checkAgentUI(browser,windowOnly=false) {
   const child=spawn(process.execPath,[join(root,'server.cjs')],{cwd:work,stdio:['pipe','pipe','pipe'],env:{
     NODE_ENV:'production',MEDIAKIE_DESKTOP:'1',PORT:String(port),PATH:process.env.PATH,
     NODE_PATH:resolve('node_modules'),TMPDIR:root,HOME:home,USERPROFILE:home,
+    ...(process.argv.includes('--production-bloodshot-only')?
+      {MEDIAKIE_BLOODSHOT_RUNTIME:resolve('build/Bloodshot-Pilot/runtime/bloodshot-0.1.2/target/coast')}:{}),
   }});
   try {
     let errors='';

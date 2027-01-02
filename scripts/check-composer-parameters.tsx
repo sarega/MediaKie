@@ -5,6 +5,7 @@ import {QuickModelPicker} from '../src/ui/composer/QuickModelPicker';
 import {SettingsModal} from '../src/components/SettingsModal';
 import type {Workflow} from '../src/models/workflows';
 import {MODEL_REGISTRY} from '../src/models/registry';
+import {checkUpdates} from '../src/models/updateStore';
 
 const model = MODEL_REGISTRY.find(item => item.id === 'happywan/video')!;
 const grok = MODEL_REGISTRY.find(item => item.id === 'grok-imagine/image-to-video')!;
@@ -31,9 +32,13 @@ globalThis.fetch = async (url,init) => {
   if(String(url).endsWith('/api/model-manager')){if(init?.method==='POST'){for(const c of JSON.parse(String(init.body)).changes){managerDisabled=managerDisabled.filter(id=>id!==c.logicalId);if(!c.enabled)managerDisabled.push(c.logicalId);}}return Response.json({disabledIds:managerDisabled});}
   if(String(url).endsWith('/api/providers'))return Response.json({providers:[{id:'kie',configured:true}],limits:{kie:3,higgsfield:2},policy:'auto',priority:['kie','higgsfield'],maxConcurrent:3,spendCap:null});
   if(String(url).includes('catalog-updates'))catalogChecks++;
+  if(String(url).includes('engine-updates')){
+    const checkedAt='2026-12-11T00:00:00Z';
+    return Response.json({HyperFrames:{checkedAt},Bloodshot:{checkedAt}});
+  }
   if (String(url).includes('/generation/estimate')) estimateInput = JSON.parse(String(init?.body)).input;
   return String(url).includes('catalog-updates') ?
-  Response.json({checkedAt:'2026-12-11T00:00:00Z',models:[{id:'test/new-video',title:'New video',tasks:['Text to Video'],pricing:''},{id:'test/known-video',title:'Known video',tasks:['Image to Video'],pricing:'8 credits'}],supportedIds:['test/known-video']}) :
+  Response.json({checkedAt:'2026-12-11T00:00:00Z',badgesAvailable:true,models:[{id:'test/new-video',title:'New video',badge:'new',tasks:['Text to Video'],pricing:''},{id:'test/known-video',title:'Known video',tasks:['Image to Video'],pricing:'8 credits'}],supportedIds:['test/known-video']}) :
   Response.json({provider:'kie',cost:{usd:.5,credits:100,source:'Mock estimate'}});
 };
 const capturedFrame = 'data:image/jpeg;base64,ZmFrZQ==';
@@ -189,11 +194,15 @@ async function run() {
   selector.value='image-to-video';selector.dispatchEvent(new Event('change',{bubbles:true}));
   await until(()=>host.querySelector('input[aria-label="Upload First frame"]'),'I2V did not reopen after New');
   if(host.querySelector('img[alt="First frame 1"]'))throw new Error('New creation resurrected old frame');
+  // The app now refreshes the shared catalog before Settings is opened.
+  // This isolated composer fixture mounts Settings without the app shell.
+  await checkUpdates();
   root.render(<SettingsModal isOpen autoplayVideos={false} theme="dark" onClose={()=>{}} onSaveSettings={()=>{}}/>);
   await until(()=>findButton('Model Manager'),'Model Manager tab missing from Settings');
   findButton('Model Manager')!.click();
   await until(()=>host.querySelector('input[aria-label="Search installed models"]'),'Installed model manager missing');
-  await until(()=>host.textContent?.includes('Catalog updates')&&host.textContent?.includes('test/new-video'),'Compact catalog summary missing');
+  await until(()=>Array.from(host.querySelectorAll('button')).some(b=>b.textContent?.includes('Updates to review')&&
+    b.textContent.includes('· 1')&&b.textContent.includes('New video')),'Compact catalog summary missing');
   const modelSearch=host.querySelector<HTMLInputElement>('input[aria-label="Search installed models"]')!;
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(modelSearch,model.logicalId);modelSearch.dispatchEvent(new Event('input',{bubbles:true}));
   const toggle=()=>host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Enable '+model.logicalId+'"]');

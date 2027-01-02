@@ -232,3 +232,21 @@
 .ex-code-help { font-size:13px; color:var(--text-secondary,inherit) }
 .ex-code-help summary { cursor:pointer; padding:6px 0 }
 .ex-code-help pre { margin:6px 0; font:12px/1.65 ui-monospace,monospace; white-space:pre-wrap; overflow-wrap:anywhere }
+
+.ex-dialog header.mt-row,.ex-dialog footer.mt-row,.ex-start>.mt-row {flex-wrap:wrap}
+.ex-dialog header>input {min-width:120px;flex:0 1 200px}
+.ex-dialog .ex-start {grid-template-columns:minmax(0,1fr)}
+.ex-start label[for=ex-script] {margin-bottom:-10px}
+.ex-source-picker {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px}
+.ex-source-picker select {width:100%;text-overflow:ellipsis}
+.ex-brief {padding:8px;border-bottom:1px solid var(--studio-border);min-width:160px}
+.ex-brief summary {cursor:pointer;color:var(--studio-accent)}
+.ex-brief p {white-space:pre-wrap;overflow-wrap:anywhere;max-height:166px;overflow:auto}
+@media(max-width:1050px){.ex-brief {max-width:300px;flex-shrink:0}}
+.mt-layer-keys {border-block:1px solid var(--studio-border);padding:8px 0}
+.mt-layer-keys summary {cursor:pointer;font-size:13px;line-height:28px}
+.mt-layer-keys .mt-row {flex-wrap:wrap;margin:5px 0}
+.mt-dialog .mt-layer-keys button {min-height:32px;padding:5px 9px}
+.mt-layer-keys fieldset {padding:0}
+.mt-dialog .mt-layer-keys label {grid-template-columns:60px minmax(60px,1fr) 44px;align-items:center}
+.mt-layer-keys input[type=range] {width:100%}

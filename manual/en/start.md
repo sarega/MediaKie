@@ -2,9 +2,25 @@
 
 Choose a topic or search for a button or project in English or Thai. Press Enter for the first result. Inside the guide, use ⌘F on Mac or Ctrl+F on Windows to find another topic.
 
+## New in 3.0.14
+
+- [Design titles from a brief](motion-source.md) and save a new source without changing the cut.
+- [Render a Camera Lab shot](previs.md), save a model, or try the [Electric Runabout](runabout.md) project with a six-second preview.
+- [Set up local engines](engines.md) and learn when to update, verify or restore an earlier version.
+
+## Review updates
+
+Select the **Updates** bell to open the list directly. You can also use **Settings → Model Manager → Catalog & updates**. The count covers media, [Agent models](agent.md) and runtimes awaiting review.
+
+- **New on Kie** follows Kie’s public New label. **Newly detected** compares checks on this device. Neither gives a launch date.
+- **Newer version integrated** shows the newer endpoint beside the older one. **Skip** hides an item from the notification count. Use **Skipped → Restore** to bring it back.
+- **OpenCode** compares the CLI, native Mac package, SDK and plugin with the version targeted by the app. OpenCode counts once in the bell and stays separate from Agent model counts. **Check local files** inspects the private CLI without running it. **Acknowledge** clears the current notice. **Prepare compatibility review** collects the versions for a developer. OpenCode is experimental and sending remains paused.
+- In **Engines**, compare the upstream release, app target and installed runtime. Choose **Manage runtime** to test an approved package. Check the result, then choose Install or Update. New installations start disabled. For an unapproved release, **Prepare compatibility review** gathers details for a developer. Acknowledging a release only clears its alert.
+
 ## Try a project
 
 - [HyperFrames](hyperframes.md) follows a film reel with a label and lets you revise one chart.
+- [Direct a shot with Agent prompts](agent-prompts.md) and compare the results in Camera Lab, or explore the [Bloodshot](bloodshot.md) aircraft shot.
 - [Day and Night](day-night.md) turns an article into four animated shots with Thai narration.
 - [Hybrid Studio](hybrid-studio.md) lets you replace the middle shot of a 15-second sequence while keeping its audio.
 - [Morning River](morning-river.md) finds 250 images among 1,000 files and checks for duplicates before copying.

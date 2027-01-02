@@ -1,3 +1,5 @@
+import {savedMotionAssets} from '../src/models/motionDocument';
+import {stageAssets} from '../src/models/stageSpec';
 import type {createRecoveryStore} from './pool-recovery';
 import {mapFiles} from './pool-io';
 import {getSequenceById} from '../src/models/storyHierarchy';
@@ -124,6 +126,8 @@ export function projectAssets(d:Store){
 
   async function usage(id:string,source:Catalog,rows:Map<string,Catalog>,references?:any[]){
     const studio=new Set(studioAssetIds(source.studio));
+    const motion=savedMotionAssets(source);
+    const sceneAssets=new Set((source.sceneSources??[]).flatMap(s=>s.spec.preset==='camera'?stageAssets(s.spec):[]));
     const shooting=bundleAssetIds(source.studio);
     const pending=new Set(source.studio?.shootingTakes?.jobs.map(j=>j.requestId));
     // A phone original can be a separate item outside the Scene Bin. A take
@@ -187,6 +191,8 @@ export function projectAssets(d:Store){
       const reasons:string[]=[];
       // The sequence receipt can reopen an export job in its original project.
       if(asset.keep)reasons.push('Protected');
+      if(motion.has(asset.id))reasons.push('Motion source');
+      if(sceneAssets.has(asset.id))reasons.push('Camera Lab source');
       if(inCameraBin(asset))reasons.push('Camera take in Scene Bin');
       if(asset.cameraTake?.edit?.favorite)reasons.push('Favorite camera take');
       const cameraReasons=cameraMedia.get(asset.id);

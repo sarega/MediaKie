@@ -331,7 +331,7 @@ export function studio(el, renderer, extras, draw) {
   const propShadow = put(scene, new T.PlaneGeometry(1, 1), base);
   propShadow.rotation.x = -Math.PI / 2;
   const signCentre=new T.Vector3(0,1.565,.533);
-  function render(s, shot, t = 0, u = 0, view = cameraAt(s,shot,t)) {
+  function render(s, shot, t = 0, u = 0, view = cameraAt(s,shot,t), model) {
     const place = s.place?.trim() || 'แสงดาวรามา';
     if (place !== lastPlace) {
       theatre.image = labelCanvas(place, '#ffde93', '#972d2b', 1200, 198);
@@ -341,7 +341,7 @@ export function studio(el, renderer, extras, draw) {
     setCamera(cam, view);
     const [x,y,z]=positionAt(s,MAIN_PROP,u),[ax,,az]=positionAt(s,ACTOR,u);
     const [sx]=positionAt(s,POSTER,u);
-    const dims = props.show(s,sizeOf(s,MAIN_PROP));
+    const dims = props.show(s,sizeOf(s,MAIN_PROP),model);
     propKey.visible=props.root.visible=propShadow.visible=visibleObject(s,MAIN_PROP);
     propShadow.position.set(x, 0.006, z);
     propShadow.rotation.z = placeRoot(props.root,s,MAIN_PROP,u,view.at);
@@ -386,5 +386,5 @@ export function studio(el, renderer, extras, draw) {
     { root: sign, index: POSTER },
     { root: props.root, index: MAIN_PROP },
   ];
-  return { render, changeArt, loadProp: props.loadProp, dispose, subjects, facade, actor:actor.root, camera: cam };
+  return { render, changeArt, dispose, subjects, facade, actor:actor.root, camera: cam };
 }

@@ -1,3 +1,4 @@
+import {KieAgentOptions,showLegacyKie,useKieLibrary} from '../agent/KieAgentOptions';
 import React,{useEffect,useRef,useState} from 'react';
 import {ArrowLeft,ArrowRight,Bot,Box,Camera,Check,ChevronRight,Command,Keyboard,LoaderCircle,Pin,Sparkles,X} from 'lucide-react';
 import {ui,useLanguage} from '../../i18n';
@@ -9,7 +10,7 @@ import {closeWindow,useAgentPeer} from './useAgentPeer';
 import {WorkspaceChat} from './WorkspaceChat';
 
 type Peer=ReturnType<typeof useAgentPeer>;
-export type Choice={agent:Assistant;engine:AgentEngine;localModel?:string};
+export type Choice={agent:Assistant;engine:AgentEngine;localModel?:string;kieModel?:string};
 export type DirectMode='chat'|'blockout'|'reframe'|'object'|'motion';
 export type Suggest=(action:AgentAction,target:AgentSnapshot)=>void;
 type Suggestion={action:AgentAction;target:AgentSnapshot};
@@ -50,6 +51,7 @@ export function AgentWindow({id}:{id:string}){
 
 function AgentPanel({peer,state}:{key?:string;peer:Peer;state:AgentSnapshot}){
   const {focus,offline}=peer;
+  const library=useKieLibrary();
   const [choice,select]=useState<Choice>({agent:'mediakie',engine:'device'});
   const [mode,task]=useState<DirectMode>('chat');
   const direct=state.motionOnly?'motion':state.area==='Camera Lab'&&state.camera&&mode!=='motion'?mode:
@@ -93,7 +95,7 @@ function AgentPanel({peer,state}:{key?:string;peer:Peer;state:AgentSnapshot}){
     if(issue)warn(issue);
     else{review(undefined);notify(ui('Applied · {0}',ui(commandNames[action.id])));}
   };
-  const key=JSON.stringify([state.area,direct,choice.agent,choice.agent==='mediakie'?choice.engine:'',choice.engine==='local'&&choice.agent==='mediakie'?choice.localModel:'']);
+  const key=JSON.stringify([state.area,direct,choice.agent,choice.agent==='mediakie'?choice.engine:'',choice.engine==='local'&&choice.agent==='mediakie'?choice.localModel:choice.agent==='mediakie'&&choice.engine==='kie-library'?choice.kieModel:'']);
   const active=!!(suggestion||list);
   return <>
     <section className="aw-scope" data-testid="agent-target">
@@ -123,10 +125,15 @@ function AgentPanel({peer,state}:{key?:string;peer:Peer;state:AgentSnapshot}){
           {assistants.map(a=><option value={a} key={a}>{assistantNames[a]}</option>)}
         </select>
         {choice.agent==='mediakie'&&<select aria-label={ui('Model')} data-testid="workspace-engine" disabled={locked}
-          value={choice.engine} onChange={e=>choose({...choice,engine:e.target.value as AgentEngine})}>
-          {agentEngines.map(engine=><option key={engine} value={engine}>{({
-            device:ui('Local commands'),local:ui('Local model'),'kie-deepseek':ui('Kie · DeepSeek'),'kie-gemini':ui('Kie · Gemini Flash'),
+          value={choice.engine==='kie-library'?'kie:'+choice.kieModel:choice.engine} onChange={e=>{
+            const id=e.target.value;
+            choose(id.startsWith('kie:')?{...choice,engine:'kie-library',kieModel:id.slice(4)}:
+              {...choice,engine:id as AgentEngine,kieModel:undefined});
+          }}>
+          {agentEngines.filter(id=>showLegacyKie(id,library)).map(engine=><option key={engine} value={engine}>{({
+            device:ui('Local commands'),local:ui('Local model'),'kie-deepseek':ui('Kie · DeepSeek'),'kie-gemini':ui('Kie · Gemini Flash'),opencode:'OpenCode',
           })[engine]}</option>)}
+          <KieAgentOptions current={choice.engine} library={library} chosen={choice.kieModel}/>
         </select>}
       </div>
       {error&&<p className="dw-warning" role="alert">{error}</p>}
@@ -143,7 +150,7 @@ function AgentPanel({peer,state}:{key?:string;peer:Peer;state:AgentSnapshot}){
             <Command size={14}/>{ui('All commands')}<ChevronRight size={14}/>
           </button>
         </div>}
-        <WorkspaceChat key={key} direct={direct} preview3D={peer.preview} previewMotion={peer.motion} state={state} choice={choice} select={choose} input={input}
+        <WorkspaceChat key={key} direct={direct} preview3D={peer.preview} previewMotion={peer.motion} handoffProduction={(proposal,jobId)=>peer.production(state,proposal,jobId)} state={state} choice={choice} select={choose} input={input}
           buffers={buffers.current} bufferKey={key} disabled={active||offline} setBusy={setChatBusy} setReviewing={setReviewing}
           suggest={suggest} resetResult={()=>{notify('');warn('');}}/>
       </div>

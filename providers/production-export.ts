@@ -785,6 +785,12 @@ export function installProductionExport(app:Express,d:Dependencies) {
       const ranged=stages&&!job.pictureReused&&(hasTitlesPass||hasOverlaysPass)
         ?await renderRanges(videoOnly,ovFiles):undefined;
       if(ranged)compositedVideo=ranged;
+      // Joined V1 is already conformed to one size, format and clock. A
+      // colour metadata change (e.g. untagged footage → BT.709 previs)
+      // otherwise restarts the whole filter graph, discards a buffered fps
+      // frame and resets the overlay frame index at the cut. Do not disable
+      // reinitialisation on original, potentially variable-format inputs.
+      const conformedInput=(file:string)=>['-reinit_filter','0','-i',file];
       if(overlays.length&&!job.pictureReused&&!ranged){
         const underlays=overlays.map((ov,oi)=>({ov,oi})).filter(({ov})=>overlayTrackIndex(ov)<0);
         const topOverlays=overlays.map((ov,oi)=>({ov,oi})).filter(({ov})=>overlayTrackIndex(ov)>=0);
@@ -797,6 +803,8 @@ export function installProductionExport(app:Express,d:Dependencies) {
           const fi=Math.min(ovDur,Math.max(0,ov.fadeIn??0)), fo=Math.min(ovDur,Math.max(0,ov.fadeOut??0));
           const op=ov.visualKeys?.opacity?.length?1:ov.opacity??1;
           const needsAlpha=hasAlpha||fi>0||fo>0||op<0.999;
+          const startFrame=Math.ceil(ov.offset*q.fps-1e-7);
+          const endFrame=Math.ceil((ov.offset+ovDur)*q.fps-1e-7);
           // Apply local-time fades & opacity BEFORE offsetting PTS to timeline position.
           const ovSteps=[
             'setpts=PTS-STARTPTS',
@@ -804,17 +812,17 @@ export function installProductionExport(app:Express,d:Dependencies) {
             fi>0?`fade=t=in:st=0:d=${fi}:alpha=1`:'',
             fo>0?`fade=t=out:st=${Math.max(0,ovDur-fo)}:d=${fo}:alpha=1`:'',
             op<0.999?`colorchannelmixer=aa=${op}`:'',
-            `setpts=PTS+${ov.offset}/TB`,
+            `settb=expr=1/(${fpsFfmpegString(q.fps)}),setpts=N+${startFrame}`,
           ].filter(Boolean).join(',');
           compFilters.push(`[${inputIdx}:v]${ovSteps}[${tag}]`);
           const nextBase=`base${++stage}`;
-          compFilters.push(`[${baseLabel}][${tag}]overlay=x=0:y=0:eof_action=pass:enable='between(t,${ov.offset},${ov.offset+ovDur})'[${nextBase}]`);
+          compFilters.push(`[${baseLabel}][${tag}]overlay=x=0:y=0:eof_action=pass:enable='between(n,${startFrame},${endFrame-1})'[${nextBase}]`);
           baseLabel=nextBase;
         };
         if(underlays.length){
           // Start with a black canvas of total duration, layer B2 -> B1 -> V1 (active clip spans only) -> V2..V32
           compArgs.push('-f','lavfi','-i',`color=c=black:s=${even(width)}x${even(height)}:r=${fpsFfmpegString(q.fps)}:d=${Math.max(1/q.fps,total)}`);
-          compArgs.push('-i',videoOnly);
+          compArgs.push(...conformedInput(videoOnly));
           for(const f of ovFiles)compArgs.push('-i',f);
           compFilters.push(`[0:v]settb=AVTB,fps=${fpsFfmpegString(q.fps)},format=${pixFmt}[base0]`);
           for(const {ov,oi} of underlays)appendOverlayStep(oi+2,ov,`und${oi}`,Boolean(ovHasAlpha[oi]));
@@ -827,7 +835,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
           }
           for(const {ov,oi} of topOverlays)appendOverlayStep(oi+2,ov,`ovl${oi}`,Boolean(ovHasAlpha[oi]));
         }else{
-          compArgs.push('-i',videoOnly);
+          compArgs.push(...conformedInput(videoOnly));
           for(const f of ovFiles)compArgs.push('-i',f);
           compFilters.push(`[0:v]settb=AVTB,fps=${fpsFfmpegString(q.fps)},format=${pixFmt}[base0]`);
           for(const {ov,oi} of topOverlays)appendOverlayStep(oi+1,ov,`ovl${oi}`,Boolean(ovHasAlpha[oi]));
@@ -848,7 +856,7 @@ export function installProductionExport(app:Express,d:Dependencies) {
           if(await renderTitlePng(t,even(width),even(height),pngFile))renderedTitles.push({title:t,file:pngFile});
         }
         if(renderedTitles.length){
-          const tArgs=['-y','-v','error','-nostdin','-i',compositedVideo];
+          const tArgs=['-y','-v','error','-nostdin',...conformedInput(compositedVideo)];
           const tFilters:string[]=[`[0:v]settb=AVTB,fps=${fpsFfmpegString(q.fps)},format=${pixFmt}[tb0]`];
           for(const [ti,{title:t,file}] of renderedTitles.entries()){
             tArgs.push('-loop','1','-t',String(t.duration),'-i',file);

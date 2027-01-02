@@ -4,6 +4,7 @@ import type {DirectorInput,DirectorReview,DirectedFilm} from './explainerDirecto
 import type {BlockoutRequest,BlockoutProposal} from './blockout';
 import type {MotionRequest,MotionCue} from './motion';
 import type {AgentAction, WorkspaceBrief} from './agentActions';
+import type {ProductionReviewContext,ProductionMediaProposal} from './productionAgent';
 import type {SourceGrant,SentSource} from './workshopSources';
 import { createLocalId } from '../lib/localId';
 import {
@@ -13,13 +14,20 @@ import {
 } from './workshopDesign';
 
 export const assistants = ['mediakie','codex','claude'] as const;
-export const agentEngines = ['device','local','kie-deepseek','kie-gemini'] as const;
+export const agentEngines = ['device','local','kie-deepseek','kie-gemini','kie-library','opencode'] as const;
 export type Assistant = typeof assistants[number];
 export type AgentEngine = typeof agentEngines[number];
 export type AgentMode = 'chat' | 'draft' | 'blockout' | 'reframe' | 'object' | 'motion' | 'explainer';
 export const assistantNames = { mediakie: 'MediaKie Agent', codex: 'Codex CLI', claude: 'Claude Code CLI' };
 export const MAX_AGENT_IMAGES = 4;
 export const MAX_MESSAGE = 2000;
+export const MAX_AGENT_FILES = 5;
+export const MAX_AGENT_FILE_TEXT = 32000;
+export type AgentAttachment = { name:string; mime:string; text:string };
+export type AgentContext = {estimatedTokens:number;targetTokens:number;sourceCount:number;summary:string;truncated:boolean};
+export type AgentRunOptions = {
+  model?:string; effort?:string; contextTokens?:number; rememberContext?:boolean; attachments?:AgentAttachment[];
+};
 export type AgentBilling = 'free' | 'account' | 'kie' | 'unknown';
 export type AgentStatus = {
   agent: Assistant;
@@ -36,12 +44,21 @@ export type AgentStatus = {
   login?: string;
   globalInstructions?: boolean;
   localModels?: string[];
+  models?: string[];
+  efforts?: string[];
+  effort?: string;
+  contextTokens?: number;
+  // False means a provider output cap is not independently verified/enforced.
+  outputCapEnforced?: boolean;
   memoryWarning?: {sizeGB:number;memoryGB:number};
   // Indicates a previously validated model response, not just a successful --help.
   verified?: boolean;
+  // Opt-in runtime is not OS sandboxed. This never implies a security certification.
+  trustedLocal?: boolean;
 };
 export type AgentImage = { source: 'canvas' | 'image'; assetId?: string; jpeg: string };
-export type AgentBrief = {
+export type AgentBrief = AgentRunOptions & {
+  production?:boolean;
   director?:DirectorInput;
   motion?:MotionRequest;
   blockout?:BlockoutRequest;
@@ -58,7 +75,10 @@ export type AgentBrief = {
   images: AgentImage[];
   language: 'en' | 'th';
 };
-export type AgentReview = {
+export type AgentReview = AgentRunOptions & {
+  production?:boolean;
+  productionContext?:ProductionReviewContext;
+  context?: AgentContext;
   director?:DirectorReview;
   motion?:MotionRequest;
   blockout?:BlockoutRequest;
@@ -87,8 +107,9 @@ export type SketchOption = {
   moon: DesignVersion['moon'] | null;
   lines: DesignStroke[];
 };
-export type AgentReply = { film?:DirectedFilm; motion?:MotionCue[]; blockout?:BlockoutProposal; action?:AgentAction; answer: string; drafts: SketchOption[]; partial?: boolean };
+export type AgentReply = { productionProposal?:ProductionMediaProposal; film?:DirectedFilm; motion?:MotionCue[]; blockout?:BlockoutProposal; action?:AgentAction; answer: string; drafts: SketchOption[]; partial?: boolean };
 export type AgentJob = {
+  production?:boolean;
   workspace?:WorkspaceBrief;
   references?:SentSource[];
   id: string;
@@ -100,6 +121,11 @@ export type AgentJob = {
   agent: Assistant;
   engine?: AgentEngine;
   model: string;
+  effort?: string;
+  contextTokens?: number;
+  rememberContext?: boolean;
+  context?: Omit<AgentContext,'summary'>;
+  attachments?: AgentAttachment[];
   mode: AgentMode;
   prompt: string;
   summary: string;
@@ -112,7 +138,7 @@ export type AgentJob = {
   // Local snapshot for delayed drafts only. Never part of the model input.
   source?: DesignVersion;
   credits?: number;
-  usage?: { input?: number; output?: number; usd?: number; credits?: number };
+  usage?: { input?: number; output?: number; reasoning?: number; usd?: number; credits?: number };
 };
 
 const integer = (n: unknown, min: number, max: number) => Number.isSafeInteger(n) && Number(n) >= min && Number(n) <= max;

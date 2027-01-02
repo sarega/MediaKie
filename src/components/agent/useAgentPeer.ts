@@ -2,6 +2,7 @@ import {useCallback,useEffect,useRef,useState} from 'react';
 import {previewLanguage,ui} from '../../i18n';
 import type {BlockoutProposal} from '../../models/blockout';
 import type {MotionCue} from '../../models/motion';
+import type {ProductionMediaProposal} from '../../models/productionTools';
 import type {AgentAction} from '../../models/agentActions';
 import type {AgentCommand} from '../../models/workspaceShortcuts';
 import {actionRevision,channelName,nativeShell,useAgentShortcut,type AgentMessage,type AgentRequest,type AgentSnapshot} from './agentBridge';
@@ -68,7 +69,7 @@ export function useAgentPeer(id:string) {
       channel.current=undefined;
     };
   },[id]);
-  const deliver=useCallback((target:AgentSnapshot,payload:{type:'apply';action:AgentAction}|{type:'preview';proposal:BlockoutProposal}|{type:'motion';cues:MotionCue[]})=>new Promise<string|undefined>(resolve=>{
+  const deliver=useCallback((target:AgentSnapshot,payload:{type:'apply';action:AgentAction}|{type:'preview';proposal:BlockoutProposal}|{type:'motion';cues:MotionCue[]}|{type:'production';proposal:ProductionMediaProposal;jobId:string})=>new Promise<string|undefined>(resolve=>{
     if(!channel.current||pending.current){resolve(ui('Waiting for the Studio window…'));return;}
     const token=id+'-'+(++count.current);
     const finish=(error?:string)=>{
@@ -84,5 +85,6 @@ export function useAgentPeer(id:string) {
   const apply=useCallback((target:AgentSnapshot,action:AgentAction)=>deliver(target,{type:'apply',action}),[deliver]);
   const preview=useCallback((target:AgentSnapshot,proposal:BlockoutProposal)=>deliver(target,{type:'preview',proposal}),[deliver]);
   const motion=useCallback((target:AgentSnapshot,cues:MotionCue[])=>deliver(target,{type:'motion',cues}),[deliver]);
-  return {snapshot,focus,offline,apply,preview,motion};
+  const production=useCallback((target:AgentSnapshot,proposal:ProductionMediaProposal,jobId:string)=>deliver(target,{type:'production',proposal,jobId}),[deliver]);
+  return {snapshot,focus,offline,apply,preview,motion,production};
 }

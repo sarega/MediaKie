@@ -1,8 +1,8 @@
 {
-  "Getting started": ["start", "projects", "agent"],
+  "Getting started": ["start", "projects", "agent", "agent-prompts", "engines"],
   "Creating media": ["create", "images", "audio"],
-  "Preproduction": ["story", "blockout", "camera", "objects"],
-  "Library and editing": ["library", "timeline", "motion", "explainer"],
+  "Preproduction": ["story", "blockout", "camera", "objects", "previs"],
+  "Library and editing": ["library", "timeline", "motion", "motion-source", "explainer"],
   "Hybrid production": ["models", "connect", "takes", "character", "performance", "review"],
-  "Project Guides": ["morning-river", "hybrid-studio", "hyperframes", "day-night", "dusk-to-dawn", "mali", "poster", "camera-moves", "trolley", "orbit", "chase", "air"]
+  "Project Guides": ["morning-river", "hybrid-studio", "hyperframes", "runabout", "bloodshot", "day-night", "dusk-to-dawn", "mali", "poster", "camera-moves", "trolley", "orbit", "chase", "air"]
 }

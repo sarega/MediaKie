@@ -1,0 +1,1 @@
+{"name":"mediakie-motion-runtime","private":true,"version":"0.10.82","type":"module","dependencies":{"@hyperframes/core":"0.10.82","@hyperframes/engine":"0.10.82","@hyperframes/producer":"0.10.82","@hyperframes/parsers":"0.10.82","@hyperframes/share":"0.10.82","@hyperframes/lint":"0.10.82","puppeteer":"25.13.0","puppeteer-core":"25.13.0"}}

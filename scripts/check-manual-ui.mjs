@@ -121,6 +121,17 @@ try{
     await until(article+'?.dataset.chapter==="start"');
     await checkFit('overview '+width);
     await capture('guide-'+width);
+    // Follow the new release links across the guide and project tabs. This
+    // Vite build has no sample pack, so every chapter must also stand alone.
+    for(const id of ['motion-source','engines','runabout','previs']){
+      await click('[data-guide-link="'+id+'"]');
+      await until(article+'?.dataset.chapter==="'+id+'"');
+      await checkFit(id+' link '+width);
+      if(id==='runabout'){
+        assert(await run(el('.manual-examples p')+'?.textContent.length>0'),'missing offline pack guidance');
+        assert(!await run(el('[data-manual-import]')),'unexpected project import');
+      }
+    }
     await key('f','KeyF',2);
     await until('document.activeElement==='+el('.manual-search input'));
     await send('Input.insertText',{text:'HyperFrames'});
@@ -139,6 +150,26 @@ try{
     await key('Escape','Escape');
     await until('!'+el('.manual-zoom'));
     assert(await run(article+'?.offsetWidth>0'),'Escape closed the wrong dialog');
+    // Keep the OS clipboard untouched while checking the exact payload and
+    // the manual selection fallback used on insecure LAN connections.
+    await key('f','KeyF',2);
+    await until('document.activeElement==='+el('.manual-search input'));
+    await send('Input.insertText',{text:'Bloodshot Coast'});
+    await click('[data-guide=bloodshot]');
+    await until(article+'?.dataset.chapter==="bloodshot"');
+    await until(el('.manual-prompt code mark'));
+    await checkFit('Bloodshot '+width);
+    await run(`Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+      writeText:async value=>{window.copiedPrompt=value}
+    }});true`);
+    await click('.manual-prompt button');
+    await until(el('.manual-prompt button .lucide-check'));
+    assert.equal(await run('window.copiedPrompt'),'3d: Bloodshot Coast');
+    await run("navigator.clipboard.writeText=async()=>{throw Error('Denied')};true");
+    await click('.manual-prompt button');
+    await until(el('.manual-prompt [role=status]'));
+    assert.equal(await run('getSelection().toString()'),'3d: Bloodshot Coast');
+    await run('delete navigator.clipboard');
     if(width===320||width===1280){
       for(const [group,ids] of Object.entries(toc)){
         for(const id of ids){
@@ -148,6 +179,16 @@ try{
           }
           await click('[data-guide="'+id+'"]');
           await until(article+'?.dataset.chapter==="'+id+'"');
+          if(id==='agent-prompts'||id==='bloodshot'){
+            const source=await readFile('manual/'+lang+'/'+id+'.md','utf8');
+            const expected=[...source.matchAll(/^```prompt-[a-z-]+\n([\s\S]*?)\n```$/gm)].map(m=>m[1]);
+            assert.deepEqual(await run('Array.from(document.querySelectorAll(".manual-prompt code"),n=>n.textContent)'),expected);
+            assert.equal(await run('document.querySelectorAll(".manual-prompt button").length'),expected.length);
+          }
+          if(id==='agent-prompts'){
+            assert(await run(el('.manual-prompt[data-brief=true] button')+'!==null'));
+            assert(await run(el('.manual-prompt[data-brief=false] button')+'!==null'));
+          }
           await checkFit(id+' '+width);
         }
       }

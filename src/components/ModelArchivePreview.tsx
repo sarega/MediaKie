@@ -5,14 +5,15 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 
-export function ModelArchivePreview({url,format,storageError}:{url:string;format?:string;storageError?:string}){
+export function ModelArchivePreview({url,format,storageError,localReview}:{url:string;format?:string;storageError?:string;localReview?:boolean}){
  const mount=useRef<HTMLDivElement>(null);
  const reset=useRef<()=>void>(()=>{});
  const [state,setState]=useState<'loading'|'ready'|'unavailable'>('loading');
  const [message,setMessage]=useState('');
  const linked=/^\/api\/projects\/[\w-]+\/pool\/links\/[\w-]+\/media\/[\w-]+\?version=[\w-]+$/.test(url);
- const local=linked||/^\/(?:library\/|projects\/|shared-library\/)/.test(url);
- const standalone=linked||local&&/\.glb(?:$|\?)/i.test(url);
+ const blob=localReview&&url.startsWith('blob:'+window.location.origin+'/');
+ const local=blob||linked||/^\/(?:library\/|projects\/|shared-library\/)/.test(url);
+ const standalone=blob||linked||local&&/\.glb(?:$|\?)/i.test(url);
  const glb=!format||format==='glb';
  const modelUrl=standalone?url:'/api/seed3d/preview?url='+encodeURIComponent(url);
  useEffect(()=>{
@@ -74,7 +75,7 @@ export function ModelArchivePreview({url,format,storageError}:{url:string;format
   {state==='ready'&&<p className="text-xs text-neutral-400">{ui('Drag to orbit · Pinch or scroll to zoom · Two fingers to pan')}</p>}
   <div className="flex flex-wrap gap-2">
    {!standalone&&<a className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-violet-600 px-3 py-2.5 text-sm font-medium text-white" href={'/api/download?url='+encodeURIComponent(url)+'&filename=seed3d-model.zip'}><Download size={16}/> {ui('Download ZIP')}</a>}
-   {local&&glb&&(standalone||state==='ready')&&<a className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-neutral-700 px-3 py-2.5 text-sm" download="model.glb" href={standalone?modelUrl:modelUrl+'&download=1'}><Download size={16}/> {ui('Download GLB')}</a>}
+   {!blob&&local&&glb&&(standalone||state==='ready')&&<a className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-neutral-700 px-3 py-2.5 text-sm" download="model.glb" href={standalone?modelUrl:modelUrl+'&download=1'}><Download size={16}/> {ui('Download GLB')}</a>}
   </div>
  </div>;
 }

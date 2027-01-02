@@ -1,3 +1,4 @@
+import {changePosition,layerAt,maxLayerKeys,type MotionEnd} from '../../models/motionKeys';
 import React from 'react';
 import {followAt,putPoint} from '../../models/motionTrack';
 import {Timer,Focus,SlidersHorizontal,ChartBar,Workflow,ListOrdered,ArrowUpRight,AlignLeft,CaseSensitive,GripHorizontal,Heading,MessageSquareDot,Plus,Trash2} from 'lucide-react';
@@ -32,8 +33,8 @@ export function FrameNumber({label,value,max,min,change,testId}:{
   </label>;
 }
 
-export function CueEditor({cues,index,frames,choose,patch,replace,photos,timing,tracking,issues}:{
-  timing?:React.ReactNode;tracking?:React.ReactNode;issues:string[][];
+export function CueEditor({cues,index,frames,frame,park,choose,patch,replace,photos,timing,tracking,issues}:{
+  frame:number;park:(frame:number)=>void;timing?:React.ReactNode;tracking?:React.ReactNode;issues:string[][];
   key?:number;photos:ProductionAsset[];cues:MotionCue[];index:number;frames:number;choose:(index:number)=>void;
   patch:(p:Partial<MotionCue>,jump?:boolean)=>void;replace:(cues:MotionCue[],index:number)=>void;
 }){
@@ -87,6 +88,7 @@ export function CueEditor({cues,index,frames,choose,patch,replace,photos,timing,
       {(c.kind==='lower-third'||c.kind==='title')&&<input type="text" aria-label={ui('Second line')} placeholder={ui('Second line')}
         maxLength={120} value={c.detail} onChange={e=>patch({detail:e.target.value})}/>}
     </div>
+    <LayerKeys key={index} c={c} frame={frame} park={park} patch={patch}/>
     {c.data&&<DataEditor key={c.kind} cue={c} photos={photos} patch={patch}/>}
     <div className="mt-row">
       <input type="color" title={ui('Accent color')} aria-label={ui('Accent color')} value={c.color} onChange={e=>patch({color:e.target.value})}/>
@@ -103,6 +105,42 @@ export function CueEditor({cues,index,frames,choose,patch,replace,photos,timing,
   </div>;
 }
 
+function LayerKeys({c,frame,park,patch}:{
+  key?:number;c:MotionCue;frame:number;park:(frame:number)=>void;patch:(p:Partial<MotionCue>)=>void;
+}){
+  const last=c.duration-1;
+  const f=frame-c.start;
+  const inside=f>=0&&f<=last;
+  const at=layerAt(c,frame);
+  const current=c.keys?.find(k=>k.frame===f);
+  const ease=f===last?c.end?.ease:current?.ease;
+  const full=!current&&f>0&&f<last&&c.keys?.length>=maxLayerKeys;
+  const edit=(change:Partial<MotionEnd>)=>patch(changePosition(c,frame,change));
+  return <details className="mt-layer-keys" data-testid="layer-keys" open={!!c.end}>
+    <summary>{ui('Position keys')} · {ui('Opacity')}</summary>
+    <div className="mt-row">
+      {[0,...c.keys?.map(k=>k.frame)??[],...(last?[last]:[])].map(n=>
+        <button type="button" key={n} data-key-frame={n} aria-pressed={n===f} onClick={()=>park(n+c.start)}>{n+c.start} f</button>)}
+      {!c.end&&last>0?<button type="button" data-testid="layer-enable" onClick={()=>patch({end:{x:c.x,y:c.y,ease:'out'}})}>
+        <Plus/>{ui('Animate position')}</button>:null}
+      {c.end&&inside&&f>0&&f<last&&(current?
+        <button type="button" data-testid="layer-remove-key" onClick={()=>patch({keys:c.keys.length===1?undefined:c.keys.filter(k=>k!==current)})}>
+          <Trash2/>{ui('Remove keyframe')}</button>:
+        <button type="button" data-testid="layer-add-key" disabled={full} onClick={()=>edit({})}><Plus/>{ui('Add keyframe')}</button>)}
+    </div>
+    <fieldset disabled={!inside||full}>
+      {(['x','y','alpha'] as const).map(axis=><label key={axis}>
+        {axis==='alpha'?ui('Opacity'):axis.toUpperCase()}
+        <input type="range" min="0" max="100" data-testid={'layer-'+axis} value={Math.round(at[axis])}
+          onChange={e=>edit({[axis]:+e.target.value})}/><output>{Math.round(at[axis])}%</output></label>)}
+      {ease&&<select aria-label={ui('Easing')} value={ease}
+        onChange={e=>edit({ease:e.target.value==='out'?'out':'linear'})}>
+        <option value="linear">{ui('Linear')}</option><option value="out">{ui('Ease out')}</option>
+      </select>}
+    </fieldset>
+  </details>;
+}
+
 export function CueHandles({cue,frame,width,height,patch,style}:{
   cue:MotionCue;frame:number;width:number;height:number;patch:(p:Partial<MotionCue>)=>void;style?:React.CSSProperties;
 }){
@@ -110,7 +148,8 @@ export function CueHandles({cue,frame,width,height,patch,style}:{
   const tip=followAt(cue,frame);
   const canDrag=!cue.follow||cue.follow.mode==='2d'||cue.follow.lost==='manual'&&cue.follow.samples[frame]?.[2]!==0;
   return <div className="mt-handles" style={style}>
-    <MotionHandle c={cue} width={width} height={height} patch={patch}/>
+    <MotionHandle c={{...cue,...layerAt(cue,frame)}} width={width} height={height}
+      patch={p=>patch(changePosition(cue,frame,p))}/>
     {hasPointer(cue.kind)&&canDrag&&<MotionHandle
       c={tip?{...cue,toX:tip[0],toY:tip[1]}:cue} tip
       patch={p=>cue.follow?patch({follow:putPoint(cue.follow,frame,p.toX,p.toY)}):patch(p)}/>}

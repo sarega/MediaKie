@@ -78,6 +78,13 @@ try {
   }
   await writeFile(join(manual,'examples.json'),JSON.stringify(included));
   console.log('Verified local manual samples:',included.length);
+  if(mac&&arch()==='arm64'){
+    const recipe=join(stage,'hyperframes-recipe');
+    await mkdir(recipe);
+    for(const name of ['package.json','package-lock.json','capture.mjs'])
+      await copyFile(join('engines','hyperframes',name),join(recipe,name));
+    await copyFile('src/components/motion/motion-frame.js',join(recipe,'motion-frame.js'));
+  }
   await build({
     entryPoints: ['server.ts'],
     platform: 'node',

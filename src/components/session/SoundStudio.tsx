@@ -12,6 +12,7 @@ import { planSound } from '../../models/shootingCompiler';
 import { matchingStems, soundOutputs, soundPrompt, soundRangePicture, soundStale, type SoundRequest } from '../../models/soundPlan';
 import { departments, pictureLocation, sample, type Department } from '../../models/productionSession';
 import type { ProductionAsset } from '../../models/assets';
+import {validProductionSoundDraft,type ProductionSoundDraft} from '../../models/productionSoundHandoff';
 import { useModelManager } from '../../models/modelManager';
 import { MODEL_REGISTRY } from '../../models/registry';
 import { btn, primary, card, row, hint, input, Switch, MediaSelect, time, useSession } from './controls';
@@ -122,6 +123,8 @@ export function SoundStudio({
   initialText = '',
   initialDepartment,
   initialScript,
+  soundDraft,
+  consumeSoundDraft,
   timeline = false,
 }: {
   key?: string;
@@ -131,8 +134,10 @@ export function SoundStudio({
   initialText?: string;
   initialDepartment?: Department;
   initialScript?: import('../../models/scriptImport').ScriptLine;
+  soundDraft?:ProductionSoundDraft;
+  consumeSoundDraft?:()=>void;
 }) {
-  const { sequence: q, projectId, playhead, assets, submitSound, notice, soundRange, selectedIds, selectSoundRange } = useSession();
+  const { sequence: q, projectId, revision, studio, playhead, assets, submitSound, notice, soundRange, selectedIds, selectSoundRange } = useSession();
   const [tab, setTab] = useState<typeof soundTabs[number]>('Astra cues');
   const [preset, setPreset] = useState<SoundPreset>();
   const workspace = useRef<HTMLElement>(null);
@@ -207,6 +212,26 @@ export function SoundStudio({
     setReview(undefined);
     allow(false);
   }, [soundRange?.from, soundRange?.to]);
+  const acceptedSound=useRef<ProductionSoundDraft>();
+  useEffect(()=>{
+    if(!soundDraft){acceptedSound.current=undefined;return;}
+    if(!timeline||!consumeSoundDraft||acceptedSound.current===soundDraft)return;
+    acceptedSound.current=soundDraft;
+    // A draft is only a local editable receipt. Recheck the current project
+    // and sequence; never submit, keep old references or carry consent over.
+    if(!validProductionSoundDraft(soundDraft,projectId,revision,studio?.activeSequence?.id??'main',q)){
+      notice('The project changed. Review the production proposal again.');consumeSoundDraft();return;
+    }
+    if(busy){notice('Finish the current generation before opening a production draft.');consumeSoundDraft();return;}
+    if(soundRange){notice('The project changed. Review the production proposal again.');consumeSoundDraft();return;}
+    if(soundDraft.offset!==undefined&&Math.abs(soundDraft.offset-playhead)>1/q.fps){
+      notice('The project changed. Review the production proposal again.');consumeSoundDraft();return;
+    }
+    setPreset(undefined);setReview(undefined);allow(false);
+    setMode('effects');write(soundDraft.text);seconds(soundDraft.duration);route(soundDraft.department);
+    target('');cast('');chooseVoice(soundVoices[0][1]);chooseLocal('');chooseSource('');
+    setTab('Generate');notice('');consumeSoundDraft();
+  },[soundDraft,projectId,revision,studio?.activeSequence?.id,q,busy,soundRange,playhead]);
   function applyPreset(p: SoundPreset) {
     setPreset(p);
     setReview(undefined);

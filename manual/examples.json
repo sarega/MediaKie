@@ -30,6 +30,35 @@
       "sha256": "962af31a78640ce7def526a431018998d95545c54db12b018d36f7be081993b2"
     }
   ],
+  "runabout": [
+    {
+      "file": "Release-3.0.14/Production-Engines/Electric-Runabout.mp4",
+      "bytes": 5862932,
+      "sha256": "11d3ce38fe9ae270ffde75f1e22705c4bbcda30e76980c77b07f9633b94c6fe8"
+    },
+    {
+      "file": "Release-3.0.14/Production-Engines/Electric-Runabout.kaiproject.zip",
+      "bytes": 20563431,
+      "sha256": "19e4aa174b8108e19f5d2b27525a334f216837bbf1c0257ea924fe3ce90a51e2"
+    }
+  ],
+  "bloodshot": [
+    {
+      "file": "Bloodshot-Pilot/Island-Run-r1/Island-Run-Previs-540p.mp4",
+      "bytes": 1534477,
+      "sha256": "e7dbd74486bb091c1b5213f801e0f55d5c8ae660dc418f1aa9d16f64b12fc9d1"
+    },
+    {
+      "file": "Bloodshot-Pilot/Island-Run-r1/Island-Run-Final-1080p.mp4",
+      "bytes": 4414247,
+      "sha256": "73c1005deb7761a17c77016f845810f8220c7d8161cb92effbf028ab6cd32c7c"
+    },
+    {
+      "file": "Bloodshot-Pilot/Island-Run-Library.kaiproject.zip",
+      "bytes": 8045638,
+      "sha256": "eea5b57b019b88b10fb50bede7c11e332aec0ea16d50eddc141dbe05e98597d8"
+    }
+  ],
   "day-night": [
     {
       "file": "Release-3.0.10/Day-Night-Codex.mp4",

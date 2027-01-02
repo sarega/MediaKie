@@ -46,11 +46,18 @@ export async function checkDirectorUI(host,{project,dir,read},browser){
       const open=async()=>{await click(t('open-explainer'));await waitFor('explainer');};
       const direct=async(keepInstruction=false)=>{
         await set(t('film-engine'),'local');
-        if(await run('!!'+el(t('film-count'))))await set(t('film-count'),'3');
+        if(await run('!!'+el(t('film-count')))){
+          await set(t('film-count'),'3');
+          await set(t('film-duration'),'45');
+        }
         if(!keepInstruction)await set(t('film-instruction'),'เน้นจุดที่เราอยู่ ใช้โทนสีน้ำเงิน'+(mac?' เสียงไทย Kanya':''));
         await click(t('review-film'));await waitFor('agent-review');
         if(!requests.length)await snap('film-request');
         await click(t('agent-send'));await waitFor('film-proposal');await ok();
+        if(requests.at(-1).input.kind==='article'){
+          await waitFor('film-duration-review');
+          assert.match(await run(el(t('film-duration-review'))+'.textContent'),/45/);
+        }
         await snap('film-proposal-'+requests.at(-1).input.kind);
         await click(t('accept-film'));
       };
@@ -80,6 +87,7 @@ export async function checkDirectorUI(host,{project,dir,read},browser){
         assert.equal(requests.length,1);
         const {input,url}=requests[0];
         assert.equal(url,'/v1/chat/completions');assert.equal(input.article,article);assert.equal(input.shotCount,3);
+        assert.match(input.instruction,/45 seconds total/);
         assert.ok(!JSON.stringify(input).includes('private story'));
         assert.equal(input.inventory.some(m=>m.modelId==='macos'),mac);
         await waitFor('edit-scene-source');
@@ -121,6 +129,10 @@ export async function checkDirectorUI(host,{project,dir,read},browser){
         assert.equal(q.clips.length,3);
         assert.equal(q.audio.length,mac?3:0);
         assert.equal(q.explainer.completed.length,3);
+        assert.equal(q.explainer.director.version,1);
+        assert.equal(q.explainer.director.article,article);
+        assert.equal(q.explainer.director.targetSeconds,45);
+        assert.equal(q.explainer.director.shotCount,3);
         assert.deepEqual(result.studio.savedSequences.find(s=>s.id===q.explainer.sourceId).sequence,before.studio.sequence);
         for(const [i,r] of q.explainer.rows.entries()){
           assert.equal(r.picture.kind,'animation');
@@ -168,6 +180,7 @@ export async function checkDirectorUI(host,{project,dir,read},browser){
         assert.notEqual(next.clips[1].assetId,q.clips[1].assetId);
         assert.equal(next.clips[2].assetId,q.clips[2].assetId);
         assert.deepEqual(next.audio,q.audio);
+        assert.deepEqual(next.explainer.director,q.explainer.director);
         // The test-only transport in this disposable server refuses all nonlocal
         // traffic and supplies a short WAV for a single paid-model simulation.
         await json(host+'/api/providers',{keys:{kie:'director-ui-fixture'}},'PUT');

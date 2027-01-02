@@ -55,12 +55,21 @@
 .manual-copy blockquote{margin:1.2em 0;padding:1px 18px;border-left:3px solid var(--studio-selected-line);background:var(--studio-selected);border-radius:0 10px 10px 0}
 .manual-copy pre{overflow:auto;white-space:pre-wrap;border-radius:10px;padding:14px 18px;margin-block:1em;background:var(--studio-bg)}
 .manual-copy code{font: .9em/1.7 var(--font-mono);color:var(--studio-purple);overflow-wrap:anywhere}
+.manual-prompt{margin:1em 0;padding:7px 12px 13px;border:1px solid var(--studio-border);border-radius:10px;background:var(--studio-bg)}
+.manual-prompt-bar{display:flex;align-items:center;justify-content:space-between;gap:4px 10px;flex-wrap:wrap;font-size:.88em}
+.manual-prompt-bar strong{color:var(--studio-accent)}
+.manual-prompt[data-brief=true] strong{color:var(--studio-purple)}
+.manual-prompt-bar button{min-height:40px;padding:6px 12px;background:var(--studio-selected);color:var(--studio-accent)}
+.manual-prompt code{display:block;margin-top:6px;font:inherit;color:var(--studio-ink);white-space:pre-wrap;user-select:text}
+.manual-prompt small{display:block;margin-top:8px;color:var(--studio-muted)}
 .manual-copy table{display:block;max-width:100%;overflow:auto;margin-block:1.2em;border-collapse:collapse;font-size:.92em;line-height:1.65}
 .manual-copy :is(th,td){text-align:left;vertical-align:top;min-width:9em;padding:10px 13px;border:1px solid var(--studio-border)}
 .manual-copy th{background:var(--studio-control)}
 .manual-copy button.manual-link{display:inline;text-align:left;border-radius:2px;color:var(--studio-accent);text-decoration:underline;text-underline-offset:3px}
 .manual-body mark{color:var(--studio-warning);background:var(--studio-warning-bg);border-radius:3px}
 .manual-copy .manual-picture{display:block;width:100%;position:relative;border-radius:10px;overflow:hidden;cursor:zoom-in;background:var(--studio-bg);border:1px solid var(--studio-border)}
+.manual-copy p:has(>.manual-picture + .manual-picture){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));align-items:start;gap:10px}
+.manual-copy p:has(>.manual-picture + .manual-picture) img{aspect-ratio:16/9}
 .manual-picture img{display:block;width:100%;aspect-ratio:16/10;object-fit:contain;background:#101316}
 .manual-picture svg{position:absolute;right:10px;top:10px;padding:6px;width:30px;height:30px;background:#14171dd9;color:#fff;border-radius:8px}
 .manual-picture span{display:block;text-align:left;font-size:.85em;padding:9px 14px;color:var(--studio-muted)}

@@ -41,6 +41,7 @@ import {pictureLocation} from '../models/productionSession';
 import {adjacentAnchor,adjacentTarget,insertAdjacentShot,type AdjacentTarget,type ShotSide} from '../models/adjacentShot';
 import {storyPlayback,getSequenceById} from '../models/storyHierarchy';
 import {submitSound,submitContinuation} from '../models/sessionSubmit';
+import {validProductionSoundDraft,type ProductionSoundDraft} from '../models/productionSoundHandoff';
 import {ProductionSessionPanel} from './session/ProductionSessionPanel';
 import type { SessionProps } from './session/controls';
 import {AssetPromptDetails} from './AssetPromptDetails';
@@ -179,6 +180,8 @@ type Sequence = ProductionStudio['sequence'];
 const MotionDialog=React.lazy(()=>import('./motion/MotionDialog'));
 const MotionLayer=React.lazy(()=>import('./motion/MotionLayer'));
 type Props = {
+  soundDraft?:ProductionSoundDraft;
+  consumeSoundDraft?:()=>void;
   startShooting?:boolean;
   requestedMode?:'shooting'|'editing';
   sheets?:ProductionStudio['referenceSheets'];
@@ -219,7 +222,7 @@ const button = 'inline-flex items-center justify-center gap-1 rounded-lg border 
 const timelineTool = button+' h-8 min-w-8 shrink-0 px-1.5!';
 const iconBtn = 'inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-300 hover:bg-neutral-800 hover:text-white disabled:opacity-35';
 
-export function SequenceEditor({onProduction,onWorkshop,startShooting=false,requestedMode,editorActive=true,sheets=[],projectId,sequenceId,revision,assets,sequence,studio,onChangeStudio,storyTarget,consumeStoryTarget,onChange,onAssetsChanged,onMotionSaved,onExplainer,onCameraTake,hybridHost,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive:allowShortcuts=true,onOpenShortcuts,externalSelection=null,headerSlot,logs=[],onGenerate,generateForGap}:Props) {
+export function SequenceEditor({soundDraft,consumeSoundDraft,onProduction,onWorkshop,startShooting=false,requestedMode,editorActive=true,sheets=[],projectId,sequenceId,revision,assets,sequence,studio,onChangeStudio,storyTarget,consumeStoryTarget,onChange,onAssetsChanged,onMotionSaved,onExplainer,onCameraTake,hybridHost,onFlushSave,onHistoryChanged,onAppendApproved,exporting=false,shortcutsActive:allowShortcuts=true,onOpenShortcuts,externalSelection=null,headerSlot,logs=[],onGenerate,generateForGap}:Props) {
   const shortcuts=useEditorShortcuts();
   const navigationOpen=React.useContext(NavigationOverlayContext);
   const [cameraOpen,setCameraOpen]=useState(false);
@@ -963,6 +966,8 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,requ
   const proposal=review&&proposed?.base===signature&&proposed.clip.id===review.id?proposed:undefined;
   const trial=trialState?.base===signature?trialState:undefined;
   const [sessionPanel,setSessionPanel]=useState<SessionProps['mode']>();
+  const [activeSoundDraft,setActiveSoundDraft]=useState<ProductionSoundDraft>();
+  const lastSoundDraft=useRef<ProductionSoundDraft>();
   const [soundTrial,setSoundTrial]=useState<{key:string; base:string; sequence:Sequence; start:number; end:number}>();
   const soundPreview=sessionPanel==='sound'&&soundTrial?.base===signature?soundTrial:undefined;
   const monitorSequence=React.useMemo(()=>{
@@ -1848,6 +1853,20 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,requ
     if(mode!=='sound'){setShooting(false);setOpened(undefined);}
     setPreviewMode('timeline');setLibraryPreview(null);setCanvasEditMode(false);setSessionPanel(mode);
   };
+  useEffect(()=>{
+    if(!soundDraft||!editorActive||lastSoundDraft.current===soundDraft)return;
+    lastSoundDraft.current=soundDraft;
+    if(!validProductionSoundDraft(soundDraft,projectId,revision,sequenceId??'main',sequence)||trial||review||cameraOpen||hybridOpen){
+      setEditNotice(ui('The project changed. Review the production proposal again.'));consumeSoundDraft?.();return;
+    }
+    setInPoint(null);setOutPoint(null);setSelectedGapId(null);setSoundOpen(false);setMixOpen(false);
+    showSession('sound');
+    if(soundDraft.clipId){setSelectedIds([soundDraft.clipId]);seek(soundDraft.offset??0,true);}
+    setActiveSoundDraft(soundDraft);
+  },[soundDraft,editorActive,projectId,revision,sequenceId,sequence]);
+  useEffect(()=>{
+    if(activeSoundDraft&&(!editorActive||sessionPanel!=='sound')){setActiveSoundDraft(undefined);consumeSoundDraft?.();}
+  },[activeSoundDraft,sessionPanel,editorActive]);
   useEffect(()=>{
     if(!storyTarget)return;
     const item=sequenceLayout(sequence.clips,sequence.fps).find(c=>c.clip.id===storyTarget.clipId);
@@ -5076,7 +5095,7 @@ export function SequenceEditor({onProduction,onWorkshop,startShooting=false,requ
           change={(key,state)=>commit({...sequence,trackStates:{...sequence.trackStates,[key]:{...sequence.trackStates?.[key],...state}}},true)}
           duck={duckMusicUnderVoice=>commit({...sequence,audioMix:{...sequence.audioMix,duckMusicUnderVoice}},true)}/>
         :sound?<SoundPanel edit={sound}/>
-        :sessionPanel&&(!shooting||sessionPanel==='sound')?<ProductionSessionPanel mode={sessionPanel} projectId={projectId} revision={revision} sequence={sequence}
+        :sessionPanel&&(!shooting||sessionPanel==='sound')?<ProductionSessionPanel soundDraft={activeSoundDraft} consumeSoundDraft={()=>{setActiveSoundDraft(undefined);consumeSoundDraft?.();}} mode={sessionPanel} projectId={projectId} revision={revision} sequence={sequence}
           studio={studio} onChangeStudio={(next,id)=>onChangeStudio?.(next,playhead,id)}
           assets={assets} selectedIds={validSelectedIds} playhead={playhead} store={takes?.store} active={editorActive&&!playing}
           soundRange={inPoint!==null&&outPoint!==null&&outPoint>inPoint?{from:Math.round(inPoint*48000),to:Math.round(outPoint*48000)}:undefined}

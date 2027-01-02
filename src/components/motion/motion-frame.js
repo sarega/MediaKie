@@ -127,7 +127,7 @@
     const s=unit*c.size/100, accent=c.color, ink='#101724ed';
     const margin=22*unit;
     ctx.save();
-    ctx.globalAlpha=p*out;
+    ctx.globalAlpha=p*out*((c.alpha??100)/100);
     ctx.lineJoin=ctx.lineCap='round';
     ctx.textAlign='center';
     const shadow=()=>{
@@ -228,6 +228,22 @@
     if(commands)rasterize(commands);
     for(const c of cues)paint(c,frame-c.start);
     return frame;
+  }
+  // The app-owned capture page installs no message listener. It receives
+  // only validated, frame-resolved drawing data over the private CDP session.
+  if(canvas.dataset.capture==='offline'){
+    window.__mkPaint=(frame,items,images)=>{
+      for(const [key,base64] of images){
+        const bytes=Uint8ClampedArray.from(atob(base64),v=>v.charCodeAt(0));
+        const thumb=document.createElement('canvas');
+        thumb.width=thumb.height=160;
+        thumb.getContext('2d').putImageData(new ImageData(bytes,160,160),0,0);
+        photos.set(key,thumb);
+      }
+      cues=items;
+      return draw(frame/rate);
+    };
+    return;
   }
   // Driven by the local HyperFrames runtime. A seek to the same time can be
   // deduplicated, so redraw edited text at the last acknowledged time as well.

@@ -52,7 +52,7 @@ export function installDesktopSession(app: Express, port: number) {
       const deadline = setTimeout(() => process.exit(1), 3500);
       const drained = new Promise<void>((resolve) => server.close(() => resolve()));
       try {
-        await Promise.all([app.locals.stopRenders?.(),app.locals.stopWorkshopAgents?.(),app.locals.stopWorkshopTablet?.()]);
+        await Promise.all([app.locals.stopRenders?.(),app.locals.stopWorkshopAgents?.(),app.locals.stopWorkshopTablet?.(),app.locals.stopProductionBloodshot?.(),app.locals.stopProductionEngines?.(),app.locals.stopEngineMaintenance?.()]);
         await drained;
       } finally {
         clearTimeout(deadline);

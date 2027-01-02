@@ -1,3 +1,7 @@
+import {publicHighlights,applyHighlights} from './kie-highlights';
+import {installKieSelection} from "./kie-agent-library";
+import {installOpenCodeUpdates} from './opencode-updates';
+import {engineUpdates} from "./engineUpdates";
 import {kieCatalogModels,type KieCatalogCheck} from '../src/models/kieCatalog';
 import {availableNarrator,defaultNarrator,speechModels,validNarrator} from '../src/models/narration';
 import {macVoices} from './session-sound';
@@ -161,6 +165,9 @@ export async function installProviders(app: Express, dataDir: string, assertPubl
         await write('narration.json',req.body);
         res.json({profile:req.body,models});
     }));
+    installKieSelection(app,dataDir);
+    installOpenCodeUpdates(app,dataDir);
+    app.get("/api/providers/engine-updates",safe(async(req:any,res:any)=>res.json(await engineUpdates(req.query.refresh==="1",dataDir))));
     let catalogAccount = '';
     let catalogCache: KieCatalogCheck | undefined;
     let catalogRequest: Promise<KieCatalogCheck> | undefined;
@@ -174,12 +181,14 @@ export async function installProviders(app: Express, dataDir: string, assertPubl
         }
         if (catalogCache && req.query.refresh !== '1' && Date.now()-Date.parse(catalogCache.checkedAt) < 300000)
             return res.json(catalogCache);
-        catalogRequest ??= adapters.kie.liveCatalog().then(rows => {
+        catalogRequest ??= Promise.all([adapters.kie.liveCatalog(),publicHighlights(req.query.refresh==='1')]).then(([rows,badges]) => {
             const models = kieCatalogModels(rows);
             if (!models.length) throw new ProviderError('Kie returned no recognized media models.',502);
             const supportedIds = [...new Set(MODEL_REGISTRY.filter(model => !model.unavailableReason)
                 .flatMap(model => model.mappings.filter(mapping => mapping.provider === 'kie').map(mapping => mapping.modelId)))];
-            const result = {checkedAt:new Date().toISOString(),models,supportedIds};
+            const chatModels=kieCatalogModels(rows,'chat');
+            applyHighlights([...models,...chatModels],badges);
+            const result = {checkedAt:new Date().toISOString(),models,chatModels,supportedIds,badgesAvailable:!!badges};
             if (account === catalogAccount) catalogCache = result;
             return result;
         }).finally(() => {if (account === catalogAccount) catalogRequest = undefined;});

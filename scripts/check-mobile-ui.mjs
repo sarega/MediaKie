@@ -15,10 +15,10 @@ try{
  const candidates=[process.env.CHROME_BIN,'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','/usr/bin/chromium','/usr/bin/chromium-browser','/usr/bin/google-chrome'].filter(Boolean);
  const browser=(await Promise.all(candidates.map(p=>access(p).then(()=>p,()=>undefined)))).find(Boolean);
  assert.ok(browser,'Chrome required for responsive UI checks');
- const bundle=await build({entryPoints:['scripts/check-mobile-ui.tsx'],bundle:true,write:false,jsx:'automatic',...browserFixtureImports,define:{'process.env.NODE_ENV':'"production"','import.meta.env':'{}'}});
+ const bundle=await build({entryPoints:['scripts/check-mobile-ui.tsx'],bundle:true,format:'esm',write:false,jsx:'automatic',...browserFixtureImports,define:{'process.env.NODE_ENV':'"production"','import.meta.env':'{}'}});
  const css=await browserFixtureCss();
  const html=join(directory,'mobile.html');
- await writeFile(html,'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><style>'+css+'</style><div id="root"></div><script>'+bundle.outputFiles[0].text+'</script>');
+ await writeFile(html,'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><style>'+css+'</style><div id="root"></div><script type="module">'+bundle.outputFiles[0].text+'</script>');
  chrome=spawn(browser,['--headless','--disable-gpu','--disable-background-networking','--no-first-run','--no-default-browser-check','--user-data-dir='+directory,'--remote-debugging-port=0','about:blank'],{stdio:'ignore'});
  let port;
  for(let i=0;i<60&&!port;i++){port=(await readFile(join(directory,'DevToolsActivePort'),'utf8').catch(()=>'' )).split('\n')[0];if(!port)await delay(100);}

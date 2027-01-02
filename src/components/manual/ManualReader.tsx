@@ -1,6 +1,6 @@
 import React,{useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import Markdown,{RuleType} from 'markdown-to-jsx/react';
-import {ArrowLeft,ArrowRight,BookOpen,ChevronLeft,ChevronRight,Clapperboard,List,Maximize2,Search,X} from 'lucide-react';
+import {ArrowLeft,ArrowRight,BookOpen,Check,ChevronLeft,ChevronRight,Clapperboard,Copy,List,Maximize2,Search,X} from 'lucide-react';
 import {ui,useLanguage,type Language} from '../../i18n';
 import {chapters,findChapter,picture,projectSection,searchChapters,type Chapter} from './catalog';
 import {Examples} from './Examples';
@@ -41,6 +41,43 @@ function Highlight({text,terms}:{text:string;terms:string[]}){
   if(!terms.length)return text;
   const pattern=terms.map(t=>t.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|');
   return text.split(new RegExp('('+pattern+')','ig')).map((part,i)=>i%2?<mark key={i}>{part}</mark>:part);
+}
+
+const promptLabels=new Map([
+  ['prompt-blockout','Draft scene'],['prompt-reframe','Reframe'],['prompt-object','Object'],
+  ['prompt-bloodshot','Production Agent'],['prompt-image','Image'],['prompt-video','Video'],['prompt-brief','Brief'],
+]);
+
+function PromptExample({label,text,terms}:{label:string;text:string;terms:string[]}){
+  const id=React.useId();
+  const code=useRef<HTMLElement>(null);
+  const [status,setStatus]=useState<'copied'|'manual'>();
+  useEffect(()=>{
+    if(status!=='copied')return;
+    const timer=window.setTimeout(()=>setStatus(undefined),2200);
+    return ()=>window.clearTimeout(timer);
+  },[status]);
+  async function copy(){
+    try{
+      await navigator.clipboard.writeText(text);
+      setStatus('copied');
+    }catch{
+      // Clipboard permissions vary between desktop WebKit and mobile browsers.
+      if(code.current)window.getSelection()?.selectAllChildren(code.current);
+      setStatus('manual');
+    }
+  }
+  return <div className="manual-prompt" data-brief={label==='Brief'}>
+    <div className="manual-prompt-bar">
+      <strong>{ui(label)}</strong>
+      <button type="button" aria-describedby={id} onClick={copy}>
+        {status==='copied'?<Check size={16}/>:<Copy size={16}/>}
+        <span aria-live="polite">{status==='copied'?ui('Copied'):ui('Copy')}</span>
+      </button>
+    </div>
+    <code id={id} ref={code}><Highlight text={text} terms={terms}/></code>
+    {status==='manual'&&<small role="status">{ui('Select the text above and copy it manually.')}</small>}
+  </div>;
 }
 
 export default function ManualReader({request,busy,setBusy,onImported,onProjects}:Props) {
@@ -166,7 +203,7 @@ export default function ManualReader({request,busy,setBusy,onImported,onProjects
     overrides:{
       a:({href,children}:React.PropsWithChildren<{href?:string}>)=>{
         const target=href?.endsWith('.md')&&findChapter(href.slice(0,-3));
-        return target?<button className="manual-link" type="button" disabled={busy} onClick={()=>show(target)}>{children}</button>:<>{children}</>;
+        return target?<button className="manual-link" type="button" data-guide-link={target.id} disabled={busy} onClick={()=>show(target)}>{children}</button>:<>{children}</>;
       },
       img:({src,alt}:{src:string;alt:string})=>{
         const url=picture(src);
@@ -175,6 +212,12 @@ export default function ManualReader({request,busy,setBusy,onImported,onProjects
       },
     },
     renderRule(next,node,_,state) {
+      if(node.type===RuleType.codeBlock&&node.lang){
+        const label=promptLabels.get(node.lang);
+        if(label)return <React.Fragment key={state.key+':'+node.text}>
+          <PromptExample label={label} text={node.text} terms={terms}/>
+        </React.Fragment>;
+      }
       if(node.type===RuleType.text&&terms.length)return <React.Fragment key={state.key}><Highlight text={node.text} terms={terms}/></React.Fragment>;
       return next();
     },

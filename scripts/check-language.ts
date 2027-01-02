@@ -200,6 +200,25 @@ for (const file of readdirSync('src', { recursive: true, encoding: 'utf8' }).fil
   }
   visit(tree);
 }
+// These strings reach ui(error) or ui(job.detail) via the desktop API.
+// Scanning only JSX would miss new render errors and progress messages.
+for (const file of readdirSync('providers').filter((f) =>
+  /^(?:engine-|scene-|bloodshot-|hyperframes-render|motion-sources).*\.ts$/.test(f),
+)) {
+  const tree = ts.createSourceFile(file, readFileSync('providers/' + file, 'utf8'), ts.ScriptTarget.Latest, true);
+  function visit(n: ts.Node) {
+    if (ts.isCallExpression(n)) {
+      const target = n.expression;
+      const name = ts.isIdentifier(target) ? target.text :
+        ts.isPropertyAccessExpression(target) && target.name.text === 'progress' ? 'progress' : '';
+      const label = n.arguments[0];
+      if (['failure', 'progress', 'stop', 'error'].includes(name) && label && ts.isStringLiteral(label))
+        requireLabel(label.text);
+    }
+    ts.forEachChild(n, visit);
+  }
+  visit(tree);
+}
 assert.deepEqual([...missing].sort(), []);
 console.log(
   'Language checks passed · ' +

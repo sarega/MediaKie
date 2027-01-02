@@ -392,6 +392,7 @@ export function Props({
   editExtra,
   setMain,
   loadGlb,
+  swapModel,
   glbLoaded,
   split,
 }) {
@@ -435,6 +436,13 @@ export function Props({
           }}><Plus size={17}/></button>
       </div>
       {objectPanel}
+      {!!models?.length&&(a||selection===MAIN_PROP)&&<label className="kit-replace">
+        {ui('Replace model from Library')}
+        <select data-testid="replace-project-model" value="" onChange={e=>{if(e.target.value)swapModel(e.target.value);}}>
+          <option value="" disabled>{ui('Keep position and keyframes')}</option>
+          {models.map(m=><option value={m.id} key={m.id}>{m.name}</option>)}
+        </select>
+      </label>}
       <details className="obj-options" data-object-library="" key={'kit-'+selection} open={selection==null}>
         <summary><Package size={15} style={{display:'inline'}}/> {ui('Preset library')}</summary>
         <SetLibrary models={models} add={addPreset} full={s.extras.length>=48} presets={presets} setPresets={setPresets}/>
@@ -549,7 +557,7 @@ export function Props({
             onChange={(z) => setMain({ z:zUp?-z:z })}
           />
           </details>
-          <button onClick={loadGlb} title={ui('Look displays the imported model. Include all textures in a single file up to 16 MB. Blockout uses a box of the same size.')}>
+          <button onClick={loadGlb} title={ui('Blockout and Look display the model. Include all textures in one GLB file up to 16 MB.')}>
             <Upload size={16} /> {ui('Use existing GLB')}
           </button>
 

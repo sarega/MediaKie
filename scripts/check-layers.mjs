@@ -30,18 +30,17 @@ try {
   fixtures.push(['scripts/check-motion-raster.ts','MOTION_RASTER']);
   const selected=process.env.BROWSER_FIXTURE?fixtures.filter(([,marker])=>marker===process.env.BROWSER_FIXTURE):fixtures;
   assert.ok(selected.length,'Unknown browser fixture');
-  // Each entry bundles the editor. Keep peak memory bounded when running the
-  // complete set after the FFmpeg tests, and reuse the same offline styles.
+  // Most fixtures include the whole editor. Keep only one page on disk and
+  // bundle it as a module so the worker's import.meta.url stays intact.
   let styles;
-  const pages = [];
-  for (const [entry,marker] of selected) {
-    const bundle = await build({entryPoints:[entry],bundle:true,write:false,jsx:'automatic',...browserFixtureImports,
+  async function preparePage([entry,marker]) {
+    const bundle = await build({entryPoints:[entry],bundle:true,format:'esm',write:false,jsx:'automatic',...browserFixtureImports,
       define:{'process.env.NODE_ENV':'"production"','import.meta.env':'{}','SEQUENCE_PREVIEW_URL':JSON.stringify(marker==='EDITING_UI'?editingURL:previewURL)}});
     const html = join(directory,marker+'.html');
     const styled=['TIMELINE_TOOLS','EDITOR_FOCUS','ANIMATIC_TAKE','REFERENCE_UI','SOUND_UI','FRAME_UI','LIBRARY_UI','POOL_UI','SHOOTING','TAKE_STACK','SESSION_UI','EDITING_UI','SEQUENCE_EDITOR','TIMELINE_TOOLBAR','SETTINGS_UI'].includes(marker);
     const css=styled ? (styles ??= await browserFixtureCss()) : '';
-    await writeFile(html,'<!doctype html><meta charset="utf-8"><style>'+css+'</style><body>TEST_PENDING<script>'+bundle.outputFiles[0].text+'</script>');
-    pages.push({url:pathToFileURL(html).href,marker});
+    await writeFile(html,'<!doctype html><meta charset="utf-8"><style>'+css+'</style><body>TEST_PENDING<script type="module">'+bundle.outputFiles[0].text+'</script>');
+    return {url:pathToFileURL(html).href,html,marker};
   }
   chrome = spawn(browser,['--headless','--enable-precise-memory-info','--autoplay-policy=no-user-gesture-required','--disable-gpu','--enable-unsafe-swiftshader','--disable-background-networking','--no-first-run','--no-default-browser-check',
     '--window-size=1280,900','--user-data-dir='+directory,'--remote-debugging-port=0','about:blank'],{stdio:['ignore','ignore','pipe']});
@@ -54,7 +53,8 @@ try {
     if (!port) await delay(100);
   }
   assert.ok(port,'Chrome debugging port unavailable. '+stderr);
-  for (const page of pages) {
+  for (const fixture of selected) {
+    const page=await preparePage(fixture);
     const response = await fetch('http://127.0.0.1:'+port+'/json/new?'+encodeURIComponent(page.url),{method:'PUT'});
     assert.ok(response.ok,'Cannot open local test fixture');
     const {webSocketDebuggerUrl,id:targetId} = await response.json();
@@ -106,6 +106,7 @@ try {
     } finally {
       socket.close();
       await fetch('http://127.0.0.1:'+port+'/json/close/'+targetId).catch(()=>{});
+      await rm(page.html,{force:true});
     }
   }
   console.log('Browser checks passed: '+selected.map(([,marker])=>marker).join(', '));

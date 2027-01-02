@@ -13,6 +13,10 @@ Use Camera view to check the frame. Use World and the plan views to check distan
 
 ![Use the plan to distinguish camera movement from a lens change](../images/plan-initial.png)
 
+## Render the shot
+
+Use [Bloodshot Previs](previs.md) to check a still, export a GLB or prepare a Cinema reference. Try [placing a saved vehicle](runabout.md) in the current shot.
+
 ## Try a scene
 
 - [Camera Moves](camera-moves.md) adds keys and changes timing.

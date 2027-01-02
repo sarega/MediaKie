@@ -38,6 +38,8 @@ import {MODEL_REGISTRY, defaultsFor, estimateCost} from '../models/registry';
 import {shotRequest,batchEstimate} from '../models/production';
 import {jsonRequest} from '../generation/client';
 import type {GenerationLog, Project} from '../types';
+import type {ProductionSoundDraft} from '../models/productionSoundHandoff';
+import type {MotionHandoffDraft} from '../models/productionMotionHandoff';
 import {SequenceEditor} from './SequenceEditor';
 import {findLowResolutionClips, resolutionLabel, type LowResClipEntry} from '../models/clipUpscale';
 import {MediaThumbnail} from './MediaThumbnail';
@@ -65,6 +67,7 @@ type AppBarBridge = {
   onSelectProject: (id: string | null) => void;
   onNewProject: () => void;
   onToggleSidebar: () => void;
+  updateButton?: React.ReactNode;
   themeButton?: React.ReactNode;
   credits: number | string | null;
   isLoadingCredits: boolean;
@@ -75,7 +78,7 @@ type AppBarBridge = {
   onOpenActivity: () => void;
   onOpenSettings: () => void;
 };
-type Props = {onImageTo3D?:(url:string)=>void;agentTarget?:Destination;consumeAgentTarget?:()=>void;sketchInput?:string[];clearSketchInput?:()=>void;workshopPage?:boolean;onWorkspace?:(page:'Studio'|'Video Editor'|'Workshop')=>void;onOpenShortcuts?:(area?:'editor'|'camera'|'agent')=>void;active?:boolean;editOnly?:boolean; projectId:string; logs:GenerationLog[]; onGenerate:(prompt:string, image?:string, video?:string, params?:Record<string,any>) => Promise<void>; onHistoryChanged?: (logs: GenerationLog[], changedIds: string[]) => void; appBar?: AppBarBridge};
+type Props = {soundDraft?:ProductionSoundDraft;consumeSoundDraft?:()=>void;motionHandoff?:MotionHandoffDraft;consumeMotionHandoff?:()=>void;onImageTo3D?:(url:string)=>void;agentTarget?:Destination;consumeAgentTarget?:()=>void;sketchInput?:string[];clearSketchInput?:()=>void;workshopPage?:boolean;onWorkspace?:(page:'Studio'|'Video Editor'|'Workshop')=>void;onOpenShortcuts?:(area?:'editor'|'camera'|'agent')=>void;active?:boolean;editOnly?:boolean; projectId:string; logs:GenerationLog[]; onGenerate:(prompt:string, image?:string, video?:string, params?:Record<string,any>) => Promise<void>; onHistoryChanged?: (logs: GenerationLog[], changedIds: string[]) => void; appBar?: AppBarBridge};
 
 const STYLE_PRESETS = [
   'Cinematic realistic',
@@ -108,7 +111,7 @@ function TimelineWorkshop({busy,back,content}:{busy:boolean;back:()=>void;conten
   </dialog>;
 }
 
-export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,sketchInput,clearSketchInput,workshopPage=false,onWorkspace,projectId,logs,onGenerate,onHistoryChanged,editOnly=false,active=true,appBar,onOpenShortcuts}:Props) {
+export function ProductionStudio({soundDraft,consumeSoundDraft,motionHandoff,consumeMotionHandoff,onImageTo3D,agentTarget,consumeAgentTarget,sketchInput,clearSketchInput,workshopPage=false,onWorkspace,projectId,logs,onGenerate,onHistoryChanged,editOnly=false,active=true,appBar,onOpenShortcuts}:Props) {
   const {disabledIds}=useModelManager();
   const [data,setData] = useState<ProductionLibrary>();
   const [studio,setStudio] = useState<StudioData>(emptyStudio);
@@ -118,6 +121,7 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
   const [starterDesign]=useState(()=>newDesign(ui('Design {0}',1)));
   const unsentMessages=useRef(new Map<string,string>());
   const [explainerOpen,showExplainer]=useState(false);
+  const [initialMotionHandoff,setInitialMotionHandoff]=useState<MotionHandoffDraft>();
   const [editorDraft,showDraft]=useState<import('../models/workshopSources').SampleRequest>();
   const [workshopView,setWorkshopView] = useState<'draft'|'story'|'camera'|'production'>();
   const [guideClip,setGuideClip]=useState<string>();
@@ -239,6 +243,26 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
       }
     }).catch(e=>{if(alive.current && token===loadCounter.current)setError(e.message);});
   },[logSignature,active,libraryRevision]);
+  // The editor may have remained mounted behind Create while the Library
+  // advanced. Refresh a clean cached editor, never overwrite an unsaved draft.
+  useEffect(()=>{
+    const draft=motionHandoff??soundDraft;
+    if(!draft||!active||activeTab!=='Edit'||!data)return;
+    const reject=()=>{setError(ui('The project changed. Review the production proposal again.'));motionHandoff?consumeMotionHandoff?.():consumeSoundDraft?.();};
+    if(dirtyRef.current||busy||running.current||explainerOpen||editorDraft||draft.projectId!==projectId){reject();return;}
+    if(draft.baseRevision!==data.revision){
+      let canceled=false;
+      void request('/production').then(next=>{
+        if(canceled||!alive.current)return;
+        if(dirtyRef.current||running.current||next.revision!==draft.baseRevision||next.revision<(sceneBase.current?.revision??0)){reject();return;}
+        ++loadCounter.current; // do not let an older refresh replace this checked snapshot
+        sceneBase.current={revision:next.revision,studio:next.studio??null};
+        setData(next);setStudio(shootingBoards(next.studio||emptyStudio()));
+      }).catch(()=>{if(!canceled&&alive.current)reject();});
+      return ()=>{canceled=true;};
+    }
+    if(motionHandoff){setInitialMotionHandoff(motionHandoff);showExplainer(true);consumeMotionHandoff?.();}
+  },[active,activeTab,data?.revision,dirty,busy,explainerOpen,editorDraft,motionHandoff,soundDraft,projectId]);
   useEffect(()=>{
     dirtyRef.current=dirty;
     if(dirty&&data){try{desktopStorage().setItem(draftKey,JSON.stringify({revision:sceneBase.current?.revision??data.revision,savedStudio:sceneBase.current?.studio??null,studio}));}catch{setError(ui('Browser draft storage unavailable. Save before navigating away.'));}}
@@ -1193,6 +1217,7 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
               <span className={`h-1.5 w-1.5 rounded-full ${appBar.hasGeneratingLogs ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400/70'}`} />
               <span className="font-mono tabular-nums">{appBar.activeJobCount>99?'99+':appBar.activeJobCount}</span>
             </button>
+            {appBar.updateButton}
             <AgentButton/>
             {!appBar.nativeMenu&&<>
             {appBar.themeButton}
@@ -1575,7 +1600,13 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
     </div>}
 
     {explainerOpen&&activeTab==='Edit'&&<React.Suspense fallback={null}>
-      <ExplainerDialog logs={logs} generate={onGenerate} studio={studio} assets={assets} projectId={projectId} close={()=>showExplainer(false)}
+      <ExplainerDialog library={data} savedSource={next=>{
+        if(!alive.current||next.revision<(sceneBase.current?.revision??0))return;
+        ++loadCounter.current;
+        // A source save must not flush, switch, replace or clear a timeline draft.
+        if(!dirtyRef.current)sceneBase.current={revision:next.revision,studio:next.studio??null};
+        setData(next);notifyLibraryChanged(projectId,{localProjectUpdated:true});
+      }} initialHandoff={initialMotionHandoff} logs={logs} generate={onGenerate} studio={studio} assets={assets} projectId={projectId} close={()=>{showExplainer(false);setInitialMotionHandoff(undefined);}}
         flush={async()=>{
           if(dirtyRef.current)await save();
           // Exports and imports can advance the catalog while the storyboard stays unchanged.
@@ -1584,14 +1615,14 @@ export function ProductionStudio({onImageTo3D,agentTarget,consumeAgentTarget,ske
         }} save={(next,revision)=>request('/studio',{studio:next,revision})}
         publish={explainerSaved}/>
     </React.Suspense>}
-    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><TakeContext.Provider value={{store:takeStore,update:updateTakes,refresh:refreshTakes}}><SequenceEditor onProduction={showProduction} onWorkshop={showDraft} onOpenShortcuts={onOpenShortcuts} generateForGap={generateForGap} startShooting={agentTarget==='goShooting'||(agentTarget!=='goEditing'&&startShooting)} requestedMode={agentTarget==='goShooting'?'shooting':agentTarget==='goEditing'?'editing':undefined} editorActive={active&&!editorDraft&&!explainerOpen} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy&&!editorDraft&&!explainerOpen} externalSelection={externalSelection} exporting={exportJob?.status==='rendering'} projectId={projectId} sequenceId={activeSequence.id} revision={data.revision} assets={assets} sequence={studio.sequence} studio={studio} onChangeStudio={changeStory} storyTarget={storyTarget?.project===projectId&&storyTarget.id===activeSequenceId?storyTarget:undefined} consumeStoryTarget={()=>setStoryTarget(null)} logs={logs} onGenerate={onGenerate}
+    {activeTab==='Edit' && <div key={activeSequence.id} className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"><TakeContext.Provider value={{store:takeStore,update:updateTakes,refresh:refreshTakes}}><SequenceEditor soundDraft={!dirty&&!busy&&!explainerOpen&&!editorDraft&&soundDraft?.baseRevision===data.revision?soundDraft:undefined} consumeSoundDraft={consumeSoundDraft} onProduction={showProduction} onWorkshop={showDraft} onOpenShortcuts={onOpenShortcuts} generateForGap={generateForGap} startShooting={agentTarget==='goShooting'||(agentTarget!=='goEditing'&&startShooting)} requestedMode={agentTarget==='goShooting'?'shooting':agentTarget==='goEditing'?'editing':undefined} editorActive={active&&!editorDraft&&!explainerOpen} sheets={studio.referenceSheets} headerSlot={editorHeaderSlot} shortcutsActive={active&&!busy&&!editorDraft&&!explainerOpen} externalSelection={externalSelection} exporting={exportJob?.status==='rendering'} projectId={projectId} sequenceId={activeSequence.id} revision={data.revision} assets={assets} sequence={studio.sequence} studio={studio} onChangeStudio={changeStory} storyTarget={storyTarget?.project===projectId&&storyTarget.id===activeSequenceId?storyTarget:undefined} consumeStoryTarget={()=>setStoryTarget(null)} logs={logs} onGenerate={onGenerate}
       onChange={sequence=>change(prev=>sequenceIdentity(prev).id===activeSequence.id
         ? {...prev,sequence:applySequenceEdit(studio.sequence,prev.sequence,sequence)} : prev)}
       onAssetsChanged={onSharedAttached}
       onCameraTake={receiveCameraTake}
       hybridHost={{editStudio:editHybrid,importFiles:storeDesignFiles,
         update:fn=>editHybrid(s=>({...s,hybrid:fn(s.hybrid??emptyHybrid())}))}}
-      onMotionSaved={motionSaved} onExplainer={()=>showExplainer(true)}
+      onMotionSaved={motionSaved} onExplainer={()=>{setInitialMotionHandoff(undefined);showExplainer(true);}}
       onFlushSave={flushSaveBeforeLibraryEdit}
       onHistoryChanged={onHistoryChanged}
       onAppendApproved={orderedShots.some(s=>s.approvedAssetId) ? addApproved : undefined}/></TakeContext.Provider></div>}

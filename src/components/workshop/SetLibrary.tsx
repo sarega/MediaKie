@@ -22,9 +22,11 @@ export const presetType='application/x-mediakie-preset';
 export const presetName=(p:SetPreset)=>p.group==='saved'?p.name:ui(p.name);
 export function projectModels(assets:ProductionAsset[], projectId:string) {
   const library=projectId==='default'?'/library/':'/projects/'+projectId+'/library/';
-  return assets.filter(a=>a.kind==='archive' && a.url.endsWith('.zip') &&
-    (a.url.startsWith(library) || a.url.startsWith('/shared-library/'))).map(a=>({
-      id:'archive:'+a.id, name:a.name.replace(/\.zip$/i,'').replace(/[\r\n\0]/g,' ').trim()||ui('3D model'),
+  return assets.filter(a=>a.kind==='archive' && /\.(zip|glb)$/i.test(a.url) &&
+    (a.url.startsWith(library) || a.url.startsWith('/shared-library/'))&&/^[\w.-]+$/.test(a.url.split('/').at(-1))&&
+    !a.url.includes('..')).map(a=>({
+      id:'archive:'+a.id, name:a.name.replace(/\.(zip|glb)$/i,'').replace(/[\r\n\0]/g,' ').trim()||ui('3D model'),
+      digest:a.contentDigest,
       group:'models' as const, kind:'glb' as const, tags:['3D','GLB'], color:0x388cbe, url:a.url,
     }));
 }

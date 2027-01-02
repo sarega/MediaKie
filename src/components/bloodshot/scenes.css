@@ -1,0 +1,26 @@
+.mk-scene {color:var(--studio-ink,#e5e7eb);background:var(--studio-panel,#16181c);border:1px solid var(--studio-border,#383c44);border-radius:14px;box-shadow:0 18px 90px #0009;margin:auto;padding:0;width:min(620px,94vw);max-height:91dvh;overflow:auto;font-size:14px}
+.mk-scene::backdrop {background:#050609b3}
+.mk-scene>header {display:flex;gap:10px;align-items:center;background:inherit;padding:12px 18px;position:sticky;top:0;z-index:1;border-bottom:1px solid var(--studio-border,#383c44)}
+.mk-scene>header button {margin-left:auto}
+.mk-scene>.mk-engine-form {padding:16px 18px;gap:14px}
+.mk-scene fieldset {display:grid;min-width:0;gap:12px;border:0;padding:0;margin:0}
+.mk-scene .mk-controls {display:grid;gap:10px 12px;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr))}
+.mk-scene label {font-size:13px;align-content:space-between;gap:5px}
+.mk-scene :is(button,select,input:not([type=range])) {font-size:14px;min-height:36px;padding:6px 10px;border-radius:8px;background:var(--studio-input,#20232a);color:inherit;border:1px solid var(--studio-border,#41444d)}
+.mk-scene :is(input,select) {width:100%;min-width:0}
+.mk-scene .mk-value {position:relative}
+.mk-scene .mk-value small {position:absolute;top:50%;transform:translateY(-50%);right:10px;pointer-events:none}
+.mk-scene .mk-value input {padding-right:32px}
+.mk-scene small {color:var(--studio-label,#afb7c8);font-size:12px}
+.mk-scene button.mt-apply {background:var(--studio-accent,#a88efd);color:var(--studio-on-accent,#0d111a);font-weight:600}
+.mk-scene :disabled {opacity:.56;cursor:default}
+.mk-scene :focus-visible {outline:2px solid var(--studio-accent,#a88efd);outline-offset:2px}
+.mk-scene button:not(:disabled) {cursor:pointer}
+.mk-scene button:not(:disabled):hover {filter:brightness(1.15)}
+.mk-scene>header button+button {margin-left:0}
+.mk-scene-resume {position:fixed;bottom:24px;right:24px;z-index:1500;padding:12px 18px;
+  border-radius:999px;border:1px solid var(--studio-accent,#a88efd);background:var(--studio-panel,#16181c);
+  box-shadow:0 3px 14px #0007;color:var(--studio-ink,#e5e7eb);cursor:pointer}
+.kit-replace {display:grid;gap:5px;min-width:0;font-size:13px}
+.kit-replace select {width:100%;min-width:0;min-height:36px}
+.mk-scene .mk-compare figure:has([data-testid=seed3d-result]) {display:grid;grid-template-rows:minmax(325px,37vh) auto;gap:5px}

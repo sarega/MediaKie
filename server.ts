@@ -33,6 +33,14 @@ import {installPromptEnhancer} from './providers/prompt-enhancer';
 import {installTimelineAgent} from './providers/timeline-agent';
 import {installWorkshopTablet} from './providers/workshop-tablet';
 import {installWorkshopAgents} from './providers/workshop-agents';
+import {installProductionBloodshot,bloodshotReadiness} from './providers/production-bloodshot';
+import {installStudies,studyAdapter} from './providers/bloodshot-render';
+import {installSceneReference} from './providers/scene-reference';
+import {compilerAdapter,installSceneCompiler} from './providers/scene-compiler';
+import {engineRoutes} from './providers/engine-jobs';
+import {installEngineManager} from './providers/engine-manager';
+import {installHyperframes,motionAdapter} from './providers/hyperframes-render';
+import {installMotionSources} from './providers/motion-sources';
 import {installProductionLibrary} from './providers/production-library';
 import {UsageCheckIncomplete} from './providers/project-assets';
 import {renderScratch} from './providers/desktop-render-scratch';
@@ -515,7 +523,9 @@ async function startServer() {
     lock:withHistoryWrite,reconcile:productionLibrary.reconcile,write:productionLibrary.write};
   installCameraLink(app,camera,createCameraInbox(cameraStorage));
   installCameraTakes(app,cameraStorage);
-  installWorkshopAgents(app,{desktop,dataDir,narrationModels:providerService.narrationModels,projectId:safeProjectId,projectDir:getProjectDir,read:productionLibrary.read,lock:withHistoryWrite});
+  const workshopAgents=installWorkshopAgents(app,{desktop,dataDir,narrationModels:providerService.narrationModels,projectId:safeProjectId,projectDir:getProjectDir,read:productionLibrary.read,lock:withHistoryWrite,bloodshotReadiness:()=>bloodshotReadiness({desktop,dataDir})});
+  installMotionSources(app,{...cameraStorage,read:productionLibrary.read,verifyProposal:workshopAgents.verifyProductionProposal});
+  installProductionBloodshot(app,{desktop,dataDir,projectId:safeProjectId,projectDir:getProjectDir,read:productionLibrary.read,lock:withHistoryWrite,verifyProposal:workshopAgents.verifyProductionProposal});
   const libraryErrors = (handler: (req: any, res: any) => Promise<any>) => (req: any, res: any) => {
     handler(req, res).catch((error: any) => res.status(error.status || 500).json({error: error.message || 'Unable to update project library'}));
   };
@@ -523,8 +533,15 @@ async function startServer() {
     ? await renderScratch(storagePaths.customCacheDir || process.cwd())
     : undefined;
   storagePaths.activeScratchSession = scratchSession;
+  const engines={...cameraStorage,desktop,dataDir,read:productionLibrary.read,resolveFile:resolveLocalLibraryFile,scratch:()=>scratchSession};
+  const registerEngine=engineRoutes(app,engines);
+  installHyperframes(app,engines,registerEngine);
+  installStudies(engines,registerEngine,workshopAgents.verifyProductionProposal);
+  installSceneCompiler(app,engines,registerEngine);
+  installSceneReference(app,engines,productionLibrary.archiveReference);
+  installEngineManager(app,engines,[motionAdapter,studyAdapter,compilerAdapter]);
   installStorageInfo(app, storagePaths, {
-    isBusy: () => (app.locals.renderCount?.() ?? 0) > 0,
+    isBusy: () => (app.locals.renderCount?.() ?? 0) > 0||!!app.locals.productionEngineBusy?.()||!!app.locals.engineMaintenance,
     onClearCache: () => app.locals.resetPreviewCaches?.(),
   });
   installProductionExport(app, {providers:providerService,soundDesktop:soundDesktop(),soundStateDir:path.join(dataDir,'sound-receipts'),scratch:scratchSession,cacheDir:storagePaths.previewCacheDir,sharedLibraryDir:path.join(storagePaths.sharedLibraryDir,'media'),projectId:safeProjectId,libraryDir:getProjectLibraryDir,libraryUrl:libraryUrlFor,resolveFile:resolveLocalLibraryFile,lock:withHistoryWrite,reconcile:productionLibrary.reconcile,write:productionLibrary.write});
@@ -532,7 +549,7 @@ async function startServer() {
   installArchives(app,{
     checkPoolReplacement:productionLibrary.checkPoolReplacement,
     poolLinks:productionLibrary.poolLinks,dataDir,lock:withHistoryWrite,reconcile:productionLibrary.reconcile,
-    busy:id=>providerService.hasActiveJobs(id)||app.locals.renderingProject(id),
+    busy:id=>providerService.hasActiveJobs(id)||app.locals.renderingProject(id)||!!app.locals.bloodshotRenderingProject?.(id)||!!app.locals.productionEngineBusy?.(id),
     resolve:resolveLocalLibraryFile,hide:id=>providerService.hideProjectJobs(id),
     resetDefault:async()=>{
       await fs.writeFile(path.join(dataDir,'.default-archived'),'1');

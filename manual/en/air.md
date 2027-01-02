@@ -2,6 +2,8 @@
 
 Bank a plane in Camera Lab, then compare start and end frames with the animatic in Shooting.
 
+For a single four-second shot, open [Bloodshot · Island Run](bloodshot.md) to compare renders and reuse both aircraft.
+
 ## Change the bank angle
 
 Open the sky chase under **Workshop → Camera Lab → New scene**. Select the rear aircraft, move to the middle of the shot and press **R → X → 15 → Enter**. Check the wings against the horizon.

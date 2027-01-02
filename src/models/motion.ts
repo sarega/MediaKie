@@ -1,3 +1,4 @@
+import {validLayerKeys,type MotionEnd,type LayerKey} from './motionKeys';
 import {validTrackData,type FollowTrack} from './motionTrack';
 import {validSync,type MotionSync} from './motionSync';
 import {dataKinds,dataIssue,exampleData,fields,integer,isData,line,validImage,type MotionData,type MotionImage} from './motionData';
@@ -19,6 +20,7 @@ export const motionNames:Record<MotionKind,string>={
 // Integer frame intervals [start, start + duration), positions in percent from top left.
 // Labels are data for Canvas.fillText. The project and model never supply markup.
 export type MotionCue={
+  end?:MotionEnd;keys?:LayerKey[];alpha?:number;
   data?:MotionData;image?:MotionImage;sync?:MotionSync;follow?:FollowTrack;
   kind:MotionKind;text:string;detail:string;color:string;size:number;
   x:number;y:number;toX:number;toY:number;start:number;duration:number;
@@ -35,9 +37,13 @@ export function validCues(cues:unknown,frames:number,mode:'project'|'classic'|'a
   return Array.isArray(cues)&&cues.length>=1&&cues.length<=MAX_CUES&&cues.every(c=>
     fields(c,['kind','text','detail','color','size','x','y','toX','toY','start','duration',
       ...(mode!=='classic'&&isData(c?.kind)?['data']:[]),
+      ...(mode==='project'&&c?.alpha!==undefined?['alpha']:[]),
+      ...(mode==='project'&&c?.keys!==undefined?['keys']:[]),
+      ...(mode==='project'&&c?.end!==undefined?['end']:[]),
       ...(mode==='project'&&c?.follow!==undefined?['follow']:[]),
       ...(mode==='project'&&c?.sync!==undefined?['sync']:[]),
       ...(mode==='project'&&c?.image!==undefined?['image']:[])])&&
+    validLayerKeys(c)&&
     (c.follow===undefined||hasPointer(c.kind)&&validTrackData(c.follow,frames))&&
     (c.sync===undefined||validSync(c.sync))&&!dataIssue(c.kind,c.data)&&(c.image===undefined||isData(c.kind)&&validImage(c.image))&&
     motionKinds.includes(c.kind)&&line(c.text,100)&&line(c.detail,120)&&(c.kind==='arrow'||!!c.text.trim())&&
@@ -94,13 +100,15 @@ export function motionTarget({clipId,edit,offsetFrame}:MotionContext):MotionTarg
 
 // Re-resolve in the saved sequence. Neither the assistant nor an HTTP client can
 // supply a track, asset path, source version or arbitrary timeline mutation.
-export function resolveMotion(q:ProductionSequence,target:MotionTarget,cues:MotionCue[]){
+export function resolveMotion(q:ProductionSequence,target:MotionTarget,cues:MotionCue[],spanFrames?:number){
   const stale='Select the original shot again.';
   if(!fields(target,['clipId','edit','offsetFrame'])||typeof target.clipId!=='string'||
     !integer(target.offsetFrame,0,14400*q.fps))throw Error(stale);
   const at=motionContext(q,target.clipId,target.offsetFrame/q.fps);
   if(!at||at.clipId!==target.clipId||at.edit!==target.edit||at.offsetFrame!==target.offsetFrame)throw Error(stale);
-  const {fps,frames}=at.request;
+  const {fps}=at.request;
+  if(spanFrames!==undefined&&(at.edit||!integer(spanFrames,1,at.request.frames)))throw Error(stale);
+  const frames=spanFrames??at.request.frames;
   if(!validCues(cues as unknown,frames)){
     const issue=Array.isArray(cues)&&cues.slice(0,MAX_CUES).map(c=>dataIssue(c?.kind,c?.data)).find(Boolean);
     throw Error(issue||'Check Motion text, timing and positions.');
@@ -121,8 +129,8 @@ export function resolveMotion(q:ProductionSequence,target:MotionTarget,cues:Moti
   return {source,track,old};
 }
 
-export function applyMotion(q:ProductionSequence,target:MotionTarget,cues:MotionCue[],assetId:string,id:string){
-  const {source,track,old}=resolveMotion(q,target,cues);
+export function applyMotion(q:ProductionSequence,target:MotionTarget,cues:MotionCue[],assetId:string,id:string,spanFrames?:number){
+  const {source,track,old}=resolveMotion(q,target,cues,spanFrames);
   const clip:SequenceOverlay=old?{...old,assetId,motionSource:source}:{
     id,assetId,offset:target.offsetFrame/q.fps,track,start:0,end:frameToSeconds(source.frames,q.fps),
     muted:true,volume:0,motionSource:source,

@@ -1,3 +1,5 @@
+import {kiePlanner} from '../src/models/kieAgentModels';
+import {readKieSelection} from './kie-agent-library';
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { totalmem } from 'node:os';
@@ -7,21 +9,26 @@ import { DEFAULT_PROMPT_LLM_CONFIG, resolveLlmEndpoint, readVisionAnswer, type P
 import { maxOutput, type AgentToolInput, type Connection } from './workshop-agent-cli';
 import { localAction } from '../src/models/agentActions';
 import { runDeviceTools, agentSchema, workshopPrompt } from './workshop-agent-prompt';
+import {productionReplySchema} from './production-agent';
 
 const outputLimit = (mode:AgentReview['mode'])=>mode==='explainer'?16384:mode==='chat'||mode==='reframe'?1200:4096;
 export const noPrice='Pricing is unavailable for this account or model. Sending is paused.';
 // Published credits / 1M tokens. Deliberately ignore caching and use the
 // undiscounted Gemini rate for reservations. See docs/virtual-production/v3/PHASE-02.md.
 function rates(engine: AgentEngine, model:string) {
+  if(engine==='kie-library'){
+    const planner=kiePlanner(model);
+    return planner?[planner.input,planner.output]:null;
+  }
   if(engine==='kie-deepseek' && model==='deepseek-v4-1-flash')return [24,95];
   if(engine==='kie-gemini' && model==='gemini-3-8-flash')return [90,450];
   return null;
 }
-export function estimateAgentCredits(review:AgentReview, language:'en'|'th') {
+export function estimateAgentCredits(review:AgentReview, language:'en'|'th',prepared?:{rules:string;input:string}) {
   if(review.status.billing!=='kie')return undefined;
   const pair=rates(review.status.engine,review.status.model);
   if(!pair)throw Error(noPrice);
-  const {rules,input}=workshopPrompt(review,language);
+  const {rules,input}=prepared??workshopPrompt(review,language);
   const units=Buffer.byteLength(rules+input)+256+8192*review.sent.length;
   return Math.ceil((units*pair[0]+outputLimit(review.mode)*pair[1])/1000)/1000;
 }
@@ -57,7 +64,8 @@ async function ollamaModels(origin:string,fetchImpl:typeof fetch) {
     /^[\w./:+-]+$/.test(m.model)&&!m.remote_host&&!m.remote_model&&!/[-:]cloud(?:$|[-:])/i.test(m.model))
     .slice(0,200) as {model:string;size?:number;capabilities?:string[];digest?:string}[];
 }
-export async function mediaConnection(engine:AgentEngine,dataDir:string,fetchImpl:typeof fetch=fetch,localModel?:string):Promise<Connection> {
+export async function mediaConnection(engine:AgentEngine,dataDir:string,fetchImpl:typeof fetch=fetch,localModel?:string,options:{model?:string;effort?:string}={}):Promise<Connection> {
+  if(engine==='opencode')throw Error('Use the OpenCode runtime adapter.');
   const status:AgentStatus={agent:'mediakie',engine,model:'MediaKie',destination:'',billing:'free',
     installed:true,connected:true,compatible:true,images:false};
   if(engine==='device')return {
@@ -77,13 +85,19 @@ export async function mediaConnection(engine:AgentEngine,dataDir:string,fetchImp
     },
   };
   const settings:PromptLlmConfig={...DEFAULT_PROMPT_LLM_CONFIG,...await json(path.join(dataDir,'prompt-llm.json'))};
-  const local=engine==='local',gemini=engine==='kie-gemini';
-  const target=resolveLlmEndpoint(settings,engine);
+  const selection=engine.startsWith('kie-')?await readKieSelection(dataDir):undefined;
+  const planner=engine==='kie-library'&&options.model&&selection?.ids.includes(options.model)?kiePlanner(options.model):undefined;
+  // After an explicit save, stale windows must not send through legacy
+  // aliases for models that are no longer selected.
+  if(engine==='kie-library'?!planner:!!selection?.revision)
+    throw Object.assign(Error('Select a saved Kie model in Agent.'),{status:409});
+  const local=engine==='local',gemini=engine==='kie-gemini'||planner?.protocol==='gemini';
+  const target=engine==='kie-library'?{model:options.model!,url:'https://api.kie.ai'+planner!.path}:resolveLlmEndpoint(settings,engine);
   let model=target.model;
   if(typeof model!=='string'||!model.trim()||model.length>120||/[\0\r\n]/.test(model))
     throw Error('Review your model settings and check again.');
   status.model=model;
-  status.images=true;
+  status.images=planner?.images??true;
   let url=target.url;
   let key:string;
   let ollama=false,thinking=false,modelDigest='';
@@ -111,9 +125,11 @@ export async function mediaConnection(engine:AgentEngine,dataDir:string,fetchImp
             modelDigest=match.digest||'';
             status.images=!!match.capabilities?.includes('vision');
             thinking=!!match.capabilities?.includes('thinking');
+            if(thinking){status.efforts=['default','none','high'];status.effort=options.effort??'default';}
             if(match.size>totalmem()*.30)status.memoryWarning={
               sizeGB:Math.round(match.size/1e8)/10,memoryGB:Math.round(totalmem()/2**30),
             };
+            status.contextTokens=status.memoryWarning?7680:32768;
             url=endpoint.origin+'/api/chat';
           }
         }
@@ -129,6 +145,16 @@ export async function mediaConnection(engine:AgentEngine,dataDir:string,fetchImp
   } else {
     status.destination='api.kie.ai';
     status.billing='kie';
+    // Kie model docs do not establish a verified hard output/cost cap here.
+    // DeepSeek V4.1 explicitly ignores max_output_tokens. Keep this a single
+    // proposal request, no tools, and require explicit uncapped consent.
+    status.outputCapEnforced=false;
+    if((engine==='kie-deepseek'||planner)&&model==='deepseek-v4-1-flash'){
+      status.efforts=['default','none','minimal','low','medium','high','xhigh','max'];
+      status.effort=options.effort??'default';
+    }else if(gemini&&model==='gemini-3-8-flash'){
+      status.efforts=['default','low','high'];status.effort=options.effort??'default';
+    }
     const providers=await json(path.join(dataDir,'providers.json'));
     key=providers?.keys?.kie?.trim()||process.env.KIE_API_KEY;
     if(!rates(engine,model)) {
@@ -138,25 +164,43 @@ export async function mediaConnection(engine:AgentEngine,dataDir:string,fetchImp
       status.connected=false;
       status.issue='Set your Kie API key in Settings first.';
     }
-    if(gemini)url='https://api.kie.ai/gemini/v1/models/'+model+':streamGenerateContent';
+    if(engine==='kie-gemini')url='https://api.kie.ai/gemini/v1/models/'+model+':streamGenerateContent';
   }
-  const stamp=createHash('sha256').update(JSON.stringify([engine,model,url,key,modelDigest])).digest('hex');
-  const run=async({mode,instructions,text,images,signal,shotCount}:AgentToolInput)=>{
+  if(options.effort!==undefined&&!status.efforts?.includes(options.effort)){
+    status.connected=false;status.issue='This reasoning level is unavailable.';
+  }
+  const effort=options.effort&&options.effort!=='default'?options.effort:undefined;
+  const stamp=createHash('sha256').update(JSON.stringify([engine,model,url,key,modelDigest,effort,status.contextTokens,selection?.revision,planner])).digest('hex');
+  const run=async({mode,instructions,text,images,signal,shotCount,contextTokens,production}:AgentToolInput)=>{
     if(status.issue)throw Error(status.issue);
+    if(!status.images&&images.length)throw Error('This assistant accepts text only. Remove the pictures or choose another assistant.');
     const limit=outputLimit(mode);
+    const message=instructions+'\n\n'+text;
     // Avoid reserving a large KV cache for a small on-device model. Leave
     // enough room for the voice inventory and a complete short film.
     const localContext=status.memoryWarning?12288:49152;
     const localOutput=status.memoryWarning?4608:limit;
+    // No context promise for a generic OpenAI-compatible endpoint. Ollama
+    // can accept a requested window, bounded to the existing memory policy.
+    const requestedLocalWindow=contextTokens?Math.min(localContext,contextTokens+localOutput):undefined;
+    if(ollama&&contextTokens&&contextTokens+localOutput>localContext)throw Error('Could not reach the local model. Check the server, model and image support.');
     const body=gemini ? {
       contents:[{role:'user',parts:[
         {text:instructions},...images.map(img=>({inline_data:{mime_type:'image/jpeg',data:img.split(',')[1]}})),{text},
-      ]}],generationConfig:{maxOutputTokens:limit,...(mode!=='chat'?{responseMimeType:'application/json'}:{})},
+      ]}],generationConfig:{maxOutputTokens:limit,...(mode!=='chat'||production?{responseMimeType:'application/json'}:{}),
+      ...(effort&&{thinkingConfig:{thinkingLevel:effort,includeThoughts:false}})},
+    } : planner?.protocol==='messages' ? {
+      model,stream:false,max_tokens:limit,messages:[{role:'user',content:message}],
+    } : planner?.protocol==='completions' ? {
+      stream:false,messages:[{role:'user',content:message}],
+    } : planner?.protocol==='responses'&&model!=='deepseek-v4-1-flash' ? {
+      model,stream:false,input:[{role:'user',content:[{type:'input_text',text:message},
+        ...images.map(image_url=>({type:'input_image',image_url}))]}],
     } : ollama ? {
-      model,stream:false,...(thinking?{think:false}:{}),
-      ...(agentSchema(mode)?{format:agentSchema(mode,shotCount)}:{}),
+      model,stream:false,...(thinking?{think:effort==='high'}:{}),
+      ...(production?{format:productionReplySchema}:agentSchema(mode)?{format:agentSchema(mode,shotCount)}:{}),
       ...(status.memoryWarning?{keep_alive:0}:{}),
-      options:{num_ctx:mode==='explainer'?localContext:mode==='blockout'||mode==='motion'?8192:4096,num_predict:mode==='explainer'?localOutput:mode==='blockout'||mode==='motion'?4096:mode==='draft'?1800:640,temperature:0.25},
+      options:{num_ctx:requestedLocalWindow??(mode==='explainer'?localContext:mode==='blockout'||mode==='motion'?8192:4096),num_predict:mode==='explainer'?localOutput:mode==='blockout'||mode==='motion'?4096:mode==='draft'?1800:production?1200:640,temperature:0.25},
       messages:[
         {role:'system',content:instructions},
         {role:'user',content:text,...(images.length?{images:images.map(img=>img.split(',')[1])}:{})},
@@ -167,7 +211,7 @@ export async function mediaConnection(engine:AgentEngine,dataDir:string,fetchImp
         {role:'user',content:images.length?[{type:'text',text},...images.map(url=>({type:'image_url',image_url:{url}}))]:text},
       ],
     } : {
-      model,stream:false,instructions,max_output_tokens:limit,
+      model,stream:false,instructions,max_output_tokens:limit,...(effort&&{reasoning:{effort}}),
       input:[{role:'user',content:[...images.map(image_url=>({type:'input_image',image_url})),{type:'input_text',text}]}],
     };
     const headers:Record<string,string>={'Content-Type':'application/json'};
@@ -188,17 +232,40 @@ export async function mediaConnection(engine:AgentEngine,dataDir:string,fetchImp
           ...(Number.isSafeInteger(output)&&output>=0?{output}:{}),
         }};
       }
-      const answer=readVisionAnswer(raw,engine);
+      const messages=planner?.protocol==='messages';
+      const reply=messages?JSON.parse(raw):undefined;
+      if(messages&&(!['end_turn','stop_sequence'].includes(reply?.stop_reason)||!Array.isArray(reply.content)||
+        reply.content.some((item:any)=>!['text','thinking','redacted_thinking'].includes(item?.type))))throw Error(fail);
+      const answer=messages?{blocked:false,text:reply.content.filter((c:any)=>c.type==='text'&&typeof c.text==='string')
+        .map((c:any)=>c.text).join('').trim()}:readVisionAnswer(raw,gemini?'kie-gemini':local?'local':'kie-deepseek');
       if(answer.blocked || !answer.text) throw Error(fail);
       let data:any;
-      if(!gemini)data=JSON.parse(raw);
+      let geminiCredits:number|undefined;
+      if(gemini){
+        const lines=raw.split(/\r?\n/).filter(line=>line.startsWith('data:')).map(line=>line.slice(5).trim()).filter(line=>line&&line!=='[DONE]');
+        const events=lines.length?lines.map(line=>JSON.parse(line)):JSON.parse(raw);
+        for(const e of Array.isArray(events)?events:[events]){
+          if(e?.error||typeof e?.code==='number'&&e.code!==0&&e.code!==200||
+            e?.candidates?.some?.((c:any)=>c?.content?.parts?.some?.((p:any)=>p?.functionCall)))throw Error(fail);
+          if(Number.isFinite(e?.credits_consumed)&&e.credits_consumed>=0)geminiCredits=e.credits_consumed;
+        }
+      }else{
+        data=JSON.parse(raw);
+        if(data?.error||typeof data?.code==='number'&&data.code!==0&&data.code!==200||
+          data?.status==='failed'||data?.status==='incomplete'||data?.choices?.some?.((c:any)=>
+            c?.message?.tool_calls?.length||c?.message?.function_call||c?.finish_reason==='tool_calls')||
+          data?.output?.some?.((item:any)=>item?.type&&item.type!=='message'&&item.type!=='reasoning'))
+          throw Error(fail);
+      }
       const usage=data?.usage??('usageMetadata' in answer?answer.usageMetadata:undefined);
       const input=usage?.input_tokens??usage?.prompt_tokens??usage?.promptTokenCount;
       const output=usage?.output_tokens??usage?.completion_tokens??usage?.candidatesTokenCount;
-      const credits=data?.usage?.credits;
+      const credits=gemini?geminiCredits:data?.usage?.credits??data?.credits_consumed;
+      const reasoning=usage?.output_tokens_details?.reasoning_tokens??usage?.thinkingTokenCount;
       return {text:answer.text,usage:{
         ...(Number.isSafeInteger(input)&&input>=0?{input}:{}),
         ...(Number.isSafeInteger(output)&&output>=0?{output}:{}),
+        ...(Number.isSafeInteger(reasoning)&&reasoning>=0?{reasoning}:{}),
         ...(!local&&Number.isFinite(credits)&&credits>=0?{credits}:{}),
       }};
     } catch {throw Error(fail);}

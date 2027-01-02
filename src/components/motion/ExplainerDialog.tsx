@@ -14,6 +14,13 @@ import {notifyLibraryChanged} from '../../lib/libraryEvents';
 import {directedRow,unvoiced} from '../../models/explainerSpeech';
 import type {GenerationLog} from '../../types';
 import {maxArticleLength,type DirectorInput,type DirectedFilm} from '../../models/explainerDirector';
+import type {ProductionDirectorBrief} from '../../models/productionDirector';
+import {briefSection} from '../../models/motionBrief';
+import {checkMotionDocument,motionFormat,sourceChanged,sourceInvalid,supportsMotionSource,type MotionDocument,type MotionRevision} from '../../models/motionDocument';
+import {engineManifest} from '../../models/productionEngines';
+import {MotionRenderSheet} from './MotionRenderSheet';
+import {SourcePicker} from './SourcePicker';
+import type {MotionHandoffDraft} from '../../models/productionMotionHandoff';
 import {ExplainerNarration} from './ExplainerNarration';
 import {ExplainerSheet} from './ExplainerSheet';
 import {AnimationSource} from './AnimationSource';
@@ -32,6 +39,8 @@ import {ExplainerStage,type Playback} from './ExplainerStage';
 type Props={
   logs?:GenerationLog[];generate?:GenerateSpeech;
   studio:ProductionStudio;assets:ProductionAsset[];projectId:string;close:()=>void;
+  initialHandoff?:MotionHandoffDraft;
+  library:ProductionLibrary;savedSource:(next:ProductionLibrary)=>void;
   flush:()=>Promise<ProductionLibrary>;save:(studio:ProductionStudio,revision:number)=>Promise<ProductionLibrary>;
   publish:(library:ProductionLibrary,previous:ProductionLibrary)=>void;
 };
@@ -39,32 +48,37 @@ type Run={saving:boolean;task?:string;current?:number;total?:number;progress?:Pr
 const equals=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 const nameOf=(mode:SeedMode)=>({brief:'Brief',story:'Storyboard',script:'Script',timeline:'Editing',prompts:'Prompts',write:'Write'})[mode];
 
-export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,projectId,flush,save,publish,close}:Props){
+export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,projectId,flush,save,publish,close,initialHandoff:handoff,library,savedSource}:Props){
+  const [initialHandoff,setHandoff]=useState(handoff);
   const q=studio.sequence,{fps,ratio,explainer:plan}=q;
   const {width,height}=motionDimensions(q);
   const [recordings,record]=useState<ProductionAsset[]>([]);
   const assets=useMemo(()=>[...recordings.filter(a=>!catalog.some(b=>b.id===a.id)),...catalog],[catalog,recordings]);
-  const [sheet,open]=useState<'narration'|'source'>();
+  const [sheet,open]=useState<'narration'|'source'|'render'>();
   const [soundPrompt,confirmSound]=useState(false);
   const [director,direct]=useState<DirectorInput>();
   const [warnings,flag]=useState(()=>new Map<ExplainerRow['picture'],string>());
   const [engine,chooseEngine]=useState<FilmEngine>('codex');
+  const [directorModel,chooseDirectorModel]=useState('');
   const settings=useNarrationSettings();
   const awaitingVoices=!settings.data&&!settings.issue;
   const voices=settings.data?.models??[];
-  const [choice,chooseNarrator]=useState<Narrator>(plan?.narrator);
+  const [choice,chooseNarrator]=useState<Narrator>(initialHandoff?{...defaultNarrator,mode:'off'}:plan?.narrator);
   const narrator=choice??settings.data?.profile??defaultNarrator;
   const media=useMemo(()=>new Map(assets.map(a=>[a.id,a])),[assets]);
   const initial=useMemo(()=>editableRows(q),[q]);
-  const [rows,setRows]=useState<ExplainerRow[]>(initial);
-  const [choosing,choose]=useState(!plan);
-  const [sourceText,write]=useState('');
+  // Approved proposal handoff starts a new local editable draft only. The
+  // timeline save and render both require explicit user actions.
+  const [rows,setRows]=useState<ExplainerRow[]>(()=>initialHandoff?structuredClone(initialHandoff.rows):initial);
+  const [choosing,choose]=useState(!initialHandoff&&!plan);
+  const [directorBrief,setDirectorBrief]=useState<ProductionDirectorBrief>(initialHandoff?.brief??plan?.director);
+  const [sourceText,write]=useState(initialHandoff?.prompt??plan?.director?.article??'');
   const oversized=sourceText.trim().length>maxArticleLength;
-  const [name,rename]=useState(plan?.name??ui('Explainer'));
+  const [name,rename]=useState(initialHandoff?.name??plan?.name??ui('Explainer'));
   const [index,select]=useState(0);
   const [cueIndex,selectCue]=useState(0);
-  const [graphic,page]=useState(false);
-  const [frame,seek]=useState(0);
+  const [graphic,page]=useState(!!initialHandoff);
+  const [frame,seek]=useState(initialHandoff?Math.floor((initialHandoff.rows[0].frames-1)/2):0);
   const [playback,setPlayback]=useState<Playback>();
   const [transcripts]=useState(()=>new Map());
   const [run,status]=useState<Run>();
@@ -72,6 +86,19 @@ export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,
   const dialog=useRef<HTMLDialogElement>();
   const host=useContext(AgentContext);
   const active=useRef<AbortController>();
+  const acceptedHandoff=useRef(false);
+  const catalogRevision=useRef(library.revision);
+  const versions=library.motionSources??[];
+  const [source,setSource]=useState<MotionRevision>(()=>!handoff&&plan?.motionRef?
+    versions.find(v=>v.id===plan.motionRef.id&&v.revision===plan.motionRef.revision):undefined);
+  const [authored,setAuthored]=useState(!!handoff||!!source);
+  const documentDraft:MotionDocument=useMemo(()=>({version:1,name:name.trim(),...motionFormat(q),rows,
+    ...(directorBrief&&{brief:directorBrief})}),[q,name,rows,directorBrief]);
+  const upgrade=source&&source.sdk!==engineManifest.motion.sdk;
+  const unchangedSource=!!source&&equals(source.document,documentDraft);
+  const savedExactly=unchangedSource&&!upgrade;
+  const historical=source&&versions.some(v=>v.id===source.id&&v.revision>source.revision);
+  const canSaveSource=useMemo(()=>supportsMotionSource(rows),[rows]);
   const alive=useRef(true);
   const review=rows[index];
   const included=rows.filter(r=>r.included);
@@ -80,7 +107,7 @@ export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,
     try{return unvoiced(rows,narrator).length;}catch{return 0;}
   },[rows,narrator]);
   const length=included.reduce((n,r)=>n+r.frames,0);
-  const existing=useMemo(()=>sameExplainerFormat(q)&&name===plan.name&&equals(initial,rows)&&equals(choice,plan.narrator),[q,initial,rows,name,choice]);
+  const existing=useMemo(()=>sameExplainerFormat(q)&&name===plan.name&&equals(initial,rows)&&equals(choice,plan.narrator)&&equals(directorBrief,plan.director),[q,initial,rows,name,choice,directorBrief]);
   const pending=useMemo(()=>existing?pendingActions(plan):[],[plan,existing]);
   const estimate=useMemo(()=>{
     const items=explainerWork(q,rows);
@@ -101,7 +128,10 @@ export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,
     r.cues.map(c=>dataIssue(c.kind,c.data)).find(Boolean)||chartIssue(r.cues,width,height)||
     (!r.title.trim()?'Review the selected shots and data.':'')),[rows,studio,media,fps,width,height]);
   const note=row?.included&&(preview?.problem||problems[index]);
-  const frozen=!!run||!!director||!!sheet||soundPrompt;
+  const [composing,setComposing]=useState(false);
+  type Edit={rows:ExplainerRow[];index:number;cueIndex:number;frame:number;graphic:boolean};
+  const history=useRef<{past:Edit[];future:Edit[]}>({past:[],future:[]});
+  const frozen=composing||!!run||!!director||!!sheet||soundPrompt;
   const usable=useMemo(()=>{
     const available=new Set(explainerPictures(studio,assets).map(a=>a.id));
     return q.clips.filter(c=>!c.disabled&&available.has(c.assetId)).length;
@@ -145,6 +175,14 @@ export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,
       focus(rows,i);seek(0);setPlayback({mode:'all',start:0,end:rows[i].frames});
     }else{seek(playback.end-1);setPlayback(undefined);}
   }
+  function snapshot():Edit{return {rows,index,cueIndex,frame,graphic};}
+  function recordEdit(){
+    history.current={past:[...history.current.past.slice(-39),snapshot()],future:[]};
+  }
+  function resetSource(){
+    setHandoff(undefined);setSource(undefined);setAuthored(false);
+    catalogRevision.current=library.revision;history.current={past:[],future:[]};
+  }
   function focus(items:ExplainerRow[],i:number){
     setPlayback(undefined);
     warn('');setRows(items);
@@ -156,19 +194,95 @@ export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,
     try{
       const items=seedSections(studio,assets,mode,sourceText);
       if(!items.length)throw Error('Add a shot or type a short script.');
-      focus(items,0);choose(false);page(false);
+      resetSource();setDirectorBrief(undefined);focus(items,0);choose(false);page(false);
     }catch(e){warn(e.message);}
   }
+  function restore(direction:'past'|'future'){
+    const edit=history.current[direction].pop();
+    if(!edit)return;
+    history.current[direction==='past'?'future':'past'].push(snapshot());
+    setPlayback(undefined);warn('');selectCue(edit.cueIndex);page(edit.graphic);
+    setRows(edit.rows);select(edit.index);seek(edit.frame);
+  }
+  function openSource(item:MotionRevision){
+    try{
+      const doc=item.document;
+      checkMotionDocument(doc,projectId,library);
+      resetSource();setSource(item);setAuthored(true);setDirectorBrief(doc.brief);
+      write(doc.brief?.article??'');rename(doc.name);
+      chooseNarrator({...defaultNarrator,mode:'off'});
+      focus(structuredClone(doc.rows),0);choose(false);page(true);
+    }catch(e){warn(e.message);}
+  }
+  async function fromBrief(){
+    if(frozen)return;
+    setComposing(true);warn('');
+    try{
+      const text=sourceText.trim();
+      const blocks=text.split(/\n\s*\n+/);
+      if(!text||text.length>4000||blocks.length>maxSections)throw Error('Use up to 4,000 characters for a motion brief.');
+      const {authorRows,composeLayers}=await import('../../models/motionComposition');
+      const sections=blocks.map(block=>briefSection(block,fps,ratio));
+      for(const [i,r] of sections.entries()){
+        if(r.cues.length===1&&(r.cues[0].data||['title','text'].includes(r.cues[0].kind)))
+          r.cues=await composeLayers({fps,ratio,frames:r.frames,cues:r.cues},i+1);
+      }
+      const items=await authorRows(sections,fps);
+      if(!alive.current)return;
+      resetSource();setAuthored(true);
+      setDirectorBrief({version:1,article:text,direction:'',shotCount:0,targetSeconds:0});
+      chooseNarrator({...defaultNarrator,mode:'off'});
+      rename(items[0].title);focus(items,0);choose(false);page(true);
+    }catch(e){warn(e.message==='Check the Motion command and its data rows.'||e.message==='Use up to 4,000 characters for a motion brief.'?
+      e.message:'Could not compose layers.');}
+    finally{if(alive.current)setComposing(false);}
+  }
+  async function saveDocument(){
+    if(frozen||active.current)return;
+    begin();warn('');status({saving:true});
+    try{
+      if(library.revision!==catalogRevision.current)throw Error(sourceChanged);
+      checkMotionDocument(documentDraft,projectId,library);
+      const {authorRows}=await import('../../models/motionComposition');
+      const document={...documentDraft,rows:await authorRows(rows,fps)};
+      if(!alive.current)return;
+      const response=await fetch('/api/projects/'+encodeURIComponent(projectId)+'/production/motion-sources',{
+        method:'PUT',headers:{'Content-Type':'application/json','X-MediaKie-Workshop':'1'},
+        body:JSON.stringify({projectId,revision:library.revision,sequenceId:sequenceIdentity(studio).id,document,
+          source:source&&!historical?{id:source.id,revision:source.revision}:null,
+          ...(upgrade&&!historical&&{upgradeFrom:source.sdk}),
+          ...(!source&&initialHandoff?.receipt&&!acceptedHandoff.current&&{receipt:initialHandoff.receipt})})
+      });
+      const result=await response.json();
+      if(!response.ok)throw Error(result.error||sourceInvalid);
+      if(!alive.current)return;
+      const item:MotionRevision=result.motionSources.slice().reverse().find(v=>!source||historical||v.id===source.id);
+      if(!item||!equals(item.document,document))throw Error(sourceChanged);
+      catalogRevision.current=result.revision;acceptedHandoff.current=true;
+      savedSource(result);setSource(item);setAuthored(true);
+    }catch(e){if(alive.current)warn(e.message||sourceInvalid);}
+    finally{if(alive.current)status(undefined);}
+  }
+  async function compose(){
+    setPlayback(undefined);setComposing(true);
+    try{
+      const {composeLayers}=await import('../../models/motionComposition');
+      const cues=await composeLayers({ratio,fps,frames:review.frames,cues:review.cues},index+1);
+      if(alive.current)accept(cues);
+    }catch{warn('Could not compose layers.');}
+    finally{if(alive.current)setComposing(false);}
+  }
   function update(next:ExplainerRow,i=index){
+    if(!equals(next,rows[i]))recordEdit();
     setPlayback(undefined);
     warn('');setRows(rows.map((r,n)=>i===n?next:r));
   }
   function move(i:number){
-    const items=rows.slice();[items[i],items[index]]=[items[index],items[i]];focus(items,i);
+    recordEdit();const items=rows.slice();[items[i],items[index]]=[items[index],items[i]];focus(items,i);
   }
   function add(){
     const next=newSection(ui('Shot')+' '+(rows.length+1),fps);
-    const items=[...rows,next];focus(items,items.length-1);page(false);choose(false);
+    recordEdit();const items=[...rows,next];focus(items,items.length-1);page(false);choose(false);
   }
   function ask(kind:DirectorInput['kind'],profile=narrator,text?:string){
     begin();warn('');
@@ -178,7 +292,7 @@ export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,
     const n=profile.mode==='agent'&&!voices.length?{...profile,mode:'off' as const,modelId:'',voice:''}:profile;
     open(undefined);direct({kind,article,width,height,fps,narrator:n,...(previous&&{previous})});
   }
-  function useFilm(film:DirectedFilm,notes:string[]){
+  function useFilm(film:DirectedFilm,notes:string[],brief?:ProductionDirectorBrief){
     const {kind}=director;
     chooseNarrator(film.narrator);direct(undefined);
     if(kind==='voice'){open('narration');return;}
@@ -190,6 +304,7 @@ export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,
     });
     flag(issues);
     if(kind==='article'){
+      resetSource();setDirectorBrief(brief);
       focus(items,0);
       rename(film.title);choose(false);
     }else{
@@ -200,6 +315,8 @@ export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,
   async function currentLibrary(){
     const saved=await flush();
     if(!saved||!equals(shootingBoards(saved.studio??emptyStudio()),studio))throw Error(staleExplainer);
+    if(initialHandoff&&!acceptedHandoff.current&&saved.revision!==initialHandoff.baseRevision)
+      throw Error('The project changed. Review the production proposal again.');
     return saved;
   }
   function accept(cues:MotionCue[]){
@@ -214,7 +331,7 @@ export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,
     ...(canSuggest&&{motion:{request:{fps,ratio,frames:row.frames,cues:row.cues,
         ...(row.cues.length>0&&{selectedCue:cueIndex})},dialog,preview:accept}}),
   });
-  async function start(){
+  async function start(sourceOnly=false){
     if(active.current||!included.length)return;
     if(finished){close();return;}
     if(missingVoice&&!soundPrompt&&choice){
@@ -241,7 +358,8 @@ export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,
         });
         const taken=[sequenceIdentity(studio).name,...studio.savedSequences?.map(s=>s.name)??[]];
         const title=taken.includes(name.trim())?suggestDuplicateName(name.trim(),taken):name.trim();
-        next=createExplainer(studio,assets,prepared,title,undefined,choice);
+        next=createExplainer(studio,assets,prepared,title,undefined,choice,directorBrief);
+        if(savedExactly)next.sequence.explainer.motionRef={id:source.id,revision:source.revision};
       }
       for(const task of pendingActions(next?.sequence.explainer??plan)){
         if(!task.plate||task.row.picture.kind!=='animation')continue;
@@ -255,9 +373,11 @@ export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,
       if(next){
         const result=await save(next,saved.revision);
         if(!alive.current)return;
+        acceptedHandoff.current=true;catalogRevision.current=result.revision;
         publish(result,saved);saved=result;
         setRows(next.sequence.explainer.rows);rename(next.sequence.explainer.name);
       }
+      if(sourceOnly)return;
       const tasks=pendingActions(saved.studio.sequence.explainer);
       for(const [n,task] of tasks.entries()){
         signal.throwIfAborted();
@@ -267,7 +387,7 @@ export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,
         progress();
         const result=await runExplainerJob(projectId,saved,task.id,signal,progress);
         if(!alive.current)return;
-        publish(result.library,saved);saved=result.library;
+        catalogRevision.current=result.library.revision;publish(result.library,saved);saved=result.library;
       }
       if(alive.current)close();
     }catch(e){
@@ -286,32 +406,54 @@ export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,
       {!choosing?<button type="button" aria-label={ui('Choose source')} title={ui('Choose source')}
         disabled={frozen} onClick={()=>{begin();choose(true);warn('');}}><ArrowLeft/></button>:<Clapperboard/>}
       <strong>{ui('Explainer')}</strong>
-      <span>{'HyperFrames'} · {fps} fps</span>
+      <span>{authored?ui('Generative Motion · Experimental'):ui('Template Motion')} · {fps} fps</span>
+      {initialHandoff&&<span data-testid="motion-handoff-origin" title={initialHandoff.prompt}>{ui('Production Agent')}</span>}
       <div className="mt-space"/>
+      {!choosing&&review&&<>
+        {graphic&&review.cues.length===1&&review.frames>=4&&
+          (review.cues[0].data||['title','text'].includes(review.cues[0].kind))&&
+          <button type="button" data-testid="ex-compose" disabled={frozen||!validCues(review.cues,review.frames,'agent')}
+            onClick={()=>void compose()}>{ui('Compose layers')}</button>}
+        <button type="button" data-testid="ex-undo" disabled={frozen||!history.current.past.length} onClick={()=>restore('past')}>{ui('Undo')}</button>
+        <button type="button" data-testid="ex-redo" disabled={frozen||!history.current.future.length} onClick={()=>restore('future')}>{ui('Redo')}</button>
+      </>}
+      {!choosing&&canSaveSource&&<button type="button" data-testid="ex-save-source" title={ui('Save editable layers without changing the timeline or rendering.')}
+        disabled={frozen||!name.trim()||!!note||savedExactly&&!historical} onClick={()=>void saveDocument()}>
+        {historical?ui('Save as a copy'):upgrade?ui('Save new revision · SDK {0}',engineManifest.motion.sdk):
+          savedExactly?ui('Source saved · v{0}',source.revision):ui('Save source')}</button>}
       {!choosing&&<input aria-label={ui('Timeline name')} disabled={frozen} value={name} maxLength={180}
         onChange={e=>rename(e.target.value)}/>}
       <button type="button" disabled={frozen} aria-label={ui('Close')} title={ui('Close')} onClick={close}><X/></button>
     </header>
+    {!choosing&&upgrade&&<small role="status">{ui('Source uses SDK {0}. Review the layers before saving with SDK {1}. The original will remain available.',source.sdk,engineManifest.motion.sdk)}</small>}
     {choosing?<div className="ex-start">
+      {!!versions.length&&<SourcePicker versions={versions} disabled={frozen} open={openSource}/>}
       <div className="ex-sources">
-        {sources.filter(([,,n])=>n>0).map(([mode,Icon,n])=><button key={mode} type="button" data-seed={mode}
+        {sources.filter(([,,n])=>n>0).map(([mode,Icon,n])=><button key={mode} type="button" data-seed={mode} disabled={frozen}
           onClick={()=>seed(mode)}><Icon/>{ui(nameOf(mode))}<small>{n}</small></button>)}
       </div>
-      <textarea data-testid="ex-script" aria-label={ui('Script')} placeholder={ui('Paste an article or write one shot per line')}
+      <label htmlFor="ex-script">{ui('Creative brief or script')}</label>
+      <textarea id="ex-script" disabled={frozen} data-testid="ex-script" aria-label={ui('Script')} placeholder={ui('Paste an article or write one shot per line')}
         value={sourceText} aria-invalid={oversized} onChange={e=>{write(e.target.value);warn('');}}/>
       {oversized&&<span role="alert">{ui('Use up to 24,000 characters.')} · {sourceText.trim().length.toLocaleString()}</span>}
       <div className="mt-row">
-        {rows.length>0&&<button type="button" onClick={()=>choose(false)}>{ui('Back to plan')}</button>}
+        {rows.length>0&&<button type="button" disabled={frozen} onClick={()=>choose(false)}>{ui('Back to plan')}</button>}
         <div className="mt-space"/>
-        <button type="button" data-seed="write" disabled={oversized||!sourceText.trim()}
+        <button type="button" title={ui('Generative Motion · Experimental')} data-testid="ex-brief-layers" disabled={frozen||!sourceText.trim()}
+          onClick={()=>void fromBrief()}><Layers/>{ui('Create layers from brief')}</button>
+        <button type="button" data-seed="write" disabled={frozen||oversized||!sourceText.trim()}
           onClick={()=>seed('write')}>{ui('Plan shots')}</button>
-        <button type="button" className="mt-apply" data-testid="direct-article" disabled={oversized||awaitingVoices||!sourceText.trim()}
+        <button type="button" className="mt-apply" data-testid="direct-article" disabled={frozen||oversized||awaitingVoices||!sourceText.trim()}
           onClick={()=>ask('article')}><Sparkles/>{ui('Direct article')}</button>
       </div>
       {error&&<span role="alert">{ui(error)}</span>}
     </div>:row&&<>
       <div className="ex-body">
         <fieldset className="ex-list" disabled={frozen}>
+          {unchangedSource&&row.included&&!!row.cues.length&&<button type="button" data-testid="ex-render-shot"
+            onClick={()=>{begin();open('render');}}><Film/>{ui('Render this shot')}</button>}
+          {authored&&directorBrief&&<details className="ex-brief"><summary>{ui('Original brief')}</summary>
+            <p>{directorBrief.article}</p></details>}
           {rows.map((r,i)=><div className="ex-row" key={r.id} data-current={i===index} data-included={r.included}>
             <button type="button" aria-pressed={r.included} aria-label={ui('Include shot {0}',i+1)}
               title={ui('Include shot {0}',i+1)} onClick={()=>update({...r,included:!r.included},i)}>
@@ -340,7 +482,7 @@ export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,
           notice={warnings.get(row.picture)} editSource={()=>{begin();open('source');}} redirect={()=>ask('shot')}
           update={update} warn={warn} frozen={frozen} up={index>0?()=>move(index-1):undefined}
           down={index<rows.length-1?()=>move(index+1):undefined}
-          remove={()=>focus(rows.filter((_,i)=>i!==index),Math.max(0,index-1))}/>
+          remove={()=>{recordEdit();focus(rows.filter((_,i)=>i!==index),Math.max(0,index-1));}}/>
       </div>
       <footer className="mt-row">
         {host&&<button type="button" title={ui('Agent')} aria-label={ui('Agent')} data-testid="ex-agent"
@@ -354,9 +496,12 @@ export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,
           error||note?<span role="alert">{ui(error||note)}</span>:
             <span data-testid="ex-estimate" title={ui('{0} ready · {1} frames to render',estimate.ready,estimate.frames)}>
               {included.length} / {rows.length} · {ui('{0}s · 0 cr',frameToSeconds(length,fps).toFixed(2))}
+              {!!directorBrief?.targetSeconds&&' · '+ui('Target {0}s',directorBrief.targetSeconds)}
               {!existing&&estimate.count>0&&' · '+ui('{0} to render',estimate.count)}
             </span>}
         <div className="mt-space"/>
+        {!existing&&authored&&choice?.mode==='off'&&<button type="button" data-testid="ex-source"
+          disabled={frozen||!included.length||!name.trim()||!!note} onClick={()=>void start(true)}>{ui('Create timeline without rendering')}</button>}
         {!finished&&<button type="button" data-testid="ex-cancel" disabled={run?.saving} onClick={cancel}>
           {run?<><Pause/>{ui('Pause')}</>:ui('Cancel')}</button>}
         <button type="button" className="mt-apply" data-testid="ex-create" disabled={frozen||!included.length||!name.trim()||!!note}
@@ -374,6 +519,9 @@ export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,
         <button type="button" className="mt-apply" onClick={()=>{confirmSound(false);open('narration');}}><Mic/>{ui('Narration')}</button>
       </div>
     </ExplainerSheet>}
+    {sheet==='render'&&unchangedSource&&<MotionRenderSheet projectId={projectId} source={source} row={row} library={library}
+      close={()=>open(undefined)} flush={currentLibrary} save={next=>{catalogRevision.current=next.revision;savedSource(next);}}
+      publish={(next,previous)=>{catalogRevision.current=next.revision;publish(next,previous);close();}}/>}
     {sheet==='source'&&row.picture.kind==='animation'&&<AnimationSource q={q} frames={row.frames} picture={row.picture}
       close={()=>open(undefined)} apply={(picture,warning)=>{
         const next=new Map(warnings);
@@ -391,7 +539,7 @@ export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,
         record(items=>[asset,...items.filter(a=>a.id!==asset.id)]);
         chooseNarrator(n);setRows(items=>items.map(r=>r.id===next.id?next:r));
       }}/>}
-    {director&&<ExplainerAgent repair={director.kind==='shot'?warnings.get(row.picture):undefined} projectId={projectId} engine={engine} chooseEngine={chooseEngine} input={director}
-      models={voices} close={()=>{if(director.kind==='voice')open('narration');direct(undefined);}} apply={useFilm}/>}
+    {director&&<ExplainerAgent repair={director.kind==='shot'?warnings.get(row.picture):undefined} projectId={projectId} engine={engine} chooseEngine={chooseEngine} model={directorModel} pick={chooseDirectorModel} input={director}
+      priorBrief={director.kind==='article'?directorBrief:undefined} models={voices} close={()=>{if(director.kind==='voice')open('narration');direct(undefined);}} apply={useFilm}/>}
   </dialog>;
 }

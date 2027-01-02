@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { fitModel } from './objectPlacement';
 import { group, box, pipe, oval, combine, mat, put, curve } from './forms.js';
 
 const petrol = 0x145557,
@@ -236,37 +237,27 @@ export function propLibrary(scene) {
     bench,
     ...Object.fromEntries(['box', 'cylinder', 'cone', 'ball'].map((k) => [k, () => simple(k)])),
   };
-  function show(s, dims) {
+  function show(s, dims, model) {
     const p = s.prop;
-    if (!cache.has(p.type)) {
+    // The set owns imported GLBs. Only dispose shapes created in this cache.
+    if (p.type !== 'glb' && !cache.has(p.type)) {
       if (!Object.hasOwn(makers, p.type)) throw Error('No GLB file yet.');
       cache.set(p.type, buildShape(makers[p.type]()));
     }
-    item = cache.get(p.type);
+    item = p.type === 'glb' ? model : cache.get(p.type);
+    if (!item) throw Error('No GLB file yet.');
     if (active !== item) {
       root.clear();
       root.add(item.pivot);
       active = item;
     }
-    if (s.propControl?.size) item.pivot.scale.set(...dims.map((v,i)=>v/Math.max(.0001,item.sz.getComponent(i))));
+    if (p.type === 'glb' || s.propControl?.size) fitModel(item.pivot,item,dims);
     else item.pivot.scale.setScalar(p.height / item.sz.y);
     return item.sz.clone().multiply(item.pivot.scale).toArray();
-  }
-  async function loadProp(bytes, { inspectOnly = false, signal } = {}) {
-    const shape = await parseProp(bytes);
-    if (inspectOnly || signal?.aborted) {
-      const dims = shape.sz.toArray();
-      clearLoaded(shape);
-      return dims;
-    }
-    clearLoaded(cache.get('glb'));
-    cache.set('glb', shape);
-    return shape.sz.toArray();
   }
   return {
     root,
     show,
-    loadProp,
     dispose: () => {
       root.clear();
       for (const model of cache.values()) clearLoaded(model);

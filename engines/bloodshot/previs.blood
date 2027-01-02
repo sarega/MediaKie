@@ -1,0 +1,186 @@
+/// Two MediaKie studies. The same compiled scene owns all --set controls.
+/// Coordinates are right-handed, Y up, in metres. No asset or path arguments.
+namespace bloodshot.mediakie
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x,y,z) }
+priv fn at(x: f32, y: f32, z: f32) -> bloodshot.Transform3D { bloodshot.Transform3D.at(v(x,y,z)) }
+@derive(Copy)
+priv struct Controls {
+    priv scene: i64
+    priv isolated: i64
+    priv paint: bloodshot.V3
+    priv x: f32
+    priv turn: f32
+    priv width: f32
+    priv height: f32
+    priv truck: f32
+    priv fov: f32
+    priv key: f32
+}
+priv fn parameters(mut p: bloodshot.FilmParams) -> Controls fails { bloodshot.Error } {
+    let scene = p.integer(bloodshot.IntParam { name: "scene", initial: 0, min: 0, max: 1, help: "0 electric runabout, 1 reading room" })?
+    let isolated = p.integer(bloodshot.IntParam { name: "isolated", initial: 0, min: 0, max: 1, help: "Export the hero prop at the origin" })?
+    let red = p.float(bloodshot.FloatParam { name: "red", domain: .Look, initial: 0.73, min: 0.0, max: 1.0, help: "Linear red" })?
+    let green = p.float(bloodshot.FloatParam { name: "green", domain: .Look, initial: 0.18, min: 0.0, max: 1.0, help: "Linear green" })?
+    let blue = p.float(bloodshot.FloatParam { name: "blue", domain: .Look, initial: 0.045, min: 0.0, max: 1.0, help: "Linear blue" })?
+    let x = p.float(bloodshot.FloatParam { name: "x", initial: 0.0, min: -1.0, max: 1.0, help: "Subject X in metres" })?
+    let turn = p.float(bloodshot.FloatParam { name: "turn", initial: 22.0, min: -90.0, max: 90.0, help: "Yaw in degrees" })?
+    let width = p.float(bloodshot.FloatParam { name: "width", initial: 1.0, min: 0.7, max: 1.3, help: "Subject width multiplier" })?
+    let height = p.float(bloodshot.FloatParam { name: "height", domain: .Camera, initial: 1.52, min: 0.35, max: 3.2, help: "Eye height in metres" })?
+    let truck = p.float(bloodshot.FloatParam { name: "truck", domain: .Camera, initial: 2.6, min: -4.0, max: 4.0, help: "Lateral camera travel in metres" })?
+    let fov = p.float(bloodshot.FloatParam { name: "fov", domain: .Camera, initial: 32.0, min: 21.0, max: 55.0, help: "Vertical angle in degrees" })?
+    let key = p.float(bloodshot.FloatParam { name: "key", domain: .Look, initial: -2.7, min: -4.0, max: 4.0, help: "Key light X in metres" })?
+    Controls { scene, isolated, paint: v(red.to_f32(),green.to_f32(),blue.to_f32()), x: x.to_f32(),
+        turn: turn.to_f32()*0.01745329252, width: width.to_f32(), height: height.to_f32(),
+        truck: truck.to_f32(), fov: fov.to_f32(), key: key.to_f32() }
+}
+@derive(Copy)
+priv struct Rig {
+    priv controls: Controls
+    priv color: bloodshot.MeshId
+    priv dark: bloodshot.MeshId
+    priv detail: bloodshot.MeshId
+    priv bright: bloodshot.MeshId
+    priv floor: bloodshot.MeshId
+    priv set: bloodshot.MeshId
+    priv wall: bloodshot.MeshId
+    priv card: bloodshot.MeshId
+}
+priv fn car(mut g: bloodshot.Geometry3D,c: Controls) -> Rig {
+    let color = bloodshot.Mesh3D {}
+    let rubber = bloodshot.Mesh3D {}
+    let glass = bloodshot.Mesh3D {}
+    let trim = bloodshot.Mesh3D {}
+    let road = bloodshot.Mesh3D {}
+    let skyline = bloodshot.Mesh3D {}
+    let disc = bloodshot.Mesh3D.cylinder(1.0,1.0,40,true)
+    color.push_beveled_box(v(3.49,0.69,1.6),0.21,4,at(0.0,0.60,0.0))
+    glass.push_beveled_box(v(2.22,0.82,1.43),0.29,5,at(-0.18,1.07,0.0))
+    color.push_beveled_box(v(1.93,0.105,1.28),0.047,3,at(-0.18,1.48,0.0))
+    rubber.push_beveled_box(v(3.28,0.15,1.6),0.071,3,at(0.0,0.29,0.0))
+    glass.push_beveled_box(v(0.075,0.25,1.27),0.025,2,at(1.736,0.695,0.0))
+    for i in 0..2 {
+        let side = 2.0*i.to_f32()-1.0
+        color.push_beveled_box(v(0.076,0.56,0.05),0.012,2,at(-0.18,1.18,side*0.72))
+        trim.push_beveled_box(v(0.22,0.044,0.043),0.016,2,at(-0.012,0.82,side*0.803))
+        trim.push_beveled_box(v(0.076,0.11,0.31),0.032,3,at(1.77,0.713,side*0.44))
+        trim.push_beveled_box(v(0.071,0.26,0.13),0.026,2,at(-1.712,0.68,side*0.545))
+        for j in 0..2 {
+            let axle = 2.21*j.to_f32()-1.12
+            rubber.push_mesh(disc,at(axle,0.331,side*0.771).pitch(1.57079633).scaled(0.33,0.245,0.33))
+            trim.push_mesh(disc,at(axle,0.331,side*0.896).pitch(1.57079633).scaled(0.208,0.021,0.208))
+            glass.push_mesh(disc,at(axle,0.331,side*0.912).pitch(1.57079633).scaled(0.115,0.014,0.115))
+            color.push_mesh(disc,at(axle,0.331,side*0.923).pitch(1.57079633).scaled(0.063,0.016,0.063))
+        }
+    }
+    for i in 0..18 {
+        let n = i.to_f32()
+        road.push_beveled_box(v(1.12,0.01,0.059),0.003,2,at(n*1.85-15.0,0.002,1.78))
+        road.push_beveled_box(v(0.92,0.132,0.32),0.019,2,at(n*1.04-8.5,0.068,-2.32))
+        let h = 1.2+0.41*(i%4).to_f32()
+        skyline.push_beveled_box(v(0.72,h,0.63),0.055,2,at(n*1.23-9.6,h*0.5,-4.4))
+    }
+    Rig { controls:c, color:g.add(move color), dark:g.add(move rubber), detail:g.add(move glass), bright:g.add(move trim),
+        floor:g.add(bloodshot.Mesh3D.slab(v(36.0,0.12,27.0),0.03)), set:g.add(move road),
+        wall:g.add(move skyline), card:g.add(bloodshot.Mesh3D.panel()) }
+}
+priv fn room(mut g: bloodshot.Geometry3D,c: Controls) -> Rig {
+    let velvet = bloodshot.Mesh3D {}
+    let wood = bloodshot.Mesh3D {}
+    let inset = bloodshot.Mesh3D {}
+    let metal = bloodshot.Mesh3D {}
+    let set = bloodshot.Mesh3D {}
+    let wall = bloodshot.Mesh3D {}
+    let post = bloodshot.Mesh3D.cylinder(1.0,1.0,32,true)
+    velvet.push_beveled_box(v(1.57,0.32,0.83),0.13,5,at(0.0,0.43,0.0))
+    velvet.push_beveled_box(v(1.6,0.82,0.24),0.11,5,at(0.0,0.79,-0.38).pitch(-0.125))
+    inset.push_beveled_box(v(0.41,0.4,0.147),0.065,4,at(0.38,0.795,-0.14).pitch(-0.19))
+    wood.push_beveled_box(v(1.66,0.113,0.85),0.041,3,at(0.0,0.26,0.0))
+    for i in 0..2 {
+        let side = i.to_f32()*2.0-1.0
+        velvet.push_beveled_box(v(0.21,0.52,0.94),0.081,4,at(0.86*side,0.499,-0.046))
+        for j in 0..2 {
+            let z = j.to_f32()*0.66-0.34
+            wood.push_mesh(post,at(side*0.742,0.146,z).scaled(0.044,0.26,0.044))
+            metal.push_mesh(post,at(side*0.742,0.039,z).scaled(0.046,0.072,0.046))
+        }
+    }
+    wall.push_beveled_box(v(11.0,6.0,0.15),0.02,2,at(0.0,2.99,-2.4))
+    wall.push_beveled_box(v(0.15,6.0,10.0),0.02,2,at(-3.46,2.99,2.0))
+    for i in 0..15 {
+        set.push_beveled_box(v(0.075,3.9,0.07),0.012,2,at(-3.19+i.to_f32()*0.163,1.95,-2.29))
+    }
+    set.push_beveled_box(v(1.65,1.21,0.069),0.021,2,at(0.45,1.97,-2.25))
+    wall.push_beveled_box(v(1.55,1.11,0.069),0.021,2,at(0.45,1.97,-2.205))
+    set.push_mesh(post,at(0.46,2.02,-2.16).pitch(1.57079633).scaled(0.34,0.041,0.34))
+    set.push_mesh(post,at(-1.446,0.82,-0.254).scaled(0.027,1.64,0.027))
+    set.push_mesh(post,at(-1.446,0.04,-0.254).scaled(0.26,0.07,0.26))
+    wall.push_mesh(post,at(-1.446,1.65,-0.254).scaled(0.33,0.376,0.33))
+    set.push_mesh(post,at(1.38,0.35,0.17).scaled(0.303,0.702,0.303))
+    wall.push_mesh(post,at(1.38,0.71,0.17).scaled(0.39,0.04,0.39))
+    Rig { controls:c, color:g.add(move velvet), dark:g.add(move wood), detail:g.add(move inset), bright:g.add(move metal),
+        floor:g.add(bloodshot.Mesh3D.slab(v(16.0,0.12,16.0),0.01)), set:g.add(move set),
+        wall:g.add(move wall), card:g.add(bloodshot.Mesh3D.panel()) }
+}
+priv fn lens(c: Controls,t: f32) -> bloodshot.Camera3D {
+    let back = if c.scene == 0 { 5.92f32 } else { 4.64f32 }
+    let eye = v((t*0.5-0.5)*c.truck,c.height,back-0.26*t)
+    let target = v(0.0,0.77,0.0)
+    bloodshot.Camera3D { eye, target, focus_distance:eye.distance(target), fov_y_deg:c.fov }
+}
+priv fn expose(r: Rig, mut s: bloodshot.Scene3D,t: f32,shutter: f32) {
+    let c = r.controls
+    s.begin_shutter(lens(c,t),lens(c,t+shutter),bloodshot.Trace3D {
+        spp: 8u32, bounces: 3u32, sample_key: .Some(937u64), denoise_passes: 2u32,
+        coverage_filter: 0.63, exposure: 1.18, environment: v(0.16,0.19,0.25), zenith: v(0.18,0.31,0.49)
+    })
+    let pose = if c.isolated == 1 { at(0.0,0.0,0.0) } else { at(c.x,0.0,0.0).yaw(c.turn) }
+    let body = pose.scaled(c.width,1.0,1.0)
+    let coat = if c.scene == 0 { 0.56f32 } else { 0.0f32 }
+    s.instance(r.color,body,bloodshot.Material3D { albedo:c.paint, roughness:0.455, clearcoat:coat, coat_roughness:0.17 })
+    s.instance(r.dark,body,bloodshot.Material3D { albedo:v(0.018,0.014,0.013), roughness:0.67 })
+    s.instance(r.detail,body,bloodshot.Material3D { albedo:v(0.015,0.065,0.09), roughness:0.18, metallic:0.43 })
+    s.instance(r.bright,body,bloodshot.Material3D { albedo:v(0.94,0.689,0.409), roughness:0.28, metallic:0.68 })
+    if c.isolated == 0 {
+        let room = c.scene == 1
+        let tint = if room { v(0.42,0.231,0.127) } else { v(0.058,0.071,0.094) }
+        let backdrop = if room { v(0.831,0.737,0.571) } else { v(0.059,0.181,0.214) }
+        s.instance(r.floor,at(0.0,-0.0601,0.0),bloodshot.Material3D { albedo:tint, roughness:0.48 })
+        s.instance(r.wall,at(0.0,0.0,0.0),bloodshot.Material3D { albedo:backdrop, roughness:0.645 })
+        s.instance(r.set,at(0.0,0.0,0.0),bloodshot.Material3D { albedo:v(0.716,0.421,0.185), roughness:0.45 })
+        let target = v(0.0,0.57,0.0)
+        s.area_light(r.card,v(c.key,3.51,2.47),target,v(0.0,1.0,0.0),3.43,2.35,v(84.0,72.0,57.0))
+        s.area_light(r.card,v(2.73,2.74,-1.57),target,v(0.0,1.0,0.0),1.2,2.6,v(48.0,60.0,72.0))
+    }
+}
+impl bloodshot.Painter for Rig {
+    fn draw(r: Rig,sample: bloodshot.Sample,mut stage: bloodshot.Stage,mut view: ui.View<bloodshot.PreviewMsg>) {
+        view.stack("study",ui.Box {w:ui.Sizing.Fill,h:ui.Sizing.Fill}) { mut _cell =>
+            expose(r,mut stage.scene3d,bloodshot.secs(sample.t_ns),stage.shutter_s)
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { log_contrast: 1.093, vignette: 0.15 })
+        }
+    }
+}
+priv fn film(c: Controls) -> bloodshot.Scene<Rig> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let r = if c.scene == 0 { car(mut g,c) } else { room(mut g,c) }
+    let clock = bloodshot.Seq.new()
+    let _ = clock.beat("Approach")
+    clock.seek(bloodshot.ms(2000))
+    bloodshot.Scene<Rig> {
+        title:"Studio studies", duration_ns:bloodshot.ms(2000), rig:move r, geometry:move g,
+        spec:bloodshot.CanvasSpec { fps:bloodshot.Fps(24u32), deep:true, ..bloodshot.CanvasSpec.hd1080p60() }
+        tl:clock.compile_timeline()?, audio:[]
+    }
+}
+priv fn controls(mut p: bloodshot.FilmParams) -> Result<Controls,bloodshot.Error> {
+    try { .Ok(parameters(mut p)?) } catch { e => .Err(e) }
+}
+priv fn build(c: Controls) -> Result<bloodshot.Scene<Rig>,bloodshot.Error> {
+    try { .Ok(film(c)?) } catch { e => .Err(e) }
+}
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        bloodshot.run_parametric_cli(std.os.args(),controls,build)
+    }
+}

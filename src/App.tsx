@@ -1,3 +1,4 @@
+import {checkUpdates,useUpdates} from './models/updateStore';
 import {isPerformanceSource,performanceDraftError,performanceImageKey,performanceVideoKey,
   performanceImageMB,performanceVideoMB,performanceImageTypes} from './models/performanceVideo';
 import {ThemeButton} from './ui/ThemeButton';
@@ -48,6 +49,14 @@ import { isStaleGeneration, jsonRequest, pollGeneration } from './generation/cli
 import {LibraryGallery} from './components/LibraryGallery';
 import {ProductionLibrary} from './components/ProductionLibrary';
 import {AgentButton,AgentContext,useAgentHost,type Actions} from './components/agent/agentBridge';
+import {prepareProductionSoundHandoff,type ProductionSoundDraft} from './models/productionSoundHandoff';
+import {prepareMotionHandoff,type MotionHandoffDraft} from './models/productionMotionHandoff';
+import {prepareBloodshotDraft,prepareStudy} from './models/productionBloodshot';
+import {CinemaReview,verifySceneReference} from './components/bloodshot/CinemaReference';
+import type {ProductionHandoff} from './models/productionToolDispatch';
+import ProductionBloodshotDialog from './components/bloodshot/ProductionBloodshotDialog';
+import {notifyLibraryChanged} from './lib/libraryEvents';
+import {prepareProductionHandoff,productionHandoffError,type ProductionMediaProposal} from './models/productionToolDispatch';
 import {destinations,type Destination} from './models/agentActions';
 import {ProductionStudio} from './components/ProductionStudio';
 import {RevealInFinder} from './components/RevealInFinder';
@@ -72,6 +81,7 @@ import {
   Box,
   Aperture,
   Clapperboard,
+  Bell,
   Download,
   Edit3,
   Film,
@@ -248,7 +258,7 @@ export default function App() {
   const [shortcutArea,setShortcutArea]=useState<'editor'|'camera'|'agent'>('editor');
   const [help,setHelp] = useState<HelpRequest|null>(null);
   const openHelp=(topic:HelpTopic='manual')=>{setSidebarOverlayOpen(false);setHelp({topic});};
-  const [settingsPage,openSettings] = useState<'general'|'shortcuts'|null>(null);
+  const [settingsPage,openSettings] = useState<'general'|'shortcuts'|'models'|null>(null);
   const [showMobileQr, setShowMobileQr] = useState(false);
   useEffect(() => {
     if ((window as any).__MEDIAKIE_OPEN_QR__) {
@@ -259,18 +269,24 @@ export default function App() {
     window.addEventListener('mediakie:open-qr', onOpenQr);
     return () => window.removeEventListener('mediakie:open-qr', onOpenQr);
   }, []);
-  const [catalogPending,setCatalogPending]=useState<number|null>(null);
+  const {count:catalogPending}=useUpdates();
   useEffect(()=>{
-    let active=true;
-    const check=()=>{void jsonRequest('/api/providers/kie/catalog-updates').then(data=>{
-      if(active&&Array.isArray(data?.models)&&Array.isArray(data?.supportedIds)){
-        const mapped=new Set(data.supportedIds);
-        setCatalogPending(data.models.filter((m:any)=>!mapped.has(m.id)).length);
-      }
-    }).catch(()=>{});};
-    check();const interval=window.setInterval(check,10*60*1000);
-    window.addEventListener('studio-providers-changed',check);
-    return()=>{active=false;clearInterval(interval);window.removeEventListener('studio-providers-changed',check);};
+    const interval=600000;
+    let last=0;
+    const check=()=>{last=Date.now();void checkUpdates();};
+    check();
+    const resume=()=>{if(!document.hidden&&Date.now()-last>=interval)check();};
+    const timer=window.setInterval(()=>{if(!document.hidden)check();},interval);
+    const changed=()=>{last=Date.now();void checkUpdates(true);};
+    window.addEventListener('studio-providers-changed',changed);
+    window.addEventListener('online',changed);
+    document.addEventListener('visibilitychange',resume);
+    return ()=>{
+      clearInterval(timer);
+      window.removeEventListener('studio-providers-changed',changed);
+      window.removeEventListener('online',changed);
+      document.removeEventListener('visibilitychange',resume);
+    };
   },[]);
   const [autoplayVideos, setAutoplayVideos] = useState(() => localStorage.getItem('kie_autoplay_videos') === 'true');
   const [theme, setTheme] = useState<AppTheme>(() => localStorage.getItem('kie_theme') === 'light' ? 'light' : 'dark');
@@ -1542,6 +1558,21 @@ export default function App() {
   // Hidden panels stay mounted to preserve work. Only the visible panel is
   // connected to the AgentContext and can offer actions or receive commands.
   const [agentTarget,setAgentTarget]=useState<Destination>();
+  const [productionSoundDraft,setProductionSoundDraft]=useState<ProductionSoundDraft>();
+  const [productionMotionDraft,setProductionMotionDraft]=useState<MotionHandoffDraft>();
+  const openCinema=(id:string,draft:ProductionHandoff)=>{
+    if(currentProjectIdRef.current!==id||draft.area!=='video')throw Error('Project changed. Review the source again.');
+    if(runningWorkspace(workspacePage('video')))throw Error('Finish the current generation before opening a production draft.');
+    resetCreation('video');activateSection('video');
+    setPage(workspacePage('video'));lastSubmissionRef.current=null;
+    updateCreation('video',current=>({...current,model:draft.model,workflow:draft.workflow,remix:draft.remix}));
+  };
+  const [productionBloodshot,setProductionBloodshot]=useState<{proposal:ProductionMediaProposal;projectId:string;jobId:string}>();
+  useEffect(()=>{
+    setProductionSoundDraft(old=>old?.projectId===currentProjectId?old:undefined);
+    setProductionMotionDraft(old=>old?.projectId===currentProjectId?old:undefined);
+    setProductionBloodshot(old=>old?.projectId===currentProjectId?old:undefined);
+  },[currentProjectId]);
   const actions:Actions={
     settings:()=>openSettings('general'),
     shortcuts:()=>{setShortcutArea('agent');openSettings('shortcuts');},
@@ -1559,11 +1590,70 @@ export default function App() {
       navigateWorkspace(workshop?'Workshop':studio?'Studio':editor?'Video Editor':target as WorkspacePage);
     };
   }
-  const menuBlocked=!!(help||settingsPage||projectDialog||frameGrabber||transferImage||agentTarget||inspected);
+  const menuBlocked=!!(help||settingsPage||projectDialog||frameGrabber||transferImage||agentTarget||inspected||productionBloodshot||productionSoundDraft||productionMotionDraft);
+  async function handoffProduction(proposal:ProductionMediaProposal,stillCurrent:()=>boolean,jobId:string):Promise<string|undefined>{
+    const id=currentProjectId;
+    if(!id||proposal.projectId!==id||loadedProjectId!==id||!historyLoaded||!stillCurrent())
+      return ui('The project changed. Review the production proposal again.');
+    if(isCreateTaskPending)return ui('Finish the current generation before opening a production draft.');
+    try{
+      // Only read the existing library and Model Manager APIs for the current
+      // project. The model's proposal never supplies a route, path or URL.
+      const signal=AbortSignal.timeout(5000);
+      const get=async(route:string)=>{
+        const response=await fetch(route,{signal,cache:'no-store',headers:{'X-MediaKie-Workshop':'1'}});
+        if(!response.ok)throw Error('Could not open the production draft. Check the project and model settings.');
+        return response.json();
+      };
+      const base='/api/projects/'+encodeURIComponent(id);
+      const [library,job]=await Promise.all([get(base+'/production'),get(base+'/workshop-agent/jobs/'+encodeURIComponent(jobId))]);
+      if(job?.state!=='done'||!job.production||JSON.stringify(job.reply?.productionProposal)!==JSON.stringify(proposal))
+        return ui('Review the production proposal again.');
+      if(!stillCurrent()||currentProjectIdRef.current!==id)return ui('The project changed. Review the production proposal again.');
+      if(proposal.mediaKind==='sound'||proposal.mediaKind==='motion'){
+        if(proposal.mediaKind==='sound')setProductionSoundDraft(prepareProductionSoundHandoff(proposal,id,library));
+        else{
+          const draft=prepareMotionHandoff(proposal,id,library);
+          const {authorRows}=await import('./models/motionComposition');
+          const rows=await authorRows(draft.rows,library.studio?.sequence.fps??24);
+          if(!stillCurrent()||currentProjectIdRef.current!==id)return ui('The project changed. Review the production proposal again.');
+          setProductionMotionDraft({...draft,rows,receipt:{jobId,proposal}});
+        }
+        setAgentTarget(undefined);navigateWorkspace('Video Editor');return;
+      }
+      if(proposal.mediaKind==='3d'){
+        const study=prepareStudy(proposal,id,library);
+        if(!study&&!prepareBloodshotDraft(proposal,id,library))return ui('Review the production proposal again.');
+        const status=await get(base+'/production/bloodshot/status');
+        if(!stillCurrent()||currentProjectIdRef.current!==id)return ui('The project changed. Review the production proposal again.');
+        if(status?.available!==true||study&&!status.studies)return ui('Bloodshot runtime is not available on this computer.');
+        setProductionBloodshot({proposal,projectId:id,jobId});return;
+      }
+      const manager=await get('/api/model-manager');
+      if(!stillCurrent()||currentProjectIdRef.current!==id)return ui('The project changed. Review the production proposal again.');
+      if(!Array.isArray(manager?.disabledIds)||manager.disabledIds.some((v:unknown)=>typeof v!=='string'))
+        return ui('Could not open the production draft. Check the project and model settings.');
+      const area=proposal.mediaKind==='voice'?'audio':proposal.mediaKind;
+      const preferred=creationSections.includes(area as StudioSection)?resolveModel(creations[area as StudioSection].model)?.logicalId:undefined;
+      const draft=prepareProductionHandoff(proposal,id,library,enabledModels(manager.disabledIds),preferred);
+      if(draft.area==='video'&&draft.remix.settings.reference_video_urls?.length){
+        const clip=library.assets.find(a=>a.id===proposal.assetIds[0]);
+        await verifySceneReference(id,library.revision,clip,'reference');
+        if(!stillCurrent()||currentProjectIdRef.current!==id)return ui('The project changed. Review the production proposal again.');
+      }
+      if(runningWorkspace(workspacePage(draft.area)))return ui('Finish the current generation before opening a production draft.');
+      if(!stillCurrent())return ui('The project changed. Review the production proposal again.');
+      // Explicit Review in Create click: replace only the editable composer
+      // draft, not a saved asset or timeline, and do not change model prefs.
+      resetCreation(draft.area);activateSection(draft.area);
+      setPage(workspacePage(draft.area));lastSubmissionRef.current=null;
+      updateCreation(draft.area,current=>({...current,model:draft.model,workflow:draft.workflow,remix:draft.remix}));
+    }catch(e){return ui(productionHandoffError(e));}
+  }
   const agent=useAgentHost({
-    area:page,projectId:currentProjectId||'',projectName:currentProject?.name||'',actions,
+    area:page,projectId:currentProjectId||'',projectName:currentProject?.name||'',actions,productionHandoff:handoffProduction,
     blocked:menuBlocked,
-    revision:[loadedProjectId,historyLoaded],
+    revision:[loadedProjectId,historyLoaded,isCreateTaskPending],
   });
 
   const newProject=()=>setProjectDialog({mode:'create',name:`Project ${projects.length+1}`});
@@ -1625,9 +1715,10 @@ export default function App() {
     <EditorMenuContext.Provider value={publishEditor}>
     <NavigationOverlayContext.Provider value={showDesktopSidebar&&isFocusWorkspace}>
     <AgentContext.Provider value={agent.host}>
+    <CinemaReview.Provider value={{models:availableModels,open:openCinema}}>
     {agent.error}
     <div data-testid="app-shell" data-native-menu={nativeMenu} data-mobile-layout={phoneLayout?'true':'false'} className={'flex bg-neutral-950 text-neutral-100 font-sans overflow-hidden '+(phoneLayout?'mobile-app flex-col':'h-screen')}>
-      {phoneLayout&&<MobileNavigation onHelp={()=>openHelp()} themeButton={themeButton} page={page} projectName={currentProject?.name||ui('Creative workspace')} version={appVersion} credits={creditError?'—':String(credits??(isLoadingCredits?'…':'—'))} activeJobs={activeJobCount} onNavigate={navigateWorkspace} onSettings={()=>openSettings('general')} onActivity={()=>openPane('right')} onRefreshCredits={fetchCredits}/>}
+      {phoneLayout&&<MobileNavigation onHelp={()=>openHelp()} themeButton={themeButton} page={page} projectName={currentProject?.name||ui('Creative workspace')} version={appVersion} credits={creditError?'—':String(credits??(isLoadingCredits?'…':'—'))} activeJobs={activeJobCount} onNavigate={navigateWorkspace} onSettings={()=>openSettings('general')} updates={catalogPending} onUpdates={()=>openSettings('models')} onActivity={()=>openPane('right')} onRefreshCredits={fetchCredits}/>}
       {!phoneLayout && isFocusWorkspace && sidebarOverlayOpen && (
         <button
           type="button"
@@ -1656,10 +1747,18 @@ export default function App() {
                   const running = runningWorkspace(item);
                   const open = visited.has(item as WorkspacePage) && page!==item;
                   const status = running ? ui('Generating') : open ? ui('Workspace open') : '';
-                  const pending = item==='Settings' && catalogPending && catalogPending>0 ? catalogPending : 0;
-                  const hint = pending ? pending+' '+ui('Kie endpoints not integrated') : status;
+                  const hint = status;
                   return (
-                    <button key={item} type="button" data-workspace-page={item}
+                    <React.Fragment key={item}>
+                    {item==='Settings'&&<button type="button" data-testid="open-updates"
+                      aria-label={ui('Updates')+(catalogPending?' · '+catalogPending+' '+ui('Updates to review'):'')}
+                      data-tip={ui('Model & engine updates')+(catalogPending?' · '+catalogPending:'')}
+                      onClick={()=>{setSidebarOverlayOpen(false);openSettings('models');}}>
+                      <Bell className="studio-nav-icon" aria-hidden="true"/>
+                      <span className={isRailSidebar?'sr-only':'truncate'}>{ui('Updates')}</span>
+                      {!!catalogPending&&<span aria-hidden="true" className="studio-pending">{catalogPending}</span>}
+                    </button>}
+                    <button type="button" data-workspace-page={item}
                       aria-current={page===item ? 'page' : undefined} aria-description={hint || undefined}
                       data-tip={hint ? ui(item)+' · '+hint : isRailSidebar ? ui(item) : undefined}
                       onClick={()=>{
@@ -1674,8 +1773,8 @@ export default function App() {
                       <Icon className="studio-nav-icon" aria-hidden="true"/>
                       <span className={isRailSidebar ? 'sr-only' : 'truncate'}>{ui(item)}</span>
                       {running && <i className="studio-running" aria-hidden="true"/>}
-                      {!!pending && <span aria-hidden="true" className="studio-pending">{pending}</span>}
                     </button>
+                    </React.Fragment>
                   );
                 })}
               </div>
@@ -1770,7 +1869,7 @@ export default function App() {
           </div>
         )}
         {visited.has('Image Editor') && currentProjectId&&loadedProjectId===currentProjectId && <WorkspacePanel key={currentProjectId+':'+imageEditorRevision} name="Image Editor" active={page==='Image Editor'}><ImageEditor preserveDraft projectId={currentProjectId} logs={logs} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,undefined,undefined,'Image Editor')} isSubmitting={isCreateTaskPending} initialSource={editImage}/></WorkspacePanel>}
-        {(visited.has('Video Editor')||visited.has('Studio')||visited.has('Workshop')) && currentProjectId&&loadedProjectId===currentProjectId&&historyLoaded && <WorkspacePanel key={'production:'+currentProjectId} name="Production" active={page==='Studio'||page==='Video Editor'||page==='Workshop'}><ProductionStudio onImageTo3D={url=>setTransferImage({url,role:'3d'})} agentTarget={agentTarget} consumeAgentTarget={()=>setAgentTarget(undefined)} sketchInput={sketchInput?.projectId===currentProjectId?sketchInput.ids:undefined} clearSketchInput={()=>setSketchInput(undefined)} workshopPage={page==='Workshop'} onWorkspace={navigateWorkspace} onOpenShortcuts={(area='editor')=>{setShortcutArea(area);openSettings('shortcuts');}} active={page==='Studio'||page==='Video Editor'||page==='Workshop'} projectId={currentProjectId} logs={logs} onHistoryChanged={syncServerHistory} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,undefined,undefined,page==='Video Editor'?'Video Editor':'Studio')} editOnly={page==='Video Editor'} appBar={!phoneLayout?{projects,currentProjectId,onSelectProject:setCurrentProjectId,nativeMenu,onNewProject:newProject,onToggleSidebar:toggleSidebar,themeButton,credits,isLoadingCredits,creditError,onRefreshCredits:fetchCredits,activeJobCount,hasGeneratingLogs,onOpenActivity:()=>openPane('right'),onOpenSettings:()=>openSettings('general')}:undefined}/></WorkspacePanel>}
+        {(visited.has('Video Editor')||visited.has('Studio')||visited.has('Workshop')) && currentProjectId&&loadedProjectId===currentProjectId&&historyLoaded && <WorkspacePanel key={'production:'+currentProjectId} name="Production" active={page==='Studio'||page==='Video Editor'||page==='Workshop'}><ProductionStudio soundDraft={productionSoundDraft?.projectId===currentProjectId?productionSoundDraft:undefined} consumeSoundDraft={()=>setProductionSoundDraft(old=>old?.id===productionSoundDraft?.id?undefined:old)} motionHandoff={productionMotionDraft?.projectId===currentProjectId?productionMotionDraft:undefined} consumeMotionHandoff={()=>setProductionMotionDraft(old=>old?.proposalId===productionMotionDraft?.proposalId?undefined:old)} onImageTo3D={url=>setTransferImage({url,role:'3d'})} agentTarget={agentTarget} consumeAgentTarget={()=>setAgentTarget(undefined)} sketchInput={sketchInput?.projectId===currentProjectId?sketchInput.ids:undefined} clearSketchInput={()=>setSketchInput(undefined)} workshopPage={page==='Workshop'} onWorkspace={navigateWorkspace} onOpenShortcuts={(area='editor')=>{setShortcutArea(area);openSettings('shortcuts');}} active={page==='Studio'||page==='Video Editor'||page==='Workshop'} projectId={currentProjectId} logs={logs} onHistoryChanged={syncServerHistory} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,undefined,undefined,page==='Video Editor'?'Video Editor':'Studio')} editOnly={page==='Video Editor'} appBar={!phoneLayout?{projects,currentProjectId,onSelectProject:setCurrentProjectId,nativeMenu,onNewProject:newProject,onToggleSidebar:toggleSidebar,updateButton:isFocusWorkspace&&!showDesktopSidebar?<button type="button" data-testid="open-updates" className="relative inline-flex h-8 min-w-8 shrink-0 items-center justify-center rounded-lg" onClick={()=>openSettings('models')} aria-label={ui('Updates')+' · '+catalogPending} data-tip={ui('Model & engine updates')+' · '+catalogPending}><Bell size={16}/>{!!catalogPending&&<span aria-hidden="true" className="studio-pending absolute -right-1 -top-1">{catalogPending}</span>}</button>:undefined,themeButton,credits,isLoadingCredits,creditError,onRefreshCredits:fetchCredits,activeJobCount,hasGeneratingLogs,onOpenActivity:()=>openPane('right'),onOpenSettings:()=>openSettings('general')}:undefined}/></WorkspacePanel>}
         {visited.has('Layers') && currentProjectId&&loadedProjectId===currentProjectId && <WorkspacePanel key={'layers:'+currentProjectId} name="Layers" active={page==='Layers'}><LayerEditor preserveDraft projectId={currentProjectId} logs={logs} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,undefined,undefined,'Layers')} isSubmitting={isCreateTaskPending}/></WorkspacePanel>}
         {['Image Editor','Video Editor','Layers','Studio','Workshop'].includes(page)&&(!currentProjectId||loadedProjectId!==currentProjectId||((page==='Studio'||page==='Video Editor'||page==='Workshop')&&!historyLoaded))&&<p className="p-5">{currentProjectId?ui('Loading project…'):ui('Open a project to use this editor.')}</p>}
         {['Home','Library','Projects'].includes(page) && <div data-testid="collection-page" data-collection={page} className="studio-scroll overflow-y-auto overflow-x-hidden min-h-0 flex-1 p-4 sm:p-6">
@@ -2044,6 +2143,7 @@ export default function App() {
       </div>}
       {showMobileQr && <MobileAccessModal onClose={() => setShowMobileQr(false)} />}
       <LanApprovalToast />
+      {productionBloodshot&&productionBloodshot.projectId===currentProjectId&&<ProductionBloodshotDialog {...productionBloodshot} onClose={()=>setProductionBloodshot(undefined)} onSaved={()=>{notifyLibraryChanged(productionBloodshot.projectId);setMediaRevision(v=>v+1);}}/>}
       {help&&<ManualDialog request={help} onClose={()=>setHelp(null)}
         onImported={async()=>{await refreshProjects();}}
         onProjects={()=>{setHelp(null);navigateWorkspace('Projects');}}/>}
@@ -2073,6 +2173,7 @@ export default function App() {
         setTransferImage(null); setInspected(null); setRightPaneOpen(false);
       }}/>}
     </div>
+    </CinemaReview.Provider>
     </AgentContext.Provider>
     </NavigationOverlayContext.Provider>
     </EditorMenuContext.Provider>

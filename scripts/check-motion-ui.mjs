@@ -69,11 +69,32 @@ export async function checkMotionWebKit(host,dir){
   const workshop={version:1,activeId:orbit.id,scenes:[orbit]};
   const promptAssets=[{id:'thai',active:'v1',role:'Source',revisions:[{id:'v1',text:'ม้วนฟิล์มซ้าย'}]}];
   await json(project+'/studio',{revision,studio:{...studio,workshop,promptAssets}},'PUT');
-  const result=exec(probe,['scripts/desktop/check-motion.js'],{timeout:145000});
-  result.child.stdin.end(host+'/#workspace=Video%20Editor');
-  const {stdout}=await result.catch(e=>{throw Error([e.stdout||e.message,e.stderr?.slice(-600)].join('\n'));});
-  assert.match(stdout,/^PASS/);
-  console.log(stdout.trim());
+  const source=process.argv.includes('--source');
+  const run=async()=>{
+    const result=exec(probe,[source?'scripts/desktop/check-motion-source.js':'scripts/desktop/check-motion.js'],{timeout:145000});
+    result.child.stdin.end(host+'/#workspace=Video%20Editor');
+    const {stdout}=await result.catch(e=>{throw Error([e.stdout||e.message,e.stderr?.slice(-900)].join('\n'));});
+    assert.match(stdout,/^PASS/);
+    console.log(stdout.trim());
+  };
+  await run();
+  if(source){
+    await run();
+    const lib=await json(project+'/production');
+    const asset=lib.assets.find(a=>a.id===lib.studio.sequence.overlays[0].assetId);
+    const file=join(dir,'h1.mov');
+    await writeFile(file,Buffer.from(await (await fetch(host+asset.url)).arrayBuffer()));
+    const stream=JSON.parse(execFileSync('ffprobe',['-v','error','-show_streams','-of','json',file])).streams[0];
+    assert.equal(stream.nb_frames,'30');assert.equal(stream.avg_frame_rate,'30000/1001');
+    assert.equal(stream.width,1280);assert.equal(stream.height,720);
+    assert.equal(stream.codec_name,'prores');assert.match(stream.pix_fmt,/^yuva444/);
+    const sample=n=>ff('-i',file,'-vf','select=eq(n\\,'+n+'),scale=320:180,format=rgba','-frames:v','1','-f','rawvideo','-');
+    const mid=sample(14);
+    assert.deepEqual(mid,sample(14));
+    assert.notDeepEqual(mid,sample(26));
+    assert.ok(mid.some((b,i)=>i%4===3&&b>100)&&mid.some((b,i)=>i%4===3&&!b));
+    console.log('PASS 1280x720, 30 frames at 30000/1001, decoded alpha MOV, distinct intro/outro pixels.');
+  }
 }
 
 async function checkAborts({project,dir,read}){

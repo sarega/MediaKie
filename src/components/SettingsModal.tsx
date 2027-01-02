@@ -353,7 +353,7 @@ function SettingsDialog({initialTab='general',shortcutArea,autoplayVideos,theme,
             </>)}
           </div>}
           {visited.has('storage')&&<div hidden={tab!=='storage'} id="settings-storage" className="settings-pane studio-scroll"><StorageSettingsPanel/></div>}
-          {visited.has('models')&&<div hidden={tab!=='models'} id="settings-models" className="settings-pane studio-scroll"><ModelManager/></div>}
+          {visited.has('models')&&<div hidden={tab!=='models'} id="settings-models" className="settings-pane studio-scroll"><ModelManager initialUpdates={initialTab==='models'}/></div>}
           {visited.has('shortcuts')&&<div hidden={tab!=='shortcuts'} id="settings-shortcuts" className="settings-pane studio-scroll">
             <ShortcutSettings initial={shortcutArea} value={keys} onChange={setDraft}/>
           </div>}

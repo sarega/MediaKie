@@ -78,14 +78,19 @@ async function browser(host, callback, desktopCookie) {
     const pending = new Map();
     let id = 0;
     const issues = [], requests = [];
+    socket.onclose = () => {
+      for (const done of pending.values())
+        done({error:{message:'Test browser disconnected (' + (chrome.signalCode || chrome.exitCode || 'closed') + ')'}});
+    };
     socket.onmessage = (e) => {
       const msg = JSON.parse(e.data);
+      if (msg.method === 'Inspector.targetCrashed') issues.push('Test browser renderer crashed');
       if (msg.method === 'Network.requestWillBeSent') {
         const {method,url} = msg.params.request;
         if (/^https?:/.test(url)) requests.push({method,url});
       }
       if (msg.method === 'Page.javascriptDialogOpening') {
-        console.log('Browser dialog', msg.params.message.slice(0, 140));
+        console.log('Browser dialog', msg.params.type, msg.params.message.slice(0, 140));
         cmd('Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
       }
       if (
@@ -108,9 +113,10 @@ async function browser(host, callback, desktopCookie) {
     };
     const cmd = (method, params = {}) =>
       new Promise((ok, no) => {
+        if (socket.readyState !== WebSocket.OPEN) return no(Error('Test browser disconnected before '+method));
         const n = ++id,
           t = setTimeout(
-            () => no(Error('timeout ' + method + ' ' + params?.expression?.slice(0, 110))),
+            () => {pending.delete(n);no(Error('timeout ' + method + ' ' + params?.expression?.slice(0, 110)));},
             18000,
           );
         t.unref();
@@ -167,7 +173,7 @@ async function browser(host, callback, desktopCookie) {
 }
 async function checks(host, { cmd, run, size, snap, wait, issues }, projectId, dir) {
   const until = async (exp, timeout = 9000) => {
-    for (const end = Date.now() + timeout; Date.now() < end; ) {
+    for (const end = performance.now() + timeout; performance.now() < end; ) {
       if (issues.length) throw Error(issues[0]?.slice(0, 320));
       if (await run('!!(' + exp + ')')) return;
       await wait(125);
@@ -219,7 +225,7 @@ async function checks(host, { cmd, run, size, snap, wait, issues }, projectId, d
     await click(label('Export files'));
     await click('[data-export=' + key + ']');
     const file = join(downloads, name);
-    for (const end = Date.now() + timeout; Date.now() < end; ) {
+    for (const end = performance.now() + timeout; performance.now() < end; ) {
       if (
         await access(file).then(
           () => true,
@@ -815,6 +821,10 @@ async function checks(host, { cmd, run, size, snap, wait, issues }, projectId, d
   console.log('Workshop browser UI checks complete');
 }
 
+const updates=process.argv.includes('--updates');
+const engineDesktop=updates||process.argv.includes('--engine-desktop');
+if(updates)await (await import('./check-update-ui.mjs')).checkUpdateUI(browser);
+else if(engineDesktop)await (await import('./check-engine-desktop.mjs')).checkEngineDesktop(browser);
 const appearanceOnly = process.argv.includes('--appearance');
 const objectsWebKit = process.argv.includes('--objects-webkit');
 const viewportOnly = objectsWebKit || process.argv.includes('--viewport');
@@ -822,7 +832,7 @@ const agentWindowOnly=process.argv.includes('--agent-window');
 const motionWebKit=process.argv.includes('--motion-webkit');
 const motionSample=process.argv.includes('--motion-sample');
 const motionOnly=motionSample||motionWebKit||process.argv.includes('--motion');
-if (!agentWindowOnly&&!process.env.WORKSHOP_AGENTS_ONLY) {
+if (!engineDesktop&&!agentWindowOnly&&!process.env.WORKSHOP_AGENTS_ONLY) {
 const dir = await mkdtemp(join(tmpdir(), 'camera-lab-ui-'));
 const port = 41000 + Math.floor(Math.random() * 1000),
   host = 'http://127.0.0.1:' + port;
@@ -920,4 +930,4 @@ try {
   await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
 }
 }
-if (!motionOnly&&!appearanceOnly&&!viewportOnly&&!process.env.WORKSHOP_INPUTS_ONLY&&!process.env.WORKSHOP_STORY_ONLY&&!process.env.WORKSHOP_SAMPLE_DIR&&!process.env.WORKSHOP_DESIGN_ONLY)await checkAgentUI(browser,agentWindowOnly);
+if (!engineDesktop&&!motionOnly&&!appearanceOnly&&!viewportOnly&&!process.env.WORKSHOP_INPUTS_ONLY&&!process.env.WORKSHOP_STORY_ONLY&&!process.env.WORKSHOP_SAMPLE_DIR&&!process.env.WORKSHOP_DESIGN_ONLY)await checkAgentUI(browser,agentWindowOnly);

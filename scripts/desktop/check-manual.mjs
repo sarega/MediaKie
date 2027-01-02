@@ -102,6 +102,23 @@ async function check({native,examples,contents,files,pass}){
     if(pass===2){
       test(before.length===(examples?expected+1:1),'reopened project count '+before.length);
       test(new Set(before.map(p=>p.id)).size===before.length,'project IDs');
+      if(examples){
+        const sample=before.find(p=>p.name==='Electric Runabout');
+        test(sample&&sample.id!==originalId,'new Runabout project after restart');
+        const response=await fetch('/api/projects/'+encodeURIComponent(sample.id)+'/production');
+        test(response.ok,'read imported sources');
+        const {studio,motionSources,sceneSources,assets}=await response.json();
+        test(motionSources.map(s=>s.revision).join(',')==='1,2','Motion revisions');
+        test(sceneSources.map(s=>s.spec.preset).join(',')==='runabout,runabout,camera','saved scene versions');
+        const {clips,audio,overlays}=studio.sequence;
+        test(clips.length===3&&audio.length===1&&overlays.length===2,'three cuts, sound and titles');
+        test(overlays[0].id!==overlays[1].id&&overlays[0].assetId===overlays[1].assetId,'separate title instances');
+        for(const item of [...clips,...audio,...overlays]){
+          const asset=assets.find(a=>a.id===item.assetId);
+          test(asset&&asset.url.startsWith('/projects/'+sample.id+'/library/'),'sample references');
+          test((await fetch(asset.url,{method:'HEAD'})).ok,'missing media '+asset.name);
+        }
+      }
       await open();
       await until(()=>article().dataset.chapter==='hyperframes','resume saved topic');
       test(article().scrollTop>20,'resume reading position '+article().scrollTop);
@@ -183,8 +200,9 @@ async function check({native,examples,contents,files,pass}){
     await until(()=>article().lang==='en','English edition');
     test(q('.manual-copy h1')?.textContent.includes('Kai Media Studio'),'guide heading');
     test(q('.manual-copy .manual-link'),'missing internal links');
-    await click('.manual-copy .manual-link');
-    await until(()=>article()?.dataset.chapter==='hyperframes','internal link');
+    await click('[data-guide-link=motion-source]');
+    await until(()=>article()?.dataset.chapter==='motion-source','creative brief link');
+    test(article().textContent.includes('Save source'),'independent source instructions');
     await click('.manual-tools button:nth-child(2)');
     await until(()=>article()?.dataset.chapter==='start','back');
     await click('.manual-picture');

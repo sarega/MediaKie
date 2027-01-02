@@ -7,6 +7,7 @@ import {useShortcutProfiles} from '../useEditorShortcuts';
 import {isDestination,validAction,type AgentArea,type AgentAction,type CommandId,type WorkspaceBrief} from '../../models/agentActions';
 
 import type {BlockoutContext,BlockoutProposal} from '../../models/blockout';
+import {isProductionHandoffProposal,type ProductionMediaProposal} from '../../models/productionToolDispatch';
 import {mergeMotionProposal,motionForAgent} from '../../models/motionAgent';
 import {validCues,type MotionRequest,type MotionCue} from '../../models/motion';
 
@@ -35,7 +36,8 @@ export type AgentTools={
   priority?:number;
   blocked?:boolean;
 };
-type RootTools=AgentTools&{area:AgentArea;projectId:string;projectName:string;language:Language};
+type RootTools=AgentTools&{area:AgentArea;projectId:string;projectName:string;language:Language;
+  productionHandoff?:(proposal:ProductionMediaProposal,stillCurrent:()=>boolean,jobId:string)=>Promise<string|undefined>};
 export type AgentSnapshot=WorkspaceBrief&{
   camera?:BlockoutContext;
   motion?:MotionRequest;
@@ -48,7 +50,7 @@ export function actionRevision(state:AgentSnapshot,id:CommandId){
   return isDestination(id)||id==='settings'||id==='shortcuts'||id==='showActivity'?state.pageRevision:state.revision;
 }
 export type AgentRequest={token:string;revision:number;projectId:string}&(
-  {type:'apply';action:AgentAction}|{type:'preview';proposal:BlockoutProposal}|{type:'motion';cues:MotionCue[]}
+  {type:'apply';action:AgentAction}|{type:'preview';proposal:BlockoutProposal}|{type:'motion';cues:MotionCue[]}|{type:'production';proposal:ProductionMediaProposal;jobId:string}
 );
 export type AgentMessage={type:'ready'|'bye'|'closed'|'ping'|'toggle'}|AgentRequest|
   {type:'state';state:AgentSnapshot;choose?:AgentCommand;direct?:boolean|'object'}|{type:'result';token:string;ok:boolean;error?:string};
@@ -155,6 +157,29 @@ export function createWorkspaceHost(){
     if(data.type==='closed'){link(false);return;}
     if(data.type==='toggle'){
       if(linked&&!modal())void toggle();
+      return;
+    }
+    if(data.type==='production'){
+      const {state}=read();
+      const {token,proposal,jobId}=data;
+      if(typeof jobId!=='string'||! /^[a-f0-9-]{36}$/.test(jobId)||!linked||state.blocked||data.projectId!==state.projectId||data.revision!==state.revision||
+        !root.productionHandoff||!isProductionHandoffProposal(proposal)||proposal.projectId!==state.projectId){
+        send({type:'result',token,ok:false,error:ui('The workspace changed. Review the command again.')});
+        publish(true);return;
+      }
+      // Consume the request first. While asynchronously checking the genuine
+      // project library, any navigation, modal or edit invalidates the handoff.
+      revision++;pageRevision++;
+      const reserved=revision;
+      const stillCurrent=()=>{
+        const next=read().state;
+        return linked&&!next.blocked&&next.projectId===state.projectId&&next.revision===reserved;
+      };
+      void root.productionHandoff(proposal,stillCurrent,jobId).then(error=>{
+        send({type:'result',token,ok:!error,...(error&&{error})});changed();
+      }).catch(()=>{
+        send({type:'result',token,ok:false,error:ui('Review the production proposal again.')});changed();
+      });
       return;
     }
     if(data.type==='motion'){

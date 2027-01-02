@@ -13,6 +13,10 @@ let submissions = 0;
 let catalogCalls = 0;
 let finish = false;
 globalThis.fetch = async (url, options) => {
+    if(String(url)==='https://kie.ai/'){
+        assert.equal(options?.headers,undefined);
+        return new Response('<a href="/fixture">Fixture<span>New</span></a>');
+    }
     if (String(url).startsWith('http://127.0.0.1:'))
         return nativeFetch(url, options);
     if (url === 'https://api.kie.ai/api/v1/models') {
@@ -55,6 +59,7 @@ try {
     await request('/api/providers',{keys:{kie:'fixture-kie-test'}},'PUT');
     const catalog = await request('/api/providers/kie/catalog-updates');
     assert.equal(catalog.status,200);
+    assert.deepEqual(catalog.body.chatModels.map(m=>m.id),['fixture/chat']);
     assert.equal(catalog.body.models.length,2);
     assert.ok(!JSON.stringify(catalog.body).includes('fixture-kie-test'));
     assert.deepEqual(compareKieCatalog(catalog.body).unmapped.map(model => model.id),['fixture/new-video']);

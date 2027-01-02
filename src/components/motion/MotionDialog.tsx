@@ -1,3 +1,4 @@
+import {withTiming} from '../../models/motionKeys';
 import React,{useContext,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {Bot,Check,ChevronLeft,ChevronRight,Pause,Play,Sparkles,X} from 'lucide-react';
 import {ui} from '../../i18n';
@@ -139,8 +140,8 @@ export default function MotionDialog({studio,projectId,sequenceId,assets,picture
     auditionFromStart.current=true;
   }
   function patch(p:Partial<MotionCue>,jump=false){
-    const item={...cue,...p};
-    for(const key of Object.keys(p))if(item[key]===undefined)delete item[key];
+    let item:MotionCue;
+    try{item=withTiming(cue,p);}catch(e){warn(e.message);return;}
     warn('');play(false);
     update(cues.map((c,i)=>i===index?item:c));
     if(jump||!visible){seek(within(middle(item)));auditionFromStart.current=true;}
@@ -216,7 +217,7 @@ export default function MotionDialog({studio,projectId,sequenceId,assets,picture
         </fieldset>
       </div>
       <fieldset disabled={frozen} className="mt-inspector">
-        <CueEditor photos={photos} cues={cues} index={index} frames={frames} choose={i=>replace(cues,i)} patch={patch} replace={replace}
+        <CueEditor frame={frame} park={park} photos={photos} cues={cues} index={index} frames={frames} choose={i=>replace(cues,i)} patch={patch} replace={replace}
           tracking={hasPointer(cue.kind)?<TrackingEditor cue={cue} studio={studio} frame={frame} shotId={shotId}
             patch={patch} park={park}/>:null}
           issues={issues} timing={<TimingEditor key={index+'-'+generation} cue={cue} options={options} cache={cache} frame={frame}

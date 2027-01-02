@@ -25,6 +25,8 @@ import type {AgentBrief} from '../src/models/workshopAgent';
 import type {ProductionAsset,ProductionLibrary} from '../src/models/assets';
 import {emptyStudio} from '../src/models/assets';
 import {createExplainer,validExplainer} from '../src/models/explainer';
+import {validateStudio} from '../src/models/production';
+import {directorDuration,directorInstruction,directorShotManifest,durationPresets,validProductionDirector,type ProductionDirectorBrief} from '../src/models/productionDirector';
 import type {GenerationLog} from '../src/types';
 
 const registry=MODEL_REGISTRY.filter(isVoiceModel);
@@ -100,6 +102,36 @@ const directed=createExplainer(studio,[asset],[spoken,...rows.slice(1)],'An edit
 assert.ok(validExplainer(directed.sequence.explainer,new Map([[asset.id,asset]])));
 assert.equal(directed.sequence.audio[0].end,14.31);
 assert.equal(directed.sequence.explainer.narrator.voice,manual.voice);
+// Universal Director metadata is local/project portable; older V1 cuts remain valid.
+const production:ProductionDirectorBrief={version:1,article,direction:'Explain gently',targetSeconds:45,shotCount:3};
+assert.deepEqual(durationPresets,[0,15,30,45,60,90,120]);
+assert.ok(validProductionDirector(production));
+assert.match(directorInstruction(production.direction,45),/45 seconds total/);
+assert.equal(directorInstruction(production.direction,0),production.direction);
+assert.throws(()=>directorInstruction('x'.repeat(2000),45),/Shorten the direction/);
+for(const patch of [{version:2},{article:''},{article:'x'.repeat(24001)},{targetSeconds:33},{shotCount:25},{apiKey:'redacted'}]){
+  assert.ok(!validProductionDirector({...production,...patch}));
+}
+const cut=createExplainer(studio,[asset],rows,'Production Director test','production-director-test',manual,production);
+const saved=JSON.parse(JSON.stringify(cut));
+validateStudio(saved,[asset]);
+assert.deepEqual(saved.sequence.explainer.director,production);
+assert.notEqual(cut.sequence.explainer.director,production);
+assert.ok(validExplainer(directed.sequence.explainer,new Map([[asset.id,asset]])),'Legacy V1 cut without a brief');
+assert.ok(!validExplainer({...saved.sequence.explainer,director:{...production,targetSeconds:33}},new Map([[asset.id,asset]])));
+const duration=directorDuration([{included:true,frames:720},{included:false,frames:240}],24,45);
+assert.deepEqual(duration,{plannedSeconds:30,targetSeconds:45,deltaSeconds:-15});
+const manifest=directorShotManifest(rows,['exv_'+rows[0].id]);
+assert.equal(manifest[0].plate.source,'hyperframes');
+assert.equal(manifest[0].plate.status,'ready');
+assert.equal(manifest[1].plate.status,'pending');
+assert.equal(manifest[0].motionOverlay.status,'omitted');
+const redirected=directedRow({...film.shots[0],title:'Shot updated'},24,rows[0]);
+assert.equal(redirected.id,rows[0].id,'Single-shot redirection preserves identity');
+assert.deepEqual(directorShotManifest([redirected,...rows.slice(1)],[]).slice(1),
+  directorShotManifest(rows,[]).slice(1),'Other shots unchanged');
+console.log('Universal Director checks passed · duration intent, portable brief, derived manifest, prior V1 compatibility and shot identity');
+
 const logs:GenerationLog[]=[];
 let calls=0;
 const controller=new AbortController();

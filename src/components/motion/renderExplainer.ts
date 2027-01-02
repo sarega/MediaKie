@@ -37,11 +37,6 @@ export async function stageRenderer(studio:ProductionStudio,assets:ProductionAss
   const g=player(canvas);
   try{
     g.resize(guideDimensions(scene,limit));
-    if(scene.glbUrl){
-      const {readModel}=await import('../workshop/setRenderer');
-      const bytes=await readModel(scene.glbUrl,projectId,signal);
-      await g.loadProp(bytes,{signal});
-    }
     await g.prepareSet(scene,sceneArt(studio,scene,assets),projectId,signal);
     signal.throwIfAborted();
     return {dispose:()=>g.dispose(),draw:(f:number)=>{

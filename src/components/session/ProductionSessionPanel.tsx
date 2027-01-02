@@ -10,11 +10,14 @@ import { StoryAssembly } from './StoryAssembly';
 import { PostDeliveryPanel } from './PostDeliveryPanel';
 import { emptyStudio } from '../../models/assets';
 import { SoundStudio } from './SoundStudio';
+import type {ProductionSoundDraft} from '../../models/productionSoundHandoff';
 import { btn, SessionContext, type SessionProps } from './controls';
 
 type Props = Omit<SessionProps, 'listen' | 'importAudio'> & {
   onImport: (lib: import('../../models/assets').ProductionLibrary) => void;
   active: boolean;
+  soundDraft?:ProductionSoundDraft;
+  consumeSoundDraft?:()=>void;
 };
 export function ProductionSessionPanel(props: Props) {
   const [message, notice] = useState('');
@@ -124,7 +127,7 @@ export function ProductionSessionPanel(props: Props) {
           )}
         </div>
         {mode === 'sound' ? (
-          <SoundStudio timeline />
+          <SoundStudio timeline soundDraft={props.soundDraft} consumeSoundDraft={props.consumeSoundDraft} />
         ) : mode === 'script' ? (
           <ProductionScript />
         ) : mode === 'continuity' ? (

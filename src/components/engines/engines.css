@@ -1,0 +1,11 @@
+.mk-render,.mk-engine-form {display:grid;gap:12px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.mk-render-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mk-render-actions button,.mk-engine-form :is(button,select) {min-height:36px}
+.mk-render progress {display:block;width:100%;margin:6px 0}
+.mk-render [role=alert] {color:var(--studio-danger,#ef7777)}
+.mk-compare {display:flex;gap:8px;align-items:start;flex-wrap:wrap}
+.mk-compare figure {margin:0;flex:1 1 190px;min-width:0}
+.mk-compare :is(video,img) {background:#12151b;border-radius:8px;width:100%;max-height:30vh;object-fit:contain}
+.mk-compare figcaption {font-size:12px}
+.mk-engine-form label {display:grid;gap:6px;min-width:0}
+.mk-engine-form select {min-width:0;max-width:100%}

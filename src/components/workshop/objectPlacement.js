@@ -10,6 +10,11 @@ export function sizeRoot(root,s,index) {
   const from=naturalSize(s,index);
   root.scale.fromArray(sizeOf(s,index).map((v,i)=>v/from[i]));
 }
+// Model pivots are normalized to bottom centre before placement. Use the
+// same per-axis fit for the viewport and the geometry sampled for Bloodshot.
+export function fitModel(root,source,[w,h,d]) {
+  root.scale.set(w/Math.max(.0001,source.sz.x),h/source.sz.y,d/Math.max(.0001,source.sz.z));
+}
 
 // Every pass, including detailed GLBs, uses this transform. The position
 // channel measures the gap below the object, independently of its orientation.

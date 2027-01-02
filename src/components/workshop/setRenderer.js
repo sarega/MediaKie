@@ -4,17 +4,35 @@ import { makeActor } from './forms.js';
 import { buildShape, clearLoaded, parseProp } from './props.js';
 import { labelCanvas, paper, poster } from './art.js';
 import { centreAt } from '../../models/stageMotion';
-import { poseAt, restHeight } from '../../models/objectTransform';
-import { placeRoot } from './objectPlacement';
-import { modelPath } from '../../models/setPresets';
+import { MAIN_PROP, poseAt, restHeight, sizeOf, visibleObject } from '../../models/objectTransform';
+import { fitModel, placeRoot } from './objectPlacement';
+import { modelDigest } from '../../models/setPresets';
+import { glbByteLimit } from '../../models/sceneModel';
 
 export const modelURLs = s=>[...new Set(s.extras.map(p=>p.modelUrl).filter(Boolean))];
+// Use Fetch integrity so a replaced library file cannot silently enter the
+// preview or a portable scene. Works on LAN origins without SubtleCrypto.
+export async function fetchModelBytes(url,digest,signal) {
+  if(digest!=null&&!/^[a-f0-9]{64}$/.test(digest))throw Error('Source media changed.');
+  const integrity=digest?'sha256-'+btoa(String.fromCharCode(...digest.match(/../g).map(pair=>parseInt(pair,16)))):'';
+  let response;
+  try {
+    response=await fetch(url,{signal,integrity,redirect:'error'});
+  } catch {
+    signal?.throwIfAborted();
+    throw Error('Could not load the project GLB.');
+  }
+  if(!response.ok)throw Error(digest?'Could not load the project GLB.':'This archive needs a GLB model for Camera Lab.');
+  if(Number(response.headers.get('content-length'))>glbByteLimit)throw Error('The GLB file must be 16 MB or smaller.');
+  const bytes=new Uint8Array(await response.arrayBuffer());
+  if(bytes.length>glbByteLimit)throw Error('The GLB file must be 16 MB or smaller.');
+  return bytes;
+}
 export async function readModel(url,projectId,signal) {
   const root=projectId==='default'?'/library/':'/projects/'+projectId+'/library/';
-  if(!modelPath(url)||!url.startsWith(root))throw Error('GLB is outside this project.');
-  const r=await fetch(url,{signal});
-  if(!r.ok)throw Error('Could not load the project GLB.');
-  return new Uint8Array(await r.arrayBuffer());
+  const digest=modelDigest(url);
+  if(!digest||!url.startsWith(root))throw Error('GLB is outside this project.');
+  return fetchModelBytes(url,digest,signal);
 }
 export function setRenderer() {
   const models=new Map(), pictures=new Map(), copies=new Map(), names=new Map();
@@ -41,7 +59,10 @@ export function setRenderer() {
     pictures.delete(url);
   }
   async function prepare(scene,posters,projectId,signal) {
+    // Primary and secondary placements can share one immutable mesh. Keep
+    // modelURLs() scoped to extras for the separate portable scene records.
     const urls=modelURLs(scene), wanted=new Set(Object.values(posters));
+    if(scene.glbUrl&&!urls.includes(scene.glbUrl))urls.push(scene.glbUrl);
     const check=()=>signal.throwIfAborted();
     for(const [id,copy] of copies)if(copy.url&&!urls.includes(copy.url))dropCopy(id);
     for(const [url,model] of models)if(!urls.includes(url)){clearLoaded(model);models.delete(url);}
@@ -101,7 +122,7 @@ export function setRenderer() {
     const {root}=copy;
     // Fit the normalized mesh in the object's existing box without moving
     // the base pivot, motion path or target of any camera.
-    root.scale.set(o.w/Math.max(.0001,source.sz.x),o.h/source.sz.y,o.d/Math.max(.0001,source.sz.z));
+    fitModel(root,source,[o.w,o.h,o.d]);
     parent.add(root);
     return root;
   }
@@ -121,18 +142,26 @@ export function setRenderer() {
     parent.add(label.node);
     return label.node;
   }
-  let active=[];
+  const active=new Map();
   function setup(scene,parent,pass,u) {
     const keys=new Set(scene.extras.map((p,i)=>p.id??i));
+    const main=scene.prop.type==='glb'&&scene.glbUrl&&visibleObject(scene,MAIN_PROP)&&pass==='guide';
+    if(main)keys.add(MAIN_PROP);
     for(const key of copies.keys())if(!keys.has(key))dropCopy(key);
     for(const key of names.keys())if(!keys.has(key))dropName(key);
-    active=scene.extras.map((p,i)=>({
-      i,root:!p.control?.hidden&&['guide','look'].includes(pass)&&poseAt(scene,i,u)==='stand'?addObject(parent,p,i):undefined,
+    active.clear();
+    scene.extras.forEach((p,i)=>active.set(i,{
+      root:!p.control?.hidden&&['guide','look'].includes(pass)&&poseAt(scene,i,u)==='stand'?addObject(parent,p,i):undefined,
       label:!p.control?.hidden&&scene.guideLabels&&pass==='guide'?addLabel(parent,p,i):undefined,
     }));
+    if(main){
+      const [w,h,d]=sizeOf(scene,MAIN_PROP);
+      const root=addObject(parent,{kit:'glb',modelUrl:scene.glbUrl,w,h,d},MAIN_PROP);
+      if(root)active.set(MAIN_PROP,{root});
+    }
   }
   function update(scene,u,eye) {
-    for(const {i,root,label} of active) {
+    for(const [i,{root,label}] of active) {
       if(!root&&!label)continue;
       if(root)placeRoot(root,scene,i,u,eye);
       if(label){
@@ -149,8 +178,8 @@ export function setRenderer() {
       previousArt=p;
     }
   }
-  return {prepare,setup,update,art,picture, detailed:i=>!!active[i]?.root,
-    subjects:()=>active.flatMap(({root},index)=>root?[{root,index}]:[]),
+  return {prepare,setup,update,art,picture,model:url=>models.get(url),detailed:i=>!!active.get(i)?.root,
+    subjects:()=>Array.from(active).flatMap(([index,{root}])=>root?[{root,index}]:[]),
     dispose(){
       for(const id of copies.keys()) dropCopy(id);
       for(const id of names.keys()) dropName(id);

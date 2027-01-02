@@ -48,6 +48,7 @@ import {
   Frame,
   FolderSync,
 } from 'lucide-react';
+import {CinemaReference} from './bloodshot/CinemaReference';
 import { ASSET_ROLES, bundleAssetIds, studioAssetIds, type ProductionAsset, type ProductionLibrary as LibraryData } from '../models/assets';
 import { RevealInFinder } from './RevealInFinder';
 import type { GenerationLog } from '../types';
@@ -952,6 +953,7 @@ export function ProductionLibrary({
               deleteLabel={ui('Move to Trash')} onDelete={()=>void discard([detail.id])}
               renderActions={({ videoEl }) => (
                 <>
+                  {detail.sceneRender&&data&&<CinemaReference asset={detail} projectId={projectId} revision={data.revision} close={()=>setDetail(null)}/>}
                   {(detail.kind === 'image' || detail.kind === 'video') && (
                     <button
                       type="button"

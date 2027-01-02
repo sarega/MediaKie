@@ -4,8 +4,11 @@ import {ui} from '../../i18n';
 import {localAction,threadId,validAction,commandNames} from '../../models/agentActions';
 import {assistantNames,MAX_MESSAGE,type AgentStatus,type AgentReview,type AgentBrief} from '../../models/workshopAgent';
 import {VoiceDirection} from '../workshop/VoiceDirection';
+import {AgentControls,emptyAgentControls,modelOptions,runOptions,validContextChoice} from '../workshop/AgentControls';
 import {ConnectionInfo,ReviewAgentSend} from '../workshop/AgentReview';
 import {agentClient,type JobSummary} from '../workshop/agentClient';
+import {ProductionScope,ProductionTools,ProductionProposalCard,supportsProduction} from '../workshop/ProductionTools';
+import {validProductionMediaProposal,type ProductionMediaProposal} from '../../models/productionTools';
 import type {AgentSnapshot} from './agentBridge';
 import {localBlockout} from '../../models/blockoutLocal';
 import {kit} from '../../models/setPresets';
@@ -18,6 +21,7 @@ type Props={
   key?:string;direct:DirectMode;
   preview3D:(target:AgentSnapshot,proposal:BlockoutProposal)=>Promise<string|undefined>;
   previewMotion:(target:AgentSnapshot,cues:MotionCue[])=>Promise<string|undefined>;
+  handoffProduction?:(proposal:ProductionMediaProposal,jobId:string)=>Promise<string|undefined>;
   state:AgentSnapshot; choice:Choice; select:(choice:Choice)=>void; input:React.RefObject<HTMLTextAreaElement>;
   buffers:Map<string,string>;bufferKey:string;disabled:boolean;
   suggest:Suggest;setBusy:(busy:boolean)=>void;setReviewing:(reviewing:boolean)=>void;resetResult:()=>void;
@@ -34,9 +38,9 @@ const placeholder=(area:AgentSnapshot['area'])=>{
   return ui('Try “open Camera Lab”');
 };
 
-export function WorkspaceChat({state,choice,direct,preview3D,previewMotion,select,input,bufferKey,buffers,disabled,suggest,setBusy,setReviewing,resetResult}:Props){
+export function WorkspaceChat({state,choice,direct,preview3D,previewMotion,handoffProduction,select,input,bufferKey,buffers,disabled,suggest,setBusy,setReviewing,resetResult}:Props){
   const {projectId,area}=state;
-  const {agent,engine,localModel}=choice;
+  const {agent,engine,localModel,kieModel}=choice;
   const directing=direct!=='chat';
   const motion=direct==='motion'?state.motion:undefined;
   const blocked=state.blocked&&!(motion&&state.motionOnly);
@@ -44,7 +48,19 @@ export function WorkspaceChat({state,choice,direct,preview3D,previewMotion,selec
   const full=direct==='blockout'&&!camera?.canAdd;
   const needObject=direct==='object'&&!camera?.object;
   const device=agent==='mediakie'&&engine==='device';
-  const selected=useMemo(()=>({agent,...(agent==='mediakie'?{engine,...(engine==='local'&&localModel?{localModel}:{})}:{})}),[agent,engine,localModel]);
+  const [productionProject,setProduction]=useState('');
+  const [productionReady,productionAvailability]=useState(false);
+  const productionSupported=supportsProduction(agent,engine,direct)&&!!projectId;
+  const production=productionSupported&&productionProject===projectId;
+  const localCommands=device&&!production;
+  function changeProduction(on:boolean){
+    if(pending.current||disabled)return;
+    productionAvailability(false);setProduction(on?projectId:'');warn('');resetResult();
+  }
+  const [options,setOptions]=useState(emptyAgentControls);
+  const [reading,setReading]=useState(false);
+  const selected=useMemo(()=>({agent,...(agent==='mediakie'?{engine,...(engine==='local'&&localModel?{localModel}:{})}:{}),
+    ...modelOptions(options),...(agent==='mediakie'&&engine==='kie-library'?{model:kieModel}:{})}),[agent,engine,localModel,kieModel,options.model,options.effort]);
   const client=useMemo(()=>agentClient(projectId),[projectId]);
   const [status,update]=useState<AgentStatus>();
   const [check,refresh]=useState(0);
@@ -75,13 +91,14 @@ export function WorkspaceChat({state,choice,direct,preview3D,previewMotion,selec
       if(planId.current&&!pending.current)void client('/dismiss',{id:planId.current}).catch(()=>{});
     };
   },[client]);
+  useEffect(()=>{setProduction('');productionAvailability(false);},[projectId]);
   useEffect(()=>{
-    if(!projectId||device)return;
+    if(!projectId||localCommands)return;
     let stop=false;
     warn('');update(undefined);
     client<AgentStatus>('/status',selected).then(s=>{if(!stop)update(s);}).catch(e=>{if(!stop)warn(fail(e));});
     return ()=>{stop=true;};
-  },[client,check,selected,device,projectId]);
+  },[client,check,selected,localCommands,projectId]);
   useEffect(()=>{
     if(!projectId)return;
     let stop=false,timer:number;
@@ -113,9 +130,9 @@ export function WorkspaceChat({state,choice,direct,preview3D,previewMotion,selec
     pending.current=on;
     if(live.current){busy(on);setBusy(on);}
   }
-  const ready=device||!!(status?.compatible&&status.connected&&!status.issue&&status.billing!=='unknown');
-  const enabled=!disabled&&!working&&!full&&!needObject&&ready&&!!message.trim()&&(!directing||!!(camera||motion)&&!blocked)&&
-    (device?!blocked:!!projectId)&&(!directing||!jobs.some(j=>j.state==='running'&&j.id===expecting.current));
+  const ready=localCommands||!!(status?.compatible&&status.connected&&!status.issue&&status.billing!=='unknown');
+  const enabled=!disabled&&!working&&!reading&&validContextChoice(options,status)&&!full&&!needObject&&ready&&!!message.trim()&&(!directing||!!(camera||motion)&&!blocked)&&
+    (localCommands?!blocked:!!projectId)&&(!production||productionReady&&!blocked)&&(!directing||!jobs.some(j=>j.state==='running'&&j.id===expecting.current));
   async function display(target:AgentSnapshot,proposal:BlockoutProposal|MotionCue[]){
     if(pending.current||disabled||blocked)return;
     work(true);warn('');
@@ -136,7 +153,7 @@ export function WorkspaceChat({state,choice,direct,preview3D,previewMotion,selec
       void display(target,proposal);
     }
   },[jobs]);
-  const stale=!!request&&(state.revision!==request.target.revision||expired||disabled);
+  const stale=!!request&&(state.projectId!==request.target.projectId||state.revision!==request.target.revision||expired||disabled);
   function back(){
     if(request)void client('/dismiss',{id:request.plan.id}).catch(()=>{});
     planId.current='';review(undefined);setReviewing(false);warn('');
@@ -157,7 +174,7 @@ export function WorkspaceChat({state,choice,direct,preview3D,previewMotion,selec
       if(!proposal){warn(ui('Try the example or choose an AI model for a more detailed brief.'));return;}
       await display(state,proposal);return;
     }
-    if(device){
+    if(localCommands){
       const action=localAction(message,state.commands);
       if(action)suggest(action,state);
       else warn(ui('Choose a command from the list, or select a chat model for advice.'));
@@ -165,8 +182,8 @@ export function WorkspaceChat({state,choice,direct,preview3D,previewMotion,selec
     }
     work(true);
     try{
-      const brief:AgentBrief={...selected,target:{itemId:threadId(area),versionId:'workspace-v1',revision:0},
-        workspace:{area,commands:directing?[]:state.commands},mode:direct,...(blockout&&{blockout}),...(motion&&{motion}),language:state.language,prompt:message.trim(),
+      const brief:AgentBrief={...selected,...runOptions(options),target:{itemId:threadId(area),versionId:'workspace-v1',revision:0},
+        workspace:{area,commands:production||directing?[]:state.commands},...(production&&{production:true}),mode:direct,...(blockout&&{blockout}),...(motion&&{motion}),language:state.language,prompt:message.trim(),
         summary:directing?'':summary?.trim()||'',note:false,images:[]};
       const plan=await client<AgentReview>('/review',brief);
       if(!live.current){void client('/dismiss',{id:plan.id}).catch(()=>{});return;}
@@ -174,7 +191,7 @@ export function WorkspaceChat({state,choice,direct,preview3D,previewMotion,selec
     }catch(e){if(live.current)warn(fail(e));}
     finally{work(false);}
   }
-  async function send(consent:{allowAccount:boolean;budget?:number;includeGlobal:boolean}){
+  async function send(consent:{allowAccount:boolean;budget?:number;includeGlobal:boolean;allowUncapped?:boolean}){
     if(pending.current||!request||stale||Date.now()>=request.plan.expiresAt)return;
     work(true);warn('');
     try{
@@ -183,9 +200,18 @@ export function WorkspaceChat({state,choice,direct,preview3D,previewMotion,selec
       if(!live.current)return;
       history.current.set(receipt.id,request.target);
       if(request.plan.blockout||request.plan.motion)expecting.current=receipt.id;
-      planId.current='';review(undefined);setReviewing(false);edit(undefined);write('');
+      planId.current='';review(undefined);setReviewing(false);edit(undefined);write('');setOptions(o=>({...o,attachments:[]}));
       show(jobs=>[receipt,...jobs.filter(j=>j.id!==receipt.id)]);
       load(i=>i+1);
+    }catch(e){if(live.current)warn(fail(e));}
+    finally{work(false);}
+  }
+  async function handoff(proposal:ProductionMediaProposal,jobId:string){
+    if(!handoffProduction||!validProductionMediaProposal(proposal)||pending.current||disabled||blocked||proposal.projectId!==projectId)return;
+    work(true);warn('');
+    try{
+      const issue=await handoffProduction(proposal,jobId);
+      if(live.current&&issue)warn(ui(issue));
     }catch(e){if(live.current)warn(fail(e));}
     finally{work(false);}
   }
@@ -204,10 +230,14 @@ export function WorkspaceChat({state,choice,direct,preview3D,previewMotion,selec
           {localModel&&!status.localModels?.includes(localModel)&&<option disabled value={localModel}>{localModel}</option>}
           {status?.localModels?.map(name=><option key={name} value={name}>{name}</option>)}
         </select>}
-      {!device&&(!projectId?<p className="dw-warning">{ui('Open a project to use a chat model.')}</p>:
+      {!localCommands&&(!projectId?<p className="dw-warning">{ui('Open a project to use a chat model.')}</p>:
         status?<ConnectionInfo status={status} workspace refresh={()=>refresh(n=>n+1)} settings={()=>suggest({id:'settings'},state)}/>:
         error?<button onClick={()=>refresh(n=>n+1)}>{ui('Check connection again')}</button>:
         <small>{ui('Checking connection…')}</small>)}
+      {!device&&!!projectId&&<AgentControls projectId={projectId} status={status} value={options} change={setOptions} disabled={working||disabled} onReading={setReading} openCode={agent==='mediakie'&&engine==='opencode'}
+        onRuntimeChanged={()=>{update(undefined);refresh(n=>n+1);}}/>}
+      {productionSupported&&<ProductionScope enabled={production} disabled={working||disabled||reading} device={device} change={changeProduction}/>}
+      {production&&<ProductionTools key={projectId} projectId={projectId} disabled={working||disabled} onAvailability={productionAvailability}/>}
       {directing&&<div className="aw-direct-row">
         <span>{motion?motion.ratio+' · '+motion.frames+'f · '+motion.fps+' fps':
           direct==='object'?(needObject?ui('Select an object in Camera Lab.'):objectTitle(camera.object.kind)+' · F'+camera.object.frame):
@@ -217,7 +247,8 @@ export function WorkspaceChat({state,choice,direct,preview3D,previewMotion,selec
       {full&&<small role="alert">{ui('This project has reached the Workshop scene limit.')}</small>}
       <textarea ref={input} data-testid="workspace-message" aria-label={ui('Message')} maxLength={MAX_MESSAGE}
         disabled={working} value={message} onChange={e=>change(e.target.value)} rows={3}
-        placeholder={directing?cue:device?placeholder(area):ui('Ask about this workspace or describe a change…')}
+        placeholder={production?(device?ui('Try “image: red sunset” or ask for a project summary.'):
+          ui('Describe the media or production goal…')):directing?cue:device?placeholder(area):ui('Ask about this workspace or describe a change…')}
         onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing&&(e.metaKey||e.ctrlKey)){e.preventDefault();void preview();}}}/>
       {!device&&!directing&&(summary!==undefined?<section className="wa-block">
         <div className="dw-heading"><strong>{ui('Shared summary')}</strong><button aria-label={ui('Remove summary')}
@@ -231,10 +262,10 @@ export function WorkspaceChat({state,choice,direct,preview3D,previewMotion,selec
         <VoiceDirection message={message} onInsert={change}/>
         <button type="button" data-testid="workspace-preview" className="dw-primary" disabled={!enabled} onClick={preview}>
           {working?<LoaderCircle size={16} className="animate-spin"/>:<ArrowRight size={16}/>}
-          {device?(motion?ui('Preview Motion'):directing?ui('Preview 3D'):ui('Review command')):ui('Review request')}
+          {localCommands?(motion?ui('Preview Motion'):directing?ui('Preview 3D'):ui('Review command')):ui('Review request')}
         </button>
       </div>
-      <small>{device?(directing?ui('Local presets · No LLM'):ui('Local commands · No LLM')):directing?
+      <small>{production?ui('Review the production snapshot before sending. Media creation is a separate step.'):!device&&(options.rememberContext||options.attachments.length)?ui('Review the selected context and files before sending.'):device?(directing?ui('Local presets · No LLM'):ui('Local commands · No LLM')):directing?
         motion?ui('Shares the brief, format, timing and current Motion cues.'):
         direct==='object'?ui('Shares the note, object settings, timing and format.'):
         direct==='blockout'?ui('Only your brief, frame ratio and fps are shared.'):ui('Only your note, framing and timing are shared.'):
@@ -243,19 +274,29 @@ export function WorkspaceChat({state,choice,direct,preview3D,previewMotion,selec
       {jobs.length>0&&<h4><MessageCircle size={15}/>{ui('Recent replies · {0}',ui(area))}</h4>}
       {jobs.map((job,i)=>{
         const target=history.current.get(job.id);
-        const action=job.reply?.action;
+        const action=job.production?undefined:job.reply?.action;
+        const productionProposal=job.production&&job.state==='done'?job.reply?.productionProposal:undefined;
         const valid=target?.revision===state.revision&&validAction(action,state.commands);
         return <section key={job.id} className="wa-job" data-agent-state={job.state}>
-          <div className="dw-heading"><strong>{assistantNames[job.agent]}</strong><small>{job.model}</small></div>
+          <div className="dw-heading"><strong>{job.production?ui('Production Agent'):assistantNames[job.agent]}</strong><small>{job.model}</small></div>
+          {job.effort&&<small>{ui('Requested reasoning effort')} · {job.effort}</small>}
+          {job.usage&&<small>{[
+            job.usage.input!==undefined&&ui('Input tokens: {0}',job.usage.input.toLocaleString()),
+            job.usage.output!==undefined&&ui('Output tokens: {0}',job.usage.output.toLocaleString()),
+            job.usage.reasoning!==undefined&&ui('Reasoning tokens: {0}',job.usage.reasoning.toLocaleString()),
+          ].filter(Boolean).join(' · ')}</small>}
           <details open={i===0}><summary>{job.prompt}</summary>
             {job.summary&&<small className="wa-copy">{job.summary}</small>}
             {job.reply&&<p className="wa-copy">{job.reply.answer}</p>}
+            {productionProposal&&<ProductionProposalCard proposal={productionProposal}
+              disabled={working||blocked||disabled||productionProposal.projectId!==projectId}
+              handoff={handoffProduction?()=>void handoff(productionProposal,job.id):undefined}/>}
             {job.issue&&<p className="dw-warning">{ui(job.issue)}</p>}
-            {job.reply?.motion&&(motion&&target?.revision===state.revision?
+            {!job.production&&job.reply?.motion&&(motion&&target?.revision===state.revision?
               <button type="button" data-testid="reply-preview-motion" disabled={working||blocked||disabled}
                 onClick={()=>void display(target,job.reply.motion)}>{ui('Preview Motion')}</button>:
               <small>{ui('For reference only. Review a new command for the current selection.')}</small>)}
-            {job.reply?.blockout&&(job.reply.blockout.kind==='blockout'||target?.revision===state.revision?
+            {!job.production&&job.reply?.blockout&&(job.reply.blockout.kind==='blockout'||target?.revision===state.revision?
               <button type="button" data-testid="reply-preview-3d"
                 disabled={working||state.blocked||disabled||job.reply.blockout.kind==='blockout'&&!camera?.canAdd}
                 onClick={()=>void display(job.reply.blockout.kind==='blockout'?state:target,job.reply.blockout)}>

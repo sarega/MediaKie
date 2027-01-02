@@ -23,7 +23,7 @@ function read(id:string, lang:Language) {
   const [heading, ...rest] = source.split('\n');
   const body = rest.join('\n').trim();
   const title = heading.replace(/^#\s+/, '');
-  const plain = body.replace(/!?\[([^\]]*)\]\([^)]+\)/g,'$1').replace(/[*#`|]/g,'').replace(/\s+/g,' ').trim();
+  const plain = body.replace(/^```prompt-[a-z-]+$/gm,'').replace(/!?\[([^\]]*)\]\([^)]+\)/g,'$1').replace(/[*#`|]/g,'').replace(/\s+/g,' ').trim();
   return {title,body,plain};
 }
 

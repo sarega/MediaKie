@@ -1,5 +1,6 @@
 import {blockoutPrompt,blockoutSchema,reframeSchema,objectSchema} from './blockout-prompt';
 import {filmPrompt,filmSchema} from './explainer-agent';
+import {productionPrompt} from './production-agent';
 import {dataKinds} from '../src/models/motionData';
 import {classicKinds,MAX_CUES} from '../src/models/motion';
 import {commandSpec} from '../src/models/agentActions';
@@ -9,6 +10,7 @@ import type { DesignStroke } from '../src/models/workshopDesign';
 // This is the entire provider-facing context. Never serialize a project,
 // request record, filename, previous chat, or local asset identifier into it.
 export function workshopPrompt(review: AgentReview, language: 'en' | 'th') {
+  if(review.production)return productionPrompt(review,language);
   if(review.director)return filmPrompt(review.director,review.prompt,language,!!review.status?.memoryWarning);
   if(review.motion)return {
     rules:[

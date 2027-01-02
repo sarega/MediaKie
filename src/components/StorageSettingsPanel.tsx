@@ -1,3 +1,4 @@
+import {EngineManager} from './engines/EngineManager';
 import {ui} from '../i18n';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ToggleSwitch } from '../ui/ToggleSwitch';
@@ -282,6 +283,8 @@ export function StorageSettingsPanel() {
           {ui(notice)}
         </div>
       )}
+
+      <EngineManager/>
 
       {isDesktop && desktopCfg?.restartPending && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-500/40 bg-violet-950/30 px-4 py-3 text-xs text-violet-100">
