@@ -875,7 +875,8 @@ try {
   } else if(motionOnly){
     const {checkMotionUI,prepareMotion,checkMotionWebKit}=await import('./check-motion-ui.mjs');
     const fixture=await prepareMotion(host,dir);
-    if(process.argv.includes('--director'))await (await import('./check-director-ui.mjs')).checkDirectorUI(host,fixture,browser);
+    if(process.argv.includes('--canvas'))await (await import('./check-video-canvas.mjs')).checkVideoCanvas(host,fixture,browser);
+    else if(process.argv.includes('--director'))await (await import('./check-director-ui.mjs')).checkDirectorUI(host,fixture,browser);
     else if(process.argv.includes('--explainer'))await (await import('./check-explainer-ui.mjs')).checkExplainerUI(host,fixture,browser);
     else if(motionWebKit)await checkMotionWebKit(host,dir);
     else await browser(host+'/#workspace=Video%20Editor',api=>checkMotionUI(api,fixture));

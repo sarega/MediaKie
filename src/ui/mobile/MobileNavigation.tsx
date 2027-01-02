@@ -5,7 +5,7 @@ import {Activity,Bell,Aperture,BookOpen,Box,Clapperboard,FolderOpen,House,Image,
 import type {WorkspacePage} from '../../models/workspaceNavigation';
 
 const primary=[['Home',House],['Image',Image],['Video',Video],['Library',FolderOpen]] as const;
-const more=[['Audio',Mic],['Music',Music2],['3D',Box],['Image Editor',Palette],['Video Editor',Clapperboard],['Layers',Layers],['Workshop',Aperture],['Studio',Clapperboard],['Projects',FolderOpen]] as const;
+const more=[['Explainer Video',Clapperboard],['3D Video',Video],['Audio',Mic],['Music',Music2],['3D',Box],['Image Editor',Palette],['Video Editor',Clapperboard],['Layers',Layers],['Workshop',Aperture],['Studio',Clapperboard],['Projects',FolderOpen]] as const;
 type Props={themeButton:React.ReactNode;page:WorkspacePage;projectName:string;version:string;credits:string;activeJobs:number;onNavigate:(page:WorkspacePage)=>void;onSettings:()=>void;updates:number;onUpdates:()=>void;onHelp:()=>void;onActivity:()=>void;onRefreshCredits:()=>void};
 export function MobileNavigation({themeButton,page,projectName,version,credits,activeJobs,onNavigate,onSettings,updates,onUpdates,onHelp,onActivity,onRefreshCredits}:Props){
  const [open,setOpen]=useState(false);

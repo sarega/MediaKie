@@ -107,7 +107,7 @@ export type SketchOption = {
   moon: DesignVersion['moon'] | null;
   lines: DesignStroke[];
 };
-export type AgentReply = { productionProposal?:ProductionMediaProposal; film?:DirectedFilm; motion?:MotionCue[]; blockout?:BlockoutProposal; action?:AgentAction; answer: string; drafts: SketchOption[]; partial?: boolean };
+export type AgentReply = { scene?:import('./productionScene').PresetSpec; productionProposal?:ProductionMediaProposal; film?:DirectedFilm; motion?:MotionCue[]; blockout?:BlockoutProposal; action?:AgentAction; answer: string; drafts: SketchOption[]; partial?: boolean };
 export type AgentJob = {
   production?:boolean;
   workspace?:WorkspaceBrief;

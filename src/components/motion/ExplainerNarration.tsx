@@ -15,7 +15,7 @@ import {macSpeech,kieSpeech,pendingSpeech,type GenerateSpeech} from './generateS
 type Props={
   projectId:string;profile:Narrator;models:SpeechModel[];rows:ExplainerRow[];index:number;fps:SequenceFps;
   logs:GenerationLog[];generate:GenerateSpeech;flush:()=>Promise<ProductionLibrary>;close:()=>void;
-  apply:(profile:Narrator)=>void;ask:(profile:Narrator,script:string)=>void;
+  apply:(profile:Narrator)=>void;ask?:(profile:Narrator,script:string)=>void;
   done:(row:ExplainerRow,asset:ProductionAsset,profile:Narrator)=>void;
 };
 export function ExplainerNarration({projectId,profile,models,rows,index,fps,logs,generate,flush,close,apply,ask,done}:Props){
@@ -90,7 +90,7 @@ export function ExplainerNarration({projectId,profile,models,rows,index,fps,logs
   const running=busy==='render';
   const automatic=n.mode==='agent';
   return <ExplainerSheet title={ui('Narration')} testId="film-speech" close={running?undefined:close}>
-    <NarratorPicker models={models} profile={n} change={change} disabled={!!busy}/>
+    <NarratorPicker manualOnly={!ask} models={models} profile={n} change={change} disabled={!!busy}/>
     {running?<div className="mt-row" role="status"><LoaderCircle className="animate-spin"/>
       {ui('Recording {0} of {1}',count,total)}
       <div className="mt-space"/><button type="button" onClick={stop}>{ui('Stop batch')}</button>

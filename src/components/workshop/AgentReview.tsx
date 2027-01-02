@@ -26,16 +26,18 @@ export function ConnectionInfo({status,refresh,settings,workspace}:{workspace?:b
   return <div className="wa-info" data-testid="agent-status" data-state={healthy?'ready':'unavailable'}
     data-tool={status.agent} data-version-name={status.version} data-connected={status.connected}
     data-compatible={status.compatible} data-verified={!!status.verified} data-trusted-local={status.trustedLocal===true}>
-    <div className="dw-heading"><strong><span className="wa-light"/>{description}</strong>
+    {workspace&&healthy&&cli?<details className="agent-more"><summary><span className="wa-light"/>{status.model} · {ui('CLI account usage')}</summary>
+      <div className="dw-heading">{description}<button type="button" onClick={refresh} data-testid="agent-refresh">{ui('Check connection again')}</button></div>
+    </details>:<div className="dw-heading"><strong><span className="wa-light"/>{description}</strong>
       <button type="button" className="dw-quiet" onClick={refresh} title={ui('Check connection again')}
         aria-label={ui('Check connection again')} data-testid="agent-refresh"><RefreshCw size={14}/></button>
-    </div>
+    </div>}
     {status.issue && <div className="dw-warning" role="status">{ui(status.issue)}</div>}
     {status.engine==='opencode'&&status.trustedLocal&&<small className="dw-warning">{ui('Trusted Local selected (no OS sandbox).')}</small>}
     <MemoryNotice status={status}/>
-    {healthy && <small>{!workspace&&status.images?ui('Text and pictures'):ui('Text only')} · {status.billing==='account'?ui('CLI account usage'):
+    {healthy && !(workspace&&cli) && <small>{!workspace&&status.images?ui('Text and pictures'):ui('Text only')} · {status.billing==='account'?ui('CLI account usage'):
       status.billing==='kie'?ui('Kie credits'):ui('On this computer')}</small>}
-    {healthy && status.engine!=='device' && <small>{status.verified?ui('An answer was verified in this session.'):ui('A live answer has not been verified yet.')}</small>}
+    {healthy && !workspace && status.engine!=='device' && <small>{status.verified?ui('An answer was verified in this session.'):ui('A live answer has not been verified yet.')}</small>}
     {status.globalInstructions&&<small className="dw-warning">{ui('Codex also loads your global AGENTS.md instructions.')}</small>}
     {cli&&status.compatible&&!status.connected&&status.login&&<div className="wa-login">
       <small>{ui('Run this once in Terminal, then check again.')}</small>

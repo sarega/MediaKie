@@ -1,7 +1,7 @@
 {
   "name": "kai-media-studio",
   "private": true,
-  "version": "3.0.17",
+  "version": "3.0.18",
   "type": "module",
   "scripts": {
     "dev": "tsx watch --clear-screen=false --exclude 'data/**' --exclude 'dist/**' server.ts",
@@ -44,6 +44,7 @@
     "check:motion": "node --import tsx scripts/check-motion.ts && node --import tsx scripts/check-explainer.ts",
     "check:director": "node --import tsx scripts/check-director.ts",
     "check:director-ui": "node --experimental-websocket scripts/check-workshop-ui.mjs --motion --director",
+    "check:video-canvas": "node --experimental-websocket scripts/check-workshop-ui.mjs --motion --canvas",
     "check:explainer-ui": "node --experimental-websocket scripts/check-workshop-ui.mjs --motion --explainer",
     "check:motion-ui": "node --experimental-websocket scripts/check-workshop-ui.mjs --motion",
     "stage:hyperframes": "node --import tsx scripts/stage-hyperframes.ts",

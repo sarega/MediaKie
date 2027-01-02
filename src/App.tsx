@@ -221,6 +221,8 @@ const getSavedModel = () => {
   return SUPPORTED_MODELS.find((model) => `${model.category}:${model.id}` === saved) || SUPPORTED_MODELS[0];
 };
 
+const VideoCanvas=React.lazy(()=>import('./components/videoCanvas/VideoCanvas'));
+
 function WorkspacePanel({active,name,children,scroll=false}:{active:boolean;name:string;children:any;scroll?:boolean;key?:string}){
   const agent=React.useContext(AgentContext);
   const panel=useRef<HTMLDivElement>(null);
@@ -1679,6 +1681,8 @@ export default function App() {
   const creationLinks = [
     {id:'Image', icon:ImageIcon, hint:ui('Explore a visual idea, edit or build a reference.')},
     {id:'Video', icon:Film, hint:ui('Bring a scene or still image to life.')},
+    {id:'Explainer Video',icon:Clapperboard,hint:ui('Turn a brief into an animated explanation.')},
+    {id:'3D Video',icon:Box,hint:ui('Direct a 3D scene and render a clip.')},
     {id:'Audio', icon:AudioLines, hint:ui('Turn a script into directed speech.')},
     {id:'Music', icon:Music2, hint:ui('Create a song or transcribe a recording into ABC and MIDI.')},
     {id:'3D', icon:Box, hint:ui('Generate a 3D model from photos or texture a GLB mesh.')},
@@ -1872,6 +1876,14 @@ export default function App() {
             </div>
           </div>
         )}
+        {(['Explainer Video','3D Video'] as const).map(kind=>visited.has(kind)&&
+          <WorkspacePanel name={kind} key={kind+':'+currentProjectId} active={page===kind}>
+            {currentProjectId&&loadedProjectId===currentProjectId&&historyLoaded?
+              <React.Suspense fallback={<p role="status">{ui('Loading…')}</p>}>
+                <VideoCanvas kind={kind} active={page===kind} projectId={currentProjectId} logs={logs}
+                  generate={(prompt,i,v,params)=>handleGenerate(prompt,i,v,params,undefined,undefined,kind)}/>
+              </React.Suspense>:<p className="p-4">{ui(currentProjectId?'Loading…':'Open a project to use its library.')}</p>}
+          </WorkspacePanel>)}
         {visited.has('Image Editor') && currentProjectId&&loadedProjectId===currentProjectId && <WorkspacePanel key={currentProjectId+':'+imageEditorRevision} name="Image Editor" active={page==='Image Editor'}><ImageEditor preserveDraft projectId={currentProjectId} logs={logs} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,undefined,undefined,'Image Editor')} isSubmitting={isCreateTaskPending} initialSource={editImage}/></WorkspacePanel>}
         {(visited.has('Video Editor')||visited.has('Studio')||visited.has('Workshop')) && currentProjectId&&loadedProjectId===currentProjectId&&historyLoaded && <WorkspacePanel key={'production:'+currentProjectId} name="Production" active={page==='Studio'||page==='Video Editor'||page==='Workshop'}><ProductionStudio soundDraft={productionSoundDraft?.projectId===currentProjectId?productionSoundDraft:undefined} consumeSoundDraft={()=>setProductionSoundDraft(old=>old?.id===productionSoundDraft?.id?undefined:old)} motionHandoff={productionMotionDraft?.projectId===currentProjectId?productionMotionDraft:undefined} consumeMotionHandoff={()=>setProductionMotionDraft(old=>old?.proposalId===productionMotionDraft?.proposalId?undefined:old)} onImageTo3D={url=>setTransferImage({url,role:'3d'})} agentTarget={agentTarget} consumeAgentTarget={()=>setAgentTarget(undefined)} sketchInput={sketchInput?.projectId===currentProjectId?sketchInput.ids:undefined} clearSketchInput={()=>setSketchInput(undefined)} workshopPage={page==='Workshop'} onWorkspace={navigateWorkspace} onOpenShortcuts={(area='editor')=>{setShortcutArea(area);openSettings('shortcuts');}} active={page==='Studio'||page==='Video Editor'||page==='Workshop'} projectId={currentProjectId} logs={logs} onHistoryChanged={syncServerHistory} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,undefined,undefined,page==='Video Editor'?'Video Editor':'Studio')} editOnly={page==='Video Editor'} appBar={!phoneLayout?{projects,currentProjectId,onSelectProject:setCurrentProjectId,nativeMenu,onNewProject:newProject,onToggleSidebar:toggleSidebar,updateButton:isFocusWorkspace&&!showDesktopSidebar?<button type="button" data-testid="open-updates" className="relative inline-flex h-8 min-w-8 shrink-0 items-center justify-center rounded-lg" onClick={()=>openSettings('models')} aria-label={ui('Updates')+' · '+catalogPending} data-tip={ui('Model & engine updates')+' · '+catalogPending}><Bell size={16}/>{!!catalogPending&&<span aria-hidden="true" className="studio-pending absolute -right-1 -top-1">{catalogPending}</span>}</button>:undefined,themeButton,credits,isLoadingCredits,creditError,onRefreshCredits:fetchCredits,activeJobCount,hasGeneratingLogs,onOpenActivity:()=>openPane('right'),onOpenSettings:()=>openSettings('general')}:undefined}/></WorkspacePanel>}
         {visited.has('Layers') && currentProjectId&&loadedProjectId===currentProjectId && <WorkspacePanel key={'layers:'+currentProjectId} name="Layers" active={page==='Layers'}><LayerEditor preserveDraft projectId={currentProjectId} logs={logs} onGenerate={(p,i,v,params)=>handleGenerate(p,i,v,params,undefined,undefined,'Layers')} isSubmitting={isCreateTaskPending}/></WorkspacePanel>}
@@ -1881,7 +1893,7 @@ export default function App() {
           {page === 'Home' && <>
             <div className="home-create">
               {creationLinks.map(({id,icon:Icon,hint})=><button key={id} type="button"
-                data-tip={hint} aria-description={hint} onClick={()=>openCreationSection(id.toLowerCase() as StudioSection)}>
+                data-tip={hint} aria-description={hint} onClick={()=>navigateWorkspace(id)}>
                 <Icon size={22} aria-hidden="true"/>
                 <span><span className="sr-only">{visited.has(id)?ui('Resume'):ui('Create')} </span>{ui(id)}</span>
               </button>)}

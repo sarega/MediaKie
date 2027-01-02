@@ -1,0 +1,5 @@
+{
+  "productName": "Kai Media Studio - Video Canvas",
+  "identifier": "studio.mediakie.videocanvas",
+  "build": { "frontendDist": "http://127.0.0.1:48457" }
+}

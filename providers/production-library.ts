@@ -671,7 +671,7 @@ export function installProductionLibrary(app: Express, d: Dependencies) {
     }
   };
   installWorkshopAnimatics(app,{route,lock:d.lock,reconcile,write,backup:backupStudio,scratch:d.scratch??(()=>undefined),libraryDir:d.libraryDir,libraryUrl:d.libraryUrl});
-  installMotion(app,{route,lock:d.lock,reconcile,write,scratch:d.scratch,libraryDir:d.libraryDir,libraryUrl:d.libraryUrl});
+  installMotion(app,{resolveFile:d.resolveFile,route,lock:d.lock,reconcile,write,scratch:d.scratch,libraryDir:d.libraryDir,libraryUrl:d.libraryUrl});
   app.put('/api/projects/:projectId/studio', route(async (req, res, id) => {
     res.json(await d.lock(id, async () => {
       const data = await reconcile(id); assertRevision(data, req.body?.revision);

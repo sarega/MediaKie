@@ -133,7 +133,9 @@ export async function checkAgentWindow(api,{read,calls,home,host,localPrompts}){
         ['music','Music','Original instrumental ambience, warm acoustic textures.'],
       ]){
         await agent.until(get(t('production-scope')));
+        await agent.click(t('agent-settings'));
         await agent.click(t('production-scope')+' [role=switch]');
+        await agent.click(t('agent-settings'));
         await agent.until(get(t('production-tools-list')));
         await command(kind+': '+prompt);
         await agent.until(get(t('review-production-context')));
@@ -155,7 +157,9 @@ export async function checkAgentWindow(api,{read,calls,home,host,localPrompts}){
       // A new project revision after proposal creation prevents even a local
       // draft handoff. Simulate a concurrent brief edit through the existing
       // revision-checked project API of this disposable test server.
+      await agent.click(t('agent-settings'));
       await agent.click(t('production-scope')+' [role=switch]');
+      await agent.click(t('agent-settings'));
       await agent.until(get(t('production-tools-list')));
       await command('image: This stale prompt must not open.');
       await agent.until(get(t('review-production-context')));
@@ -275,18 +279,26 @@ export async function checkAgentWindow(api,{read,calls,home,host,localPrompts}){
     await main.key('KeyD','D',12);
     await agent.until(get(t('agent-status'))+'?.dataset.tool==="codex"');
     assert.equal(await agent.run(get(compose)+'.value'),'');
+    await agent.click(t('agent-settings'));
     await agent.set(t('workspace-assistant'),'mediakie');
+    await agent.click(t('agent-settings'));
     await agent.set(compose,'เก็บข้อความนี้ไว้ในเครื่อง');
     await agent.run(get(compose)+'.focus()');
     await agent.key('KeyD','D',12);
     await agent.until(get(t('agent-status'))+'?.dataset.tool==="codex"');
     assert.equal(await agent.run(get(compose)+'.value'),'');
     assert.equal((await calls()).length,0);
-    await command('Set the lens to 78 mm');
-    await agent.until(get(t('agent-send'))+'?.disabled');
-    await agent.snap('agent-cli-review');
-    await agent.click('.wa-review [role=switch]');
-    await agent.click(t('agent-send'));
+    assert.equal(await agent.run(get(t('workspace-assistant'))+'.getClientRects().length'),0);
+    await agent.run(`window.__MEDIAKIE_DESKTOP__=window.__MK_AV__=true;
+      window.__TAURI_INTERNALS__={invoke:async(op,args)=>args.op==='start'&&!args.allowNetwork?
+      {state:'listening',text:'Set the lens'}:{state:'ready',text:'Set the lens to 78 mm'}};true`);
+    await agent.set(compose,' ');
+    await agent.click(t('voice-open'));
+    await agent.until(get(compose)+'.value==="Set the lens to 78 mm"');
+    assert.equal((await calls()).length,0);
+    await agent.run('delete window.__MEDIAKIE_DESKTOP__;delete window.__MK_AV__;delete window.__TAURI_INTERNALS__;true');
+    await agent.click(t('workspace-preview'));
+    assert.equal(await agent.run('!!'+get(t('agent-review'))),false);
     await agent.until(get('[data-agent-state=running]'));
     await main.click('.camera-lab .transport button:nth-of-type(3)');
     await writeFile(join(home,'release'),'1');
@@ -297,26 +309,35 @@ export async function checkAgentWindow(api,{read,calls,home,host,localPrompts}){
     assert.equal(first.send.area,'Camera Lab');
     assert.ok(first.send.commands.includes('lens'));
     assert.deepEqual(Object.keys(first.send).sort(),['area','commands','instruction']);
+    await command('What did I just ask?');
+    await agent.until('document.querySelectorAll("[data-agent-state=done]").length===2');
+    assert.match((await calls())[1].send.directorSummary,/78 mm/);
+    await agent.click(t('agent-settings'));
     await agent.set(t('workspace-assistant'),'claude');
     await agent.until(get(t('agent-status'))+'?.dataset.tool==="claude"');
     await agent.click(t('add-context'));
+    await agent.click(t('agent-settings'));
     await command('Set the lens to 78 mm');
     await agent.click('.wa-review [role=switch]');
     await agent.click(t('agent-send'));
     await agent.until(get('.aw-reply button'));
-    assert.equal((await calls())[1].agent,'claude');
-    assert.ok((await calls())[1].send.directorSummary.includes('mm'));
+    assert.equal((await calls())[2].agent,'claude');
+    assert.ok((await calls())[2].send.directorSummary.includes('mm'));
     await agent.click('.aw-reply button');
     await agent.click(confirm);
     await main.until(get('[data-vp=lens]')+'?.innerText.includes("78 mm")');
+    await agent.click(t('agent-settings'));
     await agent.set(t('workspace-assistant'),'mediakie');
     await agent.set(t('workspace-engine'),'local');
+    await agent.click(t('agent-settings'));
     await agent.until(get(t('agent-status'))+'?.dataset.state==="ready"');
     await command('Help me with camera movement.');
     await agent.click(t('agent-send'));
     await agent.until('document.body.innerText.includes("loopback model fixture")');
     assert.equal(localPrompts.length,1);
+    await agent.click(t('agent-settings'));
     await agent.set(t('workspace-engine'),'device');
+    await agent.click(t('agent-settings'));
     console.log('Agent window · shortcut settings, per-area conflicts, direct Codex shortcut, consent, mock CLI and local advice');
     await change('goStory','Story');
     await command('เพิ่มทิศทางภาพ แสงเช้าริมน้ำ');
@@ -325,7 +346,7 @@ export async function checkAgentWindow(api,{read,calls,home,host,localPrompts}){
     for(const [id,area] of [
       ['goReferences','References'],['goScenes','Scenes'],['goBoard','Story Board'],['goProduction','Production'],
       ['goShooting','Shooting'],['goEditing','Editing'],['goShooting','Shooting'],
-      ['goImage','Image'],['goVideo','Video'],['goMusic','Music'],['go3d','3D'],['goAudio','Audio'],
+      ['goImage','Image'],['goVideo','Video'],['goExplainer','Explainer Video'],['goVideo3D','3D Video'],['goMusic','Music'],['go3d','3D'],['goAudio','Audio'],
       ['goImageEditor','Image Editor'],['goLayers','Layers'],['goProjects','Projects'],['goLibrary','Library'],['goHome','Home'],
     ]){
       await change(id,area);
@@ -341,8 +362,25 @@ export async function checkAgentWindow(api,{read,calls,home,host,localPrompts}){
         await command('เพิ่มพรอมต์ ทิวทัศน์');
         await agent.click(confirm);
         await main.until(get('[data-workspace=Image] [aria-label=Prompt]')+'?.value.includes("ทิวทัศน์")');
+      }else if(area==='Explainer Video'||area==='3D Video'){
+        const root='[data-workspace="'+area+'"] ';
+        await main.until(get(root+'.vc-compose small')+'?.textContent==="Codex CLI"');
+        await command('Append prompt: Solar study');
+        await agent.click(confirm);
+        await main.until(get(root+t('vc-message'))+'?.value==="Solar study"');
+        await main.click(root+t('vc-send'));
+        await main.until(get(root+t('vc-takes')));
+        await agent.until(get(t('agent-target'))+'.textContent.includes("Take 1")');
+        await main.set(root+t('vc-message'),'Make it blue');
+        await main.click(root+t('vc-send'));
+        await main.until(get(root+t('vc-takes'))+'?.options.length===2');
+        const last=(await calls()).at(-1).send;
+        if(area==='Explainer Video')assert.match(last.article,/Sunlight changes/);
+        else assert.equal(JSON.parse(last.currentScene).color,'#2145dd');
+        await agent.until(get(t('agent-target'))+'.textContent.includes("Take 2")');
+        console.log(area+' · mock Codex canvas, selected take and follow-up context passed');
       }else if(area==='Editing'){
-        await agent.until(get('[data-quick=fitTimeline]'));
+        await agent.until(get(list));
         await apply('fitTimeline');
         await agent.snap('agent-editing');
         await agent.click(list);
@@ -355,7 +393,7 @@ export async function checkAgentWindow(api,{read,calls,home,host,localPrompts}){
         await scope('Editing');
       }
     }
-    assert.equal((await calls()).length,2);
+    assert.equal((await calls()).length,7);
     await apply('shortcuts');
     await main.until(get('[data-shortcut-table=agent]'));
     await main.click('.settings-close');
@@ -385,7 +423,7 @@ export async function checkAgentWindow(api,{read,calls,home,host,localPrompts}){
     assert.ok(await main.run('!!'+get(t('app-shell'))));
     assert.ok(!child.requests.some(({url})=>url.startsWith('https:')||url.includes('/generate')));
     assert.equal(api.issues.length,0);
-    console.log('Agent window · reached all 19 workspaces, inserted reviewed text, searched, switched modes and closed independently');
+    console.log('Agent window · reached all 21 workspaces, inserted reviewed text, searched, switched modes and closed independently');
   }catch(error){
     await main.snap('agent-window-failure');
     await child.snap('agent-child-failure').catch(()=>{});

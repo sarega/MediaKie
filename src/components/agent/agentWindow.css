@@ -79,3 +79,13 @@
   .aw .aw-head {padding-block:2px;}
   .aw .aw-scope small {display:none;}
 }
+
+.aw [hidden] {display:none!important}
+.aw .aw-options:not([hidden]),.aw .aw-input:not([hidden]),.aw .aw-history:not([hidden]) {display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+.aw .aw-input textarea {width:100%;min-height:96px;resize:vertical}
+.aw .aw-input .wa-actions {justify-content:space-between}
+.aw .aw-scope button,.aw .aw-input button {min-width:36px;min-height:36px}
+.aw .aw-history .wa-job {padding:10px;border-radius:12px;background:var(--dw-dark)}
+.aw .aw-history .wa-job .wa-copy {max-height:none;white-space:pre-wrap}
+.aw .aw-history .wa-job details details summary {font-size:12px;color:var(--dw-muted)}
+.agent-more summary {cursor:pointer;padding:8px 0}

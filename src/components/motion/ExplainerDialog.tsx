@@ -1,3 +1,5 @@
+import {takeStore} from '../videoCanvas/takes';
+import {filmFromTimeline,type TakeInfo,type FilmSource} from '../../models/videoTake';
 import React,{useContext,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {Mic,ArrowLeft,Bot,Check,Circle,Clapperboard,FileText,Film,Layers,Pause,Play,Plus,Sparkles,Type,X} from 'lucide-react';
 import {ui} from '../../i18n';
@@ -49,9 +51,16 @@ const equals=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 const nameOf=(mode:SeedMode)=>({brief:'Brief',story:'Storyboard',script:'Script',timeline:'Editing',prompts:'Prompts',write:'Write'})[mode];
 
 export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,projectId,flush,save,publish,close,initialHandoff:handoff,library,savedSource}:Props){
+  const store=useMemo(()=>takeStore(projectId,'Explainer Video'),[projectId]);
+  const [takes,setTakes]=useState<TakeInfo[]>([]);
+  const [savingTake,lockTake]=useState(false);
   const [initialHandoff,setHandoff]=useState(handoff);
   const q=studio.sequence,{fps,ratio,explainer:plan}=q;
   const {width,height}=motionDimensions(q);
+  const [takeId,linkTake]=useState(handoff?undefined:plan?.takeId);
+  const currentTake=takes.find(t=>t.id===takeId);
+  React.useEffect(()=>{let live=true;store.list().then(items=>{if(live)setTakes(items);}).catch(()=>{});
+    return ()=>{live=false;};},[store]);
   const [recordings,record]=useState<ProductionAsset[]>([]);
   const assets=useMemo(()=>[...recordings.filter(a=>!catalog.some(b=>b.id===a.id)),...catalog],[catalog,recordings]);
   const [sheet,open]=useState<'narration'|'source'|'render'>();
@@ -129,9 +138,10 @@ export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,
     (!r.title.trim()?'Review the selected shots and data.':'')),[rows,studio,media,fps,width,height]);
   const note=row?.included&&(preview?.problem||problems[index]);
   const [composing,setComposing]=useState(false);
-  type Edit={rows:ExplainerRow[];index:number;cueIndex:number;frame:number;graphic:boolean};
+  const filmState=()=>({takeId,name,choice,directorBrief,sourceText,warnings,source,authored,initialHandoff});
+  type Edit={film?:ReturnType<typeof filmState>;rows:ExplainerRow[];index:number;cueIndex:number;frame:number;graphic:boolean};
   const history=useRef<{past:Edit[];future:Edit[]}>({past:[],future:[]});
-  const frozen=composing||!!run||!!director||!!sheet||soundPrompt;
+  const frozen=savingTake||composing||!!run||!!director||!!sheet||soundPrompt;
   const usable=useMemo(()=>{
     const available=new Set(explainerPictures(studio,assets).map(a=>a.id));
     return q.clips.filter(c=>!c.disabled&&available.has(c.assetId)).length;
@@ -180,7 +190,7 @@ export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,
     history.current={past:[...history.current.past.slice(-39),snapshot()],future:[]};
   }
   function resetSource(){
-    setHandoff(undefined);setSource(undefined);setAuthored(false);
+    linkTake(undefined);setHandoff(undefined);setSource(undefined);setAuthored(false);
     catalogRevision.current=library.revision;history.current={past:[],future:[]};
   }
   function focus(items:ExplainerRow[],i:number){
@@ -200,7 +210,12 @@ export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,
   function restore(direction:'past'|'future'){
     const edit=history.current[direction].pop();
     if(!edit)return;
-    history.current[direction==='past'?'future':'past'].push(snapshot());
+    history.current[direction==='past'?'future':'past'].push({...snapshot(),...(edit.film&&{film:filmState()})});
+    if(edit.film){
+      const f=edit.film;
+      linkTake(f.takeId);rename(f.name);chooseNarrator(f.choice);setDirectorBrief(f.directorBrief);write(f.sourceText);
+      flag(f.warnings);setSource(f.source);setAuthored(f.authored);setHandoff(f.initialHandoff);
+    }
     setPlayback(undefined);warn('');selectCue(edit.cueIndex);page(edit.graphic);
     setRows(edit.rows);select(edit.index);seek(edit.frame);
   }
@@ -292,7 +307,30 @@ export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,
     const n=profile.mode==='agent'&&!voices.length?{...profile,mode:'off' as const,modelId:'',voice:''}:profile;
     open(undefined);direct({kind,article,width,height,fps,narrator:n,...(previous&&{previous})});
   }
-  function useFilm(film:DirectedFilm,notes:string[],brief?:ProductionDirectorBrief){
+  function sourceFor(items:ExplainerRow[],profile:Narrator,brief?:ProductionDirectorBrief):FilmSource{
+    const {fps,ratio,resolution,frameSize}=q;
+    return {format:{fps,ratio,resolution,frameSize},rows:items,narrator:profile,brief};
+  }
+  async function rememberTake(title:string,film:FilmSource,prompt:string,answer:string,parent=currentTake?.id){
+    const draft={kind:'Explainer Video' as const,title,prompt,answer,film};
+    const saved=await store.add(draft,parent);
+    setTakes(old=>[saved,...old]);linkTake(saved.id);
+    return saved.id;
+  }
+  async function openTake(id:string){
+    if(!id||frozen)return;
+    lockTake(true);warn('');
+    try{
+      const t=await store.read(id),f=t.film;
+      if(f.format.fps!==fps||f.format.ratio!==ratio)throw Error('Open this take in Explainer Video to keep its format.');
+      const previous={...snapshot(),film:filmState()};
+      resetSource();
+      if(previous.rows.length)history.current.past=[previous];
+      setDirectorBrief(f.brief);write(f.brief?.article??t.prompt);chooseNarrator(f.narrator);
+      linkTake(t.id);rename(t.title);focus(f.rows,0);choose(false);page(false);flag(new Map());
+    }catch(e){warn(e.message);}finally{lockTake(false);}
+  }
+  async function useFilm(film:DirectedFilm,notes:string[],brief?:ProductionDirectorBrief,direction?:string,answer?:string){
     const {kind}=director;
     chooseNarrator(film.narrator);direct(undefined);
     if(kind==='voice'){open('narration');return;}
@@ -304,13 +342,28 @@ export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,
     });
     flag(issues);
     if(kind==='article'){
-      resetSource();setDirectorBrief(brief);
+      const past=rows.length?[...history.current.past.slice(-39),{...snapshot(),film:filmState()}]:[];
+      resetSource();history.current.past=past;setDirectorBrief(brief);write(brief?.article??sourceText);
       focus(items,0);
       rename(film.title);choose(false);
     }else{
+      history.current={past:[...history.current.past.slice(-39),{...snapshot(),film:filmState()}],future:[]};
       focus(rows.map((r,i)=>i===index?items[0]:r),index);
     }
     page(false);
+    lockTake(true);
+    try{
+      const whole=kind==='article';
+      let parent=currentTake?.id;
+      // Start history for an older timeline before linking its first new variation.
+      if(!parent&&plan&&existing){
+        parent=await rememberTake(plan.name,filmFromTimeline(q),plan.director?.article??plan.name,plan.director?.direction??'');
+      }
+      const edited=whole?items:rows.map((r,i)=>i===index?items[0]:r);
+      await rememberTake(whole?film.title:name,sourceFor(edited,film.narrator,whole?brief:directorBrief),
+        whole?brief?.direction||brief?.article||direction:direction,answer||'',parent);
+    }catch{warn('Could not save the take. The draft is still open.');}
+    finally{lockTake(false);}
   }
   async function currentLibrary(){
     const saved=await flush();
@@ -371,6 +424,17 @@ export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,
       let saved=await currentLibrary();
       signal.throwIfAborted();
       if(next){
+        // A reopened timeline remains editable even if its local history was not transferred.
+        const film=filmFromTimeline(next.sequence);
+        try{
+          const previous=currentTake&&await store.read(currentTake.id);
+          const same=previous&&equals(previous.film,film);
+          next.sequence.explainer.takeId=same?previous.id:
+            await rememberTake(next.sequence.explainer.name,film,directorBrief?.article??name,directorBrief?.direction??'');
+        }catch{
+          // Remote clients can still create the timeline, whose plan includes the full draft.
+        }
+        signal.throwIfAborted();
         const result=await save(next,saved.revision);
         if(!alive.current)return;
         acceptedHandoff.current=true;catalogRevision.current=result.revision;
@@ -404,8 +468,13 @@ export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,
     onCancel={e=>{e.preventDefault();cancel();}}>
     <header className="mt-row">
       {!choosing?<button type="button" aria-label={ui('Choose source')} title={ui('Choose source')}
-        disabled={frozen} onClick={()=>{begin();choose(true);warn('');}}><ArrowLeft/></button>:<Clapperboard/>}
+        disabled={frozen} onClick={()=>{begin();choose(true);warn('');}}><ArrowLeft/>{ui('Edit brief')}</button>:<Clapperboard/>}
       <strong>{ui('Explainer')}</strong>
+      {!!takes.length&&<select data-testid="ex-takes" aria-label={ui('Take history')} style={{maxWidth:'min(22vw,230px)'}}
+        disabled={frozen} value={currentTake?.id??''} onChange={e=>void openTake(e.target.value)}>
+        <option disabled value="">{ui('Take history')}</option>
+        {takes.map(t=><option key={t.id} value={t.id}>{ui('Take {0}',t.number)} · {t.title}</option>)}
+      </select>}
       <span>{authored?ui('Generative Motion · Experimental'):ui('Template Motion')} · {fps} fps</span>
       {initialHandoff&&<span data-testid="motion-handoff-origin" title={initialHandoff.prompt}>{ui('Production Agent')}</span>}
       <div className="mt-space"/>
@@ -452,7 +521,9 @@ export default function ExplainerDialog({studio,assets:catalog,logs=[],generate,
         <fieldset className="ex-list" disabled={frozen}>
           {unchangedSource&&row.included&&!!row.cues.length&&<button type="button" data-testid="ex-render-shot"
             onClick={()=>{begin();open('render');}}><Film/>{ui('Render this shot')}</button>}
-          {authored&&directorBrief&&<details className="ex-brief"><summary>{ui('Original brief')}</summary>
+          {directorBrief&&<button type="button" data-testid="ex-regenerate" disabled={awaitingVoices}
+            onClick={()=>ask('article',narrator,directorBrief.article)}><Sparkles/>{ui('Regenerate / Change language')}</button>}
+          {directorBrief&&<details className="ex-brief"><summary>{ui('Original brief')}</summary>
             <p>{directorBrief.article}</p></details>}
           {rows.map((r,i)=><div className="ex-row" key={r.id} data-current={i===index} data-included={r.included}>
             <button type="button" aria-pressed={r.included} aria-label={ui('Include shot {0}',i+1)}

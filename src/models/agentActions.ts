@@ -3,14 +3,14 @@ import {parseMediaInstruction,poolAgentCommands,poolCommand} from './mediaPoolAg
 // the current UI owns executable callbacks. No selector, script, path, URL,
 // network request or arbitrary project patch is an accepted operation.
 export const workspaceAreas=[
-  'Home','Image','Video','Audio','Music','3D','Image Editor','Layers','Library','Projects',
+  'Home','Image','Video','Explainer Video','3D Video','Audio','Music','3D','Image Editor','Layers','Library','Projects',
   'Workshop','Draft & Sketch','Story Board','Camera Lab','Production','Studio','Story',
   'References','Scenes','Video Editor','Editing','Shooting',
 ] as const;
 export type AgentArea=typeof workspaceAreas[number];
 
 export const destinations={
-  goHome:'Home',goImage:'Image',goVideo:'Video',goAudio:'Audio',goMusic:'Music',go3d:'3D',
+  goHome:'Home',goExplainer:'Explainer Video',goVideo3D:'3D Video',goImage:'Image',goVideo:'Video',goAudio:'Audio',goMusic:'Music',go3d:'3D',
   goImageEditor:'Image Editor',goLayers:'Layers',goLibrary:'Library',goProjects:'Projects',
   goDraft:'Draft & Sketch',goBoard:'Story Board',goCamera:'Camera Lab',goProduction:'Production',
   goStory:'Story',goReferences:'References',goScenes:'Scenes',goEditing:'Editing',goShooting:'Shooting',
@@ -85,6 +85,7 @@ const phrases:Partial<Record<CommandId,RegExp>>={
   goCamera:/camera lab|ห้องกล้อง|แล็บกล้อง/i,goBoard:/story ?board|สตอรีบอร์ด/i,goDraft:/draft|sketch|แบบร่าง|โต๊ะร่าง/i,
   goProduction:/production|โปรดักชัน/i,goShooting:/shooting|ถ่ายทำ/i,goEditing:/video editor|editing|ตัดต่อ/i,
   goReferences:/references|อ้างอิง/i,goScenes:/scenes|รายการฉาก/i,goStory:/story|เนื้อเรื่อง|หน้าเรื่อง/i,
+  goExplainer:/explainer|วิดีโออธิบาย/i,goVideo3D:/3d video|video 3d|วิดีโอ (3d|สามมิติ)/i,
   goImageEditor:/image editor|แก้ไขภาพ/i,goImage:/images?|สร้างภาพ/i,goVideo:/video|วิดีโอ/i,
   goAudio:/audio|เสียง/i,goMusic:/music|เพลง/i,go3d:/3d|สามมิติ/i,
   goLibrary:/library|คลัง/i,goProjects:/projects|โปรเจกต์/i,goHome:/home|หน้าหลัก/i,goLayers:/layers|เลเยอร์/i,

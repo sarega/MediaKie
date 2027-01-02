@@ -18,7 +18,7 @@ function problem(code:string){
   }
 }
 
-export function VoiceDirection({message,onInsert}:{message:string;onInsert:(text:string)=>void}){
+export function VoiceDirection({message,onInsert,inline,disabled,onActive}:{inline?:boolean;disabled?:boolean;onActive?:(value:boolean)=>void;message:string;onInsert:(text:string)=>void}){
   const [open,toggle]=useState(false);
   const lang=useLanguage();
   const [locale,pick]=useState<SpeechLocale>(lang==='th'?'th-TH':'en-US');
@@ -67,8 +67,38 @@ export function VoiceDirection({message,onInsert}:{message:string;onInsert:(text
       status('ready');warn('unavailable');allow(false);
     }
   }
+  const direct=inline&&mode==='mac'&&!open;
+  useEffect(()=>{
+    if(!direct)return;
+    const stop=()=>{cancel();status('ready');onActive?.(false);};
+    const hide=()=>{if(document.hidden)stop();};
+    document.addEventListener('visibilitychange',hide);
+    window.addEventListener('pagehide',stop);
+    return ()=>{stop();document.removeEventListener('visibilitychange',hide);window.removeEventListener('pagehide',stop);};
+  },[direct]);
+  function dictate(){
+    if(active){recorder.current?.stop();return;}
+    cancel();warn('');status('permission');onActive?.(true);
+    const mine=generation.current;
+    try{
+      recorder.current=listen(locale,false,result=>{
+        if(mine!==generation.current)return;
+        status(result.state);
+        const text=[message.trimEnd(),result.text].filter(Boolean).join('\n');
+        if(result.text&&text.length<=MAX_MESSAGE)onInsert(text);
+        if(result.state==='ready'){
+          onActive?.(false);
+          if(result.issue||text.length>MAX_MESSAGE){
+            warn(result.issue||'');edit(result.text||'');onInsert(message);toggle(true);
+          }
+        }
+      });
+    }catch{status('ready');onActive?.(false);warn('unavailable');toggle(true);}
+  }
+  if(direct)return <button type="button" data-testid="voice-open" disabled={disabled||state==='finishing'}
+    aria-pressed={active} onClick={dictate}>{active?<Square size={16}/>:<Mic size={16}/>}{ui(active?'Stop listening':'Dictate')}</button>;
   return <>
-    <button type="button" data-testid="voice-open" onClick={()=>toggle(true)}><Mic size={14}/>{ui('Dictate')}</button>
+    <button type="button" data-testid="voice-open" disabled={disabled} onClick={()=>toggle(true)}><Mic size={14}/>{ui('Dictate')}</button>
     {open&&<dialog className="dw-dialog wa-voice" ref={dialog} data-testid="voice-dialog"
       aria-label={ui('Voice direction')} onCancel={e=>{e.preventDefault();close();}}>
       <div className="dw-heading"><h3><Mic size={18}/>{ui('Voice direction')}</h3>

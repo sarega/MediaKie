@@ -30,6 +30,7 @@ export type ExplainerRow={
   origin?:Origin;voice?:{assetId:string;sample:number;stamp?:string};
 };
 export type ExplainerPlan={
+  takeId?:string;
   motionRef?:import("./motionDocument").MotionRef;
   narrator?:Narrator;
   director?:ProductionDirectorBrief;
@@ -98,7 +99,8 @@ export function validPicture(p:any,media:Map<string,ProductionAsset>){
     identifier(p.sceneId)&&identifier(p.shotId)&&digest(p.stamp);
 }
 export function validExplainer(v:any,media:Map<string,ProductionAsset>):v is ExplainerPlan{
-  if(!fields(v,['version','name','fps','width','height','sourceId','sourceRevision','sourceHash','rows','completed',...withOptional(v,'narrator'),...withOptional(v,'director'),...withOptional(v,'motionRef')])||
+  if(!fields(v,['version','name','fps','width','height','sourceId','sourceRevision','sourceHash','rows','completed',...withOptional(v,'narrator'),...withOptional(v,'director'),...withOptional(v,'motionRef'),...withOptional(v,'takeId')])||
+     (v.takeId!==undefined&&(typeof v.takeId!=='string'||!/^[a-f0-9-]{36}$/.test(v.takeId)))||
      v.motionRef!==undefined&&(!fields(v.motionRef,['id','revision'])||typeof v.motionRef.id!=='string'||
        !/^motion_[a-f0-9-]{36}$/.test(v.motionRef.id)||!integer(v.motionRef.revision,1,Number.MAX_SAFE_INTEGER))||
      (v.director!==undefined&&!validProductionDirector(v.director))||

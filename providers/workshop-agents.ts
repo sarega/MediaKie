@@ -1,3 +1,4 @@
+import {validTake,type TakeInfo} from '../src/models/videoTake';
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -9,6 +10,7 @@ import {directorReview,validDirector,parseFilm,invalidFilm,invalidScene,invalidV
 import type {SpeechModel} from '../src/models/narration';
 import {validMotionRequest} from '../src/models/motion';
 import {parseMotion,invalidMotion} from '../src/models/motionAgent';
+import {parseSceneReply} from '../src/models/canvasScene';
 import {parseWorkspaceReply,threadId,validScope,workspaceAreas,type AgentArea} from '../src/models/agentActions';
 import {shareSources,validGrants} from '../src/models/workshopSources';
 import { activeDesign, designVersion, type DesignVersion } from '../src/models/workshopDesign';
@@ -111,7 +113,7 @@ function validateBrief(b:AgentBrief) {
       b.engine!=='device'&&!b.summary&&validMotionRequest(b.motion));
   }else requireValue(b.motion===undefined);
   if(b.mode==='explainer'){
-    requireValue(b.workspace?.area==='Editing'&&b.workspace.commands?.length===0&&
+    requireValue((b.workspace?.area==='Editing'||b.workspace?.area==='Explainer Video')&&b.workspace.commands?.length===0&&
       b.engine!=='device'&&!b.summary&&validDirector(b.director));
   }else requireValue(b.director===undefined);
   if(b.workspace!==undefined){
@@ -251,6 +253,38 @@ export function installWorkshopAgents(app:Express,d:Deps,connect:Connect=async(a
     }
     return job;
   };
+  // The per-project inbox is private to this installation. Keep original drafts
+  // immutable and the small history index independent of the live timeline.
+  const takeIndex=async(s:Scope):Promise<TakeInfo[]>=>await diskRecord(path.join(s.folder,'video-takes.index'))??[];
+  const takePath=(s:Scope,id:string)=>path.join(s.folder,id+'.take');
+  app.get(prefix+'/takes',route(takeIndex));
+  app.get(prefix+'/takes/:id',route(async(s,req)=>{
+    const id=req.params.id;
+    requireValue(uid(id),invalid);
+    const info=(await takeIndex(s)).find(t=>t.id===id);
+    requireValue(info,'Take not found.',404);
+    const draft=await diskRecord(takePath(s,id));
+    requireValue(validTake(draft,await d.read(s.projectId)),'Check the source media for this take.',409);
+    return {...draft,...info};
+  }));
+  app.post(prefix+'/takes',route(async(s,req)=>d.lock(s.projectId,async()=>{
+    const {parent,draft}=req.body??{};
+    requireValue(draft&&Object.keys(draft).every(k=>['kind','title','prompt','answer','film','scene'].includes(k))&&
+      JSON.stringify(draft).length<=1200000&&validTake(draft,await d.read(s.projectId)),invalid);
+    const index=await takeIndex(s);
+    const base=parent&&index.find(t=>t.id===parent&&t.kind===draft.kind);
+    requireValue(parent===undefined||!!base,'Take not found.',404);
+    const id=randomUUID(),session=base?.session??id;
+    const info:TakeInfo={id,session,parent,title:draft.title,kind:draft.kind,createdAt:new Date().toISOString(),
+      number:1+index.filter(t=>t.session===session).length};
+    const next=[info,...index];
+    requireValue(Buffer.byteLength(JSON.stringify(next))<8*1024*1024,'Take history is full.',409);
+    await fs.mkdir(s.folder,{recursive:true,mode:0o700});
+    await atomic(takePath(s,id),draft);
+    try{await atomic(path.join(s.folder,'video-takes.index'),next);}
+    catch(e){await fs.unlink(takePath(s,id)).catch(()=>{});throw e;}
+    return info;
+  })));
   const inventory=async(b:AgentBrief)=>{
     if(!b.director)return;
     const voices=await d.narrationModels?.()??[];
@@ -389,6 +423,7 @@ export function installWorkshopAgents(app:Express,d:Deps,connect:Connect=async(a
         if(controller.signal.aborted)throw Error(stopped);
         job.reply=parseProductionReply(text,{projectId:s.projectId,library,capabilities:await capabilitiesFor()},review.productionContext,review.prompt);
       }else if(review.director)job.reply=parseFilm(text,review.director);
+      else if(review.workspace?.area==='3D Video'&&!review.workspace.commands.length)job.reply=parseSceneReply(text);
       else if(review.motion)job.reply=parseMotion(text,review.motion,review.prompt);
       else if(review.blockout){
         const blockout=parseBlockout(text,review.blockout);

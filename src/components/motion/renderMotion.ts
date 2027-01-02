@@ -13,7 +13,7 @@ type Options={
 async function request(url:string,signal:AbortSignal,body:object={}){
   const binary=body instanceof Blob;
   const res=await fetch(url,{method:'POST',signal,
-    headers:{'Content-Type':binary?'application/octet-stream':'application/json'},
+    headers:{'X-MediaKie-Workshop':'1','Content-Type':binary?'application/octet-stream':'application/json'},
     body:binary?body:JSON.stringify(body)});
   const data=await res.json().catch(()=>null);
   if(!res.ok||!data)throw Error(data?.error||'Motion render failed.');
@@ -27,15 +27,16 @@ export function renderMotion(options:Options){
 }
 
 type FrameOptions=Omit<Options,'renderer'|'cues'|'context'>&{
-  frames:number;body:{actionId:string}|{target:ReturnType<typeof motionTarget>;cues:MotionCue[]};
+  frames:number;body:{canvas:{title:string;width:number;height:number;fps:number;shots:{frames:number;voice?:string;offset?:number}[]}}|{actionId:string}|{target:ReturnType<typeof motionTarget>;cues:MotionCue[]};
   draw:(frame:number)=>Promise<Blob>;
 };
 export async function renderFrames({projectId,sequenceId,source,saved,frames,body,draw,width,height,signal,progress}:FrameOptions):Promise<MotionResult>{
   const stale='The edit changed. Reopen Motion and try again.';
-  if(!saved?.studio||sequenceIdentity(saved.studio).id!==sequenceId||
-    JSON.stringify(saved.studio.sequence)!==JSON.stringify(source))throw Error(stale);
+  const standalone='canvas' in body;
+  if(!standalone&&(!saved?.studio||sequenceIdentity(saved.studio).id!==sequenceId||
+    JSON.stringify(saved.studio.sequence)!==JSON.stringify(source)))throw Error(stale);
   const root='/api/projects/'+encodeURIComponent(projectId)+'/motion';
-  const job=await request(root,signal,{revision:saved.revision,sequenceId,...body});
+  const job=await request(root,signal,{revision:saved.revision,...(!standalone&&{sequenceId}),...body});
   const url=root+'/'+encodeURIComponent(job.token);
   let applied=false;
   try{

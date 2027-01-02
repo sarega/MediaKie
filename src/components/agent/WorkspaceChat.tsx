@@ -1,5 +1,6 @@
+import {directCodex,codexConsent} from '../workshop/codexSend';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
-import {ArrowRight,LoaderCircle,MessageCircle,Plus,X} from 'lucide-react';
+import {ArrowRight,LoaderCircle,Plus,X} from 'lucide-react';
 import {ui} from '../../i18n';
 import {localAction,threadId,validAction,commandNames} from '../../models/agentActions';
 import {assistantNames,MAX_MESSAGE,type AgentStatus,type AgentReview,type AgentBrief} from '../../models/workshopAgent';
@@ -18,7 +19,7 @@ import type {BlockoutRequest,BlockoutProposal} from '../../models/blockout';
 import type {Choice,Suggest,DirectMode} from './AgentWindow';
 
 type Props={
-  key?:string;direct:DirectMode;
+  settings:boolean;key?:string;direct:DirectMode;
   preview3D:(target:AgentSnapshot,proposal:BlockoutProposal)=>Promise<string|undefined>;
   previewMotion:(target:AgentSnapshot,cues:MotionCue[])=>Promise<string|undefined>;
   handoffProduction?:(proposal:ProductionMediaProposal,jobId:string)=>Promise<string|undefined>;
@@ -38,7 +39,7 @@ const placeholder=(area:AgentSnapshot['area'])=>{
   return ui('Try “open Camera Lab”');
 };
 
-export function WorkspaceChat({state,choice,direct,preview3D,previewMotion,handoffProduction,select,input,bufferKey,buffers,disabled,suggest,setBusy,setReviewing,resetResult}:Props){
+export function WorkspaceChat({settings,state,choice,direct,preview3D,previewMotion,handoffProduction,select,input,bufferKey,buffers,disabled,suggest,setBusy,setReviewing,resetResult}:Props){
   const {projectId,area}=state;
   const {agent,engine,localModel,kieModel}=choice;
   const directing=direct!=='chat';
@@ -67,9 +68,12 @@ export function WorkspaceChat({state,choice,direct,preview3D,previewMotion,hando
   const [jobs,show]=useState<JobSummary[]>([]);
   const [inbox,load]=useState(0);
   const [message,write]=useState(()=>buffers.get(bufferKey)||'');
+  // Only continue plain Codex turns sent in this mounted project, area and provider.
+  const [thread,setThread]=useState('');
   const [summary,edit]=useState<string>();
   const [request,review]=useState<Request>();
   const [expired,expire]=useState(false);
+  const [dictating,setDictating]=useState(false);
   const [working,busy]=useState(false);
   const [error,warn]=useState('');
   const [inboxError,report]=useState('');
@@ -131,7 +135,7 @@ export function WorkspaceChat({state,choice,direct,preview3D,previewMotion,hando
     if(live.current){busy(on);setBusy(on);}
   }
   const ready=localCommands||!!(status?.compatible&&status.connected&&!status.issue&&status.billing!=='unknown');
-  const enabled=!disabled&&!working&&!reading&&validContextChoice(options,status)&&!full&&!needObject&&ready&&!!message.trim()&&(!directing||!!(camera||motion)&&!blocked)&&
+  const enabled=!settings&&!dictating&&!disabled&&!working&&!reading&&validContextChoice(options,status)&&!full&&!needObject&&ready&&!!message.trim()&&(!directing||!!(camera||motion)&&!blocked)&&
     (localCommands?!blocked:!!projectId)&&(!production||productionReady&&!blocked)&&(!directing||!jobs.some(j=>j.state==='running'&&j.id===expecting.current));
   async function display(target:AgentSnapshot,proposal:BlockoutProposal|MotionCue[]){
     if(pending.current||disabled||blocked)return;
@@ -153,6 +157,13 @@ export function WorkspaceChat({state,choice,direct,preview3D,previewMotion,hando
       void display(target,proposal);
     }
   },[jobs]);
+  const latest=useRef(state);
+  latest.current=state;
+  const quick=agent==='codex'&&!production&&!directing&&!summary?.trim()&&directCodex(status,options);
+  const previous=quick&&thread?jobs.find(j=>j.id===thread&&j.state==='done'&&j.agent==='codex'):undefined;
+  const continuation=previous?.reply?.answer?JSON.stringify({
+    user:previous.prompt.slice(0,650),assistant:previous.reply.answer.slice(0,1000)
+  }).slice(0,MAX_MESSAGE):'';
   const stale=!!request&&(state.projectId!==request.target.projectId||state.revision!==request.target.revision||expired||disabled);
   function back(){
     if(request)void client('/dismiss',{id:request.plan.id}).catch(()=>{});
@@ -184,20 +195,28 @@ export function WorkspaceChat({state,choice,direct,preview3D,previewMotion,hando
     try{
       const brief:AgentBrief={...selected,...runOptions(options),target:{itemId:threadId(area),versionId:'workspace-v1',revision:0},
         workspace:{area,commands:production||directing?[]:state.commands},...(production&&{production:true}),mode:direct,...(blockout&&{blockout}),...(motion&&{motion}),language:state.language,prompt:message.trim(),
-        summary:directing?'':summary?.trim()||'',note:false,images:[]};
+        summary:directing?'':summary?.trim()||continuation,note:false,images:[]};
       const plan=await client<AgentReview>('/review',brief);
       if(!live.current){void client('/dismiss',{id:plan.id}).catch(()=>{});return;}
-      planId.current=plan.id;expire(false);review({plan,target:state});setReviewing(true);
+      planId.current=plan.id;expire(false);
+      const consent=quick&&codexConsent(status,plan,continuation);
+      if(consent&&latest.current.projectId===projectId&&latest.current.revision===state.revision){
+        await submit({plan,target:state},consent,true);
+      }else{review({plan,target:state});setReviewing(true);}
     }catch(e){if(live.current)warn(fail(e));}
     finally{work(false);}
   }
   async function send(consent:{allowAccount:boolean;budget?:number;includeGlobal:boolean;allowUncapped?:boolean}){
     if(pending.current||!request||stale||Date.now()>=request.plan.expiresAt)return;
+    await submit(request,consent);
+  }
+  async function submit(request:Request,consent:{allowAccount:boolean;budget?:number;includeGlobal:boolean;allowUncapped?:boolean},plain=false){
     work(true);warn('');
     try{
       const receipt=await client<JobSummary>('/send',{id:request.plan.id,confirmed:true,...consent});
       if(buffers.get(bufferKey)===message)buffers.delete(bufferKey);
       if(!live.current)return;
+      setThread(plain?receipt.id:'');
       history.current.set(receipt.id,request.target);
       if(request.plan.blockout||request.plan.motion)expecting.current=receipt.id;
       planId.current='';review(undefined);setReviewing(false);edit(undefined);write('');setOptions(o=>({...o,attachments:[]}));
@@ -223,6 +242,7 @@ export function WorkspaceChat({state,choice,direct,preview3D,previewMotion,hando
     {error&&<p role="alert" className="dw-warning">{error}</p>}
     {request?<ReviewAgentSend plan={request.plan} name={area} images={[]} assets={[]} onBack={back}
         onSend={send} sending={working} stale={stale}/>:<>
+      <div hidden={!settings} className="aw-options">
       {!device&&agent==='mediakie'&&engine==='local'&&!!(status?.localModels?.length||localModel)&&
         <select value={localModel||''} aria-label={ui('Local model')} disabled={working}
           onChange={e=>select({...choice,localModel:e.target.value||undefined})}>
@@ -238,18 +258,6 @@ export function WorkspaceChat({state,choice,direct,preview3D,previewMotion,hando
         onRuntimeChanged={()=>{update(undefined);refresh(n=>n+1);}}/>}
       {productionSupported&&<ProductionScope enabled={production} disabled={working||disabled||reading} device={device} change={changeProduction}/>}
       {production&&<ProductionTools key={projectId} projectId={projectId} disabled={working||disabled} onAvailability={productionAvailability}/>}
-      {directing&&<div className="aw-direct-row">
-        <span>{motion?motion.ratio+' · '+motion.frames+'f · '+motion.fps+' fps':
-          direct==='object'?(needObject?ui('Select an object in Camera Lab.'):objectTitle(camera.object.kind)+' · F'+camera.object.frame):
-          direct==='reframe'?ui('Shot {0} · F{1}',camera.selected.shot,camera.selected.frame):camera.ratio+' · '+camera.fps+' fps'}</span>
-        {!message.trim()&&<button type="button" disabled={working} onClick={()=>{change(cue);input.current?.focus();}}>{ui('Example')}</button>}
-      </div>}
-      {full&&<small role="alert">{ui('This project has reached the Workshop scene limit.')}</small>}
-      <textarea ref={input} data-testid="workspace-message" aria-label={ui('Message')} maxLength={MAX_MESSAGE}
-        disabled={working} value={message} onChange={e=>change(e.target.value)} rows={3}
-        placeholder={production?(device?ui('Try “image: red sunset” or ask for a project summary.'):
-          ui('Describe the media or production goal…')):directing?cue:device?placeholder(area):ui('Ask about this workspace or describe a change…')}
-        onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing&&(e.metaKey||e.ctrlKey)){e.preventDefault();void preview();}}}/>
       {!device&&!directing&&(summary!==undefined?<section className="wa-block">
         <div className="dw-heading"><strong>{ui('Shared summary')}</strong><button aria-label={ui('Remove summary')}
           disabled={working} onClick={()=>edit(undefined)}><X size={15}/></button></div>
@@ -258,35 +266,46 @@ export function WorkspaceChat({state,choice,direct,preview3D,previewMotion,hando
       </section>:state.summary?<button className="dw-quiet" disabled={working} onClick={()=>edit(state.summary)} data-testid="add-context">
         <Plus size={14}/>{ui('Include workspace summary')}
       </button>:null)}
-      <div className="dw-row wa-actions">
-        <VoiceDirection message={message} onInsert={change}/>
-        <button type="button" data-testid="workspace-preview" className="dw-primary" disabled={!enabled} onClick={preview}>
-          {working?<LoaderCircle size={16} className="animate-spin"/>:<ArrowRight size={16}/>}
-          {localCommands?(motion?ui('Preview Motion'):directing?ui('Preview 3D'):ui('Review command')):ui('Review request')}
-        </button>
-      </div>
-      <small>{production?ui('Review the production snapshot before sending. Media creation is a separate step.'):!device&&(options.rememberContext||options.attachments.length)?ui('Review the selected context and files before sending.'):device?(directing?ui('Local presets · No LLM'):ui('Local commands · No LLM')):directing?
+      {!quick&&<small>{production?ui('Review the production snapshot before sending. Media creation is a separate step.'):!device&&(options.rememberContext||options.attachments.length)?ui('Review the selected context and files before sending.'):device?(directing?ui('Local presets · No LLM'):ui('Local commands · No LLM')):directing?
         motion?ui('Shares the brief, format, timing and current Motion cues.'):
         direct==='object'?ui('Shares the note, object settings, timing and format.'):
         direct==='blockout'?ui('Only your brief, frame ratio and fps are shared.'):ui('Only your note, framing and timing are shared.'):
-        ui('Only the page, command list, message and any summary you include will be shared.')}</small>
+        ui('Only the page, command list, message and any summary you include will be shared.')}</small>}
+      </div>
+      <div hidden={settings} className="aw-input">
+      {status?.issue&&<small role="alert" className="dw-warning">{ui(status.issue)}</small>}
+      {continuation&&<button type="button" className="dw-quiet" disabled={working} onClick={()=>setThread('')}>{ui('New chat')}</button>}
+      {directing&&<div className="aw-direct-row">
+        <span>{motion?motion.ratio+' · '+motion.frames+'f · '+motion.fps+' fps':
+          direct==='object'?(needObject?ui('Select an object in Camera Lab.'):objectTitle(camera.object.kind)+' · F'+camera.object.frame):
+          direct==='reframe'?ui('Shot {0} · F{1}',camera.selected.shot,camera.selected.frame):camera.ratio+' · '+camera.fps+' fps'}</span>
+        {!message.trim()&&<button type="button" disabled={working} onClick={()=>{change(cue);input.current?.focus();}}>{ui('Example')}</button>}
+      </div>}
+      {full&&<small role="alert">{ui('This project has reached the Workshop scene limit.')}</small>}
+      <textarea ref={input} data-testid="workspace-message" aria-label={ui('Message')} maxLength={MAX_MESSAGE}
+        disabled={working} readOnly={dictating} value={message} onChange={e=>change(e.target.value)} rows={3}
+        placeholder={production?(device?ui('Try “image: red sunset” or ask for a project summary.'):
+          ui('Describe the media or production goal…')):directing?cue:device?placeholder(area):ui('Type or dictate a message…')}
+        onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing&&!e.shiftKey){e.preventDefault();void preview();}}}/>
+      <div className="dw-row wa-actions">
+        <VoiceDirection inline={!settings&&!disabled} disabled={working} onActive={setDictating} message={message} onInsert={change}/>
+        <button type="button" data-testid="workspace-preview" title={quick&&status.globalInstructions?ui('Codex also loads your global AGENTS.md instructions.'):undefined} className="dw-primary" disabled={!enabled} onClick={preview}>
+          {working?<LoaderCircle size={16} className="animate-spin"/>:<ArrowRight size={16}/>}
+          {localCommands?(motion?ui('Preview Motion'):directing?ui('Preview 3D'):ui('Review command')):quick?ui('Send via Codex CLI'):ui('Review request')}
+        </button>
+      </div>
+      </div>
+      <div hidden={settings} className="aw-history">
       {inboxError&&<button onClick={()=>load(n=>n+1)}>{ui('Retry loading replies')}</button>}
-      {jobs.length>0&&<h4><MessageCircle size={15}/>{ui('Recent replies · {0}',ui(area))}</h4>}
+
       {jobs.map((job,i)=>{
         const target=history.current.get(job.id);
         const action=job.production?undefined:job.reply?.action;
         const productionProposal=job.production&&job.state==='done'?job.reply?.productionProposal:undefined;
         const valid=target?.revision===state.revision&&validAction(action,state.commands);
         return <section key={job.id} className="wa-job" data-agent-state={job.state}>
-          <div className="dw-heading"><strong>{job.production?ui('Production Agent'):assistantNames[job.agent]}</strong><small>{job.model}</small></div>
-          {job.effort&&<small>{ui('Requested reasoning effort')} · {job.effort}</small>}
-          {job.usage&&<small>{[
-            job.usage.input!==undefined&&ui('Input tokens: {0}',job.usage.input.toLocaleString()),
-            job.usage.output!==undefined&&ui('Output tokens: {0}',job.usage.output.toLocaleString()),
-            job.usage.reasoning!==undefined&&ui('Reasoning tokens: {0}',job.usage.reasoning.toLocaleString()),
-          ].filter(Boolean).join(' · ')}</small>}
           <details open={i===0}><summary>{job.prompt}</summary>
-            {job.summary&&<small className="wa-copy">{job.summary}</small>}
+
             {job.reply&&<p className="wa-copy">{job.reply.answer}</p>}
             {productionProposal&&<ProductionProposalCard proposal={productionProposal}
               disabled={working||blocked||disabled||productionProposal.projectId!==projectId}
@@ -306,6 +325,16 @@ export function WorkspaceChat({state,choice,direct,preview3D,previewMotion,hando
               {valid?<button onClick={()=>suggest(action,target)} disabled={working||state.blocked||disabled}>{ui('Review command')}</button>:
                 <small>{ui('For reference only. Review a new command for the current selection.')}</small>}
             </div>}
+            <details><summary>{ui('Details')}</summary>
+            {job.summary&&<small className="wa-copy">{job.summary}</small>}
+          <div className="dw-heading"><strong>{job.production?ui('Production Agent'):assistantNames[job.agent]}</strong><small>{job.model}</small></div>
+          {job.effort&&<small>{ui('Requested reasoning effort')} · {job.effort}</small>}
+          {job.usage&&<small>{[
+            job.usage.input!==undefined&&ui('Input tokens: {0}',job.usage.input.toLocaleString()),
+            job.usage.output!==undefined&&ui('Output tokens: {0}',job.usage.output.toLocaleString()),
+            job.usage.reasoning!==undefined&&ui('Reasoning tokens: {0}',job.usage.reasoning.toLocaleString()),
+          ].filter(Boolean).join(' · ')}</small>}
+            </details>
           </details>
           {job.state==='running'&&<div className="dw-row">
             <LoaderCircle size={15} className="animate-spin"/><span>{ui('Waiting for a reply…')}</span>
@@ -313,6 +342,7 @@ export function WorkspaceChat({state,choice,direct,preview3D,previewMotion,hando
           </div>}
         </section>;
       })}
+      </div>
     </>}
   </article>;
 }

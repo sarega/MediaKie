@@ -250,3 +250,5 @@
 .mt-layer-keys fieldset {padding:0}
 .mt-dialog .mt-layer-keys label {grid-template-columns:60px minmax(60px,1fr) 44px;align-items:center}
 .mt-layer-keys input[type=range] {width:100%}
+.ex-sheet .ex-agent-page:not([hidden]) {display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+.ex-agent-page .ex-agent-options label:last-child:nth-child(3) {grid-column:1/-1}

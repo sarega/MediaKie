@@ -1,6 +1,7 @@
 import {KieAgentOptions,showLegacyKie,useKieLibrary} from '../agent/KieAgentOptions';
+import {directCodex,codexConsent} from '../workshop/codexSend';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
-import {Check,LoaderCircle,Sparkles} from 'lucide-react';
+import {Check,LoaderCircle,Sparkles,Settings,ArrowLeft} from 'lucide-react';
 import {ui,useLanguage} from '../../i18n';
 import {threadId} from '../../models/agentActions';
 import type {AgentBrief,AgentJob,AgentReview,AgentStatus} from '../../models/workshopAgent';
@@ -25,7 +26,7 @@ export type FilmEngine=keyof typeof engines;
 type Props={
   model:string;pick:(id:string)=>void;
   projectId:string;input:DirectorInput;models:SpeechModel[];close:()=>void;
-  repair?:string;priorBrief?:ProductionDirectorBrief;apply:(film:DirectedFilm,notes:string[],brief?:ProductionDirectorBrief)=>void;engine:FilmEngine;chooseEngine:(e:FilmEngine)=>void;
+  repair?:string;priorBrief?:ProductionDirectorBrief;apply:(film:DirectedFilm,notes:string[],brief?:ProductionDirectorBrief,direction?:string,answer?:string)=>void;engine:FilmEngine;chooseEngine:(e:FilmEngine)=>void;
 };
 export function ExplainerAgent({projectId,input,models,close,apply,engine,chooseEngine,model,pick,repair,priorBrief}:Props){
   const {kind,width,height,fps}=input;
@@ -42,6 +43,8 @@ export function ExplainerAgent({projectId,input,models,close,apply,engine,choose
   const [serial,refresh]=useState(0);
   const library=useKieLibrary();
   const [options,setOptions]=useState(emptyAgentControls);
+  const [settings,configure]=useState(false);
+  const [dictating,setDictating]=useState(false);
   const [reading,setReading]=useState(false);
   const [review,show]=useState<AgentReview>();
   const [expired,expire]=useState(false);
@@ -71,6 +74,7 @@ export function ExplainerAgent({projectId,input,models,close,apply,engine,choose
     return ()=>clearTimeout(timer);
   },[review]);
   const ready=status?.compatible&&status.connected&&!status.issue&&status.billing!=='unknown';
+  const quick=engine==='codex'&&directCodex(status,options);
   const allowed=availableNarrator(profile,models)&&(profile.mode!=='agent'||models.length>0);
   function back(){
     if(review&&!proposal)void client('/dismiss',{id:review.id}).catch(()=>{});
@@ -91,24 +95,30 @@ export function ExplainerAgent({projectId,input,models,close,apply,engine,choose
         prompt:direction,summary:'',note:false,images:[],language:language==='th'?'th':'en',
         director:{...input,narrator:profile,...(count&&{count})}};
       const r=await client<AgentReview>('/review',brief);
-      if(!controller.signal.aborted){show(r);setAcceptedBrief(production);}
+      if(controller.signal.aborted){void client('/dismiss',{id:r.id}).catch(()=>{});return;}
+      setAcceptedBrief(production);
+      const consent=quick&&codexConsent(status,r);
+      if(consent){
+        active.current=undefined;
+        await send(consent,r);
+      }else show(r);
     }catch(e){if(!controller.signal.aborted)warn(e.message);}
     finally{active.current=undefined;working('');}
   }
-  async function send(consent:{allowAccount:boolean;includeGlobal:boolean;budget?:number;allowUncapped?:boolean}){
-    if(active.current||!review||expired)return;
+  async function send(consent:{allowAccount:boolean;includeGlobal:boolean;budget?:number;allowUncapped?:boolean},plan=review){
+    if(active.current||!plan||Date.now()>=plan.expiresAt)return;
     const controller=active.current=new AbortController();
     const {signal}=controller;
     working('agent');warn('');step(0);
-    const cancel=()=>void client('/cancel',{id:review.id}).catch(()=>{});
+    const cancel=()=>void client('/cancel',{id:plan.id}).catch(()=>{});
     signal.addEventListener('abort',cancel,{once:true});
     try{
-      let result=await client<AgentJob>('/send',{id:review.id,confirmed:true,...consent});
+      let result=await client<AgentJob>('/send',{id:plan.id,confirmed:true,...consent});
       if(signal.aborted){cancel();return;}
       while(result.state==='running'){
         await new Promise(resolve=>setTimeout(resolve,900));
         signal.throwIfAborted();
-        result=await client<AgentJob>('/jobs/'+review.id);
+        result=await client<AgentJob>('/jobs/'+plan.id);
         signal.throwIfAborted();
       }
       signal.removeEventListener('abort',cancel);
@@ -145,6 +155,7 @@ export function ExplainerAgent({projectId,input,models,close,apply,engine,choose
       {engine==='opencode'&&<TrustedLocalSettings projectId={projectId} disabled allowRevokeWhileDisabled onBusy={setReading}
         onChanged={()=>{update(undefined);refresh(n=>n+1);}}/>}
     </div>:film?<div className="mt-stack" data-testid="film-proposal">
+      {kind==='article'&&<button type="button" onClick={back}>{ui('Regenerate / Change language')}</button>}
       <strong>{film.title}</strong><p>{proposal.answer}</p>
       {film.narrator.mode==='manual'&&<b className="ex-speaker">{narratorName(film.narrator,models)}</b>}
       {!!acceptedBrief?.targetSeconds&&<p data-testid="film-duration-review">{ui('Estimated {0}s / target {1}s (actual narration may change timing)',
@@ -154,11 +165,14 @@ export function ExplainerAgent({projectId,input,models,close,apply,engine,choose
         {notes[i]&&<span className="mt-caution">{ui(notes[i])}</span>}</li>)}</ol>}
       <div className="mt-row"><button type="button" onClick={back}>{ui('Back')}</button>
         <div className="mt-space"/>
-        <button type="button" className="mt-apply" data-testid="accept-film" onClick={()=>apply(film,notes,acceptedBrief)}>
+        <button type="button" className="mt-apply" data-testid="accept-film" onClick={()=>apply(film,notes,acceptedBrief,prompt.trim()||instruction,proposal.answer)}>
           <Check/>{ui(voiceOnly?'Use voice':'Preview shots')}</button>
       </div>
     </div>:review?<ReviewAgentSend plan={review} assets={[]} images={[]} name={title}
       sending={!!busy} stale={expired} onBack={back} onSend={send}/>:<>
+      <div className="mt-row"><div className="mt-space"/><button type="button" data-testid="film-settings" aria-label={ui(settings?'Back':'Agent settings')} title={ui(settings?'Back':'Agent settings')} disabled={!!busy||dictating} onClick={()=>configure(!settings)}>
+        {settings?<><ArrowLeft/>{ui('Back')}</>:<Settings/>}</button></div>
+      <div className="ex-agent-page" hidden={!settings}>
       <div className="ex-agent-options">
       <label>{ui('Agent')}
         <select data-testid="film-engine" value={engine==='kie-library'?'kie:'+model:engine} disabled={!!busy||reading} onChange={e=>{
@@ -170,6 +184,22 @@ export function ExplainerAgent({projectId,input,models,close,apply,engine,choose
           <KieAgentOptions current={engine} library={library} chosen={engine==='kie-library'?model:undefined}/>
         </select>
       </label>
+      </div>
+      {engine==='local'&&!!status?.localModels?.length&&<label>{ui('Local model')}
+        <select value={model||status.model} disabled={!!busy} onChange={e=>pick(e.target.value)}>
+          {status.localModels.map(m=><option value={m} key={m}>{m}</option>)}
+        </select>
+      </label>}
+      {status&&<ConnectionInfo status={status} workspace refresh={()=>refresh(n=>n+1)}/>}
+
+      {kind==='article'&&<p className="mt-caution">{ui('The source article and direction are saved with the new timeline and Project ZIP.')}</p>}
+      {!voiceOnly&&<NarratorPicker hideLanguage={kind==='article'} profile={profile} models={models} disabled={!!busy} change={change}/>}
+      <AgentControls projectId={projectId} status={status} value={options} change={setOptions} disabled={!!busy} onReading={setReading} openCode={engine==='opencode'}
+        onRuntimeChanged={()=>{update(undefined);refresh(n=>n+1);}}/>
+      {!!projectId&&<ProductionTools key={projectId} projectId={projectId} disabled={!!busy} explainer/>}
+      </div>
+      <div className="ex-agent-page" hidden={settings}>
+      <div className="ex-agent-options">
       {kind==='article'&&<label>{ui('Target duration')}
         <select data-testid="film-duration" value={target} disabled={!!busy} onChange={e=>setTarget(Number(e.target.value) as DurationPreset)}>
           {durationPresets.map(s=><option key={s} value={s}>{s?s+' s':ui('Auto')}</option>)}
@@ -181,25 +211,22 @@ export function ExplainerAgent({projectId,input,models,close,apply,engine,choose
           {Array.from({length:maxDirectedShots},(_,i)=><option value={i+1} key={i}>{i+1}</option>)}
         </select>
       </label>}
-      </div>
-      {engine==='local'&&!!status?.localModels?.length&&<label>{ui('Local model')}
-        <select value={model||status.model} disabled={!!busy} onChange={e=>pick(e.target.value)}>
-          {status.localModels.map(m=><option value={m} key={m}>{m}</option>)}
-        </select>
+      {kind==='article'&&<label>{ui('Video language')}
+        <input data-testid="narrator-language" list="film-languages" maxLength={50} value={profile.language}
+          placeholder={ui('Same as article')} onChange={e=>change({...profile,language:e.target.value})}/>
+        <datalist id="film-languages"><option value="ไทย"/><option value="English"/><option value="中文"/><option value="日本語"/></datalist>
       </label>}
-      {status&&<ConnectionInfo status={status} workspace refresh={()=>refresh(n=>n+1)}/>}
-      <AgentControls projectId={projectId} status={status} value={options} change={setOptions} disabled={!!busy} onReading={setReading} openCode={engine==='opencode'}
-        onRuntimeChanged={()=>{update(undefined);refresh(n=>n+1);}}/>
-      {!!projectId&&<ProductionTools key={projectId} projectId={projectId} disabled={!!busy} explainer/>}
+      </div>
+      {status?.issue&&<span role="alert">{ui(status.issue)}</span>}
       <label>{ui('Direction')}
-        <textarea data-testid="film-instruction" value={prompt} disabled={!!busy} maxLength={2000} rows={3}
+        <textarea data-testid="film-instruction" value={prompt} readOnly={dictating} disabled={!!busy} maxLength={2000} rows={3}
           placeholder={instruction} onChange={e=>write(e.target.value)}/>
       </label>
-      {kind==='article'&&<p className="mt-caution">{ui('The source article and direction are saved with the new timeline and Project ZIP.')}</p>}
-      {!voiceOnly&&<NarratorPicker profile={profile} models={models} disabled={!!busy} change={change}/>}
-      <div className="mt-row"><VoiceDirection message={prompt} onInsert={write}/><div className="mt-space"/>
-        <button type="button" className="mt-apply" data-testid="review-film" disabled={!!busy||reading||!ready||!allowed||!validContextChoice(options,status)} onClick={prepare}>
-          <Sparkles/>{ui('Review request')}</button>
+      {!allowed&&<span role="alert">{ui('The chosen voice is unavailable. Review the narration settings.')}</span>}
+      <div className="mt-row"><VoiceDirection inline={!settings} disabled={!!busy} onActive={setDictating} message={prompt} onInsert={write}/><div className="mt-space"/>
+        <button type="button" className="mt-apply" data-testid="review-film" disabled={!!busy||dictating||reading||!ready||!allowed||!validContextChoice(options,status)} onClick={prepare}>
+          <Sparkles/>{quick?ui('Send via Codex CLI'):ui('Review request')}</button>
+      </div>
       </div>
     </>}
     {error&&<span role="alert">{ui(error)}</span>}

@@ -25,8 +25,8 @@ export function useNarrationSettings(enabled=true){
   return {data,issue};
 }
 
-export function NarratorPicker({profile:n,models,change,disabled=false,hideOff=false}:{
-  profile:Narrator;models:SpeechModel[];change:(next:Narrator)=>void;disabled?:boolean;hideOff?:boolean;
+export function NarratorPicker({profile:n,models,change,disabled=false,hideLanguage=false,hideOff=false,manualOnly=false}:{
+  profile:Narrator;models:SpeechModel[];change:(next:Narrator)=>void;disabled?:boolean;hideLanguage?:boolean;hideOff?:boolean;manualOnly?:boolean;
 }){
   const current=models.find(m=>m.id===n.modelId);
   function patch(p:Partial<Narrator>){change({...n,...p});}
@@ -39,7 +39,7 @@ export function NarratorPicker({profile:n,models,change,disabled=false,hideOff=f
         const m=mode==='manual'?(current??models[0]):undefined;
         patch({mode,modelId:m?.id??'',voice:m?.defaultVoice??'',speed:1});
       }}>
-        <option value="agent">{ui('Let Agent choose')}</option>
+        {!manualOnly&&<option value="agent">{ui('Let Agent choose')}</option>}
         <option value="manual" disabled={!models.length}>{ui('Choose voice')}</option>
         {(!hideOff||n.mode==='off')&&<option value="off">{ui('No voice')}</option>}
       </select>
@@ -61,10 +61,10 @@ export function NarratorPicker({profile:n,models,change,disabled=false,hideOff=f
           {current?.voices.map(v=><option value={v.value} key={v.value}>{v.label}</option>)}
         </select>
       </label>}
-      <label>{ui('Script language')}
+      {!hideLanguage&&<label>{ui('Script language')}
         <input className="settings-field" data-testid="narrator-language" value={n.language} maxLength={50}
           placeholder={ui('Same as article')} onChange={e=>patch({language:e.target.value})}/>
-      </label>
+      </label>}
       {(!manual||current?.style)&&<label className="narrator-wide">{ui('Narration style')}
         <input className="settings-field" data-testid="narrator-style" value={n.style} maxLength={240}
           placeholder={ui('A warm documentary voice')} onChange={e=>patch({style:e.target.value})}/>

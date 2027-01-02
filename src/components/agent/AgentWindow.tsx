@@ -1,6 +1,6 @@
 import {KieAgentOptions,showLegacyKie,useKieLibrary} from '../agent/KieAgentOptions';
 import React,{useEffect,useRef,useState} from 'react';
-import {ArrowLeft,ArrowRight,Bot,Box,Camera,Check,ChevronRight,Command,Keyboard,LoaderCircle,Pin,Sparkles,X} from 'lucide-react';
+import {ArrowLeft,ArrowRight,Bot,Box,Camera,Check,ChevronRight,Command,Settings,Keyboard,LoaderCircle,Pin,Sparkles,X} from 'lucide-react';
 import {ui,useLanguage} from '../../i18n';
 import {ToggleSwitch} from '../../ui/ToggleSwitch';
 import {commandNames,isDestination,numberBounds,textLimits,validAction,type AgentAction} from '../../models/agentActions';
@@ -52,7 +52,8 @@ export function AgentWindow({id}:{id:string}){
 function AgentPanel({peer,state}:{key?:string;peer:Peer;state:AgentSnapshot}){
   const {focus,offline}=peer;
   const library=useKieLibrary();
-  const [choice,select]=useState<Choice>({agent:'mediakie',engine:'device'});
+  const [choice,select]=useState<Choice>(()=>({agent:localStorage.getItem('mk-agent-cli')==='codex'?'codex':'mediakie',engine:'device'}));
+  const [settings,configure]=useState(false);
   const [mode,task]=useState<DirectMode>('chat');
   const direct=state.motionOnly?'motion':state.area==='Camera Lab'&&state.camera&&mode!=='motion'?mode:
     state.area==='Editing'&&state.motion&&mode==='motion'?'motion':'chat';
@@ -67,13 +68,14 @@ function AgentPanel({peer,state}:{key?:string;peer:Peer;state:AgentSnapshot}){
   // Protect unsent words from cross-project, cross-page or cross-provider reuse.
   const buffers=useRef(new Map<string,string>());
   const locked=working||chatBusy||reviewing;
-  const commands=state.commands.filter(id=>!isDestination(id)&&!['settings','shortcuts','showActivity'].includes(id));
   const unavailable=state.blocked||offline;
   const choose=(selection:Choice)=>{
+    localStorage.setItem('mk-agent-cli',selection.agent==='codex'?'codex':'');
     select(selection);browse(false);review(undefined);notify('');warn('');
   };
   useEffect(()=>{
     if(!focus||locked)return;
+    configure(false);
     if(focus.direct&&state.area==='Camera Lab'){task(focus.direct==='object'?'object':'blockout');browse(false);review(undefined);notify('');warn('');}
     if(focus.direct&&state.motion){task('motion');browse(false);review(undefined);notify('');warn('');}
     if(focus.command!=='toggle')choose({...choice,agent:focus.command});
@@ -101,11 +103,19 @@ function AgentPanel({peer,state}:{key?:string;peer:Peer;state:AgentSnapshot}){
     <section className="aw-scope" data-testid="agent-target">
       <div><strong>{ui(state.area)}</strong>{state.label&&<span title={state.label}>{state.label}</span>}
         <small title={state.projectName}>{state.projectName||ui('Creative workspace')}</small></div>
-      <button aria-label={ui('Open shortcut settings')} title={ui('Open shortcut settings')} className="dw-quiet"
-        disabled={locked||unavailable} onClick={()=>suggest({id:'shortcuts'},state)}><Keyboard size={18}/></button>
+      {!settings&&!active&&direct==='chat'&&<button data-testid="agent-all-commands" aria-label={ui('All commands')} title={ui('All commands')}
+        disabled={locked||unavailable} onClick={()=>{notify('');browse(true);}}><Command size={17}/></button>}
+      {!active&&<button data-testid="agent-settings" aria-label={ui(settings?'Back':'Agent settings')} title={ui(settings?'Back':'Agent settings')}
+        disabled={locked} onClick={()=>{configure(!settings);if(settings)requestAnimationFrame(()=>input.current?.focus());}}>
+        {settings?<><ArrowLeft size={16}/>{ui('Back')}</>:<Settings size={17}/>}</button>}
     </section>
     {state.blocked&&!state.motionOnly&&<p className="aw-wait" role="status">{ui('Finish the current task or close the dialog in Studio to apply commands.')}</p>}
     <section className="aw-main" key={state.area}>
+      <div hidden={!settings}>
+      <div className="dw-heading"><strong>{ui('Agent settings')}</strong>
+      <button aria-label={ui('Open shortcut settings')} title={ui('Open shortcut settings')} className="dw-quiet"
+        disabled={locked||unavailable} onClick={()=>{configure(false);suggest({id:'shortcuts'},state);}}><Keyboard size={18}/></button>
+      </div>
       {state.motion&&!state.motionOnly&&!active&&!reviewing&&<div className="aw-modes" role="group" aria-label={ui('Motion')}>
         {(['chat','motion'] as const).map(m=>
           <button type="button" key={m} data-direct-mode={m} aria-pressed={direct===m} disabled={locked}
@@ -136,6 +146,7 @@ function AgentPanel({peer,state}:{key?:string;peer:Peer;state:AgentSnapshot}){
           <KieAgentOptions current={choice.engine} library={library} chosen={choice.kieModel}/>
         </select>}
       </div>
+      </div>
       {error&&<p className="dw-warning" role="alert">{error}</p>}
       {result&&<p role="status" className="aw-ok"><Check size={15}/>{result}</p>}
       {list?<CommandList state={state} suggest={suggest} back={()=>browse(false)} disabled={unavailable}/>:
@@ -143,14 +154,7 @@ function AgentPanel({peer,state}:{key?:string;peer:Peer;state:AgentSnapshot}){
           suggestion={suggestion} stale={actionRevision(state,suggestion.action.id)!==actionRevision(suggestion.target,suggestion.action.id)}
           disabled={unavailable} working={working} apply={apply} back={()=>{review(undefined);warn('');}}/>:null}
       <div hidden={active} className="aw-chat">
-        {!reviewing&&direct==='chat'&&<div className="aw-quick">
-          {commands.slice(0,3).map(id=><button key={id} type="button" disabled={locked||unavailable}
-            data-quick={id} onClick={()=>suggest({id},state)}>{ui(commandNames[id])}</button>)}
-          <button data-testid="agent-all-commands" disabled={locked||unavailable} onClick={()=>{notify('');browse(true);}}>
-            <Command size={14}/>{ui('All commands')}<ChevronRight size={14}/>
-          </button>
-        </div>}
-        <WorkspaceChat key={key} direct={direct} preview3D={peer.preview} previewMotion={peer.motion} handoffProduction={(proposal,jobId)=>peer.production(state,proposal,jobId)} state={state} choice={choice} select={choose} input={input}
+        <WorkspaceChat settings={settings} key={key} direct={direct} preview3D={peer.preview} previewMotion={peer.motion} handoffProduction={(proposal,jobId)=>peer.production(state,proposal,jobId)} state={state} choice={choice} select={choose} input={input}
           buffers={buffers.current} bufferKey={key} disabled={active||offline} setBusy={setChatBusy} setReviewing={setReviewing}
           suggest={suggest} resetResult={()=>{notify('');warn('');}}/>
       </div>

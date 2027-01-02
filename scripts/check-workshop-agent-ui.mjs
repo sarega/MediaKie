@@ -24,7 +24,10 @@ else {
   const count=codex?args.filter(a=>a==='--image').length:JSON.parse(stdin).message.content.filter(p=>p.type==='image').length;
   const send=codex?JSON.parse(stdin.trim().split('\\n').at(-1)):JSON.parse(JSON.parse(stdin).message.content.at(-1).text);
   fs.appendFileSync(path.join(home,'calls'),JSON.stringify({agent:codex?'codex':'claude',send,count})+'\\n');
-  const result=send.context?
+  const result=send.currentScene?{answer:'Scene adjusted',scene:{...JSON.parse(send.currentScene),color:'#2145dd'}}:
+    send.kind==='article'?{answer:'New film',title:'Solar study',voice:{modelId:'',speaker:'',style:''},
+      shots:['Sunlight','Electricity'].map(title=>({title,narration:title+' changes.',seconds:2,html:'<main><canvas id="scene"></canvas></main>',js:"art.circle(w*(0.1+0.6*p),h*0.4,24,'#ff6600');"}))}:
+    send.context?
     JSON.parse(fs.readFileSync(path.join(home,'blockout-fixture.json'),'utf8'))[send.context.kind]:send.area?{answer:'Reviewed in '+send.area,action:send.area==='Camera Lab'?{id:'lens',value:78}:{id:'goCamera'}}:{answer:codex?'Synthetic Codex response':'Synthetic Claude response',drafts:[{
     label:'Test left',layout:'keep',look:'keep',moon:{x:420,y:180,radius:65},lines:[]
   },{label:'Test right',layout:'keep',look:'keep',moon:{x:770,y:130,radius:75},lines:[]}]};

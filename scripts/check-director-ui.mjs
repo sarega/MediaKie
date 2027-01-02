@@ -45,7 +45,9 @@ export async function checkDirectorUI(host,{project,dir,read},browser){
       };
       const open=async()=>{await click(t('open-explainer'));await waitFor('explainer');};
       const direct=async(keepInstruction=false)=>{
+        await click(t('film-settings'));
         await set(t('film-engine'),'local');
+        await click(t('film-settings'));
         if(await run('!!'+el(t('film-count')))){
           await set(t('film-count'),'3');
           await set(t('film-duration'),'45');
@@ -80,8 +82,10 @@ export async function checkDirectorUI(host,{project,dir,read},browser){
         assert.equal(await run(el(t('direct-article'))+'.disabled'),true);
         await set(t('ex-script'),article);await snap('film-article');
         await click(t('direct-article'));await waitFor('film-engine');
-        if(!mac)await set(t('narrator-mode'),'off');
-        assert.equal(await run(el(t('narrator-language'))+'?.value'),mac?'ไทย':undefined);
+        if(!mac){
+          await click(t('film-settings'));await set(t('narrator-mode'),'off');await click(t('film-settings'));
+        }
+        assert.equal(await run(el(t('narrator-language'))+'?.value'),'ไทย');
         assert.equal(requests.length,0);
         await direct();
         assert.equal(requests.length,1);
@@ -91,6 +95,12 @@ export async function checkDirectorUI(host,{project,dir,read},browser){
         assert.ok(!JSON.stringify(input).includes('private story'));
         assert.equal(input.inventory.some(m=>m.modelId==='macos'),mac);
         await waitFor('edit-scene-source');
+        assert.equal(await run('document.querySelectorAll("[data-ex-row]").length'),3);
+        await click(t('ex-regenerate'));await waitFor('film-engine');
+        assert.equal(await run(el(t('film-duration'))+'.value'),'45');
+        await set(t('narrator-language'),'English');
+        await click('[data-testid="film-agent"] header button');
+        assert.equal(requests.length,1);
         assert.equal(await run('document.querySelectorAll("[data-ex-row]").length'),3);
         await api.wait(550);await ok();await snap('film-preview');
         await click(t('ex-play-all'));await api.wait(1100);await click(t('ex-play-all'));await ok();
@@ -129,6 +139,11 @@ export async function checkDirectorUI(host,{project,dir,read},browser){
         assert.equal(q.clips.length,3);
         assert.equal(q.audio.length,mac?3:0);
         assert.equal(q.explainer.completed.length,3);
+        assert.ok(q.explainer.takeId,'Published timeline must refer to a saved take');
+        const savedTake=async id=>(await fetch(project+'/workshop-agent/takes/'+id,{headers:{'X-MediaKie-Workshop':'1'}})).json();
+        const initialTake=await savedTake(q.explainer.takeId);
+        assert.deepEqual(initialTake.film.rows,q.explainer.rows);
+        console.log('Timeline take ID, editable animation and linked narration passed.');
         assert.equal(q.explainer.director.version,1);
         assert.equal(q.explainer.director.article,article);
         assert.equal(q.explainer.director.targetSeconds,45);
@@ -234,6 +249,10 @@ export async function checkDirectorUI(host,{project,dir,read},browser){
         await done();
         const repaired=(await read()).studio.sequence;
         assert.deepEqual(repaired.audio,voiced.audio);
+        const finalTake=await savedTake(repaired.explainer.takeId);
+        assert.equal(finalTake.session,initialTake.session);
+        assert.ok(finalTake.number>initialTake.number);
+        assert.deepEqual((await savedTake(initialTake.id)).film,initialTake.film);
         assert.notEqual(repaired.clips[0].assetId,voiced.clips[0].assetId);
         assert.deepEqual(repaired.clips.slice(1),voiced.clips.slice(1));
         assert.equal((await readFile(join(dir,'tts.jsonl'),'utf8')).trim().split('\n').length,1);

@@ -10,16 +10,17 @@ import { join, resolve } from 'node:path';
 const exec = promisify(execFile);
 const mac = process.platform === 'darwin';
 const hybridPreview = mac && process.argv.includes('--hybrid-preview');
-const previewBuild = hybridPreview || (mac && process.argv.includes('--media-pool'));
+const videoCanvas = mac && process.argv.includes('--video-canvas');
+const previewBuild = videoCanvas || hybridPreview || (mac && process.argv.includes('--media-pool'));
 const identity = previewBuild
-  ? JSON.parse(await readFile(new URL(hybridPreview?'./hybrid-preview.json':'./media-pool-preview.json', import.meta.url), 'utf8'))
+  ? JSON.parse(await readFile(new URL(videoCanvas?'./video-canvas-preview.json':hybridPreview?'./hybrid-preview.json':'./media-pool-preview.json', import.meta.url), 'utf8'))
   : { productName: 'Kai Media Studio', identifier: 'studio.mediakie.desktop' };
 if (previewBuild) {
   assert.notEqual(identity.productName, 'Kai Media Studio');
   assert.notEqual(identity.identifier, 'studio.mediakie.desktop');
   // Keep Studio, LAN Sharing and Camera Link available while the preview is open.
   const preview = new URL(identity.build.frontendDist);
-  assert.equal(preview.href, hybridPreview?'http://127.0.0.1:48447/':'http://127.0.0.1:48437/');
+  assert.equal(preview.href, videoCanvas?'http://127.0.0.1:48457/':hybridPreview?'http://127.0.0.1:48447/':'http://127.0.0.1:48437/');
   assert.ok(![48361, 48362, 48367].includes(Number(preview.port)), 'Preview port conflicts with a Studio service');
 }
 if (!mac && process.platform !== 'win32') throw Error('Verify on macOS or Windows');

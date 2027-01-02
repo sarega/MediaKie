@@ -1,3 +1,4 @@
+import {codexConsent} from '../src/components/workshop/codexSend';
 import assert from 'node:assert/strict';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
@@ -33,6 +34,13 @@ assert.deepEqual(supportedContextTargets(status),[4096,8192]);
 assert.equal(validContextChoice({...empty,contextTokens:16384},status),false);
 assert.equal(validContextChoice({...empty,contextTokens:4096},status),true);
 const plan:AgentReview={id:'review',projectId:'project',itemId:'item',versionId:'version',number:0,revision:0,status,mode:'chat',prompt:'test',summary:'',note:'',sent:[],expiresAt:Date.now()+1000,reserved:0};
+const cli:AgentStatus={...status,agent:'codex',billing:'account',outputCapEnforced:undefined,globalInstructions:true};
+const plain={...plan,status:cli};
+assert.deepEqual(codexConsent(cli,plain),{allowAccount:true,includeGlobal:true});
+for(const extra of [{credits:1},{production:true},{rememberContext:true},{attachments:first},{summary:'project data'},
+  {expiresAt:0},{status:{...cli,globalInstructions:false}},{status:{...cli,outputCapEnforced:false}}]){
+  assert.equal(codexConsent(cli,{...plain,...extra}),undefined);
+}
 const review=(p:AgentReview)=>renderToStaticMarkup(React.createElement(ReviewAgentSend,{plan:p,images:[],assets:[],name:'Test',sending:false,stale:false,onBack:()=>{},onSend:()=>{}}));
 const uncapped=review(plan);
 assert.match(uncapped,/data-testid="agent-allow-uncapped"/);
